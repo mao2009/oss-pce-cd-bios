@@ -3062,19 +3062,36 @@ def patched_tool_env(tools_dir=_TOOL_ENV_UNSET):
                 os.environ[key] = value
 
 
+def _has_dotdot_segment(path):
+    """Lexical escape check (Issue #888, A-1 remainder).
+
+    True when any path segment is exactly ``..``. Purely lexical: no
+    filesystem access, no resolution. Catches absolute escapes such as
+    ``<bound>/../foreign.bin`` that a string-prefix inside-check would
+    misclassify as inside.
+    """
+    try:
+        parts = Path(path).parts
+    except (ValueError, RuntimeError):
+        return True
+    return ".." in parts
+
+
 def assert_no_forbidden_outside_reads(testcase, repo, reads, allowed_exact):
     """Strict raw-path comparison (Issue #888, A-1).
 
-    Every read outside the bound repo must be exactly one of the
-    independently pinned expected paths. Realpath equivalence alone is
-    NEVER sufficient: an alias symlink reaching an allowed target from
-    a forbidden location is rejected here. Returns the outside list for
-    further assertions.
+    A read is inside the bound repo only when it has no ``..`` segment
+    AND it is the bound dir itself or lives under it (string prefix).
+    Every outside read must be exactly one of the independently pinned
+    expected paths. Realpath equivalence alone is NEVER sufficient: an
+    alias symlink reaching an allowed target from a forbidden location
+    is rejected here. Returns the outside list for further assertions.
     """
     bound = str(Path(repo).resolve())
     allowed = set(allowed_exact)
     outside = [path for path in reads
-               if not path.startswith(bound + "/") and path != bound]
+               if _has_dotdot_segment(path)
+               or not (path.startswith(bound + "/") or path == bound)]
     testcase.assertEqual([path for path in outside if path not in allowed],
                          [],
                          f"non-toolchain bytes read outside the bound "
@@ -3286,10 +3303,15 @@ class Review6096132688B2MapPrereadTests(Wave2B4RepoConsistencyTests):
                 with self.assertRaises(AssertionError):
                     assert_no_forbidden_outside_reads(
                         self, str(repo_a), [via_parent], expected)
-            # Forbidden lexical specs, unrelated externals, and the
-            # refused map spec itself are all rejected.
+            # Forbidden lexical specs (relative AND absolute dotdot
+            # escapes -- the latter defeated the old prefix-only check),
+            # unrelated externals, and the refused spec itself.
+            bound = str(Path(repo_a).resolve())
             for mutant in ("rom/evil.bin", "../outside.json",
                            "a/../../outside.json",
+                           bound + "/../foreign.bin",
+                           str(Path(repo_a).parent / "x" / ".." /
+                               "outside.json"),
                            "/tmp/pce-unrelated-external.bin",
                            str(Path(repo_a).parent / "outside.json")):
                 with self.subTest(mutant=mutant):
