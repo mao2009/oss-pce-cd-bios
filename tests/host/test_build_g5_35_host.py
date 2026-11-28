@@ -14,6 +14,52 @@ ROOT = Path(__file__).resolve().parents[2]
 # B1-analogous preservation-only scaffold bytes: PHP PHA PHX PHY PLY PLX PLA PLP RTS.
 B1_BODY = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28, 0x60))
 
+# Issue #835 item B-1 (Pair-1 evidence): the $35 table vector bytes shared
+# by the overlapping 16 stub-$35 configurations across the $35-introduction
+# boundary. Pre-$35 SHA 65b0cb5 and post-$35 SHA 195c425 (direct
+# parent-child, same DEV input 2589facb:, same toolchain cc65 71746c8)
+# produce byte-identical full ROMs for all 16 overlapping configs; the
+# current tree keeps the same vector. Full evidence (16 SHA pairs, diff
+# map, method) is recorded in PR #891; these pins keep the runnable
+# continuity guard. Full-ROM SHA pins below are drift detectors for the
+# overlapping 16: intentional builder changes need Owner-approved pin
+# updates, never silent expectation edits.
+PAIR1_STUB35_VECTOR = (0x4C, 0xF0, 0xE1)
+PINNED_OVERLAPPING_16_STUB = {
+    "stub-stub-stub-stub":
+        "3d7e14093de3b10eb8c73bafa2dd3946b12ebeec9dfc0dd5ae0d164d0b657034",
+    "stub-stub-stub-experimental":
+        "2319d719e29cc271bd4464319725105e2cd28a300998bd414f127462ae731eee",
+    "stub-stub-experimental-stub":
+        "6314c74cb4cd823417c767dabc023fee792aff58b7ef75452bc66ad1103404b1",
+    "stub-stub-experimental-experimental":
+        "64b1743f0e1bba936f79ba096d34af31e13b92f2fee44200a3b685ccd19cf1b5",
+    "stub-experimental-stub-stub":
+        "2a4fdc2993726e388f67e217d80884e9e37151c882cdc73010362a72e22c9f48",
+    "stub-experimental-stub-experimental":
+        "ffc1efed685f363c99c50b7c4bfaac87173f5a779ec6601f6d092a3bc8a90052",
+    "stub-experimental-experimental-stub":
+        "c9212f572843860e854547f8e15111ff3290080465a707b639bd24747a874346",
+    "stub-experimental-experimental-experimental":
+        "f67ba8ea077668551ae8460153a99c223ae4f8d7dcc16c4446db3ca53d82dd22",
+    "experimental-stub-stub-stub":
+        "94a12bc6def4f09b4a7f895c78360003cfce0cc4146841f24f0299506cc0d358",
+    "experimental-stub-stub-experimental":
+        "ac6fdd565f1b1dd96b0ed42c105b8b2bae9680726e01773528f9e7d601e33fb0",
+    "experimental-stub-experimental-stub":
+        "9366089a7e750b600db8a0160784cdd64e70f65c0c31e37dd1f130ea03773f19",
+    "experimental-stub-experimental-experimental":
+        "1bf26adfa8e62e82adc85900afd124540fece0ec5234111e4000d493b4f62138",
+    "experimental-experimental-stub-stub":
+        "f1e44da32f8f5f0e9f4fa6cb6f88613ed38f7dfd12d47e02f3087d6ad446cb5f",
+    "experimental-experimental-stub-experimental":
+        "c15dbbe12d8359e85d5f695fe06dc8b458405f88a6e472c51a721d3e37c9d542",
+    "experimental-experimental-experimental-stub":
+        "a52669375c398cbf3a2f9aae3895d5269b57c37ad9dd0adb062c3de115c56623",
+    "experimental-experimental-experimental-experimental":
+        "be0e909ef45facb9b6027a60bafc1942dc9e28ea79b125b9e5eb81799e71046f",
+}
+
 
 def redirect_window_changed(diff, base, size=3, skip_first=True):
     """At least one operand byte of one redirect window changed.
@@ -465,9 +511,21 @@ class BuildSprdma35HostTests(unittest.TestCase):
                     elif cfg["cd_35"] == "stub":
                         # Issue #835 item 1: overlapping stub-$35
                         # configurations share the exact $35 table bytes
-                        # with the all-stub baseline (side-by-side pin).
+                        # with the all-stub baseline (side-by-side pin),
+                        # pinned to the Pair-1 cross-SHA vector for
+                        # continuity with the 65b0cb5/195c425 evidence, and
+                        # the full ROM SHA pinned as a drift detector.
                         assert_stub35_table_unchanged(self, data,
                                                     default_table35, man)
+                        self.assertEqual(default_table35,
+                                         PAIR1_STUB35_VECTOR,
+                                         "stub-$35 vector broke Pair-1 "
+                                         "continuity (65b0cb5/195c425 agree "
+                                         "on 4CF0E1)")
+                        self.assertEqual(
+                            hashlib.sha256(data).hexdigest(),
+                            PINNED_OVERLAPPING_16_STUB["-".join(combo[:4])],
+                            f"overlapping stub-$35 ROM drifted: {combo}")
         self.assertEqual(len(names), 32)
         self.assertEqual(len(shas), 32)
         self.assertEqual(default_sha,
