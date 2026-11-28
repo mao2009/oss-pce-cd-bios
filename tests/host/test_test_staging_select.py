@@ -3001,51 +3001,85 @@ class Review6096255224ObjectDbIsolationTests(unittest.TestCase):
         self.assertEqual(fetched, pushed)
 
 
-def _vetted_toolchain_read_allowlist(repo):
-    """Exactly the legitimate outside-bound reads: vetted pinned tools.
+@contextlib.contextmanager
+def synthetic_toolchain_fixture():
+    """Hermetic legitimate external toolchain (Issue #888, A-1/A-2).
 
-    Issue #888: with a documented TOOLS_DIR configured, the selector's
-    fingerprint legitimately reads the pinned cc65 binaries
-    (``<TOOLS_DIR>/cc65-<rev>/bin/{ca65,ld65}``, rev from the target
-    repo's own committed dependencies.json; explicit CA65/LD65
-    overrides mirrored via which). Every other outside-bound read stays
-    forbidden. Returns existing regular files in both spelled and
-    realpath form; empty when TOOLS_DIR is unset or unresolvable, so
-    the strict zero-read property is preserved there.
+    Builds a temp-dir-only toolchain cache holding synthetic ca65/ld65
+    executables that answer ``--version`` with the repo-committed cc65
+    pin (the exact bytes-and-execution identity the product fingerprint
+    verifies). Yields ``(tools_dir, expected_reads)`` where the expected
+    reads are the two exact spelled paths -- never realpath equivalence,
+    never the ambient operator cache, never ./rom. The fixture never
+    touches the repository, the real toolchain, or any fixed shared path.
     """
-    allowed = set()
-    raw = os.environ.get("TOOLS_DIR", "")
-    if not raw:
-        return allowed
+    deps = json.loads(
+        (ROOT / "tools" / "dependencies.json").read_text(
+            encoding="utf-8"))
+    rev = deps["cc65"]["revision"]
+    with tempfile.TemporaryDirectory(prefix="pce-synth-tools-") as td:
+        bindir = Path(td) / f"cc65-{rev}" / "bin"
+        bindir.mkdir(parents=True)
+        expected = []
+        for binary in ("ca65", "ld65"):
+            script = bindir / binary
+            script.write_text(
+                "#!/bin/sh\n"
+                f"echo '{binary} V2.19 - Git {rev}'\n",
+                encoding="utf-8")
+            script.chmod(0o755)
+            expected.append(str(script))
+        yield td, expected
+
+
+_TOOL_ENV_UNSET = object()
+
+
+@contextlib.contextmanager
+def patched_tool_env(tools_dir=_TOOL_ENV_UNSET):
+    """Isolate TOOLS_DIR/CA65/LD65 for one run (Issue #888, A-2).
+
+    ``tools_dir=None`` clears TOOLS_DIR (unset condition); a string sets
+    it. CA65/LD65 overrides are always cleared: an ambient override must
+    neither leak into the run nor survive it. Every entry is restored.
+    """
+    saved = {key: os.environ.get(key)
+             for key in ("TOOLS_DIR", "CA65", "LD65")}
     try:
-        deps = json.loads(
-            (Path(repo) / "tools" / "dependencies.json").read_bytes())
-        rev = deps["cc65"]["revision"]
-    except (OSError, ValueError, KeyError, TypeError):
-        return allowed
-    candidates = []
-    for binary in ("ca65", "ld65"):
-        override = os.environ.get(binary.upper())
-        if override:
-            found = shutil.which(override)
-            candidates.append(Path(found) if found else None)
-        else:
-            candidates.append(
-                Path(raw) / f"cc65-{rev}" / "bin" / binary)
-    for candidate in candidates:
-        if candidate is None:
-            continue
-        try:
-            if candidate.is_symlink():
-                continue
-            spelled = str(candidate)
-            resolved = os.path.realpath(spelled)
-            if os.path.isfile(resolved) and not os.path.islink(resolved):
-                allowed.add(spelled)
-                allowed.add(resolved)
-        except (OSError, ValueError):
-            continue
-    return allowed
+        if tools_dir is not _TOOL_ENV_UNSET:
+            if tools_dir is None:
+                os.environ.pop("TOOLS_DIR", None)
+            else:
+                os.environ["TOOLS_DIR"] = tools_dir
+        os.environ.pop("CA65", None)
+        os.environ.pop("LD65", None)
+        yield
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+def assert_no_forbidden_outside_reads(testcase, repo, reads, allowed_exact):
+    """Strict raw-path comparison (Issue #888, A-1).
+
+    Every read outside the bound repo must be exactly one of the
+    independently pinned expected paths. Realpath equivalence alone is
+    NEVER sufficient: an alias symlink reaching an allowed target from
+    a forbidden location is rejected here. Returns the outside list for
+    further assertions.
+    """
+    bound = str(Path(repo).resolve())
+    allowed = set(allowed_exact)
+    outside = [path for path in reads
+               if not path.startswith(bound + "/") and path != bound]
+    testcase.assertEqual([path for path in outside if path not in allowed],
+                         [],
+                         f"non-toolchain bytes read outside the bound "
+                         f"repo: {outside}")
+    return outside
 
 
 class Review6096132688B2MapPrereadTests(Wave2B4RepoConsistencyTests):
@@ -3116,7 +3150,12 @@ class Review6096132688B2MapPrereadTests(Wave2B4RepoConsistencyTests):
 
     def test_gate_refuses_dotdot_and_symlink_specs_pre_read(self):
         repo_a, base_a = self.make_consistent_repo(self.SLOT_A)
-        # ".." escape via the normal CLI: L3, zero reads.
+        # ".." escape via the normal CLI: L3. Runs under the hermetic
+        # synthetic toolchain (Issue #888, A-2) so CI executes the exact
+        # same configured condition as documented local setups. Outside
+        # the bound repo, only the two exact fixture reads are legitimate
+        # (strict raw-path pin, A-1); the refused spec is never resolved
+        # to a read; the map identity stays unknown (reuse refused).
         reads = []
         real_read = Path.read_bytes
 
@@ -3124,37 +3163,25 @@ class Review6096132688B2MapPrereadTests(Wave2B4RepoConsistencyTests):
             reads.append(str(self))
             return real_read(self, *args, **kwargs)
 
-        Path.read_bytes = spy
-        try:
-            selection, _ = SEL.run_selector(str(repo_a), base_a,
-                                            map_path="../outside.json")
-        finally:
-            Path.read_bytes = real_read
+        with synthetic_toolchain_fixture() as (fixture_dir, expected):
+            Path.read_bytes = spy
+            try:
+                with patched_tool_env(fixture_dir):
+                    selection, _ = SEL.run_selector(
+                        str(repo_a), base_a, map_path="../outside.json")
+            finally:
+                Path.read_bytes = real_read
         assert_full_l3(self, selection, "map-missing-or-inconsistent")
-        # No forbidden reads: every byte opened stays inside the bound
-        # repo, except the legitimate pinned-toolchain identity reads
-        # (Issue #888: <TOOLS_DIR>/cc65-<rev>/bin/{ca65,ld65} vetted
-        # pre-read from the operator-configured external cache). The
-        # refused spec is never resolved to a read. The gate raises
-        # before the fingerprint, so the map identity is unknown
-        # (reuse refused).
-        bound = str(Path(repo_a).resolve())
-        allowlist = _vetted_toolchain_read_allowlist(str(repo_a))
-        outside = [path for path in reads
-                   if not path.startswith(bound + "/") and path != bound]
-        self.assertEqual(
-            [path for path in outside
-             if path not in allowlist
-             and os.path.realpath(path) not in allowlist],
-            [],
-            f"refused-path run read non-toolchain bytes outside "
-            f"the bound repo: {outside}")
+        outside = assert_no_forbidden_outside_reads(
+            self, str(repo_a), reads, expected)
         self.assertEqual(
             [path for path in reads
              if os.path.basename(path) == "outside.json"],
             [],
             "the refused map spec must never be resolved to a read")
         self.assertEqual(selection.fingerprint["map_sha256"], "unknown")
+        # Non-vacuous: the fixture toolchain really was read and allowed.
+        self.assertEqual(sorted(outside), sorted(expected))
         # Symlink final component via the gate directly: refused with
         # zero read-API calls.
         target = Path(repo_a) / "tools" / "test_staging_map.json"
@@ -3177,15 +3204,15 @@ class Review6096132688B2MapPrereadTests(Wave2B4RepoConsistencyTests):
         self.assertEqual(reads_link, [])
 
     def test_toolchain_read_allowlist_confinement(self):
-        # Issue #888: legitimate pinned-toolchain reads are
-        # distinguished from forbidden foreign reads in both TOOLS_DIR
-        # conditions. Configured: outside-bound reads are confined to
-        # the vetted allowlist (non-vacuous: the toolchain read is
-        # observed and permitted). Unset: the original strict
-        # zero-outside-read property holds.
+        # Issue #888 (A-2): both TOOLS_DIR conditions ALWAYS run, using
+        # the hermetic fixture for configured and a cleared env for
+        # unset -- never the ambient operator environment. Configured:
+        # outside-bound reads are exactly the two fixture paths
+        # (non-vacuous). Unset: strict zero-outside-read holds.
+        # Invalid configs (missing dir, rom segment) also refuse with
+        # zero outside reads.
         repo_a, base_a = self.make_consistent_repo(self.SLOT_A)
         real_read = Path.read_bytes
-        bound = str(Path(repo_a).resolve())
 
         def collect():
             seen = []
@@ -3200,39 +3227,75 @@ class Review6096132688B2MapPrereadTests(Wave2B4RepoConsistencyTests):
                 Path.read_bytes = real_read
             return seen, selection
 
-        reads, selection = collect()
-        allowlist = _vetted_toolchain_read_allowlist(str(repo_a))
-        outside = [path for path in reads
-                   if not path.startswith(bound + "/") and path != bound]
-        self.assertEqual(
-            [path for path in outside
-             if path not in allowlist
-             and os.path.realpath(path) not in allowlist],
-            [],
-            f"non-toolchain bytes read outside the bound repo: {outside}")
-        self.assertEqual(selection.fingerprint["map_sha256"], "unknown")
-        if os.environ.get("TOOLS_DIR"):
-            self.assertTrue(
-                allowlist,
-                "TOOLS_DIR configured but no vetted toolchain file found")
-            self.assertTrue(
-                any(path in allowlist
-                    or os.path.realpath(path) in allowlist
-                    for path in outside),
-                "expected the configured toolchain read to be observed "
-                "and allowed (non-vacuous confinement)")
-        saved = os.environ.pop("TOOLS_DIR", None)
-        try:
+        with synthetic_toolchain_fixture() as (fixture_dir, expected):
+            with patched_tool_env(fixture_dir):
+                reads, selection = collect()
+            outside = assert_no_forbidden_outside_reads(
+                self, str(repo_a), reads, expected)
+            self.assertEqual(sorted(outside), sorted(expected))
+            self.assertEqual(selection.fingerprint["map_sha256"],
+                             "unknown")
+            self.assertNotEqual(selection.fingerprint["toolchain"],
+                                "unknown",
+                                "fixture toolchain must be identified")
+        with patched_tool_env(None):
             reads_unset, selection_unset = collect()
-        finally:
-            if saved is not None:
-                os.environ["TOOLS_DIR"] = saved
-        outside_unset = [
-            path for path in reads_unset
-            if not path.startswith(bound + "/") and path != bound]
-        self.assertEqual(outside_unset, [])
+        assert_no_forbidden_outside_reads(self, str(repo_a), reads_unset,
+                                          [])
         self.assertEqual(selection_unset.fingerprint["map_sha256"],
                          "unknown")
+        for bad in (str(Path(repo_a) / "no-such-cache-dir"),
+                    str(Path(repo_a) / "rom")):
+            with self.subTest(tools_dir=bad):
+                with patched_tool_env(bad):
+                    reads_bad, selection_bad = collect()
+                assert_no_forbidden_outside_reads(self, str(repo_a),
+                                                  reads_bad, [])
+                self.assertEqual(
+                    selection_bad.fingerprint["toolchain"], "unknown")
+                self.assertEqual(
+                    selection_bad.fingerprint["map_sha256"], "unknown")
+
+    def test_allowlist_oracle_rejects_forbidden_routes(self):
+        # Issue #888 (A-1) RED proof at the oracle level: the strict
+        # raw-path comparison rejects every forbidden route that
+        # realpath-equivalence would have let through. Each mutant is a
+        # synthetic reads-list (no product run, no filesystem reads of
+        # the target -- only the oracle verdict is exercised).
+        repo_a, _ = self.make_consistent_repo(self.SLOT_A)
+        with synthetic_toolchain_fixture() as (_, expected):
+            target = expected[0]
+            # Control: exact fixture reads pass.
+            assert_no_forbidden_outside_reads(self, str(repo_a), expected,
+                                              expected)
+            with tempfile.TemporaryDirectory(
+                    prefix="pce-synth-alias-") as td:
+                # Alias symlink: same bytes, forbidden route. The old
+                # realpath-equivalence oracle would have allowed it.
+                alias = str(Path(td) / "alias-ca65")
+                os.symlink(target, alias)
+                self.assertEqual(os.path.realpath(alias), target)
+                with self.assertRaises(AssertionError):
+                    assert_no_forbidden_outside_reads(
+                        self, str(repo_a), [alias], expected)
+                # Symlinked parent directory: same file, forbidden route.
+                linkdir = str(Path(td) / "linkdir")
+                os.symlink(str(Path(target).parent), linkdir)
+                via_parent = str(Path(linkdir) / Path(target).name)
+                self.assertEqual(os.path.realpath(via_parent), target)
+                with self.assertRaises(AssertionError):
+                    assert_no_forbidden_outside_reads(
+                        self, str(repo_a), [via_parent], expected)
+            # Forbidden lexical specs, unrelated externals, and the
+            # refused map spec itself are all rejected.
+            for mutant in ("rom/evil.bin", "../outside.json",
+                           "a/../../outside.json",
+                           "/tmp/pce-unrelated-external.bin",
+                           str(Path(repo_a).parent / "outside.json")):
+                with self.subTest(mutant=mutant):
+                    with self.assertRaises(AssertionError):
+                        assert_no_forbidden_outside_reads(
+                            self, str(repo_a), [mutant], expected)
 
     def test_explicit_synthetic_lane_unchanged(self):
         # Temp-only fixtures with an explicit loader bypass the normal-CLI
