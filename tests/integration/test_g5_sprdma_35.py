@@ -479,6 +479,19 @@ class Sprdma35Synthetic(unittest.TestCase):
                 runs[cycle].get("pc"), rec["refused_halt_pc"],
                 f"MPR1 refusal halt PC must be refused_halt in {cycle}")
 
+    def _assert_mpr1_no_api_call(self, runs, rec):
+        # B-3: no $35 APICALL may exist in either cycle (JSR-before-refuse
+        # would write return bytes through the wrong mapping). Belongs to
+        # the real T13 measurement; synthetic records use it for RED
+        # proofs only.
+        for cycle in ("cold", "warm"):
+            calls = [c for c in rec.get("APICALL", [])
+                       if c.get("cycle") == cycle and c.get("slot") == 0x35]
+            self.assertEqual(
+                calls, [],
+                f"MPR1!=$F8 reached $35 in {cycle} "
+                "(must refuse BEFORE JSR)")
+
     def _buf(self, rec):
         # Strict clean-halt validator: cold/warm each 1, all required fields
         # present, halt confirmed, same PC both cycles, valid 2048B+ buffers,
@@ -901,6 +914,8 @@ class Sprdma35Synthetic(unittest.TestCase):
         self.assertEqual(runs["cold"].get("pc"), runs["warm"].get("pc"),
                          "MPR1 refusal halt PC differs across cycles")
         self._assert_mpr1_refusal_pcs(runs, rec)
+        # B-3: restored to the real measurement (no $35 APICALL allowed).
+        self._assert_mpr1_no_api_call(runs, rec)
 
     def test_mpr1_wrong_but_matching_pc_is_rejected(self):
         # B-2 RED: the same wrong RAM halt PC in both cycles passes the
@@ -917,11 +932,27 @@ class Sprdma35Synthetic(unittest.TestCase):
         self.assertLess(runs["cold"].get("pc"), 0x4000)
         with self.assertRaises(AssertionError):
             self._assert_mpr1_refusal_pcs(runs, rec)
-        for cycle in ("cold", "warm"):
-            calls = [c for c in rec["APICALL"]
-                       if c["cycle"] == cycle and c["slot"] == 0x35]
-            self.assertEqual(calls, [],
-                             f"MPR1!=$F8 reached $35 in {cycle} (must refuse BEFORE JSR)")
+
+    def test_mpr1_correct_pc_with_apicall_is_rejected(self):
+        # B-3 RED: a record reaching the exact refused_halt PC in both
+        # cycles BUT carrying a $35 APICALL (JSR executed before refuse)
+        # passes every PC-only assert yet must fail the no-APICALL oracle.
+        run = lambda cycle: {"cycle": cycle, "reason": "cd_halt_fail",
+                             "pc": 0x3020, "halt_confirmed": True}
+        call = lambda cycle: {"cycle": cycle, "slot": 0x35,
+                              "entry_pc": 0xE09F, "in_table": True,
+                              "sp_delta": 2, "stack_check": "MATCH"}
+        rec = {"RUN": [run("cold"), run("warm")],
+               "refused_halt_pc": 0x3020,
+               "APICALL": [call("cold"), call("warm")]}
+        runs = {r["cycle"]: r for r in rec["RUN"]}
+        self.assertEqual(runs["cold"].get("pc"),
+                         runs["warm"].get("pc"))
+        self.assertEqual(runs["cold"].get("pc"),
+                         rec["refused_halt_pc"])
+        self._assert_mpr1_refusal_pcs(runs, rec)
+        with self.assertRaises(AssertionError):
+            self._assert_mpr1_no_api_call(runs, rec)
 
     def test_mpr1_precondition_positive_control(self):
         # T13 positive control: with MPR1=$F8 the same harness shape runs
