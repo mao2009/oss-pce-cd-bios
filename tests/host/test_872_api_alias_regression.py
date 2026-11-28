@@ -51,7 +51,29 @@ def load_canonical():
     names = {row["id"]: row["candidate_name"] for row in ledger["slots"]}
     slots = {row["slot"]: row for row in json.loads(
         MAP_PATH.read_text(encoding="utf-8"))["api_slots"]}
-    return loader, apis, names, slots
+    return loader, rules, apis, names, slots
+
+
+FULL_L3_ARGV = [["make", entry["make"]]
+                for entry in SEL.FULL_L3_SEQUENCE]
+
+
+def assert_full_l3(testcase, selection, reason_fragment):
+    """Mandatory full-L3 semantics (never a partial set)."""
+    testcase.assertEqual(selection.level, "L3")
+    testcase.assertTrue(selection.fallback)
+    testcase.assertIn(reason_fragment, selection.fallback_reason)
+    testcase.assertFalse(selection.partial)
+    testcase.assertEqual(selection.unselected, [])
+    testcase.assertEqual([cmd["argv"] for cmd in selection.selected],
+                         FULL_L3_ARGV)
+
+
+def select_paths(rules, apis, paths, api):
+    changed = SEL.ChangedInputs(
+        head="k6", base="k6",
+        committed=[("M", path) for path in paths])
+    return SEL.select(changed, rules, apis, api=api, fingerprint={})
 
 
 def expected_aliases(names):
@@ -84,7 +106,7 @@ def assert_alias_world_valid(testcase, aliases, names):
 class K6DecimalSpellingTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.loader, cls.apis, cls.names, cls.slots = load_canonical()
+        cls.loader, cls.rules, cls.apis, cls.names, cls.slots = load_canonical()
 
     def test_decimal_means_decimal_for_all_slots(self):
         for number in range(81):
@@ -104,7 +126,7 @@ class K6DecimalSpellingTest(unittest.TestCase):
 class K6ExplicitHexTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.loader, cls.apis, cls.names, cls.slots = load_canonical()
+        cls.loader, cls.rules, cls.apis, cls.names, cls.slots = load_canonical()
 
     def test_explicit_hex_forms_resolve(self):
         for number in range(81):
@@ -119,7 +141,7 @@ class K6ExplicitHexTest(unittest.TestCase):
 class K6BareHexBanTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.loader, cls.apis, cls.names, cls.slots = load_canonical()
+        cls.loader, cls.rules, cls.apis, cls.names, cls.slots = load_canonical()
 
     def test_no_bare_hex_alias_in_table(self):
         assert_alias_world_valid(self, self.loader._api_aliases, self.names)
@@ -159,7 +181,7 @@ class K6BareHexBanTest(unittest.TestCase):
 class K6SlotLevelTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.loader, cls.apis, cls.names, cls.slots = load_canonical()
+        cls.loader, cls.rules, cls.apis, cls.names, cls.slots = load_canonical()
 
     def test_api_table_keeps_each_slot_own_level(self):
         for number in range(81):
@@ -169,6 +191,100 @@ class K6SlotLevelTest(unittest.TestCase):
                 self.assertEqual(self.apis[name]["level"],
                                  self.slots[number]["level"],
                                  f"slot {number}: --api level lowered")
+
+
+class K6RealSelectorTest(unittest.TestCase):
+    # K-6 (b)(c) connected to the real selector (C-1): unknown/bare-hex
+    # through resolve_api into SEL.select must fall back to the full
+    # mandatory L3; every slot's own level must floor the real selection.
+    # Synthetic ChangedInputs only; the real canonical rules/apis/loader
+    # are used, no repo state, no commercial media.
+    PROBE_PATH = "tests/synth/k6-floor-probe.txt"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.loader, cls.rules, cls.apis, cls.names, cls.slots = \
+            load_canonical()
+        cls.l1_slots = sorted(
+            number for number in range(81)
+            if cls.slots[number]["level"] == "L1")
+        cls.l3_slots = sorted(
+            number for number in range(81)
+            if cls.slots[number]["level"] == "L3")
+        cls.any_l1_path = cls.slots[cls.l1_slots[0]]["dev_source"]
+
+    def test_unknown_and_bare_hex_select_full_l3(self):
+        for spelling in ("zz-unknown-xyz", "3F", "A", "0xG1"):
+            with self.subTest(spelling=spelling):
+                resolved = self.loader.resolve_api(spelling)
+                self.assertEqual(resolved, spelling)
+                selection = select_paths(self.rules, self.apis,
+                                         [self.any_l1_path], resolved)
+                assert_full_l3(self, selection, "api-not-in-map")
+
+    def test_l1_slots_select_exact_level(self):
+        for number in self.l1_slots:
+            with self.subTest(slot=number):
+                name = self.names[number]
+                path = self.slots[number]["dev_source"]
+                self.assertTrue(path)
+                selection = select_paths(self.rules, self.apis, [path],
+                                         name)
+                self.assertEqual(selection.level, "L1")
+                self.assertFalse(selection.fallback)
+                self.assertTrue(selection.partial)
+
+    def test_l3_slots_enforce_floor_in_real_selection(self):
+        for number in self.l3_slots:
+            with self.subTest(slot=number):
+                name = self.names[number]
+                probe_rule = SEL.MapRule(
+                    pattern=self.PROBE_PATH, level="L1",
+                    commands=[{"make": "dev-rom"}],
+                    reason="k6 floor probe (test-only, never committed)",
+                    api=name, literal=True)
+                selection = select_paths([probe_rule] + self.rules,
+                                         self.apis, [self.PROBE_PATH],
+                                         name)
+                assert_full_l3(self, selection, "api-slot-requires-L3")
+
+    def test_slot_floor_ignore_mutant_goes_red(self):
+        # RED: lowering an L3 slot's level in the apis table (floor
+        # ignored) must break the full-L3 pin for that slot.
+        import copy
+        for number in self.l3_slots[:5]:
+            with self.subTest(slot=number):
+                name = self.names[number]
+                mutant_apis = copy.deepcopy(self.apis)
+                mutant_apis[name]["level"] = "L1"
+                probe_rule = SEL.MapRule(
+                    pattern=self.PROBE_PATH, level="L1",
+                    commands=[{"make": "dev-rom"}],
+                    reason="k6 floor probe (test-only, never committed)",
+                    api=name, literal=True)
+                selection = select_paths([probe_rule] + self.rules,
+                                         mutant_apis, [self.PROBE_PATH],
+                                         name)
+                with self.assertRaises(AssertionError):
+                    assert_full_l3(self, selection, "api-slot-requires-L3")
+                self.assertEqual(selection.level, "L1")
+
+    def test_unknown_to_l1_mutant_goes_red(self):
+        # RED: leaking an unknown/bare-hex spelling to an L1 slot name
+        # must break the full-L3 pin (the leak selects L1).
+        import copy
+        leaked = [("zz-unknown-xyz", self.l1_slots[0]),
+                  ("3F", self.l1_slots[1])]
+        for spelling, slot in leaked:
+            with self.subTest(spelling=spelling):
+                aliases = dict(self.loader._api_aliases)
+                aliases[spelling] = self.names[slot]
+                resolved = aliases.get(spelling, spelling)
+                selection = select_paths(
+                    self.rules, self.apis,
+                    [self.slots[slot]["dev_source"]], resolved)
+                with self.assertRaises(AssertionError):
+                    assert_full_l3(self, selection, "api-not-in-map")
 
 
 if __name__ == "__main__":
