@@ -880,6 +880,10 @@ class Sprdma35Synthetic(unittest.TestCase):
                 self.assertNotEqual(run.get("pc"), self.labels["cd_halt_fail"])
                 self.assertGreaterEqual(run.get("pc"), 0x3000)
                 self.assertLess(run.get("pc"), 0x4000)
+        # Issue #835 item 6: the same build must refuse at the exact same
+        # refused_halt PC in both cycles (deterministic refusal point).
+        self.assertEqual(runs["cold"].get("pc"), runs["warm"].get("pc"),
+                         "MPR1 refusal halt PC differs across cycles")
         for cycle in ("cold", "warm"):
             calls = [c for c in rec["APICALL"]
                        if c["cycle"] == cycle and c["slot"] == 0x35]
@@ -1665,12 +1669,41 @@ class Sprdma35Synthetic(unittest.TestCase):
         self.assertEqual(cold, warm,
                          f"value mutant {mutant_tag} cold/warm buffers differ "
                          "(INCONCLUSIVE, not detection)")
+        # Harness failure (not mutant RED): a short clean record must be
+        # rejected BEFORE the assertRaises below, so truncation can never
+        # be misread as value-mismatch detection (Issue #835 item 5).
+        for side, buf in (("cold", cold), ("warm", warm)):
+            self.assertGreaterEqual(
+                len(buf), base + 32,
+                f"value mutant {mutant_tag} {side} record truncated "
+                f"(len {len(buf)} < base+32; harness failure, not detection)")
         with self.assertRaises(AssertionError,
                                msg=f"mutant went GREEN on cold {mutant_tag}"):
             check(cold, base)  # channel (b), cold side
         with self.assertRaises(AssertionError,
                                msg=f"mutant went GREEN on warm {mutant_tag}"):
             check(warm, base)  # channel (b), warm side
+
+    def test_short_clean_record_is_harness_failure_not_detection(self):
+        # Issue #835 item 5: a short but otherwise clean record must be
+        # rejected as harness failure BEFORE the assertRaises detection
+        # check, so truncation is never misread as a RED mutant. The
+        # fabricated record passes every clean-halt and arrival gate with
+        # 2048-byte buffers, but base forces base+32 past the end.
+        blob = bytes(2048).hex()
+        run = lambda cycle: {"cycle": cycle, "reason": "cd_halt_ok",
+                             "pc": 0x3010, "halt_confirmed": True,
+                             "buffer_hex": blob,
+                             "apicall_truncated": False,
+                             "ret_truncated": False}
+        call = lambda cycle: {"cycle": cycle, "slot": 0x35,
+                              "entry_pc": 0xE09F, "in_table": True,
+                              "sp_delta": 2, "stack_check": "MATCH"}
+        rec = {"RUN": [run("cold"), run("warm")],
+               "APICALL": [call("cold"), call("warm")]}
+        with self.assertRaisesRegex(AssertionError, "truncated"):
+            self._assert_mutant_red(rec, 2030, check=self._check_c0,
+                                    mutant_tag="short-record")
 
     def test_sprdma_mutant_drop_pla_red(self):
         # Drop the A restore (PLA->NOP): unbalanced SP (pop dropped), so

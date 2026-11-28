@@ -1,7 +1,7 @@
-// EX_SATCLR B1-analogous (slot $35) WRAM write-tracer probe. DEV_EXPERIMENTAL, NOT reference ABI.
+// EX_SPRDMA B1-analogous (slot $35) WRAM write-tracer probe. DEV_EXPERIMENTAL, NOT reference ABI.
 // argv: rom cue steps spinit
 // Guest (patched at the reset vector, HuCARD-style): SEI/CLD, MPR1=$F8,
-// SP=spinit, MPR0=$F8, entry regs A=$3C/X=$11/Y=$22/P=$07, JSR $E0A2, halt.
+// SP=spinit, MPR0=$F8, entry regs A=$3C/X=$11/Y=$22/P=$07, JSR $E09F, halt.
 // The C++ side snapshots the whole WRAM (GetWorkingRAMSize, 8 KiB on the
 // pinned core), single-steps the guest, and OR-accumulates per-instruction
 // WRAM diffs into a written[] bitmap. A write-then-restore inside the call
@@ -12,7 +12,7 @@
 // Residual limit: this tracer OR-accumulates per-instruction WRAM value
 // diffs, so its RESULT is observed value changes only. Same-value stores
 // (writing back the byte already present) are invisible by construction and
-// remain NOT_RUN/BLOCKED (unverified), never PASS (see docs/64-ex-satclr-b1.md
+// remain NOT_RUN/BLOCKED (unverified), never PASS (see docs/63-ex-sprdma-b1.md
 // §3). Only state-changing writes are claimed as detected.
 // Halt arrival (first PC==halt step H) is reported as independent `arrival`
 // field via first-sighting logic separate from the 16-confirmation counter;
@@ -74,7 +74,7 @@ int main(int argc, char** argv) {
         0xA9, 0x07, 0x48,                     // PHA (push P=$07 image)
         0xA9, 0x3C,                           // A = $3C
         0x28,                                 // PLP: P = $07 latch, A stays $3C
-        0x20, (u8)(entry & 0xFF), (u8)(entry >> 8),  // JSR $E0A2
+        0x20, (u8)(entry & 0xFF), (u8)(entry >> 8),  // JSR $E09F ($35 table vector)
     };
     const u16 halt = (u16)(reset + (u32)code.size());
     code.push_back(0x80); code.push_back(0xFE);  // BRA -2
