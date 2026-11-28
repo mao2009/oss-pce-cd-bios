@@ -461,7 +461,23 @@ class Sprdma35Synthetic(unittest.TestCase):
         lab.write_text(lab_lines, encoding="ascii")
         import geargrafx_api_entry as Eentry
         rec = Eentry.run_probe(self.probe, rom, cue, lab, BUDGET, "synthetic")
+        if refused:
+            # Build-derived expectation (Issue #835 item B-2): the exact
+            # refused_halt PC of this payload build, for per-cycle asserts.
+            rec["refused_halt_pc"] = int(refused.group(1), 16)
         return rec, res_base
+
+    def _assert_mpr1_refusal_pcs(self, runs, rec):
+        # B-2 oracle: each cycle's halt PC must equal the build-derived
+        # refused_halt PC (not merely match each other inside RAM range).
+        # No subTest here: failures must raise (the synthetic RED proof
+        # relies on assertRaises), and the message names the cycle.
+        self.assertIn("refused_halt_pc", rec,
+                      "payload must define refused_halt for T13")
+        for cycle in ("cold", "warm"):
+            self.assertEqual(
+                runs[cycle].get("pc"), rec["refused_halt_pc"],
+                f"MPR1 refusal halt PC must be refused_halt in {cycle}")
 
     def _buf(self, rec):
         # Strict clean-halt validator: cold/warm each 1, all required fields
@@ -880,10 +896,27 @@ class Sprdma35Synthetic(unittest.TestCase):
                 self.assertNotEqual(run.get("pc"), self.labels["cd_halt_fail"])
                 self.assertGreaterEqual(run.get("pc"), 0x3000)
                 self.assertLess(run.get("pc"), 0x4000)
-        # Issue #835 item 6: the same build must refuse at the exact same
+        # Issue #835 item 6 (B-2): the same build must refuse at the exact
         # refused_halt PC in both cycles (deterministic refusal point).
         self.assertEqual(runs["cold"].get("pc"), runs["warm"].get("pc"),
                          "MPR1 refusal halt PC differs across cycles")
+        self._assert_mpr1_refusal_pcs(runs, rec)
+
+    def test_mpr1_wrong_but_matching_pc_is_rejected(self):
+        # B-2 RED: the same wrong RAM halt PC in both cycles passes the
+        # old equality+range asserts but must fail the build-derived
+        # refused_halt expectation.
+        run = lambda cycle: {"cycle": cycle, "reason": "cd_halt_fail",
+                             "pc": 0x3010, "halt_confirmed": True}
+        rec = {"RUN": [run("cold"), run("warm")],
+               "refused_halt_pc": 0x3020, "APICALL": []}
+        runs = {r["cycle"]: r for r in rec["RUN"]}
+        self.assertEqual(runs["cold"].get("pc"),
+                         runs["warm"].get("pc"))
+        self.assertGreaterEqual(runs["cold"].get("pc"), 0x3000)
+        self.assertLess(runs["cold"].get("pc"), 0x4000)
+        with self.assertRaises(AssertionError):
+            self._assert_mpr1_refusal_pcs(runs, rec)
         for cycle in ("cold", "warm"):
             calls = [c for c in rec["APICALL"]
                        if c["cycle"] == cycle and c["slot"] == 0x35]
