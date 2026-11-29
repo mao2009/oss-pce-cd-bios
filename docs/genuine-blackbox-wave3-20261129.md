@@ -19,7 +19,8 @@ drain-fix producer（定義された実行範囲をexact-once集計。本書にG
 確定できる同等の既存証拠）＋identity/条件/validity/complete/件数整合の確認であり、新旧混在の
 合算による主張を禁ずる。C suite完了・CI greenはproducer機構契約の検証であって旧値の遡及確定ではない。
 R/E640の保存値は限定保証のまま維持し（削除しない）、640M再観測は本PRの受入条件としない
-（再観測の正式管理はFOLLOW_UP: #635・#802・#894。#908はprobe follow-upであり再観測を含まない）。
+（再観測の正式管理はFOLLOW_UP: #635・#802・#894。#908はprobe follow-upであり再観測を含まない。
+Gen3再観測の追跡は #635 に正式移管済み: https://github.com/mao2009/oss-pce-cd-bios/issues/635#issuecomment-7258130198）。
 Wave 2追補: #905はマージ済み（B1 exact-once drain＋B2 (β) consumer rule:
 ZERO_OBSERVED iff valid && complete-lossless && table_total==0。halt/reason/detail打切りはTABLE件数に無影響）。
 host 408件＋合成real-core 12/12 PASSは機構契約の検証であり、旧run terminalの遡及確定ではない。
