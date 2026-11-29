@@ -23,6 +23,11 @@ import re
 import sys
 from pathlib import Path
 
+# Manual-only L4 extension (Issue #895, R3). The mul16s sweep is never
+# part of the normal L0-L3 vocabulary: normal validation rejects it
+# unless the caller passes the explicit L4 gate (allow_l4=True). One
+# contract, one gate -- the floor and the executor share it.
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from test_staging_select import KNOWN_MAKE_TARGETS  # noqa: E402 (read-only vocabulary)
 
@@ -54,6 +59,9 @@ def _allowed_make_targets():
             pass
         _LIVE_TARGETS = frozenset(allowed)
     return _LIVE_TARGETS
+
+L4_SWEEP_TARGET = "dev-mul16s-sweep"
+L4_SWEEP_ARGV = ["make", L4_SWEEP_TARGET]
 
 UNittest_SUITES = ("tests/host", "tests/integration")
 SCRIPT_PREFIX = "tests/integration/"
@@ -111,6 +119,23 @@ def _script_exists(script):
         return False
 
 
+def is_l4_sweep(command):
+    """True iff the entry is the manual-only L4 sweep in any form.
+
+    Both the raw ``{"make": "dev-mul16s-sweep"}`` shape and the
+    rendered ``{"argv": ["make", "dev-mul16s-sweep"]}`` shape (with
+    or without descriptor keys) count, so an argv-form entry cannot
+    bypass the L4 gate. Malformed sweep-adjacent entries (sweep make
+    with a mismatched argv) also count: they are L4 attempts and still
+    need the gate, then fail strict resolution."""
+    if not isinstance(command, dict):
+        return False
+    if command.get("make") == L4_SWEEP_TARGET:
+        return True
+    argv = command.get("argv")
+    return (isinstance(argv, list) and argv == L4_SWEEP_ARGV)
+
+
 def _argv_matches_descriptor(argv, command):
     """True iff argv is the canonical rendering of the entry's keys."""
     if "make" in command:
@@ -125,7 +150,7 @@ def _argv_matches_descriptor(argv, command):
     return True
 
 
-def resolve_argv(command):
+def resolve_argv(command, *, allow_l4=False):
     """argv for one effective-plan entry, or None when unexecutable.
 
     Rendered entries carry argv already: it must be canonical AND match
@@ -133,8 +158,16 @@ def resolve_argv(command):
     smuggle ``["true"]``). Raw single-key ``{"make": target}`` entries
     resolve to ``["make", target]`` when the target is known. Anything
     else is unexecutable (fail-closed, never guessed).
+
+    The manual-only L4 sweep (``dev-mul16s-sweep`` in raw or argv form)
+    additionally requires the explicit gate ``allow_l4=True``; with the
+    default ``allow_l4=False`` it is unexecutable even though its argv
+    shape is canonical. Malformed sweep entries stay unexecutable even
+    with the gate (strict resolution, never guessed).
     """
     if not isinstance(command, dict):
+        return None
+    if is_l4_sweep(command) and not allow_l4:
         return None
     argv = command.get("argv")
     if argv is not None:
@@ -151,6 +184,10 @@ def resolve_argv(command):
     return None
 
 
-def is_executable(command):
-    """True iff the executor could run this entry without guessing."""
-    return resolve_argv(command) is not None
+def is_executable(command, *, allow_l4=False):
+    """True iff the executor could run this entry without guessing.
+
+    Normal L0-L3 validation uses the default ``allow_l4=False``, which
+    rejects the manual-only L4 sweep; pass ``allow_l4=True`` only for
+    the single explicitly opted-in trailing sweep."""
+    return resolve_argv(command, allow_l4=allow_l4) is not None

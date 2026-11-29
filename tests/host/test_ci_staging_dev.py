@@ -761,9 +761,10 @@ class ArgvVocabularyTests(unittest.TestCase):
         self.assertEqual(level, result["effective_level"])
 
     def test_all_canonical_selector_forms_pass(self):
+        # R3: the manual-only L4 sweep is NOT a normal L0-L3 form; it
+        # resolves only with the explicit L4 gate (allow_l4=True).
         entries = [dict(self.RENDERED_MAKE), dict(self.RENDERED_UNITTEST),
-                   dict(self.RENDERED_SCRIPT), {"make": "build"},
-                   {"make": "dev-mul16s-sweep"}]
+                   dict(self.RENDERED_SCRIPT), {"make": "build"}]
         for entry in entries:
             with self.subTest(entry=entry):
                 self.assertIsNotNone(exe._resolve_argv(entry))
@@ -774,6 +775,112 @@ class ArgvVocabularyTests(unittest.TestCase):
         self.assertEqual(result["effective_level"], "L1")
         self.assertEqual(result["commands"], entries)
         level, _ = exe.validate_handoff(result, "plan")
+
+    def test_l4_sweep_needs_explicit_gate(self):
+        # R3: one shared contract -- normal validation rejects the
+        # sweep in raw and argv forms; only allow_l4=True resolves it.
+        from ci_staging_commands import is_l4_sweep  # noqa: E402
+        for entry in ({"make": "dev-mul16s-sweep"},
+                      {"argv": ["make", "dev-mul16s-sweep"]},
+                      {"make": "dev-mul16s-sweep",
+                       "argv": ["make", "dev-mul16s-sweep"]}):
+            with self.subTest(entry=entry):
+                self.assertTrue(is_l4_sweep(entry))
+                self.assertIsNone(exe._resolve_argv(entry))
+                self.assertFalse(floor._entry_executable(entry))
+                self.assertIsNotNone(
+                    exe._resolve_argv(entry, allow_l4=True))
+        # Malformed sweep attempts stay unexecutable even with the gate.
+        for bad in ({"make": "dev-mul16s-sweep", "argv": ["true"]},
+                    {"make": "dev-mul16s-sweep",
+                     "argv": ["make", "build"]},
+                    {"make": "dev-mul16s-sweep", "x": 1}):
+            with self.subTest(bad=bad):
+                self.assertTrue(is_l4_sweep(bad))
+                self.assertIsNone(exe._resolve_argv(bad, allow_l4=True))
+
+    def test_l4_sweep_in_selection_falls_back_to_l3(self):
+        # R3 (1)(3): a Draft/sync/no-labels L0 plan holding the sweep
+        # (raw or argv form) is unusable -> canonical full-L3 fallback.
+        for sweep in ({"make": "dev-mul16s-sweep"},
+                      {"argv": ["make", "dev-mul16s-sweep"]}):
+            with self.subTest(sweep=sweep):
+                result = floor.apply_floor(
+                    _plan("L0", [{"make": "check"}, dict(sweep)]), [],
+                    event_name="pull_request", action="synchronize",
+                    draft=True)
+                self.assertEqual(result["effective_level"], "L3")
+                self.assertEqual(result["commands"],
+                                 [dict(e) for e in FULL_L3_SEQUENCE])
+                level, _ = exe.validate_handoff(result, "plan")
+                self.assertEqual(level, "L3")
+
+    def test_l4_sweep_without_opt_in_rejected_by_executor(self):
+        # R3 (2): L3 base plus an appended sweep without opt-in raises.
+        with self.assertRaises(ValueError):
+            exe.validate_handoff(
+                {"effective_level": "L3", "l4_opt_in": False,
+                 "commands": ([dict(e) for e in FULL_L3_SEQUENCE]
+                                + [{"make": "dev-mul16s-sweep"}])},
+                "plan")
+        with self.assertRaises(ValueError):
+            exe.validate_handoff(
+                {"effective_level": "L1", "l4_opt_in": False,
+                 "commands": [{"make": "check"},
+                                {"argv": ["make",
+                                         "dev-mul16s-sweep"]}]},
+                "plan")
+
+    def test_l4_gate_rejects_duplicates_and_non_trailing(self):
+        # R3 (4)(5): genuine opt-in allows exactly ONE trailing sweep.
+        base = [{"make": "check"}]
+        with self.assertRaises(ValueError):
+            exe.validate_handoff(
+                {"effective_level": "L1", "l4_opt_in": True,
+                 "commands": base + [{"make": "dev-mul16s-sweep"},
+                                       {"make": "dev-mul16s-sweep"}]},
+                "plan")
+        with self.assertRaises(ValueError):
+            exe.validate_handoff(
+                {"effective_level": "L1", "l4_opt_in": True,
+                 "commands": [{"make": "dev-mul16s-sweep"},
+                                {"make": "check"}]},
+                "plan")
+        # Genuine opt-in: exactly one trailing sweep validates and runs.
+        level, commands = exe.validate_handoff(
+            {"effective_level": "L1", "l4_opt_in": True,
+             "commands": base + [{"make": "dev-mul16s-sweep"}]},
+            "plan")
+        self.assertEqual(level, "L1")
+        self.assertEqual(commands[-1], {"make": "dev-mul16s-sweep"})
+
+    def test_l4_malformed_opt_in_never_opts_in(self):
+        # R3 (6): only the boolean True opts in; "true"/1 stay closed.
+        for bad_opt_in in ("true", "1", 1, ["ci:L4"]):
+            with self.subTest(bad_opt_in=bad_opt_in):
+                with self.assertRaises(ValueError):
+                    exe.validate_handoff(
+                        {"effective_level": "L1",
+                         "l4_opt_in": bad_opt_in,
+                         "commands": [{"make": "check"},
+                                        {"make": "dev-mul16s-sweep"}]},
+                        "plan")
+
+    def test_l4_genuine_opt_in_runs_single_trailing_sweep(self):
+        # R3 (7): the explicit labeled: ci:L4 event appends exactly one
+        # trailing sweep and the handoff validates at the required level.
+        result = floor.apply_floor(
+            _plan("L1"), ["ci:L4"], event_name="pull_request",
+            action="labeled", event_label="ci:L4", draft=True)
+        self.assertTrue(result["l4_opt_in"])
+        self.assertEqual(result["commands"][-1],
+                         {"make": "dev-mul16s-sweep"})
+        self.assertEqual(
+            sum(1 for e in result["commands"]
+                if e.get("make") == "dev-mul16s-sweep"), 1)
+        level, commands = exe.validate_handoff(result, "plan")
+        self.assertEqual(level, result["effective_level"])
+        self.assertEqual(commands[-1], {"make": "dev-mul16s-sweep"})
 
 
 if __name__ == "__main__":

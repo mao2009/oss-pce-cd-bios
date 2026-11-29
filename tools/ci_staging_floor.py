@@ -31,7 +31,8 @@ import sys
 
 sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1] / "tools"))
 from test_staging_select import FULL_L3_SEQUENCE  # noqa: E402  (read-only vocabulary)
-from ci_staging_commands import is_executable  # noqa: E402  (shared R2-2 contract)
+from ci_staging_commands import is_executable, is_l4_sweep  # noqa: E402  (shared R2-2 contract)
+from ci_staging_commands import L4_SWEEP_TARGET  # noqa: E402  (one contract, explicit L4 gate)
 
 LEVELS = ("L0", "L1", "L2", "L3")
 LABEL_FLOOR = {
@@ -42,15 +43,16 @@ LABEL_FLOOR = {
     "ci:full": "L3",
 }
 L4_LABEL = "ci:L4"
-L4_SWEEP = {"make": "dev-mul16s-sweep"}
+L4_SWEEP = {"make": L4_SWEEP_TARGET}
 
 
 def _entry_executable(command):
     """Shared contract with ci_staging_execute._resolve_argv (test-synced).
 
-    True iff the executor could run this entry without guessing: its
-    argv is exactly one canonical selector rendering (see
-    ci_staging_commands). Anything else fails closed to full L3.
+    Normal L0-L3 validation (L4 gate closed): True iff the executor
+    could run this entry without guessing AND without L4 opt-in (see
+    ci_staging_commands). The manual-only sweep is NOT executable here,
+    so any plan selection containing it fails closed to full L3.
     """
     return is_executable(command)
 
@@ -221,7 +223,19 @@ def apply_floor(plan, labels, *, event_name=None, action=None, draft=None,
         commands = [dict(entry) for entry in FULL_L3_SEQUENCE]
     else:
         commands = [dict(entry) for entry in auto_commands]
+    # R3: the L4 sweep is never part of the base set. The usability
+    # check above already rejects any selection holding it (L4 gate
+    # closed), and the canonical full-L3 sequence holds none, so a
+    # sweep here is defensive-only; still, fail closed rather than run
+    # a duplicate / non-trailing / malformed L4 entry.
+    if any(is_l4_sweep(entry) for entry in commands):
+        reasons = reasons + ["unexpected L4 sweep in base command set: "
+                             "canonical full-L3 fallback (fail-closed)"]
+        level = "L3"
+        commands = [dict(entry) for entry in FULL_L3_SEQUENCE]
     if l4:
+        # Genuine opt-in: exactly one trailing sweep. The base above
+        # holds zero sweeps at this point, so this appends exactly one.
         commands = commands + [dict(L4_SWEEP)]
     return {"auto_level": auto, "requested_level": requested,
             "effective_level": level,

@@ -20,7 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from test_staging_select import FULL_L3_SEQUENCE  # noqa: E402 (read-only vocabulary)
-from ci_staging_commands import is_canonical_argv, resolve_argv  # noqa: E402 (shared R2-2 contract)
+from ci_staging_commands import is_canonical_argv, is_l4_sweep, resolve_argv  # noqa: E402 (shared R2-2 contract)
 from ci_staging_commands import _allowed_make_targets  # noqa: E402 (same vocabulary)
 
 
@@ -29,7 +29,7 @@ def _valid_argv(argv):
     return is_canonical_argv(argv)
 
 
-def _resolve_argv(command):
+def _resolve_argv(command, *, allow_l4=False):
     """argv for one effective-plan entry, or None when unexecutable.
 
     Shared contract with ci_staging_floor._entry_executable (see
@@ -37,8 +37,11 @@ def _resolve_argv(command):
     rendering and match the entry's descriptor keys; raw {"make":
     target} entries resolve to ["make", target] when the target is
     known. Anything else is unexecutable (fail-closed, never guessed).
+    The manual-only L4 sweep needs allow_l4=True (granted only for the
+    single explicitly opted-in trailing sweep); by default it does not
+    resolve, so it can never run without opt-in.
     """
-    return resolve_argv(command)
+    return resolve_argv(command, allow_l4=allow_l4)
 
 
 EFFECTIVE_LEVELS = ("L0", "L1", "L2", "L3")
@@ -54,10 +57,15 @@ def _plan_commands(plan):
 
 
 def _covered_make_targets(commands):
-    """Make targets the command list provably runs (no guessing)."""
+    """Make targets the command list provably runs (no guessing).
+
+    The manual-only L4 sweep never counts toward L0-L3 coverage: it is
+    an additive extension, never a Required substitute."""
     covered = set()
     for command in commands:
         if not isinstance(command, dict):
+            continue
+        if is_l4_sweep(command):
             continue
         if (isinstance(command.get("make"), str)
                 and len(command) == 1
@@ -78,7 +86,15 @@ def validate_handoff(plan, plan_path="plan"):
     The command list must be non-empty (an empty set must never report
     GREEN having run nothing), every entry must be executable without
     guessing, and a declared L3 must cover the canonical full-L3
-    sequence (the floor appends at most the manual-only L4 sweep)."""
+    sequence (the floor appends at most the manual-only L4 sweep).
+
+    L4 gate (shared contract, R3): the manual-only sweep runs only with
+    explicit opt-in (``l4_opt_in is True`` -- strictly the boolean True,
+    so malformed values such as ``"true"``/``1`` do not opt in), only
+    as exactly one entry, only in trailing position, and only when the
+    entry itself strictly resolves with the L4 gate open. Any sweep
+    without opt-in, any duplicate, any non-trailing sweep, or any
+    malformed sweep entry raises (never runs)."""
     if not isinstance(plan, dict):
         raise ValueError(f"plan {plan_path} is not a JSON object")
     level = plan.get("effective_level", plan.get("level"))
@@ -94,6 +110,25 @@ def validate_handoff(plan, plan_path="plan"):
     # first unexecutable entry with a recorded failure and nonzero exit
     # (explicit failure, never a silent drop). Filtering them would hide
     # the mismatch between the declared plan and what actually ran.
+    # L4 gate first (before the L3 coverage check, so a sweep can never
+    # satisfy or smuggle past coverage): sweeps need explicit opt-in.
+    l4_opt_in = plan.get("l4_opt_in") is True
+    sweep_positions = [index for index, entry in enumerate(commands)
+                       if is_l4_sweep(entry)]
+    if sweep_positions:
+        if l4_opt_in is not True:
+            raise ValueError(f"plan {plan_path} holds the manual-only "
+                             "L4 sweep without explicit opt-in "
+                             "(fail-closed: never runs without "
+                             "labeled: ci:L4)")
+        if len(sweep_positions) != 1 or sweep_positions[0] != len(commands) - 1:
+            raise ValueError(f"plan {plan_path} holds a duplicate or "
+                             "non-trailing L4 sweep (fail-closed: "
+                             "genuine opt-in allows exactly one "
+                             "trailing sweep)")
+        if resolve_argv(commands[-1], allow_l4=True) is None:
+            raise ValueError(f"plan {plan_path} holds a malformed L4 "
+                             "sweep entry (fail-closed: never guessed)")
     if level == "L3":
         want = {entry["make"] for entry in FULL_L3_SEQUENCE}
         missing = want - _covered_make_targets(commands)
@@ -109,10 +144,16 @@ def execute(plan_path, results_path, require_cc65=True):
     with open(plan_path, encoding="utf-8") as fh:
         plan = json.load(fh)
     level, selected = validate_handoff(plan, plan_path)
+    # Defense in depth: the run loop re-applies the same L4 gate, so a
+    # sweep resolves only as the single opted-in trailing entry (the
+    # handoff above already rejected every other sweep shape).
+    l4_opt_in = plan.get("l4_opt_in") is True
     results = {"level": level, "advisory_only": True, "commands": []}
     code = 0
-    for command in selected:
-        argv = _resolve_argv(command)
+    for index, command in enumerate(selected):
+        allow_l4 = (l4_opt_in and is_l4_sweep(command)
+                    and index == len(selected) - 1)
+        argv = _resolve_argv(command, allow_l4=allow_l4)
         if argv is None:
             results["commands"].append({"argv": None,
                                        "exit_code": None,
