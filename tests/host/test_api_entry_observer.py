@@ -758,5 +758,470 @@ class NoneEntryClassificationTests(unittest.TestCase):
                 self.assertIn(classify(call_row, 0xE245), ("OTHER_DIRECT", "IRQ"))
 
 
+def probe_src():
+    return (ROOT / "tests" / "integration" / "geargrafx_api_entry_probe.cpp").read_text()
+
+
+def run_once_body(src):
+    """Per-cycle probe body: counters must reset here (cold, then warm)."""
+    return src[src.index("auto run_once"):src.index("run_once(false)")]
+
+
+class Cap64CauseScopeTests(unittest.TestCase):
+    """Agent A: confirm the cap-64 cause/scope in the probe source.
+
+    Cause: max_apicalls (argv[6], 1..64, default 8) bounds recorded APICALL
+    records. Scope: per-cycle, first-N only, rest dropped+counted, RUN flags.
+    """
+    def test_cap_range_is_1_to_64(self):
+        src = probe_src()
+        self.assertIn("capval < 1 || capval > 64", src)
+        self.assertIn("unsigned max_apicalls = 8", src)
+
+    def test_cap_counters_reset_per_cycle(self):
+        # Counters live inside run_once (re-initialized for cold, then warm),
+        # never carried across cycles.
+        body = run_once_body(probe_src())
+        for marker in ("int api_calls = 0", "long api_total = 0",
+                       "long api_table_total = 0", "long api_nontable_total = 0",
+                       "api_slot_hist[81]"):
+            self.assertIn(marker, body)
+        src = probe_src()
+        self.assertIn("run_once(false)", src)
+        self.assertIn("run_once(true)", src)
+
+    def test_first_n_only_rest_dropped_and_counted(self):
+        body = run_once_body(probe_src())
+        self.assertIn(">= max_apicalls", body)
+        self.assertIn("api_truncated = true", body)
+        self.assertIn("api_dropped++", body)
+        # The only APICALL emission sits inside the capped (else) branch.
+        self.assertLess(body.index(">= max_apicalls"), body.index('printf("APICALL'))
+
+    def test_run_carries_legacy_truncated_dropped(self):
+        # C++ printf escapes quotes, so match the bare key names.
+        src = probe_src()
+        self.assertIn("apicall_truncated", src)
+        self.assertIn("apicall_dropped", src)
+
+    def test_record_rate_bounded_at_64_per_cycle(self):
+        # Baseline: at most 64 APICALL records per cycle (cap range max).
+        src = probe_src()
+        self.assertIn("capval > 64", src)
+        self.assertIn("apicall_capacity", src)
+
+
+def agg_run(cycle="cold", total=1, recorded=1, capacity=8, slot_counts=None,
+            nontable=0, truncated=False, coverage="complete",
+            reason="api_unimplemented", dropped=None):
+    """Synthetic RUN row carrying the bounded aggregation contract (no ./rom/)."""
+    if slot_counts is None:
+        slot_counts = {2: 1} if total else {}
+    hist = [0] * 81
+    for slot, count in slot_counts.items():
+        hist[slot] = count
+    if dropped is None:
+        dropped = total - recorded
+    return {"cycle": cycle, "reason": reason, "pc": 0xE245, "x": 2,
+            "halt_confirmed": True, "step": 100,
+            "apicall_truncated": truncated, "apicall_dropped": dropped,
+            "apicall_total": total, "apicall_recorded": recorded,
+            "apicall_capacity": capacity,
+            "apicall_table_total": sum(slot_counts.values()),
+            "apicall_nontable_total": nontable,
+            "apicall_valid_start": 0, "apicall_valid_end": recorded,
+            "apicall_coverage": coverage,
+            "apicall_table_hist": hist}
+
+
+def agg_calls(cycle="cold", recorded=1, capacity=8):
+    """Synthetic first-N APICALL window: seq == record_index, seq in [0, recorded)."""
+    return [{"cycle": cycle, "seq": i, "record_index": i, "capacity": capacity,
+             "in_table": True, "slot": 2, "sp_delta": 2, "entry_pc": 0xE006,
+             "caller_pc": 0x3006, "stack_check": "MATCH",
+             "return_matches_caller": True, "mpr": [255, 0xF8, 128, 129, 130, 131, 132, 0]}
+            for i in range(recorded)]
+
+
+def check_aggregation_invariants(run, calls):
+    """Validate the bounded full-range aggregation contract for one cycle.
+
+    run: one RUN dict; calls: APICALL dicts filtered to run['cycle'].
+    Raises ValueError on any violation: silent truncation, seq-window
+    mismatch, histogram mismatch, non-structural values, or coverage
+    confused with the run stop reason.
+    """
+    for key in ("apicall_total", "apicall_recorded", "apicall_capacity",
+                "apicall_table_total", "apicall_nontable_total",
+                "apicall_valid_start", "apicall_valid_end", "apicall_dropped"):
+        value = run.get(key)
+        if type(value) is not int or value < 0:
+            raise ValueError(f"{key} must be a non-negative int, got {value!r}")
+    if type(run.get("apicall_truncated")) is not bool:
+        raise ValueError("apicall_truncated must be a bool")
+    if not 1 <= run["apicall_capacity"] <= 64:
+        raise ValueError("apicall_capacity must be in 1..64")
+    total, recorded = run["apicall_total"], run["apicall_recorded"]
+    dropped, truncated = run["apicall_dropped"], run["apicall_truncated"]
+    # Never silent: truncated iff dropped>0 iff total>recorded.
+    if truncated != (dropped > 0):
+        raise ValueError("apicall_truncated must be true iff apicall_dropped>0")
+    if total != recorded + dropped:
+        raise ValueError("apicall_total must equal recorded+dropped")
+    if recorded > run["apicall_capacity"]:
+        raise ValueError("apicall_recorded must not exceed apicall_capacity")
+    # Explicit valid-range record: half-open [start,end) over seq space.
+    start, end = run["apicall_valid_start"], run["apicall_valid_end"]
+    if not (start == 0 and end - start == recorded):
+        raise ValueError("valid range must be [0, recorded) under first-N retention")
+    # Distinct drop vs stop reasons: coverage is trace-only, never a halt name.
+    coverage = run.get("apicall_coverage")
+    if coverage not in ("complete", "dropped-capacity"):
+        raise ValueError(f"apicall_coverage must be complete/dropped-capacity, got {coverage!r}")
+    if coverage != ("dropped-capacity" if truncated else "complete"):
+        raise ValueError("apicall_coverage must agree with apicall_truncated")
+    if coverage == run.get("reason"):
+        raise ValueError("apicall_coverage must be distinct from the run stop reason")
+    # Full-range TABLE aggregation: split counters + fixed 81-slot histogram.
+    if run["apicall_table_total"] + run["apicall_nontable_total"] != total:
+        raise ValueError("table+nontable must equal total")
+    hist = run.get("apicall_table_hist")
+    if type(hist) is not list or len(hist) != 81:
+        raise ValueError("apicall_table_hist must be a list of 81 slot counts")
+    if any(type(v) is not int or v < 0 for v in hist):
+        raise ValueError("apicall_table_hist must hold non-negative ints only")
+    if sum(hist) != run["apicall_table_total"]:
+        raise ValueError("histogram sum must equal apicall_table_total")
+    # Windowed sequence numbers: exactly the valid range, in order.
+    if len(calls) != recorded:
+        raise ValueError("recorded APICALL count must equal apicall_recorded")
+    seqs = []
+    for row in calls:
+        for key in ("seq", "record_index", "capacity"):
+            if type(row.get(key)) is not int or row[key] < 0:
+                raise ValueError(f"APICALL {key} must be a non-negative int")
+        if row["capacity"] != run["apicall_capacity"]:
+            raise ValueError("APICALL capacity must match RUN capacity")
+        if row["seq"] != row["record_index"]:
+            raise ValueError("first-N window requires seq == record_index")
+        seqs.append(row["seq"])
+    if seqs != list(range(start, end)):
+        raise ValueError("APICALL seq must cover exactly [valid_start, valid_end)")
+
+
+class BoundedAggregationContractTests(unittest.TestCase):
+    """Agent A: streaming/bounded extension without unbounded memory."""
+    def test_run_carries_full_range_totals(self):
+        src = probe_src()
+        for key in ("apicall_total", "apicall_table_total",
+                    "apicall_nontable_total", "apicall_recorded"):
+            self.assertIn(key, src)
+
+    def test_run_carries_explicit_valid_range_record(self):
+        src = probe_src()
+        for key in ("apicall_valid_start", "apicall_valid_end",
+                    "apicall_capacity", "apicall_coverage"):
+            self.assertIn(key, src)
+
+    def test_run_carries_fixed_slot_histogram(self):
+        src = probe_src()
+        self.assertIn("apicall_table_hist", src)
+        self.assertIn("api_slot_hist[81]", src)
+
+    def test_apicall_carries_windowed_seq(self):
+        start = probe_src().index('std::printf("APICALL')
+        block = probe_src()[start:start + 2500]
+        for key in ("seq", "record_index", "capacity"):
+            self.assertIn(key, block)
+
+    def test_no_unbounded_event_buffer_in_cycle(self):
+        # Fixed memory only: the per-cycle body must not grow a container or
+        # heap-allocate per event (aggregation counters + 81-slot array only).
+        body = run_once_body(probe_src())
+        for forbidden in ("push_back", "emplace", "new ", "malloc", "calloc", "realloc"):
+            self.assertNotIn(forbidden, body)
+
+    def test_new_fields_are_commercial_clean(self):
+        # New RUN/APICALL keys are structural (no _hex, no stack bytes) and
+        # pass the fail-closed commercial audit.
+        run = agg_run()
+        calls = agg_calls()
+        records = {"CAP": [], "HIT": [], "PHASE": [], "RUN": [run], "APICALL": calls}
+        assert_commercial_clean(records)  # must not raise
+        for key in list(run) + list(calls[0]):
+            self.assertFalse(key.endswith("_hex"), key)
+            self.assertNotIn(key, ("stack_b0", "stack_b1", "stack_word"))
+
+    def test_new_fields_do_not_emit_guest_bytes(self):
+        src = probe_src()
+        start = src.index('std::printf("APICALL')
+        block = src[start:src.index("for (int i = 0; i < 8", start)]
+        for forbidden in ("buffer_hex", "result_hex", "buffer_head_hex", "hex(",
+                          "stack_b0", "stack_b1", "stack_word"):
+            self.assertNotIn(forbidden, block)
+
+    def test_invariants_complete_cycle(self):
+        check_aggregation_invariants(agg_run(), agg_calls())
+
+    def test_invariants_truncated_cycle(self):
+        # Cap-64 window: 70 transfers, first 64 recorded, 6 dropped+counted.
+        slot_counts = {2: 60, 3: 4}
+        run = agg_run(total=70, recorded=64, capacity=64, slot_counts=slot_counts,
+                      nontable=6, truncated=True, coverage="dropped-capacity")
+        check_aggregation_invariants(run, agg_calls(recorded=64, capacity=64))
+
+    def test_invariants_reject_silent_truncation(self):
+        run = agg_run(total=70, recorded=64, capacity=64, truncated=False,
+                      coverage="complete")
+        with self.assertRaises(ValueError):
+            check_aggregation_invariants(run, agg_calls(recorded=64, capacity=64))
+
+    def test_invariants_reject_total_mismatch(self):
+        run = agg_run(total=70, recorded=64, capacity=64, truncated=True,
+                      coverage="dropped-capacity", dropped=5)
+        with self.assertRaises(ValueError):
+            check_aggregation_invariants(run, agg_calls(recorded=64, capacity=64))
+
+    def test_invariants_reject_coverage_mismatch(self):
+        run = agg_run(total=70, recorded=64, capacity=64, truncated=True,
+                      coverage="complete")
+        with self.assertRaises(ValueError):
+            check_aggregation_invariants(run, agg_calls(recorded=64, capacity=64))
+
+    def test_invariants_reject_hist_mismatch(self):
+        run = agg_run()
+        run["apicall_table_hist"][2] = 0  # sum(hist)=0 != table_total=1
+        with self.assertRaises(ValueError):
+            check_aggregation_invariants(run, agg_calls())
+
+    def test_invariants_reject_seq_gap(self):
+        calls = agg_calls()
+        calls[0]["seq"] = 5  # outside the valid window [0, 1)
+        with self.assertRaises(ValueError):
+            check_aggregation_invariants(agg_run(), calls)
+
+    def test_invariants_reject_coverage_matching_stop_reason(self):
+        run = agg_run()
+        run["apicall_coverage"] = "complete"
+        run["reason"] = "complete"  # degenerate: coverage must never equal reason
+        with self.assertRaises(ValueError):
+            check_aggregation_invariants(run, agg_calls())
+
+    def test_coverage_values_distinct_from_stop_reasons(self):
+        run = agg_run(reason="budget")
+        self.assertIn(run["reason"], ("budget", "api_unimplemented"))
+        self.assertIn(run["apicall_coverage"], ("complete", "dropped-capacity"))
+        self.assertNotEqual(run["apicall_coverage"], run["reason"])
+
+
+class ProbeBudgetCeilingTests(unittest.TestCase):
+    """Budget ceiling is bounded (2e9) in both probes: extended genuine
+    observation (320M/640M/1280M) is accepted, unbounded budgets refused."""
+
+    PROBES = ("geargrafx_api_entry_probe.cpp", "geargrafx_table_entry_probe.cpp")
+
+    def _source(self, name):
+        root = Path(__file__).resolve().parents[2]
+        return (root / "tests" / "integration" / name).read_text()
+
+    def test_both_probes_declare_2e9_ceiling(self):
+        for name in self.PROBES:
+            with self.subTest(probe=name):
+                self.assertIn("max_steps > 2000000000L", self._source(name))
+
+    def test_old_200M_ceiling_gone(self):
+        for name in self.PROBES:
+            with self.subTest(probe=name):
+                self.assertNotIn("max_steps > 200000000L", self._source(name))
+
+
+TABLE_BASE = 0xE000
+PAYLOAD_LO, PAYLOAD_HI = 0x3000, 0xE000
+
+
+def simulate_entry_watch(states, budget, drain):
+    """Faithful mirror of the entry-probe step loop (arrival attribution).
+
+    states[k] = (pc, sp) after k executed instructions; states[0] is the
+    cycle-entry state (cold pre-stepping state / warm post-reset re-read).
+    The loop-top at step k aggregates the landed transition
+    states[k-1] -> states[k] iff the caller is logical WRAM and the entry is
+    in the BIOS region. With drain=True the exit drain additionally
+    aggregates states[budget-1] -> states[budget] exactly once (arrival_step
+    == budget is fresh: loop tops ran with strictly smaller steps).
+    Returns the list of (arrival_step, seq) aggregated, seq = ordinal.
+    """
+    agged = []
+    step = 0
+    prev_pc, prev_sp = states[0]
+    while step < budget:
+        pc, sp = states[step]
+        if step > 0 and PAYLOAD_LO <= prev_pc < PAYLOAD_HI and pc >= TABLE_BASE:
+            agged.append((step, len(agged)))
+        prev_pc, prev_sp = pc, sp
+        step += 1
+    if drain:
+        pc, sp = states[step]
+        if step > 0 and PAYLOAD_LO <= prev_pc < PAYLOAD_HI and pc >= TABLE_BASE:
+            agged.append((step, len(agged)))
+    return agged
+
+
+def redcard_entry_states(total_steps):
+    """Deterministic fixture shape: single WRAM->TABLE transfer landing at
+    step 20 (cold), then a BIOS self-loop."""
+    states = [(0xE010, 255)] * (total_steps + 1)
+    states[19] = (0x3000, 255)
+    for k in range(20, total_steps + 1):
+        states[k] = (0xE006 if k == 20 else 0x3003, 253 if k >= 20 else 255)
+    return states
+
+
+class EntryLoopDrainTests(unittest.TestCase):
+    """B1: the budget-final instruction's transition is aggregated exactly
+    once with the drain, never without it, never twice."""
+
+    def test_budget1_transfer_dropped_without_drain_counted_with_drain(self):
+        states = [(0x3000, 255), (0xE006, 253)]
+        self.assertEqual(simulate_entry_watch(states, 1, drain=False), [])
+        self.assertEqual(simulate_entry_watch(states, 1, drain=True), [(1, 0)])
+
+    def test_redcard_cold_arrival20(self):
+        states = redcard_entry_states(26)
+        self.assertEqual(simulate_entry_watch(states, 19, drain=True), [])
+        self.assertEqual(simulate_entry_watch(states, 20, drain=False), [])
+        self.assertEqual(simulate_entry_watch(states, 20, drain=True), [(20, 0)])
+        self.assertEqual(simulate_entry_watch(states, 21, drain=False), [(20, 0)])
+        self.assertEqual(simulate_entry_watch(states, 21, drain=True), [(20, 0)])
+
+    def test_drain_never_duplicates(self):
+        for budget in (21, 22, 26, 64):
+            with self.subTest(budget=budget):
+                states = redcard_entry_states(budget)
+                self.assertEqual(simulate_entry_watch(states, budget, drain=True), [(20, 0)])
+
+    def test_drain_ineligible_final_is_noop(self):
+        states = [(0xE010, 255), (0xE011, 255)]
+        self.assertEqual(simulate_entry_watch(states, 1, drain=True), [])
+
+    def test_drained_record_passes_window_invariants(self):
+        # The drained arrival forms the valid window [0, 1) with seq ==
+        # record_index, exactly as loop-top arrivals do.
+        agged = simulate_entry_watch(redcard_entry_states(20), 20, drain=True)
+        self.assertEqual(agged, [(20, 0)])
+        run = agg_run(total=1, recorded=1, capacity=8)
+        check_aggregation_invariants(run, agg_calls(recorded=1, capacity=8))
+
+
+class EntryDrainSourceTests(unittest.TestCase):
+    """B1 structural guarantees in the entry-probe source."""
+
+    def test_observe_transition_helper_present(self):
+        src = probe_src()
+        self.assertIn("observe_transition", src)
+        self.assertIn("arrival_step <= 0", src)
+
+    def test_loop_top_delegates_to_helper(self):
+        src = probe_src()
+        self.assertIn("observe_transition(step, prev_pc, pc, prev_sp, cur_sp);", src)
+
+    def test_exit_drain_called_exactly_once(self):
+        src = probe_src()
+        self.assertEqual(src.count("observe_transition(step, prev_pc, final_pc, prev_sp, final_sp);"), 1)
+        self.assertLess(src.index("while (step < max_steps)"),
+                        src.index("observe_transition(step, prev_pc, final_pc"))
+        self.assertLess(src.index("observe_transition(step, prev_pc, final_pc"),
+                        src.index('regs("RUN"'))
+
+    def test_no_extra_guest_instruction(self):
+        # Exactly two executed-step sites: the cold pre-stepping check and the
+        # loop body. The drain is a pure state re-read.
+        self.assertEqual(probe_src().count("one_instruction();"), 2)
+
+    def test_cycle_boundaries_explicit(self):
+        src = probe_src()
+        self.assertIn("Cycle entry boundary (explicit)", src)
+        self.assertIn("ResetMedia(true)", src)
+
+
+class EntryValidityTests(unittest.TestCase):
+    """B2: validity is honestly derived, defined, and ranged."""
+
+    def test_cap_validity_follows_stepping(self):
+        src = probe_src()
+        cap = src[src.index('std::printf("CAP'):src.index('if (!stepping) return 6;')]
+        self.assertIn('detector_valid_over_full_range\\":%s', cap)
+        self.assertIn('stepping ? "true" : "false"', cap)
+
+    def test_run_carries_derived_validity_flags(self):
+        src = probe_src()
+        run = src[src.index('regs("RUN"'):]
+        self.assertIn('detector_valid_over_full_range\\":%s', run)
+        self.assertIn('table_complete\\":%s', run)
+        self.assertIn('observation_valid ? "true" : "false"', run)
+        self.assertIn("observation_valid = stepping", src)
+
+    def test_no_hardcoded_true_validity_flag(self):
+        self.assertNotIn('detector_valid_over_full_range\\":true', probe_src())
+        self.assertNotIn('table_complete\\":true', probe_src())
+
+    def test_detection_range_documented(self):
+        src = probe_src()
+        for token in ("[$3000, $E000)", "$E000 + 3k", "NOT game-boot completion",
+                      "UNOBSERVABLE, never zero", "MUST NOT be conflated"):
+            self.assertIn(token, src, f"validity documentation token missing: {token}")
+
+    def test_new_validity_flags_are_commercial_clean(self):
+        run = agg_run()
+        run["detector_valid_over_full_range"] = True
+        run["table_complete"] = True
+        records = {"CAP": [], "HIT": [], "PHASE": [], "RUN": [run],
+                   "APICALL": agg_calls()}
+        assert_commercial_clean(records)  # must not raise
+
+
+class ConsumerAdditiveTests(unittest.TestCase):
+    """Agent-B-equivalent consumer check (minimal): existing classify funcs
+    still parse records carrying the new additive validity fields."""
+
+    def _with_new_fields(self, rows, runs):
+        rows = [dict(r, detector_valid_over_full_range=True,
+                     table_complete=True) for r in rows]
+        runs = [dict(r, detector_valid_over_full_range=True,
+                     table_complete=True) for r in runs]
+        return rows, runs
+
+    def test_classify_apicall_ignores_new_fields(self):
+        base = call()
+        self.assertEqual(classify_apicall(base, stub_addr=0xE245), "JSR")
+        extra = dict(base, detector_valid_over_full_range=True, table_complete=True,
+                     apicall_coverage="complete", seq=0, record_index=0, capacity=8)
+        self.assertEqual(classify_apicall(extra, stub_addr=0xE245), "JSR")
+
+    def test_jsr_confirmed_ignores_new_fields(self):
+        base = call()
+        self.assertTrue(jsr_confirmed(base))
+        extra = dict(base, detector_valid_over_full_range=True, table_complete=True)
+        self.assertTrue(jsr_confirmed(extra))
+
+    def test_classify_commercial_ignores_new_run_fields(self):
+        apis = [dict(call(), cycle="cold"), dict(call(), cycle="warm")]
+        runs = [{"cycle": c, "reason": "api_unimplemented", "pc": 0xE245, "x": 2,
+                 "halt_confirmed": True, "step": 100, "apicall_truncated": False}
+                for c in ("cold", "warm")]
+        plain = {"APICALL": apis, "RUN": runs}
+        verdict, _ = classify_commercial(plain, 0xE245)
+        self.assertEqual(verdict, "API_ENTRY_CONFIRMED")
+        apis2, runs2 = self._with_new_fields(apis, runs)
+        verdict2, _ = classify_commercial({"APICALL": apis2, "RUN": runs2}, 0xE245)
+        self.assertEqual(verdict2, verdict)
+
+    def test_truncated_still_incomplete_with_new_fields(self):
+        rec = records([call()], [call()], truncated=True)
+        apis2, runs2 = self._with_new_fields(rec["APICALL"], rec["RUN"])
+        verdict, _ = classify_commercial({"APICALL": apis2, "RUN": runs2}, 0xE245)
+        self.assertEqual(verdict, "INCOMPLETE")
+
+
 if __name__ == "__main__":
     unittest.main()

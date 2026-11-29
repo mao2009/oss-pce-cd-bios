@@ -79,6 +79,7 @@ INTEGRATION_SHARDS = {
         "test_g5_satclr_36",
         "test_geargrafx_frame_tracer_synthetic_cd",
         "test_irq_366_entry_execbp",
+        "test_producer_boundary_realcore",
     ],
     "rc-3": [
         # Pinned trio (test_844_crshadow_connection.py SourcePinTests):
