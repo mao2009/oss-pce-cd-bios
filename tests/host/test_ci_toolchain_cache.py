@@ -142,6 +142,22 @@ def check_input_only_cache(step, workflow="<doc>", job="<job>"):
             f"never skip verification/builds)")
 
 
+def check_setup_unconditional(step, workflow="<doc>", job="<job>"):
+    """The `make setup` build step must run unconditionally (no `if:`).
+
+    The real setup-skip violation lives here, not on the cache step: a
+    cache-hit-gated (or `if: false`) condition on this step would skip
+    checksum verification and source rebuilds on a cache hit. Any
+    present `if:` key — string condition or YAML boolean — is rejected.
+    """
+    where = f"{workflow}/{job}"
+    if "if" in step:
+        raise AssertionError(
+            f"{where}: make setup must run unconditionally (no `if:`; "
+            f"a cache hit must never skip verification/builds; "
+            f"found if={step.get('if')!r})")
+
+
 def check_setup_job_wiring(doc, job, workflow="<doc>"):
     """One input-cache step (uses-only) strictly before `run: make setup`."""
     where = f"{workflow}/{job}"
@@ -154,6 +170,8 @@ def check_setup_job_wiring(doc, job, workflow="<doc>"):
               if step.get("run") == "make setup"]
     if not setups:
         raise AssertionError(f"{where}: no `run: make setup` step")
+    for setup in setups:
+        check_setup_unconditional(setup, workflow, job)
     if order.index(id(caches[0])) > order.index(id(setups[0])):
         raise AssertionError(f"{where}: cache must restore before setup")
     check_input_only_cache(caches[0], workflow, job)
@@ -270,13 +288,36 @@ class ToolchainCacheMutationTests(unittest.TestCase):
         with self.assertRaises(AssertionError):
             check_input_only_cache(cache)
 
+    def test_setup_if_false_is_rejected(self):
+        doc, job = self._doc()
+        mutated = copy.deepcopy(doc)
+        setup = next(step for step in mutated["jobs"][job]["steps"]
+                       if step.get("run") == "make setup")
+        setup["if"] = False
+        with self.assertRaises(AssertionError):
+            check_setup_job_wiring(mutated, job)
+
     def test_cache_hit_gated_setup_is_rejected(self):
         doc, job = self._doc()
         mutated = copy.deepcopy(doc)
-        cache = cache_steps(mutated, job)[0]
-        cache["if"] = "steps.cache.outputs.cache-hit != 'true'"
+        setup = next(step for step in mutated["jobs"][job]["steps"]
+                       if step.get("run") == "make setup")
+        setup["if"] = "steps.cache.outputs.cache-hit != 'true'"
         with self.assertRaises(AssertionError):
-            check_input_only_cache(cache)
+            check_setup_job_wiring(mutated, job)
+
+    def test_deleted_setup_is_rejected(self):
+        doc, job = self._doc()
+        mutated = copy.deepcopy(doc)
+        mutated["jobs"][job]["steps"] = [
+            step for step in mutated["jobs"][job]["steps"]
+            if step.get("run") != "make setup"]
+        with self.assertRaises(AssertionError):
+            check_setup_job_wiring(mutated, job)
+
+    def test_healthy_setup_stays_green(self):
+        doc, job = self._doc()
+        check_setup_job_wiring(doc, job)
 
     def test_reordered_cache_after_setup_is_rejected(self):
         doc, job = self._doc()
