@@ -15,9 +15,47 @@
 // register edits, no IRQ inject, no extra steps and no event-time change.
 // Commercial output stays structural (integer fields only, no RAM dumps).
 //
+// Event-loss contract (Issue #635 follow-up: cap-64 cause/scope + bounded fix).
+// Cause/scope (confirmed): max_apicalls (argv[6], 1..64, default 8) bounds how
+// many WRAM->BIOS transfers are *recorded* per cold/warm cycle. The probe keeps
+// only the first-N transfers as APICALL records; over-cap transfers are dropped
+// and counted (RUN apicall_dropped, apicall_truncated true iff dropped>0). The
+// record rate is therefore at most 64 APICALL records per cycle by design, and
+// the cap is per-cycle (counters reset in run_once for cold, then warm).
+// Bounded fix (this file): the record cap is kept (no unbounded buffering),
+// but every transfer is still *aggregated* in fixed memory so no event is
+// silently lost:
+// - Per-cycle totals: apicall_total (all transfers), apicall_table_total /
+//   apicall_nontable_total (independent TABLE/non-TABLE counters), and a fixed
+//   81-entry per-slot TABLE histogram (apicall_table_hist). Fixed memory
+//   (~81 longs + a few counters, reset per cycle); no per-event allocation.
+// - Windowed sequence numbers: each APICALL record carries seq (global 0-based
+//   ordinal of the transfer within its cycle) and record_index (0-based index
+//   among recorded records; equals seq under first-N retention).
+// - Explicit valid-range record: RUN apicall_valid_start/apicall_valid_end
+//   (half-open [start,end) over seq space) + apicall_recorded + apicall_capacity
+//   describe exactly which seq window was persisted.
+// - Distinct drop vs stop reasons: RUN reason/halt_confirmed still describe why
+//   the *run* stopped (halt name/budget); RUN apicall_coverage describes the
+//   *trace* ("complete" vs "dropped-capacity") so a halted run with a
+//   truncated trace is never mistaken for full coverage. Legacy
+//   apicall_truncated/apicall_dropped are preserved unchanged (additive schema).
+//   Invariants: truncated == (dropped>0) == (total>recorded);
+//   valid_end-valid_start == recorded; table+nontable == total;
+//   sum(hist) == table_total.
+// - No silent truncation: any dropped>0 forces truncated=true and
+//   coverage="dropped-capacity".
+// Full per-event persistence beyond the cap (e.g. size-capped streaming JSONL
+// to a caller-specified outside-repo file with checkpoint/rotation) is
+// deliberately NOT added here: it would widen the commercial output boundary
+// (new path validation surface) for no additional safety. The aggregation
+// above guarantees full-range TABLE-event counts + drop detection, which is the
+// required minimum.
+//
 // Output contract (commercial fail-closed at the C++ boundary):
 // - APICALL: structural values only (addresses, slot, SP delta, entry regs,
-//   MPR, IDR/IRR, return booleans, optional VDC ints). No guest RAM bytes in either mode.
+//   MPR, IDR/IRR, return booleans, seq/record_index/capacity ints, optional VDC
+//   ints). No guest RAM bytes in either mode.
 // - RUN/HIT dumps (result_hex/buffer_hex/buffer_head_hex): SYNTHETIC mode only.
 //   COMMERCIAL mode generates no RAM dumps at all (no hex() calls), so nothing
 //   can leak via stdout/logs even before Python filtering.
@@ -57,7 +95,9 @@ int main(int argc, char** argv) {
     // payload->BIOS transfers are recorded; the watch location, halt logic,
     // commercial output gating, and every other default are unchanged.
     // Unbounded capture stays prohibited: over-capacity transfers are dropped
-    // and counted (apicall_dropped), never buffered.
+    // and counted (apicall_dropped), never buffered. Independent of the cap,
+    // fixed-memory aggregate counters (total, table/non-table, 81-slot hist)
+    // account for the full range every cycle.
     // vdc_snapshot is an optional non-invasive VDC observation flag (default 0,
     // allowed 0..1). When 1, each APICALL record additionally carries
     // vdc_ar/vdc_cr/vdc_rcr/vdc_sr read via GetState() pointers only (no MMIO,
@@ -93,7 +133,10 @@ int main(int argc, char** argv) {
     std::string disc = argv[2];
     bool have_disc = disc != "-";
     long max_steps = std::atol(argv[4]);
-    if (max_steps < 1 || max_steps > 200000000L) return 2;
+    // Bounded budget ceiling: 2e9 steps keeps every invocation finite while
+    // permitting extended genuine-BIOS observation (320M/640M/1280M). The
+    // caller timeout remains the operative bound; emulation cost is linear.
+    if (max_steps < 1 || max_steps > 2000000000L) return 2;
     std::map<std::string, unsigned> labels;
     {
         std::ifstream file(argv[3]);
@@ -170,9 +213,14 @@ int main(int argc, char** argv) {
         long step = 0;
         unsigned prev_pc = cpu->PC->GetValue();
         unsigned prev_sp = cpu->S->GetValue() & 0xFF;
-        int api_calls = 0;
-        bool api_truncated = false;
-        long api_dropped = 0;
+        int api_calls = 0;            // recorded APICALL records this cycle (<= max_apicalls)
+        bool api_truncated = false;     // legacy: true iff api_dropped > 0
+        long api_dropped = 0;           // legacy: over-cap transfers dropped (never buffered)
+        // Bounded full-range aggregation (fixed memory, independent of the cap):
+        long api_total = 0;             // ALL WRAM->BIOS transfers observed this cycle
+        long api_table_total = 0;       // in-table subset
+        long api_nontable_total = 0;    // non-table subset
+        long api_slot_hist[81] = {};    // per-slot TABLE counts, slot = (pc-$E000)/3
         auto halt_name = [&](unsigned pc) -> const char* {
             for (const auto& name : halts)
                 if (pc == labels[name]) return name.c_str();
@@ -185,12 +233,16 @@ int main(int argc, char** argv) {
             if (step > 0 &&
                 prev_pc >= kPayloadLo && prev_pc < kPayloadHi &&
                 pc >= kTableBase) {
+                // Aggregate first: covers the full range even when recording drops.
+                bool in_table_evt = (pc >= kTableBase && pc < kTableEnd && (pc - kTableBase) % 3 == 0);
+                unsigned evt_slot = in_table_evt ? (pc - kTableBase) / 3 : 0;
+                long evt_seq = api_total;
+                api_total++;
+                if (in_table_evt) { api_table_total++; api_slot_hist[evt_slot]++; }
+                else { api_nontable_total++; }
                 if ((unsigned)api_calls >= max_apicalls) { api_truncated = true; api_dropped++; }
-                else { api_calls++;
-                unsigned slot = 0; bool in_table = false;
-                if (pc >= kTableBase && pc < kTableEnd && (pc - kTableBase) % 3 == 0) {
-                    in_table = true; slot = (pc - kTableBase) / 3;
-                }
+                else { int record_index = api_calls; api_calls++;
+                unsigned slot = evt_slot; bool in_table = in_table_evt;
                 unsigned sdelta = (prev_sp + 256 - cur_sp) & 0xFF;
                 // Return validation internally (no stack bytes / addresses emitted).
                 // Stack page is logical $2100 via MPR1; MPR1 must be WRAM bank $F8.
@@ -206,11 +258,13 @@ int main(int argc, char** argv) {
                 }
                 const char* ret_json = stack_check[0] == 'M' && std::strcmp(stack_check, "MATCH") == 0 ? "true" :
                     std::strcmp(stack_check, "MISMATCH") == 0 ? "false" : "null";
-                std::printf("APICALL {\"cycle\":\"%s\",\"step\":%ld,\"caller_pc\":%u,\"entry_pc\":%u,"
+                std::printf("APICALL {\"cycle\":\"%s\",\"step\":%ld,\"seq\":%ld,\"record_index\":%d,\"capacity\":%u,"
+                            "\"caller_pc\":%u,\"entry_pc\":%u,"
                             "\"in_table\":%s,\"slot\":%u,\"sp_before\":%u,\"sp_after\":%u,\"sp_delta\":%u,"
                             "\"caller_a\":%u,\"caller_x\":%u,\"caller_y\":%u,\"caller_p\":%u,"
                             "\"stack_check\":\"%s\",\"return_matches_caller\":%s,\"idr\":%u,\"irr\":%u,\"mpr\":[",
-                            cycle, step, prev_pc, pc, in_table ? "true" : "false", slot,
+                            cycle, step, evt_seq, record_index, max_apicalls,
+                            prev_pc, pc, in_table ? "true" : "false", slot,
                             prev_sp, cur_sp, sdelta,
                             cpu->A->GetValue(), cpu->X->GetValue(), cpu->Y->GetValue(), cpu->P->GetValue(),
                             stack_check, ret_json, (unsigned)*cpu->IDR, (unsigned)*cpu->IRR);
@@ -262,8 +316,16 @@ int main(int argc, char** argv) {
             }
         }
         regs("RUN", reason.c_str(), step);
-        std::printf(",\"reason\":\"%s\",\"halt_confirmed\":%s,\"halted_after_step\":%ld,\"halt_confirmation_steps\":%ld,\"halt_confirmation_required\":%ld,\"apicall_truncated\":%s,\"apicall_dropped\":%ld",
-                    reason.c_str(), halt_confirmed ? "true" : "false", arrival, confirmed_steps, kHaltConfirmSteps, api_truncated ? "true" : "false", api_dropped);
+        std::printf(",\"reason\":\"%s\",\"halt_confirmed\":%s,\"halted_after_step\":%ld,\"halt_confirmation_steps\":%ld,\"halt_confirmation_required\":%ld,\"apicall_truncated\":%s,\"apicall_dropped\":%ld,"
+                    "\"apicall_total\":%ld,\"apicall_recorded\":%d,\"apicall_capacity\":%u,\"apicall_table_total\":%ld,\"apicall_nontable_total\":%ld,"
+                    "\"apicall_valid_start\":0,\"apicall_valid_end\":%d,\"apicall_coverage\":\"%s\"",
+                    reason.c_str(), halt_confirmed ? "true" : "false", arrival, confirmed_steps, kHaltConfirmSteps, api_truncated ? "true" : "false", api_dropped,
+                    api_total, api_calls, max_apicalls, api_table_total, api_nontable_total,
+                    api_calls, api_truncated ? "dropped-capacity" : "complete");
+        // Fixed 81-slot TABLE histogram (bounded, structural ints only).
+        std::printf(",\"apicall_table_hist\":[");
+        for (int i = 0; i < 81; i++) std::printf("%s%ld", i ? "," : "", api_slot_hist[i]);
+        std::printf("]");
         if (!commercial) { hex("result_hex", kResultOffset, 32); hex("buffer_hex", kBufferOffset, kBufferBytes); }
         std::printf("}\n");
     };

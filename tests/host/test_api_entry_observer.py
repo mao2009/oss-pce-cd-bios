@@ -758,5 +758,282 @@ class NoneEntryClassificationTests(unittest.TestCase):
                 self.assertIn(classify(call_row, 0xE245), ("OTHER_DIRECT", "IRQ"))
 
 
+def probe_src():
+    return (ROOT / "tests" / "integration" / "geargrafx_api_entry_probe.cpp").read_text()
+
+
+def run_once_body(src):
+    """Per-cycle probe body: counters must reset here (cold, then warm)."""
+    return src[src.index("auto run_once"):src.index("run_once(false)")]
+
+
+class Cap64CauseScopeTests(unittest.TestCase):
+    """Agent A: confirm the cap-64 cause/scope in the probe source.
+
+    Cause: max_apicalls (argv[6], 1..64, default 8) bounds recorded APICALL
+    records. Scope: per-cycle, first-N only, rest dropped+counted, RUN flags.
+    """
+    def test_cap_range_is_1_to_64(self):
+        src = probe_src()
+        self.assertIn("capval < 1 || capval > 64", src)
+        self.assertIn("unsigned max_apicalls = 8", src)
+
+    def test_cap_counters_reset_per_cycle(self):
+        # Counters live inside run_once (re-initialized for cold, then warm),
+        # never carried across cycles.
+        body = run_once_body(probe_src())
+        for marker in ("int api_calls = 0", "long api_total = 0",
+                       "long api_table_total = 0", "long api_nontable_total = 0",
+                       "api_slot_hist[81]"):
+            self.assertIn(marker, body)
+        src = probe_src()
+        self.assertIn("run_once(false)", src)
+        self.assertIn("run_once(true)", src)
+
+    def test_first_n_only_rest_dropped_and_counted(self):
+        body = run_once_body(probe_src())
+        self.assertIn(">= max_apicalls", body)
+        self.assertIn("api_truncated = true", body)
+        self.assertIn("api_dropped++", body)
+        # The only APICALL emission sits inside the capped (else) branch.
+        self.assertLess(body.index(">= max_apicalls"), body.index('printf("APICALL'))
+
+    def test_run_carries_legacy_truncated_dropped(self):
+        # C++ printf escapes quotes, so match the bare key names.
+        src = probe_src()
+        self.assertIn("apicall_truncated", src)
+        self.assertIn("apicall_dropped", src)
+
+    def test_record_rate_bounded_at_64_per_cycle(self):
+        # Baseline: at most 64 APICALL records per cycle (cap range max).
+        src = probe_src()
+        self.assertIn("capval > 64", src)
+        self.assertIn("apicall_capacity", src)
+
+
+def agg_run(cycle="cold", total=1, recorded=1, capacity=8, slot_counts=None,
+            nontable=0, truncated=False, coverage="complete",
+            reason="api_unimplemented", dropped=None):
+    """Synthetic RUN row carrying the bounded aggregation contract (no ./rom/)."""
+    if slot_counts is None:
+        slot_counts = {2: 1} if total else {}
+    hist = [0] * 81
+    for slot, count in slot_counts.items():
+        hist[slot] = count
+    if dropped is None:
+        dropped = total - recorded
+    return {"cycle": cycle, "reason": reason, "pc": 0xE245, "x": 2,
+            "halt_confirmed": True, "step": 100,
+            "apicall_truncated": truncated, "apicall_dropped": dropped,
+            "apicall_total": total, "apicall_recorded": recorded,
+            "apicall_capacity": capacity,
+            "apicall_table_total": sum(slot_counts.values()),
+            "apicall_nontable_total": nontable,
+            "apicall_valid_start": 0, "apicall_valid_end": recorded,
+            "apicall_coverage": coverage,
+            "apicall_table_hist": hist}
+
+
+def agg_calls(cycle="cold", recorded=1, capacity=8):
+    """Synthetic first-N APICALL window: seq == record_index, seq in [0, recorded)."""
+    return [{"cycle": cycle, "seq": i, "record_index": i, "capacity": capacity,
+             "in_table": True, "slot": 2, "sp_delta": 2, "entry_pc": 0xE006,
+             "caller_pc": 0x3006, "stack_check": "MATCH",
+             "return_matches_caller": True, "mpr": [255, 0xF8, 128, 129, 130, 131, 132, 0]}
+            for i in range(recorded)]
+
+
+def check_aggregation_invariants(run, calls):
+    """Validate the bounded full-range aggregation contract for one cycle.
+
+    run: one RUN dict; calls: APICALL dicts filtered to run['cycle'].
+    Raises ValueError on any violation: silent truncation, seq-window
+    mismatch, histogram mismatch, non-structural values, or coverage
+    confused with the run stop reason.
+    """
+    for key in ("apicall_total", "apicall_recorded", "apicall_capacity",
+                "apicall_table_total", "apicall_nontable_total",
+                "apicall_valid_start", "apicall_valid_end", "apicall_dropped"):
+        value = run.get(key)
+        if type(value) is not int or value < 0:
+            raise ValueError(f"{key} must be a non-negative int, got {value!r}")
+    if type(run.get("apicall_truncated")) is not bool:
+        raise ValueError("apicall_truncated must be a bool")
+    if not 1 <= run["apicall_capacity"] <= 64:
+        raise ValueError("apicall_capacity must be in 1..64")
+    total, recorded = run["apicall_total"], run["apicall_recorded"]
+    dropped, truncated = run["apicall_dropped"], run["apicall_truncated"]
+    # Never silent: truncated iff dropped>0 iff total>recorded.
+    if truncated != (dropped > 0):
+        raise ValueError("apicall_truncated must be true iff apicall_dropped>0")
+    if total != recorded + dropped:
+        raise ValueError("apicall_total must equal recorded+dropped")
+    if recorded > run["apicall_capacity"]:
+        raise ValueError("apicall_recorded must not exceed apicall_capacity")
+    # Explicit valid-range record: half-open [start,end) over seq space.
+    start, end = run["apicall_valid_start"], run["apicall_valid_end"]
+    if not (start == 0 and end - start == recorded):
+        raise ValueError("valid range must be [0, recorded) under first-N retention")
+    # Distinct drop vs stop reasons: coverage is trace-only, never a halt name.
+    coverage = run.get("apicall_coverage")
+    if coverage not in ("complete", "dropped-capacity"):
+        raise ValueError(f"apicall_coverage must be complete/dropped-capacity, got {coverage!r}")
+    if coverage != ("dropped-capacity" if truncated else "complete"):
+        raise ValueError("apicall_coverage must agree with apicall_truncated")
+    if coverage == run.get("reason"):
+        raise ValueError("apicall_coverage must be distinct from the run stop reason")
+    # Full-range TABLE aggregation: split counters + fixed 81-slot histogram.
+    if run["apicall_table_total"] + run["apicall_nontable_total"] != total:
+        raise ValueError("table+nontable must equal total")
+    hist = run.get("apicall_table_hist")
+    if type(hist) is not list or len(hist) != 81:
+        raise ValueError("apicall_table_hist must be a list of 81 slot counts")
+    if any(type(v) is not int or v < 0 for v in hist):
+        raise ValueError("apicall_table_hist must hold non-negative ints only")
+    if sum(hist) != run["apicall_table_total"]:
+        raise ValueError("histogram sum must equal apicall_table_total")
+    # Windowed sequence numbers: exactly the valid range, in order.
+    if len(calls) != recorded:
+        raise ValueError("recorded APICALL count must equal apicall_recorded")
+    seqs = []
+    for row in calls:
+        for key in ("seq", "record_index", "capacity"):
+            if type(row.get(key)) is not int or row[key] < 0:
+                raise ValueError(f"APICALL {key} must be a non-negative int")
+        if row["capacity"] != run["apicall_capacity"]:
+            raise ValueError("APICALL capacity must match RUN capacity")
+        if row["seq"] != row["record_index"]:
+            raise ValueError("first-N window requires seq == record_index")
+        seqs.append(row["seq"])
+    if seqs != list(range(start, end)):
+        raise ValueError("APICALL seq must cover exactly [valid_start, valid_end)")
+
+
+class BoundedAggregationContractTests(unittest.TestCase):
+    """Agent A: streaming/bounded extension without unbounded memory."""
+    def test_run_carries_full_range_totals(self):
+        src = probe_src()
+        for key in ("apicall_total", "apicall_table_total",
+                    "apicall_nontable_total", "apicall_recorded"):
+            self.assertIn(key, src)
+
+    def test_run_carries_explicit_valid_range_record(self):
+        src = probe_src()
+        for key in ("apicall_valid_start", "apicall_valid_end",
+                    "apicall_capacity", "apicall_coverage"):
+            self.assertIn(key, src)
+
+    def test_run_carries_fixed_slot_histogram(self):
+        src = probe_src()
+        self.assertIn("apicall_table_hist", src)
+        self.assertIn("api_slot_hist[81]", src)
+
+    def test_apicall_carries_windowed_seq(self):
+        start = probe_src().index('std::printf("APICALL')
+        block = probe_src()[start:start + 2500]
+        for key in ("seq", "record_index", "capacity"):
+            self.assertIn(key, block)
+
+    def test_no_unbounded_event_buffer_in_cycle(self):
+        # Fixed memory only: the per-cycle body must not grow a container or
+        # heap-allocate per event (aggregation counters + 81-slot array only).
+        body = run_once_body(probe_src())
+        for forbidden in ("push_back", "emplace", "new ", "malloc", "calloc", "realloc"):
+            self.assertNotIn(forbidden, body)
+
+    def test_new_fields_are_commercial_clean(self):
+        # New RUN/APICALL keys are structural (no _hex, no stack bytes) and
+        # pass the fail-closed commercial audit.
+        run = agg_run()
+        calls = agg_calls()
+        records = {"CAP": [], "HIT": [], "PHASE": [], "RUN": [run], "APICALL": calls}
+        assert_commercial_clean(records)  # must not raise
+        for key in list(run) + list(calls[0]):
+            self.assertFalse(key.endswith("_hex"), key)
+            self.assertNotIn(key, ("stack_b0", "stack_b1", "stack_word"))
+
+    def test_new_fields_do_not_emit_guest_bytes(self):
+        src = probe_src()
+        start = src.index('std::printf("APICALL')
+        block = src[start:src.index("for (int i = 0; i < 8", start)]
+        for forbidden in ("buffer_hex", "result_hex", "buffer_head_hex", "hex(",
+                          "stack_b0", "stack_b1", "stack_word"):
+            self.assertNotIn(forbidden, block)
+
+    def test_invariants_complete_cycle(self):
+        check_aggregation_invariants(agg_run(), agg_calls())
+
+    def test_invariants_truncated_cycle(self):
+        # Cap-64 window: 70 transfers, first 64 recorded, 6 dropped+counted.
+        slot_counts = {2: 60, 3: 4}
+        run = agg_run(total=70, recorded=64, capacity=64, slot_counts=slot_counts,
+                      nontable=6, truncated=True, coverage="dropped-capacity")
+        check_aggregation_invariants(run, agg_calls(recorded=64, capacity=64))
+
+    def test_invariants_reject_silent_truncation(self):
+        run = agg_run(total=70, recorded=64, capacity=64, truncated=False,
+                      coverage="complete")
+        with self.assertRaises(ValueError):
+            check_aggregation_invariants(run, agg_calls(recorded=64, capacity=64))
+
+    def test_invariants_reject_total_mismatch(self):
+        run = agg_run(total=70, recorded=64, capacity=64, truncated=True,
+                      coverage="dropped-capacity", dropped=5)
+        with self.assertRaises(ValueError):
+            check_aggregation_invariants(run, agg_calls(recorded=64, capacity=64))
+
+    def test_invariants_reject_coverage_mismatch(self):
+        run = agg_run(total=70, recorded=64, capacity=64, truncated=True,
+                      coverage="complete")
+        with self.assertRaises(ValueError):
+            check_aggregation_invariants(run, agg_calls(recorded=64, capacity=64))
+
+    def test_invariants_reject_hist_mismatch(self):
+        run = agg_run()
+        run["apicall_table_hist"][2] = 0  # sum(hist)=0 != table_total=1
+        with self.assertRaises(ValueError):
+            check_aggregation_invariants(run, agg_calls())
+
+    def test_invariants_reject_seq_gap(self):
+        calls = agg_calls()
+        calls[0]["seq"] = 5  # outside the valid window [0, 1)
+        with self.assertRaises(ValueError):
+            check_aggregation_invariants(agg_run(), calls)
+
+    def test_invariants_reject_coverage_matching_stop_reason(self):
+        run = agg_run()
+        run["apicall_coverage"] = "complete"
+        run["reason"] = "complete"  # degenerate: coverage must never equal reason
+        with self.assertRaises(ValueError):
+            check_aggregation_invariants(run, agg_calls())
+
+    def test_coverage_values_distinct_from_stop_reasons(self):
+        run = agg_run(reason="budget")
+        self.assertIn(run["reason"], ("budget", "api_unimplemented"))
+        self.assertIn(run["apicall_coverage"], ("complete", "dropped-capacity"))
+        self.assertNotEqual(run["apicall_coverage"], run["reason"])
+
+
+class ProbeBudgetCeilingTests(unittest.TestCase):
+    """Budget ceiling is bounded (2e9) in both probes: extended genuine
+    observation (320M/640M/1280M) is accepted, unbounded budgets refused."""
+
+    PROBES = ("geargrafx_api_entry_probe.cpp", "geargrafx_table_entry_probe.cpp")
+
+    def _source(self, name):
+        root = Path(__file__).resolve().parents[2]
+        return (root / "tests" / "integration" / name).read_text()
+
+    def test_both_probes_declare_2e9_ceiling(self):
+        for name in self.PROBES:
+            with self.subTest(probe=name):
+                self.assertIn("max_steps > 2000000000L", self._source(name))
+
+    def test_old_200M_ceiling_gone(self):
+        for name in self.PROBES:
+            with self.subTest(probe=name):
+                self.assertNotIn("max_steps > 200000000L", self._source(name))
+
+
 if __name__ == "__main__":
     unittest.main()
