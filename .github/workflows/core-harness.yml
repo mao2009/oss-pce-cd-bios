@@ -29,11 +29,11 @@ jobs:
           # Input-only cache (Issue #849): only the SHA256-verified source
           # archives are cached; every worker still verifies checksums and
           # rebuilds its toolchain from source via make setup below.
+          key: toolchain-inputs-${{ runner.os }}-${{ hashFiles('tools/dependencies.json', 'tools/setup.py', 'tools/environment.py') }}
           path: |
             /tmp/oss-pce-cd-bios-tools-*/cc65-*.tar.gz
             /tmp/oss-pce-cd-bios-tools-*/geargrafx-*.tar.gz
             /tmp/oss-pce-cd-bios-tools-*/actionlint-*.tar.gz
-          key: toolchain-inputs-${{ runner.os }}-${{ hashFiles('tools/dependencies.json', 'tools/setup.py', 'tools/environment.py') }}
       - name: Prepare existing pinned source toolchain and Geargrafx
         run: make setup
       - name: Build DEV ROM only (no retail or reference BIOS)
@@ -126,11 +126,11 @@ jobs:
           # Input-only cache (Issue #849): only the SHA256-verified source
           # archives are cached; every worker still verifies checksums and
           # rebuilds its toolchain from source via make setup below.
+          key: toolchain-inputs-${{ runner.os }}-${{ hashFiles('tools/dependencies.json', 'tools/setup.py', 'tools/environment.py') }}
           path: |
             /tmp/oss-pce-cd-bios-tools-*/cc65-*.tar.gz
             /tmp/oss-pce-cd-bios-tools-*/geargrafx-*.tar.gz
             /tmp/oss-pce-cd-bios-tools-*/actionlint-*.tar.gz
-          key: toolchain-inputs-${{ runner.os }}-${{ hashFiles('tools/dependencies.json', 'tools/setup.py', 'tools/environment.py') }}
       - name: Prepare existing pinned source toolchain and Geargrafx
         run: make setup
       - name: DEV-only internal boot path, real Geargrafx, cold and warm (Issue #501; not a BIOS path)
@@ -156,11 +156,11 @@ jobs:
           # Input-only cache (Issue #849): only the SHA256-verified source
           # archives are cached; every worker still verifies checksums and
           # rebuilds its toolchain from source via make setup below.
+          key: toolchain-inputs-${{ runner.os }}-${{ hashFiles('tools/dependencies.json', 'tools/setup.py', 'tools/environment.py') }}
           path: |
             /tmp/oss-pce-cd-bios-tools-*/cc65-*.tar.gz
             /tmp/oss-pce-cd-bios-tools-*/geargrafx-*.tar.gz
             /tmp/oss-pce-cd-bios-tools-*/actionlint-*.tar.gz
-          key: toolchain-inputs-${{ runner.os }}-${{ hashFiles('tools/dependencies.json', 'tools/setup.py', 'tools/environment.py') }}
       - name: Prepare existing pinned source toolchain and Geargrafx
         run: make setup
       - name: Experimental DEV-only synthetic boot flow, real Geargrafx (not compatible, no ABI claim)
@@ -186,11 +186,11 @@ jobs:
           # Input-only cache (Issue #849): only the SHA256-verified source
           # archives are cached; every worker still verifies checksums and
           # rebuilds its toolchain from source via make setup below.
+          key: toolchain-inputs-${{ runner.os }}-${{ hashFiles('tools/dependencies.json', 'tools/setup.py', 'tools/environment.py') }}
           path: |
             /tmp/oss-pce-cd-bios-tools-*/cc65-*.tar.gz
             /tmp/oss-pce-cd-bios-tools-*/geargrafx-*.tar.gz
             /tmp/oss-pce-cd-bios-tools-*/actionlint-*.tar.gz
-          key: toolchain-inputs-${{ runner.os }}-${{ hashFiles('tools/dependencies.json', 'tools/setup.py', 'tools/environment.py') }}
       - name: Prepare existing pinned source toolchain and Geargrafx
         run: make setup
       - name: DEV-only IPL boot from RESET, synthetic media, real Geargrafx (not compatible, no ABI claim)
@@ -216,11 +216,11 @@ jobs:
           # Input-only cache (Issue #849): only the SHA256-verified source
           # archives are cached; every worker still verifies checksums and
           # rebuilds its toolchain from source via make setup below.
+          key: toolchain-inputs-${{ runner.os }}-${{ hashFiles('tools/dependencies.json', 'tools/setup.py', 'tools/environment.py') }}
           path: |
             /tmp/oss-pce-cd-bios-tools-*/cc65-*.tar.gz
             /tmp/oss-pce-cd-bios-tools-*/geargrafx-*.tar.gz
             /tmp/oss-pce-cd-bios-tools-*/actionlint-*.tar.gz
-          key: toolchain-inputs-${{ runner.os }}-${{ hashFiles('tools/dependencies.json', 'tools/setup.py', 'tools/environment.py') }}
       - name: Prepare existing pinned source toolchain and Geargrafx
         run: make setup
       - name: Issue #670 MPR bank probe and DEV-only multi-sector IPL loader, synthetic media only
@@ -247,11 +247,11 @@ jobs:
           # Input-only cache (Issue #849): only the SHA256-verified source
           # archives are cached; every worker still verifies checksums and
           # rebuilds its toolchain from source via make setup below.
+          key: toolchain-inputs-${{ runner.os }}-${{ hashFiles('tools/dependencies.json', 'tools/setup.py', 'tools/environment.py') }}
           path: |
             /tmp/oss-pce-cd-bios-tools-*/cc65-*.tar.gz
             /tmp/oss-pce-cd-bios-tools-*/geargrafx-*.tar.gz
             /tmp/oss-pce-cd-bios-tools-*/actionlint-*.tar.gz
-          key: toolchain-inputs-${{ runner.os }}-${{ hashFiles('tools/dependencies.json', 'tools/setup.py', 'tools/environment.py') }}
       - name: Prepare existing pinned source toolchain and Geargrafx
         run: make setup
       - name: DEV 256 KiB BIOS image with the IPL loader via LoadBiosFromBuffer, synthetic media only
@@ -276,11 +276,11 @@ jobs:
           # Input-only cache (Issue #849): only the SHA256-verified source
           # archives are cached; every worker still verifies checksums and
           # rebuilds its toolchain from source via make setup below.
+          key: toolchain-inputs-${{ runner.os }}-${{ hashFiles('tools/dependencies.json', 'tools/setup.py', 'tools/environment.py') }}
           path: |
             /tmp/oss-pce-cd-bios-tools-*/cc65-*.tar.gz
             /tmp/oss-pce-cd-bios-tools-*/geargrafx-*.tar.gz
             /tmp/oss-pce-cd-bios-tools-*/actionlint-*.tar.gz
-          key: toolchain-inputs-${{ runner.os }}-${{ hashFiles('tools/dependencies.json', 'tools/setup.py', 'tools/environment.py') }}
       - name: Prepare existing pinned source toolchain and Geargrafx
         run: make setup
       - name: DEV-only synthetic CUE data-track selection, real Geargrafx (BLOCKED, script exit 3, fails the job; not a BIOS API)

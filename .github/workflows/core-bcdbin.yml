@@ -26,11 +26,11 @@ jobs:
           # Input-only cache (Issue #849): only the SHA256-verified source
           # archives are cached; every worker still verifies checksums and
           # rebuilds its toolchain from source via make setup below.
+          key: toolchain-inputs-${{ runner.os }}-${{ hashFiles('tools/dependencies.json', 'tools/setup.py', 'tools/environment.py') }}
           path: |
             /tmp/oss-pce-cd-bios-tools-*/cc65-*.tar.gz
             /tmp/oss-pce-cd-bios-tools-*/geargrafx-*.tar.gz
             /tmp/oss-pce-cd-bios-tools-*/actionlint-*.tar.gz
-          key: toolchain-inputs-${{ runner.os }}-${{ hashFiles('tools/dependencies.json', 'tools/setup.py', 'tools/environment.py') }}
       - name: Prepare pinned cc65 and Geargrafx from source
         run: make setup
       - name: Real-core ex_bcdbin run (exit code is the job result; BLOCKED=3, failure=1)
