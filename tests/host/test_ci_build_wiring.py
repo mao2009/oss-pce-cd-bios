@@ -53,7 +53,32 @@ key such as `runs: make build` can never satisfy the build gate. Step
 (`if: false`, `if: ${{ false }}`) contributes no setup/build/test lines, so
 a skipped setup or build is RED, never satisfied. A setup/build step with
 `continue-on-error: true` is likewise not a gate (a tolerated failure is
-not a build). Mutation tests below pin each of those RED cases.
+not a build). Shell-level suppression is rejected per the current command
+shapes: a setup/build/gate command line containing `||`, `&&`, or `;` is
+RED (`run: make setup || true` succeeds even when the build fails; no
+healthy setup/build/gate line in the current workflows chains commands).
+The verify-full gate is verified by content, not by step name: every job in
+verify-full's `needs:` must be checked with an exact
+`test "${{ needs.X.result }}" = "success"` line in an enabled,
+non-tolerated, unsuppressed step before setup (a gate whose run body was
+replaced with `true`, given `continue-on-error`, or weakened to
+`!= "failure"` is RED). Toolchain input-cache steps (`actions/cache`,
+Issue #902) are allowed but input-only: every restored path must be a
+SHA256-verified source archive (`*.tar.gz`); a cache restoring `build/`
+products is RED. Mutation tests below pin each of those RED cases.
+
+Complementary coverage (cited, not duplicated):
+- tests/host/test_host_isolation.py pins the same gate substrings on raw
+  text (`_assert_sharded_real_core_gate` asserts every gated
+  `test "${{ needs.X.result }}" = "success"`; `dag_problems` pins the
+  provenance gate and the gate-before-setup/build order), so a deleted
+  gate line is RED there too; those text checks cannot see step-level
+  `continue-on-error` or `|| true` on the gate step, which is why this
+  module re-verifies the gate structurally (mutation proof for both was
+  run during review R3 6102836389).
+- tests/host/test_guard_migration_gate.py pins the full-SHA `uses:` shape
+  for every workflow (including the cache pin); this module therefore
+  checks only the input-only path shape, not the pin.
 """
 import ast
 import re
@@ -303,17 +328,40 @@ def _cmd_present(line, pattern):
     return re.search(r"(?:^|[\s;&|({/])" + pattern, line) is not None
 
 
+# Shell-level failure suppression (R3 6102836389a): `run: make setup ||
+# true` (or `&&`/`;` chaining) succeeds even when the build fails, and the
+# `continue-on-error` screen above cannot see it. Per the current workflow
+# command shapes every setup/build/gate line is a single command containing
+# none of `||`, `&&`, `;` (the one single-pipe `| tee` capture on an
+# integration build/test line runs under `set -euo pipefail`, so a failure
+# still fails the step and stays allowed here). Any of those three tokens on
+# a setup/build/gate command line is therefore RED. This is deliberately
+# not a shell interpreter: evasions outside these tokens are out of scope.
+_SUPPRESSED_TOKENS = ("||", "&&", ";")
+
+
+def _line_suppressed(line):
+    """True when a command line chains past its own failure."""
+    return any(token in line for token in _SUPPRESSED_TOKENS)
+
+
+def _cmd_reliable(line, pattern):
+    """True when `pattern` matches at command position without suppression."""
+    return _cmd_present(line, pattern) and not _line_suppressed(line)
+
+
 def _setup_build_test_ok(steps, build_patterns, test_pat):
     """Setup/build/test contract on structured steps (order + conditions).
 
-    Requires `make setup` at command position in an enabled, reliable
-    step, every build pattern after it in an enabled, reliable step (in
-    order, so a deleted build, a build-before-setup reorder, a skipped
-    (`if: false`) setup/build, or a `continue-on-error` setup/build
-    fails), and a test command at or after the final build line (same-line
-    build+test, e.g. `make dev-ipl-boot-integration` or a self-building
-    script invocation, satisfies `<=`; a test that only precedes the
-    build does not).
+    Requires `make setup` at command position in an enabled, reliable,
+    unsuppressed line, every build pattern after it in an enabled,
+    reliable, unsuppressed line (in order, so a deleted build, a
+    build-before-setup reorder, a skipped (`if: false`) setup/build, a
+    `continue-on-error` setup/build, or a `make setup || true` /
+    `make build || true` shell suppression fails), and a test command at
+    or after the final build line (same-line build+test, e.g.
+    `make dev-ipl-boot-integration` or a self-building script invocation,
+    satisfies `<=`; a test that only precedes the build does not).
     """
     flat = []
     for step in steps:
@@ -324,17 +372,18 @@ def _setup_build_test_ok(steps, build_patterns, test_pat):
             flat.append((line, reliable))
     try:
         setup_idx = next(i for i, (line, reliable) in enumerate(flat)
-                         if reliable and _cmd_present(line, _SETUP_PAT))
+                         if reliable and _cmd_reliable(line, _SETUP_PAT))
     except StopIteration:
         return False
     cursor = setup_idx
     for pattern in build_patterns:
         try:
             cursor = next(i for i in range(cursor + 1, len(flat))
-                          if flat[i][1] and _cmd_present(flat[i][0], pattern))
+                          if flat[i][1]
+                          and _cmd_reliable(flat[i][0], pattern))
         except StopIteration:
             return False
-    return any(_cmd_present(line, test_pat) for line, _ in flat[cursor:])
+    return any(_cmd_reliable(line, test_pat) for line, _ in flat[cursor:])
 
 
 def _verify_full_gate_order_ok(steps):
@@ -343,7 +392,10 @@ def _verify_full_gate_order_ok(steps):
     Structured equivalent of the old raw-text index check: the "sharded
     gates" gate step, then `make setup`, then `make build`, in step order
     (a gate that exists only as a `#` comment is not a step and fails).
-    Setup/build must be enabled and reliable, as in `_setup_build_test_ok`.
+    Setup/build must be enabled, reliable, and unsuppressed, as in
+    `_setup_build_test_ok`. Gate *content* (that the gate really checks
+    every need with failure propagation) is verified separately by
+    `_verify_full_gate_checks_ok`; this function pins only the order.
     """
     live = [step for step in steps if _step_enabled(step)]
     gate_idx = next(
@@ -363,15 +415,88 @@ def _verify_full_gate_order_ok(steps):
         setup_pos = next(
             pos for pos, line, reliable in flat
             if reliable and pos > gate_idx
-            and _cmd_present(line, _SETUP_PAT))
+            and _cmd_reliable(line, _SETUP_PAT))
     except StopIteration:
         return False
     try:
         next(pos for pos, line, reliable in flat
              if reliable and pos > setup_pos
-             and _cmd_present(line, _MAKE_BUILD_PAT))
+             and _cmd_reliable(line, _MAKE_BUILD_PAT))
     except StopIteration:
         return False
+    return True
+
+
+# The gate must really check every need with failure propagation (R3
+# 6102836389b): the operator must be exactly `= "success"` (`!= "failure"`
+# passes on skipped/cancelled, so a weakened comparison is RED), the check
+# lines must sit in enabled, non-tolerated (`continue-on-error`-free),
+# unsuppressed steps strictly before the setup step (a gate whose run body
+# was replaced with `true`, or whose checks moved after setup, covers
+# nothing and is RED). Coverage is fail-closed on the job's own `needs:`:
+# adding a need without gating on it is RED; extra checks are allowed.
+_GATE_CHECK_RE = re.compile(
+    r"^\s*test\s+\"\$\{\{\s*needs\.([\w-]+)\.result\s*\}\}\""
+    r"\s*=\s*\"success\"\s*(?:#.*)?$")
+
+
+def _verify_full_gate_checks_ok(steps, required_needs):
+    """True when every need is gated with `= "success"` before setup."""
+    setup_pos = None
+    flat = []
+    for pos, step in enumerate(steps):
+        if not _step_enabled(step) or step.get("run") is None:
+            continue
+        reliable = _step_build_reliable(step)
+        for line in _code_lines(step["run"]):
+            flat.append((pos, line, reliable))
+            if (setup_pos is None and reliable
+                    and _cmd_reliable(line, _SETUP_PAT)):
+                setup_pos = pos
+    if setup_pos is None:
+        return False
+    checked = set()
+    for pos, line, reliable in flat:
+        if not reliable or pos >= setup_pos:
+            continue
+        match = _GATE_CHECK_RE.match(line)
+        if match and not _line_suppressed(line):
+            checked.add(match.group(1))
+    return set(required_needs) <= checked
+
+
+def _cache_steps_input_only(steps):
+    """True when every `actions/cache` step restores only source inputs.
+
+    Issue #902 fixed shape: the toolchain input cache holds only the
+    SHA256-verified source archives (`*.tar.gz` inputs to tools/setup.py),
+    so a cache hit still verifies checksums and rebuilds from source. A
+    cache step carrying a `run:` body, restoring no path, or restoring any
+    non-archive path (notably a `build/`/evidence product, i.e. shared
+    fixture bytes) is RED; jobs without cache steps pass vacuously.
+    Unconditionally skipped (`if: false`) steps never run and contribute
+    nothing. The full-SHA `uses:` pin is owned by
+    test_guard_migration_gate and is not re-checked here.
+    """
+    live = [step for step in steps if _step_enabled(step)]
+    for step in live:
+        if "actions/cache" not in (step.get("uses") or ""):
+            continue
+        if step.get("run") is not None:
+            return False
+        path = step.get("artifact_path")
+        if not isinstance(path, str) or not path.strip():
+            return False
+        lines = [line.strip() for line in path.splitlines()
+                 if line.strip() and not line.strip().startswith("#")]
+        if not lines:
+            return False
+        for line in lines:
+            if not line.endswith(".tar.gz"):
+                return False
+            if ("build/" in line or line.startswith("intermediate")
+                    or ".intake" in line):
+                return False
     return True
 
 
@@ -584,6 +709,59 @@ class BuildIndependenceTests(unittest.TestCase):
             "verify-full must evaluate sharded gates before make "
             "setup, then make build")
 
+    def test_verify_full_gate_checks_all_needs(self):
+        # Gate content, not just gate order/name: every job in
+        # verify-full's `needs:` must be checked with an exact
+        # `test "${{ needs.X.result }}" = "success"` line in an enabled,
+        # non-tolerated, unsuppressed step before setup (RED cases live in
+        # the content-mutation test below).
+        jobs = _load_jobs(".github/workflows/ci.yml")
+        needs = jobs["verify-full"].get("needs") or []
+        self.assertTrue(needs)
+        steps = _workflow_steps(".github/workflows/ci.yml", "verify-full")
+        self.assertTrue(
+            _verify_full_gate_checks_ok(steps, needs),
+            "verify-full must gate every need with = \"success\" "
+            "before setup")
+
+    def test_toolchain_cache_is_input_only_when_present(self):
+        # Issue #902: the pinned toolchain input cache is allowlisted, but
+        # input-only. Every `actions/cache` step in a worker job must
+        # restore only SHA256-verified source archives (`*.tar.gz`); a
+        # cache restoring `build/`/evidence products (shared fixture bytes)
+        # is RED. Jobs without cache steps pass vacuously, so this tree
+        # (no cache steps) and latest-main (input-cache steps) both pass.
+        for workflow, jobs in WORKER_JOBS.items():
+            for name in jobs:
+                with self.subTest(workflow=workflow, job=name):
+                    self.assertTrue(
+                        _cache_steps_input_only(
+                            _workflow_steps(workflow, name)),
+                        f"{name}: a toolchain cache may only restore "
+                        "source inputs, never built products")
+        healthy = [{
+            "name": "Restore pinned toolchain input cache",
+            "uses": "actions/cache@d4323d4df104b026a6aa633fdb11d772"
+                      "146be0bf",
+            "run": None, "if": None, "continue-on-error": None,
+            "artifact_name": None,
+            "artifact_path": (
+                "/tmp/oss-pce-cd-bios-tools-*/cc65-*.tar.gz\n"
+                "/tmp/oss-pce-cd-bios-tools-*/geargrafx-*.tar.gz\n"
+                "/tmp/oss-pce-cd-bios-tools-*/actionlint-*.tar.gz"),
+        }]
+        self.assertTrue(_cache_steps_input_only(healthy))
+        product = [dict(
+            healthy[0], artifact_path="build/debug")]
+        self.assertFalse(_cache_steps_input_only(product))
+        archive_dir = [dict(
+            healthy[0],
+            artifact_path="/tmp/oss-pce-cd-bios-tools-*/cc65-*.tar\n"
+                            "/tmp/oss-pce-cd-bios-tools-*/bin/")]
+        self.assertFalse(_cache_steps_input_only(archive_dir))
+        mixed_body = [dict(healthy[0], run="make setup")]
+        self.assertFalse(_cache_steps_input_only(mixed_body))
+
     def test_no_shared_build_artifact_is_consumed(self):
         # No worker downloads a prebuilt fixture: every tested byte is
         # built in the job that tests it (plus the independent verify-full
@@ -612,7 +790,8 @@ class BuildIndependenceTests(unittest.TestCase):
         # canonical shape is GREEN (True). Fixtures are parsed with the
         # same PyYAML path as real workflows, so a comment-embedded build,
         # a malformed key, a skipped (`if: false`) or tolerated
-        # (`continue-on-error`) setup/build, and a quoted echo string
+        # (`continue-on-error`) setup/build, a shell-suppressed
+        # (`|| true`, `&&`, `;`) setup/build, and a quoted echo string
         # cannot satisfy the gate.
         build = [_MAKE_BUILD_PAT]
         canon = _steps_from_text(
@@ -686,6 +865,57 @@ class BuildIndependenceTests(unittest.TestCase):
             "    run: python3 tools/ci_sharding.py run-host\n")
         self.assertFalse(_setup_build_test_ok(
             build_tolerated, build, _CI_TEST_PAT))
+        setup_tolerated = _steps_from_text(
+            "steps:\n"
+            "  - name: setup\n"
+            "    continue-on-error: true\n"
+            "    run: make setup\n"
+            "  - name: build\n"
+            "    run: make build\n"
+            "  - name: test\n"
+            "    run: python3 tools/ci_sharding.py run-host\n")
+        self.assertFalse(_setup_build_test_ok(
+            setup_tolerated, build, _CI_TEST_PAT))
+        setup_suppressed = _steps_from_text(
+            "steps:\n"
+            "  - name: setup\n"
+            "    run: make setup || true\n"
+            "  - name: build\n"
+            "    run: make build\n"
+            "  - name: test\n"
+            "    run: python3 tools/ci_sharding.py run-host\n")
+        self.assertFalse(_setup_build_test_ok(
+            setup_suppressed, build, _CI_TEST_PAT))
+        build_suppressed = _steps_from_text(
+            "steps:\n"
+            "  - name: setup\n"
+            "    run: make setup\n"
+            "  - name: build\n"
+            "    run: make build || true\n"
+            "  - name: test\n"
+            "    run: python3 tools/ci_sharding.py run-host\n")
+        self.assertFalse(_setup_build_test_ok(
+            build_suppressed, build, _CI_TEST_PAT))
+        build_chained = _steps_from_text(
+            "steps:\n"
+            "  - name: setup\n"
+            "    run: make setup\n"
+            "  - name: build\n"
+            "    run: make build; true\n"
+            "  - name: test\n"
+            "    run: python3 tools/ci_sharding.py run-host\n")
+        self.assertFalse(_setup_build_test_ok(
+            build_chained, build, _CI_TEST_PAT))
+        build_anded = _steps_from_text(
+            "steps:\n"
+            "  - name: setup\n"
+            "    run: make setup\n"
+            "  - name: build\n"
+            "    run: make build && true\n"
+            "  - name: test\n"
+            "    run: python3 tools/ci_sharding.py run-host\n")
+        self.assertFalse(_setup_build_test_ok(
+            build_anded, build, _CI_TEST_PAT))
         comment_only = _steps_from_text(
             "steps:\n"
             "  - name: setup\n"
@@ -759,6 +989,110 @@ class BuildIndependenceTests(unittest.TestCase):
             "    run: make build\n")
         self.assertTrue(
             _verify_full_gate_order_ok(gate_setup_build))
+
+    def test_verify_full_gate_content_mutations(self):
+        # R3 6102836389b: the gate must REALLY check required needs.result
+        # lines with failure propagation. A gate whose run body was
+        # replaced with `true`, that tolerates failure, that drops a need,
+        # that weakens `=` to `!=`, that suppresses a line, that is skipped,
+        # or whose checks moved after setup is RED; the canonical gate is
+        # GREEN. Fixtures use a two-need job to stay readable; the
+        # all-needs GREEN case runs against the real workflow above.
+        needs = ["scope", "host-tests"]
+        canon = _steps_from_text(
+            "steps:\n"
+            "  - name: Require all sharded gates to succeed\n"
+            "    run: |\n"
+            "      test \"${{ needs.scope.result }}\" = \"success\"\n"
+            "      test \"${{ needs.host-tests.result }}\" = \"success\"\n"
+            "  - name: Prepare pinned tools from source\n"
+            "    run: make setup\n"
+            "  - name: Build original HuCARD fixture\n"
+            "    run: make build\n")
+        self.assertTrue(_verify_full_gate_checks_ok(canon, needs))
+        gate_true = _steps_from_text(
+            "steps:\n"
+            "  - name: Require all sharded gates to succeed\n"
+            "    run: true\n"
+            "  - name: Prepare pinned tools from source\n"
+            "    run: make setup\n"
+            "  - name: Build original HuCARD fixture\n"
+            "    run: make build\n")
+        self.assertFalse(_verify_full_gate_checks_ok(gate_true, needs))
+        gate_tolerated = _steps_from_text(
+            "steps:\n"
+            "  - name: Require all sharded gates to succeed\n"
+            "    continue-on-error: true\n"
+            "    run: |\n"
+            "      test \"${{ needs.scope.result }}\" = \"success\"\n"
+            "      test \"${{ needs.host-tests.result }}\" = "
+            "\"success\"\n"
+            "  - name: Prepare pinned tools from source\n"
+            "    run: make setup\n"
+            "  - name: Build original HuCARD fixture\n"
+            "    run: make build\n")
+        self.assertFalse(
+            _verify_full_gate_checks_ok(gate_tolerated, needs))
+        dropped_need = _steps_from_text(
+            "steps:\n"
+            "  - name: Require all sharded gates to succeed\n"
+            "    run: test \"${{ needs.scope.result }}\" = \"success\"\n"
+            "  - name: Prepare pinned tools from source\n"
+            "    run: make setup\n"
+            "  - name: Build original HuCARD fixture\n"
+            "    run: make build\n")
+        self.assertFalse(
+            _verify_full_gate_checks_ok(dropped_need, needs))
+        weakened = _steps_from_text(
+            "steps:\n"
+            "  - name: Require all sharded gates to succeed\n"
+            "    run: |\n"
+            "      test \"${{ needs.scope.result }}\" != \"failure\"\n"
+            "      test \"${{ needs.host-tests.result }}\" = "
+            "\"success\"\n"
+            "  - name: Prepare pinned tools from source\n"
+            "    run: make setup\n"
+            "  - name: Build original HuCARD fixture\n"
+            "    run: make build\n")
+        self.assertFalse(_verify_full_gate_checks_ok(weakened, needs))
+        suppressed = _steps_from_text(
+            "steps:\n"
+            "  - name: Require all sharded gates to succeed\n"
+            "    run: |\n"
+            "      test \"${{ needs.scope.result }}\" = \"success\" "
+            "|| true\n"
+            "      test \"${{ needs.host-tests.result }}\" = "
+            "\"success\"\n"
+            "  - name: Prepare pinned tools from source\n"
+            "    run: make setup\n"
+            "  - name: Build original HuCARD fixture\n"
+            "    run: make build\n")
+        self.assertFalse(_verify_full_gate_checks_ok(suppressed, needs))
+        gate_skipped = _steps_from_text(
+            "steps:\n"
+            "  - name: Require all sharded gates to succeed\n"
+            "    if: false\n"
+            "    run: |\n"
+            "      test \"${{ needs.scope.result }}\" = \"success\"\n"
+            "      test \"${{ needs.host-tests.result }}\" = \"success\"\n"
+            "  - name: Prepare pinned tools from source\n"
+            "    run: make setup\n"
+            "  - name: Build original HuCARD fixture\n"
+            "    run: make build\n")
+        self.assertFalse(
+            _verify_full_gate_checks_ok(gate_skipped, needs))
+        moved_after_setup = _steps_from_text(
+            "steps:\n"
+            "  - name: Prepare pinned tools from source\n"
+            "    run: make setup\n"
+            "  - name: Require all sharded gates to succeed\n"
+            "    run: |\n"
+            "      test \"${{ needs.scope.result }}\" = \"success\"\n"
+            "      test \"${{ needs.host-tests.result }}\" = \"success\"\n"
+            "  - name: Build original HuCARD fixture\n"
+            "    run: make build\n")
+        self.assertFalse(
+            _verify_full_gate_checks_ok(moved_after_setup, needs))
 
     def test_self_build_grounding_mutations(self):
         # R2-2 mutation guard: the AST call-structure gate accepts the
