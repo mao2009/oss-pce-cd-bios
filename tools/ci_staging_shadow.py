@@ -1,17 +1,20 @@
-"""Shadow-mode CI staging planner (Issue #895, Wave 2 PoC, schema v2).
+"""Shadow-mode CI staging planner (Issue #895, Wave 2 PoC, schema v3).
 
 Read-only helper: given a list of structured change records and a set of
 PR labels, compute the verification plan WITHOUT touching any workflow,
 Required Check, or existing selector behaviour.
 
 Safety contract (mirrors #895 Phase 1 / Agent C contract):
-- Auto level reuses the canonical map (``tools/test_staging_map.json``):
-  exact/exact-list match literally, glob via fnmatch, first match wins,
-  fallback covers everything with L3. Map load failure -> L3.
+- Auto level reuses the canonical map (``tools/test_staging_map.json``).
+  The canonical loader (``test_staging_select.CanonicalJsonMapLoader``)
+  validates the envelope (name/schema_version/base_commit/required_checks/
+  static_units_defined/entries/fallback-last) and every entry; any refusal
+  -> L3. Only validated maps are matched (exact/exact-list literal, glob
+  fnmatch, first match wins, fallback covers everything with L3).
 - Change status is explicit: only ``A``/``M`` records receive the map
   verdict; ``D``/``R``/``T``/``unknown``/missing/malformed records,
-  lexical-unsafe paths, and legacy path-only input (status unverified)
-  all resolve to L3 (fail-closed).
+  lexical-unsafe paths, legacy path-only input (status unverified),
+  and oversized input all resolve to L3 (fail-closed).
 - effective = max(auto_level, label_level); labels can only escalate.
 - L4 (``ci:L4``) is additive-only and never replaces the required level.
 - Unknown ``ci:*`` labels force conservative L3 (fail-closed).
@@ -19,14 +22,18 @@ Safety contract (mirrors #895 Phase 1 / Agent C contract):
 - docs-only fast path is DISABLED: docs-only diffs stay L3 in enforcement.
 - Output is labelled PARTIAL_PLAN; a FULL success always requires L3.
 - Fingerprint preimage is deterministic JSON with typed field boundaries
-  (schema/sha/base/changed/labels/pins); it identifies an advisory plan,
-  never trusted FULL evidence.
+  (schema/sha/base/changed/labels/pins) PLUS the classification outcome
+  (auto/effective levels), the raw record count and cap state, and the map
+  identity (content hash) or map error state. Advisory identity only:
+  different effective plans never share a fingerprint, while ordering and
+  ordinary duplicate invariance hold where semantics are equal.
 
 This module is shadow-only: it never edits workflows, never renames
 checks, never passes a gate. The canonical selector
 (``tools/test_staging_select.py`` + ``tools/test_staging_map.json``)
-remains the source of truth; this planner reuses its classification data
-as an independent, conservative second opinion for shadow-mode wiring.
+remains the source of truth; this planner reuses its validation and
+classification data as an independent, conservative second opinion for
+shadow-mode wiring.
 """
 
 from __future__ import annotations
@@ -39,7 +46,11 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCHEMA = "ci-staging-shadow-plan/2"
+sys.path.insert(0, str(ROOT / "tools"))
+
+import test_staging_select as CANON  # noqa: E402  (canonical validation reuse)
+
+SCHEMA = "ci-staging-shadow-plan/3"
 DEFAULT_MAP = ROOT / "tools" / "test_staging_map.json"
 
 ORDER = {"L0": 0, "L1": 1, "L2": 2, "L3": 3}
@@ -74,50 +85,54 @@ def _max_level(a: str, b: str) -> str:
     return a if ORDER[a] >= ORDER[b] else b
 
 
-def _load_map_entries(map_path: Path | str = DEFAULT_MAP) -> list[dict]:
-    """Load canonical entries in order; raise ValueError when unusable."""
+def _map_identity(raw: bytes | None, error: str | None) -> str:
+    """Content-bound map identity for the fingerprint preimage."""
+    if raw is None:
+        return "missing"
+    digest = hashlib.sha256(raw).hexdigest()[:16]
+    if error is not None:
+        return f"invalid:{digest}"
+    return f"valid:{digest}"
+
+
+class MapMissingError(ValueError):
+    """The map file cannot be read (missing/unreadable)."""
+
+
+class MapInvalidError(ValueError):
+    """The map was refused by canonical validation."""
+
+
+def _load_map_entries(map_path: Path | str = DEFAULT_MAP) -> tuple[list[dict], str, str | None]:
+    """Validate via the canonical loader; return (entries, map_id, error).
+
+    Raises MapMissingError when unreadable, MapInvalidError when the
+    canonical selector would refuse the map. Never accepts a map the
+    canonical selector would reject.
+    """
     try:
-        raw = Path(map_path).read_text(encoding="utf-8")
-        data = json.loads(raw)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise ValueError(f"canonical map unreadable ({exc})") from exc
-    entries = data.get("entries") if isinstance(data, dict) else None
-    if not isinstance(entries, list) or not entries:
-        raise ValueError("canonical map has no entries")
-    checked = []
-    for index, entry in enumerate(entries):
-        if not isinstance(entry, dict):
-            raise ValueError(f"canonical entry #{index} is not an object")
-        for key in ("id", "match_type", "match", "level"):
-            if key not in entry:
-                raise ValueError(f"canonical entry #{index} lacks {key!r}")
-        if entry["match_type"] not in ("exact", "exact-list", "glob"):
-            raise ValueError(
-                f"canonical entry #{index} has unknown match_type "
-                f"{entry['match_type']!r}"
-            )
-        if entry["level"] not in ORDER and entry["level"] != "L4":
-            raise ValueError(
-                f"canonical entry #{index} has unknown level {entry['level']!r}"
-            )
-        match = entry["match"]
-        if entry["match_type"] == "exact" and not isinstance(match, str):
-            raise ValueError(f"canonical entry #{index} exact needs a string")
-        if entry["match_type"] == "exact-list" and (
-            not isinstance(match, list) or not all(isinstance(m, str) for m in match)
-        ):
-            raise ValueError(f"canonical entry #{index} exact-list needs strings")
-        if entry["match_type"] == "glob" and not (
-            isinstance(match, str)
-            or (isinstance(match, list) and all(isinstance(m, str) for m in match))
-        ):
-            raise ValueError(f"canonical entry #{index} glob needs a string list")
-        checked.append(entry)
-    return checked
+        raw = Path(map_path).read_bytes()
+    except OSError as exc:
+        raise MapMissingError(f"canonical map unreadable ({exc})") from exc
+    try:
+        CANON.CanonicalJsonMapLoader().load(str(map_path))
+    except Exception as exc:  # MapError and any loader refusal -> L3
+        raise MapInvalidError(
+            f"canonical validation refused map "
+            f"(loader {type(exc).__name__})"
+        ) from exc
+    try:
+        data = json.loads(raw.decode("utf-8"))
+        entries = data["entries"]
+        if not isinstance(entries, list) or not entries:
+            raise ValueError("no entries")
+    except (ValueError, UnicodeDecodeError, KeyError, AttributeError) as exc:
+        raise ValueError(f"canonical entries unreadable ({exc})") from exc
+    return entries, _map_identity(raw, None), None
 
 
 def _match_entries(path: str, entries: list[dict]) -> tuple[str, str]:
-    """First-match-wins over canonical entries; no match -> L3."""
+    """First-match-wins over validated canonical entries; no match -> L3."""
     for entry in entries:
         mt = entry["match_type"]
         match = entry["match"]
@@ -199,23 +214,59 @@ def _record_level(record: dict, entries: list[dict]) -> tuple[str, str]:
     return level, f"{status} {path!r}: canonical {entry_id} -> {level}"
 
 
-def classify_auto(
+def _evaluate(
     changed: list, map_path: Path | str = DEFAULT_MAP
-) -> tuple[str, list[str]]:
-    """Conservative auto level for a change list.
-
-    Returns (level, reasons). Empty input, oversized input, map failure,
-    and every unverifiable record resolve to L3 (fail-closed).
-    """
-    if not changed:
-        return "L3", ["empty change list (diff-fetch failure or no diff): fail-closed L3"]
-    if len(changed) > MAX_RECORDS:
-        return "L3", [f"{len(changed)} records exceed cap {MAX_RECORDS}: fail-closed L3"]
-    try:
-        entries = _load_map_entries(map_path)
-    except ValueError as exc:
-        return "L3", [f"{exc}: fail-closed L3"]
+) -> dict:
+    """Evaluate once; returns everything the plan and fingerprint need."""
     records, problems = normalize_changed(changed)
+    raw_count = len(records)
+    try:
+        entries, map_id, _ = _load_map_entries(map_path)
+        map_error: str | None = None
+    except MapMissingError as exc:
+        return {
+            "auto_level": "L3",
+            "reasons": [f"{exc}: fail-closed L3"],
+            "records": records,
+            "raw_count": raw_count,
+            "capped": False,
+            "map_id": "missing",
+            "map_error": "MapMissing",
+        }
+    except MapInvalidError as exc:
+        try:
+            raw = Path(map_path).read_bytes()
+        except OSError:
+            raw = None
+        return {
+            "auto_level": "L3",
+            "reasons": [f"{exc}: fail-closed L3"],
+            "records": records,
+            "raw_count": raw_count,
+            "capped": False,
+            "map_id": _map_identity(raw, "invalid"),
+            "map_error": "MapInvalid",
+        }
+    if not records:
+        return {
+            "auto_level": "L3",
+            "reasons": ["empty change list (diff-fetch failure or no diff): fail-closed L3"],
+            "records": records,
+            "raw_count": raw_count,
+            "capped": False,
+            "map_id": map_id,
+            "map_error": None,
+        }
+    if raw_count > MAX_RECORDS:
+        return {
+            "auto_level": "L3",
+            "reasons": [f"{raw_count} records exceed cap {MAX_RECORDS}: fail-closed L3"],
+            "records": records,
+            "raw_count": raw_count,
+            "capped": True,
+            "map_id": map_id,
+            "map_error": None,
+        }
     reasons = list(problems)
     level = "L0"
     for record in records:
@@ -225,20 +276,62 @@ def classify_auto(
     if level == "L0":
         # Only reachable when every record resolved below L1; docs-only
         # fast path is disabled so enforcement stays L3.
-        return "L3", reasons + ["docs-only fast path disabled by safety invariant: L3"]
-    return level, reasons
+        return {
+            "auto_level": "L3",
+            "reasons": reasons + ["docs-only fast path disabled by safety invariant: L3"],
+            "records": records,
+            "raw_count": raw_count,
+            "capped": False,
+            "map_id": map_id,
+            "map_error": None,
+        }
+    return {
+        "auto_level": level,
+        "reasons": reasons,
+        "records": records,
+        "raw_count": raw_count,
+        "capped": False,
+        "map_id": map_id,
+        "map_error": None,
+    }
+
+
+def classify_auto(
+    changed: list, map_path: Path | str = DEFAULT_MAP
+) -> tuple[str, list[str]]:
+    """Conservative auto level for a change list.
+
+    Returns (level, reasons). Empty input, oversized input, map failure or
+    refusal, and every unverifiable record resolve to L3 (fail-closed).
+    """
+    if not isinstance(changed, list):
+        return "L3", ["non-list change input: fail-closed L3"]
+    if len(changed) > MAX_RECORDS:
+        return "L3", [f"{len(changed)} records exceed cap {MAX_RECORDS}: fail-closed L3"]
+    ev = _evaluate(changed, map_path=map_path)
+    return ev["auto_level"], ev["reasons"]
 
 
 def _fingerprint(
-    sha: str, base: str, records: list[dict], labels: list[str]
+    sha: str,
+    base: str,
+    records: list[dict],
+    labels: list[str],
+    auto_level: str,
+    effective_level: str,
+    capped: bool,
+    map_id: str,
+    map_error: str | None,
 ) -> str:
-    """Deterministic advisory-plan identity (typed JSON preimage, B3).
+    """Deterministic advisory-plan identity (typed JSON preimage, schema v3).
 
-    Field boundaries are structural (JSON keys/array lengths), so
-    ``changed=[\"a\"]+labels=[\"z\"]`` can never collide with
-    ``changed=[\"a\",\"z\"]+labels=[]``. Newlines, tabs, ordering, and
-    duplicates in the input cannot cross field boundaries; records are
-    normalized and sorted, labels sorted and deduped.
+    Field boundaries are structural (JSON keys/array lengths). The outcome
+    (auto/effective levels), the cap state, and the map identity/error are
+    bound alongside the normalized records, so different effective plans
+    never share a fingerprint while ordering and ordinary duplicate
+    invariance hold where semantics are equal. The raw record count is
+    reported in the plan but excluded from the preimage: below-cap
+    duplicates do not change the outcome and must keep their identity.
     """
     norm = sorted(
         {
@@ -261,6 +354,11 @@ def _fingerprint(
         ],
         "labels": sorted({str(l) for l in labels}),
         "pins": dict(PINS),
+        "auto_level": auto_level,
+        "effective_level": effective_level,
+        "capped": bool(capped),
+        "map_id": str(map_id),
+        "map_error": (None if map_error is None else str(map_error)),
     }
     blob = json.dumps(preimage, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(blob).hexdigest()[:32]
@@ -274,8 +372,19 @@ def plan(
     map_path: Path | str = DEFAULT_MAP,
 ) -> dict:
     """Build the shadow plan dict (pure function, no I/O besides the map)."""
-    auto_level, auto_reasons = classify_auto(changed, map_path=map_path)
-    records, _ = normalize_changed(changed)
+    if not isinstance(changed, list):
+        ev = {
+            "auto_level": "L3",
+            "reasons": ["non-list change input: fail-closed L3"],
+            "records": [],
+            "raw_count": 0,
+            "capped": False,
+            "map_id": "missing",
+            "map_error": "TypeError",
+        }
+    else:
+        ev = _evaluate(changed, map_path=map_path)
+    auto_level = ev["auto_level"]
     label_level = "L0"
     label_hits: list[str] = []
     unknown_labels: list[str] = []
@@ -300,7 +409,7 @@ def plan(
     effective = _max_level(auto_level, label_level)
     if unknown_labels:
         effective = "L3"
-    reasons = list(auto_reasons)
+    reasons = list(ev["reasons"])
     if label_hits:
         reasons.append(f"escalating labels: {sorted(set(label_hits))} -> {label_level}")
     if extended_additive:
@@ -309,6 +418,8 @@ def plan(
         reasons.append(f"unknown ci labels {sorted(set(unknown_labels))}: fail-closed L3")
     if refusals:
         reasons.extend(refusals)
+    if ev["map_error"] is not None:
+        reasons.append(f"map state: {ev['map_error']} (identity {ev['map_id']})")
     return {
         "schema": SCHEMA,
         "tool": "tools/ci_staging_shadow.py",
@@ -321,11 +432,19 @@ def plan(
         "unknown_labels": sorted(set(unknown_labels)),
         "refusals": refusals,
         "reasons": reasons,
-        "fingerprint": _fingerprint(sha, base, records, [str(l) for l in labels]),
+        "fingerprint": _fingerprint(
+            sha, base, ev["records"], [str(l) for l in labels],
+            auto_level, effective, ev["capped"],
+            ev["map_id"], ev["map_error"],
+        ),
         "partial": True,
         "full_required": "L3",
         "pins": dict(PINS),
         "planner_error": False,
+        "map_id": ev["map_id"],
+        "map_error": ev["map_error"],
+        "raw_count": ev["raw_count"],
+        "capped": ev["capped"],
     }
 
 

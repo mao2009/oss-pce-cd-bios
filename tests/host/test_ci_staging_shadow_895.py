@@ -225,7 +225,8 @@ class FingerprintContractTest(unittest.TestCase):
         self.assertEqual(fp(recs), fp(dup))
 
     def test_sha_base_schema_pins_bound(self):
-        base_fp = SH.plan([M("src/x")], [], sha="s", base="b")["fingerprint"]
+        p = SH.plan([M("src/x")], [], sha="s", base="b")
+        base_fp = p["fingerprint"]
         self.assertNotEqual(
             base_fp, SH.plan([M("src/x")], [], sha="s2", base="b")["fingerprint"]
         )
@@ -240,6 +241,11 @@ class FingerprintContractTest(unittest.TestCase):
             "changed": [{"status": "M", "path": "src/x", "orig": None}],
             "labels": [],
             "pins": dict(SH.PINS),
+            "auto_level": p["auto_level"],
+            "effective_level": p["effective_level"],
+            "capped": False,
+            "map_id": p["map_id"],
+            "map_error": None,
         }
         blob = json.dumps(preimage, sort_keys=True, separators=(",", ":")).encode()
         self.assertEqual(base_fp, hashlib.sha256(blob).hexdigest()[:32])
@@ -291,6 +297,148 @@ class CliContractTest(unittest.TestCase):
         out = json.loads(proc.stdout)
         self.assertEqual(out["effective_level"], "L3")
         self.assertTrue(out["planner_error"])
+
+
+def _mutated_map(tmp_path, mutate):
+    """Write a mutated copy of the canonical map; return its path."""
+    import copy
+    data = copy.deepcopy(json.loads((ROOT / "tools/test_staging_map.json").read_text()))
+    mutate(data)
+    target = tmp_path / "map.json"
+    target.write_text(json.dumps(data))
+    return str(target)
+
+
+class CanonicalValidationTest(unittest.TestCase):
+    """R3-1: maps the canonical selector refuses are fail-closed L3."""
+
+    def test_bad_schema_version_is_l3(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            from pathlib import Path as P
+            mp = _mutated_map(P(tmp), lambda m: m.update(schema_version=999))
+            p = SH.plan([M("src/overrides/slot_1E.s")], [], sha="s", base="b", map_path=mp)
+            self.assertEqual(p["auto_level"], "L3")
+            self.assertEqual(p["map_error"], "MapInvalid")
+            self.assertTrue(p["map_id"].startswith("invalid:"))
+
+    def test_missing_fallback_is_l3(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            from pathlib import Path as P
+            mp = _mutated_map(P(tmp), lambda m: m.pop("fallback", None))
+            p = SH.plan([M("src/overrides/slot_1E.s")], [], sha="s", base="b", map_path=mp)
+            self.assertEqual(p["auto_level"], "L3")
+            self.assertEqual(p["map_error"], "MapInvalid")
+
+    def test_entries_only_map_is_l3(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            from pathlib import Path as P
+            data = json.loads((ROOT / "tools/test_staging_map.json").read_text())
+            target = P(tmp) / "map.json"
+            target.write_text(json.dumps({"entries": data["entries"]}))
+            p = SH.plan([M("src/overrides/slot_1E.s")], [], sha="s", base="b",
+                          map_path=str(target))
+            self.assertEqual(p["auto_level"], "L3")
+            self.assertEqual(p["map_error"], "MapInvalid")
+
+    def test_bad_required_checks_is_l3(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            from pathlib import Path as P
+            mp = _mutated_map(P(tmp), lambda m: m.update(required_checks=["bogus"]))
+            p = SH.plan([M("src/overrides/slot_1E.s")], [], sha="s", base="b", map_path=mp)
+            self.assertEqual(p["auto_level"], "L3")
+            self.assertEqual(p["map_error"], "MapInvalid")
+
+    def test_fallback_order_violation_is_l3(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            from pathlib import Path as P
+            def move_first(m):
+                m["entries"] = [m["entries"][-1]] + m["entries"][:-1]
+            mp = _mutated_map(P(tmp), move_first)
+            p = SH.plan([M("src/overrides/slot_1E.s")], [], sha="s", base="b", map_path=mp)
+            self.assertEqual(p["auto_level"], "L3")
+            self.assertEqual(p["map_error"], "MapInvalid")
+
+    def test_missing_map_is_l3_with_missing_identity(self):
+        p = SH.plan([M("src/overrides/slot_1E.s")], [], sha="s", base="b",
+                      map_path="/nonexistent-map.json")
+        self.assertEqual(p["auto_level"], "L3")
+        self.assertEqual(p["map_error"], "MapMissing")
+        self.assertEqual(p["map_id"], "missing")
+
+    def test_valid_map_l1_l2_maintained(self):
+        self.assertEqual(SH.classify_auto([M("src/overrides/slot_1E.s")])[0], "L1")
+        self.assertEqual(SH.classify_auto([M("tests/host/test_cdread.py")])[0], "L2")
+
+
+class FingerprintIdentityTest(unittest.TestCase):
+    """R3-2: different effective plans never share a fingerprint."""
+
+    def test_single_vs_capped_dedup_distinguished(self):
+        rec = M("src/overrides/slot_1E.s")
+        a = SH.plan([rec], [], sha="s", base="b")
+        b = SH.plan([rec] * (SH.MAX_RECORDS + 1), [], sha="s", base="b")
+        self.assertEqual(a["effective_level"], "L1")
+        self.assertEqual(b["effective_level"], "L3")
+        self.assertTrue(b["capped"])
+        self.assertNotEqual(a["fingerprint"], b["fingerprint"])
+
+    def test_cap_boundaries(self):
+        rec = M("src/overrides/slot_1E.s")
+        at = SH.MAX_RECORDS
+        below = SH.plan([rec] * (at - 1), [], sha="s", base="b")
+        exact = SH.plan([rec] * at, [], sha="s", base="b")
+        over = SH.plan([rec] * (at + 1), [], sha="s", base="b")
+        self.assertFalse(below["capped"])
+        self.assertFalse(exact["capped"])
+        self.assertTrue(over["capped"])
+        self.assertEqual(over["effective_level"], "L3")
+        self.assertNotEqual(exact["fingerprint"], over["fingerprint"])
+        self.assertEqual(below["fingerprint"], exact["fingerprint"])
+
+    def test_valid_vs_missing_map_distinguished(self):
+        rec = [M("src/overrides/slot_1E.s")]
+        a = SH.plan(rec, [], sha="s", base="b")
+        b = SH.plan(rec, [], sha="s", base="b", map_path="/nonexistent-map.json")
+        self.assertEqual((a["effective_level"], b["effective_level"]), ("L1", "L3"))
+        self.assertNotEqual(a["fingerprint"], b["fingerprint"])
+
+    def test_different_valid_maps_distinguished(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            from pathlib import Path as P
+            def demote(m):
+                for e in m["entries"]:
+                    if e.get("id") == "dev-slot-1E":
+                        e["level"] = "L2"
+            mp = _mutated_map(P(tmp), demote)
+            a = SH.plan([M("src/overrides/slot_1E.s")], [], sha="s", base="b")
+            b = SH.plan([M("src/overrides/slot_1E.s")], [], sha="s", base="b", map_path=mp)
+            self.assertEqual((a["auto_level"], b["auto_level"]), ("L1", "L2"))
+            self.assertNotEqual(a["fingerprint"], b["fingerprint"])
+            self.assertNotEqual(a["map_id"], b["map_id"])
+
+    def test_missing_vs_invalid_map_distinguished(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            from pathlib import Path as P
+            mp = _mutated_map(P(tmp), lambda m: m.update(schema_version=999))
+            a = SH.plan([M("src/overrides/slot_1E.s")], [], sha="s", base="b",
+                          map_path="/nonexistent-map.json")
+            b = SH.plan([M("src/overrides/slot_1E.s")], [], sha="s", base="b", map_path=mp)
+            self.assertEqual((a["auto_level"], b["auto_level"]), ("L3", "L3"))
+            self.assertNotEqual(a["fingerprint"], b["fingerprint"])
+
+    def test_outcome_bound_in_preimage(self):
+        a = SH.plan([M("src/overrides/slot_1E.s")], ["ci:L3"], sha="s", base="b")
+        b = SH.plan([M("src/overrides/slot_1E.s")], [], sha="s", base="b")
+        self.assertEqual((a["auto_level"], b["auto_level"]), ("L1", "L1"))
+        self.assertNotEqual(a["effective_level"], b["effective_level"])
+        self.assertNotEqual(a["fingerprint"], b["fingerprint"])
 
 
 if __name__ == "__main__":

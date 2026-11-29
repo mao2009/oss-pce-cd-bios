@@ -1,4 +1,4 @@
-# CI staging shadow PoC (#895, Wave 2; schema v2 after review 6100758181)
+# CI staging shadow PoC (#895, Wave 2; schema v3 after reviews 6100758181/6100884909)
 
 Parent: #895. Canonical staging source of truth: `tools/test_staging_map.json`
 (v0) + `tools/test_staging_select.py` (#850–#858, unchanged by this change).
@@ -22,14 +22,19 @@ structured change records and a PR label set it emits a machine-readable plan:
 Shadow mode means: the existing full CI keeps running untouched; the plan
 is recorded alongside as `PARTIAL_PLAN` and never satisfies a Required Check.
 
-## Safety contract (pinned by `tests/host/test_ci_staging_shadow_895.py`, 35 tests)
+## Safety contract (pinned by `tests/host/test_ci_staging_shadow_895.py`, 48 tests)
 
-- Auto level **reuses the canonical map**: exact/exact-list match literally,
-  glob via fnmatch, first match wins, fallback covers everything with L3.
-  Map load failure / inconsistency -> L3. (B1: no second classification table
-  is maintained; previously reported L2/L1 undercuts are now canonical L3,
-  while canonical exact L1/L2 entries such as `dev-slot-1E` and the
-  `host-diag-*` tests are maintained for A/M records.)
+- Auto level **reuses the canonical map**: the canonical loader
+  (`test_staging_select.CanonicalJsonMapLoader`) validates the envelope
+  (name/schema_version/base_commit/required_checks/static_units_defined/
+  entries/fallback-last) and every entry; any refusal -> L3 (R3-1: a map
+  the canonical selector rejects is never treated as valid). Only
+  validated maps are matched (exact/exact-list literally, glob via fnmatch,
+  first match wins, fallback covers everything with L3). Map load failure /
+  inconsistency -> L3. (B1: no second classification table is maintained;
+  previously reported L2/L1 undercuts are now canonical L3, while canonical
+  exact L1/L2 entries such as `dev-slot-1E` and the `host-diag-*` tests are
+  maintained for A/M records.)
 - Change status is explicit: only `A`/`M` records receive the map verdict.
   `D`/`R`/`T`/`unknown`/missing/malformed records, lexically unsafe paths
   (absolute, `..`, NUL), legacy path-only input (status unverified),
@@ -46,10 +51,14 @@ is recorded alongside as `PARTIAL_PLAN` and never satisfies a Required Check.
 - docs-only diffs stay L3: the docs-only fast path is DISABLED and needs a
   separate safety review + Owner approval before introduction.
 - Fingerprint preimage is deterministic JSON with typed field boundaries
-  (`schema`/`sha`/`base`/`changed[{status,path,orig}]`/`labels`/`pins`);
-  records are normalized and sorted, labels sorted and deduped. It
+  (`schema`/`sha`/`base`/`changed[{status,path,orig}]`/`labels`/`pins`)
+  **plus the outcome** (`auto_level`/`effective_level`), the cap state
+  (`capped`), and the map identity (`map_id`: content hash) or map error
+  state (`map_error`: MapMissing/MapInvalid). Records are normalized and
+  sorted, labels sorted and deduped; the raw count is reported but excluded
+  from the preimage so below-cap duplicates keep their identity. It
   identifies an advisory plan, never trusted FULL evidence: unresolved
-  SHA/base/run/attempt remain prerequisites for later wiring. (B3)
+  SHA/base/run/attempt remain prerequisites for later wiring. (B3, R3-2)
 
 ## CLI
 
@@ -76,8 +85,8 @@ is recorded alongside as `PARTIAL_PLAN` and never satisfies a Required Check.
 
 ## Files (all NEW — zero edits to existing workflows/Makefile/selector)
 
-- `tools/ci_staging_shadow.py` — planner (stdlib only: json/hashlib/fnmatch).
-- `tests/host/test_ci_staging_shadow_895.py` — 35 unittest pins (RED→GREEN).
+- `tools/ci_staging_shadow.py` — planner (stdlib + canonical loader import).
+- `tests/host/test_ci_staging_shadow_895.py` — 48 unittest pins (RED→GREEN).
 - this document.
 
 ## Explicitly out of scope (Owner approval required)
