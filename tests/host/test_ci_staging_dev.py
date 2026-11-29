@@ -1010,10 +1010,25 @@ def _assert_skip(result):
     assert result["commands"] == FULL_L3_DICTS
     assert result["prep"] == {"setup": True, "build": True,
                              "dev_rom": True}
-    reason = result["skip_reason"]
+    _assert_skip_reason(result["skip_reason"])
+
+
+def _assert_skip_reason(reason):
     assert "Required" in reason and "same SHA" in reason
     assert "GREEN" not in reason and "FULL" not in reason
     assert "verified" not in reason
+
+
+def _assert_skip_subset(result, commands):
+    # Skip of a usable mapped subset (not necessarily the canonical
+    # full L3 set): same no-verdict contract, prep computed for the
+    # actual commands.
+    assert result["should_execute"] is False
+    assert result["clean_basis"] is True
+    assert result["commands"] == commands
+    assert result["skip_reason"] is not None
+    _assert_skip_reason(result["skip_reason"])
+    assert set(result["prep"]) == {"setup", "build", "dev_rom"}
 
 
 def _assert_run(result):
@@ -1176,6 +1191,31 @@ class SkipDecisionTests(unittest.TestCase):
 
     def test_c16_benign_label_still_skips(self):
         _assert_skip(_floor_for(_l1_dev_plan(), ["docs"]))
+
+    def test_c17_mapped_subset_skips(self):
+        # Usable auto-L3 subset on a non-Draft event (the live #910
+        # shape: map-rule-requires-L3, no escalation): skips, with prep
+        # computed for the actual commands.
+        subset = [{"make": "build"}, {"make": "check"}]
+        plan = {"level": "L3", "fallback": False,
+                "fallback_reason": "none", "selected": subset,
+                "unselected": [], "reasons": ["map"],
+                "partial": False,
+                "fingerprint": {"head": "h" * 40,
+                                  "base": "e" * 40}}
+        result = _floor_for(plan)
+        _assert_skip_subset(result, subset)
+        self.assertEqual(result["effective_level"], "L3")
+
+    def test_c18_malformed_fallback_runs(self):
+        # Unusable plan falls back to full L3 but is untrusted:
+        # runs (no skip) even though the commands are canonical.
+        result = _floor_for({"level": "L1", "selected": [],
+                             "fingerprint": {"head": "h" * 40,
+                                               "base": "e" * 40}})
+        _assert_run(result)
+        self.assertFalse(result["clean_basis"])
+        self.assertEqual(result["commands"], FULL_L3_DICTS)
 
 
 class PrepStagingTests(unittest.TestCase):

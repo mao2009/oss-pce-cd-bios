@@ -182,15 +182,20 @@ def decide_skip(*, event_name=None, action=None, draft=None, labels=None,
     """(should_execute, skip_reason) for the advisory execute job.
 
     Pure function of the triggering event and the floor outcome. The ONLY
-    skip is a normal (non-Draft, unlabeled-escalation-free) PR event that
-    resolves to the full L3 set via the non-Draft event floor on a
-    SHA-consistent plan. Rationale (structural, no runtime proof
-    needed): the Required checks run UNCONDITIONALLY on every PR event,
-    and the advisory non-Draft L3 set is their strict content-subset in
-    a non-gating domain -- running it adds no signal, so the execute job
-    may skip (SKIPPED/neutral). The reason cites this
+    skip is a normal (non-Draft, unlabeled-escalation-free) PR auto event
+    resolving to a *usable* advisory set via the non-Draft event floor
+    on a SHA-consistent plan -- the canonical full L3 set or a mapped
+    L3 subset alike. Rationale (structural, no runtime proof needed):
+    the Required checks run UNCONDITIONALLY on every PR event, and any
+    advisory set resolved on a non-Draft auto event is their strict
+    content-subset in a non-gating domain -- running it adds no signal,
+    so the execute job may skip (SKIPPED/neutral). The reason cites this
     Required-superset-on-same-SHA basis and never claims the change is
     GREEN, full, or verified (no advisory verdict is produced at all).
+    Usability is the gate: only a trustworthy plan (clean_basis, i.e.
+    no malformed/unknown/sweep/orphan fallback) whose commands all
+    resolve can be skipped; anything untrusted RUNS so a human still
+    sees the failure output.
 
     Everything else RUNS: Draft levels (the subset still adds signal),
     ready_for_review, workflow_dispatch, any labeled event, unknown or
@@ -207,7 +212,6 @@ def decide_skip(*, event_name=None, action=None, draft=None, labels=None,
         label in SKIP_BLOCKING_LABELS
         or (label.startswith("ci:") and label not in LABEL_FLOOR)
         for label in labels)
-    full_l3 = [dict(entry) for entry in FULL_L3_SEQUENCE]
     if (event_name == "pull_request"
             and action in SKIP_ACTIONS
             and draft is False
@@ -216,18 +220,17 @@ def decide_skip(*, event_name=None, action=None, draft=None, labels=None,
             and sha_consistent
             and event_floor(event_name, action, draft) == "L3"
             and result.get("clean_basis") is True
-            and result.get("effective_level") == "L3"
-            and result.get("requested_level") == "L3"
             and result.get("l4_opt_in") is False
             and isinstance(commands, list)
-            and commands == full_l3
+            and len(commands) > 0
+            and all(_entry_executable(entry) for entry in commands)
             and not any(is_l4_sweep(entry) for entry in commands)):
         safe_action = "".join(
             char for char in str(action)
             if char.isascii() and (char.isalnum() or char in "-_")) or "unknown"
         reason = (
-            f"skip: non-Draft PR event '{safe_action}' resolves to the "
-            "canonical advisory L3 set, a strict content-subset of the "
+            f"skip: non-Draft PR event '{safe_action}' resolves to an "
+            "advisory set that is a strict content-subset of the "
             "Required checks that run unconditionally on the same SHA; "
             "the redundant advisory run is skipped with no verdict "
             "claimed (neither green nor a Required substitute)")
