@@ -167,11 +167,15 @@ class PerfReportTests(unittest.TestCase):
 
 
 class PerfStepIsolationTests(unittest.TestCase):
-    """B3: only the measurement step is non-gating in ci.yml verify-full.
+    """B3: only the measurement command is non-gating in ci.yml verify-full.
 
-    The timing step carries continue-on-error; the mandatory aggregate,
-    ROM/manifest verification, and handoff steps must not (a failure there
-    still fails the Required check)."""
+    Infra failures of the timing report are isolated by a scoped `||` on
+    that command alone (with a ::warning:: annotation). No
+    continue-on-error may appear between static-release and the handoff
+    (reproducibility-before-handoff contract), and the mandatory
+    aggregate, ROM/manifest verification, and handoff steps must not
+    carry any error suppression (a failure there still fails the Required
+    check)."""
 
     def _verify_full_block(self):
         text = (ROOT / ".github/workflows/ci.yml").read_text(
@@ -185,11 +189,23 @@ class PerfStepIsolationTests(unittest.TestCase):
         step = re.search(
             r"(?m)^      - name: CI timing report.*?(?=^      - name: )",
             block, re.DOTALL).group(0)
-        self.assertIn("continue-on-error: true", step)
+        self.assertNotIn("continue-on-error", step)
         self.assertIn("ci_perf_report.py", step)
+        perf_lines = [line for line in step.splitlines()
+                      if "ci_perf_report.py" in line]
+        self.assertEqual(len(perf_lines), 1)
+        self.assertIn("||", perf_lines[0])
+        self.assertIn("::warning::", perf_lines[0])
 
     def test_mandatory_steps_still_fail_closed(self):
         block = self._verify_full_block()
+        static_job = (ROOT / ".github/workflows/ci.yml").read_text(
+            encoding="utf-8").index("  static-release:")
+        handoff = (ROOT / ".github/workflows/ci.yml").read_text(
+            encoding="utf-8").index("Hand off the test fixture")
+        repro_range = (ROOT / ".github/workflows/ci.yml").read_text(
+            encoding="utf-8")[static_job:handoff]
+        self.assertNotIn("continue-on-error", repro_range)
         for name in ("Aggregate shard evidence",
                      "Verify the exact handoff ROM and manifest",
                      "Hand off the test fixture"):
@@ -199,6 +215,11 @@ class PerfStepIsolationTests(unittest.TestCase):
                 block, re.DOTALL).group(0)
             with self.subTest(step=name):
                 self.assertNotIn("continue-on-error", step)
+                executable = [line for line in step.splitlines()
+                              if line.strip()
+                              and not line.strip().startswith("#")]
+                self.assertFalse(any("||" in line for line in executable),
+                                 f"error suppression in mandatory step {name}")
 
 
 if __name__ == "__main__":
