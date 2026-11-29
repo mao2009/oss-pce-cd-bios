@@ -44,15 +44,23 @@ another branch's cache layout: consistency with PR #902 is by return text
 only. This contract forbids shared *fixture* artifacts (prebuilt
 .pce/ROM/evidence consumed as test input), not toolchain input caching.
 
-Parsing rules (independent-review hardening): checks run on parsed YAML
-`steps:` entries (`run:`/`uses:` keys), never on raw-text substrings, so a
-comment-embedded string such as `# run: make build`, an `echo "make
-build"` line, or a malformed key such as `runs: make build` can never
-satisfy the build gate. Mutation tests below pin each of those RED cases.
+Parsing rules (structured, conditions preserved): checks run on parsed YAML
+`steps:` entries (PyYAML, already available per the supervisor fact; no new
+dependency), never on raw-text substrings, so a comment-embedded string
+such as `# run: make build`, an `echo "make build"` line, or a malformed
+key such as `runs: make build` can never satisfy the build gate. Step
+`if:` conditions are preserved: an unconditionally skipped step
+(`if: false`, `if: ${{ false }}`) contributes no setup/build/test lines, so
+a skipped setup or build is RED, never satisfied. A setup/build step with
+`continue-on-error: true` is likewise not a gate (a tolerated failure is
+not a build). Mutation tests below pin each of those RED cases.
 """
+import ast
 import re
 import unittest
 from pathlib import Path
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = [
@@ -64,17 +72,100 @@ WORKFLOWS = [
 MAKEFILE = ROOT / "Makefile"
 
 
-def _jobs(workflow_path):
-    text = (ROOT / workflow_path).read_text(encoding="utf-8")
-    names = re.findall(r"(?m)^  ([A-Za-z0-9_-]+):$", text)
-    blocks = {}
-    for i, name in enumerate(names):
-        start = text.index(f"  {name}:")
-        rest = [m.start() for m in
-                re.finditer(r"(?m)^  [A-Za-z0-9_-]+:$", text)
-                if m.start() > start]
-        blocks[name] = text[start:(rest[0] if rest else len(text))]
-    return blocks
+def _load_jobs(workflow_path):
+    """Parsed `jobs:` mapping for one workflow file (structured YAML)."""
+    doc = yaml.safe_load((ROOT / workflow_path).read_text(encoding="utf-8"))
+    jobs = (doc or {}).get("jobs")
+    return jobs if isinstance(jobs, dict) else {}
+
+
+def _normalize_step(raw):
+    """Normalize one parsed YAML step mapping into the contract shape.
+
+    Preserves the `if:`/`continue-on-error:` conditions R2-1 requires;
+    artifact `name:`/`path:` come from the step's `with:` block (the
+    download-artifact contract surface). Non-mapping steps and non-string
+    `run:` values are fail-closed (no `run` to match).
+    """
+    empty = {"name": None, "uses": None, "run": None, "if": None,
+             "continue-on-error": None,
+             "artifact_name": None, "artifact_path": None}
+    if not isinstance(raw, dict):
+        return dict(empty)
+    with_block = raw.get("with")
+    if not isinstance(with_block, dict):
+        with_block = {}
+    run = raw.get("run")
+    if not isinstance(run, str):
+        run = None
+    art_name = with_block.get("name")
+    if not isinstance(art_name, str):
+        art_name = raw.get("artifact_name")
+    art_path = with_block.get("path")
+    if not isinstance(art_path, str):
+        art_path = raw.get("artifact_path")
+    return {"name": raw.get("name"), "uses": raw.get("uses"), "run": run,
+            "if": raw.get("if"),
+            "continue-on-error": raw.get("continue-on-error"),
+            "artifact_name": art_name, "artifact_path": art_path}
+
+
+def _workflow_steps(workflow, job):
+    """Normalized structured steps for one job (order-preserving)."""
+    steps = _load_jobs(workflow).get(job, {}).get("steps") or []
+    return [_normalize_step(step) for step in steps]
+
+
+def _steps_from_text(text):
+    """Normalized steps from a YAML `steps:` document (mutation fixtures).
+
+    Parsed with the same PyYAML path as real workflows, so comment-only,
+    malformed-key, and quoting mutants behave exactly as they would in a
+    workflow file.
+    """
+    doc = yaml.safe_load(text)
+    steps = (doc or {}).get("steps") or []
+    return [_normalize_step(step) for step in steps]
+
+
+_STATIC_SKIP = re.compile(
+    r"^\s*(?:\$\{\{\s*false\s*\}\}|false|0|no|off|n)\s*$", re.IGNORECASE)
+
+
+def _step_enabled(step):
+    """True unless the step is unconditionally skipped via `if:`.
+
+    Statically-false conditions (`if: false`, `if: ${{ false }}` and YAML
+    falsy spellings) never run, so they contribute nothing to the gate.
+    Dynamic conditions (`always()`, `needs.*`, comparisons) cannot be
+    evaluated statically and count as enabled (fail-open: the step may run).
+    """
+    cond = step.get("if")
+    if cond is None:
+        return True
+    if isinstance(cond, bool):
+        return cond
+    if isinstance(cond, (int, float)):
+        return cond != 0
+    text = str(cond)
+    if not text.strip():
+        return False
+    return _STATIC_SKIP.match(text) is None
+
+
+def _step_build_reliable(step):
+    """True unless a setup/build failure would be tolerated.
+
+    `continue-on-error: true` on a setup or build step means the job
+    proceeds even when the build fails, so such a step cannot satisfy the
+    "built in this job" gate.
+    """
+    coe = step.get("continue-on-error")
+    if coe is True:
+        return False
+    if isinstance(coe, str) and coe.strip().lower() in ("true", "yes", "1"):
+        return False
+    return True
 
 
 # Jobs that execute tests or build fixtures (workers + verify-full).
@@ -179,96 +270,6 @@ def _requirement(workflow, job):
     return table.get(job, table.get("default"))
 
 
-_STEP_START = re.compile(r"^      -(\s|$)")
-_ARTIFACT_FIELD = re.compile(r"(?m)^          (name|path):\s*(.+?)\s*$")
-
-
-def _parse_step(chunk):
-    """Parse one `- ...` step chunk into keys (indent-aware, comment-proof).
-
-    Only `name:`/`uses:`/`run:` keys at step-key indent (6-8 spaces) are
-    honoured. Deeper-indented lines belong to a block scalar (`run: |`)
-    body or a `with:` mapping; a `# ...` comment line is never a key, and
-    a malformed key such as `runs:` is ignored (fail-closed: the step then
-    has no `run`, so the build gate cannot see it).
-    """
-    name = None
-    uses = None
-    run = None
-    run_indent = None
-    run_value = None
-    for idx, line in enumerate(chunk):
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        indent = len(line) - len(line.lstrip(" "))
-        # First line carries the `- ` marker (`      - name: ...`).
-        if idx == 0:
-            dash = re.match(r"^(\s*)-\s*(.*)$", line)
-            if dash:
-                indent = len(dash.group(1))
-                line = " " * indent + dash.group(2)
-        if indent < 6 or indent > 8:
-            continue
-        key = re.match(r"^(name|uses|run):(.*)$", line.strip())
-        if not key:
-            continue
-        kind, value = key.group(1), key.group(2)
-        if kind == "name" and name is None:
-            name = value.strip()
-        elif kind == "uses" and uses is None:
-            uses = value.strip()
-        elif kind == "run" and run is None:
-            run_indent = indent
-            run_value = value
-    if run_value is not None:
-        marker = run_value.strip()
-        if marker in ("|", "|-", "|+", ">", ">-", ">+"):
-            body_lines = []
-            for line in chunk[1:]:
-                if not line.strip() or line.strip().startswith("#"):
-                    if line.strip().startswith("#"):
-                        continue
-                    if not line.strip():
-                        continue
-                indent = len(line) - len(line.lstrip(" "))
-                if indent > run_indent:
-                    body_lines.append(line)
-                # A dedent ends the block scalar; step keys were already read.
-            run = "\n".join(body_lines)
-            if marker.startswith(">"):
-                run = run.replace("\n", " ")
-        else:
-            run = run_value.strip()
-    artifact = {}
-    for field, value in _ARTIFACT_FIELD.findall("\n".join(chunk)):
-        artifact.setdefault(field, value)
-    return {"name": name, "uses": uses, "run": run,
-            "artifact_name": artifact.get("name"),
-            "artifact_path": artifact.get("path")}
-
-
-def _parse_steps(block):
-    """Ordered parsed steps for one job block (empty when no `steps:`)."""
-    lines = block.splitlines()
-    try:
-        start = next(i for i, line in enumerate(lines)
-                     if re.match(r"^    steps:\s*$", line))
-    except StopIteration:
-        return []
-    chunks = []
-    for i in range(start + 1, len(lines)):
-        if _STEP_START.match(lines[i]):
-            chunks.append(i)
-        elif re.match(r"^    [A-Za-z]", lines[i]):
-            break
-    steps = []
-    for pos, begin in enumerate(chunks):
-        end = chunks[pos + 1] if pos + 1 < len(chunks) else len(lines)
-        steps.append(_parse_step(lines[begin:end]))
-    return steps
-
-
 def _code_lines(body):
     """Shell code lines of a `run:` body: full-line comments dropped.
 
@@ -303,35 +304,75 @@ def _cmd_present(line, pattern):
 
 
 def _setup_build_test_ok(steps, build_patterns, test_pat):
-    """Setup/build/test contract on parsed steps.
+    """Setup/build/test contract on structured steps (order + conditions).
 
-    Requires `make setup` at command position, every build pattern after
-    it (in order, so a deleted build or a build-before-setup reorder
+    Requires `make setup` at command position in an enabled, reliable
+    step, every build pattern after it in an enabled, reliable step (in
+    order, so a deleted build, a build-before-setup reorder, a skipped
+    (`if: false`) setup/build, or a `continue-on-error` setup/build
     fails), and a test command at or after the final build line (same-line
     build+test, e.g. `make dev-ipl-boot-integration` or a self-building
-    script invocation, satisfies `<=`; a test that only precedes the build
-    does not).
+    script invocation, satisfies `<=`; a test that only precedes the
+    build does not).
     """
     flat = []
     for step in steps:
-        if step.get("run") is None:
+        if not _step_enabled(step) or step.get("run") is None:
             continue
+        reliable = _step_build_reliable(step)
         for line in _code_lines(step["run"]):
-            flat.append(line)
+            flat.append((line, reliable))
     try:
-        setup_idx = next(i for i, line in enumerate(flat)
-                         if _cmd_present(line, _SETUP_PAT))
+        setup_idx = next(i for i, (line, reliable) in enumerate(flat)
+                         if reliable and _cmd_present(line, _SETUP_PAT))
     except StopIteration:
         return False
     cursor = setup_idx
     for pattern in build_patterns:
         try:
             cursor = next(i for i in range(cursor + 1, len(flat))
-                          if _cmd_present(flat[i], pattern))
+                          if flat[i][1] and _cmd_present(flat[i][0], pattern))
         except StopIteration:
             return False
-    return any(_cmd_present(line, test_pat)
-               for line in flat[cursor:])
+    return any(_cmd_present(line, test_pat) for line, _ in flat[cursor:])
+
+
+def _verify_full_gate_order_ok(steps):
+    """verify-full evaluates gates before its independent rebuild.
+
+    Structured equivalent of the old raw-text index check: the "sharded
+    gates" gate step, then `make setup`, then `make build`, in step order
+    (a gate that exists only as a `#` comment is not a step and fails).
+    Setup/build must be enabled and reliable, as in `_setup_build_test_ok`.
+    """
+    live = [step for step in steps if _step_enabled(step)]
+    gate_idx = next(
+        (i for i, step in enumerate(live)
+         if "sharded gates" in (step.get("name") or "")),
+        None)
+    if gate_idx is None:
+        return False
+    flat = []
+    for pos, step in enumerate(live):
+        if step.get("run") is None:
+            continue
+        reliable = _step_build_reliable(step)
+        for line in _code_lines(step["run"]):
+            flat.append((pos, line, reliable))
+    try:
+        setup_pos = next(
+            pos for pos, line, reliable in flat
+            if reliable and pos > gate_idx
+            and _cmd_present(line, _SETUP_PAT))
+    except StopIteration:
+        return False
+    try:
+        next(pos for pos, line, reliable in flat
+             if reliable and pos > setup_pos
+             and _cmd_present(line, _MAKE_BUILD_PAT))
+    except StopIteration:
+        return False
+    return True
 
 
 def _make_rule_deps(target):
@@ -361,9 +402,43 @@ def _reaches_local_build(target):
 
 
 def _script_self_builds(path):
-    """True when a script assembles ROM bytes via the pinned toolchain."""
-    text = (ROOT / path).read_text(encoding="utf-8")
-    return "ca65" in text and "ld65" in text
+    """True when a script really assembles ROM bytes via the pinned toolchain.
+
+    AST-grounded against the actual call structure shared by the three
+    target scripts (`geargrafx_mpr_bank_probe.py`, `geargrafx_ipl_loader.py`,
+    `geargrafx_bcdbin.py`): executable code must call `executable("ca65")`
+    AND `executable("ld65")` (resolving the pinned tools) AND invoke
+    `subprocess.run(...)` (performing the assembly). Bare comments,
+    docstrings, and unused string literals (`x = "ca65"`) are not calls and
+    never satisfy this gate; an unparseable script is fail-closed (False).
+    No new engines: stdlib `ast` only.
+    """
+    try:
+        text = (ROOT / path).read_text(encoding="utf-8")
+    except OSError:
+        return False
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return False
+    saw_ca65 = saw_ld65 = saw_runner = False
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if isinstance(func, ast.Name) and func.id == "executable":
+            for arg in node.args:
+                if isinstance(arg, ast.Constant) and arg.value == "ca65":
+                    saw_ca65 = True
+                elif isinstance(arg, ast.Constant) and arg.value == "ld65":
+                    saw_ld65 = True
+        elif (isinstance(func, ast.Attribute)
+                and func.attr in ("run", "call", "check_call",
+                                  "check_output", "Popen")
+                and isinstance(func.value, ast.Name)
+                and func.value.id == "subprocess"):
+            saw_runner = True
+    return saw_ca65 and saw_ld65 and saw_runner
 
 
 def _download_steps(steps):
@@ -374,12 +449,15 @@ def _download_steps(steps):
 def _plain_worker_no_foreign(steps):
     """Plain workers test only what they built: no downloads at all.
 
-    The scan covers the whole job (not just the pre-build prefix), so a
-    post-build, pre-test `download-artifact` overwrite fails the gate.
+    The scan covers every enabled step in the whole job (not just the
+    pre-build prefix), so a post-build, pre-test `download-artifact`
+    overwrite fails the gate. Unconditionally skipped (`if: false`) steps
+    never run and contribute nothing.
     """
-    if _download_steps(steps):
+    live = [step for step in steps if _step_enabled(step)]
+    if _download_steps(live):
         return False
-    for step in steps:
+    for step in live:
         for line in _code_lines(step.get("run") or ""):
             if ("download-artifact" in line or ".intake" in line
                     or "intermediate-shard" in line):
@@ -397,10 +475,12 @@ def _verify_full_handoff_ok(steps):
     Forbidden: any download targeting `build/` or `intermediate/`, any
     `.intake` -> `build/` copy carrying `.pce` bytes (a worker's
     independently-built fixture must never be replaced by an external
-    artifact), and any other artifact name/path shape.
+    artifact), and any other artifact name/path shape. Only enabled steps
+    count: a skipped download neither satisfies nor violates the handoff.
     """
+    live = [step for step in steps if _step_enabled(step)]
     flat = []
-    for step in steps:
+    for step in live:
         if step.get("run") is None:
             continue
         flat.extend(_code_lines(step["run"]))
@@ -410,15 +490,15 @@ def _verify_full_handoff_ok(steps):
     except StopIteration:
         return False
     step_of_line = []
-    for idx, step in enumerate(steps):
+    for idx, step in enumerate(live):
         if step.get("run") is None:
             continue
         step_of_line.extend([idx] * len(_code_lines(step["run"])))
     build_step = step_of_line[build_idx] if step_of_line else 0
-    downloads = _download_steps(steps)
+    downloads = _download_steps(live)
     if not downloads:
         return False
-    for pos, step in enumerate(steps):
+    for pos, step in enumerate(live):
         if step not in downloads:
             continue
         if pos <= build_step:
@@ -448,16 +528,17 @@ def _verify_full_handoff_ok(steps):
 class BuildIndependenceTests(unittest.TestCase):
     def test_workers_build_before_test(self):
         # verify-full evaluates gates before setup by design (covered by
-        # the provenance-DAG contract); every other worker sets up first.
+        # the structured gate-order test below); every other worker sets
+        # up first.
         for workflow, jobs in WORKER_JOBS.items():
-            blocks = _jobs(workflow)
+            available = _load_jobs(workflow)
             for name in jobs:
                 if name == "verify-full":
                     continue
                 with self.subTest(workflow=workflow, job=name):
-                    self.assertIn(name, blocks)
+                    self.assertIn(name, available)
                     req = _requirement(workflow, name)
-                    steps = _parse_steps(blocks[name])
+                    steps = _workflow_steps(workflow, name)
                     self.assertTrue(
                         _setup_build_test_ok(
                             steps, req["build"], req["test"]),
@@ -493,13 +574,15 @@ class BuildIndependenceTests(unittest.TestCase):
                             f"{script} must assemble ROM bytes in-job")
 
     def test_verify_full_rebuilds_after_gates(self):
-        text = (ROOT / ".github/workflows/ci.yml").read_text(
-            encoding="utf-8")
-        full = text[text.index("  verify-full:"):text.index("  verify:\n")]
-        gate = full.index("Require all sharded gates to succeed")
-        self.assertLess(gate, full.index("run: make setup"))
-        self.assertLess(full.index("run: make setup"),
-                        full.index("run: make build"))
+        # Structured gate order: the sharded-gates evaluation step precedes
+        # `make setup`, which precedes `make build` (comments cannot satisfy
+        # any position; see the mutation test below).
+        steps = _workflow_steps(".github/workflows/ci.yml", "verify-full")
+        self.assertTrue(steps)
+        self.assertTrue(
+            _verify_full_gate_order_ok(steps),
+            "verify-full must evaluate sharded gates before make "
+            "setup, then make build")
 
     def test_no_shared_build_artifact_is_consumed(self):
         # No worker downloads a prebuilt fixture: every tested byte is
@@ -510,10 +593,9 @@ class BuildIndependenceTests(unittest.TestCase):
         # `aggregate` next to the locally-built ROMs. A common-build
         # design must update this contract.
         for workflow, jobs in WORKER_JOBS.items():
-            blocks = _jobs(workflow)
             for name in jobs:
                 with self.subTest(workflow=workflow, job=name):
-                    steps = _parse_steps(blocks[name])
+                    steps = _workflow_steps(workflow, name)
                     if name == "verify-full":
                         self.assertTrue(
                             _verify_full_handoff_ok(steps),
@@ -526,71 +608,114 @@ class BuildIndependenceTests(unittest.TestCase):
                             "downloaded fixture anywhere in the job")
 
     def test_build_contract_mutations(self):
-        # B1 mutation guard: each mutant must be RED (False); only the
-        # canonical shape is GREEN (True). These fixtures prove a deleted
-        # build, a wrong order, a comment-embedded string, a malformed key,
-        # and a quoted echo string cannot satisfy the gate.
+        # R2-1 mutation guard: each mutant must be RED (False); only the
+        # canonical shape is GREEN (True). Fixtures are parsed with the
+        # same PyYAML path as real workflows, so a comment-embedded build,
+        # a malformed key, a skipped (`if: false`) or tolerated
+        # (`continue-on-error`) setup/build, and a quoted echo string
+        # cannot satisfy the gate.
         build = [_MAKE_BUILD_PAT]
-        canon = ("    steps:\n"
-                 "      - name: setup\n"
-                 "        run: make setup\n"
-                 "      - name: build\n"
-                 "        run: make build\n"
-                 "      - name: test\n"
-                 "        run: python3 tools/ci_sharding.py run-host\n")
+        canon = _steps_from_text(
+            "steps:\n"
+            "  - name: setup\n"
+            "    run: make setup\n"
+            "  - name: build\n"
+            "    run: make build\n"
+            "  - name: test\n"
+            "    run: python3 tools/ci_sharding.py run-host\n")
         self.assertTrue(_setup_build_test_ok(
-            _parse_steps(canon), build, _CI_TEST_PAT))
-        deleted = ("    steps:\n"
-                   "      - name: setup\n"
-                   "        run: make setup\n"
-                   "      - name: test\n"
-                   "        run: python3 tools/ci_sharding.py run-host\n")
+            canon, build, _CI_TEST_PAT))
+        deleted = _steps_from_text(
+            "steps:\n"
+            "  - name: setup\n"
+            "    run: make setup\n"
+            "  - name: test\n"
+            "    run: python3 tools/ci_sharding.py run-host\n")
         self.assertFalse(_setup_build_test_ok(
-            _parse_steps(deleted), build, _CI_TEST_PAT))
-        wrong_order = ("    steps:\n"
-                       "      - name: setup\n"
-                       "        run: make setup\n"
-                       "      - name: test\n"
-                       "        run: python3 tools/ci_sharding.py run-host\n"
-                       "      - name: build\n"
-                       "        run: make build\n")
+            deleted, build, _CI_TEST_PAT))
+        wrong_order = _steps_from_text(
+            "steps:\n"
+            "  - name: setup\n"
+            "    run: make setup\n"
+            "  - name: test\n"
+            "    run: python3 tools/ci_sharding.py run-host\n"
+            "  - name: build\n"
+            "    run: make build\n")
         self.assertFalse(_setup_build_test_ok(
-            _parse_steps(wrong_order), build, _CI_TEST_PAT))
-        build_before_setup = ("    steps:\n"
-                              "      - name: build\n"
-                              "        run: make build\n"
-                              "      - name: setup\n"
-                              "        run: make setup\n"
-                              "      - name: test\n"
-                              "        run: python3 tools/ci_sharding.py run-host\n")
+            wrong_order, build, _CI_TEST_PAT))
+        build_before_setup = _steps_from_text(
+            "steps:\n"
+            "  - name: build\n"
+            "    run: make build\n"
+            "  - name: setup\n"
+            "    run: make setup\n"
+            "  - name: test\n"
+            "    run: python3 tools/ci_sharding.py run-host\n")
         self.assertFalse(_setup_build_test_ok(
-            _parse_steps(build_before_setup), build, _CI_TEST_PAT))
-        comment_only = ("    steps:\n"
-                        "      - name: setup\n"
-                        "        run: make setup\n"
-                        "      # run: make build\n"
-                        "      - name: test\n"
-                        "        run: python3 tools/ci_sharding.py run-host\n")
+            build_before_setup, build, _CI_TEST_PAT))
+        setup_skipped = _steps_from_text(
+            "steps:\n"
+            "  - name: setup\n"
+            "    if: false\n"
+            "    run: make setup\n"
+            "  - name: build\n"
+            "    run: make build\n"
+            "  - name: test\n"
+            "    run: python3 tools/ci_sharding.py run-host\n")
         self.assertFalse(_setup_build_test_ok(
-            _parse_steps(comment_only), build, _CI_TEST_PAT))
-        malformed = ("    steps:\n"
-                     "      - name: setup\n"
-                     "        run: make setup\n"
-                     "      - name: build\n"
-                     "        runs: make build\n"
-                     "      - name: test\n"
-                     "        run: python3 tools/ci_sharding.py run-host\n")
+            setup_skipped, build, _CI_TEST_PAT))
+        build_skipped = _steps_from_text(
+            "steps:\n"
+            "  - name: setup\n"
+            "    run: make setup\n"
+            "  - name: build\n"
+            "    if: ${{ false }}\n"
+            "    run: make build\n"
+            "  - name: test\n"
+            "    run: python3 tools/ci_sharding.py run-host\n")
         self.assertFalse(_setup_build_test_ok(
-            _parse_steps(malformed), build, _CI_TEST_PAT))
-        echo_string = ("    steps:\n"
-                       "      - name: setup\n"
-                       "        run: make setup\n"
-                       "      - name: build\n"
-                       "        run: echo \"make build\"\n"
-                       "      - name: test\n"
-                       "        run: python3 tools/ci_sharding.py run-host\n")
+            build_skipped, build, _CI_TEST_PAT))
+        build_tolerated = _steps_from_text(
+            "steps:\n"
+            "  - name: setup\n"
+            "    run: make setup\n"
+            "  - name: build\n"
+            "    continue-on-error: true\n"
+            "    run: make build\n"
+            "  - name: test\n"
+            "    run: python3 tools/ci_sharding.py run-host\n")
         self.assertFalse(_setup_build_test_ok(
-            _parse_steps(echo_string), build, _CI_TEST_PAT))
+            build_tolerated, build, _CI_TEST_PAT))
+        comment_only = _steps_from_text(
+            "steps:\n"
+            "  - name: setup\n"
+            "    run: make setup\n"
+            "  # - name: build\n"
+            "  #   run: make build\n"
+            "  - name: test\n"
+            "    run: python3 tools/ci_sharding.py run-host\n")
+        self.assertFalse(_setup_build_test_ok(
+            comment_only, build, _CI_TEST_PAT))
+        malformed = _steps_from_text(
+            "steps:\n"
+            "  - name: setup\n"
+            "    run: make setup\n"
+            "  - name: build\n"
+            "    runs: make build\n"
+            "  - name: test\n"
+            "    run: python3 tools/ci_sharding.py run-host\n")
+        self.assertFalse(_setup_build_test_ok(
+            malformed, build, _CI_TEST_PAT))
+        echo_string = _steps_from_text(
+            "steps:\n"
+            "  - name: setup\n"
+            "    run: make setup\n"
+            "  - name: build\n"
+            "    run: echo \"make build\"\n"
+            "  - name: test\n"
+            "    run: python3 tools/ci_sharding.py run-host\n")
+        self.assertFalse(_setup_build_test_ok(
+            echo_string, build, _CI_TEST_PAT))
         # Makefile grounding is load-bearing for implicit builds:
         # `mpr-bank-probe` has no build prerequisite (its script
         # self-builds instead), so the chain check must be RED for it.
@@ -599,6 +724,70 @@ class BuildIndependenceTests(unittest.TestCase):
             "dev-boot-internal-integration"))
         self.assertTrue(_script_self_builds(
             "tests/integration/geargrafx_mpr_bank_probe.py"))
+
+    def test_verify_full_gate_order_mutations(self):
+        # The gate evaluation must be a real step before the rebuild: a
+        # gate that exists only as a `#` comment (or is missing, or runs
+        # after setup) is RED; the canonical gate-setup-build order is
+        # GREEN.
+        gate_comment_only = _steps_from_text(
+            "steps:\n"
+            "  # Require all sharded gates to succeed\n"
+            "  - name: Prepare pinned tools from source\n"
+            "    run: make setup\n"
+            "  - name: Build original HuCARD fixture\n"
+            "    run: make build\n")
+        self.assertFalse(
+            _verify_full_gate_order_ok(gate_comment_only))
+        gate_after_setup = _steps_from_text(
+            "steps:\n"
+            "  - name: Prepare pinned tools from source\n"
+            "    run: make setup\n"
+            "  - name: Require all sharded gates to succeed\n"
+            "    run: test x = success\n"
+            "  - name: Build original HuCARD fixture\n"
+            "    run: make build\n")
+        self.assertFalse(
+            _verify_full_gate_order_ok(gate_after_setup))
+        gate_setup_build = _steps_from_text(
+            "steps:\n"
+            "  - name: Require all sharded gates to succeed\n"
+            "    run: test x = success\n"
+            "  - name: Prepare pinned tools from source\n"
+            "    run: make setup\n"
+            "  - name: Build original HuCARD fixture\n"
+            "    run: make build\n")
+        self.assertTrue(
+            _verify_full_gate_order_ok(gate_setup_build))
+
+    def test_self_build_grounding_mutations(self):
+        # R2-2 mutation guard: the AST call-structure gate accepts the
+        # actual assembly shape of all three target scripts and rejects
+        # comment-only, docstring-only, and unused-string-only mutants.
+        for script in ("tests/integration/geargrafx_mpr_bank_probe.py",
+                       "tests/integration/geargrafx_ipl_loader.py",
+                       "tests/integration/geargrafx_bcdbin.py"):
+            with self.subTest(script=script):
+                self.assertTrue(_script_self_builds(script))
+        import tempfile
+        mutants = {
+            "comment-only": "# assembles ROM bytes with ca65 and ld65\n",
+            "docstring-only": '"""Assembles ROM bytes with ca65 and ld65."""\n',
+            "unused-strings": 'CA65 = "ca65"\nLD65 = "ld65"\n',
+            "no-runner": ('from environment import executable\n'
+                          'CA65 = executable("ca65")\n'
+                          'LD65 = executable("ld65")\n'),
+            "no-linker": ('import subprocess\n'
+                          'from environment import executable\n'
+                          'subprocess.run([executable("ca65"), "a.s"])\n'),
+        }
+        with tempfile.TemporaryDirectory(
+                prefix="pce-self-build-mutants-") as tmp:
+            for label, source in mutants.items():
+                with self.subTest(mutant=label):
+                    probe = Path(tmp) / f"{label.replace('-', '_')}.py"
+                    probe.write_text(source, encoding="utf-8")
+                    self.assertFalse(_script_self_builds(str(probe)))
 
     def test_artifact_contract_mutations(self):
         # B2 mutation guard: a post-build pre-test download overwrite of a
