@@ -105,7 +105,10 @@ jobs:
         # command is visible without re-running. `|| true` covers only the
         # summary handoff; the step still exits with the executor code.
         run: |
-          code=0
-          python3 tools/ci_staging_execute.py .intake-plan/effective-plan.json --results-out staging-results.json --summary-out staging-summary.md || code=$?
+          if python3 tools/ci_staging_execute.py .intake-plan/effective-plan.json --results-out staging-results.json --summary-out staging-summary.md; then
+            code=0
+          else
+            code=1
+          fi
           cat staging-summary.md >> "$GITHUB_STEP_SUMMARY" || true
           exit $code
