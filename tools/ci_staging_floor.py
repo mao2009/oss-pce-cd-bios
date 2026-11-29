@@ -27,11 +27,13 @@ quote, or shell metacharacters cannot break or inject into the step.
 import argparse
 import json
 import os
+import re
+import subprocess
 import sys
 
 sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1] / "tools"))
 from test_staging_select import FULL_L3_SEQUENCE  # noqa: E402  (read-only vocabulary)
-from ci_staging_commands import is_executable, is_l4_sweep  # noqa: E402  (shared R2-2 contract)
+from ci_staging_commands import is_executable, is_l4_sweep, resolve_argv  # noqa: E402  (shared R2-2 contract)
 from ci_staging_commands import L4_SWEEP_TARGET  # noqa: E402  (one contract, explicit L4 gate)
 from ci_staging_prep import normalize_bare_scripts, prep_for  # noqa: E402 (render-time prep/normalize)
 
@@ -56,6 +58,43 @@ def _entry_executable(command):
     so any plan selection containing it fails closed to full L3.
     """
     return is_executable(command)
+
+
+# Canonical advisory L3 set, normalized: the exact argv each of the 8
+# mandatory local-L3 make targets renders to (Issue #909, R1). Ledger
+# audit basis for the advisory skip: EACH of these 8 targets was audited
+# as must-keep content already executed by the Required checks running
+# unconditionally on every PR event at the same SHA, so re-running this
+# EXACT set in the advisory domain adds no signal. Any SUBSET (e.g. an
+# L3 declaration covering only [build, check] -- which the executor's L3
+# coverage gate rejects loudly, so skipping it would hide the failure)
+# or any EXTRA target (e.g. dev-sweep: unaudited content outside the
+# must-keep set) is NOT audit-covered and therefore RUNS. Raw
+# ``{"make": target}`` entries and real-selector RENDERED entries
+# (``{"make": ..., "argv": [...], "env": {...}}``) normalize through
+# the SAME shared resolver the executor uses, so both shapes gate
+# identically; only usable passthrough or full-L3-fallback sets can
+# ever present the full 8 here (anything else fell back to full L3
+# upstream and is untrusted via clean_basis).
+CANONICAL_L3_ARGVS = sorted([["make", entry["make"]]
+                             for entry in FULL_L3_SEQUENCE])
+
+
+def _normalized_argvs(commands):
+    """Canonical argv list for a command set, or None when unresolvable.
+
+    Every entry must resolve through the shared executor contract
+    (resolve_argv, L4 gate closed -- sweeps are excluded upstream); a
+    single unresolvable entry makes the whole set non-canonical (RUN).
+    Sorted so raw and rendered shapes compare identically.
+    """
+    argvs = []
+    for entry in commands or []:
+        argv = resolve_argv(entry)
+        if argv is None:
+            return None
+        argvs.append(argv)
+    return sorted(argvs)
 
 
 def read_event(path):
@@ -172,6 +211,42 @@ def effective_level(auto_level, labels, *, event_name=None, action=None,
     return LEVELS[rank], reasons, l4
 
 
+def is_hex40(value):
+    """True iff value is a well-formed 40-hex git SHA (lowercase)."""
+    return (isinstance(value, str)
+            and re.fullmatch(r"[0-9a-f]{40}", value) is not None)
+
+
+def merge_identity_ok(checkout_sha, event_head_sha, event_base_sha,
+                      *, repo=None):
+    """True iff the checkout is a merge of the event head onto the base.
+
+    Read-only binding (Issue #909, R2): in pull_request CI the plan-job
+    checkout is the merge commit, so the plan fingerprint (head/base)
+    alone cannot prove the checkout is the merge the event describes --
+    a stale or forged plan could name the right SHAs. This checks the
+    checkout object itself: HEAD must be a merge commit whose parents
+    include BOTH the event PR head SHA and the event base SHA. Any
+    unreadable object, non-merge commit, parent mismatch, malformed
+    SHA, missing git, or git failure returns False (fail-closed: RUN,
+    never skip). Never raises.
+    """
+    if not (is_hex40(checkout_sha) and is_hex40(event_head_sha)
+            and is_hex40(event_base_sha)):
+        return False
+    try:
+        proc = subprocess.run(
+            ["git", "cat-file", "-p", checkout_sha],
+            capture_output=True, text=True, timeout=60, cwd=repo)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    if proc.returncode != 0:
+        return False
+    parents = [line.split()[1] for line in proc.stdout.splitlines()
+               if line.startswith("parent ") and len(line.split()) > 1]
+    return event_head_sha in parents and event_base_sha in parents
+
+
 SKIP_ACTIONS = ("opened", "synchronize", "reopened")
 
 SKIP_BLOCKING_LABELS = ("ci:L3", "ci:full", L4_LABEL)
@@ -183,21 +258,25 @@ def decide_skip(*, event_name=None, action=None, draft=None, labels=None,
 
     Pure function of the triggering event and the floor outcome. The ONLY
     skip is a normal (non-Draft, unlabeled-escalation-free) PR auto event
-    resolving to a *usable* advisory set via the non-Draft event floor
-    on a SHA-consistent plan -- the canonical full L3 set or a mapped
-    L3 subset alike. Rationale (structural, no runtime proof needed):
-    the Required checks run UNCONDITIONALLY on every PR event, and any
-    advisory set resolved on a non-Draft auto event is their strict
-    content-subset in a non-gating domain -- running it adds no signal,
-    so the execute job may skip (SKIPPED/neutral). The reason cites this
-    Required-superset-on-same-SHA basis and never claims the change is
-    GREEN, full, or verified (no advisory verdict is produced at all).
-    Usability is the gate: only a trustworthy plan (clean_basis, i.e.
-    no malformed/unknown/sweep/orphan fallback) whose commands all
-    resolve can be skipped; anything untrusted RUNS so a human still
-    sees the failure output.
+    resolving to the NORMALIZED CANONICAL full-8 L3 set via the
+    non-Draft event floor on a SHA-consistent plan -- raw and rendered
+    shapes alike (both normalize through the shared executor resolver). Rationale (structural, no runtime proof needed):
+    the Required checks run UNCONDITIONALLY on every PR event, and exactly
+    this audited 8 (CANONICAL_L3_ARGVS, each target individually audited
+    must-keep) is their strict content-subset in a non-gating domain --
+    running it adds no signal, so the execute job may skip (SKIPPED/neutral).
+    The reason cites this Required-superset-on-same-SHA basis and never
+    claims the change is GREEN, full, or verified (no advisory verdict
+    is produced at all). Usability is the gate: only a trustworthy plan
+    (clean_basis, i.e. no malformed/unknown/sweep/orphan fallback) whose
+    commands all resolve AND normalize to exactly the canonical full 8
+    can be skipped; anything untrusted, partial, or extended RUNS so a
+    human still sees the failure output.
 
-    Everything else RUNS: Draft levels (the subset still adds signal),
+    Everything else RUNS: mapped L3 SUBSETS (an incomplete L3 is rejected
+    loudly by the executor's L3-coverage gate -- skipping it would hide
+    that failure) and EXTRA-target sets (unaudited content outside the
+    must-keep 8), Draft levels (the subset still adds signal),
     ready_for_review, workflow_dispatch, any labeled event, unknown or
     malformed events (fail-closed L3), lingering-L4 base-only runs,
     unknown `ci:*` labels, malformed plans (fail-closed L3 runs -- an
@@ -224,13 +303,15 @@ def decide_skip(*, event_name=None, action=None, draft=None, labels=None,
             and isinstance(commands, list)
             and len(commands) > 0
             and all(_entry_executable(entry) for entry in commands)
-            and not any(is_l4_sweep(entry) for entry in commands)):
+            and not any(is_l4_sweep(entry) for entry in commands)
+            and _normalized_argvs(commands) == CANONICAL_L3_ARGVS):
         safe_action = "".join(
             char for char in str(action)
             if char.isascii() and (char.isalnum() or char in "-_")) or "unknown"
         reason = (
-            f"skip: non-Draft PR event '{safe_action}' resolves to an "
-            "advisory set that is a strict content-subset of the "
+            f"skip: non-Draft PR event '{safe_action}' resolves to the "
+            "audited canonical full-8 advisory L3 set, a strict "
+            "content-subset of the "
             "Required checks that run unconditionally on the same SHA; "
             "the redundant advisory run is skipped with no verdict "
             "claimed (neither green nor a Required substitute)")
@@ -408,36 +489,47 @@ def main(argv=None):
             event_base_sha = base_sha
         else:
             event_base_sha = None
-    # SHA consistency for the skip basis: with no event payload there is
-    # no cross-job handoff to mismatch (local use). Otherwise the plan's
-    # recorded fingerprint head/base must match the checkout the plan
-    # was built from. The caller passes that checkout SHA via --head-sha
-    # (workflow: `git rev-parse HEAD` of the plan-job checkout -- a fixed
-    # hex string, never event text). In pull_request CI the checkout is
-    # the merge commit while event head.sha is the PR head, so comparing
-    # against the event head alone can never match; the plan fingerprint
-    # (built by the selector on the same checkout) is the right anchor.
-    # Missing/unknown/manual plan SHAs, any mismatch, or a missing flag
-    # is SHA-inconsistent and runs (fail-closed, never skips).
+    # SHA consistency for the skip basis (Issue #909, R2). Local use --
+    # no event payload at all -- has no cross-job handoff to mismatch
+    # (unchanged: consistent). A non-PR payload (e.g. dispatch) carries
+    # no PR head/base to bind, so it is likewise consistent (it never
+    # skips anyway: the event floor and decide_skip only skip PR autos).
+    # A PR event, by contrast, MUST present a complete well-formed
+    # binding, or the run is SHA-inconsistent (fail-closed, never skips):
+    # well-formed 40-hex event head AND base SHAs, a plan fingerprint
+    # whose head equals the checkout the plan was built from (--head-sha:
+    # workflow passes `git rev-parse HEAD` of the plan-job checkout, a
+    # fixed hex string, never event text) and whose base equals the
+    # event base, PLUS merge identity: the checkout object itself must
+    # be a merge commit whose parents include the event head and base
+    # (read-only git on the plan-job checkout; git unavailable or any
+    # mismatch refuses). In pull_request CI the checkout is the merge
+    # commit while event head.sha is the PR head, so comparing against
+    # the event head alone can never match; the plan fingerprint (built
+    # by the selector on the same checkout) plus the merge binding is
+    # the anchor. Missing/unknown/manual/non-hex plan SHAs, missing
+    # event SHAs, any mismatch, a missing flag, or a failed merge check
+    # is SHA-inconsistent and runs.
     head_sha = args.head_sha or None
     plan_fp = plan.get("fingerprint") if isinstance(plan, dict) else None
     plan_head = (plan_fp.get("head")
                  if isinstance(plan_fp, dict) else None)
     plan_base = (plan_fp.get("base")
                  if isinstance(plan_fp, dict) else None)
-    if event_head_sha is None:
+    is_pr_event = (event_path is not None
+                   and event_name == "pull_request")
+    if not is_pr_event:
         sha_consistent = True
     else:
-        head_ok = (isinstance(plan_head, str)
-                   and plan_head not in ("unknown", "manual", "")
-                   and plan_head == head_sha)
-        if event_base_sha is None:
-            base_ok = True
-        else:
-            base_ok = (isinstance(plan_base, str)
-                       and plan_base not in ("unknown", "manual", "")
-                       and plan_base == event_base_sha)
-        sha_consistent = bool(head_ok and base_ok)
+        sha_consistent = bool(
+            is_hex40(event_head_sha)
+            and is_hex40(event_base_sha)
+            and is_hex40(plan_head)
+            and is_hex40(plan_base)
+            and plan_head == head_sha
+            and plan_base == event_base_sha
+            and merge_identity_ok(head_sha, event_head_sha,
+                                  event_base_sha))
     # Without a payload there is no triggering action to gate on
     # (local use: no event floor, legacy L4). With a payload the action
     # below is the real trigger.
@@ -457,9 +549,25 @@ def main(argv=None):
                   file=sys.stderr)
             return 1
         for entry in decoded:
-            name = entry.get("name") if isinstance(entry, dict) else entry
-            if (isinstance(name, str) and name.strip()
-                    and name.strip() not in labels):
+            # Strict labels (Issue #909, R2): a label item is either a
+            # plain string or a {name: str} object. Anything else
+            # (non-dict-non-str items, non-str names -- including a
+            # missing name) is malformed input, never silently dropped:
+            # exit 1 (fail-closed) rather than risk skipping on a
+            # misread label set. Blank strings are benign no-ops.
+            if isinstance(entry, dict):
+                name = entry.get("name")
+                if not isinstance(name, str):
+                    print("staging floor: labels json entry has "
+                          "a non-string name", file=sys.stderr)
+                    return 1
+            elif isinstance(entry, str):
+                name = entry
+            else:
+                print("staging floor: labels json entry is neither "
+                      "an object nor a string", file=sys.stderr)
+                return 1
+            if name.strip() and name.strip() not in labels:
                 labels.append(name.strip())
     for name in event_labels:
         if name not in labels:

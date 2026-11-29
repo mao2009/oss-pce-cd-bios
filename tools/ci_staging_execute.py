@@ -212,19 +212,72 @@ def render(results):
     return "\n".join(lines) + "\n"
 
 
-def validate_only(plan_path):
+def _parse_expect_flag(value, name):
+    """Strict true/false parse for an --expect-* flag (None = unchecked).
+
+    The workflow feeds these from the plan-job outputs; only the exact
+    strings "true"/"false" are meaningful. Anything else present
+    (empty from a missing output, a typo) raises -- a silent default
+    here could run the wrong fixture set after validation claimed OK.
+    """
+    if value is None:
+        return None
+    if value == "true":
+        return True
+    if value == "false":
+        return False
+    raise ValueError(f"invalid --{name} value {value!r} "
+                     "(fail-closed: expected 'true' or 'false')")
+
+
+def validate_only(plan_path, expect_build=None, expect_dev_rom=None):
     """Handoff + prep-shape check with zero subprocess calls.
 
-    Runs validate_handoff() (declared level, non-empty executable
-    command list, L3 coverage, L4 gate) plus prep_for() (every entry
-    provisionally provisionable). Returns (level, count). Raises
-    OSError/ValueError on any refusal -- before any fixture build, so a
-    bad handoff fails before setup, never after it.
+    Runs validate_handoff() (declared level, non-empty command list,
+    L3 coverage, L4 gate), then STRICTLY resolves every entry through
+    the shared executor resolver (resolve_argv + the L4 gate -- the
+    same path execute() uses, never a second vocabulary), then
+    prep_for() (every entry provisionally provisionable), then -- when
+    the caller passes them -- compares the computed fixture needs
+    against the plan-job --expect-build/--expect-dev-rom outputs. Any
+    refusal (including a prep mismatch or an invalid expectation)
+    raises BEFORE any fixture side effect: zero subprocess, zero prep
+    either way. Returns (level, count). Raises OSError/ValueError on
+    any refusal -- before any fixture build, so a bad handoff fails
+    before setup, never after it.
     """
     with open(plan_path, encoding="utf-8") as fh:
         plan = json.load(fh)
     level, commands = validate_handoff(plan, plan_path)
+    # Strict per-entry resolution BEFORE any prep: validate_handoff
+    # accepts entries the run loop would refuse loudly (e.g. unknown
+    # binaries), so re-check every entry here with the exact resolver
+    # execute() applies -- including the L4 gate for the single
+    # explicitly opted-in trailing sweep. Anything unresolvable
+    # raises before prep_for runs (fail-closed, never guessed).
+    l4_opt_in = plan.get("l4_opt_in") is True
+    for index, entry in enumerate(commands):
+        allow_l4 = (l4_opt_in and is_l4_sweep(entry)
+                    and index == len(commands) - 1)
+        if _resolve_argv(entry, allow_l4=allow_l4) is None:
+            raise ValueError(
+                f"plan {plan_path} entry {index} {entry!r} is not "
+                "resolvable through the shared executor contract "
+                "(fail-closed: never guessed, never prepped)")
+    want_build = _parse_expect_flag(expect_build, "expect-build")
+    want_dev_rom = _parse_expect_flag(expect_dev_rom, "expect-dev-rom")
     prep = prep_for(commands)
+    if want_build is not None and prep["build"] != want_build:
+        raise ValueError(
+            f"plan {plan_path} prep mismatch: computed "
+            f"build={prep['build']} but --expect-build={expect_build!r} "
+            "(fail-closed: plan-job outputs disagree with the handoff)")
+    if want_dev_rom is not None and prep["dev_rom"] != want_dev_rom:
+        raise ValueError(
+            f"plan {plan_path} prep mismatch: computed "
+            f"dev-rom={prep['dev_rom']} but "
+            f"--expect-dev-rom={expect_dev_rom!r} (fail-closed: "
+            "plan-job outputs disagree with the handoff)")
     build_need = "yes" if prep["build"] else "no"
     dev_need = "yes" if prep["dev_rom"] else "no"
     print(f"handoff OK: level {level}, {len(commands)} command(s); "
@@ -243,10 +296,19 @@ def main(argv=None):
                              "without running anything: exit 0 iff the "
                              "plan would execute, nonzero otherwise, with "
                              "zero subprocess calls either way")
+    parser.add_argument("--expect-build", default=None,
+                        help="plan-job needs_build output ('true'/'false'): "
+                             "the computed prep build need must match, "
+                             "else exit 1 pre-prep")
+    parser.add_argument("--expect-dev-rom", default=None,
+                        help="plan-job needs_dev_rom output ('true'/'false'): "
+                             "the computed prep dev-rom need must match, "
+                             "else exit 1 pre-prep")
     args = parser.parse_args(argv)
     if args.validate_only:
         try:
-            validate_only(args.plan)
+            validate_only(args.plan, expect_build=args.expect_build,
+                          expect_dev_rom=args.expect_dev_rom)
         except (OSError, ValueError) as error:
             print(f"staging execute: invalid plan: {error}", file=sys.stderr)
             return 1

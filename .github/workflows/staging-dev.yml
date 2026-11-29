@@ -160,11 +160,13 @@ jobs:
           name: intermediate-staging-plan-${{ github.sha }}
           path: ${{ runner.temp }}/intake-plan
       - name: Validate staging handoff (fail-closed, before any prep)
-        # Zero-subprocess check: the declared level, the executable
-        # command list, L3 coverage, the L4 gate, and the fixture prep
-        # shape. A bad handoff fails here -- before setup -- never after.
+        # Zero-subprocess check: the declared level, the strict
+        # per-entry executor resolution, L3 coverage, the L4 gate, and
+        # the fixture prep shape -- plus agreement with the plan-job
+        # fixture outputs (--expect-build/--expect-dev-rom). A bad
+        # handoff fails here -- before setup -- never after.
         run: |
-          python3 tools/ci_staging_execute.py "${{ runner.temp }}/intake-plan/effective-plan.json" --results-out "${{ runner.temp }}/staging-handoff.json" --validate-only
+          python3 tools/ci_staging_execute.py "${{ runner.temp }}/intake-plan/effective-plan.json" --results-out "${{ runner.temp }}/staging-handoff.json" --validate-only --expect-build "${{ needs.plan.outputs.needs_build }}" --expect-dev-rom "${{ needs.plan.outputs.needs_dev_rom }}"
       - name: Prepare pinned tools from source
         # Unconditional, after handoff validation (Issue #909): every
         # executed command runs on the pinned toolchain.

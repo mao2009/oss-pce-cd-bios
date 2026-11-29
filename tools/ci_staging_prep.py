@@ -188,7 +188,7 @@ def normalize_bare_scripts(commands):
 # Fixture prep table (wave 3).
 # ---------------------------------------------------------------------------
 
-# Make targets whose fixture needs are established (Issue #909, wave 3).
+# Make targets whose fixture needs are established (Issue #909, waves 3+4).
 # Needs are (build, dev_rom); setup is unconditional and not tabulated.
 #   build/dev-rom  self-provision their own fixture tree (consume only
 #                  setup): prep runs nothing extra for them alone.
@@ -199,11 +199,41 @@ def normalize_bare_scripts(commands):
 #             not a contract), so both trees are provisioned fail-closed.
 #   check family / integration family / *-integration diagnostics run
 #             static audits or recipe-bound scripts against the build
-#             tree; dev-* targets run recipe-bound scripts against the
-#             bios-dev tree (their recipes take --rom bios-dev/...).
-# Anything else well-formed (a future target, BLOCKED release, clean)
-# is an UNKNOWN DEP: full setup+build+dev-rom (over-provision, never
-# under-provision).
+#             tree.
+#   dev-* targets are enumerated EXPLICITLY below (Issue #909, R4) --
+#             no startswith(dev-) heuristic. Every dev-* recipe in the
+#             Makefile is audited into exactly one bucket:
+#     _DEV_SELF_PROVISION: recipes that read no prebuilt fixture tree
+#             (release-gate probes run tools/build_rom.py --release-gate
+#             directly; public-dev-gap style self-builds are NOT in this
+#             bucket -- only targets proven fixture-free are listed).
+#     _DEV_NEEDS_DEV_ONLY: recipes (or their --rom/--mode scripts and
+#             tools/build_*.py builders) that read the bios-dev tree --
+#             e.g. build_startup/build_cdread/build_cdda/
+#             build_reset_entry/build_cdload_exec/build_cdreset/
+#             build_dev_boot_internal all take the bios-dev ROM as their
+#             base, and every dev-*-integration script reads either a
+#             bios-dev ROM or a ROM self-built through a make-dep chain
+#             rooted at dev-rom/dev-cdread/dev-cdda -- plus the make-dep
+#             chain itself (a dev target depending on dev-rom expects
+#             it built first, so prep provides it).
+#     _DEV_NEEDS_BOTH: dev targets whose recipes run unittest-pattern
+#             probes (either fixture tree may be read -- same rationale
+#             as dev-test/test above).
+#             dev-mul16s-sweep is listed in _DEV_NEEDS_DEV_ONLY (its
+#             recipe needs the bios-dev tree) but is ALSO intercepted
+#             first in prep_for: the L4 gate stays there, never here.
+#             Non-dev-* dev-family targets (api-entry-integration,
+#             slot02-return-integration, public-dev-gap-integration,
+#             api-unimplemented-integration, experimental-*) are NOT
+#             enumerated: they stay UNKNOWN (full prep, fail-closed
+#             over-provision; they never appear in selector plans).
+# Anything else well-formed -- a future target, BLOCKED release, clean,
+# or any UNKNOWN dev-* (e.g. a future dev-future-smoke that reads the
+# smoke tree: the old startswith heuristic would have UNDER-provisioned
+# it as dev-only) -- is an UNKNOWN DEP: full setup+build+dev-rom
+# (over-provision, never under-provision). A Makefile-grounding test
+# pins this: every dev-* recipe in the Makefile must be enumerated.
 _SELF_PROVISION = frozenset({
     "build",
     "dev-rom",
@@ -221,17 +251,57 @@ _STATIC_OR_BUILD_TREE = frozenset({
     "verify-build-diff",
     "rom-provenance",
 })
+_DEV_SELF_PROVISION = frozenset({
+    "dev-release-gate",
+    "dev-release-gate-blocked",
+})
+_DEV_NEEDS_BOTH = frozenset({
+    "dev-g5-integration",
+})
+_DEV_NEEDS_DEV_ONLY = frozenset({
+    "dev-integration",
+    "dev-sweep",
+    "dev-bcdbin-sweep",
+    "dev-mul16s-sweep",
+    "dev-startup",
+    "dev-startup-integration",
+    "dev-cdread",
+    "dev-cdread-integration",
+    "dev-synthetic-track-select-integration",
+    "dev-cdra-compare",
+    "dev-cdload-exec",
+    "dev-cdload-exec-integration",
+    "dev-boot-internal",
+    "dev-boot-internal-integration",
+    "dev-cdreset",
+    "dev-cdreset-integration",
+    "dev-cd-base-integration",
+    "dev-trace-integration",
+    "dev-frame-tracer-cd-integration",
+    "dev-cdda",
+    "dev-cdda-integration",
+    "dev-cdda-scenarios-integration",
+    "dev-cdsubq-integration",
+    "dev-reset-entry",
+    "dev-reset-entry-integration",
+    "dev-cd-media-state",
+    "dev-cd-media-state-integration",
+    "dev-cd-stat-observation-integration",
+    "dev-ipl-boot-integration",
+    "dev-bios-ipl-loader-integration",
+    "dev-g5",
+})
 
 
 def _make_needs(target):
     """(build, dev_rom) for one make target; unknown dep -> (True, True)."""
-    if target in _SELF_PROVISION:
+    if target in _SELF_PROVISION or target in _DEV_SELF_PROVISION:
         return False, False
-    if target in _BOTH:
+    if target in _BOTH or target in _DEV_NEEDS_BOTH:
         return True, True
     if target in _STATIC_OR_BUILD_TREE:
         return True, False
-    if target.startswith("dev-"):
+    if target in _DEV_NEEDS_DEV_ONLY:
         return False, True
     return True, True
 
