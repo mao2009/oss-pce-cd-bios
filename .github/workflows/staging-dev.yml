@@ -96,19 +96,24 @@ jobs:
           make build
           make dev-rom
       - name: Download staging plan
+        # Outside the repo on purpose: an untracked download directory
+        # would mark the tree dirty and fail the later rom-provenance
+        # reproduce check (fail-closed). Same reason the executor writes
+        # its results outside the repo.
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: intermediate-staging-plan-${{ github.sha }}
-          path: .intake-plan
+          path: ${{ runner.temp }}/intake-plan
       - name: Execute the effective plan (advisory; never Required evidence)
         # The summary is always published (even on failure) so the failing
         # command is visible without re-running. `|| true` covers only the
         # summary handoff; the step still exits with the executor code.
+        # Results live outside the repo for the same cleanliness reason.
         run: |
-          if python3 tools/ci_staging_execute.py .intake-plan/effective-plan.json --results-out staging-results.json --summary-out staging-summary.md; then
+          if python3 tools/ci_staging_execute.py "${{ runner.temp }}/intake-plan/effective-plan.json" --results-out "${{ runner.temp }}/staging-results.json" --summary-out "${{ runner.temp }}/staging-summary.md"; then
             code=0
           else
             code=1
           fi
-          cat staging-summary.md >> "$GITHUB_STEP_SUMMARY" || true
+          cat "${{ runner.temp }}/staging-summary.md" >> "$GITHUB_STEP_SUMMARY" || true
           exit $code

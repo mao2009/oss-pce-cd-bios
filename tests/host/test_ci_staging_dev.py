@@ -176,6 +176,23 @@ class WorkflowTests(unittest.TestCase):
                       text)
         self.assertIn("provenance_guard.py", text)
 
+    def test_execute_keeps_tree_clean_for_reproduce(self):
+        # rom-provenance --reproduce fails closed on a dirty tree. The
+        # execute job must not create repo files before or during the
+        # command run: plan download, results, and summary all live in
+        # RUNNER_TEMP (only intermediate/ in the plan job, which builds
+        # nothing, may stay in-repo for the guard upload).
+        text = self._text()
+        execute = text[text.index("      - name: Download staging plan"):
+                       text.index("      - name: Download staging plan") +
+                       3000]
+        for filename in ("intake-plan", "staging-results.json",
+                         "staging-summary.md", "effective-plan.json"):
+            for line in execute.splitlines():
+                if filename in line:
+                    self.assertIn("runner.temp", line,
+                                  f"repo file leaked: {line.strip()}")
+
     def test_no_required_check_names(self):
         text = self._text()
         jobs = re.findall(r"(?m)^  ([A-Za-z0-9_-]+):$", text)
