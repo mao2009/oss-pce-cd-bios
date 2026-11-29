@@ -428,16 +428,34 @@ def _verify_full_gate_order_ok(steps):
 
 
 # The gate must really check every need with failure propagation (R3
-# 6102836389b): the operator must be exactly `= "success"` (`!= "failure"`
-# passes on skipped/cancelled, so a weakened comparison is RED), the check
-# lines must sit in enabled, non-tolerated (`continue-on-error`-free),
-# unsuppressed steps strictly before the setup step (a gate whose run body
-# was replaced with `true`, or whose checks moved after setup, covers
-# nothing and is RED). Coverage is fail-closed on the job's own `needs:`:
-# adding a need without gating on it is RED; extra checks are allowed.
+# 6102836389b, R4 6102962827): the operator must be exactly `= "success"`
+# (`!= "failure"` passes on skipped/cancelled, so a weakened comparison is
+# RED), the check lines must sit in enabled, non-tolerated
+# (`continue-on-error`-free), unsuppressed steps strictly before the setup
+# step, and every pre-setup `run:` code line must be either an exact gate
+# check or an explicitly safe `set` line (a gate whose run body was replaced
+# with `true`, weakened to `!=`, suppressed, skipped, moved after setup, or
+# padded with an in-body propagation killer such as `set +e` + trailing
+# `true` covers nothing and is RED). Coverage is fail-closed on the job's
+# own `needs:`: adding a need without gating on it is RED; extra checks are
+# allowed. This is not a shell interpreter: only the exact `test` shape
+# below plus the enumerated safe `set` shapes pass; any other executable
+# statement in the gate window is RED.
 _GATE_CHECK_RE = re.compile(
     r"^\s*test\s+\"\$\{\{\s*needs\.([\w-]+)\.result\s*\}\}\""
     r"\s*=\s*\"success\"\s*(?:#.*)?$")
+
+
+# Explicitly safe gate-window `set` lines (R4 6102962827). These enforce
+# (never relax) real failure propagation: `errexit` (`-e`) fails the step on
+# the first failing `test`, `pipefail` fails it on a piped failure. Any
+# other executable statement in the gate window -- notably `set +e`,
+# `set +o <opt>`, bare `true`/`:`/`exit 0`/`echo`, or any chaining outside
+# the exact `test` shape above -- masks a failing gate and is RED. Only the
+# enumerated shapes pass; this is deliberately not a shell interpreter.
+_GATE_SAFE_SET_RE = re.compile(
+    r"^\s*set\s+(?:-euo\s+pipefail|-eu|-e|-o\s+errexit|-o\s+pipefail)"
+    r"\s*(?:#.*)?$")
 
 
 def _verify_full_gate_checks_ok(steps, required_needs):
@@ -457,11 +475,23 @@ def _verify_full_gate_checks_ok(steps, required_needs):
         return False
     checked = set()
     for pos, line, reliable in flat:
-        if not reliable or pos >= setup_pos:
+        if pos >= setup_pos:
             continue
+        # Gate window must preserve real failure propagation (R4
+        # 6102962827): an unreliable (continue-on-error) pre-setup run
+        # step, a chained/suppressed line, or any executable statement
+        # outside the safe gate form masks a failing `test` and is RED.
+        if not reliable:
+            return False
+        if _line_suppressed(line):
+            return False
         match = _GATE_CHECK_RE.match(line)
-        if match and not _line_suppressed(line):
+        if match:
             checked.add(match.group(1))
+            continue
+        if _GATE_SAFE_SET_RE.match(line):
+            continue
+        return False
     return set(required_needs) <= checked
 
 
@@ -991,11 +1021,16 @@ class BuildIndependenceTests(unittest.TestCase):
             _verify_full_gate_order_ok(gate_setup_build))
 
     def test_verify_full_gate_content_mutations(self):
-        # R3 6102836389b: the gate must REALLY check required needs.result
-        # lines with failure propagation. A gate whose run body was
-        # replaced with `true`, that tolerates failure, that drops a need,
-        # that weakens `=` to `!=`, that suppresses a line, that is skipped,
-        # or whose checks moved after setup is RED; the canonical gate is
+        # R3 6102836389b + R4 6102962827: the gate must REALLY check
+        # required needs.result lines with failure propagation, and every
+        # pre-setup run line must be either an exact gate check or an
+        # explicitly safe `set` line. A gate whose run body was replaced
+        # with `true`, that tolerates failure, that drops a need, that
+        # weakens `=` to `!=`, that suppresses a line, that disables
+        # errexit (`set +e`) with a trailing `true`, that carries a
+        # mid-gate propagation killer, that appends any other executable
+        # statement, that is skipped, or whose checks moved after setup is
+        # RED; the canonical gate and explicitly safe `set` headers are
         # GREEN. Fixtures use a two-need job to stay readable; the
         # all-needs GREEN case runs against the real workflow above.
         needs = ["scope", "host-tests"]
@@ -1093,6 +1128,96 @@ class BuildIndependenceTests(unittest.TestCase):
             "    run: make build\n")
         self.assertFalse(
             _verify_full_gate_checks_ok(moved_after_setup, needs))
+        # R4 6102962827: in-body propagation killers are RED even though
+        # all needs.result lines are present. `set +e` disables errexit so
+        # a failing `test` no longer fails the step, and the trailing
+        # `true` makes the masked failure exit 0.
+        killer_set_e_true = _steps_from_text(
+            "steps:\n"
+            "  - name: Require all sharded gates to succeed\n"
+            "    run: |\n"
+            "      set +e\n"
+            "      test \"${{ needs.scope.result }}\" = \"success\"\n"
+            "      test \"${{ needs.host-tests.result }}\" = "
+            "\"success\"\n"
+            "      true\n"
+            "  - name: Prepare pinned tools from source\n"
+            "    run: make setup\n"
+            "  - name: Build original HuCARD fixture\n"
+            "    run: make build\n")
+        self.assertFalse(
+            _verify_full_gate_checks_ok(killer_set_e_true, needs))
+        mid_gate_killer = _steps_from_text(
+            "steps:\n"
+            "  - name: Require all sharded gates to succeed\n"
+            "    run: |\n"
+            "      test \"${{ needs.scope.result }}\" = \"success\"\n"
+            "      set +e\n"
+            "      test \"${{ needs.host-tests.result }}\" = "
+            "\"success\"\n"
+            "  - name: Prepare pinned tools from source\n"
+            "    run: make setup\n"
+            "  - name: Build original HuCARD fixture\n"
+            "    run: make build\n")
+        self.assertFalse(
+            _verify_full_gate_checks_ok(mid_gate_killer, needs))
+        trailing_true = _steps_from_text(
+            "steps:\n"
+            "  - name: Require all sharded gates to succeed\n"
+            "    run: |\n"
+            "      test \"${{ needs.scope.result }}\" = \"success\"\n"
+            "      test \"${{ needs.host-tests.result }}\" = "
+            "\"success\"\n"
+            "      true\n"
+            "  - name: Prepare pinned tools from source\n"
+            "    run: make setup\n"
+            "  - name: Build original HuCARD fixture\n"
+            "    run: make build\n")
+        self.assertFalse(
+            _verify_full_gate_checks_ok(trailing_true, needs))
+        extra_echo = _steps_from_text(
+            "steps:\n"
+            "  - name: Require all sharded gates to succeed\n"
+            "    run: |\n"
+            "      test \"${{ needs.scope.result }}\" = \"success\"\n"
+            "      test \"${{ needs.host-tests.result }}\" = "
+            "\"success\"\n"
+            "      echo done\n"
+            "  - name: Prepare pinned tools from source\n"
+            "    run: make setup\n"
+            "  - name: Build original HuCARD fixture\n"
+            "    run: make build\n")
+        self.assertFalse(
+            _verify_full_gate_checks_ok(extra_echo, needs))
+        # Explicitly safe `set` headers preserve propagation and stay
+        # GREEN; full-line comments are already dropped by `_code_lines`.
+        safe_strict = _steps_from_text(
+            "steps:\n"
+            "  - name: Require all sharded gates to succeed\n"
+            "    run: |\n"
+            "      set -euo pipefail\n"
+            "      test \"${{ needs.scope.result }}\" = \"success\"\n"
+            "      test \"${{ needs.host-tests.result }}\" = "
+            "\"success\"\n"
+            "  - name: Prepare pinned tools from source\n"
+            "    run: make setup\n"
+            "  - name: Build original HuCARD fixture\n"
+            "    run: make build\n")
+        self.assertTrue(_verify_full_gate_checks_ok(safe_strict, needs))
+        safe_pipefail = _steps_from_text(
+            "steps:\n"
+            "  - name: Require all sharded gates to succeed\n"
+            "    run: |\n"
+            "      set -o pipefail\n"
+            "      test \"${{ needs.scope.result }}\" = \"success\"\n"
+            "      test \"${{ needs.host-tests.result }}\" = "
+            "\"success\"\n"
+            "  - name: Prepare pinned tools from source\n"
+            "    run: make setup\n"
+            "  - name: Build original HuCARD fixture\n"
+            "    run: make build\n")
+        self.assertTrue(
+            _verify_full_gate_checks_ok(safe_pipefail, needs))
 
     def test_self_build_grounding_mutations(self):
         # R2-2 mutation guard: the AST call-structure gate accepts the
