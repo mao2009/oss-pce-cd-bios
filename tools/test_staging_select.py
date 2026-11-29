@@ -881,8 +881,24 @@ class CanonicalJsonMapLoader(MapLoader):
             raw = _read_bytes_strict(path, effective)
         except OSError:
             raise MapError(f"canonical map is missing: {path}")
+        return self.load_bytes(raw, source=path, repo=effective)
+
+    def load_bytes(self, raw, source="<bytes>", repo=None):
+        """Validate in-memory map bytes without any map file read.
+
+        Same envelope/entry validation as :meth:`load`, applied to the
+        caller-supplied ``raw`` bytes, so validation, classification and
+        identity can share one safely-read snapshot (no reopen, no second
+        snapshot). ``repo`` anchors ledger/Makefile/target checks exactly
+        like :meth:`load`. Raises MapError on any refusal.
+        """
+        effective = repo if repo is not None else (
+            self._repo if getattr(self, "_repo", None) is not None else ROOT)
+        if not isinstance(raw, (bytes, bytearray)):
+            raise MapError(
+                f"canonical map {source!r} is not bytes -> L3")
         try:
-            document = json.loads(raw.decode("utf-8"))
+            document = json.loads(bytes(raw).decode("utf-8"))
         except (ValueError, UnicodeDecodeError) as error:
             raise MapError(f"canonical map is not valid JSON: {error}") from error
         if not isinstance(document, dict):
