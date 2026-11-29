@@ -32,7 +32,7 @@ host 408件＋合成real-core 12/12 PASSは機構契約の検証であり、旧r
   - Gen1＝detail-capのみ（旧producer B: 20/80/160M api行。record-cap-64の逐次detailのみで、超過分は件数計数のみ。TABLE/nontable全区間集計・`TABLE_SUMMARY`・valid window・上限2Gを含まない。drop分TABLE UNKNOWN）
   - Gen2＝cap非依存集計だがfinal drain前（新producer R: 20M api/table・320M api/table、E640: 640M table。`table_total`/`nontable_total`・`table_hist[81]`・`TABLE_SUMMARY`・`detector_valid_over_full_range`を集計するが、loop-top評価のためbudget到達で終了した最終実行命令の着地は未評価。集計済み範囲の値と未評価terminalは分離して保存し、R/E640をdrain-fix測定として扱わない）
   - Gen3＝#905マージ済みdrain-fix producer（loop-top評価＋終了時exact-once drain。定義された実行範囲をlossless集計。B1 drain＋B2 (β)規則: ZERO_OBSERVED iff valid && complete-lossless && table_total==0。halt/reason/detail打切りはTABLE件数に無影響。本書のrunはGen3で再観測されていない）
-  - いずれの世代も観測producerは `12431d2` ＋観測時点の未追跡差分であり、純正 `12431d2` ソースとの同一性は主張しない（source identityはunconfirmed。producerのfile SHAs・build条件の詳細はローカル限定・非公開）。世代間・pre/post-fix runは混在させない（合算による観測主張の禁止。§2参照）
+  - Gen1/Gen2の旧観測producerはいずれも `12431d2` ＋観測時点の未追跡差分であり、純正 `12431d2` ソースとの同一性は主張しない（source identityはunconfirmed。producerのfile SHAs・build条件の詳細はローカル限定・非公開）。世代間・pre/post-fix runは混在させない（合算による観測主張の禁止。§2参照）
 - 保証されるvalid window（B1・R2-1）: (a) 逐次先頭N件のdetail（record-cap-64、seq/record_index、valid window `[0,64)`。全世代で無条件に保証。本書の確定主張はこの範囲の 0/64 に限定）＋ (b) Gen2の全区間集計（`table_total`/`nontable_total`・`table_hist[81]`・`TABLE_SUMMARY`・`detector_valid_over_full_range`）。(b)は集計済み範囲（terminal除外）に限定されるCONDITIONAL_ZEROであり、確定のZERO_OBSERVEDとは区別する（(β)規則: budget停止・detail打切りはTABLE件数に無影響。ただし旧runの最終1転送は未評価のため対象外）。旧ゼロ件数が全区間ZERO_OBSERVEDへ昇格することはなく、**#905マージ・C suite完了・CI greenによる遡及確定を禁ずる**。全区間ZEROの解除はGen3再観測条件（冒頭）による
 - 最終命令edge（B1・R2-1）: Gen1/Gen2はloop-top評価のため、予算到達で終了した最終実行命令の着地は未評価（final-instruction drop。terminal edgeはvalid window外・集計範囲外）。Gen3（#905マージ済み）は終了時exact-once drainで当該着地を集計するが、本書のrunはGen3で再観測されていないため、旧runのterminalはUNKNOWNのまま保存される（遡及確定の禁止）
 - TABLE判定範囲（B2）: callerはpayload帯（`$3000`–`$DFFF`。PUBLICロード範囲）→entry `$E000`以上。TABLE該当は `$E000`-`$E0F2` の3byte alignedのみ（slot 0–80）。`$E0F3`以降・非alignedはTABLE非該当（判定範囲の定義。範囲外の使用の不存在は主張しない）
@@ -73,9 +73,8 @@ host 408件＋合成real-core 12/12 PASSは機構契約の検証であり、旧r
 - 実行budget単位: エミュレーション step 数（命令単発 stepping）。80M約112秒・
   320M約456秒・640M約922秒の線形（約34.3転送/Mstep）。スピン率は全予算で一定
 - 最大並列度: 3（媒体並列。独立実行dir・独立ログ・独立エミュレータ。負荷約4.3/12Tで安定）
-- 320Mは旧上限（200M）で RED（exit 2即時）→新上限（2G。Gen2相当）で GREEN（exit 0・budget）の
-  RED→GREEN 対として実証。上限は依然有界（2G、timeout が operative bound）。同対は旧loop-top producerが
-  budget最終着地を集計しないことの実証でもあり、旧ゼロ件数の遡及確定を禁ずる根拠となる（R2-1）
+- 予算上限拡張の検証（上限のみが対象）: 旧上限（200M）で320M要求を拒否（exit 2即時）→新上限（2G。Gen2相当）で実行可能（exit 0・budget）。証明対象は予算上限拡張のみであり、終端集計の正しさは証明しない。上限は依然有界（2G、timeout が operative bound）
+- 最終命令edgeの検証（上限検証とは独立）: 旧loop-top producerはbudget最終着地を集計しない。#905のexactly-once drainによる修正は、実producer境界テスト（tests/integration/test_producer_boundary_realcore.py の BudgetFinalTableTests: test_single_jsr_final_counted・test_slot80_final_counted_post_cap・test_budget1_final_counted_flow_model、および BudgetFinalNonTableTests）で RED（旧producer: 最終転送未計数）→GREEN（修正producer: exactly-once計数）を実証。旧ゼロ件数の遡及確定は禁ずる（R2-1）。Gen1/Gen2の旧観測をGen3の検証によって遡及確定してはならない
 - 640M超は未実行。20M→640M（32倍）でPHASE/HIT/TABLE検出の範囲に進展イベントなしのため、
   無制限延長ではなく観測方法の検討へ切替え（理由付き停止。COMPLETE化しない）
 
