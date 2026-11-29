@@ -206,6 +206,16 @@ ALLOWED_SKIPS = [
         "reason_prefix": "SKIP real-core G5 synthetic (not attempted): DEV ROM absent",
         "gate": "missing build/debug/bios-dev/dev-only-not-compatible-syscard3.pce",
     },
+    {
+        # Env-gated: Pair-1 historical boundary re-execution is explicit
+        # opt-in (Issue #835 item B-1). Allowed only when the opt-in var
+        # is unset; opting in but still skipping stays RED, as does any
+        # other skip reason for this test.
+        "id": "test_pair1_b1_boundary.Pair1BoundaryTest."
+              "test_pair1_boundary_reproduces",
+        "reason_prefix": "explicit opt-in only: set OSS_PCE_RUN_PAIR1=1",
+        "gate": "unset OSS_PCE_RUN_PAIR1",
+    },
 ]
 
 # Whole-class conditional skips: the class's tests are planned but may all be
@@ -465,6 +475,7 @@ def _gate_states():
         "dev_rom_present": os.path.isfile(os.path.join(
             ROOT, "build", "debug", "bios-dev", "dev-only-not-compatible-syscard3.pce")),
         "env_oss_pce_game_cue_set": bool(os.environ.get("OSS_PCE_GAME_CUE")),
+        "env_oss_pce_run_pair1_set": bool(os.environ.get("OSS_PCE_RUN_PAIR1")),
     }
 
 
