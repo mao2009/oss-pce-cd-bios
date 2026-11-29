@@ -457,8 +457,8 @@ class SafeReadBoundaryTest(unittest.TestCase):
                     calls.add(f.attr)
                 elif isinstance(f, ast.Name):
                     calls.add(f.id)
-        self.assertNotIn("read_bytes", calls)
-        self.assertNotIn("open", calls)
+        for banned in ("read_bytes", "read_text", "open"):
+            self.assertNotIn(banned, calls)
 
     def test_forbidden_specs_zero_reads(self):
         import pathlib
@@ -606,6 +606,163 @@ class ZeroCommandEscalationTest(unittest.TestCase):
     def test_real_map_l1_l2_maintained(self):
         self.assertEqual(SH.classify_auto([M("src/overrides/slot_1E.s")])[0], "L1")
         self.assertEqual(SH.classify_auto([M("tests/host/test_cdread.py")])[0], "L2")
+
+
+def _run_cli(args, stdin_data=None):
+    """Run the planner CLI in-process; return the parsed plan dict."""
+    import io
+    from unittest import mock
+    from ci_staging_shadow import main as cli_main
+    out = io.StringIO()
+    old_in = sys.stdin
+    if stdin_data is not None:
+        sys.stdin = io.StringIO(stdin_data)
+    try:
+        with mock.patch("sys.stdout", out):
+            rc = cli_main(args)
+    finally:
+        sys.stdin = old_in
+    assert rc == 0
+    return json.loads(out.getvalue())
+
+
+class CliBoundaryTest(unittest.TestCase):
+    """R5-1: both CLI file options use the canonical safe-read boundary.
+
+    Counting (delegating) spies are used so the old bypass would actually
+    read the file: a refused spec must show zero read calls AND L3, while
+    an accepted file shows exactly one safe read of its own spec.
+    """
+
+    def _counted_cli(self, args, stdin_data=None):
+        import pathlib
+        from unittest import mock
+        seen_text, seen_bytes = [], []
+        orig_text, orig_bytes = pathlib.Path.read_text, pathlib.Path.read_bytes
+
+        def text_spy(self, *a, **k):
+            seen_text.append(str(self))
+            return orig_text(self, *a, **k)
+
+        def bytes_spy(self):
+            seen_bytes.append(str(self))
+            return orig_bytes(self)
+
+        with mock.patch.object(pathlib.Path, "read_text", text_spy), \
+             mock.patch.object(pathlib.Path, "read_bytes", bytes_spy):
+            out = _run_cli(args, stdin_data)
+        return out, seen_text, seen_bytes
+
+    def _assert_refused(self, out, seen_text, seen_bytes, specs):
+        for spec in specs:
+            with self.subTest(spec=spec):
+                self.assertEqual([c for c in seen_text if spec in c], [])
+                self.assertEqual([c for c in seen_bytes if spec in c], [])
+        self.assertEqual(out["effective_level"], "L3")
+        self.assertTrue(out["planner_error"])
+
+    def test_cli_forbidden_specs_zero_reads(self):
+        for spec in ["rom/x.json", "../escape.json", "a/../b.json",
+                     "nul\0byte.json"]:
+            for opt in ("--records", "--files"):
+                with self.subTest(opt=opt, spec=spec):
+                    out, text, data = self._counted_cli([opt, spec, "--json"])
+                    self._assert_refused(out, text, data, [spec])
+
+    def test_cli_dotdot_existing_file_not_read(self):
+        # A dotdot spec resolving to a REAL file: the old code read it.
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            sub = os.path.join(tmp, "sub")
+            os.mkdir(sub)
+            real = os.path.join(tmp, "evil.json")
+            with open(real, "w") as fh:
+                fh.write(json.dumps([M("src/overrides/slot_1E.s")]))
+            spec = os.path.join(sub, "..", "evil.json")
+            for opt in ("--records", "--files"):
+                with self.subTest(opt=opt):
+                    out, text, data = self._counted_cli([opt, spec, "--json"])
+                    self._assert_refused(out, text, data, ["evil.json"])
+
+    def test_cli_symlinks_zero_reads(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            real = os.path.join(tmp, "real.json")
+            with open(real, "w") as fh:
+                fh.write(json.dumps([M("src/overrides/slot_1E.s")]))
+            link = os.path.join(tmp, "link.json")
+            os.symlink(real, link)
+            linkdir = os.path.join(tmp, "linkdir")
+            os.symlink(tmp, linkdir)
+            nested = os.path.join(linkdir, "real.json")
+            for opt in ("--records", "--files"):
+                with self.subTest(opt=opt, target="final"):
+                    out, text, data = self._counted_cli([opt, link, "--json"])
+                    self._assert_refused(out, text, data, [link])
+                with self.subTest(opt=opt, target="parent"):
+                    out, text, data = self._counted_cli([opt, nested, "--json"])
+                    self._assert_refused(out, text, data, [linkdir])
+
+    def test_cli_fifo_dir_missing_zero_reads_no_hang(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            fifo = os.path.join(tmp, "pipe.json")
+            os.mkfifo(fifo)
+            cases = [
+                ["--records", fifo], ["--files", fifo],
+                ["--records", tmp], ["--files", tmp],
+                ["--records", os.path.join(tmp, "absent.json")],
+                ["--files", os.path.join(tmp, "absent.json")],
+            ]
+            for args in cases:
+                with self.subTest(args=args):
+                    out, text, data = self._counted_cli(args + ["--json"])
+                    self._assert_refused(out, text, data, [args[1]])
+
+    def test_cli_valid_file_single_safe_read(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            rec_path = os.path.join(tmp, "in.json")
+            with open(rec_path, "w") as fh:
+                fh.write(json.dumps([M("src/overrides/slot_1E.s")]))
+            list_path = os.path.join(tmp, "in.txt")
+            with open(list_path, "w") as fh:
+                fh.write("src/overrides/slot_1E.s\n")
+            r, r_text, r_data = self._counted_cli(["--records", rec_path, "--json"])
+            f, f_text, f_data = self._counted_cli(["--files", list_path, "--json"])
+            # no direct text reads at all; exactly one safe bytes read each
+            self.assertEqual(r_text, [])
+            self.assertEqual(f_text, [])
+            self.assertEqual([c for c in r_data if c == rec_path].__len__(), 1)
+            self.assertEqual([c for c in f_data if c == list_path].__len__(), 1)
+            self.assertEqual(r["auto_level"], "L1")
+            self.assertEqual(f["effective_level"], "L3")  # legacy path-only
+            self.assertFalse(r["planner_error"])
+
+    def test_cli_stdin_preserved(self):
+        out = _run_cli(
+            ["--records", "-", "--json"],
+            stdin_data=json.dumps([M("src/overrides/slot_1E.s")]),
+        )
+        self.assertEqual(out["auto_level"], "L1")
+        out2 = _run_cli(["--json"], stdin_data="src/overrides/slot_1E.s\n")
+        self.assertEqual(out2["effective_level"], "L3")
+
+    def test_cli_bad_json_and_encoding(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = os.path.join(tmp, "bad.json")
+            with open(bad, "w") as fh:
+                fh.write("{not json")
+            out = _run_cli(["--records", bad, "--json"])
+            self.assertEqual(out["effective_level"], "L3")
+            self.assertTrue(out["planner_error"])
+            latin = os.path.join(tmp, "latin.txt")
+            with open(latin, "wb") as fh:
+                fh.write("src/overrides/slot_1E.s\xff\n".encode("latin-1"))
+            out2 = _run_cli(["--files", latin, "--json"])
+            self.assertEqual(out2["effective_level"], "L3")
+            self.assertTrue(out2["planner_error"])
 
 
 if __name__ == "__main__":

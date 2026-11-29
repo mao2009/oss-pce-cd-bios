@@ -510,6 +510,31 @@ def fail_closed_plan(error: str, sha: str, base: str) -> dict:
     return p
 
 
+def _read_cli_input_text(source: str) -> str:
+    """Read CLI file input through the canonical safe boundary (once).
+
+    ``"-"`` reads stdin. Otherwise the spec is refused pre-read with
+    zero read-API calls when lexically forbidden (empty/NUL/``..``/``rom``
+    segment); exactly one canonical safe read follows (``_read_bytes_strict``:
+    symlink final+parents and non-regular files refused without reading);
+    the safe bytes are decoded once as UTF-8. Any refusal or decode
+    failure raises ValueError, which the caller turns into fail-closed
+    L3 (never a partial read, never a reopen).
+    """
+    if source == "-":
+        return sys.stdin.read()
+    if CANON._map_spec_refused_pre_read(source):
+        raise ValueError(f"refused CLI input spec pre-read (zero reads): {source!r}")
+    try:
+        raw = CANON._read_bytes_strict(source, CANON.ROOT)
+    except OSError as exc:
+        raise ValueError(f"CLI input unreadable/refused ({exc})") from exc
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"CLI input is not UTF-8 ({exc})") from exc
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Shadow-mode CI staging planner (#895 PoC).")
     ap.add_argument("--files", default=None, help="file with one changed path per line ('-'=stdin; status unverified -> L3)")
@@ -522,15 +547,13 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     try:
         if args.records is not None:
-            blob = sys.stdin.read() if args.records == "-" else Path(args.records).read_text()
+            blob = _read_cli_input_text(args.records)
             changed = json.loads(blob)
             if not isinstance(changed, list):
                 raise ValueError("records input must be a JSON list")
         elif args.files is not None:
-            if args.files == "-":
-                changed = [ln.strip() for ln in sys.stdin if ln.strip()]
-            else:
-                changed = [ln.strip() for ln in Path(args.files).read_text().splitlines() if ln.strip()]
+            text = _read_cli_input_text(args.files)
+            changed = [ln.strip() for ln in text.splitlines() if ln.strip()]
         else:
             changed = [ln.strip() for ln in sys.stdin if ln.strip()]
         labels = [l for l in (args.labels.split(",") if args.labels else []) if l.strip()]
