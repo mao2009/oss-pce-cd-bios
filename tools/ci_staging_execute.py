@@ -19,31 +19,26 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from test_staging_select import FULL_L3_SEQUENCE, KNOWN_MAKE_TARGETS  # noqa: E402
+from test_staging_select import FULL_L3_SEQUENCE  # noqa: E402 (read-only vocabulary)
+from ci_staging_commands import is_canonical_argv, resolve_argv  # noqa: E402 (shared R2-2 contract)
+from ci_staging_commands import _allowed_make_targets  # noqa: E402 (same vocabulary)
 
 
 def _valid_argv(argv):
-    return (isinstance(argv, list) and len(argv) > 0
-            and all(isinstance(part, str) and part for part in argv))
+    """Legacy name kept for callers; now the shared canonical check."""
+    return is_canonical_argv(argv)
 
 
 def _resolve_argv(command):
     """argv for one effective-plan entry, or None when unexecutable.
 
-    Rendered entries carry argv already; raw {"make": target} entries
-    resolve to ["make", target] when the target is a known existing
-    target. Anything else is unexecutable (fail-closed, never guessed).
+    Shared contract with ci_staging_floor._entry_executable (see
+    ci_staging_commands): argv must be exactly one canonical selector
+    rendering and match the entry's descriptor keys; raw {"make":
+    target} entries resolve to ["make", target] when the target is
+    known. Anything else is unexecutable (fail-closed, never guessed).
     """
-    if not isinstance(command, dict):
-        return None
-    argv = command.get("argv")
-    if _valid_argv(argv):
-        return list(argv)
-    target = command.get("make")
-    if (isinstance(target, str) and target in KNOWN_MAKE_TARGETS
-            and len(command) == 1):
-        return ["make", target]
-    return None
+    return resolve_argv(command)
 
 
 EFFECTIVE_LEVELS = ("L0", "L1", "L2", "L3")
@@ -65,7 +60,8 @@ def _covered_make_targets(commands):
         if not isinstance(command, dict):
             continue
         if (isinstance(command.get("make"), str)
-                and len(command) == 1):
+                and len(command) == 1
+                and command["make"] in _allowed_make_targets()):
             covered.add(command["make"])
         argv = command.get("argv")
         if (_valid_argv(argv) and len(argv) == 2

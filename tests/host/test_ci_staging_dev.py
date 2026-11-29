@@ -27,9 +27,12 @@ REQUIRED_CHECKS = ("bios-dev", "verify", "guard-bios-dev",
                    "guard-verify", "guard-core-harness", "guard-bcdbin-core")
 
 
+CANON_MAKE = {"make": "check"}
+
+
 def _plan(level="L1", selected=None):
     return {"level": level, "fallback": False, "fallback_reason": "none",
-            "selected": [{"argv": ["true"]}] if selected is None else selected,
+            "selected": [dict(CANON_MAKE)] if selected is None else selected,
             "unselected": [], "reasons": [], "partial": True,
             "fingerprint": {}}
 
@@ -82,7 +85,7 @@ class FloorTests(unittest.TestCase):
         self.assertEqual(len(effective["commands"]), len(FULL_L3_SEQUENCE))
 
     def test_auto_level_keeps_selection(self):
-        selected = [{"argv": ["true"]}, {"make": "check"}]
+        selected = [{"make": "build"}, {"make": "check"}]
         effective = floor.apply_floor(_plan("L1", selected), [])
         self.assertEqual(effective["commands"], selected)
 
@@ -104,33 +107,43 @@ class ExecuteTests(unittest.TestCase):
             return code, json.loads(out_path.read_text(encoding="utf-8"))
 
     def test_green_plan_runs_all(self):
-        code, results = self._run_plan(
-            {"level": "L0",
-             "commands": [{"argv": ["true"]}, {"make": "check", "argv": ["true"]}]})
-        # NOTE: {"make": ...} with argv uses argv; raw make resolution is
-        # covered below without execution.
+        # Canonical commands only; execution itself is mocked so the
+        # contract test stays hermetic (real make targets run in CI).
+        plan = {"level": "L0",
+                "commands": [{"make": "build"}, {"make": "check"}]}
+        with mock.patch("subprocess.run") as run:
+            run.return_value = mock.Mock(returncode=0, stdout="", stderr="")
+            code, results = self._run_plan(plan)
         self.assertEqual(code, 0)
         self.assertEqual(len(results["commands"]), 2)
+        self.assertEqual([c["argv"] for c in results["commands"]],
+                         [["make", "build"], ["make", "check"]])
 
     def test_progress_is_logged(self):
         with tempfile.TemporaryDirectory() as tmp:
             plan_path = Path(tmp) / "plan.json"
             out_path = Path(tmp) / "results.json"
             plan_path.write_text(json.dumps(
-                {"level": "L0", "commands": [{"argv": ["true"]}]}),
+                {"level": "L0", "commands": [{"make": "check"}]}),
                 encoding="utf-8")
             buf = io.StringIO()
-            with redirect_stdout(buf):
-                code = exe.execute(str(plan_path), str(out_path),
-                                   require_cc65=False)
+            with mock.patch("subprocess.run") as run:
+                run.return_value = mock.Mock(returncode=0,
+                                             stdout="", stderr="")
+                with redirect_stdout(buf):
+                    code = exe.execute(str(plan_path), str(out_path),
+                                       require_cc65=False)
             self.assertEqual(code, 0)
-            self.assertIn("+ true", buf.getvalue())
+            self.assertIn("+ make check", buf.getvalue())
             self.assertIn("= exit 0", buf.getvalue())
 
     def test_failure_stops_at_first(self):
-        code, results = self._run_plan(
-            {"level": "L0",
-             "commands": [{"argv": ["false"]}, {"argv": ["true"]}]})
+        plan = {"level": "L0",
+                "commands": [{"make": "build"}, {"make": "check"}]}
+        with mock.patch("subprocess.run") as run:
+            run.side_effect = [mock.Mock(returncode=1, stdout="", stderr=""),
+                               mock.Mock(returncode=0, stdout="", stderr="")]
+            code, results = self._run_plan(plan)
         self.assertNotEqual(code, 0)
         self.assertEqual(len(results["commands"]), 1)
 
@@ -141,6 +154,30 @@ class ExecuteTests(unittest.TestCase):
         self.assertIsNone(exe._resolve_argv({"make": "check", "x": 1}))
         self.assertIsNone(exe._resolve_argv({"script": "x.py"}))
         self.assertIsNone(exe._resolve_argv("make check"))
+
+    def test_noncanonical_argv_rejected_without_executing(self):
+        # R2-2: arbitrary binaries, unknown targets/scripts, extra args,
+        # and descriptor mismatches never resolve -- and never run.
+        bad = [{"argv": ["true"]},
+               {"argv": ["make", "no-such-target"]},
+               {"argv": ["python3", "tests/host/evil.py"]},
+               {"argv": ["python3", "/tmp/evil.py"]},
+               {"argv": ["python3", "tests/integration/geargrafx_api.py",
+                          "--evil"]},
+               {"argv": ["python3", "tests/integration/geargrafx_api.py",
+                          "; rm -rf /"]},
+               {"argv": ["python3", "tests/integration/does-not-exist.py"]},
+               {"make": "check", "argv": ["true"]},
+               {"make": "check", "argv": ["make", "build"]}]
+        for entry in bad:
+            with self.subTest(entry=entry):
+                self.assertIsNone(exe._resolve_argv(entry))
+        with mock.patch("subprocess.run") as run:
+            code, results = self._run_plan(
+                {"level": "L0", "commands": [{"argv": ["true"]}]})
+        self.assertNotEqual(code, 0)
+        run.assert_not_called()
+        self.assertIsNone(results["commands"][0]["argv"])
 
     def test_unexecutable_entry_fails_closed(self):
         code, results = self._run_plan(
@@ -302,7 +339,7 @@ class InjectionSafetyTests(unittest.TestCase):
         out_path = Path(tmp) / "effective.json"
         event_path = Path(tmp) / "event.json"
         plan_path.write_text(json.dumps(
-            {"level": auto, "selected": [{"argv": ["true"]}]}),
+            {"level": auto, "selected": [{"make": "check"}]}),
             encoding="utf-8")
         event_path.write_text(json.dumps(event), encoding="utf-8")
         with mock.patch.dict(os.environ, {}, clear=False):
@@ -339,7 +376,7 @@ class InjectionSafetyTests(unittest.TestCase):
             event_path = Path(tmp) / "event.json"
             plan_path.write_text(json.dumps(
                 {"level": "L1",
-                 "selected": [{"argv": ["true"]}]}),
+                 "selected": [{"make": "check"}]}),
                 encoding="utf-8")
             event_path.write_text(json.dumps(
                 self._payload(["o'clock", "a\nb", "$(x)"])),
@@ -359,7 +396,7 @@ class InjectionSafetyTests(unittest.TestCase):
             plan_path = Path(tmp) / "plan.json"
             plan_path.write_text(json.dumps(
                 {"level": "L1",
-                 "selected": [{"argv": ["true"]}]}),
+                 "selected": [{"make": "check"}]}),
                 encoding="utf-8")
             bad = Path(tmp) / "bad.json"
             bad.write_text("{not json", encoding="utf-8")
@@ -391,7 +428,7 @@ class FailClosedFloorTests(unittest.TestCase):
 
     def test_unknown_level_runs_full_l3(self):
         self._fallback({"level": "L9",
-                       "selected": [{"argv": ["true"]}]})
+                       "selected": [{"make": "check"}]})
 
     def test_non_dict_plan_runs_full_l3(self):
         self._fallback(None)
@@ -409,14 +446,24 @@ class FailClosedFloorTests(unittest.TestCase):
     def test_bad_entries_run_full_l3(self):
         for bad in ("make check", {"make": "no-such-target"},
                     {"make": "check", "x": 1}, {"script": "x.py"},
-                    {"argv": []}, {"argv": ["true", ""]}):
+                    {"argv": []}, {"argv": ["true"]},
+                    {"argv": ["true", ""]},
+                    {"argv": ["make", "no-such-target"]},
+                    {"argv": ["python3", "tests/host/evil.py"]},
+                    {"argv": ["python3",
+                              "tests/integration/geargrafx_api.py",
+                              "--evil"]},
+                    {"make": "check", "argv": ["true"]}):
             with self.subTest(bad=bad):
                 self._fallback({"level": "L1",
-                               "selected": [bad, {"argv": ["true"]}]})
+                               "selected": [bad, {"make": "check"}]})
 
     def test_entry_check_matches_executor(self):
         entries = [{"argv": ["true"]}, {"argv": []},
                    {"argv": ["a", ""]}, {"argv": "x"},
+                   {"argv": ["make", "check"]},
+                   {"make": "check", "argv": ["make", "check"],
+                    "env": {"OSS_PCE_REQUIRE_CC65": "1"}},
                    {"make": "check"}, {"make": "nope"},
                    {"make": "check", "x": 1}, {"script": "x.py"},
                    "make check", None, {}, {"make": 123}]
@@ -427,7 +474,7 @@ class FailClosedFloorTests(unittest.TestCase):
                     exe._resolve_argv(entry) is not None)
 
     def test_valid_selection_still_passes_through(self):
-        selected = [{"argv": ["true"]}, {"make": "check"}]
+        selected = [{"make": "build"}, {"make": "check"}]
         result = floor.apply_floor(_plan("L1", selected), [],
                                    event_name="pull_request",
                                    action="synchronize", draft=True)
@@ -492,10 +539,13 @@ class ExecutorHandoffTests(unittest.TestCase):
             out_path = Path(tmp) / "results.json"
             plan_path.write_text(json.dumps(
                 {"auto_level": "L0", "effective_level": "L1",
-                 "commands": [{"argv": ["true"]}]}),
+                 "commands": [{"make": "check"}]}),
                 encoding="utf-8")
-            code = exe.execute(str(plan_path), str(out_path),
-                               require_cc65=False)
+            with mock.patch("subprocess.run") as run:
+                run.return_value = mock.Mock(returncode=0,
+                                             stdout="", stderr="")
+                code = exe.execute(str(plan_path), str(out_path),
+                                   require_cc65=False)
             self.assertEqual(code, 0)
             results = json.loads(out_path.read_text(encoding="utf-8"))
             self.assertEqual(results["level"], "L1")
@@ -535,7 +585,12 @@ class L4EventMatrixTests(unittest.TestCase):
                           action="labeled", event_label="ci:L2",
                           draft=True)
         self.assertFalse(result["l4_opt_in"])
-        self.assertEqual(result["effective_level"], "L2")
+        # R2-1: escalated above auto, so the full-L3 sequence runs and
+        # the declared level is L3 (the requested floor stays visible).
+        self.assertEqual(result["requested_level"], "L2")
+        self.assertEqual(result["effective_level"], "L3")
+        self.assertEqual(result["commands"],
+                         [dict(entry) for entry in FULL_L3_SEQUENCE])
 
     def test_readd_rearms_l4(self):
         off = self._l4([], event_name="pull_request",
@@ -562,6 +617,163 @@ class L4EventMatrixTests(unittest.TestCase):
             [dict(entry) for entry in FULL_L3_SEQUENCE])
         self.assertEqual(result["commands"][-1],
                          {"make": "dev-mul16s-sweep"})
+
+class EscalationDeclaresL3Tests(unittest.TestCase):
+    """R2-1: declared level == command set == reported result, always.
+
+    The floor cannot regenerate a genuine L1/L2 set, so any escalation
+    above auto runs the full local-L3 sequence and declares L3. The
+    pre-fallback floor stays visible as requested_level for audit.
+    """
+    def _escalated(self, auto, labels, **kwargs):
+        result = floor.apply_floor(_plan(auto), labels, **kwargs)
+        self.assertEqual(result["commands"],
+                         [dict(entry) for entry in FULL_L3_SEQUENCE])
+        self.assertEqual(result["effective_level"], "L3")
+        level, commands = exe.validate_handoff(result, "plan")
+        self.assertEqual(level, "L3")
+        self.assertEqual(len(commands), len(FULL_L3_SEQUENCE))
+        return result
+
+    def test_l0_to_l1_escalation_declares_l3(self):
+        result = self._escalated("L0", ["ci:L1"])
+        self.assertEqual(result["requested_level"], "L1")
+
+    def test_l0_to_l2_escalation_declares_l3(self):
+        result = self._escalated("L0", ["ci:L2"])
+        self.assertEqual(result["requested_level"], "L2")
+
+    def test_l1_to_l2_escalation_declares_l3(self):
+        result = self._escalated("L1", ["ci:L2"])
+        self.assertEqual(result["requested_level"], "L2")
+
+    def test_l1_to_l3_escalation_declares_l3(self):
+        result = self._escalated("L1", ["ci:L3"])
+        self.assertEqual(result["requested_level"], "L3")
+
+    def test_ready_for_review_runs_full_l3(self):
+        result = self._escalated("L1", [], event_name="pull_request",
+                                 action="ready_for_review", draft=False)
+        self.assertEqual(result["requested_level"], "L3")
+
+    def test_workflow_dispatch_runs_full_l3(self):
+        result = self._escalated("L1", [], event_name="workflow_dispatch",
+                                 action=None, draft=None)
+        self.assertEqual(result["requested_level"], "L3")
+
+    def test_non_draft_pr_runs_full_l3(self):
+        result = self._escalated("L1", ["ci:L0"], event_name="pull_request",
+                                 action="synchronize", draft=False)
+        self.assertEqual(result["requested_level"], "L3")
+
+    def test_label_removal_recomputes_commands(self):
+        selected = [{"make": "build"}, {"make": "check"}]
+        with_floor = floor.apply_floor(_plan("L1", selected), ["ci:L3"])
+        self.assertEqual(with_floor["effective_level"], "L3")
+        self.assertEqual(with_floor["commands"],
+                         [dict(entry) for entry in FULL_L3_SEQUENCE])
+        without = floor.apply_floor(_plan("L1", selected), [])
+        self.assertEqual(without["effective_level"], "L1")
+        self.assertEqual(without["requested_level"], "L1")
+        self.assertEqual(without["commands"], selected)
+
+
+class ArgvVocabularyTests(unittest.TestCase):
+    """R2-2: one shared vocabulary contract in floor and executor."""
+    RENDERED_MAKE = {"make": "check", "argv": ["make", "check"],
+                     "env": {"OSS_PCE_REQUIRE_CC65": "1"}}
+    RENDERED_UNITTEST = {
+        "unittest": "test_api_contracts.py", "suite": "host",
+        "argv": ["python3", "-m", "unittest", "discover",
+                 "-s", "tests/host", "-p", "test_api_contracts.py", "-v"],
+        "env": {"OSS_PCE_REQUIRE_CC65": "1"}}
+    RENDERED_SCRIPT = {
+        "script": "tests/integration/geargrafx_api.py",
+        "argv": ["python3", "tests/integration/geargrafx_api.py"],
+        "env": {"OSS_PCE_REQUIRE_CC65": "1"}}
+
+    def test_arbitrary_binary_rejected(self):
+        for entry in ({"argv": ["true"]}, {"argv": ["false"]},
+                      {"argv": ["echo", "hi"]}, {"argv": ["/bin/true"]}):
+            with self.subTest(entry=entry):
+                self.assertIsNone(exe._resolve_argv(entry))
+                self.assertFalse(floor._entry_executable(entry))
+                result = floor.apply_floor(_plan("L1", [entry]), [])
+                self.assertEqual(result["effective_level"], "L3")
+                self.assertEqual(result["commands"],
+                                 [dict(e) for e in FULL_L3_SEQUENCE])
+
+    def test_unknown_make_target_rejected(self):
+        entry = {"argv": ["make", "no-such-target"]}
+        self.assertIsNone(exe._resolve_argv(entry))
+        self.assertIsNone(exe._resolve_argv({"make": "no-such-target"}))
+        self.assertFalse(floor._entry_executable(entry))
+
+    def test_unlisted_script_rejected(self):
+        for script in ("tests/host/evil.py", "/tmp/evil.py",
+                       "tests/integration/../../etc/evil.py",
+                       "tests/integration/does-not-exist.py",
+                       "other/dir/x.py"):
+            with self.subTest(script=script):
+                entry = {"argv": ["python3", script]}
+                self.assertIsNone(exe._resolve_argv(entry))
+                self.assertFalse(floor._entry_executable(entry))
+
+    def test_bad_args_rejected(self):
+        base = ["python3", "tests/integration/geargrafx_api.py"]
+        for argv in (base + ["--evil"], base + ["; rm -rf /"],
+                     base + ["$(touch PWNED)"], base + [""],
+                     ["make", "check", "extra"],
+                     ["python3", "-m", "unittest", "discover",
+                      "-s", "tests/host", "-p", "../evil.py", "-v"],
+                     ["python3", "-m", "unittest", "discover",
+                      "-s", "tests/host", "-p", "a;b.py", "-v"]):
+            with self.subTest(argv=argv):
+                self.assertIsNone(exe._resolve_argv({"argv": argv}))
+
+    def test_descriptor_mismatch_rejected(self):
+        self.assertIsNone(exe._resolve_argv(
+            {"make": "check", "argv": ["true"]}))
+        self.assertIsNone(exe._resolve_argv(
+            {"make": "check", "argv": ["make", "build"]}))
+
+    def test_empty_command_list_rejected(self):
+        result = floor.apply_floor({"level": "L1", "selected": []}, [])
+        self.assertEqual(result["effective_level"], "L3")
+        with self.assertRaises(ValueError):
+            exe.validate_handoff({"effective_level": "L1",
+                                  "commands": []}, "plan")
+
+    def test_l3_missing_mandatory_command_rejected(self):
+        with self.assertRaises(ValueError):
+            exe.validate_handoff(
+                {"effective_level": "L3",
+                 "commands": [{"make": "check",
+                              "argv": ["make", "check"]}]}, "plan")
+
+    def test_l4_without_opt_in_appends_nothing(self):
+        result = floor.apply_floor(
+            _plan("L1"), ["ci:L4"], event_name="pull_request",
+            action="synchronize", event_label=None, draft=True)
+        self.assertFalse(result["l4_opt_in"])
+        self.assertNotIn({"make": "dev-mul16s-sweep"}, result["commands"])
+        level, _ = exe.validate_handoff(result, "plan")
+        self.assertEqual(level, result["effective_level"])
+
+    def test_all_canonical_selector_forms_pass(self):
+        entries = [dict(self.RENDERED_MAKE), dict(self.RENDERED_UNITTEST),
+                   dict(self.RENDERED_SCRIPT), {"make": "build"},
+                   {"make": "dev-mul16s-sweep"}]
+        for entry in entries:
+            with self.subTest(entry=entry):
+                self.assertIsNotNone(exe._resolve_argv(entry))
+                self.assertTrue(floor._entry_executable(entry))
+        result = floor.apply_floor(_plan("L1", [dict(e) for e in entries]),
+                                   [], event_name="pull_request",
+                                   action="synchronize", draft=True)
+        self.assertEqual(result["effective_level"], "L1")
+        self.assertEqual(result["commands"], entries)
+        level, _ = exe.validate_handoff(result, "plan")
 
 
 if __name__ == "__main__":

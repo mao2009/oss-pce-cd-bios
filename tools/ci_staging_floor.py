@@ -30,7 +30,8 @@ import os
 import sys
 
 sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1] / "tools"))
-from test_staging_select import FULL_L3_SEQUENCE, KNOWN_MAKE_TARGETS  # noqa: E402  (read-only vocabulary)
+from test_staging_select import FULL_L3_SEQUENCE  # noqa: E402  (read-only vocabulary)
+from ci_staging_commands import is_executable  # noqa: E402  (shared R2-2 contract)
 
 LEVELS = ("L0", "L1", "L2", "L3")
 LABEL_FLOOR = {
@@ -45,20 +46,13 @@ L4_SWEEP = {"make": "dev-mul16s-sweep"}
 
 
 def _entry_executable(command):
-    """Mirror of ci_staging_execute._resolve_argv (kept in sync by test).
+    """Shared contract with ci_staging_execute._resolve_argv (test-synced).
 
-    True iff the executor could run this entry without guessing: a valid
-    argv list, or a single-key entry naming a known make target.
+    True iff the executor could run this entry without guessing: its
+    argv is exactly one canonical selector rendering (see
+    ci_staging_commands). Anything else fails closed to full L3.
     """
-    if not isinstance(command, dict):
-        return False
-    argv = command.get("argv")
-    if (isinstance(argv, list) and len(argv) > 0
-            and all(isinstance(part, str) and part for part in argv)):
-        return True
-    target = command.get("make")
-    return (isinstance(target, str) and target in KNOWN_MAKE_TARGETS
-            and len(command) == 1)
+    return is_executable(command)
 
 
 def read_event(path):
@@ -183,7 +177,10 @@ def apply_floor(plan, labels, *, event_name=None, action=None, draft=None,
     automatic selection when the effective level equals it and the
     selection is fully executable, otherwise the canonical full local-L3
     sequence (escalation never runs a partial set), plus the manual-only
-    L4 sweep when explicitly opted in. A malformed plan, unknown level,
+    L4 sweep when explicitly opted in. Any escalation or fallback that
+    runs the full-L3 sequence declares `effective_level` L3 (declared
+    level always equals the command set); the pre-fallback floor stays
+    visible as `requested_level` for audit. A malformed plan, unknown level,
     empty or missing selection, or any bad (non-executable) entry fails
     closed to the canonical full-L3 sequence, never to a silent empty set
     (which would report GREEN having run nothing).
@@ -196,9 +193,11 @@ def apply_floor(plan, labels, *, event_name=None, action=None, draft=None,
                      else None)
     usable = (isinstance(auto_commands, list) and len(auto_commands) > 0
               and all(_entry_executable(entry) for entry in auto_commands))
+    requested = level
     if auto not in LEVELS or not usable:
         # Fail closed: the declared level must equal the command set, so
         # a fallback to the full-L3 sequence is always declared L3.
+        # (R2-1: requested stays visible in requested_level for audit.)
         if auto not in LEVELS:
             reasons = reasons + ["automatic level unusable: canonical "
                                  "full-L3 fallback (fail-closed)"]
@@ -210,14 +209,22 @@ def apply_floor(plan, labels, *, event_name=None, action=None, draft=None,
         level = "L3"
         commands = [dict(entry) for entry in FULL_L3_SEQUENCE]
     elif LEVELS.index(level) > LEVELS.index(auto):
+        # R2-1: an escalation above auto cannot reuse auto's subset, and
+        # the floor cannot regenerate a genuine L1/L2 set, so the only
+        # safe set is the full local-L3 sequence -- declared L3 so the
+        # declared level always equals the command set. The pre-fallback
+        # floor stays visible as requested_level.
+        reasons = reasons + [f"escalated above auto ({auto} -> "
+                             f"{requested}): running the full local-L3 "
+                             "sequence, never a partial set; declared L3"]
+        level = "L3"
         commands = [dict(entry) for entry in FULL_L3_SEQUENCE]
-        reasons = reasons + ["escalated above auto: running the full "
-                             "local-L3 sequence, never a partial set"]
     else:
         commands = [dict(entry) for entry in auto_commands]
     if l4:
         commands = commands + [dict(L4_SWEEP)]
-    return {"auto_level": auto, "effective_level": level,
+    return {"auto_level": auto, "requested_level": requested,
+            "effective_level": level,
             "labels": [str(label) for label in (labels or [])],
             "reasons": reasons,
             "l4_opt_in": bool(l4),
