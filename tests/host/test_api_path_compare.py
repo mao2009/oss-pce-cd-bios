@@ -855,6 +855,10 @@ class ExactAlignmentR23Test(unittest.TestCase):
                                  rec([dict(e) for e in obs])])
         self.assertNotEqual(rep["verdict"], "STABLE")
         self.assertEqual(rep["verdict"], "FLAKY")
+        # Seq-less FLAKY carries no flaky seqs; the stable prefix must be
+        # the true common prefix (0 here), not the full event count.
+        self.assertEqual(rep["flaky_seqs"], [])
+        self.assertEqual(rep["stable_prefix"], 0)
 
 
 if __name__ == "__main__":

@@ -690,7 +690,7 @@ def reproducibility(records: list, mode: str = "SAME_BIOS_REPRODUCIBILITY") -> d
     return {
         "verdict": "STABLE" if not flaky and not mismatch else "FLAKY",
         "mode": mode,
-        "stable_prefix": _common_prefix(validated) if flaky else len(validated[0]["events"]),
+        "stable_prefix": _common_prefix(validated) if (flaky or mismatch) else len(validated[0]["events"]),
         "flaky_seqs": sorted(flaky),
         "runs": len(records),
     }
