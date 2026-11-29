@@ -367,10 +367,11 @@ def main(argv=None):
                         help="GitHub event name (default "
                              "$GITHUB_EVENT_NAME)")
     parser.add_argument("--head-sha", default=None,
-                        help="HEAD SHA the plan was produced for (default "
-                             "$GITHUB_SHA); compared against the event "
-                             "payload's pull_request.head.sha -- a mismatch "
-                             "is SHA-inconsistent (fail-closed: run, never "
+                        help="checkout SHA the plan was produced from "
+                             "(workflow passes `git rev-parse HEAD` of the "
+                             "plan-job checkout); must equal the plan's "
+                             "recorded fingerprint head -- a mismatch is "
+                             "SHA-inconsistent (fail-closed: run, never "
                              "skip on a plan built for another HEAD)")
     parser.add_argument("--out", required=True)
     args = parser.parse_args(argv)
@@ -384,6 +385,7 @@ def main(argv=None):
     event_name = args.event_name or os.environ.get("GITHUB_EVENT_NAME")
     action, draft, event_labels, event_label = (None, None, [], None)
     event_head_sha = None
+    event_base_sha = None
     if event_path:
         try:
             event = read_event(event_path)
@@ -397,16 +399,42 @@ def main(argv=None):
         head_sha = head.get("sha") if isinstance(head, dict) else None
         if isinstance(head_sha, str) and head_sha:
             event_head_sha = head_sha
+        base = pull.get("base") if isinstance(pull, dict) else None
+        base_sha = base.get("sha") if isinstance(base, dict) else None
+        if isinstance(base_sha, str) and base_sha:
+            event_base_sha = base_sha
+        else:
+            event_base_sha = None
     # SHA consistency for the skip basis: with no event payload there is
-    # no cross-job handoff to mismatch (local use). With a payload
-    # carrying head.sha, the caller-provided --head-sha must equal it;
-    # anything else (missing flag, missing payload sha, mismatch) is
-    # SHA-inconsistent and runs (fail-closed, never skips).
-    head_sha = args.head_sha or os.environ.get("GITHUB_SHA")
+    # no cross-job handoff to mismatch (local use). Otherwise the plan's
+    # recorded fingerprint head/base must match the checkout the plan
+    # was built from. The caller passes that checkout SHA via --head-sha
+    # (workflow: `git rev-parse HEAD` of the plan-job checkout -- a fixed
+    # hex string, never event text). In pull_request CI the checkout is
+    # the merge commit while event head.sha is the PR head, so comparing
+    # against the event head alone can never match; the plan fingerprint
+    # (built by the selector on the same checkout) is the right anchor.
+    # Missing/unknown/manual plan SHAs, any mismatch, or a missing flag
+    # is SHA-inconsistent and runs (fail-closed, never skips).
+    head_sha = args.head_sha or None
+    plan_fp = plan.get("fingerprint") if isinstance(plan, dict) else None
+    plan_head = (plan_fp.get("head")
+                 if isinstance(plan_fp, dict) else None)
+    plan_base = (plan_fp.get("base")
+                 if isinstance(plan_fp, dict) else None)
     if event_head_sha is None:
         sha_consistent = True
     else:
-        sha_consistent = bool(head_sha) and head_sha == event_head_sha
+        head_ok = (isinstance(plan_head, str)
+                   and plan_head not in ("unknown", "manual", "")
+                   and plan_head == head_sha)
+        if event_base_sha is None:
+            base_ok = True
+        else:
+            base_ok = (isinstance(plan_base, str)
+                       and plan_base not in ("unknown", "manual", "")
+                       and plan_base == event_base_sha)
+        sha_consistent = bool(head_ok and base_ok)
     # Without a payload there is no triggering action to gate on
     # (local use: no event floor, legacy L4). With a payload the action
     # below is the real trigger.

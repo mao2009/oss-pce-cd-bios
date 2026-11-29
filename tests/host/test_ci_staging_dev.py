@@ -968,13 +968,24 @@ def _l1_dev_plan():
             "fingerprint": {}}
 
 
+def _fp_l1_plan(head, base):
+    """L1 dev plan carrying a selector-recorded fingerprint.
+
+    Real selector output always records the checkout HEAD/base it was
+    built from; the skip basis requires that record to match."""
+    plan = _l1_dev_plan()
+    plan["fingerprint"] = {"head": head, "base": base}
+    return plan
+
+
 def _pr_event(action="synchronize", draft=False, labels=(), trigger=None,
-              head_sha="a" * 40):
-    event = {"action": action,
-             "pull_request": {
-                 "draft": draft,
-                 "labels": [{"name": name} for name in labels],
-                 "head": {"sha": head_sha}}}
+              head_sha="a" * 40, base_sha=None):
+    pull = {"draft": draft,
+            "labels": [{"name": name} for name in labels],
+            "head": {"sha": head_sha}}
+    if base_sha is not None:
+        pull["base"] = {"sha": base_sha}
+    event = {"action": action, "pull_request": pull}
     if trigger is not None:
         event["label"] = {"name": trigger}
     return event
@@ -1037,11 +1048,47 @@ class SkipDecisionTests(unittest.TestCase):
 
     def test_c1_opened_non_draft_skips_end_to_end(self):
         # Real plan + event files through floor.main: the canonical skip.
+        # The plan fingerprint head must equal the checkout SHA passed
+        # via --head-sha (same checkout built the plan); the event PR
+        # head SHA alone is a different commit in merge-checkout CI.
         head = "b" * 40
+        plan = _fp_l1_plan(head=head, base="e" * 40)
         result = self._run_floor_main(
-            _l1_dev_plan(),
-            _pr_event("opened", False, (), head_sha=head), head)
+            plan,
+            _pr_event("opened", False, (), head_sha=head,
+                       base_sha="e" * 40), head)
         _assert_skip(result)
+
+    def test_c1b_merge_checkout_skips_end_to_end(self):
+        # Real-CI shape: plan built on the merge commit, event head is
+        # the PR head, --head-sha is the merge checkout. Skips.
+        merge, pr_head, base = "m" * 40, "p" * 40, "e" * 40
+        plan = _fp_l1_plan(head=merge, base=base)
+        result = self._run_floor_main(
+            plan,
+            _pr_event("synchronize", False, (), head_sha=pr_head,
+                       base_sha=base), merge)
+        _assert_skip(result)
+
+    def test_c1c_base_mismatch_runs(self):
+        # Same head but plan built against another base: RUN (fail-closed).
+        head = "b" * 40
+        plan = _fp_l1_plan(head=head, base="x" * 40)
+        result = self._run_floor_main(
+            plan,
+            _pr_event("opened", False, (), head_sha=head,
+                       base_sha="e" * 40), head)
+        _assert_run(result)
+
+    def test_c1d_unknown_plan_head_runs(self):
+        # Fingerprint head unknown/manual: no consistency basis, RUN.
+        for unknown in ("unknown", "manual"):
+            plan = _fp_l1_plan(head=unknown, base="e" * 40)
+            result = self._run_floor_main(
+                plan,
+                _pr_event("opened", False, (), head_sha="b" * 40,
+                           base_sha="e" * 40), unknown)
+            _assert_run(result)
 
     def test_c2_synchronize_non_draft_skips(self):
         _assert_skip(_floor_for(_l1_dev_plan()))

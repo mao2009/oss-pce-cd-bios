@@ -71,7 +71,11 @@ jobs:
         # only escalate, never lower. There is deliberately no manual
         # level override: an override could lower the required verification.
         run: |
-          python3 tools/ci_staging_floor.py intermediate/plan.json --out intermediate/effective-plan.json --head-sha "${{ github.sha }}"
+          # The plan-job checkout SHA (usually the merge commit): the
+          # floor requires it to equal the plan's recorded fingerprint
+          # head (same checkout built the plan). Comparing against the
+          # event PR head SHA instead could never match in CI.
+          python3 tools/ci_staging_floor.py intermediate/plan.json --out intermediate/effective-plan.json --head-sha "$(git rev-parse HEAD)"
           PLAN_JSON=intermediate/effective-plan.json python3 -c 'import json, os; print("level=" + json.load(open(os.environ["PLAN_JSON"]))["effective_level"])' >> "$GITHUB_OUTPUT"
       - name: Decide advisory skip and fixture prep
         id: skip
