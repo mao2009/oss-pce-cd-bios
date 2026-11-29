@@ -359,7 +359,9 @@ class ProbeSourceGuaranteeTests(unittest.TestCase):
         src = PROBE.read_text(encoding="utf-8")
         self.assertIn("kTableBase", src)
         self.assertIn("kTableEnd", src)
-        self.assertIn("(pc - kTableBase) % 3 == 0", src)
+        # Arrival-attribution observer names its post-state to_pc (B1 drain
+        # refactor); the predicate itself is unchanged.
+        self.assertIn("(to_pc - kTableBase) % 3 == 0", src)
         self.assertIn("kNumSlots", src)
         self.assertIn("table_counts", src)
         self.assertIn("table_jsr_counts", src)
@@ -429,6 +431,206 @@ class ProbeSourceGuaranteeTests(unittest.TestCase):
                       "sp_before", "sp_after", "sp_delta", "stack_check",
                       "return_matches_caller", "idr", "irr", '\\"mpr\\"'):
             self.assertIn(field, src, f"permitted observation field missing: {field}")
+
+
+def simulate_watch(states, budget, drain):
+    """Faithful mirror of the probe step loop (arrival attribution).
+
+    states[k] = (pc, sp) after k executed instructions; states[0] is the
+    cycle-entry state (prev init). The loop-top at step k aggregates the
+    landed transition states[k-1] -> states[k] iff the caller is a logical
+    WRAM payload address and the entry is in the BIOS region. With
+    drain=True the exit drain additionally aggregates states[budget-1] ->
+    states[budget] exactly once (arrival_step == budget is fresh: loop tops
+    ran with strictly smaller steps).
+    Returns the sorted list of aggregated arrival steps.
+    """
+    agged = []
+    step = 0
+    prev_pc, prev_sp = states[0]
+    while step < budget:
+        pc, sp = states[step]
+        if step > 0 and is_watched_caller(prev_pc) and pc >= TABLE_BASE:
+            agged.append(step)
+        prev_pc, prev_sp = pc, sp
+        step += 1
+    if drain:
+        pc, sp = states[step]
+        if step > 0 and is_watched_caller(prev_pc) and pc >= TABLE_BASE:
+            agged.append(step)
+    return agged
+
+
+def redcard_states(total_steps):
+    """Deterministic fixture shape: single WRAM->TABLE transfer landing at
+    step 20 (cold; warm lands at 21 with the same shape shifted by one), then
+    a BIOS self-loop. Mirrors /tmp redcard evidence (HuCard, no CD timing)."""
+    states = [(0xE010, 255)] * (total_steps + 1)
+    states[19] = (0x3000, 255)   # pre-execution state of the JSR
+    for k in range(20, total_steps + 1):
+        states[k] = (0xE006 if k == 20 else 0x3003, 253 if k >= 20 else 255)
+    return states
+
+
+class LoopDrainTests(unittest.TestCase):
+    """B1: the budget-final instruction's transition is aggregated exactly
+    once with the drain, never without it, never twice."""
+
+    def test_budget1_transfer_dropped_without_drain_counted_with_drain(self):
+        # Literal budget=1 TABLE JSR analogue: the only executed instruction
+        # is the payload->TABLE transfer; loop tops never see it land.
+        states = [(0x3000, 255), (0xE006, 253)]
+        self.assertEqual(simulate_watch(states, 1, drain=False), [])
+        self.assertEqual(simulate_watch(states, 1, drain=True), [1])
+
+    def test_redcard_cold_arrival20(self):
+        states = redcard_states(26)
+        self.assertEqual(simulate_watch(states, 19, drain=False), [])
+        self.assertEqual(simulate_watch(states, 19, drain=True), [])
+        self.assertEqual(simulate_watch(states, 20, drain=False), [])
+        self.assertEqual(simulate_watch(states, 20, drain=True), [20])
+        self.assertEqual(simulate_watch(states, 21, drain=False), [20])
+        self.assertEqual(simulate_watch(states, 21, drain=True), [20])
+        self.assertEqual(simulate_watch(states, 26, drain=False), [20])
+        self.assertEqual(simulate_watch(states, 26, drain=True), [20])
+
+    def test_drain_never_duplicates(self):
+        # Arrival already aggregated at a loop top is never re-aggregated:
+        # the drain arrival step is always fresh.
+        for budget in (21, 22, 26, 64):
+            with self.subTest(budget=budget):
+                states = redcard_states(budget)
+                self.assertEqual(simulate_watch(states, budget, drain=True), [20])
+
+    def test_drain_halt_self_transition_is_noop(self):
+        # Halt-confirm exit drains a halt->halt transition: ineligible, no-op.
+        states = redcard_states(30)
+        states[30] = states[29]  # pending transition is self-loop, not payload->BIOS
+        self.assertEqual(simulate_watch(states, 30, drain=True), [20])
+
+    def test_drain_ineligible_final_is_noop(self):
+        states = [(0xE010, 255), (0xE011, 255)]  # BIOS->BIOS only
+        self.assertEqual(simulate_watch(states, 1, drain=True), [])
+
+
+class DrainSourceTests(unittest.TestCase):
+    """B1 structural guarantees in the probe source."""
+
+    def test_observe_transition_helper_present(self):
+        src = PROBE.read_text(encoding="utf-8")
+        self.assertIn("observe_transition", src)
+        self.assertIn("arrival_step <= 0", src)
+
+    def test_loop_top_delegates_to_helper(self):
+        src = PROBE.read_text(encoding="utf-8")
+        self.assertIn("observe_transition(step, prev_pc, pc, prev_sp, cur_sp);", src)
+
+    def test_exit_drain_called_exactly_once(self):
+        src = PROBE.read_text(encoding="utf-8")
+        self.assertEqual(src.count("observe_transition(step, prev_pc, final_pc, prev_sp, final_sp);"), 1)
+        # The drain sits after the step loop and before the RUN emission.
+        self.assertLess(src.index("while (step < max_steps)"),
+                        src.index("observe_transition(step, prev_pc, final_pc"))
+        self.assertLess(src.index("observe_transition(step, prev_pc, final_pc"),
+                        src.index('regs("RUN"'))
+
+    def test_no_extra_guest_instruction(self):
+        # Exactly two executed-step sites: the cold pre-stepping check and the
+        # loop body. The drain is a pure state re-read (GetValue/GetState).
+        src = PROBE.read_text(encoding="utf-8")
+        self.assertEqual(src.count("one_instruction();"), 2)
+
+    def test_aggregation_still_before_cap_check(self):
+        # Refactor must preserve: cap-independent aggregation dominates detail.
+        src = PROBE.read_text(encoding="utf-8")
+        self.assertLess(src.index("table_counts[slot]++;"),
+                        src.index("(unsigned)api_calls >= max_apicalls"))
+
+
+class ValidityHonestyTests(unittest.TestCase):
+    """B2: validity is honestly derived, defined, and ranged."""
+
+    def test_cap_validity_follows_stepping(self):
+        src = PROBE.read_text(encoding="utf-8")
+        cap = src[src.index('std::printf("CAP'):src.index('if (!stepping) return 6;')]
+        self.assertIn('detector_valid_over_full_range\\":%s', cap)
+        self.assertIn('stepping ? "true" : "false"', cap)
+        # Never an unconditional true on the CAP path.
+        self.assertNotIn('detector_valid_over_full_range\\":true', cap)
+
+    def test_no_hardcoded_true_validity_flag(self):
+        src = PROBE.read_text(encoding="utf-8")
+        self.assertNotIn('detector_valid_over_full_range\\":true', src)
+        self.assertNotIn('table_complete\\":true', src)
+
+    def test_run_and_summary_derive_validity(self):
+        src = PROBE.read_text(encoding="utf-8")
+        self.assertIn("observation_valid = stepping", src)
+        self.assertGreater(src.count('observation_valid ? "true" : "false"'), 2)
+
+    def test_detection_range_documented(self):
+        src = PROBE.read_text(encoding="utf-8")
+        for token in ("[$3000, $E000)", "$E000 + 3k", "NOT game-boot completion",
+                      "UNOBSERVABLE, never zero", "MUST NOT be conflated"):
+            self.assertIn(token, src, f"validity documentation token missing: {token}")
+
+    def test_budget_stop_distinct_from_detail_truncation(self):
+        src = PROBE.read_text(encoding="utf-8")
+        self.assertIn('"budget"', src)
+        self.assertIn("apicall_truncated", src)
+        # RUN still carries both the stop reason and the trace flags.
+        run = src[src.index('regs("RUN"'):src.index('return 0;')]
+        self.assertIn('\\"reason\\"', run)
+        self.assertIn('halt_confirmed', run)
+
+
+def run_observation_status(detector_valid, table_complete, halt_confirmed,
+                           reason, truncated, table_total):
+    """Strict executable form of the documented consumer rule: only a
+    detector-valid, aggregate-complete, confirmed-halt, non-truncated run may
+    be read as ZERO_OBSERVED (total 0) or TABLE_OBSERVED; every truncated,
+    failed (unconfirmed halt / budget stop), or invalid run is UNOBSERVABLE."""
+    if detector_valid is not True or table_complete is not True:
+        return "UNOBSERVABLE"
+    if truncated is True:
+        return "UNOBSERVABLE"
+    if halt_confirmed is not True or reason == "budget":
+        return "UNOBSERVABLE"
+    return "ZERO_OBSERVED" if table_total == 0 else "TABLE_OBSERVED"
+
+
+class RunVerdictTests(unittest.TestCase):
+    """B2: truncated/failed/invalid runs are never ZERO_OBSERVED."""
+
+    def test_zero_observed_needs_everything(self):
+        self.assertEqual(run_observation_status(True, True, True, "api_unimplemented", False, 0),
+                         "ZERO_OBSERVED")
+        self.assertEqual(run_observation_status(True, True, True, "api_unimplemented", False, 5),
+                         "TABLE_OBSERVED")
+
+    def test_truncated_never_zero(self):
+        self.assertEqual(run_observation_status(True, True, True, "api_unimplemented", True, 0),
+                         "UNOBSERVABLE")
+
+    def test_budget_stop_never_zero(self):
+        self.assertEqual(run_observation_status(True, True, False, "budget", False, 0),
+                         "UNOBSERVABLE")
+        self.assertEqual(run_observation_status(True, True, True, "budget", False, 0),
+                         "UNOBSERVABLE")
+
+    def test_halt_failure_never_zero(self):
+        self.assertEqual(run_observation_status(True, True, False, "cd_halt_fail", False, 0),
+                         "UNOBSERVABLE")
+
+    def test_invalid_detector_never_zero(self):
+        for bad in (False, None, 0, 1, "true"):
+            with self.subTest(detector=bad):
+                self.assertEqual(run_observation_status(bad, True, True, "api_unimplemented", False, 0),
+                                 "UNOBSERVABLE")
+
+    def test_incomplete_table_never_zero(self):
+        self.assertEqual(run_observation_status(True, False, True, "api_unimplemented", False, 0),
+                         "UNOBSERVABLE")
 
 
 if __name__ == "__main__":

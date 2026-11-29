@@ -1035,5 +1035,193 @@ class ProbeBudgetCeilingTests(unittest.TestCase):
                 self.assertNotIn("max_steps > 200000000L", self._source(name))
 
 
+TABLE_BASE = 0xE000
+PAYLOAD_LO, PAYLOAD_HI = 0x3000, 0xE000
+
+
+def simulate_entry_watch(states, budget, drain):
+    """Faithful mirror of the entry-probe step loop (arrival attribution).
+
+    states[k] = (pc, sp) after k executed instructions; states[0] is the
+    cycle-entry state (cold pre-stepping state / warm post-reset re-read).
+    The loop-top at step k aggregates the landed transition
+    states[k-1] -> states[k] iff the caller is logical WRAM and the entry is
+    in the BIOS region. With drain=True the exit drain additionally
+    aggregates states[budget-1] -> states[budget] exactly once (arrival_step
+    == budget is fresh: loop tops ran with strictly smaller steps).
+    Returns the list of (arrival_step, seq) aggregated, seq = ordinal.
+    """
+    agged = []
+    step = 0
+    prev_pc, prev_sp = states[0]
+    while step < budget:
+        pc, sp = states[step]
+        if step > 0 and PAYLOAD_LO <= prev_pc < PAYLOAD_HI and pc >= TABLE_BASE:
+            agged.append((step, len(agged)))
+        prev_pc, prev_sp = pc, sp
+        step += 1
+    if drain:
+        pc, sp = states[step]
+        if step > 0 and PAYLOAD_LO <= prev_pc < PAYLOAD_HI and pc >= TABLE_BASE:
+            agged.append((step, len(agged)))
+    return agged
+
+
+def redcard_entry_states(total_steps):
+    """Deterministic fixture shape: single WRAM->TABLE transfer landing at
+    step 20 (cold), then a BIOS self-loop."""
+    states = [(0xE010, 255)] * (total_steps + 1)
+    states[19] = (0x3000, 255)
+    for k in range(20, total_steps + 1):
+        states[k] = (0xE006 if k == 20 else 0x3003, 253 if k >= 20 else 255)
+    return states
+
+
+class EntryLoopDrainTests(unittest.TestCase):
+    """B1: the budget-final instruction's transition is aggregated exactly
+    once with the drain, never without it, never twice."""
+
+    def test_budget1_transfer_dropped_without_drain_counted_with_drain(self):
+        states = [(0x3000, 255), (0xE006, 253)]
+        self.assertEqual(simulate_entry_watch(states, 1, drain=False), [])
+        self.assertEqual(simulate_entry_watch(states, 1, drain=True), [(1, 0)])
+
+    def test_redcard_cold_arrival20(self):
+        states = redcard_entry_states(26)
+        self.assertEqual(simulate_entry_watch(states, 19, drain=True), [])
+        self.assertEqual(simulate_entry_watch(states, 20, drain=False), [])
+        self.assertEqual(simulate_entry_watch(states, 20, drain=True), [(20, 0)])
+        self.assertEqual(simulate_entry_watch(states, 21, drain=False), [(20, 0)])
+        self.assertEqual(simulate_entry_watch(states, 21, drain=True), [(20, 0)])
+
+    def test_drain_never_duplicates(self):
+        for budget in (21, 22, 26, 64):
+            with self.subTest(budget=budget):
+                states = redcard_entry_states(budget)
+                self.assertEqual(simulate_entry_watch(states, budget, drain=True), [(20, 0)])
+
+    def test_drain_ineligible_final_is_noop(self):
+        states = [(0xE010, 255), (0xE011, 255)]
+        self.assertEqual(simulate_entry_watch(states, 1, drain=True), [])
+
+    def test_drained_record_passes_window_invariants(self):
+        # The drained arrival forms the valid window [0, 1) with seq ==
+        # record_index, exactly as loop-top arrivals do.
+        agged = simulate_entry_watch(redcard_entry_states(20), 20, drain=True)
+        self.assertEqual(agged, [(20, 0)])
+        run = agg_run(total=1, recorded=1, capacity=8)
+        check_aggregation_invariants(run, agg_calls(recorded=1, capacity=8))
+
+
+class EntryDrainSourceTests(unittest.TestCase):
+    """B1 structural guarantees in the entry-probe source."""
+
+    def test_observe_transition_helper_present(self):
+        src = probe_src()
+        self.assertIn("observe_transition", src)
+        self.assertIn("arrival_step <= 0", src)
+
+    def test_loop_top_delegates_to_helper(self):
+        src = probe_src()
+        self.assertIn("observe_transition(step, prev_pc, pc, prev_sp, cur_sp);", src)
+
+    def test_exit_drain_called_exactly_once(self):
+        src = probe_src()
+        self.assertEqual(src.count("observe_transition(step, prev_pc, final_pc, prev_sp, final_sp);"), 1)
+        self.assertLess(src.index("while (step < max_steps)"),
+                        src.index("observe_transition(step, prev_pc, final_pc"))
+        self.assertLess(src.index("observe_transition(step, prev_pc, final_pc"),
+                        src.index('regs("RUN"'))
+
+    def test_no_extra_guest_instruction(self):
+        # Exactly two executed-step sites: the cold pre-stepping check and the
+        # loop body. The drain is a pure state re-read.
+        self.assertEqual(probe_src().count("one_instruction();"), 2)
+
+    def test_cycle_boundaries_explicit(self):
+        src = probe_src()
+        self.assertIn("Cycle entry boundary (explicit)", src)
+        self.assertIn("ResetMedia(true)", src)
+
+
+class EntryValidityTests(unittest.TestCase):
+    """B2: validity is honestly derived, defined, and ranged."""
+
+    def test_cap_validity_follows_stepping(self):
+        src = probe_src()
+        cap = src[src.index('std::printf("CAP'):src.index('if (!stepping) return 6;')]
+        self.assertIn('detector_valid_over_full_range\\":%s', cap)
+        self.assertIn('stepping ? "true" : "false"', cap)
+
+    def test_run_carries_derived_validity_flags(self):
+        src = probe_src()
+        run = src[src.index('regs("RUN"'):]
+        self.assertIn('detector_valid_over_full_range\\":%s', run)
+        self.assertIn('table_complete\\":%s', run)
+        self.assertIn('observation_valid ? "true" : "false"', run)
+        self.assertIn("observation_valid = stepping", src)
+
+    def test_no_hardcoded_true_validity_flag(self):
+        self.assertNotIn('detector_valid_over_full_range\\":true', probe_src())
+        self.assertNotIn('table_complete\\":true', probe_src())
+
+    def test_detection_range_documented(self):
+        src = probe_src()
+        for token in ("[$3000, $E000)", "$E000 + 3k", "NOT game-boot completion",
+                      "UNOBSERVABLE, never zero", "MUST NOT be conflated"):
+            self.assertIn(token, src, f"validity documentation token missing: {token}")
+
+    def test_new_validity_flags_are_commercial_clean(self):
+        run = agg_run()
+        run["detector_valid_over_full_range"] = True
+        run["table_complete"] = True
+        records = {"CAP": [], "HIT": [], "PHASE": [], "RUN": [run],
+                   "APICALL": agg_calls()}
+        assert_commercial_clean(records)  # must not raise
+
+
+class ConsumerAdditiveTests(unittest.TestCase):
+    """Agent-B-equivalent consumer check (minimal): existing classify funcs
+    still parse records carrying the new additive validity fields."""
+
+    def _with_new_fields(self, rows, runs):
+        rows = [dict(r, detector_valid_over_full_range=True,
+                     table_complete=True) for r in rows]
+        runs = [dict(r, detector_valid_over_full_range=True,
+                     table_complete=True) for r in runs]
+        return rows, runs
+
+    def test_classify_apicall_ignores_new_fields(self):
+        base = call()
+        self.assertEqual(classify_apicall(base, stub_addr=0xE245), "JSR")
+        extra = dict(base, detector_valid_over_full_range=True, table_complete=True,
+                     apicall_coverage="complete", seq=0, record_index=0, capacity=8)
+        self.assertEqual(classify_apicall(extra, stub_addr=0xE245), "JSR")
+
+    def test_jsr_confirmed_ignores_new_fields(self):
+        base = call()
+        self.assertTrue(jsr_confirmed(base))
+        extra = dict(base, detector_valid_over_full_range=True, table_complete=True)
+        self.assertTrue(jsr_confirmed(extra))
+
+    def test_classify_commercial_ignores_new_run_fields(self):
+        apis = [dict(call(), cycle="cold"), dict(call(), cycle="warm")]
+        runs = [{"cycle": c, "reason": "api_unimplemented", "pc": 0xE245, "x": 2,
+                 "halt_confirmed": True, "step": 100, "apicall_truncated": False}
+                for c in ("cold", "warm")]
+        plain = {"APICALL": apis, "RUN": runs}
+        verdict, _ = classify_commercial(plain, 0xE245)
+        self.assertEqual(verdict, "API_ENTRY_CONFIRMED")
+        apis2, runs2 = self._with_new_fields(apis, runs)
+        verdict2, _ = classify_commercial({"APICALL": apis2, "RUN": runs2}, 0xE245)
+        self.assertEqual(verdict2, verdict)
+
+    def test_truncated_still_incomplete_with_new_fields(self):
+        rec = records([call()], [call()], truncated=True)
+        apis2, runs2 = self._with_new_fields(rec["APICALL"], rec["RUN"])
+        verdict, _ = classify_commercial({"APICALL": apis2, "RUN": runs2}, 0xE245)
+        self.assertEqual(verdict, "INCOMPLETE")
+
+
 if __name__ == "__main__":
     unittest.main()

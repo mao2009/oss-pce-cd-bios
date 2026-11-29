@@ -19,11 +19,46 @@
 //   table_confirmed_counts[81] subset JSR-confirmed (MATCH + MPR1==$F8)
 //   table_total / nontable_total scalars (independent non-TABLE count)
 // Emitted per cycle as TABLE_SUMMARY with:
-//   detector_valid_over_full_range=true, table_complete=true.
+//   detector_valid_over_full_range=observation_valid, table_complete=observation_valid
+// (both true once the stepping check confirms single-step execution; the CAP
+// carries false on stepping failure, when no cycle runs).
 // Zero-observed vs unobservable: detector_valid true + table_total 0 means
-// zero TABLE calls were observed; detector_valid false would mean the watch
-// itself was not evaluable (this probe always emits true; a consumer MUST
-// treat false as UNOBSERVABLE, never as zero).
+// zero TABLE calls were observed; detector_valid false means the watch itself
+// was not evaluable (a consumer MUST treat false as UNOBSERVABLE, never as
+// zero).
+//
+// B1 exact-once budget-final drain (this file): the loop-top watch aggregates
+// the transition that LANDED at the current step, so the budget-final (or
+// halt-break pending) instruction's transition was never aggregated. The fix
+// drains the pending transition exactly once at cycle exit from pre/post
+// execution states (arrival_step == step is fresh: loop tops ran with smaller
+// steps), with no extra guest instruction executed, no duplicate, and
+// halt->halt self-transitions filtered to a no-op by the same predicate.
+// Cold and warm cycles each drain before ResetMedia(true) separates them; the
+// cold cycle starts from the pre-stepping check state (SEI + PC advance) and
+// the warm cycle re-reads post-reset state explicitly at run_once entry.
+//
+// B2 validity (this file): detector_valid_over_full_range states the
+// observation-establishment conditions -- single-step execution confirmed
+// (cold SEI + PC-advance check; warm post-reset re-read), the watch predicate
+// evaluable over the full logical caller range ($3000-$DFFF) x aligned TABLE
+// entries ($E000 + 3k, k = 0..80), and cap-independent aggregation drained
+// exactly once. It is derived from the stepping check (CAP is false on
+// stepping failure, when no cycle runs); it is NOT game-boot completion.
+// table_complete means those aggregates cover every executed eligible
+// transition of THIS cycle only -- NOT game-boot completion.
+// Detection range: logical caller PC in [$3000, $E000) x aligned TABLE entry
+// PCs in [$E000, $E0F3) step 3; $E0F3+ and misaligned entries are non-table.
+// A consumer MUST NOT read table_total == 0 as ZERO_OBSERVED unless
+// detector_valid_over_full_range and table_complete are true AND the run
+// reached a confirmed halt AND the detail trace is not truncated: truncated
+// (apicall_truncated), budget-stopped without a confirmed halt (reason
+// "budget" / halt_confirmed false), or detector-invalid runs are
+// UNOBSERVABLE, never zero. Normal budget stop (reason "budget") and
+// detail-record-cap truncation (apicall_truncated/dropped) are distinct and
+// MUST NOT be conflated: reason describes why the run stopped, the
+// truncated/dropped flags describe whether the persisted detail window is
+// complete (the TABLE aggregates stay complete either way).
 //
 // Detailed APICALL records (bounded, cap 1..64 default 8) carry the same
 // entry/return fields as the api_entry probe (caller/entry PC, slot,
@@ -148,13 +183,16 @@ int main(int argc, char** argv) {
     if (memory->Read(first_pc) != 0x78) return 5;
     one_instruction();
     bool stepping = cpu->PC->GetValue() == first_pc + 1;
-    std::printf("CAP {\"instruction_step\":%s,\"bios_loaded\":%s,\"loader\":\"%s\",\"cdrom_hardware\":%s,\"cdrom_media\":%s,\"disc_given\":%s,\"drive_ready\":%s,\"table_slots\":81,\"table_base\":%u,\"table_end\":%u,\"detector_valid_over_full_range\":true}\n",
+    // B2: CAP validity follows stepping success -- detector_valid is true only
+    // when single-step execution is confirmed; a stepping failure returns 6
+    // below with detector false and runs no observation cycle.
+    std::printf("CAP {\"instruction_step\":%s,\"bios_loaded\":%s,\"loader\":\"%s\",\"cdrom_hardware\":%s,\"cdrom_media\":%s,\"disc_given\":%s,\"drive_ready\":%s,\"table_slots\":81,\"table_base\":%u,\"table_end\":%u,\"detector_valid_over_full_range\":%s}\n",
                 stepping ? "true" : "false", have_disc ? "true" : "false",
                 have_disc ? "LoadBiosFromBuffer(syscard)+LoadMedia(cue)" : "SetCDROMType(STANDARD)+LoadHuCardFromBuffer",
                 core.GetMedia()->IsCDROMHardwareEnabled() ? "true" : "false",
                 core.GetMedia()->IsCDROM() ? "true" : "false", have_disc ? "true" : "false",
                 core.GetCDROMMedia()->IsReady() ? "true" : "false",
-                kTableBase, kTableEnd);
+                kTableBase, kTableEnd, stepping ? "true" : "false");
     if (!stepping) return 6;
 
     const char* cycle = "cold";
@@ -184,6 +222,10 @@ int main(int argc, char** argv) {
         bool halt_confirmed = false;
         std::string reason = "budget";
         long step = 0;
+        // Cycle entry boundary (explicit): cold starts from the pre-stepping
+        // check state (SEI + PC advance, executed before run_once); warm re-reads
+        // post-ResetMedia(true) state here. The B1 exit drain below pairs with
+        // this entry read as the pre/post states of each executed instruction.
         unsigned prev_pc = cpu->PC->GetValue();
         unsigned prev_sp = cpu->S->GetValue() & 0xFF;
         int api_calls = 0;
@@ -203,30 +245,40 @@ int main(int argc, char** argv) {
                 if (pc == labels[name]) return name.c_str();
             return nullptr;
         };
-        while (step < max_steps) {
-            unsigned pc = cpu->PC->GetValue();
-            unsigned cur_sp = cpu->S->GetValue() & 0xFF;
-            // TABLE watch: WRAM payload -> BIOS region, before executing entry.
-            // The TABLE predicate is evaluated for EVERY transfer, independent
-            // of the detailed-record cap, so late TABLE events are counted.
-            if (step > 0 &&
-                prev_pc >= kPayloadLo && prev_pc < kPayloadHi &&
-                pc >= kTableBase) {
+        // B1 exact-once observer + B2 establishment flag (see file header).
+        // observation_valid states that single-step execution was confirmed
+        // before this cycle (cold SEI + PC-advance pre-check; warm post-reset
+        // re-read at run_once entry, see prev_pc init above), so the full-range
+        // watch here is evaluable.
+        const bool observation_valid = stepping;
+        // Aggregate one landed transition (arrival attribution): the transfer
+        // from from_pc (pre-execution state) to to_pc (post-execution state)
+        // counts iff the caller is a logical WRAM payload address and the entry
+        // is in the BIOS region; TABLE membership/alignment is decided inside,
+        // independent of the detail-record cap. arrival_step is the receiver
+        // step index; only arrival_step > 0 carries a real predecessor
+        // (cycle step 0 has none yet).
+        auto observe_transition = [&](long arrival_step, unsigned from_pc, unsigned to_pc,
+                                      unsigned from_sp, unsigned to_sp) {
+            if (arrival_step <= 0) return;
+            if (!(from_pc >= kPayloadLo && from_pc < kPayloadHi)) return;
+            if (!(to_pc >= kTableBase)) return;
+            {
                 unsigned slot = 0; bool in_table = false;
-                if (pc >= kTableBase && pc < kTableEnd && (pc - kTableBase) % 3 == 0) {
-                    in_table = true; slot = (pc - kTableBase) / 3;
+                if (to_pc >= kTableBase && to_pc < kTableEnd && (to_pc - kTableBase) % 3 == 0) {
+                    in_table = true; slot = (to_pc - kTableBase) / 3;
                 }
-                unsigned sdelta = (prev_sp + 256 - cur_sp) & 0xFF;
+                unsigned sdelta = (from_sp + 256 - to_sp) & 0xFF;
                 // Return validation internally (no stack bytes / addresses emitted).
                 // Stack page is logical $2100 via MPR1; MPR1 must be WRAM bank $F8.
                 const char* stack_check = "UNKNOWN";
                 bool ret_match = false;
                 if (memory->GetMpr(1) == 0xF8) {
                     const u8* wram = memory->GetWorkingRAM();
-                    unsigned b0 = wram[0x100 + ((cur_sp + 1) & 0xFF)] & 0xFF;
-                    unsigned b1 = wram[0x100 + ((cur_sp + 2) & 0xFF)] & 0xFF;
+                    unsigned b0 = wram[0x100 + ((to_sp + 1) & 0xFF)] & 0xFF;
+                    unsigned b1 = wram[0x100 + ((to_sp + 2) & 0xFF)] & 0xFF;
                     unsigned ret = b0 | (b1 << 8);
-                    if (ret == (unsigned)(prev_pc + 2)) { stack_check = "MATCH"; ret_match = true; }
+                    if (ret == (unsigned)(from_pc + 2)) { stack_check = "MATCH"; ret_match = true; }
                     else stack_check = "MISMATCH";
                 }
                 bool jsr_confirmed = (in_table && sdelta == 2 &&
@@ -251,13 +303,24 @@ int main(int argc, char** argv) {
                             "\"in_table\":%s,\"slot\":%u,\"sp_before\":%u,\"sp_after\":%u,\"sp_delta\":%u,"
                             "\"caller_a\":%u,\"caller_x\":%u,\"caller_y\":%u,\"caller_p\":%u,"
                             "\"stack_check\":\"%s\",\"return_matches_caller\":%s,\"idr\":%u,\"irr\":%u,\"mpr\":[",
-                            cycle, step, prev_pc, pc, in_table ? "true" : "false", slot,
-                            prev_sp, cur_sp, sdelta,
+                            cycle, arrival_step, from_pc, to_pc, in_table ? "true" : "false", slot,
+                            from_sp, to_sp, sdelta,
                             cpu->A->GetValue(), cpu->X->GetValue(), cpu->Y->GetValue(), cpu->P->GetValue(),
                             stack_check, ret_json, (unsigned)*cpu->IDR, (unsigned)*cpu->IRR);
                 for (int i = 0; i < 8; i++) std::printf("%s%u", i ? "," : "", memory->GetMpr(i));
                 std::printf("]}\n"); }
             }
+        };
+        while (step < max_steps) {
+            unsigned pc = cpu->PC->GetValue();
+            unsigned cur_sp = cpu->S->GetValue() & 0xFF;
+            // TABLE watch: WRAM payload -> BIOS region, before executing entry.
+            // The TABLE predicate is evaluated for EVERY transfer, independent
+            // of the detailed-record cap, so late TABLE events are counted.
+            // B1: aggregate the transition that landed here; the budget-final
+            // (or halt-break pending) transition is drained exactly once after
+            // the loop, so every executed instruction counts exactly once.
+            observe_transition(step, prev_pc, pc, prev_sp, cur_sp);
             for (const auto& item : labels)
                 if (pc == item.second && !seen.count(item.first)) {
                     seen.insert(item.first);
@@ -290,14 +353,34 @@ int main(int argc, char** argv) {
                 std::printf("}\n");
             }
         }
+        // B1 drain (exactly once, no extra guest step): the last executed
+        // instruction's transition never reaches a loop top on budget exit (or
+        // halt-break exit). arrival_step == step is fresh -- loop tops ran with
+        // strictly smaller steps -- so this cannot double-count; the predicate
+        // inside observe_transition reduces halt->halt self-transitions to a
+        // no-op. Pure state re-read: no one_instruction() call, no guest
+        // register/RAM writes. Cold drains before ResetMedia(true); warm
+        // re-reads post-reset state at run_once entry, so each cycle drains
+        // exactly its own pending step.
+        {
+            unsigned final_pc = cpu->PC->GetValue();
+            unsigned final_sp = cpu->S->GetValue() & 0xFF;
+            observe_transition(step, prev_pc, final_pc, prev_sp, final_sp);
+        }
         // Cap-independent TABLE summary: complete even when detail truncated.
-        // detector_valid_over_full_range=true states the watch covered the
-        // whole PUBLIC range x full TABLE range without cap dependence.
+        // detector_valid_over_full_range (when true) states the watch covered
+        // the whole PUBLIC range x full TABLE range without cap dependence.
         // A consumer MUST read table_total==0 with this flag true as
-        // ZERO_OBSERVED, never as unobservable.
-        std::printf("TABLE_SUMMARY {\"cycle\":\"%s\",\"detector_valid_over_full_range\":true,\"table_complete\":true,"
+        // ZERO_OBSERVED only when the run also reached a confirmed halt
+        // (halt_confirmed true, reason not "budget") and the detail trace is
+        // not truncated (apicall_truncated false): truncated, budget-stopped,
+        // or detector-invalid runs are UNOBSERVABLE, never zero.
+        // table_complete states these aggregates cover every executed eligible
+        // transition of THIS cycle only -- it is NOT game-boot completion.
+        std::printf("TABLE_SUMMARY {\"cycle\":\"%s\",\"detector_valid_over_full_range\":%s,\"table_complete\":%s,"
                     "\"table_total\":%lu,\"nontable_total\":%lu,\"table_counts\":[",
-                    cycle, table_total, nontable_total);
+                    cycle, observation_valid ? "true" : "false", observation_valid ? "true" : "false",
+                    table_total, nontable_total);
         for (unsigned i = 0; i < kNumSlots; i++) std::printf("%s%lu", i ? "," : "", table_counts[i]);
         std::printf("],\"table_jsr_counts\":[");
         for (unsigned i = 0; i < kNumSlots; i++) std::printf("%s%lu", i ? "," : "", table_jsr_counts[i]);
@@ -308,8 +391,9 @@ int main(int argc, char** argv) {
         std::printf("]}\n");
         regs("RUN", reason.c_str(), step);
         std::printf(",\"reason\":\"%s\",\"halt_confirmed\":%s,\"halted_after_step\":%ld,\"halt_confirmation_steps\":%ld,\"halt_confirmation_required\":%ld,\"apicall_truncated\":%s,\"apicall_dropped\":%ld,"
-                    "\"detector_valid_over_full_range\":true,\"table_complete\":true,\"table_total\":%lu,\"nontable_total\":%lu",
+                    "\"detector_valid_over_full_range\":%s,\"table_complete\":%s,\"table_total\":%lu,\"nontable_total\":%lu",
                     reason.c_str(), halt_confirmed ? "true" : "false", arrival, confirmed_steps, kHaltConfirmSteps, api_truncated ? "true" : "false", api_dropped,
+                    observation_valid ? "true" : "false", observation_valid ? "true" : "false",
                     table_total, nontable_total);
         if (!commercial) { hex("result_hex", kResultOffset, 32); hex("buffer_hex", kBufferOffset, kBufferBytes); }
         std::printf("}\n");
