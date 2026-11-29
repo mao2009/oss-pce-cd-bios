@@ -882,6 +882,47 @@ class ArgvVocabularyTests(unittest.TestCase):
         self.assertEqual(level, result["effective_level"])
         self.assertEqual(commands[-1], {"make": "dev-mul16s-sweep"})
 
+    def test_l4_opt_in_without_sweep_rejected_at_l1(self):
+        # R4 Case A (L1): strict opt-in holds zero sweeps, so the
+        # handoff and the executor path both reject pre-execution
+        # with zero subprocess calls (never GREEN without the sweep).
+        plan = {"effective_level": "L1", "l4_opt_in": True,
+                "commands": [{"make": "check"}]}
+        with self.assertRaises(ValueError):
+            exe.validate_handoff(plan, "plan")
+        with tempfile.TemporaryDirectory() as tmp:
+            plan_path = Path(tmp) / "plan.json"
+            out_path = Path(tmp) / "results.json"
+            plan_path.write_text(json.dumps(plan), encoding="utf-8")
+            with mock.patch("subprocess.run") as run:
+                run.return_value = mock.Mock(returncode=0,
+                                             stdout="", stderr="")
+                with self.assertRaises(ValueError):
+                    exe.execute(str(plan_path), str(out_path),
+                                require_cc65=False)
+                self.assertEqual(run.call_count, 0)
+
+    def test_l4_opt_in_without_sweep_rejected_at_l3(self):
+        # R4 Case B (L3): full-L3 coverage alone does not satisfy a
+        # strict opt-in; zero sweeps still rejects pre-execution with
+        # zero subprocess calls.
+        plan = {"effective_level": "L3", "l4_opt_in": True,
+                "commands": [dict(entry)
+                               for entry in FULL_L3_SEQUENCE]}
+        with self.assertRaises(ValueError):
+            exe.validate_handoff(plan, "plan")
+        with tempfile.TemporaryDirectory() as tmp:
+            plan_path = Path(tmp) / "plan.json"
+            out_path = Path(tmp) / "results.json"
+            plan_path.write_text(json.dumps(plan), encoding="utf-8")
+            with mock.patch("subprocess.run") as run:
+                run.return_value = mock.Mock(returncode=0,
+                                             stdout="", stderr="")
+                with self.assertRaises(ValueError):
+                    exe.execute(str(plan_path), str(out_path),
+                                require_cc65=False)
+                self.assertEqual(run.call_count, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
