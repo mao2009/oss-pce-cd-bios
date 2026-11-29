@@ -1,0 +1,123 @@
+name: Staging dev fast feedback (non-required, Issue #895)
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled,
+            unlabeled]
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+concurrency:
+  # Same non-interference contract as the Required workflows (B2): PR runs
+  # share one group per workflow+PR so a newer HEAD cancels only its own
+  # superseded run; every non-PR run carries its own run_id.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  guard:
+    # Pre-execution boundary for the dev path: the plan and execute jobs
+    # run PR code, so they run only after the changed-content provenance
+    # guard succeeds (same rule as the Required workers). No Required
+    # check depends on this workflow.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Provenance guard on changed content
+        run: |
+          GH_TOKEN="${{ github.token }}" python3 tools/provenance_guard.py
+  plan:
+    needs: guard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      level: ${{ steps.floor.outputs.level }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Automatic staging level (shadow selector, advisory vocabulary)
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            PLAN_BASE="${{ github.event.pull_request.base.sha }}"
+          else
+            PLAN_BASE="origin/main"
+          fi
+          mkdir -p intermediate
+          python3 tools/test_staging_select.py --repo . --base "$PLAN_BASE" --json > intermediate/plan.json
+          python3 -c "import json; d=json.load(open('intermediate/plan.json')); print('auto staging level: ' + str(d.get('level')))" >> "$GITHUB_STEP_SUMMARY"
+      - name: Label floor and effective plan (labels only escalate)
+        id: floor
+        # Labels, draft state, and the triggering action are read from
+        # $GITHUB_EVENT_PATH as JSON inside ci_staging_floor.py. Nothing
+        # from the event is interpolated into shell source here: a label
+        # carrying an apostrophe, newline, quote, or $(...) must neither
+        # break nor inject into this step. Labels and the event floor
+        # (dispatch, ready_for_review, and non-Draft PR events are L3)
+        # only escalate, never lower. There is deliberately no manual
+        # level override: an override could lower the required verification.
+        run: |
+          python3 tools/ci_staging_floor.py intermediate/plan.json --out intermediate/effective-plan.json
+          PLAN_JSON=intermediate/effective-plan.json python3 -c 'import json, os; print("level=" + json.load(open(os.environ["PLAN_JSON"]))["effective_level"])' >> "$GITHUB_OUTPUT"
+      - name: Upload staging plan (consumed by the execute job)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: intermediate-staging-plan-${{ github.sha }}
+          path: intermediate/
+          if-no-files-found: error
+          retention-days: 1
+  execute:
+    needs: [guard, plan]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require the plan and the provenance gate (fail-closed start)
+        run: |
+          test "${{ needs.guard.result }}" = "success"
+          test "${{ needs.plan.result }}" = "success"
+          test -n "${{ needs.plan.outputs.level }}"
+      - name: Prepare pinned tools from source
+        run: make setup
+      - name: Build fixtures (smoke + DEV ROM; no core execution here)
+        run: |
+          make build
+          make dev-rom
+      - name: Download staging plan
+        # Outside the repo on purpose: an untracked download directory
+        # would mark the tree dirty and fail the later rom-provenance
+        # reproduce check (fail-closed). Same reason the executor writes
+        # its results outside the repo.
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: intermediate-staging-plan-${{ github.sha }}
+          path: ${{ runner.temp }}/intake-plan
+      - name: Execute the effective plan (advisory; never Required evidence)
+        # The summary is always published (even on failure) so the failing
+        # command is visible without re-running. `|| true` covers only the
+        # summary handoff; the step still exits with the executor code.
+        # Results live outside the repo for the same cleanliness reason.
+        run: |
+          if python3 tools/ci_staging_execute.py "${{ runner.temp }}/intake-plan/effective-plan.json" --results-out "${{ runner.temp }}/staging-results.json" --summary-out "${{ runner.temp }}/staging-summary.md"; then
+            code=0
+          else
+            code=1
+          fi
+          cat "${{ runner.temp }}/staging-summary.md" >> "$GITHUB_STEP_SUMMARY" || true
+          exit $code
