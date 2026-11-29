@@ -94,7 +94,8 @@ SHA `2f319e1`、匿名媒体A/B/C、G5_OBSERVED=false）に新規観測事実を
 - 変換: `tools/probe_to_path.py`（`events_from_probe`／`record_from_probe`）。
   probeの構造レコード（op/slot/regs/mpr/section）へseqを付番し、比較器自身の
   境界検証を通す。検証に通らない入力は変換せず拒否する（削って通さない）。
-  `timeout`はprobeのopとして受付けない。観測終了はterminal宣言で行う。
+  `events_from_probe`はsectionラベルを保持して返すため、後段の区間横断検証を
+  迂回しない。`timeout`はprobeのopとして受付けない。観測終了はterminal宣言で行う。
 - 区間識別: P0〜P5はcondition `section`とイベント付帯sectionで識別する。
   観測途中で区間が変わった記録はTRUNCATEDの部分観測として扱い、COMPLETEに
   格上げしない（変換器に格上げ経路はない）。
@@ -106,5 +107,5 @@ SHA `2f319e1`、匿名媒体A/B/C、G5_OBSERVED=false）に新規観測事実を
 - 証拠分離: 公開可能な構造要約（slot・順序・verdict・証拠レベル）とローカル非公開
   ログを分離する。変換器の出力は構造値のみであり、入力に混入した非公開キーは
   CONTAMINATIONで拒否される（既存商用サニタイザの拒否を迂回する経路にはならない）。
-- 検証: `tests/host/test_probe_to_path.py` 10/10（op拒否、bookkeeping混入拒否、
-  汚染拒否、terminal格上げ拒否、端 to 端 MATCH）。
+- 検証: `tests/host/test_probe_to_path.py` 24/24（op拒否、bookkeeping混入拒否、
+  汚染拒否、terminal格上げ拒否、区間横断の変換器経由拒否、端 to 端 MATCH）。

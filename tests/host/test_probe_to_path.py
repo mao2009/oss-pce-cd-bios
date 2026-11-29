@@ -127,5 +127,62 @@ class R2ProbeRegressionTest(unittest.TestCase):
         self.assertEqual(C.validate_record(rec)["terminal"], "TRUNCATED")
 
 
+class R3ConverterRegressionTest(unittest.TestCase):
+    """R3-1: events_from_probe must retain section labels so the
+    section-crossing COMPLETE refusal cannot be bypassed through the
+    public converter path."""
+
+    def crossing_events(self):
+        return P.events_from_probe([
+            {"op": "entry", "slot": 2, "section": "P2"},
+            {"op": "return", "slot": 2, "section": "P3"},
+        ])
+
+    def test_events_from_probe_retains_section(self):
+        events = self.crossing_events()
+        self.assertEqual([e.get("section") for e in events], ["P2", "P3"])
+
+    def test_events_path_crossing_complete_refused(self):
+        record = {"condition": cond(section="P2"),
+                  "events": self.crossing_events(), "terminal": "COMPLETE"}
+        with self.assertRaises(C.Refusal):
+            C.validate_record(record)
+
+    def test_events_path_crossing_never_match_or_stable(self):
+        record = {"condition": cond(section="P2"),
+                  "events": self.crossing_events(), "terminal": "COMPLETE"}
+        with self.assertRaises(C.Refusal):
+            C.compare(record, dict(record))
+        with self.assertRaises(C.Refusal):
+            C.reproducibility([record, dict(record)])
+        with self.assertRaises(C.Refusal):
+            C.aggregate({"P2": dict(record)})
+
+    def test_events_path_consistent_complete_still_match(self):
+        events = P.events_from_probe([
+            {"op": "entry", "slot": 2, "section": "P2"},
+            {"op": "return", "slot": 2, "section": "P2"},
+        ])
+        record = {"condition": cond(section="P2"),
+                  "events": events, "terminal": "COMPLETE"}
+        self.assertEqual(C.compare(record, dict(record))["verdict"], "MATCH")
+        self.assertEqual(
+            C.reproducibility([record, dict(record)])["verdict"], "STABLE")
+
+    def test_events_path_crossing_truncated_stays_partial(self):
+        record = {"condition": cond(section="P2"),
+                  "events": self.crossing_events(), "terminal": "TRUNCATED"}
+        res = C.compare(record, dict(record))
+        self.assertEqual(res["verdict"], "PARTIAL")
+
+    def test_events_path_sectionless_unchanged(self):
+        events = P.events_from_probe([
+            {"op": "entry", "slot": 2}, {"op": "return", "slot": 2}])
+        self.assertTrue(all("section" not in e for e in events))
+        record = {"condition": cond(section="P2"),
+                  "events": events, "terminal": "COMPLETE"}
+        self.assertEqual(C.compare(record, dict(record))["verdict"], "MATCH")
+
+
 if __name__ == "__main__":
     unittest.main()
