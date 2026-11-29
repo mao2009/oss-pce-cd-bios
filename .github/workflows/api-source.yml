@@ -45,6 +45,17 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Restore pinned toolchain input cache
+        uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
+        with:
+          # Input-only cache (Issue #849): only the SHA256-verified source
+          # archives are cached; every worker still verifies checksums and
+          # rebuilds its toolchain from source via make setup below.
+          key: toolchain-inputs-${{ runner.os }}-${{ hashFiles('tools/dependencies.json', 'tools/setup.py', 'tools/environment.py') }}
+          path: |
+            /tmp/oss-pce-cd-bios-tools-*/cc65-*.tar.gz
+            /tmp/oss-pce-cd-bios-tools-*/geargrafx-*.tar.gz
+            /tmp/oss-pce-cd-bios-tools-*/actionlint-*.tar.gz
       - name: Prepare existing pinned source toolchain and Geargrafx
         run: make setup
       - name: Source inventory and diagnostic binary checks
