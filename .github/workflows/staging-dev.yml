@@ -82,20 +82,21 @@ jobs:
         # No cross-boundary dedup exists: the Required checks run
         # UNCONDITIONALLY on every PR event, so an advisory non-Draft L3
         # run is their strict content-subset in a non-gating domain and
-        # adds no signal -- the floor skips it (should_execute=false)
-        # with a Required-superset-on-same-SHA reason that claims no
-        # verdict (never GREEN/full/verified). Everything else runs.
-        # Fail-closed defaults: a missing floor field runs the execute
-        # job (should_execute defaults true) with full fixture prep.
+        # adds no signal -- the floor skips it (should_execute=0 /
+        # SKIP digit) with a Required-superset-on-same-SHA reason that
+        # claims no verdict (never GREEN/full/verified). Everything
+        # else runs (should_execute=1 / RUN digit). Fail-closed
+        # defaults: a missing floor field runs the execute job
+        # (defaults to the RUN digit) with full fixture prep.
         run: |
           python3 - <<'EOF' >> "$GITHUB_OUTPUT"
           import json
           with open("intermediate/effective-plan.json", encoding="utf-8") as fh:
               effective = json.load(fh)
           prep = effective.get("prep") or {}
-          run = "false" if effective.get("should_execute") is False else "true"
-          build = "false" if prep.get("build") is False else "true"
-          dev_rom = "false" if prep.get("dev_rom") is False else "true"
+          run = "0" if effective.get("should_execute") is False else "1"
+          build = "0" if prep.get("build") is False else "1"
+          dev_rom = "0" if prep.get("dev_rom") is False else "1"
           print("should_execute=" + run)
           print("needs_build=" + build)
           print("needs_dev_rom=" + dev_rom)
@@ -111,6 +112,8 @@ jobs:
                     + str(effective.get("skip_reason")).replace(chr(10), " "))
           else:
               print("advisory execute: RUN (no skip basis)")
+              print("skip blockers: "
+                    + ", ".join(effective.get("skip_blockers") or []))
           print("fixture prep: setup=yes, "
                 "build=" + ("no" if prep.get("build") is False else "yes")
                 + ", dev-rom="
@@ -126,16 +129,17 @@ jobs:
   execute:
     needs: [guard, plan]
     # Advisory redundancy skip (Issue #909, strict gate Issue #910
-    # R5-2): the job skips at the boundary ONLY on an explicit
-    # should_execute=false from the plan job. Any other value -- empty
-    # or missing (plan outputs unset when the plan job did not succeed),
-    # unknown, or even 'true' that fails the first-step checks -- starts
-    # the job so the fail-closed first step below can FAIL loudly
-    # instead of rendering a silent neutral SKIP. Default needs-gating
+    # R5-2, digit protocol Issue #910 R6-1): the job skips at the
+    # boundary ONLY on the explicit should_execute=0 (SKIP digit)
+    # from the plan job. Any other value -- empty or missing (plan
+    # outputs unset when the plan job did not succeed), unknown, or
+    # even '1' that fails the first-step checks -- starts the job so
+    # the fail-closed first step below can FAIL loudly instead of
+    # rendering a silent neutral SKIP. Default needs-gating
     # (no always()/failure()) still holds: a non-success guard or plan
     # SKIPS this job via the needs dependency, never bypassed by the
     # condition below.
-    if: ${{ needs.plan.outputs.should_execute != 'false' }}
+    if: ${{ needs.plan.outputs.should_execute != '0' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -150,7 +154,7 @@ jobs:
           test "${{ needs.guard.result }}" = "success"
           test "${{ needs.plan.result }}" = "success"
           test -n "${{ needs.plan.outputs.level }}"
-          test "${{ needs.plan.outputs.should_execute }}" = "true"
+          test "${{ needs.plan.outputs.should_execute }}" = "1"
       - name: Download staging plan
         # Outside the repo on purpose: an untracked download directory
         # would mark the tree dirty and fail the later rom-provenance
@@ -178,13 +182,13 @@ jobs:
         # when a selected command consumes the main/smoke tree. The
         # default MODE (debug) applies; fixture-first order (setup, then
         # build, then dev-rom) is preserved.
-        if: ${{ needs.plan.outputs.needs_build == 'true' }}
+        if: ${{ needs.plan.outputs.needs_build == '1' }}
         run: |
           make build
       - name: Build DEV ROM fixtures (no core execution here)
         # Conditional on the plan's fixture table (Issue #909): runs only
         # when a selected command consumes the bios-dev tree.
-        if: ${{ needs.plan.outputs.needs_dev_rom == 'true' }}
+        if: ${{ needs.plan.outputs.needs_dev_rom == '1' }}
         run: |
           make dev-rom
       - name: Execute the effective plan (advisory; never Required evidence)

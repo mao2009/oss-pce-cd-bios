@@ -247,24 +247,30 @@ def is_hex40(value):
 
 def merge_identity_ok(checkout_sha, event_head_sha, event_base_sha,
                       *, repo=None):
-    """True iff the checkout is a merge of the event head onto the base.
+    """True iff the checkout is the event head merged onto a base descended from the event base.
 
-    Read-only binding (Issue #909, R2; parent-only query Issue #910,
-    R5-3): in pull_request CI the plan-job checkout is the merge commit,
-    so the plan fingerprint (head/base) alone cannot prove the checkout
-    is the merge the event describes -- a stale or forged plan could
-    name the right SHAs. This checks the checkout object itself via a
-    parent-only query (`git show -s --format=%P`): only real header
-    parents count, never commit-message body lines starting with
-    `parent <sha>` (forgery). The checkout must be a commit object
-    (`git cat-file -t`) with EXACTLY two DISTINCT parents in
-    base-then-head merge order (`[event_base, event_head]` -- the order
-    `git merge` records: first parent the base side, second the head
-    side). Any unreadable object, non-commit object, non-merge commit,
-    octopus (3+ parents), single-parent commit, parent mismatch,
-    order swap, degenerate query (`head == base`), malformed SHA,
-    missing git, or git failure returns False (fail-closed: RUN,
-    never skip). Never raises.
+    Read-only binding (Issue #909, R2; exact-head/ancestor-base Issue
+    #910, R6-3): in pull_request CI the plan-job checkout is the merge
+    commit, so the plan fingerprint (head/base) alone cannot prove the
+    checkout is the merge the event describes -- a stale or forged plan
+    could name the right SHAs. This checks the checkout object itself
+    via read-only git on its HEADER only (never the message body, so
+    `parent <sha>` body lines are forgery, not parents):
+
+    * the checkout is a commit object (`git cat-file -t`);
+    * it has EXACTLY two parents with the event head as the SECOND
+      parent (GitHub base-then-head merge order, verified);
+    * the event base is an ANCESTOR of the checkout
+      (`git merge-base --is-ancestor`).
+
+    The base side binds via ancestry -- NOT exact first-parent
+    equality -- because the event base payload lags live main while
+    the merge uses the live base: requiring parents[0] == event_base
+    would deadlock the skip forever on any PR opened before the base
+    moved. Any unreadable object, non-commit object, non-merge commit,
+    octopus (3+ parents), single-parent commit, order swap, degenerate
+    query (`head == base`), malformed SHA, missing git, or git failure
+    returns False (fail-closed: RUN, never skip). Never raises.
     """
     if not (is_hex40(checkout_sha) and is_hex40(event_head_sha)
             and is_hex40(event_base_sha)):
@@ -278,15 +284,21 @@ def merge_identity_ok(checkout_sha, event_head_sha, event_base_sha,
         if (type_proc.returncode != 0
                 or type_proc.stdout.strip() != "commit"):
             return False
-        proc = subprocess.run(
+        parents_proc = subprocess.run(
             ["git", "show", "-s", "--format=%P", checkout_sha],
+            capture_output=True, text=True, timeout=60, cwd=repo)
+        if parents_proc.returncode != 0:
+            return False
+        parents = parents_proc.stdout.strip().split()
+        if len(parents) != 2 or parents[1] != event_head_sha:
+            return False
+        ancestor_proc = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", event_base_sha,
+             checkout_sha],
             capture_output=True, text=True, timeout=60, cwd=repo)
     except (OSError, ValueError, subprocess.SubprocessError):
         return False
-    if proc.returncode != 0:
-        return False
-    parents = proc.stdout.strip().split()
-    return parents == [event_base_sha, event_head_sha]
+    return ancestor_proc.returncode == 0
 
 
 SKIP_ACTIONS = ("opened", "synchronize", "reopened")
@@ -330,27 +342,12 @@ def decide_skip(*, event_name=None, action=None, draft=None, labels=None,
     HEAD).
     """
     result = floor_result if isinstance(floor_result, dict) else {}
-    commands = result.get("commands")
-    labels = [str(label) for label in (labels or [])]
-    blocked_label = any(
-        label in SKIP_BLOCKING_LABELS
-        or (label.startswith("ci:") and label not in LABEL_FLOOR)
-        for label in labels)
-    if (event_name == "pull_request"
-            and action in SKIP_ACTIONS
-            and draft is False
-            and not blocked_label
-            and plan_readable
-            and sha_consistent
-            and labels_strict_ok is True
-            and event_floor(event_name, action, draft) == "L3"
-            and result.get("clean_basis") is True
-            and result.get("l4_opt_in") is False
-            and isinstance(commands, list)
-            and len(commands) > 0
-            and all(_entry_executable(entry) for entry in commands)
-            and not any(is_l4_sweep(entry) for entry in commands)
-            and _normalized_argvs(commands) == CANONICAL_L3_ARGVS):
+    blockers = skip_blockers(
+        event_name=event_name, action=action, draft=draft,
+        labels=labels, plan_readable=plan_readable,
+        floor_result=result, sha_consistent=sha_consistent,
+        labels_strict_ok=labels_strict_ok)
+    if not blockers:
         safe_action = "".join(
             char for char in str(action)
             if char.isascii() and (char.isalnum() or char in "-_")) or "unknown"
@@ -363,6 +360,59 @@ def decide_skip(*, event_name=None, action=None, draft=None, labels=None,
             "claimed (neither green nor a Required substitute)")
         return False, reason
     return True, None
+
+
+def skip_blockers(*, event_name=None, action=None, draft=None, labels=None,
+                  plan_readable=True, floor_result=None,
+                  sha_consistent=True, labels_strict_ok=True):
+    """Names of the failed skip conjuncts (empty iff the skip holds).
+
+    Pure function of the same inputs as decide_skip: one stable name
+    per failed conjunct, in conjunct order (Issue #910, R6-3). The
+    effective plan carries this list as `skip_blockers` so a future
+    RUN names its cause in the step summary; an empty list means the
+    skip basis holds (decide_skip returns should_execute False).
+    Entry-level conjuncts are evaluated only for a non-empty command
+    list (mirroring decide_skip's short-circuit order). Never raises.
+    """
+    result = floor_result if isinstance(floor_result, dict) else {}
+    commands = result.get("commands")
+    labels = [str(label) for label in (labels or [])]
+    blocked_label = any(
+        label in SKIP_BLOCKING_LABELS
+        or (label.startswith("ci:") and label not in LABEL_FLOOR)
+        for label in labels)
+    blockers = []
+    if event_name != "pull_request":
+        blockers.append("event-not-pull-request")
+    if action not in SKIP_ACTIONS:
+        blockers.append("action-not-skip-action")
+    if draft is not False:
+        blockers.append("draft-or-unknown")
+    if blocked_label:
+        blockers.append("blocking-label")
+    if not plan_readable:
+        blockers.append("plan-unreadable")
+    if not sha_consistent:
+        blockers.append("sha-inconsistent")
+    if labels_strict_ok is not True:
+        blockers.append("labels-not-strict")
+    if event_floor(event_name, action, draft) != "L3":
+        blockers.append("event-floor-not-l3")
+    if result.get("clean_basis") is not True:
+        blockers.append("basis-not-clean")
+    if result.get("l4_opt_in") is not False:
+        blockers.append("l4-opt-in")
+    if not (isinstance(commands, list) and len(commands) > 0):
+        blockers.append("no-commands")
+    else:
+        if not all(_entry_executable(entry) for entry in commands):
+            blockers.append("non-executable-entry")
+        if any(is_l4_sweep(entry) for entry in commands):
+            blockers.append("l4-sweep-present")
+        if _normalized_argvs(commands) != CANONICAL_L3_ARGVS:
+            blockers.append("not-canonical-full-8")
+    return blockers
 
 
 def apply_floor(plan, labels, *, event_name=None, action=None, draft=None,
@@ -384,6 +434,8 @@ def apply_floor(plan, labels, *, event_name=None, action=None, draft=None,
     label set (`labels_strict_ok` False, Issue #910 R5-1) is recorded in
     `reasons` and in the returned `labels_strict_ok` field and blocks
     the skip basis (RUN with an audit reason, never a silent skip).
+    The returned `skip_blockers` names the failed skip conjuncts
+    (Issue #910, R6-3; empty iff `should_execute` is False).
     """
     auto = plan.get("level") if isinstance(plan, dict) else None
     level, reasons, l4 = effective_level(
@@ -476,6 +528,19 @@ def apply_floor(plan, labels, *, event_name=None, action=None, draft=None,
                       "commands": commands},
         sha_consistent=sha_consistent,
         labels_strict_ok=labels_strict_ok)
+    # R6-3 RUN-reason diagnostics: the failed skip conjunct names
+    # travel in the effective plan (empty on SKIP) and are printed
+    # with the RUN summary, so a future RUN names its cause.
+    blockers = [] if not should_execute else skip_blockers(
+        event_name=event_name, action=action, draft=draft,
+        labels=labels, plan_readable=plan_readable,
+        floor_result={"clean_basis": clean_basis,
+                      "effective_level": level,
+                      "requested_level": requested,
+                      "l4_opt_in": bool(l4),
+                      "commands": commands},
+        sha_consistent=sha_consistent,
+        labels_strict_ok=labels_strict_ok)
     # Safe: pass-through entries are all executor-resolvable (the
     # usability check above) and every resolvable shape has a prep row;
     # fallback sets are make-only (unknown deps provision the full set,
@@ -491,6 +556,7 @@ def apply_floor(plan, labels, *, event_name=None, action=None, draft=None,
             "labels_strict_ok": bool(labels_strict_ok),
             "should_execute": should_execute,
             "skip_reason": skip_reason,
+            "skip_blockers": blockers,
             "prep": prep}
 
 
@@ -563,9 +629,11 @@ def main(argv=None):
     # workflow passes `git rev-parse HEAD` of the plan-job checkout, a
     # fixed hex string, never event text) and whose base equals the
     # event base, PLUS merge identity: the checkout object itself must
-    # be a merge commit with exactly two distinct parents in
-    # base-then-head order (read-only git on the plan-job checkout;
-    # git unavailable or any mismatch refuses). In pull_request CI the checkout is the merge
+    # be the event head merged onto a base descended from the event
+    # base (exact head second-parent plus base ancestry -- Issue #910,
+    # R6-3: the event base payload lags live main, so exact
+    # first-parent equality would deadlock the skip; read-only git on
+    # the plan-job checkout; git unavailable or any mismatch refuses). In pull_request CI the checkout is the merge
     # commit while event head.sha is the PR head, so comparing against
     # the event head alone can never match; the plan fingerprint (built
     # by the selector on the same checkout) plus the merge binding is
@@ -665,6 +733,7 @@ def main(argv=None):
         print(f"  - {reason}")
     if result["should_execute"]:
         print("advisory execute: RUN (no skip basis)")
+        print("skip blockers: " + ", ".join(result["skip_blockers"]))
     else:
         print("advisory execute: SKIP: " + str(result["skip_reason"]))
     prep = result["prep"]

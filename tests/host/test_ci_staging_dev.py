@@ -1077,20 +1077,72 @@ class SkipDecisionTests(unittest.TestCase):
         _assert_skip(result)
 
     def test_c1b_merge_checkout_skips_end_to_end(self):
-        # Real-CI shape: plan built on the merge commit, event head is
-        # the PR head, --head-sha is the merge checkout. Skips -- the
-        # merge-identity binding is mocked True here (wiring);
-        # R2MergeBindingTests prove the real git check both ways.
-        # (SHAs must be well-formed 40-hex -- R2 rejects the rest.)
-        merge, pr_head, base = "1" * 40, "2" * 40, "e" * 40
-        plan = _fp_l1_plan(head=merge, base=base)
-        with mock.patch.object(floor, "merge_identity_ok",
-                               return_value=True):
-            result = self._run_floor_main(
-                plan,
-                _pr_event("synchronize", False, (), head_sha=pr_head,
-                           base_sha=base), merge)
+        # Real-CI shape with ancestor semantics (Issue #910, R6-3):
+        # the event base payload LAGS the merge -- the merge's first
+        # parent is a live-base commit descended from the event base.
+        # Plan built on the merge commit, event head is the PR head,
+        # --head-sha is the merge checkout. Skips via the REAL git
+        # binding (no mock): exact base-parent equality is NOT
+        # required, only head-parent equality plus base ancestry.
+        # floor.main binds git in the process cwd, so the cwd IS the
+        # plan-job checkout for this test (restored afterwards).
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            _, event_base, pr_head, merge = self._make_lagging_repo(
+                tmp_path)
+            plan = _fp_l1_plan(head=merge, base=event_base)
+            plan_path = tmp_path / "plan.json"
+            event_path = tmp_path / "event.json"
+            out_path = tmp_path / "effective-plan.json"
+            plan_path.write_text(json.dumps(plan), encoding="utf-8")
+            event_path.write_text(json.dumps(
+                _pr_event("synchronize", False, (),
+                           head_sha=pr_head, base_sha=event_base)),
+                encoding="utf-8")
+            old_cwd = os.getcwd()
+            os.chdir(tmp_path)
+            try:
+                with mock.patch.dict(os.environ, {}, clear=True):
+                    code = floor.main(
+                        [str(plan_path), "--out", str(out_path),
+                         "--event-path", str(event_path),
+                         "--event-name", "pull_request",
+                         "--head-sha", merge])
+            finally:
+                os.chdir(old_cwd)
+            self.assertEqual(code, 0)
+            result = json.loads(out_path.read_text(encoding="utf-8"))
         _assert_skip(result)
+
+    def _make_lagging_repo(self, tmp):
+        # A merge whose first parent (live base) is DESCENDED from the
+        # event base (payload lag): the R6-3 ancestor SKIP shape.
+        def git(*args):
+            proc = subprocess.run(
+                ["git", "-c", "user.email=t@t", "-c",
+                 "user.name=t", "-C", str(tmp)] + list(args),
+                capture_output=True, text=True, timeout=60)
+            self.assertEqual(proc.returncode, 0, (args, proc.stderr))
+            return proc.stdout.strip()
+        git("init", "-q")
+        git("checkout", "-q", "-b", "main")
+        (tmp / "f.txt").write_text("base\n", encoding="utf-8")
+        git("add", "f.txt")
+        git("commit", "-qm", "base")
+        event_base = git("rev-parse", "HEAD")
+        # Live base advances past the event payload base (lag).
+        (tmp / "f.txt").write_text("live\n", encoding="utf-8")
+        git("commit", "-qam", "live")
+        git("checkout", "-q", "-b", "feature", event_base)
+        (tmp / "g.txt").write_text("head\n", encoding="utf-8")
+        git("add", "g.txt")
+        git("commit", "-qm", "head")
+        pr_head = git("rev-parse", "HEAD")
+        git("checkout", "-q", "main")
+        git("merge", "-q", "--no-ff", "feature", "-m", "merge")
+        merge = git("rev-parse", "HEAD")
+        self.assertNotEqual(git("rev-parse", "HEAD~1"), event_base)
+        return git, event_base, pr_head, merge
 
     def test_c1c_base_mismatch_runs(self):
         # Same head but plan built against another base: RUN (fail-closed).
@@ -1240,6 +1292,189 @@ def _real_l3_plan():
     selection = _l3_selection(["probe: unclassified -> L3"], "probe",
                               {"head": "h" * 40, "base": "e" * 40})
     return selection.to_dict()
+
+
+def _canonical_floor_result(**overrides):
+    """A floor_result dict for the canonical SKIP, overridable."""
+    result = {"clean_basis": True, "effective_level": "L3",
+              "requested_level": "L3", "l4_opt_in": False,
+              "commands": [dict(entry) for entry in FULL_L3_SEQUENCE]}
+    result.update(overrides)
+    return result
+
+
+class SkipBlockersTests(unittest.TestCase):
+    """Issue #910, R6-3: RUN-reason diagnostics (skip_blockers).
+
+    Every failed skip conjunct is named in the effective plan's
+    `skip_blockers` list (empty on SKIP) and printed in the floor
+    stdout + the plan-job step summary, so future RUNs name their
+    cause. Conjunct evaluation mirrors decide_skip exactly: empty
+    means the skip holds. Direct unit pins use synthetic
+    floor_result dicts to isolate single conjuncts; integration pins
+    go through apply_floor / floor.main with real plans.
+    """
+
+    def _blockers(self, **kwargs):
+        args = dict(event_name="pull_request", action="synchronize",
+                    draft=False, labels=[], plan_readable=True,
+                    floor_result=_canonical_floor_result(),
+                    sha_consistent=True, labels_strict_ok=True)
+        args.update(kwargs)
+        return floor.skip_blockers(**args)
+
+    def test_canonical_skip_has_no_blockers(self):
+        self.assertEqual(self._blockers(), [])
+        should, reason = floor.decide_skip(
+            event_name="pull_request", action="synchronize",
+            draft=False, labels=[], plan_readable=True,
+            floor_result=_canonical_floor_result(),
+            sha_consistent=True, labels_strict_ok=True)
+        self.assertFalse(should)
+        self.assertIsNotNone(reason)
+
+    def test_each_conjunct_names_its_blocker(self):
+        subset = [dict(entry) for entry in FULL_L3_SEQUENCE[:7]]
+        extended = ([dict(entry) for entry in FULL_L3_SEQUENCE]
+                    + [{"make": "dev-sweep"}])
+        cases = [
+            ("event-not-pull-request",
+             dict(event_name="workflow_dispatch", action=None,
+                  draft=None)),
+            ("action-not-skip-action", dict(action="labeled")),
+            ("draft-or-unknown", dict(draft=True)),
+            ("blocking-label", dict(labels=["ci:L3"])),
+            ("plan-unreadable", dict(plan_readable=False)),
+            ("sha-inconsistent", dict(sha_consistent=False)),
+            ("labels-not-strict", dict(labels_strict_ok=False)),
+            ("basis-not-clean",
+             dict(floor_result=_canonical_floor_result(
+                 clean_basis=False))),
+            ("l4-opt-in",
+             dict(floor_result=_canonical_floor_result(
+                 l4_opt_in=True,
+                 commands=([dict(entry)
+                             for entry in FULL_L3_SEQUENCE]
+                            + [{"make": "dev-mul16s-sweep"}])))),
+            ("no-commands",
+             dict(floor_result=_canonical_floor_result(commands=[]))),
+            ("non-executable-entry",
+             dict(floor_result=_canonical_floor_result(
+                 commands=[{"argv": ["true"]}]))),
+            ("l4-sweep-present",
+             dict(floor_result=_canonical_floor_result(
+                 commands=([dict(entry)
+                             for entry in FULL_L3_SEQUENCE]
+                            + [{"make": "dev-mul16s-sweep"}])))),
+            ("not-canonical-full-8",
+             dict(floor_result=_canonical_floor_result(
+                 commands=subset))),
+            ("not-canonical-full-8",
+             dict(floor_result=_canonical_floor_result(
+                 commands=extended))),
+        ]
+        for name, kwargs in cases:
+            with self.subTest(blocker=name, kwargs=kwargs):
+                blockers = self._blockers(**kwargs)
+                self.assertIn(name, blockers)
+                should, reason = floor.decide_skip(
+                    event_name=kwargs.get("event_name", "pull_request"),
+                    action=kwargs.get("action", "synchronize"),
+                    draft=kwargs.get("draft", False),
+                    labels=kwargs.get("labels", []),
+                    plan_readable=kwargs.get("plan_readable", True),
+                    floor_result=kwargs.get(
+                        "floor_result", _canonical_floor_result()),
+                    sha_consistent=kwargs.get("sha_consistent", True),
+                    labels_strict_ok=kwargs.get(
+                        "labels_strict_ok", True))
+                self.assertTrue(should)
+                self.assertIsNone(reason)
+
+    def test_floor_result_carries_blockers(self):
+        # Integration: the effective plan exposes skip_blockers --
+        # empty on SKIP, naming the cause on RUN.
+        skipped = _floor_for(_real_l3_plan())
+        self.assertFalse(skipped["should_execute"])
+        self.assertEqual(skipped["skip_blockers"], [])
+        ran = _floor_for(_real_l3_plan(), sha_consistent=False)
+        self.assertTrue(ran["should_execute"])
+        self.assertEqual(ran["skip_blockers"], ["sha-inconsistent"])
+        unlabeled_draft = _floor_for(
+            _real_l3_plan(), event_name="pull_request",
+            action="synchronize", draft=True)
+        self.assertTrue(unlabeled_draft["should_execute"])
+        # The draft state fails its own conjunct AND the event-floor
+        # conjunct (a Draft sync event carries no L3 floor): both
+        # names are reported.
+        self.assertEqual(unlabeled_draft["skip_blockers"],
+                         ["draft-or-unknown", "event-floor-not-l3"])
+
+    def test_main_prints_blockers_on_run(self):
+        # The floor names the blockers on stdout (log) on RUN and
+        # stays silent about them on SKIP.
+        with tempfile.TemporaryDirectory() as tmp:
+            plan_path = Path(tmp) / "plan.json"
+            out_path = Path(tmp) / "effective-plan.json"
+            plan_path.write_text(json.dumps(_real_l3_plan()),
+                                 encoding="utf-8")
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                code = floor.main([str(plan_path), "--out",
+                                   str(out_path)])
+            self.assertEqual(code, 0)
+            # Local use (no event payload): RUN, and the failed
+            # basis conjuncts are named (there was never a PR-auto
+            # skip basis to fail -- the names say exactly that).
+            self.assertIn(
+                "skip blockers: event-not-pull-request, "
+                "action-not-skip-action, draft-or-unknown, "
+                "event-floor-not-l3", buf.getvalue())
+            result = json.loads(out_path.read_text(encoding="utf-8"))
+            self.assertEqual(result["skip_blockers"],
+                             ["event-not-pull-request",
+                              "action-not-skip-action",
+                              "draft-or-unknown",
+                              "event-floor-not-l3"])
+
+    def test_main_prints_blockers_for_pr_run(self):
+        plan = _fp_l1_plan(head="b" * 40, base="e" * 40)
+        event = _pr_event("synchronize", False, (),
+                           head_sha="b" * 40, base_sha="e" * 40)
+        with tempfile.TemporaryDirectory() as tmp:
+            plan_path = Path(tmp) / "plan.json"
+            event_path = Path(tmp) / "event.json"
+            out_path = Path(tmp) / "effective-plan.json"
+            plan_path.write_text(json.dumps(plan), encoding="utf-8")
+            event_path.write_text(json.dumps(event), encoding="utf-8")
+            buf = io.StringIO()
+            with mock.patch.dict(os.environ, {}, clear=True):
+                with redirect_stdout(buf):
+                    code = floor.main(
+                        [str(plan_path), "--out", str(out_path),
+                         "--event-path", str(event_path),
+                         "--event-name", "pull_request",
+                         "--head-sha", "b" * 40])
+            self.assertEqual(code, 0)
+            # Fingerprint matches but the checkout (this repo) is not
+            # a merge of the event head onto the base: RUN naming the
+            # sha-inconsistent conjunct (merge binding refused).
+            self.assertIn("skip blockers: sha-inconsistent",
+                          buf.getvalue())
+            result = json.loads(out_path.read_text(encoding="utf-8"))
+            self.assertEqual(result["skip_blockers"],
+                             ["sha-inconsistent"])
+
+    def test_workflow_summary_names_blockers(self):
+        # The plan-job step summary surfaces the blockers so a future
+        # RUN names its cause without re-running the floor.
+        import yaml
+        workflow = yaml.safe_load(
+            WORKFLOW.read_text(encoding="utf-8"))
+        steps = workflow["jobs"]["plan"]["steps"]
+        by_name = {step.get("name"): step for step in steps}
+        run = by_name["Decide advisory skip and fixture prep"]["run"]
+        self.assertIn("skip_blockers", run)
 
 
 class R1CanonicalSkipTests(unittest.TestCase):
@@ -1576,6 +1811,123 @@ class R2MergeBindingTests(unittest.TestCase):
                     repo=str(tmp_path / "no-such-repo")))
 
 
+class R6MergeBindingTests(unittest.TestCase):
+    """Issue #910, R6-3: ancestor binding for the base side.
+
+    The event base payload lags live main while the merge uses the
+    live base, so exact base-parent equality would deadlock the skip
+    forever. The base side therefore binds via ancestry
+    (event_base must be an ANCESTOR of the checkout); the head side
+    still needs exact second-parent equality (GitHub base-then-head
+    order). Real-git cases in isolated /tmp repos; mocks nowhere
+    (every SHA below is a real object). The R5 refusal shapes
+    (order-swap/same-twice/non-commit/forgery/octopus/missing) are
+    retained in R5MergeIdentityTests and keep passing unchanged.
+    """
+
+    def _repo(self, tmp):
+        def git(*args):
+            proc = subprocess.run(
+                ["git", "-c", "user.email=t@t", "-c",
+                 "user.name=t", "-C", str(tmp)] + list(args),
+                capture_output=True, text=True, timeout=60)
+            self.assertEqual(proc.returncode, 0, (args, proc.stderr))
+            return proc.stdout.strip()
+        git("init", "-q")
+        git("checkout", "-q", "-b", "main")
+        (tmp / "f.txt").write_text("base\n", encoding="utf-8")
+        git("add", "f.txt")
+        git("commit", "-qm", "base")
+        event_base = git("rev-parse", "HEAD")
+        (tmp / "f.txt").write_text("live\n", encoding="utf-8")
+        git("commit", "-qam", "live")
+        live_base = git("rev-parse", "HEAD")
+        git("checkout", "-q", "-b", "feature", event_base)
+        (tmp / "g.txt").write_text("head\n", encoding="utf-8")
+        git("add", "g.txt")
+        git("commit", "-qm", "head")
+        head = git("rev-parse", "HEAD")
+        git("checkout", "-q", "main")
+        git("merge", "-q", "--no-ff", "feature", "-m", "merge")
+        merge = git("rev-parse", "HEAD")
+        return git, event_base, live_base, head, merge
+
+    def test_lagging_event_base_still_binds(self):
+        # R6-3 SKIP shape: the merge's first parent is the LIVE base
+        # (descended from the lagging event base); the head side is
+        # still the exact second parent. Binds True.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            _, event_base, live_base, head, merge = self._repo(tmp_path)
+            self.assertNotEqual(live_base, event_base)
+            self.assertTrue(
+                floor.merge_identity_ok(merge, head, event_base,
+                                        repo=str(tmp_path)))
+
+    def test_first_parent_equality_still_binds(self):
+        # No lag (first parent IS the event base): ancestry holds by
+        # equality, so the classic merge still binds.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            git, event_base, _, head, _ = self._repo(tmp_path)
+            git("checkout", "-q", "-b", "side", event_base)
+            (tmp_path / "h.txt").write_text("h\n", encoding="utf-8")
+            git("add", "h.txt")
+            git("commit", "-qm", "side")
+            side = git("rev-parse", "HEAD")
+            git("checkout", "-q", "main")
+            git("merge", "-q", "--no-ff", "side", "-m", "m2")
+            merge2 = git("rev-parse", "HEAD")
+            parents = git("show", "-s", "--format=%P",
+                            merge2).split()
+            self.assertEqual(len(parents), 2)
+            self.assertTrue(
+                floor.merge_identity_ok(merge2, side,
+                                        parents[0], repo=str(tmp_path)))
+
+    def test_non_ancestor_base_refused(self):
+        # The base side is ancestry, not equality -- but a commit the
+        # merge does NOT descend from still refuses (RUN).
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            git, event_base, _, head, merge = self._repo(tmp_path)
+            git("checkout", "-q", "--orphan", "alien")
+            (tmp_path / "a.txt").write_text("a\n", encoding="utf-8")
+            git("add", "a.txt")
+            git("commit", "-qm", "alien")
+            alien = git("rev-parse", "HEAD")
+            self.assertFalse(
+                floor.merge_identity_ok(merge, head, alien,
+                                        repo=str(tmp_path)))
+            # ... while the genuine lagging base on the same merge
+            # still binds (control).
+            self.assertTrue(
+                floor.merge_identity_ok(merge, head, event_base,
+                                        repo=str(tmp_path)))
+
+    def test_second_parent_must_be_the_head(self):
+        # parents[1] is the head side: naming the live first parent
+        # as the "head" refuses even though it IS a parent.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            _, event_base, live_base, head, merge = self._repo(tmp_path)
+            self.assertFalse(
+                floor.merge_identity_ok(merge, live_base, event_base,
+                                        repo=str(tmp_path)))
+            self.assertTrue(
+                floor.merge_identity_ok(merge, head, event_base,
+                                        repo=str(tmp_path)))
+
+    def test_missing_base_object_refused(self):
+        # Well-formed but nonexistent base: merge-base fails, RUN.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            _, _, _, head, merge = self._repo(tmp_path)
+            self.assertFalse(
+                floor.merge_identity_ok(merge, head, "0" * 40,
+                                        repo=str(tmp_path)))
+
+
 class ValidateOnlyStrictTests(unittest.TestCase):
     """Issue #909, R3: --validate-only strictly resolves before any prep.
 
@@ -1675,31 +2027,55 @@ class ValidateOnlyStrictTests(unittest.TestCase):
                                {"make": "dev-integration"}]}
 
     def test_prep_mismatch_refused(self):
-        # Computed prep for the dev plan is build=False, dev-rom=True.
+        # Computed prep for the dev plan is build=False, dev-rom=True
+        # (digits '0'/'1' on the wire, Issue #910 R6-1).
         code, procs, _ = self._validate(
-            self._dev_plan(), "--expect-build", "true",
-            "--expect-dev-rom", "true")
+            self._dev_plan(), "--expect-build", "1",
+            "--expect-dev-rom", "1")
         self.assertEqual(code, 1)
         self.assertEqual(procs, 0)
         code, procs, _ = self._validate(
-            self._dev_plan(), "--expect-build", "false",
-            "--expect-dev-rom", "false")
+            self._dev_plan(), "--expect-build", "0",
+            "--expect-dev-rom", "0")
         self.assertEqual(code, 1)
         self.assertEqual(procs, 0)
 
     def test_missing_or_bad_expect_value_refused(self):
-        for bad in ("", "maybe", "True", "1"):
+        # R6-1 digit alphabet: ONLY '0'/'1' are meaningful. The old
+        # word-protocol values ('true'/'false' in any case) are now
+        # refused like any other malformed digit.
+        for bad in ("", "maybe", "True", "true", "false",
+                    "FALSE", "00", "2", " 1"):
             with self.subTest(expect_build=bad):
                 code, procs, _ = self._validate(
                     self._dev_plan(), "--expect-build", bad,
-                    "--expect-dev-rom", "true")
+                    "--expect-dev-rom", "1")
                 self.assertEqual(code, 1)
                 self.assertEqual(procs, 0)
+        # A bad dev-rom value is refused even with a good build value.
+        code, procs, _ = self._validate(
+            self._dev_plan(), "--expect-build", "0",
+            "--expect-dev-rom", "false")
+        self.assertEqual(code, 1)
+        self.assertEqual(procs, 0)
+
+    def test_word_protocol_values_refused(self):
+        # Old-accept/new-refuse direction (Issue #910, R6-1): the
+        # full-L3 plan needs build+dev-rom, so the word protocol
+        # ('true'/'true') PASSES pre-R6 and MUST fail now.
+        plan = {"effective_level": "L3", "l4_opt_in": False,
+                "commands": [dict(entry)
+                               for entry in FULL_L3_SEQUENCE]}
+        code, procs, _ = self._validate(
+            plan, "--expect-build", "true",
+            "--expect-dev-rom", "true")
+        self.assertEqual(code, 1)
+        self.assertEqual(procs, 0)
 
     def test_matching_expects_pass(self):
         code, procs, preps = self._validate(
-            self._dev_plan(), "--expect-build", "false",
-            "--expect-dev-rom", "true")
+            self._dev_plan(), "--expect-build", "0",
+            "--expect-dev-rom", "1")
         self.assertEqual(code, 0)
         self.assertEqual(procs, 0)
         self.assertEqual(preps, 1)
@@ -1715,8 +2091,8 @@ class ValidateOnlyStrictTests(unittest.TestCase):
                                for entry in FULL_L3_SEQUENCE]
                               + [{"make": "dev-mul16s-sweep"}])}
         code, procs, _ = self._validate(
-            plan, "--expect-build", "true",
-            "--expect-dev-rom", "true")
+            plan, "--expect-build", "1",
+            "--expect-dev-rom", "1")
         self.assertEqual(code, 0)
         self.assertEqual(procs, 0)
 
@@ -1946,6 +2322,221 @@ class PrepDevTableTests(unittest.TestCase):
             self.assertEqual(left & right, frozenset())
 
 
+class PrepSetupExhaustiveTests(unittest.TestCase):
+    """Issue #910, R6-2: EVERY emittable command shape needs setup.
+
+    setup stays unconditional (no zero-prep setup-free shape exists:
+    every executed command runs on the pinned toolchain `make setup`
+    builds, so prep_for always reports setup True and the fixture
+    sequence always starts with ["make", "setup"]). This pins that
+    invariant exhaustively: one row per emittable shape -- every
+    rendering of all 65 map entries (raw canonical + selector-rendered
+    argv+env forms), every allowed make target (raw + rendered, incl.
+    the sweeps), every map unittest pattern (host suite as emitted +
+    the integration-suite vocabulary form), every map integration
+    script (bare rendered form as the selector emits it), the manual
+    L4 sweep in every accepted form, and one named row per prep
+    bucket (self-provision / dev-only / both-tree / static). Each row
+    carries its grounding: which Makefile recipe consumes the fixture
+    tree, the executor REQUIRE_CC65 env every rendered command
+    carries, or the fixture-tree read the bucket decision rests on.
+    Conditional build/dev-rom, unknown-dep full prep, and the L3/L4
+    gates are unchanged (PrepStagingTests/PrepDevTableTests/
+    BareScriptRenderTests). The L0 zero-prep path and L0/L1/L2 wall
+    measurements are NOT covered here: no emittable shape is
+    setup-free (documented Owner decision, not a fixture gap).
+    """
+
+    def _render(self, command):
+        # The exact selector rendering (tools/test_staging_select
+        # _command_argv + _with_required_env): every emitted command
+        # carries argv plus OSS_PCE_REQUIRE_CC65=1 (the executor
+        # REQUIRE_CC65 grounding -- a missing cc65 FAILs, never SKIPs).
+        rendered = dict(command)
+        if "make" in command:
+            rendered["argv"] = ["make", command["make"]]
+        elif "unittest" in command:
+            suite = command.get("suite", "host")
+            rendered["argv"] = [
+                "python3", "-m", "unittest", "discover",
+                "-s", f"tests/{suite}", "-p",
+                command["unittest"], "-v"]
+        elif "script" in command:
+            rendered["argv"] = ["python3", command["script"]]
+        rendered["env"] = {"OSS_PCE_REQUIRE_CC65": "1"}
+        return rendered
+
+    def _assert_setup_first(self, command, grounding):
+        with self.subTest(command=command):
+            table = prep.prep_for([dict(command)])
+            self.assertTrue(table["setup"], grounding)
+            self.assertEqual(
+                prep.prep_argv_sequence(table)[0], ["make", "setup"],
+                grounding)
+
+    def _entry_commands(self):
+        # {entry id: [raw canonical commands]} across all 65 map
+        # entries, via the real loader (no conversion logic
+        # duplicated: the reason stamps each rule's entry id).
+        from test_staging_select import CanonicalJsonMapLoader
+        loader = CanonicalJsonMapLoader()
+        rules, _ = loader.load(ROOT / "tools/test_staging_map.json",
+                               repo=ROOT)
+        document = json.loads(
+            (ROOT / "tools/test_staging_map.json").read_text(
+                encoding="utf-8"))
+        self.assertEqual(len(document["entries"]), 65)
+        by_entry = {}
+        for rule in rules:
+            match = re.search(r"canonical entry (\S+) ", rule.reason)
+            self.assertIsNotNone(match, rule.reason)
+            bucket = by_entry.setdefault(match.group(1), [])
+            for command in rule.commands:
+                if command not in bucket:
+                    bucket.append(command)
+        self.assertEqual(len(by_entry), 65)
+        return by_entry
+
+    def test_all_65_map_renderings_need_setup(self):
+        by_entry = self._entry_commands()
+        rows = 0
+        for entry_id in sorted(by_entry):
+            commands = by_entry[entry_id]
+            if not commands:
+                # Zero-test L3 entries (CI definitions, site sources)
+                # emit nothing: select() runs full L3 fail-closed --
+                # the full-8 rows below cover their prep.
+                continue
+            for command in commands:
+                grounding = (
+                    f"map entry {entry_id}: the selector emits this "
+                    f"shape; it runs only after `make setup` pins the "
+                    f"toolchain (Makefile setup recipe) under "
+                    f"OSS_PCE_REQUIRE_CC65=1 (executor env)")
+                self._assert_setup_first(command, grounding)
+                self._assert_setup_first(self._render(command),
+                                         grounding + " [rendered]")
+                rows += 2
+        self.assertGreater(rows, 65)
+
+    def test_all_make_targets_need_setup(self):
+        # Every allowed make target (the live Makefile vocabulary the
+        # executor resolves, sweeps included), raw and rendered: each
+        # recipe runs under the setup-pinned toolchain (Makefile
+        # prereq grounding) and prep never gates setup (P1).
+        from ci_staging_commands import _allowed_make_targets
+        targets = sorted(_allowed_make_targets())
+        self.assertIn("dev-mul16s-sweep", targets)
+        self.assertIn("check", targets)
+        for target in targets:
+            build, dev_rom = prep._make_needs(target)
+            grounding = (
+                f"make {target}: bucket (build={build}, "
+                f"dev_rom={dev_rom}) from the explicit R4 table; "
+                f"the recipe runs under `make setup`-pinned tools")
+            self._assert_setup_first({"make": target}, grounding)
+            self._assert_setup_first(self._render({"make": target}),
+                                     grounding + " [rendered]")
+
+    def test_all_map_unittest_patterns_need_setup(self):
+        # Every distinct host pattern the map emits (entries + api
+        # slots), plus the integration-suite vocabulary form the
+        # executor accepts: host patterns may read the fixture trees
+        # built by recipes (e.g. test_api_744 reads bios-dev), so the
+        # toolchain (setup) always comes first, fail-closed.
+        from test_staging_select import CanonicalJsonMapLoader
+        loader = CanonicalJsonMapLoader()
+        _, apis = loader.load(ROOT / "tools/test_staging_map.json",
+                              repo=ROOT)
+        by_entry = self._entry_commands()
+        patterns = set()
+        for commands in list(by_entry.values()):
+            for command in commands:
+                if "unittest" in command:
+                    patterns.add(command["unittest"])
+        for slot in apis.values():
+            for command in slot["commands"]:
+                if "unittest" in command:
+                    patterns.add(command["unittest"])
+        self.assertTrue(patterns)
+        for pattern in sorted(patterns):
+            grounding = (
+                f"unittest pattern {pattern}: host-pattern fixtures "
+                f"read recipe-built trees; `make setup` pins the "
+                f"toolchain first")
+            self._assert_setup_first(
+                {"unittest": pattern, "suite": "host"}, grounding)
+            self._assert_setup_first(
+                self._render({"unittest": pattern,
+                              "suite": "integration"}),
+                grounding + " [integration suite]")
+
+    def test_all_map_scripts_need_setup(self):
+        # Every distinct integration script the map emits (entries +
+        # api slots), in the bare rendered form the selector produces:
+        # the recipe covering it (RECIPE_COVERAGE, grounded in the
+        # Makefile) or a full-prep unknown -- either way setup first.
+        from test_staging_select import CanonicalJsonMapLoader
+        loader = CanonicalJsonMapLoader()
+        _, apis = loader.load(ROOT / "tools/test_staging_map.json",
+                              repo=ROOT)
+        by_entry = self._entry_commands()
+        scripts = set()
+        for commands in list(by_entry.values()):
+            for command in commands:
+                if "script" in command:
+                    scripts.add(command["script"])
+        for slot in apis.values():
+            for command in slot["commands"]:
+                if "script" in command:
+                    scripts.add(command["script"])
+        self.assertTrue(scripts)
+        for script in sorted(scripts):
+            covered = prep.covering_targets(script)
+            grounding = (
+                f"script {script}: covering targets {covered} run "
+                f"it via Makefile recipes (or full prep if orphan); "
+                f"`make setup` pins the toolchain first")
+            self._assert_setup_first(
+                self._render({"script": script}), grounding)
+
+    def test_l4_sweep_needs_setup(self):
+        # The manual-only sweep in every accepted form: prep
+        # provisions (never gates) the bios-dev tree, setup first.
+        forms = [{"make": "dev-mul16s-sweep"},
+                 {"argv": ["make", "dev-mul16s-sweep"]},
+                 {"make": "dev-mul16s-sweep",
+                  "argv": ["make", "dev-mul16s-sweep"]}]
+        for command in forms:
+            self._assert_setup_first(
+                command,
+                "L4 sweep: recipe dev-mul16s-sweep reads the "
+                "bios-dev tree (dev-rom prereq); the gate stays in "
+                "validate_handoff/execute, prep only provisions")
+
+    def test_bucket_samples_need_setup(self):
+        # One named row per prep bucket: self-provision (reads no
+        # prebuilt tree), dev-only (bios-dev tree), both trees, and
+        # static/main-tree -- all still run setup first.
+        samples = [
+            ({"make": "build"},
+             "self-provision: consumes only setup; still runs setup"),
+            ({"make": "dev-rom"},
+             "self-provision: consumes only setup; still runs setup"),
+            ({"make": "dev-integration"},
+             "dev-only: reads the bios-dev tree built via the "
+             "dev-rom make-dep chain; setup pins tools first"),
+            ({"make": "dev-test"},
+             "both-tree: unittest patterns may read either fixture "
+             "tree (fail-closed provisions both); setup first"),
+            ({"make": "check"},
+             "static/main-tree: static audits + recipe-bound "
+             "scripts read the build tree; setup pins tools first"),
+        ]
+        for command, grounding in samples:
+            self._assert_setup_first(command, grounding)
+
+
 class BareScriptRenderTests(unittest.TestCase):
     """Issue #909, wave 4: bare scripts never reach the executor (S1-S6).
 
@@ -2085,14 +2676,15 @@ class WorkflowSkipPrepWiringTests(unittest.TestCase):
             WORKFLOW.read_text(encoding="utf-8"))
 
     def test_execute_skips_at_job_level_on_floor_signal(self):
-        # R5-2: the job skips ONLY on an explicit false. Any other
-        # output (empty/missing/unknown) RUNS to the fail-closed first
-        # step, which FAILS loudly instead of a silent neutral SKIP.
+        # R6-1: the job skips ONLY on the explicit '0' (SKIP digit).
+        # Any other output (empty/missing/unknown) RUNS to the
+        # fail-closed first step, which FAILs loudly instead of a
+        # silent neutral SKIP.
         workflow = self._workflow()
         execute = workflow["jobs"]["execute"]
         self.assertEqual(
             execute.get("if"),
-            "${{ needs.plan.outputs.should_execute != 'false' }}")
+            "${{ needs.plan.outputs.should_execute != '0' }}")
         self.assertEqual(execute["needs"], ["guard", "plan"])
 
     def test_plan_publishes_skip_and_prep_outputs(self):
@@ -2124,11 +2716,11 @@ class WorkflowSkipPrepWiringTests(unittest.TestCase):
         self.assertEqual(
             by_name["Build fixtures (smoke tree; no core execution here)"].get(
                 "if"),
-            "${{ needs.plan.outputs.needs_build == 'true' }}")
+            "${{ needs.plan.outputs.needs_build == '1' }}")
         self.assertEqual(
             by_name["Build DEV ROM fixtures (no core execution here)"].get(
                 "if"),
-            "${{ needs.plan.outputs.needs_dev_rom == 'true' }}")
+            "${{ needs.plan.outputs.needs_dev_rom == '1' }}")
 
     def test_validate_passes_plan_fixture_outputs(self):
         # The execute-job handoff validation must consume the plan-job
@@ -2322,13 +2914,14 @@ class R5StrictLabelsTests(unittest.TestCase):
 
 
 class R5ExecuteGateTests(unittest.TestCase):
-    """Issue #910, R5-2: skip ONLY on explicit false, fail loudly else.
+    """Issue #910, R5-2 gate as R6-1 digit protocol: skip ONLY on the
+    explicit '0' (SKIP digit), fail loudly else.
 
     The execute job keeps default needs [guard, plan] gating (no
     always()/failure(): guard/plan non-success still SKIPs via the
     needs dependency, never bypassed). Rejection of empty/missing/
     unknown outputs lives in the first execute step, which the new
-    job-if shape keeps reachable on every non-explicit-false value.
+    job-if shape keeps reachable on every non-'0' value.
     """
 
     def _workflow(self):
@@ -2341,12 +2934,12 @@ class R5ExecuteGateTests(unittest.TestCase):
         start = text.index("  execute:")
         return text[start:]
 
-    def test_job_if_skips_only_on_explicit_false(self):
+    def test_job_if_skips_only_on_explicit_zero(self):
         workflow = self._workflow()
         execute = workflow["jobs"]["execute"]
         self.assertEqual(
             execute.get("if"),
-            "${{ needs.plan.outputs.should_execute != 'false' }}")
+            "${{ needs.plan.outputs.should_execute != '0' }}")
         self.assertEqual(execute["needs"], ["guard", "plan"])
 
     def test_no_always_or_failure_bypass(self):
@@ -2364,10 +2957,11 @@ class R5ExecuteGateTests(unittest.TestCase):
             self.assertNotIn("always()", str(condition))
             self.assertNotIn("failure()", str(condition))
 
-    def test_first_step_rejects_non_true_before_any_prep(self):
+    def test_first_step_rejects_non_one_before_any_prep(self):
         # The fail-closed first step is the rejection point for
         # empty/missing/unknown outputs -- and it runs BEFORE the
-        # download/setup/build/dev-rom steps.
+        # download/setup/build/dev-rom steps. R6-1: the RUN digit is
+        # exactly '1' (no word-protocol 'true' remains).
         workflow = self._workflow()
         steps = workflow["jobs"]["execute"]["steps"]
         names = [step.get("name", "") for step in steps]
@@ -2378,7 +2972,8 @@ class R5ExecuteGateTests(unittest.TestCase):
         self.assertIn('needs.plan', run)
         self.assertIn('test -n', run)
         self.assertIn('should_execute', run)
-        self.assertIn('"true"', run)
+        self.assertIn('"1"', run)
+        self.assertNotIn('"true"', run)
         download = names.index("Download staging plan")
         setup = names.index("Prepare pinned tools from source")
         gate = names.index(
@@ -2387,19 +2982,24 @@ class R5ExecuteGateTests(unittest.TestCase):
         self.assertLess(gate, setup)
 
     def test_invalid_outputs_reach_the_first_step(self):
-        # On the new RUN path (if != 'false'), every non-explicit-false
-        # value starts the job -- so the first step's
-        # `test ... = \"true\"` rejection is reachable (it FAILs) for
-        # empty/missing/unknown, instead of a silent boundary SKIP.
+        # On the new RUN path (if != '0'), every non-'0' value starts
+        # the job -- so the first step's `test ... = "1"` rejection
+        # is reachable (it FAILs) for empty/missing/unknown, instead
+        # of a silent boundary SKIP. R6-1 case-invariant digits:
+        # FALSE-analogues ('false'/'False') are now meaningless as
+        # skip signals -- they RUN the job, then FAIL the first step
+        # like any other non-'1' value.
         if_expr = self._workflow()["jobs"]["execute"].get("if", "")
-        self.assertIn("!= 'false'", if_expr)
-        for value in ("", None, "True", "1", "bogus", "true"):
+        self.assertIn("!= '0'", if_expr)
+        self.assertNotIn("'false'", if_expr)
+        for value in ("", None, "false", "False", "TRUE",
+                      "bogus", "00", " 1", "0", "1"):
             text = "" if value is None else value
-            runs = (text != "false")  # GitHub: needs-gating aside
-            self.assertTrue(runs, value)
-            # ... and the first step then FAILs for every non-'true'.
-            first_step_ok = (text == "true")
-            self.assertEqual(first_step_ok, value == "true", value)
+            runs = (text != "0")  # GitHub: needs-gating aside
+            self.assertEqual(runs, value != "0", value)
+            # ... and the first step then FAILs for every non-'1'.
+            first_step_ok = (text == "1")
+            self.assertEqual(first_step_ok, value == "1", value)
 
 
 class R5MergeIdentityTests(unittest.TestCase):

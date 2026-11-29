@@ -213,21 +213,23 @@ def render(results):
 
 
 def _parse_expect_flag(value, name):
-    """Strict true/false parse for an --expect-* flag (None = unchecked).
+    """Strict digit parse for an --expect-* flag (None = unchecked).
 
     The workflow feeds these from the plan-job outputs; only the exact
-    strings "true"/"false" are meaningful. Anything else present
-    (empty from a missing output, a typo) raises -- a silent default
-    here could run the wrong fixture set after validation claimed OK.
+    digits "1"/"0" are meaningful (Issue #910, R6-1 case-invariant
+    digit protocol). Anything else present (empty from a missing
+    output, a word-protocol typo like "true", trailing space) raises
+    -- a silent default here could run the wrong fixture set after
+    validation claimed OK.
     """
     if value is None:
         return None
-    if value == "true":
+    if value == "1":
         return True
-    if value == "false":
+    if value == "0":
         return False
     raise ValueError(f"invalid --{name} value {value!r} "
-                     "(fail-closed: expected 'true' or 'false')")
+                     "(fail-closed: expected '1' or '0')")
 
 
 def validate_only(plan_path, expect_build=None, expect_dev_rom=None):
@@ -297,11 +299,11 @@ def main(argv=None):
                              "plan would execute, nonzero otherwise, with "
                              "zero subprocess calls either way")
     parser.add_argument("--expect-build", default=None,
-                        help="plan-job needs_build output ('true'/'false'): "
+                        help="plan-job needs_build output ('1'/'0'): "
                              "the computed prep build need must match, "
                              "else exit 1 pre-prep")
     parser.add_argument("--expect-dev-rom", default=None,
-                        help="plan-job needs_dev_rom output ('true'/'false'): "
+                        help="plan-job needs_dev_rom output ('1'/'0'): "
                              "the computed prep dev-rom need must match, "
                              "else exit 1 pre-prep")
     args = parser.parse_args(argv)
