@@ -96,7 +96,7 @@ ACTION_PATH_RE = re.compile(
 # route the guard does not name would otherwise pass both layers. Adding an action is a reviewed change here.
 KNOWN_ACTIONS = frozenset({
     "actions/checkout", "actions/upload-artifact", "actions/download-artifact", "actions/upload-pages-artifact",
-    "actions/configure-pages", "actions/deploy-pages", "actions/attest-build-provenance",
+    "actions/configure-pages", "actions/deploy-pages", "actions/attest-build-provenance", "actions/cache",
 })
 # Issue #349: the ref must be one full 40-digit commit SHA. A tag can be moved after review, and a ref that is any
 # text let `actions/checkout@v4 acme/publisher@v1` through.
