@@ -39,53 +39,58 @@ MANIFEST_VERSION = 1
 # Integration unittest shards: explicit module lists, balanced by measured
 # module wall time on pinned runners (run 46238476364, #897 code: 653s total
 # test time, 163s/shard target). Greedy longest-first assignment, ties by
-# module name, each shard list sorted alphabetically. Module granularity
+# module name, each shard list sorted alphabetically, with the 844/862/
+# rcroff_2b trio pinned to rc-3 (existing SourcePinTests contract). Module granularity
 # preserves setUpModule/setUpClass semantics and in-module order.
 # Rebalance only on measured data; keep this list sorted for reviewability.
 INTEGRATION_SHARDS = {
     "rc-0": [
-        "test_862_loader_l5",
         "test_apicall_capacity",
         "test_apicall_vdc_snapshot",
         "test_g5_cdread_commercial",
+        "test_g5_expD_next_probe",
         "test_g5_integrated_chain",
     ],
     "rc-1": [
-        "test_844_crshadow_connection",
         "test_bm_delete_blocker",
         "test_build_core",
         "test_cd_base_proto_v1",
         "test_cd_read_link_v1",
         "test_debugger_setup",
         "test_dev_g5_profile",
-        "test_g5_expg_843",
-        "test_g5_irqon_2c",
         "test_g5_memopen_4a",
         "test_g5_progress",
-        "test_g5_rcroff_2b",
+        "test_g5_scrmod_25",
+        "test_g5_sprdma_35",
         "test_getver_observation_real_core",
         "test_ipl_loader_g5_4a_793",
         "test_ipl_loader_g5_800",
+        "test_matched_selection_realcore",
         "test_mpr1_tam_irq",
         "test_run_input_guest_real_core",
         "test_unified_link_realcore",
         "test_unified_realcore",
     ],
     "rc-2": [
-        "test_ex_bcdbin_real_core",
-        "test_g5_expD_next_probe",
-        "test_g5_scrmod_25",
-        "test_g5_sprdma_35",
-        "test_matched_selection_realcore",
-    ],
-    "rc-3": [
         "test_ex_dspoff_real_core",
         "test_g5_2base",
-        "test_g5_chain_7api_24_36",
         "test_g5_dotmod_24",
+        "test_g5_expg_843",
         "test_g5_satclr_36",
         "test_geargrafx_frame_tracer_synthetic_cd",
         "test_irq_366_entry_execbp",
+    ],
+    "rc-3": [
+        # Pinned trio (test_844_crshadow_connection.py SourcePinTests):
+        # the 844 module was deliberately listed in rc-3 without moving
+        # existing entries; 862/rcroff_2b stay with it. The greedy balance
+        # below was computed around this constraint (run 46238476364).
+        "test_844_crshadow_connection",
+        "test_862_loader_l5",
+        "test_ex_bcdbin_real_core",
+        "test_g5_chain_7api_24_36",
+        "test_g5_irqon_2c",
+        "test_g5_rcroff_2b",
     ],
 }
 
