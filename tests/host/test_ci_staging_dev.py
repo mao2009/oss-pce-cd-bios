@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -19,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 import ci_staging_execute as exe  # noqa: E402
 import ci_staging_floor as floor  # noqa: E402
+import ci_staging_prep as prep  # noqa: E402
 from test_staging_select import FULL_L3_SEQUENCE  # noqa: E402
 
 WORKFLOW = ROOT / ".github/workflows/staging-dev.yml"
@@ -414,7 +416,11 @@ class InjectionSafetyTests(unittest.TestCase):
         self.assertNotIn("toJSON", text)
         step = text[text.index("id: floor"):
                     text.index("Upload staging plan")]
-        self.assertNotIn("${{", step)
+        # The only interpolation in the floor region is the run SHA
+        # (github.sha: a fixed-format run id, never label/event text).
+        # Event payloads stay inside ci_staging_floor.py as JSON data.
+        self.assertNotIn("github.event", step)
+        self.assertNotIn("${{", step.replace("${{ github.sha }}", ""))
 
 
 class FailClosedFloorTests(unittest.TestCase):
@@ -773,8 +779,15 @@ class ArgvVocabularyTests(unittest.TestCase):
                                    [], event_name="pull_request",
                                    action="synchronize", draft=True)
         self.assertEqual(result["effective_level"], "L1")
-        self.assertEqual(result["commands"], entries)
+        # Issue #909: the bare script entry is co-covered by nothing
+        # selected here, so it renders through its covering target
+        # (dev-integration) instead of running bare without --rom.
+        self.assertEqual(
+            result["commands"],
+            [dict(self.RENDERED_MAKE), dict(self.RENDERED_UNITTEST),
+             {"make": "dev-integration"}, {"make": "build"}])
         level, _ = exe.validate_handoff(result, "plan")
+        self.assertEqual(level, "L1")
 
     def test_l4_sweep_needs_explicit_gate(self):
         # R3: one shared contract -- normal validation rejects the
@@ -926,3 +939,512 @@ class ArgvVocabularyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+"""Issue #909 extension: skip-decision (C1-C16), fixture prep (P1-P8),
+bare-script render (S1-S6), and workflow wiring tests for the advisory
+staging-dev path. Style: mocked run-count/order + real file paths; no
+string-match-only behavior pins (YAML wiring tests parse the real
+workflow document structurally)."""
+
+
+def _rendered_script(path):
+    """One selector-rendered bare script entry (Issue #909 substrate)."""
+    return {"script": path, "argv": ["python3", path],
+            "env": {"OSS_PCE_REQUIRE_CC65": "1"}}
+
+
+def _l1_dev_plan():
+    """Realistic L1 selection: dev fixtures plus a bare script dupe.
+
+    Mirrors what the canonical map pairs for a DEV-slot change
+    (dev_targets [dev-rom, dev-integration] plus the covered script
+    entries, rendered bare by the selector).
+    """
+    return {"level": "L1", "fallback": False, "fallback_reason": "none",
+            "selected": [{"make": "dev-rom"}, {"make": "dev-integration"},
+                         _rendered_script(
+                             "tests/integration/geargrafx_api.py")],
+            "unselected": [], "reasons": ["dev-slot"], "partial": True,
+            "fingerprint": {}}
+
+
+def _pr_event(action="synchronize", draft=False, labels=(), trigger=None,
+              head_sha="a" * 40):
+    event = {"action": action,
+             "pull_request": {
+                 "draft": draft,
+                 "labels": [{"name": name} for name in labels],
+                 "head": {"sha": head_sha}}}
+    if trigger is not None:
+        event["label"] = {"name": trigger}
+    return event
+
+
+def _floor_for(plan, labels=(), **kwargs):
+    args = dict(event_name="pull_request", action="synchronize",
+                draft=False, event_label=None,
+                plan_readable=True, sha_consistent=True)
+    args.update(kwargs)
+    return floor.apply_floor(plan, list(labels), **args)
+
+
+FULL_L3_DICTS = [dict(entry) for entry in FULL_L3_SEQUENCE]
+
+
+def _assert_skip(result):
+    assert result["should_execute"] is False
+    assert result["effective_level"] == "L3"
+    assert result["requested_level"] == "L3"
+    assert result["clean_basis"] is True
+    assert result["commands"] == FULL_L3_DICTS
+    assert result["prep"] == {"setup": True, "build": True,
+                             "dev_rom": True}
+    reason = result["skip_reason"]
+    assert "Required" in reason and "same SHA" in reason
+    assert "GREEN" not in reason and "FULL" not in reason
+    assert "verified" not in reason
+
+
+def _assert_run(result):
+    assert result["should_execute"] is True
+    assert result["skip_reason"] is None
+
+
+class SkipDecisionTests(unittest.TestCase):
+    """Issue #909, wave 2: the advisory redundancy skip (C1-C16).
+
+    The ONLY skip is a normal non-Draft PR event resolving to the
+    canonical advisory L3 set via the non-Draft event floor on a
+    SHA-consistent plan (Required-superset-on-same-SHA basis, no
+    verdict claimed). Everything else runs.
+    """
+
+    def _run_floor_main(self, plan_dict, event_dict, head_sha):
+        with tempfile.TemporaryDirectory() as tmp:
+            plan_path = Path(tmp) / "plan.json"
+            event_path = Path(tmp) / "event.json"
+            out_path = Path(tmp) / "effective-plan.json"
+            plan_path.write_text(json.dumps(plan_dict), encoding="utf-8")
+            event_path.write_text(json.dumps(event_dict), encoding="utf-8")
+            with mock.patch.dict(os.environ, {}, clear=True):
+                code = floor.main(
+                    [str(plan_path), "--out", str(out_path),
+                     "--event-path", str(event_path),
+                     "--event-name", "pull_request",
+                     "--head-sha", head_sha])
+            self.assertEqual(code, 0)
+            return json.loads(out_path.read_text(encoding="utf-8"))
+
+    def test_c1_opened_non_draft_skips_end_to_end(self):
+        # Real plan + event files through floor.main: the canonical skip.
+        head = "b" * 40
+        result = self._run_floor_main(
+            _l1_dev_plan(),
+            _pr_event("opened", False, (), head_sha=head), head)
+        _assert_skip(result)
+
+    def test_c2_synchronize_non_draft_skips(self):
+        _assert_skip(_floor_for(_l1_dev_plan()))
+
+    def test_c3_reopened_non_draft_skips(self):
+        _assert_skip(_floor_for(_l1_dev_plan(), action="reopened"))
+
+    def test_c4_labeled_event_runs(self):
+        result = _floor_for(_l1_dev_plan(), ["ci:L2"], action="labeled",
+                            event_label="ci:L2", draft=True)
+        _assert_run(result)
+        self.assertEqual(result["requested_level"], "L2")
+        self.assertEqual(result["effective_level"], "L3")
+
+    def test_c5_unlabeled_event_runs(self):
+        result = _floor_for(_l1_dev_plan(), [], action="unlabeled",
+                            event_label="ci:L2")
+        _assert_run(result)
+
+    def test_c6_ready_for_review_runs(self):
+        result = _floor_for(_l1_dev_plan(), [], action="ready_for_review")
+        _assert_run(result)
+        self.assertEqual(result["effective_level"], "L3")
+
+    def test_c7_dispatch_runs(self):
+        result = _floor_for(_l1_dev_plan(), [], event_name="workflow_dispatch",
+                            action=None, draft=None)
+        _assert_run(result)
+        self.assertEqual(result["effective_level"], "L3")
+
+    def test_c8_draft_level_runs_subset(self):
+        # Draft levels still add signal: the L1 subset runs (minus the
+        # bare dupe, which render normalization drops).
+        result = _floor_for(_l1_dev_plan(), [], draft=True)
+        _assert_run(result)
+        self.assertEqual(result["effective_level"], "L1")
+        self.assertEqual(result["commands"],
+                         [{"make": "dev-rom"}, {"make": "dev-integration"}])
+        self.assertEqual(result["prep"],
+                         {"setup": True, "build": False, "dev_rom": True})
+
+    def test_c9_unknown_draft_state_runs_fail_closed(self):
+        result = _floor_for(_l1_dev_plan(), [], draft=None)
+        _assert_run(result)
+        self.assertEqual(result["effective_level"], "L3")
+
+    def test_c10_ci_l3_label_runs(self):
+        result = _floor_for(_l1_dev_plan(), ["ci:L3"])
+        _assert_run(result)
+        self.assertEqual(result["requested_level"], "L3")
+        self.assertEqual(result["commands"], FULL_L3_DICTS)
+
+    def test_c11_ci_full_label_runs(self):
+        result = _floor_for(_l1_dev_plan(), ["ci:full"])
+        _assert_run(result)
+
+    def test_c12_lingering_l4_runs_base_only(self):
+        result = _floor_for(_l1_dev_plan(), ["ci:L4"])
+        _assert_run(result)
+        self.assertFalse(result["l4_opt_in"])
+        self.assertEqual(result["commands"], FULL_L3_DICTS)
+        self.assertNotIn({"make": "dev-mul16s-sweep"}, result["commands"])
+
+    def test_c13_unknown_ci_label_runs_fail_closed(self):
+        result = _floor_for(_l1_dev_plan(), ["ci:turbo"])
+        _assert_run(result)
+        self.assertEqual(result["effective_level"], "L3")
+
+    def test_c14_malformed_plan_runs_despite_full_l3(self):
+        # An untrusted plan cannot establish the subset basis: even
+        # though the fallback commands are the full L3 set, it runs.
+        result = _floor_for({"level": "L1"})
+        _assert_run(result)
+        self.assertFalse(result["clean_basis"])
+        self.assertEqual(result["commands"], FULL_L3_DICTS)
+
+    def test_c15_sha_mismatch_runs(self):
+        result = self._run_floor_main(
+            _l1_dev_plan(),
+            _pr_event("synchronize", False, (), head_sha="c" * 40),
+            "d" * 40)
+        _assert_run(result)
+        self.assertEqual(result["effective_level"], "L3")
+        self.assertEqual(result["commands"], FULL_L3_DICTS)
+
+    def test_c16_benign_label_still_skips(self):
+        _assert_skip(_floor_for(_l1_dev_plan(), ["docs"]))
+
+
+class PrepStagingTests(unittest.TestCase):
+    """Issue #909, wave 3: fixture prep (P1-P8).
+
+    setup is unconditional after handoff validation; build/dev-rom are
+    conditional on the union of the selected commands' needs. Fixture
+    order is setup, build, dev-rom with the Makefile default MODE.
+    """
+
+    def _drive_workflow_order(self, plan_dict, runner):
+        """Mirror the execute-job step order: validate, prep, commands."""
+        level, commands = exe.validate_handoff(plan_dict, "plan")
+        table = prep.prep_for(commands)
+        order = []
+        for argv in prep.prep_argv_sequence(table):
+            order.append(list(argv))
+            runner(list(argv))
+        for command in commands:
+            argv = exe._resolve_argv(command)
+            self.assertIsNotNone(argv)
+            order.append(list(argv))
+            runner(list(argv))
+        return level, order
+
+    def test_p1_setup_unconditional(self):
+        for commands in ([], [{"make": "build"}], [{"make": "dev-rom"}],
+                         [dict(entry) for entry in FULL_L3_SEQUENCE]):
+            with self.subTest(commands=commands):
+                table = prep.prep_for(commands)
+                self.assertTrue(table["setup"])
+                sequence = prep.prep_argv_sequence(table)
+                self.assertEqual(sequence[0], ["make", "setup"])
+
+    def test_p2_handoff_validated_before_any_subprocess(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            good = _floor_for(_l1_dev_plan(), [], draft=True)
+            plan_path = Path(tmp) / "plan.json"
+            plan_path.write_text(json.dumps(good), encoding="utf-8")
+            with mock.patch("subprocess.run") as run:
+                run.return_value = mock.Mock(returncode=0,
+                                             stdout="", stderr="")
+                calls = []
+
+                def runner(argv):
+                    calls.append(list(argv))
+                    return run(argv)
+                plan = json.loads(plan_path.read_text(encoding="utf-8"))
+                level, order = self._drive_workflow_order(plan, runner)
+                self.assertEqual(level, "L1")
+                self.assertEqual(order, [["make", "setup"],
+                                         ["make", "dev-rom"],
+                                         ["make", "dev-rom"],
+                                         ["make", "dev-integration"]])
+                self.assertEqual(run.call_count, 4)
+            # An invalid handoff raises before any subprocess starts.
+            with mock.patch("subprocess.run") as run:
+                with self.assertRaises(ValueError):
+                    self._drive_workflow_order({"level": "L1"}, run)
+                self.assertEqual(run.call_count, 0)
+
+    def test_p3_build_skipped_when_unneeded(self):
+        table = prep.prep_for([{"make": "dev-rom"},
+                               {"make": "dev-integration"}])
+        self.assertEqual(table, {"setup": True, "build": False,
+                                 "dev_rom": True})
+        self.assertEqual(prep.prep_argv_sequence(table),
+                         [["make", "setup"], ["make", "dev-rom"]])
+
+    def test_p4_l3_needs_full_prep_in_fixture_first_order(self):
+        table = prep.prep_for([dict(entry) for entry in FULL_L3_SEQUENCE])
+        self.assertEqual(table, {"setup": True, "build": True,
+                                 "dev_rom": True})
+        sequence = prep.prep_argv_sequence(table)
+        self.assertEqual(sequence, [["make", "setup"], ["make", "build"],
+                                    ["make", "dev-rom"]])
+        # MODE debug-default: prep never overrides MODE.
+        for argv in sequence:
+            for part in argv:
+                self.assertNotIn("MODE=", part)
+
+    def test_p5_unknown_dep_provisions_full_set(self):
+        for entry in ({"make": "release"},
+                      {"argv": ["make", "release"]},
+                      {"unittest": "test_future.py", "suite": "host"},
+                      {"argv": ["python3", "-m", "unittest", "discover",
+                                "-s", "tests/host", "-p", "test_x.py",
+                                "-v"]},
+                      {"script": "tests/integration/geargrafx_cdread.py",
+                       "argv": ["python3",
+                                "tests/integration/geargrafx_cdread.py"]},
+                      {"argv": ["true"]}):
+            with self.subTest(entry=entry):
+                table = prep.prep_for([dict(entry)])
+                self.assertEqual(table, {"setup": True, "build": True,
+                                         "dev_rom": True})
+
+    def test_p6_unknown_shape_fails(self):
+        for bad in ({"bogus": 1}, "make check", None, {"make": 123},
+                    {"make": "check", "bogus": 1}, {},
+                    {"make": "check", "argv": ["make", "check"],
+                     "bogus": True}):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    if isinstance(bad, list):
+                        prep.prep_for(bad)
+                    else:
+                        prep.prep_for([bad])
+        with self.assertRaises(ValueError):
+            prep.prep_for({"make": "check"})
+
+    def test_p7_sweep_prep_is_setup_plus_dev_rom(self):
+        table = prep.prep_for([{"make": "dev-mul16s-sweep"}])
+        self.assertEqual(table, {"setup": True, "build": False,
+                                 "dev_rom": True})
+        self.assertEqual(prep.prep_argv_sequence(table),
+                         [["make", "setup"], ["make", "dev-rom"]])
+        # A genuine opt-in plan provisions the sweep's tree too.
+        result = floor.apply_floor(
+            _l1_dev_plan(), ["ci:L4"], event_name="pull_request",
+            action="labeled", event_label="ci:L4", draft=True)
+        self.assertTrue(result["l4_opt_in"])
+        self.assertTrue(prep.prep_for(result["commands"])["dev_rom"])
+
+    def test_p8_zero_prep_is_planner_level_only(self):
+        # L0 never reaches the executor: an empty selection falls back
+        # to full L3 at the floor, so zero-prep exists only as a
+        # prep_for unit value, never as a workflow path.
+        fallen = floor.apply_floor({"level": "L0", "selected": []}, [],
+                                   event_name="pull_request",
+                                   action="synchronize", draft=True)
+        self.assertEqual(fallen["effective_level"], "L3")
+        self.assertEqual(prep.prep_for([]),
+                         {"setup": True, "build": False,
+                          "dev_rom": False})
+        self.assertEqual(prep.prep_argv_sequence(prep.prep_for([])),
+                         [["make", "setup"]])
+
+
+class BareScriptRenderTests(unittest.TestCase):
+    """Issue #909, wave 4: bare scripts never reach the executor (S1-S6).
+
+    The selector renders scripts bare; bare scripts fail at runtime
+    (missing --rom). The floor drops bare dupes co-covered by a selected
+    make target, renders a known-but-uncovered script through its
+    covering target, and falls back to full L3 on orphans.
+    """
+
+    def test_s1_bare_script_resolves_but_fails_for_real(self):
+        path = "tests/integration/geargrafx_api.py"
+        self.assertTrue((ROOT / path).is_file())
+        entry = _rendered_script(path)
+        # Resolvable: without normalization this WOULD run bare.
+        self.assertEqual(exe._resolve_argv(entry), ["python3", path])
+        # Real behavior, no mocks: argparse exits 2 for the missing
+        # --rom (fast: no fixtures are built or needed for the refusal).
+        proc = subprocess.run(
+            [sys.executable, path], capture_output=True, text=True,
+            timeout=120, cwd=ROOT)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("--rom", proc.stderr)
+
+    def test_s2_covered_dupe_is_dropped(self):
+        result = _floor_for(_l1_dev_plan(), [], draft=True)
+        self.assertEqual(result["effective_level"], "L1")
+        self.assertEqual(result["commands"],
+                         [{"make": "dev-rom"}, {"make": "dev-integration"}])
+        for entry in result["commands"]:
+            self.assertNotIn("script", entry)
+
+    def test_s3_known_but_uncovered_renders_via_make(self):
+        plan = {"level": "L1",
+                "selected": [{"make": "dev-rom"}, {"make": "dev-integration"},
+                             _rendered_script(
+                                 "tests/integration/dev_bcd_full_sweep.py")]}
+        result = _floor_for(plan, [], draft=True)
+        self.assertEqual(result["effective_level"], "L1")
+        self.assertIn({"make": "dev-sweep"}, result["commands"])
+        for entry in result["commands"]:
+            self.assertNotIn("script", entry)
+        self.assertEqual(len([entry for entry in result["commands"]
+                              if entry.get("make") == "dev-sweep"]), 1)
+
+    def test_s4_orphan_script_falls_back_to_l3(self):
+        path = "tests/integration/geargrafx_cdread.py"
+        self.assertTrue((ROOT / path).is_file())
+        plan = {"level": "L1",
+                "selected": [{"make": "check"}, _rendered_script(path)]}
+        result = _floor_for(plan, [], draft=True)
+        self.assertFalse(result["clean_basis"])
+        self.assertEqual(result["effective_level"], "L3")
+        self.assertEqual(result["commands"], FULL_L3_DICTS)
+        self.assertTrue(result["should_execute"])
+
+    def test_s5_current_selections_run_green_after_fix(self):
+        # Realistic runtime shape: make targets exit 0, a bare script
+        # exits 2 exactly like the real argparse refusal in S1.
+        def fake_run(argv, **kwargs):
+            code = 2 if (len(argv) == 2 and argv[0] == "python3") else 0
+            return mock.Mock(returncode=code, stdout="", stderr="")
+
+        pre_fix = [dict(entry) for entry in _l1_dev_plan()["selected"]]
+        with tempfile.TemporaryDirectory() as tmp:
+            pre_path = Path(tmp) / "pre.json"
+            out_path = Path(tmp) / "results.json"
+            pre_path.write_text(json.dumps(
+                {"level": "L1", "commands": pre_fix}), encoding="utf-8")
+            with mock.patch("subprocess.run", side_effect=fake_run) as run:
+                code = exe.execute(str(pre_path), str(out_path),
+                                   require_cc65=False)
+            self.assertNotEqual(code, 0)
+            self.assertEqual(run.call_count, 3)
+        post_fix = _floor_for(_l1_dev_plan(), [], draft=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            post_path = Path(tmp) / "post.json"
+            out_path = Path(tmp) / "results.json"
+            post_path.write_text(json.dumps(post_fix), encoding="utf-8")
+            with mock.patch("subprocess.run", side_effect=fake_run) as run:
+                code = exe.execute(str(post_path), str(out_path),
+                                   require_cc65=False)
+            self.assertEqual(code, 0)
+            self.assertEqual([call.args[0] for call in run.call_args_list],
+                             [["make", "dev-rom"],
+                              ["make", "dev-integration"]])
+
+    def test_s6_coverage_is_grounded_in_the_makefile(self):
+        recipes = {}
+        current = None
+        for line in (ROOT / "Makefile").read_text(encoding="utf-8"
+                                                  ).splitlines():
+            match = re.match(r"^([A-Za-z0-9_.-]+):", line)
+            if match and not line.startswith((" ", "\t")):
+                current = match.group(1)
+                recipes.setdefault(current, [])
+            elif current is not None and line.startswith("\t"):
+                recipes[current].append(line)
+        for target, scripts in prep.RECIPE_COVERAGE.items():
+            self.assertIn(target, recipes)
+            for script in scripts:
+                with self.subTest(script=script):
+                    self.assertTrue(
+                        any(script in line for line in recipes[target]),
+                        f"{script} is not run by make {target}")
+        # The gated sweep is never a render target.
+        for scripts in prep.RECIPE_COVERAGE.values():
+            for script in scripts:
+                self.assertNotEqual(script, "dev-mul16s-sweep")
+        self.assertNotIn("dev-mul16s-sweep", prep.RECIPE_COVERAGE)
+        self.assertEqual(
+            prep.covering_targets("tests/integration/geargrafx_dev_mul16s.py"),
+            ["dev-integration"])
+        # Every script the map can select at L1/L2 is covered.
+        document = json.loads(
+            (ROOT / "tools/test_staging_map.json").read_text(
+                encoding="utf-8"))
+        selectable = set()
+        for entry in document["entries"]:
+            if entry["level"] in ("L1", "L2"):
+                selectable.update(entry["tests"]["integration_scripts"])
+        for slot in document["api_slots"]:
+            if slot["level"] in ("L1", "L2"):
+                selectable.update(slot["tests"]["integration_scripts"])
+        self.assertTrue(selectable)
+        for script in sorted(selectable):
+            with self.subTest(script=script):
+                self.assertTrue(prep.covering_targets(script),
+                                f"{script} has no covering target")
+
+
+class WorkflowSkipPrepWiringTests(unittest.TestCase):
+    """The staging-dev workflow wires the floor outputs structurally."""
+
+    def _workflow(self):
+        import yaml
+        return yaml.safe_load(
+            WORKFLOW.read_text(encoding="utf-8"))
+
+    def test_execute_skips_at_job_level_on_floor_signal(self):
+        workflow = self._workflow()
+        execute = workflow["jobs"]["execute"]
+        self.assertEqual(
+            execute.get("if"),
+            "${{ needs.plan.outputs.should_execute == 'true' }}")
+        self.assertEqual(execute["needs"], ["guard", "plan"])
+
+    def test_plan_publishes_skip_and_prep_outputs(self):
+        workflow = self._workflow()
+        outputs = workflow["jobs"]["plan"]["outputs"]
+        self.assertEqual(
+            set(outputs),
+            {"level", "should_execute", "needs_build", "needs_dev_rom"})
+
+    def test_execute_validates_before_setup_and_gates_fixtures(self):
+        workflow = self._workflow()
+        steps = workflow["jobs"]["execute"]["steps"]
+        names = [step.get("name", "") for step in steps]
+        download = names.index("Download staging plan")
+        validate = names.index(
+            "Validate staging handoff (fail-closed, before any prep)")
+        setup = names.index("Prepare pinned tools from source")
+        build = names.index("Build fixtures (smoke tree; no core execution here)")
+        dev_rom = names.index("Build DEV ROM fixtures (no core execution here)")
+        run = names.index(
+            "Execute the effective plan (advisory; never Required evidence)")
+        self.assertLess(download, validate)
+        self.assertLess(validate, setup)
+        self.assertLess(setup, build)
+        self.assertLess(build, dev_rom)
+        self.assertLess(dev_rom, run)
+        by_name = {step.get("name"): step for step in steps}
+        self.assertNotIn("if", by_name["Prepare pinned tools from source"])
+        self.assertEqual(
+            by_name["Build fixtures (smoke tree; no core execution here)"].get(
+                "if"),
+            "${{ needs.plan.outputs.needs_build == 'true' }}")
+        self.assertEqual(
+            by_name["Build DEV ROM fixtures (no core execution here)"].get(
+                "if"),
+            "${{ needs.plan.outputs.needs_dev_rom == 'true' }}")

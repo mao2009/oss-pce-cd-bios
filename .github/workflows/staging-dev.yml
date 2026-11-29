@@ -42,6 +42,9 @@ jobs:
       contents: read
     outputs:
       level: ${{ steps.floor.outputs.level }}
+      should_execute: ${{ steps.skip.outputs.should_execute }}
+      needs_build: ${{ steps.skip.outputs.needs_build }}
+      needs_dev_rom: ${{ steps.skip.outputs.needs_dev_rom }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -68,8 +71,47 @@ jobs:
         # only escalate, never lower. There is deliberately no manual
         # level override: an override could lower the required verification.
         run: |
-          python3 tools/ci_staging_floor.py intermediate/plan.json --out intermediate/effective-plan.json
+          python3 tools/ci_staging_floor.py intermediate/plan.json --out intermediate/effective-plan.json --head-sha "${{ github.sha }}"
           PLAN_JSON=intermediate/effective-plan.json python3 -c 'import json, os; print("level=" + json.load(open(os.environ["PLAN_JSON"]))["effective_level"])' >> "$GITHUB_OUTPUT"
+      - name: Decide advisory skip and fixture prep
+        id: skip
+        # No cross-boundary dedup exists: the Required checks run
+        # UNCONDITIONALLY on every PR event, so an advisory non-Draft L3
+        # run is their strict content-subset in a non-gating domain and
+        # adds no signal -- the floor skips it (should_execute=false)
+        # with a Required-superset-on-same-SHA reason that claims no
+        # verdict (never GREEN/full/verified). Everything else runs.
+        # Fail-closed defaults: a missing floor field runs the execute
+        # job (should_execute defaults true) with full fixture prep.
+        run: |
+          python3 - <<'EOF' >> "$GITHUB_OUTPUT"
+          import json
+          with open("intermediate/effective-plan.json", encoding="utf-8") as fh:
+              effective = json.load(fh)
+          prep = effective.get("prep") or {}
+          run = "false" if effective.get("should_execute") is False else "true"
+          build = "false" if prep.get("build") is False else "true"
+          dev_rom = "false" if prep.get("dev_rom") is False else "true"
+          print("should_execute=" + run)
+          print("needs_build=" + build)
+          print("needs_dev_rom=" + dev_rom)
+          EOF
+          python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          with open("intermediate/effective-plan.json", encoding="utf-8") as fh:
+              effective = json.load(fh)
+          prep = effective.get("prep") or {}
+          if effective.get("should_execute") is False:
+              print("advisory execute: SKIP")
+              print("skip basis: "
+                    + str(effective.get("skip_reason")).replace(chr(10), " "))
+          else:
+              print("advisory execute: RUN (no skip basis)")
+          print("fixture prep: setup=yes, "
+                "build=" + ("no" if prep.get("build") is False else "yes")
+                + ", dev-rom="
+                + ("no" if prep.get("dev_rom") is False else "yes"))
+          EOF
       - name: Upload staging plan (consumed by the execute job)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -79,6 +121,15 @@ jobs:
           retention-days: 1
   execute:
     needs: [guard, plan]
+    # Advisory redundancy skip (Issue #909): when the plan job proved
+    # this run is the canonical advisory L3 set on a non-Draft PR event
+    # (strict content-subset of the Required checks running
+    # unconditionally on the same SHA), the job skips at the boundary:
+    # a false condition here starts ZERO steps and renders
+    # SKIPPED/neutral, which never gates anything. All other outcomes
+    # (Draft levels, labeled/dispatch events, malformed plans, SHA
+    # mismatch) publish should_execute=true and run below.
+    if: ${{ needs.plan.outputs.should_execute == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -93,21 +144,41 @@ jobs:
           test "${{ needs.guard.result }}" = "success"
           test "${{ needs.plan.result }}" = "success"
           test -n "${{ needs.plan.outputs.level }}"
-      - name: Prepare pinned tools from source
-        run: make setup
-      - name: Build fixtures (smoke + DEV ROM; no core execution here)
-        run: |
-          make build
-          make dev-rom
+          test "${{ needs.plan.outputs.should_execute }}" = "true"
       - name: Download staging plan
         # Outside the repo on purpose: an untracked download directory
         # would mark the tree dirty and fail the later rom-provenance
         # reproduce check (fail-closed). Same reason the executor writes
-        # its results outside the repo.
+        # its results outside the repo. Downloaded FIRST so the handoff
+        # below validates the plan before any fixture build runs.
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: intermediate-staging-plan-${{ github.sha }}
           path: ${{ runner.temp }}/intake-plan
+      - name: Validate staging handoff (fail-closed, before any prep)
+        # Zero-subprocess check: the declared level, the executable
+        # command list, L3 coverage, the L4 gate, and the fixture prep
+        # shape. A bad handoff fails here -- before setup -- never after.
+        run: |
+          python3 tools/ci_staging_execute.py "${{ runner.temp }}/intake-plan/effective-plan.json" --results-out "${{ runner.temp }}/staging-handoff.json" --validate-only
+      - name: Prepare pinned tools from source
+        # Unconditional, after handoff validation (Issue #909): every
+        # executed command runs on the pinned toolchain.
+        run: make setup
+      - name: Build fixtures (smoke tree; no core execution here)
+        # Conditional on the plan's fixture table (Issue #909): runs only
+        # when a selected command consumes the main/smoke tree. The
+        # default MODE (debug) applies; fixture-first order (setup, then
+        # build, then dev-rom) is preserved.
+        if: ${{ needs.plan.outputs.needs_build == 'true' }}
+        run: |
+          make build
+      - name: Build DEV ROM fixtures (no core execution here)
+        # Conditional on the plan's fixture table (Issue #909): runs only
+        # when a selected command consumes the bios-dev tree.
+        if: ${{ needs.plan.outputs.needs_dev_rom == 'true' }}
+        run: |
+          make dev-rom
       - name: Execute the effective plan (advisory; never Required evidence)
         # The summary is always published (even on failure) so the failing
         # command is visible without re-running. `|| true` covers only the

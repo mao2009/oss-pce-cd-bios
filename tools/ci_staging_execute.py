@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from test_staging_select import FULL_L3_SEQUENCE  # noqa: E402 (read-only vocabulary)
 from ci_staging_commands import is_canonical_argv, is_l4_sweep, resolve_argv  # noqa: E402 (shared R2-2 contract)
 from ci_staging_commands import _allowed_make_targets  # noqa: E402 (same vocabulary)
+from ci_staging_prep import prep_for  # noqa: E402 (fixture prep shape)
 
 
 def _valid_argv(argv):
@@ -211,13 +212,45 @@ def render(results):
     return "\n".join(lines) + "\n"
 
 
+def validate_only(plan_path):
+    """Handoff + prep-shape check with zero subprocess calls.
+
+    Runs validate_handoff() (declared level, non-empty executable
+    command list, L3 coverage, L4 gate) plus prep_for() (every entry
+    provisionally provisionable). Returns (level, count). Raises
+    OSError/ValueError on any refusal -- before any fixture build, so a
+    bad handoff fails before setup, never after it.
+    """
+    with open(plan_path, encoding="utf-8") as fh:
+        plan = json.load(fh)
+    level, commands = validate_handoff(plan, plan_path)
+    prep = prep_for(commands)
+    build_need = "yes" if prep["build"] else "no"
+    dev_need = "yes" if prep["dev_rom"] else "no"
+    print(f"handoff OK: level {level}, {len(commands)} command(s); "
+          f"prep setup=yes, build={build_need}, dev-rom={dev_need}")
+    return level, len(commands)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("plan", help="selector plan JSON")
     parser.add_argument("--results-out", required=True)
     parser.add_argument("--summary-out", default=None)
     parser.add_argument("--no-require-cc65", action="store_true")
+    parser.add_argument("--validate-only", action="store_true",
+                        help="check the handoff (and fixture prep shape) "
+                             "without running anything: exit 0 iff the "
+                             "plan would execute, nonzero otherwise, with "
+                             "zero subprocess calls either way")
     args = parser.parse_args(argv)
+    if args.validate_only:
+        try:
+            validate_only(args.plan)
+        except (OSError, ValueError) as error:
+            print(f"staging execute: invalid plan: {error}", file=sys.stderr)
+            return 1
+        return 0
     try:
         code = execute(args.plan, args.results_out,
                        require_cc65=not args.no_require_cc65)

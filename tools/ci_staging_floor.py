@@ -33,6 +33,7 @@ sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1]
 from test_staging_select import FULL_L3_SEQUENCE  # noqa: E402  (read-only vocabulary)
 from ci_staging_commands import is_executable, is_l4_sweep  # noqa: E402  (shared R2-2 contract)
 from ci_staging_commands import L4_SWEEP_TARGET  # noqa: E402  (one contract, explicit L4 gate)
+from ci_staging_prep import normalize_bare_scripts, prep_for  # noqa: E402 (render-time prep/normalize)
 
 LEVELS = ("L0", "L1", "L2", "L3")
 LABEL_FLOOR = {
@@ -171,8 +172,71 @@ def effective_level(auto_level, labels, *, event_name=None, action=None,
     return LEVELS[rank], reasons, l4
 
 
+SKIP_ACTIONS = ("opened", "synchronize", "reopened")
+
+SKIP_BLOCKING_LABELS = ("ci:L3", "ci:full", L4_LABEL)
+
+
+def decide_skip(*, event_name=None, action=None, draft=None, labels=None,
+                plan_readable=True, floor_result=None, sha_consistent=True):
+    """(should_execute, skip_reason) for the advisory execute job.
+
+    Pure function of the triggering event and the floor outcome. The ONLY
+    skip is a normal (non-Draft, unlabeled-escalation-free) PR event that
+    resolves to the full L3 set via the non-Draft event floor on a
+    SHA-consistent plan. Rationale (structural, no runtime proof
+    needed): the Required checks run UNCONDITIONALLY on every PR event,
+    and the advisory non-Draft L3 set is their strict content-subset in
+    a non-gating domain -- running it adds no signal, so the execute job
+    may skip (SKIPPED/neutral). The reason cites this
+    Required-superset-on-same-SHA basis and never claims the change is
+    GREEN, full, or verified (no advisory verdict is produced at all).
+
+    Everything else RUNS: Draft levels (the subset still adds signal),
+    ready_for_review, workflow_dispatch, any labeled event, unknown or
+    malformed events (fail-closed L3), lingering-L4 base-only runs,
+    unknown `ci:*` labels, malformed plans (fail-closed L3 runs -- an
+    untrusted plan cannot establish the subset basis), and any
+    SHA mismatch (fail-closed: never skip on a plan built for another
+    HEAD).
+    """
+    result = floor_result if isinstance(floor_result, dict) else {}
+    commands = result.get("commands")
+    labels = [str(label) for label in (labels or [])]
+    blocked_label = any(
+        label in SKIP_BLOCKING_LABELS
+        or (label.startswith("ci:") and label not in LABEL_FLOOR)
+        for label in labels)
+    full_l3 = [dict(entry) for entry in FULL_L3_SEQUENCE]
+    if (event_name == "pull_request"
+            and action in SKIP_ACTIONS
+            and draft is False
+            and not blocked_label
+            and plan_readable
+            and sha_consistent
+            and event_floor(event_name, action, draft) == "L3"
+            and result.get("clean_basis") is True
+            and result.get("effective_level") == "L3"
+            and result.get("requested_level") == "L3"
+            and result.get("l4_opt_in") is False
+            and isinstance(commands, list)
+            and commands == full_l3
+            and not any(is_l4_sweep(entry) for entry in commands)):
+        safe_action = "".join(
+            char for char in str(action)
+            if char.isascii() and (char.isalnum() or char in "-_")) or "unknown"
+        reason = (
+            f"skip: non-Draft PR event '{safe_action}' resolves to the "
+            "canonical advisory L3 set, a strict content-subset of the "
+            "Required checks that run unconditionally on the same SHA; "
+            "the redundant advisory run is skipped with no verdict "
+            "claimed (neither green nor a Required substitute)")
+        return False, reason
+    return True, None
+
+
 def apply_floor(plan, labels, *, event_name=None, action=None, draft=None,
-                event_label=None):
+                event_label=None, plan_readable=True, sha_consistent=True):
     """Return the effective plan dict. The plan itself is never rewritten.
 
     The returned `commands` are exactly what the executor must run: the
@@ -196,6 +260,11 @@ def apply_floor(plan, labels, *, event_name=None, action=None, draft=None,
     usable = (isinstance(auto_commands, list) and len(auto_commands) > 0
               and all(_entry_executable(entry) for entry in auto_commands))
     requested = level
+    # clean_basis: the outcome rests on a trustworthy plan and the
+    # non-Draft/label floors only -- never on a malformed-plan or
+    # sweep-in-base fallback. Only a clean full-L3-via-event-floor
+    # outcome can establish the advisory skip basis (see decide_skip).
+    clean_basis = True
     if auto not in LEVELS or not usable:
         # Fail closed: the declared level must equal the command set, so
         # a fallback to the full-L3 sequence is always declared L3.
@@ -210,6 +279,9 @@ def apply_floor(plan, labels, *, event_name=None, action=None, draft=None,
                                  "(fail-closed)"]
         level = "L3"
         commands = [dict(entry) for entry in FULL_L3_SEQUENCE]
+        # A fallback plan is untrusted: it cannot establish the subset
+        # basis, so it never skips (decide_skip requires clean_basis).
+        clean_basis = False
     elif LEVELS.index(level) > LEVELS.index(auto):
         # R2-1: an escalation above auto cannot reuse auto's subset, and
         # the floor cannot regenerate a genuine L1/L2 set, so the only
@@ -233,16 +305,49 @@ def apply_floor(plan, labels, *, event_name=None, action=None, draft=None,
                              "canonical full-L3 fallback (fail-closed)"]
         level = "L3"
         commands = [dict(entry) for entry in FULL_L3_SEQUENCE]
+        clean_basis = False
+    if clean_basis:
+        # Render-time bare-script normalization (Issue #909, wave 4):
+        # drop bare dupes co-covered by a selected make target, render
+        # a known-but-uncovered script through its covering target, and
+        # fall back to full L3 on an orphan no target is known to run.
+        # Full-L3 fallbacks above hold no scripts (no-op here).
+        commands, orphan_found = normalize_bare_scripts(commands)
+        if orphan_found:
+            reasons = reasons + ["bare script entry with no known "
+                                 "covering make target: canonical full-L3 "
+                                 "fallback (fail-closed)"]
+            level = "L3"
+            commands = [dict(entry) for entry in FULL_L3_SEQUENCE]
+            clean_basis = False
     if l4:
         # Genuine opt-in: exactly one trailing sweep. The base above
         # holds zero sweeps at this point, so this appends exactly one.
         commands = commands + [dict(L4_SWEEP)]
+    should_execute, skip_reason = decide_skip(
+        event_name=event_name, action=action, draft=draft,
+        labels=labels, plan_readable=plan_readable,
+        floor_result={"clean_basis": clean_basis,
+                      "effective_level": level,
+                      "requested_level": requested,
+                      "l4_opt_in": bool(l4),
+                      "commands": commands},
+        sha_consistent=sha_consistent)
+    # Safe: pass-through entries are all executor-resolvable (the
+    # usability check above) and every resolvable shape has a prep row;
+    # fallback sets are make-only (unknown deps provision the full set,
+    # never raise). Malformed shapes never reach here.
+    prep = prep_for(commands)
     return {"auto_level": auto, "requested_level": requested,
             "effective_level": level,
             "labels": [str(label) for label in (labels or [])],
             "reasons": reasons,
             "l4_opt_in": bool(l4),
-            "commands": commands}
+            "commands": commands,
+            "clean_basis": clean_basis,
+            "should_execute": should_execute,
+            "skip_reason": skip_reason,
+            "prep": prep}
 
 
 def main(argv=None):
@@ -261,6 +366,12 @@ def main(argv=None):
     parser.add_argument("--event-name", default=None,
                         help="GitHub event name (default "
                              "$GITHUB_EVENT_NAME)")
+    parser.add_argument("--head-sha", default=None,
+                        help="HEAD SHA the plan was produced for (default "
+                             "$GITHUB_SHA); compared against the event "
+                             "payload's pull_request.head.sha -- a mismatch "
+                             "is SHA-inconsistent (fail-closed: run, never "
+                             "skip on a plan built for another HEAD)")
     parser.add_argument("--out", required=True)
     args = parser.parse_args(argv)
     try:
@@ -272,6 +383,7 @@ def main(argv=None):
     event_path = args.event_path or os.environ.get("GITHUB_EVENT_PATH")
     event_name = args.event_name or os.environ.get("GITHUB_EVENT_NAME")
     action, draft, event_labels, event_label = (None, None, [], None)
+    event_head_sha = None
     if event_path:
         try:
             event = read_event(event_path)
@@ -280,6 +392,21 @@ def main(argv=None):
                   file=sys.stderr)
             return 1
         action, draft, event_labels, event_label = event_context(event)
+        pull = event.get("pull_request")
+        head = pull.get("head") if isinstance(pull, dict) else None
+        head_sha = head.get("sha") if isinstance(head, dict) else None
+        if isinstance(head_sha, str) and head_sha:
+            event_head_sha = head_sha
+    # SHA consistency for the skip basis: with no event payload there is
+    # no cross-job handoff to mismatch (local use). With a payload
+    # carrying head.sha, the caller-provided --head-sha must equal it;
+    # anything else (missing flag, missing payload sha, mismatch) is
+    # SHA-inconsistent and runs (fail-closed, never skips).
+    head_sha = args.head_sha or os.environ.get("GITHUB_SHA")
+    if event_head_sha is None:
+        sha_consistent = True
+    else:
+        sha_consistent = bool(head_sha) and head_sha == event_head_sha
     # Without a payload there is no triggering action to gate on
     # (local use: no event floor, legacy L4). With a payload the action
     # below is the real trigger.
@@ -312,9 +439,13 @@ def main(argv=None):
     # the action known-but-blank so a lingering ci:L4 cannot opt in.
     if event_path and action is None:
         action = ""
+    # The plan file parsed above, so it is readable; a malformed
+    # CONTENT still runs (clean_basis=False, never skips).
     result = apply_floor(plan, labels, event_name=event_name,
                          action=action, draft=draft,
-                         event_label=event_label)
+                         event_label=event_label,
+                         plan_readable=True,
+                         sha_consistent=sha_consistent)
     try:
         with open(args.out, "w", encoding="utf-8") as fh:
             json.dump(result, fh, indent=2, sort_keys=True)
@@ -327,6 +458,15 @@ def main(argv=None):
           f"(auto {result['auto_level']}, labels {labels})")
     for reason in result["reasons"]:
         print(f"  - {reason}")
+    if result["should_execute"]:
+        print("advisory execute: RUN (no skip basis)")
+    else:
+        print("advisory execute: SKIP: " + str(result["skip_reason"]))
+    prep = result["prep"]
+    build_need = "yes" if prep["build"] else "no"
+    dev_need = "yes" if prep["dev_rom"] else "no"
+    print("fixture prep: setup=yes, build=" + build_need
+          + ", dev-rom=" + dev_need)
     return 0
 
 
