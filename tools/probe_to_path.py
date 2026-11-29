@@ -34,7 +34,8 @@ def events_from_probe(records) -> list[dict]:
             raise C.Refusal("CORRUPT")
         if set(record) - {"op", "slot", "regs", "mpr", "section"}:
             raise C.Refusal("CORRUPT")
-        if record.get("op") not in PROBE_OPS:
+        op = record.get("op")
+        if not isinstance(op, str) or op not in PROBE_OPS:
             raise C.Refusal("CORRUPT")
         event = {"seq": i, "slot": record.get("slot"), "kind": record.get("op")}
         for key in ("regs", "mpr", "section"):
@@ -51,7 +52,7 @@ def record_from_probe(records, condition: dict, terminal: str) -> dict:
     compare() remains the single validation choke point; the record is
     validated here before it is returned.
     """
-    if terminal not in C.TERMINALS:
+    if not isinstance(terminal, str) or terminal not in C.TERMINALS:
         raise C.Refusal("CORRUPT")
     cond = C.check_condition(condition)
     if not isinstance(records, list):
@@ -63,13 +64,25 @@ def record_from_probe(records, condition: dict, terminal: str) -> dict:
             raise C.Refusal("CORRUPT")
         if set(record) - {"op", "slot", "regs", "mpr", "section"}:
             raise C.Refusal("CORRUPT")
-        if record.get("op") not in PROBE_OPS:
+        op = record.get("op")
+        if not isinstance(op, str) or op not in PROBE_OPS:
             raise C.Refusal("CORRUPT")
         event = {"seq": i, "slot": record.get("slot"), "kind": record.get("op")}
         for key in ("regs", "mpr", "section"):
             if key in record:
                 event[key] = record[key]
         events.append(event)
+    if terminal == "TIMEOUT":
+        # Terminal is the source of truth: the probe never emits a "timeout"
+        # op, so the converter expresses the declared timeout as the single
+        # terminal timeout marker the comparator requires. Non-empty logs
+        # reuse the last observed slot; empty logs use slot 0.
+        if events:
+            last_slot = events[-1].get("slot")
+            slot = last_slot if isinstance(last_slot, int) and not isinstance(last_slot, bool) and 0 <= last_slot <= 80 else 0
+        else:
+            slot = 0
+        events.append({"seq": len(events), "slot": slot, "kind": "timeout"})
     record = {"condition": cond, "events": events, "terminal": terminal}
     C.validate_record(record)
     return record

@@ -42,6 +42,21 @@ class ProbeMapTest(unittest.TestCase):
         with self.assertRaises(C.Refusal):
             P.events_from_probe([{"op": "jump", "slot": 2}])
 
+    def test_op_list_refused_not_typeerror(self):
+        with self.assertRaises(C.Refusal) as ctx:
+            P.events_from_probe([{"op": [], "slot": 2}])
+        self.assertEqual(ctx.exception.verdict, "CORRUPT")
+
+    def test_op_dict_refused_not_typeerror(self):
+        with self.assertRaises(C.Refusal) as ctx:
+            P.events_from_probe([{"op": {}, "slot": 2}])
+        self.assertEqual(ctx.exception.verdict, "CORRUPT")
+
+    def test_record_terminal_list_refused_not_typeerror(self):
+        with self.assertRaises(C.Refusal) as ctx:
+            P.record_from_probe([], cond(), [])
+        self.assertEqual(ctx.exception.verdict, "CORRUPT")
+
     def test_probe_bookkeeping_dropped(self):
         with self.assertRaises(C.Refusal):
             P.events_from_probe([{"op": "entry", "slot": 2, "cycle": 99}])
@@ -70,6 +85,46 @@ class ProbeMapTest(unittest.TestCase):
         obs = P.record_from_probe([{"op": "entry", "slot": 2}, {"op": "return", "slot": 2}],
                                   cond(), "COMPLETE")
         self.assertEqual(C.compare(base, obs)["verdict"], "MATCH")
+
+
+class R2ProbeRegressionTest(unittest.TestCase):
+    """R2-1 TIMEOUT expression via terminal, R2-2 section-crossing refusal."""
+
+    def test_nonempty_timeout_expresses_and_validates(self):
+        rec = P.record_from_probe([{"op": "entry", "slot": 2}], cond(), "TIMEOUT")
+        self.assertEqual(rec["terminal"], "TIMEOUT")
+        self.assertEqual(rec["events"][-1]["kind"], "timeout")
+        valid = C.validate_record(rec)
+        self.assertEqual(valid["completion"]["timeout"], True)
+
+    def test_empty_timeout_expresses_and_validates(self):
+        rec = P.record_from_probe([], cond(), "TIMEOUT")
+        self.assertEqual(rec["terminal"], "TIMEOUT")
+        self.assertEqual(len(rec["events"]), 1)
+        self.assertEqual(rec["events"][0]["kind"], "timeout")
+        valid = C.validate_record(rec)
+        self.assertEqual(valid["completion"]["state"], "TIMEOUT")
+
+    def test_timeout_pair_never_match_or_stable(self):
+        base = P.record_from_probe([{"op": "entry", "slot": 2}, {"op": "return", "slot": 2}],
+                                   cond(), "TIMEOUT")
+        obs = P.record_from_probe([{"op": "entry", "slot": 2}, {"op": "return", "slot": 2}],
+                                  cond(), "TIMEOUT")
+        self.assertEqual(C.compare(base, obs)["verdict"], "TIMEOUT")
+        self.assertNotEqual(C.reproducibility([base, obs])["verdict"], "STABLE")
+        self.assertEqual(C.aggregate({"P2": base})["section_states"]["P2"]["state"], "TIMEOUT")
+
+    def test_section_crossing_complete_refused(self):
+        probe = [{"op": "entry", "slot": 2, "section": "P2"},
+                 {"op": "return", "slot": 2, "section": "P3"}]
+        with self.assertRaises(C.Refusal):
+            P.record_from_probe(probe, cond(section="P2"), "COMPLETE")
+
+    def test_section_crossing_truncated_stays_partial(self):
+        probe = [{"op": "entry", "slot": 2, "section": "P2"},
+                 {"op": "return", "slot": 2, "section": "P3"}]
+        rec = P.record_from_probe(probe, cond(section="P2"), "TRUNCATED")
+        self.assertEqual(C.validate_record(rec)["terminal"], "TRUNCATED")
 
 
 if __name__ == "__main__":

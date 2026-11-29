@@ -55,8 +55,8 @@
 |---|---|---|---|---|---|---|---|---|
 | $00 | CD_BOOT | stub | UNVERIFIED | none | G:0/3 | P4 | 未観測。不要の証拠ではない。仕様調査対象 | low |
 | $01 | CD_RESET | stub | UNVERIFIED | none | G:0/3 | P4 | 未観測。不要の証拠ではない。仕様調査対象 | low |
-| $02 | CD_BASE | stub | UNVERIFIED | B:1/3 halt($02) | D:B $02→$33 SIM | E:B $02→$33→$4A experimental resumption | G:0/3 | P1 | $4A→$1D→$02順で$02真正化(#11) | low |
-| $03 | CD_READ | stub | UNVERIFIED | E:configured FIRST but never called (3/3) | S:ExpF synthetic | G:0/3 | P2-research | COMMERCIAL_FIRST未発動の原因調査(#11関連) | low |
+| $02 | CD_BASE | stub | UNVERIFIED | B:1/3 halt($02); D:B $02→$33 SIM; E:B $02→$33→$4A experimental resumption | G:0/3 | P1 | $4A→$1D→$02順で$02真正化(#11) | low |
+| $03 | CD_READ | stub | UNVERIFIED | E:configured FIRST but never called (3/3); S:ExpF synthetic | G:0/3 | P2-research | COMMERCIAL_FIRST未発動の原因調査(#11関連) | low |
 | $04 | CD_SEEK | stub | UNVERIFIED | none | G:0/3 | P4 | 未観測。不要の証拠ではない。仕様調査対象 | low |
 | $05 | CD_EXEC | stub | UNVERIFIED | none | G:0/3 | P4 | 未観測。不要の証拠ではない。仕様調査対象 | low |
 | $06 | CD_PLAY | stub | UNVERIFIED | none | G:0/3 | P4 | 未観測。不要の証拠ではない。仕様調査対象 | low |
@@ -82,8 +82,8 @@
 | $1A | BM_READ | stub | UNVERIFIED | none | G:0/3 | P4 | 未観測。不要の証拠ではない。仕様調査対象 | low |
 | $1B | BM_WRITE | stub | UNVERIFIED | none | G:0/3 | P4 | 未観測。不要の証拠ではない。仕様調査対象 | low |
 | $1C | BM_DELETE | stub | UNVERIFIED | none | G:0/3 | P4 | 未観測。不要の証拠ではない。仕様調査対象 | low |
-| $1D | BM_FILES | stub | UNVERIFIED | B:1/3 halt(A, first halt $1E→$1D) | E:A unchanged | G:0/3 | P1 | 媒体固有の直接停止原因(#39) | low |
-| $1E | EX_GETVER | IMPL | UNVERIFIED | B:2/3 entry(A,C) | E:same, DEV override resumption (project-defined) | G:0/3 | P1-infra | 共通基盤だがDEV値は真正値でない; 真正は未観測 | low |
+| $1D | BM_FILES | stub | UNVERIFIED | B:1/3 halt(A, first halt $1E→$1D); E:A unchanged | G:0/3 | P1 | 媒体固有の直接停止原因(#39) | low |
+| $1E | EX_GETVER | IMPL | UNVERIFIED | B:2/3 entry(A,C); E:same, DEV override resumption (project-defined) | G:0/3 | P1-infra | 共通基盤だがDEV値は真正値でない; 真正は未観測 | low |
 | $1F | EX_SETVEC | stub | UNVERIFIED | none | G:0/3 | P4 | 未観測。不要の証拠ではない。仕様調査対象 | low |
 | $20 | EX_GETFNT | stub | UNVERIFIED | none | G:0/3 | P4 | 未観測。不要の証拠ではない。仕様調査対象 | low |
 | $21 | EX_JOYSNS | IMPL | UNVERIFIED | S:PUBLIC IPL synthetic coexistence | G:0/3 | P2-research | 真正観測なし | low |
@@ -104,7 +104,7 @@
 | $30 | EX_SPRON | stub | UNVERIFIED | none | G:0/3 | P4 | 未観測。不要の証拠ではない。仕様調査対象 | low |
 | $31 | EX_SPROFF | stub | UNVERIFIED | none | G:0/3 | P4 | 未観測。不要の証拠ではない。仕様調査対象 | low |
 | $32 | EX_DSPON | stub | UNVERIFIED | none | G:0/3 | P4 | 未観測。不要の証拠ではない。仕様調査対象 | low |
-| $33 | EX_DSPOFF | stub | UNVERIFIED | D:B $02→$33 SIM | E:B $02→$33 experimental real-service resumption (NOT genuine) | G:0/3 | P2-research | 実験的復帰は真正ABIの証拠ではない; 真正は未観測 | low |
+| $33 | EX_DSPOFF | stub | UNVERIFIED | D:B $02→$33 SIM; E:B $02→$33 experimental real-service resumption (NOT genuine) | G:0/3 | P2-research | 実験的復帰は真正ABIの証拠ではない; 真正は未観測 | low |
 | $34 | EX_DMAMOD | stub | UNVERIFIED | none | G:0/3 | P4 | 未観測。不要の証拠ではない。仕様調査対象 | low |
 | $35 | EX_SPRDMA | stub | UNVERIFIED | none | G:0/3 | P4 | 未観測。不要の証拠ではない。仕様調査対象 | low |
 | $36 | EX_SATCLR | stub | UNVERIFIED | none | G:0/3 | P4 | 未観測。不要の証拠ではない。仕様調査対象 | low |
@@ -127,7 +127,7 @@
 | $47 | MA_ATNI | stub | UNVERIFIED | none | G:0/3 | P4 | 未観測。不要の証拠ではない。仕様調査対象 | low |
 | $48 | PSG_BIOS | stub | UNVERIFIED | none | G:0/3 | P4 | 未観測。不要の証拠ではない。仕様調査対象 | low |
 | $49 | GRP_BIOS | stub | UNVERIFIED | none | G:0/3 | P4 | 未観測。不要の証拠ではない。仕様調査対象 | low |
-| $4A | KEY_BIOS / EX_MEMOPEN | stub | UNVERIFIED | B:1/3 halt(C) | E:2/3 residual blocker(B $02→$33→$4A, C $1E→$4A) | body: preservation-only experimental exists(opt-in, synthetic-verified) but unconnected in observed 2base default | G:0/3 | P0 | 2媒体の直接停止原因。既存body再利用＋商用適用条件検証を優先(#84) | low |
+| $4A | KEY_BIOS / EX_MEMOPEN | stub | UNVERIFIED | B:1/3 halt(C); E:2/3 residual blocker(B $02→$33→$4A, C $1E→$4A); body: preservation-only experimental exists(opt-in, synthetic-verified) but unconnected in observed 2base default | G:0/3 | P0 | 2媒体の直接停止原因。既存body再利用＋商用適用条件検証を優先(#84) | low |
 | $4B | PSG_DRIVE / PSG_DRIVER | stub | UNVERIFIED | none | G:0/3 | P4 | 未観測。不要の証拠ではない。仕様調査対象 | low |
 | $4C | EX_COLORC / EX_COLORCMD | stub | UNVERIFIED | none | G:0/3 | P4 | 未観測。不要の証拠ではない。仕様調査対象 | low |
 | $4D | AD_STREAM_START | stub | UNVERIFIED | none | G:0/3 | P4 | 未観測。不要の証拠ではない。仕様調査対象 | low |
