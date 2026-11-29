@@ -21,16 +21,16 @@ Geargrafx観測は実機動作の証明ではない。`release_eligible=false`�
   （stub 未検証のため TABLE 判定は行わず、IN_TABLE の有無のみ記録）
 - 予算: 20M steps×3回＋80M steps×1回／媒体。各 invocation が cold＋warm を実行
 - 比較器: `tools/probe_to_path.py`＋`tools/api_path_compare.py`（経路比較専用。MATCHをABI等価の証明にしない）
-- producer（B1/B3）: 本書の観測は旧producer（#905前の `geargrafx_api_entry_probe`。record-cap-64のみで、超過分は件数計数のみ。TABLE/nontable全区間集計・`TABLE_SUMMARY`・valid window・上限2Gを含まない）。基準SHA `12431d2` はbuild baseであり、観測時点作業ツリーの未追跡差分の有無を問わず純正 `12431d2` ソースとの同一性は主張しない（source identityはunconfirmed。producerのfile SHAsはローカル限定・非公開）
+- producer世代（B1/B3・R2-1）: 本書の観測はGen1（#905前の `geargrafx_api_entry_probe`。record-cap-64のみで、超過分は件数計数のみ。TABLE/nontable全区間集計・`TABLE_SUMMARY`・valid window・上限2Gを含まない）。Gen2/Gen3の定義はWave 3正本§1。本書は全区間TABLE主張を行わない（変更なし）。基準SHA `12431d2` はbuild baseであり、観測時点作業ツリーの未追跡差分の有無を問わず純正 `12431d2` ソースとの同一性は主張しない（source identityはunconfirmed。producerのfile SHAsはローカル限定・非公開）
 - TABLE判定範囲（B2）: callerはpayload帯（`$3000`–`$DFFF`）→entry `$E000`以上。TABLE該当は `$E000`-`$E0F2` の3byte alignedのみ。`$E0F3`以降・非alignedはTABLE非該当（判定範囲の定義。範囲外の使用の不存在は主張しない）
-- 旧producerの最終命令edge（B1）: loop-top評価のため、予算到達で終了した最終実行命令の着地PCは未評価（final-instruction drop）。保証されるvalid windowは記録された先頭N件の逐次detailに限定。drop部分のTABLE内訳はUNKNOWNであり、ゼロと仮定しない
-- 依存: #905（未マージ）。本書は#905前の旧producer観測のみを扱い、全区間TABLE主張を行わない
+- 最終命令edge（B1・Gen1・R2-1）: loop-top評価のため、予算到達で終了した最終実行命令の着地PCは未評価（final-instruction drop）。保証されるvalid windowは記録された先頭N件の逐次detailに限定。drop部分のTABLE内訳はUNKNOWNであり、ゼロと仮定しない
+- 依存: #905はマージ済み（Gen3成立）。本書はGen1観測のみを扱い、全区間TABLE主張を行わない（変更なし）
 
 ## 2. 実行サマリ（Wave 1–2）
 
 - invocation 総数: 12（媒体×4：20M×3＋80M×1）。各 invocation が cold＋warm＝計24 cycles
   （cold 12、warm 12。媒体ごと cold 4／warm 4。20M条件に限れば cold 3／warm 3 で Wave 2要求を満たす）
-- 記録 APICALL: 1536件（cycleあたり64件上限）。drop: 27648件（旧producerは超過分を件数計数のみ。TABLE内訳はUNKNOWN。§3参照）。総転送 29184件
+- 記録 APICALL: 1536件（cycleあたり64件上限）。drop: 27648件（Gen1は超過分を件数計数のみ。TABLE内訳はUNKNOWN。§3参照）。総転送 29184件
   （20M: 702/cycle＝64＋638、80M: 2758/cycle＝64＋2694）
 - RUN: 全24 cycles `reason=budget`、`halt_confirmed=false`、HIT 0、PHASE 0（PHASE記録0件＋終了時RUNのscsi/load値の観測範囲に限定。CD進展の不存在の証明ではない）、commercial クリーン
   （`_hex`・スタック値なし）。`git status` クリーン、媒体 unchanged、孤児プロセスなし
@@ -41,7 +41,7 @@ Geargrafx観測は実機動作の証明ではない。`release_eligible=false`�
 
 ## 3. 観測事実（構造のみ）
 
-- TABLE 該当（`$E000-$E0F2` 3byte aligned）: **記録された先頭windowのみで 0件／1536記録**。drop 27648件分のTABLE内訳は **UNKNOWN**（旧producerは超過分をTABLE判定せず件数のみ計数のため、総転送29184件に対するTABLE主張は行わない。ゼロの仮定禁止）。
+- TABLE 該当（`$E000-$E0F2` 3byte aligned）: **記録された先頭windowのみで 0件／1536記録**。drop 27648件分のTABLE内訳は **UNKNOWN**（Gen1は超過分をTABLE判定せず件数のみ計数のため、総転送29184件に対するTABLE主張は行わない。ゼロの仮定禁止）。
   slot 0は非TABLE時のプレースホルダであり `$00` 観測と扱わない。81 API中の記録window内テーブル観測数は 0/81
 - 非TABLE転送: 呼出し元は単一4K帯に集中（PUBLICロード範囲内）、入口は17種、最多1種が約73%
   （具体PCはBIOS内部配置のため非公開・ローカル限定。件数・分布のみ公開）
