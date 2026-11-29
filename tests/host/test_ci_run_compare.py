@@ -97,5 +97,154 @@ class CollectTests(unittest.TestCase):
             cmp.fetch_run_meta = real_meta
 
 
+class IncompleteRunTests(unittest.TestCase):
+    def test_partial_run_marks_incomplete(self):
+        jobs = [
+            _job("a", "2026-11-29T07:33:06Z", "2026-11-29T07:38:06Z"),
+            _job("pending", None, None, conclusion=None,
+                 status="in_progress"),
+        ]
+        summary = cmp.summarize_jobs(jobs)
+        self.assertFalse(summary["complete"])
+        self.assertEqual(summary["jobs_measured"], 1)
+        self.assertEqual(summary["jobs_total"], 2)
+
+    def test_wall_uses_only_valid_pairs(self):
+        jobs = [
+            {"name": "a", "started_at": "2026-11-29T07:33:06Z",
+             "completed_at": None, "conclusion": None,
+             "status": "in_progress"},
+            {"name": "b", "started_at": None,
+             "completed_at": "2026-11-29T07:38:06Z",
+             "conclusion": None, "status": "in_progress"},
+        ]
+        summary = cmp.summarize_jobs(jobs)
+        self.assertIsNone(summary["wall_s"])
+        self.assertIsNone(summary["runner_minutes"])
+        self.assertFalse(summary["complete"])
+
+    def test_incomplete_runs_render_na_deltas(self):
+        base = {"run_id": "1", "head_sha": "aaa",
+                "jobs": [{"name": "host", "duration_s": 600.0}],
+                "wall_s": 840.0, "runner_minutes": 20.0,
+                "jobs_measured": 1, "jobs_total": 2, "complete": False}
+        current = {"run_id": "2", "head_sha": "bbb",
+                   "jobs": [{"name": "host", "duration_s": 300.0}],
+                   "wall_s": 700.0, "runner_minutes": 15.0,
+                   "jobs_measured": 1, "jobs_total": 3, "complete": False}
+        text = cmp.compare_runs([base, current])
+        self.assertIn("| host | 600 | 300 | n/a | n/a |", text)
+        self.assertNotIn("-50.0%", text)
+        self.assertIn("PARTIAL", text)
+
+    def test_baseline_only_job_shown_as_missing(self):
+        base = {"run_id": "1", "head_sha": "aaa",
+                "jobs": [{"name": "host", "duration_s": 600.0},
+                         {"name": "gone", "duration_s": 10.0}],
+                "wall_s": 840.0, "runner_minutes": 20.0,
+                "jobs_measured": 2, "jobs_total": 2, "complete": True}
+        current = {"run_id": "2", "head_sha": "bbb",
+                   "jobs": [{"name": "host", "duration_s": 300.0}],
+                   "wall_s": 700.0, "runner_minutes": 15.0,
+                   "jobs_measured": 1, "jobs_total": 1, "complete": True}
+        text = cmp.compare_runs([base, current])
+        self.assertIn("| gone | 10 | n/a | n/a | n/a |", text)
+        self.assertIn("| host | 600 | 300 | -300 | -50.0% |", text)
+
+
+class PaginationTests(unittest.TestCase):
+    def _stub(self, stdout, calls):
+        import subprocess as sp
+        real = sp.run
+
+        def fake(cmd, **kwargs):
+            calls.append(cmd)
+
+            class R:
+                returncode = 0
+                stderr = ""
+            r = R()
+            r.stdout = stdout
+            return r
+        return real, fake
+
+    def test_multi_page_concatenated_json_gathered(self):
+        import json as js
+        import subprocess as sp
+        page1 = js.dumps({"jobs": [_job(
+            "a", "2026-11-29T07:33:06Z", "2026-11-29T07:34:06Z")]})
+        page2 = js.dumps({"jobs": [_job(
+            "b", "2026-11-29T07:33:06Z", "2026-11-29T07:35:06Z")]})
+        calls = []
+        real, fake = self._stub(page1 + chr(10) + page2, calls)
+        sp.run = fake
+        try:
+            jobs = cmp.fetch_jobs("123")
+            self.assertEqual([j["name"] for j in jobs], ["a", "b"])
+        finally:
+            sp.run = real
+
+    def test_malformed_payload_raises_not_empty(self):
+        import subprocess as sp
+        for bad in ('{"total_count": 0}', '[]', '[{"nope": 1}]',
+                    'not json at all', ''):
+            calls = []
+            real, fake = self._stub(bad, calls)
+            sp.run = fake
+            try:
+                with self.assertRaises(RuntimeError, msg=bad):
+                    cmp.fetch_jobs("123")
+            finally:
+                sp.run = real
+
+
+class RepoFlagTests(unittest.TestCase):
+    def test_repo_reflected_in_api_path(self):
+        import subprocess as sp
+        calls = []
+        real = sp.run
+
+        def fake(cmd, **kwargs):
+            calls.append(cmd)
+
+            class R:
+                returncode = 0
+                stderr = ""
+                stdout = '{"jobs": []}'
+            return R()
+        sp.run = fake
+        try:
+            cmp.fetch_jobs("999", repo="other/repo")
+        finally:
+            sp.run = real
+        self.assertIn("-R", calls[0])
+        api_path = [a for a in calls[0] if a.startswith("repos/")][0]
+        self.assertIn("repos/other/repo/actions/runs/999/jobs", api_path)
+        self.assertNotIn("mao2009", api_path)
+
+    def test_repo_flag_consistent_for_run_meta(self):
+        import subprocess as sp
+        calls = []
+        real = sp.run
+
+        def fake(cmd, **kwargs):
+            calls.append(cmd)
+
+            class R:
+                returncode = 0
+                stderr = ""
+                stdout = '{"head_sha": "abcdef123456"}'
+            return R()
+        sp.run = fake
+        try:
+            sha = cmp.fetch_run_meta("999", repo="other/repo")
+        finally:
+            sp.run = real
+        self.assertEqual(sha, "abcdef1")
+        self.assertIn("-R", calls[0])
+        api_path = [a for a in calls[0] if a.startswith("repos/")][0]
+        self.assertIn("repos/other/repo/actions/runs/999", api_path)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -27,6 +27,14 @@ import json
 import subprocess
 import sys
 
+DEFAULT_REPO = "mao2009/oss-pce-cd-bios"
+
+
+def _runs_path(run_id, repo, suffix=""):
+    """Build the Actions API path, honouring --repo."""
+    base = repo if repo else DEFAULT_REPO
+    return f"repos/{base}/actions/runs/{run_id}{suffix}"
+
 
 def _parse_time(value):
     """Parse a GitHub ISO-8601 timestamp. Returns None when unusable."""
@@ -44,10 +52,32 @@ def _parse_time(value):
     return moment
 
 
+def _decode_json_docs(text):
+    """Split gh --paginate stdout into JSON docs. Raises RuntimeError."""
+    decoder = json.JSONDecoder()
+    idx = 0
+    size = len(text)
+    docs = []
+    while True:
+        while idx < size and text[idx].isspace():
+            idx += 1
+        if idx >= size:
+            break
+        try:
+            obj, end = decoder.raw_decode(text, idx)
+        except json.JSONDecodeError as error:
+            raise RuntimeError(f"gh api returned non-JSON: {error}") \
+                from error
+        docs.append(obj)
+        idx = end
+    if not docs:
+        raise RuntimeError("gh api returned empty response")
+    return docs
+
+
 def fetch_jobs(run_id, repo=None):
     """Fetch one run's jobs via gh api. Raises on transport/API failure."""
-    command = ["gh", "api",
-               f"repos/mao2009/oss-pce-cd-bios/actions/runs/{run_id}/jobs",
+    command = ["gh", "api", _runs_path(run_id, repo, "/jobs"),
                "--paginate"]
     if repo is not None:
         command[1:1] = ["-R", repo]
@@ -57,24 +87,40 @@ def fetch_jobs(run_id, repo=None):
         raise RuntimeError(f"gh api failed for run {run_id}: "
                            f"{proc.stderr.strip()[-300:]}")
     try:
-        payload = json.loads(proc.stdout)
-    except ValueError as error:
+        docs = _decode_json_docs(proc.stdout)
+    except RuntimeError as error:
         raise RuntimeError(f"gh api returned non-JSON for run {run_id}: "
                            f"{error}") from error
     jobs = []
-    if isinstance(payload, dict) and isinstance(payload.get("jobs"), list):
-        jobs = payload["jobs"]
-    elif isinstance(payload, list):
-        for page in payload:
-            if isinstance(page, dict) and isinstance(page.get("jobs"), list):
-                jobs.extend(page["jobs"])
+    seen_pages = 0
+    for doc in docs:
+        pages = None
+        if isinstance(doc, dict) and isinstance(doc.get("jobs"), list):
+            pages = [doc]
+        elif isinstance(doc, list):
+            # --slurp-style array of per-page payloads.
+            pages = doc
+            for page in pages:
+                if not (isinstance(page, dict)
+                        and isinstance(page.get("jobs"), list)):
+                    raise RuntimeError(
+                        f"gh api returned malformed jobs payload for run "
+                        f"{run_id}")
+        else:
+            raise RuntimeError(
+                f"gh api returned malformed jobs payload for run {run_id}")
+        for page in pages:
+            seen_pages += 1
+            jobs.extend(page["jobs"])
+    if seen_pages == 0:
+        raise RuntimeError(
+            f"gh api returned malformed jobs payload for run {run_id}")
     return jobs
 
 
 def fetch_run_meta(run_id, repo=None):
     """Fetch one run's head SHA. Returns '?' when unavailable."""
-    command = ["gh", "api",
-               f"repos/mao2009/oss-pce-cd-bios/actions/runs/{run_id}"]
+    command = ["gh", "api", _runs_path(run_id, repo)]
     if repo is not None:
         command[1:1] = ["-R", repo]
     try:
@@ -90,6 +136,8 @@ def fetch_run_meta(run_id, repo=None):
 def summarize_jobs(jobs):
     """Aggregate one run's jobs. Never raises; unusable jobs are gaps."""
     rows = []
+    valid_starts = []
+    valid_dones = []
     for job in jobs:
         if not isinstance(job, dict):
             continue
@@ -99,6 +147,8 @@ def summarize_jobs(jobs):
         duration = None
         if started is not None and done is not None and done >= started:
             duration = (done - started).total_seconds()
+            valid_starts.append(started)
+            valid_dones.append(done)
         rows.append({
             "name": name if isinstance(name, str) else "?",
             "conclusion": job.get("conclusion"),
@@ -107,23 +157,42 @@ def summarize_jobs(jobs):
         })
     measured = [r["duration_s"] for r in rows
                 if isinstance(r["duration_s"], (int, float))]
-    starts = [_parse_time(j.get("started_at")) for j in jobs
-              if isinstance(j, dict)]
-    dones = [_parse_time(j.get("completed_at")) for j in jobs
-             if isinstance(j, dict)]
-    starts = [t for t in starts if t is not None]
-    dones = [t for t in dones if t is not None]
     wall = None
-    if starts and dones and max(dones) >= min(starts):
-        wall = (max(dones) - min(starts)).total_seconds()
+    if valid_starts and valid_dones and max(valid_dones) >= min(valid_starts):
+        wall = (max(valid_dones) - min(valid_starts)).total_seconds()
+    complete = bool(rows) and all(
+        isinstance(r["duration_s"], (int, float))
+        and r.get("status") == "completed" for r in rows)
     return {
         "jobs": sorted(rows, key=lambda r: (
             r["duration_s"] is None, -(r["duration_s"] or 0))),
         "jobs_measured": len(measured),
         "jobs_total": len(rows),
+        "complete": complete,
         "runner_minutes": (sum(measured) / 60.0) if measured else None,
         "wall_s": wall,
     }
+
+
+def _run_complete(summary):
+    """True only for a fully measured, completed run."""
+    if "complete" in summary:
+        return bool(summary.get("complete"))
+    measured = summary.get("jobs_measured")
+    total = summary.get("jobs_total")
+    if isinstance(measured, int) and isinstance(total, int):
+        return total > 0 and measured == total
+    return True
+
+
+def _coverage_label(summary):
+    measured = summary.get("jobs_measured")
+    total = summary.get("jobs_total")
+    if isinstance(measured, int) and isinstance(total, int):
+        state = "complete" if _run_complete(summary) else "PARTIAL"
+        return f"[{state}, {measured}/{total} jobs measured]"
+    state = "complete" if _run_complete(summary) else "PARTIAL"
+    return f"[{state}]"
 
 
 def compare_runs(summaries):
@@ -132,20 +201,30 @@ def compare_runs(summaries):
         raise ValueError("comparison needs at least two runs")
     base, current = summaries[0], summaries[1]
     base_by_name = {r["name"]: r["duration_s"] for r in base["jobs"]}
+    current_by_name = {r["name"]: r["duration_s"]
+                       for r in current["jobs"]}
+    comparable = _run_complete(base) and _run_complete(current)
     lines = ["## CI run comparison (job wall times, read-only)",
              "",
              f"baseline: run {base.get('run_id')} "
-             f"({base.get('head_sha', '?')})",
+             f"({base.get('head_sha', '?')}) "
+             f"{_coverage_label(base)}",
              f"current: run {current.get('run_id')} "
-             f"({current.get('head_sha', '?')})",
+             f"({current.get('head_sha', '?')}) "
+             f"{_coverage_label(current)}",
              "",
              "| job | baseline_s | current_s | delta_s | delta_% |",
              "|---|---|---|---|---|"]
-    for row in current["jobs"]:
-        name = row["name"]
+    if not comparable:
+        lines.append("_note: incomplete run(s) -- deltas shown as n/a; "
+                      "compare only completed runs for % claims._")
+        lines.append("")
+    for name in sorted(set(base_by_name) | set(current_by_name)):
         old = base_by_name.get(name)
-        new = row["duration_s"]
-        if isinstance(old, (int, float)) and isinstance(new, (int, float)):
+        new = current_by_name.get(name)
+        old_ok = isinstance(old, (int, float))
+        new_ok = isinstance(new, (int, float))
+        if comparable and old_ok and new_ok:
             delta = new - old
             if old:
                 lines.append(f"| {name} | {old:.0f} | {new:.0f} | "
@@ -154,15 +233,15 @@ def compare_runs(summaries):
                 lines.append(f"| {name} | {old:.0f} | {new:.0f} | "
                              f"{delta:+.0f} | n/a |")
         else:
-            old_cell = f"{old:.0f}" if isinstance(old, (int, float)) else "n/a"
-            new_cell = f"{new:.0f}" if isinstance(new, (int, float)) else "n/a"
+            old_cell = f"{old:.0f}" if old_ok else "n/a"
+            new_cell = f"{new:.0f}" if new_ok else "n/a"
             lines.append(f"| {name} | {old_cell} | {new_cell} | "
                          "n/a | n/a |")
     for key, label, unit in (("wall_s", "total wall", "s"),
                              ("runner_minutes", "runner-minutes", "min")):
         old, new = base.get(key), current.get(key)
-        if (isinstance(old, (int, float)) and isinstance(new, (int, float))
-                and old):
+        if (comparable and isinstance(old, (int, float))
+                and isinstance(new, (int, float)) and old):
             delta = new - old
             lines.append(f"| {label} | {old:.1f} | {new:.1f} | "
                          f"{delta:+.1f} | {100.0 * delta / old:+.1f}% |")
@@ -176,7 +255,7 @@ def main(argv=None):
     parser.add_argument("--run", action="append", required=True,
                         help="completed run id (repeat for comparison)")
     parser.add_argument("--repo", default=None,
-                        help="override repo (default: current checkout)")
+                        help=f"repository OWNER/NAME (default: {DEFAULT_REPO})")
     parser.add_argument("--out", default=None,
                         help="machine-readable JSON summary to write")
     parser.add_argument("--compare", action="store_true",
