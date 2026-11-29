@@ -122,6 +122,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Prepare pinned tools from source
+      - name: Restore pinned toolchain cache
+        uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
+        with:
+          path: /tmp/oss-pce-cd-bios-tools-*
+          key: toolchain-${{ runner.os }}-${{ hashFiles('tools/dependencies.json', 'tools/setup.py', 'tools/environment.py') }}
         run: make setup
       - name: Build original HuCARD fixture
         run: make build
@@ -159,6 +164,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Prepare pinned tools from source
+      - name: Restore pinned toolchain cache
+        uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
+        with:
+          path: /tmp/oss-pce-cd-bios-tools-*
+          key: toolchain-${{ runner.os }}-${{ hashFiles('tools/dependencies.json', 'tools/setup.py', 'tools/environment.py') }}
         run: make setup
       - name: Build original HuCARD fixture
         run: make build
@@ -183,6 +193,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Prepare pinned tools from source
+      - name: Restore pinned toolchain cache
+        uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
+        with:
+          path: /tmp/oss-pce-cd-bios-tools-*
+          key: toolchain-${{ runner.os }}-${{ hashFiles('tools/dependencies.json', 'tools/setup.py', 'tools/environment.py') }}
         run: make setup
       - name: Build original HuCARD fixture
         run: make build
@@ -207,6 +222,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Prepare pinned tools from source
+      - name: Restore pinned toolchain cache
+        uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
+        with:
+          path: /tmp/oss-pce-cd-bios-tools-*
+          key: toolchain-${{ runner.os }}-${{ hashFiles('tools/dependencies.json', 'tools/setup.py', 'tools/environment.py') }}
         run: make setup
       - name: Build original HuCARD fixture
         run: make build
@@ -231,6 +251,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Prepare pinned tools from source
+      - name: Restore pinned toolchain cache
+        uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
+        with:
+          path: /tmp/oss-pce-cd-bios-tools-*
+          key: toolchain-${{ runner.os }}-${{ hashFiles('tools/dependencies.json', 'tools/setup.py', 'tools/environment.py') }}
         run: make setup
       - name: Build original HuCARD fixture
         run: make build
@@ -255,6 +280,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Prepare pinned tools from source
+      - name: Restore pinned toolchain cache
+        uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
+        with:
+          path: /tmp/oss-pce-cd-bios-tools-*
+          key: toolchain-${{ runner.os }}-${{ hashFiles('tools/dependencies.json', 'tools/setup.py', 'tools/environment.py') }}
         run: make setup
       - name: Build original HuCARD fixture
         run: make build
@@ -279,6 +309,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Prepare pinned tools from source
+      - name: Restore pinned toolchain cache
+        uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
+        with:
+          path: /tmp/oss-pce-cd-bios-tools-*
+          key: toolchain-${{ runner.os }}-${{ hashFiles('tools/dependencies.json', 'tools/setup.py', 'tools/environment.py') }}
         run: make setup
       - name: Build original HuCARD fixture
         run: make build
@@ -320,6 +355,11 @@ jobs:
           test "${{ needs.real-core-shard-2.result }}" = "success"
           test "${{ needs.real-core-shard-3.result }}" = "success"
       - name: Prepare pinned tools from source
+      - name: Restore pinned toolchain cache
+        uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
+        with:
+          path: /tmp/oss-pce-cd-bios-tools-*
+          key: toolchain-${{ runner.os }}-${{ hashFiles('tools/dependencies.json', 'tools/setup.py', 'tools/environment.py') }}
         run: make setup
       - name: Build original HuCARD fixture
         run: make build
