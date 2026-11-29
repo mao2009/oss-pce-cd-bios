@@ -94,7 +94,8 @@ def validate_handoff(plan, plan_path="plan"):
     as exactly one entry, only in trailing position, and only when the
     entry itself strictly resolves with the L4 gate open. Any sweep
     without opt-in, any duplicate, any non-trailing sweep, or any
-    malformed sweep entry raises (never runs)."""
+    malformed sweep entry raises (never runs). A strict opt-in without
+    its sweep also raises (never GREEN without running the sweep)."""
     if not isinstance(plan, dict):
         raise ValueError(f"plan {plan_path} is not a JSON object")
     level = plan.get("effective_level", plan.get("level"))
@@ -115,6 +116,11 @@ def validate_handoff(plan, plan_path="plan"):
     l4_opt_in = plan.get("l4_opt_in") is True
     sweep_positions = [index for index, entry in enumerate(commands)
                        if is_l4_sweep(entry)]
+    if l4_opt_in and not sweep_positions:
+        raise ValueError(f"plan {plan_path} opts into the manual-only "
+                         "L4 sweep but holds no sweep entry "
+                         "(fail-closed: opt-in requires exactly one "
+                         "trailing sweep)")
     if sweep_positions:
         if l4_opt_in is not True:
             raise ValueError(f"plan {plan_path} holds the manual-only "
