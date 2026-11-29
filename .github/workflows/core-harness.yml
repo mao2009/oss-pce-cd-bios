@@ -6,6 +6,10 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  # Superseded PR runs cancel; push-to-main runs never cancel each other.
+  group: core-harness-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   core-harness:
     runs-on: ubuntu-24.04

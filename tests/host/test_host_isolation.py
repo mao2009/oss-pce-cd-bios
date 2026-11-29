@@ -2,7 +2,10 @@
 
 Real-Geargrafx tests live in tests/integration and run through `make test-real-core`
 (`make integration` + `make integration-test`). `make test` is host-only and does not depend on them;
-ci.yml and nightly.yml run `make test` and `make test-real-core` as separate required steps.
+nightly.yml runs `make test` and `make test-real-core` as separate required steps.
+ci.yml (Issue #895) runs the same host suite exactly once via
+`ci_sharding.py run-host` with fail-closed evidence instead of a bare `make test`
+step: identical discover scope, identical cc65 FAIL gate, no double execution.
 """
 import ast
 import re
@@ -238,7 +241,21 @@ class HostIsolationTests(unittest.TestCase):
         for workflow in (".github/workflows/ci.yml", ".github/workflows/nightly.yml"):
             with self.subTest(workflow=workflow):
                 text = (ROOT / workflow).read_text(encoding="utf-8")
-                self.assertRegex(text, r"run: make test\n")
+                if workflow == ".github/workflows/nightly.yml":
+                    self.assertRegex(text, r"run: make test\n")
+                else:
+                    # ci.yml (Issue #895 host dedup): the host suite runs
+                    # exactly once via run-host with fail-closed evidence.
+                    # A bare `make test` step would re-run the identical
+                    # discover scope (same test IDs, same cc65 FAIL gate),
+                    # so it must stay out of the sharded path.
+                    self.assertNotRegex(text, r"(?m)^\s*run: make test\s*$",
+                                        f"{workflow}: bare make test double-runs the host suite")
+                    self.assertIn("tools/ci_sharding.py run-host --evidence-out", text)
+                    # run-host must keep the full `make test` scope: the
+                    # default-pattern discover over tests/host.
+                    sharding = (ROOT / "tools/ci_sharding.py").read_text(encoding="utf-8")
+                    self.assertIn('loader.discover("tests/host")', sharding)
                 if workflow == ".github/workflows/nightly.yml":
                     self.assertRegex(text, r"run: make test-real-core\n")
                     step = real_core_step(text)
