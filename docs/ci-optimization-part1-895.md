@@ -41,6 +41,12 @@ docs-only fast path stays disabled until its proof exists.
    No artifact upload: the artifact guard requires every intermediate
    upload to have a downloading consumer job, and no gate may consume an
    advisory plan, so summary-only is the guard-compatible wiring.
+   R2-1 fix: reporter measures direct/static shards as the sum of their
+   complete, valid per-unit durations (the producer records no root
+   duration there); host/real-core use the producer root wall time.
+   Methods are explicit per row (shard-wall vs sum-of-units, in both the
+   table and the JSON summary); incomplete or invalid unit sets degrade
+   to INVALID gap rows, never to zero-filled measurements.
    B1 fix: the plan lives in `$RUNNER_TEMP/plan.json` (outside the repo;
    redirecting into the repo root made the selector classify its own
    output as untracked input and fall back to L3). BASE is the PR event's
