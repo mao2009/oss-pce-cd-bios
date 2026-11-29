@@ -518,7 +518,9 @@ def _align(base: list[dict], obs: list[dict]) -> list[dict]:
                   "slot": e["slot"], "kind": e["kind"]} for e in base_mid]
         _maybe_add_repeat(diffs)
         return diffs
-    # Bounded pure-reorder summary. Multiset equality means no net loss or
+    # Bounded pure-reorder presentation summary (not an edit-cost claim:
+    # a single ORDER_SWAP stands in for 2*(len-LCS) positional edits and is
+    # excluded from edit-cost accounting). Multiset equality means no net loss or
     # gain, so reporting ORDER_SWAP cannot misclassify a shared event as
     # missing/extra; the prefix/suffix above are already exact. Larger or
     # partial reorderings fall through to the explicit minimal script.
@@ -670,10 +672,14 @@ def reproducibility(records: list, mode: str = "SAME_BIOS_REPRODUCIBILITY") -> d
                 "stable_prefix": _common_prefix(validated),
                 "flaky_seqs": [], "runs": len(records)}
     flaky: set[int] = set()
+    mismatch = False
     reference = records[0]
     for other in records[1:]:
         result = compare(reference, other, mode)
         if result["verdict"] != "MATCH":
+            # Any pairwise non-MATCH forbids STABLE, even when the diff
+            # markers carry no sequence keys (e.g. ALIGNMENT_CAPPED).
+            mismatch = True
             for d in result["diffs"]:
                 for key in ("seq_base", "seq_obs", "seq"):
                     if key in d:
@@ -682,7 +688,7 @@ def reproducibility(records: list, mode: str = "SAME_BIOS_REPRODUCIBILITY") -> d
                     if key in d:
                         flaky.update(d[key])
     return {
-        "verdict": "STABLE" if not flaky else "FLAKY",
+        "verdict": "STABLE" if not flaky and not mismatch else "FLAKY",
         "mode": mode,
         "stable_prefix": _common_prefix(validated) if flaky else len(validated[0]["events"]),
         "flaky_seqs": sorted(flaky),

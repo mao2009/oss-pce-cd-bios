@@ -843,6 +843,19 @@ class ExactAlignmentR23Test(unittest.TestCase):
         with self.assertRaises(C.Refusal):
             C.compare(rec(base), rec(obs, budget_steps=9999))
 
+    def test_capped_differ_never_stable_in_reproducibility(self):
+        # F1: ALIGNMENT_CAPPED markers carry no sequence keys, but a
+        # pairwise DIFFER must still forbid STABLE.
+        n = 20000
+        base = [ev(i, 0, "irq") for i in range(n)]
+        obs = [ev(i, 1, "irq") for i in range(n)]
+        res = self.pair(base, obs)
+        self.assertEqual(res["verdict"], "DIFFER")
+        rep = C.reproducibility([rec([dict(e) for e in base]),
+                                 rec([dict(e) for e in obs])])
+        self.assertNotEqual(rep["verdict"], "STABLE")
+        self.assertEqual(rep["verdict"], "FLAKY")
+
 
 if __name__ == "__main__":
     unittest.main()
