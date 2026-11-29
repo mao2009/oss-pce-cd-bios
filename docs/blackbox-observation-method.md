@@ -75,11 +75,12 @@ CD関連操作の分類、割り込み関連イベント、未完了呼び出し
 
 本セッションでは `./rom/` が存在せず、Ownerの明示許可も本セッションの
 記録範囲にないため、純正BIOS＋商用媒体の実観測（Agent B/C/D、Wave 2の
-P0〜P5取得）は **BLOCKED_PERMISSION / BLOCKED_ABSENT** とする。既存の
-公開ベースライン（`docs/g5-commercial-three-media-baseline.md`、観測基準
+P0〜P5取得）は **BLOCKED_PERMISSION / BLOCKED_ABSENT** とする。既存の公開
+ベースライン（`docs/g5-commercial-three-media-baseline.md`、観測基準
 SHA `2f319e1`、匿名媒体A/B/C、G5_OBSERVED=false）に新規観測事実を追加
-しない。本方式文書は合成検証済みの手順として確定し、許可後の実観測に
-そのまま適用できる状態を保つ。
+しない。本方式文書は合成検証済みの手順として確定するが、許可後の実観測に
+「そのまま適用可能」であることの検証は未了であり、許可後の最初の適用時に
+手順の適合性を再確認する（条件付き）。
 
 ## 8. 実行証跡（本worktree）
 
@@ -87,3 +88,23 @@ SHA `2f319e1`、匿名媒体A/B/C、G5_OBSERVED=false）に新規観測事実を
 - host観測ガード: 上記§6の通り
 - 実コアapi-entry統合: ローカル非追跡ログに記録（本リポジトリ外、公開しない）
 - 比較器: `tools/api_path_compare.py`＋上記テスト
+
+## 9. 観測→比較器の接続（Agent E・合成fixture検証済み）
+
+- 変換: `tools/probe_to_path.py`（`events_from_probe`／`record_from_probe`）。
+  probeの構造レコード（op/slot/regs/mpr/section）へseqを付番し、比較器自身の
+  境界検証を通す。検証に通らない入力は変換せず拒否する（削って通さない）。
+  `timeout`はprobeのopとして受付けない。観測終了はterminal宣言で行う。
+- 区間識別: P0〜P5はcondition `section`とイベント付帯sectionで識別する。
+  観測途中で区間が変わった記録はTRUNCATEDの部分観測として扱い、COMPLETEに
+  格上げしない（変換器に格上げ経路はない）。
+- 終了条件: terminalは観測者が宣言する（COMPLETE/TIMEOUT/BUDGET/TRUNCATED/EMPTY）。
+  entryのみ等の未完了ストリームへCOMPLETEを宣言した記録は比較器がCORRUPTで拒否する。
+- 動作不変化: 観測プローブは状態読取りのみであり、ゲスト書込み・注入を行わない
+  設計である。適合性は合成対照（JSR/JMP/DIRECT/NOCALL/SPIN識別、cold/warm一致）で
+  確認する運用とし、断定はしない。
+- 証拠分離: 公開可能な構造要約（slot・順序・verdict・証拠レベル）とローカル非公開
+  ログを分離する。変換器の出力は構造値のみであり、入力に混入した非公開キーは
+  CONTAMINATIONで拒否される（既存商用サニタイザの拒否を迂回する経路にはならない）。
+- 検証: `tests/host/test_probe_to_path.py` 10/10（op拒否、bookkeeping混入拒否、
+  汚染拒否、terminal格上げ拒否、端 to 端 MATCH）。

@@ -1,37 +1,54 @@
-"""Structural API-path comparator for black-box baselines (synthetic-only, Issue: blackbox baseline).
+"""Structural API-path comparator for black-box baselines (synthetic-only).
 
 Pure logic, no emulator, no media. Inputs must already be sanitized structural
-summaries (slot ids, sequence numbers, event kinds, register snapshots). The
-comparator refuses contaminated inputs fail-closed instead of stripping them:
-any forbidden key (paths, titles, hashes, dumps, disassembly, raw traces)
-yields CONTAMINATION and no output record is produced.
+summaries. All input boundaries are validated fail-closed:
 
-Event schema (input):
-  {"seq": int, "slot": int 0..80, "kind": one of entry|return|irq|cd|timeout,
-   "regs": {"a":..,"x":..,"y":..,"p":..,"sp":..} (optional),
-   "mpr": [8 ints] (optional), "section": "P0".."P5" (optional)}
+- any forbidden key (paths, titles, hashes, dumps, disassembly, raw traces)
+  anywhere in the record -> CONTAMINATION, no output;
+- any unknown key, wrong type, out-of-range value, contradictory record or
+  oversized log -> CORRUPT, no output;
+- condition mismatch for the requested comparison mode -> CONDITION_MISMATCH.
 
-Condition envelope (required for compare): both sides carry a "condition" dict
-with exactly {"bios_variant", "budget_steps", "mode", "section"}. Any mismatch
-is CONDITION_MISMATCH: comparing runs taken under different conditions as if
-they were the same run is refused, never reported as a path difference.
+Comparison modes (B1):
 
-Diff classes: MATCH, EXTRA_EVENT, MISSING_EVENT, ORDER_SWAP, SLOT_MISMATCH,
-INCOMPLETE_CALL, NEST (depth>1 observed), IRQ_INTERLEAVE, TIMEOUT, EMPTY,
-CORRUPT, CONDITION_MISMATCH, CONTAMINATION.
+- SAME_BIOS_REPRODUCIBILITY: every condition field must be identical.
+  Used for repeat runs of one BIOS build (reproducibility gate).
+- CROSS_BIOS_COMPARISON: bios_variant MUST differ; every other condition
+  field must be identical. Genuine media identifiers are never valid
+  condition values: scenario/core_pin/initial_state/inputs are abstract
+  labels matching ^[A-Za-z0-9_.-]{1,64}$ and hash-shaped strings are refused.
 
-An EMPTY log is reported as EMPTY, never as success. A timeout is TIMEOUT,
-never success. Unknown/commercial distinctions are out of scope: this tool
-only compares structural records; evidence grading lives elsewhere.
+Scope (B4): MATCH means path-only agreement of (slot, kind) sequences.
+regs/mpr/section are validated but NOT compared. A path MATCH is never
+reported as ABI equivalence; contract comparison is out of scope
+(UNVERIFIED) and stated as such in every result's "scope" field.
+
+Completion (B2) is tracked independently of structural agreement: a run that
+ended by timeout/budget/truncation, left entries unreturned, or shows orphan
+or crossed returns is never a successful observation, even when two such runs
+agree structurally. STABLE additionally requires every run terminal to be
+COMPLETE. An intentionally cut observation is a valid PARTIAL record, never
+a COMPLETE success.
+
+Alignment (B4): one minimal edit script via LCS (difflib.SequenceMatcher,
+autojunk off) on (slot, kind) signatures. Complexity O(n*m) time/memory;
+logs over MAX_EVENTS are refused. Repeats may admit several equally minimal
+scripts: the result is labelled non-canonical under repeats, and pure count
+differences of one repeated signature get a REPEAT_COUNT summary. Paths that
+only share noise are still aligned (never INCOMPARABLE-by-choice); genuinely
+incomparable inputs (condition mismatch, corrupt records) are refused.
 """
 from __future__ import annotations
 
+import difflib
 import json
+import re
 import sys
 from pathlib import Path
 
-KINDS = frozenset({"entry", "return", "irq", "cd", "timeout"})
+KINDS = frozenset({"entry", "return", "tailcall", "irq", "cd", "timeout"})
 
+ALLOWED_RECORD_KEYS = frozenset({"condition", "events", "terminal"})
 ALLOWED_EVENT_KEYS = frozenset({"seq", "slot", "kind", "regs", "mpr", "section"})
 ALLOWED_REGS_KEYS = frozenset({"a", "x", "y", "p", "sp"})
 FORBIDDEN_KEYS = frozenset({
@@ -40,290 +57,544 @@ FORBIDDEN_KEYS = frozenset({
     "media", "disc", "disk", "game", "save", "asset", "audio", "sector",
 })
 
-CONDITION_KEYS = frozenset({"bios_variant", "budget_steps", "mode", "section"})
+CONDITION_KEYS = frozenset({
+    "bios_variant", "scenario", "core_pin", "budget_steps",
+    "initial_state", "inputs", "section", "method_version",
+})
+IDENTIFIER_KEYS = frozenset({
+    "bios_variant", "scenario", "core_pin", "initial_state", "inputs", "method_version",
+})
+TERMINALS = frozenset({"COMPLETE", "TIMEOUT", "BUDGET", "TRUNCATED", "EMPTY"})
 
 SECTIONS = ("P0", "P1", "P2", "P3", "P4", "P5")
+
+MODES = ("SAME_BIOS_REPRODUCIBILITY", "CROSS_BIOS_COMPARISON")
+
+MAX_EVENTS = 100000
+
+_IDENTIFIER_RE = re.compile(r"[A-Za-z0-9_.-]{1,64}\Z")
+_HEX_RE = re.compile(r"[0-9a-fA-F]+\Z")
+
+SCOPE_NOTE = (
+    "path-only: (slot, kind) sequences. regs/mpr/section are validated, "
+    "not compared. A path MATCH is not ABI equivalence; contract "
+    "comparison is not performed (UNVERIFIED)."
+)
 
 
 class Refusal(Exception):
     """Fail-closed refusal: comparison not performed."""
 
-    def __init__(self, verdict: str, detail: str = ""):
-        super().__init__(f"{verdict}: {detail}")
+    def __init__(self, verdict: str):
+        super().__init__(verdict)
         self.verdict = verdict
-        self.detail = detail
+        self.detail = ""
 
 
-def _scan_forbidden(obj, where: str = "record") -> None:
+def _is_int(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _scan_forbidden(obj) -> None:
     if isinstance(obj, dict):
         for key, value in obj.items():
             if key in FORBIDDEN_KEYS:
-                raise Refusal("CONTAMINATION", f"forbidden key {key!r} in {where}")
-            _scan_forbidden(value, f"{where}.{key}")
+                raise Refusal("CONTAMINATION")
+            _scan_forbidden(value)
     elif isinstance(obj, (list, tuple)):
-        for i, value in enumerate(obj):
-            _scan_forbidden(value, f"{where}[{i}]")
+        for value in obj:
+            _scan_forbidden(value)
+
+
+def _check_identifier(name: str, value) -> None:
+    if not isinstance(value, str) or not _IDENTIFIER_RE.match(value):
+        raise Refusal("CORRUPT")
+    if len(value) in (32, 40, 64) and _HEX_RE.match(value):
+        # Hash-shaped strings are never valid abstract labels.
+        raise Refusal("CORRUPT")
+
+
+def check_condition(cond) -> dict:
+    """Validate one condition envelope. Returns it unchanged."""
+    if not isinstance(cond, dict) or set(cond) != CONDITION_KEYS:
+        raise Refusal("CORRUPT")
+    for key in IDENTIFIER_KEYS:
+        _check_identifier(key, cond[key])
+    if cond["section"] not in SECTIONS:
+        raise Refusal("CORRUPT")
+    if not _is_int(cond["budget_steps"]) or cond["budget_steps"] <= 0:
+        raise Refusal("CORRUPT")
+    return cond
+
+
+def check_mode(base_cond: dict, obs_cond: dict, mode: str) -> None:
+    if mode not in MODES:
+        raise Refusal("CORRUPT")
+    if mode == "SAME_BIOS_REPRODUCIBILITY":
+        if base_cond != obs_cond:
+            raise Refusal("CONDITION_MISMATCH")
+    else:  # CROSS_BIOS_COMPARISON
+        if base_cond["bios_variant"] == obs_cond["bios_variant"]:
+            raise Refusal("CONDITION_MISMATCH")
+        for key in CONDITION_KEYS - {"bios_variant"}:
+            if base_cond[key] != obs_cond[key]:
+                raise Refusal("CONDITION_MISMATCH")
+
+
+def _check_regs(regs) -> None:
+    if not isinstance(regs, dict) or not regs or set(regs) - ALLOWED_REGS_KEYS:
+        raise Refusal("CORRUPT")
+    for value in regs.values():
+        if not _is_int(value) or not 0 <= value <= 255:
+            raise Refusal("CORRUPT")
+
+
+def _check_mpr(mpr) -> None:
+    if not isinstance(mpr, list) or len(mpr) != 8:
+        raise Refusal("CORRUPT")
+    for value in mpr:
+        if not _is_int(value) or not 0 <= value <= 255:
+            raise Refusal("CORRUPT")
 
 
 def normalize(events) -> list[dict]:
     """Validate and canonicalize one event list. Raises Refusal on CORRUPT/CONTAMINATION."""
     if not isinstance(events, list):
-        raise Refusal("CORRUPT", "event log must be a list")
+        raise Refusal("CORRUPT")
+    if len(events) > MAX_EVENTS:
+        raise Refusal("CORRUPT")
     if len(events) == 0:
         return []
-    _scan_forbidden(events, "events")
-    seqs = []
+    _scan_forbidden(events)
     for i, ev in enumerate(events):
         if not isinstance(ev, dict):
-            raise Refusal("CORRUPT", f"event {i} must be an object")
-        unknown = set(ev) - ALLOWED_EVENT_KEYS
-        if unknown:
-            raise Refusal("CORRUPT", f"event {i} unknown keys {sorted(unknown)}")
-        if not isinstance(ev.get("seq"), int) or ev["seq"] < 0:
-            raise Refusal("CORRUPT", f"event {i} bad seq")
-        if not isinstance(ev.get("slot"), int) or not 0 <= ev["slot"] <= 80:
-            raise Refusal("CORRUPT", f"event {i} bad slot")
-        if ev.get("kind") not in KINDS:
-            raise Refusal("CORRUPT", f"event {i} bad kind")
-        regs = ev.get("regs")
-        if regs is not None:
-            if not isinstance(regs, dict) or set(regs) - ALLOWED_REGS_KEYS:
-                raise Refusal("CORRUPT", f"event {i} bad regs")
-            for v in regs.values():
-                if not isinstance(v, int) or not 0 <= v <= 255:
-                    raise Refusal("CORRUPT", f"event {i} regs value out of range")
-        mpr = ev.get("mpr")
-        if mpr is not None:
-            if not isinstance(mpr, list) or len(mpr) != 8:
-                raise Refusal("CORRUPT", f"event {i} bad mpr")
-        section = ev.get("section")
-        if section is not None and section not in SECTIONS:
-            raise Refusal("CORRUPT", f"event {i} bad section")
-        seqs.append(ev["seq"])
+            raise Refusal("CORRUPT")
+        if set(ev) - ALLOWED_EVENT_KEYS or "seq" not in ev or "slot" not in ev or "kind" not in ev:
+            raise Refusal("CORRUPT")
+        if not _is_int(ev["seq"]) or ev["seq"] < 0:
+            raise Refusal("CORRUPT")
+        if not _is_int(ev["slot"]) or not 0 <= ev["slot"] <= 80:
+            raise Refusal("CORRUPT")
+        if not isinstance(ev.get("kind"), str) or ev["kind"] not in KINDS:
+            raise Refusal("CORRUPT")
+        if "regs" in ev:
+            _check_regs(ev["regs"])
+        if "mpr" in ev:
+            _check_mpr(ev["mpr"])
+        if "section" in ev and (not isinstance(ev["section"], str) or ev["section"] not in SECTIONS):
+            raise Refusal("CORRUPT")
+    seqs = [ev["seq"] for ev in events]
     if len(set(seqs)) != len(seqs):
-        raise Refusal("CORRUPT", "duplicate seq numbers")
+        raise Refusal("CORRUPT")
     ordered = sorted(events, key=lambda e: e["seq"])
     if [e["seq"] for e in ordered] != list(range(len(ordered))):
-        raise Refusal("CORRUPT", "seq numbers must be dense 0..n-1")
+        raise Refusal("CORRUPT")
+    for k, ev in enumerate(ordered):
+        if ev["kind"] == "timeout" and k != len(ordered) - 1:
+            # Events after the terminal timeout contradict the log itself.
+            raise Refusal("CORRUPT")
     return [{"seq": e["seq"], "slot": e["slot"], "kind": e["kind"]} for e in ordered]
 
 
-def check_condition(base_cond, obs_cond) -> None:
-    for name, cond in (("base", base_cond), ("obs", obs_cond)):
-        if not isinstance(cond, dict) or set(cond) != CONDITION_KEYS:
-            raise Refusal("CONDITION_MISMATCH", f"{name} condition keys must be {sorted(CONDITION_KEYS)}")
-    if base_cond != obs_cond:
-        raise Refusal("CONDITION_MISMATCH", "observation conditions differ; refusing comparison")
+def completion(events: list[dict]) -> dict:
+    """Call-balance analysis of one normalized run.
 
-
-def describe(events: list[dict]) -> dict:
-    """Single-run structural description: depth, balance, irq/timeout flags, counts."""
-    depth = 0
+    tailcall model: a tail call transfers control out of the current call, so
+    it closes the innermost open entry (when any) and opens its own entry.
+    A return naming a slot with no open entry is ORPHAN_RETURN; a return
+    naming a slot while a different slot's entry is innermost is
+    CROSSED_RETURN (the stack is left unchanged for further analysis).
+    irq/cd interleave does not affect the balance.
+    """
+    stack: list[tuple[int, int]] = []
+    orphans: list[int] = []
+    crossed: list[int] = []
     max_depth = 0
-    balance: dict[int, int] = {}
-    irq = False
     timeout = False
-    counts: dict[int, int] = {}
+    irq = False
     for ev in events:
-        if ev["kind"] == "entry":
-            depth += 1
-            max_depth = max(max_depth, depth)
-            balance[ev["slot"]] = balance.get(ev["slot"], 0) + 1
-        elif ev["kind"] == "return":
-            depth = max(0, depth - 1)
-            balance[ev["slot"]] = balance.get(ev["slot"], 0) - 1
-        elif ev["kind"] == "irq":
+        kind = ev["kind"]
+        if kind == "entry":
+            stack.append((ev["slot"], ev["seq"]))
+            max_depth = max(max_depth, len(stack))
+        elif kind == "tailcall":
+            if stack:
+                stack.pop()
+            stack.append((ev["slot"], ev["seq"]))
+            max_depth = max(max_depth, len(stack))
+        elif kind == "return":
+            if not stack:
+                orphans.append(ev["seq"])
+            elif stack[-1][0] == ev["slot"]:
+                stack.pop()
+            else:
+                crossed.append(ev["seq"])
+        elif kind == "irq":
             irq = True
-        elif ev["kind"] == "timeout":
+        elif kind == "timeout":
             timeout = True
-        if ev["kind"] in ("entry", "return"):
-            counts[ev["slot"]] = counts.get(ev["slot"], 0) + 1
-    incomplete = sorted(s for s, b in balance.items() if b != 0)
+    if timeout:
+        state = "TIMEOUT"
+    elif orphans:
+        state = "ORPHAN_RETURN"
+    elif crossed:
+        state = "CROSSED_RETURN"
+    elif stack:
+        state = "INCOMPLETE"
+    else:
+        state = "COMPLETE"
     return {
-        "events": len(events),
+        "state": state,
+        "open": [{"slot": s, "seq": q} for s, q in stack],
+        "orphan_seqs": orphans,
+        "crossed_seqs": crossed,
         "max_depth": max_depth,
-        "nested": max_depth > 1,
-        "incomplete_slots": incomplete,
         "irq": irq,
         "timeout": timeout,
-        "counts": counts,
-        "empty": len(events) == 0,
+        "events": len(events),
     }
 
 
-def compare(base_events, obs_events, base_cond, obs_cond) -> dict:
-    """Compare two runs. Returns structural diff summary (no input passthrough)."""
-    check_condition(base_cond, obs_cond)
-    base = normalize(base_events)
-    obs = normalize(obs_events)
-    base_desc = describe(base)
-    obs_desc = describe(obs)
-    if base_desc["empty"] or obs_desc["empty"]:
-        return {
-            "verdict": "EMPTY",
-            "first_divergence": None,
-            "diffs": [],
-            "base": _public_desc(base_desc),
-            "obs": _public_desc(obs_desc),
-        }
+def validate_record(record) -> dict:
+    """Validate a full {condition, events, terminal} record. Returns canonical form."""
+    if not isinstance(record, dict):
+        raise Refusal("CORRUPT")
+    _scan_forbidden(record)
+    if set(record) != ALLOWED_RECORD_KEYS:
+        raise Refusal("CORRUPT")
+    cond = check_condition(record["condition"])
+    if record["terminal"] not in TERMINALS:
+        raise Refusal("CORRUPT")
+    events = normalize(record["events"])
+    terminal = record["terminal"]
+    if terminal == "EMPTY" and events:
+        raise Refusal("CORRUPT")
+    if not events and terminal != "EMPTY":
+        raise Refusal("CORRUPT")
+    comp = completion(events)
+    if terminal == "COMPLETE" and (comp["state"] != "COMPLETE" or comp["timeout"]):
+        raise Refusal("CORRUPT")
+    if terminal == "TIMEOUT" and not comp["timeout"]:
+        raise Refusal("CORRUPT")
+    return {"condition": cond, "events": events, "terminal": terminal, "completion": comp}
+
+
+def _signatures(events: list[dict]) -> list[tuple[int, str]]:
+    return [(e["slot"], e["kind"]) for e in events]
+
+
+def _align(base: list[dict], obs: list[dict]) -> list[dict]:
+    """Minimal edit script between signature sequences. Non-canonical under repeats."""
+    a = _signatures(base)
+    b = _signatures(obs)
+    # Block-move fast path: strip the common prefix/suffix; when the two
+    # remaining middles hold the same multiset of signatures (a pure reorder
+    # of a small block), report one ORDER_SWAP instead of positional
+    # MISSING/EXTRA pairs. Larger or partial reorderings stay explicit.
+    prefix = 0
+    while (prefix < len(a) and prefix < len(b) and a[prefix] == b[prefix]):
+        prefix += 1
+    suffix = 0
+    while (suffix < len(a) - prefix and suffix < len(b) - prefix
+           and a[len(a) - 1 - suffix] == b[len(b) - 1 - suffix]):
+        suffix += 1
+    mid_a = a[prefix:len(a) - suffix] if suffix else a[prefix:]
+    mid_b = b[prefix:len(b) - suffix] if suffix else b[prefix:]
+    if mid_a and mid_b and sorted(mid_a) == sorted(mid_b) and len(mid_a) + len(mid_b) <= 8:
+        base_mid = base[prefix:len(base) - suffix] if suffix else base[prefix:]
+        obs_mid = obs[prefix:len(obs) - suffix] if suffix else obs[prefix:]
+        return [{"class": "ORDER_SWAP",
+                 "seqs_base": [e["seq"] for e in base_mid],
+                 "seqs_obs": [e["seq"] for e in obs_mid],
+                 "slots": sorted({e["slot"] for e in base_mid} | {e["slot"] for e in obs_mid})}]
+    matcher = difflib.SequenceMatcher(None, a, b, autojunk=False)
     diffs: list[dict] = []
-    i = j = 0
-    while i < len(base) and j < len(obs):
-        b, o = base[i], obs[j]
-        if b["slot"] == o["slot"] and b["kind"] == o["kind"]:
-            i += 1
-            j += 1
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
             continue
-        # Adjacent transposition lookahead: ORDER_SWAP, not two independent diffs.
-        if (i + 1 < len(base) and j + 1 < len(obs)
-                and base[i + 1]["slot"] == o["slot"] and base[i + 1]["kind"] == o["kind"]
-                and obs[j + 1]["slot"] == b["slot"] and obs[j + 1]["kind"] == b["kind"]):
-            diffs.append({"class": "ORDER_SWAP", "seq_base": b["seq"], "seq_obs": o["seq"],
-                          "slots": sorted([b["slot"], o["slot"]])})
-            i += 2
-            j += 2
-            continue
-        if b["seq"] == o["seq"] and b["kind"] == o["kind"]:
-            diffs.append({"class": "SLOT_MISMATCH", "seq": b["seq"],
-                          "slot_base": b["slot"], "slot_obs": o["slot"]})
-            i += 1
-            j += 1
-            continue
-        # Length-driven alignment: skip the side that is ahead.
-        if len(base) - i > len(obs) - j:
-            diffs.append({"class": "MISSING_EVENT", "seq_base": b["seq"],
-                          "slot": b["slot"], "kind": b["kind"]})
-            i += 1
-        else:
-            diffs.append({"class": "EXTRA_EVENT", "seq_obs": o["seq"],
-                          "slot": o["slot"], "kind": o["kind"]})
-            j += 1
-    while i < len(base):
-        diffs.append({"class": "MISSING_EVENT", "seq_base": base[i]["seq"],
-                      "slot": base[i]["slot"], "kind": base[i]["kind"]})
-        i += 1
-    while j < len(obs):
-        diffs.append({"class": "EXTRA_EVENT", "seq_obs": obs[j]["seq"],
-                      "slot": obs[j]["slot"], "kind": obs[j]["kind"]})
-        j += 1
-    if base_desc["incomplete_slots"] != obs_desc["incomplete_slots"]:
-        diffs.append({"class": "INCOMPLETE_CALL",
-                      "slots_base": base_desc["incomplete_slots"],
-                      "slots_obs": obs_desc["incomplete_slots"]})
-    if base_desc["irq"] != obs_desc["irq"]:
-        diffs.append({"class": "IRQ_INTERLEAVE",
-                      "irq_base": base_desc["irq"], "irq_obs": obs_desc["irq"]})
-    if base_desc["max_depth"] != obs_desc["max_depth"]:
-        diffs.append({"class": "NEST", "depth_base": base_desc["max_depth"],
-                      "depth_obs": obs_desc["max_depth"]})
-    if base_desc["timeout"] or obs_desc["timeout"]:
-        diffs.append({"class": "TIMEOUT", "timeout_base": base_desc["timeout"],
-                      "timeout_obs": obs_desc["timeout"]})
-        # A run that ended in timeout is never a successful match, even when
-        # both sides timed out identically: the paths agree only in failing
-        # to complete. Diagnostics remain available in diffs/base/obs.
+        if tag == "delete":
+            for k in range(i1, i2):
+                diffs.append({"class": "MISSING_EVENT", "seq_base": base[k]["seq"],
+                              "slot": base[k]["slot"], "kind": base[k]["kind"]})
+        elif tag == "insert":
+            for k in range(j1, j2):
+                diffs.append({"class": "EXTRA_EVENT", "seq_obs": obs[k]["seq"],
+                              "slot": obs[k]["slot"], "kind": obs[k]["kind"]})
+        else:  # replace
+            n = min(i2 - i1, j2 - j1)
+            for t in range(n):
+                be, oe = base[i1 + t], obs[j1 + t]
+                if be["kind"] == oe["kind"]:
+                    diffs.append({"class": "SLOT_MISMATCH", "seq_base": be["seq"],
+                                  "seq_obs": oe["seq"], "kind": be["kind"],
+                                  "slot_base": be["slot"], "slot_obs": oe["slot"]})
+                else:
+                    diffs.append({"class": "MISSING_EVENT", "seq_base": be["seq"],
+                                  "slot": be["slot"], "kind": be["kind"]})
+                    diffs.append({"class": "EXTRA_EVENT", "seq_obs": oe["seq"],
+                                  "slot": oe["slot"], "kind": oe["kind"]})
+            for k in range(i1 + n, i2):
+                diffs.append({"class": "MISSING_EVENT", "seq_base": base[k]["seq"],
+                              "slot": base[k]["slot"], "kind": base[k]["kind"]})
+            for k in range(j1 + n, j2):
+                diffs.append({"class": "EXTRA_EVENT", "seq_obs": obs[k]["seq"],
+                              "slot": obs[k]["slot"], "kind": obs[k]["kind"]})
+    # Pure repetition-count difference of one signature gets a summary.
+    if diffs and all(d["class"] in ("MISSING_EVENT", "EXTRA_EVENT") for d in diffs):
+        sigs = {(d["slot"], d["kind"]) for d in diffs}
+        if len(sigs) == 1:
+            slot, kind = next(iter(sigs))
+            missing = sum(1 for d in diffs if d["class"] == "MISSING_EVENT")
+            extra = sum(1 for d in diffs if d["class"] == "EXTRA_EVENT")
+            diffs.append({"class": "REPEAT_COUNT", "slot": slot, "kind": kind,
+                          "missing": missing, "extra": extra})
+    return diffs
+
+
+def _public_completion(comp: dict) -> dict:
+    return {
+        "state": comp["state"],
+        "open": comp["open"],
+        "orphan_seqs": comp["orphan_seqs"],
+        "crossed_seqs": comp["crossed_seqs"],
+        "max_depth": comp["max_depth"],
+        "irq": comp["irq"],
+        "timeout": comp["timeout"],
+        "events": comp["events"],
+    }
+
+
+def _terminal_verdict(term_a: str, term_b: str) -> str | None:
+    """Non-COMPLETE terminal verdict by precedence. None when both COMPLETE."""
+    order = ["EMPTY", "TIMEOUT", "BUDGET", "PARTIAL", "ANOMALY"]
+    states = set()
+    for term in (term_a, term_b):
+        if term == "EMPTY":
+            states.add("EMPTY")
+        elif term == "TIMEOUT":
+            states.add("TIMEOUT")
+        elif term == "BUDGET":
+            states.add("BUDGET")
+        elif term == "TRUNCATED":
+            states.add("PARTIAL")
+    for state in order:
+        if state in states:
+            return state
+    return None
+
+
+def compare(base_record, obs_record, mode: str = "SAME_BIOS_REPRODUCIBILITY") -> dict:
+    """Compare two validated run records. Never reports success for partial runs."""
+    base = validate_record(base_record)
+    obs = validate_record(obs_record)
+    check_mode(base["condition"], obs["condition"], mode)
+    result_base = {"terminal": base["terminal"], "completion": _public_completion(base["completion"])}
+    result_obs = {"terminal": obs["terminal"], "completion": _public_completion(obs["completion"])}
+    # Completion anomalies are never success, even under a COMPLETE terminal
+    # (such a record would already have been refused as contradictory, so any
+    # anomaly here rides on a non-COMPLETE terminal).
+    anomaly = (base["completion"]["state"] in ("ORPHAN_RETURN", "CROSSED_RETURN")
+               or obs["completion"]["state"] in ("ORPHAN_RETURN", "CROSSED_RETURN"))
+    non_complete_completion = (base["completion"]["state"] != "COMPLETE"
+                                or obs["completion"]["state"] != "COMPLETE")
+    term_verdict = _terminal_verdict(base["terminal"], obs["terminal"])
+    if base["terminal"] != "COMPLETE" or obs["terminal"] != "COMPLETE":
+        verdict = "ANOMALY" if anomaly else (term_verdict or "PARTIAL")
+        if non_complete_completion and base["completion"]["state"] == "INCOMPLETE":
+            pass
+        diffs = _align(base["events"], obs["events"])
+        if non_complete_completion or verdict in ("TIMEOUT", "BUDGET"):
+            summary = [d for d in diffs if d["class"] in
+                       ("TIMEOUT", "INCOMPLETE_CALL", "ORPHAN_RETURN", "CROSSED_RETURN")]
+            diffs = summary + [d for d in diffs if d not in summary]
+            if base["completion"]["state"] == "INCOMPLETE" or obs["completion"]["state"] == "INCOMPLETE":
+                diffs.append({"class": "INCOMPLETE_CALL",
+                              "open_base": base["completion"]["open"],
+                              "open_obs": obs["completion"]["open"]})
+            if "ORPHAN_RETURN" in (base["completion"]["state"], obs["completion"]["state"]):
+                diffs.append({"class": "ORPHAN_RETURN",
+                              "seqs_base": base["completion"]["orphan_seqs"],
+                              "seqs_obs": obs["completion"]["orphan_seqs"]})
+            if "CROSSED_RETURN" in (base["completion"]["state"], obs["completion"]["state"]):
+                diffs.append({"class": "CROSSED_RETURN",
+                              "seqs_base": base["completion"]["crossed_seqs"],
+                              "seqs_obs": obs["completion"]["crossed_seqs"]})
+            if base["completion"]["timeout"] or obs["completion"]["timeout"]:
+                diffs.append({"class": "TIMEOUT",
+                              "timeout_base": base["completion"]["timeout"],
+                              "timeout_obs": obs["completion"]["timeout"]})
         return {
-            "verdict": "TIMEOUT",
+            "verdict": verdict,
+            "mode": mode,
+            "scope": SCOPE_NOTE,
+            "alignment": "minimal-edit-script (non-canonical under repeats)",
             "first_divergence": diffs[0] if diffs else None,
             "diffs": diffs,
-            "base": _public_desc(base_desc),
-            "obs": _public_desc(obs_desc),
+            "base": result_base,
+            "obs": result_obs,
         }
-    first = diffs[0] if diffs else None
+    if anomaly:  # Unreachable for valid records; kept fail-closed.
+        raise Refusal("CORRUPT")
+    diffs = _align(base["events"], obs["events"])
+    if base["completion"]["irq"] != obs["completion"]["irq"]:
+        diffs.append({"class": "IRQ_INTERLEAVE",
+                      "irq_base": base["completion"]["irq"],
+                      "irq_obs": obs["completion"]["irq"]})
+    if base["completion"]["max_depth"] != obs["completion"]["max_depth"]:
+        diffs.append({"class": "NEST", "depth_base": base["completion"]["max_depth"],
+                      "depth_obs": obs["completion"]["max_depth"]})
     return {
         "verdict": "MATCH" if not diffs else "DIFFER",
-        "first_divergence": first,
+        "mode": mode,
+        "scope": SCOPE_NOTE,
+        "alignment": "minimal-edit-script (non-canonical under repeats)",
+        "first_divergence": diffs[0] if diffs else None,
         "diffs": diffs,
-        "base": _public_desc(base_desc),
-        "obs": _public_desc(obs_desc),
+        "base": result_base,
+        "obs": result_obs,
     }
 
 
-def _public_desc(desc: dict) -> dict:
-    return {
-        "events": desc["events"],
-        "max_depth": desc["max_depth"],
-        "incomplete_slots": desc["incomplete_slots"],
-        "irq": desc["irq"],
-        "timeout": desc["timeout"],
-        "counts": desc["counts"],
-    }
-
-
-def reproducibility(runs: list, cond) -> dict:
-    """Compare >=2 runs under one condition. STABLE needs full MATCH, never EMPTY-as-pass."""
-    if not isinstance(runs, list) or len(runs) < 2:
-        raise Refusal("CORRUPT", "reproducibility needs >= 2 runs")
-    normalized = [normalize(r) for r in runs]
-    if any(len(r) == 0 for r in normalized):
-        return {"verdict": "EMPTY", "stable_prefix": 0, "flaky_seqs": [], "runs": len(runs)}
-    reference = runs[0]
+def reproducibility(records: list, mode: str = "SAME_BIOS_REPRODUCIBILITY") -> dict:
+    """>=2 runs of one BIOS build. STABLE needs every terminal COMPLETE,
+    every completion clean, and every pairwise path comparison MATCH."""
+    if mode != "SAME_BIOS_REPRODUCIBILITY":
+        raise Refusal("CORRUPT")
+    if not isinstance(records, list) or len(records) < 2:
+        raise Refusal("CORRUPT")
+    validated = [validate_record(r) for r in records]
+    reference_cond = validated[0]["condition"]
+    for other in validated[1:]:
+        if other["condition"] != reference_cond:
+            raise Refusal("CONDITION_MISMATCH")
+    terminals = {v["terminal"] for v in validated}
+    if terminals != {"COMPLETE"}:
+        return {"verdict": _terminal_verdict_all(terminals), "mode": mode,
+                "stable_prefix": _common_prefix(validated),
+                "flaky_seqs": [], "runs": len(records)}
+    completions = {v["completion"]["state"] for v in validated}
+    if completions != {"COMPLETE"}:
+        worst = "ANOMALY" if completions & {"ORPHAN_RETURN", "CROSSED_RETURN"} else "PARTIAL"
+        return {"verdict": worst, "mode": mode,
+                "stable_prefix": _common_prefix(validated),
+                "flaky_seqs": [], "runs": len(records)}
     flaky: set[int] = set()
-    for other in runs[1:]:
-        result = compare(reference, other, cond, cond)
-        for d in result["diffs"]:
-            for key in ("seq", "seq_base", "seq_obs"):
-                if key in d:
-                    flaky.add(d[key])
-    # Stable prefix: longest leading run of seqs with no flakiness.
-    prefix = 0
-    while prefix < min(len(r) for r in normalized) and prefix not in flaky:
-        same = all(r[prefix]["slot"] == normalized[0][prefix]["slot"]
-                   and r[prefix]["kind"] == normalized[0][prefix]["kind"] for r in normalized)
-        if not same:
-            flaky.add(prefix)
-            break
-        prefix += 1
+    reference = records[0]
+    for other in records[1:]:
+        result = compare(reference, other, mode)
+        if result["verdict"] != "MATCH":
+            for d in result["diffs"]:
+                for key in ("seq_base", "seq_obs", "seq"):
+                    if key in d:
+                        flaky.add(d[key])
+                for key in ("seqs_base", "seqs_obs"):
+                    if key in d:
+                        flaky.update(d[key])
     return {
         "verdict": "STABLE" if not flaky else "FLAKY",
-        "stable_prefix": prefix,
+        "mode": mode,
+        "stable_prefix": _common_prefix(validated) if flaky else len(validated[0]["events"]),
         "flaky_seqs": sorted(flaky),
-        "runs": len(runs),
+        "runs": len(records),
     }
 
 
-def aggregate(runs_by_section: dict[str, list]) -> dict:
-    """Per-section counts, first-appearance section, frequency. Input: {section: [events]}."""
+def _terminal_verdict_all(terminals: set) -> str:
+    for state in ("EMPTY", "TIMEOUT", "BUDGET", "PARTIAL", "ANOMALY"):
+        if state == "PARTIAL" and "TRUNCATED" in terminals:
+            return "PARTIAL"
+        if state in terminals:
+            return state
+    return "PARTIAL"
+
+
+def _common_prefix(validated: list) -> int:
+    sigs = [_signatures(v["events"]) for v in validated]
+    prefix = 0
+    for group in zip(*sigs):
+        if all(g == group[0] for g in group):
+            prefix += 1
+        else:
+            break
+    return prefix
+
+
+def aggregate(runs_by_section: dict) -> dict:
+    """Per-section state and slot counts. Input: {section: record}.
+
+    Sections absent from the mapping are UNOBSERVED. Present sections are
+    classified EMPTY/TIMEOUT/BUDGET/PARTIAL/ANOMALY/COMPLETE from the
+    record's terminal and completion; counts are reported per section state
+    so partial or failed observations never masquerade as normal findings.
+    """
     if not isinstance(runs_by_section, dict) or not runs_by_section:
-        raise Refusal("CORRUPT", "aggregate needs a non-empty {section: events} mapping")
-    for section in runs_by_section:
-        if section not in SECTIONS:
-            raise Refusal("CORRUPT", f"unknown section {section!r}")
+        raise Refusal("CORRUPT")
     table: dict[int, dict] = {}
-    for section in SECTIONS:
-        events = normalize(runs_by_section.get(section, []))
+    section_states: dict[str, dict] = {}
+    for section, record in runs_by_section.items():
+        if section not in SECTIONS:
+            raise Refusal("CORRUPT")
+        valid = validate_record(record)
+        if valid["condition"]["section"] != section:
+            raise Refusal("CORRUPT")
+        state = valid["terminal"]
+        if state == "COMPLETE":
+            state = "COMPLETE" if valid["completion"]["state"] == "COMPLETE" else "ANOMALY"
+        elif state == "TRUNCATED":
+            state = "PARTIAL"
+        section_states[section] = {
+            "terminal": valid["terminal"],
+            "completion": valid["completion"]["state"],
+            "state": state,
+            "events": valid["completion"]["events"],
+        }
         seen: dict[int, int] = {}
-        for ev in events:
-            if ev["kind"] == "entry":
+        for ev in valid["events"]:
+            if ev["kind"] in ("entry", "tailcall"):
                 seen[ev["slot"]] = seen.get(ev["slot"], 0) + 1
         for slot, count in seen.items():
-            row = table.setdefault(slot, {"slot": slot, "sections": [], "calls": 0})
+            row = table.setdefault(slot, {"slot": slot, "sections": [], "calls": 0, "by_state": {}})
             row["sections"].append(section)
             row["calls"] += count
-    return {"slots": [table[s] for s in sorted(table)], "sections": [s for s in SECTIONS if s in runs_by_section]}
+            row["by_state"][state] = row["by_state"].get(state, 0) + count
+    return {
+        "slots": [table[s] for s in sorted(table)],
+        "section_states": {s: section_states[s] for s in SECTIONS if s in section_states},
+        "unobserved_sections": [s for s in SECTIONS if s not in section_states],
+    }
 
 
 def main(argv=None) -> int:
     import argparse
-    parser = argparse.ArgumentParser(description="Compare two structural API-event logs (synthetic only).")
+    parser = argparse.ArgumentParser(description="Compare two structural API-event records (synthetic only).")
     parser.add_argument("--base", required=True)
     parser.add_argument("--obs", required=True)
     parser.add_argument("--out", required=True)
+    parser.add_argument("--mode", default="SAME_BIOS_REPRODUCIBILITY",
+                        choices=list(MODES))
     args = parser.parse_args(argv)
     out_path = Path(args.out)
     try:
-        base_doc = json.loads(Path(args.base).read_text(encoding="utf-8"))
-        obs_doc = json.loads(Path(args.obs).read_text(encoding="utf-8"))
-        result = compare(base_doc["events"], obs_doc["events"],
-                         base_doc["condition"], obs_doc["condition"])
+        try:
+            base_doc = json.loads(Path(args.base).read_text(encoding="utf-8"))
+            obs_doc = json.loads(Path(args.obs).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise Refusal("CORRUPT")
+        result = compare(base_doc, obs_doc, args.mode)
     except Refusal as exc:
-        sys.stderr.write(f"REFUSED {exc.verdict}: {exc.detail}\n")
+        # Fixed diagnostic only: never echo input details, paths, or tracebacks.
+        sys.stderr.write(f"REFUSED {exc.verdict}\n")
         return 2
-    except (KeyError, json.JSONDecodeError, OSError) as exc:
-        sys.stderr.write(f"REFUSED CORRUPT: {exc}\n")
+    except Exception:
+        sys.stderr.write("REFUSED CORRUPT\n")
         return 2
     # Output is written only on success: a refusal never creates or updates the file.
-    out_path.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
+    # A write failure is also fail-closed with the same fixed diagnostic.
+    try:
+        out_path.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
+    except OSError:
+        sys.stderr.write("REFUSED CORRUPT\n")
+        return 2
     sys.stdout.write(result["verdict"] + "\n")
     return 0
 
