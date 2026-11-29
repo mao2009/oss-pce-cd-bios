@@ -256,6 +256,19 @@ class HostIsolationTests(unittest.TestCase):
                     # default-pattern discover over tests/host.
                     sharding = (ROOT / "tools/ci_sharding.py").read_text(encoding="utf-8")
                     self.assertIn('loader.discover("tests/host")', sharding)
+                    # Gate stability: run-host records a start/end gate on
+                    # the DEV ROM file while host tests self-provision it
+                    # mid-suite when absent. The job must pre-build dev-rom
+                    # so the gate is deterministically present throughout
+                    # (previously the unrecorded first `make test` execution
+                    # absorbed that side effect). No core is executed.
+                    host_block = re.search(
+                        r"(?m)^  host-tests:\n(?:    [^\n]*\n|      [^\n]*\n|        [^\n]*\n)*",
+                        text).group(0)
+                    self.assertIn("run: make dev-rom", host_block)
+                    self.assertLess(host_block.index("run: make dev-rom"),
+                                    host_block.index("ci_sharding.py run-host"),
+                                    f"{workflow}: dev-rom must build before run-host")
                 if workflow == ".github/workflows/nightly.yml":
                     self.assertRegex(text, r"run: make test-real-core\n")
                     step = real_core_step(text)

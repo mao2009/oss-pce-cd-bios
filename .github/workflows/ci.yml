@@ -102,6 +102,15 @@ jobs:
         run: make setup
       - name: Build original HuCARD fixture
         run: make build
+      - name: Build DEV ROM fixture (gate stability, no core run)
+        # run-host records a start/end gate on the DEV ROM file: host tests
+        # skip when it is absent (allowlisted) and self-provision it when
+        # present tests need it. Without this step the gate flips mid-suite
+        # (absent at start, built mid-run) and the aggregate fail-closes.
+        # `make test` used to absorb that side effect in its unrecorded
+        # first execution; this explicit ~1s build is its load-bearing
+        # remainder. It builds only: no Geargrafx core is executed here.
+        run: make dev-rom
       - name: Host suite with evidence (fail-closed; single execution)
         # `make test` used to run this same suite a second time
         # (Issue #895: identical discover scope, identical fail-closed
