@@ -110,6 +110,21 @@ class ExecuteTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(len(results["commands"]), 2)
 
+    def test_progress_is_logged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plan_path = Path(tmp) / "plan.json"
+            out_path = Path(tmp) / "results.json"
+            plan_path.write_text(json.dumps(
+                {"level": "L0", "commands": [{"argv": ["true"]}]}),
+                encoding="utf-8")
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                code = exe.execute(str(plan_path), str(out_path),
+                                   require_cc65=False)
+            self.assertEqual(code, 0)
+            self.assertIn("+ true", buf.getvalue())
+            self.assertIn("= exit 0", buf.getvalue())
+
     def test_failure_stops_at_first(self):
         code, results = self._run_plan(
             {"level": "L0",

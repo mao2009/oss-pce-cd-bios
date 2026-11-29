@@ -77,9 +77,12 @@ def execute(plan_path, results_path, require_cc65=True):
         if require_cc65:
             env["OSS_PCE_REQUIRE_CC65"] = "1"
         try:
+            print(f"+ {' '.join(argv)}", flush=True)
             proc = subprocess.run(argv, env=env, capture_output=True,
                                   text=True, timeout=3600)
             note = (proc.stdout + proc.stderr)[-500:]
+            print(f"= exit {proc.returncode} "
+                  f"({' '.join(argv)})", flush=True)
             results["commands"].append({"argv": argv,
                                        "exit_code": proc.returncode,
                                        "note": note})
