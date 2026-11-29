@@ -6,6 +6,12 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  # B2: PR runs share one group per workflow+PR (old HEAD cancels only its
+  # own superseded run); non-PR runs (push, dispatch) each carry their own
+  # run_id so main and manual runs never replace each other.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   scope:
     # No PR code or toolchain is executed here. Any ambiguity selects full CI.

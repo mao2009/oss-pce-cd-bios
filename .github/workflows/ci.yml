@@ -8,6 +8,16 @@ permissions:
   contents: read
   issues: read
   pull-requests: read
+concurrency:
+  # B2: PR runs share one group per workflow+PR, so a newer HEAD cancels
+  # only its own superseded PR run. Every non-PR run (push to main,
+  # workflow_dispatch) carries its own run_id, so main and manual runs
+  # never share a group and a pending run is never replaced by another.
+  # cancel-in-progress is true only for pull_request: a queued main or
+  # manual run never cancels a running one, and a cancelled old HEAD never
+  # reports SUCCESS (every Required check asserts result == success).
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   scope:
     # No PR code or toolchain is executed here. Any ambiguity selects full CI.
@@ -51,12 +61,55 @@ jobs:
         run: |
           GH_TOKEN="${{ github.token }}" python3 tools/provenance_guard.py
           python3 -m unittest discover -s tests/host -p 'test_provenance_guard.py' -v
+  planner:
+    # Advisory only (Issue #895): runs the shadow staging selector and
+    # publishes its plan for this HEAD. It never gates, skips, or selects
+    # jobs: every worker below still runs unconditionally and verify-full
+    # never needs this job. continue-on-error keeps advisory noise (never a
+    # gate result) from failing the run. needs [scope, provenance] keeps
+    # the pre-execution boundary: the planner runs PR code, so it runs only
+    # after the changed-content provenance guard succeeds (no gate may
+    # depend on the planner in return).
+    needs: [scope, provenance]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Staging plan (shadow, advisory only; full CI still runs)
+        # No upload: the artifact guard requires every intermediate upload
+        # to have a downloading consumer job, and no gate may consume an
+        # advisory plan. The plan stays visible in the per-run job summary.
+        # B1: plan.json lives in RUNNER_TEMP (outside the repo). Redirecting
+        # into the repo root would create an untracked input that the
+        # selector itself classifies as untracked -> L3 self-pollution.
+        # BASE is the PR event's fixed base SHA (immune to origin/main
+        # movement); push/dispatch have no fixed target, so origin/main is
+        # used and the selector falls closed to L3 on an empty set.
+        # Checkout is the default merge commit on pull_request; the selector
+        # compares via merge-base, so branch-head and merge-commit checkouts
+        # classify identically.
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            PLAN_BASE="${{ github.event.pull_request.base.sha }}"
+          else
+            PLAN_BASE="origin/main"
+          fi
+          python3 tools/test_staging_select.py --repo . --base "$PLAN_BASE" --json > "$RUNNER_TEMP/plan.json"
+          python3 -c "import json; d=json.load(open('$RUNNER_TEMP/plan.json')); f=d.get('fingerprint',{}); print('staging level: '+str(d.get('level'))+' fallback: '+str(d.get('fallback_reason'))+' head: '+str(f.get('head'))+' base: '+str(f.get('base')))" >> "$GITHUB_STEP_SUMMARY"
   # Sharded verification (Issue #846): the same tests as the former serial
   # verify-full, distributed over parallel jobs and re-aggregated fail-closed
-  # below. Every new job runs pinned setup/build, records evidence to
+  # below. Every new worker job runs pinned setup/build, records evidence to
   # intermediate/shard-<id>/, and uploads it as intermediate-shard-<id>-*.
   # The `verify` / `guard-verify` Required Check names and the intermediate
-  # handoff shape are unchanged.
+  # handoff shape are unchanged. The `planner` job above is advisory only
+  # and is not a worker: it follows the provenance gate but no gate follows
+  # it.
   host-tests:
     needs: [scope, provenance]
     runs-on: ubuntu-24.04
@@ -72,9 +125,20 @@ jobs:
         run: make setup
       - name: Build original HuCARD fixture
         run: make build
-      - name: Host tests (no Geargrafx needed)
-        run: make test
-      - name: Record host evidence (shard manifest match, fail-closed)
+      - name: Build DEV ROM fixture (gate stability, no core run)
+        # run-host records a start/end gate on the DEV ROM file: host tests
+        # skip when it is absent (allowlisted) and self-provision it when
+        # present tests need it. Without this step the gate flips mid-suite
+        # (absent at start, built mid-run) and the aggregate fail-closes.
+        # `make test` used to absorb that side effect in its unrecorded
+        # first execution; this explicit ~1s build is its load-bearing
+        # remainder. It builds only: no Geargrafx core is executed here.
+        run: make dev-rom
+      - name: Host suite with evidence (fail-closed; single execution)
+        # `make test` used to run this same suite a second time
+        # (Issue #895: identical discover scope, identical fail-closed
+        # cc65 gate, no evidence). run-host below is the only execution:
+        # same test IDs, exit 1 on failure, manifest-checked by aggregate.
         run: python3 tools/ci_sharding.py run-host --evidence-out intermediate/shard-host/evidence.json
       - name: Upload host shard evidence (intermediate)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -296,6 +360,21 @@ jobs:
           path: .intake-shard-rc-3
       - name: Aggregate shard evidence (manifest match, fail-closed)
         run: python3 tools/ci_sharding.py aggregate --evidence .intake-shard-host/evidence.json .intake-shard-direct/evidence.json .intake-shard-static/evidence.json .intake-shard-rc-0/evidence.json .intake-shard-rc-1/evidence.json .intake-shard-rc-2/evidence.json .intake-shard-rc-3/evidence.json --smoke-evidence .intake-shard-direct/geargrafx-evidence.json --smoke-rom build/debug/smoke-test-not-bios.pce --static-rom build/debug/smoke-test-not-bios.pce
+      - name: CI timing report (measurement only; never gates)
+        # Best-effort measurement (#853/#855): the reporter exits 0 with
+        # loud MISSING rows when evidence is absent, so data problems never
+        # RED verify-full. Infra problems (unwritable --out or summary
+        # redirect) are isolated by the trailing `||` on the measurement
+        # command only: GitHub logs a ::warning:: annotation and the job
+        # proceeds to the mandatory ROM, manifest, and handoff verification
+        # below. No step-level error-ignoring flag is used here: the
+        # reproducibility-before-handoff contract
+        # (test_rom_provenance...test_ci_runs_reproducibility_before_handoff)
+        # forbids it between static-release and the handoff, and the
+        # aggregate, ROM, and manifest steps still fail closed.
+        # Runner queue/wait time is not in the evidence and is not claimed.
+        run: |
+          python3 tools/ci_perf_report.py .intake-shard-host/evidence.json .intake-shard-direct/evidence.json .intake-shard-static/evidence.json .intake-shard-rc-0/evidence.json .intake-shard-rc-1/evidence.json .intake-shard-rc-2/evidence.json .intake-shard-rc-3/evidence.json --out "$RUNNER_TEMP/timings.json" >> "$GITHUB_STEP_SUMMARY" || echo "::warning::CI timing report failed; continuing without measurements (measurement gap)"
       - name: Verify the exact handoff ROM and manifest (release/provenance parity)
         run: |
           python3 tools/build.py --verify build/debug/smoke-test-not-bios.pce
