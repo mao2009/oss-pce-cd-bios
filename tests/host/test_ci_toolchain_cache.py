@@ -1,15 +1,30 @@
-"""Toolchain cache wiring contract (Issue #849, Agent C2).
+"""Toolchain input-cache wiring contract (Issue #849, Agent C2).
 
 Every job that builds the pinned toolchain from source (`make setup`)
-must restore the exact-match cache first and resolve tools from the
-cached directory. The cache key binds OS plus every input that changes
-the toolchain bytes (pins, setup code, environment code), so a pin or
-code change misses safely and rebuilds from source. No guard job may
-gain a cache step (trusted boundary), and the cache pin is a full SHA.
+restores the input cache first and then builds. The cache holds ONLY the
+SHA256-verified source archives (`*.tar.gz` inputs to tools/setup.py):
+tools/setup.py still verifies each archive checksum and rebuilds every
+worker's toolchain from source, so a cache hit never skips verification
+and never reuses another worker's generated binaries, objects, or shared
+libraries. The cache key binds OS plus every input that changes the
+toolchain bytes (pins, setup code, environment code) under an exact-match
+key (no restore-keys), so a pin or code change misses safely and rebuilds
+from source. No guard job may gain a cache step (trusted boundary), and
+the cache pin is a full SHA.
+
+All checks decode the workflow YAML structurally (a step with both `uses:`
+and `run:` is invisible to text search but invalid to Actions), and the
+mutation tests prove the checkers RED on a merged uses/run step and on a
+tampered product-style cache path.
 """
-import re
-import unittest
+import copy
 from pathlib import Path
+import unittest
+
+try:
+    import yaml
+except ImportError as error:  # host-test dependency: these checks cannot run without it
+    raise ImportError("PyYAML is required for this host test: pip install pyyaml") from error
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = [
@@ -25,70 +40,265 @@ KEY_INPUTS = ("tools/dependencies.json", "tools/setup.py",
 GUARD_JOBS = {"guard-verify", "guard-bios-dev", "guard-core-harness",
               "guard-bcdbin-core", "verify", "bios-dev", "scope",
               "provenance", "planner"}
+INPUT_ARCHIVE_GLOBS = ("cc65-*.tar.gz", "geargrafx-*.tar.gz",
+                       "actionlint-*.tar.gz")
+
+# Every job that runs `make setup` must carry exactly one input-cache step.
+EXPECTED_CACHE_JOBS = {
+    ".github/workflows/ci.yml": {
+        "host-tests", "integration-direct", "real-core-shard-0",
+        "real-core-shard-1", "real-core-shard-2", "real-core-shard-3",
+        "static-release", "verify-full",
+    },
+    ".github/workflows/api-source.yml": {"bios-dev-full"},
+    ".github/workflows/core-harness.yml": {
+        "core-harness", "dev-boot-internal-integration",
+        "experimental-bios-boot-integration", "dev-ipl-boot-integration",
+        "ipl-loader-integration", "dev-bios-ipl-loader-integration",
+        "synthetic-track-select-integration",
+    },
+    ".github/workflows/core-bcdbin.yml": {"bcdbin-core"},
+}
 
 
-def _jobs(workflow_path):
-    text = (ROOT / workflow_path).read_text(encoding="utf-8")
-    names = re.findall(r"(?m)^  ([A-Za-z0-9_-]+):$", text)
-    blocks = {}
-    for i, name in enumerate(names):
-        start = text.index(f"  {name}:")
-        rest = [m.start() for m in
-                re.finditer(r"(?m)^  [A-Za-z0-9_-]+:$", text)
-                if m.start() > start]
-        blocks[name] = text[start:(rest[0] if rest else len(text))]
-    return blocks
+def load_workflow(workflow):
+    with open(ROOT / workflow, encoding="utf-8") as handle:
+        return yaml.safe_load(handle)
 
 
-class ToolchainCacheTests(unittest.TestCase):
-    def test_every_setup_job_restores_cache_first(self):
+def steps_of(doc, job):
+    return doc["jobs"][job].get("steps") or []
+
+
+def cache_steps(doc, job):
+    return [step for step in steps_of(doc, job)
+            if CACHE_PIN in str(step.get("uses", ""))]
+
+
+def check_step_exclusivity(doc, workflow="<doc>"):
+    """No step may mix `uses:` and `run:` (Actions runs at most one)."""
+    offenders = [f"{job}/{step.get('name', '?')}"
+                 for job in doc["jobs"]
+                 for step in steps_of(doc, job)
+                 if "uses" in step and "run" in step]
+    if offenders:
+        raise AssertionError(
+            f"{workflow}: steps mix uses and run: {sorted(offenders)}")
+
+
+def check_prepare_bodies(doc, workflow="<doc>"):
+    """Prepare steps keep their original build body (`run:`, never `uses:`)."""
+    offenders = [f"{job}/{step.get('name', '?')}"
+                 for job in doc["jobs"]
+                 for step in steps_of(doc, job)
+                 if str(step.get("name", "")).startswith("Prepare")
+                 and ("uses" in step or "run" not in step)]
+    if offenders:
+        raise AssertionError(
+            f"{workflow}: emptied or action-mixed Prepare step: "
+            f"{sorted(offenders)}")
+
+
+def check_input_only_cache(step, workflow="<doc>", job="<job>"):
+    """The cache step restores only SHA256-verified source archives."""
+    where = f"{workflow}/{job}"
+    if "run" in step:
+        raise AssertionError(f"{where}: cache step must not carry run:")
+    with_block = step.get("with", {})
+    paths = [line.strip() for line in
+             str(with_block.get("path", "")).splitlines()
+             if line.strip() and not line.strip().startswith("#")]
+    if not paths:
+        raise AssertionError(f"{where}: cache step has no path:")
+    for path in paths:
+        if not path.endswith(".tar.gz"):
+            raise AssertionError(
+                f"{where}: cache path restores generated products, "
+                f"inputs only (*.tar.gz): {path!r}")
+        for glob in INPUT_ARCHIVE_GLOBS:
+            if path.endswith("/" + glob):
+                break
+        else:
+            raise AssertionError(
+                f"{where}: unexpected cache path (not a pinned source "
+                f"archive): {path!r}")
+    key = str(with_block.get("key", ""))
+    if "runner.os" not in key:
+        raise AssertionError(f"{where}: cache key must bind runner.os")
+    for needle in KEY_INPUTS:
+        if needle not in key:
+            raise AssertionError(
+                f"{where}: cache key must hash {needle}")
+    if "hashFiles(" not in key:
+        raise AssertionError(f"{where}: cache key must use hashFiles()")
+    if "restore-keys" in with_block:
+        raise AssertionError(
+            f"{where}: restore-keys forbidden (exact match only; a stale "
+            f"tree must never satisfy)")
+    condition = str(step.get("if", ""))
+    if "cache-hit" in condition:
+        raise AssertionError(
+            f"{where}: setup must run unconditionally (a cache hit must "
+            f"never skip verification/builds)")
+
+
+def check_setup_job_wiring(doc, job, workflow="<doc>"):
+    """One input-cache step (uses-only) strictly before `run: make setup`."""
+    where = f"{workflow}/{job}"
+    caches = cache_steps(doc, job)
+    if len(caches) != 1:
+        raise AssertionError(
+            f"{where}: expected exactly 1 cache step, found {len(caches)}")
+    order = [id(step) for step in steps_of(doc, job)]
+    setups = [step for step in steps_of(doc, job)
+              if step.get("run") == "make setup"]
+    if not setups:
+        raise AssertionError(f"{where}: no `run: make setup` step")
+    if order.index(id(caches[0])) > order.index(id(setups[0])):
+        raise AssertionError(f"{where}: cache must restore before setup")
+    check_input_only_cache(caches[0], workflow, job)
+
+
+def check_guard_job(doc, job, workflow="<doc>"):
+    """Trusted guard jobs must not restore any cache."""
+    if cache_steps(doc, job):
+        raise AssertionError(
+            f"{workflow}/{job}: guard job must not use actions/cache")
+
+
+class ToolchainCacheStructureTests(unittest.TestCase):
+    def test_no_step_mixes_uses_and_run(self):
         for workflow in WORKFLOWS:
-            for name, block in _jobs(workflow).items():
-                if "run: make setup" not in block:
-                    continue
-                with self.subTest(workflow=workflow, job=name):
-                    self.assertIn(CACHE_PIN, block)
-                    setup_pos = block.index("run: make setup")
-                    cache_pos = block.index(CACHE_PIN)
-                    self.assertLess(cache_pos, setup_pos,
-                                    "cache must restore before setup")
+            with self.subTest(workflow=workflow):
+                check_step_exclusivity(load_workflow(workflow), workflow)
+
+    def test_prepare_steps_keep_run_body(self):
+        for workflow in WORKFLOWS:
+            with self.subTest(workflow=workflow):
+                check_prepare_bodies(load_workflow(workflow), workflow)
+
+    def test_all_17_setup_jobs_wired_cache_before_setup(self):
+        total = 0
+        for workflow, jobs in EXPECTED_CACHE_JOBS.items():
+            doc = load_workflow(workflow)
+            for job in sorted(jobs):
+                with self.subTest(workflow=workflow, job=job):
+                    check_setup_job_wiring(doc, job, workflow)
+                    total += 1
+        self.assertEqual(total, 17, "all 17 setup jobs must be wired")
+
+    def test_no_unexpected_cache_steps(self):
+        for workflow in WORKFLOWS:
+            doc = load_workflow(workflow)
+            with self.subTest(workflow=workflow):
+                wired = {job for job in doc["jobs"]
+                         if cache_steps(doc, job)}
+                self.assertEqual(
+                    wired, EXPECTED_CACHE_JOBS[workflow],
+                    "cache steps only in the expected setup jobs")
+
+    def test_cache_pin_is_full_sha(self):
+        self.assertRegex(CACHE_PIN, r"actions/cache@[0-9a-f]{40}$")
 
     def test_no_job_level_env_is_added(self):
         # The artifact guard refuses job-level env (it could reroute the
         # guard's PATH/RUNNER_TEMP), so the cache uses the default
-        # TOOLS_DIR location via a uid-independent glob instead.
+        # TOOLS_DIR location via uid-independent globs instead.
         for workflow in WORKFLOWS:
             text = (ROOT / workflow).read_text(encoding="utf-8")
             self.assertNotIn("TOOLS_DIR", text)
 
-    def test_cache_path_uses_default_tools_dir_glob(self):
-        # uid-suffixed default location; the glob keeps the workflow free
-        # of uid assumptions and of refused job-level env.
-        for workflow in WORKFLOWS:
-            text = (ROOT / workflow).read_text(encoding="utf-8")
-            if "actions/cache@" not in text:
-                continue
-            with self.subTest(workflow=workflow):
-                self.assertIn("path: /tmp/oss-pce-cd-bios-tools-*", text)
-
-    def test_cache_key_binds_toolchain_inputs(self):
-        for workflow in WORKFLOWS:
-            text = (ROOT / workflow).read_text(encoding="utf-8")
-            if "actions/cache@" not in text:
-                continue
-            with self.subTest(workflow=workflow):
-                for needle in KEY_INPUTS:
-                    self.assertIn(needle, text)
-                self.assertIn("hashFiles(", text)
-                # No prefix restore-keys: a stale tree must never satisfy.
-                self.assertNotIn("restore-keys", text)
-
     def test_guard_jobs_have_no_cache(self):
         for workflow in WORKFLOWS:
-            for name, block in _jobs(workflow).items():
-                if name in GUARD_JOBS:
-                    with self.subTest(workflow=workflow, job=name):
-                        self.assertNotIn("actions/cache@", block)
+            doc = load_workflow(workflow)
+            for job in sorted(set(doc["jobs"]) & GUARD_JOBS):
+                with self.subTest(workflow=workflow, job=job):
+                    check_guard_job(doc, job, workflow)
+
+
+class ToolchainCacheMutationTests(unittest.TestCase):
+    """Each checker must RED on the exact violation it guards against."""
+
+    def _doc(self):
+        return load_workflow(".github/workflows/ci.yml"), "host-tests"
+
+    def test_merged_uses_run_step_is_rejected(self):
+        doc, job = self._doc()
+        mutated = copy.deepcopy(doc)
+        steps = mutated["jobs"][job]["steps"]
+        cache = next(step for step in steps
+                     if CACHE_PIN in str(step.get("uses", "")))
+        cache["run"] = "make setup"
+        with self.assertRaises(AssertionError):
+            check_step_exclusivity(mutated)
+
+    def test_emptied_prepare_step_is_rejected(self):
+        doc, job = self._doc()
+        mutated = copy.deepcopy(doc)
+        steps = mutated["jobs"][job]["steps"]
+        prepare = next(step for step in steps
+                       if str(step.get("name", "")).startswith("Prepare"))
+        del prepare["run"]
+        with self.assertRaises(AssertionError):
+            check_prepare_bodies(mutated)
+
+    def test_bare_directory_cache_path_is_rejected(self):
+        # The B2 product-cache violation: restoring the whole tools dir
+        # reuses generated binaries/objects/shared libs without authenticity.
+        doc, job = self._doc()
+        mutated = copy.deepcopy(doc)
+        cache = cache_steps(mutated, job)[0]
+        cache["with"]["path"] = "/tmp/oss-pce-cd-bios-tools-*"
+        with self.assertRaises(AssertionError):
+            check_input_only_cache(cache)
+
+    def test_restore_keys_are_rejected(self):
+        doc, job = self._doc()
+        mutated = copy.deepcopy(doc)
+        cache = cache_steps(mutated, job)[0]
+        cache["with"]["restore-keys"] = "toolchain-inputs-"
+        with self.assertRaises(AssertionError):
+            check_input_only_cache(cache)
+
+    def test_unkeyed_toolchain_input_is_rejected(self):
+        doc, job = self._doc()
+        mutated = copy.deepcopy(doc)
+        cache = cache_steps(mutated, job)[0]
+        cache["with"]["key"] = (
+            "toolchain-inputs-${{ runner.os }}-"
+            "${{ hashFiles('tools/dependencies.json') }}")
+        with self.assertRaises(AssertionError):
+            check_input_only_cache(cache)
+
+    def test_cache_hit_gated_setup_is_rejected(self):
+        doc, job = self._doc()
+        mutated = copy.deepcopy(doc)
+        cache = cache_steps(mutated, job)[0]
+        cache["if"] = "steps.cache.outputs.cache-hit != 'true'"
+        with self.assertRaises(AssertionError):
+            check_input_only_cache(cache)
+
+    def test_reordered_cache_after_setup_is_rejected(self):
+        doc, job = self._doc()
+        mutated = copy.deepcopy(doc)
+        steps = mutated["jobs"][job]["steps"]
+        cache = next(step for step in steps
+                     if CACHE_PIN in str(step.get("uses", "")))
+        steps.remove(cache)
+        setup_at = next(i for i, step in enumerate(steps)
+                        if step.get("run") == "make setup")
+        steps.insert(setup_at + 1, cache)
+        with self.assertRaises(AssertionError):
+            check_setup_job_wiring(mutated, job)
+
+    def test_cache_in_guard_job_is_rejected(self):
+        doc = load_workflow(".github/workflows/ci.yml")
+        mutated = copy.deepcopy(doc)
+        donor = cache_steps(mutated, "host-tests")[0]
+        mutated["jobs"]["guard-verify"]["steps"].append(
+            copy.deepcopy(donor))
+        with self.assertRaises(AssertionError):
+            check_guard_job(mutated, "guard-verify")
 
 
 if __name__ == "__main__":
