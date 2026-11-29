@@ -7,8 +7,10 @@ on:
 permissions:
   contents: read
 concurrency:
-  # Superseded PR runs cancel; push-to-main runs never cancel each other.
-  group: core-harness-${{ github.ref }}
+  # B2: PR runs share one group per workflow+PR (old HEAD cancels only its
+  # own superseded run); non-PR runs (push, dispatch) each carry their own
+  # run_id so main and manual runs never replace each other.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   core-harness:

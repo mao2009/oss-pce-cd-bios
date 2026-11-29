@@ -13,6 +13,15 @@ docs-only fast path stays disabled until its proof exists.
    `pull_request` events, so push-to-main runs never cancel each other.
    Cancellation never reports SUCCESS for any check: a cancelled old HEAD
    simply stops consuming runners.
+   B2 fix: the group is now workflow plus PR-number-or-run_id. PR runs
+   share one group per workflow and PR (a newer HEAD cancels only its own
+   superseded run); every non-PR run (push, workflow_dispatch) carries its
+   own run_id, so main and manual runs never replace each other.
+   The group contract is regression-pinned by
+   `tests/host/test_ci_concurrency.py` (same-PR update, different PRs and
+   workflows, three consecutive main pushes, push/dispatch overlap,
+   multiple dispatches, PR/non-PR separation, plus a RED fixture showing
+   the old ref-only template colliding).
 2. **Host double-run removal (part of #895).**
    ci.yml `host-tests` ran `make test` AND `ci_sharding.py run-host`
    (about 9m59s each in run 45990514643, cited as reference, not as a
@@ -32,6 +41,14 @@ docs-only fast path stays disabled until its proof exists.
    No artifact upload: the artifact guard requires every intermediate
    upload to have a downloading consumer job, and no gate may consume an
    advisory plan, so summary-only is the guard-compatible wiring.
+   B1 fix: the plan lives in `$RUNNER_TEMP/plan.json` (outside the repo;
+   redirecting into the repo root made the selector classify its own
+   output as untracked input and fall back to L3). BASE is the PR event's
+   fixed base SHA (immune to origin/main movement); push/dispatch name
+   origin/main explicitly and fall closed to L3 on an empty set. The
+   summary reports level, fallback reason, and the compared head/base.
+   The planner runs after scope+provenance (pre-execution boundary) and
+   stays advisory: no gate depends on it.
 4. **Timing measurement base (#853/#855-F).**
    New `tools/ci_perf_report.py` (with `tests/host/test_ci_perf_report.py`)
    renders per-shard durations, sum (runner-time proxy) and max
@@ -39,6 +56,12 @@ docs-only fast path stays disabled until its proof exists.
    It exits 0 with loud MISSING rows, so measurement can never RED a
    Required check. Runner queue/wait time is not in the evidence and is
    not claimed.
+   B3 fix: only the measurement step is non-gating (step-level
+   continue-on-error); the mandatory aggregate, ROM/manifest, and handoff
+   steps still fail closed. Duration validation is strict (missing,
+   mistyped, non-finite, or negative durations, bad counts, or bad unit
+   timings degrade to INVALID gap rows), and the table renders the row
+   status.
 
 ## Deliberately deferred (with reasons, not as FOLLOW_UP evasion)
 

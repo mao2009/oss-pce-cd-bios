@@ -63,12 +63,24 @@ class PlannerWiringTests(unittest.TestCase):
         self.assertIn("tools/test_staging_select.py", block)
         self.assertIn("--repo", block)
         self.assertIn("--base", block)
-        # Visible in the per-run job summary. No artifact upload: the
-        # artifact guard requires every intermediate upload to have a
-        # downloading consumer job, and no gate may consume an advisory
-        # plan, so summary-only is the guard-compatible wiring.
-        self.assertIn("GITHUB_STEP_SUMMARY", block)
+        # B1: the plan must live outside the repo (RUNNER_TEMP). A redirect
+        # into the repo root creates an untracked input the selector itself
+        # classifies as untracked -> L3 self-pollution.
+        self.assertIn("RUNNER_TEMP/plan.json", block)
+        self.assertNotRegex(block, r">\s*plan\.json",
+                            "planner must not write plan.json into the repo")
         self.assertNotIn("upload-artifact", block)
+        # B1: PR runs pin the event's fixed base SHA (immune to origin/main
+        # movement); other events fall back explicitly and conservatively.
+        self.assertIn("github.event.pull_request.base.sha", block)
+        # B1: the published summary names the level, the fallback reason,
+        # and the compared HEAD/base.
+        for needle in ("GITHUB_STEP_SUMMARY", "fallback_reason",
+                       "fingerprint"):
+            self.assertIn(needle, block)
+        # Pre-execution boundary: the planner runs PR code, so it follows
+        # the provenance gate; no gate follows it in return.
+        self.assertIn("needs: [scope, provenance]", block)
         # Advisory: the gates must never need the planner.
         for gate in ("needs: [scope, verify-full]",
                      "needs: [scope, provenance, host-tests,"):

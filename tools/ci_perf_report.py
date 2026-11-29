@@ -19,6 +19,7 @@ Usage:
 
 import argparse
 import json
+import math
 import sys
 
 
@@ -40,20 +41,48 @@ def _number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+def _valid_duration(value):
+    """A usable measurement: a finite, non-negative number."""
+    return (_number(value) and math.isfinite(value) and value >= 0)
+
+
 def _summarize(path):
+    # B3: an unreadable file degrades to MISSING; a readable file with a
+    # missing, mistyped, non-finite, or negative duration_s (or non-int
+    # failures/errors) degrades to INVALID. Neither is ever treated as a
+    # valid measurement, and the tool still exits 0 (measurement gap, not
+    # a gate result).
     """One row per evidence file. Never raises; degrades to MISSING/INVALID."""
     status, evidence = _load(path)
     row = {"path": path, "status": status}
     if status != "ok":
         row.update({"kind": "-", "shard_id": "-",
                     "duration_s": None, "items": None,
-                    "failures": None, "errors": None})
+                    "failures": None, "errors": None,
+                    "units": []})
         return row
     kind = evidence.get("kind", "?")
     shard_id = evidence.get("shard_id", "?")
     duration = evidence.get("duration_s")
     failures = evidence.get("failures")
     errors = evidence.get("errors")
+    if not _valid_duration(duration):
+        row.update({"kind": kind if isinstance(kind, str) else "?",
+                    "shard_id": shard_id if isinstance(shard_id, str) else "?",
+                    "status": f"INVALID (bad duration_s: {duration!r})",
+                    "duration_s": None, "items": None,
+                    "failures": None, "errors": None,
+                    "units": []})
+        return row
+    if not ((failures is None or isinstance(failures, int))
+            and (errors is None or isinstance(errors, int))):
+        row.update({"kind": kind if isinstance(kind, str) else "?",
+                    "shard_id": shard_id if isinstance(shard_id, str) else "?",
+                    "status": "INVALID (failures/errors must be ints)",
+                    "duration_s": None, "items": None,
+                    "failures": None, "errors": None,
+                    "units": []})
+        return row
     executed = evidence.get("executed")
     planned = evidence.get("planned_units", evidence.get("planned_ids"))
     if isinstance(executed, list):
@@ -71,16 +100,33 @@ def _summarize(path):
         "errors": errors if isinstance(errors, int) else None,
     })
     units = []
+    bad_unit = False
     if isinstance(executed, list):
         for entry in executed:
             if not isinstance(entry, dict):
                 continue
-            name = entry.get("unit", entry.get("id"))
+            if "unit" not in entry:
+                # Host-style records carry an id and no duration; they
+                # never contribute unit timings (skipped, not invalid).
+                continue
+            name = entry.get("unit")
             unit_duration = entry.get("duration_s")
-            if name is not None and _number(unit_duration):
+            if name is not None and _valid_duration(unit_duration):
                 units.append({"unit": str(name),
                               "duration_s": unit_duration,
                               "exit_code": entry.get("exit_code")})
+            else:
+                # A direct/static unit entry with a missing, mistyped,
+                # non-finite, or negative duration is a gap for the row.
+                bad_unit = True
+    if bad_unit:
+        # A partially timed shard is never reported as fully measured.
+        row.update({
+            "status": "INVALID (bad unit duration_s)",
+            "duration_s": None, "items": None,
+            "failures": None, "errors": None,
+            "units": []})
+        return row
     row["units"] = sorted(units, key=lambda u: u["duration_s"],
                           reverse=True)
     return row
@@ -98,16 +144,17 @@ def render(rows):
     """Markdown timing table. Pure function (unit-tested)."""
     lines = ["## CI timing report (measurement only; never gates)",
              "",
-             "| evidence | kind | shard | duration_s | items | failures | errors |",
-             "|---|---|---|---|---|---|---|"]
+             "| evidence | status | kind | shard | duration_s | items | failures | errors |",
+             "|---|---|---|---|---|---|---|---|"]
     for row in rows:
         lines.append("| " + " | ".join([
-            row["path"], str(row["kind"]), str(row["shard_id"]),
+            row["path"], str(row["status"]), str(row["kind"]),
+            str(row["shard_id"]),
             _format_cell(row["duration_s"]), _format_cell(row["items"]),
             _format_cell(row["failures"]), _format_cell(row["errors"]),
         ]) + " |")
     durations = [r["duration_s"] for r in rows
-                 if _number(r["duration_s"])]
+                 if _valid_duration(r["duration_s"])]
     lines += ["",
               f"shards with evidence: {len(durations)}/{len(rows)}",
               f"sum of shard durations: {_format_cell(sum(durations)) if durations else 'n/a'} s "
@@ -148,7 +195,7 @@ def main(argv=None):
         ],
     }
     durations = [r["duration_s"] for r in rows
-                 if _number(r["duration_s"])]
+                 if _valid_duration(r["duration_s"])]
     summary["shards_with_evidence"] = len(durations)
     summary["shards_total"] = len(rows)
     summary["sum_duration_s"] = sum(durations) if durations else None
