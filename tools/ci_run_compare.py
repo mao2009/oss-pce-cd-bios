@@ -93,6 +93,7 @@ def fetch_jobs(run_id, repo=None):
                            f"{error}") from error
     jobs = []
     seen_pages = 0
+    total_counts = []
     for doc in docs:
         pages = None
         if isinstance(doc, dict) and isinstance(doc.get("jobs"), list):
@@ -111,10 +112,37 @@ def fetch_jobs(run_id, repo=None):
                 f"gh api returned malformed jobs payload for run {run_id}")
         for page in pages:
             seen_pages += 1
+            if "total_count" in page:
+                count = page["total_count"]
+                if (not isinstance(count, int)
+                        or isinstance(count, bool) or count < 0):
+                    raise RuntimeError(
+                        f"gh api returned malformed jobs payload for run "
+                        f"{run_id}")
+                total_counts.append(count)
             jobs.extend(page["jobs"])
     if seen_pages == 0:
         raise RuntimeError(
             f"gh api returned malformed jobs payload for run {run_id}")
+    if total_counts and len(set(total_counts)) > 1:
+        raise RuntimeError(
+            f"gh api returned inconsistent total_count for run "
+            f"{run_id}: {sorted(set(total_counts))}")
+    if total_counts and len(jobs) != total_counts[0]:
+        raise RuntimeError(
+            f"gh api returned incomplete jobs for run {run_id}: "
+            f"total_count={total_counts[0]} but fetched {len(jobs)}")
+    attempts = set()
+    for job in jobs:
+        if isinstance(job, dict):
+            attempt = job.get("run_attempt")
+            if (isinstance(attempt, int)
+                    and not isinstance(attempt, bool)):
+                attempts.add(attempt)
+    if len(attempts) > 1:
+        raise RuntimeError(
+            f"gh api returned mixed run_attempt jobs for run "
+            f"{run_id}: {sorted(attempts)}")
     return jobs
 
 
@@ -145,7 +173,7 @@ def fetch_run_meta(run_id, repo=None):
         if not isinstance(status, str) or not status:
             status = "unknown"
         attempt = doc.get("run_attempt")
-        if not isinstance(attempt, int):
+        if not isinstance(attempt, int) or isinstance(attempt, bool):
             attempt = None
         return {"head_sha": head, "status": status,
                 "conclusion": doc.get("conclusion"),
@@ -161,22 +189,57 @@ def apply_run_gate(summary, run_meta):
     "completed" may still be in_progress at run level, and an unfetched
     or unparsed run (status "unknown") must not compare as complete.
     Only a run-level status of "completed" keeps job-level completeness.
-    Returns the same summary dict for convenience.
+    A re-run snapshot mix is also rejected: when the jobs carry a single
+    observed run_attempt and the run metadata carries a different
+    attempt, the snapshot mixes attempts and must not compare as
+    complete. Returns the same summary dict for convenience.
     """
     if not isinstance(run_meta, dict) or run_meta.get("status") \
             != "completed":
+        summary["complete"] = False
+        return summary
+    observed = summary.get("job_run_attempt")
+    expected = run_meta.get("run_attempt")
+    if (isinstance(observed, int) and not isinstance(observed, bool)
+            and isinstance(expected, int)
+            and not isinstance(expected, bool)
+            and observed != expected):
         summary["complete"] = False
     return summary
 
 
 def summarize_jobs(jobs):
-    """Aggregate one run's jobs. Never raises; unusable jobs are gaps."""
+    """Aggregate one run's jobs. Never raises; unusable jobs are gaps.
+
+    Coverage rule: non-dict entries are counted as invalid gaps, duplicate
+    job ids are indeterminate, and mixed run_attempt values mix re-run
+    snapshots. Any of those forces complete=False so partial or
+    indeterminate snapshots never compare as complete.
+    """
     rows = []
     valid_starts = []
     valid_dones = []
+    invalid = 0
+    seen_ids = set()
+    has_duplicate_ids = False
+    job_attempts = set()
     for job in jobs:
         if not isinstance(job, dict):
+            invalid += 1
             continue
+        job_id = job.get("id")
+        try:
+            if job_id is not None:
+                if job_id in seen_ids:
+                    has_duplicate_ids = True
+                else:
+                    seen_ids.add(job_id)
+        except TypeError:
+            invalid += 1
+            continue
+        attempt = job.get("run_attempt")
+        if isinstance(attempt, int) and not isinstance(attempt, bool):
+            job_attempts.add(attempt)
         name = job.get("name")
         started = _parse_time(job.get("started_at"))
         done = _parse_time(job.get("completed_at"))
@@ -199,11 +262,18 @@ def summarize_jobs(jobs):
     complete = bool(rows) and all(
         isinstance(r["duration_s"], (int, float))
         and r.get("status") == "completed" for r in rows)
+    if invalid > 0 or has_duplicate_ids or len(job_attempts) > 1:
+        complete = False
+    observed_attempt = next(iter(job_attempts)) \
+        if len(job_attempts) == 1 else None
     return {
         "jobs": sorted(rows, key=lambda r: (
             r["duration_s"] is None, -(r["duration_s"] or 0))),
         "jobs_measured": len(measured),
-        "jobs_total": len(rows),
+        "jobs_total": len(rows) + invalid,
+        "jobs_invalid": invalid,
+        "has_duplicate_ids": has_duplicate_ids,
+        "job_run_attempt": observed_attempt,
         "complete": complete,
         "runner_minutes": (sum(measured) / 60.0) if measured else None,
         "wall_s": wall,

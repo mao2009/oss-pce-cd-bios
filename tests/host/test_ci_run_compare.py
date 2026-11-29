@@ -416,5 +416,203 @@ class RunLevelCompletionTests(unittest.TestCase):
         self.assertNotIn("n/a", wall_line)
 
 
+class TotalCountCoverageTests(unittest.TestCase):
+    """R3: fetched count alone must not read complete; total_count wins."""
+    def _stub(self, stdout):
+        import subprocess as sp
+        real = sp.run
+
+        def fake(cmd, **kwargs):
+            class R:
+                returncode = 0
+                stderr = ""
+            r = R()
+            r.stdout = stdout
+            return r
+        return real, fake
+
+    def _done_job(self, name, job_id, attempt=None):
+        job = dict(_job(name, "2026-11-29T07:33:06Z",
+                        "2026-11-29T07:34:06Z"))
+        job["id"] = job_id
+        if attempt is not None:
+            job["run_attempt"] = attempt
+        return job
+
+    def test_total_count_shortfall_raises(self):
+        import json as js
+        import subprocess as sp
+        payload = js.dumps({"total_count": 2, "jobs": [
+            self._done_job("a", 1)]})
+        real, fake = self._stub(payload)
+        sp.run = fake
+        try:
+            with self.assertRaises(RuntimeError):
+                cmp.fetch_jobs("1")
+        finally:
+            sp.run = real
+
+    def test_valid_plus_null_is_partial(self):
+        jobs = [self._done_job("a", 1), None]
+        summary = cmp.summarize_jobs(jobs)
+        self.assertFalse(summary["complete"])
+        self.assertEqual(summary["jobs_invalid"], 1)
+        self.assertEqual(summary["jobs_total"], 2)
+        self.assertEqual(summary["jobs_measured"], 1)
+        cmp.apply_run_gate(summary, {"head_sha": "aaa",
+                                     "status": "completed",
+                                     "conclusion": "success",
+                                     "run_attempt": None})
+        self.assertFalse(summary["complete"])
+        other = cmp.summarize_jobs([self._done_job("a", 1)])
+        other.update({"run_id": "2", "head_sha": "bbb"})
+        cmp.apply_run_gate(other, {"head_sha": "bbb",
+                                   "status": "completed",
+                                   "conclusion": "success",
+                                   "run_attempt": None})
+        summary.update({"run_id": "1", "head_sha": "aaa"})
+        text = cmp.compare_runs([summary, other])
+        self.assertIn("PARTIAL", text)
+        self.assertIn("n/a", text)
+
+    def test_duplicate_job_ids_are_partial(self):
+        jobs = [self._done_job("a", 7), self._done_job("a", 7)]
+        summary = cmp.summarize_jobs(jobs)
+        self.assertTrue(summary["has_duplicate_ids"])
+        self.assertFalse(summary["complete"])
+        summary.update({"run_id": "1", "head_sha": "aaa"})
+        cmp.apply_run_gate(summary, {"head_sha": "aaa",
+                                     "status": "completed",
+                                     "conclusion": "success",
+                                     "run_attempt": None})
+        self.assertFalse(summary["complete"])
+        other = cmp.summarize_jobs([self._done_job("a", 7)])
+        other.update({"run_id": "2", "head_sha": "bbb"})
+        cmp.apply_run_gate(other, {"head_sha": "bbb",
+                                   "status": "completed",
+                                   "conclusion": "success",
+                                   "run_attempt": None})
+        text = cmp.compare_runs([summary, other])
+        self.assertIn("n/a", text)
+
+    def test_total_count_mismatch_across_pages_raises(self):
+        import json as js
+        import subprocess as sp
+        page1 = js.dumps({"total_count": 2, "jobs": [
+            self._done_job("a", 1)]})
+        page2 = js.dumps({"total_count": 3, "jobs": [
+            self._done_job("b", 2)]})
+        real, fake = self._stub(page1 + "\n" + page2)
+        sp.run = fake
+        try:
+            with self.assertRaises(RuntimeError):
+                cmp.fetch_jobs("1")
+        finally:
+            sp.run = real
+
+    def test_completed_jobs_but_run_in_progress_stays_partial(self):
+        jobs = [self._done_job("a", 1), self._done_job("b", 2)]
+        summary = cmp.summarize_jobs(jobs)
+        self.assertTrue(summary["complete"])
+        summary.update({"run_id": "1", "head_sha": "aaa"})
+        cmp.apply_run_gate(summary, {"head_sha": "aaa",
+                                     "status": "in_progress",
+                                     "conclusion": None,
+                                     "run_attempt": 1})
+        self.assertFalse(summary["complete"])
+        other = cmp.summarize_jobs(jobs)
+        other.update({"run_id": "2", "head_sha": "bbb"})
+        cmp.apply_run_gate(other, {"head_sha": "bbb",
+                                   "status": "completed",
+                                   "conclusion": "success",
+                                   "run_attempt": None})
+        text = cmp.compare_runs([summary, other])
+        self.assertIn("PARTIAL", text)
+        self.assertIn("n/a", text)
+
+    def test_healthy_multi_page_fetch_stays_complete(self):
+        import json as js
+        import subprocess as sp
+        page1 = js.dumps({"total_count": 2, "jobs": [
+            self._done_job("a", 1, attempt=1)]})
+        page2 = js.dumps({"total_count": 2, "jobs": [
+            self._done_job("b", 2, attempt=1)]})
+        real, fake = self._stub(page1 + "\n" + page2)
+        sp.run = fake
+        try:
+            jobs = cmp.fetch_jobs("1")
+        finally:
+            sp.run = real
+        self.assertEqual([j["name"] for j in jobs], ["a", "b"])
+        summary = cmp.summarize_jobs(jobs)
+        summary.update({"run_id": "1", "head_sha": "aaa"})
+        cmp.apply_run_gate(summary, {"head_sha": "aaa",
+                                     "status": "completed",
+                                     "conclusion": "success",
+                                     "run_attempt": 1})
+        self.assertTrue(summary["complete"])
+        self.assertEqual(summary["jobs_total"], 2)
+        other = cmp.summarize_jobs([
+            dict(self._done_job("a", 1, attempt=1),
+                 started_at="2026-11-29T07:33:06Z",
+                 completed_at="2026-11-29T07:36:06Z"),
+            self._done_job("b", 2, attempt=1),
+        ])
+        other.update({"run_id": "2", "head_sha": "bbb"})
+        cmp.apply_run_gate(other, {"head_sha": "bbb",
+                                   "status": "completed",
+                                   "conclusion": "success",
+                                   "run_attempt": 1})
+        text = cmp.compare_runs([summary, other])
+        self.assertIn("| a | 60 | 180 | +120 | +200.0% |", text)
+
+
+class AttemptMixingTests(unittest.TestCase):
+    """Re-run snapshots must not mix attempts."""
+    def _stub(self, stdout):
+        import subprocess as sp
+        real = sp.run
+
+        def fake(cmd, **kwargs):
+            class R:
+                returncode = 0
+                stderr = ""
+            r = R()
+            r.stdout = stdout
+            return r
+        return real, fake
+
+    def test_mixed_run_attempt_across_pages_raises(self):
+        import json as js
+        import subprocess as sp
+        mk = lambda i, attempt: dict(
+            _job(f"j{i}", "2026-11-29T07:33:06Z",
+                 "2026-11-29T07:34:06Z"),
+            **{"id": i, "run_attempt": attempt})
+        page1 = js.dumps({"total_count": 2, "jobs": [mk(1, 1)]})
+        page2 = js.dumps({"total_count": 2, "jobs": [mk(2, 2)]})
+        real, fake = self._stub(page1 + "\n" + page2)
+        sp.run = fake
+        try:
+            with self.assertRaises(RuntimeError):
+                cmp.fetch_jobs("1")
+        finally:
+            sp.run = real
+
+    def test_jobs_attempt_vs_meta_attempt_mismatch_is_partial(self):
+        job = dict(_job("a", "2026-11-29T07:33:06Z",
+                        "2026-11-29T07:34:06Z"),
+                   **{"id": 1, "run_attempt": 1})
+        summary = cmp.summarize_jobs([job])
+        self.assertTrue(summary["complete"])
+        self.assertEqual(summary["job_run_attempt"], 1)
+        summary.update({"run_id": "1", "head_sha": "aaa"})
+        cmp.apply_run_gate(summary, {"head_sha": "aaa",
+                                     "status": "completed",
+                                     "conclusion": "success",
+                                     "run_attempt": 2})
+        self.assertFalse(summary["complete"])
+
+
 if __name__ == "__main__":
     unittest.main()
