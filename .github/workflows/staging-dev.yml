@@ -76,7 +76,7 @@ jobs:
   execute:
     needs: [guard, plan]
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -101,6 +101,11 @@ jobs:
           name: intermediate-staging-plan-${{ github.sha }}
           path: .intake-plan
       - name: Execute the effective plan (advisory; never Required evidence)
+        # The summary is always published (even on failure) so the failing
+        # command is visible without re-running. `|| true` covers only the
+        # summary handoff; the step still exits with the executor code.
         run: |
-          python3 tools/ci_staging_execute.py .intake-plan/effective-plan.json --results-out staging-results.json --summary-out staging-summary.md
-          cat staging-summary.md >> "$GITHUB_STEP_SUMMARY"
+          code=0
+          python3 tools/ci_staging_execute.py .intake-plan/effective-plan.json --results-out staging-results.json --summary-out staging-summary.md || code=$?
+          cat staging-summary.md >> "$GITHUB_STEP_SUMMARY" || true
+          exit $code
