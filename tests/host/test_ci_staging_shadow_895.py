@@ -1,4 +1,4 @@
-"""Host unit tests for the shadow-mode staging planner (Issue #895, schema v2).
+"""Host unit tests for the shadow-mode staging planner (Issue #895, schema v3).
 
 Static only: no cc65, no Geargrafx core, no private media, no network.
 Every test must RUN (never SKIP): a skip is never reported as success.
@@ -19,6 +19,8 @@ Safety properties pinned here (all fail-closed):
 
 import hashlib
 import json
+import os
+import shutil
 import subprocess
 import sys
 import unittest
@@ -439,6 +441,171 @@ class FingerprintIdentityTest(unittest.TestCase):
         self.assertEqual((a["auto_level"], b["auto_level"]), ("L1", "L1"))
         self.assertNotEqual(a["effective_level"], b["effective_level"])
         self.assertNotEqual(a["fingerprint"], b["fingerprint"])
+
+
+class SafeReadBoundaryTest(unittest.TestCase):
+    """R4-1: no read happens before refusal; single safe snapshot."""
+
+    def test_shadow_never_calls_read_api_directly(self):
+        import ast
+        tree = ast.parse((ROOT / "tools/ci_staging_shadow.py").read_text())
+        calls = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                f = node.func
+                if isinstance(f, ast.Attribute):
+                    calls.add(f.attr)
+                elif isinstance(f, ast.Name):
+                    calls.add(f.id)
+        self.assertNotIn("read_bytes", calls)
+        self.assertNotIn("open", calls)
+
+    def test_forbidden_specs_zero_reads(self):
+        import pathlib
+        from unittest import mock
+        for spec in ["rom/x.json", "../escape.json", "a/../b.json",
+                      "nul\0byte.json", ""]:
+            with self.subTest(spec=spec):
+                with mock.patch.object(pathlib.Path, "read_bytes",
+                                        side_effect=AssertionError("read")) as m:
+                    p = SH.plan([M("src/overrides/slot_1E.s")], [],
+                                sha="s", base="b", map_path=spec or "/")
+                # empty spec becomes "/" (non-lexical) or is refused pre-read
+                self.assertEqual(p["auto_level"], "L3")
+                self.assertEqual(m.call_count, 0)
+
+    def test_symlink_final_zero_content_reads(self):
+        import pathlib
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            real = os.path.join(tmp, "real.json")
+            link = os.path.join(tmp, "link.json")
+            shutil.copy(str(ROOT / "tools/test_staging_map.json"), real)
+            os.symlink(real, link)
+            with mock.patch.object(pathlib.Path, "read_bytes",
+                                    side_effect=AssertionError("read")) as m:
+                p = SH.plan([M("src/overrides/slot_1E.s")], [],
+                            sha="s", base="b", map_path=link)
+            self.assertEqual(p["auto_level"], "L3")
+            self.assertEqual(m.call_count, 0)
+
+    def test_symlink_parent_zero_content_reads(self):
+        import pathlib
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            realdir = os.path.join(tmp, "realdir")
+            os.mkdir(realdir)
+            shutil.copy(str(ROOT / "tools/test_staging_map.json"),
+                        os.path.join(realdir, "map.json"))
+            linkdir = os.path.join(tmp, "linkdir")
+            os.symlink(realdir, linkdir)
+            with mock.patch.object(pathlib.Path, "read_bytes",
+                                    side_effect=AssertionError("read")) as m:
+                p = SH.plan([M("src/overrides/slot_1E.s")], [],
+                            sha="s", base="b",
+                            map_path=os.path.join(linkdir, "map.json"))
+            self.assertEqual(p["auto_level"], "L3")
+            self.assertEqual(m.call_count, 0)
+
+    def test_fifo_refused_without_read_or_hang(self):
+        import pathlib
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            fifo = os.path.join(tmp, "map.json")
+            os.mkfifo(fifo)
+            with mock.patch.object(pathlib.Path, "read_bytes",
+                                    side_effect=AssertionError("read")) as m:
+                p = SH.plan([M("src/overrides/slot_1E.s")], [],
+                            sha="s", base="b", map_path=fifo)
+            self.assertEqual(p["auto_level"], "L3")
+            self.assertEqual(m.call_count, 0)
+
+    def test_single_safe_read_shared_bytes(self):
+        import tempfile
+        from unittest import mock
+        import test_staging_select as SEL
+        raw = (ROOT / "tools/test_staging_map.json").read_bytes()
+        seen = {}
+        orig_read = SEL._read_bytes_strict
+        orig_load = SEL.CanonicalJsonMapLoader.load_bytes
+
+        def spy_read(spec, repo=None):
+            seen.setdefault("specs", []).append(str(spec))
+            return orig_read(spec, repo)
+
+        def spy_load(self, b, source="<bytes>", repo=None):
+            seen["validated"] = b
+            return orig_load(self, b, source=source, repo=repo)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = os.path.join(tmp, "map.json")
+            shutil.copy(str(ROOT / "tools/test_staging_map.json"), target)
+            with mock.patch.object(SEL, "_read_bytes_strict", spy_read), \
+                 mock.patch.object(SEL.CanonicalJsonMapLoader, "load_bytes", spy_load):
+                p = SH.plan([M("src/overrides/slot_1E.s")], [],
+                            sha="s", base="b", map_path=target)
+        self.assertEqual(p["auto_level"], "L1")
+        # exactly one safe read of the MAP spec (canonical ledger/Makefile
+        # reads inside validation are pre-existing trusted-repo behavior)
+        map_reads = [s for s in seen.get("specs", []) if s == target]
+        self.assertEqual(len(map_reads), 1)
+        import hashlib
+        self.assertEqual(p["map_id"], "valid:" + hashlib.sha256(raw).hexdigest()[:16])
+        # validated bytes hash equals the hashed identity
+        self.assertEqual(hashlib.sha256(seen["validated"]).hexdigest()[:16],
+                         p["map_id"].split(":", 1)[1])
+
+
+class ZeroCommandEscalationTest(unittest.TestCase):
+    """R4-2: zero-command L1/L2 entries escalate to L3 like select()."""
+
+    def _emptied_1e_map(self, tmp):
+        import copy
+        data = copy.deepcopy(json.loads((ROOT / "tools/test_staging_map.json").read_text()))
+        for e in data["entries"]:
+            if e.get("id") == "dev-slot-1E":
+                for k in ("host", "integration_scripts", "dev_targets", "static_units"):
+                    e["tests"][k] = []
+        target = os.path.join(tmp, "map.json")
+        with open(target, "w") as fh:
+            json.dump(data, fh)
+        return target
+
+    def test_zero_command_entry_escalates_l3(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            mp = self._emptied_1e_map(tmp)
+            p = SH.plan([M("src/overrides/slot_1E.s")], [],
+                          sha="s", base="b", map_path=mp)
+            self.assertEqual(p["auto_level"], "L3")
+            self.assertTrue(any("zero verification commands" in r for r in p["reasons"]))
+
+    def test_sibling_entries_unaffected(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            mp = self._emptied_1e_map(tmp)
+            self.assertEqual(
+                SH.plan([M("src/overrides/slot_21.s")], [],
+                        sha="s", base="b", map_path=mp)["auto_level"], "L1")
+            self.assertEqual(
+                SH.plan([M("tests/host/test_cdread.py")], [],
+                        sha="s", base="b", map_path=mp)["auto_level"], "L2")
+
+    def test_zero_command_mixed_with_other_changes(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            mp = self._emptied_1e_map(tmp)
+            p = SH.plan([M("src/overrides/slot_1E.s"),
+                           M("tests/host/test_cdread.py")],
+                          [], sha="s", base="b", map_path=mp)
+            self.assertEqual(p["auto_level"], "L3")
+
+    def test_real_map_l1_l2_maintained(self):
+        self.assertEqual(SH.classify_auto([M("src/overrides/slot_1E.s")])[0], "L1")
+        self.assertEqual(SH.classify_auto([M("tests/host/test_cdread.py")])[0], "L2")
 
 
 if __name__ == "__main__":

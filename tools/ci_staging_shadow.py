@@ -23,7 +23,7 @@ Safety contract (mirrors #895 Phase 1 / Agent C contract):
 - Output is labelled PARTIAL_PLAN; a FULL success always requires L3.
 - Fingerprint preimage is deterministic JSON with typed field boundaries
   (schema/sha/base/changed/labels/pins) PLUS the classification outcome
-  (auto/effective levels), the raw record count and cap state, and the map
+  (auto/effective levels), the cap state, and the map
   identity (content hash) or map error state. Advisory identity only:
   different effective plans never share a fingerprint, while ordering and
   ordinary duplicate invariance hold where semantics are equal.
@@ -42,6 +42,7 @@ import argparse
 import fnmatch
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -95,31 +96,54 @@ def _map_identity(raw: bytes | None, error: str | None) -> str:
     return f"valid:{digest}"
 
 
-class MapMissingError(ValueError):
-    """The map file cannot be read (missing/unreadable)."""
+class _MapError(ValueError):
+    """Map failure carrying its fingerprint identity (no reopen)."""
+
+    def __init__(self, message: str, map_id: str):
+        super().__init__(message)
+        self.map_id = map_id
 
 
-class MapInvalidError(ValueError):
-    """The map was refused by canonical validation."""
+class MapMissingError(_MapError):
+    """The map file cannot be read (missing/unreadable/refused-read)."""
+
+
+class MapInvalidError(_MapError):
+    """The map was refused pre-read or by canonical validation."""
 
 
 def _load_map_entries(map_path: Path | str = DEFAULT_MAP) -> tuple[list[dict], str, str | None]:
     """Validate via the canonical loader; return (entries, map_id, error).
 
-    Raises MapMissingError when unreadable, MapInvalidError when the
-    canonical selector would refuse the map. Never accepts a map the
-    canonical selector would reject.
+    Single safely-read snapshot shared by validation, classification and
+    identity: the spec is refused pre-read with zero read-API calls when
+    it is lexically forbidden (empty/NUL/``..``/``rom`` segment); then
+    exactly one canonical safe read
+    (``_read_bytes_strict``: symlink final+parents and non-regular files
+    refused without reading) provides the bytes that are validated
+    (``load_bytes``), classified and hashed. Refused specs are never
+    reopened. Raises MapMissingError when unreadable, MapInvalidError
+    when the canonical selector would refuse the map. Never accepts a
+    map the canonical selector would reject.
     """
     try:
-        raw = Path(map_path).read_bytes()
-    except OSError as exc:
-        raise MapMissingError(f"canonical map unreadable ({exc})") from exc
+        spec = os.fspath(map_path)
+    except (OSError, ValueError, TypeError) as exc:
+        raise MapInvalidError(f"refused map spec pre-read ({exc})", "refused") from exc
+    if CANON._map_spec_refused_pre_read(spec):
+        raise MapInvalidError(
+            f"refused map spec pre-read (zero reads): {spec!r}", "refused")
     try:
-        CANON.CanonicalJsonMapLoader().load(str(map_path))
+        raw = CANON._read_bytes_strict(spec, CANON.ROOT)
+    except OSError as exc:
+        raise MapMissingError(f"canonical map unreadable/refused ({exc})", "missing") from exc
+    try:
+        CANON.CanonicalJsonMapLoader().load_bytes(raw, source=spec)
     except Exception as exc:  # MapError and any loader refusal -> L3
         raise MapInvalidError(
             f"canonical validation refused map "
-            f"(loader {type(exc).__name__})"
+            f"(loader {type(exc).__name__})",
+            _map_identity(raw, "invalid"),
         ) from exc
     try:
         data = json.loads(raw.decode("utf-8"))
@@ -131,22 +155,48 @@ def _load_map_entries(map_path: Path | str = DEFAULT_MAP) -> tuple[list[dict], s
     return entries, _map_identity(raw, None), None
 
 
-def _match_entries(path: str, entries: list[dict]) -> tuple[str, str]:
+def _match_entries(path: str, entries: list[dict]) -> tuple[str, str, dict | None]:
     """First-match-wins over validated canonical entries; no match -> L3."""
     for entry in entries:
         mt = entry["match_type"]
         match = entry["match"]
         if mt == "exact":
             if path == match:
-                return entry["level"], str(entry["id"])
+                return entry["level"], str(entry["id"]), entry
         elif mt == "exact-list":
             if path in match:
-                return entry["level"], str(entry["id"])
+                return entry["level"], str(entry["id"]), entry
         else:  # glob: fnmatch like the canonical loader
             patterns = [match] if isinstance(match, str) else match
             if any(fnmatch.fnmatchcase(path, p) for p in patterns):
-                return entry["level"], str(entry["id"])
-    return "L3", "no-match"
+                return entry["level"], str(entry["id"]), entry
+    return "L3", "no-match", None
+
+
+_COMMAND_ARRAYS = ("host", "integration_scripts", "dev_targets", "static_units")
+
+
+def _entry_has_commands(entry: dict | None) -> bool:
+    """True when the validated entry selects at least one command.
+
+    Exactly mirrors converted-command emptiness: ``_convert_tests`` only
+    appends from these four arrays (plus a conditional ``make check``
+    when ``static_units`` is non-empty), so all-empty arrays mean zero
+    converted commands and a 0-command L0-L2 classification that
+    canonical ``select()`` escalates to L3.
+    """
+    if not isinstance(entry, dict):
+        return False
+    tests = entry.get("tests")
+    if not isinstance(tests, dict):
+        return False
+    for key in _COMMAND_ARRAYS:
+        items = tests.get(key)
+        if not isinstance(items, list):
+            return False
+        if len(items) > 0:
+            return True
+    return False
 
 
 def _lexical_ok(path: str) -> bool:
@@ -206,7 +256,15 @@ def _record_level(record: dict, entries: list[dict]) -> tuple[str, str]:
         return "L3", f"{status} {path!r}: non-content status -> L3"
     if not _lexical_ok(path):
         return "L3", f"lexically unsafe path {path!r}: fail-closed L3"
-    level, entry_id = _match_entries(path, entries)
+    level, entry_id, entry = _match_entries(path, entries)
+    if level in ("L1", "L2") and not _entry_has_commands(entry):
+        # Canonical select() escalates a 0-command L0-L2 classification to
+        # L3 (an empty selection is never PASS); L3 entries may
+        # legitimately list zero commands. Converted-command emptiness is
+        # exactly all-four-tests-arrays empty (see _convert_tests), and
+        # the entry shape was validated canonically above.
+        return ("L3", f"{status} {path!r}: canonical {entry_id} selects "
+                "zero verification commands -> L3")
     if level == "L4":
         # The map's L4 entry marks extended-only scope; for the required
         # plan it is enforced as L3 (L4 never substitutes).
@@ -230,21 +288,17 @@ def _evaluate(
             "records": records,
             "raw_count": raw_count,
             "capped": False,
-            "map_id": "missing",
+            "map_id": exc.map_id,
             "map_error": "MapMissing",
         }
     except MapInvalidError as exc:
-        try:
-            raw = Path(map_path).read_bytes()
-        except OSError:
-            raw = None
         return {
             "auto_level": "L3",
             "reasons": [f"{exc}: fail-closed L3"],
             "records": records,
             "raw_count": raw_count,
             "capped": False,
-            "map_id": _map_identity(raw, "invalid"),
+            "map_id": exc.map_id,
             "map_error": "MapInvalid",
         }
     if not records:

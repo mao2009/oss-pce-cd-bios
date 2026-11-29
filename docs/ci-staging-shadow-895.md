@@ -1,4 +1,4 @@
-# CI staging shadow PoC (#895, Wave 2; schema v3 after reviews 6100758181/6100884909)
+# CI staging shadow PoC (#895, Wave 2; schema v3 after reviews 6100758181/6100884909/6100957754)
 
 Parent: #895. Canonical staging source of truth: `tools/test_staging_map.json`
 (v0) + `tools/test_staging_select.py` (#850–#858, unchanged by this change).
@@ -22,24 +22,31 @@ structured change records and a PR label set it emits a machine-readable plan:
 Shadow mode means: the existing full CI keeps running untouched; the plan
 is recorded alongside as `PARTIAL_PLAN` and never satisfies a Required Check.
 
-## Safety contract (pinned by `tests/host/test_ci_staging_shadow_895.py`, 48 tests)
+## Safety contract (pinned by `tests/host/test_ci_staging_shadow_895.py`, 58 tests)
 
-- Auto level **reuses the canonical map**: the canonical loader
-  (`test_staging_select.CanonicalJsonMapLoader`) validates the envelope
-  (name/schema_version/base_commit/required_checks/static_units_defined/
-  entries/fallback-last) and every entry; any refusal -> L3 (R3-1: a map
-  the canonical selector rejects is never treated as valid). Only
-  validated maps are matched (exact/exact-list literally, glob via fnmatch,
-  first match wins, fallback covers everything with L3). Map load failure /
-  inconsistency -> L3. (B1: no second classification table is maintained;
-  previously reported L2/L1 undercuts are now canonical L3, while canonical
-  exact L1/L2 entries such as `dev-slot-1E` and the `host-diag-*` tests are
+- Auto level **reuses the canonical map**: the spec is refused pre-read
+  with zero read-API calls when lexically forbidden (empty/NUL/`..`/`rom`);
+  exactly one canonical safe read (`_read_bytes_strict`: symlink
+  final+parents and non-regular files refused without reading) provides
+  the bytes that are validated (`load_bytes`, an extract-method refactor
+  of `CanonicalJsonMapLoader.load` with identical behavior), classified
+  and hashed. Refused specs are never reopened; validated/classified/
+  hashed bytes are identical by construction. Any refusal -> L3 (R3-1, R4-1:
+  a map the canonical selector would refuse is never treated as valid).
+  Only validated maps are matched (exact/exact-list literally, glob via
+  fnmatch, first match wins, fallback covers everything with L3).
+  (B1: no second classification table is maintained; canonical exact
+  L1/L2 entries such as `dev-slot-1E` and the `host-diag-*` tests are
   maintained for A/M records.)
 - Change status is explicit: only `A`/`M` records receive the map verdict.
   `D`/`R`/`T`/`unknown`/missing/malformed records, lexically unsafe paths
   (absolute, `..`, NUL), legacy path-only input (status unverified),
   and inputs over `MAX_RECORDS` (10000) all resolve to L3. A rename
   arriving as delete+add is L3 via its `D` half. (B2)
+- A matched L1/L2 entry whose four tests arrays are all empty escalates
+  to L3, mirroring canonical `select()` empty-selection escalation
+  (converted-command emptiness is exactly all-arrays-empty; validated
+  above). L3 entries may legitimately list zero commands. (R4-2)
 - `effective = max(auto, label)`. Labels escalate only; a lower label is
   refused and recorded in `refusals`. Removal recomputes statelessly from
   the auto floor; same-HEAD escalation memory is production-wiring scope
@@ -86,7 +93,9 @@ is recorded alongside as `PARTIAL_PLAN` and never satisfies a Required Check.
 ## Files (all NEW — zero edits to existing workflows/Makefile/selector)
 
 - `tools/ci_staging_shadow.py` — planner (stdlib + canonical loader import).
-- `tests/host/test_ci_staging_shadow_895.py` — 48 unittest pins (RED→GREEN).
+- `tools/test_staging_select.py` — additive `load_bytes` only (extract-method
+  refactor of `load`; behavior identical, 204 existing tests green).
+- `tests/host/test_ci_staging_shadow_895.py` — 58 unittest pins (RED→GREEN).
 - this document.
 
 ## Explicitly out of scope (Owner approval required)
