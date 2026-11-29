@@ -14,6 +14,76 @@ ROOT = Path(__file__).resolve().parents[2]
 # B1-analogous preservation-only scaffold bytes: PHP PHA PHX PHY PLY PLX PLA PLP RTS.
 B1_BODY = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28, 0x60))
 
+# Issue #835 item B-1 (Pair-1 evidence): the $35 table vector bytes shared
+# by the overlapping 16 stub-$35 configurations across the $35-introduction
+# boundary. Pre-$35 SHA 65b0cb5 and post-$35 SHA 195c425 (direct
+# parent-child, same DEV input 2589facb:, same toolchain cc65 71746c8)
+# produce byte-identical full ROMs for all 16 overlapping configs; the
+# current tree keeps the same vector. Full evidence (16 SHA pairs, diff
+# map, method) is recorded in PR #891; these pins keep the runnable
+# continuity guard. Full-ROM SHA pins below are drift detectors for the
+# overlapping 16: intentional builder changes need Owner-approved pin
+# updates, never silent expectation edits.
+PAIR1_STUB35_VECTOR = (0x4C, 0xF0, 0xE1)
+PINNED_OVERLAPPING_16_STUB = {
+    "stub-stub-stub-stub":
+        "3d7e14093de3b10eb8c73bafa2dd3946b12ebeec9dfc0dd5ae0d164d0b657034",
+    "stub-stub-stub-experimental":
+        "2319d719e29cc271bd4464319725105e2cd28a300998bd414f127462ae731eee",
+    "stub-stub-experimental-stub":
+        "6314c74cb4cd823417c767dabc023fee792aff58b7ef75452bc66ad1103404b1",
+    "stub-stub-experimental-experimental":
+        "64b1743f0e1bba936f79ba096d34af31e13b92f2fee44200a3b685ccd19cf1b5",
+    "stub-experimental-stub-stub":
+        "2a4fdc2993726e388f67e217d80884e9e37151c882cdc73010362a72e22c9f48",
+    "stub-experimental-stub-experimental":
+        "ffc1efed685f363c99c50b7c4bfaac87173f5a779ec6601f6d092a3bc8a90052",
+    "stub-experimental-experimental-stub":
+        "c9212f572843860e854547f8e15111ff3290080465a707b639bd24747a874346",
+    "stub-experimental-experimental-experimental":
+        "f67ba8ea077668551ae8460153a99c223ae4f8d7dcc16c4446db3ca53d82dd22",
+    "experimental-stub-stub-stub":
+        "94a12bc6def4f09b4a7f895c78360003cfce0cc4146841f24f0299506cc0d358",
+    "experimental-stub-stub-experimental":
+        "ac6fdd565f1b1dd96b0ed42c105b8b2bae9680726e01773528f9e7d601e33fb0",
+    "experimental-stub-experimental-stub":
+        "9366089a7e750b600db8a0160784cdd64e70f65c0c31e37dd1f130ea03773f19",
+    "experimental-stub-experimental-experimental":
+        "1bf26adfa8e62e82adc85900afd124540fece0ec5234111e4000d493b4f62138",
+    "experimental-experimental-stub-stub":
+        "f1e44da32f8f5f0e9f4fa6cb6f88613ed38f7dfd12d47e02f3087d6ad446cb5f",
+    "experimental-experimental-stub-experimental":
+        "c15dbbe12d8359e85d5f695fe06dc8b458405f88a6e472c51a721d3e37c9d542",
+    "experimental-experimental-experimental-stub":
+        "a52669375c398cbf3a2f9aae3895d5269b57c37ad9dd0adb062c3de115c56623",
+    "experimental-experimental-experimental-experimental":
+        "be0e909ef45facb9b6027a60bafc1942dc9e28ea79b125b9e5eb81799e71046f",
+}
+
+
+def redirect_window_changed(diff, base, size=3, skip_first=True):
+    """At least one operand byte of one redirect window changed.
+
+    A legal redirect can share one address byte with the previous target
+    (e.g. a coinciding low byte), so requiring every operand byte to
+    change over-constrains. Only the opcode byte (offset 0, always JMP
+    here) is guaranteed stable. Issue #835 item 4: callers require >=1
+    changed operand byte per selected redirect window instead of all
+    operand bytes; exact 3-byte targets stay pinned by the callers.
+    """
+    offsets = range(1, size) if skip_first else range(size)
+    return any(base + i in diff for i in offsets)
+
+
+def assert_stub35_table_unchanged(testcase, data, default_table35, man):
+    """Issue #835 item 1: a stub-$35 configuration must carry the exact
+    $35 table bytes of the all-stub baseline (the $35 scaffold adds no
+    bytes unless experimental) and list no $35 slot/source."""
+    testcase.assertEqual(tuple(data[3 * 0x35:3 * 0x35 + 3]),
+                         default_table35)
+    testcase.assertNotIn("$35", man["experimental_slots"])
+    testcase.assertNotIn("src/ex_sprdma.s", man["experimental_sources"])
+
 
 class BuildSprdma35HostTests(unittest.TestCase):
     @classmethod
@@ -188,8 +258,7 @@ class BuildSprdma35HostTests(unittest.TestCase):
         sys.path[:0] = [str(ROOT / "tools")]
         import build_ipl_loader_g5_2base as b2
         self.assertIn("ex_sprdma_victim.o", b2._g5_leaf_names("victim"))
-        for tag, target in (("plain", Path("/etc/hostname")),
-                            ("dangling", Path("/tmp/definitely-missing-834-target.bin"))):
+        for tag in ("plain", "dangling"):
             with self.subTest(target=tag):
                 with tempfile.TemporaryDirectory(prefix="pce-35-symlink-") as td:
                     out = Path(td)
@@ -199,7 +268,12 @@ class BuildSprdma35HostTests(unittest.TestCase):
                         sha_before = hashlib.sha256(sentinel.read_bytes()).hexdigest()
                         (out / "ex_sprdma_victim.o").symlink_to(sentinel)
                     else:
-                        (out / "ex_sprdma_victim.o").symlink_to(target)
+                        # Temp-only nonexistent target (Issue #835 item 7):
+                        # no fixed global path, refused before creation and
+                        # still absent afterwards.
+                        missing = out / "definitely-missing-35-target.bin"
+                        self.assertFalse(missing.exists())
+                        (out / "ex_sprdma_victim.o").symlink_to(missing)
                     with self.assertRaises(ValueError):
                         b2.build_ipl_loader_g5_rom(
                             self.orig, out, 0x109, "debug", "victim",
@@ -215,7 +289,37 @@ class BuildSprdma35HostTests(unittest.TestCase):
                     else:
                         self.assertEqual(sorted(p.name for p in out.iterdir()),
                                          ["ex_sprdma_victim.o"])
+                        self.assertFalse(missing.exists())
                     self.assertTrue((out / "ex_sprdma_victim.o").is_symlink())
+
+    def test_redirect_window_change_rule(self):
+        # Issue #835 item 4 RED/contract pins (synthetic, no builds):
+        # a legal single-byte-coinciding redirect passes the per-window
+        # rule while the old all-operand-bytes rule would reject it; an
+        # untouched window still fails.
+        base = 3 * 0x35
+        coinciding = {base + 1}  # low byte changed, high byte coincides
+        self.assertTrue(redirect_window_changed(coinciding, base, 3, True))
+        self.assertFalse(all(base + i in coinciding for i in (1, 2)))
+        self.assertFalse(redirect_window_changed(set(), base, 3, True))
+        self.assertTrue(redirect_window_changed({base}, base, 5, False))
+        self.assertFalse(redirect_window_changed(set(), base, 5, False))
+
+    def test_stub35_table_bytes_pinned(self):
+        # Issue #835 item 1 contract pins (synthetic, no builds): the
+        # comparison is discriminating -- one flipped $35 byte breaks it.
+        man = {"experimental_slots": ["$02", "$03", "$33"],
+               "experimental_sources": ["src/ex_memopen.s"]}
+        data = bytearray(0x1000)
+        data[3 * 0x35:3 * 0x35 + 3] = bytes((0x4C, 0x1D, 0xE2))
+        default_table35 = (0x4C, 0x1D, 0xE2)
+        assert_stub35_table_unchanged(self, bytes(data), default_table35,
+                                      man)
+        bad = bytearray(data)
+        bad[3 * 0x35 + 2] ^= 0x01
+        with self.assertRaises(AssertionError):
+            assert_stub35_table_unchanged(self, bytes(bad), default_table35,
+                                          man)
 
     def test_redirect_helper_guards(self):
         import sys
@@ -316,6 +420,7 @@ class BuildSprdma35HostTests(unittest.TestCase):
                  (0x36, "cd_36", "$36", "ex_satclr_entry", "src/ex_satclr.s", B1_BODY),
                  (0x35, "cd_35", "$35", "ex_sprdma_entry", "src/ex_sprdma.s", B1_BODY))
         names, shas, base_sources, default_sha = set(), set(), None, None
+        default_table35 = None
         for combo in itertools.product(["stub", "experimental"], repeat=5):
             cfg = dict(zip(("cd_4a", "cd_25", "cd_24", "cd_36", "cd_35"), combo))
             variant = "m-" + "".join("e" if v == "experimental" else "s" for v in combo)
@@ -380,14 +485,21 @@ class BuildSprdma35HostTests(unittest.TestCase):
                     self.assertEqual(len(windows), 11 + 3 * sum(v == "experimental" for v in combo))
                     diff = {i for i in range(0x1000) if data[i] != normal[i]}
                     self.assertLessEqual(diff, windows)
-                    must_change = [slot02 - 0xE000 + i for i in range(5)]
-                    must_change += [3 * s + 1 for s in (0x33, 0x03)]
-                    must_change += [3 * s + 2 for s in (0x33, 0x03)]
+                    # Issue #835 item 4: per selected redirect window,
+                    # at least one operand byte changed (a legal redirect
+                    # may share one address byte). Exact 3-byte targets,
+                    # routing, and window subset/size stay pinned above.
+                    pending_windows = [(slot02 - 0xE000, 5, False)]
+                    pending_windows += [(3 * s, 3, True)
+                                        for s in (0x33, 0x03)]
                     for (slot, _, _, _, _, _), val in zip(slots, combo):
                         if val == "experimental":
-                            must_change += [3 * slot + 1, 3 * slot + 2]
-                    for at in must_change:
-                        self.assertIn(at, diff)
+                            pending_windows.append((3 * slot, 3, True))
+                    for base, size, skip_first in pending_windows:
+                        self.assertTrue(
+                            redirect_window_changed(diff, base, size,
+                                                  skip_first),
+                            f"redirect window at {base:#x} unchanged")
                     # Vector area: this build's irq_stub x4 + reset (SEI entry).
                     vec = [struct.unpack("<H", data[o:o + 2])[0] for o in range(0x1FF6, 0x2000, 2)]
                     self.assertEqual(vec[:4], [syms["irq_stub"]] * 4)
@@ -395,6 +507,25 @@ class BuildSprdma35HostTests(unittest.TestCase):
                     self.assertEqual(data[(syms["reset"] & 0xFFFF) - 0xE000], 0x78)
                     if all(v == "stub" for v in combo):
                         default_sha = hashlib.sha256(data).hexdigest()
+                        default_table35 = tuple(data[3 * 0x35:3 * 0x35 + 3])
+                    elif cfg["cd_35"] == "stub":
+                        # Issue #835 item 1: overlapping stub-$35
+                        # configurations share the exact $35 table bytes
+                        # with the all-stub baseline (side-by-side pin),
+                        # pinned to the Pair-1 cross-SHA vector for
+                        # continuity with the 65b0cb5/195c425 evidence, and
+                        # the full ROM SHA pinned as a drift detector.
+                        assert_stub35_table_unchanged(self, data,
+                                                    default_table35, man)
+                        self.assertEqual(default_table35,
+                                         PAIR1_STUB35_VECTOR,
+                                         "stub-$35 vector broke Pair-1 "
+                                         "continuity (65b0cb5/195c425 agree "
+                                         "on 4CF0E1)")
+                        self.assertEqual(
+                            hashlib.sha256(data).hexdigest(),
+                            PINNED_OVERLAPPING_16_STUB["-".join(combo[:4])],
+                            f"overlapping stub-$35 ROM drifted: {combo}")
         self.assertEqual(len(names), 32)
         self.assertEqual(len(shas), 32)
         self.assertEqual(default_sha,

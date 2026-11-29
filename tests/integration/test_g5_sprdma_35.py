@@ -461,7 +461,36 @@ class Sprdma35Synthetic(unittest.TestCase):
         lab.write_text(lab_lines, encoding="ascii")
         import geargrafx_api_entry as Eentry
         rec = Eentry.run_probe(self.probe, rom, cue, lab, BUDGET, "synthetic")
+        if refused:
+            # Build-derived expectation (Issue #835 item B-2): the exact
+            # refused_halt PC of this payload build, for per-cycle asserts.
+            rec["refused_halt_pc"] = int(refused.group(1), 16)
         return rec, res_base
+
+    def _assert_mpr1_refusal_pcs(self, runs, rec):
+        # B-2 oracle: each cycle's halt PC must equal the build-derived
+        # refused_halt PC (not merely match each other inside RAM range).
+        # No subTest here: failures must raise (the synthetic RED proof
+        # relies on assertRaises), and the message names the cycle.
+        self.assertIn("refused_halt_pc", rec,
+                      "payload must define refused_halt for T13")
+        for cycle in ("cold", "warm"):
+            self.assertEqual(
+                runs[cycle].get("pc"), rec["refused_halt_pc"],
+                f"MPR1 refusal halt PC must be refused_halt in {cycle}")
+
+    def _assert_mpr1_no_api_call(self, runs, rec):
+        # B-3: no $35 APICALL may exist in either cycle (JSR-before-refuse
+        # would write return bytes through the wrong mapping). Belongs to
+        # the real T13 measurement; synthetic records use it for RED
+        # proofs only.
+        for cycle in ("cold", "warm"):
+            calls = [c for c in rec.get("APICALL", [])
+                       if c.get("cycle") == cycle and c.get("slot") == 0x35]
+            self.assertEqual(
+                calls, [],
+                f"MPR1!=$F8 reached $35 in {cycle} "
+                "(must refuse BEFORE JSR)")
 
     def _buf(self, rec):
         # Strict clean-halt validator: cold/warm each 1, all required fields
@@ -880,11 +909,50 @@ class Sprdma35Synthetic(unittest.TestCase):
                 self.assertNotEqual(run.get("pc"), self.labels["cd_halt_fail"])
                 self.assertGreaterEqual(run.get("pc"), 0x3000)
                 self.assertLess(run.get("pc"), 0x4000)
-        for cycle in ("cold", "warm"):
-            calls = [c for c in rec["APICALL"]
-                       if c["cycle"] == cycle and c["slot"] == 0x35]
-            self.assertEqual(calls, [],
-                             f"MPR1!=$F8 reached $35 in {cycle} (must refuse BEFORE JSR)")
+        # Issue #835 item 6 (B-2): the same build must refuse at the exact
+        # refused_halt PC in both cycles (deterministic refusal point).
+        self.assertEqual(runs["cold"].get("pc"), runs["warm"].get("pc"),
+                         "MPR1 refusal halt PC differs across cycles")
+        self._assert_mpr1_refusal_pcs(runs, rec)
+        # B-3: restored to the real measurement (no $35 APICALL allowed).
+        self._assert_mpr1_no_api_call(runs, rec)
+
+    def test_mpr1_wrong_but_matching_pc_is_rejected(self):
+        # B-2 RED: the same wrong RAM halt PC in both cycles passes the
+        # old equality+range asserts but must fail the build-derived
+        # refused_halt expectation.
+        run = lambda cycle: {"cycle": cycle, "reason": "cd_halt_fail",
+                             "pc": 0x3010, "halt_confirmed": True}
+        rec = {"RUN": [run("cold"), run("warm")],
+               "refused_halt_pc": 0x3020, "APICALL": []}
+        runs = {r["cycle"]: r for r in rec["RUN"]}
+        self.assertEqual(runs["cold"].get("pc"),
+                         runs["warm"].get("pc"))
+        self.assertGreaterEqual(runs["cold"].get("pc"), 0x3000)
+        self.assertLess(runs["cold"].get("pc"), 0x4000)
+        with self.assertRaises(AssertionError):
+            self._assert_mpr1_refusal_pcs(runs, rec)
+
+    def test_mpr1_correct_pc_with_apicall_is_rejected(self):
+        # B-3 RED: a record reaching the exact refused_halt PC in both
+        # cycles BUT carrying a $35 APICALL (JSR executed before refuse)
+        # passes every PC-only assert yet must fail the no-APICALL oracle.
+        run = lambda cycle: {"cycle": cycle, "reason": "cd_halt_fail",
+                             "pc": 0x3020, "halt_confirmed": True}
+        call = lambda cycle: {"cycle": cycle, "slot": 0x35,
+                              "entry_pc": 0xE09F, "in_table": True,
+                              "sp_delta": 2, "stack_check": "MATCH"}
+        rec = {"RUN": [run("cold"), run("warm")],
+               "refused_halt_pc": 0x3020,
+               "APICALL": [call("cold"), call("warm")]}
+        runs = {r["cycle"]: r for r in rec["RUN"]}
+        self.assertEqual(runs["cold"].get("pc"),
+                         runs["warm"].get("pc"))
+        self.assertEqual(runs["cold"].get("pc"),
+                         rec["refused_halt_pc"])
+        self._assert_mpr1_refusal_pcs(runs, rec)
+        with self.assertRaises(AssertionError):
+            self._assert_mpr1_no_api_call(runs, rec)
 
     def test_mpr1_precondition_positive_control(self):
         # T13 positive control: with MPR1=$F8 the same harness shape runs
@@ -1665,12 +1733,41 @@ class Sprdma35Synthetic(unittest.TestCase):
         self.assertEqual(cold, warm,
                          f"value mutant {mutant_tag} cold/warm buffers differ "
                          "(INCONCLUSIVE, not detection)")
+        # Harness failure (not mutant RED): a short clean record must be
+        # rejected BEFORE the assertRaises below, so truncation can never
+        # be misread as value-mismatch detection (Issue #835 item 5).
+        for side, buf in (("cold", cold), ("warm", warm)):
+            self.assertGreaterEqual(
+                len(buf), base + 32,
+                f"value mutant {mutant_tag} {side} record truncated "
+                f"(len {len(buf)} < base+32; harness failure, not detection)")
         with self.assertRaises(AssertionError,
                                msg=f"mutant went GREEN on cold {mutant_tag}"):
             check(cold, base)  # channel (b), cold side
         with self.assertRaises(AssertionError,
                                msg=f"mutant went GREEN on warm {mutant_tag}"):
             check(warm, base)  # channel (b), warm side
+
+    def test_short_clean_record_is_harness_failure_not_detection(self):
+        # Issue #835 item 5: a short but otherwise clean record must be
+        # rejected as harness failure BEFORE the assertRaises detection
+        # check, so truncation is never misread as a RED mutant. The
+        # fabricated record passes every clean-halt and arrival gate with
+        # 2048-byte buffers, but base forces base+32 past the end.
+        blob = bytes(2048).hex()
+        run = lambda cycle: {"cycle": cycle, "reason": "cd_halt_ok",
+                             "pc": 0x3010, "halt_confirmed": True,
+                             "buffer_hex": blob,
+                             "apicall_truncated": False,
+                             "ret_truncated": False}
+        call = lambda cycle: {"cycle": cycle, "slot": 0x35,
+                              "entry_pc": 0xE09F, "in_table": True,
+                              "sp_delta": 2, "stack_check": "MATCH"}
+        rec = {"RUN": [run("cold"), run("warm")],
+               "APICALL": [call("cold"), call("warm")]}
+        with self.assertRaisesRegex(AssertionError, "truncated"):
+            self._assert_mutant_red(rec, 2030, check=self._check_c0,
+                                    mutant_tag="short-record")
 
     def test_sprdma_mutant_drop_pla_red(self):
         # Drop the A restore (PLA->NOP): unbalanced SP (pop dropped), so

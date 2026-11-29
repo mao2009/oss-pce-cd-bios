@@ -1,0 +1,179 @@
+{
+ "issue": 835,
+ "item": "B-1",
+ "kind": "pair1-historical-boundary-comparison",
+ "pre": {
+  "sha": "65b0cb567b3fbcc092b8a15df0a44a025f6e3d16",
+  "desc": "pre-$35 (parent of the $35 scaffold commit)",
+  "cc65_revision": "71746c829e77f74c2b601a7d16821170c2610df3"
+ },
+ "post": {
+  "sha": "195c425fb3f5787eb3b7e8bd1ee66677c7c16c04",
+  "desc": "$35 scaffold introduction (32-variant lattice birth)",
+  "cd_35": "stub",
+  "cc65_revision": "71746c829e77f74c2b601a7d16821170c2610df3"
+ },
+ "relationship": "direct-parent-child (no intervening commits; merge-base == pre)",
+ "dev_input": {
+  "sha256": "2589facb71dac90f321f1ddb5b1128bc745184d71e5dd00890ae1dc9f1750f81",
+  "identity": "byte-identical orig built independently in both trees",
+  "mode": "debug"
+ },
+ "build": {
+  "defines": [
+   "-D",
+   "IPL_PUBLIC"
+  ],
+  "track": 2,
+  "sel": "0x109",
+  "slots": [
+   "cd_4a",
+   "cd_25",
+   "cd_24",
+   "cd_36"
+  ],
+  "post_extra_kwargs": {
+   "cd_35": "stub",
+   "cd_2c": "stub",
+   "cd_2b": "stub"
+  }
+ },
+ "configs": [
+  {
+   "id": "experimental-experimental-experimental-experimental",
+   "pre_sha256": "cc57a86c36919e02b6eda4c7c263011592f2ce6538dd6f225ac6a86c645f0a1c",
+   "post_sha256": "cc57a86c36919e02b6eda4c7c263011592f2ce6538dd6f225ac6a86c645f0a1c",
+   "rom_size": 262144,
+   "diff_bytes": 0,
+   "byte_identical": true
+  },
+  {
+   "id": "experimental-experimental-experimental-stub",
+   "pre_sha256": "460d864e3e79315fea0efd1c81b74dce71c9dfa76cd64c4ee3f034c3dbbe0c3e",
+   "post_sha256": "460d864e3e79315fea0efd1c81b74dce71c9dfa76cd64c4ee3f034c3dbbe0c3e",
+   "rom_size": 262144,
+   "diff_bytes": 0,
+   "byte_identical": true
+  },
+  {
+   "id": "experimental-experimental-stub-experimental",
+   "pre_sha256": "a9142d1a085730ff75ea9c33b575a1e3b47bcec55a8920cbaf9825d3d5a7afb3",
+   "post_sha256": "a9142d1a085730ff75ea9c33b575a1e3b47bcec55a8920cbaf9825d3d5a7afb3",
+   "rom_size": 262144,
+   "diff_bytes": 0,
+   "byte_identical": true
+  },
+  {
+   "id": "experimental-experimental-stub-stub",
+   "pre_sha256": "1ba836b09a64e2c530d4a9c0532031772bb5c34b3f9ee223ba9412f5a4f9bf38",
+   "post_sha256": "1ba836b09a64e2c530d4a9c0532031772bb5c34b3f9ee223ba9412f5a4f9bf38",
+   "rom_size": 262144,
+   "diff_bytes": 0,
+   "byte_identical": true
+  },
+  {
+   "id": "experimental-stub-experimental-experimental",
+   "pre_sha256": "484bd573942b811740fa845363e24aca50689edf254276f59ff1cce439fb0c7e",
+   "post_sha256": "484bd573942b811740fa845363e24aca50689edf254276f59ff1cce439fb0c7e",
+   "rom_size": 262144,
+   "diff_bytes": 0,
+   "byte_identical": true
+  },
+  {
+   "id": "experimental-stub-experimental-stub",
+   "pre_sha256": "0f6c4f6e859cea428464823fb00ce256f19376292dfe10a2465abe3f25cbec86",
+   "post_sha256": "0f6c4f6e859cea428464823fb00ce256f19376292dfe10a2465abe3f25cbec86",
+   "rom_size": 262144,
+   "diff_bytes": 0,
+   "byte_identical": true
+  },
+  {
+   "id": "experimental-stub-stub-experimental",
+   "pre_sha256": "3ec8fa2347474f2c2bd6b3d7a85b0e3fb67383e726bb1014b5f80ff722813850",
+   "post_sha256": "3ec8fa2347474f2c2bd6b3d7a85b0e3fb67383e726bb1014b5f80ff722813850",
+   "rom_size": 262144,
+   "diff_bytes": 0,
+   "byte_identical": true
+  },
+  {
+   "id": "experimental-stub-stub-stub",
+   "pre_sha256": "5cf81defc6ce5f5b7c6119ab3eb6af268efa0d2458cf18c0226a07ba9e40ba82",
+   "post_sha256": "5cf81defc6ce5f5b7c6119ab3eb6af268efa0d2458cf18c0226a07ba9e40ba82",
+   "rom_size": 262144,
+   "diff_bytes": 0,
+   "byte_identical": true
+  },
+  {
+   "id": "stub-experimental-experimental-experimental",
+   "pre_sha256": "a6b331b3297512bd687b382dc50eaa5fade5642290d8e2aee69f5a6433504dc7",
+   "post_sha256": "a6b331b3297512bd687b382dc50eaa5fade5642290d8e2aee69f5a6433504dc7",
+   "rom_size": 262144,
+   "diff_bytes": 0,
+   "byte_identical": true
+  },
+  {
+   "id": "stub-experimental-experimental-stub",
+   "pre_sha256": "b8e4f72a34aa724ce81105517ec4590c9cee2e231b0711a5c8b2b50e7ec6bd3e",
+   "post_sha256": "b8e4f72a34aa724ce81105517ec4590c9cee2e231b0711a5c8b2b50e7ec6bd3e",
+   "rom_size": 262144,
+   "diff_bytes": 0,
+   "byte_identical": true
+  },
+  {
+   "id": "stub-experimental-stub-experimental",
+   "pre_sha256": "0ffd88c5f4823a26746a2982c1b6c1fd1724b8a9901a7d0a4f7cf095780baa9b",
+   "post_sha256": "0ffd88c5f4823a26746a2982c1b6c1fd1724b8a9901a7d0a4f7cf095780baa9b",
+   "rom_size": 262144,
+   "diff_bytes": 0,
+   "byte_identical": true
+  },
+  {
+   "id": "stub-experimental-stub-stub",
+   "pre_sha256": "4597201f209a6231a16c7d1f318a4af0f3eda37bb52b3af8dfa7c8fa38e39578",
+   "post_sha256": "4597201f209a6231a16c7d1f318a4af0f3eda37bb52b3af8dfa7c8fa38e39578",
+   "rom_size": 262144,
+   "diff_bytes": 0,
+   "byte_identical": true
+  },
+  {
+   "id": "stub-stub-experimental-experimental",
+   "pre_sha256": "a32f2957ab1de9761eb9c278c274a5bd85d978f3433dec20a35b8a48dfb0076e",
+   "post_sha256": "a32f2957ab1de9761eb9c278c274a5bd85d978f3433dec20a35b8a48dfb0076e",
+   "rom_size": 262144,
+   "diff_bytes": 0,
+   "byte_identical": true
+  },
+  {
+   "id": "stub-stub-experimental-stub",
+   "pre_sha256": "ffb654db2df844479ab81f5f1bd63f5cbbc3273b05725f2d134bf456824df504",
+   "post_sha256": "ffb654db2df844479ab81f5f1bd63f5cbbc3273b05725f2d134bf456824df504",
+   "rom_size": 262144,
+   "diff_bytes": 0,
+   "byte_identical": true
+  },
+  {
+   "id": "stub-stub-stub-experimental",
+   "pre_sha256": "7f20dbf348d116a49a02eec24f4546f93d33fe7dadb675eac6843a40dbe52158",
+   "post_sha256": "7f20dbf348d116a49a02eec24f4546f93d33fe7dadb675eac6843a40dbe52158",
+   "rom_size": 262144,
+   "diff_bytes": 0,
+   "byte_identical": true
+  },
+  {
+   "id": "stub-stub-stub-stub",
+   "pre_sha256": "9a7a2c00bed665a9d90030b824ad3c8e7d7a81c2eec71f824d6e8fb59ce00bc6",
+   "post_sha256": "9a7a2c00bed665a9d90030b824ad3c8e7d7a81c2eec71f824d6e8fb59ce00bc6",
+   "rom_size": 262144,
+   "diff_bytes": 0,
+   "byte_identical": true
+  }
+ ],
+ "result": {
+  "identical": 16,
+  "differ": 0,
+  "total": 16
+ },
+ "scope": "$35 table vector 4cf0e1 shared across all 16 configs and both SHAs; manifests $35-free. Later evolution (#843/$2B/$2C/#840) is out of scope and covered by its own PRs.",
+ "limits": "Proves byte-neutrality of the $35 introduction only. Does not assert old-vs-current-main identity.",
+ "reproduce": "OSS_PCE_RUN_PAIR1=1 python3 -m unittest tests.host.test_pair1_b1_boundary -v (requires full git history containing both SHAs, pinned cc65 71746c8 via TOOLS_DIR, ~2-5 min)"
+}

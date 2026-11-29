@@ -1,8 +1,8 @@
-// EX_SATCLR B1-analogous (slot $35) VDC-invariance probe. DEV_EXPERIMENTAL, NOT reference ABI.
+// EX_SPRDMA B1-analogous (slot $35) VDC-invariance probe. DEV_EXPERIMENTAL, NOT reference ABI.
 // argv: rom cue steps entry_ar areg xreg pseed
 // Guest (patched at the reset vector, HuCARD-style like the scrsiz probe):
 //   SEI/CLD, MPR1=$F8, SP=$FF, MPR0=$FF to select VDC AR=entry_ar via ST0,
-//   MPR0=$F8 restore, entry regs A=areg/X=xreg/Y=$A5/P=pseed, JSR $E0A2,
+//   MPR0=$F8 restore, entry regs A=areg/X=xreg/Y=$A5/P=pseed, JSR $E09F,
 //   record A/P/X/Y/SP/MPR0-7 into $2200, halt (BRA -2).
 // The C++ side snapshots VDC R[0..19] + AR + MPRs + IDR/IRR BEFORE running
 // and AFTER the halt. Python asserts: VDC regs unchanged, AR_after ==
@@ -68,7 +68,7 @@ int main(int argc, char** argv) {
         0xA9, (u8)(pseed & 0xFF), 0x48,       // PHA (push pseed image)
         0xA9, (u8)(areg & 0xFF),              // A = areg (differs from P)
         0x28,                                 // PLP: P = pseed latch, A stays areg
-        0x20, (u8)(entry & 0xFF), (u8)(entry >> 8),  // JSR $E0A2
+        0x20, (u8)(entry & 0xFF), (u8)(entry >> 8),  // JSR $E09F ($35 table vector)
         0x8D, (u8)(store & 0xFF), (u8)(store >> 8),  // store+0 = A
         0x08,                                     // PHP
         0x68, 0x8D, (u8)((store + 1) & 0xFF), (u8)((store + 1) >> 8),  // store+1 = P
