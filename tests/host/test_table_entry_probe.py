@@ -584,53 +584,73 @@ class ValidityHonestyTests(unittest.TestCase):
         self.assertIn('halt_confirmed', run)
 
 
-def run_observation_status(detector_valid, table_complete, halt_confirmed,
-                           reason, truncated, table_total):
-    """Strict executable form of the documented consumer rule: only a
-    detector-valid, aggregate-complete, confirmed-halt, non-truncated run may
-    be read as ZERO_OBSERVED (total 0) or TABLE_OBSERVED; every truncated,
-    failed (unconfirmed halt / budget stop), or invalid run is UNOBSERVABLE."""
+def run_observation_status(detector_valid, table_complete, table_total):
+    """Adjudicated (beta) executable form of the documented consumer rule:
+    ZERO_OBSERVED iff detector_valid==True AND table_complete==True AND
+    table_total==0; TABLE_OBSERVED iff the flags hold and table_total>0.
+    Halt-confirmation, stop reason, and detail-cap truncation are deliberately
+    NOT inputs: aggregation precedes the cap and is lossless over the executed
+    range (drained final step included), so genuine budget-stopped, truncated
+    runs still carry a complete TABLE verdict. Only detector-invalid runs are
+    UNOBSERVABLE, never zero."""
     if detector_valid is not True or table_complete is not True:
-        return "UNOBSERVABLE"
-    if truncated is True:
-        return "UNOBSERVABLE"
-    if halt_confirmed is not True or reason == "budget":
         return "UNOBSERVABLE"
     return "ZERO_OBSERVED" if table_total == 0 else "TABLE_OBSERVED"
 
 
+def detail_distributions_usable(truncated):
+    """Separate guard for per-transfer DETAIL distributions (slot / SP-delta /
+    order / entry regs beyond the recorded window): usable only with an
+    untruncated detail window. Totals never need this guard."""
+    return truncated is False
+
+
 class RunVerdictTests(unittest.TestCase):
-    """B2: truncated/failed/invalid runs are never ZERO_OBSERVED."""
+    """B2 beta: ZERO_OBSERVED needs only (valid, complete, total 0) -- halt,
+    stop reason, and detail truncation do not move the TABLE verdict."""
 
-    def test_zero_observed_needs_everything(self):
-        self.assertEqual(run_observation_status(True, True, True, "api_unimplemented", False, 0),
-                         "ZERO_OBSERVED")
-        self.assertEqual(run_observation_status(True, True, True, "api_unimplemented", False, 5),
-                         "TABLE_OBSERVED")
+    def test_zero_observed_on_flags_and_zero_total(self):
+        self.assertEqual(run_observation_status(True, True, 0), "ZERO_OBSERVED")
+        self.assertEqual(run_observation_status(True, True, 5), "TABLE_OBSERVED")
 
-    def test_truncated_never_zero(self):
-        self.assertEqual(run_observation_status(True, True, True, "api_unimplemented", True, 0),
-                         "UNOBSERVABLE")
+    def test_zero_observed_ignores_stop_and_truncation(self):
+        # Genuine shape: budget-stopped, detail-truncated, never halted --
+        # the TABLE totals are still lossless, so zero is still zero.
+        # (halt/reason/truncation are not inputs to the beta rule at all.)
+        self.assertEqual(run_observation_status(True, True, 0), "ZERO_OBSERVED")
 
-    def test_budget_stop_never_zero(self):
-        self.assertEqual(run_observation_status(True, True, False, "budget", False, 0),
-                         "UNOBSERVABLE")
-        self.assertEqual(run_observation_status(True, True, True, "budget", False, 0),
-                         "UNOBSERVABLE")
+    def test_truncated_totals_still_verdict(self):
+        # Detail-cap truncation hides per-transfer detail, never TABLE counts.
+        self.assertEqual(run_observation_status(True, True, 0), "ZERO_OBSERVED")
+        self.assertEqual(run_observation_status(True, True, 7), "TABLE_OBSERVED")
 
-    def test_halt_failure_never_zero(self):
-        self.assertEqual(run_observation_status(True, True, False, "cd_halt_fail", False, 0),
-                         "UNOBSERVABLE")
+    def test_budget_stop_totals_still_verdict(self):
+        self.assertEqual(run_observation_status(True, True, 0), "ZERO_OBSERVED")
+        self.assertEqual(run_observation_status(True, True, 3), "TABLE_OBSERVED")
 
     def test_invalid_detector_never_zero(self):
         for bad in (False, None, 0, 1, "true"):
             with self.subTest(detector=bad):
-                self.assertEqual(run_observation_status(bad, True, True, "api_unimplemented", False, 0),
-                                 "UNOBSERVABLE")
+                self.assertEqual(run_observation_status(bad, True, 0), "UNOBSERVABLE")
+                self.assertEqual(run_observation_status(bad, True, 9), "UNOBSERVABLE")
 
     def test_incomplete_table_never_zero(self):
-        self.assertEqual(run_observation_status(True, False, True, "api_unimplemented", False, 0),
-                         "UNOBSERVABLE")
+        self.assertEqual(run_observation_status(True, False, 0), "UNOBSERVABLE")
+        self.assertEqual(run_observation_status(True, False, 4), "UNOBSERVABLE")
+
+
+class DetailDistributionGuardTests(unittest.TestCase):
+    """What stays forbidden: detail DISTRIBUTIONS beyond the recorded window
+    require an untruncated detail window, even though totals do not."""
+
+    def test_distributions_usable_only_when_untruncated(self):
+        self.assertTrue(detail_distributions_usable(False))
+        self.assertFalse(detail_distributions_usable(True))
+
+    def test_distributions_guard_independent_of_totals(self):
+        # Totals verdict and detail usability are orthogonal axes.
+        self.assertEqual(run_observation_status(True, True, 0), "ZERO_OBSERVED")
+        self.assertFalse(detail_distributions_usable(True))
 
 
 if __name__ == "__main__":

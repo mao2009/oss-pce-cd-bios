@@ -38,27 +38,42 @@
 // cold cycle starts from the pre-stepping check state (SEI + PC advance) and
 // the warm cycle re-reads post-reset state explicitly at run_once entry.
 //
-// B2 validity (this file): detector_valid_over_full_range states the
-// observation-establishment conditions -- single-step execution confirmed
-// (cold SEI + PC-advance check; warm post-reset re-read), the watch predicate
-// evaluable over the full logical caller range ($3000-$DFFF) x aligned TABLE
-// entries ($E000 + 3k, k = 0..80), and cap-independent aggregation drained
-// exactly once. It is derived from the stepping check (CAP is false on
-// stepping failure, when no cycle runs); it is NOT game-boot completion.
-// table_complete means those aggregates cover every executed eligible
-// transition of THIS cycle only -- NOT game-boot completion.
+// B2 validity (this file, adjudicated rule beta): detector_valid_over_full_range
+// states the observation-establishment conditions -- single-step execution
+// confirmed (cold SEI + PC-advance check; warm post-reset re-read), the watch
+// predicate evaluable over the full logical caller range ($3000-$DFFF) x
+// aligned TABLE entries ($E000 + 3k, k = 0..80), and cap-independent
+// aggregation drained exactly once. It is derived from the stepping check (CAP
+// is false on stepping failure, when no cycle runs); it is NOT game-boot
+// completion. table_complete means those aggregates cover every executed
+// eligible transition of THIS cycle only -- NOT game-boot completion.
 // Detection range: logical caller PC in [$3000, $E000) x aligned TABLE entry
 // PCs in [$E000, $E0F3) step 3; $E0F3+ and misaligned entries are non-table.
-// A consumer MUST NOT read table_total == 0 as ZERO_OBSERVED unless
-// detector_valid_over_full_range and table_complete are true AND the run
-// reached a confirmed halt AND the detail trace is not truncated: truncated
-// (apicall_truncated), budget-stopped without a confirmed halt (reason
-// "budget" / halt_confirmed false), or detector-invalid runs are
-// UNOBSERVABLE, never zero. Normal budget stop (reason "budget") and
-// detail-record-cap truncation (apicall_truncated/dropped) are distinct and
-// MUST NOT be conflated: reason describes why the run stopped, the
-// truncated/dropped flags describe whether the persisted detail window is
-// complete (the TABLE aggregates stay complete either way).
+// Consumer rule (beta): ZERO_OBSERVED iff detector_valid_over_full_range==True
+// AND table_complete==True AND table_total==0 (TABLE_OBSERVED iff the same
+// flags hold and table_total>0). Rationale: aggregation precedes the detail
+// cap and is lossless over the executed range -- every executed eligible
+// transition is counted, including the drained budget-final one -- so a budget
+// stop or a detail-cap truncation cannot hide a TABLE call from the totals.
+// Requiring halt-confirmation instead would nullify all genuine evidence:
+// genuine runs never halt by design and their detail windows always truncate
+// at the cap. Only detector-invalid runs (either flag not True) are
+// UNOBSERVABLE, never zero.
+// What stays forbidden: presenting per-transfer DETAIL distributions (slot /
+// SP-delta / order / entry regs) beyond the recorded [valid_start, valid_end)
+// window; any halt-reaching claim from a budget stop; any game-boot completion
+// claim from table_complete. Detail distributions additionally require an
+// untruncated detail window (apicall_truncated false).
+// Progress-not-stuck (genuine runs): nontable_total grows ~linearly (~34.3 per
+// Mstep from 20M to 640M budgets) with a constant first-transfer step and
+// cold/warm identity -- the watch keeps observing new eligible transitions as
+// the budget grows, so a longer budget extending a zero is a stronger zero,
+// not a stuck detector.
+// Normal budget stop (reason "budget") and detail-record-cap truncation
+// (apicall_truncated/dropped) are distinct and MUST NOT be conflated: reason
+// describes why the run stopped, the truncated/dropped flags describe whether
+// the persisted detail window is complete (the TABLE aggregates stay complete
+// either way).
 //
 // Detailed APICALL records (bounded, cap 1..64 default 8) carry the same
 // entry/return fields as the api_entry probe (caller/entry PC, slot,
@@ -370,11 +385,13 @@ int main(int argc, char** argv) {
         // Cap-independent TABLE summary: complete even when detail truncated.
         // detector_valid_over_full_range (when true) states the watch covered
         // the whole PUBLIC range x full TABLE range without cap dependence.
-        // A consumer MUST read table_total==0 with this flag true as
-        // ZERO_OBSERVED only when the run also reached a confirmed halt
-        // (halt_confirmed true, reason not "budget") and the detail trace is
-        // not truncated (apicall_truncated false): truncated, budget-stopped,
-        // or detector-invalid runs are UNOBSERVABLE, never zero.
+        // Consumer rule (beta): with both validity flags true, table_total==0
+        // reads as ZERO_OBSERVED (table_total>0 as TABLE_OBSERVED) over the
+        // executed range -- no halt-confirmation and no untruncated detail
+        // window required, because aggregation precedes the cap and the drain
+        // closes the final step. Detail DISTRIBUTIONS beyond the recorded
+        // window stay forbidden (they additionally require apicall_truncated
+        // false); halt-reaching and game-boot claims are never licensed here.
         // table_complete states these aggregates cover every executed eligible
         // transition of THIS cycle only -- it is NOT game-boot completion.
         std::printf("TABLE_SUMMARY {\"cycle\":\"%s\",\"detector_valid_over_full_range\":%s,\"table_complete\":%s,"
