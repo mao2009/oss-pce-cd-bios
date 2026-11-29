@@ -303,21 +303,28 @@ class EventFloorTests(unittest.TestCase):
                      "draft": True,
                      "labels": [{"name": "ci:L2"}, "plain"]},
                  "label": {"name": "ci:L2"}}
-        action, draft, labels, event_label = floor.event_context(event)
+        action, draft, labels, event_label, strict = floor.event_context(
+            event)
         self.assertEqual(action, "labeled")
         self.assertTrue(draft)
         self.assertEqual(labels, ["ci:L2", "plain"])
         self.assertEqual(event_label, "ci:L2")
+        self.assertTrue(strict)
 
     def test_event_context_tolerates_odd_shapes(self):
+        # No pull_request object (local use, dispatch): nothing to
+        # validate -- strict stays True (unchanged behavior).
         self.assertEqual(floor.event_context({}),
-                         (None, None, [], None))
+                         (None, None, [], None, True))
         self.assertEqual(floor.event_context(None),
-                         (None, None, [], None))
-        action, draft, labels, event_label = floor.event_context(
+                         (None, None, [], None, True))
+        # A PR event with a non-list labels value is malformed (R5-1):
+        # parsed to [] but flagged strict-False, never a skippable [].
+        action, draft, labels, event_label, strict = floor.event_context(
             {"pull_request": {"draft": "yes", "labels": {}}})
         self.assertIsNone(draft)
         self.assertEqual(labels, [])
+        self.assertFalse(strict)
 
 
 class InjectionSafetyTests(unittest.TestCase):
@@ -2078,11 +2085,14 @@ class WorkflowSkipPrepWiringTests(unittest.TestCase):
             WORKFLOW.read_text(encoding="utf-8"))
 
     def test_execute_skips_at_job_level_on_floor_signal(self):
+        # R5-2: the job skips ONLY on an explicit false. Any other
+        # output (empty/missing/unknown) RUNS to the fail-closed first
+        # step, which FAILS loudly instead of a silent neutral SKIP.
         workflow = self._workflow()
         execute = workflow["jobs"]["execute"]
         self.assertEqual(
             execute.get("if"),
-            "${{ needs.plan.outputs.should_execute == 'true' }}")
+            "${{ needs.plan.outputs.should_execute != 'false' }}")
         self.assertEqual(execute["needs"], ["guard", "plan"])
 
     def test_plan_publishes_skip_and_prep_outputs(self):
@@ -2134,3 +2144,446 @@ class WorkflowSkipPrepWiringTests(unittest.TestCase):
         self.assertIn("--expect-dev-rom", run)
         self.assertIn("needs.plan.outputs.needs_build", run)
         self.assertIn("needs.plan.outputs.needs_dev_rom", run)
+
+
+_MISSING_LABELS = object()
+
+
+class R5StrictLabelsTests(unittest.TestCase):
+    """Issue #910, R5-1: malformed event labels never silently skip.
+    The workflow never passes --labels-json; it reads labels from
+    $GITHUB_EVENT_PATH, so the event path needs the same strictness.
+    Missing/null/non-list/malformed/mixed entries set labels_strict_ok
+    False, which blocks the skip basis as an additional conjunct (RUN
+    with an audit reason -- exit 0, never exit 1 for the event path).
+    Valid [] stays skippable; local/dispatch (no pull_request key) is
+    unchanged.
+    """
+
+    def _event(self, labels_value=_MISSING_LABELS, **pull_extra):
+        pull = {"draft": False,
+                "head": {"sha": "b" * 40},
+                "base": {"sha": "e" * 40}}
+        if labels_value is not _MISSING_LABELS:
+            pull["labels"] = labels_value
+        pull.update(pull_extra)
+        return {"action": "synchronize", "pull_request": pull}
+
+    def _strict(self, event):
+        return floor.event_context(event)[4]
+
+    def test_valid_empty_list_is_strict_and_skippable(self):
+        event = self._event([])
+        self.assertTrue(self._strict(event))
+        _, _, labels, _, strict = floor.event_context(event)
+        result = floor.apply_floor(
+            _fp_l1_plan(head="b" * 40, base="e" * 40), labels,
+            event_name="pull_request", action="synchronize",
+            draft=False, event_label=None, plan_readable=True,
+            sha_consistent=True, labels_strict_ok=strict)
+        self.assertFalse(result["should_execute"])
+        self.assertTrue(result["labels_strict_ok"])
+
+    def test_missing_null_and_non_list_labels_run(self):
+        # Missing key, null, and non-list values: all RUN, all flagged.
+        variants = [
+            ("missing", self._event()),
+            ("null", self._event(None)),
+            ("dict", self._event({})),
+            ("string", self._event("ci:L3")),
+        ]
+        for name, event in variants:
+            with self.subTest(variant=name):
+                _, _, labels, _, strict = floor.event_context(event)
+                self.assertFalse(strict, name)
+                self.assertEqual(labels, [], name)
+                result = floor.apply_floor(
+                    _fp_l1_plan(head="b" * 40, base="e" * 40), labels,
+                    event_name="pull_request", action="synchronize",
+                    draft=False, event_label=None, plan_readable=True,
+                    sha_consistent=True, labels_strict_ok=strict)
+                self.assertTrue(result["should_execute"], name)
+                self.assertIsNone(result["skip_reason"], name)
+                self.assertTrue(
+                    any("labels malformed" in reason
+                        for reason in result["reasons"]), name)
+                self.assertFalse(result["labels_strict_ok"], name)
+
+    def test_malformed_entries_run(self):
+        # Every malformed entry shape (mirroring the --labels-json
+        # strictness): non-dict-non-str items, non-str names, missing
+        # names -- none silently dropped into a skippable [].
+        for bad in ([None], [42], [True], [{"name": 42}],
+                    [{"name": None}], [{}], [{"other": "ci:L3"}],
+                    [[]], [{"name": ["ci:L3"]}]):
+            with self.subTest(entry=bad):
+                _, _, labels, _, strict = floor.event_context(
+                    self._event(bad))
+                self.assertFalse(strict, bad)
+                self.assertEqual(labels, [], bad)
+                result = floor.apply_floor(
+                    _fp_l1_plan(head="b" * 40, base="e" * 40), labels,
+                    event_name="pull_request", action="synchronize",
+                    draft=False, event_label=None, plan_readable=True,
+                    sha_consistent=True, labels_strict_ok=strict)
+                self.assertTrue(result["should_execute"], bad)
+                self.assertIsNone(result["skip_reason"], bad)
+
+    def test_mixed_valid_and_malformed_runs(self):
+        # Valid entries still parse (level still escalates) but the
+        # malformation blocks the skip basis.
+        event = self._event([{"name": "bugfix"}, None, 42,
+                             {"name": 42}, {}])
+        _, _, labels, _, strict = floor.event_context(event)
+        self.assertFalse(strict)
+        self.assertEqual(labels, ["bugfix"])
+        result = floor.apply_floor(
+            _fp_l1_plan(head="b" * 40, base="e" * 40), labels,
+            event_name="pull_request", action="synchronize",
+            draft=False, event_label=None, plan_readable=True,
+            sha_consistent=True, labels_strict_ok=strict)
+        self.assertTrue(result["should_execute"])
+        self.assertTrue(
+            any("labels malformed" in reason
+                for reason in result["reasons"]))
+
+    def test_blocking_label_with_malformed_mix_still_runs(self):
+        # A surviving valid blocking label already RUNs; strict-False
+        # must agree (no silent drop of EITHER signal).
+        event = self._event([{"name": "ci:L3"}, None, 42])
+        _, _, labels, _, strict = floor.event_context(event)
+        self.assertFalse(strict)
+        self.assertEqual(labels, ["ci:L3"])
+        result = floor.apply_floor(
+            _fp_l1_plan(head="b" * 40, base="e" * 40), labels,
+            event_name="pull_request", action="synchronize",
+            draft=False, event_label=None, plan_readable=True,
+            sha_consistent=True, labels_strict_ok=strict)
+        self.assertTrue(result["should_execute"])
+
+    def test_decide_skip_conjunct_direct(self):
+        # The flag is an additional skip conjunct: an otherwise
+        # canonical skip with strict-False RUNS.
+        plan = {"level": "L3", "fallback": False,
+                "fallback_reason": "none",
+                "selected": [dict(entry)
+                               for entry in FULL_L3_SEQUENCE],
+                "unselected": [], "reasons": ["map"],
+                "partial": False,
+                "fingerprint": {"head": "h" * 40,
+                                  "base": "e" * 40}}
+        strict_run = floor.apply_floor(
+            plan, [], event_name="pull_request", action="synchronize",
+            draft=False, event_label=None, plan_readable=True,
+            sha_consistent=True, labels_strict_ok=True)
+        self.assertFalse(strict_run["should_execute"])
+        lax_run = floor.apply_floor(
+            plan, [], event_name="pull_request", action="synchronize",
+            draft=False, event_label=None, plan_readable=True,
+            sha_consistent=True, labels_strict_ok=False)
+        self.assertTrue(lax_run["should_execute"])
+        self.assertIsNone(lax_run["skip_reason"])
+
+    def test_event_path_malformed_runs_without_exit_1(self):
+        # End to end through floor.main: malformed event labels are the
+        # conservative RUN outcome (exit 0), NOT the --labels-json
+        # exit-1 behavior (kept for the flag path).
+        plan = _fp_l1_plan(head="b" * 40, base="e" * 40)
+        event = self._event([{"name": 42}])
+        with tempfile.TemporaryDirectory() as tmp:
+            plan_path = Path(tmp) / "plan.json"
+            event_path = Path(tmp) / "event.json"
+            out_path = Path(tmp) / "effective-plan.json"
+            plan_path.write_text(json.dumps(plan), encoding="utf-8")
+            event_path.write_text(json.dumps(event), encoding="utf-8")
+            with mock.patch.dict(os.environ, {}, clear=True):
+                with mock.patch.object(
+                        floor, "merge_identity_ok", return_value=True):
+                    code = floor.main(
+                        [str(plan_path), "--out", str(out_path),
+                         "--event-path", str(event_path), "--event-name",
+                         "pull_request", "--head-sha", "b" * 40])
+            self.assertEqual(code, 0)
+            result = json.loads(out_path.read_text(encoding="utf-8"))
+        self.assertTrue(result["should_execute"])
+        self.assertFalse(result["labels_strict_ok"])
+
+    def test_local_and_dispatch_without_pull_key_unchanged(self):
+        # No pull_request key: strict stays True (unchanged behavior).
+        self.assertTrue(floor.event_context({})[4])
+        self.assertTrue(floor.event_context(None)[4])
+        self.assertTrue(
+            floor.event_context({"action": "run"})[4])
+        # Blank strings/names are benign no-ops, not malformation.
+        _, _, labels, _, strict = floor.event_context(
+            self._event(["  ", {"name": "  "}, "docs"]))
+        self.assertTrue(strict)
+        self.assertEqual(labels, ["docs"])
+
+
+class R5ExecuteGateTests(unittest.TestCase):
+    """Issue #910, R5-2: skip ONLY on explicit false, fail loudly else.
+
+    The execute job keeps default needs [guard, plan] gating (no
+    always()/failure(): guard/plan non-success still SKIPs via the
+    needs dependency, never bypassed). Rejection of empty/missing/
+    unknown outputs lives in the first execute step, which the new
+    job-if shape keeps reachable on every non-explicit-false value.
+    """
+
+    def _workflow(self):
+        import yaml
+        return yaml.safe_load(
+            WORKFLOW.read_text(encoding="utf-8"))
+
+    def _execute_text(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        start = text.index("  execute:")
+        return text[start:]
+
+    def test_job_if_skips_only_on_explicit_false(self):
+        workflow = self._workflow()
+        execute = workflow["jobs"]["execute"]
+        self.assertEqual(
+            execute.get("if"),
+            "${{ needs.plan.outputs.should_execute != 'false' }}")
+        self.assertEqual(execute["needs"], ["guard", "plan"])
+
+    def test_no_always_or_failure_bypass(self):
+        # Guard/plan non-success must still SKIP via default
+        # needs-gating: no always()/failure() in any executable
+        # condition that forces a run past the provenance boundary.
+        # (Comments are ignored: only real `if:` expressions count.)
+        workflow = self._workflow()
+        execute = workflow["jobs"]["execute"]
+        conditions = [execute.get("if", "")]
+        for step in execute.get("steps", []):
+            if isinstance(step, dict) and "if" in step:
+                conditions.append(step["if"])
+        for condition in conditions:
+            self.assertNotIn("always()", str(condition))
+            self.assertNotIn("failure()", str(condition))
+
+    def test_first_step_rejects_non_true_before_any_prep(self):
+        # The fail-closed first step is the rejection point for
+        # empty/missing/unknown outputs -- and it runs BEFORE the
+        # download/setup/build/dev-rom steps.
+        workflow = self._workflow()
+        steps = workflow["jobs"]["execute"]["steps"]
+        names = [step.get("name", "") for step in steps]
+        first = steps[names.index(
+            "Require the plan and the provenance gate (fail-closed start)")]
+        run = first.get("run", "")
+        self.assertIn('needs.guard', run)
+        self.assertIn('needs.plan', run)
+        self.assertIn('test -n', run)
+        self.assertIn('should_execute', run)
+        self.assertIn('"true"', run)
+        download = names.index("Download staging plan")
+        setup = names.index("Prepare pinned tools from source")
+        gate = names.index(
+            "Require the plan and the provenance gate (fail-closed start)")
+        self.assertLess(gate, download)
+        self.assertLess(gate, setup)
+
+    def test_invalid_outputs_reach_the_first_step(self):
+        # On the new RUN path (if != 'false'), every non-explicit-false
+        # value starts the job -- so the first step's
+        # `test ... = \"true\"` rejection is reachable (it FAILs) for
+        # empty/missing/unknown, instead of a silent boundary SKIP.
+        if_expr = self._workflow()["jobs"]["execute"].get("if", "")
+        self.assertIn("!= 'false'", if_expr)
+        for value in ("", None, "True", "1", "bogus", "true"):
+            text = "" if value is None else value
+            runs = (text != "false")  # GitHub: needs-gating aside
+            self.assertTrue(runs, value)
+            # ... and the first step then FAILs for every non-'true'.
+            first_step_ok = (text == "true")
+            self.assertEqual(first_step_ok, value == "true", value)
+
+
+class R5MergeIdentityTests(unittest.TestCase):
+    """Issue #910, R5-3: parent-only, exact-two, ordered merge binding.
+
+    Real-git cases in isolated /tmp repos (created, exercised,
+    deleted): genuine merge, base/head mismatch, message forgery
+    (parent-looking body lines), single-parent + forgery, octopus,
+    same-parent-twice query, order swap, non-commit object, git
+    failure, and non-hex shapes. Mocking only where a fake SHA can
+    never exist as a git object (none below -- all SHAs are real).
+    """
+
+    def _repo(self, tmp):
+        def git(*args):
+            proc = subprocess.run(
+                ["git", "-c", "user.email=t@t", "-c",
+                 "user.name=t", "-C", str(tmp)] + list(args),
+                capture_output=True, text=True, timeout=60)
+            self.assertEqual(proc.returncode, 0, (args, proc.stderr))
+            return proc.stdout.strip()
+        git("init", "-q")
+        git("checkout", "-q", "-b", "main")
+        (tmp / "f.txt").write_text("base\n", encoding="utf-8")
+        git("add", "f.txt")
+        git("commit", "-qm", "base")
+        base = git("rev-parse", "HEAD")
+        git("checkout", "-q", "-b", "feature")
+        (tmp / "f.txt").write_text("head\n", encoding="utf-8")
+        git("commit", "-qam", "head")
+        head = git("rev-parse", "HEAD")
+        git("checkout", "-q", "main")
+        git("merge", "-q", "--no-ff", "feature", "-m", "merge")
+        merge = git("rev-parse", "HEAD")
+        return git, base, head, merge
+
+    def test_genuine_merge_accepts_base_then_head_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            _, base, head, merge = self._repo(tmp_path)
+            self.assertTrue(
+                floor.merge_identity_ok(merge, head, base,
+                                        repo=str(tmp_path)))
+
+    def test_base_and_head_mismatch_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            git, base, head, merge = self._repo(tmp_path)
+            (tmp_path / "other.txt").write_text("o\n", encoding="utf-8")
+            git("add", "other.txt")
+            git("commit", "-qm", "other")
+            other = git("rev-parse", "HEAD")
+            self.assertFalse(
+                floor.merge_identity_ok(merge, other, base,
+                                        repo=str(tmp_path)))
+            self.assertFalse(
+                floor.merge_identity_ok(merge, head, other,
+                                        repo=str(tmp_path)))
+
+    def test_message_forgery_ignored(self):
+        # A body line `parent <sha>` must not count: the forged query
+        # (head, other) is refused while the genuine (head, base) still
+        # passes on the same amended object.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            git, base, head, merge = self._repo(tmp_path)
+            other = "0" * 40
+            (tmp_path / "g.txt").write_text("g\n", encoding="utf-8")
+            git("add", "g.txt")
+            git("commit", "-q", "--amend", "-m",
+                "merge\n\nparent " + other)
+            forged = git("rev-parse", "HEAD")
+            self.assertFalse(
+                floor.merge_identity_ok(forged, head, other,
+                                        repo=str(tmp_path)))
+            self.assertTrue(
+                floor.merge_identity_ok(forged, head, base,
+                                        repo=str(tmp_path)))
+
+    def test_single_parent_with_forgery_refused(self):
+        # Not a 2-parent merge: refused even though the body names two
+        # parent-looking SHAs.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            git, base, head, _ = self._repo(tmp_path)
+            other = "0" * 40
+            git("checkout", "-q", "-b", "single", head)
+            (tmp_path / "s.txt").write_text("s\n", encoding="utf-8")
+            git("add", "s.txt")
+            git("commit", "-q", "-m",
+                "solo\n\nparent " + base + "\nparent " + other)
+            solo = git("rev-parse", "HEAD")
+            self.assertFalse(
+                floor.merge_identity_ok(solo, base, other,
+                                        repo=str(tmp_path)))
+            self.assertFalse(
+                floor.merge_identity_ok(solo, head, base,
+                                        repo=str(tmp_path)))
+
+    def test_octopus_refused(self):
+        # Three real parents: refused (EXACTLY two required).
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            git, _, head, _ = self._repo(tmp_path)
+            for branch, filename in (("o1", "o1.txt"),
+                                     ("o2", "o2.txt")):
+                git("checkout", "-q", "-b", branch, head)
+                (tmp_path / filename).write_text(branch + "\n",
+                                                 encoding="utf-8")
+                git("add", filename)
+                git("commit", "-qm", branch)
+            o1 = git("rev-parse", "o1")
+            o2 = git("rev-parse", "o2")
+            git("checkout", "-q", "-b", "oct", head)
+            git("merge", "-q", o1, o2, "-m", "octopus")
+            octo = git("rev-parse", "HEAD")
+            self.assertFalse(
+                floor.merge_identity_ok(octo, o1, o2,
+                                        repo=str(tmp_path)))
+            self.assertFalse(
+                floor.merge_identity_ok(octo, head, o1,
+                                        repo=str(tmp_path)))
+
+    def test_same_parent_twice_refused(self):
+        # A degenerate query (head == base) can never match two
+        # DISTINCT parents.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            _, _, head, merge = self._repo(tmp_path)
+            self.assertFalse(
+                floor.merge_identity_ok(merge, head, head,
+                                        repo=str(tmp_path)))
+
+    def test_order_swap_refused(self):
+        # Parents must be base-then-head merge order: the swapped query
+        # (event_head=base, event_base=head) is refused on a genuine
+        # merge while the ordered query passes.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            _, base, head, merge = self._repo(tmp_path)
+            self.assertTrue(
+                floor.merge_identity_ok(merge, head, base,
+                                        repo=str(tmp_path)))
+            self.assertFalse(
+                floor.merge_identity_ok(merge, base, head,
+                                        repo=str(tmp_path)))
+
+    def test_non_commit_object_refused(self):
+        # An annotated tag object pointing at the merge is not itself a
+        # commit: refused (cat-file -t gate).
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            git, base, head, merge = self._repo(tmp_path)
+            git("tag", "-a", "-m", "v", "v1", merge)
+            tag_sha = git("rev-parse", "v1")
+            self.assertNotEqual(tag_sha, merge)
+            self.assertFalse(
+                floor.merge_identity_ok(tag_sha, head, base,
+                                        repo=str(tmp_path)))
+
+    def test_git_failure_and_non_hex_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            _, base, head, merge = self._repo(tmp_path)
+            # Nonexistent but well-formed object: git fails, refused.
+            self.assertFalse(
+                floor.merge_identity_ok(merge, "0" * 40, base,
+                                        repo=str(tmp_path)))
+            # Missing repo / bad cwd: refused, never raises.
+            self.assertFalse(
+                floor.merge_identity_ok(
+                    merge, head, base,
+                    repo=str(tmp_path / "no-such-repo")))
+            # Non-hex shapes (incl. uppercase, bad length, None):
+            # refused before git is even consulted.
+            for bad in ("zzz", "g" + "0" * 39, "0" * 39, "0" * 41,
+                        "A" * 40, None, "unknown", "manual", ""):
+                with self.subTest(sha=bad):
+                    self.assertFalse(
+                        floor.merge_identity_ok(merge, bad, base,
+                                                repo=str(tmp_path)))
+                    self.assertFalse(
+                        floor.merge_identity_ok(merge, head, bad,
+                                                repo=str(tmp_path)))
+                    self.assertFalse(
+                        floor.merge_identity_ok(bad, head, base,
+                                                repo=str(tmp_path)))

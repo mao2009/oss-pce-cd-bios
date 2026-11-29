@@ -107,11 +107,21 @@ def read_event(path):
 
 
 def event_context(event):
-    """(action, draft, labels, event_label) from a decoded payload.
+    """(action, draft, labels, event_label, labels_strict_ok) from payload.
 
     Never raises on odd shapes: unknown draft state is None (the event
-    floor treats it as L3), missing labels are []. Pure function of the
-    payload, so hostile label text (quotes, newlines, $(...)) stays data.
+    floor treats it as L3). Strict label check (Issue #910, R5-1): for
+    a PR event the `pull_request.labels` value must be a list and every
+    entry must be a plain string or a `{name: <str>}` object -- the
+    same strictness as the `--labels-json` flag. Blank strings/names
+    are benign no-ops (parsed, never appended). Missing, null,
+    non-list, or malformed entries (including valid entries mixed with
+    malformed ones) set `labels_strict_ok` False: the malformed set is
+    never silently coerced to a skippable `[]` (the skip basis requires
+    the flag). A payload without a `pull_request` object (local use,
+    dispatch) carries no event labels to validate: `labels_strict_ok`
+    stays True (unchanged behavior). Pure function of the payload, so
+    hostile label text (quotes, newlines, $(...)) stays data.
     """
     if not isinstance(event, dict):
         event = {}
@@ -122,17 +132,35 @@ def event_context(event):
         draft = None
     raw_labels = pull.get("labels") if isinstance(pull, dict) else None
     labels = []
-    if isinstance(raw_labels, list):
+    if not isinstance(pull, dict):
+        # No PR payload: nothing to validate (local/dispatch
+        # behavior unchanged).
+        labels_strict_ok = True
+    elif not isinstance(raw_labels, list):
+        # Missing / null / non-list PR labels: malformed, never a
+        # skippable [] (fail-closed downstream: RUN, never skip).
+        labels_strict_ok = False
+    else:
+        labels_strict_ok = True
         for entry in raw_labels:
-            name = entry.get("name") if isinstance(entry, dict) else entry
-            if isinstance(name, str) and name.strip():
+            if isinstance(entry, dict):
+                name = entry.get("name")
+                if not isinstance(name, str):
+                    labels_strict_ok = False
+                    continue
+            elif isinstance(entry, str):
+                name = entry
+            else:
+                labels_strict_ok = False
+                continue
+            if name.strip():
                 labels.append(name.strip())
     trigger = event.get("label")
     event_label = (trigger.get("name") if isinstance(trigger, dict)
                    else None)
     if not isinstance(event_label, str):
         event_label = None
-    return action, draft, labels, event_label
+    return action, draft, labels, event_label, labels_strict_ok
 
 
 def event_floor(event_name, action, draft):
@@ -221,30 +249,44 @@ def merge_identity_ok(checkout_sha, event_head_sha, event_base_sha,
                       *, repo=None):
     """True iff the checkout is a merge of the event head onto the base.
 
-    Read-only binding (Issue #909, R2): in pull_request CI the plan-job
-    checkout is the merge commit, so the plan fingerprint (head/base)
-    alone cannot prove the checkout is the merge the event describes --
-    a stale or forged plan could name the right SHAs. This checks the
-    checkout object itself: HEAD must be a merge commit whose parents
-    include BOTH the event PR head SHA and the event base SHA. Any
-    unreadable object, non-merge commit, parent mismatch, malformed
-    SHA, missing git, or git failure returns False (fail-closed: RUN,
+    Read-only binding (Issue #909, R2; parent-only query Issue #910,
+    R5-3): in pull_request CI the plan-job checkout is the merge commit,
+    so the plan fingerprint (head/base) alone cannot prove the checkout
+    is the merge the event describes -- a stale or forged plan could
+    name the right SHAs. This checks the checkout object itself via a
+    parent-only query (`git show -s --format=%P`): only real header
+    parents count, never commit-message body lines starting with
+    `parent <sha>` (forgery). The checkout must be a commit object
+    (`git cat-file -t`) with EXACTLY two DISTINCT parents in
+    base-then-head merge order (`[event_base, event_head]` -- the order
+    `git merge` records: first parent the base side, second the head
+    side). Any unreadable object, non-commit object, non-merge commit,
+    octopus (3+ parents), single-parent commit, parent mismatch,
+    order swap, degenerate query (`head == base`), malformed SHA,
+    missing git, or git failure returns False (fail-closed: RUN,
     never skip). Never raises.
     """
     if not (is_hex40(checkout_sha) and is_hex40(event_head_sha)
             and is_hex40(event_base_sha)):
         return False
+    if event_head_sha == event_base_sha:
+        return False
     try:
+        type_proc = subprocess.run(
+            ["git", "cat-file", "-t", checkout_sha],
+            capture_output=True, text=True, timeout=60, cwd=repo)
+        if (type_proc.returncode != 0
+                or type_proc.stdout.strip() != "commit"):
+            return False
         proc = subprocess.run(
-            ["git", "cat-file", "-p", checkout_sha],
+            ["git", "show", "-s", "--format=%P", checkout_sha],
             capture_output=True, text=True, timeout=60, cwd=repo)
     except (OSError, ValueError, subprocess.SubprocessError):
         return False
     if proc.returncode != 0:
         return False
-    parents = [line.split()[1] for line in proc.stdout.splitlines()
-               if line.startswith("parent ") and len(line.split()) > 1]
-    return event_head_sha in parents and event_base_sha in parents
+    parents = proc.stdout.strip().split()
+    return parents == [event_base_sha, event_head_sha]
 
 
 SKIP_ACTIONS = ("opened", "synchronize", "reopened")
@@ -253,13 +295,16 @@ SKIP_BLOCKING_LABELS = ("ci:L3", "ci:full", L4_LABEL)
 
 
 def decide_skip(*, event_name=None, action=None, draft=None, labels=None,
-                plan_readable=True, floor_result=None, sha_consistent=True):
+                plan_readable=True, floor_result=None, sha_consistent=True,
+                labels_strict_ok=True):
     """(should_execute, skip_reason) for the advisory execute job.
 
     Pure function of the triggering event and the floor outcome. The ONLY
     skip is a normal (non-Draft, unlabeled-escalation-free) PR auto event
     resolving to the NORMALIZED CANONICAL full-8 L3 set via the
-    non-Draft event floor on a SHA-consistent plan -- raw and rendered
+    non-Draft event floor on a SHA-consistent plan with STRICTLY valid
+    event labels (R5-1: a malformed label set never silently coerces to
+    a skippable `[]` -- it RUNS with an audit reason) -- raw and rendered
     shapes alike (both normalize through the shared executor resolver). Rationale (structural, no runtime proof needed):
     the Required checks run UNCONDITIONALLY on every PR event, and exactly
     this audited 8 (CANONICAL_L3_ARGVS, each target individually audited
@@ -297,6 +342,7 @@ def decide_skip(*, event_name=None, action=None, draft=None, labels=None,
             and not blocked_label
             and plan_readable
             and sha_consistent
+            and labels_strict_ok is True
             and event_floor(event_name, action, draft) == "L3"
             and result.get("clean_basis") is True
             and result.get("l4_opt_in") is False
@@ -320,7 +366,8 @@ def decide_skip(*, event_name=None, action=None, draft=None, labels=None,
 
 
 def apply_floor(plan, labels, *, event_name=None, action=None, draft=None,
-                event_label=None, plan_readable=True, sha_consistent=True):
+                event_label=None, plan_readable=True, sha_consistent=True,
+                labels_strict_ok=True):
     """Return the effective plan dict. The plan itself is never rewritten.
 
     The returned `commands` are exactly what the executor must run: the
@@ -333,7 +380,10 @@ def apply_floor(plan, labels, *, event_name=None, action=None, draft=None,
     visible as `requested_level` for audit. A malformed plan, unknown level,
     empty or missing selection, or any bad (non-executable) entry fails
     closed to the canonical full-L3 sequence, never to a silent empty set
-    (which would report GREEN having run nothing).
+    (which would report GREEN having run nothing). A malformed event
+    label set (`labels_strict_ok` False, Issue #910 R5-1) is recorded in
+    `reasons` and in the returned `labels_strict_ok` field and blocks
+    the skip basis (RUN with an audit reason, never a silent skip).
     """
     auto = plan.get("level") if isinstance(plan, dict) else None
     level, reasons, l4 = effective_level(
@@ -408,6 +458,14 @@ def apply_floor(plan, labels, *, event_name=None, action=None, draft=None,
         # Genuine opt-in: exactly one trailing sweep. The base above
         # holds zero sweeps at this point, so this appends exactly one.
         commands = commands + [dict(L4_SWEEP)]
+    if not labels_strict_ok:
+        # R5-1: the event label set failed strict validation (missing,
+        # non-list, or a malformed entry) -- the valid entries above
+        # still set the level, but the skip basis is refused: RUN with
+        # this audit reason, never a silent skip on a misread set.
+        reasons = reasons + ["event labels malformed (missing, "
+                             "non-list, or a non-string/non-object "
+                             "entry): fail-closed RUN, never skip"]
     should_execute, skip_reason = decide_skip(
         event_name=event_name, action=action, draft=draft,
         labels=labels, plan_readable=plan_readable,
@@ -416,7 +474,8 @@ def apply_floor(plan, labels, *, event_name=None, action=None, draft=None,
                       "requested_level": requested,
                       "l4_opt_in": bool(l4),
                       "commands": commands},
-        sha_consistent=sha_consistent)
+        sha_consistent=sha_consistent,
+        labels_strict_ok=labels_strict_ok)
     # Safe: pass-through entries are all executor-resolvable (the
     # usability check above) and every resolvable shape has a prep row;
     # fallback sets are make-only (unknown deps provision the full set,
@@ -429,6 +488,7 @@ def apply_floor(plan, labels, *, event_name=None, action=None, draft=None,
             "l4_opt_in": bool(l4),
             "commands": commands,
             "clean_basis": clean_basis,
+            "labels_strict_ok": bool(labels_strict_ok),
             "should_execute": should_execute,
             "skip_reason": skip_reason,
             "prep": prep}
@@ -467,7 +527,8 @@ def main(argv=None):
         return 1
     event_path = args.event_path or os.environ.get("GITHUB_EVENT_PATH")
     event_name = args.event_name or os.environ.get("GITHUB_EVENT_NAME")
-    action, draft, event_labels, event_label = (None, None, [], None)
+    action, draft, event_labels, event_label, labels_strict_ok = (
+        None, None, [], None, True)
     event_head_sha = None
     event_base_sha = None
     if event_path:
@@ -477,7 +538,8 @@ def main(argv=None):
             print(f"staging floor: cannot read event: {error}",
                   file=sys.stderr)
             return 1
-        action, draft, event_labels, event_label = event_context(event)
+        action, draft, event_labels, event_label, labels_strict_ok = (
+            event_context(event))
         pull = event.get("pull_request")
         head = pull.get("head") if isinstance(pull, dict) else None
         head_sha = head.get("sha") if isinstance(head, dict) else None
@@ -501,9 +563,9 @@ def main(argv=None):
     # workflow passes `git rev-parse HEAD` of the plan-job checkout, a
     # fixed hex string, never event text) and whose base equals the
     # event base, PLUS merge identity: the checkout object itself must
-    # be a merge commit whose parents include the event head and base
-    # (read-only git on the plan-job checkout; git unavailable or any
-    # mismatch refuses). In pull_request CI the checkout is the merge
+    # be a merge commit with exactly two distinct parents in
+    # base-then-head order (read-only git on the plan-job checkout;
+    # git unavailable or any mismatch refuses). In pull_request CI the checkout is the merge
     # commit while event head.sha is the PR head, so comparing against
     # the event head alone can never match; the plan fingerprint (built
     # by the selector on the same checkout) plus the merge binding is
@@ -579,12 +641,16 @@ def main(argv=None):
     if event_path and action is None:
         action = ""
     # The plan file parsed above, so it is readable; a malformed
-    # CONTENT still runs (clean_basis=False, never skips).
+    # CONTENT still runs (clean_basis=False, never skips). A malformed
+    # event label set likewise runs (labels_strict_ok=False, never
+    # skips -- the conservative RUN outcome; only --labels-json
+    # malformation exits 1 above).
     result = apply_floor(plan, labels, event_name=event_name,
                          action=action, draft=draft,
                          event_label=event_label,
                          plan_readable=True,
-                         sha_consistent=sha_consistent)
+                         sha_consistent=sha_consistent,
+                         labels_strict_ok=labels_strict_ok)
     try:
         with open(args.out, "w", encoding="utf-8") as fh:
             json.dump(result, fh, indent=2, sort_keys=True)

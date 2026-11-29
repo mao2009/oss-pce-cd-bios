@@ -125,15 +125,17 @@ jobs:
           retention-days: 1
   execute:
     needs: [guard, plan]
-    # Advisory redundancy skip (Issue #909): when the plan job proved
-    # this run is the canonical advisory L3 set on a non-Draft PR event
-    # (strict content-subset of the Required checks running
-    # unconditionally on the same SHA), the job skips at the boundary:
-    # a false condition here starts ZERO steps and renders
-    # SKIPPED/neutral, which never gates anything. All other outcomes
-    # (Draft levels, labeled/dispatch events, malformed plans, SHA
-    # mismatch) publish should_execute=true and run below.
-    if: ${{ needs.plan.outputs.should_execute == 'true' }}
+    # Advisory redundancy skip (Issue #909, strict gate Issue #910
+    # R5-2): the job skips at the boundary ONLY on an explicit
+    # should_execute=false from the plan job. Any other value -- empty
+    # or missing (plan outputs unset when the plan job did not succeed),
+    # unknown, or even 'true' that fails the first-step checks -- starts
+    # the job so the fail-closed first step below can FAIL loudly
+    # instead of rendering a silent neutral SKIP. Default needs-gating
+    # (no always()/failure()) still holds: a non-success guard or plan
+    # SKIPS this job via the needs dependency, never bypassed by the
+    # condition below.
+    if: ${{ needs.plan.outputs.should_execute != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
