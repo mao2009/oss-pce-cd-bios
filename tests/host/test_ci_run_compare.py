@@ -76,7 +76,9 @@ class CollectTests(unittest.TestCase):
         real_fetch = cmp.fetch_jobs
         real_meta = cmp.fetch_run_meta
         cmp.fetch_jobs = lambda run_id, repo=None: fixture
-        cmp.fetch_run_meta = lambda run_id, repo=None: "stub" + run_id
+        cmp.fetch_run_meta = lambda run_id, repo=None: {
+            "head_sha": "stub" + run_id, "status": "completed",
+            "conclusion": "success", "run_attempt": 1}
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 out = str(Path(tmp) / "compare.json")
@@ -199,51 +201,219 @@ class PaginationTests(unittest.TestCase):
 
 
 class RepoFlagTests(unittest.TestCase):
-    def test_repo_reflected_in_api_path(self):
+    """`gh api` has no -R/--repo flag: repo rides in the API path."""
+    def _stub_jobs(self, calls, payload='{"jobs": []}'):
         import subprocess as sp
-        calls = []
         real = sp.run
 
         def fake(cmd, **kwargs):
+            if "-R" in cmd or "--repo" in cmd:
+                raise AssertionError(
+                    f"wrong CLI spec: gh api takes no -R/--repo: {cmd}")
             calls.append(cmd)
 
             class R:
                 returncode = 0
                 stderr = ""
-                stdout = '{"jobs": []}'
+                stdout = payload
             return R()
+        return real, fake
+
+    def _stub_meta(self, calls, payload):
+        import subprocess as sp
+        real = sp.run
+
+        def fake(cmd, **kwargs):
+            if "-R" in cmd or "--repo" in cmd:
+                raise AssertionError(
+                    f"wrong CLI spec: gh api takes no -R/--repo: {cmd}")
+            calls.append(cmd)
+
+            class R:
+                returncode = 0
+                stderr = ""
+            r = R()
+            r.stdout = payload
+            return r
+        return real, fake
+
+    def test_explicit_repo_in_path_without_r_flag(self):
+        import subprocess as sp
+        calls = []
+        real, fake = self._stub_jobs(calls)
         sp.run = fake
         try:
             cmp.fetch_jobs("999", repo="other/repo")
         finally:
             sp.run = real
-        self.assertIn("-R", calls[0])
+        self.assertNotIn("-R", calls[0])
+        self.assertNotIn("--repo", calls[0])
+        self.assertEqual(calls[0][:2], ["gh", "api"])
         api_path = [a for a in calls[0] if a.startswith("repos/")][0]
         self.assertIn("repos/other/repo/actions/runs/999/jobs", api_path)
         self.assertNotIn("mao2009", api_path)
+        self.assertIn("--paginate", calls[0])
 
-    def test_repo_flag_consistent_for_run_meta(self):
+    def test_default_repo_in_path_without_r_flag(self):
         import subprocess as sp
         calls = []
-        real = sp.run
-
-        def fake(cmd, **kwargs):
-            calls.append(cmd)
-
-            class R:
-                returncode = 0
-                stderr = ""
-                stdout = '{"head_sha": "abcdef123456"}'
-            return R()
+        real, fake = self._stub_jobs(calls)
         sp.run = fake
         try:
-            sha = cmp.fetch_run_meta("999", repo="other/repo")
+            cmp.fetch_jobs("999")
         finally:
             sp.run = real
-        self.assertEqual(sha, "abcdef1")
-        self.assertIn("-R", calls[0])
+        self.assertNotIn("-R", calls[0])
+        self.assertNotIn("--repo", calls[0])
+        self.assertEqual(calls[0][:2], ["gh", "api"])
         api_path = [a for a in calls[0] if a.startswith("repos/")][0]
-        self.assertIn("repos/other/repo/actions/runs/999", api_path)
+        self.assertIn(
+            f"repos/{cmp.DEFAULT_REPO}/actions/runs/999/jobs", api_path)
+
+    def test_run_meta_paths_without_r_flag(self):
+        import subprocess as sp
+        for repo, expect in (("other/repo",
+                              "repos/other/repo/actions/runs/999"),
+                             (None,
+                              f"repos/{cmp.DEFAULT_REPO}/" +
+                              "actions/runs/999")):
+            calls = []
+            real, fake = self._stub_meta(
+                calls, '{"head_sha": "abcdef123456", '
+                       '"status": "completed", '
+                       '"conclusion": "success", "run_attempt": 1}')
+            sp.run = fake
+            try:
+                meta = cmp.fetch_run_meta("999", repo=repo)
+            finally:
+                sp.run = real
+            self.assertEqual(meta["head_sha"], "abcdef1")
+            self.assertEqual(meta["status"], "completed")
+            self.assertNotIn("-R", calls[0])
+            self.assertNotIn("--repo", calls[0])
+            self.assertEqual(calls[0][:2], ["gh", "api"])
+            api_path = [a for a in calls[0] if a.startswith("repos/")][0]
+            self.assertIn(expect, api_path)
+
+    def test_generated_argv_uses_only_supported_gh_api_flags(self):
+        # CLI-compat proof beyond mocks: every flag the tool emits must
+        # exist in `gh api --help` (which documents no -R/--repo).
+        import subprocess as sp
+        help_text = sp.run(["gh", "api", "--help"],
+                           capture_output=True, text=True,
+                           timeout=60).stdout
+        flags_section = help_text.split("FLAGS")[1].split("EXAMPLES")[0]
+        self.assertNotIn("-R", flags_section)
+        self.assertNotIn("--repo", flags_section)
+        for potion in (["gh", "api",
+                        "repos/other/repo/actions/runs/999/jobs",
+                        "--paginate"],
+                       ["gh", "api",
+                        "repos/other/repo/actions/runs/999"]):
+            for token in potion:
+                if token.startswith("--"):
+                    self.assertIn(token, flags_section,
+                                  msg=f"{token} missing from gh api --help")
+
+
+class RunLevelCompletionTests(unittest.TestCase):
+    """Job-level complete alone must not compare as complete."""
+    def _done_jobs(self):
+        return [
+            _job("a", "2026-11-29T07:33:06Z",
+                 "2026-11-29T07:38:06Z"),
+            _job("b", "2026-11-29T07:33:06Z",
+                 "2026-11-29T07:35:06Z"),
+        ]
+
+    def _summarize_with_meta(self, jobs, run_meta):
+        summary = cmp.summarize_jobs(jobs)
+        summary["run_id"] = "1"
+        summary["head_sha"] = run_meta.get("head_sha", "?")
+        cmp.apply_run_gate(summary, run_meta)
+        return summary
+
+    def test_jobs_done_but_run_in_progress_is_not_complete(self):
+        summary = self._summarize_with_meta(
+            self._done_jobs(),
+            {"head_sha": "aaa1111", "status": "in_progress",
+             "conclusion": None, "run_attempt": 1})
+        # Job-level alone would say complete; the run gate must clear it.
+        self.assertTrue(cmp.summarize_jobs(self._done_jobs())["complete"])
+        self.assertFalse(summary["complete"])
+        other = self._summarize_with_meta(
+            self._done_jobs(),
+            {"head_sha": "bbb2222", "status": "completed",
+             "conclusion": "success", "run_attempt": 1})
+        text = cmp.compare_runs([summary, other])
+        self.assertIn("n/a", text)
+        self.assertIn("PARTIAL", text)
+
+    def test_run_meta_fetch_failure_is_not_complete(self):
+        import subprocess as sp
+        real = sp.run
+
+        def fake_fail(cmd, **kwargs):
+            if "-R" in cmd or "--repo" in cmd:
+                raise AssertionError(
+                    f"wrong CLI spec: gh api takes no -R/--repo: {cmd}")
+
+            class R:
+                returncode = 1
+                stderr = "boom"
+                stdout = ""
+            return R()
+        sp.run = fake_fail
+        try:
+            meta = cmp.fetch_run_meta("999")
+        finally:
+            sp.run = real
+        self.assertEqual(meta["status"], "unknown")
+        self.assertEqual(meta["head_sha"], "?")
+        summary = self._summarize_with_meta(self._done_jobs(), meta)
+        self.assertFalse(summary["complete"])
+        other = self._summarize_with_meta(
+            self._done_jobs(),
+            {"head_sha": "bbb2222", "status": "completed",
+             "conclusion": "success", "run_attempt": 1})
+        text = cmp.compare_runs([summary, other])
+        self.assertIn("n/a", text)
+
+    def test_partial_coverage_is_not_complete(self):
+        jobs = self._done_jobs() + [
+            _job("pending", None, None, conclusion=None,
+                 status="in_progress"),
+        ]
+        summary = self._summarize_with_meta(
+            jobs, {"head_sha": "aaa1111", "status": "completed",
+                   "conclusion": "failure", "run_attempt": 1})
+        self.assertFalse(summary["complete"])
+        other = self._summarize_with_meta(
+            self._done_jobs(),
+            {"head_sha": "bbb2222", "status": "completed",
+             "conclusion": "success", "run_attempt": 1})
+        text = cmp.compare_runs([summary, other])
+        self.assertIn("n/a", text)
+
+    def test_two_completed_runs_compare_with_deltas(self):
+        base = self._summarize_with_meta(
+            self._done_jobs(),
+            {"head_sha": "aaa1111", "status": "completed",
+             "conclusion": "success", "run_attempt": 1})
+        current = self._summarize_with_meta(
+            [_job("a", "2026-11-29T07:33:06Z",
+                  "2026-11-29T07:36:06Z"),
+             _job("b", "2026-11-29T07:33:06Z",
+                  "2026-11-29T07:35:06Z")],
+            {"head_sha": "bbb2222", "status": "completed",
+             "conclusion": "success", "run_attempt": 1})
+        self.assertTrue(base["complete"])
+        self.assertTrue(current["complete"])
+        text = cmp.compare_runs([base, current])
+        self.assertIn("| a | 300 | 180 | -120 | -40.0% |", text)
+        wall_line = [ln for ln in text.splitlines()
+                   if ln.startswith("| total wall |")][0]
+        self.assertNotIn("n/a", wall_line)
 
 
 if __name__ == "__main__":

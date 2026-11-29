@@ -77,10 +77,10 @@ def _decode_json_docs(text):
 
 def fetch_jobs(run_id, repo=None):
     """Fetch one run's jobs via gh api. Raises on transport/API failure."""
+    # NOTE: `gh api` has no -R/--repo flag (see `gh api --help`); the
+    # repository is addressed by embedding it in the API path below.
     command = ["gh", "api", _runs_path(run_id, repo, "/jobs"),
                "--paginate"]
-    if repo is not None:
-        command[1:1] = ["-R", repo]
     proc = subprocess.run(command, capture_output=True, text=True,
                           timeout=120)
     if proc.returncode != 0:
@@ -119,18 +119,54 @@ def fetch_jobs(run_id, repo=None):
 
 
 def fetch_run_meta(run_id, repo=None):
-    """Fetch one run's head SHA. Returns '?' when unavailable."""
+    """Fetch one run's head SHA and run-level status. Never raises.
+
+    Returns a dict with head_sha/status/conclusion/run_attempt. Status
+    is "unknown" whenever the run object cannot be fetched or parsed,
+    so callers must treat unknown runs as NOT complete: fetched jobs
+    can all read "completed" while the run itself is still in_progress.
+    """
+    # NOTE: `gh api` has no -R/--repo flag (see `gh api --help`); the
+    # repository is addressed by embedding it in the API path below.
     command = ["gh", "api", _runs_path(run_id, repo)]
-    if repo is not None:
-        command[1:1] = ["-R", repo]
+    unknown = {"head_sha": "?", "status": "unknown",
+               "conclusion": None, "run_attempt": None}
     try:
         proc = subprocess.run(command, capture_output=True, text=True,
                               timeout=60)
         if proc.returncode != 0:
-            return "?"
-        return json.loads(proc.stdout).get("head_sha", "?")[:7]
+            return dict(unknown)
+        doc = json.loads(proc.stdout)
+        if not isinstance(doc, dict):
+            return dict(unknown)
+        sha = doc.get("head_sha")
+        head = sha[:7] if isinstance(sha, str) and sha else "?"
+        status = doc.get("status")
+        if not isinstance(status, str) or not status:
+            status = "unknown"
+        attempt = doc.get("run_attempt")
+        if not isinstance(attempt, int):
+            attempt = None
+        return {"head_sha": head, "status": status,
+                "conclusion": doc.get("conclusion"),
+                "run_attempt": attempt}
     except (OSError, ValueError, subprocess.SubprocessError):
-        return "?"
+        return dict(unknown)
+
+
+def apply_run_gate(summary, run_meta):
+    """Combine job-level completeness with run-level status in place.
+
+    Job-level `complete` alone is not enough: a run whose jobs all read
+    "completed" may still be in_progress at run level, and an unfetched
+    or unparsed run (status "unknown") must not compare as complete.
+    Only a run-level status of "completed" keeps job-level completeness.
+    Returns the same summary dict for convenience.
+    """
+    if not isinstance(run_meta, dict) or run_meta.get("status") \
+            != "completed":
+        summary["complete"] = False
+    return summary
 
 
 def summarize_jobs(jobs):
@@ -271,7 +307,13 @@ def main(argv=None):
             return 1
         summary = summarize_jobs(jobs)
         summary["run_id"] = run_id
-        summary["head_sha"] = fetch_run_meta(run_id, args.repo)
+        run_meta = fetch_run_meta(run_id, args.repo)
+        summary["head_sha"] = run_meta.get("head_sha", "?")
+        summary["run_status"] = run_meta.get("status", "unknown")
+        summary["run_conclusion"] = run_meta.get("conclusion")
+        if run_meta.get("run_attempt") is not None:
+            summary["run_attempt"] = run_meta.get("run_attempt")
+        apply_run_gate(summary, run_meta)
         summaries.append(summary)
     if args.compare:
         try:
