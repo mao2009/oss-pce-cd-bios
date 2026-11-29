@@ -59,12 +59,16 @@ jobs:
           python3 -c "import json; d=json.load(open('intermediate/plan.json')); print('auto staging level: ' + str(d.get('level')))" >> "$GITHUB_STEP_SUMMARY"
       - name: Label floor and effective plan (labels only escalate)
         id: floor
-        # Manual dispatch carries no labels, so it runs the automatic
-        # classification (usually L3 full). There is deliberately no manual
+        # Labels, draft state, and the triggering action are read from
+        # $GITHUB_EVENT_PATH as JSON inside ci_staging_floor.py. Nothing
+        # from the event is interpolated into shell source here: a label
+        # carrying an apostrophe, newline, quote, or $(...) must neither
+        # break nor inject into this step. Labels and the event floor
+        # (dispatch, ready_for_review, and non-Draft PR events are L3)
+        # only escalate, never lower. There is deliberately no manual
         # level override: an override could lower the required verification.
         run: |
-          LABELS_JSON='${{ toJSON(github.event.pull_request.labels) }}'
-          python3 tools/ci_staging_floor.py intermediate/plan.json --labels-json "$LABELS_JSON" --out intermediate/effective-plan.json
+          python3 tools/ci_staging_floor.py intermediate/plan.json --out intermediate/effective-plan.json
           PLAN_JSON=intermediate/effective-plan.json python3 -c 'import json, os; print("level=" + json.load(open(os.environ["PLAN_JSON"]))["effective_level"])' >> "$GITHUB_OUTPUT"
       - name: Upload staging plan (consumed by the execute job)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

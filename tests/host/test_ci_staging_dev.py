@@ -6,12 +6,14 @@ exactly the effective command list and stops at the first failure.
 """
 import io
 import json
+import os
 import re
 import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -210,6 +212,356 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("tools/ci_staging_execute.py", text)
         self.assertIn("tools/ci_staging_floor.py", text)
         self.assertIn("intermediate/effective-plan.json", text)
+
+
+class EventFloorTests(unittest.TestCase):
+    """B2: event kind + draft state set an explicit floor (Issue #895)."""
+    def test_ready_for_review_is_l3(self):
+        level, _, _ = floor.effective_level(
+            "L1", [], event_name="pull_request",
+            action="ready_for_review", draft=False)
+        self.assertEqual(level, "L3")
+
+    def test_non_draft_pr_is_l3(self):
+        level, _, _ = floor.effective_level(
+            "L1", [], event_name="pull_request",
+            action="synchronize", draft=False)
+        self.assertEqual(level, "L3")
+
+    def test_manual_dispatch_is_l3(self):
+        level, _, _ = floor.effective_level(
+            "L1", [], event_name="workflow_dispatch",
+            action=None, draft=None)
+        self.assertEqual(level, "L3")
+
+    def test_draft_pr_uses_auto(self):
+        level, _, _ = floor.effective_level(
+            "L1", [], event_name="pull_request",
+            action="synchronize", draft=True)
+        self.assertEqual(level, "L1")
+
+    def test_draft_pr_label_still_escalates(self):
+        level, _, _ = floor.effective_level(
+            "L1", ["ci:L2"], event_name="pull_request",
+            action="synchronize", draft=True)
+        self.assertEqual(level, "L2")
+
+    def test_labels_never_lower_event_floor(self):
+        level, _, _ = floor.effective_level(
+            "L1", ["ci:L0", "ci:L1"], event_name="pull_request",
+            action="synchronize", draft=False)
+        self.assertEqual(level, "L3")
+
+    def test_unknown_draft_state_fails_closed(self):
+        level, _, _ = floor.effective_level(
+            "L1", [], event_name="pull_request",
+            action="synchronize", draft=None)
+        self.assertEqual(level, "L3")
+
+    def test_event_context_reads_payload(self):
+        event = {"action": "labeled",
+                 "pull_request": {
+                     "draft": True,
+                     "labels": [{"name": "ci:L2"}, "plain"]},
+                 "label": {"name": "ci:L2"}}
+        action, draft, labels, event_label = floor.event_context(event)
+        self.assertEqual(action, "labeled")
+        self.assertTrue(draft)
+        self.assertEqual(labels, ["ci:L2", "plain"])
+        self.assertEqual(event_label, "ci:L2")
+
+    def test_event_context_tolerates_odd_shapes(self):
+        self.assertEqual(floor.event_context({}),
+                         (None, None, [], None))
+        self.assertEqual(floor.event_context(None),
+                         (None, None, [], None))
+        action, draft, labels, event_label = floor.event_context(
+            {"pull_request": {"draft": "yes", "labels": {}}})
+        self.assertIsNone(draft)
+        self.assertEqual(labels, [])
+
+
+class InjectionSafetyTests(unittest.TestCase):
+    """B1: hostile label text stays data (Issue #895)."""
+    NASTY = ["it's-quoted", 'say "hi"', "line1\nline2",
+             "$(touch PWNED)", "`reboot`", "semi;colon",
+             "brace-${{ github.token }}", "pipe|amp&hash#"]
+
+    def _payload(self, labels, action="synchronize", draft=True,
+                 trigger=None):
+        event = {"action": action,
+                 "pull_request": {
+                     "draft": draft,
+                     "labels": [{"name": name} for name in labels]}}
+        if trigger is not None:
+            event["label"] = {"name": trigger}
+        return event
+
+    def _run_floor(self, tmp, event, auto="L1"):
+        plan_path = Path(tmp) / "plan.json"
+        out_path = Path(tmp) / "effective.json"
+        event_path = Path(tmp) / "event.json"
+        plan_path.write_text(json.dumps(
+            {"level": auto, "selected": [{"argv": ["true"]}]}),
+            encoding="utf-8")
+        event_path.write_text(json.dumps(event), encoding="utf-8")
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("GITHUB_EVENT_PATH", None)
+            os.environ.pop("GITHUB_EVENT_NAME", None)
+            code = floor.main([str(plan_path), "--out", str(out_path),
+                               "--event-path", str(event_path),
+                               "--event-name", "pull_request"])
+        self.assertEqual(code, 0)
+        return json.loads(out_path.read_text(encoding="utf-8"))
+
+    def test_hostile_labels_round_trip_as_data(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self._run_floor(tmp, self._payload(self.NASTY))
+            self.assertEqual(result["labels"], self.NASTY)
+            self.assertEqual(result["effective_level"], "L1")
+            # Nothing was executed or interpolated: the $(...) marker
+            # must not exist anywhere near the run.
+            self.assertFalse((Path(tmp) / "PWNED").exists())
+
+    def test_hostile_trigger_label_stays_data(self):
+        trigger = "x'; $(touch PWNED2) -- '"
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self._run_floor(
+                tmp, self._payload([trigger], action="labeled",
+                                   trigger=trigger))
+            self.assertIn(trigger, result["labels"])
+            self.assertFalse((Path(tmp) / "PWNED2").exists())
+
+    def test_event_path_env_var_is_read_as_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plan_path = Path(tmp) / "plan.json"
+            out_path = Path(tmp) / "effective.json"
+            event_path = Path(tmp) / "event.json"
+            plan_path.write_text(json.dumps(
+                {"level": "L1",
+                 "selected": [{"argv": ["true"]}]}),
+                encoding="utf-8")
+            event_path.write_text(json.dumps(
+                self._payload(["o'clock", "a\nb", "$(x)"])),
+                encoding="utf-8")
+            env = {"GITHUB_EVENT_PATH": str(event_path),
+                   "GITHUB_EVENT_NAME": "pull_request"}
+            with mock.patch.dict(os.environ, env):
+                code = floor.main([str(plan_path), "--out",
+                                   str(out_path)])
+            self.assertEqual(code, 0)
+            result = json.loads(out_path.read_text(encoding="utf-8"))
+            self.assertEqual(result["labels"],
+                             ["o'clock", "a\nb", "$(x)"])
+
+    def test_bad_event_payload_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plan_path = Path(tmp) / "plan.json"
+            plan_path.write_text(json.dumps(
+                {"level": "L1",
+                 "selected": [{"argv": ["true"]}]}),
+                encoding="utf-8")
+            bad = Path(tmp) / "bad.json"
+            bad.write_text("{not json", encoding="utf-8")
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("GITHUB_EVENT_PATH", None)
+                os.environ.pop("GITHUB_EVENT_NAME", None)
+                code = floor.main(
+                    [str(plan_path), "--out", str(tmp) + "/o.json",
+                     "--event-path", str(bad),
+                     "--event-name", "pull_request"])
+            self.assertEqual(code, 1)
+
+    def test_workflow_embeds_no_event_strings_in_shell(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        self.assertNotIn("toJSON", text)
+        step = text[text.index("id: floor"):
+                    text.index("Upload staging plan")]
+        self.assertNotIn("${{", step)
+
+
+class FailClosedFloorTests(unittest.TestCase):
+    """B3: bad plans fall back to full L3, never silent GREEN."""
+    def _fallback(self, plan, **kwargs):
+        result = floor.apply_floor(plan, [], **kwargs)
+        self.assertEqual(result["effective_level"], "L3")
+        self.assertEqual(result["commands"],
+                         [dict(entry) for entry in FULL_L3_SEQUENCE])
+        return result
+
+    def test_unknown_level_runs_full_l3(self):
+        self._fallback({"level": "L9",
+                       "selected": [{"argv": ["true"]}]})
+
+    def test_non_dict_plan_runs_full_l3(self):
+        self._fallback(None)
+        self._fallback([{"argv": ["true"]}])
+
+    def test_empty_selection_runs_full_l3(self):
+        self._fallback({"level": "L1", "selected": []})
+
+    def test_missing_selection_runs_full_l3(self):
+        self._fallback({"level": "L1"})
+
+    def test_non_list_selection_runs_full_l3(self):
+        self._fallback({"level": "L1", "selected": "true"})
+
+    def test_bad_entries_run_full_l3(self):
+        for bad in ("make check", {"make": "no-such-target"},
+                    {"make": "check", "x": 1}, {"script": "x.py"},
+                    {"argv": []}, {"argv": ["true", ""]}):
+            with self.subTest(bad=bad):
+                self._fallback({"level": "L1",
+                               "selected": [bad, {"argv": ["true"]}]})
+
+    def test_entry_check_matches_executor(self):
+        entries = [{"argv": ["true"]}, {"argv": []},
+                   {"argv": ["a", ""]}, {"argv": "x"},
+                   {"make": "check"}, {"make": "nope"},
+                   {"make": "check", "x": 1}, {"script": "x.py"},
+                   "make check", None, {}, {"make": 123}]
+        for entry in entries:
+            with self.subTest(entry=entry):
+                self.assertEqual(
+                    floor._entry_executable(entry),
+                    exe._resolve_argv(entry) is not None)
+
+    def test_valid_selection_still_passes_through(self):
+        selected = [{"argv": ["true"]}, {"make": "check"}]
+        result = floor.apply_floor(_plan("L1", selected), [],
+                                   event_name="pull_request",
+                                   action="synchronize", draft=True)
+        self.assertEqual(result["effective_level"], "L1")
+        self.assertEqual(result["commands"], selected)
+
+
+class ExecutorHandoffTests(unittest.TestCase):
+    """B3: the executor runs the declared effective level, fail-closed."""
+    def test_empty_commands_never_green(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plan_path = Path(tmp) / "plan.json"
+            plan_path.write_text(json.dumps(
+                {"effective_level": "L1", "commands": []}),
+                encoding="utf-8")
+            with self.assertRaises(ValueError):
+                exe.execute(str(plan_path), str(Path(tmp) / "r.json"),
+                            require_cc65=False)
+
+    def test_unknown_level_rejected(self):
+        with self.assertRaises(ValueError):
+            exe.validate_handoff({"level": "L9",
+                                  "commands": [{"argv": ["true"]}]},
+                                 "plan")
+
+    def test_bad_entry_fails_loud_not_silent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plan_path = Path(tmp) / "plan.json"
+            out_path = Path(tmp) / "results.json"
+            plan_path.write_text(json.dumps(
+                {"level": "L1",
+                 "commands": [{"make": "no-such-target"}]}),
+                encoding="utf-8")
+            code = exe.execute(str(plan_path), str(out_path),
+                               require_cc65=False)
+            self.assertNotEqual(code, 0)
+            results = json.loads(out_path.read_text(encoding="utf-8"))
+            self.assertIsNone(results["commands"][0]["argv"])
+
+    def test_l3_must_cover_full_sequence(self):
+        with self.assertRaises(ValueError):
+            exe.validate_handoff({"effective_level": "L3",
+                                  "commands": [{"argv": ["true"]}]},
+                                 "plan")
+        level, commands = exe.validate_handoff(
+            floor.apply_floor(_plan("L1"), ["ci:full"]), "plan")
+        self.assertEqual(level, "L3")
+        self.assertEqual(len(commands), len(FULL_L3_SEQUENCE))
+
+    def test_l3_plus_l4_sweep_validates(self):
+        result = floor.apply_floor(_plan("L1"), ["ci:L4"],
+                                   event_name="pull_request",
+                                   action="labeled",
+                                   event_label="ci:L4", draft=True)
+        level, commands = exe.validate_handoff(result, "plan")
+        self.assertEqual(level, "L1")
+        self.assertEqual(commands[-1], {"make": "dev-mul16s-sweep"})
+
+    def test_executor_runs_effective_level(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plan_path = Path(tmp) / "plan.json"
+            out_path = Path(tmp) / "results.json"
+            plan_path.write_text(json.dumps(
+                {"auto_level": "L0", "effective_level": "L1",
+                 "commands": [{"argv": ["true"]}]}),
+                encoding="utf-8")
+            code = exe.execute(str(plan_path), str(out_path),
+                               require_cc65=False)
+            self.assertEqual(code, 0)
+            results = json.loads(out_path.read_text(encoding="utf-8"))
+            self.assertEqual(results["level"], "L1")
+            self.assertTrue(results["advisory_only"])
+
+
+class L4EventMatrixTests(unittest.TestCase):
+    """B4: L4 runs only on the explicit opt-in event, additive to L3."""
+    def _l4(self, labels, **kwargs):
+        return floor.apply_floor(_plan("L1"), labels, **kwargs)
+
+    def test_labeled_l4_runs_on_draft(self):
+        result = self._l4(["ci:L4"], event_name="pull_request",
+                          action="labeled", event_label="ci:L4",
+                          draft=True)
+        self.assertTrue(result["l4_opt_in"])
+        self.assertEqual(result["effective_level"], "L1")
+        self.assertEqual(result["commands"][-1],
+                         {"make": "dev-mul16s-sweep"})
+
+    def test_synchronize_does_not_rerun_l4(self):
+        result = self._l4(["ci:L4"], event_name="pull_request",
+                          action="synchronize", event_label=None,
+                          draft=True)
+        self.assertFalse(result["l4_opt_in"])
+        self.assertNotIn({"make": "dev-mul16s-sweep"},
+                         result["commands"])
+
+    def test_removal_clears_l4(self):
+        result = self._l4([], event_name="pull_request",
+                          action="unlabeled", event_label="ci:L4",
+                          draft=True)
+        self.assertFalse(result["l4_opt_in"])
+
+    def test_unrelated_label_does_not_trigger_l4(self):
+        result = self._l4(["ci:L4", "ci:L2"], event_name="pull_request",
+                          action="labeled", event_label="ci:L2",
+                          draft=True)
+        self.assertFalse(result["l4_opt_in"])
+        self.assertEqual(result["effective_level"], "L2")
+
+    def test_readd_rearms_l4(self):
+        off = self._l4([], event_name="pull_request",
+                       action="unlabeled", event_label="ci:L4",
+                       draft=True)
+        on = self._l4(["ci:L4"], event_name="pull_request",
+                      action="labeled", event_label="ci:L4",
+                      draft=True)
+        self.assertFalse(off["l4_opt_in"])
+        self.assertTrue(on["l4_opt_in"])
+
+    def test_legacy_label_without_event_still_opts_in(self):
+        result = self._l4(["ci:L4"])
+        self.assertTrue(result["l4_opt_in"])
+
+    def test_l4_is_in_addition_to_l3_never_substitute(self):
+        result = self._l4(["ci:L4"], event_name="pull_request",
+                          action="labeled", event_label="ci:L4",
+                          draft=False)
+        self.assertEqual(result["effective_level"], "L3")
+        self.assertTrue(result["l4_opt_in"])
+        self.assertEqual(
+            result["commands"][:-1],
+            [dict(entry) for entry in FULL_L3_SEQUENCE])
+        self.assertEqual(result["commands"][-1],
+                         {"make": "dev-mul16s-sweep"})
 
 
 if __name__ == "__main__":

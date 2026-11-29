@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from test_staging_select import KNOWN_MAKE_TARGETS  # noqa: E402
+from test_staging_select import FULL_L3_SEQUENCE, KNOWN_MAKE_TARGETS  # noqa: E402
 
 
 def _valid_argv(argv):
@@ -46,6 +46,9 @@ def _resolve_argv(command):
     return None
 
 
+EFFECTIVE_LEVELS = ("L0", "L1", "L2", "L3")
+
+
 def _plan_commands(plan):
     """The effective command list: `commands` (floor output) preferred,
     legacy `selected` (raw selector output) otherwise."""
@@ -55,15 +58,62 @@ def _plan_commands(plan):
     return commands if isinstance(commands, list) else None
 
 
+def _covered_make_targets(commands):
+    """Make targets the command list provably runs (no guessing)."""
+    covered = set()
+    for command in commands:
+        if not isinstance(command, dict):
+            continue
+        if (isinstance(command.get("make"), str)
+                and len(command) == 1):
+            covered.add(command["make"])
+        argv = command.get("argv")
+        if (_valid_argv(argv) and len(argv) == 2
+                and argv[0] == "make"):
+            covered.add(argv[1])
+    return covered
+
+
+def validate_handoff(plan, plan_path="plan"):
+    """Fail-closed handoff check: (level, commands), or raise ValueError.
+
+    The executed level is the declared effective level (floor output
+    `effective_level`, legacy selector output `level`); it must be known.
+    The command list must be non-empty (an empty set must never report
+    GREEN having run nothing), every entry must be executable without
+    guessing, and a declared L3 must cover the canonical full-L3
+    sequence (the floor appends at most the manual-only L4 sweep)."""
+    if not isinstance(plan, dict):
+        raise ValueError(f"plan {plan_path} is not a JSON object")
+    level = plan.get("effective_level", plan.get("level"))
+    if level not in EFFECTIVE_LEVELS:
+        raise ValueError(f"plan {plan_path} declares unknown level "
+                         f"{level!r} (fail-closed: not executable)")
+    commands = _plan_commands(plan)
+    if not isinstance(commands, list) or len(commands) == 0:
+        raise ValueError(f"plan {plan_path} has no command list "
+                         "(fail-closed: an empty set must never "
+                         "report GREEN)")
+    # Bad entries are NOT filtered here: the run loop below stops at the
+    # first unexecutable entry with a recorded failure and nonzero exit
+    # (explicit failure, never a silent drop). Filtering them would hide
+    # the mismatch between the declared plan and what actually ran.
+    if level == "L3":
+        want = {entry["make"] for entry in FULL_L3_SEQUENCE}
+        missing = want - _covered_make_targets(commands)
+        if missing:
+            raise ValueError(f"plan {plan_path} declares L3 but misses "
+                             f"{sorted(missing)} (fail-closed: declared "
+                             "level must equal the command set)")
+    return level, commands
+
+
 def execute(plan_path, results_path, require_cc65=True):
     """Run every planned command in order. Returns 0 iff all succeed."""
     with open(plan_path, encoding="utf-8") as fh:
         plan = json.load(fh)
-    level = plan.get("level")
-    selected = _plan_commands(plan)
-    if not isinstance(plan, dict) or not isinstance(selected, list):
-        raise ValueError(f"plan {plan_path} has no command list")
-    results = {"level": level, "commands": []}
+    level, selected = validate_handoff(plan, plan_path)
+    results = {"level": level, "advisory_only": True, "commands": []}
     code = 0
     for command in selected:
         argv = _resolve_argv(command)
