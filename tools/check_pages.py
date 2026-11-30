@@ -194,20 +194,22 @@ def strip_css_comments(css):
 
 
 def parse_css_blocks(css):
-    """Parse flat CSS into (selector, declarations, in_media) triples using only stdlib.
+    """Parse flat CSS into (selector, declarations, media_query) triples using only stdlib.
 
-    Rules nested inside @media blocks are returned with in_media True; all other
-    top-level selector{declarations} rules are returned with in_media False.
+    Rules nested inside @media blocks are returned with media_query set to the
+    @media query string (e.g. "(max-width: 980px)"); all other top-level
+    selector{declarations} rules are returned with media_query "". Comments are
+    stripped first so commented-out declarations cannot satisfy the checks.
     """
     css = strip_css_comments(css)
     blocks = []
 
-    def parse_rules(chunk, in_media):
+    def parse_rules(chunk, media_query):
         for match in re.finditer(r"([^{}]+)\{([^{}]*)\}", chunk):
             selector = match.group(1).strip()
             if selector.startswith("@"):
                 continue
-            blocks.append((selector, match.group(2), in_media))
+            blocks.append((selector, match.group(2), media_query))
 
     media_spans = []
     pos = 0
@@ -225,7 +227,8 @@ def parse_css_blocks(css):
             elif css[end] == "}":
                 depth -= 1
                 if depth == 0:
-                    parse_rules(css[brace + 1:end], True)
+                    query = css[start + len("@media"):brace].strip()
+                    parse_rules(css[brace + 1:end], query)
                     media_spans.append((start, end + 1))
                     pos = end + 1
                     break
@@ -237,9 +240,9 @@ def parse_css_blocks(css):
             top.append(css[last:start])
             last = end
         top.append(css[last:])
-        parse_rules("".join(top), False)
+        parse_rules("".join(top), "")
     else:
-        parse_rules(css, False)
+        parse_rules(css, "")
     return blocks
 
 
@@ -271,15 +274,31 @@ def check_css(css):
                     raise ValueError("hero focus-clip fix missing (overflow must not clip focus)")
     if not any(".site-nav a" in selectors_of(selector)
                 and parse_declarations(decls).get("min-height") == "44px"
-                for selector, decls, _ in blocks):
+                for selector, decls, _media in blocks):
         raise ValueError("missing nav 44px touch-target CSS")
-    paddings = [in_media for _, decls, in_media in blocks
-                if "scroll-padding-top" in parse_declarations(decls)]
-    if len(paddings) < 2 or not any(paddings):
+    base_ok = any("html" in selectors_of(selector) and not media
+                and parse_declarations(decls).get("scroll-padding-top") == "6rem"
+                for selector, decls, media in blocks)
+    if not base_ok:
+        raise ValueError("missing base scroll-padding-top (html 6rem)")
+    mobile_ok = any("html" in selectors_of(selector) and "max-width" in (media or "")
+                and parse_declarations(decls).get("scroll-padding-top") == "1rem"
+                for selector, decls, media in blocks)
+    if not mobile_ok:
         raise ValueError("missing mobile scroll-padding override")
+    def _focus_visible_ok(decls):
+        props = parse_declarations(decls)
+        if "outline" not in props:
+            return False
+        value = props.get("outline", "")
+        if value in ("none", "0") or value.startswith("0"):
+            return False
+        if props.get("outline-width", "").startswith("0"):
+            return False
+        return True
     if not any(".terminal-inline:focus-visible" in selectors_of(selector)
-                and "outline" in parse_declarations(decls)
-                for selector, decls, _ in blocks):
+                and _focus_visible_ok(decls)
+                for selector, decls, _media in blocks):
         raise ValueError("missing terminal-inline focus style")
 
 

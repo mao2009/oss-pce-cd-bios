@@ -115,6 +115,126 @@ class CheckPagesA11yTest(unittest.TestCase):
         self.assertNotEqual(code, 0, out)
         self.assertIn("MA_COS", out)
 
+    # R3-2 scroll-padding mutants: the mobile 1rem html rule must live on exactly
+    # 'html' inside a max-width media query; the base html rule keeps 6rem.
+    def test_m02_scroll_unrelated_selector_fail(self):
+        """M02: mobile scroll-padding moved to body must FAIL."""
+        css = read(self.root, "site/assets/styles.css").replace(
+            "  html { scroll-padding-top: 1rem; }",
+            "  body { scroll-padding-top: 1rem; }", 1)
+        write(self.root, "site/assets/styles.css", css)
+        code, out = run_checker(self.root)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("missing mobile scroll-padding override", out)
+
+    def test_m03_scroll_unrelated_query_fail(self):
+        """M03: mobile html rule under a non-max-width query must FAIL."""
+        css = read(self.root, "site/assets/styles.css").replace(
+            "@media (max-width: 980px) {",
+            "@media (min-width: 1400px) {", 1)
+        write(self.root, "site/assets/styles.css", css)
+        code, out = run_checker(self.root)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("missing mobile scroll-padding override", out)
+
+    def test_m04_scroll_mobile_removed_fail(self):
+        """M04: mobile html scroll-padding rule removed must FAIL."""
+        css = read(self.root, "site/assets/styles.css").replace(
+            "  html { scroll-padding-top: 1rem; }\n", "", 1)
+        write(self.root, "site/assets/styles.css", css)
+        code, out = run_checker(self.root)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("missing mobile scroll-padding override", out)
+
+    def test_m05_scroll_bad_value_fail(self):
+        """M05: mobile html scroll-padding with the wrong value must FAIL."""
+        css = read(self.root, "site/assets/styles.css").replace(
+            "  html { scroll-padding-top: 1rem; }",
+            "  html { scroll-padding-top: 2rem; }", 1)
+        write(self.root, "site/assets/styles.css", css)
+        code, out = run_checker(self.root)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("missing mobile scroll-padding override", out)
+
+    def test_m06_scroll_commented_out_fail(self):
+        """M06: mobile html scroll-padding commented out must FAIL."""
+        css = read(self.root, "site/assets/styles.css").replace(
+            "  html { scroll-padding-top: 1rem; }",
+            "  /* html { scroll-padding-top: 1rem; } */", 1)
+        write(self.root, "site/assets/styles.css", css)
+        code, out = run_checker(self.root)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("missing mobile scroll-padding override", out)
+
+    # R3-3 focus mutants: disabled outlines must not satisfy the check.
+    def test_m07_outline_none_fail(self):
+        """M07: outline:none on terminal-inline:focus-visible must FAIL."""
+        css = read(self.root, "site/assets/styles.css").replace(
+            FOCUS_RULE,
+            ".terminal-inline:focus-visible { outline: none; outline-offset: 4px; }", 1)
+        write(self.root, "site/assets/styles.css", css)
+        code, out = run_checker(self.root)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("missing terminal-inline focus style", out)
+
+    def test_m08_outline_zero_fail(self):
+        """M08: outline:0 on terminal-inline:focus-visible must FAIL."""
+        css = read(self.root, "site/assets/styles.css").replace(
+            FOCUS_RULE,
+            ".terminal-inline:focus-visible { outline: 0; outline-offset: 4px; }", 1)
+        write(self.root, "site/assets/styles.css", css)
+        code, out = run_checker(self.root)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("missing terminal-inline focus style", out)
+
+    def test_m09_outline_width_zero_fail(self):
+        """M09: outline-width:0 alongside a valid outline must FAIL."""
+        css = read(self.root, "site/assets/styles.css").replace(
+            FOCUS_RULE,
+            ".terminal-inline:focus-visible { outline: 3px solid var(--amber); outline-offset: 4px; outline-width: 0; }", 1)
+        write(self.root, "site/assets/styles.css", css)
+        code, out = run_checker(self.root)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("missing terminal-inline focus style", out)
+
+    def test_m10_outline_commented_fail(self):
+        """M10: terminal-inline focus rule commented out must FAIL."""
+        css = read(self.root, "site/assets/styles.css").replace(
+            FOCUS_RULE,
+            "/* .terminal-inline:focus-visible { outline: 3px solid var(--amber); outline-offset: 4px; } */", 1)
+        write(self.root, "site/assets/styles.css", css)
+        code, out = run_checker(self.root)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("missing terminal-inline focus style", out)
+
+    def test_m11_outline_moved_fail(self):
+        """M11: focus outline moved to an unrelated selector must FAIL."""
+        css = read(self.root, "site/assets/styles.css").replace(
+            FOCUS_RULE,
+            ".terminal-moved:focus-visible { outline: 3px solid var(--amber); outline-offset: 4px; }", 1)
+        write(self.root, "site/assets/styles.css", css)
+        code, out = run_checker(self.root)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("missing terminal-inline focus style", out)
+
+    def test_m12_scroll_reformat_pass(self):
+        """M12: whitespace-only reformat of the mobile html rule must PASS."""
+        css = read(self.root, "site/assets/styles.css").replace(
+            "  html { scroll-padding-top: 1rem; }",
+            "  html   {\n    scroll-padding-top: 1rem;\n  }", 1)
+        write(self.root, "site/assets/styles.css", css)
+        code, out = run_checker(self.root)
+        self.assertEqual(code, 0, out)
+
+    def test_m13_outline_reordered_pass(self):
+        """M13: reordered focus declarations with the same meaning must PASS."""
+        css = read(self.root, "site/assets/styles.css").replace(
+            FOCUS_RULE,
+            ".terminal-inline:focus-visible { outline-offset: 4px; outline: 3px solid var(--amber); }", 1)
+        write(self.root, "site/assets/styles.css", css)
+        code, out = run_checker(self.root)
+        self.assertEqual(code, 0, out)
+
 
 if __name__ == "__main__":
     unittest.main()
