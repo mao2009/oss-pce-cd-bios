@@ -7,9 +7,10 @@ image from a clean checkout and compares its SHA-256 against the pinned value
 below, so a silent change to the default build fails closed.
 
 Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
-- origin commit: 0f7a3257c4ee20c67400cc287438d225248d19e1 (origin/main, 2026-11-18)
-  for the previous value b70aa19e9...; re-baselined at diet commit 4196fca6
-  (share the MA_DIV16S/MA_DIV16U P-assembly/epilogue tail, OVERRIDES -39 bytes)
+- origin commit: cf6845a3082ab0922ea9680bcda434066601dcff (agent/w14-g-cd-scsi,
+  w14g extra diet) for the previous value 294e2fdc6a6dbcb3f...; re-baselined
+  at diet commit cf6845a (slot $41 -> mul16s_epilogue shared tail in slot $4F,
+  -2B; slot $3E zero-state seeding via INC $2500, -2B; OVERRIDES -4 bytes)
 - procedure: `make setup`, then `python3 tools/build_rom.py --mode debug`,
   then `build_ipl_loader_bios(original, out, sel=0x0109, mode="debug",
   variant="main", defines=())` with no extra defines (the default DEV build).
@@ -17,12 +18,19 @@ Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
   tests/integration/geargrafx_ipl_loader.py (no commercial media, no BIOS bytes).
 - pinned cc65 revision 71746c829e77f74c2b601a7d16821170c2610df3
   (tools/dependencies.json); the builder refuses any other toolchain.
-- observed value: 294e2fdc6a6dbcb3f3ca3e8fd858ed195e6f5d5ec389bde26cef1f98e64732cc
+- observed value: 1cbad2c65702b196d98d1bb96b2afa228cede157076f99f20dd438ab61d16853
   (reproduced by repeated rebuilds from the diet checkout, including fresh
-  temporary directories; deterministic. Byte-diff vs the pre-diet image:
-  652 differing bytes confined to the diet region (39-byte tail replaced by
-  JMP, -39 link shift) plus 8 assembler link-shift fixups (5 API-table JMP
-  operands, 2 sin-table addresses, 1 cos JMP operand). No unexplained delta.)
+  temporary directories; deterministic. Byte-diff vs the pre-diet image
+  (base 87c5a29, pinned toolchain, debug): 1136 differing bytes confined to
+  file 0xBE-0x7D6, i.e. 10 API-table JMP operands (slots $3F-$46 low bytes,
+  $44 high byte with borrow, $4F) plus the -2/-4 link-shifted OVERRIDES
+  region: the two diet sites (slot $3E BNE/LDA #1/STA -> BNE/INC with
+  branch-displacement fixups to the same targets; slot $41 5-byte tail
+  pla,pla,ply,plp,rts -> JMP mul16s_epilogue $E7CE) plus 6 internal
+  absolute-address fixups (2 JMP abs in $42 incl. div16u_finish, LDA abs,Y
+  + LDX abs,X table refs in $45, JMP to the $45 entry in $46), each exactly
+  the module shift; every other module byte-identical modulo shift;
+  BOOT/VECTORS untouched. No unexplained delta.)
 
 Scope notes:
 - The pinned value covers the full 256 KiB image, i.e. the DEV API table plus
@@ -57,7 +65,7 @@ MODE = "debug"
 VARIANT = "main"
 
 EXPECTED_DEFAULT_SHA256 = (
-    "294e2fdc6a6dbcb3f3ca3e8fd858ed195e6f5d5ec389bde26cef1f98e64732cc"
+    "1cbad2c65702b196d98d1bb96b2afa228cede157076f99f20dd438ab61d16853"
 )
 
 REBASELINE_HINT = (
