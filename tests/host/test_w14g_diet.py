@@ -340,17 +340,23 @@ class W14GProbeResolverTests(unittest.TestCase):
         self.assertEqual(self.data[got:got + 2], b"\x28\x60")
 
     def test_resolver_keeps_plain_layout(self):
-        # Hardened resolver (w15-e): no blind scan runs, so the map must carry
+        # Hardened resolver (w15-e, R15-2): no blind scan runs, so the map must carry
         # a real slot_41.o Modules entry and the module must end with the
         # inline tail. The interior decoy at offset 20 must NOT satisfy it;
-        # the exact-end inline PLP does.
+        # the exact-end inline PLP does. R15-2 additionally mandates the
+        # api_slot_41 export (body pin) and the OVERRIDES segment (range bound),
+        # so the fixture carries both in real ld65 shape.
         tail = bytes((0x68, 0x68, 0x7A, 0x28, 0x60))  # pla,pla,ply,plp,rts
         blob = bytearray(b"\x08\xD8" + b"\xEA" * 95) + bytearray(tail)
         self.assertEqual(len(blob), 102)
         blob[20:22] = b"\x28\x60"  # interior decoy: exact end must win
         size = len(blob)
         map_text = ("slot_41.o:\n"
-                    f"    OVERRIDES         Offs=000000  Size={size:06X}  Align=00001  Fill=0000\n")
+                    f"    OVERRIDES         Offs=000000  Size={size:06X}  Align=00001  Fill=0000\n"
+                    "Segment list:\n"
+                    f"OVERRIDES             00E000  {0xE000 + size - 1:06X}  {size:06X}  00001\n"
+                    "Exports list by name:\n"
+                    "api_slot_41               00E000 RLA    \n")
         self.assertEqual(self.mod.resolve_plp_rts(bytes(blob), 0, map_text), size - 2)
 
     def test_resolver_rejects_layouts_fail_closed(self):
