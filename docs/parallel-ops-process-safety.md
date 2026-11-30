@@ -204,8 +204,17 @@ independent merge-integration check (`merge-base --is-ancestor <tip>
   ref makes deletion recoverable, never deletable-as-merged.
 - Worktree removal and branch deletion are SEPARATE ops with SEPARATE
   revalidation: before EACH, re-resolve exact ref + current main SHA +
-  dependency scan (no attached worktree / dependent branch / guard) +
+  the operation-specific attachment rule + full dependency scan +
   authority for that specific op. Never carry validation across ops.
+  Operation-specific attachment rule: Gate A (`git worktree remove
+  <path>`) REQUIRES the exact target worktree–branch attachment and
+  forbids any OTHER attachment, other-session use, dependent branch,
+  live process in the target, or missing exclusion for this op; Gate B
+  (`git branch -d <branch>`) REQUIRES NO attached worktree to the target
+  branch. Gate B rechecks deletion-grade integration for the pinned tip
+  / current main (`merge-base --is-ancestor <tip> <pinned-main-SHA>`
+  exit 0 AND `rev-list --count <pinned-main-SHA>..<branch>` == 0) without
+  requiring worktree-only checks on the already-removed path.
 - Stop on failure: any refusal, post-action `not yet merged to HEAD` /
   `not yet merged to ...` warning, unexpected SHA drift, or
   indeterminable state halts the sequence. Never escalate a `-d` refusal
@@ -286,10 +295,7 @@ out of scope here — follow-up only, no implementation in this change.
    verify the exact target worktree–branch attachment (the target's OWN
    branch attached is expected and allowed), absence of OTHER sessions'
    use, dependencies, and live processes, and exclusion for this op.
-   Gate B — `git branch -d <branch>`: re-verify from scratch (never carry
-   over Gate A): the target branch has NO attached worktree now, plus
-   exact ref + current main SHA + dependency scan + authority for this
-   specific op. Then re-list to confirm. A refusal or a post-action
+   Gate B — `git branch -d <branch>`: re-verify from scratch immediately before this op (never carry over any Gate A verdict, SHA, ref, or scan): (a) exact branch ref re-resolved (`git rev-parse --verify <branch>` / `git show-ref` — tip SHA recorded fresh); (b) pinned fresh `origin/main` SHA re-read at verdict time (`git ls-remote origin main`, recorded verbatim — the same "pinned fresh `origin/main` SHA" term used by the merge-integration check); (c) deletion-grade main integration re-proven against THAT pinned SHA — `merge-base --is-ancestor <tip> <pinned-main-SHA>` exit 0 AND `rev-list --count <pinned-main-SHA>..<branch>` == 0 AND empty `cherry <pinned-main-SHA> <branch>` (true-merge shape), or the applicable squash/rebase method row fully resolved with zero residual `+` and no ambiguity (same row definitions as the merge-integration check — pushed-only state, tip-equals-upstream, backup-ref existence, ownership-release intent, disposal permission, or generic approval NEVER satisfy this item); (d) the target branch has NO attached worktree now (`git worktree list` shows no entry for it); (e) dependency scan fresh for this op (no open PR / concurrent job depends on the branch; concurrent-reuse guard still held); (f) authority for this specific op (owning-session release; never another agent's tree). Then re-list to confirm. Worktree-only checks from Gate A / the pre-removal checklist (live-process cwd inside the path, tracked/staged/untracked/ignored dirt disposition, ignored-file disposal permission, evidence copy-out) apply to the worktree path and are NOT required for an already-removed path — once Gate A removal is verified (admin entry + path gone), their absence or inapplicability must NOT block Gate B; Gate B re-verifies only (a)–(f) above. Main advancing between Gate A and Gate B invalidates Gate A integration verdicts — re-run (b)+(c) after any advance. A refusal or a post-action
    `not yet merged to HEAD` warning means stop and investigate — the
    warning is post-action output only, never pre-action proof; `-d`
    success is not main-integration proof; never use `-D`. No global `git worktree prune`
