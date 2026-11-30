@@ -112,16 +112,24 @@ MPR_READY_OFFSET = SYMBOL_OFFSETS["startup_mpr_ready"]
 # ($10000, $010000, ...) stay silent. Decimal/binary forms are
 # operand-positioned (memory-access mnemonic + bare number, optional ,X/,Y)
 # so immediates (LDA #4096: a constant load, not a port read) and longer
-# numerics (40960, ...) stay silent. Matching runs on the `;`-stripped code
-# part of each line: prose may name the port, code may not spell it.
+# numerics (40960, ...) stay silent. The mnemonic allow-list covers every
+# absolute-addressed load/store/compare/read-modify op that can observe the
+# port, including LDX/LDY (index-register loads) and CPX/CPY (index-register
+# compares): `ldx 4096`, `ldy 4096`, `cpx 4096`, and the binary-spelled
+# `ldx %0001000000000000` all read the port and must be caught. TST/JMP/JSR
+# are deliberately NOT listed: JMP/JSR to a wait loop are control flow, not
+# reads (no port observation), and no genuine TST-from-absolute read case
+# applies to this guard -- so they stay silent by decision, not omission.
+# Matching runs on the `;`-stripped code part of each line: prose may name
+# the port, code may not spell it.
 # Constructed/indirect forms (runtime-computed pointers, off-file equates,
 # macro-generated operands) are OUT OF SCOPE -- literal spellings only.
 CONTROLLER_HEX = re.compile(r"\$0*1000(?![0-9A-Fa-f])")
 CONTROLLER_DEC = re.compile(
-    r"(?:lda|sta|stx|sty|cmp|and|ora|eor|adc|sbc|bit|inc|dec|asl|lsr|rol|ror)"
+    r"(?:lda|sta|stx|sty|ldx|ldy|cpx|cpy|cmp|and|ora|eor|adc|sbc|bit|inc|dec|asl|lsr|rol|ror)"
     r"\s+0*4096(?![0-9])(?:\s*,\s*[xy])?", re.IGNORECASE)
 CONTROLLER_BIN = re.compile(
-    r"(?:lda|sta|stx|sty|cmp|and|ora|eor|adc|sbc|bit|inc|dec|asl|lsr|rol|ror)"
+    r"(?:lda|sta|stx|sty|ldx|ldy|cpx|cpy|cmp|and|ora|eor|adc|sbc|bit|inc|dec|asl|lsr|rol|ror)"
     r"\s+%0*1000000000000(?![01])(?:\s*,\s*[xy])?", re.IGNORECASE)
 
 
@@ -145,9 +153,21 @@ def find_direct_controller_accesses(text):
 # attack itself, plus minimal single-line spelling variants.
 RUN_WAIT_EVASION_DECIMAL = "wait:\n    lda 4096\n    and #$08\n    bne wait\n"
 RUN_WAIT_EVASION_HEX_PADDED = "wait:\n    lda $01000\n    and #$08\n    bne wait\n"
+# Index-register evasions (review miss: LDX/LDY/CPX/CPY were absent from the
+# allow-lists). Each is shaped as a genuine RUN-wait -- port read into or
+# compared against the index register, flag test, BNE spin -- so the guard is
+# proven against the attack itself, not a bare spelling.
+RUN_WAIT_EVASION_LDX_DECIMAL = "wait:\n    ldx 4096\n    txa\n    and #$08\n    bne wait\n"
+RUN_WAIT_EVASION_LDY_DECIMAL = "wait:\n    ldy 4096\n    tya\n    and #$08\n    bne wait\n"
+RUN_WAIT_EVASION_CPX_DECIMAL = "    ldx #$08\nwait:\n    cpx 4096\n    bne wait\n"
+RUN_WAIT_EVASION_LDX_BINARY = "wait:\n    ldx %0001000000000000\n    txa\n    and #$08\n    bne wait\n"
 CONTROLLER_SPELLING_RED_CASES = (
     RUN_WAIT_EVASION_DECIMAL,
     RUN_WAIT_EVASION_HEX_PADDED,
+    RUN_WAIT_EVASION_LDX_DECIMAL,
+    RUN_WAIT_EVASION_LDY_DECIMAL,
+    RUN_WAIT_EVASION_CPX_DECIMAL,
+    RUN_WAIT_EVASION_LDX_BINARY,
     "    sta $001000\n",
     "    lda 04096\n",
     "    lda $01000,x\n",
