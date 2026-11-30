@@ -90,10 +90,19 @@ and changes no policy. The normative rules above still apply.
   are preserved.
 - **Narrow PRs:** prefer one scoped Issue per PR where practical; see
   [1-issue-1-PR](docs/development-workflow.md#1-issue-1-pr).
-- **`MERGE_READY` term pointer:** contributors sometimes use this label to
-  signal a PR looks ready from their side. It is a working convention only,
-  not a required gate, and it never overrides the license/provenance checks
-  above; see [MERGE_READY](docs/development-workflow.md#merge_ready).
+- **`MERGE_READY` term pointer:** `MERGE_READY` is the contributor's opinion
+  only that a PR "looks ready from my side." An established `MERGE_READY`
+  additionally needs: acceptance criteria met, Required CI green, no
+  unresolved `MERGE_BLOCKER`s, required evidence complete per
+  [testing](docs/testing.md), human provenance approval for code inclusion,
+  main integration-fit confirmed, and residual risks stated. It never implies
+  Owner merge approval, never implies genuine ABI verification, and never
+  implies release eligibility; it introduces no new gate; see
+  [MERGE_READY](docs/development-workflow.md#merge_ready).
+- **`FOLLOW_UP` term pointer:** `FOLLOW_UP` must NOT defer required evidence,
+  safety, acceptance, or blocker items: missing mandatory evidence cannot be
+  resolved by transfer. Only non-required remainder may transfer, with a link
+  to the receiving Issue; see [FOLLOW_UP](docs/development-workflow.md#follow_up).
 - **Provenance approval:** every direct or modified code inclusion still needs
   a pin-specific, file-level license and provenance audit approved by a human
   before merging; see [provenance policy](docs/provenance.md).
