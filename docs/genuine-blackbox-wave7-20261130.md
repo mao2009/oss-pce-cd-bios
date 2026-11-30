@@ -71,8 +71,10 @@ Agent G が実行前に全8項目を再検証し READY を宣言した（fused �
 ## 4. Per-run genuine 記録（1媒体・cold/warm native）
 
 共通: 自ビルド probe、argv `probe <syscard> <cue> <labels> 1000000 commercial 8 <sched>`、
-exit rc 0、PHASE行ゼロ、CD範囲は同一run RUN終了時 SCSI 字段のみ（§8）。
+exit rc 0、PHASE行ゼロ、CD範囲は同一run RUN終了時 SCSI 字段のみ（§5）。
 warm-reset frame は構造上除外（cold/warm分離記録・非統合）。
+G-RUN-01/02 とも cold/warm native の両 cycle を実行・記録済み（§11 の未観測は
+他媒体・深予算等の範囲であり、cold/warm 自体は index-0 1M pilot の範囲で観測済み）。
 
 | run | schedule | TABLE cold/warm | nontable cold/warm | valid/complete | detail | exit |
 |---|---|---|---|---|---|---|
@@ -81,6 +83,11 @@ warm-reset frame は構造上除外（cold/warm分離記録・非統合）。
 
 - TABLE: cold/warm とも `table_total 0`、`table_hist[81]` 全ゼロ。
   nonzero slot なし→**順序の主張なし**（同一run内のみ。cross-run非主張）。
+  本ゼロは判定範囲内ゼロ: eligible logical caller帯 [$3000,$E000)
+  （Wave3正本 B2 の payload帯 $3000–$DFFF → entry $E000以上を継承）→
+  TABLE該当は $E000-$E0F2 の3byte aligned のみ（slot 0–80）。
+  $E0F3以降・非aligned はTABLE非該当（定義）。範囲外のBIOS呼出しの
+  不存在は主張しない。
 - Nontable: cold/warm とも 51（eligible 非TABLE転送を観測。watch は停止していない）。
 - 被覆/完全性: `detector_valid_over_full_range true`、`table_complete true`（cold/warm）。
   (β)規則により ZERO_OBSERVED（valid && complete-lossless && table_total==0）。
@@ -97,6 +104,11 @@ warm-reset frame は構造上除外（cold/warm分離記録・非統合）。
 
 - CD主張の範囲は**同一runの RUN終了時 SCSI 字段**に限定する
   （`scsi_phase 0`、load activity なし）。時系列・時系列最大値の主張はしない。
+  PR#911 §4（`docs/run-button-experiment-design.md` §4 到達判定表）により、
+  api-probe PHASE（先頭64件迄）＋RUN終了時値は**補助のみ**: onset 開始の主張には
+  gap-free 完全 window での drive-level 進展証拠（TRACE_SCSI EVENT kind:cd または
+  FRAME_SNAPSHOT の CD項目変化）が必要であり、これを欠く場合は UNKNOWN。
+  PHASE行ゼロ・終了時字段をもって CD非アクセスを主張しない。
 - PHASE行ゼロ（1M-step window 内の SCSI phase 変化なし）。
 - 時系列 CD イベント・per-step SCSI 帰属は fused 現行機構に存在しないため UNOBSERVABLE（H-map §2e）。
 - INPUT readback と BIOS受理・CD進展の因果は主張しない（§9）。
@@ -107,10 +119,11 @@ warm-reset frame は構造上除外（cold/warm分離記録・非統合）。
 |---|---|---|
 | BIOS_BOOT | OBSERVED | 全 step で実行前進（nontable 51、budget 終了）。boot成功の主張ではない |
 | SYSTEM_CARD_READY | UNK/UNOBS | 画面手段なし（M5 conjunction 不充足） |
-| RUN_INPUT_ACCEPTED (a)発行/(b)反映/(c)guest読取り/(d)BIOS受理 | OBS/OBS/N/A/UNK | (a) schedule＋parser、(b) INPUT readback（(c) genuine guest block なし、(d) fused受理証拠なし→UNK） |
-| CD_ACCESS_STARTED | NOTOBSERVED | PHASEゼロ・load activity なし（非発生の証明ではない） |
+| RUN_INPUT_ACCEPTED control (a)発行/(b)反映/(c)guest読取り/(d)BIOS受理 | OBS/OBS/N/A/UNK | G-RUN-01 `-`。(a) schedule＋parser（schedule_events 0）。(b) 0行 silent released baseline（無入力の reflect）。(c) genuine guest block なし。(d) fused受理証拠なし→UNK |
+| RUN_INPUT_ACCEPTED pilot (a)発行/(b)反映/(c)guest読取り/(d)BIOS受理 | OBS/OBS/N/A/UNK | G-RUN-02 `5p,8r`。(a) schedule＋parser（schedule_events 2）。(b) 4行 press@5(true)/release@8(false)×cold/warm、readback==action（同一run内のみ）。(c) genuine guest block なし。(d) fused受理証拠なし→UNK。BIOS受理の主張ではない |
+| CD_ACCESS_STARTED | UNKNOWN | PHASE行ゼロ＋RUN終了時 SCSI 字段は PR#911 §4 により補助のみ。gap-free drive-level window なし→onset の有無は判定不能。CD非アクセスの主張はしない（非発生の証明ではない）。時系列帰属は fused 機構上 UNOBSERVABLE（§5） |
 | IPL_PROGRESS | UNK | INFO/BODY/IPLJMP 記録なし（非TABLE移動からの推定を禁止） |
-| GAME_CONTROL_TRANSFER | UNK | HANDOFF candidate なし（candidate≠移転確定。いずれにせよ） |
+| GAME_CONTROL_TRANSFER | UNKNOWN | fused probe に genuine 経路の HANDOFF 検出機構なし（機構不在。探索済み未検出とは区別。検出手段として UNOBSERVABLE）。HANDOFFなし→UNKNOWN（PR#911 §4。非移転の証明ではない） |
 | GAME_TITLE_OBSERVED | UNK/UNOBS | M5 conjunction 未充足。G5_OBSERVED=false 維持 |
 | GAME_STARTED | UNK/BLOCKED | S7未確定・ゲーム開始入力は保留 |
 
@@ -147,16 +160,17 @@ warm-reset frame は構造上除外（cold/warm分離記録・非統合）。
 |---|---|---|
 | H1（最高） | 無入力 baseline は TABLE-silent。RUN が first nonzero の変数 | fused control＋pilot とも 0（index 0・1M-step）。RUN half に初 fused データが入ったが進展信号なし→仮説のまま |
 | H2 | RUN が TABLE を誘発するなら低番号 IPL-adjacent slot が先行（順序仮説） | UNOBSERVED（zero events・順序なし） |
-| H3 | CD_ACCESS_STARTED が first TABLE に先行する | UNOBSERVED（phase 0・load 0/0） |
+| H3 | CD_ACCESS_STARTED が first TABLE に先行する | UNOBSERVED（onset 判定不能のため先行関係も未観測。phase 0・load 0/0 は RUN終了時字段の記録であり、非発生の証明ではない） |
 | H4 | cold/warm 分岐は入力・CD進展後にのみ現れる | UNOBSERVED（silent 中は cold/warm 一致） |
-| H5（最低） | 媒体差は制御移転開始後にのみ現れる | UNOBSERVED（slot・HANDOFF なし。媒体差 nil） |
+| H5（最低） | 媒体差は制御移転開始後にのみ現れる | UNOBSERVED（index 0 のみ観測。slot・HANDOFF の記録なし。他媒体は未観測のため媒体差の主張なし） |
 
 いずれも ABI 昇格・順序変更の根拠にしない。
 
 ## 11. 未観測・観測不能（UNOBSERVED/UNOBSERVABLE）
 
-- 未観測: index 0 以外の媒体、1M-step 超の深予算、warm RUN cell（fused）、
-  screen/pixel/title、game-start 入力、RUN+TABLE 深窓。
+- 未観測: index 0 以外の媒体、1M-step 超の深予算、screen/pixel/title、
+  game-start 入力、RUN+TABLE 深窓。cold/warm は G-RUN-01/02 の両 cycle で
+  観測済み（§4）のため未観測に含めない。
 - 観測不能（現行機構）: menu/ready 画面内容・timing、genuine RUN受理・処理、
   入力→CD/TABLE/title 因果の確定証明、記録window外 DETAIL 順序・分布、
   制御移転の確定、全区間TABLE沈黙の確定証明（旧世代分）、warm-reset frame の SCSI 帰属、
@@ -179,11 +193,32 @@ warm-reset frame は構造上除外（cold/warm分離記録・非統合）。
 - **#914 R1**: Wave6 正本 PR。R1-1（640M FINAL 値＋30-cycle 閉成）・
   R1-3（tally qualifier 解消）・R1-5（warm範囲限定）を適用した修正
   `97b4092`＋`063bf25`＋`a351d24` を記録する。初版 `34f37a9` に残る
-  数値PC・バンク値の公開履歴は **Owner 判断で force-push せず保存**する。
+  数値PC・バンク値の公開履歴の扱い（保存／書換え）は
+  **Owner 判断待ち（UNDECIDED／BLOCKED）。本書は Owner 決定を断定しない**
+  （PR 本文・supervisor 報告では未決であり、Owner 決定の捏造はしない）。
   以後の版は数値を再引用しない（本書も再引用しない）。
 - **#913 / PR #917**: fused probe（`b8fb27e`）の synthetic 検証 PR。状態 OPEN。
   H-913a 92/92・M-913 DONE 40/40（tee-captured console＋30 INPUT JSON）・
   F pass-2 COMMENT-ONLY（MERGE_BLOCKERなし）。**マージ判断は owner 権限。本書は merge しない。**
+  #917 新規 R1（CHANGES_REQUESTED、3件）の `b8fb27e` 既測（G-RUN-01/02）への
+  影響を独立監査した（ローカル raw 再読・counts のみ。再実行なし。追加実測は
+  必要性が証明された場合のみ→本監査では必要性なしと判定し、追加実測なし）:
+  - R1-1（step==max_steps 受理も実行 loop `step<max_steps` のため未発行）:
+    G-RUN-02 の 2 event は step 5・8、budget 1000000（実行可能域内）。
+    INPUT 4行（press@5/release@8×cold/warm、readback==action）で両 event の
+    発行を確認。終了 reason `budget`（全 window 実行・早期 halt なし→未発行なし）。
+    反例（budget10/schedule10p 型）は構造上該当せず。TABLE 検出経路は
+    schedule 面と独立→zero-TABLE intact。
+  - R1-2（C++ strtol の符号/空白許容 vs Python mirror isdigit の文法差）:
+    発行 schedule `5p,8r` は ASCII decimal のみ（符号・空白・非ASCII なし）→
+    文法差は既測に発現不能。INPUT reflect が parse 成功を裏付ける。
+  - R1-3（同一 step INPUT行が既到着 transition 出力より先に記録）:
+    `5p` と `8r` は別 step。指摘は log 行順の因果読みへの注意であり、
+    発行/reflect の事実（G-RUN-02 4行・G-RUN-01 0行）・TABLE ゼロに影響なし。
+  - READY履歴と現適合の区別: READY 宣言は実行前証拠（自ビルド一致・92/92・
+    40/40）に基づく履歴事実。#917 新規 R1 は `b8fb27e` の現行適合に spec gap
+    3件（境界受理・文法 mirror 差・同一 step 行順）を記録するものであり、
+    実行済み観測（INPUT 0行/4行・TABLE 0・budget 終了）の遡及無効化ではない。
 - **#915**: GUI/MCP screenshot-gate survey（proposal・BLOCKED）。§8。
 - **#916**: 並列運用停止規則（own-PID/PGID-only stop、broad pkill 禁止。
   Wave6 fratricide SIGTERM の follow-up）。本書の G run は遵守した（§2-4）。
@@ -203,7 +238,8 @@ warm-reset frame は構造上除外（cold/warm分離記録・非統合）。
 
 - 進展信号（nonzero TABLE: first slot/counts/同一run順序/repro）が出た場合のみ、
   同一 gate のもとで延長・他媒体へ拡張する。信号なし→拡張しない。
-- HANDOFF watch line（J/I の progressed line）は supervisor 承認の follow-up 対象。
+- HANDOFF watch line（J/I の progressed line。frame tracer 機構のもの。
+  fused probe に同機構なし）は supervisor 承認の follow-up 対象。
   短予算・有限RUNのまま。
 - マージはしない。本書PRは supervisor が開く。
 
