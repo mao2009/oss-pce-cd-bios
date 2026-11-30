@@ -48,9 +48,8 @@ def parse_frame_schedule(text):
         events.append((frame, action))
     if len(events) > 64:
         return None
-    for i in range(1, len(events)):
-        if events[i][0] < events[i - 1][0]:
-            return None
+    # No order rule: the probe fires in LOOP-frame order, not input order;
+    # no sorting, no dedup (mirrors parse_frame_schedule exactly).
     return events
 
 
@@ -78,7 +77,8 @@ class FrameScheduleTests(unittest.TestCase):
         self.assertIsNone(parse_frame_schedule(many))
 
     def test_order_rule(self):
-        self.assertIsNone(parse_frame_schedule("4p,2r"))
+        # Probe allows out-of-order input (fires in LOOP-frame order).
+        self.assertEqual(parse_frame_schedule("4p,2r"), [(4, "p"), (2, "r")])
         self.assertEqual(parse_frame_schedule("2p,2r"), [(2, "p"), (2, "r")])
 
     def test_unreached_frames_stay_unfired(self):
