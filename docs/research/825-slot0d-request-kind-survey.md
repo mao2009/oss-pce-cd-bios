@@ -12,7 +12,7 @@ Ledger: `spec/api_contracts.json` slot 13 `mapping_status=HYPOTHESIS`,
 This note separates hypothesis from established fact for the slot `$0D`
 (`CD_SUBRQ / CD_SUBRD`, candidate `$E027`) request-kind semantics.
 The single grounded kind `current_q` in
-`tests/fixtures/cdsubrq-subrd-slot0d-cases.json` is an unverified author
+the slot `$0D` synthetic fixture baseline (Issue #272) is an unverified author
 choice (`HYPOTHESIS`). No public source proves it is a real System Card ABI
 call mode. Issue #272 grounded-kind acceptance stays open.
 
@@ -48,7 +48,7 @@ Pinned ledger sources for slot 13 (no new source is introduced):
 | S3 | `docs/api-inventory.md` (repo ledger) | project ledger | Slot `$0D` row: Zeograd `CD_SUBRQ` vs Stum `CD_SUBRD`; instruction not to merge before evidence (#22) |
 | S4 | `spec/api_slots.json` slot 13 | project ledger | `candidate_name` `CD_SUBRQ / CD_SUBRD` only; no request-kind field |
 | S5 | `spec/api_contracts.json` slot 13 | project ledger | All 11 contract fields `UNKNOWN`; `verification.status=NOT_RUN`; `sources=[S1, S2]` |
-| S6 | `tests/fixtures/cdsubrq-subrd-slot0d-cases.json` | synthetic fixture | `grounded_request=current_q`; `request_provenance` states unverified author choice (`HYPOTHESIS`); `abi_status=BLOCKED_ABI`, `release_eligible=false`, `execution=NOT_RUN` |
+| S6 | slot `$0D` synthetic fixture baseline (Issue #272) | synthetic fixture | `grounded_request=current_q`; `request_provenance` states unverified author choice (`HYPOTHESIS`); `abi_status=BLOCKED_ABI`, `release_eligible=false`, `execution=NOT_RUN` |
 | S7 | `tests/host/test_cd_subrq_subrd_fixture.py` | pure-host judge | `GROUNDED_REQUEST=current_q` is an unverified author choice; any other request string is unmodelled (`UNKNOWN`), never a refusal |
 
 Survey scope: S1-S7 plus `docs/blackbox-priorities-81.md` slot `$0D` row
