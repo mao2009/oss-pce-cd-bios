@@ -2369,7 +2369,7 @@ class ReviewFixMutationTests(unittest.TestCase):
 
     MUTANTS = {
         "PATH check matches every word": (
-            r'''    if any(re.match(r"PATH\+?=", w.replace("\\", "")''', r'''    if any((w.replace("\\", "")'''),
+            r'''    if any(_is_path_assign(w) for w in words) and any(''', r'''    if any(True for w in words) and any('''),
         "-J strict value check removed": (
             '                    if ch in spec.get("short_value_strict", "") and (', '                    if False and ('),
         "LD_PRELOAD removed from the program variables": ('"RSYNC_SHELL", "LD_PRELOAD",', '"RSYNC_SHELL",'),
@@ -3099,7 +3099,9 @@ class IssueB665Tests(unittest.TestCase):
     #640 X3b scope). A bare PATH assignment with no command word persists in the calling shell, and printf -v PATH
     writes PATH persistently, so every later command runs with a PATH the judge never saw. Both are DENY (fail
     closed) with or without a program tool in the same command. A prefix before a command word (PATH=/x ls) lasts
-    only for that command and stays allowed when the command itself is safe. Decision-level only; nothing is executed."""
+    only for that command and stays allowed when the command itself is safe. Subscripted targets (PATH[0]=, printf
+    -v PATH[0]) persist the same way and are DENY too; a subscript prefix (PATH[0]=/x ls) is not transient in bash
+    and stays DENY. Decision-level only; nothing is executed."""
 
     DENY = [
         # persistent PATH writes with no program tool in the command (the Issue B gap: the next command is judged
@@ -3115,6 +3117,18 @@ class IssueB665Tests(unittest.TestCase):
         "printf -vPATH /x",
         "printf -v 'PATH' /x",
         "printf -v PATH /x; echo hi",
+        # subscripted PATH targets persist too (bash: PATH[0]=/x sets PATH); normalization strips quotes
+        # and backslashes before the PATH[ check, and an undecidable subscript stays fail-closed DENY
+        "PATH[0]=/x",
+        "PATH[0]+=:/x",
+        "PATH[0]=/x; echo hi",
+        "PATH[0]=/x ls",
+        "FOO=bar PATH[0]=/x",
+        "printf -v PATH[0] /x",
+        "printf -v 'PATH[0]' /x",
+        "printf -vPATH[0] /x",
+        "PATH[$i]=/x",
+        "printf -v 'PATH[$i]' /x",
         # the issue table: cross-segment, persistent, and shell-string forms with a program tool (pinned DENY)
         "PATH=/x; rsync a h:b",
         "PATH=/x && scp a h:b",
@@ -3133,12 +3147,14 @@ class IssueB665Tests(unittest.TestCase):
         # a prefix before a command word lasts only for that command; the command itself is safe
         "PATH=/x ls",
         "PATH+=:/x ls",
-        # ordinary variables and reads never touch PATH
+        # ordinary variables and reads never touch PATH (subscripted reads stay ALLOW too)
         "X=1",
         "X=1; echo hi",
         "echo $PATH",
+        "echo ${PATH[0]}",
         "ls && echo $PATH",
         "printf -v FOO bar",
+        "printf -v FOO[0] bar",
         "printf %s hi",
         # normal commands that do not touch PATH
         "ssh host",
@@ -3194,6 +3210,9 @@ class IssueB665MutationTests(unittest.TestCase):
         "printf -v PATH allowed": (
             r'''                raise Deny("program-option", "printf -v writes PATH persistently: not inspected")''',
             r'''                pass'''),
+        "printf -v PATH subscript allowed": (
+            r'''    return t == "PATH" or t.startswith("PATH[")''',
+            r'''    return t == "PATH"'''),
     }
 
     def _run(self, hook_text):

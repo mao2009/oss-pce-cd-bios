@@ -3587,6 +3587,32 @@ def command_name(w):
     return name
 
 
+def _norm_assign_target(w):
+    """Normalized assignment target: backslashes and quotes dropped, upper-cased (Windows names are
+    case-insensitive). Shared by the persistent-PATH checks so subscripted targets (PATH[0]=) are judged
+    like plain targets (PATH=)."""
+    return w.replace("\\", "").replace('"', "").replace("'", "").upper()
+
+
+def _is_path_assign(w):
+    """True for a PATH assignment word: PATH=, PATH+=, and subscripted PATH[..]= / PATH[..]+= (Issue #665).
+    The subscript may hold anything (digits, names, expansions): any PATH[...] assignment writes PATH
+    persistently, and an undecidable subscript is fail-closed DENY via the same rule."""
+    t = _norm_assign_target(w)
+    if re.match(r"PATH\+?=", t):
+        return True
+    if t.startswith("PATH[") and "=" in t:
+        return t.index("=") > t.index("[")
+    return False
+
+
+def _is_path_var(w):
+    """True for a PATH variable word (printf -v target): PATH or any PATH[...] subscript (Issue #665).
+    A malformed PATH[ prefix still counts (fail closed); PATHS / MYPATH never match."""
+    t = _norm_assign_target(w)
+    return t == "PATH" or t.startswith("PATH[")
+
+
 def analyze_argv(words, ctx, ps, depth, fed=False, outer_funcs=None,
                   via_builtin=False, outer_definite=None):
     if depth > MAX_DEPTH:
@@ -3615,11 +3641,17 @@ def analyze_argv(words, ctx, ps, depth, fed=False, outer_funcs=None,
         raise Deny("program-option", "a program-naming environment variable is not inspected")
     # A PATH assignment changes which helper a program starts (rsync's remote form starts ssh through PATH). With a
     # program tool in the same command it is denied; the tool name is compared by its basename, without .exe.
-    if any(re.match(r"PATH\+?=", w.replace("\\", "").replace('"', "").replace("'", "").upper()) for w in words) and any(
+    if any(_is_path_assign(w) for w in words) and any(
             PROGRAM_ALIAS.get(command_name(w), command_name(w)) in (PROGRAM_TOOLS | DEV_TOOLS)
             for w in words):
         raise Deny("program-option", "PATH is set in a command that starts a program tool: not inspected")
     words = strip_redirections(words)
+    # Issue #665 subscript fix: a PATH[...] assignment is never a transient prefix (bash rejects
+    # `PATH[0]=v cmd` as an identifier instead of scoping it to that command), so any subscripted
+    # PATH assignment persists or is undecidable and is DENY wherever it appears. Plain PATH=/x before
+    # a command word stays under the prefix rules below.
+    if not ps and any(_is_path_assign(w) and "[" in _norm_assign_target(w) for w in words):
+        raise Deny("program-option", "a persistent PATH assignment is not inspected")
     while True:
         # PowerShell has no environment prefix: "a=Remove-Item" (a hashtable entry) is name=value, and its value runs.
         stripped = []
@@ -3631,8 +3663,7 @@ def analyze_argv(words, ctx, ps, depth, fed=False, outer_funcs=None,
             # Issue #665: a bare PATH assignment with no command word persists in the calling shell, so every
             # later command runs with a PATH the judge never saw (judge-time vs run-time mismatch). A prefix
             # before a command word (PATH=/x ls) lasts only for that command and stays under the rules below.
-            bare_targets = [w.replace("\\", "").replace('"', "").replace("'", "").upper() for w in stripped]
-            if any(re.match(r"PATH\+?=", t) for t in bare_targets):
+            if any(_is_path_assign(w) for w in stripped):
                 raise Deny("program-option", "a persistent PATH assignment is not inspected")
             return
         w0 = words[0]
@@ -3701,7 +3732,7 @@ def analyze_argv(words, ctx, ps, depth, fed=False, outer_funcs=None,
                 target = pargs[1] if len(pargs) > 1 else None
             elif pargs and pargs[0].startswith("-v"):
                 target = pargs[0][2:]
-            if target is not None and target.replace("\\", "").replace('"', "").replace("'", "").upper() == "PATH":
+            if target is not None and _is_path_var(target):
                 raise Deny("program-option", "printf -v writes PATH persistently: not inspected")
         if name == "timeout":
             # timeout's option grammar (long options with a separate value, non-integer durations) is not parsed, so
