@@ -79,6 +79,8 @@ class BuildMemopen4AHostTests(unittest.TestCase):
         # Old SHA256 (256KiB): 3d7e14093de3b10eb8c73bafa2dd3946b12ebeec9dfc0dd5ae0d164d0b657034.
         # New stub SHA256 must match (diff 0 bytes); experimental wiring is
         # covered separately and is NOT byte-identical by design.
+        # (Wave-13 H: the pre-diet baseline above is history; the live pin
+        # below was re-based for the class-G nonarith diet, DEV ROM -18B.)
         import sys
         import tempfile
         import hashlib
@@ -91,7 +93,11 @@ class BuildMemopen4AHostTests(unittest.TestCase):
             data = rom.read_bytes()
             self.assertEqual(len(data), 262144)
             self.assertNotIn("ex_memopen_entry", syms)
-            pinned = "3d7e14093de3b10eb8c73bafa2dd3946b12ebeec9dfc0dd5ae0d164d0b657034"
+            # Wave-13 H class-G diet re-pin: DEV ROM -18B moved every image
+            # embedding it (link-shift fixups only, byte-diff evidenced).
+            # Rebuilt at clean HEAD 550bc24 with pinned cc65 71746c8;
+            # cross-checked independent rebuild vs test-reported actuals.
+            pinned = "e977ae1eedd8dd47a62b28e8ea5615029cdf3c5ac116cabfac4e09263f06c268"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline fa694281")
 

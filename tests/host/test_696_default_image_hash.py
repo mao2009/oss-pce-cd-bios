@@ -8,6 +8,11 @@ below, so a silent change to the default build fails closed.
 
 Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
 - origin commit: 0f7a3257c4ee20c67400cc287438d225248d19e1 (origin/main, 2026-11-18)
+  for the original pin; re-based at clean HEAD 550bc24
+  (agent/w13-h-nonarith-diet, Wave-13 H class-G diet triage) for the
+  current pin. Test-constant edits after 550bc24 do not affect ROM
+  bytes, so the re-based value below is stable across the pin commit
+  itself.
 - procedure: `make setup`, then `python3 tools/build_rom.py --mode debug`,
   then `build_ipl_loader_bios(original, out, sel=0x0109, mode="debug",
   variant="main", defines=())` with no extra defines (the default DEV build).
@@ -15,9 +20,19 @@ Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
   tests/integration/geargrafx_ipl_loader.py (no commercial media, no BIOS bytes).
 - pinned cc65 revision 71746c829e77f74c2b601a7d16821170c2610df3
   (tools/dependencies.json); the builder refuses any other toolchain.
-- observed value: b70aa19e922cd111666a8aac08990eaf7605f3ae56bdfe86dd9b7abaabae0c53
+- observed value (original pin): b70aa19e922cd111666a8aac08990eaf7605f3ae56bdfe86dd9b7abaabae0c53
   (reproduced by repeated rebuilds from the clean checkout, including fresh
   temporary directories; deterministic).
+- re-based value (Wave-13 H class-G nonarith diet: slot_3C/3D entry
+  fall-through (-6B) + slot_3F dead-A single-RMW rewrites (-12B), DEV ROM
+  -18B; byte-diff evidence: 1216 diff bytes all in embedded bank0 file
+  range 0xB8-0x7FD — 11 APITABLE lo-operand fixups (slots $3D-$4F, -3/-6/
+  -18 link-shift deltas), the diet-site rewrites, and the cumulative
+  link shift; FALLBACK/BOOT/VECTORS and banks 1-31 bitwise identical):
+  79c3a33c9b1ec188348717764fb25ccbd43b6246b73ff1e4bd59484897345e72
+  (rebuilt at clean HEAD 550bc24 with the pinned cc65 71746c8 toolchain;
+  independent rebuild cross-checked against test-reported actuals;
+  deterministic; base-tree (16d3b5b) rebuilds reproduce the original pin).
 
 Scope notes:
 - The pinned value covers the full 256 KiB image, i.e. the DEV API table plus
@@ -52,7 +67,7 @@ MODE = "debug"
 VARIANT = "main"
 
 EXPECTED_DEFAULT_SHA256 = (
-    "b70aa19e922cd111666a8aac08990eaf7605f3ae56bdfe86dd9b7abaabae0c53"
+    "79c3a33c9b1ec188348717764fb25ccbd43b6246b73ff1e4bd59484897345e72"
 )
 
 REBASELINE_HINT = (

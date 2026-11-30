@@ -77,7 +77,16 @@ CR_TAIL = bytes((
 
 # Full-ExpG image SHA256 pin (Issue #843 commonized build; any BOOT drift
 # changes this hash). Measured from the deterministic debug build.
-EXPG_IMAGE_SHA256 = "5310139318c714357278701d920e59b8d4373f433033ad276b7cf3d50a84d605"
+# Wave-13 H class-G diet re-pin (slot_3C/3D fall-through + slot_3F dead-A
+# RMW, DEV ROM -18B): byte-diff evidence (base 16d3b5b vs worktree ExpG
+# images, pinned cc65): 1216 diff bytes, all in embedded bank0 file range
+# 0xB8-0x7FD (11 APITABLE lo-operands for slots $3D-$4F + diet-site
+# rewrites + link shift); redirect windows, BOOT/VECTORS and the
+# remaining 248 KiB bitwise identical. Rebuilt at clean HEAD 550bc24 with
+# pinned cc65 71746c8; independent rebuild cross-checked vs test-reported
+# actual; base-tree rebuild reproduces the old pin below.
+# Old pin (pre-diet): 5310139318c714357278701d920e59b8d4373f433033ad276b7cf3d50a84d605.
+EXPG_IMAGE_SHA256 = "d83d29623f054a20631628a67e6b1128321a478cf51c90c560f2ee88a5ca3918"
 
 # Payload CODE ($3000): seeds the $2502/$2503 shadow, snapshots the $20F3 /
 # $20F7 mirrors pre-chain, calls the 8 ExpG slots through the real table
