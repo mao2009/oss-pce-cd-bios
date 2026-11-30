@@ -1,11 +1,15 @@
 """Host guard for the Issue #150 CD_PLAY ($06) caller-ABI ledger.
 
 Scope: docs-only. No emulator, no ROM, no System Card callee execution.
-Implements the ledger-check sketched in docs/research/150-cd-play-abi.md §4
-("台帳検査案 (今回は未実装)"): pin that spec/api_contracts.json keeps CD_PLAY
-(slot 6) at UNKNOWN/HYPOTHESIS with no callee verification, and that the
-ledger document never claims VERIFIED/OBSERVED and never equates raw SCSI
-($D8/$D9/$DA/$DD) observations with the BIOS ABI.
+Implements the ledger-check in docs/research/150-cd-play-abi.md §4.
+The check never verifies the truth of the values: it pins the caller-side
+(HuCC) code spellings as CALLER claims, pins that spec/api_contracts.json
+keeps CD_PLAY (slot 6) at UNKNOWN/HYPOTHESIS values with no callee
+verification (no promotion of caller numerics into the machine-readable
+contract), pins that the sibling docs carry no BIOS numeric equations
+(SCSI/BIOS separation at the value level), and pins that the ledger
+document never claims VERIFIED/OBSERVED as achieved status and never
+equates raw SCSI ($D8/$D9/$DA/$DD) observations with the BIOS ABI.
 
 Refs #150. Parent #15 is Refs only (this guard does not complete BIOS API
 behaviour or game compatibility).
@@ -57,6 +61,22 @@ class SpecJsonPinsTest(unittest.TestCase):
             )
             self.assertNotIn(status, FORBIDDEN_STATUS)
 
+    def test_cd_play_contract_values_stay_unknown_no_numeric_promotion(self):
+        # Value-level cross-check: the caller-side numerics pinned in the
+        # ledger doc ($00/$40/$80/$C0, 0/1/2 modes) must NOT be promoted
+        # into the machine-readable contract. Every contract value stays
+        # the literal "UNKNOWN", so no numeric BIOS claim exists here.
+        entry = load_cd_play()
+        contract = entry.get("contract", {})
+        self.assertTrue(contract, "CD_PLAY contract must exist")
+        for field, claim in contract.items():
+            self.assertEqual(
+                claim.get("value"),
+                "UNKNOWN",
+                f"contract.{field}.value must stay UNKNOWN "
+                "(caller numerics are CALLER claims, not contract truth)",
+            )
+
     def test_cd_play_mapping_stays_hypothesis(self):
         entry = load_cd_play()
         self.assertIn(entry.get("mapping_status"), ALLOWED_MAPPING)
@@ -102,6 +122,48 @@ class LedgerDocPinsTest(unittest.TestCase):
         self.assertIn("CALLER", text)
 
 
+class CallerNumericPinsTest(unittest.TestCase):
+    """Concrete value cross-checks for the caller-side (HuCC) spellings.
+
+    These pin the exact code spellings the ledger records as CALLER claims.
+    They do NOT verify BIOS truth: the paired spec-JSON and cross-doc tests
+    below pin that these numerics are never promoted into verified ABI.
+    """
+
+    def test_doc_pins_start_kind_codes(self):
+        text = DOC.read_text(encoding="utf-8")
+        # §1 start-kind row: `_bh` with all four caller-side codes.
+        self.assertIn("`_bh`", text)
+        for code in ("`$00`", "`$40`", "`$80`", "`$C0`", "$00/$40/$80/$C0"):
+            self.assertIn(code, text, f"start-kind code {code} missing from ledger")
+        self.assertIn("CD_SECTOR/MSF/TRACK/CURRPOS", text)
+
+    def test_doc_pins_dh_bit_split(self):
+        text = DOC.read_text(encoding="utf-8")
+        self.assertIn("`_dh`", text)
+        self.assertIn("上位2bit", text)
+        self.assertIn("下位6bit", text)
+        self.assertIn("CD_PLAYMODE=%00111111", text)
+
+    def test_doc_pins_mode_values_with_endofdisc_caveat(self):
+        text = DOC.read_text(encoding="utf-8")
+        for spelling in ("0=`CDPLAY_MUTE`", "1=`CDPLAY_REPEAT`", "2=`CDPLAY_NORMAL`"):
+            self.assertIn(spelling, text, f"mode spelling {spelling} missing")
+        # The HuCC source itself doubts ENDOFDISC; the ledger must keep the
+        # caveat so the 0-value overlap (MUTE=0) is never read as BIOS proof.
+        self.assertIn("`CDPLAY_ENDOFDISC=0`", text)
+        self.assertIn("XXX: really?", text)
+        self.assertIn("同値で意味が重なる", text)
+
+    def test_doc_pins_scsi_mode_non_equation(self):
+        # §4 must keep the SCSI/BIOS non-equation at the value level:
+        # `$D9` modes are listed next to the caller mode names only to say
+        # the correspondence is unobserved (BLOCKED), never as an equation.
+        text = DOC.read_text(encoding="utf-8")
+        self.assertIn("`$D9` mode 0/1/2/3", text)
+        self.assertIn("`CDPLAY_MUTE/REPEAT/NORMAL` との対応は未観測", text)
+
+
 class CrossDocSeparationTest(unittest.TestCase):
     def test_unresolved_facts_keep_abi_unknown(self):
         text = UNRESOLVED.read_text(encoding="utf-8")
@@ -112,6 +174,21 @@ class CrossDocSeparationTest(unittest.TestCase):
         text = CORE_OBS.read_text(encoding="utf-8")
         self.assertIn("診断のみ", text)
         self.assertIn("ABI は UNKNOWN", text)
+
+    def test_cross_docs_carry_no_bios_numeric_equations(self):
+        # Value-level SCSI/BIOS separation: sibling docs must not carry the
+        # caller register/mode numerics as BIOS claims. They name CD_PLAY
+        # as an identifier and keep the ABI UNKNOWN; the concrete codes
+        # live only in the §150 ledger as CALLER claims.
+        for path in (UNRESOLVED, CORE_OBS):
+            text = path.read_text(encoding="utf-8")
+            for token in ("_bh", "_dh", "CDPLAY_", "CD_PLAYMODE"):
+                self.assertNotIn(
+                    token,
+                    text,
+                    f"{path.name} must not carry caller token {token} "
+                    "as a BIOS claim (SCSI/BIOS separation)",
+                )
 
 
 if __name__ == "__main__":
