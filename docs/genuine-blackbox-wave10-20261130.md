@@ -21,13 +21,14 @@ Tracer／GUI の既測は対照として引用し、本書の fused 数値と合
   fused end-state 面の分離記録、(c) INPUT 発行／反映／完了の同一 run 対照を、
   3媒体 index（0/1/2）× cold/warm の pilot 範囲で記録すること。
   互換BIOSの実装優先順位の根拠とするための観測であり、ABI の検証・昇格を含まない。
-- 許可根拠（Owner許可 Wave10 §19 を根拠として記録）：純正BIOS＋ローカル媒体
-  ディレクトリ read-only、CUE明示ソート index、有限スケジュール、cold/warm、
-  ローカル限定ログ。本書の M2／N2／O2 各席はこの許可を read-only で行使した
-  （各1 finite pilot＋lstat 対。媒体 contact 最小化。延長なし）。
-  Wave10 §19 は安全制約であり、無条件の商用媒体アクセス許可ではない。実測許可原記録は
-  独立確認できていない（permission not independently confirmed）。過去の実行記録は
-  存在するが、遡及的な新規許可付与は行わず、無許可実行だったとの断定も行わない。
+- 許可根拠（historical producer-reported permission basis）：各席は Wave10 §19 を
+  許可根拠として記録し、純正BIOS＋ローカル媒体ディレクトリ read-only、CUE明示ソート
+  index、有限スケジュール、cold/warm、ローカル限定ログの範囲で行使した
+  （各1 finite pilot＋lstat 対。媒体 contact 最小化。延長なし）。Wave10 §19 自体は
+  安全制約であり、無条件のアクセス許可ではない。Owner許可原記録は独立確認
+  できていない（permission not independently confirmed）。本書は過去の実行記録を
+  producer-reported basis として継承するものであり、遡及的な新規許可付与ではなく、
+  無許可実行だったとの断定も行わない。
   本書の限定観測 readiness：適用した限定条件は有限 budget（M2 1M／N2 79835 steps／
   O2 1.5M）・commercial fail-closed・guest 非改変・媒体 read-only・per-cycle 集計
   分離・延長なし。未確認機能は event-time CD onset・TABLE arrival・HANDOFF であり、
