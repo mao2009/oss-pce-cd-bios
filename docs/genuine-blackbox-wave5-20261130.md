@@ -69,6 +69,7 @@ Geargrafx観測は実機動作の証明ではない。`release_eligible=false`�
 
 ### 2.2 RUN入力実験（Agent B/C、frame tracer、層別完全性つき）
 
+- 証拠範囲の限定（Wave5/Wave6混在禁止）：本書のRUN主張はWave5実測セル（`/tmp/wave5/B-gui` 19 runs・`/tmp/wave5/C-runschedule` 15 runs）のみに基づく。Wave6 H-timing（`/tmp/wave6/H-timing`、f6/f40再現・warm2・hold比較の15 runs）は別タスクの独立観測であり、本正本の証拠ではない。Wave6値を本書の分母・再現性主張に合算しない。
 - 完全性の層別（C/B全runをローカルraw再照合。exact-claimは集計層に限定）：
   (i) core-traceは全C/B runでgap-free（`lost=0`、`gap_frames=0`、
   `discontinuity_frames=0`、MEASURED）。(ii) SCSI集計 `max_frame_scsi_events` は
@@ -99,17 +100,17 @@ Geargrafx観測は実機動作の証明ではない。`release_eligible=false`�
 
 | run群 | CD events | SCSI max/frame | cdrom_ram更新 | 対照との差分 |
 |---|---|---|---|---|
-| Control全run（8/30/60/150f、cold/warm、3媒体） | 0 | MEASURED 0（exact） | 0 | —（boot prefix、bank-1 loop域） |
-| RUN-early/hold（f2開始） | 0 | 0 | 0 | controlと全サンプル同一（不活性） |
-| RUN-late f6→（B 8f） | 16（f7:3、f8:13、CD_START根拠） | 12（MEASURED exact、CD_START根拠） | 0（継続NOT_OBSERVED、STARTとは分離） | f6-7でPC/bank/clock分岐、3/3媒体再現 |
-| RUN-late 60f（B） | 55–66（第二・第三phase） | 24 | M0:2、M1:8、M2:0 | 媒体別第二phase形状差 |
-| RUN-Ready f40→（C f60） | 44（f41–44、CD_START根拠） | 24、PHASE{0,3,4}（MEASURED exact、CD_START根拠） | 0（継続NOT_OBSERVED、STARTとは分離） | 3媒体バイト同一シグネチャ、cold+warm再現 |
-| RUN-Ready f150（C） | f41–44＋f75,76,99,100,103,126–142 | 24 | 20 upd frames（f100,103,141相関） | cdrom_ram REGION実行開始 |
-| RUN-Ready f300（C） | 相関f239/f177まで継続 | 24 | 57 upd frames | HANDOFF candidate×1 f297（hintのみ） |
-| RUN-Ready f600（C） | 集計plateau（cdrom_ram updates=57はf300と同一、scsi_update_frames追加なし。保持listing欠落1–593の不存在証明には使わない） | 24（MEASURED exact、集計層） | cdrom_ram updates 57（集計、f300と同一）。保持listingはwram 7＋region 243のみ（cd/cdrom_ram 0 retainedは欠落の結果であり不存在証明ではない） | window制限、ring dropped 13298（保持594–600のみ） |
+| Control 8/30/60f（dropped=0で3層完全。B：3媒体cold 8f/60f各n=1＋A warm 8f n=1。C：M2 cold f30 n=1・M0/M1/M2 cold f60各n=1・M2 warm f60 n=1） | 0（3層完全） | MEASURED 0（exact） | 0 | —（boot prefix、bank-1 loop域） |
+| Control f150（C、M2 cold n=1、dropped=49） | 0（保持listingの範囲のみ。49 evictedのため不存在証明なし） | MEASURED 0（exact、lossless集計層） | 0 | 延長対照（window限定） |
+| RUN-early/hold（f2開始。B 3媒体cold 8f各n=1・C M2 cold f60各n=1） | 0 | 0 | 0 | controlと全サンプル同一（不活性） |
+| RUN-late f6→（B 8f、3媒体cold各n=1。B warm RUNはNOT_RUN） | 16（f7:3、f8:13、CD_START根拠） | 12（MEASURED exact、CD_START根拠） | 0（継続NOT_OBSERVED、STARTとは分離） | f6-7でPC/bank/clock分岐、3媒体cold再現 |
+| RUN-late 60f（B、3媒体cold各n=1、dropped=0で完全） | 55–66（第二・第三phase） | 24 | M0:2、M1:8、M2:0 | 媒体別第二phase形状差 |
+| RUN-Ready f40→（C f60、4 cells各n=1） | 44（f41–44、CD_START根拠。保持listingはdropped=0で完全） | 24、PHASE{0,3,4}（MEASURED exact・lossless集計層、CD_START根拠） | 0（継続NOT_OBSERVED、STARTとは分離） | M0/M1/M2 cold各n=1でバイト同一シグネチャ＋M2 warm n=1で再現。他媒体warmはNOT_RUN |
+| RUN-Ready f150（C、M2 cold n=1） | f41–44＋f75,76,99,100,103,126–142（保持listingの範囲のみ。dropped=208、欠落1–75の不存在証明なし） | 24（MEASURED exact・lossless集計層） | 20 upd frames（f100,103,141相関、lossless `ram_deltas`＋`scsi_update_frames`集計層） | cdrom_ram REGION実行開始 |
+| RUN-Ready f300（C、M2 cold n=1） | 相関f239/f177まで継続（保持listingの範囲のみ。dropped=1263の不存在証明なし） | 24（MEASURED exact・lossless集計層） | 57 upd frames（lossless集計層） | HANDOFF candidate×1 f297（hintのみ） |
+| RUN-Ready f600（C、M2 cold n=1） | 集計plateau（cdrom_ram updates=57はf300と同一、scsi_update_frames追加なし。保持listing欠落1–593の不存在証明には使わない） | 24（MEASURED exact、集計層） | cdrom_ram updates 57（集計、f300と同一）。保持listingはwram 7＋region 243のみ（cd/cdrom_ram 0 retainedは欠落の結果であり不存在証明ではない） | window制限、ring dropped 13298（保持594–600のみ） |
 
-- 因果言語の上限：Control沈黙 vs RUN条件進展の一致（B: n=3媒体、C: 6/6 RUN-Ready vs 0/6 control＋
-  延長control沈黙）は参考・対照であり、確定因果ではない（仮説H1）。
+- 因果言語の上限：Control沈黙 vs RUN条件進展の一致は参考・対照であり、確定因果ではない（仮説H1）。分母は実測セルのみで数える。C f60第一phase：RUN-Ready 4 cells（M0/M1/M2 cold各n=1＋M2 warm n=1）vs control 4 cells（M0/M1/M2 cold各n=1＋M2 warm n=1）。C延長はM2 coldのみ（RUN f150/f300/f600各n=1 vs control f150 n=1＋pilot f30 n=1）。B RUN-late 8f/60f：3媒体cold各n=1 vs control 3媒体cold各n=1。B warmはcontrol（A 8f n=1）のみでwarm RUNはNOT_RUN。他媒体warm RUN・反復再押下はNOT_RUNであり、同等性を主張しない。
 
 ## 3. 観測事実（構造のみ・同一run証拠に限定）
 
@@ -133,7 +134,7 @@ Geargrafx観測は実機動作の証明ではない。`release_eligible=false`�
   ゲーム開始入力は未実施のstop rule遵守）。
 - 媒体間：第一phase（B f7-8、C f41-44）は3媒体同一。第二phase以降は形状差（B 60fの
   event数・C f150以降のcdrom更新有無）。媒体固有分岐の不存在は主張しない。
-- cold/warm：沈黙baselineでは完全一致。RUN応答はf60第一phase（f41-44）範囲でのみ一致（C warmはM2単一runの再現、n=1）。
+- cold/warm：沈黙baselineでは完全一致。RUN応答は実際に比較した範囲でのみ一致を述べる：B RUN-late 8f（f7-8に16 events・SCSI max 12、3媒体cold各n=1。B warm RUNはNOT_RUN）および60f第二・第三phase、C RUN-Ready f60第一phase（f41-44に44 events・SCSI max 24・PHASE{0,3,4}、M0/M1/M2 cold各n=1＋M2 warm n=1。他媒体warm RUNはNOT_RUN）。
 
 ## 4. 比較器の適用（経路比較専用）
 
@@ -146,7 +147,7 @@ Geargrafx観測は実機動作の証明ではない。`release_eligible=false`�
 
 - 媒体ごと再現性：高（Gen3はper-cycle値一致、RUN第一phaseは3/3媒体同一シグネチャ。
   C第二phase以降・B第二phase形状は媒体差あり）。
-- cold/warm：入力なしGen3集計はper-cycle件数がcold/warmで一致（13 runs×2 cycles、table_total=0・nontableは予算別702/2758/5499/10982/21947・counts[81]全ゼロ。順序・分布の主張はしない — ゼロ件のため順序はvacuous）。RUN応答は実際に比較した範囲でのみ一致を述べる：B RUN-late 8f（f7-8に16 events・SCSI max 12、3/3媒体）および60f第二・第三phase、C RUN-Ready f60（f41-44に44 events・SCSI max 24・PHASE{0,3,4}、3媒体cold＋M2 warm各n=1）。cold/warmの順序・分布の同等性は主張しない。RUN入力下のTABLEはUNOBSERVED（fused不在。ゼロとの合成禁止。§3・§6と同一判定）。合成fixture上のentryレジスタvolatilityは純正証拠ではないため本書の残差としない。
+- cold/warm：入力なしGen3集計はper-cycle件数がcold/warmで一致（13 runs×2 cycles、table_total=0・nontableは予算別702/2758/5499/10982/21947・counts[81]全ゼロ。順序・分布の主張はしない — ゼロ件のため順序はvacuous）。RUN応答は実際に比較した範囲でのみ一致を述べる：B RUN-late 8f（f7-8に16 events・SCSI max 12、3/3媒体cold各n=1。B warm RUNはNOT_RUN）および60f第二・第三phase、C RUN-Ready f60（f41–44に44 events・SCSI max 24・PHASE{0,3,4}、M0/M1/M2 cold各n=1＋M2 warm n=1。他媒体warm RUNはNOT_RUN）。cold/warmの順序・分布の同等性は主張しない。RUN入力下のTABLEはUNOBSERVED(fused不在。ゼロとの合成禁止。§3・§6と同一判定)。合成fixture上のentryレジスタvolatilityは純正証拠ではないため本書の残差としない。
 - 共通起動経路：記録先頭window＋Gen3集計の範囲で3媒体共通の非TABLE boot prefix。
   総転送数は分類不明分込みの総数であり共通経路長ではない。
 - タイトルまでに使われるAPI：特定なし（TABLE検出なし・RUN下はUNOBSERVEDのためUNKNOWN）。
@@ -193,14 +194,10 @@ Geargrafx観測は実機動作の証明ではない。`release_eligible=false`�
 
 ## 9. レビュー・検証・ゲート
 
-- 独立レビュー（Agent F、read-only）：A部分・D・B/C-rawをPASS（FOLLOW_UPつき）。
-  B-summary・C-summary・E・A-remainderはF時点で未着のためNOT_REVIEWED→Wave6 B-auditが
-  初回独立レビューを実施した（anti-fallacy＋gate＋leakage、いずれもPASS。E/A-remainder本文の
-  絶対パス2件は引用禁止・ローカル限定、raw log・lstat・略称文件名は非公開MB-2）。
-  Supervisorの再確認（§10のgrep・status・orphan確認）は独立レビューとは別枠として記録する。
-  正式再レビュー（本監査を含む）は本PR上で取得する（MERGE_BLOCKER解消条件）。
-- MERGE_BLOCKER：MB-1（未実測分＝640M M1/M2＋fused純正検証。いずれもFOLLOW_UP（#635／#913）として部分正本の受入条件から分離する。本PRの主張は実測済み26 cycles＋RUN対照の範囲で完結させ、未実測分への外挿はしない）、MB-2（公開ゲート：raw log・lstat・C略称文件名は非公開。
-  本PRは sanitized の本書＋既存docのみ）。
+- 独立レビューとSupervisor確認の区別：独立レビューはAgent F（read-only。A部分・D・B/C-rawをPASS、FOLLOW_UPつき）とWave6 B-audit（F時点で未着だったB-summary・C-summary・E・A-remainderの初回独立レビュー。anti-fallacy＋gate＋leakageいずれもPASS。E/A-remainder本文の絶対パス2件は引用禁止・ローカル限定、raw log・lstat・略称文件名は非公開MB-2）である。Supervisorの再確認（§10のgrep・status・orphan確認）は機械的な到達確認であり、独立レビューとは別枠として記録する。正式再レビューは本PR上で取得する。
+- 過去の指摘と現在の状態の分離：R1（R1-1..R1-4、CHANGES_REQUESTED）は対応済み。R1-2はR2で解消確認、R1-1の3層分離は概ね解消（残留注意は§2.2のlossless/保持の明示で対応）、R1-3はf623a61で修正、R1-4はB-audit初回独立レビュー＋#635/#913 linkageで対応。旧§9見出しのMB-1/MB-2は本PRの受入条件としては解消している：MB-1（未実測分＝640M M1/M2＋fused純正検証）は本書の主張を実測済み26 cycles＋RUN対照セルに限定することで充足し、残分は独立FOLLOW_UP（#635／#913）として部分正本の受入条件から分離する（本PRの必須修正としない）。MB-2（公開ゲート）は本PRがsanitizedの本書＋既存docのみを公開し、raw log・lstat・C略称文件名を非公開とすることで充足する。現在の未決はR2の2件（R2-1 warm範囲限定・R2-2 本§9の過去/現在分離）であり、本commitで修正した。追加実測は不要（R2明記）。Owner再レビュー待ちであり、mergeはowner承認まで行わない。
+- 部分正本の受入条件：Gen3入力なし13 runs×2 cyclesの全区間TABLEゼロ（β）＋Wave5 RUN対照セル（§2.2の分母つき）の範囲で完結し、未実測分（640M M1/M2、RUN下TABLE、warm反復、re-press、f150超の媒体差確定）への外挿はしない。未実測分は受入条件外のFOLLOW_UPとする。
+- 公開ゲート監査結果：Wave6 B-auditは4件の独立監査いずれもPASS（2件のパス非引用guard付き）。本PRの公開差分は本書1件のみであり、商用バイナリ・媒体固有名称・ハッシュ・sector内容・音声・固有パスは含まない。raw log・lstat・略称文件名はローカル限定のまま公開しない。
 - FOLLOW_UP：640M M1/M2（#635へ移管。部分正本の受入条件とは分離し、本PRの必須修正としない）、fused probe独立Issue/PR（#913。E成果。純正・商用検証は含まず、step-indexed合成検証の範囲）、C/E/A-remainderの独立再レビュー（本PR上。Wave6 B-auditが初回独立レビュー。Q-2文件名規則の恒久化）。
 - 必須テスト・CI：本PRはdoc追加のみ。Required CIの結果はPR上で確認する。
 - 安全ゲート：Reference JSR 0/81、genuine ABI VERIFIED 0/81、`release_eligible=false`、
@@ -209,8 +206,8 @@ Geargrafx観測は実機動作の証明ではない。`release_eligible=false`�
 ## 10. 実測事実と仮説の境界（再掲）
 
 - 事実：Gen3入力なし13 runsの全区間TABLEゼロ（β）、ControlのSCSI exact 0
-  （core-trace＋SCSI集計層でgap-free。dropped=0 runの範囲に限定）、
-  RUN-late/ReadyのCD onset（press後1 frame、3媒体・cold/warm再現。
+  （core-trace＋SCSI集計層でgap-free。dropped=0 runの範囲に限定。C f150 controlのcd listing 0は保持window限定＋49 evictedであり、exactはSCSI max 0のlossless集計層のみ）、
+  RUN-late/ReadyのCD onset（press後1 frame。B RUN-late 8fは3媒体cold各n=1、C RUN-Ready f60第一phaseはM0/M1/M2 cold各n=1＋M2 warm n=1。他媒体warm RUN・B warm RUNはNOT_RUN。
   初期runの根拠はcd＋SCSIのdrive-level conjunction。cdrom_ram継続は別判定）、
   RUN-Ready f600の集計plateau（cdrom_ram updates=57・f300と同一。
   保持listing欠落1–593からの不存在証明はしない）、媒体完全性（lstat不変）、
