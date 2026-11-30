@@ -108,6 +108,12 @@ then
 fi
 mapfile -t REQUIRED_PKGS < "${DEPS_REQ_TMP}"
 mapfile -t OPTIONAL_PKGS < "${DEPS_OPT_TMP}"
+# R18-2: zero required entries is a config error, not a pass. Fail closed
+# here, before any dpkg probe loop or apt-get path below.
+if [[ ${#REQUIRED_PKGS[@]} -eq 0 ]]; then
+    echo "setup-system-deps.sh: BLOCKED: ${DEPS_JSON} lists no required entries (refusing empty pass)" >&2
+    exit 1
+fi
 rm -f "${DEPS_TMP}" "${DEPS_REQ_TMP}" "${DEPS_OPT_TMP}"
 trap - EXIT
 

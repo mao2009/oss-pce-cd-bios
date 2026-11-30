@@ -565,5 +565,100 @@ class AptChainTests(IsolatedCase):
 
 
 
+class RequiredNonemptyTests(IsolatedCase):
+    """R18-2: an SSOT with zero required entries fails closed (no empty pass).
+
+    Empty ``apt_packages`` and all-``required: false`` fixtures must fail in
+    both scripts; a mixed fixture (one required + one optional) still
+    resolves. Install-mode cases assert the mocked apt-get is never reached
+    on either the root or the sudo path."""
+
+    EMPTY_LIST = json.dumps({"schema": 1, "apt_packages": []})
+    ALL_OPTIONAL = json.dumps({
+        "schema": 1,
+        "apt_packages": [{"name": "curl", "purpose": "p",
+                             "min_version": None, "required": False, "notes": "n"}],
+    })
+    MIXED = json.dumps({
+        "schema": 1,
+        "apt_packages": [
+            {"name": "curl", "purpose": "p", "min_version": None,
+             "required": True, "notes": "n"},
+            {"name": "cmake", "purpose": "p", "min_version": None,
+             "required": False, "notes": "n"},
+        ],
+    })
+
+    def stage_repo(self, deps_text):
+        stage = self.work / "req-nonempty-stage"
+        (stage / "scripts").mkdir(parents=True, exist_ok=True)
+        (stage / "tools").mkdir(parents=True, exist_ok=True)
+        shutil.copy(DOCTOR, stage / "scripts" / "doctor.sh")
+        shutil.copy(SETUP_DEPS, stage / "scripts" / "setup-system-deps.sh")
+        (stage / "tools" / "system_deps.json").write_text(deps_text, encoding="utf-8")
+        return stage
+
+    def stub_apt_logger(self):
+        apt_log = self.work / "apt.log"
+        write_stub(self.fakebin / "apt-get", 'echo "$@" >> "%s"\nexit 0\n' % apt_log)
+        return apt_log
+
+    def test_setup_empty_list_fails_check_and_dry_run(self):
+        stage = self.stage_repo(self.EMPTY_LIST)
+        self.stub_uname()
+        self.stub_dpkg([])
+        for mode in (["--check"], ["--dry-run"]):
+            rc, out, err = self.run_script(stage / "scripts" / "setup-system-deps.sh",
+                                            mode, path=self.fake_path_with_real_path())
+            self.assertNotEqual(rc, 0, msg=str(mode))
+            self.assertIn("no required entries", err)
+            self.assertNotIn("OK: all required", out)
+
+    def test_setup_all_optional_fails_closed_root_and_sudo(self):
+        for uid, sudo_body in (("echo 0\n", None), ("echo 1000\n", 'exec "$@"\n')):
+            with self.subTest(uid=uid):
+                stage = self.stage_repo(self.ALL_OPTIONAL)
+                self.stub_uname()
+                self.stub_dpkg([])
+                write_stub(self.fakebin / "id", uid)
+                if sudo_body is not None:
+                    write_stub(self.fakebin / "sudo", sudo_body)
+                apt_log = self.stub_apt_logger()
+                rc, out, err = self.run_script(stage / "scripts" / "setup-system-deps.sh",
+                                                ["--install"],
+                                                path=self.fake_path_with_real_path())
+                self.assertNotEqual(rc, 0)
+                self.assertIn("no required entries", err)
+                self.assertFalse(apt_log.exists(),
+                                 "empty-required --install must never reach apt-get")
+
+    def test_doctor_empty_and_all_optional_fail(self):
+        self.stub_uname()
+        self.stub_dpkg([])
+        for deps_text in (self.EMPTY_LIST, self.ALL_OPTIONAL):
+            with self.subTest(deps=deps_text[:40]):
+                stage = self.stage_repo(deps_text)
+                rc, out, err = self.run_script(stage / "scripts" / "doctor.sh",
+                                                ["--check"],
+                                                path=self.fake_path_with_real_path())
+                self.assertNotEqual(rc, 0)
+                self.assertIn("no required entries", err)
+                self.assertNotIn("RESULT: OK", out)
+
+    def test_positive_mixed_fixture_still_resolves(self):
+        stage = self.stage_repo(self.MIXED)
+        self.stub_uname()
+        self.stub_dpkg(["curl"])
+        rc, out, err = self.run_script(stage / "scripts" / "setup-system-deps.sh",
+                                        ["--check"],
+                                        path=self.fake_path_with_real_path())
+        self.assertEqual(rc, 0, msg="stdout=%s stderr=%s" % (out, err))
+        rc, out, err = self.run_script(stage / "scripts" / "doctor.sh",
+                                        ["--check"],
+                                        path=self.fake_path_with_real_path())
+        self.assertEqual(rc, 0, msg="stdout=%s stderr=%s" % (out, err))
+        self.assertIn("RESULT: OK", out)
+
+
 if __name__ == "__main__":
     unittest.main()

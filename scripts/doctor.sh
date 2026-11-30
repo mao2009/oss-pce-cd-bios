@@ -260,11 +260,16 @@ PY
             note_missing "tools/system_deps.json unreadable or schema mismatch (expected schema 1 with apt_packages name/required entries)"
         else
             mapfile -t REQUIRED_PKGS < "${DEPS_REQ_TMP}"
+            # R18-2: zero required entries is a config error, not a pass.
+            if [[ ${#REQUIRED_PKGS[@]} -eq 0 ]]; then
+                note_missing "tools/system_deps.json lists no required entries (refusing empty pass)"
+            else
             for pkg in ${REQUIRED_PKGS[@]+"${REQUIRED_PKGS[@]}"}; do
                 if ! dpkg -s "${pkg}" 2>/dev/null | grep -q '^Status: install ok installed$'; then
                     note_missing "apt package ${pkg} (see tools/system_deps.json)"
                 fi
             done
+            fi
         fi
         rm -f "${DEPS_REQ_TMP}"
         trap - EXIT

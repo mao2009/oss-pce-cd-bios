@@ -126,3 +126,7 @@ system by design.
   non-redistributable reference inputs and stays out of CI, fixtures, and
   logs. Both scripts resolve the repository via their own script directory,
   so they work from any working directory and from paths containing spaces.
+- Empty-required guard: if `tools/system_deps.json` lists zero `"required": true`
+  entries, both scripts fail closed instead of reporting satisfied
+  (`setup-system-deps.sh` exits 1 BLOCKED before any dpkg/apt; `doctor.sh`
+  records MISSING and exits 1).
