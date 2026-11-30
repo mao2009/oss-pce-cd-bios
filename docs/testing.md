@@ -9,7 +9,7 @@ invalid input was rejected, never evidence that the invalid ROM works.
 
 Merged [#681](https://github.com/mao2009/oss-pce-cd-bios/pull/681) and [#683](https://github.com/mao2009/oss-pce-cd-bios/pull/683) reported separate 22-case cold/warm runs against **synthetic media** on pinned Geargrafx. The 8 KiB HuCARD+CUE path and the 256 KiB DEV BIOS-buffer path are different. The latter's CAP check rejects a silent HuCARD fallback. Positive cases, prewrite refusal, interrupted reads and **ROM-mutant** readback errors are covered; a mutant is not a hardware/bus failure test. A merged PR report does **not** imply this documentation branch has rerun the suite.
 
-Current main `5a8dc5a` has DEV implementation count 14/81, 67 stubs, owner-approved DEV_CALLABLE 0, reference ABI VERIFIED 0/81 and reference JSR permitted 0/81. Historical main `f90c16b` had 9 DEV implementations and 72 stubs. None of the above is a commercial game-compatibility result.
+Historical main `5a8dc5a` (2026-11-06) had DEV implementation count 14/81, 67 stubs, owner-approved DEV_CALLABLE 0, reference ABI VERIFIED 0/81 and reference JSR permitted 0/81. Historical main `f90c16b` had 9 DEV implementations and 72 stubs. Current counts live in [status.md](status.md) (as of 2026-11-30: DEV implementation count 18/81, 63 stubs, DEV_CALLABLE 0, ABI VERIFIED 0/81, JSR permitted 0/81); status.md is the authority when this page and the ledger disagree. None of the above is a commercial game-compatibility result.
 
 ## Host tests
 
@@ -112,10 +112,9 @@ version observations are compared; arbitrary power-on RAM is not deterministic.
 
 ## DEV ROM verification layers
 
-Since merged [PR #174](https://github.com/mao2009/oss-pce-cd-bios/pull/174), the
-256 KiB development ROM has **81 candidate slots: seven DEV-only OSS overrides
-`EX_GETVER`, `EX_BINBCD`, `EX_BCDBIN`, `MA_MUL8U`, `MA_MUL8S`, `MA_MUL16U` and `MA_DIV16S` at slots `$1E`, `$3C`, `$3D`, `$3F`, `$40`, `$41`, `$42` (DEV-only, UNVERIFIED) and 74 nonreturning
-stubs**. This is development-only functionality, not a verified reference BIOS
+Since merged [PR #174](https://github.com/mao2009/oss-pce-cd-bios/pull/174) (historical #174: 80 fail-closed nonreturning stubs as merged), the
+256 KiB development ROM has had **81 candidate slots**. The seven original DEV-only OSS overrides
+`EX_GETVER`, `EX_BINBCD`, `EX_BCDBIN`, `MA_MUL8U`, `MA_MUL8S`, `MA_MUL16U` and `MA_DIV16S` at slots `$1E`, `$3C`, `$3D`, `$3F`, `$40`, `$41`, `$42` (DEV-only, UNVERIFIED) were the first installed entries; historical main `5a8dc5a` (2026-11-06) had 14 DEV implementations and 67 stubs. For the current installed/stub split see [status.md](status.md) (as of 2026-11-30: 18 DEV implementations, 63 stubs); status.md is the authority. This is development-only functionality, not a verified reference BIOS
 ABI or release-eligible firmware. The on-disk
 `build/debug/bios-dev/dev-only-not-compatible-syscard3.pce` image is checked in
 three distinct layers; only the last is a byte-identity acceptance gate:
@@ -142,7 +141,7 @@ Linux 上のクリーンクローンで、リポジトリルートから `TOOLS_
 1. `make dev-rom MODE=debug`（DEV ROM を先にビルドする。省略するとハーネスは失敗または BLOCKED）
 2. `python3 tests/integration/geargrafx_core_harness.py --mode debug [--cases cases.json]`
 
-本 PR は Makefile ターゲットを追加しない（共有ターゲット `routine-real-core` は PR #331 に属し、本ツリーには存在しない）。ハーネスは検証済み DEV ROM の
+`routine-real-core` は本ツリーの Makefile:315 に存在する共有 opt-in ターゲットである（Linux 固定、環境変数 `TOOLS_DIR` 必須。CI では `.github/workflows/core-harness.yml` が実行経路）。ハーネスは検証済み DEV ROM の
 `$E800-$EFFF` テストオーバーレイ（`tests/fixtures/core-harness.s`）から bank0 の
 ルーチンを JSR し、合成入力 A/X/Y/P とゼロページ `$E0-$FF`（コード上の番地 `$00E0-$00FF`、32 バイト。番地の対応は docs/311-harness-safety.md の番地表記を参照）を与えて、
 呼出前後の A/X/Y/P/SP/MPR とゼロページを実 Geargrafx コア（ディスクなし HuCard
@@ -176,7 +175,7 @@ host unittest には含まれない（`tests/host/test_core_harness.py` は合�
 | Guest synthetic CD READ(6)→RAM | Real-core diagnostic `dev-cdread-integration`; not BIOS `CD_READ` |
 | Synthetic CD→RAM code execution/return | `dev-cdload-exec-integration` (merged #122); not BIOS service, not CD boot |
 | Production System Card initialization and BIOS-mediated CD boot | NOT_IMPLEMENTED/NOT_TESTED; #1/#3/#4; synthetic CD→RAM execution is not BIOS-mediated boot |
-| Remaining 74 candidate BIOS API slots and CD services | 74 nonreturning stubs; callable `CD_RESET`/`CD_BASE`/`CD_READ` NOT_IMPLEMENTED despite separate transport/host diagnostics |
+| Remaining candidate BIOS API slots and CD services (see [status.md](status.md); as of 2026-11-30: 63 nonreturning stubs) | 63 nonreturning stubs; callable `CD_RESET`/`CD_BASE`/`CD_READ` NOT_IMPLEMENTED despite separate transport/host diagnostics |
 | Reference-BIOS caller ABI (including full `EX_GETVER` contract) | UNVERIFIED/PENDING independent comparison; the DEV-only return observation does not certify production ABI or IRQ/NMI/hardware behavior |
 | Independent emulator or real hardware | NOT_TESTED; #7 |
 | Commercial games | NOT_TESTED; no inputs required or distributed |
@@ -197,7 +196,7 @@ step. Not every standalone System Card diagnostic is included. After `make setup
 
 ```sh
 make dev-test                   # 81 candidate slots, host API tests and real-core DEV checks
-make dev-integration            # EX_GETVER DEV-only caller return; the 74 remaining slots are stubs
+make dev-integration            # EX_GETVER DEV-only caller return; remaining slots are stubs (see status.md; as of 2026-11-30: 63 stubs)
 make dev-startup-integration    # separate reset/MPR/stack marker
 make dev-cdread-integration     # guest READ(6), full RAM and SCSI checks
 make dev-trace-integration      # isolated pinned real-core trace and negative checks
@@ -210,6 +209,34 @@ debug/release binary comparison and the release refusal. A passing DEV test
 is not a complete caller-ABI verification or a playable BIOS.
 `.github/workflows/ci.yml` covers HuCARD/host/provenance; Nightly only
 covers the HuCARD fixture. **Nightly PASS does not imply CD/BIOS PASS.**
+
+### Live integration targets and required checks (as of 2026-11-30)
+
+Opt-in real-core entry points (all need `make setup` first; real-core targets
+need Linux and, where noted, `TOOLS_DIR`):
+
+```sh
+make test-real-core              # build + integration + integration-test (HuCARD smoke gate)
+make routine-real-core           # Makefile:315; Linux + TOOLS_DIR required; ex_binbcd, ma_mul8s/mul8u/mul16u, div16u/div16s, bcdbin
+make dev-integration             # DEV-only caller return probe (EX_GETVER $1E)
+make dev-startup-integration     # reset/MPR/stack marker (Issue #143 entry)
+make dev-cdread-integration      # synthetic guest READ(6) (not callable CD_READ)
+make dev-cdload-exec-integration # synthetic CD→RAM execution (merged #122; not BIOS boot)
+make dev-trace-integration       # isolated pinned real-core trace and negative checks
+make dev-release-gate-blocked    # intentional non-release assertion (must BLOCK, never release)
+python3 tests/integration/geargrafx_core_harness.py --mode debug  # HuC6280 harness (TOOLS_DIR, Linux-only; CI via core-harness.yml)
+```
+
+Required-check job names per workflow (branch-ruleset names; confirm the live
+set in Actions / branch protection before merging):
+
+| Workflow | Required-check jobs |
+| --- | --- |
+| `ci.yml` | `verify`, `guard-verify` (workers: `host-tests`, `integration-direct`, `real-core-shard-0..3`, `static-release`, `verify-full`) |
+| `api-source.yml` | `bios-dev`, `guard-bios-dev` (worker: `bios-dev-full`) |
+| `core-harness.yml` | `guard-core-harness` (workers: `core-harness`, `dev-*-integration`, `ipl-loader-integration`, `dev-bios-ipl-loader-integration`) |
+| `core-bcdbin.yml` | `guard-bcdbin-core` (worker: `bcdbin-core`) |
+| `nightly.yml` / `staging-dev.yml` / `pages.yml` | not PR gates (scheduled / non-required / Pages deploy) |
 
 The CD read judge requires cold and warm success PC and result block, all
 expected bytes in guest RAM, unchanged sentinel tail, SCSI READ(6) LBA/count
