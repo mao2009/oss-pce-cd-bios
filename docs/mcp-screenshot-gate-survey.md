@@ -2,7 +2,7 @@
 
 Status: IMPLEMENTED with fake-server tests. `tools/mcp_screenshot.py` plus
 `tests/host/test_mcp_screenshot.py` (63 synthetic tests) are merged on this
-branch; the 17 `test_mcp_checkpoint` tests stay green (80/80 total). No live validation ran in
+branch; the 17 `test_mcp_checkpoint` tests stay green (81/81 total). No live validation ran in
 this environment (desktop/MCP build BLOCKED, §4). Screenshots never gate
 TABLE/fused observation.
 
@@ -178,9 +178,9 @@ compatibility, and release stay independent.
   `evidence_parent_rejected`, missing parent with `evidence_create_failed`,
   repo-internal with existing reasons. Partial own-file failures leave the
   file and report FAIL. Fake-server evidence:
-  tests/host/test_mcp_screenshot.py 63/63 PASS (tmpdir dummies + symlinks
+  tests/host/test_mcp_screenshot.py 64/64 PASS (tmpdir dummies + symlinks
   only; no ./rom/ or genuine media touched) with
-  tests/host/test_mcp_checkpoint.py 17/17 still PASS (80/80 total).
+  tests/host/test_mcp_checkpoint.py 17/17 still PASS (81/81 total).
 - PR #924 body correction (for the parent to apply): replace the claim "No
   `get_screenshot` run exists in any record" with "A past live pinned
   synthetic `get_screenshot`+`controller_button` PASS is recorded in merged

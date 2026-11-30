@@ -338,12 +338,11 @@ def _is_broad_fixture_root(resolved, repo):
         home = None
     if resolved == Path("/"):
         return True
-    if home is not None and (resolved == home or home in resolved.parents):
-        # The root IS home or an ancestor of home (e.g. / or /home when home
-        # is /home/user): it covers the whole user tree. A root strictly below
-        # home is fine.
-        if resolved == home or resolved in home.parents:
-            return True
+    if home is not None and (resolved == home or resolved in home.parents):
+        # The root IS home or an ancestor of home (e.g. /home when home is
+        # /home/user, or / itself): it covers the whole user tree.
+        # A root strictly below home is fine.
+        return True
     if resolved == repo or resolved in repo.parents or repo in resolved.parents:
         # The root is the repo, an ancestor of the repo, or strictly inside the
         # repo (repo-internal roots add no tmpdir isolation).

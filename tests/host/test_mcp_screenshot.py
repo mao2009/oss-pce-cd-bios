@@ -601,11 +601,27 @@ class McpScreenshot(unittest.TestCase):
         self.assertEqual((status, reason), ("FAIL", "rom_not_allowlisted"))
 
     def test_broad_fixture_root_rejected(self):
-        for root in ("/", str(Path.home())):
+        roots = ["/", str(Path.home())]
+        parent = Path.home().resolve().parent
+        if str(parent) not in ("/", str(Path.home().resolve())):
+            # home-ancestor (e.g. /home when home is /home/user) must also fail:
+            # it covers the whole user tree. R3 review MAJOR finding.
+            roots.append(str(parent))
+        for root in roots:
             with self.subTest(root=root):
                 status, reason, _ = s.run_session(
                     self.bin, self.rom, fixture_root=root, slot_dir=str(self.slots))
                 self.assertEqual((status, reason), ("FAIL", "invalid_fixture_root"))
+
+    def test_is_broad_fixture_root_units(self):
+        from pathlib import Path as P
+        repo = P(s.__file__).resolve().parents[1]
+        home = P.home().resolve()
+        self.assertTrue(s._is_broad_fixture_root(P("/"), repo))
+        self.assertTrue(s._is_broad_fixture_root(home, repo))
+        if str(home.parent) != "/":
+            self.assertTrue(s._is_broad_fixture_root(home.parent, repo))
+        self.assertFalse(s._is_broad_fixture_root(P("/tmp"), repo))
 
     def test_repo_root_fixture_root_rejected(self):
         repo = Path(s.__file__).resolve().parents[1]
