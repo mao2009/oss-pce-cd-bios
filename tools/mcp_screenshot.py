@@ -22,6 +22,13 @@ the in-memory image independently of the transport caps.
 R2 hardening (PR #924 review):
 - PNG structural validation (stdlib struct+zlib only): signature, IHDR-first with sane
   dimensions, per-chunk length/type/CRC walk, mandatory terminal IEND.
+- R3-1 PNG payload validation (PR #924 R3 review, fail-closed): mandatory IDAT
+  presence, bounded zlib decompress of the concatenated IDAT stream (cap
+  MAX_IMAGE_BYTES) with scanline validation. interlace==1 is rejected (screenshots
+  are never interlaced). After the first IDAT only IDAT/IEND chunks are allowed
+  (fail-closed for the encoder-minimal screenshot gate; documented choice, pinned
+  by tests). IHDR color-type/bit-depth/compression/filter fields are checked
+  against the PNG spec table.
 - Overall-deadline guarantee: every RPC uses timeout=min(per_step, remaining); a final
   recheck runs before PASS; non-finite/non-positive timeouts are FAIL invalid_timeout;
   child cleanup runs under a separate finite CLEANUP_TIMEOUT with evidence cleanup_timeout.
@@ -44,6 +51,7 @@ import math
 import os
 from pathlib import Path
 import shutil
+import stat
 import struct
 import sys
 import tempfile
@@ -67,6 +75,47 @@ MAX_SCHEDULE_STEPS = 64  # the input schedule is finite by construction
 MAX_PNG_DIM = 8192
 PNG_SIG = b"\x89PNG\r\n\x1a\n"
 
+# Valid (color_type, bit_depth) combos per the PNG spec (R3-1). Anything else is
+# fail-closed invalid. Channels: grey=1, truecolour=3, indexed=1, grey+alpha=2,
+# truecolour+alpha=4.
+_PNG_VALID_DEPTHS = {0: (1, 2, 4, 8, 16), 2: (8, 16), 3: (1, 2, 4, 8),
+                     4: (8, 16), 6: (8, 16)}
+_PNG_CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
+
+# Trusted synthetic-fixture registry (R3-3, PR #924 R3 review). Name-based only:
+# the basename of the ROM must be one of the outputs of the repo's own synthetic
+# generators, and its size must match that generator's contract. Reuses:
+# - tools/build.py:build() from tests/fixtures/smoke.s + smoke.cfg
+#   -> smoke-test-not-bios.pce, 8192 bytes headerless HuCARD.
+# - tools/build_rom.py:build() from src/boot.s + src/bank0.cfg + api_slots.json
+#   -> dev-only-not-compatible-syscard3.pce, IMAGE_BYTES (256 KiB).
+# - tools/build_dev_boot_internal.py:build_dev_boot_internal() (verified against
+#   the bios-dev base) -> dev-only-not-compatible-dev-boot-internal.pce, 256 KiB.
+# The registry pins (name, size) only -- never a sha of unvetted bytes, never a
+# manifest shipped beside an untrusted ROM. Any other name is rom_not_trusted;
+# any other size is rom_bad_size. Protected names are rejected before any open.
+TRUSTED_FIXTURES = {
+    "smoke-test-not-bios.pce": {"size": 8192, "generator": "tools/build.py"},
+    "dev-only-not-compatible-syscard3.pce": {"size": 256 * 1024,
+                                                "generator": "tools/build_rom.py"},
+    "dev-only-not-compatible-dev-boot-internal.pce": {
+        "size": 256 * 1024, "generator": "tools/build_dev_boot_internal.py"},
+}
+TRUSTED_FIXTURE_SIZES = frozenset({8192, 256 * 1024})
+# Hard cap on ROM bytes read through the fd path (largest trusted fixture).
+MAX_ROM_BYTES = 256 * 1024
+
+# Default shared slot allocator state (R3-2). Shared across worktrees of the same
+# user via XDG cache (falls back to ~/.cache); --slot-dir overrides it for CI
+# isolation. Never a per-run mkdtemp dir (that would void the bound).
+def _default_slot_dir():
+    xdg = os.environ.get("XDG_CACHE_HOME")
+    base = Path(xdg).expanduser() if xdg else Path.home() / ".cache"
+    return base / "oss-pce-cd-bios" / "geargrafx-slots"
+
+
+DEFAULT_SLOT_DIR = _default_slot_dir()
+
 # Child cleanup runs under its own finite budget, never against the overall deadline.
 CLEANUP_TIMEOUT = 5.0
 
@@ -87,58 +136,133 @@ DEFAULT_SCHEDULE = ({"button": "run", "action": "press"},
 
 
 def _is_valid_png(raw):
-    """True only for a structurally valid PNG (stdlib only, no image deps)."""
+    """True only for a structurally valid PNG (stdlib only, no image deps).
+
+    R3-1 fail-closed choices (pinned by tests): interlace==1 is rejected, and
+    after the first IDAT only IDAT/IEND chunks are accepted. The concatenated
+    IDAT stream must decompress (bounded by MAX_IMAGE_BYTES) to exactly the
+    IHDR-derived scanline length with filter bytes in 0..4. No filter
+    reconstruction is performed (byte-range gate only -- deliberate scope limit).
+    """
     if not isinstance(raw, (bytes, bytearray)) or len(raw) < 8:
         return False
     raw = bytes(raw)
     if raw[:8] != PNG_SIG:
         return False
-    n = len(raw)
-    off = 8
-    seen_ihdr = False
-    while True:
-        if off + 8 > n:
-            return False  # truncated chunk header
-        try:
+    try:
+        n = len(raw)
+        off = 8
+        seen_ihdr = False
+        seen_plte = False
+        seen_idat = False
+        idat_parts = []
+        width = height = bit_depth = color_type = None
+        while True:
+            if off + 8 > n:
+                return False  # truncated chunk header
             (length,) = struct.unpack_from(">I", raw, off)
-        except struct.error:
-            return False
-        ctype = raw[off + 4:off + 8]
-        if not all(65 <= b <= 90 or 97 <= b <= 122 for b in ctype):
-            return False  # chunk type must be ASCII letters
-        if length > MAX_IMAGE_BYTES:
-            return False  # absurd chunk length
-        end = off + 8 + length + 4
-        if end > n:
-            return False  # truncated chunk data/CRC
-        data = raw[off + 8:off + 8 + length]
-        try:
+            ctype = raw[off + 4:off + 8]
+            if not all(65 <= b <= 90 or 97 <= b <= 122 for b in ctype):
+                return False  # chunk type must be ASCII letters
+            if length > MAX_IMAGE_BYTES:
+                return False  # absurd chunk length
+            end = off + 8 + length + 4
+            if end > n:
+                return False  # truncated chunk data/CRC
+            data = raw[off + 8:off + 8 + length]
             (stored,) = struct.unpack_from(">I", raw, off + 8 + length)
-        except struct.error:
+            if (zlib.crc32(ctype + data) & 0xFFFFFFFF) != stored:
+                return False  # corrupt chunk
+            if not seen_ihdr:
+                if ctype != b"IHDR":
+                    return False  # IHDR must be first
+                if length != 13:
+                    return False
+                (width, height, bit_depth, color_type, comp, filt, inter) = \
+                    struct.unpack(">IIBBBBB", data)
+                if width == 0 or height == 0 or width > MAX_PNG_DIM or height > MAX_PNG_DIM:
+                    return False  # absurd dimensions
+                if color_type not in _PNG_VALID_DEPTHS:
+                    return False
+                if bit_depth not in _PNG_VALID_DEPTHS[color_type]:
+                    return False  # illegal color-type/bit-depth combo
+                if comp != 0 or filt != 0:
+                    return False  # unsupported compression/filter method
+                if inter == 1:
+                    return False  # R3-1: interlaced screenshots rejected fail-closed
+                if inter != 0:
+                    return False
+                seen_ihdr = True
+            else:
+                if ctype == b"IHDR":
+                    return False  # duplicate IHDR
+                if seen_idat and ctype not in (b"IDAT", b"IEND"):
+                    return False  # R3-1: only IDAT/IEND allowed after first IDAT
+                if ctype == b"PLTE":
+                    if seen_idat:
+                        return False  # PLTE must precede first IDAT
+                    if seen_plte:
+                        return False  # duplicate PLTE
+                    seen_plte = True
+                if ctype == b"IDAT":
+                    seen_idat = True
+                    idat_parts.append(bytes(data))
+            if ctype == b"IEND":
+                if length != 0:
+                    return False
+                if end != n:
+                    return False  # mandatory terminal IEND, no trailing bytes
+                break
+            off = end
+            if off >= n:
+                return False  # ended without IEND
+        if not seen_idat:
+            return False  # R3-1: mandatory IDAT (RED-A: IHDR->IEND rejected)
+        # R3-1: bounded decompress of the concatenated IDAT stream (RED-B).
+        channels = _PNG_CHANNELS[color_type]
+        bits_per_pixel = bit_depth * channels
+        row_bytes = (width * bits_per_pixel + 7) // 8
+        expected_raw = height * (1 + row_bytes)
+        if expected_raw > MAX_IMAGE_BYTES:
+            return False  # decompression-bomb pre-cap
+        blob = b"".join(idat_parts)
+        try:
+            dec = zlib.decompressobj()
+            out = []
+            out_len = 0
+            cap = MAX_IMAGE_BYTES
+            step = 65536
+            for i in range(0, len(blob) or 1, step):
+                piece = blob[i:i + step] if blob else b""
+                chunk_out = dec.decompress(piece, cap - out_len + 1)
+                out.append(chunk_out)
+                out_len += len(chunk_out)
+                if out_len > cap:
+                    return False
+                if not blob:
+                    break
+            tail = dec.flush(cap - out_len + 1) if cap - out_len >= 0 else b""
+            out.append(tail)
+            out_len += len(tail)
+        except (zlib.error, OverflowError, ValueError, MemoryError):
+            return False  # corrupt zlib payload
+        if out_len > cap:
             return False
-        if (zlib.crc32(ctype + data) & 0xFFFFFFFF) != stored:
-            return False  # corrupt chunk
-        if not seen_ihdr:
-            if ctype != b"IHDR":
-                return False  # IHDR must be first
-            if length != 13:
-                return False
-            try:
-                (width, height) = struct.unpack_from(">II", data, 0)
-            except struct.error:
-                return False
-            if width == 0 or height == 0 or width > MAX_PNG_DIM or height > MAX_PNG_DIM:
-                return False  # absurd dimensions
-            seen_ihdr = True
-        elif ctype == b"IHDR":
-            return False  # duplicate IHDR
-        if ctype == b"IEND":
-            if length != 0:
-                return False
-            return end == n  # mandatory terminal IEND with no trailing bytes
-        off = end
-        if off >= n:
-            return False  # ended without IEND
+        try:
+            if not dec.eof or dec.unused_data:
+                return False  # truncated or trailing-garbage zlib stream
+        except (AttributeError, zlib.error):
+            return False
+        img = b"".join(out)
+        if len(img) != expected_raw:
+            return False  # wrong scanline payload size
+        stride = 1 + row_bytes
+        for r in range(height):
+            if img[r * stride] > 4:
+                return False  # filter byte out of range
+        return True
+    except (struct.error, OverflowError, ValueError, MemoryError):
+        return False
 
 
 def _decode_raw(reply):
@@ -206,13 +330,36 @@ def _is_protected_media_path(resolved):
     return False
 
 
-def _check_rom_allowed(rom, fixture_root):
-    """Resolve + allowlist the ROM path BEFORE any read/hash/load_media.
+def _is_broad_fixture_root(resolved, repo):
+    """True when a fixture root is too broad to confer any trust."""
+    try:
+        home = Path.home().resolve()
+    except (OSError, ValueError):
+        home = None
+    if resolved == Path("/"):
+        return True
+    if home is not None and (resolved == home or home in resolved.parents):
+        # The root IS home or an ancestor of home (e.g. / or /home when home
+        # is /home/user): it covers the whole user tree. A root strictly below
+        # home is fine.
+        if resolved == home or resolved in home.parents:
+            return True
+    if resolved == repo or resolved in repo.parents or repo in resolved.parents:
+        # The root is the repo, an ancestor of the repo, or strictly inside the
+        # repo (repo-internal roots add no tmpdir isolation).
+        return True
+    return False
 
-    Accepts only (a) repo-tracked synthetic fixtures under tests/fixtures/ or build/,
-    or (b) files under an explicit fixture_root tmpdir. Protected names, symlink
-    escapes, traversal, and anything outside the allowlist are FAIL (never read).
-    Returns the resolved absolute Path.
+
+def _authenticate_rom(rom, fixture_root):
+    """Resolve, allowlist, and authenticate the ROM BEFORE any hash/load_media.
+
+    Returns (resolved, data, fixture_id, file_id) where fixture_id is the
+    trusted registry basename and file_id is (st_dev, st_ino, st_size,
+    st_mtime_ns) for the post-auth swap recheck. Name-based registry only:
+    basename must be in TRUSTED_FIXTURES and size must match. Protected names
+    are rejected by name without opening. Reads go through a single
+    O_RDONLY|O_NOFOLLOW fd; hardlinks (st_nlink != 1) are rejected.
     """
     repo = Path(__file__).resolve().parents[1]
     raw = Path(rom).expanduser()
@@ -224,11 +371,24 @@ def _check_rom_allowed(rom, fixture_root):
     if _is_protected_media_path(resolved) or _is_protected_media_path(raw):
         raise Fail("FAIL", "protected_media_path")
     allowed_roots = [repo / "tests" / "fixtures", repo / "build"]
-    fixture_resolved = None
     if fixture_root is not None:
+        fraw = Path(fixture_root).expanduser()
+        if not fraw.is_absolute():
+            raise Fail("FAIL", "invalid_fixture_root")
         try:
-            fixture_resolved = Path(fixture_root).expanduser().resolve()
+            fixture_resolved = fraw.resolve()
         except (OSError, ValueError):
+            raise Fail("FAIL", "invalid_fixture_root")
+        if fraw != fixture_resolved:
+            raise Fail("FAIL", "invalid_fixture_root")  # symlinked root
+        if _is_protected_media_path(fixture_resolved) or _is_protected_media_path(fraw):
+            raise Fail("FAIL", "protected_media_path")
+        if _is_broad_fixture_root(fixture_resolved, repo.resolve()):
+            raise Fail("FAIL", "invalid_fixture_root")
+        try:
+            if not fixture_resolved.is_dir():
+                raise Fail("FAIL", "invalid_fixture_root")
+        except OSError:
             raise Fail("FAIL", "invalid_fixture_root")
         allowed_roots.append(fixture_resolved)
     for root in allowed_roots:
@@ -237,8 +397,82 @@ def _check_rom_allowed(rom, fixture_root):
         except ValueError:
             continue
         else:
-            return resolved
-    raise Fail("FAIL", "rom_not_allowlisted")
+            break
+    else:
+        raise Fail("FAIL", "rom_not_allowlisted")
+    fixture_id = resolved.name
+    expected = TRUSTED_FIXTURES.get(fixture_id)
+    if expected is None:
+        raise Fail("FAIL", "rom_not_trusted")
+    try:
+        lst = os.lstat(resolved)
+    except OSError:
+        raise Fail("FAIL", "rom_unreadable")
+    if stat.S_ISLNK(lst.st_mode):
+        raise Fail("FAIL", "rom_not_allowlisted")  # symlink: fail closed
+    if not stat.S_ISREG(lst.st_mode):
+        raise Fail("FAIL", "rom_not_trusted")
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(resolved, os.O_RDONLY | nofollow)
+    except OSError:
+        raise Fail("FAIL", "rom_unreadable")
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise Fail("FAIL", "rom_not_trusted")
+        if st.st_nlink != 1:
+            raise Fail("FAIL", "rom_not_trusted")  # hardlink: fail closed
+        if st.st_size != expected["size"]:
+            raise Fail("FAIL", "rom_bad_size")
+        if st.st_size > MAX_ROM_BYTES:
+            raise Fail("FAIL", "rom_bad_size")
+        chunks = []
+        remaining = st.st_size
+        while remaining > 0:
+            piece = os.read(fd, min(65536, remaining))
+            if not piece:
+                break
+            chunks.append(piece)
+            remaining -= len(piece)
+        data = b"".join(chunks)
+        if len(data) != st.st_size:
+            raise Fail("FAIL", "rom_changed_during_load")
+        # Trailing-byte check: the fd must be at EOF.
+        try:
+            if os.read(fd, 1):
+                raise Fail("FAIL", "rom_bad_size")
+        except Fail:
+            raise
+        except OSError:
+            raise Fail("FAIL", "rom_unreadable")
+        file_id = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+    return resolved, data, fixture_id, file_id
+
+
+def _recheck_rom_identity(resolved, file_id):
+    """Re-stat the ROM path immediately before load_media (TOCTOU swap gate)."""
+    try:
+        st = os.stat(resolved)
+    except OSError:
+        raise Fail("FAIL", "rom_changed_during_load")
+    if (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns) != file_id:
+        raise Fail("FAIL", "rom_changed_during_load")
+
+
+def _check_rom_allowed(rom, fixture_root):
+    """Resolve + allowlist the ROM path BEFORE any read/hash/load_media.
+
+    Kept for compatibility; authenticates via _authenticate_rom and returns the
+    resolved absolute Path. See _authenticate_rom for the registry/fd semantics.
+    """
+    resolved, _data, _fixture_id, _file_id = _authenticate_rom(rom, fixture_root)
+    return resolved
 
 
 def _check_shot_dir(out_dir):
@@ -285,6 +519,83 @@ def _check_evidence_output(output):
     return out
 
 
+def _write_evidence_exclusive(path, text):
+    """Write evidence JSON exclusively: never truncate, never follow symlinks.
+
+    Parent dir is pinned via dir_fd (O_RDONLY|O_DIRECTORY|O_NOFOLLOW); the file
+    is created O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW mode 0600. A preexisting path
+    (regular file, symlink incl. dangling, hardlink, fifo, dir) fails with
+    evidence_exists_no_overwrite and is left untouched. Partial own-file
+    failures are left in place and reported as FAIL (never success).
+    """
+    out = _check_evidence_output(path)
+    try:
+        repo = Path(__file__).resolve().parents[1].resolve()
+    except (OSError, ValueError):
+        raise Fail("FAIL", "output_must_be_absolute")
+    parent = out.parent
+    name = out.name
+    if not name:
+        raise Fail("FAIL", "output_must_be_absolute")
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    if nofollow == 0:
+        raise Fail("FAIL", "output_unsupported")
+    odir = getattr(os, "O_DIRECTORY", 0)
+    try:
+        parent_fd = os.open(str(parent), os.O_RDONLY | odir | nofollow)
+    except OSError as error:
+        raise Fail("FAIL", "evidence_parent_rejected") from error
+    try:
+        pst = os.fstat(parent_fd)
+        if not stat.S_ISDIR(pst.st_mode):
+            raise Fail("FAIL", "evidence_parent_rejected")
+        try:
+            fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow,
+                         0o600, dir_fd=parent_fd)
+        except FileExistsError as error:
+            raise Fail("FAIL", "evidence_exists_no_overwrite") from error
+        except OSError as error:
+            raise Fail("FAIL", "evidence_create_failed") from error
+        try:
+            fst = os.fstat(fd)
+            if not stat.S_ISREG(fst.st_mode):
+                raise Fail("FAIL", "evidence_create_failed")
+            raw = text.encode("utf-8")
+            view = memoryview(raw)
+            while view:
+                n = os.write(fd, view)
+                if not n:
+                    raise Fail("FAIL", "evidence_write_failed")
+                view = view[n:]
+            try:
+                os.fsync(fd)
+            except OSError:
+                pass
+        except Fail:
+            # Partial own-file: leave in place (we proved exclusive creation),
+            # report FAIL.
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            raise
+        except OSError as error:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            raise Fail("FAIL", "evidence_write_failed") from error
+        try:
+            os.close(fd)
+        except OSError as error:
+            raise Fail("FAIL", "evidence_write_failed") from error
+    finally:
+        try:
+            os.close(parent_fd)
+        except OSError:
+            pass
+
+
 def _write_shot_exclusive(path, data):
     """Write screenshot bytes without following symlinks and without overwriting."""
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
@@ -320,8 +631,16 @@ def _close_bounded(c, timeout=CLEANUP_TIMEOUT):
 
 def run_session(binary, rom, schedule=None, per_step=5.0, overall=60.0,
                 out_dir=None, slot_dir=None, owner="screenshot-gate", cycles=("cold", "warm"),
-                fixture_root=None):
-    """Returns (status, reason, evidence). The binary runs in a private --portable profile."""
+                fixture_root=None, _slots=None):
+    """Returns (status, reason, evidence). The binary runs in a private --portable profile.
+
+    R3-2: the slot allocator is mandatory. slot_dir=None fails closed with
+    BLOCKED slot_required and zero spawns (production main() always passes the
+    shared DEFAULT_SLOT_DIR). The slot is acquired before any child spawn;
+    pool-full is BLOCKED slot_unavailable with zero spawns. _slots is an
+    explicitly test-only allocator seam (never a CLI flag / env var).
+    """
+    allocator = _slots if _slots is not None else slots
     binary = Path(binary)
     if not binary.is_file() or not os.access(binary, os.X_OK):
         return "BLOCKED", "geargrafx_standalone_missing", {}
@@ -339,14 +658,11 @@ def run_session(binary, rom, schedule=None, per_step=5.0, overall=60.0,
         except Fail as f:
             return f.status, f.reason, {}
     try:
-        allowed_rom = _check_rom_allowed(rom, fixture_root)
+        allowed_rom, rom_bytes, fixture_id, rom_file_id = _authenticate_rom(rom, fixture_root)
     except Fail as f:
         return f.status, f.reason, {}
-    try:
-        rom_bytes = allowed_rom.read_bytes()
-    except OSError:
-        return "FAIL", "rom_unreadable", {}
     evidence = {"rom_sha256": hashlib.sha256(rom_bytes).hexdigest(),
+                "fixture_id": fixture_id, "rom_bytes": len(rom_bytes),
                 "schedule": steps, "cycles": list(cycles), "screenshots": [],
                 "cleanup_timeout": False}
     deadline = time.monotonic() + overall
@@ -361,10 +677,12 @@ def run_session(binary, rom, schedule=None, per_step=5.0, overall=60.0,
             raise Fail("TIMEOUT", "overall_timeout")
         return min(per_step, remaining)
 
+    if slot_dir is None:
+        return "BLOCKED", "slot_required", {}  # R3-2: mandatory allocator
     held = None
-    if slot_dir is not None:
+    if True:
         try:
-            held = slots.acquire(slot_dir, owner)
+            held = allocator.acquire(slot_dir, owner)
         except slots.SlotError:
             return "BLOCKED", "slot_unavailable", {}
         except (OSError, ValueError):
@@ -414,6 +732,7 @@ def run_session(binary, rom, schedule=None, per_step=5.0, overall=60.0,
                     raise Fail("FAIL", "missing_tools:" + ",".join(missing))
                 check_overall()
                 c.call("debug_pause", {}, timeout=budget())
+                _recheck_rom_identity(allowed_rom, rom_file_id)  # R3-3 TOCTOU gate
                 c.call("load_media", {"file_path": str(allowed_rom)}, timeout=budget())
                 for label in cycles:
                     check_overall()
@@ -471,7 +790,7 @@ def run_session(binary, rom, schedule=None, per_step=5.0, overall=60.0,
                 status, reason = "FAIL", "process_not_terminated"
             else:
                 try:
-                    slots.release(slot_dir, held["slot"], owner)
+                    allocator.release(slot_dir, held["slot"], owner)
                 except slots.SlotError:
                     evidence["slot_released"] = False
                     return "FAIL", "slot_release_failed", evidence
@@ -491,7 +810,9 @@ def main(argv=None):
                    help="explicit tmpdir allowlist root for synthetic ROM fixtures")
     p.add_argument("--per-step", type=float, default=5.0)
     p.add_argument("--overall", type=float, default=60.0)
-    p.add_argument("--slot-dir", default=None)
+    p.add_argument("--slot-dir", default=str(DEFAULT_SLOT_DIR),
+                   help="shared slot allocator state dir (shared across worktrees; "
+                   "must satisfy geargrafx_slots ownership rules)")
     p.add_argument("--owner", default="screenshot-gate")
     a = p.parse_args(argv)
     if a.output is not None:
@@ -511,17 +832,14 @@ def main(argv=None):
                                      fixture_root=a.fixture_root)
     out = {"status": status, "reason": reason, **ev}
     if a.output is not None:
+        # R3-4: exclusive create only -- never truncate, never follow symlinks.
         try:
-            flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-            fd = os.open(_check_evidence_output(a.output), flags, 0o600)
-        except OSError:
-            print(f"{status}: {reason}")
+            _write_evidence_exclusive(a.output, json.dumps(out, indent=2) + "\n")
+        except Fail as f:
+            print(f"{status}: {reason} ({f.reason})")
             return 1
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                stream.write(json.dumps(out, indent=2) + "\n")
-        except OSError:
-            print(f"{status}: {reason}")
+        except (OSError, ValueError):
+            print(f"{status}: {reason} (evidence_write_failed)")
             return 1
     print(f"{status}: {reason}")
     return {"PASS": 0, "BLOCKED": 3}.get(status, 1)

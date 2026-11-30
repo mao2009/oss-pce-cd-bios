@@ -1,8 +1,8 @@
 # MCP screenshot-gate survey (Issue #915; implementation landed, live run still BLOCKED)
 
 Status: IMPLEMENTED with fake-server tests. `tools/mcp_screenshot.py` plus
-`tests/host/test_mcp_screenshot.py` (22 synthetic tests) are merged on this
-branch; the 17 `test_mcp_checkpoint` tests stay green. No live validation ran in
+`tests/host/test_mcp_screenshot.py` (63 synthetic tests) are merged on this
+branch; the 17 `test_mcp_checkpoint` tests stay green (80/80 total). No live validation ran in
 this environment (desktop/MCP build BLOCKED, §4). Screenshots never gate
 TABLE/fused observation.
 
@@ -40,7 +40,7 @@ TABLE/fused observation.
   (validated in memory, discarded unless an absolute `--shot-dir` outside the
   repo is given). No `read_memory`/`get_disassembly`, no M5/title logic. Exit
   codes mirror the checkpoint client (0/1/3).
-- `tests/host/test_mcp_screenshot.py`: 22 synthetic-only tests against a fake
+- `tests/host/test_mcp_screenshot.py`: 63 synthetic-only tests against a fake
   POSIX-shebang MCP server. Nothing runs Geargrafx. PASS here is NOT
   real-core evidence.
 - Reference doc: `docs/emulator-geargrafx.md` (pin `b49ae82`, desktop/MCP
@@ -114,7 +114,7 @@ compatibility, and release stay independent.
 - `tools/mcp_screenshot.py` (new, +~230 lines): implements the §3 contract.
   `tools/mcp_checkpoint.py` gained only parameterized `Client` transport caps
   (defaults unchanged); no checkpoint behavior changed.
-- Fake-server evidence: `tests/host/test_mcp_screenshot.py` 41/41 PASS
+- Fake-server evidence (at merge; now 63/63 after the R2/R3 additions below): `tests/host/test_mcp_screenshot.py` 41/41 PASS
   (normal: initialize/tools-list/valid image incl. data-URL and int-list
   encodings/press/release/reset/cold+warm/finite schedule/graceful exit/local
   save/live-argv flags/rom-unreadable/unwritable-shot-dir; abnormal: missing
@@ -142,19 +142,45 @@ compatibility, and release stay independent.
   libraries on your system` (macros.cmake:382). No download/install beyond
   $PREFIX was attempted; no sudo. Desktop live validation therefore stays
   BLOCKED_ENV with two stacked causes (SDL3 dev files; X11/Wayland system libs).
-- R2 hardening (PR #924 review, this branch, synthetic-only): PNG structural
-  validation (signature/IHDR-dims/chunk-CRC/IEND, stdlib only; no new deps),
-  overall-deadline guarantee (timeout=min(per_step, remaining) per RPC, final
-  recheck before PASS, invalid_timeout on NaN/Inf/0/negative, separate finite
-  cleanup timeout with evidence cleanup_timeout), synthetic-only media gate
-  (fixture allowlist before any rom read/hash/load_media: tests/fixtures/,
-  build/, or explicit --fixture-root tmpdir; protected rom//syscard names
-  rejected by name without reading; symlinks resolved + re-checked; outputs
-  with O_CREAT|O_EXCL|O_NOFOLLOW), and slot quarantine on unconfirmed exit
-  (lock retained + slot_quarantined recovery evidence; foreign PIDs never
-  touched). Fake-server evidence: tests/host/test_mcp_screenshot.py 41/41
-  PASS (tmpdir dummies + symlinks only; no ./rom/ or genuine media touched)
-  with tests/host/test_mcp_checkpoint.py 17/17 still PASS (58/58 total).
+- R3 hardening (PR #924 R3 review, this branch, synthetic-only, all RED->GREEN):
+  R3-1 PNG payload validation: mandatory IDAT, bounded zlib decompress of the
+  concatenated IDAT stream (cap MAX_IMAGE_BYTES) with scanline validation
+  (filter bytes 0..4); interlace==1 rejected and only IDAT/IEND allowed after
+  the first IDAT (fail-closed choices documented in the `_is_valid_png`
+  docstring and pinned by `no_idat`/`bad_idat_payload`/`short_idat`/
+  `interlaced` RED modes + unit vectors + multi-IDAT positive). IHDR
+  color-type/bit-depth/compression/filter fields checked against the PNG spec
+  table; decompression-bomb pre-cap via expected scanline size.
+  R3-2 mandatory slot allocator: `slot_dir=None` fails closed with BLOCKED
+  `slot_required` and zero spawns; `main --slot-dir` defaults to the shared
+  XDG-cache `DEFAULT_SLOT_DIR` (shared across worktrees, never a per-run
+  tmpdir); pool-full is BLOCKED `slot_unavailable` with zero spawns (patched-
+  `Client` assertion + CLI exit-3 test); multi-worktree sharing, no CLI/env
+  bypass (`--no-slot`-family absent from `--help` and source, no `O_TRUNC` in
+  source), and an explicitly test-only `_slots` code seam. Slot acquired
+  before any spawn; quarantine/release semantics unchanged.
+  R3-3 trusted-fixture provenance (name-based registry reusing repo
+  generators: `tools/build.py` smoke 8192 B, `tools/build_rom.py` bios-dev
+  256 KiB, `tools/build_dev_boot_internal.py` dev-boot 256 KiB): rejects
+  broad roots (`/`, `$HOME`, repo, repo-internal) as `invalid_fixture_root`,
+  unregistered names as `rom_not_trusted`, size mismatches as `rom_bad_size`,
+  symlinks as `rom_not_allowlisted`, hardlinks as `rom_not_trusted`;
+  single-fd `O_NOFOLLOW` read with `st_nlink==1`, and a post-auth
+  `(dev, ino, size, mtime)` identity recheck immediately before `load_media`
+  (`rom_changed_during_load`); protected names never opened (spy-verified);
+  evidence carries `fixture_id` with no private absolute paths (hygiene test).
+  All RED tests use tmpdir dummies + symlinks only; no `./rom/` access.
+  R3-4 exclusive evidence writer: `_write_evidence_exclusive` pins the parent
+  (`O_RDONLY|O_DIRECTORY|O_NOFOLLOW` + `dir_fd`), creates
+  `O_CREAT|O_EXCL|O_NOFOLLOW` mode 0600, never truncates (`O_TRUNC` fully
+  removed); preexisting file/symlink (incl. dangling)/hardlink preserved with
+  `evidence_exists_no_overwrite`, hostile parent with
+  `evidence_parent_rejected`, missing parent with `evidence_create_failed`,
+  repo-internal with existing reasons. Partial own-file failures leave the
+  file and report FAIL. Fake-server evidence:
+  tests/host/test_mcp_screenshot.py 63/63 PASS (tmpdir dummies + symlinks
+  only; no ./rom/ or genuine media touched) with
+  tests/host/test_mcp_checkpoint.py 17/17 still PASS (80/80 total).
 - PR #924 body correction (for the parent to apply): replace the claim "No
   `get_screenshot` run exists in any record" with "A past live pinned
   synthetic `get_screenshot`+`controller_button` PASS is recorded in merged
