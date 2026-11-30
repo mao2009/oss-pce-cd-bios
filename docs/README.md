@@ -21,6 +21,8 @@
 | Reproducible builds | [Building](building.md) · [Toolchain](toolchain.md) |
 | Firmware architecture | [Architecture](architecture.md) · [System Card ROM](system-card-rom.md) |
 | Emulator and test harness | [Geargrafx](emulator-geargrafx.md) · [Testing](testing.md) |
+| Test staging and CI | [Staging map v0](test-staging-map-v0-850.md) · [Staging survey](test-staging-survey-850.md) · [Perf baseline](test-staging-perf-baseline-850.md) · [Wrapper design](test-staging-wrapper-design-852.md) · [CI staging shadow](ci-staging-shadow-895.md) · [CI optimization](ci-optimization-part1-895.md) · [Nightly](nightly.md) |
+| G5 harness and unified link | [Harness design](g5-harness-design.md) · [Harness baseline](g5-harness-baseline.md) · [Unified BIOS](unified-bios-g5.md) · [Unified link](unified-link-g5.md) |
 | IPL experiments | [PUBLIC IPL](g5-commercial-ipl-path-800.md) · [DEV IPL](dev-ipl-boot.md) |
 | Visual design and localization | [README visual maintenance](readme-visuals.md) |
 
@@ -29,8 +31,9 @@
 | Topic | Documents |
 | --- | --- |
 | Candidate services | [81-slot API inventory](api-inventory.md) |
+| Normative docs | [Specification inventory](specification.md) · [ABI evidence classification](abi-evidence-classification.md) · [API stub scaffold](api-stub-scaffold.md) |
 | Verification policy | [ABI contracts](abi-contracts.md) · [Verification tiers](abi-verification-tiers.md) |
-| CD experiments | [CD_BASE](cd-base-contract.md) · [CD_READ](cd-read-contract.md) · [Commercial FIRST](cd-read-commercial-first-mode.md) |
+| CD experiments | [CD index](cd-index.md) · [CD_BASE](cd-base-contract.md) · [CD_READ](cd-read-contract.md) · [Commercial FIRST](cd-read-commercial-first-mode.md) |
 | Development implementation examples | [EX_DSPOFF](ex-dspoff-real-cpu-g5.md) · [EX_GETVER](abi2-getver-observation.md) |
 
 ## Observations and evidence
@@ -41,6 +44,9 @@
 | Earlier experiments | [G5 addendum](g5-evidence-2026-11-18.md) · [2026-11-13 snapshot](g5-progress-2026-11-13.md) |
 | Evidence conventions | [Verdict schema](verdict-schema.md) · [Compatibility evidence](compat-evidence-schema.md) |
 | Core, IRQ, and stack | [Geargrafx contract evidence](geargrafx-contract-evidence.md) · [MPR/stack](497-mpr1-stack-contract.md) |
+| Blackbox wave reports | [Blackbox index](blackbox-index.md) · [Wave 1–2](genuine-blackbox-wave1-2-20261129.md) · [Wave 3](genuine-blackbox-wave3-20261129.md) · [Wave 5](genuine-blackbox-wave5-20261130.md) · [Wave 6](genuine-blackbox-wave6-20261130.md) · [Wave 7](genuine-blackbox-wave7-20261130.md) · [Wave 9](genuine-blackbox-wave9-20261130.md) · [Wave 10](genuine-blackbox-wave10-20261130.md) |
+| CD ledgers and observations | [CD index](cd-index.md) · [CD_BASE ABI ledger](cd-base-abi-ledger.md) · [CD_SEEK ABI ledger](cd-seek-abi-ledger.md) · [CD_EXEC ledger](cd-exec-contract-ledger.md) · [CD_STAT observation](cd-stat-device-observation.md) · [CD-DA core](cdda-core-observation.md) |
+| Reuse and OSS | [Reuse inventory](reuse-inventory.md) · [OSS candidate ledger](oss-candidate-ledger.md) · [OSS audit](oss-audit-systemcard.md) · [Reuse audit r3](oss-reuse-audit-r3.md) · [Reuse audit r4](oss-reuse-audit-r4.md) · [CD OSS survey](cd-oss-survey.md) · [CD reuse decision](cd-reuse-decision-309.md) |
 
 ## Safety and provenance
 
