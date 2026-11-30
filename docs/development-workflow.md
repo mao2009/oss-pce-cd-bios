@@ -24,15 +24,20 @@ by the same build, test, and license/provenance checks.
 
 ## MERGE_READY
 
-A working-convention label expressing the contributor's opinion only that a PR
-"looks ready from my side." An established `MERGE_READY` additionally needs
-all of the following already in place: acceptance criteria met, Required CI
-green, no unresolved `MERGE_BLOCKER`s, required evidence complete per
-[testing](testing.md), human provenance approval for code inclusion, main
-integration-fit confirmed, and residual risks stated. It never implies Owner
-merge approval, never implies genuine ABI verification, and never implies
-release eligibility. It introduces no new gate and grants no approval by
-itself. A `MERGE_READY`-labelled PR must still pass the normal checks: pinned
+`MERGE_READY` is a single objective state meaning all of the following are
+already in place: (1) acceptance criteria met; (2) no unresolved
+`MERGE_BLOCKER`s; (3) required tests and Required CI green; (4) required
+evidence complete per [testing](testing.md); (5) safety/quality gates kept
+(pinned builds, applicable emulator gates, and checks); (6) human provenance
+approval where applicable — for any direct or modified code inclusion, the
+pin-specific, file-level license and provenance audit approved by a human
+before merging per [provenance](provenance.md); (7) required `FOLLOW_UP`
+formally transferred with a link to the receiving Issue; (8) HEAD-vs-`main`
+integration fit confirmed; and (9) residual risks stated. `MERGE_READY` does
+not imply Owner merge approval, is not `ABI VERIFIED`, is not `DEV_CALLABLE`,
+and does not imply release eligibility; it introduces no new mandatory gate,
+grants no approval by itself, and required items are never deferred to
+`FOLLOW_UP`. A `MERGE_READY`-labelled PR must still pass the normal checks: pinned
 builds, applicable emulator gates, evidence reporting per
 [testing](testing.md), and — for any direct or modified code inclusion — the
 pin-specific, file-level license and provenance audit **approved by a human**

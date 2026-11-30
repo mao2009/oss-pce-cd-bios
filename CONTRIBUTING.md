@@ -90,14 +90,17 @@ and changes no policy. The normative rules above still apply.
   are preserved.
 - **Narrow PRs:** prefer one scoped Issue per PR where practical; see
   [1-issue-1-PR](docs/development-workflow.md#1-issue-1-pr).
-- **`MERGE_READY` term pointer:** `MERGE_READY` is the contributor's opinion
-  only that a PR "looks ready from my side." An established `MERGE_READY`
-  additionally needs: acceptance criteria met, Required CI green, no
-  unresolved `MERGE_BLOCKER`s, required evidence complete per
-  [testing](docs/testing.md), human provenance approval for code inclusion,
-  main integration-fit confirmed, and residual risks stated. It never implies
-  Owner merge approval, never implies genuine ABI verification, and never
-  implies release eligibility; it introduces no new gate; see
+- **`MERGE_READY` term pointer:** `MERGE_READY` is a single objective state
+  meaning all of the following are already in place: (1) acceptance criteria
+  met, (2) no unresolved `MERGE_BLOCKER`s, (3) required tests and Required CI
+  green, (4) required evidence complete per [testing](docs/testing.md),
+  (5) safety/quality gates kept, (6) human provenance approval where
+  applicable for code inclusion, (7) required `FOLLOW_UP` formally transferred
+  with a link to the receiving Issue, (8) HEAD-vs-`main` integration fit
+  confirmed, and (9) residual risks stated. It does not imply Owner merge
+  approval, is not `ABI VERIFIED`, is not `DEV_CALLABLE`, and does not imply
+  release eligibility; it introduces no new mandatory gate and required items
+  are never deferred to `FOLLOW_UP`; see
   [MERGE_READY](docs/development-workflow.md#merge_ready).
 - **`FOLLOW_UP` term pointer:** `FOLLOW_UP` must NOT defer required evidence,
   safety, acceptance, or blocker items: missing mandatory evidence cannot be
