@@ -16,10 +16,13 @@ registry point instead of trusting the self-declared `observation_kind` alone.
 - Registry: `spec/measurement_points.json` (`schema_version=1`, two points):
   `HW_BUS_READBACK_1804` (`HW_BUS_READBACK`, covers `hw_bus_reset`) and
   `CALLEE_EXECUTION_SLOT` (`CALLEE_EXECUTION`, covers the 11 callee fields).
-  Pin: `REGISTRY_SHA256=b9634b90...368819` in `tools/measurement_evidence.py`.
+  Pin: `REGISTRY_SHA256` in `tools/measurement_evidence.py:23`
+  (full `b9634b90dead3dc1a7ea8c32b2a22e8951c7fd8a2f2bc08a2484eba105368819`;
+  `b9634b90...368819` is truncated display only).
 - Review gate: `check_pin_review()` requires the committed marker
-  `spec/measurement_points.review.json` (`registry_sha256`,
-  `core_revision=b49ae82a...a4da3`, `reviewed_in_pr=371`) to match both pins.
+  `spec/measurement_points.review.json` (`registry_sha256` (full as above),
+  `core_revision=b49ae82a012eade566d72e9d61c9d95a5caa4da3`
+  (`b49ae82a...a4da3` is truncated display only), `reviewed_in_pr=371`) to match both pins.
   `reviewed_in_pr` is a self-declared number, never a verified approval.
 - Entry key: `measurement_point_id` is a temporary input extension (Issue #324
   option A, 2026-10-24). It is accepted and stripped by `_shape_entry()` for
@@ -86,10 +89,12 @@ Covered in `tests/host/test_measurement_evidence.py` and the
 
 ## 5. Known residual (not changed here)
 
-Issue #364 notes that `tests/host/test_contracts.py` uses `read_text()`
+`tools/measurement_evidence.py:24` loads `tools/dependencies.json` via `read_text()`
 without an explicit encoding and errors on Windows (`cp932`). `main`-origin
-pre-existing issue. This note does not change that file; the fix belongs to a
-separate change with its own review. Linux CI (`utf-8`) is unaffected.
+pre-existing issue. `tests/host/test_contracts.py` already uses
+`read_text(encoding='utf-8')` and is not the affected file. This note does not
+change either file; the fix belongs to a separate change with its own review.
+Linux CI (`utf-8`) is unaffected.
 
 Out of scope: real-core execution, ROM execution, and BIOS ABI verification.
 
