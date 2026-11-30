@@ -79,7 +79,7 @@ make test-real-core # Pinned Geargrafx core diagnostics
 make check          # Source, structure, and safety checks
 ```
 
-See [Building](docs/building.md), [Testing](docs/testing.md), and [Geargrafx](docs/emulator-geargrafx.md). Commercial discs require explicit local opt-in, read-only handling, and sanitized evidence; they are not part of public CI.
+See [Building](docs/building.md), [Testing](docs/testing.md), and [Geargrafx](docs/emulator-geargrafx.md). Host prerequisites and checks: [Development environment](docs/development-environment.md). Commercial discs require explicit local opt-in, read-only handling, and sanitized evidence; they are not part of public CI.
 
 ## Roadmap
 
