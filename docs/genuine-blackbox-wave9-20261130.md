@@ -49,17 +49,17 @@ UNOBSERVED（当該面の記録なし）/ NOT_RUN（未実施）/ BLOCKED（実�
 
 | run | 媒体 | 条件 | 予算 | TABLE verdict | CD verdict | INPUT |
 |---|---|---|---|---|---|---|
-| G-RUN-01 | M0 | `-` control | 10M steps | ZERO_OBSERVED ×2 | NOT_OBSERVED（fused範囲のみ） | silent baseline（0行） |
-| G-RUN-02 | M1 | `-` control | 1M steps | ZERO_OBSERVED ×2 | NOT_OBSERVED（fused範囲のみ） | silent baseline（0行） |
-| G-RUN-03 | M2 | `-` control | 1M steps | ZERO_OBSERVED ×2 | NOT_OBSERVED（fused範囲のみ） | silent baseline（0行） |
-| H-control | M1 | `-` control | 2M steps | ZERO_OBSERVED ×2 | NOT_OBSERVED（fused範囲のみ） | silent baseline（0行） |
-| H-pilot | M1 | `0p` RUN-hold | 2M steps | ZERO_OBSERVED ×2 | NOT_OBSERVED（fused範囲のみ） | 発行＋反映＋完了（2行） |
+| G-RUN-01 | M0 | `-` control | 10M steps | ZERO_OBSERVED ×2 | UNKNOWN（stage判定不能。PHASEゼロ＋終了時字段ゼロの狭義事実のみ。drive-level timeline は UNOBSERVABLE。§6b） | silent baseline（0行） |
+| G-RUN-02 | M1 | `-` control | 1M steps | ZERO_OBSERVED ×2 | UNKNOWN（stage判定不能。PHASEゼロ＋終了時字段ゼロの狭義事実のみ。drive-level timeline は UNOBSERVABLE。§6b） | silent baseline（0行） |
+| G-RUN-03 | M2 | `-` control | 1M steps | ZERO_OBSERVED ×2 | UNKNOWN（stage判定不能。PHASEゼロ＋終了時字段ゼロの狭義事実のみ。drive-level timeline は UNOBSERVABLE。§6b） | silent baseline（0行） |
+| H-control | M1 | `-` control | 2M steps | ZERO_OBSERVED ×2 | UNKNOWN（stage判定不能。PHASEゼロ＋終了時字段ゼロの狭義事実のみ。drive-level timeline は UNOBSERVABLE。§6b） | silent baseline（0行） |
+| H-pilot | M1 | `0p` RUN-hold | 2M steps | ZERO_OBSERVED ×2 | UNKNOWN（stage判定不能。PHASEゼロ＋終了時字段ゼロの狭義事実のみ。drive-level timeline は UNOBSERVABLE。§6b） | 発行＋反映＋完了（2行） |
 | I-R1 | M0 | cold control `-` | 30f | UNOBSERVED（TABLE面なし） | NOT_OBSERVED（SCSI exact 0） | —（tracer面） |
 | I-R2–R7 | M0/M1/M2 | cold/warm RUN f12h3 | 30f | UNOBSERVED（TABLE面なし） | OBSERVED（CD開始。§6） | 発行＋反映（tracer readback） |
 | I-R8 | M2 | cold RUN f20h3 | 60f | UNOBSERVED（TABLE面なし） | OBSERVED（CD開始。§6） | 発行＋反映（tracer readback） |
 | I-R9/R10 | M2/M0 | cold RUN f12h3 | 150f | UNOBSERVED（TABLE面なし） | OBSERVED＋拡張（§6） | 発行＋反映（tracer readback） |
 | I-R11 | M2 | cold RUN f12h3 | 300f | UNOBSERVED（TABLE面なし） | OBSERVED＋plateau（§6） | 発行＋反映（tracer readback） |
-| L-GUI | M2相当 | cold＋RUN 1 press | 時間待機 | UNOBSERVED（TABLE面なし） | OBSERVED（CD-DA再生裏付け。§9） | 有限1入力のみ |
+| L-GUI | M2相当 | cold＋RUN 1 press | 時間待機 | UNOBSERVED（TABLE面なし） | OBSERVED（GUI CD-DA再生の構造観測のみ。§9。onset conjunction ではなく CD_ACCESS_STARTED 判定に用いない） | 有限1入力のみ |
 | K-MCP p1 | — | genuine path | — | NOT_RUN | NOT_RUN | BLOCKED-without-binary |
 | K-MCP p2 | synthetic | MCP synthetic | — | NOT_RUN（genuine） | NOT_RUN（genuine） | PASS（synthetic） |
 | E2 frame-aware | synthetic | 22-row matrix | steps | PASS（synthetic TABLE面） | 補助のみ（D-merge保留） | PASS（synthetic） |
@@ -159,12 +159,18 @@ ring-overflow run も累積 core 字段で extension 主張）。
 - fused probe の CD範囲は Gen3 `PHASE` 行＋同一run RUN終了時 SCSI 字段のみ
   （warm-reset frame は除外。per-frame SAMPLE/CD snapshot は fused 機構になし）。
 - Wave9-G 全6 cycles・H 全4 cycles: PHASE行ゼロ・HITゼロ・終了時 SCSI/load/IRQ
-  全ゼロ → **NOT_OBSERVED**（実行 step window 内の CD-load進展なし。
-  CD非アクセスの証明ではない）。
-- 帰結: fused面は SHORT step深度で TABLEゼロ＋CD静寂を測り、tracer面は
-  frame深度で CD開始を測る。両範囲は disjoint（steps vs frames、終了時字段 vs
-  per-frame snapshot）であり、**「RUN→CD→TABLE」到達の合成主張はしない**。
-  tracer CD進展 window の TABLE挙動は UNOBSERVED（fused gap の現数値つき再述）。
+  全ゼロ（狭義の sampled-field 記録。§2）。→ stage verdict は **UNKNOWN**
+  （#911 §4＋Wave7正本 §§5/6 を継承。fused の PHASE/HIT沈黙＋終了時字段では
+  drive-level onset の有無は判定不能。時系列帰属は fused 機構上 UNOBSERVABLE。
+  CD非アクセスの主張はしない。非発生の証明ではない）。
+- 帰結: fused面は SHORT step深度で TABLEゼロ（§7）＋上記狭義 CD字段ゼロのみを測り、
+  tracer面は frame深度で CD開始 onset conjunction を測る（§6a）。両範囲は disjoint
+  （steps vs frames、終了時字段 vs per-frame snapshot）であり、
+  **「RUN→CD→TABLE」到達の合成主張はしない**。CD-start-success＋TABLE の
+  same-run 達成は NOT achieved（同一 timeline の INPUT＋CD＋TABLE triple は未観測。
+  §14 H2）。GUI CD-DA再生観測（§9）は onset conjunction とは別件であり、
+  CD_ACCESS_STARTED 判定に用いない。tracer CD進展 window の TABLE挙動は
+  UNOBSERVED（fused gap の現数値つき再述）。
 
 ## 7. TABLE slot/counts/first-order（ゼロ＋同一run順序注記）
 
@@ -190,8 +196,10 @@ ring-overflow run も累積 core 字段で extension 主張）。
   （cap-only truncation。GENUINE run の dropped は cap 上限のみ。未発行 schedule 0、
   PHASE cap 未使用）。
 - nontable total は watch-activity 量（budget 増に伴う線形増。TABLE/CD信号ではない）。
-  Gen3 no-input matrix（20M–640M。M1/M2 の 640M 2 cells 欠落）は本書の再測対象外。
-  引用のみ（§11）。
+  Gen3 no-input matrix（20M–640M）は Wave6 正本 §4 で CLOSED
+  （15 runs×cold/warm＝30 cycles FINAL。全完了 cycle per-cycle ZERO_OBSERVED。
+  #914 マージ済み）。本書の再測対象外。引用のみ（§11）。
+  TABLE-under-RUN（Gen3-depth RUN）は別件であり UNOBSERVED のまま。
 - tracer ring: R9–R11 は retained EVENT detail が late-window のみ（cap overflow）。
   extension 主張は lossless 累積/core-trace 字段のみに依拠（retained late-only での
   順序主張なし）。
@@ -220,7 +228,7 @@ ring-overflow run も累積 core 字段で extension 主張）。
 | BIOS_BOOT | OBSERVED | 全 fused step で実行前進（budget 終了）。boot成功の主張ではない |
 | SYSTEM_CARD_READY | UNKNOWN/UNOBSERVABLE | 画面手段なし（M5 conjunction 不充足。L #1 は syscard-boot class の構造観測であり ready 確定ではない） |
 | RUN_INPUT_ACCEPTED (a)発行/(b)反映/(c)guest読取り/(d)BIOS受理 | OBS/OBS/N/A・UNKNOWN | G/H `-`・`0p`。(a) schedule＋parser。(b) 0行 baseline／`0p` 2行 readback==action（同一run内のみ）。(c) genuine guest block なし。(d) fused受理証拠なし→UNKNOWN。BIOS受理の主張ではない |
-| CD_ACCESS_STARTED | OBSERVED（tracer）／ NOT_OBSERVED（fused範囲） | tracer: R2–R8 onset＋MEASURED SCSI＋wram相関の conjunction（同一run毎）。fused: PHASEゼロ＋終了時字段ゼロ（補助範囲のみ。§6b）。両者は別 timeline の別証拠であり合成しない |
+| CD_ACCESS_STARTED | OBSERVED（tracer onset conjunction のみ）／ UNKNOWN（fused範囲） | tracer: R2–R8 onset＋MEASURED SCSI＋wram相関の conjunction（同一run毎。§6a）。fused: PHASEゼロ＋終了時字段ゼロは狭義事実のみ（§6b）。#911 §4 により stage 判定は UNKNOWN（drive-level timeline は UNOBSERVABLE）。両者は別 timeline の別証拠であり合成しない。CD-start-success＋TABLE same-run は NOT achieved。GUI CD-DA観測（§9）は onset conjunction と別件 |
 | IPL_PROGRESS | UNKNOWN | INFO/BODY/IPLJMP 記録なし（非TABLE移動からの推定を禁止） |
 | GAME_CONTROL_TRANSFER | UNKNOWN | fused probe に HANDOFF 検出機構なし（機構不在）。I-R11 hint は candidate のみ（確定ではない。他 run へ輸出しない） |
 | GAME_TITLE_OBSERVED | UNKNOWN/UNOBSERVABLE | M5 conjunction 未充足。G5_OBSERVED=false 維持。L #3 は opening-candidate の構造観測であり title 確定ではない |
@@ -240,8 +248,10 @@ ring-overflow run も累積 core 字段で extension 主張）。
 - Wave7（PR #918 系統）: fused genuine-TABLE 初測（`b8fb27e`・M0・1M・
   `-`＋`5p,8r` pilot）。Wave9-G/H は同一 design の深度・媒体拡張
   （§3）。Wave7-G の READY監査・R1影響監査は Wave7 正本 §13 の記録を引用する。
-- Gen3 no-input matrix（20M–640M。640M M1/M2 欠落）: TABLE-under-RUN は
-  UNOBSERVED のまま（no-input のみ。RUN schedule 未 fused）。本書は拡張しない。
+- Gen3 no-input matrix（20M–640M）は COMPLETE（Wave6正本 §4:
+  15 runs×cold/warm＝30 cycles FINAL。#914 マージ済み）。Gen3-depth
+  TABLE-under-RUN は UNOBSERVED のまま（no-input complete とは別 matrix。
+  RUN schedule 未 fused の genuine run なし）。本書は拡張しない。
 
 ## 12. frame-aware C＋E2＋F（synthetic scope。D-merge 保留。genuine 適用なし）
 
@@ -310,11 +320,11 @@ G5_OBSERVED=false、ALLOW/DENY は不変。観測≠検証≠release。
   C の feed point での textual collision 確認要）。
 - FU-3: fused genuine RUN-schedule run の progress-signal gate 継続
   （nonzero TABLE または nonzero PHASE/HIT/load のみ発火。信号なし→拡張しない）。
-- FU-4: Gen3-depth（20M–640M）TABLE-under-RUN（現状 UNOBSERVED。
+- FU-4: Gen3-depth（20M–640M）TABLE-under-RUN（現状 UNOBSERVED。Gen3 no-input
+  matrix の COMPLETE（15 runs/30 cycles FINAL。#914 マージ済み）とは別件。
   許可＋synthetic smoke＋commercial hex-free＋lstat 対の現 gate 下でのみ）。
 - FU-5: MCP `read_memory`/`get_disassembly` arg 形式の server source 照会。
 - FU-6: GUI warm-boot path（L は cold のみ。許可＋有限入力の現 gate 下でのみ）。
-- FU-7: 640M M1/M2（Gen3 no-input 欠落 2 cells。TABLE-under-RUN とは別件）。
 - n=1/cell（I/G/H。Gen3 no-input 深度を除く）。一致・差異は single-sample の
   対照記録であり、統計主張・ medium-independence 証明としない。
 
@@ -358,7 +368,7 @@ G5_OBSERVED=false、ALLOW/DENY は不変。観測≠検証≠release。
 
 ## 19. 残存リスク
 
-- n=1/cell（§15 FU-7 参照）。per-cycle 値の一致確認に留め、平均化しない。
+- n=1/cell（I/G/H。Gen3 no-input 深度を除く。§15 参照）。per-cycle 値の一致確認に留め、平均化しない。
 - fused genuine は SHORT step深度のみ（最大 10M）。深窓・Gen3-depth RUN は未観測。
 - step-window guest可観測性は genuine BIOS 上未 mapping（synthetic のみ）。
 - tracer 150f/300f の retained detail は late-window のみ（extension は
