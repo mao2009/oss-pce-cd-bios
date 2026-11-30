@@ -118,10 +118,14 @@ def silence_beta_verdict(valid, complete_lossless, table_total, hist81):
     """Adjudicated (beta) silence verdict on one recorded cycle.
 
     ZERO_OBSERVED iff valid is True AND complete_lossless is True
-    (drain-inclusive) AND table_total == 0 AND hist81 == [0]*81.
-    Anything invalid/incomplete is UNOBSERVABLE (never zero); a nonzero
-    total with valid+complete is TABLE_OBSERVED; a hist/total mismatch
-    is INCONSISTENT (never zero). Deliberately takes NO schedule,
+    (drain-inclusive) AND table_total is a non-bool non-negative int
+    AND hist81 is a list of exactly 81 non-bool non-negative ints AND
+    sum(hist81) == table_total == 0. TABLE_OBSERVED iff the same strict
+    shape holds with sum(hist81) == table_total > 0. Any shape or sum
+    mismatch (bad length, bad total type/sign, bad hist element
+    type/sign, sum != total) is INCONSISTENT (never zero). Anything
+    invalid/incomplete is UNOBSERVABLE (never zero) with precedence
+    over all hist/total checks. Deliberately takes NO schedule,
     RUN-wait, halt, stop-reason, or truncation input: those do not move
     the TABLE verdict (cf. sibling beta rule). NOTE: nontable_total is
     likewise not a verdict input, so this function alone cannot catch a
@@ -131,13 +135,18 @@ def silence_beta_verdict(valid, complete_lossless, table_total, hist81):
         return "UNOBSERVABLE"
     if not isinstance(hist81, list) or len(hist81) != N_SLOTS:
         return "INCONSISTENT"
-    if any((not isinstance(v, int) or isinstance(v, bool)) or v != 0 for v in hist81):
-        if table_total == 0:
+    if isinstance(table_total, bool) or not isinstance(table_total, int):
+        return "INCONSISTENT"
+    if table_total < 0:
+        return "INCONSISTENT"
+    for v in hist81:
+        if isinstance(v, bool) or not isinstance(v, int):
             return "INCONSISTENT"
-        return "TABLE_OBSERVED"
+        if v < 0:
+            return "INCONSISTENT"
+    if sum(hist81) != table_total:
+        return "INCONSISTENT"
     if table_total == 0:
-        if sum(hist81) != 0:
-            return "INCONSISTENT"
         return "ZERO_OBSERVED"
     return "TABLE_OBSERVED"
 
@@ -468,15 +477,94 @@ class BetaSilencePerCycleTests(unittest.TestCase):
         # Each single-conjunct failure moves the verdict away from zero.
         self.assertEqual(silence_beta_verdict(False, True, 0, good_hist), "UNOBSERVABLE")
         self.assertEqual(silence_beta_verdict(True, False, 0, good_hist), "UNOBSERVABLE")
-        self.assertEqual(silence_beta_verdict(True, True, 1, good_hist), "TABLE_OBSERVED")
+        # total=1 against an all-zero hist is a sum mismatch (sum 0 != 1),
+        # NOT a consistent-nonzero observation: INCONSISTENT, never TABLE.
+        self.assertEqual(silence_beta_verdict(True, True, 1, good_hist), "INCONSISTENT")
+        # Consistent-nonzero shape (sum == total > 0) is TABLE_OBSERVED.
+        one_hist = [0] * N_SLOTS
+        one_hist[0] = 1
+        self.assertEqual(silence_beta_verdict(True, True, 1, one_hist), "TABLE_OBSERVED")
         bad_hist = [0] * N_SLOTS
         bad_hist[3] = 1
-        self.assertNotEqual(
-            silence_beta_verdict(True, True, 0, bad_hist), "ZERO_OBSERVED")
+        self.assertEqual(
+            silence_beta_verdict(True, True, 0, bad_hist), "INCONSISTENT")
 
     def test_hist_length_must_be_81(self):
         self.assertEqual(silence_beta_verdict(True, True, 0, [0] * 80), "INCONSISTENT")
         self.assertEqual(silence_beta_verdict(True, True, 0, [0] * 82), "INCONSISTENT")
+
+    def test_consistent_zero_vs_positive_vs_mismatch(self):
+        # Consistent zero: total 0, hist all-zero -> ZERO_OBSERVED.
+        self.assertEqual(
+            silence_beta_verdict(True, True, 0, [0] * N_SLOTS), "ZERO_OBSERVED")
+        # Consistent-nonzero: sum(hist) == total > 0 -> TABLE_OBSERVED.
+        for total, hist in ((1, [1] + [0] * 80), (2, [1, 1] + [0] * 79)):
+            with self.subTest(total=total):
+                self.assertEqual(sum(hist), total)
+                self.assertEqual(len(hist), N_SLOTS)
+                self.assertEqual(
+                    silence_beta_verdict(True, True, total, hist), "TABLE_OBSERVED")
+        # Mismatches: sum(hist) != table_total -> INCONSISTENT (never zero,
+        # never TABLE_OBSERVED).
+        one_hist = [1] + [0] * 80
+        mismatch_cases = (
+            (1, [0] * N_SLOTS),   # total=1, sum=0
+            (0, one_hist),        # total=0, sum=1
+            (2, one_hist),        # total=2, sum=1
+        )
+        for total, hist in mismatch_cases:
+            with self.subTest(total=total, histsum=sum(hist)):
+                self.assertNotEqual(sum(hist), total)
+                self.assertEqual(
+                    silence_beta_verdict(True, True, total, list(hist)),
+                    "INCONSISTENT")
+
+    def test_table_total_type_strict(self):
+        good_hist = [0] * N_SLOTS
+        one_hist = [1] + [0] * 80
+        # Non-bool non-negative int totals with matching hists adjudicate.
+        self.assertEqual(silence_beta_verdict(True, True, 0, good_hist), "ZERO_OBSERVED")
+        self.assertEqual(silence_beta_verdict(True, True, 1, one_hist), "TABLE_OBSERVED")
+        # Bool totals are rejected even when numerically equal (False == 0,
+        # True == 1): the type check precedes the value check.
+        for bad_total, hist in ((-1, good_hist), (False, good_hist),
+                                (True, one_hist), (0.0, good_hist),
+                                (1.0, one_hist), ("0", good_hist),
+                                ("1", one_hist), (None, good_hist)):
+            with self.subTest(total=repr(bad_total)):
+                self.assertEqual(
+                    silence_beta_verdict(True, True, bad_total, list(hist)),
+                    "INCONSISTENT")
+
+    def test_hist_entry_type_strict(self):
+        # Every hist element must be a non-bool non-negative int; a single
+        # bad element forces INCONSISTENT even when total == 0.
+        bad_hists = (
+            ([-1] + [0] * 80, 0),
+            ([True] + [0] * 80, 1),
+            ([False] * N_SLOTS, 0),
+            ([0.0] * N_SLOTS, 0),
+            ([1.0] + [0] * 80, 1),
+            (["0"] * N_SLOTS, 0),
+            ([None] + [0] * 80, 0),
+        )
+        for hist, total in bad_hists:
+            with self.subTest(hist0=repr(hist[0])):
+                self.assertEqual(len(hist), N_SLOTS)
+                self.assertEqual(
+                    silence_beta_verdict(True, True, total, list(hist)),
+                    "INCONSISTENT")
+
+    def test_invalid_incomplete_precedence_over_mismatch(self):
+        # invalid/incomplete adjudication keeps precedence: even a doubly
+        # bad (mismatched/bad-typed) hist+total still yields UNOBSERVABLE.
+        bad_hist = ["x"] * 80  # wrong length AND wrong element type
+        for valid, complete in ((False, True), (True, False), (False, False),
+                                (0, True), (True, 0), (None, True)):
+            with self.subTest(valid=repr(valid), complete=repr(complete)):
+                self.assertEqual(
+                    silence_beta_verdict(valid, complete, "bad", bad_hist),
+                    "UNOBSERVABLE")
 
     def test_no_cross_run_summing(self):
         cold = make_silence_cycle("cold", "320M", 10982)
