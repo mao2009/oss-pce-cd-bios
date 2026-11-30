@@ -77,6 +77,8 @@ For API table or diagnostic layout changes, also run `make dev-test`,
 that `make dev-release-gate` exits nonzero. An override file alone does not
 constitute an implemented, approved or release-eligible API.
 
+For parallel worktrees on a shared host (creation/end/post-merge/hold records and the six lifecycle states), follow `docs/parallel-ops-process-safety.md#worktree--branch-lifecycle-checklist-discipline-no-automation`; merge and release safety itself stays with `docs/provenance.md` and `docs/testing.md`.
+
 ## Development workflow pointers (working conventions, not new policy)
 
 This section only clarifies existing practice; it adds no new required gate

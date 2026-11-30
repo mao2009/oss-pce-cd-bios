@@ -57,6 +57,69 @@ host**. If a CI step must stop stray processes, it must scope by its own
 recorded PID or its explicitly created + verified exclusive PGID, never by
 binary name.
 
+## Worktree / branch lifecycle (checklist discipline, no automation)
+
+Lifecycle records are hygiene notes, not gates. Merge safety stays with
+`tools/provenance_guard.py`, `tools/artifact_guard.py`,
+`tools/rom_provenance.py` plus human approval; review state stays with the
+GitHub PR. This section only defines what to record at creation, end,
+post-merge, and hold so parallel agents do not disturb each other's trees.
+
+States: `ACTIVE`, `PAUSED`, `HANDOFF`, `MERGED_RETAINED`, `RELEASED`,
+`PROTECTED`. There is intentionally no `REVIEW_PENDING` / `MERGE_READY`
+(PR state owns that) and no separate cleanup-eligible state (removal is a
+manual owner act — `git worktree remove` is always denied through the
+destructive-command hook, owner record or not).
+
+### Creation record (when `git worktree add` is run)
+
+Record in the session/run note (not in a shared registry):
+
+- `origin/main` HEAD observed before branching (`git rev-parse origin/main`).
+- Owner session id (pi run dir name) and worktree path.
+- Worktree ↔ branch ↔ Issue ↔ PR mapping (one line, e.g.
+  `wt-904-A ↔ agent/904-A ↔ #904 ↔ PR draft/NNN`).
+- `temp-vs-ongoing` flag: `TEMP` (delete after merge) or `ONGOING`
+  (retained baseline / toolchain / reference).
+- Others-ownership check: `git worktree list` + branch list reviewed; no
+  name/branch collision with a live sibling (`wt-*`, `impl-*`, `rec-*`).
+
+### End-of-work record (before leaving the tree)
+
+- Final HEAD (`git rev-parse HEAD`), `git status` (clean or explicit
+  uncommitted list — uncommitted work is never implied committed).
+- State assigned: `ACTIVE` → `PAUSED` (self-resume pointer: branch, HEAD,
+  next command) or `HANDOFF` (new owner session id + acceptance note) or
+  held for PR.
+- Release decision for `TEMP` trees: retain-until-PR-merged or release now
+  (owner manual steps only, see below).
+- Handoff note: what runs where next, which evidence links stay valid
+  (per-HEAD citations per `docs/testing.md`; old-HEAD success is never
+  presented as current-tree success).
+
+### Post-merge steps (owner session only, manual — hook denies automation)
+
+1. Verify merge SHA on `main` (`git rev-parse main`, compare with PR merge
+   commit); confirm no extra commits landed after the reviewed HEAD.
+2. Owner verifies release: only the owning session releases its own tree;
+   never release another agent's tree (process rule § stop-rule applies
+   by analogy — orphan reports do not license foreign cleanup).
+3. Manual release (outside hook scope, owner terminal only):
+   `git worktree remove <path>` (refused by the hook by design, so run it
+   in an owner-approved shell, never via the agent Bash tool),
+   `git branch -d <branch>`, `git worktree prune --dry-run` review, then
+   `git worktree prune`, re-list to confirm.
+4. Record `RELEASED` (who/when/commands) or `MERGED_RETAINED` with reason +
+   keep-until date. `PROTECTED` trees (`toolchain/`, baselines, disputed
+   evidence) are never released without the naming owner's explicit note.
+
+### Hold (no indefinite unknowns)
+
+A held tree carries: reason, keep-list entry (`MERGED_RETAINED` or
+`PROTECTED` + keep-until), and resume pointers (branch, HEAD, next step).
+A hold without a keep-until date and a named owner is treated as `TEMP`
+and must be resolved or released by the owner within the next round.
+
 ## Reference
 
 - Issue #916 (Wave6 fratricide follow-up): rule proposal, acceptance list,
