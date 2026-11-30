@@ -28,6 +28,7 @@
 .setcpu "huc6280"
 .segment "OVERRIDES"
 .export api_slot_4F
+.export mul16s_epilogue
 api_slot_4F:
     php
     cld                  ; ADC/SBC must be binary
@@ -88,10 +89,11 @@ api_slot_4F:
     sta $210A,x
     lda $2101,x          ; product bits 24-31 -> fourth pushed byte
     sta $2109,x
-    pla                  ; discard high word and multiplier copy (4 bytes)
-    pla
-    pla
-    pla
+    pla                  ; discard high word high byte (shared tail below drops the rest)
+    pla                  ; discard high word low byte
+mul16s_epilogue:
+    pla                  ; discard multiplier copy hi (slot $41: high word hi)
+    pla                  ; discard multiplier copy lo (slot $41: high word lo)
     ply                  ; Y = caller's Y
     plp                  ; caller's P
     rts

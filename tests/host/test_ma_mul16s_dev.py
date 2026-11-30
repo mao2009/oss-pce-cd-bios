@@ -165,6 +165,8 @@ def frame_violations(body):
         parts = line.split(";")[0].strip().split(None, 1)
         if len(parts) != 2 or parts[0] in NO_OPERAND_OR_STACK or parts[0] in BRANCH_MNEMONICS:
             continue
+        if parts[0].startswith("."):
+            continue  # assembler directive (e.g. .export of a shared tail): no memory operand
         mnem, op = parts[0], parts[1].strip()
         if op.startswith("#") or op == "a":
             continue

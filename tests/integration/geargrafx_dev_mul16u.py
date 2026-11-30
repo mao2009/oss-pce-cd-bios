@@ -30,6 +30,8 @@ work RAM ($2000-$3FFF, MPR1=$F8). Every changed byte must lie in the expected se
 Any other changed byte is a failure (OutOfSet). MPR0 and MPR2-6 must equal their 'loaded' values; MPR1=$F8 and
 MPR7=0 are absolute.
 Mutants (Issue #466): five one-instruction edits of the DEV ROM body (CLD->NOP, PHP->PHA, PLP->PLA, ADC->SBC, ROR->ROL).
+The PLP->PLA mutant patches the executed PLP wherever it lives: since the shared-epilogue diet the slot $41
+body ends with JMP to the sibling tail in slot $4F, so resolve_plp_rts() follows that JMP to the shared PLP.
 Every mutant keeps the instruction length and the stack effect, so the guest still reaches its halt loop and the
 rejection is a value mismatch, not a harness error. Each rejection records which field differed (product/P/Y/SP) and the
 mutant must name the field it is expected to break: the two arithmetic mutants must break the product, the two flag
@@ -47,6 +49,7 @@ Needs the pinned cc65 and Geargrafx core (make setup, TOOLS_DIR on Linux). Missi
 import argparse
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -200,6 +203,32 @@ def jsr_t_latch_check(probe, base, folder, cue, reset, entry, m, q, sp=0xFF):
             "product_observed": int.from_bytes(s[0:4], "little"), "p_after_raw": f"${s[4]:02X}", "t_clear": True}
 
 
+def resolve_plp_rts(data, code_at, dev_map_text):
+    """File offset of the PLP; RTS pair that ends the slot $41 return path.
+
+    Plain layout: the pair sits inside the slot $41 body. Shared-epilogue diet
+    layout: the body ends with JMP abs to the sibling tail in slot $4F
+    (pla,pla = drop high word, ply, plp, rts); the JMP target is returned so the
+    PLP-as-PLA mutant still patches the executed PLP. Raises ValueError on any
+    other layout (fail-closed for the PLP mutant).
+    """
+    hit = data.find(b"\x28\x60", code_at, code_at + 120)
+    if hit >= 0:
+        return hit
+    sizes = re.findall(r"slot_41\.o:\s+OVERRIDES\s+Offs=\w+\s+Size=(\w+)", dev_map_text)
+    if not sizes:
+        raise ValueError("slot $41 body has no PLP; RTS and dev.map has no slot_41 size")
+    end = code_at + int(sizes[0], 16)
+    if data[end - 3] != 0x4C:
+        raise ValueError("slot $41 body has no PLP; RTS and no terminal shared-epilogue JMP")
+    target = data[end - 2] | (data[end - 1] << 8)
+    tgt_off = target - 0xE000
+    plp_at = data.find(b"\x28\x60", tgt_off, tgt_off + 8) if 0 <= tgt_off < len(data) else -1
+    if plp_at < 0:
+        raise ValueError("slot $41 shared-epilogue JMP does not land on PLP; RTS")
+    return plp_at
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rom", type=Path, required=True)
@@ -234,9 +263,7 @@ def main():
         code_at = body - 0xE000
         if data[code_at:code_at + 2] != b"\x08\xD8":
             raise ValueError("slot $41 body does not start with PHP; CLD")
-        plp_at = data.find(b"\x28\x60", code_at, code_at + 120)  # file offset of PLP; RTS
-        if plp_at < 0:
-            raise ValueError("slot $41 body has no PLP; RTS")
+        plp_at = resolve_plp_rts(data, code_at, (args.rom.parent / "dev.map").read_text())
         def one(pattern, name):
             """The file offset of `pattern` inside the routine body; exactly one occurrence is required."""
             hits = [i for i in range(code_at, code_at + 120 - len(pattern) + 1) if data[i:i + len(pattern)] == pattern]
