@@ -7,7 +7,7 @@
 
 ## 0. 背景と本書の位置づけ
 
-- Gen1/Gen2観測（旧producer）: 記録window先頭64件のみ確定、drop内訳UNKNOWN。640M stepまで
+- Gen1観測（旧producer）: 記録window先頭64件のみ確定（記録0/64）。drop内訳UNKNOWN。640M stepまで
   TABLE 0/64・PHASE 0・HIT 0・全cycle BUDGET（`docs/genuine-blackbox-wave1-2-20261129.md`、
   `docs/genuine-blackbox-wave3-20261129.md`）。いずれも入力なし条件。
 - Gen3 producer（#905統合済み）: exact-once drain＋cap非依存TABLE集計。旧runの遡及確定はしない
@@ -58,8 +58,8 @@
 - 既知の相違・限界: steps≠frames（api/table probeはmaster-clock/VBlankを記録しないため、
   step予算に映像時間の等価物はない）。turbo/mouse latch timebase、TraceLogger interior、
   VBlank/timer IRQ数の stepped-vs-free 差分は未測定（残差D1/D2/D4）。
-- 640M無進展の読み規則: 「cycle-faithfulなN命令の実行区間で、guestはTABLE呼出しゼロ・
-  SCSI-phaseイベントゼロのまま固定の非TABLE転送骨格を反復した。runは予算消費であり、
+- 640M無進展の読み規則: 「cycle-faithfulなN命令の実行区間で、記録先頭64件の範囲でTABLE検出なし（記録0/64確定）・Gen2集計範囲ではterminal除外CONDITIONAL_ZERO。
+  PHASE/HITは記録＋終了時観測範囲で検出なし（CD進展不存在の証明ではない）。記録先頭64件の範囲で一致する非TABLE boot prefixが確認され、後続windowの順序・分布・周期性は未観測（定常spinは仮説）。runは予算消費であり、
   完了・halt・faultではない」。hang・CD経路死・時間的起動失敗の断定は不可。
 
 ## 4. 到達判定基準（Agent D・公開可能手段の棚卸し結果）
@@ -74,7 +74,39 @@
 - 段階ラベル（各段階は開始条件・終了条件・必要証拠のconjunctionで定義、欠落時は未到達）:
   `BIOS_BOOT` / `SYSTEM_CARD_READY` / `RUN_INPUT_ACCEPTED` / `CD_ACCESS_STARTED` /
   `IPL_PROGRESS` / `GAME_CONTROL_TRANSFER` / `GAME_TITLE_OBSERVED` / `GAME_STARTED`。
-  詳細定義は本書 §6 のmatrix運用に従う（完全な定義表は設計レビュー時に展開する）。
+  最低限の判定表は下記（現行機構の契約にのみ基づく。根拠不足の条件はUNOBSERVABLEと明記）。
+
+| 段階 | 開始条件 | 到達・終了条件 | 必要な証拠（conjunction） | 現行機構で利用可能な観測手段 | 判定不能時の扱い | 誤認定防止 |
+|---|---|---|---|---|---|---|
+| BIOS_BOOT | BIOS/syscardイメージのload成功＋最初の一命令実行 | 実行前進の観測またはBUDGET/FAIL/BLOCKED終了 | CAP（機種・条件明示）＋実行前進サンプル | frame tracer SAMPLE/REGION/CAP ＋ api probe CAP | 前進なしはUNKNOWN（boot失敗と断定しない） | 前進≠起動成功、spin≠起動、BUDGET≠hang |
+| SYSTEM_CARD_READY | BIOS_BOOT到達 | メニュー/ready画面状態の確認 | human/Owner確認の画面観測（根拠明示＋cold/warm一致＋sanitizer通過。M5パターンをready判定に準用） | **UNOBSERVABLE**（画素/framebuffer/VCE/音声手段なし。VDC整数4件は画面内容ではない） | UNKNOWN（RUN-Ready timingはM5手段＋許可があるまで判定不能） | RAM変化・REGION遷移・spin変化からのmenu到達推定を禁止 |
+| RUN_INPUT_ACCEPTED | 有限scheduleの発行（例 `1p,3r,4p,6r`、`-`=無操作。cold/warm明示） | 発行→コントローラ反映→guest読取り→（genuineでは）BIOS受理・処理。各link分離 | (a)発行: schedule＋KeyPressed/KeyReleased呼出し記録 (b)反映: IsKeyPressed readback (c)guest読取り: 合成fixtureの`$1000` poll結果block (d)BIOS受理: 同一run内のgenuine行動変化（現行手段なし→UNOBSERVABLE） | (a) run_input_guest（任意schedule・pad 1・frame単位）／frame tracer単一press-release対 (b) frame tracerのみINPUT readback（guest方式にreadbackなし） (c)合成fixtureのみ (d)なし（fused probe不存在） | (a)(b)不一致・guest blockなし→UNKNOWN。(d)は常にUNKNOWN/BLOCKED | 「INPUT readback true⇒guest読取り⇒BIOS受理」を禁止。発行≠反映≠読取り≠受理 |
+| CD_ACCESS_STARTED | BIOS_BOOT到達（RUN matrixでは入力条件つき。Controlは入力`-`） | 同一run内のdrive-level進展観測 | SCSI通知（TRACE_SCSI→EVENT kind:cd）またはFRAME_SNAPSHOTのCD項目変化。gap/discontinuity状態を明示 | frame tracer CDイベント＋END core_trace accounting（gap時はNOT_MEASURED＋LOWER_BOUND）。api probe PHASE（先頭64件迄）＋RUN終了時値は補助のみ | gap/discontinuity/overflow/dropped-capacity時はexact最大値NOT_MEASURED。開始主張にはgap-free完全windowが必要、さもなくばUNKNOWN | サンプル値はevent-time状態ではない（RunToVBlank戻り後）。warm-reset frameのSCSI相関はUNKNOWN |
+| IPL_PROGRESS | CD_ACCESS_STARTED（入力なしbaselineはBIOS_BOOTから） | IPL INFO/BODY読取り＋IPLJMP到達→最初のBIOS TABLE呼出し、またはPRE_API halt | INFO/BODY読取り記録＋IPLJMP記録＋cold/warm一致 | loader系記録（reset/caller_pc）。loader SEL不一致haltは当該loader条件の記録 | IPLJMP到達はINFERRED扱い（直接tracerなし）。TABLE 0の主張は記録window／Gen2集計範囲に限定 | 非TABLE移動からのIPL進展推定を禁止 |
+| GAME_CONTROL_TRANSFER | TABLE activityまたはWRAM実行候補 | BIOS→game制御移転の確認 | arrival＋復帰位置＋SP/MPR＋順序gateのパターン（genuine経路では未実装のため現状UNOBSERVABLE。HANDOFFは同一run内candidate hintのみ） | HANDOFF（mapped WRAM PC＋直近WRAM更新。warm-reset frameは非対象） | HANDOFFなし→UNKNOWN（非移転の証明ではない）。HANDOFFあり→参考candidate、確定ではない | HANDOFF⇒移転確定を禁止。別runのTABLEと別runのHANDOFF/CDの合成による移転証明を禁止 |
+| GAME_TITLE_OBSERVED | 制御移転candidate（またはscreening） | タイトル画面の確認 | M5 full conjunction（--title-observed＋--title-basis＋--title-evidence JSON＋cold/warm一致＋sanitizer通過）。Bare observed＋文字列はCLAIMED_UNVERIFIED | **UNOBSERVABLE**（検出未実装。画面変化単独・API単独・budget単独は不可） | UNKNOWN（G5_OBSERVED=false維持） | タイトルcandidate＋任意入力⇒開始としない。System-Card用RUNとゲーム開始入力の混同禁止 |
+| GAME_STARTED | GAME_TITLE_OBSERVED確定 | タイトル後のgameplay実行確認 | S7 conjunction＋別途許可の有限ゲーム開始入力＋独立のin-game観測（同等のM5規律） | **UNOBSERVABLE**（S7未確定・入力未許可・in-game観測手段なし） | UNKNOWN/BLOCKED | タイトル＋任意入力⇒開始としない |
+
+  証拠帰属規則（同一run・別runの区別）:
+  - 同一run内（同一tracer実行または同一api/table cycle）の字段同士のみ相関可。overflow時は完全性条件
+    （tracer pushed==events+dropped、api coverage==complete for DETAIL）を満たす場合のみexact主張。
+    warm-reset frameは相関対象外。HANDOFFは同一run内hintに留め、他runへ輸出しない。
+    event_cycleのwarm-reset巻戻しを単調時計にしない。
+  - 別run（control vs RUN条件、cold vs warm、媒体間）は参考・対照のみ: BIOS・媒体・CUE index・core pin・
+    probe＋argv・cold/warm区分・schedule意味の一致を明示し、逸脱があれば比較不能（BLOCKED）とし平均化しない。
+    Gen1/Gen2/pre-post-#905の混在・合算を禁じ、Gen1 drop UNKNOWN・Gen2 terminal除外CONDITIONAL_ZEROの
+    全区間ZEROへの昇格を禁ずる。因果言語の上限は「一致条件下でRUN条件runは[構造観測]、control runは
+    [構造観測]、再現n回。因果帰属は仮説（Wave 5対象）、確定ではない」。
+  - 現行機構で取得不能な項目はUNOBSERVABLEと明記する: System-Card menu/ready画面内容・タイミング、
+    genuine-BIOSのRUN受理・処理、入力→CD/TABLE/title因果の確定証明、全区間TABLEゼロの確定証明（旧run分）、
+    記録window外のDETAIL順序・分布、BIOS→game制御移転の確定、タイトル（M5 conjunction未充足）・ゲーム開始、
+    参照ABI（全slot）、warm-reset frameのSCSI帰属、gap/discontinuity時のexact SCSI最大値、
+    媒体固有非TABLE分岐の不存在、hang/CD経路死/タイミング失敗の診断。
+  - 却下すべき断定集（本書では主張しない）: L1/L2のみ・単一RUN runからの「RUN受理/効いた」、無限定PHASE単発・
+    gap-frame最大値からの「CD開始」、非TABLE移動・window外DETAIL・世代混在合算からの「IPL進展/TABLE使用」、
+    HANDOFF candidate・cross-run合成からの「移転」、M5 conjunction欠落での「タイトル/開始」、640M spinからの
+    「起動失敗/hang/CD経路死/入力欠落が原因」、記録範囲外への「TABLE未使用証明」、G5/REAL_SERVICE/API_ENTRY確定・
+    ABI VERIFIED・release含意、VDC整数・RAM件数・REGION遷移・API発生からの「画面到達」。
 
 ## 5. Gen3再観測matrix（入力なし・許可取得後に実施）
 
@@ -83,8 +115,11 @@
 - 匿名媒体A/B/C × 20M/80M/160M/320M/640M × cold/warm × Gen3（#905統合済み）。
 - 実行済みのはずの旧条件をそのまま再取得する。新旧の対応は per-cycle 値の一致確認に留める。
 - 観測: table_total/nontable_total/table_hist[81]/validity/complete/件数整合、
-  detail capと集計範囲の区別。(β)規則でZERO_OBSERVEDを判定。
-- 640Mは終端drain込みの再取得により、旧Gen2の1転送gapを確定させる。
+  detail cap（分布は記録window限定）と集計範囲（Gen3 drain込みlossless全区間）の区別。(β)規則
+  （valid && complete-lossless(drain含む) && table_total==0）でのみZERO_OBSERVEDを判定し、
+  旧Gen1/Gen2への遡及適用を禁ずる。
+- 640MはGen3終端drain込みで新規にlossless再取得し旧runとは混在させずper-cycle値の一致確認に留める
+  （旧Gen2の最終1転送gapはUNKNOWNのまま保存。Gen3再取得が旧runのterminalを確定させることはない）。
 
 ## 6. RUN入力実験matrix（許可取得後に実施・本書の主眼）
 
@@ -93,7 +128,7 @@
 
 | 条件 | 入力 | 狙い |
 |---|---|---|
-| Control | 入力なし | 既知の640M spin再現（Gen3での再現確認） |
+| Control | 入力なし | 仮説としての640M無進展パターン（記録0/64＋Gen2 terminal除外CONDITIONAL_ZERO）のGen3 drain込み再現確認（旧runと混在・合算せず） |
 | RUN-Early | 起動直後にRUN押下（短hold→release） | 起動トリガ仮説 |
 | RUN-Ready | 起動画面到達後にRUN押下 | メニュー選択仮説。画面到達自体がM5要否の分岐 |
 | RUN-Hold | 通常操作相当の有限時間hold後にrelease | hold要求仮説 |
@@ -148,7 +183,7 @@
 
 ## 11. 残存リスクと次フェーズ
 
-- RUN仮説の真偽は未検証（許可待ち）。640M spinの意味は読取り規則の範囲に留める。
+- RUN仮説の真偽は未検証（許可待ち）。640Mまでの無進展パターン（記録0/64確定＋Gen2集計分はterminal除外CONDITIONAL_ZERO・定常spinは仮説）の解釈は読取り規則の範囲に留める。
 - fused probe不在のため、特定命令への入力帰属は現行機構では不可（設計課題として残す）。
 - Gen3再観測・RUN実験はいずれも許可待ち。許可が得られ次第、§5→§6の順で実行し、
   正本（#906の続編）へ統合する。許可が得られない場合は本設計を維持し追加実測しない。
