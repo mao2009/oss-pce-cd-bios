@@ -72,6 +72,23 @@ for _arg in "$@"; do
 done
 # Exact headless flags, printed at configure time for the build record.
 SDL_HEADLESS_FLAGS=(-DSDL_UNIX_CONSOLE_BUILD=ON -DSDL_X11=OFF -DSDL_WAYLAND=OFF -DSDL_OPENGL=OFF -DSDL_OPENGLES=OFF)
+# R18-1 physical-path root refusal + R18-3 marker/prefix strictness helpers.
+# All writes stay under PREFIX; every expansion below is quoted (whitespace-safe).
+_canon_path() {
+    if command -v readlink >/dev/null 2>&1 && readlink -f "/" >/dev/null 2>&1; then
+        readlink -f "$1" 2>/dev/null || printf '%s' "$1"
+    else
+        printf '%s' "$1"
+    fi
+}
+_prefix_is_under() {
+    _pi_cand="$(_canon_path "$1")"
+    _pi_pre="$2"
+    case "$_pi_cand" in
+        "$_pi_pre"/*|"$_pi_pre") return 0 ;;
+        *) return 1 ;;
+    esac
+}
 # All writes stay under PREFIX: refuse a relative PREFIX outright,
 # and refuse the filesystem root (writing tarballs/build output to /).
 case "$PREFIX" in
@@ -79,6 +96,8 @@ case "$PREFIX" in
     /*) ;;
     *) echo "BLOCKED: PREFIX must be absolute (got '$PREFIX')" >&2; exit 1 ;;
 esac
+# R18-1: refuse a symlink PREFIX outright (e.g. a link spelling of /).
+if [ -L "$PREFIX" ]; then echo "BLOCKED: refusing symlink PREFIX '$PREFIX'" >&2; exit 1; fi
 # Normalize a single trailing slash so the pwd check below is exact.
 case "$PREFIX" in
     */) PREFIX="${PREFIX%/}" ;;
@@ -87,6 +106,12 @@ mkdir -p "$PREFIX" || { echo "BLOCKED: cannot create PREFIX $PREFIX" >&2; exit 1
 cd "$PREFIX" || { echo "BLOCKED: cannot cd to PREFIX $PREFIX" >&2; exit 1; }
 _CUR_PWD="$(pwd)" || { echo "BLOCKED: pwd failed in PREFIX $PREFIX" >&2; exit 1; }
 [ "$_CUR_PWD" = "$PREFIX" ] || { echo "BLOCKED: PREFIX pwd mismatch (at '$_CUR_PWD', want '$PREFIX'); refusing to proceed in caller CWD" >&2; exit 1; }
+# R18-1: refuse the physical filesystem root (catches //, /./, symlink spellings
+# whose logical $PREFIX spelling passed the checks above).
+_PHYSICAL_PWD="$(pwd -P)" || { echo "BLOCKED: pwd -P failed in PREFIX $PREFIX" >&2; exit 1; }
+[ "$_PHYSICAL_PWD" != "/" ] || { echo "BLOCKED: refusing filesystem-root PREFIX '$PREFIX' (physical path is /)" >&2; exit 1; }
+_CANON_PREFIX="$(_canon_path "$PREFIX")"
+if [ "$_CANON_PREFIX" != "/" ]; then _CANON_PREFIX="${_CANON_PREFIX%/}"; fi
 
 need() { command -v "$1" >/dev/null 2>&1 || { echo "BLOCKED: missing host tool: $1" >&2; exit 1; }; }
 need curl; need make; need gcc; need g++; need timeout
@@ -120,22 +145,52 @@ if pkg-config --exists sdl3 2>/dev/null; then
       || { echo "BLOCKED: SDL3 version query failed" >&2; exit 1; }
 fi
 NEED_BUILD=1
-if [ "$_HAVE_SDL" = "1" ] && [ "$_ACTUAL_SDL" = "$SDL_VERSION" ] && [ "$MARKER_VERSION" = "$SDL_VERSION" ]; then
-    if [ "$SDL_VERSION" = "$CANONICAL_SDL_VERSION" ] && [ -n "$MARKER_REV" ] && [ "$MARKER_REV" != "$CANONICAL_SDL_REV" ] && [ "$MARKER_REV" != "tarball:release-$CANONICAL_SDL_VERSION" ]; then
-        if [ "$ALLOW_CLOBBER" = "1" ]; then
-            echo "rebuilding SDL3 $SDL_VERSION (marker rev '$MARKER_REV' is not canonical; --allow-clobber given) ..."
-        else
-            echo "BLOCKED: existing PREFIX $PREFIX marker rev '$MARKER_REV' mismatches canonical $CANONICAL_SDL_REV; pass --allow-clobber to rebuild" >&2
-            exit 1
-        fi
-    else
-        NEED_BUILD=0
+# R18-3: strict marker rev (non-empty AND canonical-rev-or-tarball-sentinel).
+_MARKER_OK=0
+if [ "$MARKER_VERSION" = "$SDL_VERSION" ] && [ -n "$MARKER_REV" ]; then
+    if [ "$MARKER_REV" = "tarball:release-$SDL_VERSION" ]; then
+        _MARKER_OK=1
+    elif [ "$SDL_VERSION" = "$CANONICAL_SDL_VERSION" ] && [ "$MARKER_REV" = "$CANONICAL_SDL_REV" ]; then
+        _MARKER_OK=1
     fi
-elif [ "$_HAVE_SDL" = "1" ] || [ -n "$MARKER_VERSION" ]; then
+fi
+# R18-3: prefix consistency — the resolved sdl3.pc and its libdir must live
+# under PREFIX (canonicalized string-prefix match; readlink -f where
+# available, else literal comparison). Falls back to requiring an sdl3.pc
+# directly under PREFIX when pkg-config lacks --path/--variable support.
+_PREFIX_CONSISTENT=1
+if [ "$_HAVE_SDL" = "1" ]; then
+    _CHOSEN_PC=""
+    _CHOSEN_LIBDIR=""
+    _CHOSEN_PC="$(pkg-config --path sdl3 2>/dev/null || true)"
+    _CHOSEN_LIBDIR="$(pkg-config --variable=libdir sdl3 2>/dev/null || true)"
+    _PC_CHECKED=0
+    _LIBDIR_CHECKED=0
+    if [ -n "${_CHOSEN_PC:-}" ]; then
+        _PC_CHECKED=1
+        if ! _prefix_is_under "$_CHOSEN_PC" "$_CANON_PREFIX"; then
+            _PREFIX_CONSISTENT=0
+        fi
+    fi
+    if [ -n "${_CHOSEN_LIBDIR:-}" ]; then
+        _LIBDIR_CHECKED=1
+        if ! _prefix_is_under "$_CHOSEN_LIBDIR" "$_CANON_PREFIX"; then
+            _PREFIX_CONSISTENT=0
+        fi
+    fi
+    if [ "$_PC_CHECKED" = "0" ] && [ "$_LIBDIR_CHECKED" = "0" ]; then
+        if [ ! -f "$PREFIX/lib/pkgconfig/sdl3.pc" ] && [ ! -f "$PREFIX/lib64/pkgconfig/sdl3.pc" ]; then
+            _PREFIX_CONSISTENT=0
+        fi
+    fi
+fi
+if [ "$_HAVE_SDL" = "1" ] && [ "$_ACTUAL_SDL" = "$SDL_VERSION" ] && [ "$_MARKER_OK" = "1" ] && [ "$_PREFIX_CONSISTENT" = "1" ]; then
+    NEED_BUILD=0
+elif [ "$_HAVE_SDL" = "1" ] || [ -f "$MARKER" ]; then
     if [ "$ALLOW_CLOBBER" = "1" ]; then
-        echo "rebuilding SDL3 $SDL_VERSION (existing '${_ACTUAL_SDL:-none}/marker:${MARKER_VERSION:-none}' mismatches request; --allow-clobber given) ..."
+        echo "rebuilding SDL3 $SDL_VERSION (existing '${_ACTUAL_SDL:-none}/marker:${MARKER_VERSION:-none}/rev:${MARKER_REV:-none}' mismatches request or PREFIX; --allow-clobber given) ..."
     else
-        echo "BLOCKED: existing SDL3 '${_ACTUAL_SDL:-none}' (marker '${MARKER_VERSION:-none}') mismatches requested $SDL_VERSION; pass --allow-clobber to rebuild, or export a matching PREFIX" >&2
+        echo "BLOCKED: existing SDL3 '${_ACTUAL_SDL:-none}' (marker '${MARKER_VERSION:-none}' rev '${MARKER_REV:-none}') mismatches requested $SDL_VERSION or PREFIX $PREFIX; pass --allow-clobber to rebuild, or export a matching PREFIX" >&2
         exit 1
     fi
 fi
@@ -161,21 +216,58 @@ ACTUAL_SDL_VERSION="$(pkg-config --modversion sdl3 2>/dev/null)" \
 [ -n "$ACTUAL_SDL_VERSION" ] || { echo "BLOCKED: SDL3 version query returned empty" >&2; exit 1; }
 [ "$ACTUAL_SDL_VERSION" = "$SDL_VERSION" ] \
   || { echo "BLOCKED: SDL3 version mismatch (pkg-config reports '$ACTUAL_SDL_VERSION', requested '$SDL_VERSION'); refusing READY" >&2; exit 1; }
-ACTUAL_SDL_REV=""
-if [ -d "SDL3-$SDL_VERSION" ] && command -v git >/dev/null 2>&1; then
-    ACTUAL_SDL_REV="$(git -C "SDL3-$SDL_VERSION" rev-parse HEAD 2>/dev/null || true)"
+if [ "$NEED_BUILD" = "0" ]; then
+    # R18-3 reuse: re-confirm prefix consistency post-verify and never
+    # rewrite the marker (marker rewrite happens only after a verified
+    # build in the same run, so a stale/empty rev can never self-heal).
+    _REUSE_PC="$(pkg-config --path sdl3 2>/dev/null || true)"
+    _REUSE_LIBDIR="$(pkg-config --variable=libdir sdl3 2>/dev/null || true)"
+    _REUSE_PC_CHECKED=0
+    _REUSE_LIBDIR_CHECKED=0
+    if [ -n "${_REUSE_PC:-}" ]; then
+        _REUSE_PC_CHECKED=1
+        if ! _prefix_is_under "$_REUSE_PC" "$_CANON_PREFIX"; then
+            echo "BLOCKED: resolved sdl3.pc '$_REUSE_PC' is outside PREFIX $PREFIX; pass --allow-clobber to rebuild" >&2
+            exit 1
+        fi
+    fi
+    if [ -n "${_REUSE_LIBDIR:-}" ]; then
+        _REUSE_LIBDIR_CHECKED=1
+        if ! _prefix_is_under "$_REUSE_LIBDIR" "$_CANON_PREFIX"; then
+            echo "BLOCKED: resolved sdl3 libdir '$_REUSE_LIBDIR' is outside PREFIX $PREFIX; pass --allow-clobber to rebuild" >&2
+            exit 1
+        fi
+    fi
+    if [ "$_REUSE_PC_CHECKED" = "0" ] && [ "$_REUSE_LIBDIR_CHECKED" = "0" ]; then
+        if [ ! -f "$PREFIX/lib/pkgconfig/sdl3.pc" ] && [ ! -f "$PREFIX/lib64/pkgconfig/sdl3.pc" ]; then
+            echo "BLOCKED: no sdl3.pc under PREFIX $PREFIX (resolved SDL3 is external); pass --allow-clobber to rebuild" >&2
+            exit 1
+        fi
+    fi
+else
+    # R18-3 build path: the source tree must exist; never synthesize a
+    # tarball rev into the marker when it is absent (fail closed instead).
+    # A rebuild failure exits here, keeping any stale marker untouched.
+    if [ ! -d "SDL3-$SDL_VERSION" ]; then
+        echo "BLOCKED: SDL3 source directory 'SDL3-$SDL_VERSION' absent after fetch; refusing to synthesize rev" >&2
+        exit 1
+    fi
+    ACTUAL_SDL_REV=""
+    if command -v git >/dev/null 2>&1; then
+        ACTUAL_SDL_REV="$(git -C "SDL3-$SDL_VERSION" rev-parse HEAD 2>/dev/null || true)"
+    fi
+    if [ -z "$ACTUAL_SDL_REV" ]; then
+        ACTUAL_SDL_REV="tarball:release-$ACTUAL_SDL_VERSION"
+    fi
+    if [ "$SDL_VERSION" = "$CANONICAL_SDL_VERSION" ] && [ "$ACTUAL_SDL_REV" != "$CANONICAL_SDL_REV" ] && [ "$ACTUAL_SDL_REV" != "tarball:release-$CANONICAL_SDL_VERSION" ]; then
+        echo "BLOCKED: SDL3 rev mismatch (got '$ACTUAL_SDL_REV', want canonical '$CANONICAL_SDL_REV'); refusing READY" >&2
+        exit 1
+    fi
+    {
+        echo "version=$ACTUAL_SDL_VERSION"
+        echo "rev=$ACTUAL_SDL_REV"
+    } > "$MARKER" || { echo "BLOCKED: cannot write marker $MARKER" >&2; exit 1; }
 fi
-if [ -z "$ACTUAL_SDL_REV" ]; then
-    ACTUAL_SDL_REV="tarball:release-$ACTUAL_SDL_VERSION"
-fi
-if [ "$SDL_VERSION" = "$CANONICAL_SDL_VERSION" ] && [ "$ACTUAL_SDL_REV" != "$CANONICAL_SDL_REV" ] && [ "$ACTUAL_SDL_REV" != "tarball:release-$CANONICAL_SDL_VERSION" ]; then
-    echo "BLOCKED: SDL3 rev mismatch (got '$ACTUAL_SDL_REV', want canonical '$CANONICAL_SDL_REV'); refusing READY" >&2
-    exit 1
-fi
-{
-    echo "version=$ACTUAL_SDL_VERSION"
-    echo "rev=$ACTUAL_SDL_REV"
-} > "$MARKER" || { echo "BLOCKED: cannot write marker $MARKER" >&2; exit 1; }
 echo "NOTE-NON-CANONICAL: tarball + headless-flags user-space fetch into \$PREFIX; canonical git-clone procedure lives in docs/emulator-geargrafx.md (pin release-$CANONICAL_SDL_VERSION rev $CANONICAL_SDL_REV)."
 if [ "$SDL_VERSION" != "$CANONICAL_SDL_VERSION" ]; then
     echo "NOTE-NON-CANONICAL: SDL_VERSION=$SDL_VERSION differs from canonical $CANONICAL_SDL_VERSION (recorded deviation)."

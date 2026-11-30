@@ -1,18 +1,22 @@
-"""Hermetic host tests for scripts/fetch-desktop-deps-userspace.sh (Track D).
+"""Hermetic host tests for scripts/fetch-desktop-deps-userspace.sh (R18 Track A).
 
 Every case isolates HOME/PREFIX in fresh temp dirs and shadows curl, tar,
 cmake, pkg-config, gcc and g++ with fakes on PATH, so no test performs a
 real network fetch or system mutation. The one real requirement is bash plus
 coreutils/timeout from the host PATH (appended after the fake bin).
 
-Covered contract (R17-4):
-- fail-fast PREFIX handling (absolute-only, mkdir/cd/pwd explicit checks,
-  no download and no caller-CWD pollution on failure),
+Covered contract (R17-4 plus R18-1 physical-path root refusal and R18-3
+strict marker/prefix consistency):
+- fail-fast PREFIX handling (absolute-only, symlink refusal, mkdir/cd/pwd
+  plus physical pwd -P root refusal, whitespace-safe quoting, no download
+  and no caller-CWD pollution on failure),
 - pin/provenance truthfulness (READY prints the pkg-config-verified actual
   version; mismatches fail closed and never print READY),
-- marker-gated reuse (skip-build re-verifies; mismatch fails by default and
-  rebuilds only with --allow-clobber),
-- cmake configure failure stops the run.
+- marker-gated reuse (strict rev non-empty AND canonical-or-tarball
+  sentinel; mismatch fails by default and rebuilds only with
+  --allow-clobber; resolved pc/libdir must live under PREFIX; reuse never
+  rewrites the marker; source-dir-absent never synthesizes a rev),
+- cmake configure failure stops the run (stale marker kept, no READY).
 """
 import os
 import shutil
@@ -56,6 +60,7 @@ for a in "$@"; do
       printf '#!/bin/bash\\nexit 0\\n' > "cmake-${ver}/bin/cmake"
       chmod +x "cmake-${ver}/bin/cmake" ;;
     SDL3-*.tar.gz)
+      if [ "${MOCK_TAR_NO_SRCDIR:-0}" = "1" ]; then continue; fi
       ver="${a#SDL3-}"; ver="${ver%.tar.gz}"
       mkdir -p "SDL3-${ver}" ;;
   esac
@@ -80,8 +85,9 @@ exit 0
 """
 
 FAKE_PKG_CONFIG = """#!/bin/bash
-# Mock pkg-config: --exists/--modversion for sdl3 from PREFIX pc files first,
-# then outer PKG_CONFIG_PATH entries (PREFIX shadows outer, as in the script).
+# Mock pkg-config: --exists/--modversion/--path/--variable=libdir for sdl3
+# from PREFIX pc files first, then outer PKG_CONFIG_PATH entries (PREFIX
+# shadows outer, as in the script).
 find_pc() {
   local d
   for d in "${PREFIX}/lib/pkgconfig" "${PREFIX}/lib64/pkgconfig"; do
@@ -101,6 +107,26 @@ find_pc() {
   return 1
 }
 case "$*" in
+  *--path*)
+    pc="$(find_pc)" || { echo "mock pkg-config: sdl3 not found" >&2; exit 1; }
+    printf '%s\\n' "$pc"
+    exit 0 ;;
+  *--variable=libdir*)
+    pc="$(find_pc)" || { echo "mock pkg-config: sdl3 not found" >&2; exit 1; }
+    libdir="$(grep '^libdir=' "$pc" | head -n 1 | cut -d= -f2-)"
+    if [ -z "$libdir" ]; then
+      prefix_val="$(grep '^prefix=' "$pc" | head -n 1 | cut -d= -f2-)"
+      libdir="${prefix_val}/lib"
+    else
+      prefix_val="$(grep '^prefix=' "$pc" | head -n 1 | cut -d= -f2-)"
+      exec_prefix="$(grep '^exec_prefix=' "$pc" | head -n 1 | cut -d= -f2-)"
+      if [ -z "$exec_prefix" ]; then exec_prefix="$prefix_val"; fi
+      # Expand pkg-config variables the way real pkg-config would.
+      exec_prefix="$(printf '%s' "$exec_prefix" | sed -e "s|\\${prefix}|${prefix_val}|g")"
+      libdir="$(printf '%s' "$libdir" | sed -e "s|\\${exec_prefix}|${exec_prefix}|g" -e "s|\\${prefix}|${prefix_val}|g")"
+    fi
+    printf '%s\\n' "$libdir"
+    exit 0 ;;
   *--exists*)
     if find_pc >/dev/null 2>&1; then exit 0; else exit 1; fi ;;
   *--modversion*)
@@ -137,6 +163,16 @@ def _write_pc_file(prefix, version):
         "prefix=%s\nexec_prefix=${prefix}\nlibdir=${prefix}/lib\n"
         "includedir=${prefix}/include\nName: sdl3\nDescription: mock SDL3\n"
         "Version: %s\n" % (prefix, version)
+    )
+
+
+def _write_pc_file_with_libdir(prefix, version, libdir):
+    pc_dir = Path(prefix) / "lib" / "pkgconfig"
+    pc_dir.mkdir(parents=True, exist_ok=True)
+    (pc_dir / "sdl3.pc").write_text(
+        "prefix=%s\nexec_prefix=${prefix}\nlibdir=%s\n"
+        "includedir=${prefix}/include\nName: sdl3\nDescription: mock SDL3\n"
+        "Version: %s\n" % (prefix, libdir, version)
     )
 
 
@@ -297,14 +333,190 @@ class FetchDesktopDepsCase(unittest.TestCase):
         self.assertTrue(self._log_exists("curl.log"))
         self.assertTrue(self._log_exists("cmake.log"))
 
+    def test_symlink_prefix_refused_before_download(self):
+        link = self.work / "linkroot"
+        link.symlink_to("/")
+        proc, before, after = self._run(str(link))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("BLOCKED", proc.stderr)
+        self.assertIn("symlink", proc.stderr)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertFalse(self._log_exists("curl.log"),
+                         "symlink PREFIX must stop before any download")
+        self.assertFalse(self._log_exists("tar.log"))
+        self.assertFalse(self._log_exists("cmake.log"))
+        self.assertEqual(before, after, "caller CWD must be unpolluted")
+
+    def test_double_slash_prefix_refused_as_physical_root(self):
+        proc, before, after = self._run("//")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("BLOCKED", proc.stderr)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertFalse(self._log_exists("curl.log"),
+                         "physical-root PREFIX must stop before any download")
+        self.assertFalse(self._log_exists("tar.log"))
+        self.assertFalse(self._log_exists("cmake.log"))
+        self.assertEqual(before, after, "caller CWD must be unpolluted")
+
+    def test_whitespace_prefix_builds(self):
+        prefix = str(self.work / "prefix with space")
+        proc, before, after = self._run(prefix)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn(
+            "DESKTOP-DEPS-READY: cmake + SDL3 %s" % CANONICAL_VERSION,
+            proc.stdout)
+        marker = Path(prefix, ".verified-sdl3")
+        self.assertTrue(marker.is_file())
+        self.assertIn("version=%s" % CANONICAL_VERSION, marker.read_text())
+
+    def test_empty_rev_marker_fails_closed_and_clobber_rebuilds(self):
+        prefix = str(self.work / "prefix-empty-rev")
+        Path(prefix).mkdir(parents=True)
+        _write_pc_file(prefix, CANONICAL_VERSION)
+        Path(prefix, ".verified-sdl3").write_text(
+            "version=%s\nrev=\n" % CANONICAL_VERSION)
+        proc, _before, _after = self._run(prefix)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertIn("--allow-clobber", proc.stderr)
+        self.assertFalse(self._log_exists("curl.log"),
+                         "empty rev must not rebuild without opt-in")
+        proc2, _b2, _a2 = self._run(prefix, args=("--allow-clobber",))
+        self.assertEqual(proc2.returncode, 0, proc2.stderr)
+        self.assertIn("DESKTOP-DEPS-READY", proc2.stdout)
+        marker = Path(prefix, ".verified-sdl3").read_text()
+        self.assertIn("version=%s" % CANONICAL_VERSION, marker)
+        self.assertNotIn("rev=\n", marker)
+        self.assertTrue(self._log_exists("curl.log"))
+
+    def test_missing_rev_marker_fails_closed(self):
+        prefix = str(self.work / "prefix-missing-rev")
+        Path(prefix).mkdir(parents=True)
+        _write_pc_file(prefix, CANONICAL_VERSION)
+        Path(prefix, ".verified-sdl3").write_text(
+            "version=%s\n" % CANONICAL_VERSION)
+        proc, _before, _after = self._run(prefix)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertIn("--allow-clobber", proc.stderr)
+        self.assertFalse(self._log_exists("curl.log"))
+
+    def test_garbage_rev_marker_fails_closed(self):
+        prefix = str(self.work / "prefix-garbage-rev")
+        Path(prefix).mkdir(parents=True)
+        _write_pc_file(prefix, CANONICAL_VERSION)
+        Path(prefix, ".verified-sdl3").write_text(
+            "version=%s\nrev=bogus\n" % CANONICAL_VERSION)
+        proc, _before, _after = self._run(prefix)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertIn("--allow-clobber", proc.stderr)
+        self.assertFalse(self._log_exists("curl.log"))
+
+    def test_canonical_git_rev_marker_reuses_without_download(self):
+        prefix = str(self.work / "prefix-canonical-rev")
+        Path(prefix).mkdir(parents=True)
+        _write_pc_file(prefix, CANONICAL_VERSION)
+        Path(prefix, ".verified-sdl3").write_text(
+            "version=%s\nrev=7f3ae3d57459e59943a4ecfefc8f6277ec6bf540\n"
+            % CANONICAL_VERSION)
+        proc, _before, _after = self._run(prefix)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertFalse(self._log_exists("curl.log"))
+        self.assertFalse(self._log_exists("cmake.log"))
+
+    def test_external_same_version_with_marker_fails_closed(self):
+        outer = self.work / "outer-same"
+        outer.mkdir()
+        (outer / "sdl3.pc").write_text(
+            "prefix=/opt/outer\nexec_prefix=${prefix}\nlibdir=/opt/outer/lib\n"
+            "Name: sdl3\nDescription: outer SDL3\nVersion: %s\n"
+            % CANONICAL_VERSION)
+        prefix = str(self.work / "prefix-ext-same")
+        Path(prefix).mkdir(parents=True)
+        Path(prefix, ".verified-sdl3").write_text(
+            "version=%s\nrev=tarball:release-%s\n"
+            % (CANONICAL_VERSION, CANONICAL_VERSION))
+        proc, _before, _after = self._run(prefix, outer_pc_dir=outer)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertIn("--allow-clobber", proc.stderr)
+        self.assertFalse(self._log_exists("curl.log"),
+                         "external SDL3 must not be adopted as READY")
+        proc2, _b2, _a2 = self._run(
+            prefix, outer_pc_dir=outer, args=("--allow-clobber",))
+        self.assertEqual(proc2.returncode, 0, proc2.stderr)
+        self.assertIn("DESKTOP-DEPS-READY", proc2.stdout)
+        self.assertTrue(self._log_exists("curl.log"))
+
+    def test_libdir_outside_prefix_fails_closed(self):
+        prefix = str(self.work / "prefix-libdir-out")
+        Path(prefix).mkdir(parents=True)
+        _write_pc_file_with_libdir(prefix, CANONICAL_VERSION, "/opt/outer/lib")
+        Path(prefix, ".verified-sdl3").write_text(
+            "version=%s\nrev=tarball:release-%s\n"
+            % (CANONICAL_VERSION, CANONICAL_VERSION))
+        proc, _before, _after = self._run(prefix)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertFalse(self._log_exists("curl.log"))
+
+    def test_reuse_does_not_rewrite_marker(self):
+        prefix = str(self.work / "prefix-reuse-nowrap")
+        Path(prefix).mkdir(parents=True)
+        _write_pc_file(prefix, CANONICAL_VERSION)
+        before_marker = ("version=%s\nrev=tarball:release-%s\n"
+                         % (CANONICAL_VERSION, CANONICAL_VERSION))
+        Path(prefix, ".verified-sdl3").write_text(before_marker)
+        mtime_before = Path(prefix, ".verified-sdl3").stat().st_mtime_ns
+        proc, _before, _after = self._run(prefix)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertEqual(Path(prefix, ".verified-sdl3").read_text(),
+                         before_marker)
+        self.assertEqual(Path(prefix, ".verified-sdl3").stat().st_mtime_ns,
+                         mtime_before)
+
+    def test_build_without_srcdir_blocked_never_synthesizes(self):
+        prefix = str(self.work / "prefix-no-srcdir")
+        proc, _before, _after = self._run(
+            prefix, extra_env={"MOCK_TAR_NO_SRCDIR": "1"})
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertIn("BLOCKED", proc.stderr)
+        self.assertFalse(Path(prefix, ".verified-sdl3").exists(),
+                         "absent source dir must never synthesize a marker")
+
+    def test_rebuild_failure_keeps_stale_marker(self):
+        prefix = str(self.work / "prefix-rebuild-fail")
+        Path(prefix).mkdir(parents=True)
+        _write_pc_file(prefix, OLD_VERSION)
+        stale = ("version=%s\nrev=tarball:release-%s\n"
+                 % (OLD_VERSION, OLD_VERSION))
+        Path(prefix, ".verified-sdl3").write_text(stale)
+        proc, _before, _after = self._run(
+            prefix, args=("--allow-clobber",),
+            extra_env={"MOCK_CMAKE_FAIL": "1"})
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertEqual(Path(prefix, ".verified-sdl3").read_text(), stale,
+                         "rebuild failure must keep the stale marker")
+
     def test_script_has_failfast_pin_and_prefix_guards(self):
         text = SCRIPT.read_text()
         self.assertIn('mkdir -p "$PREFIX" ||', text)
         self.assertIn('cd "$PREFIX" ||', text)
         self.assertIn('"$(pwd)"', text)
+        self.assertIn('"$(pwd -P)"', text)
+        self.assertIn('[ -L "$PREFIX" ]', text)
         self.assertIn("must be absolute", text)
         self.assertIn(".verified-sdl3", text)
         self.assertIn("--modversion", text)
+        self.assertIn("--path sdl3", text)
+        self.assertIn("--variable=libdir", text)
+        self.assertIn("tarball:release-$SDL_VERSION", text)
         self.assertIn("--allow-clobber", text)
         self.assertIn("DESKTOP-DEPS-READY: cmake + SDL3 $ACTUAL_SDL_VERSION",
                       text)
