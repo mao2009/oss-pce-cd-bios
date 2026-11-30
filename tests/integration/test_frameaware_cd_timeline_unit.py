@@ -51,6 +51,7 @@ int main() {
       tl.note_scsi_event("S5", 1, 101, 1, 2, 3, 4, 1);
       tl.note_snapshot("S5", 2, 8, 10, 20);
       tl.note_scsi_event("S5", 3, 102, 1, 2, 3, 4, 4);
+      tl.emit_details("cycle+step");
       tl.emit_summary("cycle+step", "S5"); }
     // S6 sample-sourced first activity (load delta).
     { FusedCdTimeline tl;
@@ -209,6 +210,17 @@ class CdTimelineUnitTests(unittest.TestCase):
         kinds = [e["kind"] for e in self.events if e["cycle"] == "S13"]
         self.assertNotIn("load", kinds)
         self.assertIn("scsi", kinds)
+
+    def test_phase_detail_clocks(self):
+        # R2-1: S3's retained event phase detail carries clock 102; S5
+        # retains one event phase (numeric clock) and one sample phase
+        # (null clock). A retained phase-only detail identifies its basis.
+        s3 = [e for e in self.events if e["cycle"] == "S3" and e["kind"] == "phase"]
+        self.assertEqual(len(s3), 1)
+        self.assertEqual((s3[0]["phase_source"], s3[0]["event_cycle"]), ("event", 102))
+        s5 = [e for e in self.events if e["cycle"] == "S5" and e["kind"] == "phase"]
+        by_source = {e["phase_source"]: e["event_cycle"] for e in s5}
+        self.assertEqual(by_source, {"event": 102, "sample": None})
 
     def test_event_details_carry_pos_domain(self):
         s7events = self.events  # S3 + S7 + S13 scsi/phase details emitted

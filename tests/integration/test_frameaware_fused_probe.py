@@ -325,6 +325,12 @@ class FrameawareFusedProbeTests(unittest.TestCase):
                                   cds["sample_phase_changes"]), (1, 2))
                 self.assertEqual(cds["load_updates"], 1)
                 self.assertEqual(cds["cd_activity"], "CD_OBSERVED")
+                # R2-3 real-core drain integration: monotonic consumption,
+                # no gap/discontinuity, exact MEASURED max, no LOWER_BOUND.
+                self.assertEqual((cds["gap_spans"], cds["lost_entries"]), (0, 0))
+                self.assertFalse(cds["discontinuous"])
+                self.assertEqual(cds["max_interval_scsi"]["status"], "MEASURED")
+                self.assertNotIn("scsi_interval_lower_bound", cds)
                 start = cds["cd_start"]
                 self.assertEqual((start["time_base"], start["pos_domain"]),
                                  ("event", "step"))

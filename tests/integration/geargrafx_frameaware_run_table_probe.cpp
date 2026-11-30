@@ -227,6 +227,10 @@
 // only (cycle, pos, counters, opcodes-as-metadata); the module never sees
 // guest bytes, command payload bytes, or disassembly text.
 #include "geargrafx_fused_cd_timeline.h"
+// Shared drain feed (Wave13 R2-3): the loop-top/terminal TRACE_SCSI drain
+// algorithm in a template used identically by this probe (real TraceLogger)
+// and by the fault-injection unit tests (scripted FakeTrace). Single source.
+#include "trace_drain_feed.h"
 #include <fstream>
 #include <iterator>
 #include <vector>
@@ -459,8 +463,9 @@ int main(int argc, char** argv) {
     // Shared trace-consumption cursor across cold+warm cycles (ResetMedia
     // does not touch the trace logger, so counters stay monotonic; any
     // unexpected reset/capacity change is a discontinuity, fail-closed).
-    unsigned long long trace_observed = 0;
-    unsigned trace_capacity = trace->GetCapacity();
+    // The drain itself runs through trace_drain_feed.h (single source shared
+    // with the fault-injection unit tests).
+    TraceDrainCursor drain_cursor{0, trace->GetCapacity()};
     std::vector<u8> frame(1024 * 512 * 4);
     std::vector<s16> audio(65536);
     GeargrafxCore::GG_Debug_Run debug = {};
@@ -539,39 +544,8 @@ int main(int argc, char** argv) {
         // bytes (entry.scsi.data) are never read or forwarded -- only the
         // opcode metadata, LBA/param word, status, phase and entry cycle.
         auto drain_trace = [&](long cur_step, long cur_frame) {
-            unsigned long long total = trace->GetTotalLogged();
-            unsigned capacity = trace->GetCapacity();
-            unsigned count = trace->GetCount();
-            if (total < trace_observed || capacity != trace_capacity) {
-                cd_tl.note_discontinuity();
-                trace_observed = total;
-                trace_capacity = capacity;
-                return;
-            }
-            unsigned long long first = total > capacity ? total - capacity : 0;
-            unsigned long long retained = total <= capacity ? total : capacity;
-            if ((unsigned long long)count != retained) {
-                cd_tl.note_discontinuity();
-                trace_observed = total;
-                return;
-            }
-            if (trace_observed < first) {
-                cd_tl.note_core_gap((unsigned long)(first - trace_observed));
-                trace_observed = first;
-            }
             long pos = cd_pos(cur_step, cur_frame);
-            for (; trace_observed < total; ++trace_observed) {
-                const GG_Trace_Entry& entry =
-                    trace->GetEntry((unsigned)(trace_observed - first));
-                if (entry.type != TRACE_SCSI) continue;
-                cd_tl.note_scsi_event(cycle, pos,
-                                        (unsigned long long)entry.cycle,
-                                        (unsigned)entry.scsi.event,
-                                        (unsigned)entry.scsi.command,
-                                        (unsigned)entry.scsi.param,
-                                        (unsigned)entry.scsi.status,
-                                        (int)entry.scsi.phase);
-            }
+            drain_trace_feed(trace, drain_cursor, cd_tl, cycle, pos);
         };
         // First TABLE arrival on the same (cycle, step) timeline
         // (correspondence marker only, never a transfer claim; causality

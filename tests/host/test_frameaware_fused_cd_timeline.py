@@ -178,6 +178,21 @@ class CdSummarySchemaTests(unittest.TestCase):
         bad = {"cycle": "cold", "pos": 3, "pos_domain": "frame"}
         self.assertNotEqual(bad.get("pos_domain"), "step")
 
+    def test_phase_detail_clock_rule(self):
+        # R2-1: event-sourced phase details carry a numeric event_cycle;
+        # sample-sourced ones carry null. A retained phase-only detail
+        # therefore still identifies its clock basis.
+        event_phase = {"kind": "phase", "time_base": "event", "cycle": "cold",
+                         "pos": 10, "pos_domain": "step", "phase_from": 5,
+                         "phase_to": 9, "phase_source": "event",
+                         "event_cycle": 102, "evidence": "AUXILIARY"}
+        for key in ("kind", "time_base", "pos_domain", "event_cycle"):
+            self.assertIn(key, event_phase)
+        self.assertIsInstance(event_phase["event_cycle"], int)
+        sample_phase = dict(event_phase, time_base="sample",
+                            phase_source="sample", event_cycle=None)
+        self.assertIsNone(sample_phase["event_cycle"])
+
     def test_commercial_redaction_rule(self):
         # Commercial CD_EVENT scsi details must not carry lba/param;
         # commercial load details must not exist; aggregates stay.

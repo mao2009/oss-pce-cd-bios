@@ -245,8 +245,16 @@ public:
                     std::printf("\"event_cycle\":%llu,\"scsi_event\":%u,\"command\":%u,\"lba\":%u,\"status\":%u,",
                                 d.event_cycle, d.scsi_event, d.command, d.lba, d.status);
             } else if (!std::strcmp(d.kind, "phase")) {
+                // Phase transitions carry the exact core clock when they were
+                // observed event-time, and null when sample-time (R2-1). A
+                // retained phase-only detail therefore still identifies its
+                // clock basis even if the associated SCSI record was dropped.
                 std::printf("\"phase_from\":%d,\"phase_to\":%d,\"phase_source\":\"%s\",",
                             d.phase_from, d.phase_to, d.time_base);
+                if (!std::strcmp(d.time_base, "event"))
+                    std::printf("\"event_cycle\":%llu,", d.event_cycle);
+                else
+                    std::printf("\"event_cycle\":null,");
             } else if (!std::strcmp(d.kind, "load")) {
                 // Load details are local-only diagnostics and are not stored
                 // in commercial_output (aggregates still count them). This
