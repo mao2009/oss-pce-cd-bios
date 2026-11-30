@@ -132,6 +132,14 @@ compatibility, and release stay independent.
   finds nothing (no CMake). The failure fires at the precondition check before
   any network fetch, source extraction, or install; user-space only, no sudo.
   No live screenshot evidence was produced or claimed.
+- User-space dependency attempt (this branch, `scripts/fetch-desktop-deps-userspace.sh`):
+  cmake 3.30.5 binary fetched user-space OK; SDL3 3.2.10 source fetched OK;
+  SDL3 cmake configure fails closed: SDL requires X11 or Wayland development
+  libraries (system packages needing administrator install; this container has
+  neither). Exact log: `SDL could not find X11 or Wayland development
+  libraries on your system` (macros.cmake:382). No download/install beyond
+  $PREFIX was attempted; no sudo. Desktop live validation therefore stays
+  BLOCKED_ENV with two stacked causes (SDL3 dev files; X11/Wayland system libs).
 - PR #924 body correction (for the parent to apply): replace the claim "No
   `get_screenshot` run exists in any record" with "A past live pinned
   synthetic `get_screenshot`+`controller_button` PASS is recorded in merged
