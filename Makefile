@@ -1,6 +1,7 @@
 PYTHON ?= python3
 MODE ?= debug
 # Directory holding this Makefile (with trailing slash), so that clean removes this checkout's build/ wherever make is run from.
+# NOTE: MAKEFILE_LIST is whitespace-separated, so checkout paths with spaces cannot be recovered exactly; clean refuses those (fail-closed).
 REPO_ROOT := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 
 .PHONY: setup build test test-real-core host-test check clean release setup-geargrafx integration integration-test irq-postaccept-boundary block-transfer-matrix
@@ -163,7 +164,11 @@ verify-build-diff:
 rom-provenance:
 	$(PYTHON) tools/rom_provenance.py --reproduce smoke --mode "$(MODE)"
 
+# MAKEFILE_LIST is whitespace-separated, so a checkout path containing spaces
+# makes $(lastword ...) resolve to the wrong directory. Fail closed: only
+# remove build/ when REPO_ROOT demonstrably holds this Makefile.
 clean:
+	@if [ ! -f "$(REPO_ROOT)Makefile" ]; then echo "clean: refusing to remove '$(REPO_ROOT)build': REPO_ROOT does not contain this Makefile (checkout paths with spaces are unsupported)" >&2; exit 1; fi
 	$(PYTHON) -c 'import shutil, sys; from pathlib import Path; p = Path(sys.argv[1]); shutil.rmtree(p) if p.exists() else None' "$(REPO_ROOT)build"
 
 release:
