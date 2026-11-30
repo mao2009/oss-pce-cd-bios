@@ -77,10 +77,10 @@ CR_TAIL = bytes((
 
 # Full-ExpG image SHA256 pin (Issue #843 commonized build; any BOOT drift
 # changes this hash). Measured from the deterministic debug build.
-# Re-baselined at diet 4196fca6 (-39B slot $42/$43 tail share; Issue #843
-# baseline + diet delta, byte-diff evidenced: diet region + link-shift
-# fixups only, no unexplained delta).
-EXPG_IMAGE_SHA256 = "34f7eb5f6914e6a92c29937e9483d67128e335b2d9d4cb83eee52b51a5049cee"
+# Re-baselined at diet cf6845a (w14-g: slot_41 tail-share -2B + slot_3E INC -2B;
+# Issue #843 baseline + diet delta, byte-diff evidenced: diet sites + link-shift
+# fixups only, no unexplained delta; measured actual aad97818 on pinned cc65 71746c8).
+EXPG_IMAGE_SHA256 = "aad97818cec5f44d518f107e3dffeece45b3f8e392506d6aeb4793a720e16482"
 
 # Payload CODE ($3000): seeds the $2502/$2503 shadow, snapshots the $20F3 /
 # $20F7 mirrors pre-chain, calls the 8 ExpG slots through the real table
