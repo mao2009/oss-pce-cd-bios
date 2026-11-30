@@ -1528,5 +1528,180 @@ class McpScreenshot(unittest.TestCase):
         self.assertEqual(list(self.fakerepo.rglob("*")), [])
 
 
+    # R17-1: deadline propagation through trusted rebuilds (real delayed children).
+    def test_r17_static_regen_deadline_threaded(self):
+        import pathlib as _pl
+        tools_dir = _pl.Path(s.__file__).resolve().parent
+        build_src = (tools_dir / "build.py").read_text(encoding="utf-8")
+        rom_src = (tools_dir / "build_rom.py").read_text(encoding="utf-8")
+        dev_src = (tools_dir / "build_dev_boot_internal.py").read_text(encoding="utf-8")
+        for name, src in (("build.py", build_src), ("build_rom.py", rom_src),
+                          ("build_dev_boot_internal.py", dev_src)):
+            with self.subTest(tool=name):
+                self.assertIn("_bounded_run", src)
+                self.assertNotIn("subprocess.run([", src)
+                self.assertIn("deadline=deadline", src)
+        # timeout= lives in the shared _bounded_run helper (build.py/build_rom.py).
+        for name, src in (("build.py", build_src), ("build_rom.py", rom_src)):
+            with self.subTest(helper=name):
+                self.assertIn("timeout=", src)
+        # R17-1 leak closures: deadline params exist and are threaded.
+        self.assertIn(
+            "def source_provenance(root: Path, overridden: dict[int, Path], "
+            "includes: frozenset[Path] = frozenset(), deadline=None)", rom_src)
+        self.assertIn('_git(root, "rev-parse", "--show-toplevel", deadline=deadline)', rom_src)
+        self.assertIn('_git(root, "rev-parse", "HEAD", deadline=deadline)', rom_src)
+        self.assertIn('_git(root, "status", "--porcelain", deadline=deadline)', rom_src)
+        self.assertIn(
+            "source_provenance(root, overridden, frozenset(includes), deadline=deadline)", rom_src)
+        self.assertIn("def verify_dev_rom(data: bytes, root: Path = ROOT, "
+                      "manifest: Path | None = None, deadline=None)", rom_src)
+        self.assertIn("verify_dev_rom_layout(data, root, deadline=deadline)", rom_src)
+        self.assertIn("_trusted_dev_rom(root, _trusted_sources(root), deadline=deadline)", rom_src)
+        self.assertIn("def _trusted_dev_rom(root: Path, sources: tuple, deadline=None)", rom_src)
+        self.assertIn("build(Path(tmp), root=root, deadline=deadline)", rom_src)
+        # Deadline enforced on hits but never part of the cache key.
+        self.assertIn("_timeout_for(deadline)", rom_src)
+        self.assertIn("key = (root, sources)", rom_src)
+        self.assertNotIn("@functools.lru_cache", rom_src)
+        self.assertNotIn("import functools", rom_src)
+        self.assertIn("_TRUSTED_DEV_ROM_CACHE_MAX", rom_src)
+        self.assertIn(
+            'verify_dev_rom(original, manifest=original_path.parent / "manifest.json", '
+            'deadline=deadline)', dev_src)
+
+    @POSIX_FAKE
+    def test_r17_git_slow_regen_is_overall_timeout(self):
+        import shutil as _shutil
+        from build_dev_boot_internal import build_dev_boot_internal as _build_internal_g
+        from build_rom import build as _build_syscard
+        from build_rom import _trusted_dev_rom_cache_clear as _clear
+        _clear()
+        self.addCleanup(_clear)
+        with tempfile.TemporaryDirectory() as _tmp:
+            with contextlib.redirect_stdout(io.StringIO()):
+                _base_g = _build_syscard(Path(_tmp) / "base", "debug", deadline=None)
+                _good = _build_internal_g(_base_g, Path(_tmp) / "internal", "debug", deadline=None).read_bytes()
+        # Direct syscard regen with a slow git must also be TIMEOUT (no spawn here,
+        # just the trusted rebuild path): proves source_provenance threads deadline.
+        shimdir0 = self.dir / "r17gitshim0"
+        shimdir0.mkdir()
+        real_git0 = _shutil.which("git")
+        self.assertTrue(real_git0)
+        shim0 = shimdir0 / "git"
+        shim0.write_text("#!/bin/sh\nneedle=\nsleep 2\nexec " + real_git0 + ' "$@"\n')
+        shim0.chmod(shim0.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        _clear()
+        import time as _time2
+        with mock.patch.dict(os.environ, {"PATH": str(shimdir0) + os.pathsep + os.environ.get("PATH", "")}):
+            with mock.patch.object(s, "_regenerate_trusted_bytes", side_effect=self._real_regenerate):
+                # Real syscard rebuild under a 0.5s budget hits the slow git shim.
+                with self.assertRaises(s.Fail) as _ctx0:
+                    self._real_regenerate(SYSCARD_ROM_NAME, deadline=_time2.monotonic() + 0.5)
+                self.assertEqual((_ctx0.exception.status, _ctx0.exception.reason),
+                                 ("TIMEOUT", "overall_timeout"))
+        proot = self.dir / "r17git"
+        proot.mkdir()
+        target = proot / DEVBOOT_ROM_NAME
+        target.write_bytes(_good)
+        shimdir = self.dir / "r17gitshim"
+        shimdir.mkdir()
+        real_git = _shutil.which("git")
+        self.assertTrue(real_git)
+        shim = shimdir / "git"
+        shim.write_text("#!/bin/sh\nneedle=\nsleep 2\nexec " + real_git + ' "$@"\n')
+        shim.chmod(shim.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        _clear()  # cold cache so regen really runs the git children
+        state = self.dir / "r17git-slots"
+        with mock.patch.dict(os.environ, {"PATH": str(shimdir) + os.pathsep + os.environ.get("PATH", "")}):
+            with mock.patch.object(s, "_regenerate_trusted_bytes", side_effect=self._real_regenerate):
+                with mock.patch.object(s.base, "Client", side_effect=AssertionError("must not spawn")):
+                    status, reason, ev = s.run_session(
+                        self.bin, target, fixture_root=str(proot),
+                        slot_dir=str(state), overall=0.5, per_step=5.0)
+        self.assertEqual((status, reason), ("TIMEOUT", "overall_timeout"))
+        self.assertEqual(ev, {})
+        self.assertEqual(list(state.glob("slot-*.lock")) if state.exists() else [], [])
+        self.assertEqual(list(self.fakerepo.rglob("*")), [])
+
+    @POSIX_FAKE
+    def test_r17_devboot_ca65_slow_regen_is_overall_timeout(self):
+        from build_dev_boot_internal import build_dev_boot_internal as _build_internal
+        from build_rom import build as _build_syscard
+        from build_rom import _trusted_dev_rom_cache_clear as _clear2
+        _clear2()
+        self.addCleanup(_clear2)
+        with tempfile.TemporaryDirectory() as _tmp:
+            with contextlib.redirect_stdout(io.StringIO()):
+                _base = _build_syscard(Path(_tmp) / "base", "debug", deadline=None)
+                _good = _build_internal(_base, Path(_tmp) / "internal", "debug", deadline=None).read_bytes()
+        proot = self.dir / "r17ca65"
+        proot.mkdir()
+        target = proot / DEVBOOT_ROM_NAME
+        target.write_bytes(_good)
+        shimdir = self.dir / "r17ca65shim"
+        shimdir.mkdir()
+        from environment import executable as _exe
+        real_ca65 = str(_exe("ca65"))
+        shim = shimdir / "ca65-shim"
+        shim.write_text("#!/bin/sh\nsleep 2\nexec " + real_ca65 + ' "$@"\n')
+        shim.chmod(shim.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        _clear2()  # cold cache so the dev-boot regen really runs ca65
+        state = self.dir / "r17ca65-slots"
+        with mock.patch.dict(os.environ, {"CA65": str(shim)}):
+            with mock.patch.object(s, "_regenerate_trusted_bytes", side_effect=self._real_regenerate):
+                with mock.patch.object(s.base, "Client", side_effect=AssertionError("must not spawn")):
+                    status, reason, ev = s.run_session(
+                        self.bin, target, fixture_root=str(proot),
+                        slot_dir=str(state), overall=0.5, per_step=5.0)
+        self.assertEqual((status, reason), ("TIMEOUT", "overall_timeout"))
+        self.assertEqual(ev, {})
+        self.assertEqual(list(state.glob("slot-*.lock")) if state.exists() else [], [])
+        self.assertEqual(list(self.fakerepo.rglob("*")), [])
+
+    def test_r17_expired_deadline_warm_cache_is_timeout(self):
+        from build_rom import _trusted_dev_rom as _trusted
+        from build_rom import _trusted_sources as _sources
+        from build_rom import _trusted_dev_rom_cache_clear as _clear3
+        from build_rom import ROOT as _ROOT
+        _clear3()
+        self.addCleanup(_clear3)
+        sources = _sources(_ROOT)
+        with contextlib.redirect_stdout(io.StringIO()):
+            first = _trusted(_ROOT, sources, deadline=None)
+        live = time.monotonic() + 30.0
+        second = _trusted(_ROOT, sources, deadline=live)
+        self.assertEqual(second, first)  # hit: byte-identity, no rebuild
+        expired = time.monotonic() - 1.0
+        with self.assertRaises(subprocess.TimeoutExpired):
+            _trusted(_ROOT, sources, deadline=expired)
+
+    def test_r17_cache_identity_no_manifest_trust(self):
+        from build_rom import _trusted_dev_rom as _trusted2
+        from build_rom import _trusted_sources as _sources2
+        from build_rom import _trusted_dev_rom_cache_clear as _clear4
+        from build_rom import ROOT as _ROOT2
+        from build_rom import verify_dev_rom as _verify
+        _clear4()
+        self.addCleanup(_clear4)
+        with contextlib.redirect_stdout(io.StringIO()):
+            good = _trusted2(_ROOT2, _sources2(_ROOT2), deadline=None)
+            again = _trusted2(_ROOT2, _sources2(_ROOT2), deadline=time.monotonic() + 30.0)
+        self.assertEqual(again, good)
+        _verify(good, _ROOT2)  # no raise
+        _verify(good, _ROOT2, deadline=time.monotonic() + 30.0)  # threaded deadline also accepts
+        bad = bytearray(good)
+        bad[0x1000] ^= 0xFF
+        with self.assertRaises(ValueError):
+            _verify(bytes(bad), _ROOT2)
+        with tempfile.TemporaryDirectory() as _tmp:
+            mani = Path(_tmp) / "manifest.json"
+            mani.write_text(json.dumps({"rom_sha256": "00" * 32}), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                _verify(good, _ROOT2, manifest=mani)
+            with self.assertRaises(ValueError):
+                _verify(bytes(bad), _ROOT2, manifest=mani)
+
+
 if __name__ == "__main__":
     unittest.main()

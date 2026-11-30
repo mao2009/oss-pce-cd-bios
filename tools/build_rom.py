@@ -10,7 +10,6 @@ import argparse
 import contextlib
 import io
 import json
-import functools
 import hashlib
 import math
 import os
@@ -376,20 +375,47 @@ def _trusted_sources(root: Path) -> tuple:
                         for path in inputs if path.exists()))
 
 
-@functools.lru_cache(maxsize=16)
-def _trusted_dev_rom(root: Path, sources: tuple) -> bytes:
+_TRUSTED_DEV_ROM_CACHE: dict[tuple, bytes] = {}
+_TRUSTED_DEV_ROM_CACHE_MAX = 16
+
+
+def _trusted_dev_rom(root: Path, sources: tuple, deadline=None) -> bytes:
     """Rebuild the DEV ROM from trusted sources, memoized per (root, source fingerprint).
+
+    R17-1: `deadline` bounds every rebuild subprocess but is never part of the
+    cache key. The expiry check runs on every call -- including cache hits --
+    so an expired deadline raises TimeoutExpired instead of returning stale
+    bytes. Callers on the screenshot-gate regen path map that to TIMEOUT
+    overall_timeout.
 
     The rebuild is ~17 ms, and the negative diagnostics re-verify one unchanged base ROM
     thousands of times, so caching keeps those loops fast without ever caching a result
     derived from `data`.
     """
+    _timeout_for(deadline)  # raise TimeoutExpired when expired, even on a cache hit
+    key = (root, sources)
+    hit = _TRUSTED_DEV_ROM_CACHE.get(key)
+    if hit is not None:
+        return hit
     with tempfile.TemporaryDirectory(prefix='pce-dev-identity-') as tmp, \
             contextlib.redirect_stdout(io.StringIO()):
-        return build(Path(tmp), root=root).read_bytes()
+        result = build(Path(tmp), root=root, deadline=deadline).read_bytes()
+    if len(_TRUSTED_DEV_ROM_CACHE) >= _TRUSTED_DEV_ROM_CACHE_MAX:
+        _TRUSTED_DEV_ROM_CACHE.pop(next(iter(_TRUSTED_DEV_ROM_CACHE)))
+    _TRUSTED_DEV_ROM_CACHE[key] = result
+    return result
 
 
-def verify_dev_rom(data: bytes, root: Path = ROOT, manifest: Path | None = None) -> None:
+def _trusted_dev_rom_cache_clear() -> None:
+    """Test seam: empty the manual _trusted_dev_rom cache."""
+    _TRUSTED_DEV_ROM_CACHE.clear()
+
+
+# Back-compat for lru_cache-style callers (tests): _trusted_dev_rom.cache_clear().
+_trusted_dev_rom.cache_clear = _trusted_dev_rom_cache_clear  # type: ignore[attr-defined]
+
+
+def verify_dev_rom(data: bytes, root: Path = ROOT, manifest: Path | None = None, deadline=None) -> None:
     """Accept a loaded DEV ROM only when it is byte-identical to an independent rebuild.
 
     Stage 1 runs the layout checks (fast, specific error messages). Stage 2 rebuilds the DEV
@@ -409,8 +435,8 @@ def verify_dev_rom(data: bytes, root: Path = ROOT, manifest: Path | None = None)
     is given, manifest-only edits are outside this function's scope, but they still cannot make
     tampered ROM bytes pass.
     """
-    verify_dev_rom_layout(data, root)
-    trusted = _trusted_dev_rom(root, _trusted_sources(root))
+    verify_dev_rom_layout(data, root, deadline=deadline)
+    trusted = _trusted_dev_rom(root, _trusted_sources(root), deadline=deadline)
     if data != trusted:
         at = next(index for index, (got, want) in enumerate(zip(data, trusted)) if got != want)
         raise ValueError(f'DEV ROM is not byte-identical to an independent rebuild from trusted '
@@ -452,7 +478,7 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def source_provenance(root: Path, overridden: dict[int, Path], includes: frozenset[Path] = frozenset()) -> dict:
+def source_provenance(root: Path, overridden: dict[int, Path], includes: frozenset[Path] = frozenset(), deadline=None) -> dict:
     """Describe the sources actually assembled from `root`, not the tool's own checkout.
 
     A git SHA is recorded only when `root` is itself a repository top level;
@@ -461,7 +487,7 @@ def source_provenance(root: Path, overridden: dict[int, Path], includes: frozens
     Not covered: the cc65 toolchain itself (see cc65_revision) and spec/api_slots.json's origin
     (always the tool checkout), so this is input tracking, not a full reproducible-build proof.
     """
-    top = _git(root, "rev-parse", "--show-toplevel")
+    top = _git(root, "rev-parse", "--show-toplevel", deadline=deadline)
     tracked = top is not None and Path(top).resolve() == root.resolve()
     inputs = {'src/boot.s': root / 'src' / 'boot.s', 'src/bank0.cfg': root / 'src' / 'bank0.cfg',
               'spec/api_slots.json': SLOTS_FILE,
@@ -469,8 +495,8 @@ def source_provenance(root: Path, overridden: dict[int, Path], includes: frozens
     for path in sorted(includes):
         inputs[f'include:{path.relative_to(root) if path.is_relative_to(root) else path}'] = path
     return {"source_root_is_git_repo": tracked,
-            "source_sha": _git(root, "rev-parse", "HEAD") if tracked else None,
-            "working_tree_dirty": bool(_git(root, "status", "--porcelain")) if tracked else None,
+            "source_sha": _git(root, "rev-parse", "HEAD", deadline=deadline) if tracked else None,
+            "working_tree_dirty": bool(_git(root, "status", "--porcelain", deadline=deadline)) if tracked else None,
             "source_sha256": {name: _sha256(path) for name, path in inputs.items()}}
 
 
@@ -505,7 +531,7 @@ def build(output: Path, mode="debug", root: Path = ROOT, deadline=None) -> Path:
     target = output / 'dev-only-not-compatible-syscard3.pce'
     target.write_bytes(bank + b'\xFF' * (IMAGE_BYTES - BANK_BYTES))
     verify_image(target.read_bytes(), set(overridden), dbg, deadline=deadline)
-    manifest = {**source_provenance(root, overridden, frozenset(includes)), "status": "development-diagnostic-not-compatible-bios", "mode": mode,
+    manifest = {**source_provenance(root, overridden, frozenset(includes), deadline=deadline), "status": "development-diagnostic-not-compatible-bios", "mode": mode,
                 "rom_bytes": IMAGE_BYTES, "rom_sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
                 "cc65_revision": DEPENDENCIES["cc65"]["revision"],
                 "overridden_slots": sorted(overridden), "unimplemented_slots": sorted(set(range(81)) - set(overridden)),

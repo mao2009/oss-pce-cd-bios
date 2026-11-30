@@ -55,7 +55,7 @@ def build_dev_boot_internal(original_path: Path, output: Path, mode="debug", dea
     if mode not in ("debug", "release"):
         raise ValueError("MODE must be debug or release")
     original = original_path.read_bytes()
-    verify_dev_rom(original, manifest=original_path.parent / "manifest.json")
+    verify_dev_rom(original, manifest=original_path.parent / "manifest.json", deadline=deadline)
     ca65, ld65 = executable("ca65"), executable("ld65")
     for tool in (ca65, ld65):
         version = _bounded_run([tool, "--version"], deadline=deadline, check=True, capture_output=True, text=True)
