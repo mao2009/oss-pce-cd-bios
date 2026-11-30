@@ -1413,15 +1413,20 @@ class SkipBlockersTests(unittest.TestCase):
     def test_main_prints_blockers_on_run(self):
         # The floor names the blockers on stdout (log) on RUN and
         # stays silent about them on SKIP.
+        # Local use means NO event payload: the ambient environment
+        # must not leak GITHUB_EVENT_PATH/_NAME/_SHA in (CI runners
+        # always set them, which silently changes this test's meaning
+        # from local-use to PR-event -- isolate explicitly).
         with tempfile.TemporaryDirectory() as tmp:
             plan_path = Path(tmp) / "plan.json"
             out_path = Path(tmp) / "effective-plan.json"
             plan_path.write_text(json.dumps(_real_l3_plan()),
                                  encoding="utf-8")
             buf = io.StringIO()
-            with redirect_stdout(buf):
-                code = floor.main([str(plan_path), "--out",
-                                   str(out_path)])
+            with mock.patch.dict(os.environ, {}, clear=True):
+                with redirect_stdout(buf):
+                    code = floor.main([str(plan_path), "--out",
+                                       str(out_path)])
             self.assertEqual(code, 0)
             # Local use (no event payload): RUN, and the failed
             # basis conjuncts are named (there was never a PR-auto
