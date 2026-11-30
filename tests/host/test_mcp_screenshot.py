@@ -13,6 +13,7 @@ import tempfile
 import textwrap
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 import mcp_screenshot as s  # noqa: E402
@@ -278,6 +279,46 @@ class McpScreenshot(unittest.TestCase):
         except OSError:
             return
         self.fail(f"child {pid} still alive")
+
+    @POSIX_FAKE
+    def test_live_argv_carries_headless_stdio_portable_flags(self):
+        argv_file = self.dir / "argv.json"
+        wrapper = self.dir / "argvwrap"
+        wrapper.write_text("#!/usr/bin/env python3\nimport json, os, subprocess, sys\n"
+                           f"open({str(argv_file)!r}, 'w').write(json.dumps(sys.argv[1:]))\n"
+                           f"os.execv({str(self.bin)!r}, [os.environ.get('FAKE_ARGV0', 'fake')] + sys.argv[1:])\n")
+        wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR)
+        os.environ["FAKE_ARGV0"] = str(self.bin)
+        self.addCleanup(os.environ.pop, "FAKE_ARGV0", None)
+        os.environ["FAKE_MODE"] = "good"
+        self.addCleanup(os.environ.pop, "FAKE_MODE", None)
+        # The copy step duplicates the wrapper; argv flows to the exec target.
+        self.assertEqual(s.run_session(wrapper, self.rom, per_step=3)[:2], ("PASS", "ok"))
+        argv = json.loads(argv_file.read_text())
+        self.assertIn("--headless", argv)
+        self.assertIn("--mcp-stdio", argv)
+        self.assertIn("--portable", argv)
+
+    def test_missing_rom_is_fail_not_traceback(self):
+        self.assertEqual(s.run_session(self.bin, self.dir / "nope.pce")[:2],
+                         ("FAIL", "rom_unreadable"))
+
+    def test_unwritable_shot_dir_is_fail(self):
+        self.assertEqual(s.run_session(self.bin, self.rom, out_dir="/proc/cant-write-here")[:2],
+                         ("FAIL", "shot_dir_unwritable"))
+
+    @POSIX_FAKE
+    def test_binary_copy_failure_is_fail(self):
+        with mock.patch.object(s.shutil, "copy2", side_effect=OSError("disk")):
+            self.assertEqual(self.run_mode("good")[:2], ("FAIL", "binary_copy_failed"))
+
+    @POSIX_FAKE
+    def test_slot_release_failure_is_fail(self):
+        state = self.dir / "slots"
+        with mock.patch.object(s.slots, "release", side_effect=slots.SlotError("lost")):
+            status, reason, ev = self.run_mode("good", slot_dir=str(state), owner="w1")
+        self.assertEqual((status, reason), ("FAIL", "slot_release_failed"))
+        self.assertFalse(ev.get("slot_released", True))
 
 
 if __name__ == "__main__":

@@ -107,7 +107,11 @@ def run_session(binary, rom, schedule=None, per_step=5.0, overall=60.0,
             return "FAIL", "output_dir_inside_repo", {}
         except ValueError:
             pass
-    evidence = {"rom_sha256": hashlib.sha256(Path(rom).read_bytes()).hexdigest(),
+    try:
+        rom_bytes = Path(rom).read_bytes()
+    except OSError:
+        return "FAIL", "rom_unreadable", {}
+    evidence = {"rom_sha256": hashlib.sha256(rom_bytes).hexdigest(),
                 "schedule": steps, "cycles": list(cycles), "screenshots": []}
     deadline = time.monotonic() + overall
 
@@ -123,15 +127,25 @@ def run_session(binary, rom, schedule=None, per_step=5.0, overall=60.0,
             return "BLOCKED", "slot_unavailable", {}
         except (OSError, ValueError):
             return "FAIL", "slot_error", {}
+    status, reason = "FAIL", "protocol_error"
     try:
         if shot_dir is not None:
-            shot_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                shot_dir.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                return "FAIL", "shot_dir_unwritable", evidence
         with tempfile.TemporaryDirectory(prefix="pce-shot-") as profile:
-            exe = shutil.copy2(binary, Path(profile) / "geargrafx")
+            try:
+                exe = shutil.copy2(binary, Path(profile) / "geargrafx")
+            except OSError:
+                return "FAIL", "binary_copy_failed", evidence
             c = None
             try:
                 check_overall()
-                c = base.Client(exe, profile, max_line=MAX_IMAGE_LINE,
+                # Live argv mirrors the checkpoint client: headless MCP-stdio
+                # mode with a private portable profile (R1 P1 fix).
+                c = base.Client([str(exe), "--headless", "--mcp-stdio", "--portable"],
+                                profile, max_line=MAX_IMAGE_LINE,
                                 max_queued=MAX_IMAGE_QUEUED, max_reply=MAX_IMAGE_REPLY)
                 c.request("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
                                          "clientInfo": {"name": "pce-screenshot", "version": "0"}},
@@ -181,17 +195,19 @@ def run_session(binary, rom, schedule=None, per_step=5.0, overall=60.0,
             finally:
                 gone = c.close() if c else True
             if not gone:
-                return "FAIL", "process_not_terminated", evidence
-            evidence["process_terminated"] = True
-            return status, reason, evidence
+                status, reason = "FAIL", "process_not_terminated"
+            else:
+                evidence["process_terminated"] = True
     finally:
         if held is not None:
             try:
                 slots.release(slot_dir, held["slot"], owner)
             except slots.SlotError:
                 evidence["slot_released"] = False
+                return "FAIL", "slot_release_failed", evidence
             else:
                 evidence["slot_released"] = True
+    return status, reason, evidence
 
 
 def main(argv=None):
