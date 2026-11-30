@@ -9,7 +9,7 @@ invalid input was rejected, never evidence that the invalid ROM works.
 
 Merged [#681](https://github.com/mao2009/oss-pce-cd-bios/pull/681) and [#683](https://github.com/mao2009/oss-pce-cd-bios/pull/683) reported separate 22-case cold/warm runs against **synthetic media** on pinned Geargrafx. The 8 KiB HuCARD+CUE path and the 256 KiB DEV BIOS-buffer path are different. The latter's CAP check rejects a silent HuCARD fallback. Positive cases, prewrite refusal, interrupted reads and **ROM-mutant** readback errors are covered; a mutant is not a hardware/bus failure test. A merged PR report does **not** imply this documentation branch has rerun the suite.
 
-Historical main `5a8dc5a` (2026-11-06) had DEV implementation count 14/81, 67 stubs, owner-approved DEV_CALLABLE 0, reference ABI VERIFIED 0/81 and reference JSR permitted 0/81. Historical main `f90c16b` had 9 DEV implementations and 72 stubs. Current counts live in [status.md](status.md) (as of 2026-11-30: DEV implementation count 18/81, 63 stubs, DEV_CALLABLE 0, ABI VERIFIED 0/81, JSR permitted 0/81); status.md is the authority when this page and the ledger disagree. None of the above is a commercial game-compatibility result.
+Historical main `5a8dc5a` (2026-11-06) had DEV implementation count 14/81, 67 stubs, owner-approved DEV_CALLABLE 0, reference ABI VERIFIED 0/81 and reference JSR permitted 0/81. Historical main `f90c16b` had 9 DEV implementations and 72 stubs. Current counts live in [status.md](status.md) (as of 2026-11-30: DEV implementation count 18/81, 63 stubs, DEV_CALLABLE 0, ABI VERIFIED 0/81, JSR permitted 0/81); when this page and a ledger disagree the ledgers win: DEV counts/state/approval follow `spec/dev_implementations.json`, reference ABI follows the applicable contract/evidence ledgers, reference JSR follows `spec/reference_jsr_gate.json` and its gate rules. status.md is a dated summary/pointer and README/Pages/testing.md are derived displays. None of the above is a commercial game-compatibility result.
 
 ## Host tests
 
@@ -114,7 +114,7 @@ version observations are compared; arbitrary power-on RAM is not deterministic.
 
 Since merged [PR #174](https://github.com/mao2009/oss-pce-cd-bios/pull/174) (historical #174: 80 fail-closed nonreturning stubs as merged), the
 256 KiB development ROM has had **81 candidate slots**. The seven original DEV-only OSS overrides
-`EX_GETVER`, `EX_BINBCD`, `EX_BCDBIN`, `MA_MUL8U`, `MA_MUL8S`, `MA_MUL16U` and `MA_DIV16S` at slots `$1E`, `$3C`, `$3D`, `$3F`, `$40`, `$41`, `$42` (DEV-only, UNVERIFIED) were the first installed entries; historical main `5a8dc5a` (2026-11-06) had 14 DEV implementations and 67 stubs. For the current installed/stub split see [status.md](status.md) (as of 2026-11-30: 18 DEV implementations, 63 stubs); status.md is the authority. This is development-only functionality, not a verified reference BIOS
+`EX_GETVER`, `EX_BINBCD`, `EX_BCDBIN`, `MA_MUL8U`, `MA_MUL8S`, `MA_MUL16U` and `MA_DIV16S` at slots `$1E`, `$3C`, `$3D`, `$3F`, `$40`, `$41`, `$42` (DEV-only, UNVERIFIED) were the first installed entries; historical main `5a8dc5a` (2026-11-06) had 14 DEV implementations and 67 stubs. For the current installed/stub split see [status.md](status.md) (as of 2026-11-30: 18 DEV implementations, 63 stubs); the authoritative source is `spec/dev_implementations.json` and status.md is a dated summary/pointer. This is development-only functionality, not a verified reference BIOS
 ABI or release-eligible firmware. The on-disk
 `build/debug/bios-dev/dev-only-not-compatible-syscard3.pce` image is checked in
 three distinct layers; only the last is a byte-identity acceptance gate:
@@ -141,7 +141,7 @@ Linux 上のクリーンクローンで、リポジトリルートから `TOOLS_
 1. `make dev-rom MODE=debug`（DEV ROM を先にビルドする。省略するとハーネスは失敗または BLOCKED）
 2. `python3 tests/integration/geargrafx_core_harness.py --mode debug [--cases cases.json]`
 
-`routine-real-core` は本ツリーの Makefile:315 に存在する共有 opt-in ターゲットである（Linux 固定、環境変数 `TOOLS_DIR` 必須。CI では `.github/workflows/core-harness.yml` が実行経路）。ハーネスは検証済み DEV ROM の
+`routine-real-core` は本ツリーの Makefile:315 に存在する共有 opt-in ターゲットである（Linux 固定、環境変数 `TOOLS_DIR` 必須。CI には含まれない。ローカル/手動の opt-in 実行のみ）。ハーネスは検証済み DEV ROM の
 `$E800-$EFFF` テストオーバーレイ（`tests/fixtures/core-harness.s`）から bank0 の
 ルーチンを JSR し、合成入力 A/X/Y/P とゼロページ `$E0-$FF`（コード上の番地 `$00E0-$00FF`、32 バイト。番地の対応は docs/311-harness-safety.md の番地表記を参照）を与えて、
 呼出前後の A/X/Y/P/SP/MPR とゼロページを実 Geargrafx コア（ディスクなし HuCard
