@@ -29,6 +29,37 @@ ALLOWED_CONTRACT = {"UNKNOWN", "HYPOTHESIS"}
 ALLOWED_MAPPING = {"HYPOTHESIS", "UNKNOWN"}
 FORBIDDEN_STATUS = {"VERIFIED", "OBSERVED"}
 
+# R2-4: explicit allowlist for VERIFIED/OBSERVED mentions. The ledger doc
+# currently contains exactly these two disclaimer sentences; any other line
+# mentioning VERIFIED/OBSERVED is a positive status claim and must fail,
+# even if an unrelated negation (ない/含まない/未実装/...) coexists
+# elsewhere on the same line. This is plain substring matching, not NL
+# semantics: it does not judge Japanese meaning, it only accepts the
+# allowlisted disclaimer spellings.
+ALLOWED_VERIFIED_PHRASES = (
+    "VERIFIED の項目はない",
+    "VERIFIED/OBSERVED を達成状態として含まない",
+)
+
+
+def is_allowed_verified_line(line: str) -> bool:
+    """True iff a VERIFIED/OBSERVED line is an allowlisted disclaimer."""
+    return any(phrase in line for phrase in ALLOWED_VERIFIED_PHRASES)
+
+
+def line_has_status_cell_claim(line: str) -> bool:
+    """True iff a markdown table cell claims VERIFIED/OBSERVED as status.
+
+    Structural check: split a '|' table row into cells and compare
+    stripped cell text. A disclaimer sentence is not a table row with a
+    status cell, so the two checks are complementary.
+    """
+    stripped = line.strip()
+    if not stripped.startswith("|"):
+        return False
+    cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+    return any(cell in FORBIDDEN_STATUS for cell in cells)
+
 
 def load_cd_play():
     data = json.loads(SPEC.read_text(encoding="utf-8"))
@@ -93,13 +124,55 @@ class LedgerDocPinsTest(unittest.TestCase):
         lines = DOC.read_text(encoding="utf-8").splitlines()
         for line in lines:
             if "VERIFIED" in line or "OBSERVED" in line:
-                # Only the negative disclaimers are allowed; any table cell or
-                # prose claiming VERIFIED/OBSERVED as achieved status fails.
-                self.assertRegex(
-                    line,
-                    r"ない|含まない|変更しない|未実装",
+                # Allowlist check: the line must contain one of the exact
+                # disclaimer phrases. An unrelated negation elsewhere on
+                # the same line does NOT excuse the mention (R2-4 false
+                # negative). No NL semantics are claimed.
+                self.assertTrue(
+                    is_allowed_verified_line(line),
                     f"positive VERIFIED/OBSERVED claim forbidden: {line!r}",
                 )
+                # Structural check: no markdown table status cell may be
+                # VERIFIED/OBSERVED as achieved status.
+                self.assertFalse(
+                    line_has_status_cell_claim(line),
+                    f"table status cell VERIFIED/OBSERVED forbidden: {line!r}",
+                )
+
+    def test_unrelated_negation_does_not_excuse_verified_status(self):
+        # R2-4 RED: the previous `ない|含まない|変更しない|未実装`
+        # coexistence check passed each of these lines (an unrelated ない
+        # appears elsewhere), but none carries an allowlisted disclaimer
+        # phrase, so each is an affirmative VERIFIED/OBSERVED claim and
+        # must be rejected. One synthetic table-status case is included
+        # for the structural check.
+        bad_lines = [
+            "| foo | VERIFIED | 備考はない |",
+            "結果は VERIFIED である。前提観測が未実施のため詳細はない。",
+            "OBSERVED と記録するが、当該箇所の変更しない部分はない。",
+        ]
+        naive = re.compile(r"ない|含まない|変更しない|未実装")
+        for bad in bad_lines:
+            # Document the false negative: the old coexistence check
+            # would have accepted these lines.
+            self.assertIsNotNone(
+                naive.search(bad),
+                f"RED fixture must trigger the old false negative: {bad!r}",
+            )
+            self.assertFalse(
+                is_allowed_verified_line(bad),
+                f"affirmative VERIFIED/OBSERVED must be rejected: {bad!r}",
+            )
+        self.assertTrue(
+            line_has_status_cell_claim("| foo | VERIFIED | 備考はない |")
+        )
+        # The two genuine disclaimer lines in the ledger must still pass.
+        for good in (
+            "よって VERIFIED の項目はない。既存ドキュメントのステータスは変更しない。",
+            "(4) 本書が VERIFIED/OBSERVED を達成状態として含まないこと。",
+        ):
+            self.assertTrue(is_allowed_verified_line(good))
+            self.assertFalse(line_has_status_cell_claim(good))
 
     def test_doc_keeps_evidence_vocabulary(self):
         text = DOC.read_text(encoding="utf-8")
