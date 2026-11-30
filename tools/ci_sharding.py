@@ -583,6 +583,11 @@ def run_host(evidence_out):
     started = time.monotonic()
     suite.run(collector)
     duration = time.monotonic() - started
+    for test, formatted in (collector.failures + collector.errors):
+        # Never swallow the failing identity: the summary count alone
+        # ("failures=1") is not actionable in CI logs (Issue #909).
+        print(f"HOST-FAILURE: {test.id()}", flush=True)
+        print(formatted, flush=True)
     evidence = _base_evidence("host-unittest", "host")
     evidence.update({
         "planned_ids": sorted(planned),
