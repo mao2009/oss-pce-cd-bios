@@ -340,9 +340,18 @@ class W14GProbeResolverTests(unittest.TestCase):
         self.assertEqual(self.data[got:got + 2], b"\x28\x60")
 
     def test_resolver_keeps_plain_layout(self):
-        blob = bytearray(b"\x08\xD8" + b"\xEA" * 100)
-        blob[20:22] = b"\x28\x60"
-        self.assertEqual(self.mod.resolve_plp_rts(bytes(blob), 0, "slot_41.o: nothing"), 20)
+        # Hardened resolver (w15-e): no blind scan runs, so the map must carry
+        # a real slot_41.o Modules entry and the module must end with the
+        # inline tail. The interior decoy at offset 20 must NOT satisfy it;
+        # the exact-end inline PLP does.
+        tail = bytes((0x68, 0x68, 0x7A, 0x28, 0x60))  # pla,pla,ply,plp,rts
+        blob = bytearray(b"\x08\xD8" + b"\xEA" * 95) + bytearray(tail)
+        self.assertEqual(len(blob), 102)
+        blob[20:22] = b"\x28\x60"  # interior decoy: exact end must win
+        size = len(blob)
+        map_text = ("slot_41.o:\n"
+                    f"    OVERRIDES         Offs=000000  Size={size:06X}  Align=00001  Fill=0000\n")
+        self.assertEqual(self.mod.resolve_plp_rts(bytes(blob), 0, map_text), size - 2)
 
     def test_resolver_rejects_layouts_fail_closed(self):
         blob = bytes(b"\x08\xD8" + b"\xEA" * 120)  # no PLP;RTS, no JMP

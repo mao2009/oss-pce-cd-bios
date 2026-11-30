@@ -30,8 +30,9 @@ work RAM ($2000-$3FFF, MPR1=$F8). Every changed byte must lie in the expected se
 Any other changed byte is a failure (OutOfSet). MPR0 and MPR2-6 must equal their 'loaded' values; MPR1=$F8 and
 MPR7=0 are absolute.
 Mutants (Issue #466): five one-instruction edits of the DEV ROM body (CLD->NOP, PHP->PHA, PLP->PLA, ADC->SBC, ROR->ROL).
-The PLP->PLA mutant patches the executed PLP wherever it lives: since the shared-epilogue diet the slot $41
-body ends with JMP to the sibling tail in slot $4F, so resolve_plp_rts() follows that JMP to the shared PLP.
+The PLP->PLA mutant patches the executed PLP wherever it lives: resolve_plp_rts() bounds the slot $41 module
+from the linked dev.map and follows a terminal shared-epilogue JMP to the shared tail, failing closed on any
+other layout.
 Every mutant keeps the instruction length and the stack effect, so the guest still reaches its halt loop and the
 rejection is a value mismatch, not a harness error. Each rejection records which field differed (product/P/Y/SP) and the
 mutant must name the field it is expected to break: the two arithmetic mutants must break the product, the two flag
@@ -203,30 +204,103 @@ def jsr_t_latch_check(probe, base, folder, cue, reset, entry, m, q, sp=0xFF):
             "product_observed": int.from_bytes(s[0:4], "little"), "p_after_raw": f"${s[4]:02X}", "t_clear": True}
 
 
+# The slot $41 return-path epilogue, inline (plain layout) or shared in slot $4F (diet layout):
+# pla, pla (drop the high word), ply (caller's Y), plp (caller's P), rts.
+EPILOGUE_TAIL = bytes((0x68, 0x68, 0x7A, 0x28, 0x60))
+
+
+def _dev_map_module_size(dev_map_text, object_name):
+    """OVERRIDES bytes linked from one object module (the ld65 Modules list).
+
+    Raises ValueError when the module has no OVERRIDES entry (missing or stale map).
+    """
+    size = 0
+    found = False
+    in_module = False
+    for line in dev_map_text.splitlines():
+        if not line[:1].isspace():
+            in_module = line.strip() == f"{object_name}:"
+            continue
+        if in_module and line.split()[0] == "OVERRIDES":
+            match = re.search(r"Size=([0-9A-Fa-f]+)", line)
+            if match:
+                size += int(match.group(1), 16)
+                found = True
+    if not found:
+        raise ValueError(f"dev.map has no OVERRIDES entry for {object_name}: cannot bound slot $41")
+    return size
+
+
+def _dev_map_exports(dev_map_text):
+    """Exported symbol -> CPU address from the ld65 Exports list (several symbols per line)."""
+    return {name: int(addr, 16) for name, addr in re.findall(r"(\S+)\s+([0-9A-F]{6})\s+RLA", dev_map_text)}
+
+
+def _dev_map_segments(dev_map_text):
+    """{name: {start, end, size}} from the ld65 Segment list (Size == End - Start + 1)."""
+    segments = {}
+    for line in dev_map_text.splitlines():
+        parts = line.split()
+        if len(parts) < 5:
+            continue
+        hex_fields = parts[1:5]
+        if not all(field and all(c in "0123456789ABCDEFabcdef" for c in field) for field in hex_fields):
+            continue
+        try:
+            start, end, size, _align = (int(field, 16) for field in hex_fields)
+        except ValueError:
+            continue
+        if size != end - start + 1:
+            continue
+        segments[parts[0]] = {"start": start, "end": end, "size": size}
+    return segments
+
+
 def resolve_plp_rts(data, code_at, dev_map_text):
     """File offset of the PLP; RTS pair that ends the slot $41 return path.
 
-    Plain layout: the pair sits inside the slot $41 body. Shared-epilogue diet
-    layout: the body ends with JMP abs to the sibling tail in slot $4F
-    (pla,pla = drop high word, ply, plp, rts); the JMP target is returned so the
-    PLP-as-PLA mutant still patches the executed PLP. Raises ValueError on any
-    other layout (fail-closed for the PLP mutant).
+    The slot $41 module bounds come from the linked dev.map (Modules list), so the epilogue is
+    identified at the module's exact local end: no blind byte scan runs, so an interior PLP; RTS
+    decoy (or bytes past the module end) can never satisfy it.
+
+    Plain layout: the module ends with the inline tail pla,pla,ply,plp,rts; the returned offset is
+    the inline PLP. Shared-epilogue (diet) layout: the module ends with JMP abs to the sibling tail
+    in slot $4F; the JMP target must equal the mul16s_epilogue export, hold the same five tail bytes
+    inside the OVERRIDES segment and the slot $4F module, and the returned offset is the shared PLP.
+    Anything else raises ValueError (fail-closed), so the PLP-as-PLA mutant always patches the
+    executed PLP.
     """
-    hit = data.find(b"\x28\x60", code_at, code_at + 120)
-    if hit >= 0:
-        return hit
-    sizes = re.findall(r"slot_41\.o:\s+OVERRIDES\s+Offs=\w+\s+Size=(\w+)", dev_map_text)
-    if not sizes:
-        raise ValueError("slot $41 body has no PLP; RTS and dev.map has no slot_41 size")
-    end = code_at + int(sizes[0], 16)
+    size = _dev_map_module_size(dev_map_text, "slot_41.o")
+    end = code_at + size
+    if code_at < 0 or end < len(EPILOGUE_TAIL) or end > len(data):
+        raise ValueError(f"slot $41 module end out of ROM (code_at {code_at:#x}, size {size:#x})")
+    exports = _dev_map_exports(dev_map_text)
+    if "api_slot_41" in exports and exports["api_slot_41"] - 0xE000 != code_at:
+        raise ValueError("slot $41 body address disagrees with the dev.map api_slot_41 export")
+    if bytes(data[end - len(EPILOGUE_TAIL):end]) == EPILOGUE_TAIL:
+        return end - 2  # plain layout: the inline PLP
     if data[end - 3] != 0x4C:
-        raise ValueError("slot $41 body has no PLP; RTS and no terminal shared-epilogue JMP")
+        raise ValueError("slot $41 body ends with neither the inline tail nor a shared-epilogue JMP")
     target = data[end - 2] | (data[end - 1] << 8)
-    tgt_off = target - 0xE000
-    plp_at = data.find(b"\x28\x60", tgt_off, tgt_off + 8) if 0 <= tgt_off < len(data) else -1
-    if plp_at < 0:
-        raise ValueError("slot $41 shared-epilogue JMP does not land on PLP; RTS")
-    return plp_at
+    if "mul16s_epilogue" not in exports:
+        raise ValueError("slot $41 ends with a shared-epilogue JMP but dev.map has no mul16s_epilogue export")
+    if target != exports["mul16s_epilogue"]:
+        raise ValueError(f"slot $41 shared-epilogue JMP targets ${target:04X}, not the mul16s_epilogue export "
+                         f"${exports['mul16s_epilogue']:04X}")
+    segments = _dev_map_segments(dev_map_text)
+    if "OVERRIDES" not in segments or not segments["OVERRIDES"]["start"] <= target <= segments["OVERRIDES"]["end"]:
+        raise ValueError(f"shared-epilogue target ${target:04X} is outside the dev.map OVERRIDES segment")
+    if "api_slot_4F" not in exports:
+        raise ValueError("shared-epilogue target cannot be validated: dev.map has no api_slot_4F export")
+    size_4f = _dev_map_module_size(dev_map_text, "slot_4F.o")
+    if not exports["api_slot_4F"] <= target < exports["api_slot_4F"] + size_4f:
+        raise ValueError(f"shared-epilogue target ${target:04X} is outside the slot $4F module")
+    tail_off = target - 0xE000
+    if not 0 <= tail_off <= len(data) - len(EPILOGUE_TAIL):
+        raise ValueError(f"shared-epilogue target ${target:04X} is outside the ROM image")
+    if bytes(data[tail_off:tail_off + len(EPILOGUE_TAIL)]) != EPILOGUE_TAIL:
+        raise ValueError(f"shared-epilogue target ${target:04X} does not hold pla,pla,ply,plp,rts")
+    return tail_off + 3  # the shared PLP inside the sibling tail
 
 
 def main():
