@@ -1,0 +1,173 @@
+"""DEV ROM capacity floor: bank0 budget, fixed areas, and the $E800 probe-overlay floor.
+
+Host-only, cc65-gated (it links the real DEV ROM). No emulator, no ./rom media,
+no System Card compatibility claim. This is a diagnostic-layout budget check only:
+the 8 KiB bank0 window ($E000-$FFFF) hosts the API table, fallback stubs, linked
+overrides, BOOT and VECTORS, while file $0800-$1000 (CPU $E800-$EFFF) is reserved
+for the diagnostic probe overlay (tools/diagnostics.py). Anything linked at or
+above $E800 would be silently discarded by the overlay copy, and any growth that
+reaches the fixed BOOT/VECTORS areas collides at link time.
+
+What this pins (all from the linked dev.map Segment list, parsed with the
+existing tools/integration map machinery, cross-checked against ROM bytes):
+  fixed starts  APITABLE $E000, FALLBACK $E100, BOOT $F000, VECTORS $FFF6
+                (src/bank0.cfg; a moved fixed area must update this test);
+  dynamic rule  OVERRIDES starts immediately after FALLBACK (no hidden
+                alignment gap) and ends strictly below $E800;
+  total size    image is exactly 256 KiB, banks 1..31 are padding;
+  consumer      the probe builder accepts the real ROM and refuses intruders.
+
+Blind spot this closes: build() + verify_dev_rom() accept an $E800-intruding
+image (ld65 places free-range OVERRIDES bytes into the overlay gap without an
+error, and the structural verifier allows code anywhere below $FFF6). The two
+synthetic fixtures below prove the floor trips on growth the old gates accept;
+they are generated in a temporary directory and never merged as production code.
+"""
+import importlib.util
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+
+from build_rom import BANK_BYTES, IMAGE_BYTES, build, verify_dev_rom  # noqa: E402
+from diagnostics import OVERLAY_FILE_START, OVERLAY_START, build_probe_images  # noqa: E402
+from environment import requires_cc65  # noqa: E402
+
+APITABLE_START = 0xE000  # src/bank0.cfg: fixed table window
+FALLBACK_START = 0xE100  # src/bank0.cfg: fixed stub window
+BOOT_START = 0xF000  # src/bank0.cfg: fixed reset-code window
+VECTORS_START = 0xFFF6  # src/bank0.cfg: fixed vector window
+FLOOR = OVERLAY_START  # first reserved probe-overlay address ($E800)
+
+
+def _load_map_parser():
+    """Reuse the existing ld65 Segment-list parser (do not reinvent it)."""
+    path = ROOT / "tests" / "integration" / "geargrafx_dev_mul16s.py"
+    spec = importlib.util.spec_from_file_location("dev_capacity_floor_map_mod", path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod.parse_dev_map_segments
+
+
+parse_dev_map_segments = _load_map_parser()
+
+
+def check_capacity_floor(rom, segments):
+    """Raise ValueError when the linked bank0 layout violates the capacity floor."""
+    for name in ("APITABLE", "FALLBACK", "OVERRIDES", "BOOT", "VECTORS"):
+        if name not in segments:
+            raise ValueError(f"dev.map Segment list is missing {name}")
+    starts = {name: segments[name]["start"] for name in segments}
+    ends = {name: segments[name]["end"] for name in segments}
+    if starts["APITABLE"] != APITABLE_START:
+        raise ValueError(f'APITABLE moved to ${starts["APITABLE"]:04X}: fixed area must stay at $E000')
+    if starts["FALLBACK"] != FALLBACK_START:
+        raise ValueError(f'FALLBACK moved to ${starts["FALLBACK"]:04X}: fixed area must stay at $E100')
+    if starts["BOOT"] != BOOT_START:
+        raise ValueError(f'BOOT moved to ${starts["BOOT"]:04X}: fixed area must stay at $F000')
+    if starts["VECTORS"] != VECTORS_START:
+        raise ValueError(f'VECTORS moved to ${starts["VECTORS"]:04X}: fixed area must stay at $FFF6')
+    if starts["OVERRIDES"] != ends["FALLBACK"] + 1:
+        raise ValueError(f'OVERRIDES starts at ${starts["OVERRIDES"]:04X}, not immediately after '
+                         f'FALLBACK end ${ends["FALLBACK"]:04X}: hidden alignment/padding gap')
+    if ends["OVERRIDES"] >= FLOOR:
+        raise ValueError(f'OVERRIDES ends at ${ends["OVERRIDES"]:04X}: '
+                         f'intrudes into the reserved ${FLOOR:04X}-$EFFF probe overlay')
+    ordered = ["APITABLE", "FALLBACK", "OVERRIDES", "BOOT", "VECTORS"]
+    for first, second in zip(ordered, ordered[1:]):
+        if not ends[first] < starts[second]:
+            raise ValueError(f"{first} ${ends[first]:04X} overlaps {second} ${starts[second]:04X}")
+    if len(rom) != IMAGE_BYTES:
+        raise ValueError(f"DEV ROM must contain exactly 32 8 KiB banks, got {len(rom)} bytes")
+    if rom[BANK_BYTES:] != b"\xff" * (IMAGE_BYTES - BANK_BYTES):
+        raise ValueError("DEV ROM banks 1..31 must be padding")
+    if rom[OVERLAY_FILE_START:0x1000] != b"\xff" * (0x1000 - OVERLAY_FILE_START):
+        raise ValueError(f"linked bytes in the ${FLOOR:04X}-$EFFF probe overlay window")
+    return ends["OVERRIDES"]
+
+
+@requires_cc65
+class DevCapacityFloorTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.folder = Path(cls.tmp.name)
+        out = cls.folder / "real"
+        cls.rom = build(out, root=ROOT).read_bytes()
+        cls.segments = parse_dev_map_segments((out / "dev.map").read_text())
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_total_rom_size_and_padding(self):
+        self.assertEqual(len(self.rom), IMAGE_BYTES)
+        self.assertEqual(self.rom[BANK_BYTES:], b"\xff" * (IMAGE_BYTES - BANK_BYTES))
+
+    def test_fixed_areas_and_overrides_floor_from_dev_map(self):
+        end = check_capacity_floor(self.rom, self.segments)
+        self.assertLess(end, FLOOR)
+        verify_dev_rom(self.rom, root=ROOT)
+
+    def test_probe_overlay_window_stays_padding_and_consumable(self):
+        self.assertEqual(self.rom[OVERLAY_FILE_START:0x1000], b"\xff" * 0x800)
+        build_probe_images(self.rom, self.folder / "real-probe", root=ROOT)
+
+    def _synthetic_root(self, name, body=None, align=False):
+        """Temp-only over-floor fixture root: never merged as production code."""
+        root = self.folder / name
+        shutil.copytree(ROOT / "src", root / "src", dirs_exist_ok=True)
+        if align:
+            cfg = root / "src" / "bank0.cfg"
+            text = cfg.read_text(encoding="utf-8")
+            marker = 'OVERRIDES: load = ROM0, type = ro, optional = yes;'
+            self.assertIn(marker, text)
+            cfg.write_text(text.replace(marker, marker[:-1] + ", align = $100;"), encoding="utf-8")
+        if body is not None:
+            (root / "src" / "overrides" / "slot_03.s").write_text(
+                '.setcpu "huc6280"\n.segment "OVERRIDES"\n.export api_slot_03\napi_slot_03:\n' + body,
+                encoding="utf-8")
+        return root
+
+    def test_overfloor_growth_fixture_trips_the_floor(self):
+        """RED proof: ~33 valid bytes of growth cross the $E800 floor.
+
+        The intruding image still links and passes the structural verifier, so
+        only this floor (map end + overlay bytes + probe refusal) goes red.
+        """
+        root = self._synthetic_root("growth-root", body=" nop\n" * 32 + " rts\n")
+        out = self.folder / "growth-out"
+        rom = build(out, root=root).read_bytes()
+        verify_dev_rom(rom, root=root)  # old gates stay green: the documented blind spot
+        segments = parse_dev_map_segments((out / "dev.map").read_text())
+        self.assertGreaterEqual(segments["OVERRIDES"]["end"], FLOOR)
+        with self.assertRaisesRegex(ValueError, "probe overlay"):
+            check_capacity_floor(rom, segments)
+        with self.assertRaisesRegex(ValueError, "probe overlay"):
+            build_probe_images(rom, self.folder / "growth-probe", root=root)
+
+    def test_alignment_shift_fixture_trips_the_floor(self):
+        """RED proof: a segment align requirement shifts OVERRIDES over the floor.
+
+        No source byte is added; ld65 pads the start forward and the end crosses
+        $E800 while the build and the structural verifier stay green.
+        """
+        root = self._synthetic_root("align-root", align=True)
+        out = self.folder / "align-out"
+        rom = build(out, root=root).read_bytes()
+        verify_dev_rom(rom, root=root)  # old gates stay green: the documented blind spot
+        segments = parse_dev_map_segments((out / "dev.map").read_text())
+        self.assertNotEqual(segments["OVERRIDES"]["start"], segments["FALLBACK"]["end"] + 1)
+        with self.assertRaisesRegex(ValueError, "probe overlay|immediately after"):
+            check_capacity_floor(rom, segments)
+        with self.assertRaisesRegex(ValueError, "probe overlay"):
+            build_probe_images(rom, self.folder / "align-probe", root=root)
+
+
+if __name__ == "__main__":
+    unittest.main()
