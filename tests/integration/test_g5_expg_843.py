@@ -77,16 +77,25 @@ CR_TAIL = bytes((
 
 # Full-ExpG image SHA256 pin (Issue #843 commonized build; any BOOT drift
 # changes this hash). Measured from the deterministic debug build.
-# Wave-13 H class-G diet re-pin (slot_3C/3D fall-through + slot_3F dead-A
-# RMW, DEV ROM -18B): byte-diff evidence (base 16d3b5b vs worktree ExpG
-# images, pinned cc65): 1216 diff bytes, all in embedded bank0 file range
-# 0xB8-0x7FD (11 APITABLE lo-operands for slots $3D-$4F + diet-site
-# rewrites + link shift); redirect windows, BOOT/VECTORS and the
-# remaining 248 KiB bitwise identical. Rebuilt at clean HEAD 550bc24 with
+# Merge re-pin (origin/main C+D diets + w13-h H diet, all present in this
+# tree; DEV ROM OVERRIDES -61B: slot_42/43 tail-share -39B, slot_44
+# trial-select fold -4B, slot_3C/3D fall-through -6B, slot_3F dead-A RMW
+# -12B): byte-diff evidence (merged vs base 16d3b5b ExpG images, pinned
+# cc65 71746c8): 1248 diff bytes, all in embedded bank0 file range
+# 0xB8-0x7FD (APITABLE lo-operands + diet sites + cumulative link shift);
+# merged-vs-main isolates the H sites (same run starts as H-tip-vs-base),
+# merged-vs-HEAD isolates the C+D sites (same runs as main-vs-base,
+# shifted -18 downstream); redirect windows, BOOT/VECTORS and the
+# remaining bytes bitwise identical. Rebuilt in the merged worktree with
 # pinned cc65 71746c8; independent rebuild cross-checked vs test-reported
-# actual; base-tree rebuild reproduces the old pin below.
-# Old pin (pre-diet): 5310139318c714357278701d920e59b8d4373f433033ad276b7cf3d50a84d605.
-EXPG_IMAGE_SHA256 = "d83d29623f054a20631628a67e6b1128321a478cf51c90c560f2ee88a5ca3918"
+# actual; base/HEAD/main-tree rebuilds reproduce the pins below.
+# Old pins: pre-diet 5310139318c714357278701d920e59b8d4373f433033ad276b7cf3d50a84d605;
+# H tip 79c3a3.../e977ae.../d83d29...; main 6dd24d.../1b540d.../107e1c....
+# DEV-module evidence (dev.map Modules list): slot_42.o 0x122 == main,
+# slot_44.o 0x80 == main, slot_3C.o 0x20 / slot_3D.o 0x25 / slot_3F.o 0x2A
+# == H tip, all other modules byte-identical across merged tree and both
+# parents. OVERRIDES start $E23D, end $E7C0, size 0x584 (1412, measured).
+EXPG_IMAGE_SHA256 = "ea88482a0caeb3e81a5d3701fdebd0b76e527aefc050d1c823df645497fdd2b9"
 
 # Payload CODE ($3000): seeds the $2502/$2503 shadow, snapshots the $20F3 /
 # $20F7 mirrors pre-chain, calls the 8 ExpG slots through the real table

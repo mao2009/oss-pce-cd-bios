@@ -59,6 +59,8 @@ Both local, anonymized observations reached INFO/BODY loading and IPLJMP, with m
 
 [Sanitized evidence and limits](docs/g5-commercial-reobservation-2026-11-18.md) · [Issue #802](https://github.com/mao2009/oss-pce-cd-bios/issues/802) · [API Issue #84](https://github.com/mao2009/oss-pce-cd-bios/issues/84)
 
+Post-`$4A` progress under a fabricated RTS is SIMULATED only; see [G5 evidence addendum](docs/g5-evidence-2026-11-18.md).
+
 ## Architecture
 
 ![Experimental boot flow and evidence boundaries](assets/readme/architecture.svg)

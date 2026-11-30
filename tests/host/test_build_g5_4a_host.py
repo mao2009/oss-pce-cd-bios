@@ -77,10 +77,12 @@ class BuildMemopen4AHostTests(unittest.TestCase):
         # sel=0x109, track=2, mode=debug, defines=["-D", "IPL_PUBLIC"],
         # cd_read="commercial" (default), variant="byteid-stub" for both.
         # Old SHA256 (256KiB): 3d7e14093de3b10eb8c73bafa2dd3946b12ebeec9dfc0dd5ae0d164d0b657034.
-        # New stub SHA256 must match (diff 0 bytes); experimental wiring is
-        # covered separately and is NOT byte-identical by design.
-        # (Wave-13 H: the pre-diet baseline above is history; the live pin
-        # below was re-based for the class-G nonarith diet, DEV ROM -18B.)
+        # Merge diets (C+D + H, all in this tree): stub pin is now
+        # 09fe005718baffb688d818068087b7b74c5db29da590595cb0f3159c04a3f207,
+        # with the delta byte-diff evidenced as diet-region + link-shift
+        # fixups only (merged-vs-base 1248 bytes in 0xB8-0x7FD; merged-vs-main
+        # isolates the H sites, merged-vs-HEAD the C+D sites); experimental
+        # wiring is covered separately and is NOT byte-identical by design.
         import sys
         import tempfile
         import hashlib
@@ -93,11 +95,13 @@ class BuildMemopen4AHostTests(unittest.TestCase):
             data = rom.read_bytes()
             self.assertEqual(len(data), 262144)
             self.assertNotIn("ex_memopen_entry", syms)
-            # Wave-13 H class-G diet re-pin: DEV ROM -18B moved every image
-            # embedding it (link-shift fixups only, byte-diff evidenced).
-            # Rebuilt at clean HEAD 550bc24 with pinned cc65 71746c8;
-            # cross-checked independent rebuild vs test-reported actuals.
-            pinned = "e977ae1eedd8dd47a62b28e8ea5615029cdf3c5ac116cabfac4e09263f06c268"
+            # Merge re-pin (C+D + H diets, all in this tree; DEV ROM
+            # OVERRIDES -61B). Rebuilt in the merged worktree with pinned
+            # cc65 71746c8; module evidence: slot_42.o 0x122 == main,
+            # slot_44.o 0x80 == main, slot_3C.o 0x20 / slot_3D.o 0x25 /
+            # slot_3F.o 0x2A == H tip; byte-diff merged-vs-base 1248 bytes
+            # in 0xB8-0x7FD only. Deterministic (independent rebuild checked).
+            pinned = "09fe005718baffb688d818068087b7b74c5db29da590595cb0f3159c04a3f207"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline fa694281")
 

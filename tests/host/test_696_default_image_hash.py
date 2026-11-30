@@ -8,11 +8,29 @@ below, so a silent change to the default build fails closed.
 
 Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
 - origin commit: 0f7a3257c4ee20c67400cc287438d225248d19e1 (origin/main, 2026-11-18)
-  for the original pin; re-based at clean HEAD 550bc24
-  (agent/w13-h-nonarith-diet, Wave-13 H class-G diet triage) for the
-  current pin. Test-constant edits after 550bc24 do not affect ROM
-  bytes, so the re-based value below is stable across the pin commit
-  itself.
+  for the original pin b70aa19e9...; re-based for each diet generation below.
+- diet generation H (agent/w13-h-nonarith-diet): slot_3C/3D entry
+  fall-through (-6B) + slot_3F dead-A single-RMW rewrites (-12B), DEV ROM
+  OVERRIDES -18B -> 79c3a33c9b1ec188348717764fb25ccbd43b6246b73ff1e4bd59484897345e72
+  (byte-diff vs base: 1216 bytes, all in embedded bank0 file range
+  0xB8-0x7FD: 11 APITABLE lo-operand fixups + diet-site rewrites +
+  cumulative link shift; FALLBACK/BOOT/VECTORS and banks 1-31 identical).
+- diet generation C+D (origin/main #931): slot_42/43 tail-share -39B +
+  slot_44 trial-select fold -4B -> 6dd24d1097e42c3005ca759555a2f05101ebd92add1062a79d2b447c4caaca2c
+  (byte-diff vs base: 681 bytes, diet region + link-shift fixups only).
+- combined pin (this merge of origin/main + agent/w13-h-nonarith-diet):
+  all three diets are present in the merged tree, so the pin below matches
+  neither parent (H-tip 79c3a3... covers only the H diet; main 6dd24d...
+  covers only C+D). Merged-tree module evidence (dev.map Modules list):
+  slot_42.o 0x122 (290B) == main (-39B tail diet), slot_44.o 0x80 (128B)
+  == main (-4B fold), slot_3C.o 0x20 / slot_3D.o 0x25 / slot_3F.o 0x2A ==
+  H tip (-3/-3/-12B), all other modules byte-identical across merged tree
+  and both parents. OVERRIDES start $E23D, end $E7C0, size 0x584 (1412,
+  measured: base 0x5C1 - 61). Byte-diff merged-vs-base: 1248 bytes, all
+  in embedded bank0 file range 0xB8-0x7FD (max 0x7FD; FALLBACK/BOOT/
+  VECTORS and banks 1-31 bitwise identical); merged-vs-main isolates the
+  H sites (same run starts as H-tip-vs-base), merged-vs-HEAD isolates the
+  C+D sites (same runs as main-vs-base, shifted -18 downstream).
 - procedure: `make setup`, then `python3 tools/build_rom.py --mode debug`,
   then `build_ipl_loader_bios(original, out, sel=0x0109, mode="debug",
   variant="main", defines=())` with no extra defines (the default DEV build).
@@ -20,19 +38,12 @@ Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
   tests/integration/geargrafx_ipl_loader.py (no commercial media, no BIOS bytes).
 - pinned cc65 revision 71746c829e77f74c2b601a7d16821170c2610df3
   (tools/dependencies.json); the builder refuses any other toolchain.
-- observed value (original pin): b70aa19e922cd111666a8aac08990eaf7605f3ae56bdfe86dd9b7abaabae0c53
-  (reproduced by repeated rebuilds from the clean checkout, including fresh
-  temporary directories; deterministic).
-- re-based value (Wave-13 H class-G nonarith diet: slot_3C/3D entry
-  fall-through (-6B) + slot_3F dead-A single-RMW rewrites (-12B), DEV ROM
-  -18B; byte-diff evidence: 1216 diff bytes all in embedded bank0 file
-  range 0xB8-0x7FD — 11 APITABLE lo-operand fixups (slots $3D-$4F, -3/-6/
-  -18 link-shift deltas), the diet-site rewrites, and the cumulative
-  link shift; FALLBACK/BOOT/VECTORS and banks 1-31 bitwise identical):
-  79c3a33c9b1ec188348717764fb25ccbd43b6246b73ff1e4bd59484897345e72
-  (rebuilt at clean HEAD 550bc24 with the pinned cc65 71746c8 toolchain;
-  independent rebuild cross-checked against test-reported actuals;
-  deterministic; base-tree (16d3b5b) rebuilds reproduce the original pin).
+- observed value (combined diets H+C+D, merged tree):
+  a67deebe13b0da48aa4dfb9605c5ec23b5bed28a7147c11de0641760b7967e8f
+  (rebuilt in the merged worktree with the pinned cc65 71746c8 toolchain,
+  including fresh temporary directories; deterministic, independent rebuild
+  cross-checked. Base/HEAD/main-tree rebuilds reproduce b70aa19e9... /
+  79c3a33c... / 6dd24d10... respectively; see byte-diff map above).
 
 Scope notes:
 - The pinned value covers the full 256 KiB image, i.e. the DEV API table plus
@@ -67,7 +78,7 @@ MODE = "debug"
 VARIANT = "main"
 
 EXPECTED_DEFAULT_SHA256 = (
-    "79c3a33c9b1ec188348717764fb25ccbd43b6246b73ff1e4bd59484897345e72"
+    "a67deebe13b0da48aa4dfb9605c5ec23b5bed28a7147c11de0641760b7967e8f"
 )
 
 REBASELINE_HINT = (

@@ -96,10 +96,13 @@ class BuildSatclr36HostTests(unittest.TestCase):
             data = rom.read_bytes()
             self.assertEqual(len(data), 262144)
             self.assertNotIn("ex_satclr_entry", syms)
-            # Wave-13 H class-G diet re-pin (DEV ROM -18B; link-shift fixups
-            # only, byte-diff evidenced; rebuilt at clean HEAD 550bc24 with
-            # pinned cc65 71746c8, cross-checked vs actuals).
-            pinned = "e977ae1eedd8dd47a62b28e8ea5615029cdf3c5ac116cabfac4e09263f06c268"
+            # Merge re-pin (C+D + H diets, all in this tree; DEV ROM
+            # OVERRIDES -61B). Rebuilt in the merged worktree with pinned
+            # cc65 71746c8; module evidence: slot_42.o 0x122 == main,
+            # slot_44.o 0x80 == main, slot_3C.o 0x20 / slot_3D.o 0x25 /
+            # slot_3F.o 0x2A == H tip; byte-diff merged-vs-base 1248 bytes
+            # in 0xB8-0x7FD only. Deterministic (independent rebuild checked).
+            pinned = "09fe005718baffb688d818068087b7b74c5db29da590595cb0f3159c04a3f207"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline")
 
@@ -371,10 +374,8 @@ class BuildSatclr36HostTests(unittest.TestCase):
         self.assertEqual(len(names), 16)
         self.assertEqual(len(shas), 16)
         self.assertEqual(default_sha,
-                         # Wave-13 H class-G diet re-pin (DEV ROM -18B; link-shift
-                         # fixups only, byte-diff evidenced; rebuilt at clean HEAD
-                         # 550bc24 with pinned cc65 71746c8, cross-checked vs actuals).
-                         "e977ae1eedd8dd47a62b28e8ea5615029cdf3c5ac116cabfac4e09263f06c268",
+                         # Merge re-pin (C+D + H diets; see byteid pin above).
+                         "09fe005718baffb688d818068087b7b74c5db29da590595cb0f3159c04a3f207",
                          "all-stub default differs from pinned baseline")
 
     def test_redirect_operand_change_one_byte_match(self):
