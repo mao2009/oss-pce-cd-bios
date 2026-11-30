@@ -56,8 +56,15 @@ def parse_schedule(text, max_steps):
     Returns a list of (step, action) or None when the C++ returns false
     (caller exits rc 2 before any guest execution). Mirrors the C++
     exactly, including: "-" (or None) means no events; the empty string
-    fails closed (rc 2); the 512-char and 64-event ceilings; steps bound
-    1..max_steps; actions limited to 'p'/'r'.
+    fails closed (rc 2); the 512-char and 64-event ceilings; steps bound to
+    the EXECUTABLE range 0..max_steps-1 (step == max_steps never fires and
+    is rejected; step == 0 fires at the first loop top); actions limited to
+    lowercase 'p'/'r'; ASCII-decimal digits only (no sign, no whitespace,
+    no Unicode digits, no empty step); no leading/trailing/double commas;
+    overflow fail-closed (any numeric prefix >= max_steps rejects, plus a
+    10-digit ceiling). Duplicate/out-of-order contract: events fire in
+    loop-step order, not input order; same-step duplicates fire in input
+    order (no sorting, no dedup).
     """
     if text is None or text == "-":
         return []
@@ -68,21 +75,47 @@ def parse_schedule(text, max_steps):
     events = []
     parts = text.split(",")
     # The C++ rejects a trailing comma (after consuming the separator it
-    # lands on NUL and the while(*p) loop exits with `return false`), so
-    # an empty part — trailing or interior — fails closed below.
+    # lands on NUL and returns false), so an empty part -- trailing,
+    # leading, or interior -- fails closed below.
     for part in parts:
+        if len(part) == 0:
+            return None
         if len(part) < 2 or part[-1] not in ("p", "r"):
             return None
         digits = part[:-1]
-        if not digits.isdigit():
+        if len(digits) == 0:
+            return None
+        # Strict ASCII decimal: reject sign/whitespace/Unicode digits.
+        # str.isdigit() would accept Unicode digits; check '0'-'9' instead.
+        for ch in digits:
+            if not ("0" <= ch <= "9"):
+                return None
+        if len(digits) > 10:
             return None
         step = int(digits)
-        if step < 1 or step > max_steps:
+        # Executable range 0..max_steps-1 (C++ rejects any prefix >= max_steps).
+        if step < 0 or step >= max_steps:
             return None
         events.append((step, part[-1]))
         if len(events) > 64:
             return None
     return events
+
+
+def schedule_completion(events, fired_steps):
+    """Mirror of the probe's per-cycle issue tracking (R1-1).
+
+    events: parsed schedule list; fired_steps: steps the loop actually
+    reached (0..run_steps-1, or fewer on early-halt break). Returns
+    (issued, unissued, complete) with complete true iff every event fired.
+    TABLE completeness is independent: unissued events never invalidate
+    acquired TABLE aggregates.
+    """
+    fired = set(fired_steps)
+    # Same-step duplicates each count (input order preserved in the probe).
+    issued = sum(1 for (step, _) in events if step in fired)
+    unissued = len(events) - issued
+    return issued, unissued, (unissued == 0)
 
 
 class FusedTableDecisionTests(unittest.TestCase):
@@ -186,9 +219,10 @@ class ScheduleParseTests(unittest.TestCase):
         self.assertEqual(parse_schedule(None, 1000), [])
 
     def test_basic_press_release(self):
-        self.assertEqual(parse_schedule("10p,20r", 1000), [(10, "p"), (20, "r")])
+        self.assertEqual(parse_schedule("0p,2r", 1000), [(0, "p"), (2, "r")])
 
     def test_single_event(self):
+        self.assertEqual(parse_schedule("0p", 1000), [(0, "p")])
         self.assertEqual(parse_schedule("1p", 1000), [(1, "p")])
 
     def test_empty_string_rejected(self):
@@ -200,14 +234,25 @@ class ScheduleParseTests(unittest.TestCase):
         # C++ ground truth: after consuming the separator the parser lands
         # on NUL and returns false (rc 2; real-core F-06 0-byte log).
         self.assertIsNone(parse_schedule("1p,", 1000))
-        self.assertIsNone(parse_schedule("1p,3r,", 1000))
+        self.assertIsNone(parse_schedule("0p,2r,", 1000))
 
-    def test_step_zero_rejected(self):
-        self.assertIsNone(parse_schedule("0p", 1000))
+    def test_leading_and_double_comma_rejected(self):
+        self.assertIsNone(parse_schedule(",0p", 1000))
+        self.assertIsNone(parse_schedule("0p,,2r", 1000))
+        self.assertIsNone(parse_schedule(",", 1000))
+
+    def test_step_zero_accepted_executable(self):
+        # Step 0 fires at the first loop top (while(step<max_steps) from 0).
+        self.assertEqual(parse_schedule("0p", 10), [(0, "p")])
+        self.assertEqual(parse_schedule("0p,0r", 10), [(0, "p"), (0, "r")])
 
     def test_step_over_max_rejected(self):
         self.assertIsNone(parse_schedule("1001p", 1000))
-        self.assertIsNone(parse_schedule("11p", 10))
+        # R1-1: step == max_steps never fires (loop is step < max_steps),
+        # so the valid range equals the executable range 0..max_steps-1.
+        self.assertIsNone(parse_schedule("10p", 10))
+        self.assertIsNone(parse_schedule("1000p", 1000))
+        self.assertIsNone(parse_schedule("1p", 1))
 
     def test_bad_action_rejected(self):
         for bad in ("10x", "10", "p", "10p,20x", "10P"):
@@ -217,17 +262,67 @@ class ScheduleParseTests(unittest.TestCase):
     def test_non_numeric_rejected(self):
         self.assertIsNone(parse_schedule("absp", 1000))
 
+    def test_sign_whitespace_rejected(self):
+        # R1-2: strict ASCII decimal -- strtol leniency (sign/leading space)
+        # is rejected by both C++ and mirror.
+        for bad in ("+1p", "-1p", " 1p", "1p ", "1 p", "\t0p", "0p\n",
+                    " 0p,2r", "0p, 2r"):
+            with self.subTest(text=bad):
+                self.assertIsNone(parse_schedule(bad, 1000))
+
+    def test_unicode_digits_rejected(self):
+        # R1-2: Python isdigit() accepts Unicode digits; the strict mirror
+        # (and C++) accepts ASCII '0'-'9' only.
+        self.assertIsNone(parse_schedule("\u0661p", 1000))
+        self.assertIsNone(parse_schedule("\u00b2p", 1000))
+        self.assertIsNone(parse_schedule("\uff11p", 1000))
+
+    def test_overflow_fail_closed(self):
+        # R1-2: huge numerals fail closed (C++ rejects any prefix >= max).
+        self.assertIsNone(parse_schedule("99999999999999999999p", 1000))
+        self.assertIsNone(parse_schedule("12345678901p", 1000))
+        self.assertIsNone(parse_schedule("1000000000000p", 2000000000))
+
+    def test_duplicate_and_out_of_order_contract(self):
+        # R1-2: no sorting, no dedup -- duplicates preserved in input order,
+        # out-of-order steps preserved as written (probe fires in loop order).
+        self.assertEqual(parse_schedule("5p,5r", 10), [(5, "p"), (5, "r")])
+        self.assertEqual(parse_schedule("8p,2r", 10), [(8, "p"), (2, "r")])
+
     def test_over_64_events_rejected(self):
-        text = ",".join(f"{i + 1}p" for i in range(65))
+        text = ",".join(f"{i}p" for i in range(65))
         self.assertIsNone(parse_schedule(text, 1000))
-        ok = ",".join(f"{i + 1}p" for i in range(64))
+        ok = ",".join(f"{i}p" for i in range(64))
         self.assertEqual(len(parse_schedule(ok, 1000)), 64)
 
     def test_over_512_chars_rejected(self):
         self.assertIsNone(parse_schedule("1p," * 200, 1000000))
 
-    def test_boundary_step_max_accepted(self):
-        self.assertEqual(parse_schedule("1000p", 1000), [(1000, "p")])
+    def test_boundary_last_executable_step_accepted(self):
+        # Last executable step (max_steps-1) fires; max_steps itself rejects.
+        self.assertEqual(parse_schedule("999p", 1000), [(999, "p")])
+        self.assertEqual(parse_schedule("9p", 10), [(9, "p")])
+        self.assertEqual(parse_schedule("0p", 1), [(0, "p")])
+
+
+class ScheduleCompletionTests(unittest.TestCase):
+    """R1-1: issued-vs-unissued + schedule completion per cycle."""
+
+    def test_full_run_complete(self):
+        from tests.host.test_fused_run_table_probe import schedule_completion
+        issued, unissued, complete = schedule_completion([(0, "p"), (9, "r")], range(10))
+        self.assertEqual((issued, unissued, complete), (2, 0, True))
+
+    def test_early_halt_unissued(self):
+        from tests.host.test_fused_run_table_probe import schedule_completion
+        # Halt break at step 5 leaves the step-9 event unfired: TABLE stays
+        # complete but the RUN schedule does not count as completed.
+        issued, unissued, complete = schedule_completion([(0, "p"), (9, "r")], range(5))
+        self.assertEqual((issued, unissued, complete), (1, 1, False))
+
+    def test_empty_schedule_complete(self):
+        from tests.host.test_fused_run_table_probe import schedule_completion
+        self.assertEqual(schedule_completion([], range(10)), (0, 0, True))
 
 
 class FusedSourceContractTests(unittest.TestCase):
@@ -266,7 +361,7 @@ class FusedSourceContractTests(unittest.TestCase):
 
     def test_schedule_argv_finite_fail_closed(self):
         self.assertIn("if (argc != 6 && argc != 7 && argc != 8) return 2;", self.src)
-        self.assertIn("step < 1 || step > max_steps", self.src)
+        self.assertIn("acc >= (long long)max_steps", self.src)
         self.assertIn("events->size() > 64", self.src)
         self.assertIn("size() > 512", self.src)
         self.assertIn('if (!parse_schedule(schedarg, max_steps, &schedule)) return 2;', self.src)
@@ -288,13 +383,33 @@ class FusedSourceContractTests(unittest.TestCase):
         self.assertIn('\\"run_pressed\\":', self.src)
         # INPUT lines are structural: no hex dumps on the INPUT path.
         start = self.src.index('std::printf("INPUT')
-        block = self.src[start:start + 600]
+        end = self.src.index(";", start)
+        block = self.src[start:end]
         self.assertNotIn("%02x", block)
         self.assertNotIn('hex("', block)
 
     def test_per_cycle_input_init(self):
         # Released baseline re-applied inside run_once (both cycles), silent.
         self.assertEqual(self.src.count("core.KeyReleased(GG_CONTROLLER_1, GG_KEY_RUN);"), 2)
+
+    def test_arrival_before_input_order(self):
+        # R1-3: same-step TABLE aggregation must precede the INPUT line so
+        # output order matches arrival order (landed transition before input).
+        obs = self.src.index("observe_transition(step, prev_pc, pc, prev_sp, cur_sp);")
+        inp = self.src.index('std::printf("INPUT')
+        self.assertLess(obs, inp)
+        self.assertIn("Arrival-before-input", self.src)
+
+    def test_schedule_completion_tracked_independently(self):
+        # R1-1: per-cycle issued/unissued + schedule_complete on RUN,
+        # independent of table_complete (TABLE_SUMMARY carries no schedule).
+        self.assertIn("schedule_issued", self.src)
+        self.assertIn("schedule_unissued", self.src)
+        self.assertIn("schedule_complete", self.src)
+        table = self.src[self.src.index('std::printf("TABLE_SUMMARY'):]
+        table = table[:table.index('regs("RUN"')]
+        self.assertNotIn("schedule_issued", table)
+        self.assertNotIn("schedule_complete", table)
 
     def test_cold_warm_separation(self):
         self.assertIn("run_once(false);", self.src)

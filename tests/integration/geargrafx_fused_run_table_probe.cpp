@@ -8,10 +8,20 @@
 //
 // Schedule semantics (deliberately step-indexed, NOT frame-indexed): events
 // are applied at the top of the stepped-instruction loop when the loop step
-// counter equals the event step, via GeargrafxCore::KeyPressed/KeyReleased
+// counter equals the event step (executable range 0..max_steps-1; the loop
+// is while(step < max_steps) from step 0, so step == max_steps never fires
+// and is rejected at parse, as is any step >= max_steps; step == 0 fires at
+// the first loop top), via GeargrafxCore::KeyPressed/KeyReleased
 // (GG_CONTROLLER_1 + GG_KEY_RUN, the same public API the frame tracer and
 // run_input_guest use), followed by an IsKeyPressed readback on the same
-// INPUT line. A frame-indexed schedule mapping (VBlank boundaries observed
+// INPUT line. Arrival-before-input: the TABLE transition that landed at step
+// S is aggregated and (if detailed) emitted BEFORE the INPUT line of step S,
+// so output order matches arrival order and a same-step TABLE APICALL must
+// never be misread as caused by the later INPUT event (no causality claim).
+// Per-cycle schedule completion (schedule_issued/unissued/complete on RUN)
+// is tracked independently of TABLE completeness (table_complete): unissued
+// events from an early-halt break never invalidate acquired TABLE aggregates.
+// A frame-indexed schedule mapping (VBlank boundaries observed
 // while stepping) is explicitly NOT claimed here -- that mapping is residual
 // D1/D2/D4 work (stepped-vs-free VBlank/IRQ accounting). Do NOT reinterpret
 // step indices as frames. Cross-probe synthesis (this probe's step-indexed
@@ -157,18 +167,47 @@ static const unsigned kPayloadHi = 0xE000;     // exclusive
 struct InputEvent { long step; char action; };
 
 static bool parse_schedule(const char* text, long max_steps, std::vector<InputEvent>* events) {
+    // Strict ASCII-decimal grammar, fail-closed (rc 2 before any guest
+    // execution): "-" (or null) means no events; otherwise a comma-separated
+    // list of Np/Nr with N an ASCII-decimal step in the EXECUTABLE range
+    // 0..max_steps-1 (the loop below runs step = 0..max_steps-1, so step ==
+    // max_steps can never fire and is rejected; step == 0 fires at the first
+    // loop top). Each step: 1+ ASCII digits '0'-'9' only (no sign, no
+    // whitespace, no Unicode digits, no empty step), followed by exactly 'p'
+    // (press) or 'r' (release, lowercase only). No leading/trailing/double
+    // commas (each is an empty event -> reject). Ceilings: 512 chars total,
+    // 64 events. Overflow fail-closed: any numeric prefix already >=
+    // max_steps rejects (max_steps <= 2e9, so huge inputs fail fast without
+    // wraparound); a hard 10-digit ceiling guards pathological length.
+    // Duplicate/out-of-order contract (unchanged behavior, documented here):
+    // events fire in LOOP-step order (the while(step<max_steps) order), not
+    // input order -- "20p,10r" fires 10r at step 10 then 20p at step 20.
+    // Same-step duplicates fire in INPUT order ("5p,5r" presses then
+    // releases at step 5); no sorting, no dedup.
     if (text == nullptr || std::string(text) == "-") return true;
-    if (std::string(text).size() > 512) return false;
+    std::string whole(text);
+    if (whole.empty()) return false;
+    if (whole.size() > 512) return false;
     const char* p = text;
     while (*p) {
-        char* end = nullptr;
-        long step = std::strtol(p, &end, 10);
-        if (end == p || step < 1 || step > max_steps || (*end != 'p' && *end != 'r')) return false;
-        events->push_back({step, *end++});
+        long long acc = 0;
+        int ndigits = 0;
+        while (*p >= '0' && *p <= '9') {
+            acc = acc * 10 + (*p - '0');
+            ndigits++;
+            if (ndigits > 10) return false;
+            if (acc >= (long long)max_steps) return false;
+            p++;
+        }
+        if (ndigits == 0) return false;
+        long step = (long)acc;
+        if (*p != 'p' && *p != 'r') return false;
+        char action = *p++;
+        events->push_back({step, action});
         if (events->size() > 64) return false;
-        if (!*end) return true;
-        if (*end++ != ',') return false;
-        p = end;
+        if (!*p) return true;
+        if (*p++ != ',') return false;
+        if (!*p) return false;
     }
     return false;
 }
@@ -178,9 +217,10 @@ int main(int argc, char** argv) {
     // (synthetic|commercial). max_apicalls is an optional bounded DETAILED
     // APICALL capacity (default 8, allowed 1..64). schedule is an optional
     // finite step-indexed RUN schedule (default "-", no input events), e.g.
-    // "10p,20r": at loop-step 10 KeyPressed, at loop-step 20 KeyReleased
+    // "0p,2r": at loop-step 0 KeyPressed, at loop-step 2 KeyReleased
     // (GG_CONTROLLER_1 + GG_KEY_RUN via the public core API). At most 64
-    // events, each 1..max_steps. The same schedule runs in both the cold and
+    // events, each 0..max_steps-1 (executable range; step == max_steps never
+    // fires and is rejected). The same schedule runs in both the cold and
     // the warm cycle. With schedule "-" the TABLE/PHASE/RUN output matches
     // geargrafx_table_entry_probe.cpp for identical inputs (probe compat).
     if (argc != 6 && argc != 7 && argc != 8) return 2;
@@ -318,6 +358,14 @@ int main(int argc, char** argv) {
             table_counts[i] = table_jsr_counts[i] = table_jmp_counts[i] = table_confirmed_counts[i] = 0;
         unsigned long table_total = 0;
         unsigned long nontable_total = 0;
+        // Schedule issue tracking (R1-1): issued counts events actually fired
+        // this cycle; unissued = schedule.size() - issued (early-halt break
+        // leaves later-step events unfired). schedule_complete states every
+        // scheduled event fired this cycle. It is tracked INDEPENDENTLY of
+        // table_complete: unissued events alone never invalidate the acquired
+        // TABLE aggregates (table_complete stays observation_valid), but an
+        // incomplete schedule must not be read as a completed RUN condition.
+        long schedule_issued = 0;
         auto halt_name = [&](unsigned pc) -> const char* {
             for (const auto& name : halts)
                 if (pc == labels[name]) return name.c_str();
@@ -392,20 +440,15 @@ int main(int argc, char** argv) {
         while (step < max_steps) {
             unsigned pc = cpu->PC->GetValue();
             unsigned cur_sp = cpu->S->GetValue() & 0xFF;
-            // Fused input plane: finite step-indexed schedule applied through
-            // the pinned core's public controller API at VBlank-free step
-            // boundaries (the loop is instruction-stepped, so there are no
-            // frame boundaries here; step indices are NOT frames). Each event
-            // carries its controller readback on the same INPUT line, keyed on
-            // the same (cycle, step) timeline as TABLE/PHASE/RUN lines.
-            for (const auto& ev : schedule)
-                if (ev.step == step) {
-                    if (ev.action == 'p') core.KeyPressed(GG_CONTROLLER_1, GG_KEY_RUN);
-                    else core.KeyReleased(GG_CONTROLLER_1, GG_KEY_RUN);
-                    std::printf("INPUT {\"cycle\":\"%s\",\"step\":%ld,\"action\":\"%s\",\"run_pressed\":%s}\n",
-                                cycle, step, ev.action == 'p' ? "press" : "release",
-                                core.GetInput()->IsKeyPressed(GG_CONTROLLER_1, GG_KEY_RUN) ? "true" : "false");
-                }
+            // Arrival-before-input (R1-3): the TABLE watch below aggregates
+            // the transition that already LANDED at this step (executed by
+            // the previous iteration, or the cycle-entry state for step 0),
+            // and it is emitted BEFORE the INPUT line of this same step.
+            // Output order therefore matches arrival order: a same-step
+            // TABLE APICALL must never be misread as caused by the later
+            // INPUT event. Arrival attribution itself is unchanged (Gen3
+            // observe_transition args/order preserved; exact-once drain
+            // below untouched); INPUT still applies at the same (cycle,step).
             // TABLE watch: WRAM payload -> BIOS region, before executing entry.
             // The TABLE predicate is evaluated for EVERY transfer, independent
             // of the detailed-record cap, so late TABLE events are counted.
@@ -413,6 +456,23 @@ int main(int argc, char** argv) {
             // (or halt-break pending) transition is drained exactly once after
             // the loop, so every executed instruction counts exactly once.
             observe_transition(step, prev_pc, pc, prev_sp, cur_sp);
+            // Fused input plane: finite step-indexed schedule applied through
+            // the pinned core's public controller API at VBlank-free step
+            // boundaries (the loop is instruction-stepped, so there are no
+            // frame boundaries here; step indices are NOT frames). Each event
+            // carries its controller readback on the same INPUT line, keyed on
+            // the same (cycle, step) timeline as TABLE/PHASE/RUN lines.
+            // Duplicate same-step events fire in input order; out-of-order
+            // steps fire in loop-step order (see parse_schedule contract).
+            for (const auto& ev : schedule)
+                if (ev.step == step) {
+                    if (ev.action == 'p') core.KeyPressed(GG_CONTROLLER_1, GG_KEY_RUN);
+                    else core.KeyReleased(GG_CONTROLLER_1, GG_KEY_RUN);
+                    schedule_issued++;
+                    std::printf("INPUT {\"cycle\":\"%s\",\"step\":%ld,\"action\":\"%s\",\"run_pressed\":%s}\n",
+                                cycle, step, ev.action == 'p' ? "press" : "release",
+                                core.GetInput()->IsKeyPressed(GG_CONTROLLER_1, GG_KEY_RUN) ? "true" : "false");
+                }
             for (const auto& item : labels)
                 if (pc == item.second && !seen.count(item.first)) {
                     seen.insert(item.first);
@@ -484,11 +544,21 @@ int main(int argc, char** argv) {
         for (unsigned i = 0; i < kNumSlots; i++) std::printf("%s%lu", i ? "," : "", table_confirmed_counts[i]);
         std::printf("]}\n");
         regs("RUN", reason.c_str(), step);
+        // Schedule completion (R1-1, per cycle, independent of TABLE):
+        // schedule_complete is true iff every scheduled event fired this
+        // cycle (issued == schedule.size()). Early-halt break leaves later
+        // events unfired (unissued > 0, complete false) while the acquired
+        // TABLE aggregates stay complete (table_complete unaffected).
+        long schedule_unissued = (long)schedule.size() - schedule_issued;
+        bool schedule_complete = (schedule_unissued == 0);
         std::printf(",\"reason\":\"%s\",\"halt_confirmed\":%s,\"halted_after_step\":%ld,\"halt_confirmation_steps\":%ld,\"halt_confirmation_required\":%ld,\"apicall_truncated\":%s,\"apicall_dropped\":%ld,"
-                    "\"detector_valid_over_full_range\":%s,\"table_complete\":%s,\"table_total\":%lu,\"nontable_total\":%lu",
+                    "\"detector_valid_over_full_range\":%s,\"table_complete\":%s,\"table_total\":%lu,\"nontable_total\":%lu,"
+                    "\"schedule_events\":%u,\"schedule_issued\":%ld,\"schedule_unissued\":%ld,\"schedule_complete\":%s",
                     reason.c_str(), halt_confirmed ? "true" : "false", arrival, confirmed_steps, kHaltConfirmSteps, api_truncated ? "true" : "false", api_dropped,
                     observation_valid ? "true" : "false", observation_valid ? "true" : "false",
-                    table_total, nontable_total);
+                    table_total, nontable_total,
+                    (unsigned)schedule.size(), schedule_issued, schedule_unissued,
+                    schedule_complete ? "true" : "false");
         if (!commercial) { hex("result_hex", kResultOffset, 32); hex("buffer_hex", kBufferOffset, kBufferBytes); }
         std::printf("}\n");
     };
