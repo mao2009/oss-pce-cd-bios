@@ -25,7 +25,9 @@ Tracer／GUI の既測は対照として引用し、本書の fused 数値と合
   ディレクトリ read-only、CUE明示ソート index、有限スケジュール、cold/warm、
   ローカル限定ログ。本書の M2／N2／O2 各席はこの許可を read-only で行使した
   （各1 finite pilot＋lstat 対。媒体 contact 最小化。延長なし）。
-  Wave10 §19 は安全制約であり、無条件の商用媒体アクセス許可ではない。
+  Wave10 §19 は安全制約であり、無条件の商用媒体アクセス許可ではない。実測許可原記録は
+  独立確認できていない（permission not independently confirmed）。過去の実行記録は
+  存在するが、遡及的な新規許可付与は行わず、無許可実行だったとの断定も行わない。
   本書の限定観測 readiness：適用した限定条件は有限 budget（M2 1M／N2 79835 steps／
   O2 1.5M）・commercial fail-closed・guest 非改変・媒体 read-only・per-cycle 集計
   分離・延長なし。未確認機能は event-time CD onset・TABLE arrival・HANDOFF であり、
@@ -64,17 +66,20 @@ Tracer／GUI の既測は対照として引用し、本書の fused 数値と合
 
 | 席 | index | 予算 | schedule | cold＋warm | TABLE verdict/cycle |
 |---|---|---|---|---|---|
-| M2 control | 0 | 1M | no-input（`-`） | native 両 cycle | ZERO_OBSERVED ×2（0／nontable 51） |
-| N2 late | 1 | 79835 steps | frame-domain `6p,8r`（未発火） | native 両 cycle | ZERO_OBSERVED ×2（0／nontable 19） |
-| O2 ready | 2 | 1.5M | frame-domain `40p,42r`（完了） | native 両 cycle | ZERO_OBSERVED ×2（0／nontable 62） |
+| M2 control | 0 | 1M | no-input（`-`） | native 両 cycle | TABLE total 0（0／nontable 51）。producer-reported valid＋complete。最終verdict provisional（§15 U-5） |
+| N2 late | 1 | 79835 steps | frame-domain `6p,8r`（未発火） | native 両 cycle | TABLE total 0（0／nontable 19）。producer-reported valid＋complete。最終verdict provisional（§15 U-5） |
+| O2 ready | 2 | 1.5M | frame-domain `40p,42r`（完了） | native 両 cycle | TABLE total 0（0／nontable 62）。producer-reported valid＋complete。最終verdict provisional（§15 U-5） |
 
 対照引用（本書で再実行せず。数値の合算・クロス合成を禁ずる）：
 
 - Step-fused 先行（Wave7 G＋Wave9 G／H、index 0／1／2、no-input＋0p pilot、
-  1M／2M／10M）：全 cycle valid＋complete で TABLE 0（§6 既測ゼロ）。
-- Gen3 no-input matrix（20M／80M／160M 全 index＋320M 全 index＋640M index 0）：
-  完了 cycle は全て valid＋complete で TABLE 0（15 runs×cold/warm＝30 cycles FINAL。
-  #914 マージ済み。#921 §11／FU-4 確定値を継承）。TABLE-under-RUN at Gen3 depths は
+  1M／2M／10M）：全 cycle producer-reported valid＋complete で TABLE total 0
+  （§6 既測ゼロ。最終verdict provisional。§15 U-5）。
+- Gen3 no-input matrix（20M／80M／160M 全 index＋320M 全 index＋640M 全 index
+  ＝M0 Wave5＋M1 Wave6-F＋M2 Wave6-G）：完了 cycle は全て producer-reported
+  valid＋complete で TABLE total 0（15 runs×cold/warm＝30 cycles FINAL。
+  #914 マージ済み。#921 §11／FU-4 確定値を継承。最終観測verdict は provisional：
+  J2-10影響未確定。§15 U-5）。TABLE-under-RUN at Gen3 depths は
   UNOBSERVED（matrix は no-input のみ。no-input complete とは別 matrix）。
 - Frame tracer（Wave9 I R1–R11：f12／f20 hold-3、cold/warm、30f／60f／150f／300f、
   onset press＋1、f299 hint）：CD-start の event-time exact-SCSI 面のみ。
@@ -82,8 +87,8 @@ Tracer／GUI の既測は対照として引用し、本書の fused 数値と合
 - GUI（Wave9 L-gui：cold、1 RUN press、3 screens）：構造 screen class のみ（§9）。
   Wave10 U-gui／V-guiaudit は本書時点で空（新規 GUI 証拠なし）。
 - H-corresp 43/43（frame-aware 対応。warm＋1 caveat 付き）＋J-fixture mandatory
-  10/10 GREEN＋拡張 J2 12/13（J2-10 RED を FAIL として維持。by-construction halt
-  finding。unissued half は J2-05／J2-11＋H2-08／10 で独立 GREEN（§15 U-5）。
+  10/10 GREEN＋拡張 J2 12/13（J2-10 RED を FAIL として維持。exact cause UNKNOWN の
+  seat-local 報告。unissued half は J2-05／J2-11＋H2-08／10 で独立 GREEN（§15 U-5）。
   J2-10 の exact contract・期待値・実測値は seat-local L-review 証拠であり in-repo
   ではない（証拠 gap として記録。§15 FU-2）。halt-label 契約に依存する genuine
   budget-exit 解釈は provisional／UNKNOWN）：機構証拠（§16）。
@@ -152,14 +157,16 @@ Cross-run 行は対照・参考（n=1／cell）に留め、transfer／title／�
 
 判定規則（β・fused probe のみ）：
 `detector_valid_over_full_range && table_complete-lossless && table_total==0`
-→ 当該 cycle の executed window につき ZERO_OBSERVED。
-valid＋complete のゼロ TABLE は有効な結果であり、非結果ではない。
+→ 当該 cycle の executed window につき ZERO_OBSERVED（provisional）。
+valid＋complete は producer-reported flags であり、生の集計値（total 0）は保持する。
+最終観測verdict の確定には J2-10 影響の確定を要する（§15 U-5）。
+producer-reported valid＋complete のゼロ TABLE は有効な記録であり、非結果ではない。
 
 | 席 | cold TABLE | warm TABLE | valid／complete | verdict |
 |---|---|---|---|---|
-| M2 | total 0（nontable 51） | total 0（nontable 51） | true／true 両 cycle | ZERO_OBSERVED ×2 |
-| N2 | total 0（nontable 19） | total 0（nontable 19） | true／true 両 cycle | ZERO_OBSERVED ×2 |
-| O2 | total 0（nontable 62） | total 0（nontable 62） | true／true 両 cycle | ZERO_OBSERVED ×2 |
+| M2 | total 0（nontable 51） | total 0（nontable 51） | true／true 両 cycle（producer-reported） | provisional（§15 U-5） |
+| N2 | total 0（nontable 19） | total 0（nontable 19） | true／true 両 cycle（producer-reported） | provisional（§15 U-5） |
+| O2 | total 0（nontable 62） | total 0（nontable 62） | true／true 両 cycle（producer-reported） | provisional（§15 U-5） |
 
 - 全 fused genuine run（全 index・全予算・全 schedule）で nonzero TABLE slot は
   存在しない。順序の主張なし（first-order なし）。window 外の順序は主張しない。
@@ -176,7 +183,8 @@ valid＋complete のゼロ TABLE は有効な結果であり、非結果では�
 
 ## 7. Validity／complete／drain／gaps
 
-- M2／N2／O2：`detector_valid_over_full_range true`＋`table_complete true`（両 cycle）。
+- M2／N2／O2：`detector_valid_over_full_range true`＋`table_complete true`（両 cycle。
+  いずれも producer-reported flags。最終解釈は provisional。§15 U-5）。
   exact-once drain（cold＋warm の TABLE_SUMMARY／CD_SUMMARY が重複なし）。
   `gap_spans 0`、`lost_entries 0`、`discontinuous false`。
   M2／N2 は measured-channel gap-free control を live 観測。O2 も measured-channel
@@ -234,7 +242,8 @@ valid＋complete のゼロ TABLE は有効な結果であり、非結果では�
 
 - O2（index 2、`40p,42r`、1.5M、frame domain）：INPUT 4行
   （issued 2／unissued 0／complete true、両 cycle。§5）＋ TABLE total 0
-  （valid＋complete、§6）の co-presence を same-run で観測（因果の主張ではない）。
+  （producer-reported valid＋complete、§6。最終verdict provisional。§15 U-5）の
+  co-presence を same-run で観測（因果の主張ではない）。
 - 同一 run CD（end-state scope のみ）：event total nonzero（両 cycle、counter sum 一致）。
   ただし `scsi_total_`／`scsi_counts[]` の per-kind 内訳は確定証拠の範囲では分離不能
   であり、phase／load 系（`phase_changes_`／`load_updates_`。sample 由来を含む）の
@@ -275,7 +284,7 @@ valid＋complete のゼロ TABLE は有効な結果であり、非結果では�
 | Wave6 | frame tracer 15 runs（timing）＋progressed 9 rows（IPL）＋fused probe synthetic 検証、warm範囲限定・tally qualifier 解消（#914 R1 対応） | tracer timing 値・I-matrix は Wave6 正本に帰属。本書は再掲しない |
 | Wave7 | fused genuine-TABLE 初測（index-0 pilot、no-input＋`5p,8r`、1M-step、TABLE 0／nontable 51、INPUT 0行／4行） | G-RUN-01／02 値は Wave7 正本に帰属。本書は再掲しない |
 | Wave8 | frameaware 基盤（本書 producer の前段） | 機構値は Wave8 記録に帰属 |
-| Wave9 | I-tracer R1–R11（§8a の exact-SCSI 面）、L-gui（§9 の構造 class）、G／H fused run（§6 既測ゼロ）、Gen3 remainder（§6 深窓ゼロ。#914 FINAL 準拠） | 各値は Wave9 正本・各席 summary に帰属。本書は verdict 分離規則のみ継承する。Wave9 L-gui／tracer は引用であり Wave10 新規実測ではない（§9） |
+| Wave9 | I-tracer R1–R11（§8a の exact-SCSI 面）、L-gui（§9 の構造 class。Wave9時点の user-space frontend 取得分。現環境は desktop binary 不在）、G／H fused run（§6 既測ゼロ）、Gen3 remainder（§6 深窓ゼロ。#914 FINAL 準拠） | 各値は Wave9 正本・各席 summary に帰属。本書は verdict 分離規則のみ継承する。Wave9 L-gui／tracer は引用であり Wave10 新規実測ではない（§9） |
 
 - #914 R1-1（640M FINAL 値＋30-cycle 閉成）・R1-3（tally qualifier 解消）・
   R1-5（warm範囲限定）の対応を継承し、除去値の再引用を禁ずる（冒頭宣言）。
@@ -290,7 +299,7 @@ valid＋complete のゼロ TABLE は有効な結果であり、非結果では�
 | SYSTEM_CARD_READY | UNOBSERVED（本 fused／frame-aware probe に画面手段なし。Wave9 L-gui 等の既測手段は別 scope の引用。M5 conjunction 不充足） | UNOBSERVED（同左） | UNOBSERVED（同左） |
 | RUN_INPUT_ACCEPTED (a)発行 | N/A（scheduled event なし。parser 対象外） | schedule parsed OBSERVED（event 2）／発行未発火（issued 0。発行 OBSERVED ではない。§5） | OBSERVED（schedule parsed＋issued 2。§5） |
 | (b)反映 | OBSERVED（0行 silent baseline） | 0行。未到達 frame と consistent（反映 OBSERVED ではなく未発火の記録。§5） | OBSERVED（4行。readback==action） |
-| (c)guest 読取り | UNKNOWN（genuine guest block の読取りは UNOBSERVABLE。harness readback≠guest 読取り） | UNKNOWN（同左） | UNKNOWN（同左） |
+| (c)guest 読取り | N/A（scheduled event なし。読取対象なし） | N/A（未発行のため読取対象 event なし） | UNKNOWN（genuine guest block の読取りは UNOBSERVABLE。harness readback≠guest 読取り） |
 | (d)BIOS 受理 | UNKNOWN（fused 受理証拠なし） | UNKNOWN（同左。未発火のため受理の主張なし） | UNKNOWN（fused 受理証拠なし。reflect≠accept） |
 | CD_ACCESS_STARTED（fused event-time conjunction） | UNKNOWN（end-state silence は補助のみ。§8b） | UNKNOWN（同左） | UNKNOWN（end-state OBSERVED は補助のみ。event-time 非該当。§8c） |
 | CD_ACCESS_STARTED（tracer event-time conjunction） | NOT_RUN（tracer run なし） | NOT_RUN（同左） | NOT_RUN（同左。O2 は fused run のみ） |
@@ -317,10 +326,12 @@ TABLE verdict＝UNOBSERVED（全 cell）。cross-run 合成なし。
 
 ### FACTS（same-run、conjunction-met、n 明示）
 
-1. Fused genuine pilot 3席×2 cycles＝6 ZERO_OBSERVED cycle verdicts（window 限定）：
+1. Fused genuine pilot 3席×2 cycles＝6 cycle verdicts（window 限定）：
    M2（index 0、1M、no-input）、N2（index 1、79835 steps、`6p,8r` 未発火）、
-   O2（index 2、1.5M、`40p,42r` 完了）。いずれも valid＋complete。
-   先行 fused ゼロ（1M／2M／10M）＋Gen3 no-input ゼロ（20M–640M 完了 cell）を継承。
+   O2（index 2、1.5M、`40p,42r` 完了）。いずれも TABLE total 0、producer-reported
+   valid＋complete。最終観測verdict は provisional（J2-10影響未確定。§15 U-5）。
+   先行 fused ゼロ（1M／2M／10M）＋Gen3 no-input ゼロ（20M–640M 完了 cell）を継承
+   （いずれも producer-reported flags。最終verdict provisional）。
 2. Fused CD end-state scope：M2／N2 は全 cycle silent（event／phase／load 0）、
    O2 は全 cycle OBSERVED（nonzero event total、phase／load 系 nonzero、start-position record、
    ring lossless at totals。`scsi_counts[]` per-kind 内訳と #911 onset conjunction は UNKNOWN）。
@@ -336,7 +347,8 @@ TABLE verdict＝UNOBSERVED（全 cell）。cross-run 合成なし。
 6. GUI 構造 screen class（cold、1 RUN press、3 screens）。title 主張なし。
 7. 媒体 invariance：M2／N2／O2＋既測 run の size／mtime before==after。repo 書込みは
    各席 summary のみ（worktree clean）。
-8. Gen3 no-input TABLE ゼロは完了 deep cell に拡張（15 runs／30 cycles FINAL。#914 マージ済み）。
+8. Gen3 no-input TABLE ゼロは完了 deep cell に拡張（15 runs／30 cycles FINAL。#914 マージ済み。
+   producer-reported flags。最終verdict provisional。§15 U-5）。
    TABLE-under-RUN at depth は UNOBSERVED のまま。
 
 ### HYPOTHESES（未確定。falsifier 明示。因果の主張なし）
@@ -392,14 +404,16 @@ TABLE verdict＝UNOBSERVED（全 cell）。cross-run 合成なし。
 - U-3：TABLE-under-RUN at Gen3 depths は UNOBSERVED（Gen3 matrix は no-input のみ）。
 - U-4：欠番（#914 FINAL 15 runs／30 cycles により Gen3 deep 欠落は解消済み。
   TABLE-under-RUN at depth は U-3 に集約）。
-- U-5：J2-10 RED を FAIL として維持（by-construction halt finding。unissued half は
+- U-5：J2-10 RED を FAIL として維持（exact cause は UNKNOWN。by-construction halt
+  finding との seat-local 報告に留め、原因確定とは扱わない。unissued half は
   J2-05／J2-11＋H2-08／10 で独立 GREEN）。J2-10 の exact contract・期待値・実測値は
   seat-local L-review 証拠であり in-repo ではない（§15 FU-2）。halt-label 契約に依存
   する genuine budget-exit 解釈、および TABLE detector validity／completeness・
   terminal drain・schedule 未発行会計・CD集計・cold/warm の J2-10 影響範囲は、
   契約が in-repo 化または written carve-out されるまで provisional／UNKNOWN とする。
   本 track で FAIL を除外しない。正式 FRAME_FUSED_OBSERVATION_READY は未達成。
-- U-6：GUI は frontend 不在のため bounded 観測のみ。M5 未充足。
+- U-6：GUI は現環境の frontend 不在のため新規観測なし（Wave9 L-gui は過去の
+  user-space frontend 取得分を引用。§9）。M5 未充足。
 - FU-1（pre-PR、body-or-evidence）：H2 residuals＋G5-scope statement（L §9.1）。
 - FU-2（pre-PR、body-or-evidence）：J2-10 labeled-halt follow-up 又は written carve-out
   （exact contract・期待値・実測値の in-repo 化を含む）、
