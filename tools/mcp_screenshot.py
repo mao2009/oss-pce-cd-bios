@@ -19,7 +19,20 @@ carry base64 images, so this client passes larger but still explicit caps; anyth
 them is an explicit FAIL, never an unbounded buffer. A decoded-image cap additionally bounds
 the in-memory image independently of the transport caps.
 
-R2 hardening (PR #924 review):
+R4 hardening (PR #924 review):
+- PNG allowlist (R4-3): only 8-bit truecolour (/alpha) IHDRs are accepted;
+  unknown critical chunks, bad PLTE lengths, PLTE with grey types, and
+  indexed colour without PLTE are rejected fail-closed.
+- Trusted regeneration (R4-1): authenticating a ROM additionally requires
+  byte-identity (compare_digest) with a fresh rebuild from the repo's own
+  trusted generators in private staging, before any hash/evidence/spawn.
+- Staged load (R4-2): authenticated bytes are copied to a session-owned 0700
+  dir (0600 O_EXCL|O_NOFOLLOW file) and only the staged copy reaches
+  load_media; the original path is never reopened.
+- Pinned writers (R4-4): both writers bind to a verified parent dir fd with
+  a pinned repo-inside recheck, safe ancestor walk, leaf-name validation,
+  and no mkdir exist_ok through unpinned parents.
+R2/R3 hardening (PR #924 review):
 - PNG structural validation (stdlib struct+zlib only): signature, IHDR-first with sane
   dimensions, per-chunk length/type/CRC walk, mandatory terminal IEND.
 - R3-1 PNG payload validation (PR #924 R3 review, fail-closed): mandatory IDAT
@@ -45,7 +58,10 @@ R2 hardening (PR #924 review):
 import argparse
 import base64
 import binascii
+import contextlib
 import hashlib
+import hmac
+import io
 import json
 import math
 import os
@@ -75,12 +91,19 @@ MAX_SCHEDULE_STEPS = 64  # the input schedule is finite by construction
 MAX_PNG_DIM = 8192
 PNG_SIG = b"\x89PNG\r\n\x1a\n"
 
-# Valid (color_type, bit_depth) combos per the PNG spec (R3-1). Anything else is
-# fail-closed invalid. Channels: grey=1, truecolour=3, indexed=1, grey+alpha=2,
-# truecolour+alpha=4.
+# Valid (color_type, bit_depth) combos per the PNG spec table (kept for reference).
 _PNG_VALID_DEPTHS = {0: (1, 2, 4, 8, 16), 2: (8, 16), 3: (1, 2, 4, 8),
                      4: (8, 16), 6: (8, 16)}
 _PNG_CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
+
+# R4-3 screenshot-gate allowlist: only 8-bit truecolour (/alpha) screenshots are
+# accepted. Grey/indexed/16-bit payloads are rejected fail-closed even when the
+# chunk walk and zlib stream are otherwise well-formed.
+_PNG_ALLOWLIST = frozenset({(8, 2), (8, 6)})
+# Known critical chunks (first letter uppercase). Any other critical chunk is
+# rejected fail-closed (R4-3); unknown ancillary chunks stay subject to the
+# existing post-IDAT rule (only IDAT/IEND allowed after the first IDAT).
+_PNG_KNOWN_CRITICAL = frozenset({b"IHDR", b"PLTE", b"IDAT", b"IEND"})
 
 # Trusted synthetic-fixture registry (R3-3, PR #924 R3 review). Name-based only:
 # the basename of the ROM must be one of the outputs of the repo's own synthetic
@@ -91,8 +114,11 @@ _PNG_CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
 #   -> dev-only-not-compatible-syscard3.pce, IMAGE_BYTES (256 KiB).
 # - tools/build_dev_boot_internal.py:build_dev_boot_internal() (verified against
 #   the bios-dev base) -> dev-only-not-compatible-dev-boot-internal.pce, 256 KiB.
-# The registry pins (name, size) only -- never a sha of unvetted bytes, never a
-# manifest shipped beside an untrusted ROM. Any other name is rom_not_trusted;
+# The registry pins (name, size) only as a fast pre-check -- never a sha of
+# unvetted bytes, never a manifest shipped beside an untrusted ROM. Content
+# trust comes from R4-1 below: the bytes must additionally be byte-identical
+# to a fresh rebuild from the repo's own trusted generators (regenerate in
+# private staging + compare_digest). Any other name is rom_not_trusted;
 # any other size is rom_bad_size. Protected names are rejected before any open.
 TRUSTED_FIXTURES = {
     "smoke-test-not-bios.pce": {"size": 8192, "generator": "tools/build.py"},
@@ -104,6 +130,12 @@ TRUSTED_FIXTURES = {
 TRUSTED_FIXTURE_SIZES = frozenset({8192, 256 * 1024})
 # Hard cap on ROM bytes read through the fd path (largest trusted fixture).
 MAX_ROM_BYTES = 256 * 1024
+
+
+def _repo_root():
+    """Repo root for inside-repo checks. Test-only seam: tests point it at a
+    synthetic fake repo so the RED matrix never touches the real checkout."""
+    return Path(__file__).resolve().parents[1]
 
 # Default shared slot allocator state (R3-2). Shared across worktrees of the same
 # user via XDG cache (falls back to ~/.cache); --slot-dir overrides it for CI
@@ -143,6 +175,10 @@ def _is_valid_png(raw):
     IDAT stream must decompress (bounded by MAX_IMAGE_BYTES) to exactly the
     IHDR-derived scanline length with filter bytes in 0..4. No filter
     reconstruction is performed (byte-range gate only -- deliberate scope limit).
+    R4-3 narrowing (pinned by tests): only 8-bit truecolour (/alpha) IHDRs
+    (8,2)/(8,6) are accepted; unknown critical chunks are rejected; PLTE must
+    precede IDAT, appear at most once, carry 1..256 RGB entries, and never
+    accompany grey types; indexed colour without PLTE is rejected.
     """
     if not isinstance(raw, (bytes, bytearray)) or len(raw) < 8:
         return False
@@ -182,10 +218,8 @@ def _is_valid_png(raw):
                     struct.unpack(">IIBBBBB", data)
                 if width == 0 or height == 0 or width > MAX_PNG_DIM or height > MAX_PNG_DIM:
                     return False  # absurd dimensions
-                if color_type not in _PNG_VALID_DEPTHS:
-                    return False
-                if bit_depth not in _PNG_VALID_DEPTHS[color_type]:
-                    return False  # illegal color-type/bit-depth combo
+                if (bit_depth, color_type) not in _PNG_ALLOWLIST:
+                    return False  # R4-3: 8-bit truecolour (/alpha) only
                 if comp != 0 or filt != 0:
                     return False  # unsupported compression/filter method
                 if inter == 1:
@@ -196,6 +230,8 @@ def _is_valid_png(raw):
             else:
                 if ctype == b"IHDR":
                     return False  # duplicate IHDR
+                if 65 <= ctype[0] <= 90 and ctype not in _PNG_KNOWN_CRITICAL:
+                    return False  # R4-3: unknown critical chunk rejected
                 if seen_idat and ctype not in (b"IDAT", b"IEND"):
                     return False  # R3-1: only IDAT/IEND allowed after first IDAT
                 if ctype == b"PLTE":
@@ -203,6 +239,10 @@ def _is_valid_png(raw):
                         return False  # PLTE must precede first IDAT
                     if seen_plte:
                         return False  # duplicate PLTE
+                    if color_type in (0, 4):
+                        return False  # R4-3: PLTE forbidden with grey types
+                    if len(data) == 0 or len(data) > 768 or len(data) % 3 != 0:
+                        return False  # R4-3: PLTE is 1..256 RGB entries
                     seen_plte = True
                 if ctype == b"IDAT":
                     seen_idat = True
@@ -218,6 +258,8 @@ def _is_valid_png(raw):
                 return False  # ended without IEND
         if not seen_idat:
             return False  # R3-1: mandatory IDAT (RED-A: IHDR->IEND rejected)
+        if color_type == 3 and not seen_plte:
+            return False  # R4-3: indexed colour without PLTE rejected
         # R3-1: bounded decompress of the concatenated IDAT stream (RED-B).
         channels = _PNG_CHANNELS[color_type]
         bits_per_pixel = bit_depth * channels
@@ -355,12 +397,16 @@ def _authenticate_rom(rom, fixture_root):
 
     Returns (resolved, data, fixture_id, file_id) where fixture_id is the
     trusted registry basename and file_id is (st_dev, st_ino, st_size,
-    st_mtime_ns) for the post-auth swap recheck. Name-based registry only:
-    basename must be in TRUSTED_FIXTURES and size must match. Protected names
-    are rejected by name without opening. Reads go through a single
+    st_mtime_ns) for the legacy post-auth swap recheck. Name-based registry
+    only: basename must be in TRUSTED_FIXTURES and size must match. Protected
+    names are rejected by name without opening. Reads go through a single
     O_RDONLY|O_NOFOLLOW fd; hardlinks (st_nlink != 1) are rejected.
+    R4-1: after the fd read, the bytes must additionally satisfy the
+    generators' structural checks AND be byte-identical (compare_digest) to a
+    fresh rebuild from the repo's own trusted sources in private staging.
+    The digest/hash/evidence path below therefore never sees unvetted bytes.
     """
-    repo = Path(__file__).resolve().parents[1]
+    repo = _repo_root()
     raw = Path(rom).expanduser()
     try:
         resolved = raw.resolve()
@@ -451,11 +497,171 @@ def _authenticate_rom(rom, fixture_root):
             os.close(fd)
         except OSError:
             pass
+    # R4-1 regenerate-and-compare: structural check first, then byte-identity
+    # against a fresh trusted rebuild. Both run BEFORE any hash/evidence/spawn.
+    _verify_trusted_structure(fixture_id, data)
+    expected = _regenerate_trusted_bytes(fixture_id)
+    if not hmac.compare_digest(bytes(data), bytes(expected)):
+        raise Fail("FAIL", "rom_not_trusted")
     return resolved, data, fixture_id, file_id
 
 
+def _verify_trusted_structure(fixture_id, data):
+    """Structural validation via the repo's own trusted generators (pure-python part).
+
+    R4-1: smoke fixtures must satisfy tools/build.py:verify_fixture; the
+    syscard3 DEV image must satisfy the verify_dev_rom_layout contract
+    (repo override set, ld65-debug body checks off); the dev-boot-internal
+    image pins the canonical 256 KiB shape. This is layout only -- byte
+    authenticity comes from _regenerate_trusted_bytes + compare.
+    Anything the generators reject (or an unknown name) is rom_not_trusted.
+    """
+    try:
+        if fixture_id == "smoke-test-not-bios.pce":
+            from build import verify_fixture
+            verify_fixture(data)
+        elif fixture_id == "dev-only-not-compatible-syscard3.pce":
+            # Layout only (table/vectors/padding); byte authenticity comes
+            # from the rebuild comparison. Mirrors verify_dev_rom_layout:
+            # the repo's own override set with ld65-debug body checks off.
+            from build_rom import overrides, verify_image
+            verify_image(data, set(overrides()), None, False)
+        elif fixture_id == "dev-only-not-compatible-dev-boot-internal.pce":
+            # The internal-boot image legitimately repoints the reset vector,
+            # so the bank0 layout check does not apply; pin the canonical
+            # 256 KiB shape (8 KiB bank0 + FF padding) here and let the full
+            # rebuild comparison below carry byte authenticity.
+            from build_rom import BANK_BYTES, IMAGE_BYTES
+            if (len(data) != IMAGE_BYTES
+                    or data[BANK_BYTES:] != b"\xff" * (IMAGE_BYTES - BANK_BYTES)):
+                raise ValueError("dev-boot-internal shape mismatch")
+        else:
+            raise Fail("FAIL", "rom_not_trusted")
+    except Fail:
+        raise
+    except Exception as error:
+        raise Fail("FAIL", "rom_not_trusted") from error
+
+
+def _regenerate_trusted_bytes(fixture_id):
+    """Rebuild the expected bytes from the repo's own trusted generators.
+
+    R4-1: the rebuild runs in a private staging TemporaryDirectory and never
+    reads the untrusted ROM, its directory, or any shipped manifest -- the
+    expectation is a pure function of the trusted source tree. Any rebuild
+    failure (including a missing/unpinned toolchain) fails closed with
+    rom_not_trusted, never with trust. Test seam: tests stub this function so
+    the suite stays hermetic without a toolchain.
+    """
+    try:
+        with tempfile.TemporaryDirectory(prefix="pce-trusted-regen-") as tmp:
+            try:
+                os.chmod(tmp, 0o700)
+            except OSError:
+                pass
+            staging = Path(tmp)
+            # Generator builds log to stdout; suppress so the only session
+            # output stays the single STATUS line (same as build_rom does).
+            with contextlib.redirect_stdout(io.StringIO()):
+                if fixture_id == "smoke-test-not-bios.pce":
+                    from build import build as build_smoke
+                    out = staging / "smoke"
+                    build_smoke(out, "debug")
+                    return (out / fixture_id).read_bytes()
+                if fixture_id == "dev-only-not-compatible-syscard3.pce":
+                    from build_rom import build as build_syscard
+                    out = staging / "syscard"
+                    return build_syscard(out, "debug").read_bytes()
+                if fixture_id == "dev-only-not-compatible-dev-boot-internal.pce":
+                    from build_rom import build as build_syscard
+                    from build_dev_boot_internal import build_dev_boot_internal
+                    base_out = staging / "base"
+                    syscard = build_syscard(base_out, "debug")
+                    out = staging / "internal"
+                    return build_dev_boot_internal(syscard, out, "debug").read_bytes()
+    except Fail:
+        raise
+    except Exception as error:
+        raise Fail("FAIL", "rom_not_trusted") from error
+    raise Fail("FAIL", "rom_not_trusted")
+
+
+def _stage_rom_for_load(rom_bytes, fixture_id, stage_dir):
+    """Write authenticated bytes to a session-owned 0700 dir as a 0600 file.
+
+    R4-2: the staged copy (never the original path) is what load_media
+    receives, so a post-auth swap of the original cannot reach the child.
+    The file is created O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW; a pre-planted
+    path (file, symlink incl. dangling, fifo) fails without being followed.
+    """
+    if (fixture_id not in TRUSTED_FIXTURES or "/" in fixture_id
+            or "\\" in fixture_id or fixture_id in (".", "..")):
+        raise Fail("FAIL", "rom_not_trusted")
+    stage = Path(stage_dir)
+    try:
+        if stage.is_symlink():
+            raise Fail("FAIL", "output_symlink_rejected")
+        if not stage.is_dir():
+            raise Fail("FAIL", "rom_stage_failed")
+        os.chmod(stage_dir, 0o700)
+    except Fail:
+        raise
+    except OSError as error:
+        raise Fail("FAIL", "rom_stage_failed") from error
+    staged = stage / fixture_id
+    if staged.is_symlink():
+        raise Fail("FAIL", "output_symlink_rejected")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    if nofollow == 0:
+        raise Fail("FAIL", "output_unsupported")
+    flags |= nofollow
+    try:
+        fd = os.open(staged, flags, 0o600)
+    except FileExistsError as error:
+        raise Fail("FAIL", "rom_stage_failed") from error
+    except OSError as error:
+        raise Fail("FAIL", "rom_stage_failed") from error
+    try:
+        fst = os.fstat(fd)
+        if not stat.S_ISREG(fst.st_mode):
+            raise Fail("FAIL", "rom_stage_failed")
+        view = memoryview(bytes(rom_bytes))
+        while view:
+            n = os.write(fd, view)
+            if not n:
+                raise Fail("FAIL", "rom_stage_failed")
+            view = view[n:]
+        try:
+            os.fsync(fd)
+        except OSError:
+            pass
+    except Fail:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise
+    except OSError as error:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise Fail("FAIL", "rom_stage_failed") from error
+    try:
+        os.close(fd)
+    except OSError as error:
+        raise Fail("FAIL", "rom_stage_failed") from error
+    return staged
+
+
 def _recheck_rom_identity(resolved, file_id):
-    """Re-stat the ROM path immediately before load_media (TOCTOU swap gate)."""
+    """Re-stat the ROM path for the legacy direct-call swap gate.
+
+    run_session no longer uses this: R4-2 stages the authenticated bytes and
+    only the staged copy reaches load_media, so the original path is never
+    reopened. Kept (and pinned by tests) for direct _authenticate_rom users.
+    """
     try:
         st = os.stat(resolved)
     except OSError:
@@ -479,7 +685,7 @@ def _check_shot_dir(out_dir):
     shot_dir = Path(out_dir).expanduser()
     if not shot_dir.is_absolute():
         raise Fail("FAIL", "output_dir_must_be_absolute")
-    repo = Path(__file__).resolve().parents[1]
+    repo = _repo_root()
     try:
         resolved = shot_dir.resolve()
     except (OSError, ValueError):
@@ -502,7 +708,7 @@ def _check_evidence_output(output):
     out = Path(output).expanduser()
     if not out.is_absolute():
         raise Fail("FAIL", "output_must_be_absolute")
-    repo = Path(__file__).resolve().parents[1]
+    repo = _repo_root()
     try:
         resolved = out.resolve()
     except (OSError, ValueError):
@@ -518,6 +724,119 @@ def _check_evidence_output(output):
     return out
 
 
+def _check_leaf_name(name):
+    """Reject empty/dot/dot-dot/separator/NUL leaf names (R4-4 traversal gate)."""
+    if (not name or name in (".", "..") or "/" in name or "\\" in name
+            or "\x00" in name):
+        raise Fail("FAIL", "output_bad_name")
+
+
+def _walk_ancestors_no_symlink(path):
+    """lstat-walk a path and every lexical ancestor up to the filesystem root.
+
+    R4-4: any symlink on the chain is output_symlink_rejected. Missing
+    components are skipped (the writer's O_EXCL create or _ensure_shot_dir
+    owns them); other lstat failures are output_parent_rejected.
+    """
+    cur = Path(path)
+    while True:
+        if cur.name == "..":
+            raise Fail("FAIL", "output_bad_name")
+        try:
+            if cur.is_symlink():
+                raise Fail("FAIL", "output_symlink_rejected")
+        except Fail:
+            raise
+        except OSError as error:
+            raise Fail("FAIL", "output_parent_rejected") from error
+        parent = cur.parent
+        if parent == cur:
+            break
+        cur = parent
+
+
+def _pinned_parent_recheck(parent_fd, repo, inside_reason):
+    """Re-verify the pinned parent dir fd against the repo boundary (R4-4).
+
+    Reads the open fd via /proc/self/fd so a swapped path cannot launder a
+    repo-inside parent past the pre-open checks. Where /proc is unavailable
+    the fd fstat (is-dir) already done by the caller stands; the path-level
+    outside-repo check ran before the pin.
+    """
+    try:
+        pinned = os.readlink("/proc/self/fd/%d" % parent_fd)
+    except OSError:
+        return
+    target = Path(pinned)
+    try:
+        target.relative_to(repo)
+    except ValueError:
+        pass
+    else:
+        raise Fail("FAIL", inside_reason)
+    try:
+        if target.is_symlink():
+            raise Fail("FAIL", "output_symlink_rejected")
+    except Fail:
+        raise
+    except OSError:
+        pass
+
+
+def _ensure_shot_dir(shot_dir):
+    """Create the shot dir safely: no mkdir through unpinned parents (R4-4).
+
+    Every existing component must not be a symlink (lstat walk); missing
+    levels are created one at a time with mode 0700 (never exist_ok through
+    unpinned parents, races re-verified). The final leaf is re-checked: a
+    symlink (planted or raced) is output_symlink_rejected, and a repo-inside
+    resolution is output_dir_inside_repo.
+    """
+    checked = _check_shot_dir(shot_dir)
+    try:
+        repo = _repo_root().resolve()
+    except (OSError, ValueError):
+        raise Fail("FAIL", "output_dir_must_be_absolute")
+    _walk_ancestors_no_symlink(checked)
+    cur = checked
+    missing = []
+    while not os.path.lexists(cur):
+        missing.append(cur)
+        parent = cur.parent
+        if parent == cur:
+            raise Fail("FAIL", "shot_dir_unwritable")
+        cur = parent
+    for level in reversed(missing):
+        try:
+            os.mkdir(level, 0o700)
+        except FileExistsError:
+            pass  # raced with another creator: re-verify below
+        except OSError as error:
+            raise Fail("FAIL", "shot_dir_unwritable") from error
+        try:
+            if level.is_symlink() or not level.is_dir():
+                raise Fail("FAIL", "output_symlink_rejected")
+        except Fail:
+            raise
+        except OSError as error:
+            raise Fail("FAIL", "shot_dir_unwritable") from error
+    try:
+        if checked.is_symlink() or not checked.is_dir():
+            raise Fail("FAIL", "output_symlink_rejected")
+        final = checked.resolve()
+    except Fail:
+        raise
+    except OSError as error:
+        raise Fail("FAIL", "shot_dir_unwritable") from error
+    try:
+        final.relative_to(repo)
+    except ValueError:
+        pass
+    else:
+        raise Fail("FAIL", "output_dir_inside_repo")
+    return checked
+
+
 def _write_evidence_exclusive(path, text):
     """Write evidence JSON exclusively: never truncate, never follow symlinks.
 
@@ -528,8 +847,10 @@ def _write_evidence_exclusive(path, text):
     failures are left in place and reported as FAIL (never success).
     """
     out = _check_evidence_output(path)
+    _check_leaf_name(out.name)
+    _walk_ancestors_no_symlink(out)
     try:
-        repo = Path(__file__).resolve().parents[1].resolve()
+        repo = _repo_root().resolve()
     except (OSError, ValueError):
         raise Fail("FAIL", "output_must_be_absolute")
     parent = out.parent
@@ -548,6 +869,7 @@ def _write_evidence_exclusive(path, text):
         pst = os.fstat(parent_fd)
         if not stat.S_ISDIR(pst.st_mode):
             raise Fail("FAIL", "evidence_parent_rejected")
+        _pinned_parent_recheck(parent_fd, repo, "output_inside_repo")
         try:
             fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow,
                          0o600, dir_fd=parent_fd)
@@ -596,21 +918,92 @@ def _write_evidence_exclusive(path, text):
 
 
 def _write_shot_exclusive(path, data):
-    """Write screenshot bytes without following symlinks and without overwriting."""
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    """Write screenshot bytes without following symlinks and without overwriting.
+
+    R4-4: binds to the verified parent dir fd (O_RDONLY|O_DIRECTORY|O_NOFOLLOW
+    + pinned repo-inside recheck, same pattern as the evidence writer). The
+    leaf name is validated; the parent chain is lstat-walked first so a
+    symlinked parent is rejected before any create. The file is created
+    O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW mode 0600 via dir_fd.
+    """
+    out = Path(path)
+    if not out.is_absolute():
+        raise Fail("FAIL", "shot_write_failed")
+    _check_leaf_name(out.name)
+    if not out.name.endswith(".png"):
+        raise Fail("FAIL", "output_bad_name")
+    try:
+        repo = _repo_root().resolve()
+    except (OSError, ValueError):
+        raise Fail("FAIL", "shot_write_failed")
+    parent = out.parent
+    _walk_ancestors_no_symlink(parent)
+    try:
+        resolved = out.resolve()
+    except (OSError, ValueError):
+        raise Fail("FAIL", "shot_write_failed")
+    try:
+        resolved.relative_to(repo)
+    except ValueError:
+        pass
+    else:
+        raise Fail("FAIL", "output_dir_inside_repo")
     nofollow = getattr(os, "O_NOFOLLOW", 0)
-    flags |= nofollow
+    if nofollow == 0:
+        raise Fail("FAIL", "output_unsupported")
+    odir = getattr(os, "O_DIRECTORY", 0)
     try:
-        fd = os.open(path, flags, 0o600)
-    except FileExistsError as error:
-        raise Fail("FAIL", "shot_output_symlink" if Path(path).is_symlink() else "shot_write_failed") from error
+        parent_fd = os.open(str(parent), os.O_RDONLY | odir | nofollow)
     except OSError as error:
         raise Fail("FAIL", "shot_write_failed") from error
     try:
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(data)
-    except OSError as error:
-        raise Fail("FAIL", "shot_write_failed") from error
+        pst = os.fstat(parent_fd)
+        if not stat.S_ISDIR(pst.st_mode):
+            raise Fail("FAIL", "shot_write_failed")
+        _pinned_parent_recheck(parent_fd, repo, "output_dir_inside_repo")
+        try:
+            fd = os.open(out.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow,
+                         0o600, dir_fd=parent_fd)
+        except FileExistsError as error:
+            raise Fail("FAIL", "shot_output_symlink"
+                         if Path(str(out)).is_symlink() else "shot_write_failed") from error
+        except OSError as error:
+            raise Fail("FAIL", "shot_write_failed") from error
+        try:
+            fst = os.fstat(fd)
+            if not stat.S_ISREG(fst.st_mode):
+                raise Fail("FAIL", "shot_write_failed")
+            view = memoryview(bytes(data))
+            while view:
+                n = os.write(fd, view)
+                if not n:
+                    raise Fail("FAIL", "shot_write_failed")
+                view = view[n:]
+            try:
+                os.fsync(fd)
+            except OSError:
+                pass
+        except Fail:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            raise
+        except OSError as error:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            raise Fail("FAIL", "shot_write_failed") from error
+        try:
+            os.close(fd)
+        except OSError as error:
+            raise Fail("FAIL", "shot_write_failed") from error
+    finally:
+        try:
+            os.close(parent_fd)
+        except OSError:
+            pass
 
 
 def _close_bounded(c, timeout=CLEANUP_TIMEOUT):
@@ -657,13 +1050,13 @@ def run_session(binary, rom, schedule=None, per_step=5.0, overall=60.0,
         except Fail as f:
             return f.status, f.reason, {}
     try:
-        allowed_rom, rom_bytes, fixture_id, rom_file_id = _authenticate_rom(rom, fixture_root)
+        _allowed_rom, rom_bytes, fixture_id, _rom_file_id = _authenticate_rom(rom, fixture_root)
     except Fail as f:
         return f.status, f.reason, {}
     evidence = {"rom_sha256": hashlib.sha256(rom_bytes).hexdigest(),
                 "fixture_id": fixture_id, "rom_bytes": len(rom_bytes),
                 "schedule": steps, "cycles": list(cycles), "screenshots": [],
-                "cleanup_timeout": False}
+                "cleanup_timeout": False, "staged_load": True}
     deadline = time.monotonic() + overall
 
     def check_overall():
@@ -691,89 +1084,92 @@ def run_session(binary, rom, schedule=None, per_step=5.0, overall=60.0,
     child_pid = None
     timed_out = False
     try:
-        if shot_dir is not None:
+        with tempfile.TemporaryDirectory(prefix="pce-rom-stage-") as rom_stage:
+            # R4-2: the child only ever sees the staged copy. The original path
+            # is never reopened after authentication (no TOCTOU recheck needed).
             try:
-                shot_dir.mkdir(parents=True, exist_ok=True)
-            except OSError:
-                return "FAIL", "shot_dir_unwritable", evidence
-            # Re-check after creation: a raced/planted symlink must not be followed.
-            if shot_dir.is_symlink():
-                return "FAIL", "output_symlink_rejected", evidence
-        with tempfile.TemporaryDirectory(prefix="pce-shot-") as profile:
-            try:
-                exe = shutil.copy2(binary, Path(profile) / "geargrafx")
-            except OSError:
-                return "FAIL", "binary_copy_failed", evidence
-            c = None
-            try:
-                check_overall()
-                # Live argv mirrors the checkpoint client: headless MCP-stdio
-                # mode with a private portable profile (R1 P1 fix).
-                c = base.Client([str(exe), "--headless", "--mcp-stdio", "--portable"],
-                                profile, max_line=MAX_IMAGE_LINE,
-                                max_queued=MAX_IMAGE_QUEUED, max_reply=MAX_IMAGE_REPLY)
-                try:
-                    child_pid = c.proc.pid
-                except (AttributeError, OSError):
-                    child_pid = None
-                c.request("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
-                                         "clientInfo": {"name": "pce-screenshot", "version": "0"}},
-                          budget())
-                c.notify("notifications/initialized", budget())
-                check_overall()
-                tools = c.request("tools/list", timeout=budget()).get("tools", [])
-                if not isinstance(tools, list) or not all(
-                        isinstance(t, dict) and isinstance(t.get("name"), str) for t in tools):
-                    raise Fail("FAIL", "malformed_tools_list")
-                c.schemas = {t["name"]: t.get("inputSchema") or {} for t in tools}
-                missing = [t for t in REQUIRED if t not in c.schemas]
-                if missing:
-                    raise Fail("FAIL", "missing_tools:" + ",".join(missing))
-                check_overall()
-                c.call("debug_pause", {}, timeout=budget())
-                _recheck_rom_identity(allowed_rom, rom_file_id)  # R3-3 TOCTOU gate
-                c.call("load_media", {"file_path": str(allowed_rom)}, timeout=budget())
-                for label in cycles:
-                    check_overall()
-                    c.call("debug_reset", {}, timeout=budget())
-                    c.call("debug_continue", {}, timeout=budget())
-                    for i, press_args in enumerate(steps):
-                        check_overall()
-                        c.call("controller_button", dict(press_args), timeout=budget())
-                        check_overall()
-                        raw = take_screenshot(c, budget())
-                        entry = {"cycle": label, "step": i, "bytes": len(raw),
-                                 "sha256": hashlib.sha256(raw).hexdigest()}
-                        if shot_dir is not None:
-                            name = f"screenshot-{label}-{i:02d}.png"
-                            _write_shot_exclusive(shot_dir / name, raw)
-                            entry["file"] = name
-                        evidence["screenshots"].append(entry)
-                check_overall()  # final deadline recheck: never PASS past the deadline
-                status, reason = "PASS", "ok"
+                staged_rom = _stage_rom_for_load(rom_bytes, fixture_id, rom_stage)
             except Fail as f:
-                status, reason = f.status, f.reason
-                if reason == "process_exited" and c is not None:
+                return f.status, f.reason, evidence
+            if shot_dir is not None:
+                try:
+                    shot_dir = _ensure_shot_dir(shot_dir)
+                except Fail as f:
+                    return f.status, f.reason, evidence
+            with tempfile.TemporaryDirectory(prefix="pce-shot-") as profile:
+                try:
+                    exe = shutil.copy2(binary, Path(profile) / "geargrafx")
+                except OSError:
+                    return "FAIL", "binary_copy_failed", evidence
+                c = None
+                try:
+                    check_overall()
+                    # Live argv mirrors the checkpoint client: headless MCP-stdio
+                    # mode with a private portable profile (R1 P1 fix).
+                    c = base.Client([str(exe), "--headless", "--mcp-stdio", "--portable"],
+                                    profile, max_line=MAX_IMAGE_LINE,
+                                    max_queued=MAX_IMAGE_QUEUED, max_reply=MAX_IMAGE_REPLY)
                     try:
-                        rc = c.proc.poll()
-                    except (OSError, ValueError):
-                        rc = None
-                    if rc not in (None, 0):
-                        reason = "child_exit_failure"
-            except (OSError, ValueError, TypeError, AttributeError, KeyError):
-                status, reason = "FAIL", "protocol_error"
-            finally:
-                if c is None:
-                    gone, timed_out = True, False
+                        child_pid = c.proc.pid
+                    except (AttributeError, OSError):
+                        child_pid = None
+                    c.request("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
+                                             "clientInfo": {"name": "pce-screenshot", "version": "0"}},
+                              budget())
+                    c.notify("notifications/initialized", budget())
+                    check_overall()
+                    tools = c.request("tools/list", timeout=budget()).get("tools", [])
+                    if not isinstance(tools, list) or not all(
+                            isinstance(t, dict) and isinstance(t.get("name"), str) for t in tools):
+                        raise Fail("FAIL", "malformed_tools_list")
+                    c.schemas = {t["name"]: t.get("inputSchema") or {} for t in tools}
+                    missing = [t for t in REQUIRED if t not in c.schemas]
+                    if missing:
+                        raise Fail("FAIL", "missing_tools:" + ",".join(missing))
+                    check_overall()
+                    c.call("debug_pause", {}, timeout=budget())
+                    c.call("load_media", {"file_path": str(staged_rom)}, timeout=budget())
+                    for label in cycles:
+                        check_overall()
+                        c.call("debug_reset", {}, timeout=budget())
+                        c.call("debug_continue", {}, timeout=budget())
+                        for i, press_args in enumerate(steps):
+                            check_overall()
+                            c.call("controller_button", dict(press_args), timeout=budget())
+                            check_overall()
+                            raw = take_screenshot(c, budget())
+                            entry = {"cycle": label, "step": i, "bytes": len(raw),
+                                     "sha256": hashlib.sha256(raw).hexdigest()}
+                            if shot_dir is not None:
+                                name = f"screenshot-{label}-{i:02d}.png"
+                                _write_shot_exclusive(shot_dir / name, raw)
+                                entry["file"] = name
+                            evidence["screenshots"].append(entry)
+                    check_overall()  # final deadline recheck: never PASS past the deadline
+                    status, reason = "PASS", "ok"
+                except Fail as f:
+                    status, reason = f.status, f.reason
+                    if reason == "process_exited" and c is not None:
+                        try:
+                            rc = c.proc.poll()
+                        except (OSError, ValueError):
+                            rc = None
+                        if rc not in (None, 0):
+                            reason = "child_exit_failure"
+                except (OSError, ValueError, TypeError, AttributeError, KeyError):
+                    status, reason = "FAIL", "protocol_error"
+                finally:
+                    if c is None:
+                        gone, timed_out = True, False
+                    else:
+                        # Cleanup/reap runs under its own finite timeout, separate from
+                        # the overall session deadline; only the owned child is touched.
+                        gone, timed_out = _close_bounded(c, CLEANUP_TIMEOUT)
+                    evidence["cleanup_timeout"] = bool(timed_out)
+                if not gone:
+                    status, reason = "FAIL", "process_not_terminated"
                 else:
-                    # Cleanup/reap runs under its own finite timeout, separate from
-                    # the overall session deadline; only the owned child is touched.
-                    gone, timed_out = _close_bounded(c, CLEANUP_TIMEOUT)
-                evidence["cleanup_timeout"] = bool(timed_out)
-            if not gone:
-                status, reason = "FAIL", "process_not_terminated"
-            else:
-                evidence["process_terminated"] = True
+                    evidence["process_terminated"] = True
     finally:
         if held is not None:
             if not gone:

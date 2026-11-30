@@ -3,6 +3,7 @@ Nothing here runs Geargrafx; a PASS here is NOT real-core evidence.
 All fixtures are tmpdir dummies (+ symlinks); no ./rom/ or genuine media is touched."""
 import base64
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -29,6 +30,27 @@ TINY_PNG_B64 = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8B
 TINY_PNG = base64.b64decode(TINY_PNG_B64)
 
 REGISTRY_ROM_NAME = "smoke-test-not-bios.pce"  # tools/build.py synthetic output name
+SYSCARD_ROM_NAME = "dev-only-not-compatible-syscard3.pce"  # tools/build_rom.py output
+DEVBOOT_ROM_NAME = "dev-only-not-compatible-dev-boot-internal.pce"  # build_dev_boot_internal
+
+# Valid synthetic smoke bytes, replicating tools/build.py's expected layout in
+# pure Python (no toolchain): RESET stub + checkpoint/marker + vectors + FF pad.
+# These satisfy the real _verify_trusted_structure; the rebuild-compare seam is
+# stubbed per-test so the suite stays hermetic without cc65. RESET is imported
+# from the generator itself (single source of truth, never transcribed bytes).
+from build import RESET as _SMOKE_RESET  # noqa: E402
+
+
+def make_good_smoke_bytes():
+    expected = bytearray(b"\xff" * 8192)
+    expected[:len(_SMOKE_RESET)] = _SMOKE_RESET
+    expected[0x30:0x32] = b"\x80\xfe"
+    expected[0x40:0x44] = b"PCE!"
+    expected[0x1ff6:] = struct.pack("<5H", 0xe030, 0xe030, 0xe030, 0xe030, 0xe000)
+    return bytes(expected)
+
+
+GOOD_SMOKE = make_good_smoke_bytes()
 
 
 def make_png(width, height):
@@ -85,6 +107,48 @@ def make_red_ancillary_after_idat():
             + _chunk(b"tEXt", b"hi") + _chunk(b"IEND", b""))
 
 
+def make_red_indexed_no_plte():
+    # R4-3 RED: indexed colour (3) with 8-bit depth and no PLTE.
+    sig = b"\x89PNG\r\n\x1a\n"
+    row = b"\x00" + b"\x00"  # 8-bit indexed, width 1: one filter byte + 1 byte
+    return (sig + _chunk(b"IHDR", _ihdr_data(bit_depth=8, color_type=3))
+            + _chunk(b"IDAT", zlib.compress(row)) + _chunk(b"IEND", b""))
+
+
+def make_red_bad_plte_len():
+    # R4-3 RED: PLTE length not a multiple of 3 (and not 1..256 RGB entries).
+    sig = b"\x89PNG\r\n\x1a\n"
+    row = b"\x00" + b"\x00" * 3
+    return (sig + _chunk(b"IHDR", _ihdr_data()) + _chunk(b"PLTE", b"\x01\x02\x03\x04")
+            + _chunk(b"IDAT", zlib.compress(row)) + _chunk(b"IEND", b""))
+
+
+def make_red_unknown_critical():
+    # R4-3 RED: first letter uppercase ('A') so the chunk is critical, but the
+    # type is not one of IHDR/PLTE/IDAT/IEND.
+    sig = b"\x89PNG\r\n\x1a\n"
+    row = b"\x00" + b"\x00" * 3
+    return (sig + _chunk(b"IHDR", _ihdr_data()) + _chunk(b"AbCD", b"zz")
+            + _chunk(b"IDAT", zlib.compress(row)) + _chunk(b"IEND", b""))
+
+
+def make_red_plte_with_grey():
+    # R4-3 RED: PLTE accompanying a grey IHDR (forbidden by the PNG spec).
+    sig = b"\x89PNG\r\n\x1a\n"
+    row = b"\x00" + b"\x00"  # 8-bit grey, width 1
+    return (sig + _chunk(b"IHDR", _ihdr_data(bit_depth=8, color_type=0))
+            + _chunk(b"PLTE", b"\x00\x00\x00\xff\xff\xff")
+            + _chunk(b"IDAT", zlib.compress(row)) + _chunk(b"IEND", b""))
+
+
+def make_grey_png():
+    # Structurally sound 8-bit grey PNG: rejected by the R4-3 allowlist.
+    sig = b"\x89PNG\r\n\x1a\n"
+    row = b"\x00" + b"\x00"
+    return (sig + _chunk(b"IHDR", _ihdr_data(bit_depth=8, color_type=0))
+            + _chunk(b"IDAT", zlib.compress(row)) + _chunk(b"IEND", b""))
+
+
 def make_multi_idat():
     sig = b"\x89PNG\r\n\x1a\n"
     row = b"\x00" + b"\x00" * 3
@@ -104,6 +168,16 @@ RED_INTERLACED = make_red_interlaced()
 RED_INTERLACED_B64 = base64.b64encode(RED_INTERLACED).decode()
 RED_ANCILLARY = make_red_ancillary_after_idat()
 RED_ANCILLARY_B64 = base64.b64encode(RED_ANCILLARY).decode()
+RED_INDEXED_NO_PLTE = make_red_indexed_no_plte()
+RED_INDEXED_NO_PLTE_B64 = base64.b64encode(RED_INDEXED_NO_PLTE).decode()
+RED_BAD_PLTE_LEN = make_red_bad_plte_len()
+RED_BAD_PLTE_LEN_B64 = base64.b64encode(RED_BAD_PLTE_LEN).decode()
+RED_UNKNOWN_CRITICAL = make_red_unknown_critical()
+RED_UNKNOWN_CRITICAL_B64 = base64.b64encode(RED_UNKNOWN_CRITICAL).decode()
+RED_PLTE_GREY = make_red_plte_with_grey()
+RED_PLTE_GREY_B64 = base64.b64encode(RED_PLTE_GREY).decode()
+GREY_PNG = make_grey_png()
+GREY_PNG_B64 = base64.b64encode(GREY_PNG).decode()
 MULTI_IDAT = make_multi_idat()
 
 LARGE_PNG = make_png(32, 32)
@@ -139,6 +213,10 @@ FAKE = textwrap.dedent('''\
     BADIDAT = "%s"
     SHORTIDAT = "%s"
     INTERLACED = "%s"
+    NOIDX = "%s"
+    BADPLTE = "%s"
+    UNKCRIT = "%s"
+    PLTEGREY = "%s"
     def chunk(ctype, data):
         import struct as _st, zlib as _z
         return _st.pack(">I", len(data)) + ctype + data + _st.pack(">I", _z.crc32(ctype + data) & 0xFFFFFFFF)
@@ -165,6 +243,10 @@ FAKE = textwrap.dedent('''\
         if mode == "bad_idat_payload": return txt({"image": BADIDAT})
         if mode == "short_idat": return txt({"image": SHORTIDAT})
         if mode == "interlaced": return txt({"image": INTERLACED})
+        if mode == "indexed_no_plte": return txt({"image": NOIDX})
+        if mode == "bad_plte_len": return txt({"image": BADPLTE})
+        if mode == "unknown_critical": return txt({"image": UNKCRIT})
+        if mode == "plte_grey": return txt({"image": PLTEGREY})
         if mode == "bad_data_url": return txt({"screenshot": "data:image/png;base64," + NONIMG})
         if mode == "int_garbage": return txt({"bytes": [137, 80, 78, 71]})
         if mode == "large_png": return txt({"image": big_png()})
@@ -202,13 +284,28 @@ FAKE = textwrap.dedent('''\
         else:
             n = p["name"]
             res = txt({})
+            if n == "load_media":
+                try:
+                    rec = os.environ.get("FAKE_LOAD_RECORD")
+                    if rec:
+                        fp = p.get("arguments", {}).get("file_path", "") or ""
+                        blob = open(fp, "rb").read() if fp else b""
+                        import hashlib as _hl
+                        line = fp + "\\t" + _hl.sha256(blob).hexdigest() + "\\t" + str(len(blob)) + "\\n"
+                        fh = open(rec, "a")
+                        fh.write(line)
+                        fh.close()
+                except Exception:
+                    pass
             if n == "load_media" and mode == "invalid_image": res = {"isError": True, "content": []}
             if n == "controller_button" and mode == "invalid_args" and p["arguments"].get("button") == "bogus":
                 res = {"isError": True, "content": []}
             if n == "get_screenshot": res = shot()
         print(json.dumps({"jsonrpc": "2.0", "id": r["id"], "result": res}), flush=True)
 ''' % (TINY_PNG_B64, LARGE_PNG_B64, TRUNCATED_B64, NON_IMAGE_B64, BAD_CRC_B64,
-       RED_NO_IDAT_B64, RED_BAD_IDAT_B64, RED_SHORT_IDAT_B64, RED_INTERLACED_B64))
+       RED_NO_IDAT_B64, RED_BAD_IDAT_B64, RED_SHORT_IDAT_B64, RED_INTERLACED_B64,
+       RED_INDEXED_NO_PLTE_B64, RED_BAD_PLTE_LEN_B64, RED_UNKNOWN_CRITICAL_B64,
+       RED_PLTE_GREY_B64))
 
 
 class McpScreenshot(unittest.TestCase):
@@ -219,9 +316,23 @@ class McpScreenshot(unittest.TestCase):
         self.bin = self.dir / "fake"
         self.bin.write_text(FAKE)
         self.bin.chmod(self.bin.stat().st_mode | stat.S_IXUSR)
+        # Valid synthetic smoke bytes: the real structural check runs in every
+        # session test below. The rebuild-compare seam is stubbed (keyed by
+        # fixture size) so the suite stays hermetic without a cc65 toolchain.
+        self.good_smoke = GOOD_SMOKE
         self.rom = self.dir / REGISTRY_ROM_NAME
-        self.rom.write_bytes(b"\0" * 8192)
+        self.rom.write_bytes(self.good_smoke)
         self.slots = self.dir / "slots"
+        self.fakerepo = self.dir / "fakerepo"
+        self.fakerepo.mkdir()
+        good = {REGISTRY_ROM_NAME: self.good_smoke,
+                SYSCARD_ROM_NAME: b"\0" * s.TRUSTED_FIXTURES[SYSCARD_ROM_NAME]["size"],
+                DEVBOOT_ROM_NAME: b"\0" * s.TRUSTED_FIXTURES[DEVBOOT_ROM_NAME]["size"]}
+        self._real_regenerate = s._regenerate_trusted_bytes
+        regen = mock.patch.object(s, "_regenerate_trusted_bytes",
+                                  side_effect=lambda fid: good[fid])
+        regen.start()
+        self.addCleanup(regen.stop)
 
     def run_mode(self, mode, **kw):
         os.environ["FAKE_MODE"] = mode
@@ -301,6 +412,10 @@ class McpScreenshot(unittest.TestCase):
                           ("bad_idat_payload", "invalid_screenshot"),
                           ("short_idat", "invalid_screenshot"),
                           ("interlaced", "invalid_screenshot"),
+                          ("indexed_no_plte", "invalid_screenshot"),
+                          ("bad_plte_len", "invalid_screenshot"),
+                          ("unknown_critical", "invalid_screenshot"),
+                          ("plte_grey", "invalid_screenshot"),
                           ("bad_data_url", "invalid_screenshot"),
                           ("int_garbage", "invalid_screenshot")):
             with self.subTest(mode):
@@ -326,6 +441,26 @@ class McpScreenshot(unittest.TestCase):
         self.assertFalse(s._is_valid_png(RED_INTERLACED))
         self.assertIsNone(s.parse_image({"image": RED_ANCILLARY_B64}))
         self.assertFalse(s._is_valid_png(RED_ANCILLARY))
+        # R4-3 allowlist RED fixtures: indexed without PLTE, bad PLTE length,
+        # unknown critical chunk, PLTE with grey -- all rejected, plus a
+        # structurally sound grey PNG and a 16-bit truecolour PNG.
+        for blob in (RED_INDEXED_NO_PLTE, RED_BAD_PLTE_LEN, RED_UNKNOWN_CRITICAL,
+                     RED_PLTE_GREY, GREY_PNG):
+            b64 = base64.b64encode(blob).decode()
+            with self.subTest(blob=blob[:8]):
+                self.assertFalse(s._is_valid_png(blob))
+                self.assertIsNone(s.parse_image({"image": b64}))
+        self.assertIsNone(s.parse_image({"image": GREY_PNG_B64}))
+        self.assertFalse(s._is_valid_png(GREY_PNG))
+        # 16-bit truecolour with a matching IDAT payload: still allowlist-rejected.
+        row16 = b"\x00" + b"\x00" * 6
+        ihdr16 = _ihdr_data(bit_depth=16, color_type=2)
+        sig = b"\x89PNG\r\n\x1a\n"
+        png16 = (sig + _chunk(b"IHDR", ihdr16)
+                 + _chunk(b"IDAT", zlib.compress(row16)) + _chunk(b"IEND", b""))
+        self.assertFalse(s._is_valid_png(png16))
+        self.assertIsNone(s.parse_image(
+            {"image": base64.b64encode(png16).decode()}))
         self.assertIsNone(s.parse_image({"data": NON_IMAGE_B64}))
         self.assertIsNone(s.parse_image({"data": TRUNCATED_B64}))
         self.assertIsNone(s.parse_image({"data": BAD_CRC_B64}))
@@ -661,29 +796,133 @@ class McpScreenshot(unittest.TestCase):
         proot = self.dir / "swap"
         proot.mkdir()
         target = proot / REGISTRY_ROM_NAME
-        target.write_bytes(b"\x01" * 8192)
+        target.write_bytes(self.good_smoke)
         resolved, _data, _fid, file_id = s._authenticate_rom(target, str(proot))
-        target.write_bytes(b"\x02" * 8192)  # same size, new mtime/ino
+        swapped = bytearray(self.good_smoke)
+        swapped[0x100] ^= 0xFF  # same size, new mtime/ino
+        target.write_bytes(bytes(swapped))
         with self.assertRaises(s.Fail) as ctx:
             s._recheck_rom_identity(resolved, file_id)
         self.assertEqual(ctx.exception.reason, "rom_changed_during_load")
 
     @POSIX_FAKE
-    def test_post_auth_swap_aborts_session(self):
+    def test_post_auth_swap_uses_staged_copy(self):
+        # R4-2: the child only ever sees the staged copy. A same-size swap of
+        # the original after authentication cannot reach load_media: the
+        # session still PASSes and the recorded load target carries the
+        # pre-swap bytes from a staged path, never the original path.
         proot = self.dir / "swaprun"
         proot.mkdir()
         target = proot / REGISTRY_ROM_NAME
-        target.write_bytes(b"\x03" * 8192)
+        target.write_bytes(self.good_smoke)
+        record = self.dir / "loads.txt"
+        os.environ["FAKE_LOAD_RECORD"] = str(record)
+        self.addCleanup(os.environ.pop, "FAKE_LOAD_RECORD", None)
         real_client = s.base.Client
+        swapped = bytearray(self.good_smoke)
+        swapped[0x200] ^= 0xFF
 
         def swapping_client(*args, **kwargs):
-            target.write_bytes(b"\x04" * 8192)  # swap after auth, before load_media
+            target.write_bytes(bytes(swapped))  # swap after auth, before load_media
             return real_client(*args, **kwargs)
 
         with mock.patch.object(s.base, "Client", side_effect=swapping_client):
-            status, reason, _ = s.run_session(
+            status, reason, ev = s.run_session(
                 self.bin, target, fixture_root=str(proot), slot_dir=str(self.slots))
-        self.assertEqual((status, reason), ("FAIL", "rom_changed_during_load"))
+        self.assertEqual((status, reason), ("PASS", "ok"))
+        self.assertTrue(ev.get("staged_load"))
+        lines = record.read_text().splitlines()
+        self.assertEqual(len(lines), 1)
+        loaded_path, loaded_sha, loaded_len = lines[0].split("\t")
+        self.assertNotEqual(loaded_path, str(target))
+        self.assertEqual(Path(loaded_path).name, REGISTRY_ROM_NAME)
+        self.assertEqual(loaded_sha, hashlib.sha256(self.good_smoke).hexdigest())
+        self.assertEqual(int(loaded_len), len(self.good_smoke))
+        # The swap really happened: the original no longer matches the load.
+        self.assertNotEqual(hashlib.sha256(target.read_bytes()).hexdigest(), loaded_sha)
+
+    # R4-1: same-name same-size forgeries fail BEFORE any hash/evidence/spawn.
+    def test_forged_same_name_same_size_rejected_no_spawn_no_evidence(self):
+        proot = self.dir / "forged"
+        proot.mkdir()
+        forged = bytearray(self.good_smoke)
+        forged[0x40:0x44] = b"EVIL"  # same name, same size, forged content
+        target = proot / REGISTRY_ROM_NAME
+        target.write_bytes(bytes(forged))
+        with mock.patch.object(s.base, "Client",
+                               side_effect=AssertionError("must not spawn")):
+            status, reason, ev = s.run_session(
+                self.bin, target, fixture_root=str(proot), slot_dir=str(self.slots))
+        self.assertEqual((status, reason), ("FAIL", "rom_not_trusted"))
+        self.assertEqual(ev, {})  # no hash/evidence: auth precedes evidence
+
+    def test_forged_256kib_same_name_same_size_rejected(self):
+        # The dev-boot-internal registry name carries no protected marker, so
+        # this reaches the content gate: right name/size, wrong bytes.
+        proot = self.dir / "forged256"
+        proot.mkdir()
+        target = proot / DEVBOOT_ROM_NAME
+        target.write_bytes(b"\x04" * (256 * 1024))  # right name/size, wrong bytes
+        with mock.patch.object(s.base, "Client",
+                               side_effect=AssertionError("must not spawn")):
+            status, reason, ev = s.run_session(
+                self.bin, target, fixture_root=str(proot), slot_dir=str(self.slots))
+        self.assertEqual((status, reason), ("FAIL", "rom_not_trusted"))
+        self.assertEqual(ev, {})
+
+    def test_regenerate_compare_backstop_catches_structurally_muted_forgery(self):
+        # Even when the structural check is muted, the compare_digest against
+        # the trusted rebuild still rejects a same-size forgery.
+        proot = self.dir / "backstop"
+        proot.mkdir()
+        forged = bytearray(self.good_smoke)
+        forged[0x41] ^= 0xFF
+        target = proot / REGISTRY_ROM_NAME
+        target.write_bytes(bytes(forged))
+        with mock.patch.object(s, "_verify_trusted_structure", return_value=None):
+            with mock.patch.object(s.base, "Client",
+                                   side_effect=AssertionError("must not spawn")):
+                status, reason, ev = s.run_session(
+                    self.bin, target, fixture_root=str(proot),
+                    slot_dir=str(self.slots))
+        self.assertEqual((status, reason), ("FAIL", "rom_not_trusted"))
+        self.assertEqual(ev, {})
+
+    def test_regenerate_unknown_fixture_is_not_trusted(self):
+        with self.assertRaises(s.Fail) as ctx:
+            self._real_regenerate("not-a-fixture.pce")
+        self.assertEqual(ctx.exception.reason, "rom_not_trusted")
+
+    def test_real_structure_check_accepts_good_rejects_zeros(self):
+        # The real generator structural check runs unpatched in every test
+        # (only the rebuild-compare seam is stubbed in setUp).
+        s._verify_trusted_structure(REGISTRY_ROM_NAME, GOOD_SMOKE)  # no raise
+        with self.assertRaises(s.Fail) as ctx:
+            s._verify_trusted_structure(REGISTRY_ROM_NAME, b"\0" * 8192)
+        self.assertEqual(ctx.exception.reason, "rom_not_trusted")
+
+    # R4-2: staged-copy unit gates (no child needed).
+    def test_stage_bytes_perms_and_exclusive(self):
+        stage = self.dir / "stageunit"
+        stage.mkdir()
+        staged = s._stage_rom_for_load(self.good_smoke, REGISTRY_ROM_NAME, stage)
+        self.assertEqual(staged.read_bytes(), self.good_smoke)
+        self.assertEqual(stat.S_IMODE(staged.stat().st_mode) & 0o777, 0o600)
+        self.assertEqual(stat.S_IMODE(stage.stat().st_mode) & 0o777, 0o700)
+        with self.assertRaises(s.Fail) as ctx:
+            s._stage_rom_for_load(self.good_smoke, REGISTRY_ROM_NAME, stage)
+        self.assertEqual(ctx.exception.reason, "rom_stage_failed")
+        self.assertEqual(staged.read_bytes(), self.good_smoke)  # untouched
+
+    def test_stage_rejects_preplanted_symlink(self):
+        stage = self.dir / "stagelink"
+        stage.mkdir()
+        victim = self.dir / "stage-victim.bin"
+        victim.write_bytes(b"victim")
+        (stage / REGISTRY_ROM_NAME).symlink_to(victim)
+        with self.assertRaises(s.Fail):
+            s._stage_rom_for_load(self.good_smoke, REGISTRY_ROM_NAME, stage)
+        self.assertEqual(victim.read_bytes(), b"victim")
 
     def test_protected_rom_dir_rejected_by_name(self):
         proot = self.dir / "allow"
@@ -894,6 +1133,84 @@ class McpScreenshot(unittest.TestCase):
                           "--slot-dir", str(self.slots), "--output", str(nested)])
         self.assertEqual(rc2, 1)
         self.assertFalse(nested.exists())
+
+    # R4-4 RED matrix: isolated synthetic dirs + fake-repo seam (never the
+    # real checkout). Both writers bind to a verified parent dir fd.
+    def _patch_repo(self):
+        return mock.patch.object(s, "_repo_root", return_value=self.fakerepo)
+
+    def test_shot_writer_leaf_and_parent_gates(self):
+        parent = self.dir / "shotparent"
+        parent.mkdir()
+        with self._patch_repo():
+            target = parent / "screenshot-cold-00.png"
+            s._write_shot_exclusive(target, TINY_PNG)  # control: allowed
+            self.assertEqual(target.read_bytes(), TINY_PNG)
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode) & 0o777, 0o600)
+            with self.assertRaises(s.Fail) as ctx:
+                s._write_shot_exclusive(parent / "..", TINY_PNG)
+            self.assertEqual(ctx.exception.reason, "output_bad_name")
+            with self.assertRaises(s.Fail) as ctx2:
+                s._write_shot_exclusive(parent / ".." / "evil.png", TINY_PNG)
+            self.assertEqual(ctx2.exception.reason, "output_bad_name")
+            inside = self.fakerepo / "shots" / "screenshot-cold-00.png"
+            with self.assertRaises(s.Fail) as ctx3:
+                s._write_shot_exclusive(inside, TINY_PNG)
+            self.assertEqual(ctx3.exception.reason, "output_dir_inside_repo")
+            self.assertFalse((self.fakerepo / "shots").exists())
+
+    def test_shot_parent_symlink_rejected_no_mkdir_through_link(self):
+        realdir = self.dir / "shot-realdir"
+        realdir.mkdir()
+        link = self.dir / "shot-parent-link"
+        link.symlink_to(realdir)
+        with self._patch_repo():
+            with self.assertRaises(s.Fail) as ctx:
+                s._ensure_shot_dir(link / "sub")
+            self.assertEqual(ctx.exception.reason, "output_symlink_rejected")
+        self.assertEqual(list(realdir.iterdir()), [])  # nothing created via link
+
+    def test_ensure_shot_dir_nested_creates_0700(self):
+        nested = self.dir / "a" / "b" / "shots"
+        with self._patch_repo():
+            checked = s._ensure_shot_dir(nested)
+        self.assertTrue(checked.is_dir())
+        self.assertEqual(stat.S_IMODE((self.dir / "a").stat().st_mode) & 0o777, 0o700)
+        self.assertEqual(stat.S_IMODE(nested.stat().st_mode) & 0o777, 0o700)
+
+    def test_ensure_shot_dir_inside_fake_repo_rejected(self):
+        with self._patch_repo():
+            with self.assertRaises(s.Fail) as ctx:
+                s._ensure_shot_dir(self.fakerepo / "shots")
+            self.assertEqual(ctx.exception.reason, "output_dir_inside_repo")
+        self.assertFalse((self.fakerepo / "shots").exists())
+
+    def test_evidence_ancestor_symlink_rejected(self):
+        realdir = self.dir / "r4-realdir"
+        realdir.mkdir()
+        link = self.dir / "r4-parent-link"
+        link.symlink_to(realdir)
+        with self._patch_repo():
+            with self.assertRaises(s.Fail):
+                s._write_evidence_exclusive(str(link / "ev.json"), "{}")
+        self.assertEqual(list(realdir.glob("*.json")), [])
+
+    def test_evidence_inside_fake_repo_rejected(self):
+        with self._patch_repo():
+            with self.assertRaises(s.Fail) as ctx:
+                s._write_evidence_exclusive(
+                    str(self.fakerepo / "ev.json"), "{}")
+            self.assertEqual(ctx.exception.reason, "output_inside_repo")
+        self.assertFalse((self.fakerepo / "ev.json").exists())
+
+    def test_evidence_leaf_traversal_rejected(self):
+        parent = self.dir / "evleaf"
+        parent.mkdir()
+        with self._patch_repo():
+            with self.assertRaises(s.Fail) as ctx:
+                s._write_evidence_exclusive(str(parent / ".." / "evil.json"), "{}")
+            self.assertEqual(ctx.exception.reason, "output_bad_name")
+        self.assertFalse((self.dir / "evil.json").exists())
 
     @POSIX_FAKE
     def test_evidence_unwritable_dest_is_fail(self):
