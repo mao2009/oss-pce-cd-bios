@@ -199,7 +199,7 @@ FAKE = textwrap.dedent('''\
         "debug_reset": {"type": "object", "properties": {}},
         "debug_continue": {"type": "object", "properties": {}},
         "get_screenshot": {"type": "object", "properties": {}},
-        "controller_button": {"type": "object", "properties": {"button": {}, "action": {}}},
+        "controller_button": {"type": "object", "properties": {"player": {}, "button": {}, "action": {}}},
     }
     names = list(SCHEMAS)
     if mode == "missing_tool": names.remove("get_screenshot")
@@ -358,6 +358,46 @@ class McpScreenshot(unittest.TestCase):
         for mode in ("data_url", "int_list", "large_png"):
             with self.subTest(mode):
                 self.assertEqual(self.run_mode(mode)[:2], ("PASS", "ok"))
+
+    def test_image_block_content_extracted_to_bytes(self):
+        # Live-server shape: get_screenshot replies carry
+        # content:[{type:image, data:b64, mimeType:image/png}] with no
+        # type:text block. The legacy Client.call text-only projection drops
+        # these (-> '' -> invalid_screenshot); take_screenshot must recover
+        # the bytes from the raw tools/call reply via the base.find path.
+        class _ImageBlockClient:
+            schemas = {"get_screenshot": {"properties": {}}}
+
+            def call(self, name, args=None, timeout=5.0):
+                return ""  # legacy lossy shape: text-only extraction
+
+            def request(self, method, params=None, timeout=5.0):
+                self.seen = (method, params)
+                return {"content": [{"type": "image", "data": TINY_PNG_B64,
+                                     "mimeType": "image/png"}]}
+
+        stub = _ImageBlockClient()
+        raw = s.take_screenshot(stub, 5.0)
+        self.assertTrue(raw.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertEqual(raw, TINY_PNG)
+        self.assertEqual(stub.seen[0], "tools/call")
+
+    def test_default_schedule_has_player(self):
+        # Live schema requires player (1..5) on every controller_button step;
+        # the default schedule must carry player:1 (tools/call_rpc_error RED).
+        self.assertTrue(len(s.DEFAULT_SCHEDULE) >= 1)
+        for step in s.DEFAULT_SCHEDULE:
+            self.assertIn("player", step)
+            self.assertEqual(step["player"], 1)
+
+    def test_default_schedule_schema_conformance(self):
+        # Every default entry satisfies the live controller_button shape:
+        # exactly the required keys [player, button, action], player in 1..5.
+        for step in s.DEFAULT_SCHEDULE:
+            self.assertEqual(set(step), {"player", "button", "action"})
+            self.assertIn(step["player"], (1, 2, 3, 4, 5))
+            self.assertIsInstance(step["button"], str)
+            self.assertIsInstance(step["action"], str)
 
     @POSIX_FAKE
     def test_shots_saved_locally_only(self):

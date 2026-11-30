@@ -186,8 +186,8 @@ REQUIRED = ("load_media", "debug_pause", "debug_reset", "debug_continue",
 # against the discovered controller_button inputSchema at runtime (schema_mismatch
 # fails closed); they describe the fake-server/live-pinned shape and must be re-pinned
 # against tools/list on any new server instead of being guessed.
-DEFAULT_SCHEDULE = ({"button": "run", "action": "press"},
-                    {"button": "run", "action": "release"})
+DEFAULT_SCHEDULE = ({"player": 1, "button": "run", "action": "press"},
+                    {"player": 1, "button": "run", "action": "release"})
 
 
 def _is_valid_png(raw):
@@ -362,8 +362,34 @@ def parse_image(reply):
 
 
 def take_screenshot(c, timeout):
-    """Call get_screenshot with no assumed arguments; validate size and PNG structure."""
-    raw = _decode_raw(c.call("get_screenshot", {}, timeout=timeout))
+    """Call get_screenshot with no assumed arguments; validate size and PNG structure.
+
+    Uses the raw tools/call reply (not Client.call's text-only projection) so
+    live-server type:image content blocks ({type:image, data:b64,
+    mimeType:image/png}) survive; text-shape replies (fake-server and older
+    servers: type:text JSON carrying image/screenshot/data keys) are parsed
+    the same way Client.call parses them, then decoded via the shared
+    base.find path. Text-shape compat is kept for the fake server.
+    """
+    reply = c.request("tools/call", {"name": "get_screenshot", "arguments": {}},
+                      timeout=timeout)
+    if not isinstance(reply, dict):
+        raise Fail("FAIL", "tools/call_malformed_result")
+    if reply.get("isError"):
+        raise Fail("FAIL", "get_screenshot_error")
+    raw = _decode_raw(reply)
+    if raw is None:
+        # Text-shape compat: Client.call concatenates type:text blocks and
+        # JSON-parses them; mirror that here so fake-server replies keep working.
+        text = "".join(
+            block.get("text", "") for block in reply.get("content", [])
+            if isinstance(block, dict) and block.get("type") == "text")
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            parsed = None
+        if parsed is not None:
+            raw = _decode_raw(parsed)
     if raw is None:
         raise Fail("FAIL", "invalid_screenshot")
     if len(raw) > MAX_IMAGE_BYTES:
