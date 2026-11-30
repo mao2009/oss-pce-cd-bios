@@ -241,7 +241,13 @@ class SourceContractTests(unittest.TestCase):
         psrc = PROBE.read_text()
         self.assertIn("cd_config.commercial_output = commercial", psrc)
         self.assertIn("emit_details(cd_domain)", psrc)
-        self.assertEqual(psrc.count("if (commercial)"), 2)  # two CDSNAP sites
+        # R4-1: two CDSNAP sites + one regs-lambda site (HIT/PHASE/RUN).
+        # The regs lambda branches on commercial: keeps phase/signals/IRQs,
+        # drops load_sector/load_count in commercial mode.
+        self.assertEqual(psrc.count("if (commercial)"), 3)
+        # R4-1 regs-lambda commercial branch keeps phase/signals/IRQs
+        # (escaped quotes in the C++ string literal).
+        self.assertIn('cd_irq_active', psrc)
 
     def test_r1_3_consumption_attribution_documented(self):
         psrc = PROBE.read_text()

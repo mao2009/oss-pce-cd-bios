@@ -500,9 +500,17 @@ int main(int argc, char** argv) {
                     tag, name, cycle, step, cpu->PC->GetValue(), cpu->A->GetValue(), cpu->X->GetValue(),
                     cpu->Y->GetValue(), cpu->P->GetValue(), cpu->S->GetValue());
         for (int i = 0; i < 8; i++) std::printf("%s%u", i ? "," : "", memory->GetMpr(i));
-        std::printf("],\"scsi_phase\":%d,\"scsi_signals\":%u,\"load_sector\":%u,\"load_count\":%u,\"cd_irq_active\":%u,\"cd_irq_enabled\":%u",
-                    (int)*scsi->PHASE, (unsigned)*scsi->SIGNALS, (unsigned)*scsi->LOAD_SECTOR,
-                    (unsigned)*scsi->LOAD_SECTOR_COUNT, (unsigned)*cdrom->ACTIVE_IRQS, (unsigned)*cdrom->ENABLED_IRQS);
+        // R4-1 / R1-5: medium-specific load sector/count are SYNTHETIC-mode
+        // diagnostics; commercial mode redacts them while keeping
+        // phase/signals/IRQs (mirrors the two CDSNAP sites below).
+        if (commercial)
+            std::printf("],\"scsi_phase\":%d,\"scsi_signals\":%u,\"cd_irq_active\":%u,\"cd_irq_enabled\":%u",
+                        (int)*scsi->PHASE, (unsigned)*scsi->SIGNALS,
+                        (unsigned)*cdrom->ACTIVE_IRQS, (unsigned)*cdrom->ENABLED_IRQS);
+        else
+            std::printf("],\"scsi_phase\":%d,\"scsi_signals\":%u,\"load_sector\":%u,\"load_count\":%u,\"cd_irq_active\":%u,\"cd_irq_enabled\":%u",
+                        (int)*scsi->PHASE, (unsigned)*scsi->SIGNALS, (unsigned)*scsi->LOAD_SECTOR,
+                        (unsigned)*scsi->LOAD_SECTOR_COUNT, (unsigned)*cdrom->ACTIVE_IRQS, (unsigned)*cdrom->ENABLED_IRQS);
     };
     auto hex = [&](const char* key, unsigned offset, unsigned length) {
         std::printf(",\"%s\":\"", key);

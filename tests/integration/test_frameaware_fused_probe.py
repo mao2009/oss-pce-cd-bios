@@ -263,15 +263,49 @@ class FrameawareFusedProbeTests(unittest.TestCase):
         rc, recs, raw = ctx().run_probe("tbl1", 60000, mode="commercial",
                                         schedule="1p,2r", domain="frame")
         self.assertEqual(rc, 0)
+        # R4-1: the regs lambda feeds HIT/PHASE/RUN, so commercial
+        # redaction must cover ALL line kinds, not just CDSNAP/CD_EVENT.
+        # Parse every kind emitted in commercial-output mode with
+        # synthetic fixtures (no ./rom/, no media).
+        runs = []
         for line in raw.splitlines():
             if line.startswith("CD_EVENT"):
                 obj = json.loads(line[len("CD_EVENT "):])
                 self.assertNotIn("lba", obj)
                 self.assertNotIn("load_sector", obj)
+                self.assertNotIn("load_count", obj)
             if line.startswith("CDSNAP"):
                 obj = json.loads(line[len("CDSNAP "):])
                 self.assertNotIn("load_sector", obj)
                 self.assertNotIn("load_count", obj)
+            if line.startswith("HIT"):
+                obj = json.loads(line[len("HIT "):])
+                self.assertNotIn("load_sector", obj, f"HIT leak: {line[:200]}")
+                self.assertNotIn("load_count", obj, f"HIT leak: {line[:200]}")
+                self.assertNotIn("buffer_head_hex", obj)
+                # Phase/signals/IRQs stay (structural, not medium-specific).
+                for key in ("scsi_phase", "scsi_signals",
+                            "cd_irq_active", "cd_irq_enabled"):
+                    self.assertIn(key, obj)
+            if line.startswith("PHASE"):
+                obj = json.loads(line[len("PHASE "):])
+                self.assertNotIn("load_sector", obj, f"PHASE leak: {line[:200]}")
+                self.assertNotIn("load_count", obj, f"PHASE leak: {line[:200]}")
+                for key in ("scsi_phase", "scsi_signals",
+                            "cd_irq_active", "cd_irq_enabled"):
+                    self.assertIn(key, obj)
+            if line.startswith("RUN"):
+                obj = json.loads(line[len("RUN "):])
+                runs.append(obj)
+                self.assertNotIn("load_sector", obj, f"RUN leak: {line[:200]}")
+                self.assertNotIn("load_count", obj, f"RUN leak: {line[:200]}")
+                self.assertNotIn("result_hex", obj)
+                self.assertNotIn("buffer_hex", obj)
+                for key in ("scsi_phase", "scsi_signals",
+                            "cd_irq_active", "cd_irq_enabled"):
+                    self.assertIn(key, obj)
+        # Both cycles emit RUN (cold+warm) even in commercial mode.
+        self.assertGreaterEqual(len(runs), 2, "expected cold+warm RUN lines")
         # Aggregates still count every event in commercial mode.
         for cycle in ("cold", "warm"):
             (cds,) = by_cycle(recs, "CD_SUMMARY", cycle)
