@@ -70,9 +70,15 @@ system by design.
 ## SDL3, desktop, and GUI
 
 - The desktop/MCP target needs SDL3 development files and OpenGL support.
-  The canonical SDL3 pin and the user-space (no-sudo) fetch procedure live in
-  [Geargrafx](emulator-geargrafx.md); `scripts/fetch-desktop-deps-userspace.sh`
-  implements that fetch. Nothing here clones a mutable “latest” SDL.
+  The canonical SDL3 pin (release-3.2.28) and the committed git-clone
+  procedure live in [Geargrafx](emulator-geargrafx.md);
+  `scripts/fetch-desktop-deps-userspace.sh` implements the user-space
+  (no-sudo) tarball + headless-flags variant of that pin into an absolute
+  `$PREFIX`. Nothing here clones a mutable “latest” SDL. The script reuses a
+  prefix only when its `$PREFIX/.verified-sdl3` marker matches the requested
+  `SDL_VERSION` (a mismatch fails closed unless `--allow-clobber` is passed),
+  and its `DESKTOP-DEPS-READY` line always prints the pkg-config-verified
+  actual version.
 - `doctor.sh` probes `pkg-config sdl3`/`gl` modules, a trivial `-lGL` link in
   an isolated tempdir, and an SDL3 compile probe when SDL3 is visible. All
   are INFO-only: a headless host without SDL3 still passes the doctor when
@@ -101,6 +107,10 @@ system by design.
   cross-session non-interference). Mocked-PATH cases never touch the real
   system; the one clean-env case runs the real `doctor.sh --check` read-only
   and only asserts the exit code is 0/1/2.
+- `python3 -m unittest tests.host.test_fetch_desktop_deps` — covers the
+  desktop fetch script only (fail-fast PREFIX handling, mocked
+  curl/tar/cmake/pkg-config, pin/marker truthfulness, no network, isolated
+  `HOME`/`PREFIX`).
 - `make test` — full host suite (needs `make setup` first for cc65).
 
 ## Sudo and safety constraints
