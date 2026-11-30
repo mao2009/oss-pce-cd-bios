@@ -24,6 +24,7 @@ synthetic fixtures below prove the floor trips on growth the old gates accept;
 they are generated in a temporary directory and never merged as production code.
 """
 import importlib.util
+import re
 import shutil
 import sys
 import tempfile
@@ -55,6 +56,26 @@ def _load_map_parser():
 
 
 parse_dev_map_segments = _load_map_parser()
+
+
+def _module_overrides_size(map_text, object_name):
+    """OVERRIDES bytes contributed by one linked object module (0 when absent).
+
+    Lets a fixture that overwrites src/overrides/<stem>.s account for the bytes
+    it replaces (the new <stem>.o module size) instead of assuming pure append
+    growth. Parses the ld65 Modules list, not the Segment list.
+    """
+    size = 0
+    in_module = False
+    for line in map_text.splitlines():
+        if not line[:1].isspace():
+            in_module = line.strip() == f"{object_name}:"
+            continue
+        if in_module and line.split()[0] == "OVERRIDES":
+            match = re.search(r"Size=([0-9A-Fa-f]+)", line)
+            if match:
+                size += int(match.group(1), 16)
+    return size
 
 
 def check_capacity_floor(rom, segments):
@@ -99,7 +120,8 @@ class DevCapacityFloorTests(unittest.TestCase):
         cls.folder = Path(cls.tmp.name)
         out = cls.folder / "real"
         cls.rom = build(out, root=ROOT).read_bytes()
-        cls.segments = parse_dev_map_segments((out / "dev.map").read_text())
+        cls.map_text = (out / "dev.map").read_text()
+        cls.segments = parse_dev_map_segments(cls.map_text)
 
     @classmethod
     def tearDownClass(cls):
@@ -118,7 +140,7 @@ class DevCapacityFloorTests(unittest.TestCase):
         self.assertEqual(self.rom[OVERLAY_FILE_START:0x1000], b"\xff" * 0x800)
         build_probe_images(self.rom, self.folder / "real-probe", root=ROOT)
 
-    def _synthetic_root(self, name, body=None, align=False):
+    def _synthetic_root(self, name, body=None, align=None):
         """Temp-only over-floor fixture root: never merged as production code."""
         root = self.folder / name
         shutil.copytree(ROOT / "src", root / "src", dirs_exist_ok=True)
@@ -127,7 +149,10 @@ class DevCapacityFloorTests(unittest.TestCase):
             text = cfg.read_text(encoding="utf-8")
             marker = 'OVERRIDES: load = ROM0, type = ro, optional = yes;'
             self.assertIn(marker, text)
-            cfg.write_text(text.replace(marker, marker[:-1] + ", align = $100;"), encoding="utf-8")
+            cfg.write_text(text.replace(
+                marker,
+                f'OVERRIDES: load = ROM0, type = ro, optional = yes, align = ${align:X};'),
+                encoding="utf-8")
         if body is not None:
             (root / "src" / "overrides" / "slot_03.s").write_text(
                 '.setcpu "huc6280"\n.segment "OVERRIDES"\n.export api_slot_03\napi_slot_03:\n' + body,
@@ -135,16 +160,46 @@ class DevCapacityFloorTests(unittest.TestCase):
         return root
 
     def test_overfloor_growth_fixture_trips_the_floor(self):
-        """RED proof: ~33 valid bytes of growth cross the $E800 floor.
+        """RED proof: dynamically sized growth crosses the $E800 floor.
+
+        Sized from the REAL linked dev.map at runtime (inclusive-end convention:
+        the last used OVERRIDES byte is segments["OVERRIDES"]["end"], so the
+        first free byte is end + 1 and headroom is FLOOR - end - 1). The fixed
+        33-byte (32 NOP + RTS) fixture this replaces crossed only while
+        headroom was 2 bytes; on diet-sized maps it lands back below $E800
+        while build() + verify_dev_rom() stay green, so the floor silently
+        stops tripping. The dynamic body instead lands at $E801 on every tree:
+        the initial estimate covers the pure-growth shortfall, then one bounded
+        top-up accounts for the bytes the fixture reclaims by converting slot
+        $03's FALLBACK stub into an override (5 bytes on the current map, read
+        from the maps rather than assumed).
 
         The intruding image still links and passes the structural verifier, so
         only this floor (map end + overlay bytes + probe refusal) goes red.
         """
-        root = self._synthetic_root("growth-root", body=" nop\n" * 32 + " rts\n")
-        out = self.folder / "growth-out"
-        rom = build(out, root=root).read_bytes()
-        verify_dev_rom(rom, root=root)  # old gates stay green: the documented blind spot
-        segments = parse_dev_map_segments((out / "dev.map").read_text())
+        real_end = self.segments["OVERRIDES"]["end"]
+        shortfall = FLOOR - real_end  # pure-growth bytes that reach $E800
+        self.assertGreater(shortfall, 0)  # the real ROM itself stays below the floor
+        body_size = shortfall + 1  # +1 margin: land strictly past $E800
+        if body_size < 2:
+            body_size = 2  # keep the NOP* + RTS body shape valid
+        segments = None
+        for attempt in range(3):
+            label = "growth-root" if attempt == 0 else f"growth-root-topup{attempt}"
+            # slot_03.s is new on the current tree (pure append there); when a
+            # tree already ships it, overwriting reclaims its old module bytes
+            # and the top-up below covers exactly that (measured, not assumed).
+            root = self._synthetic_root(label, body=" nop\n" * (body_size - 1) + " rts\n")
+            out = self.folder / f"{label}-out"
+            rom = build(out, root=root).read_bytes()
+            verify_dev_rom(rom, root=root)  # old gates stay green: the documented blind spot
+            fixture_map = (out / "dev.map").read_text()
+            segments = parse_dev_map_segments(fixture_map)
+            if segments["OVERRIDES"]["end"] >= FLOOR:
+                break
+            added = _module_overrides_size(fixture_map, "slot_03.o")
+            reclaimed = added - (segments["OVERRIDES"]["end"] - real_end)
+            body_size = shortfall + reclaimed + 1
         self.assertGreaterEqual(segments["OVERRIDES"]["end"], FLOOR)
         with self.assertRaisesRegex(ValueError, "probe overlay"):
             check_capacity_floor(rom, segments)
@@ -155,9 +210,22 @@ class DevCapacityFloorTests(unittest.TestCase):
         """RED proof: a segment align requirement shifts OVERRIDES over the floor.
 
         No source byte is added; ld65 pads the start forward and the end crosses
-        $E800 while the build and the structural verifier stay green.
+        $E800 while the build and the structural verifier stay green. The
+        alignment is the smallest of $100/$200/$400/$800 that the REAL linked
+        map predicts will cross ($100 on the current and diet-sized maps), so a
+        diet that moves FALLBACK cannot silently shrink the shift below the
+        floor the way the old fixed align = $100 could.
         """
-        root = self._synthetic_root("align-root", align=True)
+        natural = self.segments["FALLBACK"]["end"] + 1
+        real_end = self.segments["OVERRIDES"]["end"]
+        chosen = None
+        for candidate in (0x100, 0x200, 0x400, 0x800):
+            shifted = ((natural + candidate - 1) // candidate) * candidate
+            if shifted != natural and real_end + (shifted - natural) >= FLOOR:
+                chosen = candidate
+                break
+        self.assertIsNotNone(chosen, f"no probing alignment crosses $E800 from end ${real_end:04X}")
+        root = self._synthetic_root("align-root", align=chosen)
         out = self.folder / "align-out"
         rom = build(out, root=root).read_bytes()
         verify_dev_rom(rom, root=root)  # old gates stay green: the documented blind spot
