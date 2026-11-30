@@ -18,11 +18,21 @@ Budgets (explicit and distinct):
                          1 loaded check + 128 cold + 32 nonreturning + 128 warm)
   RUNLESS_TIMEOUT_S    = 120 wall-clock seconds per probe subprocess
 
-RED-proof: inserting a genuine RUN-wait (select button nibble via $1000, spin
-while the RUN bit reads set = released) at the MPR-ready point must keep the
-guest off the checkpoint within the same budgets, so the same stage check
-fails. The mutant is built purely in-memory/in-temp-dir inside the RED test
-(no src/ change, never committed) and the file is deleted before the test ends.
+RED-proof (shift-aware, wait-loop parked): inserting a genuine 12-byte RUN-wait
+(select button nibble via $1000, spin while the RUN bit reads set = released)
+at the MPR-ready point shifts every downstream byte by +12, so the RED test
+must handle the shifted layout explicitly: IRQ vectors are repointed to the
+shifted unexpected-interrupt handler, mutant symbols/labels are shifted by
++12 past the anchor, and the assertion targets the ACTUAL wait-loop PCs
+(LDA $1000 at anchor+5, AND #$08 at anchor+8, BNE at anchor+10) with the
+guest observably remaining inside that loop on cold AND warm separately while
+RUN stays released. The same stage check must report NOT-reached checkpoint
+(not any ValueError). A wait-disabled control mutant (same 12-byte
+shape/shift, AND #$00 so BNE never takes) must still reach the shifted
+checkpoint (GREEN), proving the RED parks on the RUN condition and not on
+the insertion shift. The mutant is built purely in-memory/in-temp-dir inside
+the RED/control tests (no src/ change, never committed) and the file is
+deleted before each test ends.
 
 Genuine System Card RUN behavior (press-to-boot, disc boot, CD-hardware IPL,
 commercial media, reference BIOS behavior) is UNKNOWN and stays UNOBSERVED:
@@ -73,6 +83,16 @@ UNOBSERVED_STAGES = (
 # set and the loop spins; a RUN press (bit clear) would fall through.
 RUN_WAIT = bytes.fromhex("a9 00 8d 00 10 ad 00 10 29 08 d0 f9")
 RUN_WAIT_LOOP_TARGET = 5  # the BNE lands on the loop's LDA $1000 (byte 5 of the fragment)
+# The 12-byte insert shifts every downstream byte by this amount: mutant
+# symbols/labels/vectors must be shifted explicitly (Review R2). The RED test
+# never uses the original symbols against the mutant for attribution.
+RUN_WAIT_SHIFT = len(RUN_WAIT)
+# Wait-loop instruction offsets inside the fragment: LDA $1000 / AND #$08 / BNE.
+RUN_WAIT_LOOP_OFFSETS = (5, 8, 10)
+# Wait-disabled control: identical 12-byte shape/shift, but AND #$00 forces
+# Z=1 so BNE never takes and the guest falls through to the shifted checkpoint.
+RUN_WAIT_DISABLED = bytes.fromhex("a9 00 8d 00 10 ad 00 10 29 00 d0 f9")
+MPR_READY_OFFSET = SYMBOL_OFFSETS["startup_mpr_ready"]
 
 
 def probe_vblank_total(steps):
@@ -80,32 +100,114 @@ def probe_vblank_total(steps):
     return 1 + steps + 32 + steps
 
 
-def make_run_wait_mutant(payload):
-    """Insert the RUN-wait fragment at the MPR-ready point (MPR0=$FF, so $1000 is controller I/O).
+def _insert_wait_fragment(payload, fragment):
+    """Length-preserving insert of a 12-byte wait fragment at the MPR-ready point.
 
-    Pure bytes-in/bytes-out on a built image: no src/ change. Length-preserving
-    (padding bytes are dropped, vectors kept), so all symbol addresses are unchanged
-    and the spin is attributable: with RUN released the guest never leaves the loop.
+    Pure bytes-in/bytes-out on a built image: no src/ change. The insert drops
+    12 bytes of 0xFF padding just before the vectors (refuses when the dropped
+    tail is not padding), so the bank stays 8 KiB, but every downstream guest
+    address shifts by +12. IRQ vectors are repointed to the shifted
+    unexpected-interrupt handler; the reset vector is unchanged. Callers must
+    use shifted_mutant_symbols()/mutant labels for attribution, never the
+    original symbols. MPR0=$FF at the anchor, so $1000 is controller I/O.
     """
+    if len(fragment) != RUN_WAIT_SHIFT:
+        raise ValueError("wait fragment must stay 12 bytes so the shift is exact")
     if bytes(payload[0x1000:0x1000 + len(payload)] or b"") == b"":
         raise ValueError("empty ROM image")
     anchor = 0x1000 + SYMBOL_OFFSETS["startup_mpr_ready"]
     if bytes(payload[anchor:anchor + 3]) != bytes.fromhex("a2 ff 9a"):
         raise ValueError("MPR-ready anchor is not LDX #$FF; refusing to place the RUN-wait")
-    loop_base = len(RUN_WAIT)
-    landing = loop_base + (RUN_WAIT[-1] - 256 if RUN_WAIT[-1] & 0x80 else RUN_WAIT[-1])
-    if landing != RUN_WAIT_LOOP_TARGET or RUN_WAIT[-2] != 0xD0:
-        raise ValueError("RUN-wait fragment does not loop to its own LDA $1000")
+    if fragment[-2] != 0xD0:
+        raise ValueError("wait fragment does not end in BNE")
+    landing = len(fragment) + (fragment[-1] - 256 if fragment[-1] & 0x80 else fragment[-1])
+    if landing != RUN_WAIT_LOOP_TARGET:
+        raise ValueError("wait fragment does not loop to its own LDA $1000")
     bank = bytearray(payload[0x0000:0x2000])
-    if any(bank[0x1FF6:0x2000][i:i + 1] == b"" for i in range(10)):
-        raise ValueError("bank vectors missing")
-    vectors = bytes(bank[0x1FF6:0x2000])
-    mutant = bank[:anchor] + RUN_WAIT + bank[anchor:0x1FF6 - len(RUN_WAIT)] + vectors
+    if len(bank) != 0x2000:
+        raise ValueError("bank image missing")
+    dropped = bytes(bank[0x1FF6 - len(fragment):0x1FF6])
+    if dropped != b"\xff" * len(fragment):
+        raise ValueError("mutant would clobber non-padding bytes; refusing")
+    old_unexpected = 0xF000 + SYMBOL_OFFSETS["startup_unexpected_interrupt"]
+    if bytes(bank[0x1FF6:0x1FFE]) != old_unexpected.to_bytes(2, "little") * 4:
+        raise ValueError("IRQ vectors differ; refusing to place the RUN-wait")
+    if bytes(bank[0x1FFE:0x2000]) != b"\x00\xf0":
+        raise ValueError("reset vector differs; refusing to place the RUN-wait")
+    new_unexpected = old_unexpected + len(fragment)
+    new_vectors = new_unexpected.to_bytes(2, "little") * 4 + b"\x00\xf0"
+    mutant = bank[:anchor] + fragment + bank[anchor:0x1FF6 - len(fragment)] + new_vectors
     if len(mutant) != 0x2000:
         raise ValueError("mutant bank size drifted")
     out = bytearray(payload)
     out[0x0000:0x2000] = mutant
     return bytes(out)
+
+
+def make_run_wait_mutant(payload):
+    """Insert the genuine RUN-wait (spins while RUN reads released)."""
+    return _insert_wait_fragment(payload, RUN_WAIT)
+
+
+def make_wait_disabled_mutant(payload):
+    """Control mutant: same 12-byte shift, AND #$00 so the wait never spins."""
+    return _insert_wait_fragment(payload, RUN_WAIT_DISABLED)
+
+
+def shifted_mutant_symbols(base_symbols):
+    """Mutant addresses for the shifted layout: +12 past the MPR-ready anchor."""
+    shifted = {}
+    for name, addr in base_symbols.items():
+        shifted[name] = addr + (RUN_WAIT_SHIFT if SYMBOL_OFFSETS[name] > MPR_READY_OFFSET else 0)
+    return shifted
+
+
+def wait_loop_pcs(mutant_symbols):
+    """ACTUAL wait-loop PCs: LDA/AND/BNE at anchor+5/+8/+10 (RUN released parks here)."""
+    anchor = mutant_symbols["startup_mpr_ready"]
+    return {anchor + offset for offset in RUN_WAIT_LOOP_OFFSETS}
+
+
+def write_mutant_labels(path, mutant_symbols):
+    """Probe labels for the shifted layout plus explicit wait-loop PCs."""
+    text = "".join(f"{name} {addr:04x}\n" for name, addr in sorted(mutant_symbols.items()))
+    anchor = mutant_symbols["startup_mpr_ready"]
+    text += f"run_wait_lda {anchor + 5:04x}\nrun_wait_and {anchor + 8:04x}\nrun_wait_bne {anchor + 10:04x}\n"
+    Path(path).write_text(text, encoding="ascii")
+    return Path(path)
+
+
+def assert_parked_in_run_wait(records, mutant_symbols):
+    """RED attribution: guest observably remains inside the RUN-wait loop.
+
+    Checks the ACTUAL wait-loop PCs on cold AND warm separately, plus
+    per-cycle TRACE showing wait-loop entry and no checkpoint. Raises
+    ValueError naming the parked-vs-checkpoint mismatch (never a bare flag).
+    """
+    expected_phases = [row["phase"] for row in records["OBS"]]
+    if expected_phases != ["loaded", "cold", "nonreturning", "warm"]:
+        raise ValueError("missing real-core cold/warm observations")
+    pcs = wait_loop_pcs(mutant_symbols)
+    checkpoint = mutant_symbols["startup_checkpoint"]
+    by_phase = {row["phase"]: row for row in records["OBS"]}
+    for phase in ("cold", "warm"):
+        if phase not in by_phase:
+            raise ValueError(f"RED {phase}: observation missing, cannot attribute wait-loop parking")
+        pc = by_phase[phase]["pc"]
+        if pc == checkpoint:
+            raise ValueError(f"RED {phase}: reached startup_checkpoint, did not park in RUN-wait loop")
+        if pc not in pcs:
+            wanted = ", ".join(f"{p:#06x}" for p in sorted(pcs))
+            raise ValueError(
+                f"RED {phase}: did not park in RUN-wait loop: pc {pc:#06x} not in wait PCs ({wanted}) while RUN released")
+    for cycle in ("cold", "warm"):
+        phases = {row["phase"] for row in records["TRACE"] if row["cycle"] == cycle}
+        if "startup_checkpoint" in phases:
+            raise ValueError(f"RED {cycle}: TRACE reached startup_checkpoint, did not park in RUN-wait loop")
+        if "startup_mpr_ready" not in phases:
+            raise ValueError(f"RED {cycle}: never reached MPR-ready wait entry")
+        if not {"run_wait_lda", "run_wait_and", "run_wait_bne"} & phases:
+            raise ValueError(f"RED {cycle}: never entered RUN-wait loop PCs while RUN released")
 
 
 def check_runless_autoboot(records, symbols):
@@ -196,17 +298,42 @@ class RunlessStaticTests(unittest.TestCase):
         self.assertNotIn("genuine", report["observed_stage"].lower())
 
     def test_run_wait_fragment_loops_on_released_run(self):
-        self.assertEqual(len(RUN_WAIT), 12)
+        self.assertEqual((len(RUN_WAIT), len(RUN_WAIT_DISABLED)), (12, 12))
         self.assertEqual(RUN_WAIT[:5], bytes.fromhex("a9 00 8d 00 10"))
         self.assertEqual(RUN_WAIT[5:10], bytes.fromhex("ad 00 10 29 08"))
         landing = len(RUN_WAIT) + (RUN_WAIT[-1] - 256)
         self.assertEqual((RUN_WAIT[-2], landing), (0xD0, RUN_WAIT_LOOP_TARGET))
+        # Wait-loop instruction offsets inside the fragment (LDA/AND/BNE).
+        self.assertEqual(RUN_WAIT_LOOP_OFFSETS, (5, 8, 10))
+        self.assertEqual(RUN_WAIT[5], 0xAD)
+        self.assertEqual(RUN_WAIT[8], 0x29)
+        self.assertEqual(RUN_WAIT[10], 0xD0)
+        # Control keeps the 12-byte shape/shift but can never spin (AND #$00).
+        self.assertEqual(RUN_WAIT_DISABLED[:8], RUN_WAIT[:8])
+        self.assertEqual((RUN_WAIT_DISABLED[8], RUN_WAIT_DISABLED[9]), (0x29, 0x00))
+        self.assertEqual(RUN_WAIT_DISABLED[10:], RUN_WAIT[10:])
+        self.assertEqual(RUN_WAIT_SHIFT, 12)
+
+    def test_shifted_mutant_symbols_preserve_anchor_shift_downstream(self):
+        base = {name: 0xF000 + offset for name, offset in SYMBOL_OFFSETS.items()}
+        shifted = shifted_mutant_symbols(base)
+        self.assertEqual(shifted["startup_entry"], base["startup_entry"])
+        self.assertEqual(shifted["startup_mpr_ready"], base["startup_mpr_ready"])
+        for name in ("startup_stack_ready", "startup_marker_write", "startup_cd_state",
+                       "startup_checkpoint", "startup_unexpected_interrupt"):
+            self.assertEqual(shifted[name], base[name] + RUN_WAIT_SHIFT, name)
+        anchor = shifted["startup_mpr_ready"]
+        self.assertEqual(wait_loop_pcs(shifted), {anchor + 5, anchor + 8, anchor + 10})
 
     def test_mutant_builder_is_fail_closed(self):
         with self.assertRaises(ValueError):
             make_run_wait_mutant(b"")
         with self.assertRaises(ValueError):
             make_run_wait_mutant(bytes(262144))
+        with self.assertRaises(ValueError):
+            make_wait_disabled_mutant(b"")
+        with self.assertRaises(ValueError):
+            make_wait_disabled_mutant(bytes(262144))
 
 
 @requires_cc65
@@ -253,19 +380,61 @@ class RunlessAutobootRealCoreTests(unittest.TestCase):
         self.assertTrue(all(v == "UNOBSERVED" for v in report["unobserved"].values()))
 
     def test_run_wait_insertion_flips_red(self):
+        # 12-byte insert shifts downstream +12: attribute RED to wait-loop
+        # parking with shifted symbols/labels/vectors, never original symbols.
         mutant = make_run_wait_mutant(self.payload)
         self.assertNotEqual(mutant, self.payload)
         with self.assertRaises(ValueError):
             verify_startup(mutant, self.base)
+        mutant_symbols = shifted_mutant_symbols(self.symbols)
+        self.assertEqual(mutant_symbols["startup_mpr_ready"], self.symbols["startup_mpr_ready"])
+        self.assertEqual(mutant_symbols["startup_checkpoint"],
+                         self.symbols["startup_checkpoint"] + RUN_WAIT_SHIFT)
+        new_unexpected = mutant_symbols["startup_unexpected_interrupt"]
+        self.assertEqual(mutant[0x1FF6:0x1FFE], new_unexpected.to_bytes(2, "little") * 4)
+        self.assertEqual(mutant[0x1FFE:0x2000], b"\x00\xf0")
+        # Steps are instructions/cycle; frames stay analytic-only (see budgets test).
+        mutant_labels = write_mutant_labels(Path(self.temp.name) / "run-wait-mutant-labels.txt",
+                                             mutant_symbols)
         mutant_path = Path(self.temp.name) / "run-wait-mutant-not-bios.pce"
         try:
             mutant_path.write_bytes(mutant)
-            records = run_probe(self.probe, mutant_path, self.cue, self.labels, self.STEP_BUDGET)
-            with self.assertRaises(ValueError):
-                check_runless_autoboot(records, self.symbols)
+            records = run_probe(self.probe, mutant_path, self.cue, mutant_labels, self.STEP_BUDGET)
+            # ACTUAL wait-loop PCs on cold AND warm separately (RUN released parks here).
+            try:
+                assert_parked_in_run_wait(records, mutant_symbols)
+            except ValueError as error:
+                self.fail(f"RED attribution failed: {error}")
+            # NOT-reached checkpoint (not any ValueError): the same stage check
+            # against the SHIFTED checkpoint must report the checkpoint miss.
+            with self.assertRaises(ValueError) as ctx:
+                check_runless_autoboot(records, mutant_symbols)
+            self.assertIn("checkpoint", str(ctx.exception).lower(),
+                            f"RED must report NOT-reached checkpoint, got: {ctx.exception}")
         finally:
             mutant_path.unlink(missing_ok=True)
+            mutant_labels.unlink(missing_ok=True)
         self.assertFalse(mutant_path.exists())
+        self.assertFalse(mutant_labels.exists())
+
+    def test_wait_disabled_control_reaches_checkpoint(self):
+        # Same 12-byte shape/shift with the wait disabled: GREEN at the shifted
+        # checkpoint proves the RED parks on the RUN condition, not the shift.
+        mutant = make_wait_disabled_mutant(self.payload)
+        self.assertNotEqual(mutant, self.payload)
+        mutant_symbols = shifted_mutant_symbols(self.symbols)
+        mutant_labels = write_mutant_labels(Path(self.temp.name) / "wait-disabled-mutant-labels.txt",
+                                             mutant_symbols)
+        mutant_path = Path(self.temp.name) / "wait-disabled-mutant-not-bios.pce"
+        try:
+            mutant_path.write_bytes(mutant)
+            records = run_probe(self.probe, mutant_path, self.cue, mutant_labels, self.STEP_BUDGET)
+            check_runless_autoboot(records, mutant_symbols)  # must not raise: GREEN
+        finally:
+            mutant_path.unlink(missing_ok=True)
+            mutant_labels.unlink(missing_ok=True)
+        self.assertFalse(mutant_path.exists())
+        self.assertFalse(mutant_labels.exists())
 
     def test_step_budget_too_small_is_not_a_verdict(self):
         records = run_probe(self.probe, self.rom_path, self.cue, self.labels, 4)
