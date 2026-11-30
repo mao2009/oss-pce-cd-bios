@@ -77,8 +77,9 @@
 ;        docs/g5-display-functional-selection.md (family selection +
 ;        pinned-core grounding).
 ;
-; Per-head notes (mask + provenance; the family contract above applies):
-;   $33 EX_DSPOFF (Issue #61): AND #$3F (clear BB+SB, bits 6+7). Project-own
+; Per-head notes (mask + provenance; the family contract above applies —
+; each head's `ok` behavior is the family `ok` paragraph's per-head mask line):
+;   $33 EX_DSPOFF (Issue #61): AND #$3F (clear BB+SB, bits 6+7). See family `ok` above. Project-own
 ;        DEV display-control routine; reuses the DEV VDC CR display-family
 ;        discipline of src/overrides/slot_2E.s (EX_BGON, Issue #56) except for
 ;        the mask. Reference-survey note (HYPOTHESIS, not a contract):
@@ -99,7 +100,7 @@
 ;        directly; if any code path writes CR outside this family the caller
 ;        must re-seed $2502/$2503 before the next call. Out-of-sync state is
 ;        out of contract.
-;   $2C EX_IRQON D2 (Issue #54): ORA #$08 (set VBLANK IE, bit 3). Grounded in
+;   $2C EX_IRQON D2 (Issue #54): ORA #$08 (set VBLANK IE, bit 3). See family `ok` above. Grounded in
 ;        Zeograd (S1) IN (N/A) / OUT (N/A) + "sets bit 3 in VDC reg #5 and
 ;        updates $20F3 and $20F7" (mirrors explicitly NOT implemented here)
 ;        and pinned Geargrafx (S5a) CR = R05 bit 3 = VBLANK IE $08. Entry
@@ -110,7 +111,7 @@
 ;        boundary). MPR1!=$F8 is OUT OF CONTRACT (BLOCKED). The $2A (bit 2
 ;        set) is a separate API, not co-implemented.
 ;   $2B EX_RCROFF D2 (Issue #53): AND #$FB (clear RCR/scanline IE, bit 2,
-;        keeping every other CR bit including VBLANK IE bit 3). Grounded in
+;        keeping every other CR bit including VBLANK IE bit 3). See family `ok` above. Grounded in
 ;        Zeograd (S1) "clears bit 2 in VDC reg #5 and updates $20F3 and
 ;        $20F7" (mirrors explicitly NOT implemented) and pinned Geargrafx
 ;        (S5a) CR = R05 bit 2 = SCANLINE/RCR IE $04. Same entry discipline
@@ -192,6 +193,8 @@ ex_rcroff_entry:
 
 ; Shared CR-family reject + publish-and-restore tail (assembled once per
 ; image, inside this unit so every head transfer stays a local branch).
+; Link-once invariant: builders link this unit exactly once per image; a
+; double-link would collide at `ld65` time with a raw duplicate-symbol error.
 .export cr_reject, cr_tail_publish
 cr_reject:
     pla                       ; reject: A = caller A (nothing written anywhere)
