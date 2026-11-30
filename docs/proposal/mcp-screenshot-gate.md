@@ -12,6 +12,15 @@ local-only MCP screen-observation mechanism for standalone Geargrafx:
 #103's PC/MPR/RAM/trace checkpoint, #7's validation-gate epic, or any fused
 TABLE observation work. Screenshots never gate TABLE/fused observation.
 
+Relation to #924: #924 (`agent/wave11-mcp-screenshot-gate`, HEAD `a1b9ff1`)
+remains the single implementation PR for #915. This proposal doc is not an
+implementation source and must not be ported wholesale into it. The
+independently reusable residue in this PR is the `docs/proposal/` convention
+(`README.md`) plus the scope/bounds test pin
+(`tests/host/test_mcp_screenshot_gate_proposal.py`); any adoption variant
+(as-is vs fold-in) and any acceptance-framing extraction are owner decisions,
+not made here. This PR stays OPEN until the owner directs.
+
 ## 1. Pin and sources (no build attempted)
 
 - Geargrafx pin: `b49ae82a012eade566d72e9d61c9d95a5caa4da3` per
@@ -85,18 +94,24 @@ TABLE observation work. Screenshots never gate TABLE/fused observation.
 - No upstream patch claimed; standalone already documents the facilities.
   Document missing schema/args as `schema_mismatch`.
 
-## 5. Blockers (this environment, 2026-11-30)
+## 5. Blockers (this proposal task, 2026-11-30; not the current live record)
 
-- BLOCKED_ENV (frontend-absent): desktop/MCP build and runtime are
-  BLOCKED/NOT_RUN here. `pkg-config --exists sdl3` exits nonzero (no SDL3
-  development files); no desktop binary was produced or executed in this
-  task. No live screenshot evidence was produced or claimed. Fake-server
-  PASS must not substitute for a live pinned-frontend run.
+- BLOCKED_ENV (frontend-absent in this proposal task): desktop/MCP build and
+  runtime were BLOCKED/NOT_RUN here. `pkg-config --exists sdl3` exited
+  nonzero (no SDL3 development files); no desktop binary was produced or
+  executed in this task. No live screenshot evidence was produced or claimed
+  in this PR. Fake-server PASS must not substitute for a live
+  pinned-frontend run. Current live record lives in #924 (Wave17 BUILD_OK +
+  L01-L25 pinned-frontend synthetic matrix; Wave18/19 re-verification), not
+  in this PR; see that PR's comments for the HEAD-vs-live-verified-target
+  mapping.
 - BLOCKED (genuine boot): not attempted. No CUE/media in task and no
   permission re-confirmation path; stop rule observed.
-- UNKNOWN until a real run at the pin: exact `get_screenshot` /
-  `controller_button` arg names, reply field names, image encoding/size
-  bounds, and any headless-screenshot `debug_pause` prerequisite.
+- UNKNOWN in this proposal task until a live run at the pin: exact
+  `get_screenshot` / `controller_button` arg names, reply field names, image
+  encoding/size bounds, and any headless-screenshot `debug_pause`
+  prerequisite. Resolved values, if any, live in #924's live record and are
+  deliberately not duplicated here.
 
 ## 6. Acceptance (proposal stage only)
 
@@ -113,4 +128,9 @@ TABLE observation work. Screenshots never gate TABLE/fused observation.
 
 Parents/related: #6 (parent), #103 (checkpoint pattern), #7 (validation
 gates; screenshot excerpts prohibited), #915 (this proposal), #932
-(live-frontend + review follow-ups, still BLOCKED_ENV).
+(live-frontend + review follow-ups; current live evidence, if any, is recorded
+under #924/#932, not in this PR).
+
+FOLLOW_UP routing: append any follow-ups to the existing #915 / #932 threads;
+do not open duplicate issues. PR title/body sync and any close/merge decision
+are owner actions; this change touches files only.
