@@ -132,7 +132,13 @@
 
 終了コードは 0（PASS）、1（FAIL: 記録または再ビルドが矛盾）、2（ERROR: ツールまたはビルドの失敗）である。ERROR を PASS として扱わない。
 
-- 試験: `python3 -B -m unittest discover -s tests/host -p 'test_rom_provenance.py' -v`。cc65 を使わない合成試験で、改ざん ROM、偽造マニフェスト、不一致の再ビルド、dirty ツリー、未固定の cc65、リリース主張の各負例を含む。
+- 試験: `python3 -B -m unittest discover -s tests/host -p 'test_rom_provenance.py' -v`。cc65 を使わない合成試験で、改ざん ROM、偽造マニフェスト、不一致の再ビルド、dirty ツリー、未固定の cc65、リリース主張の各負例を含む。公開範囲の固定（upload `.pce` の一覧と広いパターン、DEV/診断 ROM の配線状態）は `python3 -B -m unittest discover -s tests/host -p 'test_rom_provenance_coverage_335.py' -v` が担う。
 - 実行: `make rom-provenance`（`MODE=release` も指定可）。出力先の `a/`・`b/` は削除しない。既に存在すると ERROR（exit 2）で止まるため、再実行の前に `build/rom-provenance/` を消すか、`--work` を新しいディレクトリにする。
 
 **制限。** `--rom` の記録検査は内部の整合性だけを確かめる。`manifest.json` は署名されておらず、ROM と一緒に書き換えられると通ってしまう。出所は証明されない。`--reproduce` の一致は、同じチェックアウトと同じ環境での決定性を示すにすぎず、記録されたコミットからの生成や、別の環境での再現は示さない。GPL 由来のコードがないこと、BIOS 相当の内容がないこと、配布の権利があることは示さない。これらは人のレビュー事項であり、Issue #105 と #335 で追跡する。`api-source.yml` の BIOS DEV 成果物（`dev-only-not-compatible-syscard3.pce` と診断 ROM）は `--reproduce dev` で検査できるが、ワークフローへの組み込みは未了である。
+
+**GPL 由来コードの混入検査の方法と限界（Issue #335 受入条件）。**
+
+- 方法: `tools/provenance_guard.py` による第三者ライセンス表記の走査と denylist 照合、`tools/artifact_guard.py` による実行形式・アーカイブ署名検査、ファイル単位の監査記録（上流 URL・版・ハッシュ・ライセンス・処分 APPROVED / PENDING / RESTRICTED と承認者・日付）、PR とリリースのレビュー項目の確認。cc65 ランタイムライブラリはリンクしない。Geargrafx は試験実行のみの第三者依存であり、ROM には含まれない。
+- 限界: 言い換え・翻訳・再エンコードされた資料は検出できない。スキャナ単独では所有権やライセンスの有効性を確立できない。`manifest.json` は署名されておらず、ROM と一緒に書き換えられると通ってしまう。再現性は同一チェックアウト・同一環境での決定性を示すにすぎず、記録コミットからの生成や別環境での再現を示さない。BIOS 相当の内容の有無と配布の権利も示さない。これらは人のレビュー事項であり、Issue #105 と #335 で追跡する。未解決のまま upload される `.pce` は、作成方法について人のレビューを要する。
+- 適用範囲の固定: 新しい upload `.pce` 経路や広いパターンは `tests/host/test_rom_provenance_coverage_335.py` が fail-closed で検知する。DEV/診断 ROM への `--reproduce dev` 配線は未了（上記「制限」参照）であり、配線時は本試験と本記録を同時更新する。本 Issue は試験 PASS のみでは閉じない。PR #286 のリスク受容記録への反映は、完了時の所有者の決定事項である。
