@@ -67,7 +67,26 @@ Geargrafx観測は実機動作の証明ではない。`release_eligible=false`�
 - 未実行（FOLLOW_UP、#635へ移管）：640M × M1/M2。旧Gen2のterminal除外値はUNKNOWNのまま
   保存し、本再観測で遡及確定しない。
 
-### 2.2 RUN入力実験（Agent B/C、frame tracer、gap-free全run）
+### 2.2 RUN入力実験（Agent B/C、frame tracer、層別完全性つき）
+
+- 完全性の層別（C/B全runをローカルraw再照合。exact-claimは集計層に限定）：
+  (i) core-traceは全C/B runでgap-free（`lost=0`、`gap_frames=0`、
+  `discontinuity_frames=0`、MEASURED）。(ii) SCSI集計 `max_frame_scsi_events` は
+  全C/B runでMEASURED exact（core-trace gapなしを条件とするexact。run別に0/12/24）。
+  (iii) 保持ring（`events` listing、容量256）はoverflow runで欠落あり。
+  保持listingの欠落区間から不存在を証明しない。
+  保持欠落（pushed/retained/dropped、保持span）：control f30は1欠落
+  （frame coverage 1–30は維持）；control f150は49欠落（保持span 23–150、
+  listing欠落1–22）；RUN-Ready f150は208欠落（保持76–150、欠落1–75）；
+  RUN-Ready f300は1263欠落（保持288–300、欠落1–287）；RUN-Ready f600は
+  13298欠落（保持594–600の7 framesのみ、欠落1–593）。
+  B 8f/60f全runおよびC 60f全run（初期応答runを含む）はdropped=0で3層とも完全。
+- CD_STARTと後続RAM継続の分離（PR #911 §4のgap-free同一run drive-level規則）：
+  CD_STARTの根拠は同一runのcd events＋SCSI maxのdrive-level conjunctionのみとし、
+  cdrom_ram更新（継続）は別判定とする。初期応答runの対応づけ：B RUN-late 8fは
+  cd 16＋SCSI max 12（dropped=0）でCD_START、cdrom_ram 0は継続NOT_OBSERVED；
+  C RUN-Ready 60fはcd 44＋SCSI max 24（dropped=0）でCD_START、cdrom_ram 0は
+  継続NOT_OBSERVED。0継続はCD_STARTを否定しない。
 
 - GUI確認：画素/framebuffer/VCE/音声手段なしのため SYSTEM_CARD_READY の画面確定は
   UNOBSERVABLE（理由記録）。公開入力APIによる観測へ継続（指示通り）。
@@ -82,12 +101,12 @@ Geargrafx観測は実機動作の証明ではない。`release_eligible=false`�
 |---|---|---|---|---|
 | Control全run（8/30/60/150f、cold/warm、3媒体） | 0 | MEASURED 0（exact） | 0 | —（boot prefix、bank-1 loop域） |
 | RUN-early/hold（f2開始） | 0 | 0 | 0 | controlと全サンプル同一（不活性） |
-| RUN-late f6→（B 8f） | 16（f7:3、f8:13） | 12 | 0 | f6-7でPC/bank/clock分岐、3/3媒体再現 |
+| RUN-late f6→（B 8f） | 16（f7:3、f8:13、CD_START根拠） | 12（MEASURED exact、CD_START根拠） | 0（継続NOT_OBSERVED、STARTとは分離） | f6-7でPC/bank/clock分岐、3/3媒体再現 |
 | RUN-late 60f（B） | 55–66（第二・第三phase） | 24 | M0:2、M1:8、M2:0 | 媒体別第二phase形状差 |
-| RUN-Ready f40→（C f60） | 44（f41–44） | 24、PHASE{0,3,4} | 0 | 3媒体バイト同一シグネチャ、cold+warm再現 |
+| RUN-Ready f40→（C f60） | 44（f41–44、CD_START根拠） | 24、PHASE{0,3,4}（MEASURED exact、CD_START根拠） | 0（継続NOT_OBSERVED、STARTとは分離） | 3媒体バイト同一シグネチャ、cold+warm再現 |
 | RUN-Ready f150（C） | f41–44＋f75,76,99,100,103,126–142 | 24 | 20 upd frames（f100,103,141相関） | cdrom_ram REGION実行開始 |
 | RUN-Ready f300（C） | 相関f239/f177まで継続 | 24 | 57 upd frames | HANDOFF candidate×1 f297（hintのみ） |
-| RUN-Ready f600（C） | plateau（新規相関なし） | 24 | 実行継続（121 retained） | window制限、ring dropped 13298 |
+| RUN-Ready f600（C） | 集計plateau（cdrom_ram updates=57はf300と同一、scsi_update_frames追加なし。保持listing欠落1–593の不存在証明には使わない） | 24（MEASURED exact、集計層） | cdrom_ram updates 57（集計、f300と同一）。保持listingはwram 7＋region 243のみ（cd/cdrom_ram 0 retainedは欠落の結果であり不存在証明ではない） | window制限、ring dropped 13298（保持594–600のみ） |
 
 - 因果言語の上限：Control沈黙 vs RUN条件進展の一致（B: n=3媒体、C: 6/6 RUN-Ready vs 0/6 control＋
   延長control沈黙）は参考・対照であり、確定因果ではない（仮説H1）。
@@ -99,8 +118,14 @@ Geargrafx観測は実機動作の証明ではない。`release_eligible=false`�
   UNOBSERVED（fused不在。ゼロとの合成禁止）。
 - 非TABLE転送：予算に概ね比例（702→2758→5499→10982→21947）。定常spin・同一経路の
   確定ではなく仮説（Wave 3読取り規則を維持）。
-- SCSI/CD（§4）：Control＝NOT_OBSERVED（exact 0、gap-free）。RUN-late/Ready＝OBSERVED
-  （同一runのcd events＋SCSI max＋wram相関のconjunction）。単一max値の切出し主張なし。
+- SCSI/CD（§4）：Control＝NOT_OBSERVED（cd 0＋SCSI exact 0。dropped=0 runの3層完全範囲）。
+  CD_START（drive-level）＝OBSERVEDの根拠は、同一run・gap-freeのcd events＋SCSI maxの
+  conjunctionのみとする（PR #911 §4の同一run drive-level規則）。初期応答runの対応づけ：
+  B RUN-late 8fはcd 16＋SCSI max 12（dropped=0）でCD_START；C RUN-Ready 60fは
+  cd 44＋SCSI max 24（dropped=0）でCD_START。いずれもcdrom_ram updates=0であり、
+  後続のcdrom_ram継続（f150以降のupdates 20→57とscsi相関）は別判定とする。
+  0継続はCD_STARTを否定しない。単一max値の切出し主張なし。
+  overflow runの保持listing欠落区間から不存在を主張しない。
 - IPL：UNKNOWN（INFO/BODY/IPLJMP記録なし。cdrom_ram実行域はhintのみで昇格しない）。
 - 制御移転：UNKNOWN（f297 HANDOFF candidateはmapped-WRAM PC＋直近WRAM更新のhint。
   arrival/復帰/SP-MPR/順序gateなしのため確定せず、他runへ輸出しない）。
@@ -183,8 +208,12 @@ Geargrafx観測は実機動作の証明ではない。`release_eligible=false`�
 
 ## 10. 実測事実と仮説の境界（再掲）
 
-- 事実：Gen3入力なし13 runsの全区間TABLEゼロ（β）、ControlのSCSI exact 0（gap-free）、
-  RUN-late/ReadyのCD onset（press後1 frame、3媒体・cold/warm再現）、媒体完全性（lstat不変）、
+- 事実：Gen3入力なし13 runsの全区間TABLEゼロ（β）、ControlのSCSI exact 0
+  （core-trace＋SCSI集計層でgap-free。dropped=0 runの範囲に限定）、
+  RUN-late/ReadyのCD onset（press後1 frame、3媒体・cold/warm再現。
+  初期runの根拠はcd＋SCSIのdrive-level conjunction。cdrom_ram継続は別判定）、
+  RUN-Ready f600の集計plateau（cdrom_ram updates=57・f300と同一。
+  保持listing欠落1–593からの不存在証明はしない）、媒体完全性（lstat不変）、
   fused不在の確定。
 - 仮説：定常spin、RUN必要性・タイミング要件の一般化、H1–H5、f297の移転関連、第二phaseの媒体固有性。
 - 断定の禁止：TABLEゼロ⇒起動失敗、phase 0⇒drive死、非TABLE増加⇒spin確定、INPUT readback⇒
