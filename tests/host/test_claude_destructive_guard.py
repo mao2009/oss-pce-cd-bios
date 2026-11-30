@@ -3486,6 +3486,10 @@ class StdinProgramTests(unittest.TestCase):
     | `echo x \|\\npython3` (continuation)     | DENY    | pipe carries over the newline (new)   |
     | `python3 -`, `python3 - foo`, `-- -`     | DENY    | `-` names stdin as the program (new)  |
     | `python3 - -c '...'`                     | DENY    | `-` first: `-c` never runs (new)      |
+    | `\| pythonw/pypy/python2`, `<` forms     | DENY    | alias stdin-program (PY_STDIN_NAME)   |
+    | `pythonw -`, `pypy3 -`                   | DENY    | alias `-` is stdin-program            |
+    | `pythonw`, `pypy3` (bare, unpiped)       | ALLOW   | no delivered code (unchanged)         |
+    | `pythonw -c '...'`, `--version`         | DENY    | unknown-external (no widening)        |
     | `echo hi \| perl`, `perl < code.pl`       | DENY    | bare interp, stdin is program (new)   |
     | `echo hi \| node`, `node < app.js`        | DENY    | bare interp, stdin is program (new)   |
     | `echo hi \| ruby/php/lua/awk`, `<` forms | DENY    | bare interp, stdin is program (new)   |
@@ -3523,6 +3527,44 @@ class StdinProgramTests(unittest.TestCase):
                 verdict, reason = self._d(cmd)
                 self.assertEqual(verdict, "DENY")
                 self.assertIn("stdin-program", reason)
+
+    def test_python_alias_stdin_program_is_refused(self):
+        # Issue #637 follow-up: `pythonw` (Windows no-console CPython),
+        # `python2[.x]` and `pypy[3][.x]` read their program from stdin exactly
+        # like `python3`, but PY_NAME (the -c/AST path of #630) does not name
+        # them, so a bare piped alias was ALLOW. PY_STDIN_NAME refuses these
+        # stdin-program forms with the stdin-program reason (fail-closed).
+        # Removing an alias from the refusal must fail these assertions.
+        for cmd in ['echo "print(1)" | pythonw', "cat x.py | pypy3",
+                    "echo hi | pypy", "echo hi | python2", "echo hi | python2.7",
+                    "pythonw < code.py", "pypy3 < code.py",
+                    "echo hi | pythonw -", "pythonw -", "pypy3 -"]:
+            with self.subTest(cmd=cmd):
+                verdict, reason = self._d(cmd)
+                self.assertEqual(verdict, "DENY")
+                self.assertIn("stdin-program", reason)
+        for cmd in ["echo x | pythonw", "pythonw < code.py"]:
+            with self.subTest(cmd=cmd, tool="PowerShell"):
+                verdict, reason = self._d(cmd, tool="PowerShell")
+                self.assertEqual(verdict, "DENY")
+                self.assertIn("stdin-program", reason)
+        # Narrowness pins: unpiped bare aliases stay ALLOW (interactive, like
+        # `python3`), so the change adds DENY only where stdin is delivered.
+        for cmd in ["pythonw", "pypy3"]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self._d(cmd)[0], "ALLOW")
+
+    def test_python_alias_code_forms_keep_unknown_deny(self):
+        # No allow widening: `-c`/flag/file forms of these aliases are not
+        # routed into python_rule (PY_NAME is untouched), so they stay DENY
+        # via the unknown-external rule, never stdin-program and never ALLOW.
+        for cmd in ["pythonw -c 'print(1)'", "pypy3 -c 'print(1)'",
+                    "echo hi | pythonw -c 'print(1)'", "pythonw --version",
+                    "pypy3 --version"]:
+            with self.subTest(cmd=cmd):
+                verdict, reason = self._d(cmd)
+                self.assertEqual(verdict, "DENY")
+                self.assertNotIn("stdin-program", reason)
 
     def test_bare_other_interpreters_with_piped_or_redirected_stdin_are_refused(self):
         for cmd in ["echo hi | perl", "perl < code.pl", "echo hi | node", "node < app.js",
