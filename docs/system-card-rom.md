@@ -17,6 +17,14 @@ Baseline is `493b2eaec0e2fc3d690f4767f3ada792135bb94a`; the existing
 there, not new execution claimed by this host suite. Issue #3 owns API contracts;
 the parent work owns further real-core observations and CPU experiments.
 
+## Current-status pointer
+
+Current DEV ledger (18/81 implementations, 63 stubs at 2026-11-18 main
+`fa694281`, DEV_CALLABLE 0, reference ABI VERIFIED 0/81) is tracked in
+[status](status.md). The research date, baseline commit and diagnostic
+observations below are scoped historical/OBSERVED records, not current
+firmware claims; historical capacity properties remain UNKNOWN.
+
 ## CPU addressing and reset
 
 The primary manufacturer source is Hudson Soft's *HuC6280 CMOS 8-bit
