@@ -72,14 +72,15 @@ for _arg in "$@"; do
 done
 # Exact headless flags, printed at configure time for the build record.
 SDL_HEADLESS_FLAGS=(-DSDL_UNIX_CONSOLE_BUILD=ON -DSDL_X11=OFF -DSDL_WAYLAND=OFF -DSDL_OPENGL=OFF -DSDL_OPENGLES=OFF)
-# All writes stay under PREFIX: refuse a relative PREFIX outright.
+# All writes stay under PREFIX: refuse a relative PREFIX outright,
+# and refuse the filesystem root (writing tarballs/build output to /).
 case "$PREFIX" in
+    /) echo "BLOCKED: refusing filesystem-root PREFIX '/'" >&2; exit 1 ;;
     /*) ;;
     *) echo "BLOCKED: PREFIX must be absolute (got '$PREFIX')" >&2; exit 1 ;;
 esac
 # Normalize a single trailing slash so the pwd check below is exact.
 case "$PREFIX" in
-    /) ;;
     */) PREFIX="${PREFIX%/}" ;;
 esac
 mkdir -p "$PREFIX" || { echo "BLOCKED: cannot create PREFIX $PREFIX" >&2; exit 1; }

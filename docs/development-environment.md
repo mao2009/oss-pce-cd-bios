@@ -62,7 +62,8 @@ system by design.
 - CMake: system CMake **>= 3.16 is preferred** (3.28.3 verified on
   Ubuntu 24.04). CMake is only needed for the SDL3 user-space build behind
   the optional desktop target. A user-space CMake fallback is only for hosts
-  whose system CMake is absent or older than 3.16.
+  whose system CMake is absent. (An older-than-3.16 system CMake is
+  out of scope: the script uses a present cmake as-is.)
 - Historical note: a Wave16-era user-space record mentions CMake 3.31.6.
   That is a historical observation, not the requirement — the requirement
   stays “system CMake >= 3.16, verified 3.28.3”.

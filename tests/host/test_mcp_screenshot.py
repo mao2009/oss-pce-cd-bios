@@ -1561,10 +1561,14 @@ class McpScreenshot(unittest.TestCase):
         self.assertIn("def _trusted_dev_rom(root: Path, sources: tuple, deadline=None)", rom_src)
         self.assertIn("build(Path(tmp), root=root, deadline=deadline)", rom_src)
         # Deadline enforced on hits but never part of the cache key.
+        # (functools guard is scoped to the trusted-rebuild cache region
+        # so unrelated future functools uses do not trip this test.)
         self.assertIn("_timeout_for(deadline)", rom_src)
         self.assertIn("key = (root, sources)", rom_src)
-        self.assertNotIn("@functools.lru_cache", rom_src)
-        self.assertNotIn("import functools", rom_src)
+        trusted_region = rom_src[rom_src.index("_TRUSTED_DEV_ROM_CACHE"):]
+        trusted_region = trusted_region[:trusted_region.index("def verify_dev_rom(")]
+        self.assertNotIn("@functools.lru_cache", trusted_region)
+        self.assertNotIn("import functools", trusted_region)
         self.assertIn("_TRUSTED_DEV_ROM_CACHE_MAX", rom_src)
         self.assertIn(
             'verify_dev_rom(original, manifest=original_path.parent / "manifest.json", '
