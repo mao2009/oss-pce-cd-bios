@@ -4,11 +4,15 @@ The clean target must remove the build/ of the checkout that owns the
 Makefile, wherever make is invoked from, and must refuse (fail-closed, no
 deletion) when the owning checkout cannot be identified exactly -- notably
 when the checkout path contains spaces (MAKEFILE_LIST is
-whitespace-separated, so $(lastword ...) mis-resolves) or when multiple -f
-makefiles make ownership ambiguous.
+whitespace-separated, so $(lastword ...) mis-resolves), when it contains '$'
+(which the shell would expand inside the old double-quoted recipe), when
+multiple -f makefiles make ownership ambiguous, or when an external
+REPO_ROOT / PCE_CLEAN_* override tries to redirect deletion.
 
 These tests drive REAL GNU make against copies of the repository Makefile
-inside isolated temporary directories, so the real repository build/ (and
+(plus tools/clean.py, which the clean recipe resolves through the
+protected PCE_CLEAN_TOOL environment entry) inside isolated temporary
+directories, so the real repository build/ (and
 other sessions' artifacts) are never touched: every fixture lives under
 tempfile.TemporaryDirectory, every make invocation uses -f pointing at a
 /tmp copy (never at the repository Makefile), and every cwd is inside /tmp.
@@ -30,6 +34,9 @@ def _copy_repo_makefile(checkout: Path) -> Path:
     checkout.mkdir(parents=True, exist_ok=True)
     dest = checkout / "Makefile"
     dest.write_bytes((REPO / "Makefile").read_bytes())
+    tools = checkout / "tools"
+    tools.mkdir(parents=True, exist_ok=True)
+    (tools / "clean.py").write_bytes((REPO / "tools" / "clean.py").read_bytes())
     return dest
 
 
@@ -157,6 +164,140 @@ class CleanTargetTests(unittest.TestCase):
             except (OSError, NotImplementedError) as exc:
                 self.skipTest(f"symlinks unavailable: {exc}")
             result = _run_make(["-f", str(link / "Makefile"), "clean"], cwd=invoker)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertFalse((checkout / "build").exists())
+            self.assertTrue((invoker / "build" / "precious.txt").is_file())
+
+    def test_dollar_home_checkout_refuses_and_preserves_both_builds(self):
+        """R3-1a: a literal '$' in the checkout name must not shell-expand onto an alien build/."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            # Layout from the R3 review: the real checkout is literally named
+            # `real$HOME`; with HOME='' the old double-quoted recipe expanded
+            # the deletion target to the adjacent `real/` checkout (which
+            # holds a sentinel Makefile) and deleted the alien build/ with
+            # exit 0. The fix must refuse with both builds preserved.
+            # (No shell is involved in the invocation: args go straight to
+            # GNU make, and HOME is cleared only for the make process.)
+            real_checkout = tmp / "real$HOME"
+            _copy_repo_makefile(real_checkout)
+            (real_checkout / "build").mkdir(parents=True)
+            (real_checkout / "build" / "artifact.bin").write_bytes(b"x")
+            alien = tmp / "real"
+            _copy_repo_makefile(alien)
+            (alien / "build").mkdir(parents=True)
+            (alien / "build" / "precious.txt").write_text("not ours")
+            env = dict(os.environ, HOME="")
+            result = subprocess.run(
+                [MAKE, "-f", str(real_checkout / "Makefile"), "clean"],
+                cwd=str(tmp),
+                capture_output=True,
+                text=True,
+                timeout=120,
+                env=env,
+            )
+            self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+            self.assertTrue((real_checkout / "build" / "artifact.bin").is_file())
+            self.assertTrue((alien / "build" / "precious.txt").is_file())
+
+    def test_command_line_repo_root_override_is_ignored(self):
+        """R3-1b: `make REPO_ROOT=<alien>/ clean` must not redirect deletion."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            checkout = tmp / "real"
+            _copy_repo_makefile(checkout)
+            (checkout / "build").mkdir(parents=True)
+            (checkout / "build" / "artifact.bin").write_bytes(b"x")
+            alien = tmp / "alien"
+            _copy_repo_makefile(alien)
+            (alien / "build").mkdir(parents=True)
+            (alien / "build" / "precious.txt").write_text("not ours")
+            # The old recipe let the command line override the in-Makefile
+            # REPO_ROOT assignment, so this deleted the alien build/ with
+            # exit 0. `override' pins the in-Makefile value: the owning
+            # checkout is cleaned and the alien is preserved.
+            result = _run_make(
+                ["-f", str(checkout / "Makefile"), "clean",
+                 "REPO_ROOT=%s/" % alien],
+                cwd=tmp,
+            )
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertFalse((checkout / "build").exists())
+            self.assertTrue((alien / "build" / "precious.txt").is_file())
+
+    def test_internal_carrier_overrides_are_ignored(self):
+        """PCE_CLEAN_* command-line and -e environment overrides must not redirect deletion."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            for variant in ("cmdline", "dash_e"):
+                checkout = tmp / ("real-%s" % variant)
+                _copy_repo_makefile(checkout)
+                (checkout / "build").mkdir(parents=True)
+                (checkout / "build" / "artifact.bin").write_bytes(b"x")
+                alien = tmp / ("alien-%s" % variant)
+                _copy_repo_makefile(alien)
+                (alien / "build").mkdir(parents=True)
+                (alien / "build" / "precious.txt").write_text("not ours")
+                if variant == "cmdline":
+                    args = ["-f", str(checkout / "Makefile"), "clean",
+                            "PCE_CLEAN_ANCHOR=%s/" % alien,
+                            "PCE_CLEAN_TOOL=%s/tools/clean.py" % alien,
+                            "REPO_ROOT=%s/" % alien]
+                    result = _run_make(args, cwd=tmp)
+                else:
+                    env = dict(os.environ,
+                               PCE_CLEAN_ANCHOR="%s/" % alien,
+                               PCE_CLEAN_TOOL="%s/tools/clean.py" % alien,
+                               PCE_CLEAN_WORDS="1",
+                               REPO_ROOT="%s/" % alien)
+                    result = subprocess.run(
+                        [MAKE, "-e", "-f", str(checkout / "Makefile"), "clean"],
+                        cwd=str(tmp),
+                        capture_output=True,
+                        text=True,
+                        timeout=120,
+                        env=env,
+                    )
+                self.assertEqual(0, result.returncode,
+                                 "%s: %s" % (variant, result.stderr))
+                self.assertFalse((checkout / "build").exists(), variant)
+                self.assertTrue((alien / "build" / "precious.txt").is_file(), variant)
+
+    def test_backtick_dirname_cleans_without_shell_evaluation(self):
+        """A space-free backtick dirname is cleaned exactly; no command substitution may run."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            # No spaces, so MAKEFILE_LIST stays one word and the anchor is
+            # exact. The payload is a bare command name (no argument fits
+            # without a space): if the recipe ever re-parsed the path as
+            # shell code, the shell would try to run `touchMARKER`, fail
+            # with "command not found", and delete nothing. Exact env
+            # passing cleans the owning build with exit 0 instead.
+            checkout = tmp / "bt`touchMARKER`end"
+            _copy_repo_makefile(checkout)
+            (checkout / "build").mkdir(parents=True)
+            (checkout / "build" / "artifact.bin").write_bytes(b"x")
+            invoker = tmp / "invoker"
+            (invoker / "build").mkdir(parents=True)
+            (invoker / "build" / "precious.txt").write_text("not ours")
+            result = _run_make(["-f", str(checkout / "Makefile"), "clean"], cwd=invoker)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertNotIn("touchMARKER", result.stderr)
+            self.assertFalse((checkout / "build").exists())
+            self.assertTrue((invoker / "build" / "precious.txt").is_file())
+
+    def test_single_quote_dirname_cleans_correctly(self):
+        """A single-quote dirname is cleaned exactly (quote audit: no breakout)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            checkout = tmp / "squote'dir"
+            _copy_repo_makefile(checkout)
+            (checkout / "build").mkdir(parents=True)
+            (checkout / "build" / "artifact.bin").write_bytes(b"x")
+            invoker = tmp / "invoker"
+            (invoker / "build").mkdir(parents=True)
+            (invoker / "build" / "precious.txt").write_text("not ours")
+            result = _run_make(["-f", str(checkout / "Makefile"), "clean"], cwd=invoker)
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertFalse((checkout / "build").exists())
             self.assertTrue((invoker / "build" / "precious.txt").is_file())

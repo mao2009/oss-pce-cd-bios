@@ -1,13 +1,16 @@
 PYTHON ?= python3
 MODE ?= debug
 # Directory holding this Makefile (with trailing slash), so that clean removes this checkout's build/ wherever make is run from.
-# NOTE: MAKEFILE_LIST is whitespace-separated, so a checkout path with spaces cannot be recovered exactly
-# (and multiple -f makefiles are ambiguous). In those cases REPO_ROOT is left empty and clean refuses (fail-closed).
-ifeq ($(words $(MAKEFILE_LIST)),1)
-REPO_ROOT := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
-else
-REPO_ROOT :=
-endif
+# MAKEFILE_LIST is whitespace-separated and make expands '$' in its own values, so a checkout path with spaces
+# or '$' (and multiple -f makefiles) cannot be recovered exactly; tools/clean.py refuses those cases (fail-closed).
+# `override' pins these carriers against `make VAR=...' command-line and `-e' environment overrides, which would
+# otherwise redirect deletion to an unrelated checkout. The recipe reads them from the exported environment instead
+# of interpolating them into shell code, so shell metacharacters in the path (a literal '$', backticks, quotes,
+# backslashes) are never expanded or substituted by the shell.
+override REPO_ROOT := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
+override export PCE_CLEAN_ANCHOR := $(REPO_ROOT)
+override export PCE_CLEAN_WORDS := $(words $(MAKEFILE_LIST))
+override export PCE_CLEAN_TOOL := $(REPO_ROOT)tools/clean.py
 
 .PHONY: setup build test test-real-core host-test check clean release setup-geargrafx integration integration-test irq-postaccept-boundary block-transfer-matrix
 
@@ -169,14 +172,12 @@ verify-build-diff:
 rom-provenance:
 	$(PYTHON) tools/rom_provenance.py --reproduce smoke --mode "$(MODE)"
 
-# MAKEFILE_LIST is whitespace-separated, so a checkout path containing spaces
-# makes $(lastword ...) resolve to the wrong directory (possibly an unrelated
-# directory that also holds a Makefile). Fail closed: only remove build/ when
-# REPO_ROOT is unambiguous and demonstrably holds this Makefile.
+# The recipe takes the deletion target from the protected PCE_CLEAN_*
+# environment (never from shell-interpolated make variables), and
+# tools/clean.py removes build/ only when the anchor is unambiguous and
+# demonstrably holds this Makefile (fail-closed otherwise).
 clean:
-	@if [ -z "$(REPO_ROOT)" ]; then echo "clean: refusing to remove build: REPO_ROOT is ambiguous (MAKEFILE_LIST has $(words $(MAKEFILE_LIST)) words; checkout paths with spaces or multiple -f makefiles are unsupported)" >&2; exit 1; fi
-	@if [ ! -f "$(REPO_ROOT)Makefile" ]; then echo "clean: refusing to remove '$(REPO_ROOT)build': REPO_ROOT does not contain this Makefile" >&2; exit 1; fi
-	$(PYTHON) -c 'import shutil, sys; from pathlib import Path; p = Path(sys.argv[1]); shutil.rmtree(p) if p.exists() else None' "$(REPO_ROOT)build"
+	$(PYTHON) "$$PCE_CLEAN_TOOL"
 
 release:
 	@echo 'BLOCKED: BIOS APIs and System Card boot are unimplemented; no BIOS release is available.' >&2
