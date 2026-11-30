@@ -77,7 +77,13 @@ CR_TAIL = bytes((
 
 # Full-ExpG image SHA256 pin (Issue #843 commonized build; any BOOT drift
 # changes this hash). Measured from the deterministic debug build.
-EXPG_IMAGE_SHA256 = "5310139318c714357278701d920e59b8d4373f433033ad276b7cf3d50a84d605"
+# Wave-6 diet-D re-pin: DEV ROM slot_44 trial-select fold (-4B) moved every
+# image embedding it; ExpG delta is diet-region + link-shift only (3 APITABLE
+# lo-operands, 12B->8B site, 4 downstream fixups; BOOT/VECTORS/rest of image
+# bitwise identical — byte-diff evidenced base-vs-worktree). Rebuilt at clean
+# HEAD 5c00198 with pinned cc65 71746c8; independent rebuild (repin_expg.py)
+# cross-checked against the test-reported actual; deterministic.
+EXPG_IMAGE_SHA256 = "1b092497b87bc8ceb1d65a2fdaa300d35bdc9d78b146392a503ba4106e688b77"
 
 # Payload CODE ($3000): seeds the $2502/$2503 shadow, snapshots the $20F3 /
 # $20F7 mirrors pre-chain, calls the 8 ExpG slots through the real table
