@@ -77,10 +77,17 @@ CR_TAIL = bytes((
 
 # Full-ExpG image SHA256 pin (Issue #843 commonized build; any BOOT drift
 # changes this hash). Measured from the deterministic debug build.
-# Re-baselined at diet cf6845a (w14-g: slot_41 tail-share -2B + slot_3E INC -2B;
-# Issue #843 baseline + diet delta, byte-diff evidenced: diet sites + link-shift
-# fixups only, no unexplained delta; measured actual aad97818 on pinned cc65 71746c8).
-EXPG_IMAGE_SHA256 = "aad97818cec5f44d518f107e3dffeece45b3f8e392506d6aeb4793a720e16482"
+# Triple-diet re-pin (this merge of origin/main 8d57f95 + w14-g 43b731f:
+# w12-c -39B shared by both parents + slot_44 -4B (main) + w14-g -4B).
+# Rebuilt in the merged worktree with pinned cc65 71746c8 (twice
+# byte-identical). DEV-module evidence: slot_41.o 0x4D / slot_3E.o 0x32 /
+# slot_4F.o 0x8A (w14-g) + slot_42.o 0x122 / slot_43.o 0xB8 (w12-c) +
+# slot_44.o 0x80, OVERRIDES $E23D-$E7CE (0x592); APITABLE diffs are
+# JMP-operand bytes only; BOOT/VECTORS/padding identical. DEV-ROM byte-diff
+# vs origin/main: 1131 bytes confined to CPU $E0BE-$E7D2 (w14-g delta);
+# vs branch tip: 390 bytes confined to CPU $E0D0-$E7D2 (slot_44 delta);
+# no unexplained delta (see merge commit message).
+EXPG_IMAGE_SHA256 = "0b44c15ae8d67b529f8051a109450f80048a80f5574aae2117e73e305df83aa1"
 
 # Payload CODE ($3000): seeds the $2502/$2503 shadow, snapshots the $20F3 /
 # $20F7 mirrors pre-chain, calls the 8 ExpG slots through the real table

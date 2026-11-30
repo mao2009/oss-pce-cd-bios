@@ -152,7 +152,14 @@ class BuildIrqon2cHostTests(unittest.TestCase):
             data = rom.read_bytes()
             self.assertEqual(len(data), 262144)
             self.assertNotIn("ex_irqon_entry", syms)
-            pinned = "5962db17b96c28f09d947257eb552aa6425aa47dd80f45a989fbf073da3cada3"  # re-baselined at diet cf6845a (-4B slot $41->$4F shared tail + slot $3E INC; Issue #843 baseline + diet delta, byte-diff evidenced)
+            # Triple-diet re-pin (this merge of origin/main 8d57f95 + w14-g
+            # 43b731f): w12-c (-39B) shared by both parents; slot_44 fold (-4B,
+            # main) + w14-g (-4B: slot_41 tail share + slot_3E INC). Rebuilt in
+            # the merged worktree with pinned cc65 71746c8 (twice
+            # byte-identical); module evidence: slot_41.o 0x4D / slot_3E.o 0x32 /
+            # slot_4F.o 0x8A + slot_44.o 0x80, OVERRIDES 0x592; APITABLE operand
+            # fixups only; BOOT/VECTORS identical.
+            pinned = "78e689f4d65afaeb2611a859f0fd422a21e29cd4c4871d0da7ee7735e58da529"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from pinned baseline")
 

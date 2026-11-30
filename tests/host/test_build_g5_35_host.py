@@ -21,45 +21,50 @@ B1_BODY = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28, 0x60))
 # produce byte-identical full ROMs for all 16 overlapping configs; the
 # current tree keeps the same vector. Full evidence (16 SHA pairs, diff
 # map, method) is recorded in PR #891; these pins keep the runnable
-# continuity guard. Full-ROM SHA pins below are drift detectors for the
+# continuity guard. Wave-6 diet-D re-pin (slot_44 -4B; link-shift fixups
+# only, byte-diff evidenced): rebuilt at clean HEAD 5c00198 with pinned
+# cc65 71746c8; independent rebuild cross-checked against test-reported
+# actuals. Full-ROM SHA pins below are drift detectors for the
 # overlapping 16: intentional builder changes need Owner-approved pin
-# updates, never silent expectation edits. Re-baselined at diet cf6845a
-# (-4B slot $41->$4F shared tail + slot $3E INC; Issue #843 baseline + diet delta,
-# byte-diff evidenced: diet region + link-shift fixups only, no unexplained delta).
+# updates, never silent expectation edits. Triple-diet re-pin (this merge of
+# origin/main 8d57f95 + w14-g 43b731f: w12-c -39B shared by both parents +
+# slot_44 -4B (main) + w14-g -4B): rebuilt in the merged worktree with pinned
+# cc65 71746c8; module evidence: slot_41.o 0x4D / slot_3E.o 0x32 / slot_4F.o
+# 0x8A + slot_44.o 0x80, OVERRIDES 0x592; APITABLE operand fixups only.
 PAIR1_STUB35_VECTOR = (0x4C, 0xF0, 0xE1)
 PINNED_OVERLAPPING_16_STUB = {
     "stub-stub-stub-stub":
-        "5962db17b96c28f09d947257eb552aa6425aa47dd80f45a989fbf073da3cada3",
+        "78e689f4d65afaeb2611a859f0fd422a21e29cd4c4871d0da7ee7735e58da529",
     "stub-stub-stub-experimental":
-        "12811813b84aaea65e08b568bcc1b7504a46e38f9e106f4bc921aa300582a4f3",
+        "7a360f78f610954754323cff25fcff8135373b7e22afa7e6c9e66e402144850d",
     "stub-stub-experimental-stub":
-        "2598980ea95a63b6bba21e19947aa19ebe1d1094dfdd364c757fca2e700632a8",
+        "143f7a64f14f6af1759bf2f7c3bc49ecc352e1f2598d578ab9961710f8257b97",
     "stub-stub-experimental-experimental":
-        "d8d70ae97886b38ca5cd5f60871cf3c59a5186be2f3e260a8ddd1928d74b8f06",
+        "08fd8122e4ab215fe40daed957883a1fe77520f0b58c9a043c649dedbcdada3b",
     "stub-experimental-stub-stub":
-        "83469cad433a1f582fab671b3cfb2568a1e1b2a57f9fddaa2cdda0245146df6a",
+        "c67d22b1e7ded81201d854e1bc3046c8c593d1b3095eae21bed1441fee5c501c",
     "stub-experimental-stub-experimental":
-        "c2e997033c2eed4d77ddd09efa24c3e65c5aac477d74998d031d60e653035083",
+        "262501461db58f7371080813874dc7c501f110c624895165e43064e4b8827250",
     "stub-experimental-experimental-stub":
-        "a4c5f69468b495790df41a1ba60e135ab6acc9d403038267019e39857af8b307",
+        "069d2829e2b60c837270107a779a6e14f80299db1cb99bd1fa747b2e90602a4d",
     "stub-experimental-experimental-experimental":
-        "4b653edad5448a5e5f1bca40a8f730704c9a5a7178147f9aae8d1f6fd3626397",
+        "9916d66e87a4871e067911d75fa8e60f4652f7f541d60d72fd8f98f07bba79ad",
     "experimental-stub-stub-stub":
-        "c1975df584208fd54668fd9e8e5c68dcb6681933a7fa644805bbe4e2a058692b",
+        "f146c0ebc65acaea3fef5cd46655d5241a52e7adf31c13129e444d468ebe86dd",
     "experimental-stub-stub-experimental":
-        "c1bc6c84c737ca0a4a81e830c8dea01addead66879f2e172371130c2c4d17de8",
+        "0d250aa79e3eb1113c1d3362828f92cadba4bef77770d6115450b8b4f182b4a6",
     "experimental-stub-experimental-stub":
-        "904c9e6bcfedd7ee35733603e8614090425053885ab944deb93b110661c022eb",
+        "0f5d53fa8bea2fcdac7793e9fa4dd87e21e9f630fd2e019c8ce07758d06a2263",
     "experimental-stub-experimental-experimental":
-        "442a0943af121e68236d234cadb9410433b679233192febf12d24402b8b05b7f",
+        "fd45785154beb8e8e9cf7763585ed0e13f3b6d4a1bd3ce747594a0a9510fdef8",
     "experimental-experimental-stub-stub":
-        "09665d9f46d024c0d69432b6297bb5fe57e5d7c967cae2833ac04238e3823562",
+        "2143c209ec9edd69ba0f0f30766fc36039c86aeb749607298844e44f7898b9bd",
     "experimental-experimental-stub-experimental":
-        "234dd736851381e07269ec962ec65f591fd10ee992eefc83bc093e05d3217ca0",
+        "e14d2105c8b7d84e3715243b3dca80f110f157fdd3f3a84730daa0d8c27ff651",
     "experimental-experimental-experimental-stub":
-        "3f03e62f0ae925f2c8b402b5e323567bb509681d23df17a6aa259264c2c3e4af",
+        "85d1e9c465715c52eca2afa4deb5d66b40c31553d0d9eaa9990eb3ed0b4a1645",
     "experimental-experimental-experimental-experimental":
-        "c9c57e65b58e863caa918a7c727bcb2c0da9e4daf88865249fc52f383da44e1c",
+        "218bf74ae6f454aab6905ad198836ae908ac22b700e5bc3b16f6ef026aff62d6",
 }
 
 
@@ -159,7 +164,7 @@ class BuildSprdma35HostTests(unittest.TestCase):
             data = rom.read_bytes()
             self.assertEqual(len(data), 262144)
             self.assertNotIn("ex_sprdma_entry", syms)
-            pinned = "5962db17b96c28f09d947257eb552aa6425aa47dd80f45a989fbf073da3cada3"  # re-baselined at diet cf6845a (-4B slot $41->$4F shared tail + slot $3E INC; Issue #843 baseline + diet delta, byte-diff evidenced)
+            pinned = "78e689f4d65afaeb2611a859f0fd422a21e29cd4c4871d0da7ee7735e58da529"  # triple-diet re-pin (this merge); see PINNED_OVERLAPPING_16_STUB note
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline")
 
@@ -531,7 +536,9 @@ class BuildSprdma35HostTests(unittest.TestCase):
         self.assertEqual(len(names), 32)
         self.assertEqual(len(shas), 32)
         self.assertEqual(default_sha,
-                         "5962db17b96c28f09d947257eb552aa6425aa47dd80f45a989fbf073da3cada3",
+                         # Triple-diet re-pin (this merge). See
+                         # PINNED_OVERLAPPING_16_STUB note.
+                         "78e689f4d65afaeb2611a859f0fd422a21e29cd4c4871d0da7ee7735e58da529",
                          "all-stub default differs from pinned baseline")
 
 
