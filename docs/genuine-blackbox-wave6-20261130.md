@@ -52,8 +52,7 @@ cold/warm — every completed cycle `table_total=0, valid=true, complete=true`
   RUN timing onset on all 3 media cold (+1 warm) (H); post-CD progression on the two
   progressed lines to 600f (I); fused-probe synthetic contract + tests + review (C/D/E);
   GUI capability inventory (J).
-- NOT covered: Gen3 640M M1 (attempted, rc −15) and M2 (attempted, still running) —
-  see §4 (FINAL update per R1-1 edits); any RUN+TABLE fused genuine run (no such run exists anywhere); any
+- NOT covered: any RUN+TABLE fused genuine run (no such run exists anywhere); 640M Gen3 is COVERED (FINAL F/G rc 0, §4; first rc −15 attempts are history only, never counted); any
   screen/pixel/title observation (no means + no binary); any game-start input
   (deliberately withheld throughout); warm RUN coverage beyond one reset line per agent — specifically: H warm RUN = M2-late f6 ONLY, run W1 (no warm ready-proxy, no warm on the other two media, no warm controls); I warm = M1-late-60f-only + M2-ready-150/300/600-only; Wave5 M1 warm = control-only, Wave5 M2 warm = M2-only; F/G warm = no-input Gen3 cycles, not RUN evidence. No all-media cold+warm RUN grid exists anywhere.
 - Nothing below promotes an uncovered cell to a verdict. Unseen is UNSEEN.
@@ -153,8 +152,7 @@ cold/warm — every completed cycle `table_total=0, valid=true, complete=true`
   determines neither BIOS-accept link (d) nor IPL progress, provides no per-frame
   CD timeline, and phase/load end-values are per-cycle end-state only (not a
   time series).
-- Agent D validated within synthetic scope: 30/30 host tests (incl. parser-mirror and
-  static-contract checks; re-executed read-only in E pass-2) + Gen3 regression 60/60 (Gen3 file untouched by the fused diff) + full fused matrix **40 executed checks** (F-01 4 + F-02 3 + F-03 3 + F-04 1 + F-05 3 + F-06 12 + F-07 4 + F-08 3 + F-09 3 + F-10 1 + F-11 1 + F-12 2; compat, press/release/hold/re-press, boundaries, budget, drain, cold/warm, cap-independence, ALLOW/DENY, leakage). **Denominator CLOSED (FU-2 resolved): static 32 `check(` call-sites (2 in loops -- F-06 malformed x8, F-07 budget x2) expand to executed 40; D M-913 tee-captured `DONE 40/40 PASS` with 0 FAIL (`/tmp/wave7/D-913pr/console.log`); E independently reproduced the 40/40 tally at `b8fb27e`. The earlier static-39 figure was an F-01 grouping undercount. Cite as executed 40/40 on the captured tally -- the executed-vs-static distinction stands as method (loops and `if rc==0` guards unroll differently), not as an open query.** Fixture note: `caller107.cfg` absent at base — D built on the named
+- Agent D validated within synthetic scope, separated by SHA: initial SHA `9a2bede` — 30/30 host tests (parser-mirror + static-contract; re-executed read-only in E pass-2) + Gen3 regression 60/60 (Gen3 file untouched by the fused diff) + full fused matrix 40 executed checks claimed on transcribed console (provenance open at that SHA); latest SHA `b8fb27e` (host-test-only fix, probe `.cpp` byte-identical) — **92/92 host OK** (fused 32/32 incl. 2 new empty-input/trailing-comma cases + Gen3 60/60, H-913a) + full fused matrix **40 executed checks** (F-01 4 + F-02 3 + F-03 3 + F-04 1 + F-05 3 + F-06 12 + F-07 4 + F-08 3 + F-09 3 + F-10 1 + F-11 1 + F-12 2; compat, press/release/hold/re-press, boundaries, budget, drain, cold/warm, cap-independence, ALLOW/DENY, leakage). **Denominator CLOSED (FU-2 resolved): static 32 `check(` call-sites (2 in loops -- F-06 malformed x8, F-07 budget x2) expand to executed 40; D M-913 tee-captured `DONE 40/40 PASS` with 0 FAIL (`/tmp/wave7/D-913pr/console.log`); E independently reproduced the 40/40 tally at `b8fb27e` (`/tmp/wave7/E-verify/console-fused-matrix.log`, byte-identical binary/fixtures). The earlier static-39 figure was an F-01 grouping undercount (3 counted instead of 4). Cite as executed 40/40 on the captured tally -- the executed-vs-static distinction stands as method (loops and `if rc==0` guards unroll differently), not as an open query.** Fixture note: `caller107.cfg` absent at base — D built on the named
   in-repo neighbor + WRAM-payload fixtures; a byte-identical caller107 rerun is
   unexecuted and NOT claimed.
 - Agent E reviewed read-only in three passes: Pass 1 (C/D empty → NOT_REVIEWED, never
@@ -164,10 +162,7 @@ cold/warm — every completed cycle `table_total=0, valid=true, complete=true`
   fail-closed 0-byte logs, F-12 commercial INPUT-intact + hex-free, leakage/ALLOW-DENY
   clean, script FAILs honestly reported; TABLE/compat tallies script-parsed with
   shapes consistent). **No merge was approved by any pass; E never approves merge.**
-  Non-blocking follow-ups: **FU-1** host-mirror infidelity on `""` + trailing-comma
-  inputs (mirror more permissive; C++ fail-closed both — ground truth is D's F-06
-  rc-2 evidence); **FU-2** console-tally provenance CLOSED: executed 40 (F-01..F-12 map above) == static 32 call-sites + loop expansions (D `DONE 40/40 PASS` tee-captured console, 0 FAIL; E independent reproduction at `b8fb27e`) — groupings resolved; no re-run needed; the matrix verdict is tally-determined on the captured console plus per-class corroborated/shape-consistent (E pass-3 §1), closed; **FU-3** preserve parsed INPUT JSON instead of
-  tail slices; **FU-4** raw-log retention/redaction decision. D-synthesis-landed
+  Non-blocking follow-ups, actual states at `b8fb27e`: **FU-1 CLOSED** (host mirror corrected for empty-input + trailing-comma, 2 new cases, 32/32 OK; C++ already fail-closed both — ground truth is D's F-06 rc-2 0-byte logs, confirmed in E-verify §3); **FU-2 CLOSED** (tee-captured `DONE 40/40 PASS`, 0 FAIL in both D and E reruns; static-32 to executed-40 accounting with F-01:4 correction — groupings resolved; the matrix verdict is tally-determined on the captured consoles); **FU-3 RESOLVED in rerun** (per-tag parsed INPUT JSON, 30 files, replaces tail-slice weakness; D PI-913 + E raw INPUT JSON); **FU-4 standing decision** (raw logs stay `/tmp`-only local-only, never published; fused filenames carry no medium identity — all fixtures synthetic). D-synthesis-landed
   closed Pass-2 MB-1; merge itself stays an owner decision outside E's seat.
 
 ## 9. TABLE API numbers / order / counts (zero / UNOBSERVED separation)
@@ -222,8 +217,7 @@ invalidating drain `complete=true` (lossless Gen3 aggregation).
 ## 11. Unobserved / unobservable / BLOCKED inventory
 
 - UNOBSERVED (ran or could run, not detected / not yet run): TABLE order under any
-  condition (zero events); DETAIL distribution beyond `counts[81]`; 640M M1/M2 TABLE
-  (F SKIP, G pending); warm coverage beyond one reset line per agent; re-press on
+  condition (zero events); DETAIL distribution beyond `counts[81]`; 640M M1/M2 TABLE are OBSERVED FINAL (F/G rc 0, per-cycle 0/21947/81×0/valid+complete/drain, §4 — not pending); warm coverage beyond one reset line per agent; re-press on
   genuine media (tracer supports one pair; not needed — first press sufficed).
 - UNOBSERVABLE (no current means): menu/ready screen content and timing; genuine
   RUN acceptance/processing (needs fused genuine probe); input→CD→TABLE→transfer→
@@ -234,8 +228,7 @@ invalidating drain `complete=true` (lossless Gen3 aggregation).
   design); game start (S7 unmet, input unpermitted, no in-game observation means);
   reference ABI (all slots).
 - BLOCKED (permission/environment, not failure): GUI boot (no frontend binary);
-  game-start input (withheld by stop rule); 640M M1 completion (rc −15); 640M M2
-  verdict (run in flight); any merge of C/D or wave-level conclusion (owner decision
+  game-start input (withheld by stop rule); 640M M1/M2 need no completion (both FINAL rc 0, first rc −15 attempts history only, §4); any merge of C/D or wave-level conclusion (owner decision
   + re-review outstanding).
 
 ## 12. Compat suggestions — hypotheses H1–H5 carried, no ABI promotion
@@ -270,8 +263,7 @@ alone never constitutes transfer proof. Title note: any future title claim requi
   on all 3 media cold (late f7 / ready-proxy f41) + SINGLE-line warm repro (M2-late warm2, run W1; n=1) (H); extension cutoffs f199 / f239+f177 with MEASURED
   SCSI aggregates (I); HANDOFF-candidate field equality across lines/frames (I, hint
   only); 600f continued execution with plateau (I); Gen3 per-cycle zeros with
-  valid+complete (Wave5 base); fused synthetic contract conformance incl. 30/30 host
-  tests (C/D/E; fused-matrix tally closed: tee-captured DONE 40/40, E-reproduced at b8fb27e); GUI BLOCKED reason frontend-missing with display present (J);
+  valid+complete (Wave5 base); fused synthetic contract conformance incl. 92/92 host at `b8fb27e` (C/D/E; fused 32/32 incl. 2 new + Gen3 60/60; fused-matrix tally closed: tee-captured DONE 40/40 in D and E reruns); GUI BLOCKED reason frontend-missing with display present (J);
   640M M1+M2 FINAL rc 0 with media unchanged (F wall 894.5 s; G wall 905.4 s; per-cycle 0/21947/81×0/valid+complete/drain/budget).
 - HYPOTHESIS (follow-on targets, undetermined): RUN input causes CD onset (H1-adjacent;
   contrast only, n=1/cell); a common late-stage WRAM location is reached under both
@@ -284,12 +276,11 @@ alone never constitutes transfer proof. Title note: any future title claim requi
 ## 14. Follow-up issues
 
 - **#913 (fused probe):** C landed (`9a2bede`), D landed synthetic validation, E
-  pass 1–3 confirm contract-conformance with no merge approval. Non-blocking
-  FU-1 (mirror `""`/trailing-comma correction + cases, fix landed at b8fb27e, host 32/32), FU-2 (tally CLOSED: tee-captured DONE 40/40 + E reproduction at b8fb27e; static-32 to executed-40 accounting recorded), FU-3 (parsed-INPUT preservation), FU-4 (raw-log retention).
+  pass 1–3 confirm contract-conformance with no merge approval; fix `b8fb27e` (host-test-only, probe byte-identical) verified by D-913pr + E-verify reruns. Non-blocking
+  FU-1 CLOSED (mirror correction + 2 cases, 32/32), FU-2 CLOSED (tee-captured DONE 40/40 in D and E reruns; static-32 to executed-40 with F-01:4 correction), FU-3 RESOLVED in rerun (per-tag parsed INPUT JSON, 30 files), FU-4 standing decision (raw logs `/tmp`-only local-only).
   Merge remains an owner decision on the normal review/CI path. No genuine/
   commercial validation may ride this PR (separate permission envelope).
-- **#635 (Gen3 matrix remainder):** 640M M1 (F SKIP/BLOCKED) + 640M M2 (G pending →
-  record or SKIP with reason) still open; everything else in the Gen3 matrix is
+- **#635 (Gen3 matrix remainder):** CLOSED — 640M M1 (FINAL rc 0, wall 894.5 s) + 640M M2 (FINAL rc 0, wall 905.4 s); 15 runs x cold/warm = 30 cycles, every completed cycle per-cycle ZERO_OBSERVED (valid+complete, 0/21947/81×0/drain/budget); first rc −15 attempts history only, never counted; FINAL comment posted on #635; everything else in the Gen3 matrix was already
   complete with per-cycle ZERO_OBSERVED verdicts.
 - **GUI-screenshot proposal (new Issue, J §3):** MCP screenshot observation gate
   (genuine syscard + explicit CUE, local-only, BLOCKED-without-binary), with Options
