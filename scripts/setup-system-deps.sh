@@ -39,6 +39,10 @@ if [[ "$(uname -s)" != "Linux" ]]; then
     echo "setup-system-deps.sh: BLOCKED: supported bootstrap host is Linux (got: $(uname -s))" >&2
     exit 2
 fi
+if [[ "$(uname -m)" != "x86_64" ]]; then
+    echo "setup-system-deps.sh: BLOCKED: unsupported arch: $(uname -m) (supported bootstrap host: Linux x86_64)" >&2
+    exit 2
+fi
 if [[ ! -f "${DEPS_JSON}" ]]; then
     echo "setup-system-deps.sh: BLOCKED: missing ${DEPS_JSON}" >&2
     exit 1

@@ -660,5 +660,39 @@ class RequiredNonemptyTests(IsolatedCase):
         self.assertIn("RESULT: OK", out)
 
 
+class SetupArchGateTests(IsolatedCase):
+    """Wave-8 P1: setup-system-deps.sh requires Linux x86_64 (mirrors doctor.sh).
+
+    A non-x86_64 arch (mocked ``uname -m`` only) exits 2 before any
+    dpkg/apt probe or mutation; x86_64 still resolves. Mock-only: installs
+    are attempted only against a fake ``apt-get`` that logs."""
+
+    def test_setup_arch_mismatch_exits_2_without_probe_or_mutation(self):
+        self.stub_uname(sysname="Linux", machine="aarch64")
+        dpkg_log = self.work / "dpkg.log"
+        apt_log = self.work / "apt.log"
+        write_stub(self.fakebin / "dpkg", 'echo "$@" >> "%s"\nexit 1\n' % dpkg_log)
+        write_stub(self.fakebin / "apt-get", 'echo "$@" >> "%s"\nexit 0\n' % apt_log)
+        # Parity: doctor.sh already gates on arch; setup must match it.
+        rc, out, err = self.run_script(DOCTOR, ["--check"],
+                                        path=self.fake_path_with_real_path())
+        self.assertEqual(rc, 2, msg="stdout=%s stderr=%s" % (out, err))
+        self.assertIn("Linux x86_64", err)
+        for mode in (["--check"], ["--dry-run"], ["--install"]):
+            rc, out, err = self.run_script(SETUP_DEPS, mode,
+                                            path=self.fake_path_with_real_path())
+            self.assertEqual(rc, 2, msg=str(mode))
+            self.assertIn("Linux x86_64", err)
+        self.assertFalse(dpkg_log.exists(), "arch gate must precede any dpkg probe")
+        self.assertFalse(apt_log.exists(), "arch gate must precede any apt-get mutation")
+
+    def test_setup_arch_x86_64_still_passes(self):
+        self.stub_uname(sysname="Linux", machine="x86_64")
+        self.stub_dpkg(self.required_names())
+        rc, out, err = self.run_script(SETUP_DEPS, ["--check"],
+                                        path=self.fake_path_with_real_path())
+        self.assertEqual(rc, 0, msg="stdout=%s stderr=%s" % (out, err))
+
+
 if __name__ == "__main__":
     unittest.main()
