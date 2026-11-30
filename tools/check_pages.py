@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Validate the bilingual, search-readable GitHub Pages site using only stdlib."""
 import json
+import re
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
@@ -46,6 +47,7 @@ class Page(HTMLParser):
         self.share_links = []
         self.meta, self.canonicals, self.jsonld = {}, [], []
         self.mains = self.h1s = self.script_count = 0
+        self.terminal_inlines = []
         self.lang = None
         self.in_script = False
         self.script_parts = []
@@ -76,6 +78,12 @@ class Page(HTMLParser):
                 self.alternates[lang] = attrs.get("href")
         if tag == "a" and "link-card" in attrs.get("class", "").split():
             self.link_cards.append(attrs.get("href"))
+        if "terminal-inline" in attrs.get("class", "").split():
+            self.terminal_inlines.append({
+                "role": attrs.get("role"),
+                "tabindex": attrs.get("tabindex"),
+                "aria-label": attrs.get("aria-label", ""),
+            })
         if tag == "a" and "share-link" in attrs.get("class", "").split():
             self.share_links.append({"platform": attrs.get("data-platform"), "href": attrs.get("href", ""),
                                      "target": attrs.get("target"), "rel": attrs.get("rel", ""),
@@ -111,6 +119,9 @@ def validate_page(page, url, language):
     doc.close()
     if doc.lang != language or doc.mains != 1 or doc.h1s != 1 or doc.in_script:
         raise ValueError(f"{page}: invalid language, landmarks, h1 or script")
+    if not any(element["role"] == "region" and element["tabindex"] == "0"
+               and element["aria-label"].strip() for element in doc.terminal_inlines):
+        raise ValueError(f"{page}: terminal-inline keyboard region missing")
     if not {"content", "mission", "progress", "contribute", "links", "faq"} <= doc.ids:
         raise ValueError(f"{page}: a required section or skip target is missing")
     expected_cards = [
@@ -175,6 +186,134 @@ def validate_page(page, url, language):
     if "unverified" not in code.get("description", "").lower():
         raise ValueError(f"{page}: structured data must not imply verified compatibility")
     return doc
+
+
+def strip_css_comments(css):
+    """Remove /* ... */ comments so commented-out declarations cannot satisfy the checks."""
+    return re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
+
+
+def parse_css_blocks(css):
+    """Parse flat CSS into (selector, declarations, media_query) triples using only stdlib.
+
+    Rules nested inside @media blocks are returned with media_query set to the
+    @media query string (e.g. "(max-width: 980px)"); all other top-level
+    selector{declarations} rules are returned with media_query "". Comments are
+    stripped first so commented-out declarations cannot satisfy the checks.
+    """
+    css = strip_css_comments(css)
+    blocks = []
+
+    def parse_rules(chunk, media_query):
+        for match in re.finditer(r"([^{}]+)\{([^{}]*)\}", chunk):
+            selector = match.group(1).strip()
+            if selector.startswith("@"):
+                continue
+            blocks.append((selector, match.group(2), media_query))
+
+    media_spans = []
+    pos = 0
+    while True:
+        start = css.find("@media", pos)
+        if start == -1:
+            break
+        brace = css.find("{", start)
+        if brace == -1:
+            break
+        depth = 0
+        for end in range(brace, len(css)):
+            if css[end] == "{":
+                depth += 1
+            elif css[end] == "}":
+                depth -= 1
+                if depth == 0:
+                    query = css[start + len("@media"):brace].strip()
+                    parse_rules(css[brace + 1:end], query)
+                    media_spans.append((start, end + 1))
+                    pos = end + 1
+                    break
+        else:
+            break
+    if media_spans:
+        top, last = [], 0
+        for start, end in media_spans:
+            top.append(css[last:start])
+            last = end
+        top.append(css[last:])
+        parse_rules("".join(top), "")
+    else:
+        parse_rules(css, "")
+    return blocks
+
+
+def parse_declarations(decls):
+    """Map a declaration block to {property: value} with names and values lowercased."""
+    props = {}
+    for decl in decls.split(";"):
+        if ":" not in decl:
+            continue
+        name, _, value = decl.partition(":")
+        name = name.strip().lower()
+        if name:
+            props[name] = value.strip().lower().replace("!important", "").strip()
+    return props
+
+
+def selectors_of(selector):
+    return [part.strip() for part in selector.split(",")]
+
+
+def check_css(css):
+    """Structural CSS checks: the properties must live on the selectors that need them."""
+    blocks = parse_css_blocks(css)
+    for selector, decls, _ in blocks:
+        if ".hero" in selectors_of(selector):
+            props = parse_declarations(decls)
+            for prop in ("overflow", "overflow-x", "overflow-y"):
+                if props.get(prop) in ("hidden", "clip"):
+                    raise ValueError("hero focus-clip fix missing (overflow must not clip focus)")
+    if not any(".site-nav a" in selectors_of(selector)
+                and parse_declarations(decls).get("min-height") == "44px"
+                for selector, decls, _media in blocks):
+        raise ValueError("missing nav 44px touch-target CSS")
+    base_ok = any("html" in selectors_of(selector) and not media
+                and parse_declarations(decls).get("scroll-padding-top") == "6rem"
+                for selector, decls, media in blocks)
+    if not base_ok:
+        raise ValueError("missing base scroll-padding-top (html 6rem)")
+    mobile_ok = any("html" in selectors_of(selector) and "max-width" in (media or "")
+                and parse_declarations(decls).get("scroll-padding-top") == "1rem"
+                for selector, decls, media in blocks)
+    if not mobile_ok:
+        raise ValueError("missing mobile scroll-padding override")
+    def _focus_visible_ok(decls):
+        props = parse_declarations(decls)
+        if "outline" not in props:
+            return False
+        value = props.get("outline", "")
+        if value in ("none", "0") or value.startswith("0"):
+            return False
+        if props.get("outline-width", "").startswith("0"):
+            return False
+        return True
+    if not any(".terminal-inline:focus-visible" in selectors_of(selector)
+                and _focus_visible_ok(decls)
+                for selector, decls, _media in blocks):
+        raise ValueError("missing terminal-inline focus style")
+
+
+def parse_jsonld_api_list(description):
+    """API names listed in the first parenthetical of the JSON-LD description.
+
+    The description names every implemented slot once, comma-separated, before the
+    first semicolon (e.g. "(EX_GETVER, MA_COS; none approved or ABI-verified)").
+    """
+    start = description.find("(")
+    end = description.find(")", start + 1) if start != -1 else -1
+    if start == -1 or end == -1:
+        return []
+    first = description[start + 1:end].split(";")[0]
+    return [name.strip() for name in first.split(",") if name.strip()]
 
 
 def check_links(pages):
@@ -262,6 +401,29 @@ def check_dev_rom_counts():
         raise ValueError("site/llms.txt: implemented-slot description does not match the ledger")
     if f"{stubs} other slots are nonreturning stubs" not in llms:
         raise ValueError(f"site/llms.txt: stub count does not match the ledger ({stubs})")
+    for page, source in (("site/index.html", english), ("site/ja/index.html", japanese)):
+        doc = Page()
+        doc.feed(source)
+        doc.close()
+        if len(doc.jsonld) != 1:
+            raise ValueError(f"{page}: exactly one JSON-LD document required")
+        graph = doc.jsonld[0].get("@graph", [])
+        code = next((item for item in graph if isinstance(item, dict) and item.get("@type") == "SoftwareSourceCode"), None)
+        if code is None:
+            raise ValueError(f"{page}: SoftwareSourceCode JSON-LD node missing")
+        description = code.get("description", "")
+        for name in implemented:
+            if name not in description:
+                raise ValueError(f"{page}: JSON-LD description missing the implemented API {name}")
+        listed = parse_jsonld_api_list(description)
+        missing = sorted(set(implemented) - set(listed))
+        unexpected = sorted(set(listed) - set(implemented))
+        if missing:
+            raise ValueError(f"{page}: JSON-LD API list missing: {', '.join(missing)}")
+        if unexpected:
+            raise ValueError(f"{page}: JSON-LD API list unexpected: {', '.join(unexpected)}")
+    if "nine installed dev routines" in english.lower() or "are not nine " in english.lower():
+        raise ValueError("site/index.html: stale Nine routine wording")
 
 
 def main():
@@ -277,6 +439,7 @@ def main():
     for rule in ("@media (max-width:", "prefers-reduced-motion", ":focus-visible", ".share-panel", ".share-link"):
         if rule not in css:
             raise ValueError("missing responsive/accessibility CSS: " + rule)
+    check_css(css)
     ElementTree.parse(SITE / "assets" / "mark.svg")
     print("PASS Pages: 2 languages, canonical/hreflang, JSON-LD, XML sitemap, AI summary, links, sections and CSS")
 

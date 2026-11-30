@@ -76,3 +76,36 @@ For API table or diagnostic layout changes, also run `make dev-test`,
 `make dev-rom MODE=release`, compare diagnostic debug/release bytes, and verify
 that `make dev-release-gate` exits nonzero. An override file alone does not
 constitute an implemented, approved or release-eligible API.
+
+## Development workflow pointers (working conventions, not new policy)
+
+This section only clarifies existing practice; it adds no new required gate
+and changes no policy. The normative rules above still apply.
+
+- **Isolated work:** use an isolated branch for each change. A git worktree is
+  one convenient way to hold such a branch; see
+  [development workflow](docs/development-workflow.md#worktree).
+- **Branch-from-main hygiene:** sync `main` before branching, branch from
+  current `main`, and keep the branch narrow so other contributors' changes
+  are preserved.
+- **Narrow PRs:** prefer one scoped Issue per PR where practical; see
+  [1-issue-1-PR](docs/development-workflow.md#1-issue-1-pr).
+- **`MERGE_READY` term pointer:** `MERGE_READY` is a single objective state
+  meaning all of the following are already in place: (1) acceptance criteria
+  met, (2) no unresolved `MERGE_BLOCKER`s, (3) required tests and Required CI
+  green, (4) required evidence complete per [testing](docs/testing.md),
+  (5) safety/quality gates kept, (6) human provenance approval where
+  applicable for code inclusion, (7) required `FOLLOW_UP` formally transferred
+  with a link to the receiving Issue, (8) HEAD-vs-`main` integration fit
+  confirmed, and (9) residual risks stated. It does not imply Owner merge
+  approval, is not `ABI VERIFIED`, is not `DEV_CALLABLE`, and does not imply
+  release eligibility; it introduces no new mandatory gate and required items
+  are never deferred to `FOLLOW_UP`; see
+  [MERGE_READY](docs/development-workflow.md#merge_ready).
+- **`FOLLOW_UP` term pointer:** `FOLLOW_UP` must NOT defer required evidence,
+  safety, acceptance, or blocker items: missing mandatory evidence cannot be
+  resolved by transfer. Only non-required remainder may transfer, with a link
+  to the receiving Issue; see [FOLLOW_UP](docs/development-workflow.md#follow_up).
+- **Provenance approval:** every direct or modified code inclusion still needs
+  a pin-specific, file-level license and provenance audit approved by a human
+  before merging; see [provenance policy](docs/provenance.md).

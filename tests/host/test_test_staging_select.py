@@ -1485,13 +1485,16 @@ class B2EvidenceHardeningTests(unittest.TestCase):
         git(repo, "add", "f.s")
         changed = SEL.collect_changes(str(repo), "vbase")
         map_path = write_map(repo, provisional_map([l1_rule("src/**")]))
-        with unittest.mock.patch.dict(os.environ, {"TOOLS_DIR": "/tmp/tools-a",
+        # Tempdir-unique TOOLS_DIR strings (no fixed /tmp collision across concurrent runs).
+        tools_a = tempfile.mkdtemp(prefix="tools-a-")
+        tools_b = tempfile.mkdtemp(prefix="tools-b-")
+        with unittest.mock.patch.dict(os.environ, {"TOOLS_DIR": tools_a,
                                                    SEL.REQUIRE_CC65_ENV: "1"},
                                       clear=False):
             first = SEL.evidence_fingerprint(
                 str(repo), changed, map_path=map_path, level="L1",
                 commands=[{"make": "check"}])
-        with unittest.mock.patch.dict(os.environ, {"TOOLS_DIR": "/tmp/tools-b",
+        with unittest.mock.patch.dict(os.environ, {"TOOLS_DIR": tools_b,
                                                    SEL.REQUIRE_CC65_ENV: "1"},
                                       clear=False):
             second = SEL.evidence_fingerprint(
@@ -1501,8 +1504,8 @@ class B2EvidenceHardeningTests(unittest.TestCase):
         self.assertFalse(SEL.evidence_reusable(first, second))
         # No raw TOOLS_DIR path leaks into the fingerprint.
         for fingerprint in (first, second):
-            self.assertNotIn("/tmp/tools-a", json.dumps(fingerprint))
-            self.assertNotIn("/tmp/tools-b", json.dumps(fingerprint))
+            self.assertNotIn(tools_a, json.dumps(fingerprint))
+            self.assertNotIn(tools_b, json.dumps(fingerprint))
 
     def test_normal_full_match_and_mismatch(self):
         stored = self.full()
@@ -3307,12 +3310,14 @@ class Review6096132688B2MapPrereadTests(Wave2B4RepoConsistencyTests):
             # escapes -- the latter defeated the old prefix-only check),
             # unrelated externals, and the refused spec itself.
             bound = str(Path(repo_a).resolve())
+            # Tempdir-unique unrelated external (no fixed /tmp collision).
+            unrelated = str(Path(tempfile.mkdtemp(prefix="pce-unrelated-")) / "external.bin")
             for mutant in ("rom/evil.bin", "../outside.json",
                            "a/../../outside.json",
                            bound + "/../foreign.bin",
                            str(Path(repo_a).parent / "x" / ".." /
                                "outside.json"),
-                           "/tmp/pce-unrelated-external.bin",
+                           unrelated,
                            str(Path(repo_a).parent / "outside.json")):
                 with self.subTest(mutant=mutant):
                     with self.assertRaises(AssertionError):
@@ -3827,7 +3832,9 @@ class Review6096688910RelativeRepoBindingTests(unittest.TestCase):
 
     def test_linked_worktree_keeps_working(self):
         outer = make_repo(self.OUTER_FILE)
-        sibling = outer.parent / "wt-linked"
+        # Tempdir-unique sibling (no fixed /tmp/wt-linked collision across concurrent runs).
+        wt_parent = Path(tempfile.mkdtemp(prefix="wt-linked-parent-"))
+        sibling = wt_parent / "wt-linked"
         git(outer, "worktree", "add", str(sibling))
         try:
             write_file(sibling, self.OUTER_FILE, "WT-CHANGED\n")
@@ -3845,7 +3852,7 @@ class Review6096688910RelativeRepoBindingTests(unittest.TestCase):
                 SEL._real_runner(str(sibling), "rev-parse",
                                   "HEAD").strip(), wt_head)
             # A relative worktree path binds the worktree itself.
-            with self.cwd_at(outer.parent):
+            with self.cwd_at(wt_parent):
                 self.assertEqual(
                     SEL._real_runner(sibling.name, "rev-parse",
                                      "HEAD").strip(), wt_head)
