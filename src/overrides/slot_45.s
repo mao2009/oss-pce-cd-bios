@@ -28,8 +28,7 @@
 ;
 ; Zero-page layout:
 ;   $F7  a        input angle (kept for the sign test)
-;   $F9  r        a & 63; after the table index is chosen, reused as the high byte
-;                 of the negated value (scratch)
+;   $F9  r        a & 63 (kept for the odd-quadrant index computation)
 ;   $FA  lo       low byte of the negated value (scratch)
 ;
 ; Stack usage: JSR pushes 2 return bytes; the routine pushes php and phy and pops them
@@ -40,14 +39,13 @@
 .export api_slot_45
 api_slot_45:
     php                 ; save caller's P
-    cld                 ; binary arithmetic (negation uses SBC)
+    cld                 ; binary arithmetic (negation uses ADC, index uses SBC)
     phy                 ; save caller's Y
     sta $F7             ; a = A
     and #$3F
     sta $F9             ; r = a & 63
-    lda $F7
-    and #$40            ; quadrant bit 6 (odd quadrant when set)
-    beq idx_even
+    bit $F7             ; V = bit 6 of a (odd quadrant when set); N/Z clobbered but dead
+    bvc idx_even        ; (lda #64 / lda $F9 rewrite N/Z before the tay flag use)
     lda #64             ; odd quadrant: index = 64 - r
     sec
     sbc $F9
@@ -60,17 +58,15 @@ idx_done:
     ldx sin_hi,y        ; X:A = T[index] (non-negative)
     bit $F7             ; N = bit 7 of a (negative half-turn)
     bpl done
-    sta $FA             ; negate X:A: 0 - (X:A) with borrow
-    stx $F9
-    sec
-    lda #0
-    sbc $FA
+    eor #$FF            ; negate X:A via 1s-complement + 1 (C = 1 iff low byte was 0)
+    clc
+    adc #1              ; A = -lo mod 256
     sta $FA
-    lda #0
-    sbc $F9
-    sta $F9
-    lda $FA
-    ldx $F9
+    txa                 ; A = hi
+    eor #$FF            ; A = ~hi
+    adc #0              ; A = ~hi + (lo == 0); X:A = (-(X:A)) mod 65536
+    tax                 ; X = high byte of the negated value
+    lda $FA             ; A = low byte of the negated value
 done:
     ply                 ; Y = caller's Y
     plp                 ; P = caller's P
