@@ -154,7 +154,7 @@ cold/warm — every completed cycle `table_total=0, valid=true, complete=true`
   CD timeline, and phase/load end-values are per-cycle end-state only (not a
   time series).
 - Agent D validated within synthetic scope: 30/30 host tests (incl. parser-mirror and
-  static-contract checks; re-executed read-only in E pass-2) + Gen3 regression 60/60 (Gen3 file untouched by the fused diff) + full fused matrix **claimed 40 executed checks** (F-01 4 + F-02 3 + F-03 3 + F-04 1 + F-05 3 + F-06 12 + F-07 4 + F-08 3 + F-09 3 + F-10 1 + F-11 1 + F-12 2; compat, press/release/hold/re-press, boundaries, budget, drain, cold/warm, cap-independence, ALLOW/DENY, leakage). **Denominator provenance is OPEN (E pass-3 FU-2): no console-tally capture exists (`DONE x/y` not saved to file); an independent static count gives 39 by one grouping / 32 call-sites by another — groupings differ because loops and `if rc==0` guards unroll differently. The 40 is D's transcribed executed count, corroborated class-by-class (0-byte fail-closed logs, F-12 commercial file) but NOT machine-checkable as a tally until re-run/quote with `tee` capture. Cite as "D-reported 40 executed checks (tally capture pending, FU-2)" — never as determined 40/40 PASS.** Fixture note: `caller107.cfg` absent at base — D built on the named
+  static-contract checks; re-executed read-only in E pass-2) + Gen3 regression 60/60 (Gen3 file untouched by the fused diff) + full fused matrix **40 executed checks** (F-01 4 + F-02 3 + F-03 3 + F-04 1 + F-05 3 + F-06 12 + F-07 4 + F-08 3 + F-09 3 + F-10 1 + F-11 1 + F-12 2; compat, press/release/hold/re-press, boundaries, budget, drain, cold/warm, cap-independence, ALLOW/DENY, leakage). **Denominator CLOSED (FU-2 resolved): static 32 `check(` call-sites (2 in loops -- F-06 malformed x8, F-07 budget x2) expand to executed 40; D M-913 tee-captured `DONE 40/40 PASS` with 0 FAIL (`/tmp/wave7/D-913pr/console.log`); E independently reproduced the 40/40 tally at `b8fb27e`. The earlier static-39 figure was an F-01 grouping undercount. Cite as executed 40/40 on the captured tally -- the executed-vs-static distinction stands as method (loops and `if rc==0` guards unroll differently), not as an open query.** Fixture note: `caller107.cfg` absent at base — D built on the named
   in-repo neighbor + WRAM-payload fixtures; a byte-identical caller107 rerun is
   unexecuted and NOT claimed.
 - Agent E reviewed read-only in three passes: Pass 1 (C/D empty → NOT_REVIEWED, never
@@ -166,7 +166,7 @@ cold/warm — every completed cycle `table_total=0, valid=true, complete=true`
   shapes consistent). **No merge was approved by any pass; E never approves merge.**
   Non-blocking follow-ups: **FU-1** host-mirror infidelity on `""` + trailing-comma
   inputs (mirror more permissive; C++ fail-closed both — ground truth is D's F-06
-  rc-2 evidence); **FU-2** console-tally provenance: executed 40 (F-01..F-12 map above) vs static 39 (E grouping) vs 32 call-sites (this audit) — groupings differ; re-run `python3 /tmp/wave6/D-test/run_fused_matrix.py 2>&1 | tee <file>` (or quote the saved console) so the `DONE x/y PASS` denominator is machine-checkable; until then the matrix verdict is per-class corroborated/shape-consistent (E pass-3 §1), not tally-determined; **FU-3** preserve parsed INPUT JSON instead of
+  rc-2 evidence); **FU-2** console-tally provenance CLOSED: executed 40 (F-01..F-12 map above) == static 32 call-sites + loop expansions (D `DONE 40/40 PASS` tee-captured console, 0 FAIL; E independent reproduction at `b8fb27e`) — groupings resolved; no re-run needed; the matrix verdict is tally-determined on the captured console plus per-class corroborated/shape-consistent (E pass-3 §1), closed; **FU-3** preserve parsed INPUT JSON instead of
   tail slices; **FU-4** raw-log retention/redaction decision. D-synthesis-landed
   closed Pass-2 MB-1; merge itself stays an owner decision outside E's seat.
 
@@ -271,7 +271,7 @@ alone never constitutes transfer proof. Title note: any future title claim requi
   SCSI aggregates (I); HANDOFF-candidate field equality across lines/frames (I, hint
   only); 600f continued execution with plateau (I); Gen3 per-cycle zeros with
   valid+complete (Wave5 base); fused synthetic contract conformance incl. 30/30 host
-  tests (C/D/E; fused-matrix tally capture pending FU-2, per-class corroboration only); GUI BLOCKED reason frontend-missing with display present (J);
+  tests (C/D/E; fused-matrix tally closed: tee-captured DONE 40/40, E-reproduced at b8fb27e); GUI BLOCKED reason frontend-missing with display present (J);
   640M M1+M2 FINAL rc 0 with media unchanged (F wall 894.5 s; G wall 905.4 s; per-cycle 0/21947/81×0/valid+complete/drain/budget).
 - HYPOTHESIS (follow-on targets, undetermined): RUN input causes CD onset (H1-adjacent;
   contrast only, n=1/cell); a common late-stage WRAM location is reached under both
@@ -285,7 +285,7 @@ alone never constitutes transfer proof. Title note: any future title claim requi
 
 - **#913 (fused probe):** C landed (`9a2bede`), D landed synthetic validation, E
   pass 1–3 confirm contract-conformance with no merge approval. Non-blocking
-  FU-1 (mirror `""`/trailing-comma correction + cases), FU-2 (tally `tee` capture; executed-40 vs static-39/32 grouping query — cite D-reported 40 only with the capture-pending qualifier), FU-3 (parsed-INPUT preservation), FU-4 (raw-log retention).
+  FU-1 (mirror `""`/trailing-comma correction + cases, fix landed at b8fb27e, host 32/32), FU-2 (tally CLOSED: tee-captured DONE 40/40 + E reproduction at b8fb27e; static-32 to executed-40 accounting recorded), FU-3 (parsed-INPUT preservation), FU-4 (raw-log retention).
   Merge remains an owner decision on the normal review/CI path. No genuine/
   commercial validation may ride this PR (separate permission envelope).
 - **#635 (Gen3 matrix remainder):** 640M M1 (F SKIP/BLOCKED) + 640M M2 (G pending →
