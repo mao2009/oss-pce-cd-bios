@@ -171,7 +171,6 @@ PIPE_END = "\x02e"
 # so the placeholder can never collide with user text.
 SUBST = "\x00SUBST\x00"
 EVAL_LIKE = SHELLS | PS_HOSTS | {"eval", "source", "."}
-INTERP = {"perl", "node", "ruby", "php", "awk", "gawk", "lua"}
 # Commands that write to their arguments: a .claude/ target is denied for these.
 WRITE_NAMES = {"tee", "cp", "mv", "install", "rsync", "touch", "mkdir", "ln", "chmod",
                "chown", "scp", "curl", "wget", "tar", "unzip", "zip", "patch",
@@ -186,6 +185,9 @@ DANGER_PY = re.compile(r"rmtree|remove|unlink|rmdir|removedirs|system|subprocess
 # shell grammars (X3c) and interpreter or tool forms (X3d) are decided by their own units. A name in no class is
 # UNKNOWN (UNKNOWN_CHECKED: the existing rules apply). A launcher class is FORM_DEPENDENT: its status depends on
 # the form it is given, so the name alone never proves safety or danger.
+# X3d (Issue #642): INTERP names live in the same single source (LAUNCH_TABLE). A file operand
+# (perl x.pl), a code flag (-e), and stdin-as-program (-) are forms, not names: they keep the
+# existing judgments (python_rule, _interp_program, stdin-program refusal, deny-by-default) and add no ALLOW.
 LAUNCH_TABLE = (
     ("NONE", "echo printf cat ls pwd head tail wc uniq cut tr basename dirname realpath date stat du df "
              "test true false which type grep egrep fgrep"),
@@ -194,12 +196,15 @@ LAUNCH_TABLE = (
     ("GIT", "git"),
     ("PKG", "npm npx yarn pnpm pip pip3 uv pipx"),
     ("DANGEROUS", "rm"),
+    ("INTERP", "perl node ruby php awk gawk lua"),
 )
+# X3d single source: the INTERP set is the INTERP projection of LAUNCH_TABLE (identical membership,
+# no allow widening). Other tool classes (GIT, PKG, OPTION, PY) stay FORM_DEPENDENT via name_status.
+INTERP = {name for cls, names in LAUNCH_TABLE for name in names.split() if cls == "INTERP"}
 LAUNCH_CLASS = {name: cls for cls, names in LAUNCH_TABLE for name in names.split()}
 LAUNCH_CLASS.update({n: "CD" for n in CD_NAMES})
 LAUNCH_CLASS.update({n: "WRAPPER" for n in WRAPPERS})
 LAUNCH_CLASS.update({n: "SHELL" for n in SHELLS | PS_HOSTS | {"eval", "source", "."}})
-LAUNCH_CLASS.update({n: "INTERP" for n in INTERP})
 LAUNCH_CLASS.update({n: "DANGEROUS" for n in PS_RM | ALWAYS_DENY})
 
 

@@ -1417,7 +1417,9 @@ def _map_spec_refused_pre_read(path):
     or any ``rom`` segment (direct forbidden-area spec). Temp-dir
     authorized fixtures (``--map`` test paths) never contain these
     segments, so they pass; a sentinel under ``rom/`` or a ``..`` escape
-    is refused with zero read-API calls (spy-proven).
+    is refused with zero read-API calls on that spec (spy-proven; vetted
+    toolchain reads via `_declared_toolchain` when `TOOLS_DIR` is configured
+    are a separate allowlisted path).
     """
     if isinstance(path, os.PathLike):
         try:
@@ -1659,7 +1661,7 @@ def _map_identity(map_path, repo=None):
 
 
 def _normal_cli_map_target(repo, map_path):
-    """Resolve the normal-CLI map input to a repo-bound path (ZERO reads).
+    """Resolve the normal-CLI map input to a repo-bound path (ZERO map-byte reads).
 
     Issue #852, review 6096132688 B-2: the normal CLI path used to
     fingerprint (read) the map BEFORE the loader's containment check, so
@@ -1671,7 +1673,9 @@ def _normal_cli_map_target(repo, map_path):
     relative --map, an absolute --map, and the GitError-path raw
     --map alike. It performs only lexical checks plus lstat-style
     ``is_symlink`` probes (never ``read_bytes``): a refused spec raises
-    MapError with zero read-API calls (spy-proven), the caller reports
+    MapError with zero read-API calls on the refused map spec (spy-proven;
+    separate vetted toolchain reads via `_declared_toolchain` when `TOOLS_DIR`
+    is configured are unaffected), the caller reports
     full L3 with an ``unknown`` map identity (reuse refused), and no
     traceback escapes. The explicit synthetic-loader lane (an explicit
     ``loader=`` argument) bypasses this gate deliberately: temp-only
@@ -2406,7 +2410,7 @@ def run_selector(repo, base, map_path=None, api=None, fetch=False,
         # Normal CLI gate (B-2): containment/lexical/symlink refusal
         # BEFORE the first read of any map input (the fingerprint below
         # is that first read). A refused --map yields full L3 with an
-        # unknown map identity (reuse refused) and zero read-API calls;
+        # unknown map identity (reuse refused) and zero read-API calls on the refused map spec;
         # the finalise re-generation below then re-reads only the
         # repo-bound map that passed this gate. Explicit synthetic-test
         # loaders bypass the gate (isolated temp-fixture boundary).
