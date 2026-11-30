@@ -174,7 +174,11 @@ branch-SHA and main-SHA recorded:
   change, newly attached worktree, or new OPEN PR on the head. Verdicts
   older than the action are advisory, not authorization.
 - Fail-closed: ambiguous output, main-SHA mismatch, or missing data ⇒
-  NOT-MERGED / NOT-SAFE. Integration alone never authorizes deletion.
+  NOT-MERGED / NOT-SAFE. A local `main` checkout is subordinate: always
+  pin a fresh `origin/main` SHA and use it as the reference. An
+  ancestor-YES with count > 0 (or ancestor-NO with count 0) for the same
+  pins is an inconsistent observation ⇒ stop and investigate, never
+  auto-clear. Integration alone never authorizes deletion.
 - Fresh `origin/main` per verdict: record the exact `origin/main` SHA the
   verdict was computed against (read via `git ls-remote`, no fetch
   required); a possibly stale local `main` must not be used as the
@@ -183,12 +187,16 @@ branch-SHA and main-SHA recorded:
 
 ### Branch deletion is a separate operation (upstream-or-HEAD rule)
 
-`git branch -d` succeeds when the tip is contained in the branch's
-*upstream* OR in *HEAD* — it does NOT prove main integration (verified on
-git 2.43.0: a topic tracking a same-tip saved branch deletes with rc=0
-plus `merged to 'refs/remotes/...', but not yet merged to HEAD`). Treat
-any `-d` output containing `but not yet merged to HEAD` as proof of
-NON-integration into the checked-out main, regardless of rc=0.
+`git branch -d` checks containment in the branch's valid *upstream*
+when a usable upstream is configured (valid upstream takes precedence),
+and falls back to *HEAD* only when no usable upstream exists — it is NOT
+a simple OR and does NOT prove main integration (verified on git 2.43.0:
+a topic tracking a same-tip saved branch deletes with rc=0 plus `merged
+to 'refs/remotes/...', but not yet merged to HEAD`). A `-d` `but not
+yet merged to HEAD` / `not yet merged to ...` warning is post-action
+output only, never pre-action proof; main-integration still requires the
+independent merge-integration check (`merge-base --is-ancestor <tip>
+<pinned-main-SHA>`) regardless of rc or warning text.
 
 - Pushed ≠ main-integrated. A remote-tracking ref / tip-equals-upstream
   means commits are backed up elsewhere; main-integration requires
@@ -198,9 +206,11 @@ NON-integration into the checked-out main, regardless of rc=0.
   revalidation: before EACH, re-resolve exact ref + current main SHA +
   dependency scan (no attached worktree / dependent branch / guard) +
   authority for that specific op. Never carry validation across ops.
-- Stop on failure: any refusal, `not yet merged to HEAD` warning,
-  unexpected SHA drift, or indeterminable state halts the sequence.
-  Never escalate a `-d` refusal to `-D`.
+- Stop on failure: any refusal, post-action `not yet merged to HEAD` /
+  `not yet merged to ...` warning, unexpected SHA drift, or
+  indeterminable state halts the sequence. Never escalate a `-d` refusal
+  to `-D`. Warnings never substitute for the pre-action
+  merge-integration check.
 - Exclusive retirement/guard (see below) stays held through BOTH ops and
   the final verification read; release only after the end-state is
   confirmed.
@@ -222,9 +232,21 @@ unpushed branch ref survives. Never assume "removed = nothing lost".
 - [ ] Disposal permission obtained AT REMOVAL TIME for everything the
       remove will destroy, including ignored files; stale permission is
       invalid.
-- [ ] Current HEAD + integration per the merge-integration check above;
-      no unique commits (reachable-only-from-branch commits are merged,
-      pushed, or explicitly released first).
+- [ ] Current HEAD + deletion-grade main integration per the
+      merge-integration check above, verified against a pinned fresh
+      `origin/main` SHA (read via `git ls-remote` at verdict time):
+      `merge-base --is-ancestor <tip> <pinned-main-SHA>` exit 0 AND
+      `rev-list --count <pinned-main-SHA>..<branch>` == 0 AND empty
+      `cherry <pinned-main-SHA> <branch>` (true-merge shape), or the
+      applicable squash/rebase row fully resolved with zero residual
+      `+` and no ambiguity. Pushed-only state (tip equals upstream /
+      remote-tracking ref), backup-ref existence, ownership-release
+      intent, disposal permission, or generic approval NEVER prove main
+      integration and NEVER satisfy this item. Intentional abandonment
+      of unmerged assets is EXCLUDED from this routine — it requires a
+      separate explicitly authorized non-routine procedure (not defined
+      here). Never use `git branch -d` success, exit code, or absence
+      of warning as pre-deletion safety proof for this item.
 - [ ] No live process with cwd inside; no open PR / concurrent job depends
       on the path or branch.
 - [ ] Concurrent-reuse prevention: path and branch retired or guarded so no
@@ -260,11 +282,17 @@ out of scope here — follow-up only, no implementation in this change.
    never release another agent's tree (process rule § stop-rule applies
    by analogy — orphan reports do not license foreign cleanup).
 3. Manual release (outside hook scope, owner terminal only), only after the
-   pre-removal checklist passes: `git worktree remove <path>` (a separate
-   op — revalidate per the branch-deletion rule above before touching the
-   branch), then `git branch -d <branch>` (refusal or a `not yet merged
-   to HEAD` warning means unmerged work — stop and investigate; `-d`
-   success is not main-integration proof), then re-list to confirm. No global `git worktree prune`
+   pre-removal checklist passes. Gate A — `git worktree remove <path>`:
+   verify the exact target worktree–branch attachment (the target's OWN
+   branch attached is expected and allowed), absence of OTHER sessions'
+   use, dependencies, and live processes, and exclusion for this op.
+   Gate B — `git branch -d <branch>`: re-verify from scratch (never carry
+   over Gate A): the target branch has NO attached worktree now, plus
+   exact ref + current main SHA + dependency scan + authority for this
+   specific op. Then re-list to confirm. A refusal or a post-action
+   `not yet merged to HEAD` warning means stop and investigate — the
+   warning is post-action output only, never pre-action proof; `-d`
+   success is not main-integration proof; never use `-D`. No global `git worktree prune`
    in this routine: `remove` already deletes that worktree's admin entry,
    and `prune` sweeps repo-wide metadata (no path argument, non-atomic dry-run; can hit other sessions' entries). Stale admin cleanup, if ever
    needed, is a separately Owner-approved maintenance action — never part
