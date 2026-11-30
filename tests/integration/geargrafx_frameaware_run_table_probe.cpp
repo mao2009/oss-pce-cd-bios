@@ -206,8 +206,11 @@
 //   CDSNAP / CD_EVENT / CD_SUMMARY structural values only (addresses, slots,
 //   counts, SP delta, entry regs, MPR, IDR/IRR, return booleans, schedule
 //   actions + controller readback, frame/step/master-clock indices,
-//   VDC/sample-time CD fields, SCSI opcode metadata + LBA/param + status +
-//   phase + entry cycles, never payload bytes). No guest RAM bytes in any
+//   VDC/sample-time CD fields, SCSI opcode metadata + status + phase + entry
+//   cycles, never payload bytes). LBA/param words and load sector/count VALUES
+//   are medium-specific: they are emitted in SYNTHETIC mode only and redacted
+//   in COMMERCIAL mode (aggregates still count every event; details keep
+//   kind/time_base/pos/phase transitions). No guest RAM bytes in any
 //   line in either mode.
 // - RUN/HIT dumps (result_hex/buffer_hex/buffer_head_hex): SYNTHETIC mode
 //   only. COMMERCIAL mode generates no RAM dumps at all (no hex() calls), so
@@ -513,7 +516,9 @@ int main(int argc, char** argv) {
         // instance per cycle, so CD_SUMMARY gap/aggregate status never mixes
         // cycles; the shared trace-consumption cursor above stays monotonic
         // because ResetMedia does not touch the trace logger).
-        FusedCdTimeline cd_tl;
+        FusedCdTimelineConfig cd_config = FusedCdTimelineDefaultConfig();
+        cd_config.commercial_output = commercial;
+        FusedCdTimeline cd_tl(cd_config);
         const char* cd_domain = frame_domain ? "cycle+frame+step" : "cycle+step";
         // Position on the module's declared timeline domain: step-indexed in
         // the step domain, frame-indexed in the frame domain (TABLE arrival
@@ -522,8 +527,14 @@ int main(int argc, char** argv) {
             return frame_domain ? cur_frame : cur_step;
         };
         // Drain newly logged TRACE_SCSI entries into the module (event-time).
-        // Lightweight tracer-style accounting: overwritten-before-read spans
-        // demote the SCSI max (note_core_gap), counter/capacity surprises are
+        // CONSUMPTION-FRAME semantics (R1-3): entries are attributed to the
+        // frame/step where the drain observes them (loop-top/terminal sites),
+        // not to the exact event frame. The exact core clock travels with
+        // each detail in event_cycle for future clock-anchored attribution;
+        // per-interval max_interval_scsi is therefore consumption-attributed
+        // and MUST NOT be read as exact event-frame attribution. Lightweight
+        // tracer-style accounting: overwritten-before-read spans demote the
+        // SCSI max (note_core_gap), counter/capacity surprises are
         // fail-closed discontinuities (note_discontinuity). Command payload
         // bytes (entry.scsi.data) are never read or forwarded -- only the
         // opcode metadata, LBA/param word, status, phase and entry cycle.
@@ -625,12 +636,22 @@ int main(int argc, char** argv) {
             std::printf("FRAME {\"cycle\":\"%s\",\"frame\":%ld,\"step\":%ld,\"master_clock\":%llu}\n",
                         cycle, frame, step,
                         (unsigned long long)core.GetMasterClockCycles());
-            std::printf("CDSNAP {\"cycle\":\"%s\",\"frame\":%ld,\"step\":%ld,\"time_base\":\"sample\",\"evidence\":\"AUXILIARY\","
-                        "\"scsi_phase\":%d,\"scsi_signals\":%u,\"load_sector\":%u,\"load_count\":%u,"
-                        "\"cd_irq_active\":%u,\"cd_irq_enabled\":%u}\n",
-                        cycle, frame, step,
-                        (int)*scsi->PHASE, (unsigned)*scsi->SIGNALS, (unsigned)*scsi->LOAD_SECTOR,
-                        (unsigned)*scsi->LOAD_SECTOR_COUNT, (unsigned)*cdrom->ACTIVE_IRQS, (unsigned)*cdrom->ENABLED_IRQS);
+            // Medium-specific load sector/count are SYNTHETIC-mode diagnostics;
+            // commercial mode redacts them (R1-5) while keeping phase/signals.
+            if (commercial)
+                std::printf("CDSNAP {\"cycle\":\"%s\",\"frame\":%ld,\"step\":%ld,\"time_base\":\"sample\",\"evidence\":\"AUXILIARY\","
+                            "\"scsi_phase\":%d,\"scsi_signals\":%u,"
+                            "\"cd_irq_active\":%u,\"cd_irq_enabled\":%u}\n",
+                            cycle, frame, step,
+                            (int)*scsi->PHASE, (unsigned)*scsi->SIGNALS,
+                            (unsigned)*cdrom->ACTIVE_IRQS, (unsigned)*cdrom->ENABLED_IRQS);
+            else
+                std::printf("CDSNAP {\"cycle\":\"%s\",\"frame\":%ld,\"step\":%ld,\"time_base\":\"sample\",\"evidence\":\"AUXILIARY\","
+                            "\"scsi_phase\":%d,\"scsi_signals\":%u,\"load_sector\":%u,\"load_count\":%u,"
+                            "\"cd_irq_active\":%u,\"cd_irq_enabled\":%u}\n",
+                            cycle, frame, step,
+                            (int)*scsi->PHASE, (unsigned)*scsi->SIGNALS, (unsigned)*scsi->LOAD_SECTOR,
+                            (unsigned)*scsi->LOAD_SECTOR_COUNT, (unsigned)*cdrom->ACTIVE_IRQS, (unsigned)*cdrom->ENABLED_IRQS);
         }
         auto halt_name = [&](unsigned pc) -> const char* {
             for (const auto& name : halts)
@@ -725,6 +746,14 @@ int main(int argc, char** argv) {
             // executed instructions), then the sample-time snapshot for this
             // loop top -- both on the same (cycle, pos) timeline, before the
             // TABLE watch so arrival-before-input order is kept end to end.
+            // CONSUMPTION attribution (R1-3): an entry logged by the
+            // instruction that crossed a VDC frame boundary is observed at
+            // the NEXT loop top, i.e. possibly before this iteration detects
+            // the rollover below; boundary events therefore attribute to the
+            // prior frame's consumption interval. Totals stay lossless; only
+            // per-frame max_interval_scsi attribution shifts. Exact
+            // event-frame attribution would need a clock-anchored mapping
+            // and is NOT claimed; event_cycle is preserved per detail.
             drain_trace(step, frame);
             cd_tl.note_snapshot(cycle, cd_pos(step, frame), (int)*scsi->PHASE,
                                  (unsigned)*scsi->LOAD_SECTOR,
@@ -773,12 +802,22 @@ int main(int argc, char** argv) {
                     // miss transitions fully inside one frame). The matching
                     // sample-time feed closes this frame's SCSI interval, so
                     // max_interval_scsi is per-VDC-frame in the frame domain.
-                    std::printf("CDSNAP {\"cycle\":\"%s\",\"frame\":%ld,\"step\":%ld,\"time_base\":\"sample\",\"evidence\":\"AUXILIARY\","
-                                "\"scsi_phase\":%d,\"scsi_signals\":%u,\"load_sector\":%u,\"load_count\":%u,"
-                                "\"cd_irq_active\":%u,\"cd_irq_enabled\":%u}\n",
-                                cycle, frame, step,
-                                (int)*scsi->PHASE, (unsigned)*scsi->SIGNALS, (unsigned)*scsi->LOAD_SECTOR,
-                                (unsigned)*scsi->LOAD_SECTOR_COUNT, (unsigned)*cdrom->ACTIVE_IRQS, (unsigned)*cdrom->ENABLED_IRQS);
+                    // Medium-specific load sector/count are SYNTHETIC-mode diagnostics;
+                    // commercial mode redacts them (R1-5) while keeping phase/signals.
+                    if (commercial)
+                        std::printf("CDSNAP {\"cycle\":\"%s\",\"frame\":%ld,\"step\":%ld,\"time_base\":\"sample\",\"evidence\":\"AUXILIARY\","
+                                    "\"scsi_phase\":%d,\"scsi_signals\":%u,"
+                                    "\"cd_irq_active\":%u,\"cd_irq_enabled\":%u}\n",
+                                    cycle, frame, step,
+                                    (int)*scsi->PHASE, (unsigned)*scsi->SIGNALS,
+                                    (unsigned)*cdrom->ACTIVE_IRQS, (unsigned)*cdrom->ENABLED_IRQS);
+                    else
+                        std::printf("CDSNAP {\"cycle\":\"%s\",\"frame\":%ld,\"step\":%ld,\"time_base\":\"sample\",\"evidence\":\"AUXILIARY\","
+                                    "\"scsi_phase\":%d,\"scsi_signals\":%u,\"load_sector\":%u,\"load_count\":%u,"
+                                    "\"cd_irq_active\":%u,\"cd_irq_enabled\":%u}\n",
+                                    cycle, frame, step,
+                                    (int)*scsi->PHASE, (unsigned)*scsi->SIGNALS, (unsigned)*scsi->LOAD_SECTOR,
+                                    (unsigned)*scsi->LOAD_SECTOR_COUNT, (unsigned)*cdrom->ACTIVE_IRQS, (unsigned)*cdrom->ENABLED_IRQS);
                     cd_tl.note_snapshot(cycle, frame, (int)*scsi->PHASE,
                                          (unsigned)*scsi->LOAD_SECTOR,
                                          (unsigned)*scsi->LOAD_SECTOR_COUNT);
@@ -919,12 +958,14 @@ int main(int argc, char** argv) {
         if (!commercial) { hex("result_hex", kResultOffset, 32); hex("buffer_hex", kBufferOffset, kBufferBytes); }
         std::printf("}\n");
         // Fused-CD time series for this cycle (structural only: counts,
-        // phases, sector metadata, timeline positions -- no guest bytes, no
-        // payload bytes, no disassembly; safe in commercial mode, so it is
-        // emitted unconditionally like TABLE_SUMMARY). Same (cycle, pos)
+        // phases, timeline positions -- no guest bytes, no payload bytes,
+        // no disassembly. Medium-specific LBA/param/load values are redacted
+        // in commercial mode (module commercial_output); aggregates still
+        // count every event. Safe in commercial mode, so it is emitted
+        // unconditionally like TABLE_SUMMARY). Same (cycle, pos)
         // timeline as the INPUT/TABLE lines above; correspondence scope is
         // same-run-only with causality NOT_CLAIMED.
-        cd_tl.emit_details();
+        cd_tl.emit_details(cd_domain);
         cd_tl.emit_summary(cd_domain, cycle);
     };
     run_once(false);

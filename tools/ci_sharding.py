@@ -78,6 +78,8 @@ INTEGRATION_SHARDS = {
         "test_g5_expg_843",
         "test_g5_satclr_36",
         "test_geargrafx_frame_tracer_synthetic_cd",
+        "test_frameaware_cd_timeline_unit",
+        "test_frameaware_fused_probe",
         "test_irq_366_entry_execbp",
         "test_producer_boundary_realcore",
     ],

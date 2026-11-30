@@ -62,17 +62,21 @@
 struct FusedCdTimelineConfig {
     unsigned detail_cap;  // kept-listing bound; aggregates are always complete
     int scsi_event_kinds;  // size of the per-event counter table
+    bool commercial_output;  // true: redact medium-specific values at emission
 };
 
 inline FusedCdTimelineConfig FusedCdTimelineDefaultConfig() {
     FusedCdTimelineConfig config;
     config.detail_cap = 64;
     config.scsi_event_kinds = 8;
+    config.commercial_output = false;
     return config;
 }
 
 // One kept detail record. Fixed storage inside FusedCdTimeline; the caller
-// never sees pointers into it.
+// never sees pointers into it. Medium-specific values (lba/param,
+// load_sector/load_count) are stored but redacted at emission when
+// commercial_output is set; aggregates always count every fed event.
 struct FusedCdDetail {
     char kind[16];       // "scsi" | "phase" | "load" | "input"
     char time_base[8];   // "event" (core entry.cycle) | "sample" (post-step/frame read)
@@ -94,16 +98,22 @@ class FusedCdTimeline {
 public:
     explicit FusedCdTimeline(const FusedCdTimelineConfig& config = FusedCdTimelineDefaultConfig())
         : config_(config), kept_(0), kept_dropped_(0), scsi_total_(0), phase_changes_(0),
+          event_phase_changes_(0), sample_phase_changes_(0),
           load_updates_(0), input_events_(0), max_frame_scsi_(0), frame_scsi_(0),
           scsi_lower_(0), gap_spans_(0), lost_entries_(0), discontinuous_(false),
-          has_snapshot_(false), last_phase_(-1), last_load_sector_(0), last_load_count_(0),
+          has_snapshot_(false), has_event_phase_(false), has_sample_phase_(false),
+          last_event_phase_(-1), last_sample_phase_(-1),
+          last_load_sector_(0), last_load_count_(0),
           cd_started_(false), table_arrived_(false), run_pressed_(false) {
         if (config_.detail_cap > kMaxDetail) config_.detail_cap = kMaxDetail;
         if (config_.scsi_event_kinds > (int)kMaxEventKinds) config_.scsi_event_kinds = (int)kMaxEventKinds;
+        if (config_.scsi_event_kinds < 0) config_.scsi_event_kinds = 0;
         for (unsigned i = 0; i < kMaxEventKinds; ++i) scsi_counts_[i] = 0;
         std::memset(cd_start_cycle_, 0, sizeof(cd_start_cycle_));
+        std::memset(cd_start_time_base_, 0, sizeof(cd_start_time_base_));
         std::memset(table_cycle_, 0, sizeof(table_cycle_));
         cd_start_pos_ = -1;
+        cd_start_event_cycle_ = 0;
         table_pos_ = -1;
     }
 
@@ -117,38 +127,52 @@ public:
 
     // One TRACE_SCSI entry read with GetEntry(): event-time. `event_cycle` is
     // the core entry.cycle. Phase transitions observed here are event-time and
-    // exact; `phase` is the entry's current phase (previous tracked inside).
+    // exact; the previous event-time phase is tracked in last_event_phase_
+    // only, so sample-time sightings can neither suppress nor invent an
+    // event-time transition (R1-1 separation). `pos` is the CONSUMPTION
+    // position (loop-top/terminal drain site), not the exact event frame;
+    // the exact core clock is preserved per detail in `event_cycle` for
+    // future clock-anchored attribution (R1-3).
     void note_scsi_event(const char* cycle, long pos, unsigned long long event_cycle,
                          unsigned scsi_event, unsigned command, unsigned lba,
                          unsigned status, int phase) {
         ++scsi_total_;
-        if ((int)scsi_event < config_.scsi_event_kinds) ++scsi_counts_[scsi_event];
+        if (scsi_event < (unsigned)config_.scsi_event_kinds) ++scsi_counts_[scsi_event];
         ++frame_scsi_;
         if (frame_scsi_ > scsi_lower_) scsi_lower_ = frame_scsi_;
-        if (last_phase_ >= 0 && phase != last_phase_) {
+        if (has_event_phase_ && phase != last_event_phase_) {
+            ++event_phase_changes_;
             ++phase_changes_;
-            keep_phase(cycle, pos, event_cycle, "event", last_phase_, phase);
+            keep_phase(cycle, pos, event_cycle, "event", last_event_phase_, phase);
         }
-        last_phase_ = phase;
-        latch_cd_start(cycle, pos);
+        last_event_phase_ = phase;
+        has_event_phase_ = true;
+        latch_cd_start(cycle, pos, "event", event_cycle);
         keep_scsi(cycle, pos, event_cycle, scsi_event, command, lba, status);
     }
 
     // Post-step/post-frame state read: sample-time. Load progress deltas are
     // sample-time observations; a phase delta here is AUXILIARY (it may miss
-    // transitions fully inside one sampling interval).
+    // transitions fully inside one sampling interval). The previous
+    // sample-time phase is tracked in last_sample_phase_ only, so event-time
+    // entries can neither suppress nor invent a sample-time transition
+    // (R1-1 separation). Latching cd_start here records time_base "sample";
+    // the summary therefore distinguishes event-sourced from sample-sourced
+    // first activity (R1-2).
     void note_snapshot(const char* cycle, long pos, int phase, unsigned load_sector,
                        unsigned load_count) {
         if (has_snapshot_ && (load_sector != last_load_sector_ || load_count != last_load_count_)) {
             ++load_updates_;
-            latch_cd_start(cycle, pos);
-            keep_load(cycle, pos, load_sector, load_count);
+            latch_cd_start(cycle, pos, "sample", 0);
+            if (!config_.commercial_output)
+                keep_load(cycle, pos, load_sector, load_count);
         }
-        if (has_snapshot_ && last_phase_ >= 0 && phase != last_phase_) {
+        if (has_snapshot_ && has_sample_phase_ && phase != last_sample_phase_) {
+            ++sample_phase_changes_;
             ++phase_changes_;
-            keep_phase(cycle, pos, 0, "sample", last_phase_, phase);
+            keep_phase(cycle, pos, 0, "sample", last_sample_phase_, phase);
         }
-        if (!has_snapshot_ || phase >= 0) last_phase_ = phase;
+        if (!has_snapshot_ || phase >= 0) { last_sample_phase_ = phase; has_sample_phase_ = true; }
         last_load_sector_ = load_sector;
         last_load_count_ = load_count;
         has_snapshot_ = true;
@@ -193,21 +217,44 @@ public:
         return cd_started_ ? "CD_OBSERVED" : "ZERO_OBSERVED";
     }
 
-    void emit_details() const {
+    // Domain-tagged detail emission. `timeline_domain` is the caller's CAP
+    // timeline ("cycle+step" or "cycle+frame+step"); every detail line is
+    // tagged with the derived pos_domain ("step" or "frame") so consumers
+    // cannot mistake a frame position for a step position (R1-2). The
+    // no-argument form is retained for backward compatibility and emits no
+    // pos_domain tag.
+    void emit_details() const { emit_details_impl(nullptr); }
+    void emit_details(const char* timeline_domain) const { emit_details_impl(timeline_domain); }
+    void emit_details_impl(const char* timeline_domain) const {
+        const char* pos_domain = nullptr;
+        if (timeline_domain != nullptr)
+            pos_domain = std::strstr(timeline_domain, "frame") != nullptr ? "frame" : "step";
         for (unsigned i = 0; i < kept_; ++i) {
             const FusedCdDetail& d = detail_[(begin_ + i) % config_.detail_cap];
             std::printf("CD_EVENT {\"kind\":\"%s\",\"time_base\":\"%s\",\"cycle\":\"%s\",\"pos\":%ld,",
                         d.kind, d.time_base, d.cycle, d.pos);
+            if (pos_domain != nullptr) std::printf("\"pos_domain\":\"%s\",", pos_domain);
             if (!std::strcmp(d.kind, "scsi")) {
-                // Command opcode + LBA/param + status metadata only; payload
-                // bytes are never accepted or emitted by this module.
-                std::printf("\"event_cycle\":%llu,\"scsi_event\":%u,\"command\":%u,\"lba\":%u,\"status\":%u,",
-                            d.event_cycle, d.scsi_event, d.command, d.lba, d.status);
+                // Command opcode + status metadata only; payload bytes are
+                // never accepted or emitted by this module. LBA/param are
+                // medium-specific and redacted in commercial_output (R1-5).
+                if (config_.commercial_output)
+                    std::printf("\"event_cycle\":%llu,\"scsi_event\":%u,\"command\":%u,\"status\":%u,",
+                                d.event_cycle, d.scsi_event, d.command, d.status);
+                else
+                    std::printf("\"event_cycle\":%llu,\"scsi_event\":%u,\"command\":%u,\"lba\":%u,\"status\":%u,",
+                                d.event_cycle, d.scsi_event, d.command, d.lba, d.status);
             } else if (!std::strcmp(d.kind, "phase")) {
                 std::printf("\"phase_from\":%d,\"phase_to\":%d,\"phase_source\":\"%s\",",
                             d.phase_from, d.phase_to, d.time_base);
-            } else {
+            } else if (!std::strcmp(d.kind, "load")) {
+                // Load details are local-only diagnostics and are not stored
+                // in commercial_output (aggregates still count them). This
+                // branch is unreachable in commercial mode by construction.
                 std::printf("\"load_sector\":%u,\"load_count\":%u,", d.load_sector, d.load_count);
+            } else {
+                std::printf("\"evidence\":\"%s\"}\n", d.evidence);
+                continue;
             }
             std::printf("\"evidence\":\"%s\"}\n", d.evidence);
         }
@@ -232,12 +279,20 @@ public:
     }
     void emit_summary_body(const char* timeline_domain) const {
         const bool exact = gap_free();
+        const char* pos_domain =
+            std::strstr(timeline_domain, "frame") != nullptr ? "frame" : "step";
         std::printf("\"timeline\":\"%s\",\"scsi_total\":%lu,\"scsi_counts\":[",
                     timeline_domain, scsi_total_);
         for (int i = 0; i < config_.scsi_event_kinds; ++i)
             std::printf("%s%lu", i ? "," : "", scsi_counts_[i]);
-        std::printf("],\"phase_changes\":%lu,\"load_updates\":%lu,\"input_events\":%lu,",
-                    phase_changes_, load_updates_, input_events_);
+        // phase_changes is the MIXED sum (event + sample) retained as a plain
+        // number for backward compatibility. It MUST NOT be used for onset
+        // attribution (R1-1); use event_phase_changes / sample_phase_changes.
+        std::printf("],\"phase_changes\":%lu,", phase_changes_);
+        std::printf("\"event_phase_changes\":%lu,\"sample_phase_changes\":%lu,",
+                    event_phase_changes_, sample_phase_changes_);
+        std::printf("\"load_updates\":%lu,\"input_events\":%lu,",
+                    load_updates_, input_events_);
         std::printf("\"max_interval_scsi\":");
         if (exact) std::printf("{\"status\":\"MEASURED\",\"value\":%lu}", max_frame_scsi_);
         else std::printf("{\"status\":\"NOT_MEASURED\"}");
@@ -247,11 +302,24 @@ public:
                     gap_spans_, lost_entries_, discontinuous_ ? "true" : "false");
         std::printf("\"kept\":%u,\"kept_dropped\":%llu,\"detail_cap\":%u,",
                     kept_, kept_dropped_, config_.detail_cap);
+        // cd_start is the FIRST CD ACTIVITY (consumption position), explicitly
+        // NOT the strict #911 CD_ACCESS_STARTED onset. time_base records
+        // which feed latched it ("event" = TRACE_SCSI entry, "sample" = load
+        // delta); pos_domain derives from the emitting timeline. event_cycle
+        // is the core clock for event-sourced latches, null for sample.
         std::printf("\"cd_activity\":\"%s\",\"cd_start\":", cd_activity());
-        if (cd_started_) std::printf("{\"cycle\":\"%s\",\"pos\":%ld}", cd_start_cycle_, cd_start_pos_);
-        else std::printf("null");
+        if (cd_started_) {
+            std::printf("{\"cycle\":\"%s\",\"pos\":%ld,\"pos_domain\":\"%s\",\"time_base\":\"%s\"",
+                        cd_start_cycle_, cd_start_pos_, pos_domain, cd_start_time_base_);
+            if (!std::strcmp(cd_start_time_base_, "event"))
+                std::printf(",\"event_cycle\":%llu}", cd_start_event_cycle_);
+            else
+                std::printf(",\"event_cycle\":null}");
+        } else std::printf("null");
+        // TABLE arrival is always step-indexed (probe core's own watch),
+        // in both step and frame domains.
         std::printf(",\"table_arrival\":");
-        if (table_arrived_) std::printf("{\"cycle\":\"%s\",\"pos\":%ld}", table_cycle_, table_pos_);
+        if (table_arrived_) std::printf("{\"cycle\":\"%s\",\"pos\":%ld,\"pos_domain\":\"step\"}", table_cycle_, table_pos_);
         else std::printf("null");
         // Same-run correspondence only: co-location on one run timeline, never
         // a causal claim; never a cross-run comparison.
@@ -263,7 +331,10 @@ private:
     static const unsigned kMaxDetail = 64;
     static const unsigned kMaxEventKinds = 16;
 
-    void keep_common(const char* kind, const char* time_base, const char* cycle,
+    // Returns false when detail_cap == 0 (aggregate accounting still
+    // updated by the caller; only the listing drops the record). Callers
+    // MUST check the return value before touching last_kept_ (R1-4).
+    bool keep_common(const char* kind, const char* time_base, const char* cycle,
                      long pos, const char* evidence) {
         FusedCdDetail d;
         std::strncpy(d.kind, kind, sizeof(d.kind) - 1); d.kind[sizeof(d.kind) - 1] = '\0';
@@ -277,7 +348,7 @@ private:
         d.load_sector = d.load_count = 0;
         std::strncpy(d.evidence, evidence, sizeof(d.evidence) - 1);
         d.evidence[sizeof(d.evidence) - 1] = '\0';
-        if (config_.detail_cap == 0) { ++kept_dropped_; return; }
+        if (config_.detail_cap == 0) { ++kept_dropped_; return false; }
         if (kept_ < config_.detail_cap) {
             detail_[(begin_ + kept_) % config_.detail_cap] = d;
             ++kept_;
@@ -288,11 +359,12 @@ private:
             last_kept_ = &detail_[(begin_ + config_.detail_cap - 1) % config_.detail_cap];
             ++kept_dropped_;
         }
+        return true;
     }
 
     void keep_scsi(const char* cycle, long pos, unsigned long long event_cycle,
                    unsigned scsi_event, unsigned command, unsigned lba, unsigned status) {
-        keep_common("scsi", "event", cycle, pos, "PRIMARY");
+        if (!keep_common("scsi", "event", cycle, pos, "PRIMARY")) return;
         last_kept_->event_cycle = event_cycle;
         last_kept_->scsi_event = scsi_event;
         last_kept_->command = command;
@@ -302,14 +374,14 @@ private:
 
     void keep_phase(const char* cycle, long pos, unsigned long long event_cycle,
                     const char* time_base, int from, int to) {
-        keep_common("phase", time_base, cycle, pos, "AUXILIARY");
+        if (!keep_common("phase", time_base, cycle, pos, "AUXILIARY")) return;
         last_kept_->event_cycle = event_cycle;
         last_kept_->phase_from = from;
         last_kept_->phase_to = to;
     }
 
     void keep_load(const char* cycle, long pos, unsigned load_sector, unsigned load_count) {
-        keep_common("load", "sample", cycle, pos, "PRIMARY");
+        if (!keep_common("load", "sample", cycle, pos, "PRIMARY")) return;
         last_kept_->load_sector = load_sector;
         last_kept_->load_count = load_count;
     }
@@ -318,11 +390,18 @@ private:
         keep_common("input", "sample", cycle, pos, "AUXILIARY");
     }
 
-    void latch_cd_start(const char* cycle, long pos) {
+    // First CD ACTIVITY latch (not the strict #911 onset). time_base records
+    // which feed fired first ("event" = TRACE_SCSI entry with its core
+    // clock, "sample" = load-delta sighting with no core clock).
+    void latch_cd_start(const char* cycle, long pos, const char* time_base,
+                        unsigned long long event_cycle) {
         if (cd_started_) return;
         cd_started_ = true;
         cd_start_pos_ = pos;
         std::strncpy(cd_start_cycle_, cycle, sizeof(cd_start_cycle_) - 1);
+        std::strncpy(cd_start_time_base_, time_base, sizeof(cd_start_time_base_) - 1);
+        cd_start_time_base_[sizeof(cd_start_time_base_) - 1] = '\0';
+        cd_start_event_cycle_ = event_cycle;
     }
 
     FusedCdTimelineConfig config_;
@@ -333,15 +412,19 @@ private:
     FusedCdDetail* last_kept_ = nullptr;
     unsigned long scsi_counts_[kMaxEventKinds];
     unsigned long scsi_total_, phase_changes_, load_updates_, input_events_;
+    unsigned long event_phase_changes_, sample_phase_changes_;
     unsigned long max_frame_scsi_, frame_scsi_, scsi_lower_;
     unsigned long gap_spans_, lost_entries_;
     bool discontinuous_;
     bool has_snapshot_;
-    int last_phase_;
+    bool has_event_phase_, has_sample_phase_;
+    int last_event_phase_, last_sample_phase_;
     unsigned last_load_sector_, last_load_count_;
     bool cd_started_;
     long cd_start_pos_;
     char cd_start_cycle_[8];
+    char cd_start_time_base_[8];
+    unsigned long long cd_start_event_cycle_;
     bool table_arrived_;
     long table_pos_;
     char table_cycle_[8];
