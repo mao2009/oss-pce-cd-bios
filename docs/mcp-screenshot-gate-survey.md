@@ -114,16 +114,18 @@ compatibility, and release stay independent.
 - `tools/mcp_screenshot.py` (new, +~230 lines): implements the §3 contract.
   `tools/mcp_checkpoint.py` gained only parameterized `Client` transport caps
   (defaults unchanged); no checkpoint behavior changed.
-- Fake-server evidence: `tests/host/test_mcp_screenshot.py` 22/22 PASS
+- Fake-server evidence: `tests/host/test_mcp_screenshot.py` 27/27 PASS
   (normal: initialize/tools-list/valid image incl. data-URL and int-list
   encodings/press/release/reset/cold+warm/finite schedule/graceful exit/local
-  save; abnormal: missing binary BLOCKED, required-tool absent, schema
+  save/live-argv flags/rom-unreadable/unwritable-shot-dir; abnormal: missing
+  binary BLOCKED, required-tool absent, schema
   mismatch, invalid button args, RPC error, malformed tools/call results,
   invalid/empty/unfielded image, oversize decoded image, oversize line, stdout
   flood, per-request + overall timeout, EOF vs nonzero-exit distinction,
-  cleanup/reap, slot acquire/release/unavailable, profile isolation,
+  cleanup/reap, binary-copy failure, slot acquire/release/unavailable/release-
+  failure-is-FAIL, profile isolation,
   foreign-process non-interference, finite-schedule cap). Existing
-  `test_mcp_checkpoint` 17/17 still PASS (39/39 total).
+  `test_mcp_checkpoint` 17/17 still PASS (44/44 total).
 - Live desktop build attempt: BLOCKED_ENV. `python3 tools/setup.py geargrafx
   --desktop` (the repo-documented `scripts/setup-geargrafx.sh --desktop`
   path) exits 1 with `setup: desktop/MCP requires SDL3 development files;
