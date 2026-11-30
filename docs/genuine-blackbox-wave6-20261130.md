@@ -32,14 +32,14 @@
 
 | Agent | Track | Input scope | Runs | Verdict |
 |---|---|---|---|---|
-| H (timing) | D, P1 | local commercial-disc structural observation, frame tracer | 15 runs: 6 controls + 9 RUN (3 media × control/early-hold/late/ready-proxy, cold + 1 warm) | All PASS, gap-free exact SCSI |
-| I (IPL progress) | E, P0 | same class, 2 progressed lines only (M1-late, M2-ready) | 9 rows (60f ×3, 150f ×2, 300f ×2, 600f ×2), cold + warm-reset-f2 | All PASS, lossless core-trace; ring window-limited ≥150f |
+| H (timing) | D, P1 | local commercial-disc structural observation, frame tracer | 15 runs: 6 controls cold + 6 RUN cold (late f6 + ready-proxy f40, 3 media) + 1 RUN warm (Ys late f6 warm2 ONLY) + 2 hold-comparison cold (Ys 12f) | All PASS, gap-free exact SCSI; ring intact all 15 (overflow false, dropped 0) |
+| I (IPL progress) | E, P0 | same class, 2 progressed lines only (M1-late, M2-ready) | 9 rows: B-late cold 60/150/300/600 + B-late warm 60f ONLY + C-ready cold 60f ONLY + C-ready warm 150/300/600 (n=1/cell) | All PASS, lossless core-trace + MEASURED SCSI; ring intact at 60f, window-limited ≥150f (retained absence ≠ absence) |
 | J (GUI/screen) | F, P1 | normal-GUI boot attempt + screen-means survey | 0 boots (no frontend binary) | BLOCKED (frontend-missing); MCP proposal only |
 | C (fused probe) | B, P0 | **synthetic fixtures only**, cue `-` HuCARD path | 1 commit `9a2bede` (2 files, +827) | Landed on `agent/wave6-fused-probe`, unmerged |
 | D (fused tests) | B, P0 | **synthetic only**, same | Gen3 matrix + 40-claim fused matrix (but see §8 tally query) | PASS within synthetic scope |
 | E (review) | B, P0 | read-only review of C (+D when landed) | Pass 1/2/3 | Contract-conformance confirmed; **no merge approval** |
-| F (640M M1) | C, P2 | Gen3 no-input, budget 640M, medium M1 | 1 probe invocation | rc `-15` → SKIP/BLOCKED |
-| G (640M M2) | C, P2 | Gen3 no-input, budget 640M, medium M2 | 1 invocation, **STILL RUNNING at canon time** | No landed verdict → FOLLOW_UP, never PASS unseen |
+| F (640M M1) | C, P2 | Gen3 no-input, budget 640M, medium M1 | FINAL rc 0, wall 894.5 s, media_unchanged true; attempt1 rc −15 (external SIGTERM, superseded, history only) | per-cycle ZERO_OBSERVED cold+warm (table_total 0, nontable 21947, hist[81] all-zero, valid+complete, drain present, exit budget/halt false) |
+| G (640M M2) | C, P2 | Gen3 no-input, budget 640M, medium M2 | FINAL rc 0, wall 905.4 s, media_unchanged true; first attempt rc −15 (fratricide SIGTERM with F, superseded, history only) | per-cycle ZERO_OBSERVED cold+warm (table_total 0, nontable 21947, hist[81] all-zero, valid+complete, drain present, exit budget/halt false) |
 
 Wave5 bases carried (not re-run): Gen3 no-input re-observation (Agent A + remainder):
 20M / 80M / 160M × M0/M1/M2 × cold/warm, 320M × M0/M1/M2 × cold/warm, 640M × M0 ×
@@ -53,9 +53,9 @@ cold/warm — every completed cycle `table_total=0, valid=true, complete=true`
   progressed lines to 600f (I); fused-probe synthetic contract + tests + review (C/D/E);
   GUI capability inventory (J).
 - NOT covered: Gen3 640M M1 (attempted, rc −15) and M2 (attempted, still running) —
-  see §4; any RUN+TABLE fused genuine run (no such run exists anywhere); any
+  see §4 (FINAL update per R1-1 edits); any RUN+TABLE fused genuine run (no such run exists anywhere); any
   screen/pixel/title observation (no means + no binary); any game-start input
-  (deliberately withheld throughout); warm coverage beyond one reset line per agent.
+  (deliberately withheld throughout); warm RUN coverage beyond one reset line per agent — specifically: H warm RUN = Ys late f6 ONLY (no warm ready-proxy, no warm SMT/TM2, no warm controls); I warm = B-late-60f-only + C-ready-150/300/600-only; Wave5 B warm = control-only, Wave5 C warm = M2-only; F/G warm = no-input Gen3 cycles, not RUN evidence. No all-media cold+warm RUN grid exists anywhere.
 - Nothing below promotes an uncovered cell to a verdict. Unseen is UNSEEN.
 
 ## 4. 640M remainder status (for #635)
@@ -63,26 +63,17 @@ cold/warm — every completed cycle `table_total=0, valid=true, complete=true`
 - DONE (Wave5 remainder, carried): 320M M1 + M2 (rc 0, valid+complete, `table_total=0`
   both cycles, wall ~482/~489 s), 640M M0 (rc 0, `table_total=0` both cycles,
   wall ~919 s). Per-cycle (β) verdicts stand; no summation, no back-application.
-- Wave6 F (640M M1): rc `-15`, wall 75.1 s, `media_unchanged=true`, zero cycle
-  records, no CAP/TABLE_SUMMARY. Verdict **SKIP/BLOCKED** (probe did not complete;
-  partial log only). Never PASS on a non-run.
-- Wave6 G (640M M2): invocation in flight at canon time (probe process active, log
-  still far short of a 640M completion). **No landed verdict exists.** Recorded as
-  **FOLLOW_UP — never PASS unseen.** Whoever closes it records per-cycle
-  `table_total / nontable_total / table_hist[81] / valid / complete / drain / exit /
-  wall` + `media_unchanged`, or SKIP/BLOCKED with reason.
-- Remainder after Wave6: **640M M1 + M2 (cold+warm, Gen3, drain-inclusive)** still
-  open. The old-Gen2 terminal gap stays UNKNOWN; Gen3 re-acquisition never
-  retro-determines it.
+- Wave6 F (640M M1) FINAL: rc 0, wall 894.5 s, `media_unchanged=true`, CAP 9-key intact, per-cycle `table_total=0 / nontable_total=21947 / table_hist[81]=all-zero / valid=true / complete=true / drain present / exit=budget / halt_confirmed=false / phase=0 / load 0/0` cold AND warm, structural APICALL 128. Attempt1 rc −15 (wall 75.1 s, external SIGTERM, zero cycle records) is superseded history, kept as `attempt1` files only.
+- Wave6 G (640M M2) FINAL: rc 0, wall 905.4 s, `media_unchanged=true`, identical per-cycle values to F (`0 / 21947 / 81×0 / valid+complete / drain / budget / halt false`), structural APICALL 128. First-attempt rc −15 (35.5 s fratricide SIGTERM with F) is superseded history.
+- Remainder after Wave6: **640M Gen3 matrix CLOSED — 15 runs × cold/warm = 30 RUN cycles** (13 Wave5 runs = 26 cycles + F/G FINAL = 4 cycles; 60 records incl. exact-once drains), every completed cycle (β) ZERO_OBSERVED, no summation, no back-application to Gen1/Gen2. The old-Gen2 terminal gap stays UNKNOWN; Gen3 re-acquisition never retro-determines it.
 
 ## 5. RUN repro (Agent H timing — local commercial-disc structural observation)
 
 - Controls (no RUN), all 3 media, 8f + 60f + one 150f: **SILENT** — 0 cd events,
   `scsi_max` MEASURED 0, gap-free (`gap_frames=0, discontinuity=0, lost=0`,
   `pushed==events`, `dropped=0`).
-- RUN-late (press f6, hold 2): CD **ONSET f7 (next frame)** on all 3 media, cold;
-  warm-reset line reproduces R1 onset f7. RUN-ready-proxy (press f40, hold 2): CD
-  **ONSET f41** on all 3 media, cold, 60f.
+- RUN-late (press f6, hold 2): CD **ONSET f7 (next frame)** on all 3 media, cold (R1–R3, n=1/cell; 16 cd ev f7:3+f8:13, SCSI MEASURED 12); warm evidence is a SINGLE line (W1 Ys f6h2 8f warm2 reproduces R1 onset f7, n=1; no warm late on SMT/TM2). RUN-ready-proxy (press f40, hold 2): CD
+  **ONSET f41** on all 3 media, cold 60f ONLY (R4–R6, n=1/cell; 44 cd ev f41–44, SCSI MEASURED 24; NO warm ready-proxy in H — warm ready-proxy exists only on the I/C lines, §6).
 - Hold comparison (hold-2 vs hold-6 from f6, 12f): onset f7 both, structurally
   identical — hold length did not move onset within this window.
 - Every run gap-free with `max_frame_scsi_events.status == MEASURED` (exact, nothing
@@ -163,11 +154,7 @@ cold/warm — every completed cycle `table_total=0, valid=true, complete=true`
   CD timeline, and phase/load end-values are per-cycle end-state only (not a
   time series).
 - Agent D validated within synthetic scope: 30/30 host tests (incl. parser-mirror and
-  static-contract checks) + Gen3 regression 60/60 + full fused matrix claimed 40/40
-  (compat, press/release/hold/re-press, boundaries incl. 0/over-max/bad-action/
-  65-event/>512-char/step==budget refusals, budget, exact-once drain under schedule,
-  cold/warm mirroring, cap-independence, ALLOW/DENY clean, commercial hex-free with
-  INPUT intact). Fixture note: `caller107.cfg` absent at base — D built on the named
+  static-contract checks; re-executed read-only in E pass-2) + Gen3 regression 60/60 (Gen3 file untouched by the fused diff) + full fused matrix **claimed 40 executed checks** (F-01 4 + F-02 3 + F-03 3 + F-04 1 + F-05 3 + F-06 12 + F-07 4 + F-08 3 + F-09 3 + F-10 1 + F-11 1 + F-12 2; compat, press/release/hold/re-press, boundaries, budget, drain, cold/warm, cap-independence, ALLOW/DENY, leakage). **Denominator provenance is OPEN (E pass-3 FU-2): no console-tally capture exists (`DONE x/y` not saved to file); an independent static count gives 39 by one grouping / 32 call-sites by another — groupings differ because loops and `if rc==0` guards unroll differently. The 40 is D's transcribed executed count, corroborated class-by-class (0-byte fail-closed logs, F-12 commercial file) but NOT machine-checkable as a tally until re-run/quote with `tee` capture. Cite as "D-reported 40 executed checks (tally capture pending, FU-2)" — never as determined 40/40 PASS.** Fixture note: `caller107.cfg` absent at base — D built on the named
   in-repo neighbor + WRAM-payload fixtures; a byte-identical caller107 rerun is
   unexecuted and NOT claimed.
 - Agent E reviewed read-only in three passes: Pass 1 (C/D empty → NOT_REVIEWED, never
@@ -179,8 +166,7 @@ cold/warm — every completed cycle `table_total=0, valid=true, complete=true`
   shapes consistent). **No merge was approved by any pass; E never approves merge.**
   Non-blocking follow-ups: **FU-1** host-mirror infidelity on `""` + trailing-comma
   inputs (mirror more permissive; C++ fail-closed both — ground truth is D's F-06
-  rc-2 evidence); **FU-2** console-tally provenance (39 static `check(` vs claimed
-  40/40 — re-run with `tee` capture); **FU-3** preserve parsed INPUT JSON instead of
+  rc-2 evidence); **FU-2** console-tally provenance: executed 40 (F-01..F-12 map above) vs static 39 (E grouping) vs 32 call-sites (this audit) — groupings differ; re-run `python3 /tmp/wave6/D-test/run_fused_matrix.py 2>&1 | tee <file>` (or quote the saved console) so the `DONE x/y PASS` denominator is machine-checkable; until then the matrix verdict is per-class corroborated/shape-consistent (E pass-3 §1), not tally-determined; **FU-3** preserve parsed INPUT JSON instead of
   tail slices; **FU-4** raw-log retention/redaction decision. D-synthesis-landed
   closed Pass-2 MB-1; merge itself stays an owner decision outside E's seat.
 
@@ -206,8 +192,7 @@ cold/warm — every completed cycle `table_total=0, valid=true, complete=true`
   RUN+TABLE fused genuine run exists; in-run TABLE is UNOBSERVABLE for every RUN run
   in H and I. The no-input zeros above are a separate-run reference and are NEVER
   combined with RUN runs into a causal or silence claim.
-- **Under 640M M1/M2: no TABLE numbers exist** (F rc −15 zero cycles; G no landed
-  verdict). Nothing is interpolated.
+- **Under 640M M1/M2: FINAL TABLE numbers exist** (F+G rc 0; per-cycle `0 / 21947 / 81×0 / valid+complete`, §4). Nothing is interpolated beyond the measured cycles.
 
 ## 10. Stage verdicts (experiment-design §4 conjunctions)
 
@@ -220,7 +205,7 @@ all genuine runs. (d) BIOS-accept link: no fused genuine probe → UNK everywher
 |---|---|---|---|---|---|---|---|---|
 | Gen3 no-input (Wave5 base) | OBS (execution advances; nontable>0; reason=budget) | UNK/UNOBS (no screen means) | N/A (schedule `-`) | NOTOBS (phase=0/load 0/0, lossless) | UNK by means (no INFO/BODY/IPLJMP/TABLE in window; no screen/fused path, so silence is not a determination) | UNK (no HANDOFF fields) | UNK/UNOBS (M5 unmet; G5_OBSERVED=false) | UNK/BLOCKED |
 | H controls | OBS | UNK/UNOBS | N/A | NOTOBS (exact, MEASURED 0) | UNK | UNK | UNK/UNOBS | UNK/BLOCKED |
-| H RUN (all media, cold+warm) | OBS | UNK/UNOBS | OBS/OBS/N/A/UNK | OBS (onset next frame + MEASURED SCSI; WRAM correlation is supporting hint only, never required) | UNK (hint only) | UNK | UNK/UNOBS | UNK/BLOCKED |
+| H RUN measured cells (R1–R6 cold all-media + W1 Ys-late warm2 only + H1/H2 Ys hold cold only; n=1/cell) | OBS | UNK/UNOBS | OBS/OBS/N/A/UNK | OBS (onset next frame + gap-free MEASURED SCSI; WRAM corr supporting, reported per run, not required) | UNK (hint only) | UNK | UNK/UNOBS | UNK/BLOCKED |
 | I RUN extended (M1-late, M2-ready) | OBS (incl. through 600f) | UNK/UNOBS | OBS/OBS/N/A/UNK | OBS + extension (corr through f199 / f239+f177) | UNK (hint only) | UNK (HANDOFF candidates = same-run hints, never determinations) | UNK/UNOBS | UNK/BLOCKED |
 | Fused synthetic (C/D) | n/a (HuCARD fixture) | n/a | issuance→reflection only (no (d), no IPL determination) | Gen3-depth only (PHASE + end-state) | n/a (no IPL determination) | n/a | n/a | n/a |
 | GUI (J) | NOT_RUN | BLOCKED (no binary) | NOT_RUN | NOT_RUN | NOT_RUN | NOT_RUN | UNK/UNOBS | NOT_RUN |
@@ -281,13 +266,13 @@ alone never constitutes transfer proof. Title note: any future title claim requi
 
 ## 13. Fact vs hypothesis ledger
 
-- FACT (ran, lossless or exact): control silence all-media (H); RUN onset next-frame
-  on all 3 media + warm repro (H); extension cutoffs f199 / f239+f177 with MEASURED
+- FACT (ran, lossless or exact): control silence all-media cold 8f/60f (H, n=1/cell); RUN onset next-frame
+  on all 3 media cold (late f7 / ready-proxy f41) + SINGLE-line warm repro (Ys late warm2; n=1) (H); extension cutoffs f199 / f239+f177 with MEASURED
   SCSI aggregates (I); HANDOFF-candidate field equality across lines/frames (I, hint
   only); 600f continued execution with plateau (I); Gen3 per-cycle zeros with
   valid+complete (Wave5 base); fused synthetic contract conformance incl. 30/30 host
-  tests (C/D/E); GUI BLOCKED reason frontend-missing with display present (J);
-  640M M1 rc −15 with media unchanged (F); 640M M2 verdict pending (G).
+  tests (C/D/E; fused-matrix tally capture pending FU-2, per-class corroboration only); GUI BLOCKED reason frontend-missing with display present (J);
+  640M M1+M2 FINAL rc 0 with media unchanged (F wall 894.5 s; G wall 905.4 s; per-cycle 0/21947/81×0/valid+complete/drain/budget).
 - HYPOTHESIS (follow-on targets, undetermined): RUN input causes CD onset (H1-adjacent;
   contrast only, n=1/cell); a common late-stage WRAM location is reached under both
   progressed schedules (I HANDOFF field equality); hold length irrelevant to onset
@@ -300,8 +285,7 @@ alone never constitutes transfer proof. Title note: any future title claim requi
 
 - **#913 (fused probe):** C landed (`9a2bede`), D landed synthetic validation, E
   pass 1–3 confirm contract-conformance with no merge approval. Non-blocking
-  FU-1 (mirror `""`/trailing-comma correction + cases), FU-2 (tally `tee` capture +
-  39-vs-40 query), FU-3 (parsed-INPUT preservation), FU-4 (raw-log retention).
+  FU-1 (mirror `""`/trailing-comma correction + cases), FU-2 (tally `tee` capture; executed-40 vs static-39/32 grouping query — cite D-reported 40 only with the capture-pending qualifier), FU-3 (parsed-INPUT preservation), FU-4 (raw-log retention).
   Merge remains an owner decision on the normal review/CI path. No genuine/
   commercial validation may ride this PR (separate permission envelope).
 - **#635 (Gen3 matrix remainder):** 640M M1 (F SKIP/BLOCKED) + 640M M2 (G pending →
@@ -337,10 +321,7 @@ alone never constitutes transfer proof. Title note: any future title claim requi
   UNK by means.
 - R3 (retention): `--events` 256 overflows by 150f on progressed lines; long runs use
   lossless fields only (as done here) or segmented budgets.
-- R4 (640M fragility): both 640M Wave6 attempts failed-to-complete so far (M1 rc −15
-  at 75 s; M2 still running past expected solo wall) — the 640M remainder may need a
-  segmented-budget or retry strategy, decided by its owner, never by promoting
-  partial logs.
+- R4 (640M fragility, recorded): both 640M Wave6 FINALs succeeded only after an rc −15 fratricide-SIGTERM attempt (F 75.1 s; G 35.5 s; broad `pkill -f` suspected, solo pkill-free retry rc 0) — any future 640M work must use pkill-free solo runs with narrow process targeting, decided by its owner, never by promoting partial logs.
 - Raw evidence lives ONLY under `/tmp/wave6/{H-timing,I-ipl,J-gui,C-fused,D-test,
   E-review,F-640m1,G-640m2}/` and `/tmp/wave5/` bases (local-only; filenames under
   H/I/J carry medium abbreviations and are therefore gated — never republished).
