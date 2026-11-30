@@ -2981,6 +2981,10 @@ class ReviewRound7Tests(unittest.TestCase):
         "su --command=\"rm -rf x\"", "sudo -s \"rm -rf x\"",
         "echo \\ #; rm -rf x", "echo \\;#; rm -rf x",
         "PATH=/tmp/x; gtar -cf out.x a", "PATHEXT=.bat ssh h",
+        # a non-assignment PATH mention with an alias tool: the cross-segment alias coverage, independent of the
+        # persistent-assignment rules (Issue #665 DENYs the bare-PATH segment above for its own reason, so this
+        # shape keeps the alias mutant detected by this class alone)
+        "echo $PATH; gtar -cf out.x a",
         "tar -cf out.tar .git/config",
     ]
     POWERSHELL_DENY = ["& ('r'+'m') -rf x", "<# note #> Remove-Item -Recurse -Force x"]
@@ -3087,6 +3091,140 @@ class ReviewRound7MutationTests(unittest.TestCase):
                 failing = [ln for ln in out.splitlines() if ln.startswith(("FAIL:", "ERROR:"))]
                 detected = any("ReviewRound7Tests." in ln for ln in failing)
                 self.assertTrue(detected, "mutant not detected by a ReviewRound7Tests test: " + name + "\n"
+                                + "\n".join(failing))
+
+
+class IssueB665Tests(unittest.TestCase):
+    """Issue #665 (Issue B): persistent PATH changes and judge-time vs run-time environment mismatch (outside
+    #640 X3b scope). A bare PATH assignment with no command word persists in the calling shell, and printf -v PATH
+    writes PATH persistently, so every later command runs with a PATH the judge never saw. Both are DENY (fail
+    closed) with or without a program tool in the same command. A prefix before a command word (PATH=/x ls) lasts
+    only for that command and stays allowed when the command itself is safe. Decision-level only; nothing is executed."""
+
+    DENY = [
+        # persistent PATH writes with no program tool in the command (the Issue B gap: the next command is judged
+        # against a PATH that no longer holds)
+        "PATH=/x",
+        "PATH+=:/x",
+        "PATH=/x:",
+        "FOO=bar PATH=/x",
+        "PATH=/x; echo hi",
+        "PATH=/x && echo hi",
+        "printf -v PATH /x",
+        "printf -v PATH",
+        "printf -vPATH /x",
+        "printf -v 'PATH' /x",
+        "printf -v PATH /x; echo hi",
+        # the issue table: cross-segment, persistent, and shell-string forms with a program tool (pinned DENY)
+        "PATH=/x; rsync a h:b",
+        "PATH=/x && scp a h:b",
+        "(PATH=/x; ssh h)",
+        "export PATH=/x; ssh h",
+        "declare -x PATH=/x; ssh h",
+        "printf -v PATH /x; ssh h",
+        "eval 'PATH=/x; rsync a h:b'",
+        "PATH=/x sh -c 'rsync a h:b'",
+        'PATH=/x bash -c "scp a h:b"',
+        # program-naming variables stay DENY in bare form too (unchanged, pinned against regression)
+        "RSYNC_RSH=sh",
+        "LD_PRELOAD=/x",
+    ]
+    ALLOW = [
+        # a prefix before a command word lasts only for that command; the command itself is safe
+        "PATH=/x ls",
+        "PATH+=:/x ls",
+        # ordinary variables and reads never touch PATH
+        "X=1",
+        "X=1; echo hi",
+        "echo $PATH",
+        "ls && echo $PATH",
+        "printf -v FOO bar",
+        "printf %s hi",
+        # normal commands that do not touch PATH
+        "ssh host",
+        "sort -u",
+    ]
+    POWERSHELL_DENY = [
+        "Set-Item env:PATH 'C:\\x'; scp a h:b",
+    ]
+    POWERSHELL_ALLOW = [
+        "Get-Date",
+    ]
+
+    def test_persistent_path_writes_are_denied(self):
+        for cmd in self.DENY:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(verdict(cmd), "DENY")
+
+    def test_transient_prefix_and_ordinary_use_stay_allowed(self):
+        for cmd in self.ALLOW:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(verdict(cmd), "ALLOW")
+
+    def test_powershell_environment_change_stays_denied(self):
+        for cmd in self.POWERSHELL_DENY:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(verdict(cmd, tool="PowerShell"), "DENY")
+        for cmd in self.POWERSHELL_ALLOW:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(verdict(cmd, tool="PowerShell"), "ALLOW")
+
+    def test_issue_b_deny_reasons(self):
+        cases = [
+            ("Bash", "PATH=/x", "DENY", "program-option"),
+            ("Bash", "PATH=/x; echo hi", "DENY", "program-option"),
+            ("Bash", "printf -v PATH /x", "DENY", "program-option"),
+            ("PowerShell", "Set-Item env:PATH 'C:\\x'; scp a h:b", "DENY", "program-option"),
+        ]
+        for tool, cmd, want, kind in cases:
+            with self.subTest(tool=tool, cmd=cmd):
+                got, reason = guard.decide(payload(cmd, tool), repo_root=REPO)
+                self.assertEqual(got.upper(), want, reason)
+                self.assertEqual(reason.split(":", 1)[0], kind, reason)
+
+
+class IssueB665MutationTests(unittest.TestCase):
+    """Issue #665: each persistent-PATH rule must be detected by a named IssueB665Tests failure. Each mutant is a
+    temporary copy of the hook and this test module; no repository file is changed."""
+
+    MUTANTS = {
+        "persistent PATH assignment allowed": (
+            r'''                raise Deny("program-option", "a persistent PATH assignment is not inspected")''',
+            r'''                pass'''),
+        "printf -v PATH allowed": (
+            r'''                raise Deny("program-option", "printf -v writes PATH persistently: not inspected")''',
+            r'''                pass'''),
+    }
+
+    def _run(self, hook_text):
+        with tempfile.TemporaryDirectory() as td:
+            root = os.path.realpath(td)
+            hooks = os.path.join(root, ".claude", "hooks")
+            host = os.path.join(root, "tests", "host")
+            os.makedirs(hooks)
+            os.makedirs(host)
+            write_text(os.path.join(hooks, "guard_destructive.py"), hook_text)
+            with open(THIS_FILE, encoding="utf-8") as f:
+                write_text(os.path.join(host, "test_claude_destructive_guard.py"), f.read())
+            proc = subprocess.run([sys.executable, "-m", "unittest", "-v",
+                                   "test_claude_destructive_guard.IssueB665Tests"], cwd=host,
+                                  capture_output=True, text=True, timeout=300)
+            return proc.returncode, proc.stderr
+
+    def test_issue_b_tests_detect_each_mutant(self):
+        with open(HOOK, encoding="utf-8") as f:
+            original = f.read()
+        code, out = self._run(original)
+        self.assertEqual(code, 0, "unmutated copy must pass IssueB665Tests:\n" + out[-800:])
+        for name, (old, new) in self.MUTANTS.items():
+            if name in KNOWN_UNRESOLVED_MUTANTS:
+                continue
+            with self.subTest(mutant=name):
+                self.assertEqual(original.count(old), 1, "mutation target not found exactly once: " + name)
+                code, out = self._run(original.replace(old, new))
+                failing = [ln for ln in out.splitlines() if ln.startswith(("FAIL:", "ERROR:"))]
+                detected = any("IssueB665Tests." in ln for ln in failing)
+                self.assertTrue(detected, "mutant not detected by a IssueB665Tests test: " + name + "\n"
                                 + "\n".join(failing))
 
 

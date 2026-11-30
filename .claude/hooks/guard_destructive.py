@@ -3622,10 +3622,18 @@ def analyze_argv(words, ctx, ps, depth, fed=False, outer_funcs=None,
     words = strip_redirections(words)
     while True:
         # PowerShell has no environment prefix: "a=Remove-Item" (a hashtable entry) is name=value, and its value runs.
+        stripped = []
         while words and (words[0] in KEYWORDS or (ASSIGN.match(words[0]) and not ps)):
             check_assign(words[0])
+            stripped.append(words[0])
             words = words[1:]
         if not words:
+            # Issue #665: a bare PATH assignment with no command word persists in the calling shell, so every
+            # later command runs with a PATH the judge never saw (judge-time vs run-time mismatch). A prefix
+            # before a command word (PATH=/x ls) lasts only for that command and stays under the rules below.
+            bare_targets = [w.replace("\\", "").replace('"', "").replace("'", "").upper() for w in stripped]
+            if any(re.match(r"PATH\+?=", t) for t in bare_targets):
+                raise Deny("program-option", "a persistent PATH assignment is not inspected")
             return
         w0 = words[0]
         if ps and len(words) > 1 and words[1].startswith("="):
@@ -3683,6 +3691,18 @@ def analyze_argv(words, ctx, ps, depth, fed=False, outer_funcs=None,
         # a command name to its path (=sort). command_name() is the one normalization, shared with the PATH check.
         name = command_name(w0)
         path_word = "/" in w0 or "\\" in w0
+        if name == "printf":
+            # Issue #665: printf -v writes its variable persistently (it needs no command word), so printf -v PATH
+            # poisons the PATH every later command sees (judge-time vs run-time mismatch). Only the word in the -v
+            # position (the next word, or the attached suffix) is judged: reading $PATH as data stays allowed.
+            pargs = words[1:]
+            target = None
+            if pargs and pargs[0] == "-v":
+                target = pargs[1] if len(pargs) > 1 else None
+            elif pargs and pargs[0].startswith("-v"):
+                target = pargs[0][2:]
+            if target is not None and target.replace("\\", "").replace('"', "").replace("'", "").upper() == "PATH":
+                raise Deny("program-option", "printf -v writes PATH persistently: not inspected")
         if name == "timeout":
             # timeout's option grammar (long options with a separate value, non-integer durations) is not parsed, so
             # the command it runs is taken from its grammar (timeout_candidates), with conservative extra candidates.
