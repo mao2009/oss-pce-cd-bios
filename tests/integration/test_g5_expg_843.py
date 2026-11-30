@@ -77,7 +77,14 @@ CR_TAIL = bytes((
 
 # Full-ExpG image SHA256 pin (Issue #843 commonized build; any BOOT drift
 # changes this hash). Measured from the deterministic debug build.
-EXPG_IMAGE_SHA256 = "5310139318c714357278701d920e59b8d4373f433033ad276b7cf3d50a84d605"
+# w13g diet re-pin: DEV ROM slot_45 MA_SIN arith diet -8B moved every image
+# embedding it; ExpG delta is diet-region + link-shift only (2 APITABLE
+# lo-operands, diet site at 0x6B7, -8 shifted tail 0x6B9-0x7FD; 327B below 0x800,
+# BOOT/VECTORS/rest of image bitwise identical — byte-diff evidenced base
+# 16d3b5b vs worktree). Rebuilt at clean HEAD aa23bd7 with pinned cc65 71746c8;
+# independent rebuild cross-checked against the test-reported actual;
+# deterministic.
+EXPG_IMAGE_SHA256 = "eb387a7e2dacd7041614e2677ed15d1a3fc3be2f19337e6f09ef814f0fe68f31"
 
 # Payload CODE ($3000): seeds the $2502/$2503 shadow, snapshots the $20F3 /
 # $20F7 mirrors pre-chain, calls the 8 ExpG slots through the real table

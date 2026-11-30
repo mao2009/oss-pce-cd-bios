@@ -8,6 +8,10 @@ below, so a silent change to the default build fails closed.
 
 Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
 - origin commit: 0f7a3257c4ee20c67400cc287438d225248d19e1 (origin/main, 2026-11-18)
+  for the original pin; re-based at clean HEAD aa23bd7
+  (agent/w13-g-arith-diet, w13g MA_SIN arith diet -8B) for the current pin.
+  Test-constant edits after aa23bd7 do not affect ROM bytes, so the
+  re-based value below is stable across the pin commit itself.
 - procedure: `make setup`, then `python3 tools/build_rom.py --mode debug`,
   then `build_ipl_loader_bios(original, out, sel=0x0109, mode="debug",
   variant="main", defines=())` with no extra defines (the default DEV build).
@@ -15,9 +19,19 @@ Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
   tests/integration/geargrafx_ipl_loader.py (no commercial media, no BIOS bytes).
 - pinned cc65 revision 71746c829e77f74c2b601a7d16821170c2610df3
   (tools/dependencies.json); the builder refuses any other toolchain.
-- observed value: b70aa19e922cd111666a8aac08990eaf7605f3ae56bdfe86dd9b7abaabae0c53
+- observed value (original pin): b70aa19e922cd111666a8aac08990eaf7605f3ae56bdfe86dd9b7abaabae0c53
   (reproduced by repeated rebuilds from the clean checkout, including fresh
   temporary directories; deterministic).
+- re-based value (w13g diet: slot_45 MA_SIN arith diet, DEV ROM -8B;
+  byte-diff evidence base 16d3b5b vs worktree, pinned toolchain: 327 diff
+  bytes all below file 0x800 — 2 APITABLE lo-operand fixups (0xD3 slot $46,
+  0xEE slot $4F), the diet site at 0x6B7 (lda->bit) plus the -8 link-shifted
+  tail 0x6B9-0x7FD; BOOT/VECTORS and the remaining 248 KiB bitwise identical,
+  $E800 floor intact, even delta):
+  e7b775996c4a16d69c423f893badaec094c2005f51762f5bfe76d76e849e65c4
+  (rebuilt at clean HEAD aa23bd7 with the pinned cc65 71746c8 toolchain;
+  independent rebuild cross-checked against test-reported actuals;
+  deterministic).
 
 Scope notes:
 - The pinned value covers the full 256 KiB image, i.e. the DEV API table plus
@@ -52,7 +66,7 @@ MODE = "debug"
 VARIANT = "main"
 
 EXPECTED_DEFAULT_SHA256 = (
-    "b70aa19e922cd111666a8aac08990eaf7605f3ae56bdfe86dd9b7abaabae0c53"
+    "e7b775996c4a16d69c423f893badaec094c2005f51762f5bfe76d76e849e65c4"
 )
 
 REBASELINE_HINT = (
