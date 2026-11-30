@@ -76,3 +76,24 @@ For API table or diagnostic layout changes, also run `make dev-test`,
 `make dev-rom MODE=release`, compare diagnostic debug/release bytes, and verify
 that `make dev-release-gate` exits nonzero. An override file alone does not
 constitute an implemented, approved or release-eligible API.
+
+## Development workflow pointers (working conventions, not new policy)
+
+This section only clarifies existing practice; it adds no new required gate
+and changes no policy. The normative rules above still apply.
+
+- **Isolated work:** use an isolated branch for each change. A git worktree is
+  one convenient way to hold such a branch; see
+  [development workflow](docs/development-workflow.md#worktree).
+- **Branch-from-main hygiene:** sync `main` before branching, branch from
+  current `main`, and keep the branch narrow so other contributors' changes
+  are preserved.
+- **Narrow PRs:** prefer one scoped Issue per PR where practical; see
+  [1-issue-1-PR](docs/development-workflow.md#1-issue-1-pr).
+- **`MERGE_READY` term pointer:** contributors sometimes use this label to
+  signal a PR looks ready from their side. It is a working convention only,
+  not a required gate, and it never overrides the license/provenance checks
+  above; see [MERGE_READY](docs/development-workflow.md#merge_ready).
+- **Provenance approval:** every direct or modified code inclusion still needs
+  a pin-specific, file-level license and provenance audit approved by a human
+  before merging; see [provenance policy](docs/provenance.md).
