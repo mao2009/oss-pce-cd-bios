@@ -77,13 +77,15 @@ CR_TAIL = bytes((
 
 # Full-ExpG image SHA256 pin (Issue #843 commonized build; any BOOT drift
 # changes this hash). Measured from the deterministic debug build.
-# Wave-6 diet-D re-pin: DEV ROM slot_44 trial-select fold (-4B) moved every
-# image embedding it; ExpG delta is diet-region + link-shift only (3 APITABLE
-# lo-operands, 12B->8B site, 4 downstream fixups; BOOT/VECTORS/rest of image
-# bitwise identical — byte-diff evidenced base-vs-worktree). Rebuilt at clean
-# HEAD 5c00198 with pinned cc65 71746c8; independent rebuild (repin_expg.py)
-# cross-checked against the test-reported actual; deterministic.
-EXPG_IMAGE_SHA256 = "1b092497b87bc8ceb1d65a2fdaa300d35bdc9d78b146392a503ba4106e688b77"
+# Combined-diet re-pin (this merge: -39B slot $42/$43 tail share +
+# -4B slot_44 trial-select fold). Rebuilt in the merged worktree with
+# pinned cc65 71746c8; deterministic. DEV-module evidence: slot_42.o ==
+# main, slot_44.o == branch tip, all other modules identical across merged
+# tree and both parents; APITABLE diffs are JMP-operand bytes only;
+# BOOT/VECTORS/padding identical. Remaining positional diffs are the two
+# link shifts plus absolute-operand fixups (deltas exactly 39 and 4);
+# no unexplained delta (see merge commit message).
+EXPG_IMAGE_SHA256 = "107e1c6168e48f29a74657b4e24cd182da5d126436e71316d715fbc634fc030f"
 
 # Payload CODE ($3000): seeds the $2502/$2503 shadow, snapshots the $20F3 /
 # $20F7 mirrors pre-chain, calls the 8 ExpG slots through the real table
