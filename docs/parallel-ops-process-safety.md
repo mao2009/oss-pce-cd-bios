@@ -65,11 +65,33 @@ Lifecycle records are hygiene notes, not gates. Merge safety stays with
 GitHub PR. This section only defines what to record at creation, end,
 post-merge, and hold so parallel agents do not disturb each other's trees.
 
-States: `ACTIVE`, `PAUSED`, `HANDOFF`, `MERGED_RETAINED`, `RELEASED`,
-`PROTECTED`. There is intentionally no `REVIEW_PENDING` / `MERGE_READY`
-(PR state owns that) and no separate cleanup-eligible state (removal is a
-manual owner act — `git worktree remove` is always denied through the
-destructive-command hook, owner record or not).
+Every worktree record carries one lifecycle STATE and one independent asset
+CLASSIFICATION (two orthogonal axes — a TEMP scratch tree and an ONGOING
+reference tree are never the same kind of record even in the same state).
+
+- States: `ACTIVE` (in use) / `PAUSED` (suspended, owner retained) /
+  `HANDOFF` (transfer offered, not yet accepted) / `MERGED_RETAINED`
+  (merged, kept for reference) / `RELEASED` (claim relinquished; removal
+  still needs a separate manual command) / `PROTECTED` (do not remove;
+  investigate or retain long-term). There is intentionally no
+  `REVIEW_PENDING` / `MERGE_READY` (PR state owns that) and no separate
+  cleanup-eligible state (removal is a manual owner act — `git worktree
+  remove` is always denied through the destructive-command hook, owner
+  record or not).
+- Classifications: `TEMP` (disposable scratch once RELEASED) / `ONGOING`
+  (retain while the owning effort is live, e.g. trees cited by an open
+  PR/review or issue evidence). Classification never implies deletability
+  by itself.
+- Contracts: unknown owner ⇒ `PROTECTED`; unknown disposal permission ⇒
+  `PROTECTED`; overdue deadline ⇒ investigation trigger ONLY (never
+  auto-release, auto-delete, or auto-GC); `HANDOFF` completion requires
+  the named new owner's acceptance record; held-for-PR trees record
+  `held_for: {pr_or_issue, review_link, release_condition}` and the PR ref
+  alone never releases; `RELEASED` is valid only as
+  `{who, when, manual removal command(s), post-removal verify}`; no
+  state/classification combination grants delete permission by itself.
+  Ownership or acceptance records are never delete permission (same rule
+  as the destructive-command hook: registration ≠ authorization).
 
 ### Creation record (when `git worktree add` is run)
 
@@ -79,8 +101,9 @@ Record in the session/run note (not in a shared registry):
 - Owner session id (pi run dir name) and worktree path.
 - Worktree ↔ branch ↔ Issue ↔ PR mapping (one line, e.g.
   `wt-904-A ↔ agent/904-A ↔ #904 ↔ PR draft/NNN`).
-- `temp-vs-ongoing` flag: `TEMP` (delete after merge) or `ONGOING`
-  (retained baseline / toolchain / reference).
+- Asset classification: `TEMP` (delete after merge) or `ONGOING`
+  (retained baseline / toolchain / reference) — recorded independently of
+  the lifecycle state.
 - Others-ownership check: `git worktree list` + branch list reviewed; no
   name/branch collision with a live sibling (`wt-*`, `impl-*`, `rec-*`).
 
@@ -97,28 +120,93 @@ Record in the session/run note (not in a shared registry):
   (per-HEAD citations per `docs/testing.md`; old-HEAD success is never
   presented as current-tree success).
 
+### Merge-integration check (fail-closed procedure)
+
+A MERGED verdict is never based on ancestor-check alone, on cherry alone,
+or on PR-MERGED state alone, and never requires the branch tip to equal a
+historical merge SHA / PR headRefOid (squash and rebase legitimately abandon
+original SHAs; equality is corroboration only). Per-method evidence, with
+branch-SHA and main-SHA recorded:
+
+- True merge (`--no-ff`): `merge-base --is-ancestor` exit 0 AND
+  `rev-list --count main..branch` == 0 AND `cherry main branch` empty.
+- Squash-merge: ancestor exit 1 EXPECTED; `cherry` ALL `-` with zero `+`
+  (any residual `+` ⇒ unique work remains); PR merged-state as
+  corroboration only. Mixed `+`/`-` ⇒ NOT-MERGED.
+- Rebase-merge: same bar as true merge; a `+` despite claimed integration
+  ⇒ NOT-MERGED (patch-id limits: conflict-resolution false-`+`,
+  trivial-diff false-`-`; cherry is advisory only, never deletion-grade).
+- Post-merge extras: `rev-list --count main..branch` > 0 ⇒ unique commits
+  exist ⇒ NOT deletion-eligible regardless of merge state.
+- Pre-execution re-verify (concurrent-reuse guard): immediately before any
+  destructive action, re-run `rev-parse` of branch and main,
+  `merge-base --is-ancestor`, and `git worktree list`; abort on any SHA
+  change, newly attached worktree, or new OPEN PR on the head. Verdicts
+  older than the action are advisory, not authorization.
+- Fail-closed: ambiguous output, main-SHA mismatch, or missing data ⇒
+  NOT-MERGED / NOT-SAFE. Integration alone never authorizes deletion.
+
+### Pre-removal checklist (all must pass; fail-closed)
+
+Ordinary `git worktree remove` (no `--force`) refuses tracked/staged/
+untracked dirt but SILENTLY DELETES ignored files (verified on an isolated
+synthetic repo, git 2.43.0: `build/`, `build/evidence.txt`,
+`build/logs/` gone with exit 0 and no warning). It also succeeds under a
+live process cwd (orphaning it) and removes the directory while an
+unpushed branch ref survives. Never assume "removed = nothing lost".
+
+- [ ] Tracked / staged / untracked / ignored distinguished explicitly
+      (`git status --short --ignored` in the target); each class has its
+      own disposition.
+- [ ] Evidence preserved: `build/`, logs, or evidence artifacts that must
+      survive are copied OUT of the worktree and verified first.
+- [ ] Disposal permission obtained AT REMOVAL TIME for everything the
+      remove will destroy, including ignored files; stale permission is
+      invalid.
+- [ ] Current HEAD + integration per the merge-integration check above;
+      no unique commits (reachable-only-from-branch commits are merged,
+      pushed, or explicitly released first).
+- [ ] No live process with cwd inside; no open PR / concurrent job depends
+      on the path or branch.
+- [ ] Concurrent-reuse prevention: path and branch retired or guarded so no
+      parallel run reuses them mid-removal.
+- [ ] Any unknown, ambiguous status, or unexpected result STOPS the
+      procedure; never escalate to `--force` automatically.
+- [ ] No `./rom/` content involved, copied, or inspected; proprietary
+      inputs never enter logs or artifacts.
+- [ ] No hook bypass: no `--no-...`, config override, or manual
+      `.git/worktrees` surgery to dodge safeguards.
+
 ### Post-merge steps (owner session only, manual — hook denies automation)
 
 1. Verify merge SHA on `main` (`git rev-parse main`, compare with PR merge
-   commit); confirm no extra commits landed after the reviewed HEAD.
+   commit) per the merge-integration check; confirm no extra commits
+   landed after the reviewed HEAD.
 2. Owner verifies release: only the owning session releases its own tree;
    never release another agent's tree (process rule § stop-rule applies
    by analogy — orphan reports do not license foreign cleanup).
-3. Manual release (outside hook scope, owner terminal only):
-   `git worktree remove <path>` (refused by the hook by design, so run it
-   in an owner-approved shell, never via the agent Bash tool),
-   `git branch -d <branch>`, `git worktree prune --dry-run` review, then
-   `git worktree prune`, re-list to confirm.
-4. Record `RELEASED` (who/when/commands) or `MERGED_RETAINED` with reason +
-   keep-until date. `PROTECTED` trees (`toolchain/`, baselines, disputed
-   evidence) are never released without the naming owner's explicit note.
+3. Manual release (outside hook scope, owner terminal only), only after the
+   pre-removal checklist passes: `git worktree remove <path>`, then
+   `git branch -d <branch>` (refusal means unmerged work — stop and
+   investigate), then re-list to confirm. No global `git worktree prune`
+   in this routine: `remove` already deletes that worktree's admin entry,
+   and `prune` sweeps repo-wide metadata (no path argument, non-atomic dry-run; can hit other sessions' entries). Stale admin cleanup, if ever
+   needed, is a separately Owner-approved maintenance action — never part
+   of this checklist — and this document grants no permission to run it.
+4. Record `RELEASED` (who/when/commands/verify) or `MERGED_RETAINED` with
+   reason + keep-until date. `PROTECTED` trees (`toolchain/`, baselines,
+   disputed evidence) are never released without the naming owner's
+   explicit note.
 
 ### Hold (no indefinite unknowns)
 
 A held tree carries: reason, keep-list entry (`MERGED_RETAINED` or
 `PROTECTED` + keep-until), and resume pointers (branch, HEAD, next step).
-A hold without a keep-until date and a named owner is treated as `TEMP`
-and must be resolved or released by the owner within the next round.
+Default `resurvey-by` is 14 days after the hold (max 30 days without
+supervisor note); expiry triggers re-survey (read-only) only — it never
+auto-releases or auto-deletes. A hold without a keep-until date and a named
+owner is treated as `TEMP` and must be resolved or released by the owner
+within the next round.
 
 ## Reference
 
