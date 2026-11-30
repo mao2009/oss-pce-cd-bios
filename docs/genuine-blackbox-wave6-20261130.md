@@ -103,8 +103,9 @@ cold/warm — every completed cycle `table_total=0, valid=true, complete=true`
   through f199 with card-RAM activity from f66–67; M2-ready extends through
   f177/225/239 with cdrom-RAM correlated loads at f100/103/141/177 and sustained
   cdrom-RAM REGION traffic.
-- HANDOFF candidates (hint-only, same-run confinement, never exported): identical
-  structural fields (mapped-WRAM PC 8838, bank 248) at M2-ready f297 (warm, matches
+- HANDOFF candidates (hint-only, same-run confinement, never exported): structurally
+  identical candidate fields (PC-match + bank-match across all four observations;
+  concrete values withheld by public-gate rule) at M2-ready f297 (warm, matches
   the Wave5 cold-f297 report as same-design contrast only), M1-late f298, M1-late
   f591 + f598. No arrival/return/SP-MPR/order gate exists in this probe, so no
   candidate is a transfer determination.
@@ -156,7 +157,11 @@ cold/warm — every completed cycle `table_total=0, valid=true, complete=true`
   any guest execution), per-cycle silent `KeyReleased` baseline, loop-top public-API
   `KeyPressed`/`KeyReleased` + `IsKeyPressed` readback on `INPUT` lines sharing the
   TABLE `(cycle,step)` timeline, additive CAP keys. Step-indexed, NOT frame-indexed;
-  no causality claim (probe header guards).
+  no causality claim (probe header guards). The step-indexed INPUT+TABLE correlation
+  guarantees issuance→reflection ordering within the synthetic timeline only: it
+  determines neither BIOS-accept link (d) nor IPL progress, provides no per-frame
+  CD timeline, and phase/load end-values are per-cycle end-state only (not a
+  time series).
 - Agent D validated within synthetic scope: 30/30 host tests (incl. parser-mirror and
   static-contract checks) + Gen3 regression 60/60 + full fused matrix claimed 40/40
   (compat, press/release/hold/re-press, boundaries incl. 0/over-max/bad-action/
@@ -189,7 +194,11 @@ cold/warm — every completed cycle `table_total=0, valid=true, complete=true`
   order vacuous (zero events ⇒ no DETAIL sequence/distribution/periodicity observable);
   window-exterior DETAIL order UNOBSERVABLE by construction. Same-run CD fields:
   `phase=0, load_sector=0, load_count=0` every completed cycle (`APICALL=128` is a
-  cap-level structural constant, not a TABLE event). Nontable totals grow with budget
+  cap-level structural constant, not a TABLE event). The same-run CD fields are
+  per-cycle end-state values only, not a time series; no within-cycle transition is
+  observable from Gen3 output. No-input IPL status is UNK by means (no screen/fused
+  path); per-cycle zeros are a TABLE-silence reference only, never an IPL
+  determination. Nontable totals grow with budget
   per-budget-contrast only (702 / 2758 / 5499 / 10982 / 21947 at 20M/80M/160M/320M/
   640M-M0; RUN `dropped` 638/2694/5435/10918/21883) — never summed across budgets,
   media, or cycles; never back-applied to Gen1/Gen2.
@@ -209,11 +218,11 @@ all genuine runs. (d) BIOS-accept link: no fused genuine probe → UNK everywher
 
 | Evidence class | BIOS_BOOT | SYSTEM_CARD_READY | RUN_INPUT_ACCEPTED (a/b/c/d) | CD_ACCESS_STARTED | IPL_PROGRESS | GAME_CONTROL_TRANSFER | GAME_TITLE_OBSERVED | GAME_STARTED |
 |---|---|---|---|---|---|---|---|---|
-| Gen3 no-input (Wave5 base) | OBS (execution advances; nontable>0; reason=budget) | UNK/UNOBS (no screen means) | N/A (schedule `-`) | NOTOBS (phase=0/load 0/0, lossless) | NOTOBS (no INFO/BODY/IPLJMP/TABLE in window) | UNK (no HANDOFF fields) | UNK/UNOBS (M5 unmet; G5_OBSERVED=false) | UNK/BLOCKED |
+| Gen3 no-input (Wave5 base) | OBS (execution advances; nontable>0; reason=budget) | UNK/UNOBS (no screen means) | N/A (schedule `-`) | NOTOBS (phase=0/load 0/0, lossless) | UNK by means (no INFO/BODY/IPLJMP/TABLE in window; no screen/fused path, so silence is not a determination) | UNK (no HANDOFF fields) | UNK/UNOBS (M5 unmet; G5_OBSERVED=false) | UNK/BLOCKED |
 | H controls | OBS | UNK/UNOBS | N/A | NOTOBS (exact, MEASURED 0) | UNK | UNK | UNK/UNOBS | UNK/BLOCKED |
-| H RUN (all media, cold+warm) | OBS | UNK/UNOBS | OBS/OBS/N/A/UNK | OBS (onset next frame + MEASURED SCSI + WRAM corr) | UNK (hint only) | UNK | UNK/UNOBS | UNK/BLOCKED |
+| H RUN (all media, cold+warm) | OBS | UNK/UNOBS | OBS/OBS/N/A/UNK | OBS (onset next frame + MEASURED SCSI; WRAM correlation is supporting hint only, never required) | UNK (hint only) | UNK | UNK/UNOBS | UNK/BLOCKED |
 | I RUN extended (M1-late, M2-ready) | OBS (incl. through 600f) | UNK/UNOBS | OBS/OBS/N/A/UNK | OBS + extension (corr through f199 / f239+f177) | UNK (hint only) | UNK (HANDOFF candidates = same-run hints, never determinations) | UNK/UNOBS | UNK/BLOCKED |
-| Fused synthetic (C/D) | n/a (HuCARD fixture) | n/a | issuance→reflection only (no (d)) | Gen3-depth only (PHASE + end-state) | n/a | n/a | n/a | n/a |
+| Fused synthetic (C/D) | n/a (HuCARD fixture) | n/a | issuance→reflection only (no (d), no IPL determination) | Gen3-depth only (PHASE + end-state) | n/a (no IPL determination) | n/a | n/a | n/a |
 | GUI (J) | NOT_RUN | BLOCKED (no binary) | NOT_RUN | NOT_RUN | NOT_RUN | NOT_RUN | UNK/UNOBS | NOT_RUN |
 
 Refused determinations (anti-fallacy compliance): INPUT readback ⇒ guest-read ⇒
@@ -263,7 +272,10 @@ for lack of contrary observed evidence.
 
 HANDOFF note: any future HANDOFF-pattern fields remain reference candidates (mapped
 WRAM PC + recent WRAM update, warm-reset frames excluded), never transfer proof
-alone. Title note: any future title claim requires the M5 full conjunction
+alone. H3 and H5 evidence requirements are separated: H3 needs phase/load + first-
+TABLE co-timestamp only (no HANDOFF field); H5 needs slot+order+HANDOFF-hint triple
+only (no phase/load transition); neither subsumes the other, and a HANDOFF hint
+alone never constitutes transfer proof. Title note: any future title claim requires the M5 full conjunction
 (`--title-observed` + `--title-basis` + `--title-evidence` JSON + cold/warm agreement
 + sanitizer pass); bare observation stays CLAIMED_UNVERIFIED.
 
