@@ -7,8 +7,7 @@
 
 ## 0. 背景と本書の位置づけ
 
-- Gen1観測（旧producer）: 記録window先頭64件のみ確定（記録0/64）。drop内訳UNKNOWN。640M stepまで
-  640Mまで記録0/64・PHASE/HITは記録＋終了時観測範囲で検出なし・全cycle BUDGET/TRUNCATED（`docs/genuine-blackbox-wave1-2-20261129.md`、
+- Gen1観測（旧producer）: 記録window先頭64件のみ確定（記録0/64）。drop内訳UNKNOWN。640Mまで記録0/64・PHASE/HITは記録＋終了時観測範囲で検出なし・全cycle BUDGET/TRUNCATED（`docs/genuine-blackbox-wave1-2-20261129.md`、
   `docs/genuine-blackbox-wave3-20261129.md`）。いずれも入力なし条件。
 - Gen3 producer（#905統合済み）: exact-once drain＋cap非依存TABLE集計。旧runの遡及確定はしない
   （R2-1）。Gen3によるmatrix再観測は #635 へ正式移管済み（未実施）。
@@ -71,7 +70,7 @@
   sanitizer通過）のみ。画面変化単独・API発生単独・budget消費単独は到達証明にならない
   （anti-fallacy規則6件を採用: API≠title、画面変化≠title、単一媒体≠全体、
   historic≠現variant、synthetic≠commercial、emulator≠hardware）。
-- 段階ラベル（各段階は開始条件・終了条件・必要証拠のconjunctionで定義、欠落時は未到達）:
+- 段階ラベル（各段階は開始条件・終了条件・必要証拠のconjunctionで定義。conjunction充足時はOBSERVEDまたは既存契約に従った到達判定。観測を実施したが検出されなかった場合はNOT_OBSERVED。conjunction欠落時は未到達とは断定せず、必要証拠不足ならUNKNOWN、現行機構で取得不能ならUNOBSERVABLE、許可・環境等で実施不能ならBLOCKEDと理由を記録。証拠の欠落を根拠に未到達や不存在を断定しない）:
   `BIOS_BOOT` / `SYSTEM_CARD_READY` / `RUN_INPUT_ACCEPTED` / `CD_ACCESS_STARTED` /
   `IPL_PROGRESS` / `GAME_CONTROL_TRANSFER` / `GAME_TITLE_OBSERVED` / `GAME_STARTED`。
   最低限の判定表は下記（現行機構の契約にのみ基づく。根拠不足の条件はUNOBSERVABLEと明記）。
@@ -134,19 +133,24 @@
 | RUN-Hold | 通常操作相当の有限時間hold後にrelease | hold要求仮説 |
 
 - 入力時期は公開操作仕様と実際の画面状態（M5確認）で決定。無意味な連打・無制限総当りは禁止。
-- 記録: BIOS起動画面到達有無、入力反映証拠（`INPUT` press/release readback）、
+- 記録: BIOS起動画面到達有無、入力反映証拠（`INPUT` press/release readback。同一run内のreadbackに限定）、
   CDアクセス開始有無、PHASE変化、ロード進展、TABLE API発生、非TABLE転送数、
   タイトル到達、エラー・停止・timeout、実行予算と実時間、cold/warm、入力条件。
+  TABLE API順序・回数は同一runのapi probe記録window内で取得可能な構造的証拠に限定し、
+  取得不能分はUNOBSERVABLEとする（別runのAPI観測は参考情報として分離し合成しない）。
 - 短予算から開始し、進展した条件のみ延長。全条件の最大予算一斉実行は禁止。
 - タイトル到達前のゲーム開始操作は行わない（System Card起動用RUNと区別）。
 - 融合gap: api_entry watchとscheduled inputを併せ持つprobeは現存しない。
-  当面は (a) guest-schedule run＋frame tracer HANDOFF相関、(b) 新規fused probe設計
-  の二択。(b)は本PRの対象外とし、必要になれば独立Issue化する。
+  当面は (a) guest-schedule run＋frame tracer HANDOFF相関（異なるrunの結果は参考・対照情報に限定し、単一run内の到達証明として合成しない。入力・CDアクセス・TABLE呼出し・HANDOFF・タイトル到達の因果関係を別runの合成によって確定しない）、(b) 新規fused probe設計
+  の二択。(b)は本PRの対象外とし、必要になれば独立Issue化する。同一runで必要な証拠を取得できない項目はUNOBSERVABLEとし、観測可能な項目の実験は継続できる。
 
 ## 7. 期待される判定と分岐
 
 - RUN入力でCD_ACCESS_STARTED以降へ進展: Wave 5（段階別ブラックボックステスト）へ進む。
-  使用TABLE API・順序・回数・再現性を §4 の段階基準で記録し、全81 API優先順位を見直す。
+  使用TABLE API・順序・回数・再現性は同一runで取得可能な構造的証拠に限り §4 の段階基準で記録し、
+  取得不能な順序・回数はUNOBSERVABLEとする。別runのAPI観測は参考情報として分離する。
+  全81 API優先順位の見直しは、適切な観測証拠を取得できた場合に限定する（根拠不足の場合は既存順位を維持）。
+  RUN入力による進展と真正ABI検証の成立は独立して判定する。
 - RUN入力でも進展なし: Wave 3の切り分け（入力到達・画面到達・進行条件・媒体接続・
   ハーネス差異の順）へ進む。通常GUI対照との差異があればハーネス不整合を先に疑う。
 - いずれの場合も到達段階と未到達段階を分離し、未観測をUNKNOWN/BLOCKEDで管理する。
