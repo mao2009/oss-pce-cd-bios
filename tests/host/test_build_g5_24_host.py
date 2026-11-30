@@ -87,11 +87,12 @@ class BuildDotmod24HostTests(unittest.TestCase):
             data = rom.read_bytes()
             self.assertEqual(len(data), 262144)
             self.assertNotIn("ex_dotmod_entry", syms)
-            # w13g diet re-pin: DEV ROM slot_45 MA_SIN arith diet -8B moved every
-            # image embedding it (diet region + link-shift fixups only, 327B below
-            # 0x800 byte-diff evidenced). Rebuilt at clean HEAD aa23bd7 with pinned
-            # cc65 71746c8; cross-checked independent rebuild vs test-reported actuals.
-            pinned = "1a757f9c4a58d0b6c9b9f403d3c799fbddb15b8c2bd44dd07fffcd92771abfbc"
+            # merged-diet re-pin (this merge of 5dc8cf1 + origin/main 8d57f95):
+            # diets C (-39B $42/$43 tail share) + D (-4B slot_44 fold) + G
+            # (-8B slot_45 MA_SIN arith diet) all present; OVERRIDES 0x58E
+            # (1422B) ending $E7CA. Rebuilt in the merged worktree with pinned
+            # cc65 71746c8; cross-checked vs test-reported actuals.
+            pinned = "7ff0fdf33396e407c0e106912bb537ec65552b9a57a93b133f005ee8ee94263f"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline")
 

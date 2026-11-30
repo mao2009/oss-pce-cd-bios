@@ -8,10 +8,18 @@ below, so a silent change to the default build fails closed.
 
 Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
 - origin commit: 0f7a3257c4ee20c67400cc287438d225248d19e1 (origin/main, 2026-11-18)
-  for the original pin; re-based at clean HEAD aa23bd7
-  (agent/w13-g-arith-diet, w13g MA_SIN arith diet -8B) for the current pin.
-  Test-constant edits after aa23bd7 do not affect ROM bytes, so the
-  re-based value below is stable across the pin commit itself.
+  for the original pin b70aa19e9...; re-based per diet generation below.
+- diet generation C (origin/main 4196fca6): MA_DIV16S/MA_DIV16U P-assembly/
+  epilogue tail share (OVERRIDES -39B). Diet generation D
+  (agent/w12-d-api-shrink): slot_44 trial-select fold (DEV ROM -4B).
+  Diet generation G (agent/w13-g-arith-diet tip 5dc8cf1): slot_45 MA_SIN
+  arith diet (DEV ROM -8B: quadrant bit/bvc -2B, 1s-complement+1 negate -6B).
+- merged pin (this merge of 5dc8cf1 + origin/main 8d57f95): all three diets
+  present in the merged tree. Merged-tree module evidence (dev.map
+  Segment/Modules lists, pinned cc65 71746c8): slot_42.o 0x122 (290B, C),
+  slot_44.o 0x80 (128B, D), slot_45.o 0xB5 (181B, G); OVERRIDES 0x58E
+  (1422B) ending $E7CA, $E800 floor intact; MA_COS (slot $46) still a
+  9-byte CLC/ADC/JMP tail-call into api_slot_45 (operand-only move).
 - procedure: `make setup`, then `python3 tools/build_rom.py --mode debug`,
   then `build_ipl_loader_bios(original, out, sel=0x0109, mode="debug",
   variant="main", defines=())` with no extra defines (the default DEV build).
@@ -19,19 +27,20 @@ Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
   tests/integration/geargrafx_ipl_loader.py (no commercial media, no BIOS bytes).
 - pinned cc65 revision 71746c829e77f74c2b601a7d16821170c2610df3
   (tools/dependencies.json); the builder refuses any other toolchain.
-- observed value (original pin): b70aa19e922cd111666a8aac08990eaf7605f3ae56bdfe86dd9b7abaabae0c53
-  (reproduced by repeated rebuilds from the clean checkout, including fresh
-  temporary directories; deterministic).
-- re-based value (w13g diet: slot_45 MA_SIN arith diet, DEV ROM -8B;
-  byte-diff evidence base 16d3b5b vs worktree, pinned toolchain: 327 diff
-  bytes all below file 0x800 — 2 APITABLE lo-operand fixups (0xD3 slot $46,
-  0xEE slot $4F), the diet site at 0x6B7 (lda->bit) plus the -8 link-shifted
-  tail 0x6B9-0x7FD; BOOT/VECTORS and the remaining 248 KiB bitwise identical,
-  $E800 floor intact, even delta):
-  e7b775996c4a16d69c423f893badaec094c2005f51762f5bfe76d76e849e65c4
-  (rebuilt at clean HEAD aa23bd7 with the pinned cc65 71746c8 toolchain;
-  independent rebuild cross-checked against test-reported actuals;
-  deterministic).
+- byte-diff evidence (DEV ROM, pinned toolchain, file offsets): merged vs
+  origin/main 326 diff bytes = the G diet only — 2 APITABLE lo-operand
+  fixups (0xD3 slot $46: 0x40->0x38; 0xEE slot $4F: 0x49->0x41, both -8),
+  the diet site at 0x68C (lda->bit; 0x6B7 minus the 43B C+D shift) plus the
+  -8 link-shifted tail 0x68E-0x7D2. Merged vs branch tip 5dc8cf1 675 diff
+  bytes = the C+D diets only — 5 APITABLE lo-operand fixups with deltas
+  exactly 39 (0xCA slot $43, 0xCD slot $44) and 43 (0xD0 slot $45, 0xD3
+  slot $46, 0xEE slot $4F), the C/D diet regions plus link shifts. All diff
+  bytes below file 0x800; BOOT/VECTORS and the remaining image bitwise
+  identical across all three builds.
+- observed value (merged tree): 317edcec07c665f4b71277282686e58d7ef059c4fc05c4154b1a91f7264a40fd
+  (rebuilt in the merged worktree with the pinned cc65 71746c8 toolchain,
+  including fresh temporary directories; deterministic; independent rebuild
+  cross-checked against test-reported actuals).
 
 Scope notes:
 - The pinned value covers the full 256 KiB image, i.e. the DEV API table plus
@@ -66,7 +75,7 @@ MODE = "debug"
 VARIANT = "main"
 
 EXPECTED_DEFAULT_SHA256 = (
-    "e7b775996c4a16d69c423f893badaec094c2005f51762f5bfe76d76e849e65c4"
+    "317edcec07c665f4b71277282686e58d7ef059c4fc05c4154b1a91f7264a40fd"
 )
 
 REBASELINE_HINT = (

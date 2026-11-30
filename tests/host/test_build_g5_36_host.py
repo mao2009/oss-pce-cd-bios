@@ -96,10 +96,10 @@ class BuildSatclr36HostTests(unittest.TestCase):
             data = rom.read_bytes()
             self.assertEqual(len(data), 262144)
             self.assertNotIn("ex_satclr_entry", syms)
-            # w13g diet re-pin: DEV ROM slot_45 MA_SIN arith diet -8B (diet region +
-            # link-shift fixups only, 327B below 0x800 byte-diff evidenced; rebuilt at
-            # clean HEAD aa23bd7 with pinned cc65 71746c8, cross-checked vs actuals).
-            pinned = "1a757f9c4a58d0b6c9b9f403d3c799fbddb15b8c2bd44dd07fffcd92771abfbc"
+            # merged-diet re-pin (this merge: -39B $42/$43 tail share + -4B slot_44
+            # fold + -8B slot_45 MA_SIN diet; OVERRIDES 0x58E/1422B end $E7CA;
+            # rebuilt in merged worktree with pinned cc65 71746c8).
+            pinned = "7ff0fdf33396e407c0e106912bb537ec65552b9a57a93b133f005ee8ee94263f"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline")
 
@@ -371,11 +371,8 @@ class BuildSatclr36HostTests(unittest.TestCase):
         self.assertEqual(len(names), 16)
         self.assertEqual(len(shas), 16)
         self.assertEqual(default_sha,
-                         # w13g diet re-pin (slot_45 MA_SIN -8B; diet region + link-shift
-                         # fixups only, 327B below 0x800 byte-diff evidenced; rebuilt at
-                         # clean HEAD aa23bd7 with pinned cc65 71746c8, cross-checked vs
-                         # actuals).
-                         "1a757f9c4a58d0b6c9b9f403d3c799fbddb15b8c2bd44dd07fffcd92771abfbc",
+                         # merged-diet re-pin (this merge: C -39B + D -4B + G -8B; see pin above).
+                         "7ff0fdf33396e407c0e106912bb537ec65552b9a57a93b133f005ee8ee94263f",
                          "all-stub default differs from pinned baseline")
 
     def test_redirect_operand_change_one_byte_match(self):

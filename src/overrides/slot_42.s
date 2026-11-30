@@ -22,6 +22,7 @@
 ; ABI remains UNVERIFIED and this ROM stays DEV ONLY (release_eligible: false).
 .setcpu "huc6280"
 .segment "OVERRIDES"
+.import div16u_finish
 .export api_slot_42
 api_slot_42:
     php
@@ -153,26 +154,5 @@ api_slot_42:
     and #$2C
     sta $2107,x
     lda $2104,x
-    and #$41
-    ora $2107,x
-    sta $2107,x
-    lda $2105,x
-    and #$80
-    ora $2107,x
-    sta $2107,x
-    lda $2105,x
-    ora $2106,x
-    bne @nz
-    lda $2107,x
-    ora #$02
-    sta $2107,x
-@nz:
-    pla                  ; discard remainder low, remainder high, count, flags
-    pla
-    pla
-    pla
-    pla                  ; quotient high
-    tax
-    pla                  ; quotient low
-    plp
-    rts
+    and #$41              ; V kept for the signed overflow case (slot $43 masks C only)
+    jmp div16u_finish    ; shared tail in slot $43: byte-identical from `ora $2107,x` through RTS
