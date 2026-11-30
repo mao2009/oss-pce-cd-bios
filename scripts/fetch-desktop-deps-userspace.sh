@@ -117,6 +117,19 @@ case "$PREFIX" in
 esac
 # R18-1: refuse a symlink PREFIX outright (e.g. a link spelling of /).
 if [ -L "$PREFIX" ]; then echo "BLOCKED: refusing symlink PREFIX '$PREFIX'" >&2; exit 1; fi
+# R19-3: pre-mkdir ancestor walk — lstat every lexical ancestor from PREFIX
+# upward before creating anything; refuse symlink/non-directory ancestors
+# with BLOCKED (no mkdir yet). Keeps the post-mkdir physical recheck below.
+# Whitespace-safe: every expansion is quoted.
+_R19_WALK="$PREFIX"
+while :; do
+    if [ -L "$_R19_WALK" ]; then echo "BLOCKED: refusing symlink ancestor '$_R19_WALK' for PREFIX '$PREFIX'" >&2; exit 1; fi
+    if [ -e "$_R19_WALK" ] && [ ! -d "$_R19_WALK" ]; then echo "BLOCKED: refusing non-directory ancestor '$_R19_WALK' for PREFIX '$PREFIX'" >&2; exit 1; fi
+    if [ "$_R19_WALK" = "/" ]; then break; fi
+    _R19_PARENT="$(dirname "$_R19_WALK")"
+    if [ "$_R19_PARENT" = "$_R19_WALK" ]; then break; fi
+    _R19_WALK="$_R19_PARENT"
+done
 mkdir -p "$PREFIX" || { echo "BLOCKED: cannot create PREFIX $PREFIX" >&2; exit 1; }
 cd "$PREFIX" || { echo "BLOCKED: cannot cd to PREFIX $PREFIX" >&2; exit 1; }
 _CUR_PWD="$(pwd)" || { echo "BLOCKED: pwd failed in PREFIX $PREFIX" >&2; exit 1; }
@@ -131,6 +144,47 @@ _PHYSICAL_PWD="$(pwd -P)" || { echo "BLOCKED: pwd -P failed in PREFIX $PREFIX" >
 [ "$_PHYSICAL_PWD" = "$PREFIX" ] || { echo "BLOCKED: refusing non-canonical PREFIX '$PREFIX' (physical path is '$_PHYSICAL_PWD')" >&2; exit 1; }
 _CANON_PREFIX="$(_canon_path "$PREFIX")"
 if [ "$_CANON_PREFIX" != "/" ]; then _CANON_PREFIX="${_CANON_PREFIX%/}"; fi
+# R19-2: shared post-verify — the resolved sdl3.pc and its libdir must live
+# under PREFIX and the pkg-config version must match SDL_VERSION.
+# Verification-impossible (no --path/--variable answer AND no local sdl3.pc
+# fallback) fails closed. Used BOTH on the reuse path and after install on
+# the build path (before marker write + READY).
+_r19_verify_resolved_sdl3() {
+    _R19_V_VER="$(pkg-config --modversion sdl3 2>/dev/null || true)"
+    if [ -z "${_R19_V_VER:-}" ]; then
+        echo "BLOCKED: SDL3 version query failed or empty; refusing READY" >&2
+        return 1
+    fi
+    if [ "$_R19_V_VER" != "$SDL_VERSION" ]; then
+        echo "BLOCKED: SDL3 version mismatch (pkg-config reports '$_R19_V_VER', requested '$SDL_VERSION'); refusing READY" >&2
+        return 1
+    fi
+    _R19_V_PC="$(pkg-config --path sdl3 2>/dev/null || true)"
+    _R19_V_LIBDIR="$(pkg-config --variable=libdir sdl3 2>/dev/null || true)"
+    _R19_V_PC_CHECKED=0
+    _R19_V_LIBDIR_CHECKED=0
+    if [ -n "${_R19_V_PC:-}" ]; then
+        _R19_V_PC_CHECKED=1
+        if ! _prefix_is_under "$_R19_V_PC" "$_CANON_PREFIX"; then
+            echo "BLOCKED: resolved sdl3.pc '$_R19_V_PC' is outside PREFIX $PREFIX; pass --allow-clobber to rebuild" >&2
+            return 1
+        fi
+    fi
+    if [ -n "${_R19_V_LIBDIR:-}" ]; then
+        _R19_V_LIBDIR_CHECKED=1
+        if ! _prefix_is_under "$_R19_V_LIBDIR" "$_CANON_PREFIX"; then
+            echo "BLOCKED: resolved sdl3 libdir '$_R19_V_LIBDIR' is outside PREFIX $PREFIX; pass --allow-clobber to rebuild" >&2
+            return 1
+        fi
+    fi
+    if [ "$_R19_V_PC_CHECKED" = "0" ] && [ "$_R19_V_LIBDIR_CHECKED" = "0" ]; then
+        if [ ! -f "$PREFIX/lib/pkgconfig/sdl3.pc" ] && [ ! -f "$PREFIX/lib64/pkgconfig/sdl3.pc" ]; then
+            echo "BLOCKED: cannot verify SDL3 under PREFIX $PREFIX (pkg-config provides no path and no local sdl3.pc); refusing READY" >&2
+            return 1
+        fi
+    fi
+    return 0
+}
 # Wave-8 P1: pre-seeded child symlink guards — refuse symlinked build inputs
 # before any curl/tar/cmake use (CWD is already $PREFIX here).
 # Note: GNU tar by default strips leading / from member names (no -P flag
@@ -162,7 +216,20 @@ export LD_LIBRARY_PATH="$PREFIX/lib:$PREFIX/lib64:${LD_LIBRARY_PATH:-}"
 MARKER="$PREFIX/.verified-sdl3"
 MARKER_VERSION=""
 MARKER_REV=""
-if [ -f "$MARKER" ]; then
+# R19-1: marker type safety — lstat before ANY read. A symlink, hardlink
+# (nlink>1), or non-regular file is BLOCKED with exit 1; --allow-clobber
+# does NOT override this (the unsafe marker must be removed by the owner
+# first). This check runs before any sed/read so a FIFO can never block.
+if [ -L "$MARKER" ]; then echo "BLOCKED: refusing symlink marker '$MARKER' (owner must remove it first)" >&2; exit 1; fi
+if [ -e "$MARKER" ]; then
+    if [ ! -f "$MARKER" ]; then echo "BLOCKED: refusing non-regular marker '$MARKER' (owner must remove it first)" >&2; exit 1; fi
+    if command -v stat >/dev/null 2>&1; then
+        _MARKER_NLINK="$(stat -c %h "$MARKER" 2>/dev/null || echo unknown)"
+        if [ "$_MARKER_NLINK" = "unknown" ]; then echo "BLOCKED: cannot stat marker '$MARKER'" >&2; exit 1; fi
+        if [ "$_MARKER_NLINK" != "1" ]; then echo "BLOCKED: refusing hardlinked marker '$MARKER' (nlink=$_MARKER_NLINK; owner must remove it first)" >&2; exit 1; fi
+    else
+        echo "BLOCKED: cannot verify marker link count (stat unavailable)" >&2; exit 1
+    fi
     MARKER_VERSION="$(sed -n 's/^version=//p' "$MARKER" | head -n 1)"
     MARKER_REV="$(sed -n 's/^rev=//p' "$MARKER" | head -n 1)"
 fi
@@ -224,6 +291,15 @@ elif [ "$_HAVE_SDL" = "1" ] || [ -f "$MARKER" ]; then
     fi
 fi
 if [ "$NEED_BUILD" = "1" ]; then
+    # R19-4: invalidate stale reuse qualification before ANY mutation
+    # (download/extract/build/install/marker-write) in this build run.
+    # R19-1 already BLOCKED symlink/hardlink/non-regular markers above, so
+    # only a verified regular file can reach here; remove it so a partial
+    # failure leaves no marker (next request must rebuild or BLOCK). The old
+    # version string stays in MARKER_VERSION/MARKER_REV for BLOCKED messages.
+    if [ -e "$MARKER" ] || [ -L "$MARKER" ]; then
+        rm -f "$MARKER" || { echo "BLOCKED: cannot invalidate stale marker $MARKER (version '${MARKER_VERSION:-none}')" >&2; exit 1; }
+    fi
     echo "fetching SDL3 $SDL_VERSION ..."
     timeout 900 curl -fsSL --connect-timeout 15 --max-time 850 -o "SDL3-$SDL_VERSION.tar.gz" \
       "https://github.com/libsdl-org/SDL/releases/download/release-$SDL_VERSION/SDL3-$SDL_VERSION.tar.gz" \
@@ -246,41 +322,23 @@ ACTUAL_SDL_VERSION="$(pkg-config --modversion sdl3 2>/dev/null)" \
 [ "$ACTUAL_SDL_VERSION" = "$SDL_VERSION" ] \
   || { echo "BLOCKED: SDL3 version mismatch (pkg-config reports '$ACTUAL_SDL_VERSION', requested '$SDL_VERSION'); refusing READY" >&2; exit 1; }
 if [ "$NEED_BUILD" = "0" ]; then
-    # R18-3 reuse: re-confirm prefix consistency post-verify and never
-    # rewrite the marker (marker rewrite happens only after a verified
-    # build in the same run, so a stale/empty rev can never self-heal).
-    _REUSE_PC="$(pkg-config --path sdl3 2>/dev/null || true)"
-    _REUSE_LIBDIR="$(pkg-config --variable=libdir sdl3 2>/dev/null || true)"
-    _REUSE_PC_CHECKED=0
-    _REUSE_LIBDIR_CHECKED=0
-    if [ -n "${_REUSE_PC:-}" ]; then
-        _REUSE_PC_CHECKED=1
-        if ! _prefix_is_under "$_REUSE_PC" "$_CANON_PREFIX"; then
-            echo "BLOCKED: resolved sdl3.pc '$_REUSE_PC' is outside PREFIX $PREFIX; pass --allow-clobber to rebuild" >&2
-            exit 1
-        fi
-    fi
-    if [ -n "${_REUSE_LIBDIR:-}" ]; then
-        _REUSE_LIBDIR_CHECKED=1
-        if ! _prefix_is_under "$_REUSE_LIBDIR" "$_CANON_PREFIX"; then
-            echo "BLOCKED: resolved sdl3 libdir '$_REUSE_LIBDIR' is outside PREFIX $PREFIX; pass --allow-clobber to rebuild" >&2
-            exit 1
-        fi
-    fi
-    if [ "$_REUSE_PC_CHECKED" = "0" ] && [ "$_REUSE_LIBDIR_CHECKED" = "0" ]; then
-        if [ ! -f "$PREFIX/lib/pkgconfig/sdl3.pc" ] && [ ! -f "$PREFIX/lib64/pkgconfig/sdl3.pc" ]; then
-            echo "BLOCKED: no sdl3.pc under PREFIX $PREFIX (resolved SDL3 is external); pass --allow-clobber to rebuild" >&2
-            exit 1
-        fi
-    fi
+    # R18-3/R19-2 reuse: shared post-verify and never rewrite the marker
+    # (marker rewrite happens only after a verified build in the same run,
+    # so a stale/empty rev can never self-heal).
+    _r19_verify_resolved_sdl3 || exit 1
 else
     # R18-3 build path: the source tree must exist; never synthesize a
     # tarball rev into the marker when it is absent (fail closed instead).
-    # A rebuild failure exits here, keeping any stale marker untouched.
+    # R19-2: shared post-verify runs after install and before the marker
+    # write, so an install that created no local pc (external same-version
+    # pc adopted) fails closed with no marker and no READY.
+    # R19-4: the stale marker was already invalidated on build entry, so a
+    # failure here leaves no marker for the next request to reuse.
     if [ ! -d "SDL3-$SDL_VERSION" ]; then
         echo "BLOCKED: SDL3 source directory 'SDL3-$SDL_VERSION' absent after fetch; refusing to synthesize rev" >&2
         exit 1
     fi
+    _r19_verify_resolved_sdl3 || exit 1
     ACTUAL_SDL_REV=""
     if command -v git >/dev/null 2>&1; then
         ACTUAL_SDL_REV="$(git -C "SDL3-$SDL_VERSION" rev-parse HEAD 2>/dev/null || true)"
@@ -292,10 +350,19 @@ else
         echo "BLOCKED: SDL3 rev mismatch (got '$ACTUAL_SDL_REV', want canonical '$CANONICAL_SDL_REV'); refusing READY" >&2
         exit 1
     fi
+    # R19-1: publish via a securely-created exclusive temp regular file
+    # (mktemp in PREFIX, verified -f and ! -L) + atomic mv onto the marker
+    # path. Plain mv renames over a symlink itself (never follows it), and
+    # clobber does NOT override the type rejection above: an unsafe marker
+    # must be removed by the owner first. Publish failure exits nonzero
+    # with no READY.
+    _MARKER_TMP="$(mktemp "$PREFIX/.verified-sdl3.tmp.XXXXXX")" || { echo "BLOCKED: cannot create marker temp file in $PREFIX" >&2; exit 1; }
+    if [ ! -f "$_MARKER_TMP" ] || [ -L "$_MARKER_TMP" ]; then echo "BLOCKED: marker temp file is not a regular file '$_MARKER_TMP'" >&2; rm -f "$_MARKER_TMP"; exit 1; fi
     {
         echo "version=$ACTUAL_SDL_VERSION"
         echo "rev=$ACTUAL_SDL_REV"
-    } > "$MARKER" || { echo "BLOCKED: cannot write marker $MARKER" >&2; exit 1; }
+    } > "$_MARKER_TMP" || { echo "BLOCKED: cannot write marker temp file $_MARKER_TMP" >&2; rm -f "$_MARKER_TMP"; exit 1; }
+    mv -- "$_MARKER_TMP" "$MARKER" || { echo "BLOCKED: cannot publish marker $MARKER" >&2; rm -f "$_MARKER_TMP"; exit 1; }
 fi
 echo "NOTE-NON-CANONICAL: tarball + headless-flags user-space fetch into \$PREFIX; canonical git-clone procedure lives in docs/emulator-geargrafx.md (pin release-$CANONICAL_SDL_VERSION rev $CANONICAL_SDL_REV)."
 if [ "$SDL_VERSION" != "$CANONICAL_SDL_VERSION" ]; then

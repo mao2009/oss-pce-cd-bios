@@ -79,7 +79,13 @@ system by design.
   prefix only when its `$PREFIX/.verified-sdl3` marker matches the requested
   `SDL_VERSION` (a mismatch fails closed unless `--allow-clobber` is passed),
   and its `DESKTOP-DEPS-READY` line always prints the pkg-config-verified
-  actual version.
+  actual version. Marker reads reject symlink/hardlink/non-regular files
+  before any read (`--allow-clobber` never overrides; the owner must remove
+  an unsafe marker), publishing uses an exclusive temp file plus atomic
+  rename, the reuse and post-install checks share one verifier (unverifiable
+  installs fail closed), ancestors are walked before `mkdir`, and a build
+  run invalidates the stale marker first so a partial failure cannot be
+  reused.
 - `doctor.sh` probes `pkg-config sdl3`/`gl` modules, a trivial `-lGL` link in
   an isolated tempdir, and an SDL3 compile probe when SDL3 is visible. All
   are INFO-only: a headless host without SDL3 still passes the doctor when

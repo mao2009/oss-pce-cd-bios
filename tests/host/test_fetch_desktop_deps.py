@@ -1,4 +1,4 @@
-"""Hermetic host tests for scripts/fetch-desktop-deps-userspace.sh (R18 Track A + Wave-8 P1).
+"""Hermetic host tests for scripts/fetch-desktop-deps-userspace.sh (R18 Track A + Wave-8 P1 + R19).
 
 Every case isolates HOME/PREFIX in fresh temp dirs and shadows curl, tar,
 cmake, pkg-config, gcc and g++ with fakes on PATH, so no test performs a
@@ -6,7 +6,9 @@ real network fetch or system mutation. The one real requirement is bash plus
 coreutils/timeout from the host PATH (appended after the fake bin).
 
 Covered contract (R17-4 plus R18-1 physical-path root refusal and R18-3
-strict marker/prefix consistency, plus Wave-8 P1 fail-fast hardening):
+strict marker/prefix consistency, plus Wave-8 P1 fail-fast hardening,
+plus R19 marker safety / shared post-verify / pre-mkdir ancestor walk /
+reuse invalidation):
 - fail-fast PREFIX handling (absolute-only, traversal /../ /./ refusal,
   leading-// collapse + trailing-slash loop-strip, symlink refusal,
   mkdir/cd/pwd plus physical==logical-canonical pwd -P check, whitespace-safe
@@ -17,13 +19,17 @@ strict marker/prefix consistency, plus Wave-8 P1 fail-fast hardening):
   refused before use; GNU tar strips leading / by default, no -P flag),
 - pin/provenance truthfulness (READY prints the pkg-config-verified actual
   version; mismatches fail closed and never print READY),
-- pin/provenance truthfulness (READY prints the pkg-config-verified actual
-  version; mismatches fail closed and never print READY),
-- marker-gated reuse (strict rev non-empty AND canonical-or-tarball
-  sentinel; mismatch fails by default and rebuilds only with
-  --allow-clobber; resolved pc/libdir must live under PREFIX; reuse never
-  rewrites the marker; source-dir-absent never synthesizes a rev),
-- cmake configure failure stops the run (stale marker kept, no READY).
+- marker safety (R19-1: symlink/hardlink/non-regular markers BLOCK exit 1
+  before any read, clobber never overrides; secure mktemp + atomic mv
+  publish; reuse never rewrites the marker),
+- shared post-verify (R19-2: reuse and post-install share one verifier;
+  verification-impossible fails closed; install without a local pc never
+  adopts an external same-version pc),
+- pre-mkdir ancestor walk (R19-3: symlink/non-dir ancestors BLOCK before
+  any mkdir; outside targets gain no child dir),
+- reuse invalidation (R19-4: build entry removes the stale regular marker
+  first; partial failure leaves no marker so the next request BLOCKs),
+- cmake configure failure stops the run (stale marker invalidated, no READY).
 """
 import os
 import shutil
@@ -84,6 +90,7 @@ for a in "$@"; do
   prev="$a"
 done
 if [ "${1:-}" = "--install" ]; then
+  if [ "${MOCK_INSTALL_NO_PC:-0}" = "1" ]; then echo "mock cmake: install ok, no local pc" >> "${FAKE_LOG_DIR:-/tmp}/cmake.log"; exit 0; fi
   ver="${SDL_VERSION:-3.2.28}"
   mkdir -p "${PREFIX}/lib/pkgconfig"
   printf 'prefix=%s\\nexec_prefix=${prefix}\\nlibdir=${prefix}/lib\\nincludedir=${prefix}/include\\nName: sdl3\\nDescription: mock SDL3\\nVersion: %s\\n' "$PREFIX" "$ver" > "${PREFIX}/lib/pkgconfig/sdl3.pc"
@@ -496,7 +503,10 @@ class FetchDesktopDepsCase(unittest.TestCase):
         self.assertFalse(Path(prefix, ".verified-sdl3").exists(),
                          "absent source dir must never synthesize a marker")
 
-    def test_rebuild_failure_keeps_stale_marker(self):
+    def test_rebuild_failure_invalidates_marker_no_reuse(self):
+        # R19-4: build entry removes the stale regular marker first, so a
+        # partial failure leaves no marker (history is only the logged old
+        # version string, not a file the next request can reuse).
         prefix = str(self.work / "prefix-rebuild-fail")
         Path(prefix).mkdir(parents=True)
         _write_pc_file(prefix, OLD_VERSION)
@@ -508,8 +518,14 @@ class FetchDesktopDepsCase(unittest.TestCase):
             extra_env={"MOCK_CMAKE_FAIL": "1"})
         self.assertNotEqual(proc.returncode, 0)
         self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
-        self.assertEqual(Path(prefix, ".verified-sdl3").read_text(), stale,
-                         "rebuild failure must keep the stale marker")
+        self.assertFalse(Path(prefix, ".verified-sdl3").exists(),
+                         "partial failure must leave no marker to reuse")
+        self.assertIn(OLD_VERSION, proc.stdout + proc.stderr,
+                      "old version history must be logged, not kept as a file")
+        proc2, _b2, _a2 = self._run(
+            prefix, extra_env={"SDL_VERSION": OLD_VERSION})
+        self.assertNotEqual(proc2.returncode, 0)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc2.stdout)
 
     def test_wave8_traversal_sdl_version_blocked_before_download(self):
         prefix = str(self.work / "prefix-ver-traversal")
@@ -551,6 +567,7 @@ class FetchDesktopDepsCase(unittest.TestCase):
         real.mkdir()
         (self.work / "parent-link").symlink_to(real)
         prefix = str(self.work / "parent-link" / "child-prefix")
+        outside_before = sorted(p.name for p in real.iterdir())
         proc, before, after = self._run(prefix)
         self.assertEqual(proc.returncode, 1)
         self.assertIn("BLOCKED", proc.stderr)
@@ -560,6 +577,9 @@ class FetchDesktopDepsCase(unittest.TestCase):
         self.assertFalse(self._log_exists("tar.log"))
         self.assertFalse(self._log_exists("cmake.log"))
         self.assertEqual(before, after, "caller CWD must be unpolluted")
+        self.assertEqual(sorted(p.name for p in real.iterdir()),
+                         outside_before,
+                         "pre-mkdir walk must not create a child inside the symlink target")
 
     def test_wave8_dotdot_component_prefix_refused(self):
         base = self.work / "prefix-a"
@@ -659,6 +679,109 @@ class FetchDesktopDepsCase(unittest.TestCase):
         self.assertFalse(self._log_exists("curl.log"))
         self.assertEqual(before, after, "caller CWD must be unpolluted")
 
+    def test_r19_symlink_marker_blocked_even_with_clobber(self):
+        prefix = str(self.work / "prefix-sym-marker")
+        Path(prefix).mkdir(parents=True)
+        _write_pc_file(prefix, CANONICAL_VERSION)
+        real = self.work / "real-marker"
+        real.write_text("version=%s\nrev=tarball:release-%s\n"
+                        % (CANONICAL_VERSION, CANONICAL_VERSION))
+        (Path(prefix) / ".verified-sdl3").symlink_to(real)
+        proc, before, after = self._run(prefix)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("BLOCKED", proc.stderr)
+        self.assertIn("symlink", proc.stderr)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertFalse(self._log_exists("curl.log"),
+                         "symlink marker must BLOCK before any download")
+        proc2, _b2, _a2 = self._run(prefix, args=("--allow-clobber",))
+        self.assertEqual(proc2.returncode, 1)
+        self.assertIn("BLOCKED", proc2.stderr)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc2.stdout)
+        self.assertTrue((Path(prefix) / ".verified-sdl3").is_symlink(),
+                        "clobber must not resolve an unsafe marker")
+
+    def test_r19_hardlink_marker_blocked(self):
+        prefix = str(self.work / "prefix-hard-marker")
+        Path(prefix).mkdir(parents=True)
+        _write_pc_file(prefix, CANONICAL_VERSION)
+        marker = Path(prefix, ".verified-sdl3")
+        marker.write_text("version=%s\nrev=tarball:release-%s\n"
+                          % (CANONICAL_VERSION, CANONICAL_VERSION))
+        alias_path = self.work / "alias-marker"
+        try:
+            alias_path.hardlink_to(marker)
+        except OSError as exc:
+            self.skipTest("hardlinks unsupported here: %s" % exc)
+        proc, _before, _after = self._run(prefix)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("BLOCKED", proc.stderr)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertFalse(self._log_exists("curl.log"))
+
+    def test_r19_nonregular_marker_blocked(self):
+        prefix = str(self.work / "prefix-dir-marker")
+        Path(prefix).mkdir(parents=True)
+        _write_pc_file(prefix, CANONICAL_VERSION)
+        (Path(prefix) / ".verified-sdl3").mkdir()
+        proc, _before, _after = self._run(prefix)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("BLOCKED", proc.stderr)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertFalse(self._log_exists("curl.log"),
+                         "directory marker must BLOCK before any download")
+
+    def test_r19_install_without_local_pc_blocked(self):
+        # R19-2: a mock install that succeeds but creates no local pc must
+        # not adopt an external same-version pc (fail closed, no marker).
+        outer = self.work / "outer-no-local"
+        outer.mkdir()
+        (outer / "sdl3.pc").write_text(
+            "prefix=/opt/outer\nexec_prefix=${prefix}\nlibdir=/opt/outer/lib\n"
+            "Name: sdl3\nDescription: outer SDL3\nVersion: %s\n"
+            % CANONICAL_VERSION)
+        prefix = str(self.work / "prefix-no-local-pc")
+        proc, _before, _after = self._run(
+            prefix, outer_pc_dir=outer, args=("--allow-clobber",),
+            extra_env={"MOCK_INSTALL_NO_PC": "1"})
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertIn("BLOCKED", proc.stderr)
+        self.assertFalse(Path(prefix, ".verified-sdl3").exists(),
+                         "unverifiable install must write no marker")
+
+    def test_r19_partial_failure_next_request_blocked(self):
+        # R19-4 two-invocation: seed A+marker, clobber-B with a partial
+        # install failure, then request A must BLOCK (never READY).
+        prefix = str(self.work / "prefix-two-inv")
+        Path(prefix).mkdir(parents=True)
+        _write_pc_file(prefix, OLD_VERSION)
+        Path(prefix, ".verified-sdl3").write_text(
+            "version=%s\nrev=tarball:release-%s\n" % (OLD_VERSION, OLD_VERSION))
+        proc1, _b1, _a1 = self._run(
+            prefix, args=("--allow-clobber",),
+            extra_env={"MOCK_CMAKE_FAIL": "1"})
+        self.assertNotEqual(proc1.returncode, 0)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc1.stdout)
+        self.assertFalse(Path(prefix, ".verified-sdl3").exists())
+        proc2, _b2, _a2 = self._run(
+            prefix, extra_env={"SDL_VERSION": OLD_VERSION})
+        self.assertNotEqual(proc2.returncode, 0)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc2.stdout)
+        self.assertIn("BLOCKED", proc2.stderr)
+
+    def test_r19_file_ancestor_blocked_before_mkdir(self):
+        blocker = self.work / "file-ancestor"
+        blocker.write_text("not a dir")
+        prefix = str(blocker / "child-prefix")
+        proc, before, after = self._run(prefix)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("BLOCKED", proc.stderr)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertFalse(self._log_exists("curl.log"))
+        self.assertEqual(before, after, "caller CWD must be unpolluted")
+        self.assertFalse(Path(prefix).exists())
+
     def test_script_has_wave8_p1_guards(self):
         text = SCRIPT.read_text()
         self.assertIn("^[0-9]+", text)
@@ -672,6 +795,16 @@ class FetchDesktopDepsCase(unittest.TestCase):
         self.assertIn('cmake-$CMAKE_VERSION.tar.gz" ]', text)
         self.assertIn("strips leading /", text)
         self.assertNotIn("tar -P", text)
+
+    def test_script_has_r19_guards(self):
+        text = SCRIPT.read_text()
+        self.assertIn("stat -c %h", text)
+        self.assertIn("mktemp", text)
+        self.assertIn('mv -- "$_MARKER_TMP" "$MARKER"', text)
+        self.assertIn("_r19_verify_resolved_sdl3", text)
+        self.assertIn("refusing symlink ancestor", text)
+        self.assertIn("refusing symlink marker", text)
+        self.assertIn("owner must remove it first", text)
 
     def test_script_has_failfast_pin_and_prefix_guards(self):
         text = SCRIPT.read_text()
