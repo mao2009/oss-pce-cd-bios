@@ -85,8 +85,9 @@ experimental_selection_prefix:
 ; ---- Experimental slot $33 entry (Issue #61; G5 real-CPU pathfinder) ----
 ; Real EX_DSPOFF processing for the EXPERIMENTAL image only (DEV ONLY, NOT a
 ; compatible System Card BIOS, NOT the reference ABI, release_eligible=false).
-; The normal DEV ROM keeps its nonreturning $33 stub: OVERRIDES ends at $E7FB
-; with 5 bytes of slack below the $E800 probe overlay, so no
+; The normal DEV ROM keeps its nonreturning $33 stub: OVERRIDES must stay
+; below the $E800 probe overlay (live end/slack: dev.map Segment list and
+; tests/host/test_dev_capacity_floor.py, not this comment), so no
 ; src/overrides/slot_33.s exists. This entry lives in the BOOT region (link
 ; offsets >= 0x1000, outside the builder's first-4KiB identity window) and
 ; tools/build_experimental_bios_boot.py redirects the experimental $E099 table
