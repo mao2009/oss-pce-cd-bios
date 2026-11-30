@@ -26,7 +26,6 @@
 .setcpu "huc6280"
 .segment "OVERRIDES"
 .export api_slot_43
-.export div16_shared_epilogue
 api_slot_43:
     php
     cld                  ; binary SBC regardless of the caller's D
@@ -106,10 +105,6 @@ api_slot_43:
     ora #$02
     sta $2107,x
 @nz:
-; Shared epilogue with MA_DIV16S (slot $42): identical stack layout at this point
-; (remainder low/high, count, flags already counted below the quotient and saved P),
-; so slot $42 ends with `jmp div16_shared_epilogue`. JMP touches no flags or stack.
-div16_shared_epilogue:
     pla                  ; discard remainder low, remainder high, count, flags
     pla
     pla

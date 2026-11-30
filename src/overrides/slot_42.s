@@ -23,7 +23,6 @@
 .setcpu "huc6280"
 .segment "OVERRIDES"
 .export api_slot_42
-.import div16_shared_epilogue
 api_slot_42:
     php
     cld
@@ -168,5 +167,12 @@ api_slot_42:
     ora #$02
     sta $2107,x
 @nz:
-    jmp div16_shared_epilogue ; shared 9-byte tail lives in slot $43 (identical stack layout;
-                              ; JMP touches no flags or stack, so the contract is unchanged)
+    pla                  ; discard remainder low, remainder high, count, flags
+    pla
+    pla
+    pla
+    pla                  ; quotient high
+    tax
+    pla                  ; quotient low
+    plp
+    rts
