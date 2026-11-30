@@ -260,14 +260,19 @@ def merge_identity_ok(checkout_sha, event_head_sha, event_base_sha,
     * the checkout is a commit object (`git cat-file -t`);
     * it has EXACTLY two parents with the event head as the SECOND
       parent (GitHub base-then-head merge order, verified);
-    * the event base is an ANCESTOR of the checkout
-      (`git merge-base --is-ancestor`).
+    * the event base is an ANCESTOR of the FIRST parent
+      (`git merge-base --is-ancestor event_base parents[0]`).
 
-    The base side binds via ancestry -- NOT exact first-parent
-    equality -- because the event base payload lags live main while
-    the merge uses the live base: requiring parents[0] == event_base
-    would deadlock the skip forever on any PR opened before the base
-    moved. Any unreadable object, non-commit object, non-merge commit,
+    The base side binds to parents[0] -- NOT to the merge commit as
+    a whole and NOT via exact first-parent equality. Binding to the
+    merge commit would accept an event base reachable only through
+    the second (head-side) parent while the first parent is unrelated
+    (R7). Exact parents[0] equality would deadlock the skip forever
+    because the event base payload lags live main while the merge
+    uses the live base. Ancestor-of-first-parent accepts genuine
+    lag (base still in the first parent's history) and rejects
+    second-parent-only ancestry. Any unreadable object, non-commit
+    object, non-merge commit,
     octopus (3+ parents), single-parent commit, order swap, degenerate
     query (`head == base`), malformed SHA, missing git, or git failure
     returns False (fail-closed: RUN, never skip). Never raises.
@@ -294,7 +299,7 @@ def merge_identity_ok(checkout_sha, event_head_sha, event_base_sha,
             return False
         ancestor_proc = subprocess.run(
             ["git", "merge-base", "--is-ancestor", event_base_sha,
-             checkout_sha],
+             parents[0]],
             capture_output=True, text=True, timeout=60, cwd=repo)
     except (OSError, ValueError, subprocess.SubprocessError):
         return False

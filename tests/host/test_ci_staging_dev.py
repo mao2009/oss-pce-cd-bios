@@ -1933,6 +1933,63 @@ class R6MergeBindingTests(unittest.TestCase):
                                         repo=str(tmp_path)))
 
 
+class R7MergeBindingTests(unittest.TestCase):
+    """Issue #910, R7-1: ancestry binds to the FIRST parent."""
+
+    def _repo(self, tmp):
+        def git(*args):
+            proc = subprocess.run(
+                ["git", "-c", "user.email=t@t", "-c",
+                 "user.name=t", "-C", str(tmp)] + list(args),
+                capture_output=True, text=True, timeout=60)
+            self.assertEqual(proc.returncode, 0, (args, proc.stderr))
+            return proc.stdout.strip()
+        git("init", "-q")
+        git("checkout", "-q", "-b", "main")
+        (tmp / "f.txt").write_text("base\n", encoding="utf-8")
+        git("add", "f.txt")
+        git("commit", "-qm", "base")
+        base = git("rev-parse", "HEAD")
+        git("checkout", "-q", "-b", "feature", base)
+        (tmp / "g.txt").write_text("head\n", encoding="utf-8")
+        git("add", "g.txt")
+        git("commit", "-qm", "head")
+        head = git("rev-parse", "HEAD")
+        git("checkout", "-q", "--orphan", "alien")
+        (tmp / "a.txt").write_text("alien\n", encoding="utf-8")
+        git("add", "a.txt")
+        git("commit", "-qm", "alien")
+        unrelated = git("rev-parse", "HEAD")
+        # Sanity: the orphan root shares no history with base either way.
+        self.assertNotEqual(
+            subprocess.run(
+                ["git", "-C", str(tmp), "merge-base", "--is-ancestor",
+                 base, unrelated], capture_output=True,
+                timeout=60).returncode, 0)
+        self.assertNotEqual(
+            subprocess.run(
+                ["git", "-C", str(tmp), "merge-base", "--is-ancestor",
+                 unrelated, base], capture_output=True,
+                timeout=60).returncode, 0)
+        git("checkout", "-q", "-b", "evil", unrelated)
+        git("merge", "-q", "--no-ff", "--allow-unrelated-histories",
+            head, "-m", "evil")
+        evil_merge = git("rev-parse", "HEAD")
+        return base, head, unrelated, evil_merge
+
+    def test_second_parent_only_ancestry_refused(self):
+        # R7-1: the event base is reachable through the SECOND parent
+        # (head side) only; the first parent is unrelated. The old
+        # whole-merge ancestry check accepted this; binding to
+        # parents[0] refuses it (fail-closed: RUN, never skip).
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            base, head, unrelated, evil = self._repo(tmp_path)
+            self.assertFalse(
+                floor.merge_identity_ok(evil, head, base,
+                                        repo=str(tmp_path)))
+
+
 class ValidateOnlyStrictTests(unittest.TestCase):
     """Issue #909, R3: --validate-only strictly resolves before any prep.
 
