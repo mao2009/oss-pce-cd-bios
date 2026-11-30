@@ -71,7 +71,7 @@ host 408件＋合成real-core 12/12 PASSは機構契約の検証であり、旧r
   - 前回（wave1-2・Gen1）との通算合算は行わない（producer混在のため。比較はper-cycle値の一致に留める）
 - 記録率: cap64の設計通り per-cycle 64/total（20M 64/702、80M 64/2758、160M 64/5499、320M 64/10982、640M 64/21947）。Gen2のTABLE/非TABLE全区間内訳は集計範囲（terminal除外）のCONDITIONAL_ZERO（§1参照）。drain-fix測定として扱わない
 - 実行budget単位: エミュレーション step 数（命令単発 stepping）。80M約112秒・
-  320M約456秒・640M約922秒の線形（約34.3転送/Mstep）。スピン率は全予算で一定
+  320M約456秒・640M約922秒。総転送数は実行予算に概ね比例（平均約34.3件/Mstep）。転送率の一致は定常スピン・同一経路の証明ではなく、window外の経路・周期変化は未確定（定常スピンは仮説として残し、確定事実としない）
 - 最大並列度: 3（媒体並列。独立実行dir・独立ログ・独立エミュレータ。負荷約4.3/12Tで安定）
 - 予算上限拡張の検証（上限のみが対象）: 旧上限（200M）で320M要求を拒否（exit 2即時）→新上限（2G。Gen2相当）で実行可能（exit 0・budget）。証明対象は予算上限拡張のみであり、終端集計の正しさは証明しない。上限は依然有界（2G、timeout が operative bound）
 - 最終命令edgeの検証（上限検証とは独立）: 旧loop-top producerはbudget最終着地を集計しない。#905のexactly-once drainによる修正は、実producer境界テスト（tests/integration/test_producer_boundary_realcore.py の BudgetFinalTableTests: test_single_jsr_final_counted・test_slot80_final_counted_post_cap・test_budget1_final_counted_flow_model、および BudgetFinalNonTableTests）で RED（旧producer: 最終転送未計数）→GREEN（修正producer: exactly-once計数）を実証。旧ゼロ件数の遡及確定は禁ずる（R2-1）。Gen1/Gen2の旧観測をGen3の検証によって遡及確定してはならない
@@ -113,7 +113,7 @@ host 408件＋合成real-core 12/12 PASSは機構契約の検証であり、旧r
 - 媒体ごと再現性: 高（記録detailの骨格同一。20M×複数・80M・160M・320M・640Mの先頭window、
   cold/warm の順序・件数・分布一致。全区間集計の一致はGen2行のTABLE/nontable合計（集計範囲・terminal除外）の範囲）
 - cold/warm差: step +1・一部entryレジスタのみ。順序・分布に差なし
-- 共通起動経路: 3媒体共通の非TABLE boot prefix（約34.3転送/Mstepの定常スピン。判定範囲内のTABLE・PHASE・HITの検出なし）。後続内容・タイトル因果は UNKNOWN
+- 共通起動経路: 記録先頭windowの範囲で3媒体共通の非TABLE boot prefix（先頭64件の順序・分布一致のみ確定。総転送数702〜21947/cycleは分類不明分込みの総数であり、非TABLE総数でも共通経路の長さでもない）。総転送数は予算に概ね比例するが、全区間の同一経路・定常スピンの確定ではない（仮説）。判定範囲内のTABLE・PHASE・HITの検出なし（記録＋集計範囲。CD進展・タイトル因果の証明ではない）。後続内容・タイトル因果は UNKNOWN
 - 媒体固有: TABLE検出は640Mまでなし（UNKNOWN）。非TABLE転送の媒体固有差異の不存在は主張しない
 - タイトルまでに使われるAPI: 記録＋Gen2集計範囲（terminal除外）でTABLE検出がないため特定なし（UNKNOWN）
 - ゲーム開始後に使われるAPI: 未観測（UNKNOWN）
@@ -125,7 +125,7 @@ host 408件＋合成real-core 12/12 PASSは機構契約の検証であり、旧r
 
 - 一致条件の限界: BIOS ROM が異なる（genuine syscard vs 互換 DEV/PUBLIC loader）。
   直接の ABI 差分ではなく経路差分類
-- 最初の分岐: 互換は TABLE 到達で停止、genuine は判定範囲内のTABLE到達の記録・集計なし（記録0/64。Gen2集計分は集計範囲限定CONDITIONAL_ZERO・terminal除外）・非TABLE転送のみで BUDGET
+- 最初の分岐: 互換は TABLE 到達で停止、genuine は判定範囲内のTABLE到達の記録・集計なし（記録0/64。Gen2集計分は集計範囲限定CONDITIONAL_ZERO・terminal除外）。記録＋集計範囲（terminal除外）内の非TABLE転送のみで BUDGET（範囲外・terminal着地の内訳はUNKNOWN）
 - 欠落・余分・順序・回数・復帰差: 記録・集計の範囲でTABLE列が得られないため比較不能（UNKNOWN）。
   互換 TABLE 列は genuine 記録空列に対する EXTRA_EVENT（差分類のみ）
 - スタブ停止位置: genuine 側に stub halt なし

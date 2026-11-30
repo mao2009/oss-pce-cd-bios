@@ -69,8 +69,7 @@ Geargrafx観測は実機動作の証明ではない。`release_eligible=false`�
 
 - 媒体ごと再現性: 高（20M×3の骨格同一、cold/warmの順序・件数・分布一致。レジスタ一部 volatility を除く）
 - cold/warm差: step +1・一部 entry レジスタのみ。順序・分布に差なし
-- 共通起動経路: 3媒体共通の非TABLE boot prefix（702/cycle＠20M、2758/cycle＠80Mの存在のみ確定。
-  後続内容・タイトル因果は UNKNOWN）
+- 共通起動経路: 記録先頭64件の範囲で3媒体共通の非TABLE boot prefix（先頭64件の順序・分布一致のみ確定。702/cycle＠20M・2758/cycle＠80Mは分類不明分込みの総転送であり、非TABLE総数でも共通経路の長さでもない。後続内容・タイトル因果は UNKNOWN）
 - 媒体固有: 記録された先頭windowの範囲で媒体固有のTABLE分岐の検出なし。非TABLE転送の媒体固有差異の不存在は主張しない（UNKNOWN。後続 window 未観測・drop部分未観測のため固有なしと断定しない）
 - タイトルまでに使われるAPI: TABLE 0件のため特定なし（UNKNOWN）
 - ゲーム開始後に使われるAPI: 未観測（UNKNOWN）
@@ -84,10 +83,10 @@ Geargrafx観測は実機動作の証明ではない。`release_eligible=false`�
 - 一致条件の限界: 媒体は同一3件・固定コア・cold/warm・予算・観測方式（commercial）が一致するが、
   BIOS ROM が異なる（genuine syscard vs 互換 DEV/PUBLIC loader）。直接の ABI 差分ではなく経路差分類とする
 - 最初の分岐: 互換 baseline は TABLE 到達（A `$1E→$1D`、B `$02`、C `$1E→$4A`）で停止分類
-  `API_ENTRY_CONFIRMED`／`STUB_HALT`。genuine は記録先頭windowのテーブルイベント列が空（EMPTY）のため比較器入力なし、非TABLE転送のみで BUDGET
+  `API_ENTRY_CONFIRMED`／`STUB_HALT`。genuine は記録先頭windowのテーブルイベント列が空（EMPTY）のため比較器入力なし、記録内の非TABLE転送のみで BUDGET（drop分のTABLE内訳はUNKNOWN）
 - 欠落API: genuine 側に記録window内の TABLE 呼出しの記録がないため、互換の `$02/$1D/$1E/$4A` に対応する genuine 呼出しは本 watch で未観測
 - 余分: 互換 TABLE 列は genuine 記録空列に対する EXTRA_EVENT（比較器の差分類。ABI の過剰・不足の証明ではない）
-- 順序・回数・復帰差: 記録・集計の範囲でTABLE列が得られないため比較不能（UNKNOWN）。非TABLEの回数は上記通り
+- 順序・回数・復帰差: 記録・集計の範囲でTABLE列が得られないため比較不能（UNKNOWN）。記録された先頭window内の非TABLE回数は上記の通り（drop部分のTABLE内訳はUNKNOWN）
 - スタブ停止位置: genuine 側に stub halt なし（ダミー labels のため halt 確認自体が対象外）
 - 次に実装すべき候補: 本観測は既存順位（`$4A`→`$1D`→`$02`）を変更しない。真正の TABLE 使用が未観測のため、
   契約調査（#84・#39・#11）の前提は維持し、実装着手条件は充足されない
