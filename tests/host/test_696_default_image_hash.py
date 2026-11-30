@@ -8,6 +8,10 @@ below, so a silent change to the default build fails closed.
 
 Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
 - origin commit: 0f7a3257c4ee20c67400cc287438d225248d19e1 (origin/main, 2026-11-18)
+  for the original pin; re-based at clean HEAD 5c00198
+  (agent/w12-d-api-shrink, Wave-6 diet-D triage) for the current pin.
+  Test-constant edits after 5c00198 do not affect ROM bytes, so the
+  re-based value below is stable across the pin commit itself.
 - procedure: `make setup`, then `python3 tools/build_rom.py --mode debug`,
   then `build_ipl_loader_bios(original, out, sel=0x0109, mode="debug",
   variant="main", defines=())` with no extra defines (the default DEV build).
@@ -15,9 +19,16 @@ Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
   tests/integration/geargrafx_ipl_loader.py (no commercial media, no BIOS bytes).
 - pinned cc65 revision 71746c829e77f74c2b601a7d16821170c2610df3
   (tools/dependencies.json); the builder refuses any other toolchain.
-- observed value: b70aa19e922cd111666a8aac08990eaf7605f3ae56bdfe86dd9b7abaabae0c53
+- observed value (original pin): b70aa19e922cd111666a8aac08990eaf7605f3ae56bdfe86dd9b7abaabae0c53
   (reproduced by repeated rebuilds from the clean checkout, including fresh
   temporary directories; deterministic).
+- re-based value (Wave-6 diet-D: slot_44 trial-select fold, DEV ROM -4B;
+  byte-diff evidence: APITABLE entries for slots $45/$46/$4F, the 12B->8B
+  trial site, and 4 link-shift fixups only — no other delta):
+  f0ba7648e60b92542a1ef4e18f12917b1a5b309f6f84b7c3167b00736e435a91
+  (rebuilt at clean HEAD 5c00198 with the pinned cc65 71746c8 toolchain;
+  independent rebuild cross-checked against test-reported actuals;
+  deterministic).
 
 Scope notes:
 - The pinned value covers the full 256 KiB image, i.e. the DEV API table plus
@@ -52,7 +63,7 @@ MODE = "debug"
 VARIANT = "main"
 
 EXPECTED_DEFAULT_SHA256 = (
-    "b70aa19e922cd111666a8aac08990eaf7605f3ae56bdfe86dd9b7abaabae0c53"
+    "f0ba7648e60b92542a1ef4e18f12917b1a5b309f6f84b7c3167b00736e435a91"
 )
 
 REBASELINE_HINT = (
