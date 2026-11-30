@@ -262,6 +262,22 @@ def check_dev_rom_counts():
         raise ValueError("site/llms.txt: implemented-slot description does not match the ledger")
     if f"{stubs} other slots are nonreturning stubs" not in llms:
         raise ValueError(f"site/llms.txt: stub count does not match the ledger ({stubs})")
+    for page, source in (("site/index.html", english), ("site/ja/index.html", japanese)):
+        doc = Page()
+        doc.feed(source)
+        doc.close()
+        if len(doc.jsonld) != 1:
+            raise ValueError(f"{page}: exactly one JSON-LD document required")
+        graph = doc.jsonld[0].get("@graph", [])
+        code = next((item for item in graph if isinstance(item, dict) and item.get("@type") == "SoftwareSourceCode"), None)
+        if code is None:
+            raise ValueError(f"{page}: SoftwareSourceCode JSON-LD node missing")
+        description = code.get("description", "")
+        for name in implemented:
+            if name not in description:
+                raise ValueError(f"{page}: JSON-LD description missing the implemented API {name}")
+    if "Nine installed DEV routines" in english or "are not nine " in english:
+        raise ValueError("site/index.html: stale Nine routine wording")
 
 
 def main():
@@ -277,6 +293,19 @@ def main():
     for rule in ("@media (max-width:", "prefers-reduced-motion", ":focus-visible", ".share-panel", ".share-link"):
         if rule not in css:
             raise ValueError("missing responsive/accessibility CSS: " + rule)
+    english_html = (SITE / "index.html").read_text(encoding="utf-8")
+    japanese_html = (SITE / "ja" / "index.html").read_text(encoding="utf-8")
+    for page, source in (("site/index.html", english_html), ("site/ja/index.html", japanese_html)):
+        if 'class="terminal-inline" role="region"' not in source or 'tabindex="0"' not in source:
+            raise ValueError(f"{page}: terminal-inline keyboard region missing")
+    if ".terminal-inline:focus-visible" not in css:
+        raise ValueError("missing terminal-inline focus style")
+    if ".hero { padding: 7.5rem 0 5.7rem; position: relative; }" not in css:
+        raise ValueError("hero focus-clip fix missing (overflow must not clip focus)")
+    if "min-height: 44px" not in css or ".site-nav a" not in css:
+        raise ValueError("missing nav 44px touch-target CSS")
+    if css.count("scroll-padding-top") < 2:
+        raise ValueError("missing mobile scroll-padding override")
     ElementTree.parse(SITE / "assets" / "mark.svg")
     print("PASS Pages: 2 languages, canonical/hreflang, JSON-LD, XML sitemap, AI summary, links, sections and CSS")
 

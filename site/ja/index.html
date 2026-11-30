@@ -42,7 +42,7 @@
       "url": "https://github.com/mao2009/oss-pce-cd-bios",
       "codeRepository": "https://github.com/mao2009/oss-pce-cd-bios",
       "license": "https://github.com/mao2009/oss-pce-cd-bios/blob/main/LICENSE",
-      "description": "Development-only open-source replacement for the PC Engine / TurboGrafx-CD Super System Card 3.0 BIOS. Eighteen DEV-only implemented slots in this revision (EX_GETVER, EX_JOYSNS, EX_JOYREP, EX_BGON, EX_SETWRT, EX_BINBCD, EX_BCDBIN, EX_RND, MA_MUL8U, MA_MUL8S, MA_MUL16U、MA_DIV16S、 MA_DIV16U, MA_SQRT, MA_SIN, MA_COS, MA_MUL16S; none approved or ABI-verified). 63 nonreturning stub slots in this revision. On main 5a8dc5a, 14 DEV-only slots and 67 nonreturning stubs (no EX_BGON); full ABI and commercial compatibility unverified.",      "programmingLanguage": "Assembly",
+      "description": "Development-only open-source replacement for the PC Engine / TurboGrafx-CD Super System Card 3.0 BIOS. Eighteen DEV-only implemented slots in this revision (EX_GETVER, EX_JOYSNS, EX_JOYREP, EX_SCRSIZ, EX_BGON, EX_SETWRT, EX_BINBCD, EX_BCDBIN, EX_RND, MA_MUL8U, MA_MUL8S, MA_MUL16U, MA_DIV16S, MA_DIV16U, MA_SQRT, MA_SIN, MA_COS, MA_MUL16S; none approved or ABI-verified). 63 nonreturning stub slots in this revision. On main 5a8dc5a, 14 DEV-only slots and 67 nonreturning stubs (no EX_BGON); full ABI and commercial compatibility unverified.",      "programmingLanguage": "Assembly",
       "keywords": [
         "PC Engine",
         "TurboGrafx-CD",
@@ -188,7 +188,7 @@
           <article class="path-card"><span class="path-category">Testing / Tooling</span><h3>テストの再現性を高める</h3><p>実コアの観測、境界・異常系テスト、実行環境の整備、証跡取得の改善を担当します。</p><a href="https://github.com/mao2009/oss-pce-cd-bios/issues/103">Issue #103（ツール）を見る ↗</a></article>
           <article class="path-card"><span class="path-category">Firmware / Systems</span><h3>次のCD APIに近づく</h3><p>まずCD_READの呼び出し規約を確かめ、根拠がそろった範囲から最小実装を目指します。</p><a href="https://github.com/mao2009/oss-pce-cd-bios/issues/148">Issue #148（CD_READ調査）を見る ↗</a></article>
         </div>
-        <div class="terminal-inline" aria-label="開発者向けクイックスタート">
+        <div class="terminal-inline" role="region" aria-label="開発者向けクイックスタート" tabindex="0">
           <p class="mono">/ quick start · Linux + pinned tools</p>
           <pre><code><span>$</span> git clone https://github.com/mao2009/oss-pce-cd-bios.git
 <span>$</span> cd oss-pce-cd-bios
