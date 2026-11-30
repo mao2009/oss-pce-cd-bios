@@ -174,6 +174,7 @@ class BmDeleteJudgeTest(unittest.TestCase):
                                      (b"\x01\x02FILE_A    ", b"nz")])
         self.assertEqual(bj.judge(img, b"\x00\x00FOO       ")[0], bj.OK)
         self.assertEqual(bj.judge(img, b"\x00\x00foo       ")[0], bj.OK)
+        # `.lower()` spells the second entry exactly (exact 12-byte match, not case-insensitivity).
         self.assertEqual(bj.judge(img, b"\x00\x00FOO       ".lower())[0], bj.OK)
         self.assertEqual(bj.judge(img, b"\x00\x00FILE_A    ")[0], bj.NOT_FOUND)
         self.assertEqual(bj.judge(img, b"\x01\x02FILE_A    ")[0], bj.OK)

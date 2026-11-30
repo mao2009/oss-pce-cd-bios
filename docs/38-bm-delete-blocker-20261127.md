@@ -15,8 +15,9 @@
 ## 1. Provenance re-review (no speculation)
 
 Fixed local copies (scratch only, uncommitted): Zeograd `pce_bios.html` 19170 bytes,
-SHA-256 `6966984b…fd2cab6f` (HTTP 200, 2026-11-27 fetch); Stum offsets page 24169 bytes,
-SHA-256 `81a4c1c1…e196121c0` (HTTP 200, 2026-11-27 fetch). Hash prefixes match the
+SHA-256 `6966984b…fd2cab6f` (HTTP 200, 2026-11-27 fetch; prefixes only, background not evidence —
+full values stay in uncommitted scratch); Stum offsets page 24169 bytes,
+SHA-256 `81a4c1c1…e196121c0` (HTTP 200, 2026-11-27 fetch; prefixes only, background not evidence). Hash prefixes match the
 `docs/g5-display-functional-selection.md` S1/S2 re-fetch of the same day.
 
 | Source | $1C finding | Disposition |
