@@ -29,36 +29,67 @@ ALLOWED_CONTRACT = {"UNKNOWN", "HYPOTHESIS"}
 ALLOWED_MAPPING = {"HYPOTHESIS", "UNKNOWN"}
 FORBIDDEN_STATUS = {"VERIFIED", "OBSERVED"}
 
-# R2-4: explicit allowlist for VERIFIED/OBSERVED mentions. The ledger doc
-# currently contains exactly these two disclaimer sentences; any other line
-# mentioning VERIFIED/OBSERVED is a positive status claim and must fail,
-# even if an unrelated negation (ない/含まない/未実装/...) coexists
-# elsewhere on the same line. This is plain substring matching, not NL
-# semantics: it does not judge Japanese meaning, it only accepts the
-# allowlisted disclaimer spellings.
+# R2-4/R3-2: explicit allowlist for VERIFIED/OBSERVED mentions. The ledger
+# doc currently contains exactly these two disclaimer sentences; any other
+# VERIFIED/OBSERVED occurrence on the same line is a positive status claim
+# and must fail, even if an allowlisted disclaimer (or an unrelated
+# negation) coexists elsewhere on that line. This is plain substring
+# matching, not NL semantics: it does not judge Japanese meaning, it only
+# removes the allowlisted disclaimer spellings and rejects a line whose
+# remainder still mentions VERIFIED/OBSERVED.
 ALLOWED_VERIFIED_PHRASES = (
     "VERIFIED の項目はない",
     "VERIFIED/OBSERVED を達成状態として含まない",
 )
 
 
+def _strip_md_decorations(text: str) -> str:
+    """Remove bold/code/strike markdown decorations for status search.
+
+    Plain character removal only (no NL semantics): lets `` `VERIFIED` ``,
+    ``**VERIFIED**`` and ``~~VERIFIED~~`` evasions still match the plain
+    ``VERIFIED``/``OBSERVED`` substring check.
+    """
+    return text.replace("`", "").replace("*", "").replace("~", "")
+
+
 def is_allowed_verified_line(line: str) -> bool:
-    """True iff a VERIFIED/OBSERVED line is an allowlisted disclaimer."""
-    return any(phrase in line for phrase in ALLOWED_VERIFIED_PHRASES)
+    """True iff a VERIFIED/OBSERVED line carries no affirmative claim.
+
+    R3-2 fail-closed fix: remove every allowlisted disclaimer occurrence
+    from the line, then reject the line if the remainder still mentions
+    VERIFIED/OBSERVED (after stripping `` `*~ `` decorations). A line that
+    pairs an affirmative claim with a genuine disclaimer on the same line
+    (e.g. ``CD_PLAY は VERIFIED である。VERIFIED の項目はない。``) is
+    therefore rejected. Plain substring matching only, no NL semantics.
+    """
+    remainder = line
+    for phrase in ALLOWED_VERIFIED_PHRASES:
+        remainder = remainder.replace(phrase, "")
+    normalized = _strip_md_decorations(remainder)
+    return ("VERIFIED" not in normalized) and ("OBSERVED" not in normalized)
 
 
 def line_has_status_cell_claim(line: str) -> bool:
     """True iff a markdown table cell claims VERIFIED/OBSERVED as status.
 
-    Structural check: split a '|' table row into cells and compare
-    stripped cell text. A disclaimer sentence is not a table row with a
-    status cell, so the two checks are complementary.
+    Structural check: split a '|' table row into cells, strip `` `*~ ``
+    markdown decorations from each cell, and reject a cell that still
+    contains VERIFIED/OBSERVED as a substring (so ``**VERIFIED**``,
+    ``` ``VERIFIED`` ```, or ``VERIFIED/OBSERVED`` cells are caught). A
+    disclaimer sentence is not a table row with a status cell, so the two
+    checks are complementary. Plain substring matching only.
     """
     stripped = line.strip()
     if not stripped.startswith("|"):
         return False
-    cells = [cell.strip() for cell in stripped.strip("|").split("|")]
-    return any(cell in FORBIDDEN_STATUS for cell in cells)
+    cells = [
+        _strip_md_decorations(cell.strip())
+        for cell in stripped.strip("|").split("|")
+    ]
+    return any(
+        ("VERIFIED" in cell) or ("OBSERVED" in cell) for cell in cells
+    )
 
 
 def load_cd_play():
@@ -124,10 +155,11 @@ class LedgerDocPinsTest(unittest.TestCase):
         lines = DOC.read_text(encoding="utf-8").splitlines()
         for line in lines:
             if "VERIFIED" in line or "OBSERVED" in line:
-                # Allowlist check: the line must contain one of the exact
-                # disclaimer phrases. An unrelated negation elsewhere on
-                # the same line does NOT excuse the mention (R2-4 false
-                # negative). No NL semantics are claimed.
+                # Allowlist check: after removing every allowlisted
+                # disclaimer occurrence, the remainder must not mention
+                # VERIFIED/OBSERVED. An affirmative claim sharing a line
+                # with a genuine disclaimer is still rejected (R3-2
+                # fail-closed). No NL semantics are claimed.
                 self.assertTrue(
                     is_allowed_verified_line(line),
                     f"positive VERIFIED/OBSERVED claim forbidden: {line!r}",
@@ -173,6 +205,44 @@ class LedgerDocPinsTest(unittest.TestCase):
         ):
             self.assertTrue(is_allowed_verified_line(good))
             self.assertFalse(line_has_status_cell_claim(good))
+
+    def test_affirmative_with_disclaimer_same_line_is_rejected(self):
+        # R3-2 RED: the previous `any(phrase in line)` allowlist passed a
+        # line that pairs an affirmative VERIFIED/OBSERVED claim with a
+        # genuine disclaimer on the same line. The remainder check must
+        # reject each of these, while the bare disclaimers still pass.
+        # Plain substring matching only, no NL semantics.
+        bad_lines = [
+            "CD_PLAY は VERIFIED である。VERIFIED の項目はない。",
+            "CD_PLAY は OBSERVED である。VERIFIED の項目はない。",
+            "CD_PLAY は **VERIFIED** である。VERIFIED の項目はない。",
+            "CD_PLAY は `OBSERVED` である。VERIFIED/OBSERVED を達成状態として含まない。",
+        ]
+        for bad in bad_lines:
+            # Document the false negative: the old substring allowlist
+            # accepted every line carrying a genuine disclaimer phrase.
+            self.assertTrue(
+                any(phrase in bad for phrase in ALLOWED_VERIFIED_PHRASES),
+                f"RED fixture must trigger the old false negative: {bad!r}",
+            )
+            self.assertFalse(
+                is_allowed_verified_line(bad),
+                f"affirmative claim with disclaimer must be rejected: {bad!r}",
+            )
+        # Bold/code-markdown evasions in table status cells are caught.
+        for bad_cell in (
+            "| foo | **VERIFIED** | 備考 |",
+            "| foo | `OBSERVED` | 備考 |",
+            "| foo | VERIFIED/OBSERVED | 備考 |",
+        ):
+            self.assertTrue(
+                line_has_status_cell_claim(bad_cell),
+                f"markdown status-cell evasion must be caught: {bad_cell!r}",
+            )
+            self.assertFalse(
+                is_allowed_verified_line(bad_cell),
+                f"markdown status-cell claim must be rejected: {bad_cell!r}",
+            )
 
     def test_doc_keeps_evidence_vocabulary(self):
         text = DOC.read_text(encoding="utf-8")
