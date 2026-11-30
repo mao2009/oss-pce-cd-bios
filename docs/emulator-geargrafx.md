@@ -11,12 +11,20 @@ firmware; all builds take place in the external tool cache.
 
 ## Build the standard automated-test core
 
+Step 0 (use the same value for every command):
+
+```sh
+export TOOLS_DIR=/tmp/my-pce-development-tools
+```
+
 ```sh
 make setup
 # Or prepare only Geargrafx:
 bash scripts/setup-geargrafx.sh
 make integration
 ```
+
+`scripts/setup-geargrafx.sh` passes `TOOLS_DIR`/`JOBS` through to `tools/setup.py` (same defaults, outside-repo validation, and `JOBS` 1-64 range as `make setup`); set them in the environment before running it. See [building](building.md) for persistent cache details.
 
 The official `platforms/libretro/Makefile` builds
 `geargrafx_libretro.so` using GCC/G++, Make and bundled codec dependencies;
@@ -48,12 +56,13 @@ sudo apt-get install build-essential cmake git pkg-config \
   libdbus-1-dev libudev-dev libxtst-dev
 ```
 
-Use a fixed SDL3 release rather than the README's mutable latest-release lookup:
+Use a fixed SDL3 release rather than the README's mutable latest-release lookup. Step 0 still applies (`export TOOLS_DIR=...` above); `TOOLS_DIR`/`JOBS` passthrough is the same as the standard core flow:
 
 ```sh
 git clone --branch release-3.2.28 --depth 1 https://github.com/libsdl-org/SDL.git /tmp/pce-sdl3
 git -C /tmp/pce-sdl3 rev-parse HEAD
-# Expected: 7f3ae3d57459e59943a4ecfefc8f6277ec6bf540
+# Reference (informational, not a local PASS claim): 7f3ae3d57459e59943a4ecfefc8f6277ec6bf540
+# If the checked-out hash differs, treat desktop/MCP as BLOCKED/NOT_RUN; do not report PASS.
 test "$(git -C /tmp/pce-sdl3 rev-parse HEAD)" = 7f3ae3d57459e59943a4ecfefc8f6277ec6bf540
 cmake -S /tmp/pce-sdl3 -B /tmp/pce-sdl3/build \
   -DCMAKE_INSTALL_PREFIX=/tmp/pce-sdl3-install -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
