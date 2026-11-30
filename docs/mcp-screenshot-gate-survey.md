@@ -142,6 +142,19 @@ compatibility, and release stay independent.
   libraries on your system` (macros.cmake:382). No download/install beyond
   $PREFIX was attempted; no sudo. Desktop live validation therefore stays
   BLOCKED_ENV with two stacked causes (SDL3 dev files; X11/Wayland system libs).
+- R2 hardening (PR #924 review, this branch, synthetic-only): PNG structural
+  validation (signature/IHDR-dims/chunk-CRC/IEND, stdlib only; no new deps),
+  overall-deadline guarantee (timeout=min(per_step, remaining) per RPC, final
+  recheck before PASS, invalid_timeout on NaN/Inf/0/negative, separate finite
+  cleanup timeout with evidence cleanup_timeout), synthetic-only media gate
+  (fixture allowlist before any rom read/hash/load_media: tests/fixtures/,
+  build/, or explicit --fixture-root tmpdir; protected rom//syscard names
+  rejected by name without reading; symlinks resolved + re-checked; outputs
+  with O_CREAT|O_EXCL|O_NOFOLLOW), and slot quarantine on unconfirmed exit
+  (lock retained + slot_quarantined recovery evidence; foreign PIDs never
+  touched). Fake-server evidence: tests/host/test_mcp_screenshot.py 41/41
+  PASS (tmpdir dummies + symlinks only; no ./rom/ or genuine media touched)
+  with tests/host/test_mcp_checkpoint.py 17/17 still PASS (58/58 total).
 - PR #924 body correction (for the parent to apply): replace the claim "No
   `get_screenshot` run exists in any record" with "A past live pinned
   synthetic `get_screenshot`+`controller_button` PASS is recorded in merged

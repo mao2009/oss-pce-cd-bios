@@ -1,5 +1,6 @@
 """SYNTHETIC tests of tools/mcp_screenshot.py with a fake MCP stdio server.
-Nothing here runs Geargrafx; a PASS here is NOT real-core evidence."""
+Nothing here runs Geargrafx; a PASS here is NOT real-core evidence.
+All fixtures are tmpdir dummies (+ symlinks); no ./rom/ or genuine media is touched."""
 import base64
 import contextlib
 import io
@@ -7,12 +8,14 @@ import json
 import os
 from pathlib import Path
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
 import textwrap
 import time
 import unittest
+import zlib
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
@@ -23,10 +26,34 @@ POSIX_FAKE = unittest.skipIf(os.name == "nt", "fake MCP server is a POSIX sheban
 
 TINY_PNG_B64 = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGA"
                 "hKmMIQAAAABJRU5ErkJggg==")
+TINY_PNG = base64.b64decode(TINY_PNG_B64)
+
+
+def make_png(width, height):
+    """Minimal structurally valid PNG (IHDR + one IDAT + IEND), stdlib only."""
+    assert 0 < width <= 8192 and 0 < height <= 8192
+    ihdr_data = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    ihdr = struct.pack(">I", 13) + b"IHDR" + ihdr_data
+    ihdr += struct.pack(">I", zlib.crc32(b"IHDR" + ihdr_data) & 0xFFFFFFFF)
+    row = b"\x00" + b"\x00" * (width * 3)
+    idat_data = zlib.compress(row * height)
+    idat = struct.pack(">I", len(idat_data)) + b"IDAT" + idat_data
+    idat += struct.pack(">I", zlib.crc32(b"IDAT" + idat_data) & 0xFFFFFFFF)
+    iend = struct.pack(">I", 0) + b"IEND" + struct.pack(">I", zlib.crc32(b"IEND") & 0xFFFFFFFF)
+    return b"\x89PNG\r\n\x1a\n" + ihdr + idat + iend
+
+
+LARGE_PNG = make_png(32, 32)
+LARGE_PNG_B64 = base64.b64encode(LARGE_PNG).decode()
+TRUNCATED_B64 = base64.b64encode(TINY_PNG[:20]).decode()
+NON_IMAGE_B64 = base64.b64encode(b"abc").decode()
+BAD_CRC_RAW = bytearray(TINY_PNG)
+BAD_CRC_RAW[40] ^= 0xFF
+BAD_CRC_B64 = base64.b64encode(bytes(BAD_CRC_RAW)).decode()
 
 FAKE = textwrap.dedent('''\
     #!/usr/bin/env python3
-    import base64, json, os, sys, time
+    import base64, json, os, struct, sys, time, zlib
     mode = os.environ.get("FAKE_MODE", "good")
     if os.environ.get("FAKE_PIDFILE"): open(os.environ["FAKE_PIDFILE"], "w").write(str(os.getpid()))
     SCHEMAS = {
@@ -41,15 +68,36 @@ FAKE = textwrap.dedent('''\
     if mode == "missing_tool": names.remove("get_screenshot")
     if mode == "schema": SCHEMAS["controller_button"] = {"type": "object", "properties": {}}
     PNG = "%s"
+    LARGE = "%s"
+    TRUNC = "%s"
+    NONIMG = "%s"
+    BADCRC = "%s"
     def txt(o): return {"content": [{"type": "text", "text": json.dumps(o)}]}
+    def big_png():
+        w, h = 32, 32
+        ihdr_data = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+        ihdr = struct.pack(">I", 13) + b"IHDR" + ihdr_data
+        ihdr += struct.pack(">I", zlib.crc32(b"IHDR" + ihdr_data) & 0xFFFFFFFF)
+        row = b"\\x00" + b"\\x00" * (w * 3)
+        idat_data = zlib.compress(row * h)
+        idat = struct.pack(">I", len(idat_data)) + b"IDAT" + idat_data
+        idat += struct.pack(">I", zlib.crc32(b"IDAT" + idat_data) & 0xFFFFFFFF)
+        iend = struct.pack(">I", 0) + b"IEND" + struct.pack(">I", zlib.crc32(b"IEND") & 0xFFFFFFFF)
+        return base64.b64encode(b"\\x89PNG\\r\\n\\x1a\\n" + ihdr + idat + iend).decode()
     def shot():
         if mode == "bad_image": return txt({"data": "!!!not-base64!!!"})
         if mode == "empty_image": return txt({"data": ""})
         if mode == "no_field": return txt({"note": "no image here"})
+        if mode == "non_image": return txt({"data": NONIMG})
+        if mode == "truncated": return txt({"data": TRUNC})
+        if mode == "bad_crc": return txt({"data": BADCRC})
+        if mode == "bad_data_url": return txt({"screenshot": "data:image/png;base64," + NONIMG})
+        if mode == "int_garbage": return txt({"bytes": [137, 80, 78, 71]})
+        if mode == "large_png": return txt({"image": big_png()})
         if mode == "big_image":
             return txt({"data": base64.b64encode(b"\\x00" * ((4 << 20) + 16)).decode()})
         if mode == "data_url": return txt({"screenshot": "data:image/png;base64," + PNG})
-        if mode == "int_list": return txt({"bytes": [137, 80, 78, 71]})
+        if mode == "int_list": return txt({"bytes": list(base64.b64decode(PNG))})
         return txt({"image": PNG})
     for line in sys.stdin:
         r = json.loads(line)
@@ -57,6 +105,7 @@ FAKE = textwrap.dedent('''\
         m, p = r["method"], r.get("params", {})
         if mode == "hang" and m == "tools/list": time.sleep(60)
         if mode == "slow": time.sleep(0.4)
+        if mode == "slow_shot" and m == "tools/call" and p.get("name") == "get_screenshot": time.sleep(2.0)
         if mode == "oversize" and m == "tools/list":
             sys.stdout.write("x" * ((8 << 20) + 1024)); sys.stdout.flush(); time.sleep(60)
         if mode == "flood" and m == "tools/list":
@@ -84,7 +133,7 @@ FAKE = textwrap.dedent('''\
                 res = {"isError": True, "content": []}
             if n == "get_screenshot": res = shot()
         print(json.dumps({"jsonrpc": "2.0", "id": r["id"], "result": res}), flush=True)
-''' % TINY_PNG_B64)
+''' % (TINY_PNG_B64, LARGE_PNG_B64, TRUNCATED_B64, NON_IMAGE_B64, BAD_CRC_B64))
 
 
 class McpScreenshot(unittest.TestCase):
@@ -101,6 +150,7 @@ class McpScreenshot(unittest.TestCase):
     def run_mode(self, mode, **kw):
         os.environ["FAKE_MODE"] = mode
         self.addCleanup(os.environ.pop, "FAKE_MODE", None)
+        kw.setdefault("fixture_root", str(self.dir))
         return s.run_session(self.bin, self.rom, **kw)
 
     @POSIX_FAKE
@@ -111,11 +161,12 @@ class McpScreenshot(unittest.TestCase):
         self.assertEqual(len(ev["screenshots"]), 4)  # 2 schedule steps x cold/warm
         self.assertTrue(all(e["bytes"] > 0 for e in ev["screenshots"]))
         self.assertTrue(ev["process_terminated"])
+        self.assertFalse(ev.get("cleanup_timeout", False))
         self.assertNotIn("file", ev["screenshots"][0])  # discarded unless a shot dir is given
 
     @POSIX_FAKE
     def test_alternate_image_encodings_accepted(self):
-        for mode in ("data_url", "int_list"):
+        for mode in ("data_url", "int_list", "large_png"):
             with self.subTest(mode):
                 self.assertEqual(self.run_mode(mode)[:2], ("PASS", "ok"))
 
@@ -140,12 +191,14 @@ class McpScreenshot(unittest.TestCase):
                          ("FAIL", "output_dir_must_be_absolute"))
 
     def test_missing_binary_is_blocked_not_pass(self):
-        self.assertEqual(s.run_session(self.dir / "nope", self.rom)[:2],
+        self.assertEqual(s.run_session(self.dir / "nope", self.rom,
+                                       fixture_root=str(self.dir))[:2],
                          ("BLOCKED", "geargrafx_standalone_missing"))
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(s.main(["--binary", str(self.dir / "nope"),
-                                     "--rom", str(self.rom)]), 3)
+                                     "--rom", str(self.rom),
+                                     "--fixture-root", str(self.dir)]), 3)
         self.assertEqual(out.getvalue(), "BLOCKED: geargrafx_standalone_missing\n")
 
     @POSIX_FAKE
@@ -162,9 +215,35 @@ class McpScreenshot(unittest.TestCase):
     @POSIX_FAKE
     def test_invalid_image_rejected(self):
         for mode, why in (("bad_image", "invalid_screenshot"), ("empty_image", "invalid_screenshot"),
-                          ("no_field", "invalid_screenshot")):
+                          ("no_field", "invalid_screenshot"), ("non_image", "invalid_screenshot"),
+                          ("truncated", "invalid_screenshot"), ("bad_crc", "invalid_screenshot"),
+                          ("bad_data_url", "invalid_screenshot"),
+                          ("int_garbage", "invalid_screenshot")):
             with self.subTest(mode):
                 self.assertEqual(self.run_mode(mode)[:2], ("FAIL", why))
+
+    def test_parse_image_validates_png_structure(self):
+        # 1x1 fixture PNG and a larger generated PNG are accepted ...
+        self.assertTrue(s.parse_image({"image": TINY_PNG_B64}).startswith(b"\x89PNG"))
+        large_b64 = base64.b64encode(LARGE_PNG).decode()
+        self.assertTrue(s.parse_image({"image": large_b64}).startswith(b"\x89PNG"))
+        self.assertEqual(s.parse_image({"bytes": list(TINY_PNG)}), TINY_PNG)
+        # ... while non-images, truncated headers, bad CRCs, and int-list garbage are not.
+        self.assertIsNone(s.parse_image({"data": NON_IMAGE_B64}))
+        self.assertIsNone(s.parse_image({"data": TRUNCATED_B64}))
+        self.assertIsNone(s.parse_image({"data": BAD_CRC_B64}))
+        self.assertIsNone(s.parse_image({"bytes": [137, 80, 78, 71]}))
+        self.assertIsNone(s.parse_image({"bytes": [1, 999]}))
+        absurd = bytearray(TINY_PNG)
+        absurd[16:20] = struct.pack(">I", 9000)  # absurd IHDR width
+        # CRC recomputed so only the dimension bound rejects it
+        ihdr_crc = zlib.crc32(b"IHDR" + bytes(absurd[16:29])) & 0xFFFFFFFF
+        absurd[29:33] = struct.pack(">I", ihdr_crc)
+        self.assertIsNone(s.parse_image({"image": base64.b64encode(bytes(absurd)).decode()}))
+        self.assertIsNone(s.parse_image({}))
+        self.assertIsNone(s.parse_image({"data": "!!!"}))
+        self.assertIsNone(s.parse_image({"data": ""}))
+        self.assertIsNone(s.parse_image({"screenshot": "data:image/png;base64"}))
 
     @POSIX_FAKE
     def test_oversize_image_rejected_bounded(self):
@@ -203,13 +282,37 @@ class McpScreenshot(unittest.TestCase):
         status, reason, ev = self.run_mode("hang", per_step=0.3)
         self.assertEqual((status, reason), ("TIMEOUT", "tools/list_timeout"))
         self.assertTrue(ev["process_terminated"])
+        self.assertFalse(ev.get("cleanup_timeout", False))
         self.assertNotAlive(int(pidfile.read_text()))
 
     @POSIX_FAKE
     def test_overall_deadline_fails_even_when_requests_progress(self):
         status, reason, ev = self.run_mode("slow", per_step=5, overall=0.5)
-        self.assertEqual((status, reason), ("TIMEOUT", "overall_timeout"))
+        self.assertEqual(status, "TIMEOUT")  # overall_timeout or a budgeted per-RPC timeout
+        self.assertTrue(reason.endswith("_timeout"))
         self.assertTrue(ev["process_terminated"])
+
+    @POSIX_FAKE
+    def test_initialize_expiry_is_overall_timeout(self):
+        status, reason, ev = self.run_mode("good", per_step=5, overall=1e-9)
+        self.assertEqual((status, reason), ("TIMEOUT", "overall_timeout"))
+
+    @POSIX_FAKE
+    def test_final_screenshot_crossing_deadline_is_not_pass(self):
+        status, reason, ev = self.run_mode("slow_shot", per_step=5, overall=1)
+        self.assertEqual(status, "TIMEOUT")  # overall_timeout or a budgeted tools/call timeout
+        self.assertTrue(reason.endswith("_timeout"))
+        self.assertNotEqual((status, reason), ("PASS", "ok"))
+
+    def test_invalid_timeouts_rejected(self):
+        import math
+        for ps, ov in ((float("nan"), 60.0), (5.0, float("nan")), (float("inf"), 60.0),
+                       (5.0, float("inf")), (0.0, 60.0), (5.0, 0.0),
+                       (-1.0, 60.0), (5.0, -2.0)):
+            with self.subTest(per_step=ps, overall=ov):
+                self.assertEqual(s.run_session(self.bin, self.rom, per_step=ps, overall=ov,
+                                               fixture_root=str(self.dir))[:2],
+                                 ("FAIL", "invalid_timeout"))
 
     @POSIX_FAKE
     def test_unexpected_eof_vs_child_exit_failure(self):
@@ -222,6 +325,7 @@ class McpScreenshot(unittest.TestCase):
         status, reason, ev = self.run_mode("good", slot_dir=str(state), owner="w1")
         self.assertEqual((status, reason), ("PASS", "ok"))
         self.assertTrue(ev.get("slot_released"))
+        self.assertNotIn("slot_quarantined", ev)
         self.assertEqual(list(state.glob("slot-*.lock")), [])
         held = slots.acquire(str(state), "w2")  # releasable again: the run released it
         slots.release(str(state), held["slot"], "w2")
@@ -234,6 +338,40 @@ class McpScreenshot(unittest.TestCase):
         self.addCleanup(lambda: [slots.release(str(state), h["slot"], h["owner"]) for h in held])
         self.assertEqual(self.run_mode("good", slot_dir=str(state), owner="w1")[:2],
                          ("BLOCKED", "slot_unavailable"))
+
+    @POSIX_FAKE
+    def test_unconfirmed_exit_quarantines_slot(self):
+        state = self.dir / "slots"
+        with mock.patch.object(s.base.Client, "close", return_value=False):
+            status, reason, ev = self.run_mode("good", slot_dir=str(state), owner="qw")
+        self.assertEqual((status, reason), ("FAIL", "process_not_terminated"))
+        self.assertTrue(ev.get("slot_quarantined"))
+        self.assertFalse(ev.get("slot_released", True))
+        self.assertEqual(ev.get("slot_owner"), "qw")
+        self.assertTrue(ev.get("slot_path"))
+        # Lock file is left in place for recovery; the pool slot is NOT released.
+        self.assertTrue(Path(ev["slot_path"]).exists())
+        self.assertEqual(len(list(state.glob("slot-*.lock"))), 1)
+
+    @POSIX_FAKE
+    def test_spawn_failure_after_acquire_releases_slot(self):
+        state = self.dir / "slots"
+        bad = self.dir / "bad"
+        bad.write_text("not an executable format")
+        bad.chmod(0o755)
+        status, reason, ev = s.run_session(bad, self.rom, slot_dir=str(state), owner="w9",
+                                           fixture_root=str(self.dir))
+        self.assertEqual((status, reason), ("FAIL", "protocol_error"))
+        self.assertTrue(ev.get("slot_released"))
+        self.assertNotIn("slot_quarantined", ev)
+        self.assertEqual(list(state.glob("slot-*.lock")), [])
+
+    def test_slot_owner_mismatch_rejected(self):
+        state = self.dir / "slots"
+        held = slots.acquire(str(state), "owner-a")
+        self.addCleanup(lambda: slots.release(str(state), held["slot"], "owner-a"))
+        with self.assertRaises(slots.SlotError):
+            slots.release(str(state), held["slot"], "owner-b")
 
     @POSIX_FAKE
     def test_profile_isolation_and_foreign_process_untouched(self):
@@ -256,22 +394,87 @@ class McpScreenshot(unittest.TestCase):
         bad = self.dir / "bad"
         bad.write_text("not an executable format")
         bad.chmod(0o755)
-        self.assertEqual(s.run_session(bad, self.rom)[:2], ("FAIL", "protocol_error"))
+        self.assertEqual(s.run_session(bad, self.rom, fixture_root=str(self.dir))[:2],
+                         ("FAIL", "protocol_error"))
 
     def test_oversize_schedule_rejected_finite(self):
         big = [{"button": "run", "action": "press"}] * (s.MAX_SCHEDULE_STEPS + 1)
-        self.assertEqual(s.run_session(self.bin, self.rom, schedule=big)[:2],
+        self.assertEqual(s.run_session(self.bin, self.rom, schedule=big,
+                                       fixture_root=str(self.dir))[:2],
                          ("FAIL", "invalid_schedule"))
 
-    def test_parse_image_boundaries(self):
-        self.assertIsNone(s.parse_image({}))
-        self.assertIsNone(s.parse_image({"data": "!!!"}))
-        self.assertIsNone(s.parse_image({"data": ""}))
-        self.assertIsNone(s.parse_image({"screenshot": "data:image/png;base64"}))
-        raw = s.parse_image({"image": TINY_PNG_B64})
-        self.assertTrue(raw.startswith(b"\x89PNG"))
-        self.assertEqual(s.parse_image({"bytes": [137, 80]}), b"\x89P")
-        self.assertIsNone(s.parse_image({"bytes": [1, 999]}))
+    def test_rom_outside_allowlist_rejected_without_read(self):
+        outside = self.dir / "outside.pce"
+        outside.write_bytes(b"\0" * 64)
+        status, reason, _ = s.run_session(self.bin, outside)  # no fixture_root: tmpdir not allowlisted
+        self.assertEqual((status, reason), ("FAIL", "rom_not_allowlisted"))
+
+    def test_protected_rom_dir_rejected_by_name(self):
+        proot = self.dir / "allow"
+        proot.mkdir()
+        romdir = proot / "rom"
+        romdir.mkdir()
+        evil = romdir / "evil.pce"
+        evil.write_bytes(b"\0" * 64)
+        status, reason, _ = s.run_session(self.bin, evil, fixture_root=str(proot))
+        self.assertEqual((status, reason), ("FAIL", "protected_media_path"))
+
+    def test_protected_syscard_name_rejected_by_name(self):
+        proot = self.dir / "allow2"
+        proot.mkdir()
+        evil = proot / "my-syscard3.pce"
+        evil.write_bytes(b"\0" * 64)
+        status, reason, _ = s.run_session(self.bin, evil, fixture_root=str(proot))
+        self.assertEqual((status, reason), ("FAIL", "protected_media_path"))
+
+    def test_symlink_escape_rejected(self):
+        proot = self.dir / "allow3"
+        proot.mkdir()
+        outside = self.dir / "secret-outside.pce"
+        outside.write_bytes(b"\0" * 64)
+        link = proot / "link.pce"
+        link.symlink_to(outside)
+        status, reason, _ = s.run_session(self.bin, link, fixture_root=str(proot))
+        self.assertEqual(status, "FAIL")
+        self.assertIn(reason, ("rom_not_allowlisted", "protected_media_path"))
+
+    def test_path_traversal_rejected(self):
+        proot = self.dir / "allow4"
+        proot.mkdir()
+        (proot / "ok.pce").write_bytes(b"\0" * 64)
+        traversal = proot / ".." / "smoke.pce"  # resolves to self.dir/smoke.pce, outside proot
+        status, reason, _ = s.run_session(self.bin, traversal, fixture_root=str(proot))
+        self.assertEqual((status, reason), ("FAIL", "rom_not_allowlisted"))
+
+    @POSIX_FAKE
+    def test_preexisting_output_symlink_rejected(self):
+        shots = self.dir / "shotslink"
+        target = self.dir / "realshots"
+        target.mkdir()
+        shots.symlink_to(target)
+        self.assertEqual(self.run_mode("good", out_dir=str(shots))[:2],
+                         ("FAIL", "output_symlink_rejected"))
+
+    @POSIX_FAKE
+    def test_preexisting_screenshot_symlink_not_followed(self):
+        shots = self.dir / "shots2"
+        shots.mkdir()
+        victim = self.dir / "victim.bin"
+        victim.write_bytes(b"victim")
+        (shots / "screenshot-cold-00.png").symlink_to(victim)
+        status, reason, _ = self.run_mode("good", out_dir=str(shots))
+        self.assertEqual(status, "FAIL")
+        self.assertIn(reason, ("shot_output_symlink", "shot_write_failed"))
+        self.assertEqual(victim.read_bytes(), b"victim")  # symlink target untouched
+
+    def test_evidence_output_inside_repo_rejected(self):
+        repo_out = Path(s.__file__).resolve().parents[1] / "tmp-evidence-should-not-exist.json"
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = s.main(["--binary", str(self.bin), "--rom", str(self.rom),
+                         "--fixture-root", str(self.dir), "--output", str(repo_out)])
+        self.assertEqual(rc, 1)
+        self.assertFalse(repo_out.exists())
 
     def assertNotAlive(self, pid):
         try:
@@ -293,18 +496,21 @@ class McpScreenshot(unittest.TestCase):
         os.environ["FAKE_MODE"] = "good"
         self.addCleanup(os.environ.pop, "FAKE_MODE", None)
         # The copy step duplicates the wrapper; argv flows to the exec target.
-        self.assertEqual(s.run_session(wrapper, self.rom, per_step=3)[:2], ("PASS", "ok"))
+        self.assertEqual(s.run_session(wrapper, self.rom, per_step=3,
+                                       fixture_root=str(self.dir))[:2], ("PASS", "ok"))
         argv = json.loads(argv_file.read_text())
         self.assertIn("--headless", argv)
         self.assertIn("--mcp-stdio", argv)
         self.assertIn("--portable", argv)
 
     def test_missing_rom_is_fail_not_traceback(self):
-        self.assertEqual(s.run_session(self.bin, self.dir / "nope.pce")[:2],
+        self.assertEqual(s.run_session(self.bin, self.dir / "nope.pce",
+                                       fixture_root=str(self.dir))[:2],
                          ("FAIL", "rom_unreadable"))
 
     def test_unwritable_shot_dir_is_fail(self):
-        self.assertEqual(s.run_session(self.bin, self.rom, out_dir="/proc/cant-write-here")[:2],
+        self.assertEqual(s.run_session(self.bin, self.rom, out_dir="/proc/cant-write-here",
+                                       fixture_root=str(self.dir))[:2],
                          ("FAIL", "shot_dir_unwritable"))
 
     @POSIX_FAKE
