@@ -12,8 +12,14 @@ local-only MCP screen-observation mechanism for standalone Geargrafx:
 #103's PC/MPR/RAM/trace checkpoint, #7's validation-gate epic, or any fused
 TABLE observation work. Screenshots never gate TABLE/fused observation.
 
-Relation to #924: #924 (`agent/wave11-mcp-screenshot-gate`, HEAD `a1b9ff1`)
-remains the single implementation PR for #915. This proposal doc is not an
+Relation to #924: #924 (`agent/wave11-mcp-screenshot-gate`, HEAD `3871523`,
+owner-updated 2026-12-01 with R19-1..R19-4) remains the single
+implementation PR for #915. HEAD-vs-live-target mapping: `3871523` is the
+current implementation HEAD (scripts-only R19 diff over `a1b9ff1`, pending
+scoped re-review / Required CI / live-currency statement); the live-verified
+record is earlier (Wave17 BUILD_OK + L01-L25 pinned-frontend synthetic matrix
+at/after `c4d2684`, Wave18/19 smoke reuse) and lives in #924's comments /
+#932, not in this PR. This proposal doc is not an
 implementation source and must not be ported wholesale into it. The
 independently reusable residue in this PR is the `docs/proposal/` convention
 (`README.md`) plus the scope/bounds test pin
@@ -95,6 +101,14 @@ not made here. This PR stays OPEN until the owner directs.
   Document missing schema/args as `schema_mismatch`.
 
 ## 5. Blockers (this proposal task, 2026-11-30; not the current live record)
+
+> Date scope: BLOCKED_ENV below describes only the frontend-absent proposal
+> task dated 2026-11-30. It is not the current live record: live evidence, if
+> any, lives in #924 (Wave17 BUILD_OK + L01-L25 matrix; Wave18/19
+> re-verification/smoke reuse) and #932, at earlier live-verified targets
+> (MCP behavior unchanged since `c4d2684`; scripts-only R19 diff at `3871523`
+> pending owner live-currency statement). See that PR's comments for the
+> HEAD-vs-live-verified-target mapping.
 
 - BLOCKED_ENV (frontend-absent in this proposal task): desktop/MCP build and
   runtime were BLOCKED/NOT_RUN here. `pkg-config --exists sdl3` exited
