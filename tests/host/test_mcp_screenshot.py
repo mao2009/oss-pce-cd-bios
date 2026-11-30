@@ -1291,6 +1291,15 @@ class McpScreenshot(unittest.TestCase):
             # No bare subprocess.run call sites remain; the only
             # subprocess.run text is inside the bounded helper (cmd variable).
             self.assertNotIn("subprocess.run([", src)
+        # R5-1 remainder: build_dev_boot_internal.py routes every ca65/ld65
+        # child through the shared build_rom._bounded_run helper (timeout=
+        # lives there); it must thread deadline= through and keep no bare
+        # subprocess.run call sites of its own.
+        src = (tools_dir / "build_dev_boot_internal.py").read_text(encoding="utf-8")
+        self.assertIn("_bounded_run", src)
+        self.assertIn("deadline=deadline", src)
+        self.assertNotIn("subprocess.run([", src)
+        self.assertIn("timeout=", (tools_dir / "build_rom.py").read_text(encoding="utf-8"))
 
     @POSIX_FAKE
     def test_r5_slow_regen_is_overall_timeout_no_spawn_no_evidence(self):

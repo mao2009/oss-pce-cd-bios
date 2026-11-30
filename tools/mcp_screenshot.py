@@ -657,11 +657,10 @@ def _regenerate_trusted_bytes(fixture_id, deadline=None):
                     syscard = build_syscard(base_out, "debug", deadline=deadline)
                     _raise_if_expired(deadline)
                     out = staging / "internal"
-                    # build_dev_boot_internal has no deadline seam (session
-                    # boundary); it is still bounded by the pre/post expiry
-                    # checks plus its build_rom stages above. Its own ca65/ld65
-                    # calls use finite defaults.
-                    result = build_dev_boot_internal(syscard, out, "debug").read_bytes()
+                    # R5-1: the dev-boot-internal build takes the session
+                    # deadline; every ca65/ld65 child runs via
+                    # build_rom._bounded_run against the remaining budget.
+                    result = build_dev_boot_internal(syscard, out, "debug", deadline=deadline).read_bytes()
                     _raise_if_expired(deadline)
                     return result
     except Fail:
