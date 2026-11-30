@@ -12,12 +12,39 @@ import io
 import json
 import functools
 import hashlib
+import math
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
+
+# R5-1: every generator subprocess runs with a finite timeout derived from the
+# session's remaining budget. Direct CLI use (deadline=None) still gets a
+# finite default; never an unbounded wait.
+_BOUNDED_DEFAULT_TIMEOUT = 30.0
+
+
+def _timeout_for(deadline):
+    """Remaining budget in seconds, or the finite default when deadline is None."""
+    if deadline is None:
+        return _BOUNDED_DEFAULT_TIMEOUT
+    try:
+        remaining = float(deadline) - time.monotonic()
+    except (TypeError, ValueError):
+        return _BOUNDED_DEFAULT_TIMEOUT
+    if not math.isfinite(remaining) or remaining <= 0:
+        raise subprocess.TimeoutExpired(cmd="pce-build-rom", timeout=max(0.0, remaining))
+    return remaining
+
+
+def _bounded_run(cmd, deadline=None, **kw):
+    """subprocess.run with timeout= always set from remaining budget (R5-1)."""
+    if "timeout" in kw:
+        raise ValueError("timeout is derived from deadline; pass deadline instead")
+    return subprocess.run(cmd, timeout=_timeout_for(deadline), **kw)
 
 if __package__:
     from .environment import ROOT, DEPENDENCIES, executable
@@ -91,7 +118,7 @@ API_IMPLEMENTATION = _API_IMPLEMENTATION
 
 
 
-def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT) -> list[Path]:
+def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, deadline=None) -> list[Path]:
     """Assemble the generated API table plus every src/overrides/slot_XX.s object.
 
     Shared by the diagnostics that re-link bank0, so their API table and override
@@ -108,7 +135,7 @@ def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT) -
     for src in [generated, *[chosen[i] for i in sorted(chosen)]]:
         obj = output / (src.stem + '.o')
         debug = mode == 'debug' or src in chosen.values()
-        subprocess.run([ca65, str(src), '-o', str(obj), *(['-g'] if debug else [])], check=True)
+        _bounded_run([ca65, str(src), '-o', str(obj), *(['-g'] if debug else [])], deadline=deadline, check=True)
         objects.append(obj)
     return objects
 
@@ -150,8 +177,10 @@ def parse_dbg(text: str) -> dict[str, list[dict[str, str]]]:
     return records
 
 
-@functools.lru_cache(maxsize=None)
-def decode(raw: bytes, address: int) -> tuple[int, str, str]:
+_DECODE_CACHE: dict[tuple[bytes, int], tuple[int, str, str]] = {}
+
+
+def decode(raw: bytes, address: int, deadline=None) -> tuple[int, str, str]:
     """First instruction of `raw` (linked at `address`) per cc65's own da65 HuC6280 table: (length, mnemonic, operand).
 
     Reusing da65 (same pinned cc65 revision as ca65) avoids a hand-written length table that could
@@ -161,14 +190,20 @@ def decode(raw: bytes, address: int) -> tuple[int, str, str]:
     line no longer matches) and split `sta a:$0002`. At the real address only a target inside the
     instruction's own span can split it, and that is rejected anyway.
     """
+    key = (bytes(raw), int(address))
+    hit = _DECODE_CACHE.get(key)
+    if hit is not None:
+        return hit
     with tempfile.TemporaryDirectory() as tmp:
         binary = Path(tmp) / 'code.bin'
         binary.write_bytes(raw)
-        text = subprocess.run([executable('da65'), '--cpu', 'huc6280', '--comments', '4', '--start-addr', str(address),
-                               str(binary)], capture_output=True, text=True, check=True).stdout
+        text = _bounded_run([executable('da65'), '--cpu', 'huc6280', '--comments', '4', '--start-addr', str(address),
+                               str(binary)], deadline=deadline, capture_output=True, text=True, check=True).stdout
     for m in map(DA65_LINE.match, text.splitlines()):
         if m:
-            return len(m[4].split()), m[1].lower(), m[2]
+            result = (len(m[4].split()), m[1].lower(), m[2])
+            _DECODE_CACHE[key] = result
+            return result
     raise ValueError('da65 produced no instruction')
 
 
@@ -193,7 +228,7 @@ def override_code(dbg: dict, slot: int) -> list[tuple[int, int]]:
     return sorted((address, size) for _, address, size in found)
 
 
-def verify_overrides(bank: bytes, overridden: set[int], dbg: dict) -> None:
+def verify_overrides(bank: bytes, overridden: set[int], dbg: dict, deadline=None) -> None:
     """STRUCTURAL checks of linked override code. Does NOT prove API behaviour or ABI.
 
     Each override must be linked from its own slot_XX.s into OVERRIDES, be entered through the table
@@ -226,7 +261,7 @@ def verify_overrides(bank: bytes, overridden: set[int], dbg: dict) -> None:
                 raise ValueError(f'Override ${slot:02X} code ${address:04X} outside bank0 body')
         for address, size in spans:
             raw = bytes(bank[address - FIRST_ENTRY:address - FIRST_ENTRY + size])
-            length, mnemonic, operand = decode(raw, address)
+            length, mnemonic, operand = decode(raw, address, deadline=deadline)
             # Debug info says where instructions are; the ROM bytes must decode to exactly that length.
             if mnemonic == '.byte':
                 raise ValueError(f'Override ${slot:02X} ${address:04X}: undefined opcode ${raw[0]:02X} '
@@ -247,7 +282,7 @@ def verify_overrides(bank: bytes, overridden: set[int], dbg: dict) -> None:
 
 
 def verify_bank(bank: bytes, overridden: set[int] | None = None, dbg: dict | None = None,
-                override_bodies: bool = True) -> None:
+                override_bodies: bool = True, deadline=None) -> None:
     """Validate the DEV layout of one bank. Never a System Card compatibility claim.
 
     `overridden` lists slots replaced by src/overrides/slot_XX.s. Their bodies are
@@ -300,19 +335,19 @@ def verify_bank(bank: bytes, overridden: set[int] | None = None, dbg: dict | Non
         raise ValueError('Reset diagnostic must SEI, LDX FF, BRA self')
     if overridden:  # stubs and table are sound; now the override bodies (structure only)
         if dbg is not None:
-            verify_overrides(bank, overridden, dbg)
+            verify_overrides(bank, overridden, dbg, deadline=deadline)
         elif override_bodies:
             raise ValueError('override code cannot be verified without ld65 debug info')
 
 
-def verify_dev_rom_layout(data: bytes, root: Path = ROOT) -> None:
+def verify_dev_rom_layout(data: bytes, root: Path = ROOT, deadline=None) -> None:
     """LAYOUT check only: 81-slot JMP table, non-override stub markers, vectors and padding.
 
     Makes NO claim about override code bytes: any same-length byte substitution inside an
     override passes. Never use alone to accept an untrusted ROM - call verify_dev_rom(),
     which adds an independent rebuild comparison.
     """
-    verify_image(data, set(overrides(root)), None, override_bodies=False)
+    verify_image(data, set(overrides(root)), None, override_bodies=False, deadline=deadline)
 
 
 def verify_dev_rom_structure(data: bytes, dbg: dict, root: Path = ROOT) -> None:
@@ -392,11 +427,11 @@ def verify_dev_rom(data: bytes, root: Path = ROOT, manifest: Path | None = None)
 
 
 def verify_image(data: bytes, overridden: set[int] | None = None, dbg: dict | None = None,
-                 override_bodies: bool = True) -> None:
+                 override_bodies: bool = True, deadline=None) -> None:
     """Validate this diagnostic layout only, never System Card compatibility."""
     if len(data) != IMAGE_BYTES:
         raise ValueError("DEV ROM must contain exactly 32 8 KiB banks without a header")
-    verify_bank(data[:BANK_BYTES], overridden, dbg, override_bodies)
+    verify_bank(data[:BANK_BYTES], overridden, dbg, override_bodies, deadline=deadline)
     if data[BANK_BYTES:] != b"\xff" * (IMAGE_BYTES - BANK_BYTES):
         raise ValueError("DEV ROM unused banks must be FF; bank ordering/padding mismatch")
 
@@ -408,8 +443,8 @@ def release_gate(overridden: set[int]) -> None:
     raise ReleaseBlocked("BLOCKED: override presence does not prove implementation; ROM/ABI/boot approval unavailable")
 
 
-def _git(root: Path, *args: str) -> str | None:
-    result = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+def _git(root: Path, *args: str, deadline=None) -> str | None:
+    result = _bounded_run(["git", "-C", str(root), *args], deadline=deadline, capture_output=True, text=True)
     return result.stdout.strip() if result.returncode == 0 else None
 
 
@@ -439,14 +474,14 @@ def source_provenance(root: Path, overridden: dict[int, Path], includes: frozens
             "source_sha256": {name: _sha256(path) for name, path in inputs.items()}}
 
 
-def build(output: Path, mode="debug", root: Path = ROOT) -> Path:
+def build(output: Path, mode="debug", root: Path = ROOT, deadline=None) -> Path:
     slots = load_slots()
     if mode not in ("debug", "release"):
         raise ValueError("MODE must be debug or release")
     overridden = overrides(root)
     ca65, ld65 = executable("ca65"), executable("ld65")
     for tool in (ca65, ld65):
-        v = subprocess.run([tool, "--version"], capture_output=True, text=True, check=True)
+        v = _bounded_run([tool, "--version"], deadline=deadline, capture_output=True, text=True, check=True)
         if DEPENDENCIES["cc65"]["revision"][:9] not in v.stdout + v.stderr:
             raise ValueError("assembler/linker does not report pinned cc65 build ID")
     output.mkdir(parents=True, exist_ok=True)
@@ -458,18 +493,18 @@ def build(output: Path, mode="debug", root: Path = ROOT) -> Path:
         # -g never changes ROM bytes; overrides always get it because verification reads ld65 debug info.
         debug = mode == 'debug' or src in overridden.values()
         dep = obj.with_suffix('.d')  # ca65 lists every .include/.incbin it actually read
-        subprocess.run([ca65, str(src), '-o', str(obj), '--create-dep', str(dep), *(['-g'] if debug else [])], check=True)
+        _bounded_run([ca65, str(src), '-o', str(obj), '--create-dep', str(dep), *(['-g'] if debug else [])], deadline=deadline, check=True)
         if src != generated:
             includes |= {Path(d).resolve() for d in dep.read_text(encoding='utf-8').splitlines()[0].partition(':')[2].split()[1:]}
         objects.append(obj)
     first_bank = output / 'bank0.bin'
-    subprocess.run([ld65, '-C', str(root / 'src' / 'bank0.cfg'), '-o', str(first_bank), '-m', str(output / 'dev.map'), '-Ln', str(output / 'dev.lbl'), '--dbgfile', str(output / 'dev.dbg'), *map(str, objects)], check=True)
+    _bounded_run([ld65, '-C', str(root / 'src' / 'bank0.cfg'), '-o', str(first_bank), '-m', str(output / 'dev.map'), '-Ln', str(output / 'dev.lbl'), '--dbgfile', str(output / 'dev.dbg'), *map(str, objects)], deadline=deadline, check=True)
     bank = first_bank.read_bytes()
     dbg = parse_dbg((output / 'dev.dbg').read_text(encoding='utf-8'))
-    verify_bank(bank, set(overridden), dbg)
+    verify_bank(bank, set(overridden), dbg, deadline=deadline)
     target = output / 'dev-only-not-compatible-syscard3.pce'
     target.write_bytes(bank + b'\xFF' * (IMAGE_BYTES - BANK_BYTES))
-    verify_image(target.read_bytes(), set(overridden), dbg)
+    verify_image(target.read_bytes(), set(overridden), dbg, deadline=deadline)
     manifest = {**source_provenance(root, overridden, frozenset(includes)), "status": "development-diagnostic-not-compatible-bios", "mode": mode,
                 "rom_bytes": IMAGE_BYTES, "rom_sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
                 "cc65_revision": DEPENDENCIES["cc65"]["revision"],
@@ -521,7 +556,7 @@ def main() -> int:
     except ReleaseBlocked as exc:
         print(exc, file=sys.stderr)
         return EXIT_BLOCKED
-    except (ValueError, RuntimeError, OSError, subprocess.CalledProcessError) as exc:
+    except (ValueError, RuntimeError, OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
         print(f'ERROR: {exc}', file=sys.stderr)
         return EXIT_ERROR
 

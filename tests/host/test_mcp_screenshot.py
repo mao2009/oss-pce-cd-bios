@@ -330,7 +330,7 @@ class McpScreenshot(unittest.TestCase):
                 DEVBOOT_ROM_NAME: b"\0" * s.TRUSTED_FIXTURES[DEVBOOT_ROM_NAME]["size"]}
         self._real_regenerate = s._regenerate_trusted_bytes
         regen = mock.patch.object(s, "_regenerate_trusted_bytes",
-                                  side_effect=lambda fid: good[fid])
+                                  side_effect=lambda fid, *a, **k: good[fid])
         regen.start()
         self.addCleanup(regen.stop)
 
@@ -1278,6 +1278,205 @@ class McpScreenshot(unittest.TestCase):
             status, reason, ev = self.run_mode("good", slot_dir=str(state), owner="w1")
         self.assertEqual((status, reason), ("FAIL", "slot_release_failed"))
         self.assertFalse(ev.get("slot_released", True))
+
+    # R5-1 RED: remaining-budget regen + bounded generator subprocesses.
+    # All use real finite children (sleep) and assert TIMEOUT overall_timeout
+    # (never rom_not_trusted) with zero spawn/load/evidence + slot leak-free.
+    def test_r5_generator_subprocesses_bounded(self):
+        tools_dir = Path(s.__file__).resolve().parent
+        for name in ("build.py", "build_rom.py"):
+            src = (tools_dir / name).read_text(encoding="utf-8")
+            self.assertIn("_bounded_run", src)
+            self.assertIn("timeout=", src)
+            # No bare subprocess.run call sites remain; the only
+            # subprocess.run text is inside the bounded helper (cmd variable).
+            self.assertNotIn("subprocess.run([", src)
+
+    @POSIX_FAKE
+    def test_r5_slow_regen_is_overall_timeout_no_spawn_no_evidence(self):
+        import subprocess as _sp
+        state = self.dir / "r5slots-slow"
+
+        def slow(fid, deadline=None, *a, **k):
+            if deadline is None:
+                _sp.run(["sleep", "2"], timeout=2, check=True)
+                return self.good_smoke
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise s.Fail("TIMEOUT", "overall_timeout")
+            # Real finite child exceeding the remaining budget.
+            _sp.run(["sleep", "2"], timeout=remaining, check=True)
+            return self.good_smoke
+
+        with mock.patch.object(s, "_regenerate_trusted_bytes", side_effect=slow):
+            with mock.patch.object(s.base, "Client",
+                                   side_effect=AssertionError("must not spawn")):
+                status, reason, ev = s.run_session(
+                    self.bin, self.rom, fixture_root=str(self.dir),
+                    slot_dir=str(state), overall=0.3, per_step=5.0)
+        self.assertEqual((status, reason), ("TIMEOUT", "overall_timeout"))
+        self.assertEqual(ev, {})
+        self.assertEqual(list(state.glob("slot-*.lock")) if state.exists() else [], [])
+        self.assertEqual(list(self.fakerepo.rglob("*")), [])
+
+    @POSIX_FAKE
+    def test_r5_post_deadline_spawn_refused_slot_leak_free(self):
+        state = self.dir / "r5slots-nodeadline"
+        with mock.patch.object(s.base, "Client",
+                               side_effect=AssertionError("must not spawn")):
+            status, reason, ev = s.run_session(
+                self.bin, self.rom, fixture_root=str(self.dir),
+                slot_dir=str(state), overall=1e-9, per_step=5.0)
+        self.assertEqual((status, reason), ("TIMEOUT", "overall_timeout"))
+        self.assertEqual(ev, {})
+        self.assertEqual(list(state.glob("slot-*.lock")) if state.exists() else [], [])
+
+    @POSIX_FAKE
+    def test_r5_stalled_child_reaped_no_orphan(self):
+        pidfile = self.dir / "r5pid"
+        os.environ["FAKE_PIDFILE"] = str(pidfile)
+        self.addCleanup(os.environ.pop, "FAKE_PIDFILE", None)
+        os.environ["FAKE_MODE"] = "slow_shot"
+        self.addCleanup(os.environ.pop, "FAKE_MODE", None)
+        state = self.dir / "r5slots-stalled"
+        # slow_shot sleeps 2s on get_screenshot; overall 0.8 forces a
+        # budgeted RPC timeout. Either overall_timeout or a per-RPC timeout
+        # is TIMEOUT; PASS is never allowed past the deadline.
+        status, reason, ev = s.run_session(
+            self.bin, self.rom, fixture_root=str(self.dir),
+            slot_dir=str(state), owner="r5", per_step=5.0, overall=0.8,
+            schedule=[{"button": "run", "action": "press"}])
+        self.assertEqual(status, "TIMEOUT")
+        self.assertTrue(reason.endswith("_timeout"))
+        self.assertTrue(ev.get("process_terminated"))
+        self.assertTrue(ev.get("slot_released"))
+        self.assertNotIn("slot_quarantined", ev)
+        self.assertEqual(list(state.glob("slot-*.lock")), [])
+        try:
+            pid = int(pidfile.read_text().strip())
+        except (OSError, ValueError):
+            pid = None
+        if pid is not None:
+            self.assertNotAlive(pid)
+
+    # R5-2 RED: verified-fd writers with isolated fake repo (never real repo).
+    # Each asserts FAIL plus zero creations inside the fake repo.
+    def test_r5_shot_preexisting_ancestor_symlink(self):
+        realdir = self.dir / "r5-ancestor-real"
+        realdir.mkdir()
+        link = self.dir / "r5-ancestor-link"
+        link.symlink_to(realdir)
+        with self._patch_repo():
+            with self.assertRaises(s.Fail):
+                s._ensure_shot_dir(link / "sub")
+        self.assertEqual(list(realdir.iterdir()), [])
+        self.assertEqual(list(self.fakerepo.rglob("*")), [])
+
+    def test_r5_shot_postwalk_premkdir_substitution_caught(self):
+        # Walk is skipped to simulate a swap after the walk: the link points
+        # at the fake repo, but the verified-fd pin must still fail closed
+        # with zero creations inside the fake repo.
+        link = self.dir / "r5-mkdir-link"
+        if link.exists() or os.path.lexists(link):
+            link.unlink()
+        link.symlink_to(self.fakerepo)
+        with self._patch_repo():
+            with mock.patch.object(s, "_walk_ancestors_no_symlink", return_value=None):
+                with self.assertRaises(s.Fail):
+                    s._ensure_shot_dir(link / "sub")
+        self.assertEqual(list(self.fakerepo.rglob("*")), [])
+
+    def test_r5_evidence_postcheck_preopen_substitution_caught(self):
+        link = self.dir / "r5-ev-link"
+        if link.exists() or os.path.lexists(link):
+            link.unlink()
+        link.symlink_to(self.fakerepo)
+        with self._patch_repo():
+            with mock.patch.object(s, "_walk_ancestors_no_symlink", return_value=None):
+                with self.assertRaises(s.Fail):
+                    s._write_evidence_exclusive(str(link / "ev.json"), "{}")
+        self.assertEqual(list(self.fakerepo.rglob("*")), [])
+
+    def test_r5_shot_postcheck_preopen_substitution_caught(self):
+        link = self.dir / "r5-shot-link"
+        if link.exists() or os.path.lexists(link):
+            link.unlink()
+        link.symlink_to(self.fakerepo)
+        with self._patch_repo():
+            with mock.patch.object(s, "_walk_ancestors_no_symlink", return_value=None):
+                with self.assertRaises(s.Fail):
+                    s._write_shot_exclusive(link / "screenshot-cold-00.png", TINY_PNG)
+        self.assertEqual(list(self.fakerepo.rglob("*")), [])
+
+    def test_r5_writer_boundary_unverifiable_fail_closed(self):
+        parent = self.dir / "r5-unverifiable"
+        parent.mkdir()
+        with self._patch_repo():
+            with mock.patch.object(s.os, "readlink", side_effect=OSError("no proc")):
+                with self.assertRaises(s.Fail):
+                    s._write_evidence_exclusive(str(parent / "ev.json"), "{}")
+                with self.assertRaises(s.Fail):
+                    s._write_shot_exclusive(parent / "screenshot-cold-00.png", TINY_PNG)
+                with self.assertRaises(s.Fail):
+                    s._ensure_shot_dir(parent / "sub")
+        self.assertEqual(list(parent.rglob("*")), [])
+        self.assertEqual(list(self.fakerepo.rglob("*")), [])
+
+    def test_r5_existing_file_hardlink_symlink_protection(self):
+        parent = self.dir / "r5-exists"
+        parent.mkdir()
+        victim = self.dir / "r5-victim.bin"
+        victim.write_bytes(b"victim")
+        with self._patch_repo():
+            # Existing regular file at the leaf: no overwrite.
+            leaf = parent / "screenshot-cold-00.png"
+            leaf.write_bytes(b"SENTINEL")
+            with self.assertRaises(s.Fail):
+                s._write_shot_exclusive(leaf, TINY_PNG)
+            self.assertEqual(leaf.read_bytes(), b"SENTINEL")
+            # Pre-planted symlink at the leaf: not followed.
+            leaf2 = parent / "screenshot-cold-01.png"
+            if leaf2.exists() or os.path.lexists(leaf2):
+                leaf2.unlink()
+            leaf2.symlink_to(victim)
+            with self.assertRaises(s.Fail):
+                s._write_shot_exclusive(leaf2, TINY_PNG)
+            self.assertEqual(victim.read_bytes(), b"victim")
+            # Evidence leaf: existing file + symlink both fail closed.
+            ev_leaf = parent / "ev.json"
+            ev_leaf.write_bytes(b"SENTINEL-EV")
+            with self.assertRaises(s.Fail):
+                s._write_evidence_exclusive(str(ev_leaf), "{}")
+            self.assertEqual(ev_leaf.read_bytes(), b"SENTINEL-EV")
+            ev_link = parent / "ev-link.json"
+            if ev_link.exists() or os.path.lexists(ev_link):
+                ev_link.unlink()
+            ev_link.symlink_to(victim)
+            with self.assertRaises(s.Fail):
+                s._write_evidence_exclusive(str(ev_link), "{}")
+            self.assertEqual(victim.read_bytes(), b"victim")
+            # Hardlink at the shot leaf (nlink>1 regular file): no overwrite.
+            # (Shot writer uses O_EXCL so any preexisting path fails.)
+            hard = parent / "screenshot-cold-02.png"
+            hard.write_bytes(b"HARD")
+            alias = parent / "screenshot-cold-02-alias.png"
+            try:
+                os.link(hard, alias)
+            except OSError:
+                pass
+            with self.assertRaises(s.Fail):
+                s._write_shot_exclusive(hard, TINY_PNG)
+            self.assertEqual(hard.read_bytes(), b"HARD")
+        self.assertEqual(list(self.fakerepo.rglob("*")), [])
+
+    def test_r5_normal_nested_creation_0700(self):
+        nested = self.dir / "r5a" / "r5b" / "shots"
+        with self._patch_repo():
+            checked = s._ensure_shot_dir(nested)
+        self.assertTrue(checked.is_dir())
+        self.assertEqual(stat.S_IMODE((self.dir / "r5a").stat().st_mode) & 0o777, 0o700)
+        self.assertEqual(stat.S_IMODE(nested.stat().st_mode) & 0o777, 0o700)
+        self.assertEqual(list(self.fakerepo.rglob("*")), [])
 
 
 if __name__ == "__main__":

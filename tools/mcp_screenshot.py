@@ -32,6 +32,28 @@ R4 hardening (PR #924 review):
 - Pinned writers (R4-4): both writers bind to a verified parent dir fd with
   a pinned repo-inside recheck, safe ancestor walk, leaf-name validation,
   and no mkdir exist_ok through unpinned parents.
+R5 hardening (PR #924 review):
+- Overall deadline at session start (R5-1): the monotonic deadline is
+  established immediately after timeout validation, before any
+  authentication/regeneration. _authenticate_rom/_regenerate_trusted_bytes
+  and every generator subprocess (tools/build.py, tools/build_rom.py via a
+  bounded helper) run against the remaining budget with a finite timeout;
+  budget expiry is TIMEOUT overall_timeout, never rom_not_trusted, with zero
+  spawn/load/evidence and no slot leak. Child stop/reap is kill-then-wait
+  under a separate finite CLEANUP_TIMEOUT (no orphans, foreign PIDs never
+  touched); post-deadline spawns are refused via check_overall.
+- Verified-fd writers (R5-2): _ensure_shot_dir creates missing levels by
+  dir_fd traversal with relative mkdir/open under a verified parent fd (no
+  full-path mkdir through unpinned parents); both writers bind the leaf
+  create to the verified fd; _pinned_parent_recheck is fail-closed on OSError
+  (unverifiable boundary is FAIL, never pass-through).
+Threat model (no same-UID absolute claims): the symlink/TOCTOU/races gates
+below assume a cooperative or opportunistic same-directory writer (pre-planted
+symlinks, ancestor swaps, cross-worktree lock holders) and fail closed with
+zero writes inside the repo on any ambiguity. They do NOT claim absolute
+defeat of an active same-UID adversary (who can already ptrace, replace fds,
+revoke /proc, or race arbitrarily); /proc/self/fd rechecks are a best-effort
+pin, and an unverifiable boundary fails closed rather than passing.
 R2/R3 hardening (PR #924 review):
 - PNG structural validation (stdlib struct+zlib only): signature, IHDR-first with sane
   dimensions, per-chunk length/type/CRC walk, mandatory terminal IEND.
@@ -68,6 +90,7 @@ import os
 from pathlib import Path
 import shutil
 import stat
+import subprocess
 import struct
 import sys
 import tempfile
@@ -361,6 +384,31 @@ def _validate_timeouts(per_step, overall):
     return ps, ov
 
 
+def _raise_if_expired(deadline):
+    """R5-1: budget expiry is TIMEOUT overall_timeout, never rom_not_trusted."""
+    if deadline is None:
+        return
+    try:
+        expired = time.monotonic() >= float(deadline)
+    except (TypeError, ValueError):
+        return
+    if expired:
+        raise Fail("TIMEOUT", "overall_timeout")
+
+
+def _remaining_or_raise(deadline):
+    """Remaining budget in seconds, or TIMEOUT overall_timeout when exhausted."""
+    if deadline is None:
+        return None
+    try:
+        remaining = float(deadline) - time.monotonic()
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(remaining) or remaining <= 0:
+        raise Fail("TIMEOUT", "overall_timeout")
+    return remaining
+
+
 def _is_protected_media_path(resolved):
     """Name-based protected-media check; never reads file contents."""
     for part in resolved.parts:
@@ -392,20 +440,24 @@ def _is_broad_fixture_root(resolved, repo):
     return False
 
 
-def _authenticate_rom(rom, fixture_root):
+def _authenticate_rom(rom, fixture_root, deadline=None):
     """Resolve, allowlist, and authenticate the ROM BEFORE any hash/load_media.
 
-    Returns (resolved, data, fixture_id, file_id) where fixture_id is the
-    trusted registry basename and file_id is (st_dev, st_ino, st_size,
-    st_mtime_ns) for the legacy post-auth swap recheck. Name-based registry
-    only: basename must be in TRUSTED_FIXTURES and size must match. Protected
-    names are rejected by name without opening. Reads go through a single
-    O_RDONLY|O_NOFOLLOW fd; hardlinks (st_nlink != 1) are rejected.
-    R4-1: after the fd read, the bytes must additionally satisfy the
-    generators' structural checks AND be byte-identical (compare_digest) to a
-    fresh rebuild from the repo's own trusted sources in private staging.
-    The digest/hash/evidence path below therefore never sees unvetted bytes.
+    R5-1: when deadline is given, the remaining budget bounds the structural
+    check and the trusted rebuild; expiry is TIMEOUT overall_timeout (never
+    rom_not_trusted) with no spawn/load/evidence. Returns (resolved, data,
+    fixture_id, file_id) where fixture_id is the trusted registry basename
+    and file_id is (st_dev, st_ino, st_size, st_mtime_ns) for the legacy
+    post-auth swap recheck. Name-based registry only: basename must be in
+    TRUSTED_FIXTURES and size must match. Protected names are rejected by
+    name without opening. Reads go through a single O_RDONLY|O_NOFOLLOW fd;
+    hardlinks (st_nlink != 1) are rejected. R4-1: after the fd read, the bytes
+    must additionally satisfy the generators' structural checks AND be
+    byte-identical (compare_digest) to a fresh rebuild from the repo's own
+    trusted sources in private staging. The digest/hash/evidence path below
+    therefore never sees unvetted bytes.
     """
+    _raise_if_expired(deadline)
     repo = _repo_root()
     raw = Path(rom).expanduser()
     try:
@@ -499,14 +551,28 @@ def _authenticate_rom(rom, fixture_root):
             pass
     # R4-1 regenerate-and-compare: structural check first, then byte-identity
     # against a fresh trusted rebuild. Both run BEFORE any hash/evidence/spawn.
-    _verify_trusted_structure(fixture_id, data)
-    expected = _regenerate_trusted_bytes(fixture_id)
+    # R5-1: both are bounded by the remaining budget; expiry is TIMEOUT
+    # overall_timeout, never rom_not_trusted.
+    _raise_if_expired(deadline)
+    try:
+        _verify_trusted_structure(fixture_id, data, deadline=deadline)
+    except Fail:
+        raise
+    except (subprocess.TimeoutExpired, TimeoutError) as error:
+        raise Fail("TIMEOUT", "overall_timeout") from error
+    _raise_if_expired(deadline)
+    try:
+        expected = _regenerate_trusted_bytes(fixture_id, deadline=deadline)
+    except Fail:
+        raise
+    except (subprocess.TimeoutExpired, TimeoutError) as error:
+        raise Fail("TIMEOUT", "overall_timeout") from error
     if not hmac.compare_digest(bytes(data), bytes(expected)):
         raise Fail("FAIL", "rom_not_trusted")
     return resolved, data, fixture_id, file_id
 
 
-def _verify_trusted_structure(fixture_id, data):
+def _verify_trusted_structure(fixture_id, data, deadline=None):
     """Structural validation via the repo's own trusted generators (pure-python part).
 
     R4-1: smoke fixtures must satisfy tools/build.py:verify_fixture; the
@@ -515,7 +581,10 @@ def _verify_trusted_structure(fixture_id, data):
     image pins the canonical 256 KiB shape. This is layout only -- byte
     authenticity comes from _regenerate_trusted_bytes + compare.
     Anything the generators reject (or an unknown name) is rom_not_trusted.
+    R5-1: generator subprocesses (da65 via verify_image) run against the
+    remaining budget; expiry surfaces as TIMEOUT overall_timeout.
     """
+    _raise_if_expired(deadline)
     try:
         if fixture_id == "smoke-test-not-bios.pce":
             from build import verify_fixture
@@ -525,7 +594,7 @@ def _verify_trusted_structure(fixture_id, data):
             # from the rebuild comparison. Mirrors verify_dev_rom_layout:
             # the repo's own override set with ld65-debug body checks off.
             from build_rom import overrides, verify_image
-            verify_image(data, set(overrides()), None, False)
+            verify_image(data, set(overrides()), None, False, deadline=deadline)
         elif fixture_id == "dev-only-not-compatible-dev-boot-internal.pce":
             # The internal-boot image legitimately repoints the reset vector,
             # so the bank0 layout check does not apply; pin the canonical
@@ -539,20 +608,26 @@ def _verify_trusted_structure(fixture_id, data):
             raise Fail("FAIL", "rom_not_trusted")
     except Fail:
         raise
+    except (subprocess.TimeoutExpired, TimeoutError) as error:
+        raise Fail("TIMEOUT", "overall_timeout") from error
     except Exception as error:
         raise Fail("FAIL", "rom_not_trusted") from error
 
 
-def _regenerate_trusted_bytes(fixture_id):
+def _regenerate_trusted_bytes(fixture_id, deadline=None):
     """Rebuild the expected bytes from the repo's own trusted generators.
 
     R4-1: the rebuild runs in a private staging TemporaryDirectory and never
     reads the untrusted ROM, its directory, or any shipped manifest -- the
     expectation is a pure function of the trusted source tree. Any rebuild
     failure (including a missing/unpinned toolchain) fails closed with
-    rom_not_trusted, never with trust. Test seam: tests stub this function so
-    the suite stays hermetic without a toolchain.
+    rom_not_trusted, never with trust. R5-1: the rebuild runs against the
+    remaining session budget (deadline); expiry -- including any generator
+    subprocess.TimeoutExpired -- is TIMEOUT overall_timeout, never
+    rom_not_trusted, with no spawn/load/evidence. Test seam: tests stub this
+    function so the suite stays hermetic without a toolchain.
     """
+    _raise_if_expired(deadline)
     try:
         with tempfile.TemporaryDirectory(prefix="pce-trusted-regen-") as tmp:
             try:
@@ -566,21 +641,33 @@ def _regenerate_trusted_bytes(fixture_id):
                 if fixture_id == "smoke-test-not-bios.pce":
                     from build import build as build_smoke
                     out = staging / "smoke"
-                    build_smoke(out, "debug")
+                    build_smoke(out, "debug", deadline=deadline)
+                    _raise_if_expired(deadline)
                     return (out / fixture_id).read_bytes()
                 if fixture_id == "dev-only-not-compatible-syscard3.pce":
                     from build_rom import build as build_syscard
                     out = staging / "syscard"
-                    return build_syscard(out, "debug").read_bytes()
+                    result = build_syscard(out, "debug", deadline=deadline).read_bytes()
+                    _raise_if_expired(deadline)
+                    return result
                 if fixture_id == "dev-only-not-compatible-dev-boot-internal.pce":
                     from build_rom import build as build_syscard
                     from build_dev_boot_internal import build_dev_boot_internal
                     base_out = staging / "base"
-                    syscard = build_syscard(base_out, "debug")
+                    syscard = build_syscard(base_out, "debug", deadline=deadline)
+                    _raise_if_expired(deadline)
                     out = staging / "internal"
-                    return build_dev_boot_internal(syscard, out, "debug").read_bytes()
+                    # build_dev_boot_internal has no deadline seam (session
+                    # boundary); it is still bounded by the pre/post expiry
+                    # checks plus its build_rom stages above. Its own ca65/ld65
+                    # calls use finite defaults.
+                    result = build_dev_boot_internal(syscard, out, "debug").read_bytes()
+                    _raise_if_expired(deadline)
+                    return result
     except Fail:
         raise
+    except (subprocess.TimeoutExpired, TimeoutError) as error:
+        raise Fail("TIMEOUT", "overall_timeout") from error
     except Exception as error:
         raise Fail("FAIL", "rom_not_trusted") from error
     raise Fail("FAIL", "rom_not_trusted")
@@ -670,13 +757,13 @@ def _recheck_rom_identity(resolved, file_id):
         raise Fail("FAIL", "rom_changed_during_load")
 
 
-def _check_rom_allowed(rom, fixture_root):
+def _check_rom_allowed(rom, fixture_root, deadline=None):
     """Resolve + allowlist the ROM path BEFORE any read/hash/load_media.
 
     Kept for compatibility; authenticates via _authenticate_rom and returns the
     resolved absolute Path. See _authenticate_rom for the registry/fd semantics.
     """
-    resolved, _data, _fixture_id, _file_id = _authenticate_rom(rom, fixture_root)
+    resolved, _data, _fixture_id, _file_id = _authenticate_rom(rom, fixture_root, deadline=deadline)
     return resolved
 
 
@@ -755,18 +842,24 @@ def _walk_ancestors_no_symlink(path):
         cur = parent
 
 
-def _pinned_parent_recheck(parent_fd, repo, inside_reason):
-    """Re-verify the pinned parent dir fd against the repo boundary (R4-4).
+def _pinned_parent_recheck(parent_fd, repo, inside_reason, expected=None):
+    """Re-verify the pinned parent dir fd against the repo boundary (R4-4/R5-2).
 
     Reads the open fd via /proc/self/fd so a swapped path cannot launder a
-    repo-inside parent past the pre-open checks. Where /proc is unavailable
-    the fd fstat (is-dir) already done by the caller stands; the path-level
-    outside-repo check ran before the pin.
+    repo-inside parent past the pre-open checks. R5-2 fail-closed: an
+    unverifiable boundary (no /proc, readlink error, deleted fd, lstat
+    error) is FAIL output_parent_rejected, never a pass-through. When
+    expected is given, the pinned target must equal the expected resolved
+    path; any substitution (even to another outside-repo dir) is FAIL.
+    This is a best-effort pin against opportunistic races, not an absolute
+    claim against an active same-UID adversary (see module threat model).
     """
     try:
         pinned = os.readlink("/proc/self/fd/%d" % parent_fd)
-    except OSError:
-        return
+    except OSError as error:
+        raise Fail("FAIL", "output_parent_rejected") from error
+    if pinned.endswith(" (deleted)"):
+        raise Fail("FAIL", "output_parent_rejected")
     target = Path(pinned)
     try:
         target.relative_to(repo)
@@ -775,22 +868,32 @@ def _pinned_parent_recheck(parent_fd, repo, inside_reason):
     else:
         raise Fail("FAIL", inside_reason)
     try:
-        if target.is_symlink():
+        is_link = target.is_symlink()
+    except OSError as error:
+        raise Fail("FAIL", "output_parent_rejected") from error
+    if is_link:
+        raise Fail("FAIL", "output_symlink_rejected")
+    if expected is not None:
+        try:
+            exp_resolved = Path(expected).resolve()
+        except (OSError, ValueError) as error:
+            raise Fail("FAIL", "output_parent_rejected") from error
+        if target != exp_resolved:
             raise Fail("FAIL", "output_symlink_rejected")
-    except Fail:
-        raise
-    except OSError:
-        pass
 
 
 def _ensure_shot_dir(shot_dir):
-    """Create the shot dir safely: no mkdir through unpinned parents (R4-4).
+    """Create the shot dir safely via dir_fd traversal (R5-2).
 
-    Every existing component must not be a symlink (lstat walk); missing
-    levels are created one at a time with mode 0700 (never exist_ok through
-    unpinned parents, races re-verified). The final leaf is re-checked: a
+    Every existing component must not be a symlink (lstat walk); the deepest
+    existing ancestor is pinned via O_RDONLY|O_DIRECTORY|O_NOFOLLOW and
+    verified against the repo boundary, then each missing level is created
+    with relative mkdir(0700, dir_fd) + relative open under the verified
+    parent fd -- never a full-path mkdir through unpinned parents. Modes are
+    forced to 0700 (fchmod counters umask). The final leaf is re-checked: a
     symlink (planted or raced) is output_symlink_rejected, and a repo-inside
-    resolution is output_dir_inside_repo.
+    resolution is output_dir_inside_repo. Best-effort pin, not an absolute
+    same-UID claim (see module threat model).
     """
     checked = _check_shot_dir(shot_dir)
     try:
@@ -799,42 +902,114 @@ def _ensure_shot_dir(shot_dir):
         raise Fail("FAIL", "output_dir_must_be_absolute")
     _walk_ancestors_no_symlink(checked)
     cur = checked
-    missing = []
+    missing_names: list[str] = []
     while not os.path.lexists(cur):
-        missing.append(cur)
+        missing_names.append(cur.name)
         parent = cur.parent
         if parent == cur:
             raise Fail("FAIL", "shot_dir_unwritable")
         cur = parent
-    for level in reversed(missing):
+    for comp in missing_names:
+        _check_leaf_name(comp)
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    if nofollow == 0:
+        raise Fail("FAIL", "output_unsupported")
+    odir = getattr(os, "O_DIRECTORY", 0)
+    try:
+        base_fd = os.open(str(cur), os.O_RDONLY | odir | nofollow)
+    except OSError as error:
         try:
-            os.mkdir(level, 0o700)
-        except FileExistsError:
-            pass  # raced with another creator: re-verify below
+            if Path(str(cur)).is_symlink():
+                raise Fail("FAIL", "output_symlink_rejected") from error
+        except Fail:
+            raise
+        except OSError:
+            pass
+        raise Fail("FAIL", "shot_dir_unwritable") from error
+    try:
+        try:
+            pst = os.fstat(base_fd)
         except OSError as error:
             raise Fail("FAIL", "shot_dir_unwritable") from error
+        if not stat.S_ISDIR(pst.st_mode):
+            raise Fail("FAIL", "output_symlink_rejected")
+        _pinned_parent_recheck(base_fd, repo, "output_dir_inside_repo", expected=cur)
+        fd = base_fd
+        base_fd = None  # ownership transferred to fd
+        for comp in reversed(missing_names):
+            try:
+                os.mkdir(comp, 0o700, dir_fd=fd)
+            except FileExistsError:
+                pass  # raced with another creator: re-verify below
+            except OSError as error:
+                raise Fail("FAIL", "shot_dir_unwritable") from error
+            try:
+                child_fd = os.open(comp, os.O_RDONLY | odir | nofollow, dir_fd=fd)
+            except OSError as error:
+                raise Fail("FAIL", "output_symlink_rejected") from error
+            try:
+                cst = os.fstat(child_fd)
+            except OSError as error:
+                try:
+                    os.close(child_fd)
+                except OSError:
+                    pass
+                raise Fail("FAIL", "shot_dir_unwritable") from error
+            if not stat.S_ISDIR(cst.st_mode):
+                try:
+                    os.close(child_fd)
+                except OSError:
+                    pass
+                raise Fail("FAIL", "output_symlink_rejected")
+            try:
+                os.fchmod(child_fd, 0o700)
+            except OSError as error:
+                try:
+                    os.close(child_fd)
+                except OSError:
+                    pass
+                raise Fail("FAIL", "shot_dir_unwritable") from error
+            try:
+                _pinned_parent_recheck(child_fd, repo, "output_dir_inside_repo")
+            except Fail:
+                try:
+                    os.close(child_fd)
+                except OSError:
+                    pass
+                raise
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            fd = child_fd
         try:
-            if level.is_symlink() or not level.is_dir():
+            if checked.is_symlink():
                 raise Fail("FAIL", "output_symlink_rejected")
         except Fail:
             raise
         except OSError as error:
             raise Fail("FAIL", "shot_dir_unwritable") from error
-    try:
-        if checked.is_symlink() or not checked.is_dir():
-            raise Fail("FAIL", "output_symlink_rejected")
-        final = checked.resolve()
-    except Fail:
-        raise
-    except OSError as error:
-        raise Fail("FAIL", "shot_dir_unwritable") from error
-    try:
-        final.relative_to(repo)
-    except ValueError:
-        pass
-    else:
-        raise Fail("FAIL", "output_dir_inside_repo")
-    return checked
+        try:
+            final = checked.resolve()
+        except (OSError, ValueError) as error:
+            raise Fail("FAIL", "shot_dir_unwritable") from error
+        try:
+            final.relative_to(repo)
+        except ValueError:
+            pass
+        else:
+            raise Fail("FAIL", "output_dir_inside_repo")
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        return checked
+    finally:
+        if base_fd is not None:
+            try:
+                os.close(base_fd)
+            except OSError:
+                pass
 
 
 def _write_evidence_exclusive(path, text):
@@ -869,7 +1044,7 @@ def _write_evidence_exclusive(path, text):
         pst = os.fstat(parent_fd)
         if not stat.S_ISDIR(pst.st_mode):
             raise Fail("FAIL", "evidence_parent_rejected")
-        _pinned_parent_recheck(parent_fd, repo, "output_inside_repo")
+        _pinned_parent_recheck(parent_fd, repo, "output_inside_repo", expected=parent)
         try:
             fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow,
                          0o600, dir_fd=parent_fd)
@@ -960,7 +1135,7 @@ def _write_shot_exclusive(path, data):
         pst = os.fstat(parent_fd)
         if not stat.S_ISDIR(pst.st_mode):
             raise Fail("FAIL", "shot_write_failed")
-        _pinned_parent_recheck(parent_fd, repo, "output_dir_inside_repo")
+        _pinned_parent_recheck(parent_fd, repo, "output_dir_inside_repo", expected=parent)
         try:
             fd = os.open(out.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow,
                          0o600, dir_fd=parent_fd)
@@ -1007,18 +1182,63 @@ def _write_shot_exclusive(path, data):
 
 
 def _close_bounded(c, timeout=CLEANUP_TIMEOUT):
-    """Close/reap the owned child under a separate finite cleanup timeout.
+    """Stop/reap the owned child with kill-then-wait under a finite timeout (R5-1).
 
-    Returns (gone, timed_out). Only the owned proc is ever touched; foreign PIDs
-    are never signalled (the close path acts solely on c.proc).
+    Returns (gone, timed_out). Only the owned proc is ever touched; foreign
+    PIDs are never signalled (acts solely on c.proc). The owned Client.close
+    runs in a worker joined by timeout (kill-then-wait inside close); if the
+    worker hangs, the owned proc is killed and waited on directly so no
+    orphan is left. SIGKILL is uncatchable so a stalled child is still
+    reaped.
     """
-    box = {}
-    worker = threading.Thread(target=lambda: box.update(gone=c.close()), daemon=True)
+    box: dict = {}
+
+    def _do():
+        try:
+            box["gone"] = c.close()
+        except Exception:
+            box["gone"] = False
+
+    worker = threading.Thread(target=_do, daemon=True)
     worker.start()
-    worker.join(timeout)
+    try:
+        join_timeout = max(0.0, float(timeout))
+    except (TypeError, ValueError):
+        join_timeout = CLEANUP_TIMEOUT
+    worker.join(join_timeout)
     if worker.is_alive():
-        return False, True
-    return bool(box.get("gone")), False
+        # close() hung: kill-then-wait directly on the owned proc (no orphan).
+        try:
+            proc = c.proc
+        except (AttributeError, ValueError):
+            return False, True
+        try:
+            try:
+                proc.kill()
+            except (OSError, ValueError, AttributeError):
+                pass
+            try:
+                proc.wait(timeout=2.0)
+            except subprocess.TimeoutExpired:
+                return False, True
+            except (OSError, ValueError):
+                pass
+        finally:
+            try:
+                for stream in ("stdin", "stdout"):
+                    try:
+                        getattr(proc, stream).close()
+                    except (OSError, ValueError, AttributeError):
+                        pass
+            except (AttributeError, ValueError):
+                pass
+        try:
+            gone = proc.poll() is not None
+        except (OSError, ValueError):
+            gone = True
+        return bool(gone), True
+    gone = bool(box.get("gone"))
+    return gone, False
 
 
 def run_session(binary, rom, schedule=None, per_step=5.0, overall=60.0,
@@ -1026,6 +1246,12 @@ def run_session(binary, rom, schedule=None, per_step=5.0, overall=60.0,
                 fixture_root=None, _slots=None):
     """Returns (status, reason, evidence). The binary runs in a private --portable profile.
 
+    R5-1: the overall deadline is established at session start (immediately
+    after timeout validation), before any authentication/regeneration. All
+    downstream budgets -- _authenticate_rom, _regenerate_trusted_bytes,
+    every generator subprocess, and every RPC via budget() -- draw from the
+    same remaining budget; expiry is TIMEOUT overall_timeout (never
+    rom_not_trusted) with zero spawn/load/evidence and no slot leak.
     R3-2: the slot allocator is mandatory. slot_dir=None fails closed with
     BLOCKED slot_required and zero spawns (production main() always passes the
     shared DEFAULT_SLOT_DIR). The slot is acquired before any child spawn;
@@ -1040,23 +1266,7 @@ def run_session(binary, rom, schedule=None, per_step=5.0, overall=60.0,
         per_step, overall = _validate_timeouts(per_step, overall)
     except Fail as f:
         return f.status, f.reason, {}
-    steps = [dict(s) for s in DEFAULT_SCHEDULE] if schedule is None else list(schedule)
-    if len(steps) > MAX_SCHEDULE_STEPS or any(not isinstance(s, dict) for s in steps):
-        return "FAIL", "invalid_schedule", {}
-    shot_dir = None
-    if out_dir is not None:
-        try:
-            shot_dir = _check_shot_dir(out_dir)
-        except Fail as f:
-            return f.status, f.reason, {}
-    try:
-        _allowed_rom, rom_bytes, fixture_id, _rom_file_id = _authenticate_rom(rom, fixture_root)
-    except Fail as f:
-        return f.status, f.reason, {}
-    evidence = {"rom_sha256": hashlib.sha256(rom_bytes).hexdigest(),
-                "fixture_id": fixture_id, "rom_bytes": len(rom_bytes),
-                "schedule": steps, "cycles": list(cycles), "screenshots": [],
-                "cleanup_timeout": False, "staged_load": True}
+    # R5-1: overall deadline at session start -- before auth/regen/spawn.
     deadline = time.monotonic() + overall
 
     def check_overall():
@@ -1068,6 +1278,25 @@ def run_session(binary, rom, schedule=None, per_step=5.0, overall=60.0,
         if remaining <= 0:
             raise Fail("TIMEOUT", "overall_timeout")
         return min(per_step, remaining)
+
+    steps = [dict(s) for s in DEFAULT_SCHEDULE] if schedule is None else list(schedule)
+    if len(steps) > MAX_SCHEDULE_STEPS or any(not isinstance(s, dict) for s in steps):
+        return "FAIL", "invalid_schedule", {}
+    shot_dir = None
+    if out_dir is not None:
+        try:
+            shot_dir = _check_shot_dir(out_dir)
+        except Fail as f:
+            return f.status, f.reason, {}
+    try:
+        _allowed_rom, rom_bytes, fixture_id, _rom_file_id = _authenticate_rom(
+            rom, fixture_root, deadline=deadline)
+    except Fail as f:
+        return f.status, f.reason, {}
+    evidence = {"rom_sha256": hashlib.sha256(rom_bytes).hexdigest(),
+                "fixture_id": fixture_id, "rom_bytes": len(rom_bytes),
+                "schedule": steps, "cycles": list(cycles), "screenshots": [],
+                "cleanup_timeout": False, "staged_load": True}
 
     if slot_dir is None:
         return "BLOCKED", "slot_required", {}  # R3-2: mandatory allocator
