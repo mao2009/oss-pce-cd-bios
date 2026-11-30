@@ -38,7 +38,7 @@
 
 ## 現在地 / At a glance
 
-![Current capabilities and limitations — 2026-11-18 evidence snapshot](assets/readme/overview.svg)
+![Development capabilities and limits — dated evidence snapshot](assets/readme/overview.svg)
 
 | できていること | まだできないこと |
 | :-- | :-- |
@@ -62,11 +62,13 @@ DEV実装数: **18/81**、未実装スタブ: **63/81**、Owner承認済み **DE
 
 [実測の詳細と制限](docs/g5-commercial-reobservation-2026-11-18.md) · [Issue #802](https://github.com/mao2009/oss-pce-cd-bios/issues/802) · [API #84](https://github.com/mao2009/oss-pce-cd-bios/issues/84)
 
+仮RTSによる`$4A`以降の進行はSIMULATEDにすぎません。詳細は[G5証拠追補](docs/g5-evidence-2026-11-18.md)を参照。
+
 ## しくみ / Architecture
 
 ![Experimental boot flow and evidence boundaries](assets/readme/architecture.svg)
 
-実験用ビルダーは **PUBLIC IPL → RAMへのロード → 実験API呼出し** を観測します。通常DEV ROM、実験用BIOS、将来の互換BIOSは**別のもの**です。
+実験用ビルダーは **PUBLIC IPL → RAMへのロード → 実験API呼出し** を観測します。通常DEV ROM、実験用BIOS、将来の互換BIOSは**別のもの**です。いずれか一つでの成功は、他のものに対するABI認定にはなりません。
 
 [設計](docs/architecture.md) · [DEVと実験用ROMの違い](docs/project-guide.jp.md) · [API台帳](docs/api-inventory.md)
 
@@ -74,7 +76,7 @@ DEV実装数: **18/81**、未実装スタブ: **63/81**、Owner承認済み **DE
 
 Linux / WSL向け。診断用ROMは**市販System Cardの代わりに使えません**。
 
-```bash
+```sh
 make setup          # 固定版ツールチェーンの準備
 make dev-rom        # 開発用256KiB診断ROM
 make test           # ホストテスト

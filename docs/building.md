@@ -9,7 +9,7 @@ If prerequisites are missing, review and run this yourself (setup never runs sud
 
 ```sh
 sudo apt-get update
-sudo apt-get install build-essential python3 curl git
+sudo apt-get install build-essential python3 python3-yaml curl git
 ```
 
 Host tests (`python3 -m unittest discover -s tests/host`) also need PyYAML (`pip install pyyaml`, or `python3-yaml` on
@@ -18,6 +18,12 @@ explicit import message; they are not skipped. `tools/setup.py` is POSIX-only (i
 On Windows, `make` and cc65 are not present, so the cc65 and `make release` tests are NOT_RUN.
 
 ## Commands
+
+Step 0 (use the same value for every command; required before any emulator flow):
+
+```sh
+export TOOLS_DIR=/tmp/my-pce-development-tools
+```
 
 ```sh
 make setup
@@ -165,7 +171,7 @@ make dev-bios-ipl-loader-integration # multi-sector, 256 KiB DEV BIOS-buffer pat
 
 [PR #681](https://github.com/mao2009/oss-pce-cd-bios/pull/681) reports 22 synthetic cases cold/warm for the 8 KiB probe. [PR #683](https://github.com/mao2009/oss-pce-cd-bios/pull/683) reports the same 22 scenarios through a **separate 256 KiB DEV image** loaded via pinned Geargrafx `LoadBiosFromBuffer`, with a CAP identity check against silent HuCARD fallback. These two outputs are not the ordinary 81-slot DEV ROM and are **not retail-compatible BIOS**.
 
-Current main `5a8dc5a`: DEV implementation count **14/81**, **67 stubs**; owner-approved DEV_CALLABLE **0**; reference ABI VERIFIED **0/81**; reference JSR permitted **0/81**. Historical main `f90c16b` had 9 DEV implementations and 72 stubs. The multi-sector DEV format uses a project-specific checksum and a restricted 16-bit LBA range. See [status](status.md).
+As of HEAD `8647444` (2026-11-30): DEV implementation count **18/81**, **63 stubs**; owner-approved DEV_CALLABLE **0**; reference ABI VERIFIED **0/81**; reference JSR permitted **0/81**. Historical main `5a8dc5a` (2026-11-06) had 14 DEV implementations and 67 stubs; historical main `f90c16b` had 9 DEV implementations and 72 stubs. The multi-sector DEV format uses a project-specific checksum and a restricted 16-bit LBA range. See [status](status.md).
 
 ## Instruction debugger and contract probes
 
