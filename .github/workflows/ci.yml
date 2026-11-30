@@ -5,9 +5,7 @@ on:
     branches: [main]
   workflow_dispatch:
 permissions:
-  contents: read
-  issues: read
-  pull-requests: read
+  contents: read  # Least privilege (Issue #688): default is contents-only; the provenance job declares its own issues/pull-requests scope.
 concurrency:
   # B2: PR runs share one group per workflow+PR, so a newer HEAD cancels
   # only its own superseded PR run. Every non-PR run (push to main,
@@ -408,6 +406,8 @@ jobs:
     # $2C/$2B suite growth (run 45941187061); a docs-only PR run hit 30m15s and
     # was killed with zero test failures (issue #845).
     timeout-minutes: 60
+    permissions:
+      contents: read  # Least privilege (Issue #688): rebuild/download/verify only; no GH_TOKEN API calls.
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
