@@ -1,4 +1,4 @@
-"""Hermetic host tests for scripts/fetch-desktop-deps-userspace.sh (R18 Track A).
+"""Hermetic host tests for scripts/fetch-desktop-deps-userspace.sh (R18 Track A + Wave-8 P1).
 
 Every case isolates HOME/PREFIX in fresh temp dirs and shadows curl, tar,
 cmake, pkg-config, gcc and g++ with fakes on PATH, so no test performs a
@@ -6,10 +6,17 @@ real network fetch or system mutation. The one real requirement is bash plus
 coreutils/timeout from the host PATH (appended after the fake bin).
 
 Covered contract (R17-4 plus R18-1 physical-path root refusal and R18-3
-strict marker/prefix consistency):
-- fail-fast PREFIX handling (absolute-only, symlink refusal, mkdir/cd/pwd
-  plus physical pwd -P root refusal, whitespace-safe quoting, no download
-  and no caller-CWD pollution on failure),
+strict marker/prefix consistency, plus Wave-8 P1 fail-fast hardening):
+- fail-fast PREFIX handling (absolute-only, traversal /../ /./ refusal,
+  leading-// collapse + trailing-slash loop-strip, symlink refusal,
+  mkdir/cd/pwd plus physical==logical-canonical pwd -P check, whitespace-safe
+  quoting, no download and no caller-CWD pollution on failure),
+- version allowlist (SDL_VERSION/CMAKE_VERSION strict X.Y.Z before any
+  mkdir/curl; traversal/flag-injection spellings BLOCKED with exit 1),
+- pre-seeded child symlink guards (build-sdl, SDL3-$VERSION, tarballs
+  refused before use; GNU tar strips leading / by default, no -P flag),
+- pin/provenance truthfulness (READY prints the pkg-config-verified actual
+  version; mismatches fail closed and never print READY),
 - pin/provenance truthfulness (READY prints the pkg-config-verified actual
   version; mismatches fail closed and never print READY),
 - marker-gated reuse (strict rev non-empty AND canonical-or-tarball
@@ -503,6 +510,168 @@ class FetchDesktopDepsCase(unittest.TestCase):
         self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
         self.assertEqual(Path(prefix, ".verified-sdl3").read_text(), stale,
                          "rebuild failure must keep the stale marker")
+
+    def test_wave8_traversal_sdl_version_blocked_before_download(self):
+        prefix = str(self.work / "prefix-ver-traversal")
+        proc, before, after = self._run(
+            prefix, extra_env={"SDL_VERSION": "../outside-probe"})
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("BLOCKED", proc.stderr)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertFalse(self._log_exists("curl.log"),
+                         "traversal version must stop before any download")
+        self.assertFalse(self._log_exists("tar.log"))
+        self.assertFalse(self._log_exists("cmake.log"))
+        self.assertEqual(before, after, "caller CWD must be unpolluted")
+        self.assertFalse((self.work / "outside-probe").exists())
+        self.assertFalse(Path(prefix).exists())
+
+    def test_wave8_non_numeric_sdl_version_blocked(self):
+        prefix = str(self.work / "prefix-ver-nonnumeric")
+        proc, before, after = self._run(
+            prefix, extra_env={"SDL_VERSION": "latest"})
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("BLOCKED", proc.stderr)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertFalse(self._log_exists("curl.log"))
+        self.assertEqual(before, after, "caller CWD must be unpolluted")
+
+    def test_wave8_traversal_cmake_version_blocked_before_download(self):
+        prefix = str(self.work / "prefix-cmake-ver")
+        proc, before, after = self._run(
+            prefix, extra_env={"CMAKE_VERSION": "../evil"})
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("BLOCKED", proc.stderr)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertFalse(self._log_exists("curl.log"))
+        self.assertEqual(before, after, "caller CWD must be unpolluted")
+
+    def test_wave8_parent_symlink_prefix_refused(self):
+        real = self.work / "real-outside"
+        real.mkdir()
+        (self.work / "parent-link").symlink_to(real)
+        prefix = str(self.work / "parent-link" / "child-prefix")
+        proc, before, after = self._run(prefix)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("BLOCKED", proc.stderr)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertFalse(self._log_exists("curl.log"),
+                         "symlink-parent PREFIX must stop before download")
+        self.assertFalse(self._log_exists("tar.log"))
+        self.assertFalse(self._log_exists("cmake.log"))
+        self.assertEqual(before, after, "caller CWD must be unpolluted")
+
+    def test_wave8_dotdot_component_prefix_refused(self):
+        base = self.work / "prefix-a"
+        base.mkdir()
+        prefix = str(base) + "/../prefix-a"
+        proc, before, after = self._run(prefix)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("BLOCKED", proc.stderr)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertFalse(self._log_exists("curl.log"))
+        self.assertEqual(before, after, "caller CWD must be unpolluted")
+
+    def test_wave8_dot_component_prefix_refused(self):
+        base = self.work / "prefix-b"
+        base.mkdir()
+        prefix = str(base) + "/./child"
+        proc, before, after = self._run(prefix)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("BLOCKED", proc.stderr)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertFalse(self._log_exists("curl.log"))
+        self.assertEqual(before, after, "caller CWD must be unpolluted")
+
+    def test_wave8_trailing_slashes_canonicalized_builds(self):
+        prefix = str(self.work / "prefix-trail") + "///"
+        proc, _before, _after = self._run(prefix)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn(
+            "DESKTOP-DEPS-READY: cmake + SDL3 %s" % CANONICAL_VERSION,
+            proc.stdout)
+        canonical = prefix.rstrip("/")
+        self.assertTrue((Path(canonical) / ".verified-sdl3").is_file())
+
+    def test_wave8_leading_double_slash_collapses_builds(self):
+        inner = str(self.work / "prefix-lead")
+        prefix = "//" + inner.lstrip("/")
+        proc, _before, _after = self._run(prefix)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("DESKTOP-DEPS-READY", proc.stdout)
+        canonical = "/" + prefix.lstrip("/")
+        self.assertTrue((Path(canonical) / ".verified-sdl3").is_file())
+
+    def test_wave8_preseeded_build_sdl_symlink_refused(self):
+        prefix = str(self.work / "prefix-child-build")
+        Path(prefix).mkdir(parents=True)
+        victim = self.work / "victim-build"
+        victim.mkdir()
+        (Path(prefix) / "build-sdl").symlink_to(victim)
+        proc, before, after = self._run(prefix)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("BLOCKED", proc.stderr)
+        self.assertIn("build-sdl", proc.stderr)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertFalse(self._log_exists("curl.log"))
+        self.assertEqual(before, after, "caller CWD must be unpolluted")
+
+    def test_wave8_preseeded_srcdir_symlink_refused(self):
+        prefix = str(self.work / "prefix-child-src")
+        Path(prefix).mkdir(parents=True)
+        victim = self.work / "victim-src"
+        victim.mkdir()
+        (Path(prefix) / ("SDL3-%s" % CANONICAL_VERSION)).symlink_to(victim)
+        proc, before, after = self._run(prefix)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("BLOCKED", proc.stderr)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertFalse(self._log_exists("curl.log"))
+        self.assertEqual(before, after, "caller CWD must be unpolluted")
+
+    def test_wave8_preseeded_sdl_tarball_symlink_refused(self):
+        prefix = str(self.work / "prefix-child-tar")
+        Path(prefix).mkdir(parents=True)
+        victim = self.work / "victim-tar"
+        victim.mkdir()
+        (victim / "planted").write_text("planted")
+        (Path(prefix) / ("SDL3-%s.tar.gz" % CANONICAL_VERSION)).symlink_to(
+            victim / "planted")
+        proc, before, after = self._run(prefix)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("BLOCKED", proc.stderr)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertFalse(self._log_exists("curl.log"))
+        self.assertEqual(before, after, "caller CWD must be unpolluted")
+
+    def test_wave8_preseeded_cmake_tarball_symlink_refused(self):
+        prefix = str(self.work / "prefix-child-cmake")
+        Path(prefix).mkdir(parents=True)
+        victim = self.work / "victim-ctar"
+        victim.mkdir()
+        (victim / "planted").write_text("planted")
+        (Path(prefix) / "cmake-3.30.5.tar.gz").symlink_to(
+            victim / "planted")
+        proc, before, after = self._run(prefix)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("BLOCKED", proc.stderr)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertFalse(self._log_exists("curl.log"))
+        self.assertEqual(before, after, "caller CWD must be unpolluted")
+
+    def test_script_has_wave8_p1_guards(self):
+        text = SCRIPT.read_text()
+        self.assertIn("^[0-9]+", text)
+        self.assertIn("SDL_VERSION", text)
+        self.assertIn("CMAKE_VERSION", text)
+        self.assertIn("*/../*", text)
+        self.assertIn('"${PREFIX#/}"', text)
+        self.assertIn('[ "$_PHYSICAL_PWD" = "$PREFIX" ]', text)
+        self.assertIn('[ -L "build-sdl" ]', text)
+        self.assertIn('SDL3-$SDL_VERSION" ]', text)
+        self.assertIn('cmake-$CMAKE_VERSION.tar.gz" ]', text)
+        self.assertIn("strips leading /", text)
+        self.assertNotIn("tar -P", text)
 
     def test_script_has_failfast_pin_and_prefix_guards(self):
         text = SCRIPT.read_text()

@@ -57,6 +57,11 @@ PREFIX="${PREFIX:-/tmp/pce-desktop}"
 SDL_VERSION="${SDL_VERSION:-3.2.28}"
 CMAKE_VERSION="${CMAKE_VERSION:-3.30.5}"
 BUILD_TIMEOUT="${BUILD_TIMEOUT:-1500}"
+# Wave-8 P1: version allowlist — strict X.Y.Z before any mkdir/curl.
+# Rejects traversal (../, /) and flag-injection spellings that would
+# otherwise escape the -o tarball path or the source-dir name.
+if [[ ! "$SDL_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "BLOCKED: refusing non-allowlisted SDL_VERSION '$SDL_VERSION' (want X.Y.Z)" >&2; exit 1; fi
+if [[ ! "$CMAKE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "BLOCKED: refusing non-allowlisted CMAKE_VERSION '$CMAKE_VERSION' (want X.Y.Z)" >&2; exit 1; fi
 CANONICAL_SDL_VERSION="3.2.28"
 CANONICAL_SDL_REV="7f3ae3d57459e59943a4ecfefc8f6277ec6bf540"
 ALLOW_CLOBBER="${FETCH_DESKTOP_ALLOW_CLOBBER:-0}"
@@ -90,7 +95,21 @@ _prefix_is_under() {
     esac
 }
 # All writes stay under PREFIX: refuse a relative PREFIX outright,
+# refuse traversal spellings containing /../ or /./ before any mkdir,
 # and refuse the filesystem root (writing tarballs/build output to /).
+case "$PREFIX" in
+    */../*|*/./*|*/..|*/.) echo "BLOCKED: refusing traversal PREFIX '$PREFIX'" >&2; exit 1 ;;
+esac
+# Wave-8 P1 spelling canonicalization: loop-strip trailing slashes and
+# collapse leading // (while-case) so the PHYS comparison below is exact.
+while :; do
+    case "$PREFIX" in
+        "/") break ;;
+        //*) PREFIX="${PREFIX#/}"; continue ;;
+        */) PREFIX="${PREFIX%/}"; continue ;;
+        *) break ;;
+    esac
+done
 case "$PREFIX" in
     /) echo "BLOCKED: refusing filesystem-root PREFIX '/'" >&2; exit 1 ;;
     /*) ;;
@@ -98,10 +117,6 @@ case "$PREFIX" in
 esac
 # R18-1: refuse a symlink PREFIX outright (e.g. a link spelling of /).
 if [ -L "$PREFIX" ]; then echo "BLOCKED: refusing symlink PREFIX '$PREFIX'" >&2; exit 1; fi
-# Normalize a single trailing slash so the pwd check below is exact.
-case "$PREFIX" in
-    */) PREFIX="${PREFIX%/}" ;;
-esac
 mkdir -p "$PREFIX" || { echo "BLOCKED: cannot create PREFIX $PREFIX" >&2; exit 1; }
 cd "$PREFIX" || { echo "BLOCKED: cannot cd to PREFIX $PREFIX" >&2; exit 1; }
 _CUR_PWD="$(pwd)" || { echo "BLOCKED: pwd failed in PREFIX $PREFIX" >&2; exit 1; }
@@ -110,8 +125,22 @@ _CUR_PWD="$(pwd)" || { echo "BLOCKED: pwd failed in PREFIX $PREFIX" >&2; exit 1;
 # whose logical $PREFIX spelling passed the checks above).
 _PHYSICAL_PWD="$(pwd -P)" || { echo "BLOCKED: pwd -P failed in PREFIX $PREFIX" >&2; exit 1; }
 [ "$_PHYSICAL_PWD" != "/" ] || { echo "BLOCKED: refusing filesystem-root PREFIX '$PREFIX' (physical path is /)" >&2; exit 1; }
+# Wave-8 P1: physical==logical-canonical — the normalized PREFIX spelling
+# must equal the physical CWD. Catches symlink-final, symlink-parent, and
+# residual // spellings while allowing plain absolute + whitespace paths.
+[ "$_PHYSICAL_PWD" = "$PREFIX" ] || { echo "BLOCKED: refusing non-canonical PREFIX '$PREFIX' (physical path is '$_PHYSICAL_PWD')" >&2; exit 1; }
 _CANON_PREFIX="$(_canon_path "$PREFIX")"
 if [ "$_CANON_PREFIX" != "/" ]; then _CANON_PREFIX="${_CANON_PREFIX%/}"; fi
+# Wave-8 P1: pre-seeded child symlink guards — refuse symlinked build inputs
+# before any curl/tar/cmake use (CWD is already $PREFIX here).
+# Note: GNU tar by default strips leading / from member names (no -P flag
+# is passed anywhere in this script), so archives cannot plant absolute
+# paths; these guards close the pre-seeded-symlink vector where curl -o,
+# tar extraction, or cmake -B would otherwise follow a planted link.
+if [ -L "build-sdl" ]; then echo "BLOCKED: refusing symlinked build-sdl in PREFIX '$PREFIX'" >&2; exit 1; fi
+if [ -L "SDL3-$SDL_VERSION" ]; then echo "BLOCKED: refusing symlinked SDL3-$SDL_VERSION in PREFIX '$PREFIX'" >&2; exit 1; fi
+if [ -L "SDL3-$SDL_VERSION.tar.gz" ]; then echo "BLOCKED: refusing symlinked SDL3-$SDL_VERSION.tar.gz in PREFIX '$PREFIX'" >&2; exit 1; fi
+if [ -L "cmake-$CMAKE_VERSION.tar.gz" ]; then echo "BLOCKED: refusing symlinked cmake-$CMAKE_VERSION.tar.gz in PREFIX '$PREFIX'" >&2; exit 1; fi
 
 need() { command -v "$1" >/dev/null 2>&1 || { echo "BLOCKED: missing host tool: $1" >&2; exit 1; }; }
 need curl; need make; need gcc; need g++; need timeout
