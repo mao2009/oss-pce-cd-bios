@@ -26,6 +26,7 @@
 .setcpu "huc6280"
 .segment "OVERRIDES"
 .export api_slot_43
+.export div16u_finish
 api_slot_43:
     php
     cld                  ; binary SBC regardless of the caller's D
@@ -92,6 +93,11 @@ api_slot_43:
     sta $2107,x
     lda $2104,x
     and #$01
+; Shared P-assembly/epilogue tail: MA_DIV16S (slot $42) tail-calls here via
+; JMP (same-bank tail call: no stack change, X/S/P identical on entry).
+; Bytes from here through RTS are identical in slot $42 past its `and #$41`,
+; so the single copy below serves both routines.
+div16u_finish:
     ora $2107,x
     sta $2107,x
     lda $2105,x
