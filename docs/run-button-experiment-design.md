@@ -8,7 +8,7 @@
 ## 0. 背景と本書の位置づけ
 
 - Gen1観測（旧producer）: 記録window先頭64件のみ確定（記録0/64）。drop内訳UNKNOWN。640M stepまで
-  TABLE 0/64・PHASE 0・HIT 0・全cycle BUDGET（`docs/genuine-blackbox-wave1-2-20261129.md`、
+  640Mまで記録0/64・PHASE/HITは記録＋終了時観測範囲で検出なし・全cycle BUDGET/TRUNCATED（`docs/genuine-blackbox-wave1-2-20261129.md`、
   `docs/genuine-blackbox-wave3-20261129.md`）。いずれも入力なし条件。
 - Gen3 producer（#905統合済み）: exact-once drain＋cap非依存TABLE集計。旧runの遡及確定はしない
   （R2-1）。Gen3によるmatrix再観測は #635 へ正式移管済み（未実施）。
