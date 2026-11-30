@@ -22,7 +22,7 @@ Geargrafx観測は実機動作の証明ではない。`release_eligible=false`�
   `./rom/` 内3商用媒体への読取り専用アクセス（CUE index明示）、通常コントローラ操作としての
   有限RUN押下・保持・解放・再押下、冷温リセット、ローカル限定の画面確認・ログ取得。
   禁止（逆アセンブル・改変、ゲスト注入、内部コード直接呼出し、固有情報の混入、ABI昇格、
-  安全ゲート緩和）は全Agentが遵守し、独立レビュー（§9）が確認した。
+  安全ゲート緩和）の遵守は、各Agentの記録に加え、Fレビュー（公開時点の既着分）およびWave6 B-audit（B-summary・C-summary・E・A-remainderの初回独立レビュー）が確認した。Supervisorの再確認は独立レビューと区別し、§9に記録する。
 - 設計根拠：PR #911 `docs/run-button-experiment-design.md`（§4の8段階conjunction・anti-fallacy規則、
   M5タイトル規則、fused gapの二択）。本書は実測正本であり設計の再掲ではない。
 
@@ -133,7 +133,7 @@ Geargrafx観測は実機動作の証明ではない。`release_eligible=false`�
   ゲーム開始入力は未実施のstop rule遵守）。
 - 媒体間：第一phase（B f7-8、C f41-44）は3媒体同一。第二phase以降は形状差（B 60fの
   event数・C f150以降のcdrom更新有無）。媒体固有分岐の不存在は主張しない。
-- cold/warm：沈黙baselineでは完全一致。RUN応答もf60範囲で一致（C warm再現）。
+- cold/warm：沈黙baselineでは完全一致。RUN応答はf60第一phase（f41-44）範囲でのみ一致（C warmはM2単一runの再現、n=1）。
 
 ## 4. 比較器の適用（経路比較専用）
 
@@ -146,8 +146,7 @@ Geargrafx観測は実機動作の証明ではない。`release_eligible=false`�
 
 - 媒体ごと再現性：高（Gen3はper-cycle値一致、RUN第一phaseは3/3媒体同一シグネチャ。
   C第二phase以降・B第二phase形状は媒体差あり）。
-- cold/warm：沈黙・RUN応答とも順序・分布に差なし（entryレジスタのrun間volatilityは
-  Gen3 RUN行の既知残差として記録）。
+- cold/warm：入力なしGen3集計はper-cycle件数がcold/warmで一致（13 runs×2 cycles、table_total=0・nontableは予算別702/2758/5499/10982/21947・counts[81]全ゼロ。順序・分布の主張はしない — ゼロ件のため順序はvacuous）。RUN応答は実際に比較した範囲でのみ一致を述べる：B RUN-late 8f（f7-8に16 events・SCSI max 12、3/3媒体）および60f第二・第三phase、C RUN-Ready f60（f41-44に44 events・SCSI max 24・PHASE{0,3,4}、3媒体cold＋M2 warm各n=1）。cold/warmの順序・分布の同等性は主張しない。RUN入力下のTABLEはUNOBSERVED（fused不在。ゼロとの合成禁止。§3・§6と同一判定）。合成fixture上のentryレジスタvolatilityは純正証拠ではないため本書の残差としない。
 - 共通起動経路：記録先頭window＋Gen3集計の範囲で3媒体共通の非TABLE boot prefix。
   総転送数は分類不明分込みの総数であり共通経路長ではない。
 - タイトルまでに使われるAPI：特定なし（TABLE検出なし・RUN下はUNOBSERVEDのためUNKNOWN）。
@@ -190,18 +189,19 @@ Geargrafx観測は実機動作の証明ではない。`release_eligible=false`�
   単独引用する場合はf150以上の延長runと併記すること。
 - Q-2（C raw文件名の媒体略称）：本文は清浄だが文件名が媒体同一性を漏らすため、公開前に
   匿名index化またはローカル限定とすること。本書はM0/M1/M2表記に統一した。
+- fused probeの追跡管理は #913（独立Issue/PR）。#913の合成検証はstep-indexed入力の範囲であり、frame-indexed日程やper-frame CD観測は非目標のため、#913の検証をもって同一runのCD因果の保証とはしない。純正RUN実験は既存frame-tracer対照で継続し、fusedは同一run INPUT+TABLE証拠の将来取得手段と位置づける。
 
 ## 9. レビュー・検証・ゲート
 
 - 独立レビュー（Agent F、read-only）：A部分・D・B/C-rawをPASS（FOLLOW_UPつき）。
-  B-summary・C-summary・E・A-remainderはF時点で未着のためNOT_REVIEWED→本書作成時に
-  Supervisorが読取り・漏洩・ゲートを再確認（§10のgrep・status・orphan確認）。
-  正式再レビューは本PR上で取得する（MERGE_BLOCKER解消条件）。
-- MERGE_BLOCKER：MB-1（wave未完＝640M M1/M2＋fused純正検証の未完。本PRは正本追加のみで
-  主張を完結させない）、MB-2（公開ゲート：raw log・lstat・C略称文件名は非公開。
+  B-summary・C-summary・E・A-remainderはF時点で未着のためNOT_REVIEWED→Wave6 B-auditが
+  初回独立レビューを実施した（anti-fallacy＋gate＋leakage、いずれもPASS。E/A-remainder本文の
+  絶対パス2件は引用禁止・ローカル限定、raw log・lstat・略称文件名は非公開MB-2）。
+  Supervisorの再確認（§10のgrep・status・orphan確認）は独立レビューとは別枠として記録する。
+  正式再レビュー（本監査を含む）は本PR上で取得する（MERGE_BLOCKER解消条件）。
+- MERGE_BLOCKER：MB-1（未実測分＝640M M1/M2＋fused純正検証。いずれもFOLLOW_UP（#635／#913）として部分正本の受入条件から分離する。本PRの主張は実測済み26 cycles＋RUN対照の範囲で完結させ、未実測分への外挿はしない）、MB-2（公開ゲート：raw log・lstat・C略称文件名は非公開。
   本PRは sanitized の本書＋既存docのみ）。
-- FOLLOW_UP：640M M1/M2（#635へ移管。Gen3再観測の正式管理は#635）、fused probe独立Issue/PR
-  （E成果）、C/E/A-remainderの独立再レビュー（本PR上）、Q-2文件名規則の恒久化。
+- FOLLOW_UP：640M M1/M2（#635へ移管。部分正本の受入条件とは分離し、本PRの必須修正としない）、fused probe独立Issue/PR（#913。E成果。純正・商用検証は含まず、step-indexed合成検証の範囲）、C/E/A-remainderの独立再レビュー（本PR上。Wave6 B-auditが初回独立レビュー。Q-2文件名規則の恒久化）。
 - 必須テスト・CI：本PRはdoc追加のみ。Required CIの結果はPR上で確認する。
 - 安全ゲート：Reference JSR 0/81、genuine ABI VERIFIED 0/81、`release_eligible=false`、
   G5_OBSERVED=false、ALLOW/DENY不変。観測事実とABI検証・release可否は独立判定。
