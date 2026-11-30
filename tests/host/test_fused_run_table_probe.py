@@ -56,19 +56,20 @@ def parse_schedule(text, max_steps):
     Returns a list of (step, action) or None when the C++ returns false
     (caller exits rc 2 before any guest execution). Mirrors the C++
     exactly, including: "-" (or None) means no events; the empty string
-    means no events; the 512-char and 64-event ceilings; steps bound
+    fails closed (rc 2); the 512-char and 64-event ceilings; steps bound
     1..max_steps; actions limited to 'p'/'r'.
     """
     if text is None or text == "-":
         return []
+    if text == "":
+        return None
     if len(text) > 512:
         return None
     events = []
     parts = text.split(",")
-    # The C++ loop accepts a trailing comma (it terminates after consuming
-    # the separator); model that rather than rejecting it.
-    if parts and parts[-1] == "":
-        parts = parts[:-1]
+    # The C++ rejects a trailing comma (after consuming the separator it
+    # lands on NUL and the while(*p) loop exits with `return false`), so
+    # an empty part — trailing or interior — fails closed below.
     for part in parts:
         if len(part) < 2 or part[-1] not in ("p", "r"):
             return None
@@ -189,6 +190,17 @@ class ScheduleParseTests(unittest.TestCase):
 
     def test_single_event(self):
         self.assertEqual(parse_schedule("1p", 1000), [(1, "p")])
+
+    def test_empty_string_rejected(self):
+        # C++ ground truth: while(*p) exits immediately on "" and returns
+        # false (rc 2 before any guest execution; real-core F-06 0-byte log).
+        self.assertIsNone(parse_schedule("", 1000))
+
+    def test_trailing_comma_rejected(self):
+        # C++ ground truth: after consuming the separator the parser lands
+        # on NUL and returns false (rc 2; real-core F-06 0-byte log).
+        self.assertIsNone(parse_schedule("1p,", 1000))
+        self.assertIsNone(parse_schedule("1p,3r,", 1000))
 
     def test_step_zero_rejected(self):
         self.assertIsNone(parse_schedule("0p", 1000))
