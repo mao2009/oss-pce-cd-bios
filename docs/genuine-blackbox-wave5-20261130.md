@@ -100,7 +100,8 @@ Geargrafx観測は実機動作の証明ではない。`release_eligible=false`�
 
 | run群 | CD events | SCSI max/frame | cdrom_ram更新 | 対照との差分 |
 |---|---|---|---|---|
-| Control 8/30/60f（dropped=0で3層完全。B：3媒体cold 8f/60f各n=1＋A warm 8f n=1。C：M2 cold f30 n=1・M0/M1/M2 cold f60各n=1・M2 warm f60 n=1） | 0（3層完全） | MEASURED 0（exact） | 0 | —（boot prefix、bank-1 loop域） |
+| Control 8/60f（dropped=0で3層完全。B：3媒体cold 8f/60f各n=1＋A warm 8f n=1。C：M0/M1/M2 cold f60各n=1・M2 warm f60 n=1） | 0（3層完全） | MEASURED 0（exact） | 0 | —（boot prefix、bank-1 loop域） |
+| Control f30（C、M2 cold n=1、pilot、dropped=1） | 0（保持listingの範囲のみ。1 evictedのため不存在証明なし。保持span 1–30のframe coverageは維持、pushed 65/retained 64） | MEASURED 0（exact、lossless集計層。core-trace gap-freeが条件） | 0 | 延長対照（window限定）。§2.2保持欠落のcontrol f30＝1欠落runと同一runであり別runではない |
 | Control f150（C、M2 cold n=1、dropped=49） | 0（保持listingの範囲のみ。49 evictedのため不存在証明なし） | MEASURED 0（exact、lossless集計層） | 0 | 延長対照（window限定） |
 | RUN-early/hold（f2開始。B 3媒体cold 8f各n=1・C M2 cold f60各n=1） | 0 | 0 | 0 | controlと全サンプル同一（不活性） |
 | RUN-late f6→（B 8f、3媒体cold各n=1。B warm RUNはNOT_RUN） | 16（f7:3、f8:13、CD_START根拠） | 12（MEASURED exact、CD_START根拠） | 0（継続NOT_OBSERVED、STARTとは分離） | f6-7でPC/bank/clock分岐、3媒体cold再現 |
