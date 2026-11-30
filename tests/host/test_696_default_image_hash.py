@@ -8,6 +8,8 @@ below, so a silent change to the default build fails closed.
 
 Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
 - origin commit: 0f7a3257c4ee20c67400cc287438d225248d19e1 (origin/main, 2026-11-18)
+  for the previous value b70aa19e9...; re-baselined at diet commit 4196fca6
+  (share the MA_DIV16S/MA_DIV16U P-assembly/epilogue tail, OVERRIDES -39 bytes)
 - procedure: `make setup`, then `python3 tools/build_rom.py --mode debug`,
   then `build_ipl_loader_bios(original, out, sel=0x0109, mode="debug",
   variant="main", defines=())` with no extra defines (the default DEV build).
@@ -15,9 +17,12 @@ Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
   tests/integration/geargrafx_ipl_loader.py (no commercial media, no BIOS bytes).
 - pinned cc65 revision 71746c829e77f74c2b601a7d16821170c2610df3
   (tools/dependencies.json); the builder refuses any other toolchain.
-- observed value: b70aa19e922cd111666a8aac08990eaf7605f3ae56bdfe86dd9b7abaabae0c53
-  (reproduced by repeated rebuilds from the clean checkout, including fresh
-  temporary directories; deterministic).
+- observed value: 294e2fdc6a6dbcb3f3ca3e8fd858ed195e6f5d5ec389bde26cef1f98e64732cc
+  (reproduced by repeated rebuilds from the diet checkout, including fresh
+  temporary directories; deterministic. Byte-diff vs the pre-diet image:
+  652 differing bytes confined to the diet region (39-byte tail replaced by
+  JMP, -39 link shift) plus 8 assembler link-shift fixups (5 API-table JMP
+  operands, 2 sin-table addresses, 1 cos JMP operand). No unexplained delta.)
 
 Scope notes:
 - The pinned value covers the full 256 KiB image, i.e. the DEV API table plus
@@ -52,7 +57,7 @@ MODE = "debug"
 VARIANT = "main"
 
 EXPECTED_DEFAULT_SHA256 = (
-    "b70aa19e922cd111666a8aac08990eaf7605f3ae56bdfe86dd9b7abaabae0c53"
+    "294e2fdc6a6dbcb3f3ca3e8fd858ed195e6f5d5ec389bde26cef1f98e64732cc"
 )
 
 REBASELINE_HINT = (
