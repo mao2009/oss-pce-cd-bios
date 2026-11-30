@@ -85,7 +85,10 @@ system by design.
   rename, the reuse and post-install checks share one verifier (unverifiable
   installs fail closed), ancestors are walked before `mkdir`, and a build
   run invalidates the stale marker first so a partial failure cannot be
-  reused.
+  reused. Operational constraint: use a dedicated PREFIX per session with a
+  single writer per PREFIX; never rebuild while a PREFIX is in use, do not
+  share the default /tmp/pce-desktop across parallel sessions, and prefer
+  independent PREFIXes.
 - `doctor.sh` probes `pkg-config sdl3`/`gl` modules, a trivial `-lGL` link in
   an isolated tempdir, and an SDL3 compile probe when SDL3 is visible. All
   are INFO-only: a headless host without SDL3 still passes the doctor when

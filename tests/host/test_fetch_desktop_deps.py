@@ -122,10 +122,12 @@ find_pc() {
 }
 case "$*" in
   *--path*)
+    if [ "${MOCK_PKG_EMPTY_PATH:-0}" = "1" ]; then exit 0; fi
     pc="$(find_pc)" || { echo "mock pkg-config: sdl3 not found" >&2; exit 1; }
     printf '%s\\n' "$pc"
     exit 0 ;;
   *--variable=libdir*)
+    if [ "${MOCK_PKG_EMPTY_LIBDIR:-0}" = "1" ]; then exit 0; fi
     pc="$(find_pc)" || { echo "mock pkg-config: sdl3 not found" >&2; exit 1; }
     libdir="$(grep '^libdir=' "$pc" | head -n 1 | cut -d= -f2-)"
     if [ -z "$libdir" ]; then
@@ -505,8 +507,10 @@ class FetchDesktopDepsCase(unittest.TestCase):
 
     def test_rebuild_failure_invalidates_marker_no_reuse(self):
         # R19-4: build entry removes the stale regular marker first, so a
-        # partial failure leaves no marker (history is only the logged old
-        # version string, not a file the next request can reuse).
+        # configure-time failure (MOCK_CMAKE_FAIL) leaves no marker
+        # (history is only the logged old version string, not a file the
+        # next request can reuse). This is NOT a partial-write install
+        # failure; the true partial-write variant is tracked in issue #978.
         prefix = str(self.work / "prefix-rebuild-fail")
         Path(prefix).mkdir(parents=True)
         _write_pc_file(prefix, OLD_VERSION)
@@ -750,9 +754,61 @@ class FetchDesktopDepsCase(unittest.TestCase):
         self.assertFalse(Path(prefix, ".verified-sdl3").exists(),
                          "unverifiable install must write no marker")
 
+    def test_r20_empty_path_reuse_blocked(self):
+        # R20-2: reuse path with a valid marker + local pc but an empty
+        # `pkg-config --path sdl3` answer must BLOCK (no READY, no download).
+        prefix = str(self.work / "prefix-r20-empty-path")
+        Path(prefix).mkdir(parents=True)
+        _write_pc_file(prefix, CANONICAL_VERSION)
+        Path(prefix, ".verified-sdl3").write_text(
+            "version=%s\nrev=tarball:release-%s\n"
+            % (CANONICAL_VERSION, CANONICAL_VERSION))
+        proc, _before, _after = self._run(
+            prefix, extra_env={"MOCK_PKG_EMPTY_PATH": "1"})
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertIn("BLOCKED", proc.stderr)
+        self.assertFalse(self._log_exists("curl.log"),
+                         "empty --path reuse must stop before any download")
+
+    def test_r20_empty_libdir_reuse_blocked(self):
+        # R20-2: reuse path with a valid marker + local pc but an empty
+        # `pkg-config --variable=libdir sdl3` answer must BLOCK
+        # (no READY, no download).
+        prefix = str(self.work / "prefix-r20-empty-libdir")
+        Path(prefix).mkdir(parents=True)
+        _write_pc_file(prefix, CANONICAL_VERSION)
+        Path(prefix, ".verified-sdl3").write_text(
+            "version=%s\nrev=tarball:release-%s\n"
+            % (CANONICAL_VERSION, CANONICAL_VERSION))
+        proc, _before, _after = self._run(
+            prefix, extra_env={"MOCK_PKG_EMPTY_LIBDIR": "1"})
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertIn("BLOCKED", proc.stderr)
+        self.assertFalse(self._log_exists("curl.log"),
+                         "empty libdir reuse must stop before any download")
+
+    def test_r20_empty_answers_post_install_blocked(self):
+        # R20-2: post-install path with a successful mock install but empty
+        # --path/--variable answers must BLOCK (no READY, no marker).
+        prefix = str(self.work / "prefix-r20-empty-post")
+        proc, _before, _after = self._run(
+            prefix,
+            extra_env={"MOCK_PKG_EMPTY_PATH": "1",
+                       "MOCK_PKG_EMPTY_LIBDIR": "1"})
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertIn("BLOCKED", proc.stderr)
+        self.assertFalse(Path(prefix, ".verified-sdl3").exists(),
+                         "unverifiable post-install must write no marker")
+
     def test_r19_partial_failure_next_request_blocked(self):
-        # R19-4 two-invocation: seed A+marker, clobber-B with a partial
-        # install failure, then request A must BLOCK (never READY).
+        # R19-4 two-invocation: seed A+marker, clobber-B with a
+        # configure-time failure (MOCK_CMAKE_FAIL exercises the
+        # stale-marker invalidation path, NOT a partial-write install
+        # failure; the true partial-write variant is tracked in
+        # issue #978), then request A must BLOCK (never READY).
         prefix = str(self.work / "prefix-two-inv")
         Path(prefix).mkdir(parents=True)
         _write_pc_file(prefix, OLD_VERSION)

@@ -71,6 +71,8 @@ for _arg in "$@"; do
         -h|--help)
             echo "usage: fetch-desktop-deps-userspace.sh [--allow-clobber]" >&2
             echo "  PREFIX must be absolute; default /tmp/pce-desktop" >&2
+            echo "  use a dedicated PREFIX per session; single writer per PREFIX" >&2
+            echo "  do not rebuild while a PREFIX is in use; do not share /tmp/pce-desktop across parallel sessions" >&2
             exit 0 ;;
         *) echo "BLOCKED: unknown argument: $_arg" >&2; exit 2 ;;
     esac
@@ -144,11 +146,11 @@ _PHYSICAL_PWD="$(pwd -P)" || { echo "BLOCKED: pwd -P failed in PREFIX $PREFIX" >
 [ "$_PHYSICAL_PWD" = "$PREFIX" ] || { echo "BLOCKED: refusing non-canonical PREFIX '$PREFIX' (physical path is '$_PHYSICAL_PWD')" >&2; exit 1; }
 _CANON_PREFIX="$(_canon_path "$PREFIX")"
 if [ "$_CANON_PREFIX" != "/" ]; then _CANON_PREFIX="${_CANON_PREFIX%/}"; fi
-# R19-2: shared post-verify — the resolved sdl3.pc and its libdir must live
-# under PREFIX and the pkg-config version must match SDL_VERSION.
-# Verification-impossible (no --path/--variable answer AND no local sdl3.pc
-# fallback) fails closed. Used BOTH on the reuse path and after install on
-# the build path (before marker write + READY).
+# R19-2/R20-2: shared post-verify — the resolved sdl3.pc and its libdir
+# must BOTH resolve non-empty under PREFIX and the pkg-config version must
+# match SDL_VERSION. An empty/failed --path or --variable=libdir answer is
+# BLOCKED (no READY, no marker write). Used BOTH on the reuse path and
+# after install on the build path (before marker write + READY).
 _r19_verify_resolved_sdl3() {
     _R19_V_VER="$(pkg-config --modversion sdl3 2>/dev/null || true)"
     if [ -z "${_R19_V_VER:-}" ]; then
@@ -161,27 +163,21 @@ _r19_verify_resolved_sdl3() {
     fi
     _R19_V_PC="$(pkg-config --path sdl3 2>/dev/null || true)"
     _R19_V_LIBDIR="$(pkg-config --variable=libdir sdl3 2>/dev/null || true)"
-    _R19_V_PC_CHECKED=0
-    _R19_V_LIBDIR_CHECKED=0
-    if [ -n "${_R19_V_PC:-}" ]; then
-        _R19_V_PC_CHECKED=1
-        if ! _prefix_is_under "$_R19_V_PC" "$_CANON_PREFIX"; then
-            echo "BLOCKED: resolved sdl3.pc '$_R19_V_PC' is outside PREFIX $PREFIX; pass --allow-clobber to rebuild" >&2
-            return 1
-        fi
+    if [ -z "${_R19_V_PC:-}" ]; then
+        echo "BLOCKED: cannot verify SDL3 under PREFIX $PREFIX (pkg-config --path sdl3 empty or failed); refusing READY" >&2
+        return 1
     fi
-    if [ -n "${_R19_V_LIBDIR:-}" ]; then
-        _R19_V_LIBDIR_CHECKED=1
-        if ! _prefix_is_under "$_R19_V_LIBDIR" "$_CANON_PREFIX"; then
-            echo "BLOCKED: resolved sdl3 libdir '$_R19_V_LIBDIR' is outside PREFIX $PREFIX; pass --allow-clobber to rebuild" >&2
-            return 1
-        fi
+    if ! _prefix_is_under "$_R19_V_PC" "$_CANON_PREFIX"; then
+        echo "BLOCKED: resolved sdl3.pc '$_R19_V_PC' is outside PREFIX $PREFIX; pass --allow-clobber to rebuild" >&2
+        return 1
     fi
-    if [ "$_R19_V_PC_CHECKED" = "0" ] && [ "$_R19_V_LIBDIR_CHECKED" = "0" ]; then
-        if [ ! -f "$PREFIX/lib/pkgconfig/sdl3.pc" ] && [ ! -f "$PREFIX/lib64/pkgconfig/sdl3.pc" ]; then
-            echo "BLOCKED: cannot verify SDL3 under PREFIX $PREFIX (pkg-config provides no path and no local sdl3.pc); refusing READY" >&2
-            return 1
-        fi
+    if [ -z "${_R19_V_LIBDIR:-}" ]; then
+        echo "BLOCKED: cannot verify SDL3 under PREFIX $PREFIX (pkg-config --variable=libdir sdl3 empty or failed); refusing READY" >&2
+        return 1
+    fi
+    if ! _prefix_is_under "$_R19_V_LIBDIR" "$_CANON_PREFIX"; then
+        echo "BLOCKED: resolved sdl3 libdir '$_R19_V_LIBDIR' is outside PREFIX $PREFIX; pass --allow-clobber to rebuild" >&2
+        return 1
     fi
     return 0
 }
