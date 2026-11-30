@@ -59,7 +59,7 @@ UNOBSERVED（当該面の記録なし）/ NOT_RUN（未実施）/ BLOCKED（実�
 | I-R8 | M2 | cold RUN f20h3 | 60f | UNOBSERVED（TABLE面なし） | OBSERVED（CD開始。§6） | 発行＋反映（tracer readback） |
 | I-R9/R10 | M2/M0 | cold RUN f12h3 | 150f | UNOBSERVED（TABLE面なし） | OBSERVED＋拡張（§6） | 発行＋反映（tracer readback） |
 | I-R11 | M2 | cold RUN f12h3 | 300f | UNOBSERVED（TABLE面なし） | OBSERVED＋plateau（§6） | 発行＋反映（tracer readback） |
-| L-GUI | M2相当 | cold＋RUN 1 press | 時間待機 | UNOBSERVED（TABLE面なし） | OBSERVED（GUI CD-DA再生の構造観測のみ。§9。onset conjunction ではなく CD_ACCESS_STARTED 判定に用いない） | 有限1入力のみ |
+| L-GUI | L-M1（匿名・index 非確定。M2 との対応付けなし） | cold＋RUN 1 press | 時間待機 | UNOBSERVED（TABLE面なし） | OBSERVED（GUI CD-DA再生の構造観測のみ。§9。onset conjunction ではなく CD_ACCESS_STARTED 判定に用いない） | 有限1入力のみ |
 | K-MCP p1 | — | genuine path | — | NOT_RUN | NOT_RUN | BLOCKED-without-binary |
 | K-MCP p2 | synthetic | MCP synthetic | — | NOT_RUN（genuine） | NOT_RUN（genuine） | PASS（synthetic） |
 | E2 frame-aware | synthetic | 22-row matrix | steps | PASS（synthetic TABLE面） | 補助のみ（D-merge保留） | PASS（synthetic） |
@@ -69,6 +69,8 @@ UNOBSERVED（当該面の記録なし）/ NOT_RUN（未実施）/ BLOCKED（実�
 - I tracer run は全 11 run PASS（core-trace lossless。§6）。
 - L-GUI は cold boot のみ（warm path は NOT_RUN。範囲限定として記録）。
 - frame-aware genuine run は NOT_RUN（synthetic scope のみ。§12）。
+- matched control の定義: 同一媒体・同一 budget の control のみを matched と呼ぶ。
+  M0 cold 30f（I-R1）を他媒体・他 budget へ一般化しない。
 
 ## 3. Wave7-G vs Wave9-G/H delta（明示記録）
 
@@ -123,9 +125,9 @@ UNOBSERVED（当該面の記録なし）/ NOT_RUN（未実施）/ BLOCKED（実�
   `0p` は cold/warm 各1行（press・readback true）。H-control 対 pilot で
   transfer skeleton（step/caller/entry/slot/sp/stack の同定構造）は同一。
   readback==action は同一run内のみの事実。
-- genuine の (c)guest読取り・(d)BIOS受理 link は UNOBSERVABLE（現行 fused 機構に
-  genuine経路の読取り・受理証拠なし）。INPUT readback true ⇒ 受理の推論を禁止
-  （PR#911 §4）。
+- genuine の (c)guest読取り・(d)BIOS受理 link は UNKNOWN/UNOBSERVABLE（現行 fused 機構に
+  genuine経路の読取り・受理証拠なし。no-input `-` の (c) のみ N/A〈読取り対象なし〉）。
+  INPUT readback true ⇒ 受理の推論を禁止（PR#911 §4）。cold/warm 分離記録。
 
 ## 6. CD開始の同一run証拠（tracer）vs fused終了時範囲（分離・非合成）
 
@@ -151,8 +153,11 @@ ring-overflow run も累積 core 字段で extension 主張）。
   新規相関 frame なしの plateau（hang/stop/CD死の断定不可）→
   **OBSERVED＋plateau**。mapped-WRAM PC の HANDOFF candidate hint 1件は
   hint のみ（移転確定ではない。他 run へ輸出しない）。
-- control-vs-RUN 構造 contrast: R1 静寂（MEASURED 0）対 R2–R8 発声
-  （MEASURED 24）。同一 budget・媒体毎の対照（n=1/cell）。因果帰属は仮説に留める。
+- control-vs-RUN 参照対照: R1（M0 cold 30f control `-`、MEASURED 0）対
+  R2–R8（MEASURED 24）。matched control（同一媒体・同一 budget）は
+  同一条件の cell のみ（例: M0 cold 30f の対照）。他媒体・他 budget
+  （例: M2 60f I-R8）との対照は matched ではなく参照対照
+  （reference contrast、n=1/cell）であり、因果帰属は仮説に留める。一般化しない。
 
 ### 6b. fused RUN終了時 CD範囲（狭義。進展なし）
 
@@ -177,10 +182,13 @@ ring-overflow run も累積 core 字段で extension 主張）。
 - 全 fused genuine run（G 10M/1M/1M、H 2M control/pilot）: `table_total 0`、
   81-slot hist 全ゼロ、jsr/jmp/confirmed sub-count 全ゼロ。
   valid＋complete-lossless → **ZERO_OBSERVED**（10 cycles。実行範囲限定）。
+  本ゼロは判定範囲内ゼロ（Wave7 正本 #918 §4 の eligible logical caller 帯・
+  entry 3-byte aligned slot 0–80 の範囲に限定。範囲外の呼出しの不存在は主張しない）。
 - (β)規則: ゼロ TABLE は valid＋complete の下では有効な結果であり、非結果ではない。
 - first-order（detail window `[0,8)` per cycle、cap による truncation あり）:
   cold 先頭8件の到着 step 列＋warm +1 offset、caller/entry band・stack check一致は
-  **3媒体・両 cycle で同一**（same-run record のみ。cross-run 到着証明ではない）。
+  各 run の same-run record として一致（cross-run 到着証明ではなく、
+  medium-independence の証明ではない。n=1/cell。一般化しない）。
   H control↔pilot の transfer skeleton も同一（INPUT/CAP schedule字段のみ差分）。
   window外の順序・分布・周期性は UNOBSERVED（定常spinは仮説としない）。
 - nonzero TABLE slot は全 fused genuine run に存在しない。order 対象なし。
@@ -208,7 +216,8 @@ ring-overflow run も累積 core 字段で extension 主張）。
 
 ## 9. GUI 画面観測の結果（Agent L・構造 class のみ）
 
-- 条件: M2相当 medium 1件、cold boot、有限 RUN 1 press（press_and_release）、
+- 条件: GUI 観測用 medium 1件（CUE index 非確定のため匿名 label L-M1 で記録し、
+  M2 との対応付けは主張しない）、cold boot、有限 RUN 1 press（press_and_release）、
   以降は status read＋screenshot のみ。stop rule 遵守（game-start 入力なし）。
 - #1 syscard-boot: genuine System Card boot/version 画面（静的 pre-menu）。
   構造 class: syscard-boot。
@@ -226,8 +235,8 @@ ring-overflow run も累積 core 字段で extension 主張）。
 | 段階 | verdict | 根拠 |
 |---|---|---|
 | BIOS_BOOT | OBSERVED | 全 fused step で実行前進（budget 終了）。boot成功の主張ではない |
-| SYSTEM_CARD_READY | UNKNOWN/UNOBSERVABLE | 画面手段なし（M5 conjunction 不充足。L #1 は syscard-boot class の構造観測であり ready 確定ではない） |
-| RUN_INPUT_ACCEPTED (a)発行/(b)反映/(c)guest読取り/(d)BIOS受理 | OBS/OBS/N/A・UNKNOWN | G/H `-`・`0p`。(a) schedule＋parser。(b) 0行 baseline／`0p` 2行 readback==action（同一run内のみ）。(c) genuine guest block なし。(d) fused受理証拠なし→UNKNOWN。BIOS受理の主張ではない |
+| SYSTEM_CARD_READY | UNKNOWN（証拠不十分）/UNOBSERVABLE（確定手段なし） | GUI 観測手段は存在する（L #1–#3 の構造観測あり）が、M5 conjunction 不充足のため ready 確定に足る証拠なし。L #1 は syscard-boot class の構造観測であり ready 確定ではない |
+| RUN_INPUT_ACCEPTED (a)発行/(b)反映/(c)guest読取り/(d)BIOS受理 | OBS/OBS/条件分岐/UNK | G/H `-`・`0p`。(a) schedule＋parser。(b) 0行 baseline／`0p` 2行 readback==action（同一run内のみ。cold/warm 分離）。(c) no-input `-` は N/A（読取り対象なし）。RUN `0p` は UNKNOWN/UNOBSERVABLE（genuine 経路の読取り手段なし。cold/warm 分離）。(d) fused受理証拠なし→UNKNOWN（cold/warm 分離）。BIOS受理の主張ではない |
 | CD_ACCESS_STARTED | OBSERVED（tracer onset conjunction のみ）／ UNKNOWN（fused範囲） | tracer: R2–R8 onset＋MEASURED SCSI＋wram相関の conjunction（同一run毎。§6a）。fused: PHASEゼロ＋終了時字段ゼロは狭義事実のみ（§6b）。#911 §4 により stage 判定は UNKNOWN（drive-level timeline は UNOBSERVABLE）。両者は別 timeline の別証拠であり合成しない。CD-start-success＋TABLE same-run は NOT achieved。GUI CD-DA観測（§9）は onset conjunction と別件 |
 | IPL_PROGRESS | UNKNOWN | INFO/BODY/IPLJMP 記録なし（非TABLE移動からの推定を禁止） |
 | GAME_CONTROL_TRANSFER | UNKNOWN | fused probe に HANDOFF 検出機構なし（機構不在）。I-R11 hint は candidate のみ（確定ではない。他 run へ輸出しない） |
@@ -260,12 +269,14 @@ ring-overflow run も累積 core 字段で extension 主張）。
   由来 frame accounting（FRAME/INPUT 対応記録、edge-trigger、由来 rollover 明示）。
   commercial hex-free（C++ boundary guard）。
 - E2 pass-2: landed SHA 再構築＋pinned real-core＋synthetic guest で
-  **22/22 PASS**（M-row 14/14＋H-row。try-1 の budget不足は開示の上で修正再走）。
+  **22/22 PASS（C-scope のみ: 必須 14＋既往 8。D-merge・統合検証は保留）**
+  （try-1 の budget不足は開示の上で修正再走）。
   CDSNAP は sample-time AUXILIARY scope。event-time 帰属は D-merge 保留
-  （FOLLOW_UP。黙って吸収しない）。
+  （FOLLOW_UP。黙って吸収しない）。C-only と統合を分離記録する。
 - F final review: I1–I3（diff分離）PASS、FA-01＋R1（契約適合）PASS、
   O1/O2（sanitization）PASS、C1–C3（Gen3 regression）PASS。
-  残る hard gate は D1/D2/D4 correspondence（step-primary vs
+  残る hard gate は D1/D2/D4 correspondence checks（本名称は対応確認の check 群を指し、
+  G5_OBSERVED=true を前提条件としない。step-primary vs
   `run_input_guest` frame-primary の press/release-set 等価 sweep。E/F host-mirror
   要。未走）。
 - **genuine frame-aware run は NOT_RUN**（synthetic のみ。#919 PR 未 open。
@@ -314,7 +325,8 @@ G5_OBSERVED=false、ALLOW/DENY は不変。観測≠検証≠release。
 
 ## 15. 未解決＋FOLLOW_UPs
 
-- FU-1（hard）: D1/D2/D4 correspondence gate（E/F host-mirror＋hold sweep。
+- FU-1（hard）: D1/D2/D4 correspondence checks（本名称は対応確認の check 群を指し、
+  G5_OBSERVED=true を前提条件としない。E/F host-mirror＋hold sweep。
   frame-aware arrival-timeline 主張の前提）。
 - FU-2: D `geargrafx_fused_cd_timeline.h` merge（event-time TRACE_SCSI 消費。
   C の feed point での textual collision 確認要）。
@@ -343,14 +355,21 @@ G5_OBSERVED=false、ALLOW/DENY は不変。観測≠検証≠release。
 - **#912 系統**: Wave5 正本 PR。R2 warm範囲・blocker記述の修正を記録する
   （sole-writer 規則のもと適用）。本書は Wave5 値を再掲しない。
 - **#914 系統**: Wave6 正本 PR。R1 cold-warm 範囲・tally qualifier の修正を記録する。
-  除去値の扱い（保存／書換え）は Owner 判断待ちのまま。本書は Owner 決定を断定せず、
-  除去値を再引用しない。
+  除去値の扱いは Owner 決定済みとして記録する（Issue #914 コメント 7270157574:
+  既公開履歴の残存を限定的な例外として受容し、統合時は squash merge を採用。
+  履歴は消去されたものとして扱わず、履歴改変・force-push は実施しない。
+  一般的な公開規則の緩和ではない）。統合コミット `c6282d8` は当該方針のもとでの
+  squash 統合である。最新差分の公開ゲートは引き続き厳守し、除去値を再引用しない。
+  実際のマージは別途明示指示を待つ（本書は merge しない）。
 - **#918 系統**: Wave7 正本 PR。本書の基点 main（`aa032d9`）に含まれる。
   Wave7-G READY監査・#917 R1影響監査は Wave7 正本 §13 を引用する。
 - **#913 / PR #917**: fused probe の synthetic 検証 PR。状態 OPEN。
   **マージ判断は owner 権限。本書は merge しない。**
-- **#919**: frame-aware design（Track C）。実装 `15019b9`・E2 22/22・F final は
-  synthetic scope で PASS（§12）。PR 未 open。D-merge 保留。
+- **#919**: frame-aware design（Track C）。実装 `15019b9`・E2 22/22（C-scope のみ:
+  必須 14＋既往 8）・F final は synthetic scope で PASS（§12）。PR 未 open。
+  D `79e4647` の merge・統合検証は保留（C-only と統合を分離記録）。#919 の
+  synthetic-PR 受理は genuine 許可と独立であり、title/G5 への昇格を理由に
+  本 PR を留めない。新規 raw 開示・ABI 昇格なし。
 - **#915**: GUI/MCP screenshot-gate survey（proposal）。L は同 gate のもとで
   §9 の構造観測を実行した（M5 未充足・stop rule 遵守）。
 - **#916**: 並列運用停止規則（own-PID のみ。broad pkill 禁止）。G/H/I の run は遵守
