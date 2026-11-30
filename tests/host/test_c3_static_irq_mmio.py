@@ -553,9 +553,8 @@ class SharedTailTests(unittest.TestCase):
     #   V1  directive in [H, S) (`.byte` between the head label and SEI) ...... FAIL (inspected)
     #   V2  outer scaffolding (`.ifdef V` opener before H, `.endif` after B) ... ACCEPT (inspected via
     #       the healthy fixture and the outside-span parcel: exempt by range, not by directive kind).
-    #   N1  negated/comparison opener (`.if VAR_A = 0` claiming VAR_A) ......... out-of-scope here:
-    #       #875 residual, intentionally unchanged by this task; starter-polarity (.ifndef / .else /
-    #       .elseif, tested above) still FAILs, so no guarantee is weakened.
+    #   N1  negated/comparison opener (`.if VAR_A = 0` claiming VAR_A) ......... FAIL (post-#879 pin;
+    #       #875/#879: .ifndef/.else/.elseif + .if-comparison all FAIL, so no guarantee is weakened.
     def test_tail_label_byte_is_rejected(self):   # T1: directive on the tail-label line itself
         self.assert_shared_fail(SHARED_HEALTHY.replace("shared_tail:\n    pla\n",
                                                          "shared_tail: .byte $00\n    pla\n"))
