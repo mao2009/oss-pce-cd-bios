@@ -1,8 +1,9 @@
-# MCP screenshot-gate survey (Issue #915, proposal stage)
+# MCP screenshot-gate survey (Issue #915; implementation landed, live run still BLOCKED)
 
-Status: SURVEY-ONLY. No implementation, no live validation, no merge requested.
-This document formalizes the Wave7 Track G proposal boundary so a future
-implementation PR has a pinned, reviewable contract. Screenshots never gate
+Status: IMPLEMENTED with fake-server tests. `tools/mcp_screenshot.py` plus
+`tests/host/test_mcp_screenshot.py` (22 synthetic tests) are merged on this
+branch; the 17 `test_mcp_checkpoint` tests stay green. No live validation ran in
+this environment (desktop/MCP build BLOCKED, §4). Screenshots never gate
 TABLE/fused observation.
 
 ## 1. Existing assets (main, verified)
@@ -24,17 +25,43 @@ TABLE/fused observation.
   real-core evidence.
 - `tools/geargrafx_slots.py`: cooperative max-2 real-core slot allocator
   (`acquire`/`release`). NOT integrated with `mcp_checkpoint.py`; the operator
-  must acquire/release manually.
+  must acquire/release manually. `mcp_screenshot.py` DOES integrate it
+  (optional `--slot-dir`; full slots surface as BLOCKED `slot_unavailable`).
+- `tools/mcp_screenshot.py` (this branch, #915 implementation): bounded MCP
+  stdio screenshot-gate client reusing `mcp_checkpoint.py`'s Client/Fail/bounds/
+  schema/timeout/reap discipline. `get_screenshot` + `controller_button` with a
+  finite press/release schedule over cold/warm reset cycles (load/pause/reset/
+  continue lifecycle), runtime `tools/list` discovery, fail-closed
+  `schema_mismatch`, explicit image transport caps (`MAX_IMAGE_LINE 8MiB`,
+  `MAX_IMAGE_QUEUED/REPLY 16MiB`) plus a decoded-image cap (`MAX_IMAGE_BYTES
+  4MiB`), per-request + overall deadlines, child reap with exit-code
+  distinction (`process_exited` vs `child_exit_failure`), private `--portable`
+  profile copy, cooperative slot acquire/release, local-only screenshots
+  (validated in memory, discarded unless an absolute `--shot-dir` outside the
+  repo is given). No `read_memory`/`get_disassembly`, no M5/title logic. Exit
+  codes mirror the checkpoint client (0/1/3).
+- `tests/host/test_mcp_screenshot.py`: 22 synthetic-only tests against a fake
+  POSIX-shebang MCP server. Nothing runs Geargrafx. PASS here is NOT
+  real-core evidence.
 - Reference doc: `docs/emulator-geargrafx.md` (pin `b49ae82`, desktop/MCP
   BLOCKED on the bootstrap host for missing SDL3/CMake, `--headless --mcp-stdio
   --portable` procedure, slot rules).
 
-## 2. #915 gap
+## 2. #915 gap (corrected: a past verified run exists in the record)
 
-`get_screenshot` / `controller_button` inputSchema, field names, image
-encoding/size bounds, and any `debug_pause` prerequisite are all UNKNOWN until
-a run against the pinned desktop binary. No `get_screenshot` run exists in any
-record. `read_memory`/`get_disassembly` arg shapes are likewise unresolved
+Correction to the earlier revision's claim that "no `get_screenshot` run exists
+in any record": merged PR #921 §13 (K pass-2) records a live pinned desktop
+binary MCP stdio validation synthetic PASS covering connect, `tools/list`
+(87 tools), load/pause/reset/status, `get_screenshot`, `controller_button`, and
+trace (synthetic HuCARD only, `./rom/` untouched), and §9 records the genuine
+GUI structural observation (L #1–#3) executed under that gate with a finite
+RUN press, status reads plus screenshots only, and M5 unmet. The gap is
+narrower than first written: past verified runs exist, but their exact
+`get_screenshot`/`controller_button` inputSchema, field names, image
+encoding/size bounds, and any `debug_pause` prerequisite are NOT pinned in a
+machine-readable in-repo record, so this branch's client discovers them at
+runtime via `tools/list` and fails closed (`schema_mismatch`) instead of
+guessing. `read_memory`/`get_disassembly` arg shapes are likewise unresolved
 (rpc_error on the live server) and stay out of scope.
 
 ## 3. Proposed implementation contract (for the future implementation PR)
@@ -54,12 +81,17 @@ record. `read_memory`/`get_disassembly` arg shapes are likewise unresolved
 - Screenshots stay local-only. No screen bytes are committed to the repo.
   Huge binaries are never added to the repo.
 
-## 4. Current blockers (2026-11-30)
+## 4. Current blockers (2026-11-30; past run vs present env distinguished)
 
-- Live/desktop validation BLOCKED in this environment: no SDL3, no CMake,
-  no desktop binary. Existing record (`docs/emulator-geargrafx.md`, PR #567
-  comment): desktop/MCP build+runtime BLOCKED/NOT_RUN; libretro smoke PASS is
-  scope-limited and not MCP evidence.
+- Past verified runs (record, not re-run here): PR #921 §13 K pass-2 live
+  synthetic PASS (`get_screenshot` + `controller_button` + trace) and §9 GUI
+  structural observation. These stand as cited record; nothing in this branch
+  replays or re-dates them.
+- Present environment: desktop/MCP build+runtime BLOCKED (no SDL3, no CMake,
+  no desktop binary; `scripts/setup-geargrafx.sh --desktop` fails at the
+  documented SDL3 pkg-config precondition, exact cause in §7). The earlier
+  revision's citations (`docs/emulator-geargrafx.md` pin `b49ae82`, PR #567
+  comment: libretro smoke PASS is scope-limited, not MCP evidence) still hold.
 - Genuine boot via MCP: NOT attempted (no CUE/media in task, permission
   re-confirmation unavailable). Stop rule observed.
 
@@ -72,6 +104,40 @@ arrival is NOT an acceptance precondition of the synthetic MCP implementation
 PR.
 
 ## 6. Gates (unchanged)
+
+Reference JSR 0/81, genuine ABI VERIFIED 0/81, `release_eligible=false`,
+G5_OBSERVED=false, ALLOW/DENY intact. Observation, ABI verification,
+compatibility, and release stay independent.
+
+## 7. Implementation record (this branch, 2026-11-30)
+
+- `tools/mcp_screenshot.py` (new, +~230 lines): implements the §3 contract.
+  `tools/mcp_checkpoint.py` gained only parameterized `Client` transport caps
+  (defaults unchanged); no checkpoint behavior changed.
+- Fake-server evidence: `tests/host/test_mcp_screenshot.py` 22/22 PASS
+  (normal: initialize/tools-list/valid image incl. data-URL and int-list
+  encodings/press/release/reset/cold+warm/finite schedule/graceful exit/local
+  save; abnormal: missing binary BLOCKED, required-tool absent, schema
+  mismatch, invalid button args, RPC error, malformed tools/call results,
+  invalid/empty/unfielded image, oversize decoded image, oversize line, stdout
+  flood, per-request + overall timeout, EOF vs nonzero-exit distinction,
+  cleanup/reap, slot acquire/release/unavailable, profile isolation,
+  foreign-process non-interference, finite-schedule cap). Existing
+  `test_mcp_checkpoint` 17/17 still PASS (39/39 total).
+- Live desktop build attempt: BLOCKED_ENV. `python3 tools/setup.py geargrafx
+  --desktop` (the repo-documented `scripts/setup-geargrafx.sh --desktop`
+  path) exits 1 with `setup: desktop/MCP requires SDL3 development files;
+  see docs/emulator-geargrafx.md`. Root causes on this host: `pkg-config
+  --exists sdl3` exits 1 (no SDL3 development files) and `command -v cmake`
+  finds nothing (no CMake). The failure fires at the precondition check before
+  any network fetch, source extraction, or install; user-space only, no sudo.
+  No live screenshot evidence was produced or claimed.
+- PR #924 body correction (for the parent to apply): replace the claim "No
+  `get_screenshot` run exists in any record" with "A past live pinned
+  synthetic `get_screenshot`+`controller_button` PASS is recorded in merged
+  PR #921 §13 (K pass-2) with GUI structure observation in §9; this
+  environment is BLOCKED without a desktop binary, so no new live run is
+  claimed here."
 
 Reference JSR 0/81, genuine ABI VERIFIED 0/81, `release_eligible=false`,
 G5_OBSERVED=false, ALLOW/DENY intact. Observation, ABI verification,
