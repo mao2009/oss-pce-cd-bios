@@ -32,8 +32,8 @@
 
 | Agent | Track | Input scope | Runs | Verdict |
 |---|---|---|---|---|
-| H (timing) | D, P1 | local commercial-disc structural observation, frame tracer | 15 runs: 6 controls cold + 6 RUN cold (late f6 + ready-proxy f40, 3 media) + 1 RUN warm (Ys late f6 warm2 ONLY) + 2 hold-comparison cold (Ys 12f) | All PASS, gap-free exact SCSI; ring intact all 15 (overflow false, dropped 0) |
-| I (IPL progress) | E, P0 | same class, 2 progressed lines only (M1-late, M2-ready) | 9 rows: B-late cold 60/150/300/600 + B-late warm 60f ONLY + C-ready cold 60f ONLY + C-ready warm 150/300/600 (n=1/cell) | All PASS, lossless core-trace + MEASURED SCSI; ring intact at 60f, window-limited ≥150f (retained absence ≠ absence) |
+| H (timing) | D, P1 | local commercial-disc structural observation, frame tracer | 15 runs: 6 controls cold + 6 RUN cold (late f6 + ready-proxy f40, 3 media) + 1 RUN warm (M2-late f6 warm2 ONLY, run W1) + 2 hold-comparison cold (M2 12f, runs H1/H2) | All PASS, gap-free exact SCSI; ring intact all 15 (overflow false, dropped 0) |
+| I (IPL progress) | E, P0 | same class, 2 progressed lines only (M1-late, M2-ready) | 9 rows: M1-late cold 60/150/300/600 + M1-late warm 60f ONLY + M2-ready cold 60f ONLY + M2-ready warm 150/300/600 (n=1/cell) | All PASS, lossless core-trace + MEASURED SCSI; ring intact at 60f, window-limited ≥150f (retained absence ≠ absence) |
 | J (GUI/screen) | F, P1 | normal-GUI boot attempt + screen-means survey | 0 boots (no frontend binary) | BLOCKED (frontend-missing); MCP proposal only |
 | C (fused probe) | B, P0 | **synthetic fixtures only**, cue `-` HuCARD path | 1 commit `9a2bede` (2 files, +827) | Landed on `agent/wave6-fused-probe`, unmerged |
 | D (fused tests) | B, P0 | **synthetic only**, same | Gen3 matrix + 40-claim fused matrix (but see §8 tally query) | PASS within synthetic scope |
@@ -55,7 +55,7 @@ cold/warm — every completed cycle `table_total=0, valid=true, complete=true`
 - NOT covered: Gen3 640M M1 (attempted, rc −15) and M2 (attempted, still running) —
   see §4 (FINAL update per R1-1 edits); any RUN+TABLE fused genuine run (no such run exists anywhere); any
   screen/pixel/title observation (no means + no binary); any game-start input
-  (deliberately withheld throughout); warm RUN coverage beyond one reset line per agent — specifically: H warm RUN = Ys late f6 ONLY (no warm ready-proxy, no warm SMT/TM2, no warm controls); I warm = B-late-60f-only + C-ready-150/300/600-only; Wave5 B warm = control-only, Wave5 C warm = M2-only; F/G warm = no-input Gen3 cycles, not RUN evidence. No all-media cold+warm RUN grid exists anywhere.
+  (deliberately withheld throughout); warm RUN coverage beyond one reset line per agent — specifically: H warm RUN = M2-late f6 ONLY, run W1 (no warm ready-proxy, no warm on the other two media, no warm controls); I warm = M1-late-60f-only + M2-ready-150/300/600-only; Wave5 M1 warm = control-only, Wave5 M2 warm = M2-only; F/G warm = no-input Gen3 cycles, not RUN evidence. No all-media cold+warm RUN grid exists anywhere.
 - Nothing below promotes an uncovered cell to a verdict. Unseen is UNSEEN.
 
 ## 4. 640M remainder status (for #635)
@@ -72,8 +72,8 @@ cold/warm — every completed cycle `table_total=0, valid=true, complete=true`
 - Controls (no RUN), all 3 media, 8f + 60f + one 150f: **SILENT** — 0 cd events,
   `scsi_max` MEASURED 0, gap-free (`gap_frames=0, discontinuity=0, lost=0`,
   `pushed==events`, `dropped=0`).
-- RUN-late (press f6, hold 2): CD **ONSET f7 (next frame)** on all 3 media, cold (R1–R3, n=1/cell; 16 cd ev f7:3+f8:13, SCSI MEASURED 12); warm evidence is a SINGLE line (W1 Ys f6h2 8f warm2 reproduces R1 onset f7, n=1; no warm late on SMT/TM2). RUN-ready-proxy (press f40, hold 2): CD
-  **ONSET f41** on all 3 media, cold 60f ONLY (R4–R6, n=1/cell; 44 cd ev f41–44, SCSI MEASURED 24; NO warm ready-proxy in H — warm ready-proxy exists only on the I/C lines, §6).
+- RUN-late (press f6, hold 2): CD **ONSET f7 (next frame)** on all 3 media, cold (R1–R3, n=1/cell; 16 cd ev f7:3+f8:13, SCSI MEASURED 12); warm evidence is a SINGLE line (W1 M2 f6h2 8f warm2 reproduces R1 onset f7, n=1; no warm late on the other two media). RUN-ready-proxy (press f40, hold 2): CD
+  **ONSET f41** on all 3 media, cold 60f ONLY (R4–R6, n=1/cell; 44 cd ev f41–44, SCSI MEASURED 24; NO warm ready-proxy in H — warm ready-proxy exists only on the Agent-I M2 line, §6).
 - Hold comparison (hold-2 vs hold-6 from f6, 12f): onset f7 both, structurally
   identical — hold length did not move onset within this window.
 - Every run gap-free with `max_frame_scsi_events.status == MEASURED` (exact, nothing
@@ -205,7 +205,7 @@ all genuine runs. (d) BIOS-accept link: no fused genuine probe → UNK everywher
 |---|---|---|---|---|---|---|---|---|
 | Gen3 no-input (Wave5 base) | OBS (execution advances; nontable>0; reason=budget) | UNK/UNOBS (no screen means) | N/A (schedule `-`) | NOTOBS (phase=0/load 0/0, lossless) | UNK by means (no INFO/BODY/IPLJMP/TABLE in window; no screen/fused path, so silence is not a determination) | UNK (no HANDOFF fields) | UNK/UNOBS (M5 unmet; G5_OBSERVED=false) | UNK/BLOCKED |
 | H controls | OBS | UNK/UNOBS | N/A | NOTOBS (exact, MEASURED 0) | UNK | UNK | UNK/UNOBS | UNK/BLOCKED |
-| H RUN measured cells (R1–R6 cold all-media + W1 Ys-late warm2 only + H1/H2 Ys hold cold only; n=1/cell) | OBS | UNK/UNOBS | OBS/OBS/N/A/UNK | OBS (onset next frame + gap-free MEASURED SCSI; WRAM corr supporting, reported per run, not required) | UNK (hint only) | UNK | UNK/UNOBS | UNK/BLOCKED |
+| H RUN measured cells (R1–R6 cold all-media + W1 M2-late warm2 only + H1/H2 M2 hold cold only; n=1/cell) | OBS | UNK/UNOBS | OBS/OBS/N/A/UNK | OBS (onset next frame + gap-free MEASURED SCSI; WRAM corr supporting, reported per run, not required) | UNK (hint only) | UNK | UNK/UNOBS | UNK/BLOCKED |
 | I RUN extended (M1-late, M2-ready) | OBS (incl. through 600f) | UNK/UNOBS | OBS/OBS/N/A/UNK | OBS + extension (corr through f199 / f239+f177) | UNK (hint only) | UNK (HANDOFF candidates = same-run hints, never determinations) | UNK/UNOBS | UNK/BLOCKED |
 | Fused synthetic (C/D) | n/a (HuCARD fixture) | n/a | issuance→reflection only (no (d), no IPL determination) | Gen3-depth only (PHASE + end-state) | n/a (no IPL determination) | n/a | n/a | n/a |
 | GUI (J) | NOT_RUN | BLOCKED (no binary) | NOT_RUN | NOT_RUN | NOT_RUN | NOT_RUN | UNK/UNOBS | NOT_RUN |
@@ -267,7 +267,7 @@ alone never constitutes transfer proof. Title note: any future title claim requi
 ## 13. Fact vs hypothesis ledger
 
 - FACT (ran, lossless or exact): control silence all-media cold 8f/60f (H, n=1/cell); RUN onset next-frame
-  on all 3 media cold (late f7 / ready-proxy f41) + SINGLE-line warm repro (Ys late warm2; n=1) (H); extension cutoffs f199 / f239+f177 with MEASURED
+  on all 3 media cold (late f7 / ready-proxy f41) + SINGLE-line warm repro (M2-late warm2, run W1; n=1) (H); extension cutoffs f199 / f239+f177 with MEASURED
   SCSI aggregates (I); HANDOFF-candidate field equality across lines/frames (I, hint
   only); 600f continued execution with plateau (I); Gen3 per-cycle zeros with
   valid+complete (Wave5 base); fused synthetic contract conformance incl. 30/30 host
