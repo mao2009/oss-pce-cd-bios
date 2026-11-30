@@ -134,17 +134,41 @@ else
 fi
 
 # --- Trivial libGL link probe in an isolated tempdir (optional, INFO only) ---
+# R17-3: mktemp failure or an unverifiable tempdir SKIPs this optional probe
+# (warning only, never a gate or a write outside the verified owned dir).
 if command -v gcc >/dev/null 2>&1; then
-    TMPDIR_PROBE="$(mktemp -d)"
-    trap 'rm -rf "${TMPDIR_PROBE:-}"' EXIT
-    printf 'int main(void){return 0;}\n' > "${TMPDIR_PROBE}/t.c"
-    if gcc "${TMPDIR_PROBE}/t.c" -lGL -o "${TMPDIR_PROBE}/t" >/dev/null 2>&1; then
-        note_ok "-lGL link probe passed"
+    TMPDIR_PROBE=""
+    if ! TMPDIR_PROBE="$(mktemp -d 2>/dev/null)"; then
+        note_info "-lGL link probe skipped (mktemp failed)"
     else
-        note_info "-lGL link probe failed (libgl1-mesa-dev likely absent; desktop link stays BLOCKED)"
+        _doctor_tmp_ok=0
+        _doctor_tmp_base="${TMPDIR:-/tmp}"
+        if [[ -n "${TMPDIR_PROBE}" && -d "${TMPDIR_PROBE}" && -w "${TMPDIR_PROBE}" ]]; then
+            case "${TMPDIR_PROBE}" in
+                "${_doctor_tmp_base%/}"/*) _doctor_tmp_ok=1 ;;
+            esac
+            if [[ ${_doctor_tmp_ok} -eq 0 ]]; then
+                case "${TMPDIR_PROBE}" in
+                    /tmp/*) _doctor_tmp_ok=1 ;;
+                esac
+            fi
+        fi
+        if [[ ${_doctor_tmp_ok} -ne 1 ]]; then
+            note_info "-lGL link probe skipped (unverifiable tempdir)"
+        else
+            trap 'rm -rf -- "${TMPDIR_PROBE:-}"' EXIT
+            printf 'int main(void){return 0;}\n' > "${TMPDIR_PROBE}/t.c"
+            if gcc "${TMPDIR_PROBE}/t.c" -lGL -o "${TMPDIR_PROBE}/t" >/dev/null 2>&1; then
+                note_ok "-lGL link probe passed"
+            else
+                note_info "-lGL link probe failed (libgl1-mesa-dev likely absent; desktop link stays BLOCKED)"
+            fi
+            rm -rf -- "${TMPDIR_PROBE}"
+            trap - EXIT
+        fi
+        unset _doctor_tmp_ok _doctor_tmp_base
     fi
-    rm -rf "${TMPDIR_PROBE}"
-    trap - EXIT
+    unset TMPDIR_PROBE
 else
     note_info "-lGL link probe skipped (no gcc)"
 fi
@@ -152,17 +176,39 @@ fi
 # --- SDL3 compile probe (optional, INFO only) ---
 if command -v pkg-config >/dev/null 2>&1 && command -v gcc >/dev/null 2>&1 \
     && pkg-config --exists sdl3 2>/dev/null; then
-    TMPDIR_SDL="$(mktemp -d)"
-    trap 'rm -rf "${TMPDIR_SDL:-}"' EXIT
-    printf '#include <SDL3/SDL.h>\nint main(void){return 0;}\n' > "${TMPDIR_SDL}/s.c"
-    # shellcheck disable=SC2046
-    if gcc "${TMPDIR_SDL}/s.c" -o "${TMPDIR_SDL}/s" $(pkg-config --cflags --libs sdl3) >/dev/null 2>&1; then
-        note_ok "sdl3 compile probe passed"
+    TMPDIR_SDL=""
+    if ! TMPDIR_SDL="$(mktemp -d 2>/dev/null)"; then
+        note_info "sdl3 compile probe skipped (mktemp failed)"
     else
-        note_info "sdl3 compile probe failed (headers/libs incomplete)"
+        _doctor_tmp_ok=0
+        _doctor_tmp_base="${TMPDIR:-/tmp}"
+        if [[ -n "${TMPDIR_SDL}" && -d "${TMPDIR_SDL}" && -w "${TMPDIR_SDL}" ]]; then
+            case "${TMPDIR_SDL}" in
+                "${_doctor_tmp_base%/}"/*) _doctor_tmp_ok=1 ;;
+            esac
+            if [[ ${_doctor_tmp_ok} -eq 0 ]]; then
+                case "${TMPDIR_SDL}" in
+                    /tmp/*) _doctor_tmp_ok=1 ;;
+                esac
+            fi
+        fi
+        if [[ ${_doctor_tmp_ok} -ne 1 ]]; then
+            note_info "sdl3 compile probe skipped (unverifiable tempdir)"
+        else
+            trap 'rm -rf -- "${TMPDIR_SDL:-}"' EXIT
+            printf '#include <SDL3/SDL.h>\nint main(void){return 0;}\n' > "${TMPDIR_SDL}/s.c"
+            # shellcheck disable=SC2046
+            if gcc "${TMPDIR_SDL}/s.c" -o "${TMPDIR_SDL}/s" $(pkg-config --cflags --libs sdl3) >/dev/null 2>&1; then
+                note_ok "sdl3 compile probe passed"
+            else
+                note_info "sdl3 compile probe failed (headers/libs incomplete)"
+            fi
+            rm -rf -- "${TMPDIR_SDL}"
+            trap - EXIT
+        fi
+        unset _doctor_tmp_ok _doctor_tmp_base
     fi
-    rm -rf "${TMPDIR_SDL}"
-    trap - EXIT
+    unset TMPDIR_SDL
 else
     note_info "sdl3 compile probe skipped (needs gcc + pkg-config sdl3)"
 fi
@@ -175,23 +221,55 @@ else
 fi
 
 # --- Required apt packages from the single source of truth (read-only dpkg probe) ---
-if [[ -f "${DEPS_JSON}" ]] && command -v python3 >/dev/null 2>&1 && command -v dpkg >/dev/null 2>&1; then
-    mapfile -t REQUIRED_PKGS < <(python3 - "${DEPS_JSON}" <<'PY'
+# R17-2: the SSOT read is required (missing/unreadable/invalid fails the gate);
+# optional desktop probes above stay INFO-only. The python producer exit code
+# is checked and the schema validated; any failure fails closed.
+if [[ ! -f "${DEPS_JSON}" ]]; then
+    note_missing "tools/system_deps.json (required single source not found: ${DEPS_JSON})"
+elif ! command -v python3 >/dev/null 2>&1; then
+    note_missing "tools/system_deps.json probe (command not found: python3)"
+elif ! command -v dpkg >/dev/null 2>&1; then
+    note_missing "tools/system_deps.json probe (command not found: dpkg)"
+else
+    DEPS_REQ_TMP=""
+    if ! DEPS_REQ_TMP="$(mktemp 2>/dev/null)"; then
+        note_missing "tools/system_deps.json probe (mktemp failed)"
+    else
+        trap 'rm -f "${DEPS_REQ_TMP:-}"' EXIT
+        if ! python3 - "${DEPS_JSON}" >"${DEPS_REQ_TMP}" <<'PY'
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as fh:
     data = json.load(fh)
-for entry in data["apt_packages"]:
+if data.get("schema") != 1:
+    sys.exit(2)
+pkgs = data.get("apt_packages")
+if not isinstance(pkgs, list):
+    sys.exit(2)
+for entry in pkgs:
+    if not isinstance(entry, dict):
+        sys.exit(2)
+    if not isinstance(entry.get("name"), str) or not entry["name"]:
+        sys.exit(2)
+    if not isinstance(entry.get("required"), bool):
+        sys.exit(2)
+for entry in pkgs:
     if entry.get("required"):
         print(entry["name"])
 PY
-)
-    for pkg in ${REQUIRED_PKGS[@]+"${REQUIRED_PKGS[@]}"}; do
-        if ! dpkg -s "${pkg}" 2>/dev/null | grep -q '^Status: install ok installed$'; then
-            note_missing "apt package ${pkg} (see tools/system_deps.json)"
+        then
+            note_missing "tools/system_deps.json unreadable or schema mismatch (expected schema 1 with apt_packages name/required entries)"
+        else
+            mapfile -t REQUIRED_PKGS < "${DEPS_REQ_TMP}"
+            for pkg in ${REQUIRED_PKGS[@]+"${REQUIRED_PKGS[@]}"}; do
+                if ! dpkg -s "${pkg}" 2>/dev/null | grep -q '^Status: install ok installed$'; then
+                    note_missing "apt package ${pkg} (see tools/system_deps.json)"
+                fi
+            done
         fi
-    done
-else
-    echo "doctor.sh: INFO: apt package probe skipped (needs tools/system_deps.json + python3 + dpkg)" >&2
+        rm -f "${DEPS_REQ_TMP}"
+        trap - EXIT
+    fi
+    unset DEPS_REQ_TMP
 fi
 
 # --- Verdict ---

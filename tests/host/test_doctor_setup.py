@@ -385,5 +385,185 @@ class CleanEnvTests(IsolatedCase):
         self.assertEqual(list(self.tools_dir.iterdir()), [])
 
 
+class SsotFailClosedTests(IsolatedCase):
+    """R17-2: SSOT producer failures fail closed (no empty-array proceed)."""
+
+    def stage_repo(self, deps_text=None):
+        stage = self.work / "ssot-stage"
+        (stage / "scripts").mkdir(parents=True, exist_ok=True)
+        (stage / "tools").mkdir(parents=True, exist_ok=True)
+        shutil.copy(DOCTOR, stage / "scripts" / "doctor.sh")
+        shutil.copy(SETUP_DEPS, stage / "scripts" / "setup-system-deps.sh")
+        if deps_text is not None:
+            (stage / "tools" / "system_deps.json").write_text(deps_text, encoding="utf-8")
+        return stage
+
+    def test_setup_missing_ssot_fails(self):
+        stage = self.stage_repo(deps_text=None)
+        self.stub_uname()
+        self.stub_dpkg(self.required_names())
+        rc, out, err = self.run_script(stage / "scripts" / "setup-system-deps.sh",
+                                        ["--check"], path=self.fake_path_with_real_path())
+        self.assertNotEqual(rc, 0)
+        self.assertNotIn("OK: all required", out)
+
+    def test_doctor_missing_ssot_fails(self):
+        stage = self.stage_repo(deps_text=None)
+        self.stub_uname()
+        self.stub_dpkg(self.required_names())
+        rc, out, err = self.run_script(stage / "scripts" / "doctor.sh",
+                                        ["--check"], path=self.fake_path_with_real_path())
+        self.assertNotEqual(rc, 0)
+        self.assertNotIn("RESULT: OK", out)
+
+    def test_setup_corrupt_json_fails(self):
+        stage = self.stage_repo(deps_text="{invalid json\n")
+        self.stub_uname()
+        self.stub_dpkg(self.required_names())
+        rc, out, err = self.run_script(stage / "scripts" / "setup-system-deps.sh",
+                                        ["--check"], path=self.fake_path_with_real_path())
+        self.assertNotEqual(rc, 0)
+        self.assertNotIn("OK: all required", out)
+
+    def test_doctor_corrupt_json_fails(self):
+        stage = self.stage_repo(deps_text="{invalid json\n")
+        self.stub_uname()
+        self.stub_dpkg(self.required_names())
+        rc, out, err = self.run_script(stage / "scripts" / "doctor.sh",
+                                        ["--check"], path=self.fake_path_with_real_path())
+        self.assertNotEqual(rc, 0)
+        self.assertNotIn("RESULT: OK", out)
+
+    def test_setup_schema_mismatch_fails(self):
+        bad = json.dumps({"schema": 999, "apt_packages": [{"name": "curl", "required": True}]})
+        stage = self.stage_repo(deps_text=bad)
+        self.stub_uname()
+        self.stub_dpkg(self.required_names())
+        rc, out, err = self.run_script(stage / "scripts" / "setup-system-deps.sh",
+                                        ["--check"], path=self.fake_path_with_real_path())
+        self.assertNotEqual(rc, 0)
+        self.assertNotIn("OK: all required", out)
+
+    def test_doctor_schema_mismatch_fails(self):
+        bad = json.dumps({"schema": 999, "apt_packages": [{"name": "curl", "required": True}]})
+        stage = self.stage_repo(deps_text=bad)
+        self.stub_uname()
+        self.stub_dpkg(self.required_names())
+        rc, out, err = self.run_script(stage / "scripts" / "doctor.sh",
+                                        ["--check"], path=self.fake_path_with_real_path())
+        self.assertNotEqual(rc, 0)
+        self.assertNotIn("RESULT: OK", out)
+
+    def test_setup_entry_mismatch_fails(self):
+        bad = json.dumps({"schema": 1, "apt_packages": [{"name": "curl"}]})
+        stage = self.stage_repo(deps_text=bad)
+        self.stub_uname()
+        self.stub_dpkg(self.required_names())
+        rc, out, err = self.run_script(stage / "scripts" / "setup-system-deps.sh",
+                                        ["--check"], path=self.fake_path_with_real_path())
+        self.assertNotEqual(rc, 0)
+        self.assertNotIn("OK: all required", out)
+
+    def test_doctor_entry_mismatch_fails(self):
+        bad = json.dumps({"schema": 1, "apt_packages": [{"name": "curl"}]})
+        stage = self.stage_repo(deps_text=bad)
+        self.stub_uname()
+        self.stub_dpkg(self.required_names())
+        rc, out, err = self.run_script(stage / "scripts" / "doctor.sh",
+                                        ["--check"], path=self.fake_path_with_real_path())
+        self.assertNotEqual(rc, 0)
+        self.assertNotIn("RESULT: OK", out)
+
+    def test_setup_python_failure_fail_closed(self):
+        self.stub_uname()
+        self.stub_dpkg(self.required_names())
+        write_stub(self.fakebin / "python3",
+                   'echo "curl"\nexit 1\n')
+        rc, out, err = self.run_script(SETUP_DEPS, ["--check"],
+                                        path=self.fake_path_with_real_path())
+        self.assertNotEqual(rc, 0)
+        self.assertNotIn("OK: all required", out)
+
+    def test_doctor_python_failure_fail_closed(self):
+        self.stub_uname()
+        self.stub_dpkg(self.required_names())
+        write_stub(self.fakebin / "python3",
+                   'if [ "$1" = "--version" ]; then echo "Python 3.11.0"; exit 0; fi\n'
+                   'echo "curl"\nexit 1\n')
+        rc, out, err = self.run_script(DOCTOR, ["--check"],
+                                        path=self.fake_path_with_real_path())
+        self.assertNotEqual(rc, 0)
+        self.assertNotIn("RESULT: OK", out)
+
+
+class MktempGuardTests(IsolatedCase):
+    """R17-3: mktemp failure skips optional compile probes safely (no gcc compile)."""
+
+    def test_doctor_mktemp_failure_skips_probes_safely(self):
+        self.stub_uname()
+        self.stub_dpkg(self.required_names())
+        real_mktemp = shutil.which("mktemp") or "/usr/bin/mktemp"
+        write_stub(self.fakebin / "mktemp",
+                   'if [ "$1" = "-d" ]; then echo "mktemp: mocked failure" >&2; exit 1; fi\n'
+                   'exec "/usr/bin/mktemp" "$@"\n')
+        gcc_log = self.work / "gcc.log"
+        write_stub(self.fakebin / "gcc",
+                   'echo "$@" >> "%s"\n'
+                   'if [ "$1" = "--version" ]; then echo "gcc (mock) 13.2.0"; exit 0; fi\n'
+                   'exit 0\n' % gcc_log)
+        write_stub(self.fakebin / "pkg-config",
+                   'if [ "$1" = "--exists" ]; then exit 0; fi\n'
+                   'if [ "$1" = "--modversion" ]; then echo "3.2.0"; exit 0; fi\n'
+                   'if [ "$1" = "--version" ]; then echo "0.29.2"; exit 0; fi\n'
+                   'echo "3.2.0"; exit 0\n')
+        path = self.restricted_path(present=("g++", "make", "curl", "git", "ar"))
+        rc, out, err = self.run_script(DOCTOR, ["--check"], path=path)
+        self.assertEqual(rc, 0, msg="stdout=%s stderr=%s" % (out, err))
+        combined = out + err
+        self.assertIn("skipped", combined.lower())
+        self.assertTrue(gcc_log.exists(), "gcc version probe should still run")
+        logged = gcc_log.read_text(encoding="utf-8")
+        self.assertNotIn("-lGL", logged)
+        self.assertNotIn("s.c", logged)
+
+
+class AptChainTests(IsolatedCase):
+    """R17-5: apt-get update failure never reaches install (root and sudo paths)."""
+
+    def _apt_update_fails(self):
+        apt_log = self.work / "apt.log"
+        write_stub(self.fakebin / "apt-get",
+                   'echo "$@" >> "%s"\n'
+                   'if [ "$1" = "update" ]; then echo "Err: mocked network outage" >&2; exit 1; fi\n'
+                   'exit 0\n' % apt_log)
+        return apt_log
+
+    def test_update_failure_never_installs_root(self):
+        self.stub_uname()
+        self.stub_dpkg([])
+        write_stub(self.fakebin / "id", 'echo 0\n')
+        apt_log = self._apt_update_fails()
+        rc, out, err = self.run_script(SETUP_DEPS, ["--install"],
+                                        path=self.fake_path_with_real_path())
+        self.assertNotEqual(rc, 0)
+        logged = apt_log.read_text(encoding="utf-8") if apt_log.exists() else ""
+        self.assertIn("update", logged)
+        self.assertNotIn("install", logged)
+
+    def test_update_failure_never_installs_sudo(self):
+        self.stub_uname()
+        self.stub_dpkg([])
+        write_stub(self.fakebin / "id", 'echo 1000\n')
+        write_stub(self.fakebin / "sudo", 'exec "$@"\n')
+        apt_log = self._apt_update_fails()
+        rc, out, err = self.run_script(SETUP_DEPS, ["--install"],
+                                        path=self.fake_path_with_real_path())
+        self.assertNotEqual(rc, 0)
+        logged = apt_log.read_text(encoding="utf-8") if apt_log.exists() else ""
+        self.assertIn("update", logged)
+        self.assertNotIn("install", logged)
+
+
+
 if __name__ == "__main__":
     unittest.main()
