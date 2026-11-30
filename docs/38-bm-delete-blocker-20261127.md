@@ -118,7 +118,7 @@ Result (2026-11-27 run, this worktree): **10/10 GREEN (cold+warm each)** —
   written it and reached `cd_halt_ok`, which the suite asserts against.
 - Cold/warm agree on reason/halt/X/PC/marker byte.
 - Version pins asserted in-test: cc65 revision `71746c8…`, Geargrafx `b49ae82a…`
-  (from `tools/dependencies.json`); BIOS image SHA-256 logged per run and cross-checked against
+  (truncated display only; full revisions single-sourced in `tools/dependencies.json`); BIOS image SHA-256 logged per run and cross-checked against
   the probe record (`rom_sha256` equality). Synthetic cue only; cue bytes never published.
 - Harness self-check: the same runs classified with `expected_slot=$1D` yield `API_SLOT_MISMATCH`.
 - Ledger guards (host-only): no `src/overrides/slot_1C.s`; `dev_implementations.json` id 28
@@ -132,11 +132,17 @@ an unimplemented-stub halt, not a return. What it does not prove: any genuine `$
 
 ## 7. Validation performed here
 
+Polish-only validation (host-model, no new real-core run locally; no `./rom/` access;
+PR-CI real-core shards cover the dep-pin change via `rc-1/test_bm_delete_blocker`;
+PR-CI success is not claimed to cover nightly `cron` or manual `workflow_dispatch` paths):
+
 - `python3 tools/bm_delete_judge.py` → fresh OK, 96 name bit flips rejected; missing/unformatted paths OK.
 - `python3 tools/bm_delete_fixture.py` → 25/25 scenarios GREEN.
 - `python3 -m unittest tests.host.test_bm_delete_judge tests.host.test_bm_delete_fixture` → 27 tests OK.
 - `OSS_PCE_REQUIRE_CC65=1 python3 -m unittest tests.integration.test_bm_delete_blocker` → 10 tests OK
-  (pinned cc65 `71746c8`, pinned Geargrafx `b49ae82a`, debug build).
+  (2026-11-27 worktree baseline per §6, pinned cc65 `71746c8…`, pinned Geargrafx `b49ae82a…`
+  truncated display, full pins in `tools/dependencies.json`, debug build;
+  not re-run locally for this polish; CI `rc-1` re-covers it).
 - `make check` and `make test` / required CI: run before PR update (see PR report).
 
 ## 8. Boot-path contribution and follow-ups
