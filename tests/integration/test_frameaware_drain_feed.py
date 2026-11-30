@@ -17,7 +17,12 @@ import unittest
 from pathlib import Path
 
 HEADER_DIR = Path(__file__).resolve().parent
-SRC_DIR = Path("/tmp/oss-pce-cd-bios-tools-1000/geargrafx-b49ae82a012eade566d72e9d61c9d95a5caa4da3-debugger/src")
+ROOT = Path(__file__).resolve().parents[2]
+import sys
+sys.path.insert(0, str(ROOT / "tools"))
+from environment import dependency_dir  # noqa: E402
+
+SRC_DIR = Path(str(dependency_dir("geargrafx")) + "-debugger") / "src"
 
 DRIVER = r"""
 #include <cstdio>
