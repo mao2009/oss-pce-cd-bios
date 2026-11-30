@@ -71,13 +71,15 @@ reference tree are never the same kind of record even in the same state).
 
 - States: `ACTIVE` (in use) / `PAUSED` (suspended, owner retained) /
   `HANDOFF` (transfer offered, not yet accepted) / `MERGED_RETAINED`
-  (merged, kept for reference) / `RELEASED` (claim relinquished; removal
-  still needs a separate manual command) / `PROTECTED` (do not remove;
-  investigate or retain long-term). There is intentionally no
-  `REVIEW_PENDING` / `MERGE_READY` (PR state owns that) and no separate
-  cleanup-eligible state (removal is a manual owner act — `git worktree
-  remove` is always denied through the destructive-command hook, owner
-  record or not).
+  (merged, kept for reference — tree still exists, removal not yet done
+  or not planned) / `RELEASED` (verified post-removal record ONLY — the
+  worktree path AND the branch ref are both gone and this has been
+  re-verified; see Contracts) / `PROTECTED` (do not remove; investigate
+  or retain long-term). State count stays at exactly 6; no new states.
+  Before removal the tree MUST stay in a held/protected state
+  (`MERGED_RETAINED`, `PROTECTED`, or `PAUSED`, as applicable) — never
+  pre-mark `RELEASED`. `RELEASED` never means "removal pending" and never
+  authorizes anyone to remove anything.
 - Classifications: `TEMP` (disposable scratch once RELEASED) / `ONGOING`
   (retain while the owning effort is live, e.g. trees cited by an open
   PR/review or issue evidence). Classification never implies deletability
@@ -87,9 +89,22 @@ reference tree are never the same kind of record even in the same state).
   auto-release, auto-delete, or auto-GC); `HANDOFF` completion requires
   the named new owner's acceptance record; held-for-PR trees record
   `held_for: {pr_or_issue, review_link, release_condition}` and the PR ref
-  alone never releases; `RELEASED` is valid only as
-  `{who, when, manual removal command(s), post-removal verify}`; no
-  state/classification combination grants delete permission by itself.
+  alone never releases; `RELEASED` is valid ONLY as a verified post-removal
+  record: `{who, when, exact manual command(s) run, post-removal verify
+  output (fresh `git worktree list` + orphan/branch-ref check showing BOTH
+  the path entry gone AND the branch ref gone)}`. A record missing any of
+  these fields, or recorded before both halves are verified gone, is NOT
+  `RELEASED`. Partial completion is explicitly NOT `RELEASED`: worktree
+  path removed but branch ref retained, or branch deleted but worktree
+  admin entry/path remaining, stays `MERGED_RETAINED` (or `PROTECTED` /
+  `PAUSED` as applicable) with an explicit note of which half completed
+  plus a resume pointer (remaining path or remaining branch name, HEAD,
+  next manual command). Pre-deletion concepts (ownership release intent,
+  `HANDOFF` offer/acceptance, disposal permission for ignored/build
+  outputs at removal time) are deletion-PRE and never constitute
+  `RELEASED`; post-deletion verified absence is deletion-POST and is the
+  sole meaning of `RELEASED`. No state/classification combination grants
+  delete permission by itself.
   Ownership or acceptance records are never delete permission (same rule
   as the destructive-command hook: registration ≠ authorization).
 
@@ -130,14 +145,29 @@ branch-SHA and main-SHA recorded:
 
 - True merge (`--no-ff`): `merge-base --is-ancestor` exit 0 AND
   `rev-list --count main..branch` == 0 AND `cherry main branch` empty.
-- Squash-merge: ancestor exit 1 EXPECTED; `cherry` ALL `-` with zero `+`
-  (any residual `+` ⇒ unique work remains); PR merged-state as
-  corroboration only. Mixed `+`/`-` ⇒ NOT-MERGED.
+- Squash-merge: ancestor exit 1 EXPECTED (tip abandoned — not a failure).
+  `cherry` ALL `-` with zero `+` is necessary but NOT sufficient alone:
+  multi-commit squashes are not guaranteed to yield ALL `-` (patch-id
+  changes from conflict resolution / context shifts produce false `+`;
+  trivial identical diffs can produce false `-`). Any residual `+`
+  without an independent exact twin ⇒ unique work remains ⇒ NOT-MERGED.
+  PR merged-state is corroboration only. Mixed `+`/`-` ⇒ NOT-MERGED.
+  Cherry / patch-id output alone never authorizes deletion.
 - Rebase-merge: same bar as true merge; a `+` despite claimed integration
   ⇒ NOT-MERGED (patch-id limits: conflict-resolution false-`+`,
   trivial-diff false-`-`; cherry is advisory only, never deletion-grade).
-- Post-merge extras: `rev-list --count main..branch` > 0 ⇒ unique commits
-  exist ⇒ NOT deletion-eligible regardless of merge state.
+  Rewritten SHAs stay `PROTECTED` unless independent exact evidence meets
+  the conservative bar (content re-verified at the current tip + owner
+  disposal release). No general automated equivalence detection is
+  attempted or required.
+- Post-merge extras: `rev-list --count main..branch` > 0 FLAGS possible
+  unique commits — it does not by itself prove unmerged content (it also
+  fires for legitimately rewritten/duplicate tips). A positive count
+  requires method-specific evidence before any verdict: true-merge shape
+  (ancestor + empty cherry) ⇒ extras are real unique work ⇒ NOT
+  deletion-eligible; squash/rebase shape ⇒ resolve per the squash/rebase
+  rows first. Never auto-rule-out on count alone; never auto-clear on
+  count 0 without the per-method bundle.
 - Pre-execution re-verify (concurrent-reuse guard): immediately before any
   destructive action, re-run `rev-parse` of branch and main,
   `merge-base --is-ancestor`, and `git worktree list`; abort on any SHA
@@ -145,6 +175,35 @@ branch-SHA and main-SHA recorded:
   older than the action are advisory, not authorization.
 - Fail-closed: ambiguous output, main-SHA mismatch, or missing data ⇒
   NOT-MERGED / NOT-SAFE. Integration alone never authorizes deletion.
+- Fresh `origin/main` per verdict: record the exact `origin/main` SHA the
+  verdict was computed against (read via `git ls-remote`, no fetch
+  required); a possibly stale local `main` must not be used as the
+  reference. Main advancing invalidates old verdicts — re-run after any
+  advance.
+
+### Branch deletion is a separate operation (upstream-or-HEAD rule)
+
+`git branch -d` succeeds when the tip is contained in the branch's
+*upstream* OR in *HEAD* — it does NOT prove main integration (verified on
+git 2.43.0: a topic tracking a same-tip saved branch deletes with rc=0
+plus `merged to 'refs/remotes/...', but not yet merged to HEAD`). Treat
+any `-d` output containing `but not yet merged to HEAD` as proof of
+NON-integration into the checked-out main, regardless of rc=0.
+
+- Pushed ≠ main-integrated. A remote-tracking ref / tip-equals-upstream
+  means commits are backed up elsewhere; main-integration requires
+  `merge-base --is-ancestor <tip> <pinned-main-SHA>`. A same-tip backup
+  ref makes deletion recoverable, never deletable-as-merged.
+- Worktree removal and branch deletion are SEPARATE ops with SEPARATE
+  revalidation: before EACH, re-resolve exact ref + current main SHA +
+  dependency scan (no attached worktree / dependent branch / guard) +
+  authority for that specific op. Never carry validation across ops.
+- Stop on failure: any refusal, `not yet merged to HEAD` warning,
+  unexpected SHA drift, or indeterminable state halts the sequence.
+  Never escalate a `-d` refusal to `-D`.
+- Exclusive retirement/guard (see below) stays held through BOTH ops and
+  the final verification read; release only after the end-state is
+  confirmed.
 
 ### Pre-removal checklist (all must pass; fail-closed)
 
@@ -177,6 +236,21 @@ unpushed branch ref survives. Never assume "removed = nothing lost".
 - [ ] No hook bypass: no `--no-...`, config override, or manual
       `.git/worktrees` surgery to dodge safeguards.
 
+### Exclusion contract (fail-closed, manual — no new machinery)
+
+A destructive op (worktree remove, branch delete) MUST NOT proceed unless
+the actor has positively confirmed exclusivity over the FULL scope:
+(a) exact worktree path, (b) exact branch ref, (c) admin/lifecycle record.
+Absence of evidence of use is NOT exclusivity; any doubt aborts.
+Coverage begins at final pre-check start and must hold continuously
+through EACH destructive op AND post-verify completion — re-verify before
+each op in a sequence. Same-supervisor serialization is NOT cross-session
+exclusion. Abort without deleting on any post-check state change; never
+stop other sessions or force-unlock to gain exclusion; explicit Owner
+approval authorizes intent, never substitutes for the exclusion procedure.
+Mechanical exclusion (locks, lock service, automation) is explicitly
+out of scope here — follow-up only, no implementation in this change.
+
 ### Post-merge steps (owner session only, manual — hook denies automation)
 
 1. Verify merge SHA on `main` (`git rev-parse main`, compare with PR merge
@@ -186,27 +260,43 @@ unpushed branch ref survives. Never assume "removed = nothing lost".
    never release another agent's tree (process rule § stop-rule applies
    by analogy — orphan reports do not license foreign cleanup).
 3. Manual release (outside hook scope, owner terminal only), only after the
-   pre-removal checklist passes: `git worktree remove <path>`, then
-   `git branch -d <branch>` (refusal means unmerged work — stop and
-   investigate), then re-list to confirm. No global `git worktree prune`
+   pre-removal checklist passes: `git worktree remove <path>` (a separate
+   op — revalidate per the branch-deletion rule above before touching the
+   branch), then `git branch -d <branch>` (refusal or a `not yet merged
+   to HEAD` warning means unmerged work — stop and investigate; `-d`
+   success is not main-integration proof), then re-list to confirm. No global `git worktree prune`
    in this routine: `remove` already deletes that worktree's admin entry,
    and `prune` sweeps repo-wide metadata (no path argument, non-atomic dry-run; can hit other sessions' entries). Stale admin cleanup, if ever
    needed, is a separately Owner-approved maintenance action — never part
    of this checklist — and this document grants no permission to run it.
-4. Record `RELEASED` (who/when/commands/verify) or `MERGED_RETAINED` with
-   reason + keep-until date. `PROTECTED` trees (`toolchain/`, baselines,
-   disputed evidence) are never released without the naming owner's
-   explicit note.
+4. Record the outcome: if BOTH `git worktree remove <path>` AND
+   `git branch -d <branch>` succeeded AND the post-removal re-list +
+   orphan/branch-ref check confirms both gone, record `RELEASED` with
+   (who/when/exact commands/verify output). Otherwise — anything still
+   present, any refusal, any ambiguity — record `MERGED_RETAINED` (or
+   `PROTECTED` where applicable) with reason + keep-until date + which
+   half completed + resume pointer. `PROTECTED` trees (`toolchain/`,
+   baselines, disputed evidence) are never removed without the naming
+   owner's explicit note; the pre-removal disposal permission is recorded
+   separately from any `RELEASED` record and never substitutes for it.
 
-### Hold (no indefinite unknowns)
+### Hold (missing metadata stays PROTECTED — no silent reclassification)
 
 A held tree carries: reason, keep-list entry (`MERGED_RETAINED` or
-`PROTECTED` + keep-until), and resume pointers (branch, HEAD, next step).
-Default `resurvey-by` is 14 days after the hold (max 30 days without
-supervisor note); expiry triggers re-survey (read-only) only — it never
-auto-releases or auto-deletes. A hold without a keep-until date and a named
-owner is treated as `TEMP` and must be resolved or released by the owner
-within the next round.
+`PROTECTED` + keep-until where known), and resume pointers (branch, HEAD,
+next step). Default `resurvey-by` is 14 days after the hold (max 30 days
+without supervisor note); expiry triggers re-survey (read-only) and
+investigation only — it never auto-releases, auto-deletes, auto-GCs, or
+grants disposal permission.
+
+A hold missing owner, disposal permission, keep-until date, or deadline
+stays `PROTECTED` (never reclassified to `TEMP` for missing records).
+Missing metadata triggers investigation only: ping the last-known owner /
+supervisor, check continued value and need, and record the attempt and
+outcome in the session/run note. No release deadline is imposed by missing
+metadata, and missing metadata grants no implied disposal permission.
+Release still requires the owner path in Post-merge steps and the full
+pre-removal checklist.
 
 ## Reference
 
