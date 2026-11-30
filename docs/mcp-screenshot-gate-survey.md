@@ -114,7 +114,7 @@ compatibility, and release stay independent.
 - `tools/mcp_screenshot.py` (new, +~230 lines): implements the §3 contract.
   `tools/mcp_checkpoint.py` gained only parameterized `Client` transport caps
   (defaults unchanged); no checkpoint behavior changed.
-- Fake-server evidence: `tests/host/test_mcp_screenshot.py` 27/27 PASS
+- Fake-server evidence: `tests/host/test_mcp_screenshot.py` 41/41 PASS
   (normal: initialize/tools-list/valid image incl. data-URL and int-list
   encodings/press/release/reset/cold+warm/finite schedule/graceful exit/local
   save/live-argv flags/rom-unreadable/unwritable-shot-dir; abnormal: missing
