@@ -96,14 +96,11 @@ loop:
     asl a               ; C = root bit 6 = trial_hi
     ora #1              ; A = trial_lo = (root << 2) | 1
     sta $F7             ; trial_lo
-    bcc trial_hi_zero   ; C = 0 => trial_hi = 0
-    lda #1
-    sta $F8             ; trial_hi = 1
-    bra trial_hi_done
-trial_hi_zero:
-    lda #0
-    sta $F8             ; trial_hi = 0
+    lda #0              ; A = 0 (LDA keeps C; N=0, Z=1)
+    bcc trial_hi_done   ; C=0 (root bit 6 clear) -> trial_hi stays 0
+    lda #1              ; C=1 -> trial_hi = 1 (LDA keeps C; N=0, Z=0)
 trial_hi_done:
+    sta $F8             ; trial_hi
     ;
     ; if rem >= trial: rem -= trial; root = (root << 1) | 1
     ; else: root = root << 1
