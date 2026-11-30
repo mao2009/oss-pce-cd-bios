@@ -40,6 +40,7 @@ see UNOBSERVED_STAGES and build_runless_report(). Those stages are never
 claimed here.
 """
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -93,6 +94,31 @@ RUN_WAIT_LOOP_OFFSETS = (5, 8, 10)
 # Z=1 so BNE never takes and the guest falls through to the shifted checkpoint.
 RUN_WAIT_DISABLED = bytes.fromhex("a9 00 8d 00 10 ad 00 10 29 00 d0 f9")
 MPR_READY_OFFSET = SYMBOL_OFFSETS["startup_mpr_ready"]
+
+# Direct literal spellings of the controller port ($1000 == 4096) that a
+# single-file string search can trip on. Hex allows any leading zeros
+# ($1000, $01000, $001000, ...); decimal allows any leading zeros
+# (4096, 04096, ...). The hex lookahead keeps longer LBA literals such as
+# $10000/$010000 unflagged; the decimal lookarounds keep $4096 (hex),
+# 14096/40960 (longer decimals) and identifier characters unflagged.
+# Scope note (narrowed guarantee): this trips only on direct literals in this
+# one file (code or comments). It does NOT cover computed addresses
+# (4095+1, ADDR+0), binary/octal spellings, split-byte tricks, or uses of a
+# decimal-defined alias from another file. The complete guard for the RUN-wait
+# class is the real-core RED mutant below, not this tripwire alone.
+CONTROLLER_HEX = re.compile(r"\$0*1000(?![0-9A-Fa-f])")
+CONTROLLER_DEC = re.compile(r"(?<![0-9A-Za-z_$%])0*4096(?![0-9A-Za-z_])")
+
+
+def controller_literal_hits(text):
+    """(lineno, line, kind) for each direct $1000/4096 literal in ``text``."""
+    hits = []
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        if CONTROLLER_HEX.search(line):
+            hits.append((lineno, line.strip(), "hex"))
+        if CONTROLLER_DEC.search(line):
+            hits.append((lineno, line.strip(), "dec"))
+    return hits
 
 
 def probe_vblank_total(steps):
@@ -270,9 +296,40 @@ def run_probe(probe, rom, cue, labels, steps):
 class RunlessStaticTests(unittest.TestCase):
     def test_autoboot_source_never_reads_run(self):
         text = (ROOT / "src" / "startup_probe.s").read_text(encoding="ascii")
-        self.assertNotIn("$1000", text)
+        # Direct literals only (hex with any leading zeros, decimal with any
+        # leading zeros); see CONTROLLER_HEX/CONTROLLER_DEC scope note.
+        hits = controller_literal_hits(text)
+        self.assertEqual(hits, [],
+                         f"controller port literal referenced: {hits!r}")
         for token in ("RUN", "KeyPressed", "KeyReleased", "JOY", "$1800"):
             self.assertNotIn(token, text)
+
+    def test_controller_detector_red_on_decimal_and_padded_hex(self):
+        # RED sensitivity: decimal and zero-padded-hex spellings of the same
+        # port must trip the detector (a "$1000"-only search missed them).
+        for snippet in ("    lda 4096\n",
+                        "    lda 04096\n",
+                        "    sta $01000\n",
+                        "    lda $001000\n",
+                        "    cmp $00001000\n",
+                        "; commented lda $1000 is one paste away\n",
+                        "; port 4096 in a comment\n"):
+            hits = controller_literal_hits(snippet)
+            self.assertNotEqual(hits, [],
+                                f"detector missed equivalent spelling: {snippet!r}")
+
+    def test_controller_detector_green_on_lookalikes(self):
+        # GREEN specificity: longer LBA/hex/decimals and identifiers stay clean.
+        for snippet in ("    lda $10000\n",
+                        "    lda $010000\n",
+                        "; IPL_SEL=$FFFF -> $010000\n",
+                        "    lda $4096\n",
+                        "    lda 14096\n",
+                        "    lda 40960\n",
+                        "    lda FOO4096\n",
+                        "    lda $2200\n"):
+            self.assertEqual(controller_literal_hits(snippet), [],
+                             f"detector false-positive: {snippet!r}")
 
     def test_harness_never_drives_run_baseline_is_released(self):
         text = (ROOT / "tests" / "integration" / "geargrafx_api_probe.cpp").read_text(encoding="ascii")
