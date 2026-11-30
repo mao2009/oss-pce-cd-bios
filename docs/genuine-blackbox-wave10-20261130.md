@@ -25,6 +25,12 @@ Tracer／GUI の既測は対照として引用し、本書の fused 数値と合
   ディレクトリ read-only、CUE明示ソート index、有限スケジュール、cold/warm、
   ローカル限定ログ。本書の M2／N2／O2 各席はこの許可を read-only で行使した
   （各1 finite pilot＋lstat 対。媒体 contact 最小化。延長なし）。
+  Wave10 §19 は安全制約であり、無条件の商用媒体アクセス許可ではない。
+  本書の限定観測 readiness：適用した限定条件は有限 budget（M2 1M／N2 79835 steps／
+  O2 1.5M）・commercial fail-closed・guest 非改変・媒体 read-only・per-cycle 集計
+  分離・延長なし。未確認機能は event-time CD onset・TABLE arrival・HANDOFF であり、
+  これらの verdict は UNKNOWN／provisional とする。正式
+  FRAME_FUSED_OBSERVATION_READY ではない。
 - 設計根拠：PR #911 `docs/run-button-experiment-design.md`（§4の8段階conjunction・
   anti-fallacy規則・M5タイトル規則）。本書は実測正本であり設計の再掲ではない。
 - 媒体表記規則：ソート済み CUE 順 index 0／1／2 のみ（byte-sort）。
@@ -49,9 +55,10 @@ Tracer／GUI の既測は対照として引用し、本書の fused 数値と合
   （guest-schedule 方式）。BIOS 受理の主張ではない（§5）。
 - モード: `commercial`（genuine 範囲。RAM dump は C++ 境界で fail-closed）。
   labels は never-executed halt set（halt 証明の主張なし）。
-- 対応レビュー: L-final review は `1093b7b` に対し CONTRACT-CONFORMANT、
-  must-fix blocker なし（MB: NONE）。PR 推奨は HOLD（§15 の FU-1／FU-2／FU-3 が
-  PR-open 条件。safety blocker ではない）。
+- 対応レビュー: L-final review は `1093b7b` に対し synthetic scope で
+  CONTRACT-CONFORMANT、must-fix blocker なし（MB: NONE）。ただし J2-10 RED は
+  FAIL として維持し、pre-PR follow-up（§15 FU-2）が PR-open 条件。safety blocker
+  ではない。PR 推奨は HOLD（§15 の FU-1／FU-2／FU-3 が PR-open 条件）。
 
 ## 2. Run／cycle matrix（本書範囲で実際に走ったもの）
 
@@ -66,15 +73,22 @@ Tracer／GUI の既測は対照として引用し、本書の fused 数値と合
 - Step-fused 先行（Wave7 G＋Wave9 G／H、index 0／1／2、no-input＋0p pilot、
   1M／2M／10M）：全 cycle valid＋complete で TABLE 0（§6 既測ゼロ）。
 - Gen3 no-input matrix（20M／80M／160M 全 index＋320M 全 index＋640M index 0）：
-  完了 cycle は全て valid＋complete で TABLE 0。2 cell 欠落あり（§14）。
-  TABLE-under-RUN at Gen3 depths は UNOBSERVED（matrix は no-input のみ）。
+  完了 cycle は全て valid＋complete で TABLE 0（15 runs×cold/warm＝30 cycles FINAL。
+  #914 マージ済み。#921 §11／FU-4 確定値を継承）。TABLE-under-RUN at Gen3 depths は
+  UNOBSERVED（matrix は no-input のみ。no-input complete とは別 matrix）。
 - Frame tracer（Wave9 I R1–R11：f12／f20 hold-3、cold/warm、30f／60f／150f／300f、
   onset press＋1、f299 hint）：CD-start の event-time exact-SCSI 面のみ。
   TABLE 面なし（§8）。
 - GUI（Wave9 L-gui：cold、1 RUN press、3 screens）：構造 screen class のみ（§9）。
   Wave10 U-gui／V-guiaudit は本書時点で空（新規 GUI 証拠なし）。
 - H-corresp 43/43（frame-aware 対応。warm＋1 caveat 付き）＋J-fixture mandatory
-  10/10（J2-10 RED 維持。halt finding であり failure ではない）：機構証拠（§16）。
+  10/10 GREEN＋拡張 J2 12/13（J2-10 RED を FAIL として維持。by-construction halt
+  finding。unissued half は J2-05／J2-11＋H2-08／10 で独立 GREEN（§15 U-5）。
+  J2-10 の exact contract・期待値・実測値は seat-local L-review 証拠であり in-repo
+  ではない（証拠 gap として記録。§15 FU-2）。halt-label 契約に依存する genuine
+  budget-exit 解釈は provisional／UNKNOWN）：機構証拠（§16）。
+- M2／N2／O2 は媒体 index・予算・schedule がいずれも異なるため、相互に matched
+  control ではない（INPUT 有無以外の差あり。差は各席条件として記録）。
 
 Cross-run 規則（拘束）：以下の全 verdict は same-run（same cycle）のみ。
 Cross-run 行は対照・参考（n=1／cell）に留め、transfer／title／因果の主張に合成しない。
@@ -93,10 +107,15 @@ Cross-run 行は対照・参考（n=1／cell）に留め、transfer／title／�
 - 確立 schedule 集合（分離維持・等値化しない）：tracer f2（early・inert in-window）／
   f6／f12／f20／f40 hold（onset press＋1 再現）、fused step-domain no-input／0p-hold／
   `5p,8r`、frame-aware frame-domain `6p,8r`（N2・未到達）／`40p,42r`（O2・完了）。
-- CD timing 帰属の上限：step-indexed CD event timing は fused run 上 UNOBSERVABLE
-  （in-probe に cycle-anchored per-step trace drain なし）。tracer run 上の
-  frame-of-consumption が finest safe attribution。step run 上の derived-frame
-  overlay は correspondence gate が通るまで hypothesis-cap 付き。
+- CD timing 帰属の上限：TRACE_SCSI event-time feed は `1093b7b` に code-present
+  である（enable／filter／entry＋loop-top＋terminal drain／`entry.cycle` 記録／
+  `note_scsi_event`／`note_input`／`note_table_arrival`。§8b）。fused run 上で
+  runtime に実際に何種の SCSI event が発生したか、sample 由来 phase／load との
+  分離、厳密な #911 onset conjunction の充足は、確定証拠の範囲では UNKNOWN の
+  ままである。frame-domain position と step-domain TABLE arrival を同一 scalar
+  順序として比較しない。tracer run 上の frame-of-consumption が finest safe
+  attribution。step run 上の derived-frame overlay は correspondence gate が
+  通るまで hypothesis-cap 付き。
 
 ## 4. Cold／warm
 
@@ -114,9 +133,9 @@ Cross-run 行は対照・参考（n=1／cell）に留め、transfer／title／�
 
 | 席 | INPUT 行 | issued／unissued／complete | 判定 |
 |---|---|---|---|
-| M2（no-input） | 0行（silent released baseline） | —（無入力の reflect） | OBSERVED（baseline） |
-| N2（`6p,8r`） | 0行（両 cycle） | issued 0／unissued 2／complete false（両 cycle） | 正しく未発火（以下） |
-| O2（`40p,42r`） | 4行（press frame 40／release frame 42 ×cold/warm、readback press-true／release-false） | issued 2／unissued 0／complete true（両 cycle） | 発行＋反映＋完了 OBSERVED |
+| M2（no-input） | 0行（silent released baseline） | N/A（scheduled event なし。parser 対象外） | OBSERVED（baseline reflect のみ） |
+| N2（`6p,8r`） | 0行（両 cycle） | schedule parsed OBSERVED（event 2）／issued 0／unissued 2／complete false（両 cycle） | 未発火（parsed≠fired。発行 OBSERVED ではなく未到達 frame と consistent） |
+| O2（`40p,42r`） | 4行（press frame 40／release frame 42 ×cold/warm、readback press-true／release-false） | schedule parsed OBSERVED（event 2）／issued 2／unissued 0／complete true（両 cycle） | 発行＋反映＋完了 OBSERVED（parsed と fired を分離記録） |
 
 - N2 未発火分析：79835-step 予算の genuine 到達は frames 1–4 のみ（FRAME 行で検証。
   予算算術による到達推定は行っていない）。target frames 6／8 UNREACHED のため
@@ -144,6 +163,8 @@ valid＋complete のゼロ TABLE は有効な結果であり、非結果では�
 
 - 全 fused genuine run（全 index・全予算・全 schedule）で nonzero TABLE slot は
   存在しない。順序の主張なし（first-order なし）。window 外の順序は主張しない。
+  TABLE ZERO_OBSERVED は CD 非発生の証明ではない（TABLE plane と CD plane は
+  独立。M2／N2 の end-state silence からの drive-level 非発生証明は行わない）。
 - TABLE 該当範囲：eligible logical caller 帯の payload-caller 範囲のみ
   （Wave3 正本 B2 の帯域定義を継承。TABLE該当は aligned 3-byte slot のみ）。
   範囲外 BIOS 呼出しの不存在は主張しない。
@@ -158,12 +179,16 @@ valid＋complete のゼロ TABLE は有効な結果であり、非結果では�
 - M2／N2／O2：`detector_valid_over_full_range true`＋`table_complete true`（両 cycle）。
   exact-once drain（cold＋warm の TABLE_SUMMARY／CD_SUMMARY が重複なし）。
   `gap_spans 0`、`lost_entries 0`、`discontinuous false`。
-  M2／N2 は gap-free control を live 観測。O2 は gap-free（ring 計数は totals lossless）。
+  M2／N2 は measured-channel gap-free control を live 観測。O2 も measured-channel
+  では gap-free（ring 計数は totals lossless）。gap=0 は消費可能 trace＋sample
+  coverage の測定 channel 限定であり、drive 全体の完全観測への一般化はしない。
 - 終了状態：全 run `reason budget`、`halt_confirmed false`
   （genuine run は設計上 halt しない。budget stop は hang／death／failure ではない）。
 - APICALL detail cap（M2：retained＋dropped＝nontable 51、N2：8＋11＝19、O2：cap 8）は
   bounded DETAILED accounting。totals complete。window 外の per-APICALL 主張はしない。
-- CD ring（O2：kept／dropped は totals lossless。live gap／overflow 経路は構造 attested のみ）。
+- CD ring（O2：kept／dropped は totals lossless。live gap／overflow 経路は構造 attested のみ。
+  CD_SUMMARY の `cd_activity` は gap-free 時のみ OBSERVED／ZERO_OBSERVED をとり、
+  gap／discontinuity 時は NOT_OBTAINED に fail-closed する）。
 
 ## 8. CD-start conjunction（三 scope 分離。TABLE との同一 run 結合は未達成）
 
@@ -190,9 +215,14 @@ valid＋complete のゼロ TABLE は有効な結果であり、非結果では�
 ### 8b. Fused scope：end-state のみ（narrow by construction）
 
 - Fused probe の CD coverage＝per-frame sample snapshot（AUXILIARY、sample time-base）＋
-  同一 run 終了時 field＋lossless 集計 counter。event-time ordering は D-merge-pending のため
-  fused run 上 UNOBSERVABLE。`table_arrival` は M2／N2／O2 全 cycle で null
-  （causality NOT_CLAIMED）。
+  同一 run 終了時 field＋lossless 集計 counter＋TRACE_SCSI event-time feed
+  （`1093b7b` に code-present：enable／filter／entry＋loop-top＋terminal drain／
+  `entry.cycle` 記録／`note_scsi_event`。§3）。`table_arrival` は M2／N2／O2 全 cycle で null
+  （causality NOT_CLAIMED）。event-time feed の runtime event coverage（実際に何種の
+  SCSI event が発生したか。`scsi_total_`／`scsi_counts[]` の per-kind 内訳）および
+  厳密な #911 onset conjunction の充足は、確定証拠の範囲では UNKNOWN のままである。
+  `phase_changes_` は event-time と sample-time を共有 counter で集計するため（`last_phase_`
+  共有）、phase 由来の onset 帰属は event-time 証拠として単独では使えない。
 - M2（index 0、no-input、1M）：event 0、phase／load counter 0 → 実行 window 内 CD silence
   （ZERO_OBSERVED end-state scope。same-run のみ）。start-time 値は寄与しない。
 - N2（index 1、`6p,8r`、79835 steps）：event 0、phase／load counter 0 → 同上 silence。
@@ -205,19 +235,28 @@ valid＋complete のゼロ TABLE は有効な結果であり、非結果では�
 - O2（index 2、`40p,42r`、1.5M、frame domain）：INPUT 4行
   （issued 2／unissued 0／complete true、両 cycle。§5）＋ TABLE total 0
   （valid＋complete、§6）の co-presence を same-run で観測（因果の主張ではない）。
-- 同一 run CD（end-state scope のみ）：event total nonzero（両 cycle、counter sum 一致）、
-  phase-change nonzero、load-update nonzero、kept／dropped ring accounting は totals lossless、
-  start-position record あり（per cycle）、activity flag OBSERVED。
+- 同一 run CD（end-state scope のみ）：event total nonzero（両 cycle、counter sum 一致）。
+  ただし `scsi_total_`／`scsi_counts[]` の per-kind 内訳は確定証拠の範囲では分離不能
+  であり、phase／load 系（`phase_changes_`／`load_updates_`。sample 由来を含む）の
+  寄与と切り分けられない。`phase_changes_` は event-time と sample-time の共有集計
+  のため（`last_phase_` 共有）、phase 由来の onset 帰属には単独で使えない。厳密な
+  #911 onset conjunction の充足は UNKNOWN のままである。
+  kept／dropped ring accounting は totals lossless、start-position record あり
+  （per cycle。end-state-scope latch であり onset 証明ではない）、activity flag OBSERVED。
+  「全 end-state silent」との要約は O2 には適用しない（O2 は end-state-only activity
+  あり。M2／N2 のみ silent）。
   per-frame snapshot は early-silence→activity。detail line は phase／load kind のみ
   （synthetic smoke の input-kind detail なし。観測された probe-behavior 差。failure ではない）。
 - **CD-start＋TABLE の同一 run 結合は未達成であることを明示する：**
   O2 の start-position record は fused timeline 上の end-state-scope 値であり、
   tracer-scope onset frame（§8a）と等値化しない。tracer SCSI maximum と結合しない。
-  TABLE arrival として読まない。三 scope（§8a／§8b／§8c）は timeline を共有せず、
+  TABLE arrival として読まない。frame-domain position と step-domain TABLE arrival
+  を同一 scalar 順序として比較しない。三 scope（§8a／§8b／§8c）は timeline を共有せず、
   scope 間の verdict 合成は行わない。すなわち、RUN input＋TABLE watch＋CD event-time
   timeline を併せ持つ単一 run は本書範囲に存在しない（fused CD scope が silent の
   window では TABLE を測り、O2 の CD end-state-only の window では TABLE ゼロを測り、
-  tracer の CD loud の window では TABLE が不在）。
+  tracer の CD loud の window では TABLE が不在）。CD開始＋TABLE の同一 run 成功は
+  0／6 cycle（M2／N2／O2×cold/warm）であり、本書の全体判定は PARTIAL_OBSERVED とする。
 
 ## 9. GUI 画面観測の結果（構造 class のみ。M5 未充足）
 
@@ -236,7 +275,7 @@ valid＋complete のゼロ TABLE は有効な結果であり、非結果では�
 | Wave6 | frame tracer 15 runs（timing）＋progressed 9 rows（IPL）＋fused probe synthetic 検証、warm範囲限定・tally qualifier 解消（#914 R1 対応） | tracer timing 値・I-matrix は Wave6 正本に帰属。本書は再掲しない |
 | Wave7 | fused genuine-TABLE 初測（index-0 pilot、no-input＋`5p,8r`、1M-step、TABLE 0／nontable 51、INPUT 0行／4行） | G-RUN-01／02 値は Wave7 正本に帰属。本書は再掲しない |
 | Wave8 | frameaware 基盤（本書 producer の前段） | 機構値は Wave8 記録に帰属 |
-| Wave9 | I-tracer R1–R11（§8a の exact-SCSI 面）、L-gui（§9 の構造 class）、G／H fused run（§6 既測ゼロ）、Gen3 remainder（§6 深窓ゼロ＋2 cell 欠落） | 各値は Wave9 正本・各席 summary に帰属。本書は verdict 分離規則のみ継承する |
+| Wave9 | I-tracer R1–R11（§8a の exact-SCSI 面）、L-gui（§9 の構造 class）、G／H fused run（§6 既測ゼロ）、Gen3 remainder（§6 深窓ゼロ。#914 FINAL 準拠） | 各値は Wave9 正本・各席 summary に帰属。本書は verdict 分離規則のみ継承する。Wave9 L-gui／tracer は引用であり Wave10 新規実測ではない（§9） |
 
 - #914 R1-1（640M FINAL 値＋30-cycle 閉成）・R1-3（tally qualifier 解消）・
   R1-5（warm範囲限定）の対応を継承し、除去値の再引用を禁ずる（冒頭宣言）。
@@ -248,10 +287,10 @@ valid＋complete のゼロ TABLE は有効な結果であり、非結果では�
 | 段階 | M2 control | N2 late | O2 ready |
 |---|---|---|---|
 | BIOS_BOOT | OBSERVED（前進＋budget 終了。boot 成功の主張ではない） | OBSERVED（同左） | OBSERVED（同左） |
-| SYSTEM_CARD_READY | UNOBSERVED（画面手段なし。M5 conjunction 不充足） | UNOBSERVED（同左） | UNOBSERVED（同左） |
-| RUN_INPUT_ACCEPTED (a)発行 | OBSERVED（schedule＋parser。event 0） | OBSERVED（schedule＋parser。event 2） | OBSERVED（schedule＋parser。event 2） |
-| (b)反映 | OBSERVED（0行 silent baseline） | OBSERVED（0行。未発火。§5） | OBSERVED（4行。readback==action） |
-| (c)guest 読取り | N/A（genuine guest block なし） | N/A（同左） | N/A（同左） |
+| SYSTEM_CARD_READY | UNOBSERVED（本 fused／frame-aware probe に画面手段なし。Wave9 L-gui 等の既測手段は別 scope の引用。M5 conjunction 不充足） | UNOBSERVED（同左） | UNOBSERVED（同左） |
+| RUN_INPUT_ACCEPTED (a)発行 | N/A（scheduled event なし。parser 対象外） | schedule parsed OBSERVED（event 2）／発行未発火（issued 0。発行 OBSERVED ではない。§5） | OBSERVED（schedule parsed＋issued 2。§5） |
+| (b)反映 | OBSERVED（0行 silent baseline） | 0行。未到達 frame と consistent（反映 OBSERVED ではなく未発火の記録。§5） | OBSERVED（4行。readback==action） |
+| (c)guest 読取り | UNKNOWN（genuine guest block の読取りは UNOBSERVABLE。harness readback≠guest 読取り） | UNKNOWN（同左） | UNKNOWN（同左） |
 | (d)BIOS 受理 | UNKNOWN（fused 受理証拠なし） | UNKNOWN（同左。未発火のため受理の主張なし） | UNKNOWN（fused 受理証拠なし。reflect≠accept） |
 | CD_ACCESS_STARTED（fused event-time conjunction） | UNKNOWN（end-state silence は補助のみ。§8b） | UNKNOWN（同左） | UNKNOWN（end-state OBSERVED は補助のみ。event-time 非該当。§8c） |
 | CD_ACCESS_STARTED（tracer event-time conjunction） | NOT_RUN（tracer run なし） | NOT_RUN（同左） | NOT_RUN（同左。O2 は fused run のみ） |
@@ -283,8 +322,9 @@ TABLE verdict＝UNOBSERVED（全 cell）。cross-run 合成なし。
    O2（index 2、1.5M、`40p,42r` 完了）。いずれも valid＋complete。
    先行 fused ゼロ（1M／2M／10M）＋Gen3 no-input ゼロ（20M–640M 完了 cell）を継承。
 2. Fused CD end-state scope：M2／N2 は全 cycle silent（event／phase／load 0）、
-   O2 は全 cycle OBSERVED（nonzero event／phase／load totals、start-position record、
-   ring lossless at totals）。各 scope same-run のみ。相互 merge なし。
+   O2 は全 cycle OBSERVED（nonzero event total、phase／load 系 nonzero、start-position record、
+   ring lossless at totals。`scsi_counts[]` per-kind 内訳と #911 onset conjunction は UNKNOWN）。
+   各 scope same-run のみ。相互 merge なし。「全 end-state silent」との要約は O2 に適用しない。
 3. O2 INPUT issued＋reflected＋completed same-run（両 cycle。4行、issued 2／
    unissued 0／complete true）と TABLE-zero same-run の co-presence（因果の主張ではない）。
 4. N2 schedule correctly unfired same-run（両 cycle。issued 0／unissued 2／
@@ -296,7 +336,7 @@ TABLE verdict＝UNOBSERVED（全 cell）。cross-run 合成なし。
 6. GUI 構造 screen class（cold、1 RUN press、3 screens）。title 主張なし。
 7. 媒体 invariance：M2／N2／O2＋既測 run の size／mtime before==after。repo 書込みは
    各席 summary のみ（worktree clean）。
-8. Gen3 no-input TABLE ゼロは完了 deep cell に拡張。2 cell 欠落。
+8. Gen3 no-input TABLE ゼロは完了 deep cell に拡張（15 runs／30 cycles FINAL。#914 マージ済み）。
    TABLE-under-RUN at depth は UNOBSERVED のまま。
 
 ### HYPOTHESES（未確定。falsifier 明示。因果の主張なし）
@@ -336,31 +376,42 @@ TABLE verdict＝UNOBSERVED（全 cell）。cross-run 合成なし。
 - S-3（input-detail scoping）：O2 R-2（genuine run に input-kind CD detail なし）を
   D／G に照会（medium／timing-dependent か domain-gated か UNKNOWN のまま保持）。
   pilot failure ではない。
-- S-4（fused CD event-time）：D-merge-pending の `TRACE_SCSI` consumption が
-  fused core に land するまで、CD-start conjunction は tracer scope に留める。
-  fused CD verdict basis の変更は D 監査の follow-up（下記 FU-3）。
+- S-4（fused CD event-time）：`TRACE_SCSI` consumption は `1093b7b` に land 済み
+  （§3、§8b）。CD-start conjunction は、runtime per-kind event coverage と厳密な #911
+  conjunction の検証が通るまで tracer scope に留める。fused CD verdict basis の
+  変更は D 監査の follow-up（下記 FU-3）。
 - S-5（HANDOFF watch）：tracer 機構の progressed line（J／I 系）のみ supervisor 承認の
   follow-up 対象。fused probe に同機構なし（機構不在≠探索済み未検出）。
 
 ## 15. 未解決＋FOLLOW_UPs
 
 - U-1：Late-press acceptance on genuine BIOS は UNOBSERVED（N2 未到達）。
-- U-2：CD-start＋TABLE の同一 run 結合は未達成（§8c 明示）。fused CD event-time は
-  D-merge-pending のため UNOBSERVABLE。
+- U-2：CD-start＋TABLE の同一 run 結合は未達成（§8c 明示）。TRACE_SCSI event-time feed
+  は `1093b7b` に code-present だが、runtime per-kind event coverage と厳密な #911
+  onset conjunction の充足は UNKNOWN のままである。CD開始＋TABLE 同一 run 成功 0／6。
 - U-3：TABLE-under-RUN at Gen3 depths は UNOBSERVED（Gen3 matrix は no-input のみ）。
-- U-4：Gen3 deep 2 cells 欠落（§2）。TABLE-under-RUN とは別件の欠落として保存。
-- U-5：J2-10 RED 維持（by-construction halt finding。unissued half は J2-05／J2-11＋
-  H2-08／10 で独立 GREEN）。本 track で fix しない。
+- U-4：欠番（#914 FINAL 15 runs／30 cycles により Gen3 deep 欠落は解消済み。
+  TABLE-under-RUN at depth は U-3 に集約）。
+- U-5：J2-10 RED を FAIL として維持（by-construction halt finding。unissued half は
+  J2-05／J2-11＋H2-08／10 で独立 GREEN）。J2-10 の exact contract・期待値・実測値は
+  seat-local L-review 証拠であり in-repo ではない（§15 FU-2）。halt-label 契約に依存
+  する genuine budget-exit 解釈、および TABLE detector validity／completeness・
+  terminal drain・schedule 未発行会計・CD集計・cold/warm の J2-10 影響範囲は、
+  契約が in-repo 化または written carve-out されるまで provisional／UNKNOWN とする。
+  本 track で FAIL を除外しない。正式 FRAME_FUSED_OBSERVATION_READY は未達成。
 - U-6：GUI は frontend 不在のため bounded 観測のみ。M5 未充足。
 - FU-1（pre-PR、body-or-evidence）：H2 residuals＋G5-scope statement（L §9.1）。
-- FU-2（pre-PR、body-or-evidence）：J2-10 labeled-halt follow-up 又は written carve-out、
+- FU-2（pre-PR、body-or-evidence）：J2-10 labeled-halt follow-up 又は written carve-out
+  （exact contract・期待値・実測値の in-repo 化を含む）、
   K2 live-gap scope statement、D blessing of `emit_summary(domain, cycle)` overload（L §9.2–9.3）。
-- FU-3（post-PR／Track D）：G event-time consumption の fused core 未 land、
+- FU-3（post-PR／Track D）：runtime per-kind SCSI event coverage の検証、
   H2 R-3 `table_arrival` non-null re-run、long-run step-domain snapshot cost
-  confirmation（L §9）。
-- U-7（#914 系統）：初版 Wave6 正本に残る数値PC・バンク値の公開履歴の扱い
-  （保存／書換え）は Owner 判断待ち（UNDECIDED／BLOCKED）のまま継承。
-  本書は Owner 決定を断定しない。以後の版は数値を再引用しない（本書も再引用しない）。
+  confirmation（L §9）。G event-time consumption の code-present は `1093b7b`
+  で確認済み（§3、§8b）。
+- U-7（#914 系統）：初版 Wave6 正本の数値PC・バンク値の公開履歴は Owner 判断確定済み
+  として継承（squash merge `c6282d8`。今回限りの既公開履歴残存例外。新規の禁止情報
+  公開を許可せず、過去履歴消去も意味しない。#921 確定内容に準拠）。
+  以後の版は数値を再引用しない（本書も再引用しない）。
 
 ## 16. Gates（不変）
 
@@ -375,7 +426,8 @@ TABLE verdict＝UNOBSERVED（全 cell）。cross-run 合成なし。
 - 構造証拠（ローカル限定・非公開）：M2／N2／O2 各席の自ビルドバイナリ、
   synthetic smoke ログ（49 PASS lines each 席。fail-closed 8-case 含む）、
   genuine pilot ログ（M2 1M／N2 79835／O2 1.5M）、lstat before／after、
-  H-corresp 43／43・J-fixture mandatory 10／10・K 200／200 host＋52／52 real-core＋
+  H-corresp 43／43・J-fixture mandatory 10／10 GREEN＋拡張 J2 12／13（J2-10 RED を FAIL
+  として維持）・K 200／200 host＋52／52 real-core＋
   49／49 smoke・I-mirror 157／157・E2 22／22（C-scope）・L-final CONTRACT-CONFORMANT。
   本文の引用は counts／slots／stages／frames／steps のみ。
 - 再現条件：probe `1093b7b` 自ビルド（extract sha は各席 §1／§4 に記録。
@@ -399,4 +451,12 @@ TABLE verdict＝UNOBSERVED（全 cell）。cross-run 合成なし。
   → HEAD `11023f4`（#917 マージ済み）を確認。
 - 一次合成の読取り：N-analyze summary（M2／N2／O2 pass-2＋tracer／GUI／
   correspondence／Gen3 の verdict 行・tally のみ。proprietary byte の copy なし）。
-- Sanitization audit：禁止語 grep（下記）。通過後に commit＋push＋PR。
+- Sanitization audit：禁止語 grep（下記コマンド。repo 公開面のみ。一般化済み
+  パターン。proprietary byte・パス・名称を含まない）。通過後に commit＋push＋PR。
+
+  ```sh
+  git grep -n -i -E '\.cue$|\.iso$|/rom/|lba|track[_ ]?[0-9]|sector|\.wav$|\.ogg$|\.mp3$|bank|\.pce$|syscard' -- docs/genuine-blackbox-wave10-20261130.md
+  echo "exit=$?"
+  ```
+  期待結果：本書の正当な記述（`.cue` 言及等）を除き、媒体固有値・パス・hash・
+  sector 内容・音声・数値PC／バンク・レジスタ値の混入なし（ヒット行は一件ずつ目視確認）。
