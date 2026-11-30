@@ -1573,6 +1573,217 @@ class X3bMutationTests(unittest.TestCase):
                                 + "\n".join(failing))
 
 
+class X3cWrapperShellTests(unittest.TestCase):
+    """Issue #641 X3c: wrapper / shell parser. Decision-level only; nothing is executed. Narrow classification
+    only: new DENY forms cover uninspected shell execution (PowerShell -EncodedCommand truncations, -File with
+    an attached value, positional scripts, -Command without code); no previously allowed form is newly allowed.
+    Wrappers without an exact grammar keep all-suffix analysis (the unknown-grammar rule); wrappers with a
+    grammar deny an option outside it."""
+
+    # Nine nested wrappers exceed MAX_DEPTH even though the leaf is safe.
+    DEEP_WRAPPER = " ".join(["env -i"] * 9 + ["echo hi"])
+
+    DENY = [
+        # issue test plan: wrapper bypasses that must stay DENY
+        "env -S 'sh -c \"rm -rf x\"'",
+        "env --split-string='sh -c \"rm -rf x\"'",
+        "xargs --max-procs 2 sh -c 'rm -rf x'",
+        "nice --adjustment 5 sh -c 'rm -rf x'",
+        "sudo --user root sh -c 'rm -rf x'",
+        "timeout -s KILL 5 sh -c 'rm -rf x'",
+        "taskset -c 0 sh -c 'rm -rf x'",
+        "flock x.lock -c 'rm -rf x'",
+        "script -qc 'rm -rf x' /dev/null",
+        "busybox sh -c 'rm -rf x'",
+        "fish -c 'rm -rf x'",
+        # the rest of the wrapper table behind the same fail-closed layers
+        "csh -c 'rm -rf x'", "ash -c 'rm -rf x'",
+        "stdbuf -o L sh -c 'rm -rf x'",
+        "doas -u root sh -c 'rm -rf x'",
+        "exec -a foo sh -c 'rm -rf x'",
+        "command -p sh -c 'rm -rf x'",
+        "su -c 'rm -rf x' root",
+        "runuser -c 'rm -rf x' root",
+        "watch 'rm -rf x'",
+        "strace -o out.txt sh -c 'rm -rf x'",
+        "sudo -u root sh -c 'rm -rf x'",
+        "chrt -f 1 sh -c 'rm -rf x'",
+        "ionice -c 2 sh -c 'rm -rf x'",
+        "setsid sh -c 'rm -rf x'",
+        "unbuffer sh -c 'rm -rf x'",
+        "xargs -I{} sh -c 'rm -rf x'",
+        # an unlisted wrapper name inspects nothing by name: arguments still deny
+        "mywrap sh -c 'rm -rf x'",
+        # an option outside the wrapper grammar is not skipped, it is denied
+        "sudo --bogus echo hi",
+        "sudo -Z echo hi",
+        "env --bogus echo hi",
+        "nice --bogus echo hi",
+        # unknown-grammar wrappers inspect every suffix: the dangerous one denies
+        "taskset --bogus sh -c 'rm -rf x'",
+        DEEP_WRAPPER,
+    ]
+    POWERSHELL_DENY = [
+        # -EncodedCommand and every truncation of it, with separate or attached values
+        "powershell -en QQBCAA==",
+        "powershell -e QQBCAA==",
+        "powershell -enc QQBCAA==",
+        "powershell -EncodedCommand QQBCAA==",
+        "powershell -e:QQBCAA==",
+        "powershell -en QQBCAA== -Command \"Get-Date\"",
+        "POWERSHELL -EN QQBCAA==",
+        "pwsh -en QQBCAA==",
+        # a script file, with a separate or an attached value
+        "powershell -File x.ps1",
+        "powershell -File=x.ps1",
+        "powershell -File=x.ps1 -Command \"Get-Date\"",
+        # a positional script is a file the guard does not inspect
+        'powershell "Remove-Item -Recurse -Force x"',
+        "powershell -NoProfile Get-Date",
+        # -Command without code inspects nothing
+        "powershell -Command",
+    ]
+    ALLOW = [
+        # issue test plan: ordinary uses that stay allowed
+        "timeout 5 echo hi",
+        "nice -n 5 python3 -m unittest",
+        "xargs -0 wc -l",
+        # valued wrapper options are consumed, so the command word is exact
+        "sudo -u root echo hi", "sudo --user root echo hi",
+        "env -u FOO echo hi", "env --unset FOO echo hi", "env -i echo hi",
+        "nice -n 5 echo hi", "nice --adjustment 5 echo hi",
+        "timeout -s KILL 5 echo hi", "timeout --signal KILL 5 echo hi", "timeout -k 5 5 echo hi",
+        "time -f %e echo hi", "time -p echo hi",
+        "flock /tmp/l ls", "flock -c 'echo hi' lock",
+        "sh -c 'echo hi'",
+        # unknown-grammar wrappers inspect every suffix: a safe one allows
+        "taskset --bogus echo hi",
+    ]
+    POWERSHELL_ALLOW = [
+        'powershell -Command "Get-Date"',
+        'powershell -c "Get-Date"',
+    ]
+
+    def test_wrapper_and_shell_bypasses_are_denied(self):
+        for cmd in self.DENY:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(verdict(cmd), "DENY")
+
+    def test_powershell_execution_forms_are_denied(self):
+        for cmd in self.POWERSHELL_DENY:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(verdict(cmd, tool="PowerShell"), "DENY")
+
+    def test_ordinary_wrapper_uses_are_allowed(self):
+        for cmd in self.ALLOW:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(verdict(cmd), "ALLOW")
+
+    def test_ordinary_powershell_command_is_allowed(self):
+        for cmd in self.POWERSHELL_ALLOW:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(verdict(cmd, tool="PowerShell"), "ALLOW")
+
+    def test_x3c_deny_reasons(self):
+        cases = [
+            ("PowerShell", 'powershell "Remove-Item -Recurse -Force x"', "DENY", "powershell"),
+            ("PowerShell", "powershell -en QQBCAA==", "DENY", "powershell"),
+            ("PowerShell", "powershell -File=x.ps1", "DENY", "powershell"),
+            ("Bash", "sudo --bogus echo hi", "DENY", "wrapper"),
+            ("Bash", "sudo -Z echo hi", "DENY", "wrapper"),
+            ("Bash", self.DEEP_WRAPPER, "DENY", "depth"),
+        ]
+        for tool, cmd, want, kind in cases:
+            with self.subTest(tool=tool, cmd=cmd):
+                got, reason = guard.decide(payload(cmd, tool), repo_root=REPO)
+                self.assertEqual(got.upper(), want, reason)
+                self.assertEqual(reason.split(":", 1)[0], kind, reason)
+
+    def test_x3c_shell_names_are_classified(self):
+        for name in ["fish", "csh", "ash"]:
+            with self.subTest(name=name):
+                self.assertEqual(guard.launch_class(name), "SHELL")
+                self.assertEqual(guard.name_status(name), "FORM_DEPENDENT")
+
+
+class X3cMutationTests(unittest.TestCase):
+    """Issue #641 X3c: each wrapper/shell grammar rule must be detected by a named X3cWrapperShellTests failure.
+    Each mutant is a temporary copy of the hook and this test module; no repository file is changed."""
+
+    MUTANTS = {
+        "sudo valued options removed": (
+            '    "sudo": ({"u", "g", "C", "h", "p", "r", "t", "T", "U"}, {"E", "H", "i", "s", "n", "b", "k", "K", "S", "A", "l", "v", "e"},\n             {"user", "group", "close-from", "host", "prompt", "role", "type", "command-timeout", "other-user"},',
+            '    "sudo": (set(), {"E", "H", "i", "s", "n", "b", "k", "K", "S", "A", "l", "v", "e"},\n             set(),'),
+        "env valued options removed": (
+            '    "env": ({"u", "C"}, {"i", "0", "v"}, {"unset", "chdir"}, {"ignore-environment", "null", "debug"}),',
+            '    "env": (set(), {"i", "0", "v"}, set(), {"ignore-environment", "null", "debug"}),'),
+        "nice valued options removed": (
+            '    "nice": ({"n"}, set(), {"adjustment"}, set()),',
+            '    "nice": (set(), set(), set(), set()),'),
+        "timeout short valued options removed": (
+            '                if a[j] in "ks":', '                if False:'),
+        "timeout long valued options removed": (
+            'TIMEOUT_LONG_VALUE = {"kill-after", "signal"}', 'TIMEOUT_LONG_VALUE = {"kill-after"}'),
+        "time valued options removed": (
+            '    "time": ({"f", "o"}, {"p", "v", "a", "q"}, set(), set()),',
+            '    "time": (set(), {"p", "v", "a", "q"}, set(), set()),'),
+        "flock valued options removed": (
+            '    "flock": ({"w", "E", "c"}, {"s", "x", "u", "n", "o"}, {"timeout", "conflict-exit-code", "command"},',
+            '    "flock": (set(), {"s", "x", "u", "n", "o"}, set(),'),
+        "unknown long wrapper option skipped instead of denied": (
+            'raise Deny("wrapper", name + " option is not in the wrapper grammar: " + a)',
+            'i += 1 if eq else 2'),
+        "unknown short wrapper option letter skipped instead of denied": (
+            'raise Deny("wrapper", name + " option letter is not in the wrapper grammar: " + a)',
+            'j += 1'),
+        "encoded-command prefix match narrowed to -enc/-e/-ec": (
+            '        if len(opt) >= 2 and "-encodedcommand".startswith(opt):',
+            '        if a.startswith("-enc") or a in ("-e", "-ec"):'),
+        "-File with an attached value not inspected": (
+            '        if len(opt) >= 2 and ("-file".startswith(opt) or opt.startswith("-file")):',
+            '        if len(a) >= 2 and "-file".startswith(a):'),
+        "powershell without -c/-Command allowed": (
+            '    raise Deny("powershell", "powershell without -c/-Command is not inspected")',
+            '    return'),
+        "-Command without code allowed": (
+            '            if i + 1 >= len(args):\n                raise Deny("powershell", "-Command without code is not inspected")',
+            '            if False:\n                pass'),
+        "nesting depth limit raised": (
+            'MAX_DEPTH = 8', 'MAX_DEPTH = 64'),
+    }
+
+    def _run(self, hook_text):
+        with tempfile.TemporaryDirectory() as td:
+            root = os.path.realpath(td)
+            hooks = os.path.join(root, ".claude", "hooks")
+            host = os.path.join(root, "tests", "host")
+            os.makedirs(hooks)
+            os.makedirs(host)
+            write_text(os.path.join(hooks, "guard_destructive.py"), hook_text)
+            with open(THIS_FILE, encoding="utf-8") as f:
+                write_text(os.path.join(host, "test_claude_destructive_guard.py"), f.read())
+            proc = subprocess.run([sys.executable, "-m", "unittest", "-v",
+                                   "test_claude_destructive_guard.X3cWrapperShellTests"], cwd=host,
+                                  capture_output=True, text=True, timeout=300)
+            return proc.returncode, proc.stderr
+
+    def test_wrapper_shell_tests_detect_each_mutant(self):
+        with open(HOOK, encoding="utf-8") as f:
+            original = f.read()
+        code, out = self._run(original)
+        self.assertEqual(code, 0, "unmutated copy must pass X3cWrapperShellTests:\n" + out[-800:])
+        for name, (old, new) in self.MUTANTS.items():
+            if name in KNOWN_UNRESOLVED_MUTANTS:
+                continue
+            with self.subTest(mutant=name):
+                self.assertEqual(original.count(old), 1, "mutation target not found exactly once: " + name)
+                code, out = self._run(original.replace(old, new))
+                failing = [ln for ln in out.splitlines() if ln.startswith(("FAIL:", "ERROR:"))]
+                detected = any("X3cWrapperShellTests." in ln for ln in failing)
+                self.assertTrue(detected, "mutant not detected by an X3cWrapperShellTests test: " + name + "\n"
+                                + "\n".join(failing))
+
+
 class AllowlistSortTests(unittest.TestCase):
     """Issue #640 X3b (structural allowlist), sort. Decision-level only; nothing is executed."""
 

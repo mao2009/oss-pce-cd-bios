@@ -190,7 +190,11 @@ LAUNCH_TABLE = (
 LAUNCH_CLASS = {name: cls for cls, names in LAUNCH_TABLE for name in names.split()}
 LAUNCH_CLASS.update({n: "CD" for n in CD_NAMES})
 LAUNCH_CLASS.update({n: "WRAPPER" for n in WRAPPERS})
-LAUNCH_CLASS.update({n: "SHELL" for n in SHELLS | PS_HOSTS | {"eval", "source", "."}})
+# X3c (Issue #641): the remaining SHELL names of the X3a table (fish, csh, ash; cmd stays DANGEROUS) are
+# classified here so launch_class/name_status name them, but they are NOT added to the SHELLS dispatch
+# set: their -c strings are not parsed, so every invocation with arguments stays DENY (fail closed,
+# no allow widening). Only the parsed shells recurse; everything else in this class denies by form.
+LAUNCH_CLASS.update({n: "SHELL" for n in SHELLS | PS_HOSTS | {"eval", "source", ".", "fish", "csh", "ash"}})
 LAUNCH_CLASS.update({n: "INTERP" for n in INTERP})
 LAUNCH_CLASS.update({n: "DANGEROUS" for n in PS_RM | ALWAYS_DENY})
 
@@ -3363,17 +3367,38 @@ def shell_rule(args, ctx, depth, fed=False):
     raise Deny("shell", "shell without -c is not inspected")
 
 
+# X3c (Issue #641): the option name of a PowerShell host argument: the part before an attached = or : value
+# (powershell -File=x.ps1, -EncodedCommand:..., -en:...). The value itself is never an option name.
+def _pwsh_option_word(a):
+    opt = a
+    for sep in ("=", ":"):
+        if sep in opt:
+            opt = opt.split(sep, 1)[0]
+    return opt
+
+
 def pwsh_rule(args, ctx, depth, fed=False):
+    # X3c (Issue #641): PowerShell hosts are SHELL launchers. -EncodedCommand accepts every unambiguous
+    # truncation, so every prefix from -e up is UNKNOWN_EXECUTION (the fail-closed reading treats even an
+    # ambiguous -e as encoded). A script file (-File, including truncations and attached =/: values), a
+    # positional script, or any other form without -c/-Command runs a file the guard does not inspect:
+    # DENY. Only -c/-Command text is analysed recursively (the depth limit is enforced by the nested call).
+    # No ALLOW is added: every previously allowed form still allows, every other form now denies.
     low = [a.lower() for a in args]
     for a in low:
-        if a.startswith("-enc") or a in ("-e", "-ec"):
+        opt = _pwsh_option_word(a)
+        if len(opt) >= 2 and "-encodedcommand".startswith(opt):
             raise Deny("powershell", "encoded command is not inspected")
-        if len(a) >= 2 and "-file".startswith(a):
+        if len(opt) >= 2 and ("-file".startswith(opt) or opt.startswith("-file")):
             raise Deny("powershell", "-File script is not inspected")
     for i, a in enumerate(low):
-        if a == "-c" or (len(a) > 2 and "-command".startswith(a)):
+        opt = _pwsh_option_word(a)
+        if opt == "-c" or (len(opt) > 2 and "-command".startswith(opt)):
+            if i + 1 >= len(args):
+                raise Deny("powershell", "-Command without code is not inspected")
             _nested_text(" ".join(args[i + 1:]), ctx, True, depth + 1, fed=fed)
             return
+    raise Deny("powershell", "powershell without -c/-Command is not inspected")
 
 
 def check_assign(word):
@@ -3558,7 +3583,12 @@ def wrapper_candidates(name, args, ctx):
     """A wrapper's own options are not parsed here: their arity differs per tool and option (--unset X, nice --adjustment
     5, stdbuf -o L), so a misread option would hide the command it starts. Every suffix of the words is therefore analysed
     as a possible command; the real one is among them. env -S (--split-string) takes one string that is split into
-    several words, so it is denied."""
+    several words, so it is denied.
+
+    X3c (Issue #641): wrappers without an exact WRAPPER_OPTS grammar (stdbuf, taskset, chrt, ionice, setsid,
+    unbuffer, xargs, exec, command, busybox, script, doas, watch, su, runuser, strace, ...) keep this
+    all-suffix analysis. That is the issue's unknown-grammar rule (an undeclared option inspects every later
+    word), applied uniformly and fail-closed: no exact grammar is guessed, so no unsafe form is newly allowed."""
     if name in ("nohup", "flock"):
         ctx = wrapper_write_context(ctx)
     if name == "env":
