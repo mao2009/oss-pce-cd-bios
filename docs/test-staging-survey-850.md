@@ -4,6 +4,7 @@
 > **Base:** `origin/main`（調査時 `d27a65ba`, Merge PR #842）。専用ブランチ `agent/test-staging-survey-20261127`。修正時に最新 `origin/main`（`7041972e`、#848 統合）を照合し、CI 構成・分類記述を整合させた。計測値は調査時 base の実測であり改変していない。
 > **Evidence boundary:** 本書の PASS/OK は記載の証拠範囲にのみ適用される。部分計測の成功を全回帰成功として扱わない。
 > **Local media:** `./rom/` は存在せず（`ls rom/` で確認）、商用媒体・参照BIOS には一切アクセスしていない。
+> **追補:** Issue #853（`origin/main` `e82da57` 照合）で §1.2・§1.3(a)・§1.4・§1.5・§7.1 の台帳・計測ベースライン記述を修正。計測値自体は変更していない。
 
 関連: #845（verify-full timeout 30→60、P0 安定化・適用済み）、#846（CI 並列化の設計・計測 Issue）、#848（#846 の実装。`origin/main` `7041972e` に統合済み）、#849（ツールチェーン事前ビルド調査、OPEN）。本調査はこれらと独立した改善として扱う。
 
@@ -43,7 +44,7 @@ CONTRIBUTING.md の推奨開発者手順は `make setup` → `make build` → `m
 | `api-source.yml` | `guard-bios-dev`（**Required**） | 20 分 | bios-dev 成果物の guard 検証・公開 |
 | `api-source.yml` | `attest-cdread`、`verify-cdread-attestation`、`guard-cdread-verdict`、`attest-cdread-verdict`、`verify-cdread-verdict` | — | CDREAD 証拠の attestation 系（本調査の計測対象外、体系の一部として記録） |
 | `core-bcdbin.yml` | `bcdbin-core`（30 分）、`guard-bcdbin-core`（**Required**、10 分） | — | EX_BCDBIN 実コア検証と guard |
-| `core-harness.yml` | `core-harness`（30 分）、`guard-core-harness`（**Required**、10 分）、`dev-boot-internal-integration`、`experimental-bios-boot-integration`、`dev-ipl-boot-integration`（各 30 分） | — | HuC6280 コア検証ハーネス等と guard |
+| `core-harness.yml` | `core-harness`（30 分）、`guard-core-harness`（**Required**、10 分）、`dev-boot-internal-integration`、`experimental-bios-boot-integration`、`dev-ipl-boot-integration`、`ipl-loader-integration`、`synthetic-track-select-integration`、`api-unimplemented-integration`（各 30 分）、`dev-bios-ipl-loader-integration`（45 分） | — | HuC6280 コア検証ハーネス等と guard。`ipl-loader-integration` 系 3 件＋`api-unimplemented-integration` は Issue #853 追補（`origin/main` `e82da57` の `core-harness.yml` L203–324 で照合）。6 Required Checks とは別の CI 実行済み経路として棚卸し |
 | `nightly.yml` | `plan`（5 分）→ `build`（20 分）→ `guard-nightly`（20 分） | — | main の exact SHA と前回成功 artifact を比較し、変更がある場合のみ full セット実行（change-aware、成功時記録） |
 | `pages.yml` | `validate`、`build`、`deploy` | 5/10/10 分 | サイト公開（テスト体系外） |
 
@@ -64,7 +65,7 @@ Ruleset `protect-main` の Required Checks（全 6 件、API 照会で確認）:
   - ABI 検証層: `test_abi1_reference_review.py`、`test_abi3_static_triage.py`、`test_abi_verification_tiers.py`
   - 安全性ゲート（host 側）: `test_717_peek_failclosed.py`、`test_718_huc6280_adt_fixtures.py`、`test_719_wram_deny_allow.py`、`test_720_mutation_gaps.py`、`test_721_transferend_noresume.py`、`test_722_five_xfer.py`、`test_723_coldwarm_observer.py`、`test_724_build_diff_audit.py`、`test_725_failclosed.py`、`test_725_p10_failclosed.py`、`test_726_367_evidence.py`、`test_737_h45_preblock.py`、`test_365_st_boundary_record.py`、`test_367_*.py`（device-write-audit / matrix-runner / midrefusal）
   - 変異テスト（host 側）: `test_720_mutation_gaps.py`、`test_cd_boot_loader_mutations.py`、`test_744_norange_mutant.py`、matrix 系（TII/NOP 置換、no-CLD 等の negative 実行）
-  - provenance・artifact: `test_artifact_guard*.py`、`test_rom_provenance*.py`（`test_ci_sharding.py` 等は #848 ブランチのみ、本 main には存在しない）
+  - provenance・artifact: `test_artifact_guard*.py`、`test_rom_provenance*.py`（`test_ci_sharding.py` は #848 統合後の main に `tests/host/test_ci_sharding.py` として存在する。調査時 base（`d27a65ba`）には存在しなかったため、旧計測ベースと現行を区別する）
   - 契約・fixture: `test_adreset_fixture.py`、`test_adtrans_*`、`test_cdimage*`、`test_cdread*`、`test_cdreset*`、`test_cdda_*`、`test_bm_format*`、`test_bm_free*`、`test_c3_static*`、`test_cc65_gate.py`（SKIP/FAIL ポリシー自体のテスト）、`test_696_default_image_hash.py`、`test_744_*`（IPL 21bit LBA、builder 選択域等）
   - DEV ROM host: `test_api*.py` の一部、`test_startup.py`、`test_reset_entry.py`、`test_cd_media_state.py`、`test_cdload_exec.py`、`test_cdreset_bus.py`（`bios-dev-full` がパターン指定で実行）
 - `make host-test`（build なし）は同一ディレクトリを発見実行するが、cc65 欠落時は SKIP 許容の**非必須**経路。必須ゲートは `make test` のみ。
@@ -127,7 +128,7 @@ nightly plan（main SHA 比較）→ 変更時のみ build 節点以降を再実
 
 要点:
 
-- `test` と `test-real-core` はともに `build` 成果物を共有するが、CI では逐次実行のため build は 1 回。ローカルで個別に叩いても `make` の増分判定で再ビルドは最小化される（後述の重複は「テスト実行」の重複であり、ビルド自体の重複は小さい）。
+- `test` と `test-real-core` はともに `build` 成果物を共有する。旧 serial CI（#848 以前）では `verify-full` 内で逐次実行のため build は 1 回だったが、#848 統合後の現行 CI では各並列 worker（`host-tests` / `integration-direct` / `real-core-shard-0..3` / `static-release`）が `make setup`＋`make build` を独立に実行する（各ジョブは `needs: [scope, provenance]` のみで相互依存なし）。ローカルで個別に叩いた場合は `make` の増分判定で再ビルドは最小化される（後述の重複は「テスト実行」の重複であり、ローカルビルド自体の重複は小さい）。
 - `integration` ターゲットの 22 単位はすべて同一 pinned core・同一 fixture 系に依存し、相互の順序依存はない（各プロセス独立・fresh tmp system dir）。ただし probe コンパイル等の feasiblity コストが実行ごとに再発火する（#846 で refire cost として指摘）。
 - host 255 ファイル間にも原則順序依存はない（`unittest discover` 順）。cc65 ゲート等の環境依存のみ。
 - `verify` / `bios-dev` / guard 系は実行結果の集約・公開であり、テスト選択の単位ではない。
@@ -143,7 +144,7 @@ nightly plan（main SHA 比較）→ 変更時のみ build 節点以降を再実
 | host 全量（`make test` 相当） | 約 3m51s（5935 tests、run 45941187061） | **309.7s（5m11s）、Ran 5939 tests、OK (skipped=3, expected failures=3)** |
 | real-core 全量（`make test-real-core` 相当） | 約 23m50s（715 unittest で 982.107s＋直接スクリプト群） | **未計測**（全量未実行。以下の単体のみ実測） |
 | serial 合計（旧 verify-full body） | 約 29m09s（baseline）。分散あり（23m30s の回も報告） | — |
-| 並列化後（#848 統合後の現行 CI） | 約 12m33s wall（run `45990514643`: host 9m59s / integration-direct 8m18s / shards 4〜7m / static-release 1m44s / verify-full 集約 1m47s）。約 57% 削減。同一テスト集合・同一 Required 名 | —（CI 構成の変更でありローカル再現対象外） |
+| 並列化後（#848 統合後の現行 CI） | 約 12m33s wall（run `45990514643`: host 9m59s / integration-direct 8m18s / shards 4〜7m / static-release 1m44s / verify-full 集約 1m47s）。約 57% 削減。同一テスト集合・同一 Required 名。各値は worker の wall 実測（各 worker が `make setup`＋`make build` を含む独立実行。CPU 使用時間・runner time ではない）。現行 main の host worker は `make dev-rom`＋`tools/ci_sharding.py run-host` の単一実行（旧 `make test` との二重実行は Issue #895 で解消済み） | —（CI 構成の変更でありローカル再現対象外） |
 | `make check` 全量 | static-release 1m44s の一部（#848 並列時。単独値は baseline 内訳なし） | **2.5s**（内訳: contracts.py 0.06s、check.py 2.2s、c3＋verify_build_diff が残差） |
 | 直接スクリプト例: smoke | — | **0.27s** |
 | 直接スクリプト例: st-bypass | — | **4.0s** |
@@ -387,7 +388,7 @@ tests/** ──→ 変更されたテスト自身＋ L3（テスト選択漏れ�
 | レビューループ 1 周 | 全回帰反復（現行推奨手順で host＋real-core＋check＋clean＋build） | **L2: 5 分以内**（関連 subset のみ。重スクリプト除外が条件） |
 | エージェント 1 タスクの総テスト時間 | 全回帰 × N 回（N はエージェントの判断依存で不定） | L0/L1 × N ＋ L2 × 1〜2 ＋ L3 × 1（PR 前）。**全回帰回数を 1〜2 回に固定** |
 | 全回帰実行回数 | 任务あたり複数回（習慣的反復） | **PR 前・統合前の 1〜2 回**（同一 HEAD の有効結果は流用）。PR 時は Required CI 6 件も実行（省略・代替不可） |
-| CPU 使用時間 | 旧 serial 29 分級／現行並列 12 分級（CI）。LOCAL 全量は未計測 | L0〜L2 の subset 分のみ。L3 は現行と同一（削減なし） |
+| wall time（CI 並列時は最長 worker＋集約。CPU 使用時間・runner time は未計測） | 旧 serial 29 分級／現行並列 12 分級（CI。いずれも wall 実測）。LOCAL 全量は未計測 | L0〜L2 の subset 分のみ。L3 は現行と同一（削減なし） |
 | テスト選択の正確性 | エージェントの判断依存（ばらつき） | 対応表による決定的選択＋ L3 の二重捕捉 |
 | 運用負担 | 「どこまで回すか」の判断コスト | コマンド選択のみ（`API=`・`BASE=`） |
 | 選択漏れリスク | 過小実行の可能性（統制なし） | fail-closed＋L3 必須化で現行以下に抑制（§6.2） |
