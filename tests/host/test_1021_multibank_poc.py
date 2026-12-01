@@ -176,7 +176,10 @@ class Test1021MultibankPoc(unittest.TestCase):
         self.assertEqual(validate_witness_markers(dict(good), 0x12, 0x34), good)
         for bad in [dict(good, entry_a=0x00), dict(good, entry_x=0x00),
                     dict(good, entry_y=0x00), dict(good, entry_mpr6=0),
-                    {}, {"entry_a": 1}, dict(good, entry_a="x")]:
+                    {}, {"entry_a": 1}, dict(good, entry_a="x"),
+                    dict(good, entry_y=86.0), dict(good, entry_mpr6=True),
+                    dict(good, entry_a=None), dict(good, entry_x=256),
+                    dict(good, entry_y=-1), dict(good, entry_mpr6="1")]:
             with self.assertRaises(ValueError):
                 validate_witness_markers(bad, 0x12, 0x34)
         out = _apply_witness_body(".export api_slot_3F\napi_slot_3F:\n    rts\n")

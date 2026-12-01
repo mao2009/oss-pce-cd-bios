@@ -90,6 +90,14 @@ class Mismatch(ValueError):
     pass
 
 
+class WitnessFailure(Mismatch):
+    """Witness gate failure (missing/corrupt markers, anchor loss).
+
+    A subclass of Mismatch so witness failures exit 1 as test failures,
+    never exit 3 (BLOCKED/infra). Caught explicitly in main()."""
+    pass
+
+
 def expected(a, x):
     product = a * x
     return product & 0xFF, product >> 8
@@ -153,12 +161,12 @@ def run_case(probe, base, folder, cue, reset, label, a, x, y=Y_PRESET, sp=0xFF):
 def _apply_witness_body(body_text: str) -> str:
     """Insert entry/mpr6 marker stores at the bank1 body entry point.
 
-    Raises ValueError (never assert: this gate must survive `python -O`)
+    Raises WitnessFailure (never assert: this gate must survive `python -O`)
     when the anchor is missing, so a silently uninstrumented body can never
     pass as witnessed."""
     body_anchor = ".export api_slot_3F\napi_slot_3F:\n"
     if body_anchor not in body_text:
-        raise ValueError("witness anchor missing: body source moved")
+        raise WitnessFailure("witness anchor missing: body source moved")
     return body_text.replace(
         body_anchor,
         body_anchor + "    sta $2212          ; WITNESS: body-entry A\n"
@@ -170,19 +178,20 @@ def _apply_witness_body(body_text: str) -> str:
 
 
 def validate_witness_markers(markers: dict, a: int, x: int) -> dict:
-    """Fail-closed witness check. Raises ValueError on any mismatch, missing
+    """Fail-closed witness check. Raises WitnessFailure on any mismatch, missing
     key or malformed observation (explicit branches: immune to `python -O`)."""
     try:
         got = (markers["entry_a"], markers["entry_x"],
                markers["entry_y"], markers["entry_mpr6"])
     except (KeyError, TypeError) as e:
-        raise ValueError(f"witness markers missing/malformed: {e}")
+        raise WitnessFailure(f"witness markers missing/malformed: {e}")
     want = (a, x, Y_PRESET, 1)
     if tuple(got) != tuple(want):
-        raise ValueError(f"witness mismatch: observed {tuple(got)} want {want}")
-    for k, v in (("entry_a", a), ("entry_x", x)):
-        if not isinstance(markers[k], int) or not (0 <= markers[k] <= 0xFF):
-            raise ValueError(f"witness {k} out of byte range: {markers[k]!r}")
+        raise WitnessFailure(f"witness mismatch: observed {tuple(got)} want {want}")
+    for k in ("entry_a", "entry_x", "entry_y", "entry_mpr6"):
+        v = markers[k]
+        if not isinstance(v, int) or isinstance(v, bool) or not (0 <= v <= 0xFF):
+            raise WitnessFailure(f"witness {k} not a byte: {v!r}")
     return dict(markers)
 
 
