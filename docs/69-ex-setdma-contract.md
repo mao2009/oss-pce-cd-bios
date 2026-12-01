@@ -115,12 +115,18 @@ inside the routine, only JSR's 2 bytes.
 ## 5. Size budget (why dest-only)
 
 Body = 24 bytes (`cpx/bcs` 4 + `php/sei/pha` 3 + `lda/sta` 5 +
-`pla/sta/stx` 7 + `plp/clc/rts` 3 + `sec/rts` 2). Base OVERRIDES end
-on `origin/main` (`00b497db`) is `$E7B5`; `+$18` = **`$E7CD`**,
-within the solo-end ceiling `$E7D0` (slack `$33` to the `$E800`
-probe overlay). A dest+length program needs a second select plus a
-second save/restore (≥30 bytes → end ≥`$E7D3`), so it is deferred
-rather than squeezed: the ceiling decision stays with the Owner.
+`pla/sta/stx` 7 + `plp/clc/rts` 3 + `sec/rts` 2). Measured debug build
+with this routine linked: OVERRIDES `$E238-$E7C7` (size `$590`); without
+it `$E23D-$E7B4` (size `$578`): delta exactly +`$18`. `$E7C7` is within
+the solo-end ceiling `$E7D0` (slack 9; slack `$39` to the `$E800` probe
+overlay). The naive base-exclusive-`$E7B5`+`$18` = `$E7CD` prediction overshoots
+by 5 bytes because FALLBACK shrinks by 5 when this stub becomes an override
+(`$13D` -> `$138`; `src/bank0.cfg` places OVERRIDES immediately after
+FALLBACK with no fixed start, so reclaimed stub space shifts OVERRIDES down).
+Total size is the invariant: +24 bytes of ROM for this routine. A dest+length
+program needs a second select plus a second save/restore (≥30 bytes → end
+≥`$E7CD`, slack ≤3 to the ceiling), so it is deferred rather than squeezed:
+the ceiling decision stays with the Owner.
 
 ## 6. Ledger / release
 

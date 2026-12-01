@@ -27,8 +27,13 @@
 ; the three VDC accesses are written with a: (absolute) so ca65 does not
 ; choose the zero-page form, which would address $2000-$2003 instead of
 ; $0000-$0003. The routine is linked into OVERRIDES segment (src/bank0.cfg),
-; in MPR7, so instruction fetch is not affected by MPR0. Body = 24 bytes:
-; base OVERRIDES end $E7B5 + $18 = $E7CD, within the solo ceiling $E7D0.
+; in MPR7, so instruction fetch is not affected by MPR0. Body = 24 bytes.
+; Measured debug build with this routine linked: OVERRIDES $E238-$E7C7
+; (size $590); without it $E23D-$E7B4 (size $578): delta exactly +$18.
+; $E7C7 is within the solo ceiling $E7D0 (slack 9; $39 to the $E800 probe
+; overlay). The 5-byte gap versus a naive base+$18 prediction is the FALLBACK
+; reclaim: one fewer stub when this slot becomes an override (bank0.cfg places
+; OVERRIDES immediately after FALLBACK, no fixed start).
 ; Ceiling: NMI is assumed not to occur (PCE has no NMI source in use). Not
 ; observed on a real core. No VBlank wait (timing not constrained).
 ; Stack: max 2 bytes simultaneous below the JSR target (P, A).

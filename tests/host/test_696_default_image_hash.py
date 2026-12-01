@@ -56,6 +56,13 @@ Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
   including fresh temporary directories; DEV ROM deterministic across
   three independent rebuilds, SHA 08652c9b...; independent rebuild
   cross-checked against test-reported actuals).
+- re-pin for EX_SETDMA slot $3B (Issue #69, this branch): OVERRIDES
+  $E238-$E7C7 size 0x590 (1424B = base 0x578 + 24B body; FALLBACK reclaims
+  5B when the $3B stub becomes an override, so net ROM growth is +19B),
+  headroom 0x39 below $E800. Rebuilt in this worktree with the pinned
+  cc65 71746c8 toolchain; deterministic (same-source rebuilds byte-identical
+  per test_default_build_is_deterministic); cross-checked vs test-reported
+  actuals. New observed value: 6a02a16af5a6711456d34c0ba0284303f69a0d10035d6301b1abb7a55eb3b314.
 
 Scope notes:
 - The pinned value covers the full 256 KiB image, i.e. the DEV API table plus
@@ -90,7 +97,7 @@ MODE = "debug"
 VARIANT = "main"
 
 EXPECTED_DEFAULT_SHA256 = (
-    "0e4c63c1bf03bc3599420782659ad79c04f96882bc287403a90ddf934eda811f"
+    "6a02a16af5a6711456d34c0ba0284303f69a0d10035d6301b1abb7a55eb3b314"
 )
 
 REBASELINE_HINT = (

@@ -38,37 +38,37 @@ B1_BODY = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28, 0x60))
 PAIR1_STUB35_VECTOR = (0x4C, 0xF0, 0xE1)
 PINNED_OVERLAPPING_16_STUB = {
     "stub-stub-stub-stub":
-        "76ff70b0f0b447398bee5c03bc918cbdb9705a4d30372f1203a549a12c38c647",
+        "aec7477b375ec0070378b6b27e1c700106a398e327d4dc571d4fd9cb4ba26ec0",
     "stub-stub-stub-experimental":
-        "70b56c3f6c642f27f83f68f8a3719ce6a1d1ef12c41a7f6cb73f520179b9a5e2",
+        "0b9fe360f01d46bcfe8a7ac051f4f514bbf7f2846c67d1cb15f559b80be42780",
     "stub-stub-experimental-stub":
-        "614f018a25376da7e493da7b768b8087165f05090df817ddc5c767e50d881187",
+        "a3744bcf530c9411ca56d6947c91bef5b5d7edafda1f55baa82dfc47ae5e1ab9",
     "stub-stub-experimental-experimental":
-        "c03f923e2a656278864ad5d43fe7bcdf0168955958853611b0c33fafbee98cb2",
+        "a96fae817cae277ed2b775c850253ec6ed2ca560e003fa61c9e5a47ac77de1d3",
     "stub-experimental-stub-stub":
-        "cd3bd9421718149aeea22da00e57520cd38623941ca27ae844a17cd60f1d28f0",
+        "b896bf751ce026435de6419f12168e0a5f1e0a70b9e234b4092270ee9924e5a7",
     "stub-experimental-stub-experimental":
-        "8f1899c245f49d0c2e8776c0cefe0cba142795bf1e967e936b19b1784ecfa868",
+        "b5c9755c7411f60ffb938145141c39eb2c7151eef5c383de1351ad50224d80ba",
     "stub-experimental-experimental-stub":
-        "ec9089d0382ae9d3db77ea7e70dda8eab243bb979382bcb993b33da7f98b8406",
+        "ab31c33caab89b340535dc99ee37ca95e5baed3283931f9e0a30ab595edb2d21",
     "stub-experimental-experimental-experimental":
-        "788dfe11c8562db408f585dc947d6a84175e5ddde4d3e0c7b869902391206114",
+        "0424eb1e6b91b1247cd3578d7c8ddd6da8bfad5d884a23a23188658cbb11fc88",
     "experimental-stub-stub-stub":
-        "48e16cbca28d00c3016c3301ab8928e7fff6814ccc89d60c7a9f76fe243d86c3",
+        "a928fadedcacbbd4373319ee5d121c366f9f95ca6010cdc99cdcd92f49738cc2",
     "experimental-stub-stub-experimental":
-        "052a2950dc767039c5d18c7408d2c3ac2779b74a6a0ffb5ff6576454c82588e1",
+        "6b3825ba703cb3578017ef4167342226b2707392993ab2d5f775815783234c55",
     "experimental-stub-experimental-stub":
-        "3c331ddd2813c1334bc8a450b43ec0fa16d57c504a4537d5206babcefb610e52",
+        "e183dd21ce67663248c3db0235bc84ec5a86b0cefcf5c8ea69149b4a87990cf2",
     "experimental-stub-experimental-experimental":
-        "7138d96aa98723be7abc36707102a7cb92064ea465badedadce605d1422d3dee",
+        "0a22bda69b72589cdb5b10b3e47f7550db947c8d1b05f66d1d221bf0fbe8d5a3",
     "experimental-experimental-stub-stub":
-        "0d374249d3b2d4f2051051948574c9d39297906f85d3c370645206ba395ece69",
+        "d7098b884a5c2ec3710ab862ff9b4c653bcfca9ca15dce680a3d566967d5c5ae",
     "experimental-experimental-stub-experimental":
-        "dbc5afbd5c9ea7bed435041ef442b7fed385e7887207258b78fe77b5b453c2d8",
+        "4bf6388cb01d567306dc4941b0c8fb6165696d05f636e4883f053285d5119f62",
     "experimental-experimental-experimental-stub":
-        "ebae13ff2fd12696ddb1519943e0800acd5eba500ba9373f019da902ca3811b8",
+        "187c569cc816868f87c77e17bf8a5374460ce2eb5481b4a983bbb79892adb366",
     "experimental-experimental-experimental-experimental":
-        "5f0b824f517d2b1198ece24e5db8c98ee97fa8d7c2b8eec811b4ab0976dcbd4a",
+        "020b10b4fa396193035894a6782844617f92c80131e7aee0480d457a736531a2",
 }
 
 
@@ -168,7 +168,7 @@ class BuildSprdma35HostTests(unittest.TestCase):
             data = rom.read_bytes()
             self.assertEqual(len(data), 262144)
             self.assertNotIn("ex_sprdma_entry", syms)
-            pinned = "76ff70b0f0b447398bee5c03bc918cbdb9705a4d30372f1203a549a12c38c647"  # combined-diet re-pin; see PINNED_OVERLAPPING_16_STUB note
+            pinned = "aec7477b375ec0070378b6b27e1c700106a398e327d4dc571d4fd9cb4ba26ec0"  # combined-diet re-pin; see PINNED_OVERLAPPING_16_STUB note
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline")
 
@@ -543,7 +543,7 @@ class BuildSprdma35HostTests(unittest.TestCase):
                          # combined-diet re-pin (C -39B + D -4B + G-sin
                          # -8B + H -18B + G-extra -4B; see
                          # PINNED_OVERLAPPING_16_STUB note).
-                         "76ff70b0f0b447398bee5c03bc918cbdb9705a4d30372f1203a549a12c38c647",
+                         "aec7477b375ec0070378b6b27e1c700106a398e327d4dc571d4fd9cb4ba26ec0",
                          "all-stub default differs from pinned baseline")
 
 

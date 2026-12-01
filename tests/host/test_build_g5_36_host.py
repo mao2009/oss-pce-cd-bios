@@ -112,7 +112,7 @@ class BuildSatclr36HostTests(unittest.TestCase):
 # BIT/BVC site 0x676, rewrite, -8 shifted tail; tail run 0x73B-0x7BC
 # pure -8 shift); zero diffs at/above file 0x800 both ways
 # (FALLBACK/BOOT/VECTORS + banks 1-31 identical). No unexplained delta.
-            pinned = "76ff70b0f0b447398bee5c03bc918cbdb9705a4d30372f1203a549a12c38c647"
+            pinned = "aec7477b375ec0070378b6b27e1c700106a398e327d4dc571d4fd9cb4ba26ec0"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline")
 
@@ -387,7 +387,7 @@ class BuildSatclr36HostTests(unittest.TestCase):
                          # combined-diet re-pin (this merge: C -39B + D
                          # -4B + G-sin -8B + H -18B + G-extra -4B;
                          # OVERRIDES 0x578/1400B end $E7B4; see pin above).
-                         "76ff70b0f0b447398bee5c03bc918cbdb9705a4d30372f1203a549a12c38c647",
+                         "aec7477b375ec0070378b6b27e1c700106a398e327d4dc571d4fd9cb4ba26ec0",
                          "all-stub default differs from pinned baseline")
 
     def test_redirect_operand_change_one_byte_match(self):

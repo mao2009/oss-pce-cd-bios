@@ -1005,11 +1005,17 @@
       "candidate_name": "EX_SETDMA",
       "state": "NOT_READY",
       "abi_contract": {
-        "status": "UNKNOWN",
+        "status": "PROJECT_SPEC_ONLY",
         "note": "reference System Card contract not verified; DEV-only project spec"
       },
-      "implementation": null,
-      "host_evidence": [],
+      "implementation": {
+        "source": "src/overrides/slot_3B.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract in docs/69-ex-setdma-contract.md (Issue #69)"
+      },
+      "host_evidence": [
+        "tests/host/test_069_ex_setdma_dev.py"
+      ],
       "real_core_evidence": [],
       "approval": {
         "approved_by": null,

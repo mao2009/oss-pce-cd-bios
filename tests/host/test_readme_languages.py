@@ -64,7 +64,7 @@ class ReadmeLanguageTests(unittest.TestCase):
             "actions/workflows/api-source.yml/badge.svg",
             "license-MIT",
             "status-EXPERIMENTAL",
-            "18%2F81",
+            "19%2F81",
             "verified%20ABI-0%2F81",
             "release-BLOCKED",
             "G5__OBSERVED-false",
