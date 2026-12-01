@@ -15,24 +15,33 @@
 ;     caller (same discipline as the experimental loader/payload). Entry
 ;     P/A/X/Y are arbitrary (OBSERVED: CUE[0] A=X=Y=$00 P=$07; CUE[1]
 ;     A=$B0 X=$03 Y=$00 P=$07). MPR1!=$F8 is OUT OF CONTRACT (BLOCKED):
-;     the JSR itself already pushed the return address to the caller stack
-;     before entry, and this body pushes P/A/X/Y before testing MPR1, so a
-;     non-RAM mapping cannot be refused with zero side effects. Safety for
-;     MPR1!=$F8 is NOT proven; callers must ensure MPR1=$F8.
+;     the in-body MPR1 gate executes only after the table JSR (2-byte
+;     return-address push) plus four body pushes (PHP/PHA/PHX/PHY), i.e.
+;     6 stack bytes already written, so it is NOT a safe refusal/rejection
+;     mechanism for an invalid MPR1 mapping. Safety for
+;     MPR1!=$F8 is NOT proven; callers must ensure MPR1=$F8, and any
+;     expansion must validate mapping/stack before the JSR, otherwise
+;     blocker.
 ;   Grounded behavior (Issue #84 contract research docs/84-4a-contract.md):
 ;     genuine $4A semantics are UNKNOWN (no public source defines inputs,
 ;     outputs, flags, or side effects), so this body performs NO invented
 ;     service and returns NO invented success value. What is grounded:
-;     (a) commercial games observably require entry-state-preserving return
-;         with entry Carry (local-only return-semantics matrix: forcing C=0
-;         diverts CUE[0] from $23 to $05 while A/X/Y forcing changes nothing;
-;         CUE[1] is insensitive to all single-element changes);
+;     (a) within the tested simulated return path only, the two observed
+;         commercial+experimental call paths required entry-state-preserving
+;         return with entry Carry (local-only return-semantics matrix:
+;         forcing C=0 diverts CUE[0] from $23 to $05 while A/X/Y forcing
+;         changes nothing; CUE[1] is insensitive to all single-element
+;         changes); this is path-specific, NOT genuine ABI, and no universal
+;         Carry requirement is established (synthetic-media coverage is
+;         separate; genuine reference execution is 0/81);
 ;     (b) MPR1=$F8 entry discipline (observed + documented).
 ;   Processing (REAL, not a bare RTS): full register/flag/MPR preservation
 ;     plus the MPR1=$F8 entry gate. Preservation is load-bearing: dropping
 ;     any save/restore is caught by the synthetic mutants.
 ;   Success (MPR1=$F8): restores Y/X/A then P and returns via RTS. Entry
-;     Carry is preserved (CUE[0] provably needs entry C=1; no CLC/SEC
+;     Carry is preserved (project-experimental convention, NOT genuine ABI;
+;     path-specific observed requirement within the tested simulated path:
+;     CUE[0] only, CUE[1] C-insensitive; no CLC/SEC
 ;     fabricated). Preservation is latch-exact: on the pinned core the P
 ;     latch has no B bit (HuC6280 SetP masks the popped byte with $EF, so
 ;     PHP's forced B in the stacked image never enters the latch and a
@@ -43,7 +52,8 @@
 ;     signal C=1; polarity vs genuine UNKNOWN and documented as such).
 ;     Side effects: the JSR return push plus PHP/PHA/PHX/PHY already wrote
 ;     6 stack bytes before the gate, so this path is NOT side-effect-free
-;     and NOT proven safe for non-RAM mappings. No TAM/TMA-write/TXS,
+;     and NOT proven safe for non-RAM mappings, and is NOT a safe genuine
+;     refusal. No TAM/TMA-write/TXS,
 ;     no MMIO, no bus access beyond the caller stack. Do not call with
 ;     MPR1!=$F8 (BLOCKED); the refusal exists only for synthetic gate
 ;     mutants with MPR1=$F8 forced to refuse, where the stack is safe.
