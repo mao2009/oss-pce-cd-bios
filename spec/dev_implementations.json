@@ -885,16 +885,23 @@
       "candidate_name": "EX_DMAMOD",
       "state": "NOT_READY",
       "abi_contract": {
-        "status": "UNKNOWN",
-        "note": "reference System Card contract not verified; DEV-only project spec"
+        "status": "PROJECT_SPEC_ONLY",
+        "note": "reference System Card contract not verified; DEV-only project spec. project-own contract, Issue #62 (VDC DCR register 15 low-byte mode set $00/$01 with fail-closed CMP reject; $2243 BIOS-mirror store; Zeograd target hint + pinned Geargrafx R0F map; no reference code used)"
       },
-      "implementation": null,
-      "host_evidence": [],
+      "implementation": {
+        "source": "src/overrides/slot_34.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract, Issue #62 (VDC DCR register 15 low-byte mode set $00/$01 with fail-closed CMP reject; $2243 BIOS-mirror store; Zeograd target hint + pinned Geargrafx R0F map; no reference code used)"
+      },
+      "host_evidence": [
+        "tests/host/test_062_ex_dmamod_dev.py"
+      ],
       "real_core_evidence": [],
       "approval": {
         "approved_by": null,
         "review_ref": null
-      }
+      },
+      "note": "DEV ROM implemented and host-tested (model + source-static checks); no real-core harness committed; NOT_READY until owner approval is recorded. Sync discipline: $2243 is this routine's exclusive in-tree mirror (normal DEV ROM); the caller must not write VDC DCR or $2243 outside this routine. Genuine ABI UNVERIFIED/HYPOTHESIS."
     },
     {
       "id": 53,
