@@ -9,7 +9,7 @@
 | Document | Purpose |
 | --- | --- |
 | [Project guide](project-guide.md) · [日本語版](project-guide.jp.md) | Goals, capabilities, and distinctions between DEV, experimental, and compatible firmware |
-| [Status](status.md) | DEV 18/81, ABI VERIFIED 0/81, release gate |
+| [Status](status.md) | DEV 22/81, 59 stubs, ABI VERIFIED 0/81, release gate (main 233bd189) |
 | [Roadmap](roadmap.md) | Evidence-based milestones and remaining blockers |
 | [Project review (2026-11-18)](project-review-2026-11-18.md) | Strengths, gaps, and recommended next actions |
 | [Compatibility](compatibility.md) | Requirements for demonstrating actual game compatibility |
