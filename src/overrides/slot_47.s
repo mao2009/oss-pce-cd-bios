@@ -38,7 +38,7 @@
 ; |err| <= 2 on 65468; max |err| = 3 on 68 inputs (cell 0 top, |slope| in
 ; [0.0614, 0.0625)). Zero, rails, symmetry and magnitude-monotonicity are exact.
 ;
-; Size: 43 bytes of code + 17 bytes of table = 60 bytes total, ending at or below
+; Size: 45 bytes of code + 17 bytes of table = 62 bytes total, ending at or below
 ; $E7F0 (at least 16 bytes of headroom below the $E800 probe overlay). The overlay is
 ; zero-sum across sibling lanes: this budget consumption is recorded, not free.
 ;
@@ -55,8 +55,9 @@
 api_slot_47:
     php                 ; save caller's P (1 byte; Y is never touched, so no PHY)
     cld                 ; binary arithmetic (negation uses ADC)
-    stx $F8             ; m_hi = in_hi (tentative); N = sign bit of the input
-    stx $FA             ; sign = in_hi (bit 7 set means negative)
+    stx $F8             ; m_hi = in_hi (tentative; STX sets no flags)
+    stx $FA             ; sign = in_hi (bit 7 set means negative; STX sets no flags)
+    bit $FA             ; N = sign bit of the input (refresh: STX left N stale)
     bpl indexed         ; non-negative input: m = s, skip the negation
     eor #$FF            ; A = ~s_lo (A still holds the input low byte: STX/BPL keep A)
     clc
