@@ -95,3 +95,27 @@ docs-only fast path stays disabled until its proof exists.
   fail-closed on untracked inputs.
 * Required CI on the PR itself plus owner review remain mandatory before
   any merge. No merge without owner approval.
+
+## Part 2: staging executor parallelism (Issue #1033)
+
+`tools/ci_staging_execute.py` gained opt-in parallel execution
+(`--jobs 1/2/4/8/16`, default 1 = serial-compatible) over a static DAG
+(`tools/ci_staging_dag.py`) built from measured per-command write-sets.
+Serial handoff validation, the canonical argv allowlist, the single
+trailing L4 sweep gate, fail-closed first-failure stop (with
+process-group kill and deterministic plan-order results), and the
+advisory-only labeling are unchanged. The workflow still invokes the
+executor without `--jobs`, so current CI runs the serial path.
+
+Measured L3 waves (greedy, from `dag.waves(FULL_L3_SEQUENCE)`):
+`build | test | test-real-core | check,verify-build-diff |
+rom-provenance | dev-integration | dev-release-gate-blocked`.
+Heavy commands are necessarily serial (shared-tree read/write
+hazards, proven by a real concurrent run that corrupted `smoke.o`);
+`test-real-core` (~1671 s of ~2190 s total) dominates, so
+command-level parallelism yields ~0% on full L3. Fast subset
+measured: `--jobs 1` 3.664 s vs `--jobs 4` 3.476 s (within noise).
+Reaching the 60% staging goal needs `test-real-core` decomposition
+(follow-up #1038). F3/F7/F8 review minors are tracked in #1039.
+Independent Beam Free reviews: BLOCKED on 1 MERGE_BLOCKER (fixed),
+then MERGE_READY with 0 MERGE_BLOCKERs.
