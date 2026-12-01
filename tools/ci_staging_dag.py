@@ -59,6 +59,8 @@ def resource_set(command, index=0):
         return {"*"}
     if target is not None and target in MEASURED_WRITE_SETS:
         rs = set(MEASURED_WRITE_SETS[target])
+        if target in ("test", "dev-integration"):
+            rs.add("read-hazard:bios-dev-base")
         # Read/write hazard (Makefile L38-40 test-real-core runs
         # `make integration` over tests/integration, some of which read
         # build/debug/bios-dev base ROMs; dev-integration L198+ reads
@@ -103,7 +105,9 @@ def waves(commands):
 def validate_disjointness():
     """Re-validate the measured write-sets against the wave schedule:
     any two L3 targets whose measured write-sets intersect must land in
-    different waves. Returns True or raises AssertionError."""
+    different waves. Also: every wave holding a universal isolator has
+    length 1, and resource sets within a wave are pairwise disjoint.
+    Returns True or raises AssertionError."""
     try:
         from test_staging_select import FULL_L3_SEQUENCE
     except Exception:
@@ -123,4 +127,18 @@ def validate_disjointness():
                 assert pos[a] != pos[b], (
                     f"{a} and {b} share measured write-set but are in "
                     f"the same wave")
+    # universal isolator waves length 1
+    for wave in ws:
+        for idx in wave:
+            if "*" in resource_set(FULL_L3_SEQUENCE[idx], idx):
+                assert len(wave) == 1, (
+                    f"universal isolator {FULL_L3_SEQUENCE[idx]['make']} "
+                    f"shares a wave: {wave}")
+    # pairwise disjoint resource sets within each wave
+    for wave in ws:
+        rss = [resource_set(FULL_L3_SEQUENCE[idx], idx) for idx in wave]
+        for i in range(len(rss)):
+            for j in range(i + 1, len(rss)):
+                assert not (rss[i] & rss[j]), (
+                    f"overlapping resources in wave: {rss[i]} & {rss[j]}")
     return True

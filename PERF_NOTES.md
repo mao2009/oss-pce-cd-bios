@@ -21,4 +21,6 @@ Fast subset (build,check,verify-build-diff,rom-provenance,dev-release-gate-block
 - jobs=1 wall: 3.664s (measured)
 - jobs=4 wall: 3.476s (measured)
 
-Honest Amdahl bound: test-real-core (~1670s) dominates; command-level parallelism caps L3 gain at ~15-20%. Reaching ~60% requires test-real-core decomposition — FOLLOW-UP (not implemented here).
+Honest Amdahl bound (final DAG isolates every heavy command in its own wave): command-level parallelism yields ~0% on full L3 (parallel wall ~= serial wall). Fast-subset measured gain ~5% (3.664s -> 3.476s). Reaching ~60% on L3 requires test-real-core decomposition — FOLLOW-UP #1038 (not implemented here).
+
+Fast-subset 3.664s->3.476s is within measurement noise; not attributable to overlapping heavy commands. Recommend median-of-5 before citing.

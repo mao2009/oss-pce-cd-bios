@@ -126,6 +126,45 @@ class IsolationTests(unittest.TestCase):
                 self.assertEqual(targets, ["test-real-core"],
                                 "test-real-core must be isolated in its own wave")
 
+class ExceptionSafetyTests(unittest.TestCase):
+    def test_unhandled_exception_writes_results(self):
+        plan = {"level": "L1", "commands": [{"make": "build"}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "plan.json"
+            p.write_text(json.dumps(plan), encoding="utf-8")
+            r = Path(tmp) / "r.json"
+            proc = mock.Mock()
+            proc.pid = 1
+            proc.returncode = 0
+            def boom(timeout=None):
+                raise RuntimeError("boom")
+            proc.communicate = boom
+            with mock.patch("subprocess.Popen", return_value=proc):
+                with mock.patch("os.killpg"):
+                    code = exe.execute(str(p), str(r), require_cc65=False, jobs=2)
+            self.assertNotEqual(code, 0)
+            self.assertTrue(r.exists())
+            d = json.loads(r.read_text())
+            self.assertTrue(any("unhandled exception" in (c.get("note") or "") or "could not run" in (c.get("note") or "") for c in d["commands"]))
+
+    def test_killpg_oserror_recorded(self):
+        plan = {"level": "L1", "commands": [{"make": "build"}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "plan.json"
+            p.write_text(json.dumps(plan), encoding="utf-8")
+            r = Path(tmp) / "r.json"
+            proc = mock.Mock()
+            proc.pid = 1
+            proc.returncode = None
+            proc.communicate = mock.Mock(side_effect=subprocess.TimeoutExpired(cmd="x", timeout=1))
+            with mock.patch("subprocess.Popen", return_value=proc):
+                with mock.patch("os.killpg", side_effect=OSError("EINTR")):
+                    with mock.patch("time.monotonic", side_effect=[0]+[10**9]*100):
+                        code = exe.execute(str(p), str(r), require_cc65=False, jobs=2)
+            self.assertNotEqual(code, 0)
+            d = json.loads(r.read_text())
+            self.assertIn("kill_failed", d["commands"][0]["note"])
+
 class DagTests(unittest.TestCase):
     def test_jobs_choices(self):
         import argparse

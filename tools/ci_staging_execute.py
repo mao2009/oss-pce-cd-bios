@@ -237,15 +237,32 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1):
         return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
     def _kill(proc):
+        kill_failed = False
         try:
             os.killpg(proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
+        except OSError:
+            kill_failed = True
             try:
                 proc.kill()
             except Exception:
                 pass
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                pass
+        return kill_failed
 
     def _run_one(index):
+        try:
+            return _run_one_impl(index)
+        except Exception as error:  # noqa: BLE001
+            finished_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            return index, {"argv": argvs[index], "exit_code": None,
+                           "note": f"unhandled exception: {error}",
+                           "started_at": None, "finished_at": finished_at,
+                           "duration_s": None}
+
+    def _run_one_impl(index):
         argv = argvs[index]
         started_at = _iso()
         start = time.monotonic()
@@ -264,6 +281,7 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1):
         note = ""
         timed_out = False
         cancelled = False
+        run_failed = False
         try:
             proc = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE, text=True,
@@ -280,11 +298,13 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1):
             while True:
                 if cancel_event.is_set():
                     cancelled = True
-                    _kill(proc)
+                    if _kill(proc):
+                        note = (note + "; kill_failed") if note else "kill_failed"
                     break
                 if time.monotonic() >= deadline:
                     timed_out = True
-                    _kill(proc)
+                    if _kill(proc):
+                        note = (note + "; kill_failed") if note else "kill_failed"
                     break
                 try:
                     stdout, stderr = proc.communicate(timeout=1)
@@ -293,8 +313,10 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1):
                     continue
         except Exception as error:  # noqa: BLE001
             note = f"could not run: {error}"
+            run_failed = True
             try:
-                _kill(proc)
+                if _kill(proc):
+                    note = (note + "; kill_failed") if note else "kill_failed"
             except Exception:
                 pass
         if cancelled:
@@ -302,17 +324,17 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1):
                 stdout, stderr = proc.communicate(timeout=10)
             except Exception:
                 pass
-            note = "cancelled: stopped after a prior failure"
+            note = "cancelled: stopped after a prior failure" + (" (kill_failed)" if "kill_failed" in note else "")
         elif timed_out:
             try:
                 stdout, stderr = proc.communicate(timeout=10)
             except Exception:
                 pass
-            note = "timed out after 3600s"
+            note = "timed out after 3600s" + (" (kill_failed)" if "kill_failed" in note else "")
         if note == "":
             note = (stdout + stderr)[-500:]
         if proc is not None:
-            if timed_out or cancelled:
+            if timed_out or cancelled or run_failed:
                 exit_code = None
             elif proc.returncode is not None:
                 exit_code = proc.returncode
@@ -337,17 +359,28 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1):
         # Run this wave with bounded concurrency.
         maxw = max(1, min(jobs, len(wave)))
         import concurrent.futures
-        with concurrent.futures.ThreadPoolExecutor(max_workers=maxw) as pool:
-            futures = [pool.submit(_run_one, idx) for idx in wave]
-            for fut in concurrent.futures.as_completed(futures):
-                idx, res = fut.result()
-                results_list[idx] = res
-                if code == 0 and res.get("exit_code") != 0:
-                    code = res.get("exit_code")
-                    if code is None:
-                        code = 1
-                    cancel_event.set()
-                    stopped = True
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=maxw) as pool:
+                futures = [pool.submit(_run_one, idx) for idx in wave]
+                for fut in concurrent.futures.as_completed(futures):
+                    idx, res = fut.result()
+                    results_list[idx] = res
+                    if code == 0 and res.get("exit_code") != 0:
+                        code = res.get("exit_code")
+                        if code is None:
+                            code = 1
+                        cancel_event.set()
+                        stopped = True
+        except Exception as error:  # noqa: BLE001
+            for idx in wave:
+                if results_list[idx] is None:
+                    results_list[idx] = {"argv": argvs[idx], "exit_code": None,
+                                         "note": f"unhandled exception: {error}",
+                                         "started_at": None, "finished_at": None,
+                                         "duration_s": None}
+            code = 1
+            cancel_event.set()
+            stopped = True
         # If failure occurred, cancel already set; ensure remaining in wave finish.
     # Mark unexecuted entries as failures.
     for index in range(n):
