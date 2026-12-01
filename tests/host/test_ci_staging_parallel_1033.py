@@ -112,6 +112,33 @@ class ParallelTests(unittest.TestCase):
             code = exe.execute(str(p), str(r), require_cc65=False, jobs=2)
             self.assertNotEqual(code, 0)
 
+    def test_verify_build_diff_not_pure_reader(self):
+        rs = dag.resource_set({"make": "verify-build-diff"})
+        # Rebuilds smoke ROMs in temp dirs; not a pure reader.
+        self.assertNotEqual(rs, frozenset())
+        self.assertTrue(any(str(r).startswith("W:") for r in rs))
+
+    def test_check_not_pure_reader(self):
+        rs = dag.resource_set({"make": "check"})
+        self.assertIn("W:build/check", rs)
+
+    def test_build_and_check_serial(self):
+        waves = dag.waves([{"make": "build"}, {"make": "check"}])
+        self.assertEqual(len(waves), 2)
+
+    def test_path_inclusion_conflict(self):
+        # build writes build/debug; dev-integration writes a child path.
+        self.assertTrue(dag.resources_conflict(
+            dag.resource_set({"make": "build"}),
+            dag.resource_set({"make": "dev-integration"})))
+
+    def test_read_read_parallel(self):
+        # Two verify-build-diff invocations share only reads/writes of
+        # distinct tmpdirs? They share tmpdir resource write -> serial.
+        a = dag.resource_set({"make": "verify-build-diff"})
+        b = dag.resource_set({"make": "verify-build-diff"})
+        self.assertTrue(dag.resources_conflict(a, b))
+
     def test_dag_disjointness(self):
         self.assertTrue(dag.validate_disjointness())
 
