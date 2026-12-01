@@ -152,6 +152,26 @@ class Test1021MultibankPoc(unittest.TestCase):
         self.assertEqual(cross_end, 0xE801)
 
     @requires_cc65
+    def test_witness_gate_fail_closed(self):
+        # R4-1: explicit branches (no bare assert) for witness validation.
+        # Runs identically under `python -O` / PYTHONOPTIMIZE=1.
+        import sys as _sys
+        _sys.path.insert(0, str(ROOT / "tests" / "integration"))
+        from geargrafx_multibank_3f import (
+            validate_witness_markers, _apply_witness_body)
+        good = {"entry_a": 0x12, "entry_x": 0x34,
+                "entry_y": 0x56, "entry_mpr6": 1}
+        self.assertEqual(validate_witness_markers(dict(good), 0x12, 0x34), good)
+        for bad in [dict(good, entry_a=0x00), dict(good, entry_x=0x00),
+                    dict(good, entry_y=0x00), dict(good, entry_mpr6=0),
+                    {}, {"entry_a": 1}, dict(good, entry_a="x")]:
+            with self.assertRaises(ValueError):
+                validate_witness_markers(bad, 0x12, 0x34)
+        out = _apply_witness_body(".export api_slot_3F\napi_slot_3F:\n    rts\n")
+        self.assertIn("sta $2212", out)
+        with self.assertRaises(ValueError):
+            _apply_witness_body("; moved anchor\n    rts\n")
+
     def test_input_rom_gate_rejects_untrusted(self):
         # R3-1: six untrusted inputs are refused before any probe execution.
         import sys as _sys

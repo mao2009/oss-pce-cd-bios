@@ -130,7 +130,8 @@ def check(label, rows, halt, a, x, y=Y_PRESET, sp=0xFF):
     s = bytes.fromhex(cold["work_ram_0200_hex"])
     lo, hi = expected(a, x)
     observed = {"a": s[0], "x": s[1], "p": s[2] & 0xCF, "y": s[3],
-                "sp": s[5], "s20fe": s[7]}
+                "sp": s[5], "s20fe": s[7],
+                "pc": cold["pc"], "mpr": list(cold["mpr"])}
     want = {"a": lo, "x": hi, "p": expected_p(a), "y": y, "sp": sp, "s20fe": 0xA5}
     if observed != want:
         raise Mismatch(f"{label}: observed {observed} want {want}")
@@ -149,9 +150,40 @@ def run_case(probe, base, folder, cue, reset, label, a, x, y=Y_PRESET, sp=0xFF):
     return rows, observed
 
 
-def dispatcher_bytes():
-    from build_multibank_experimental import DISPATCHER_SRC
-    return DISPATCHER_SRC
+def _apply_witness_body(body_text: str) -> str:
+    """Insert entry/mpr6 marker stores at the bank1 body entry point.
+
+    Raises ValueError (never assert: this gate must survive `python -O`)
+    when the anchor is missing, so a silently uninstrumented body can never
+    pass as witnessed."""
+    body_anchor = ".export api_slot_3F\napi_slot_3F:\n"
+    if body_anchor not in body_text:
+        raise ValueError("witness anchor missing: body source moved")
+    return body_text.replace(
+        body_anchor,
+        body_anchor + "    sta $2212          ; WITNESS: body-entry A\n"
+                      "    stx $2213          ; WITNESS: body-entry X\n"
+                      "    sty $2214          ; WITNESS: body-entry Y\n"
+                      "    tma6               ; WITNESS: live MPR6 (A clobbered)\n"
+                      "    sta $2215          ; WITNESS: MPR6==1 expected\n"
+                      "    lda $2212          ; WITNESS: restore entry A\n")
+
+
+def validate_witness_markers(markers: dict, a: int, x: int) -> dict:
+    """Fail-closed witness check. Raises ValueError on any mismatch, missing
+    key or malformed observation (explicit branches: immune to `python -O`)."""
+    try:
+        got = (markers["entry_a"], markers["entry_x"],
+               markers["entry_y"], markers["entry_mpr6"])
+    except (KeyError, TypeError) as e:
+        raise ValueError(f"witness markers missing/malformed: {e}")
+    want = (a, x, Y_PRESET, 1)
+    if tuple(got) != tuple(want):
+        raise ValueError(f"witness mismatch: observed {tuple(got)} want {want}")
+    for k, v in (("entry_a", a), ("entry_x", x)):
+        if not isinstance(markers[k], int) or not (0 <= markers[k] <= 0xFF):
+            raise ValueError(f"witness {k} out of byte range: {markers[k]!r}")
+    return dict(markers)
 
 
 def witness_variants():
@@ -161,18 +193,7 @@ def witness_variants():
     the restore-path faults. Stores use the MPR1 work-RAM window; no stack,
     flag-contract or MPR changes (entry N/Z is recomputed by the body)."""
     from build_multibank_experimental import BANK1_SRC
-    body = BANK1_SRC.read_text(encoding="utf-8")
-    body_anchor = ".export api_slot_3F\napi_slot_3F:\n"
-    assert body_anchor in body, "body anchor for witness instrumentation moved"
-    body_w = body.replace(
-        body_anchor,
-        body_anchor + "    sta $2212          ; WITNESS: body-entry A\n"
-                      "    stx $2213          ; WITNESS: body-entry X\n"
-                      "    sty $2214          ; WITNESS: body-entry Y\n"
-                      "    tma6               ; WITNESS: live MPR6 (A clobbered)\n"
-                      "    sta $2215          ; WITNESS: MPR6==1 expected\n"
-                      "    lda $2212          ; WITNESS: restore entry A\n")
-    return {"body": body_w}
+    return {"body": _apply_witness_body(BANK1_SRC.read_text(encoding="utf-8"))}
 
 
 def red_variants(trusted: bytes):
@@ -220,13 +241,26 @@ def fault_variants(trusted: bytes):
     return out
 
 
-def git_sha():
+def git_state():
+    """(commit, tree, clean) of the harness checkout; None-fields on failure."""
+    def _run(*a):
+        try:
+            r = subprocess.run(["git", *a], cwd=ROOT, capture_output=True,
+                               text=True, timeout=30)
+            return r.stdout.strip() or None
+        except Exception:
+            return None
+    commit = _run("rev-parse", "HEAD")
+    tree = None
     try:
-        r = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT,
-                           capture_output=True, text=True, timeout=30)
-        return r.stdout.strip() or None
+        r = subprocess.run(["git", "write-tree"], cwd=ROOT, capture_output=True,
+                           text=True, timeout=30)
+        tree = r.stdout.strip() or None
     except Exception:
-        return None
+        pass
+    dirty = _run("status", "--porcelain")
+    return {"commit": commit, "tree": tree,
+            "clean": (dirty == "" if commit else None)}
 
 
 def tool_revisions():
@@ -251,8 +285,11 @@ def main():
     args = parser.parse_args()
     if args.all:
         args.witness = args.red = args.faults = True
+    import datetime as _dt
     from build_multibank_experimental import run_profile
-    evidence = {"argv": sys.argv, "commit": git_sha(), "tools": tool_revisions(),
+    evidence = {"argv": sys.argv, "git": git_state(),
+                "run_utc": _dt.datetime.now(_dt.timezone.utc).isoformat(),
+                "tools": tool_revisions(),
                 "mode": args.mode, "cases": [], "witness": [], "red": [],
                 "faults": [], "failures": []}
     try:
@@ -276,6 +313,11 @@ def main():
             cue.write_text('FILE "original.bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n')
             probe = api.compile_probe(folder)
             evidence["probe"] = str(probe)
+            try:
+                evidence["probe_sha256"] = hashlib.sha256(
+                    Path(probe).read_bytes()).hexdigest()
+            except OSError:
+                evidence["probe_sha256"] = None
             for a, x in CASES:
                 _, obs = run_case(probe, base, folder, cue, reset,
                                   f"mb-{a:02x}-{x:02x}", a, x)
@@ -310,11 +352,7 @@ def main():
                         r for r in rows if r["phase"] == "cold")["work_ram_0200_hex"])
                     markers = {"entry_a": s[0x12], "entry_x": s[0x13],
                                "entry_y": s[0x14], "entry_mpr6": s[0x15]}
-                    lo, hi = expected(a, x)
-                    assert markers["entry_a"] == a, markers
-                    assert markers["entry_x"] == x, markers
-                    assert markers["entry_y"] == Y_PRESET, markers
-                    assert markers["entry_mpr6"] == 1, markers
+                    validate_witness_markers(markers, a, x)
                     evidence["witness"].append(
                         {"a": a, "x": x, "markers": markers, "observed": obs,
                          "variant_sha256": hashlib.sha256(variant).hexdigest()})
