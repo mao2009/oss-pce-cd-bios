@@ -1,0 +1,98 @@
+{
+  "schema": "ma-div8u-edge-hypothesis-v1",
+  "status": "HYPOTHESIS",
+  "verified": false,
+  "note": "Hypothesis-only synthetic fixture; not genuine System Card evidence.",
+  "cases": [
+    {
+      "dividend": 0,
+      "divisor": 1,
+      "quotient": 0,
+      "remainder": 0,
+      "C": 0,
+      "V": 0,
+      "N": 0,
+      "Z": 1
+    },
+    {
+      "dividend": 255,
+      "divisor": 1,
+      "quotient": 255,
+      "remainder": 0,
+      "C": 0,
+      "V": 0,
+      "N": 1,
+      "Z": 0
+    },
+    {
+      "dividend": 255,
+      "divisor": 255,
+      "quotient": 1,
+      "remainder": 0,
+      "C": 0,
+      "V": 0,
+      "N": 0,
+      "Z": 0
+    },
+    {
+      "dividend": 255,
+      "divisor": 2,
+      "quotient": 127,
+      "remainder": 1,
+      "C": 0,
+      "V": 0,
+      "N": 0,
+      "Z": 0
+    },
+    {
+      "dividend": 7,
+      "divisor": 3,
+      "quotient": 2,
+      "remainder": 1,
+      "C": 0,
+      "V": 0,
+      "N": 0,
+      "Z": 0
+    },
+    {
+      "dividend": 0,
+      "divisor": 0,
+      "quotient": 255,
+      "remainder": 0,
+      "C": 1,
+      "V": 0,
+      "N": 1,
+      "Z": 0
+    },
+    {
+      "dividend": 1,
+      "divisor": 0,
+      "quotient": 255,
+      "remainder": 1,
+      "C": 1,
+      "V": 0,
+      "N": 1,
+      "Z": 0
+    },
+    {
+      "dividend": 123,
+      "divisor": 0,
+      "quotient": 255,
+      "remainder": 123,
+      "C": 1,
+      "V": 0,
+      "N": 1,
+      "Z": 0
+    },
+    {
+      "dividend": 255,
+      "divisor": 0,
+      "quotient": 255,
+      "remainder": 255,
+      "C": 1,
+      "V": 0,
+      "N": 1,
+      "Z": 0
+    }
+  ]
+}
