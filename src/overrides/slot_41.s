@@ -36,6 +36,7 @@
 ; register right through C (the carry out of the add enters bit 15 of the high word).
 .setcpu "huc6280"
 .segment "OVERRIDES"
+.import mul16s_epilogue
 .export api_slot_41
 api_slot_41:
     php
@@ -72,8 +73,4 @@ api_slot_41:
     sta $2108,x
     lda $2101,x          ; product bits 24-31 -> fourth pushed byte
     sta $2107,x
-    pla                  ; discard high word (both bytes)
-    pla
-    ply                  ; Y = caller's Y
-    plp                  ; caller's P
-    rts
+    jmp mul16s_epilogue  ; shared tail in slot $4F: pla,pla (drop high word), ply, plp, rts (-2B, same-bank tail call)

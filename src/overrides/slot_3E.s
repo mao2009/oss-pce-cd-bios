@@ -29,10 +29,9 @@ api_slot_3E:
     lda $2500
     ora $2501                ; Z = (state == 0)
     bne @live
-    lda #1
-    sta $2500                ; zero state -> 1
+    inc $2500                ; zero state -> 1 (RAM-only RMW, -2B; read has no device side effect)
 @live:
-    ldx #8
+    ldx #8                   ; count load re-establishes N/Z (INC flags above are dead)
 @step:
     lsr $2501                ; 16-bit shift right; C = old bit 0 of the low byte
     ror $2500

@@ -12,19 +12,25 @@ Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
 - diet generation C (origin/main 4196fca6): MA_DIV16S/MA_DIV16U P-assembly/
   epilogue tail share (OVERRIDES -39B). Diet generation D
   (agent/w12-d-api-shrink): slot_44 trial-select fold (DEV ROM -4B).
-  Diet generation G (agent/w13-g-arith-diet tip 6ac333c): slot_45 MA_SIN
+  Diet generation G-sin (agent/w13-g-arith-diet): slot_45 MA_SIN
   arith diet (DEV ROM -8B: quadrant bit/bvc -2B, 1s-complement+1 negate -6B).
   Diet generation H (origin/main 61e6c50 via agent/w13-h-nonarith-diet):
   slot_3C/3D entry fall-through (-6B) + slot_3F dead-A single-RMW rewrites
   (-12B), DEV ROM OVERRIDES -18B.
-- merged pin (this merge of agent/w13-g-arith-diet 6ac333c + origin/main
-  61e6c50): all four diets present in the merged tree. Merged-tree module
-  evidence (dev.map Segment/Modules lists, pinned cc65 71746c8):
-  slot_42.o 0x122 (290B, C), slot_44.o 0x80 (128B, D), slot_45.o 0xB5
-  (181B, G), slot_3C.o 0x20 / slot_3D.o 0x25 / slot_3F.o 0x2A (H);
-  OVERRIDES start $E23D end $E7B8 size 0x57C (1404B = base 0x5C1 - 69),
-  $E800 floor intact (headroom $E800-end-1 = 0x47); MA_COS (slot $46)
-  still a 9-byte CLC/ADC/JMP tail-call into api_slot_45 (operand-only move).
+  Diet generation G-extra (origin/main 51cd80a2 via agent/w14-g-cd-scsi
+  #936): slot_41 shared-tail JMP to mul16s_epilogue in slot_4F (-2B) +
+  slot_3E INC $2500 (-2B), DEV ROM -4B.
+- combined pin (this merge of agent/w13-g-arith-diet 9816516c +
+  origin/main 51cd80a2): all five diets present in the merged tree
+  (C -39B + D -4B + H -18B + G-sin -8B + G-extra -4B = -73B).
+  Merged-tree module evidence (dev.map Modules list, pinned cc65 71746c8):
+  slot_42.o 0x122 / slot_43.o 0xB8 (C) + slot_44.o 0x80 (D) +
+  slot_3C.o 0x20 / slot_3D.o 0x25 / slot_3F.o 0x2A (H) +
+  slot_45.o 0xB5 (G-sin) + slot_41.o 0x4D / slot_3E.o 0x32 /
+  slot_4F.o 0x8A (G-extra); OVERRIDES start $E23D end $E7B4 size 0x578
+  (1400B = base 0x5C1 - 73), $E800 floor intact (headroom 0x4B);
+  MA_COS (slot $46) still a 9-byte CLC/ADC/JMP tail-call into
+  api_slot_45 (operand-only move).
 - procedure: `make setup`, then `python3 tools/build_rom.py --mode debug`,
   then `build_ipl_loader_bios(original, out, sel=0x0109, mode="debug",
   variant="main", defines=())` with no extra defines (the default DEV build).
@@ -33,21 +39,22 @@ Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
 - pinned cc65 revision 71746c829e77f74c2b601a7d16821170c2610df3
   (tools/dependencies.json); the builder refuses any other toolchain.
 - byte-diff evidence (DEV ROM, pinned toolchain, file offsets, ref builds
-  from `git archive` of both parents in /tmp): merged vs main tip 61e6c50
-  327 diff bytes = the G diet only — 2 APITABLE lo-operand fixups (0xD3
-  slot $46: 0x2E->0x26; 0xEE slot $4F: 0x37->0x2F, both -8), the diet site
-  at 0x67A (lda zp 0xA5->bit zp 0x24; bvc $07 replaces and #$40/beq) plus
-  the diet rewrite and the -8 link-shifted tail 0x67C-0x7C0 (tail run
-  0x73F-0x7C0 is a pure -8 shift). Merged vs G tip 6ac333c 1169 diff
-  bytes = the H diet only — H sites byte-identical to the main tip
-  (slot_3C/3D/3F ranges), slot_3E a pure -6 shift (post-3C/3D), -18 shift
-  downstream of slot_3F, and 11 APITABLE lo-operand fixups + 1 hi-byte
-  borrow with the cumulative -3/-6/-18 staircase. Max diff offset 0x7CA;
-  FALLBACK/BOOT/VECTORS and banks 1-31 bitwise identical in both
-  comparisons. No unexplained delta (STOP rule satisfied).
-- observed value (merged tree): 07230b8a795c89fe3ee8da5cfb8501fe76af06e033867916675eacc8cf3a460d
+  from `git archive` of both parents in /tmp): merged vs HEAD 9816516c
+  1112 diff bytes in file 0xBE-0x7B8 = the G-extra diet only (APITABLE
+  lo-operand fixups on the -2/-4 staircase, slot_3E INC rewrite, slot_41
+  shared tail, -4 link-shifted tail; tail run 0x73B-0x7B8 is a pure -4
+  shift). Merged vs MAIN 51cd80a2 328 diff bytes in file 0xD3-0x7BC =
+  the G-sin diet only (3 -8 fixups: APITABLE 0xD3 slot $46 + 0xEE slot
+  $4F + slot_41 JMP operand 0x411 tracking the -8-shifted epilogue,
+  BIT/BVC opcode site 0x676, diet rewrite, -8 link-shifted tail
+  0x678-0x7BC; tail run 0x73B-0x7BC is a pure -8 shift). Zero diff
+  bytes at/above file 0x800 in both comparisons (FALLBACK/BOOT/VECTORS
+  and banks 1-31 bitwise identical). No unexplained delta (STOP rule
+  satisfied).
+- observed value (merged tree): 0e4c63c1bf03bc3599420782659ad79c04f96882bc287403a90ddf934eda811f
   (rebuilt in the merged worktree with the pinned cc65 71746c8 toolchain,
-  including fresh temporary directories; deterministic; independent rebuild
+  including fresh temporary directories; DEV ROM deterministic across
+  three independent rebuilds, SHA 08652c9b...; independent rebuild
   cross-checked against test-reported actuals).
 
 Scope notes:
@@ -83,7 +90,7 @@ MODE = "debug"
 VARIANT = "main"
 
 EXPECTED_DEFAULT_SHA256 = (
-    "07230b8a795c89fe3ee8da5cfb8501fe76af06e033867916675eacc8cf3a460d"
+    "0e4c63c1bf03bc3599420782659ad79c04f96882bc287403a90ddf934eda811f"
 )
 
 REBASELINE_HINT = (
