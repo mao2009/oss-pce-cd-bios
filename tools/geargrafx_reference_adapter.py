@@ -30,6 +30,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests/integration"))
 import reference_jsr_gate as G
+try:
+    import reference_4a_gate as W
+except ImportError:  # tools/ not on sys.path when imported as tools....
+    from tools import reference_4a_gate as W
 from geargrafx_api import compile_probe
 
 SCHEMA = "oss-pce-cd-bios/reference-observation/v1"
@@ -129,7 +133,56 @@ def observe_jsr(config):
         return jsr_observation(row)
 
 
+def observe_4a(config):
+    """$4A limited-observation path (slot 0x4A / 74). Never runs the emulator.
+
+    Uses the per-run permit layer (reference_4a_gate) instead of the permanent
+    reference-JSR gate. Produces no genuine execution: runner NONE, jsr_count 0.
+    """
+    if not isinstance(config, dict):
+        raise ValueError("BLOCKED: $4A observation config malformed")
+    if config.get("api_id") != "slot-4a":
+        raise ValueError("BLOCKED: $4A observation supports only slot-4a")
+    permit = config.get("permit")
+    expected_generation = config.get("expected_generation")
+    calls_used = config.get("calls_used", 0)
+    now = config.get("now", 0.0)
+    elapsed_seconds = config.get("elapsed_seconds", 0.0)
+    instructions_executed = config.get("instructions_executed", 0)
+    stack_ok = config.get("stack_ok", False)
+    verdict = W.evaluate(
+        permit,
+        expected_generation=expected_generation,
+        calls_used=calls_used,
+        now=now,
+        elapsed_seconds=elapsed_seconds,
+        instructions_executed=instructions_executed,
+        stack_ok=stack_ok,
+    )
+    if not W.is_limited_observe(verdict["decision"]):
+        raise ValueError("BLOCKED: $4A limited observation refused: " + ", ".join(verdict.get("reasons", [])))
+    return {
+        "schema": SCHEMA,
+        "api_id": "slot-4a",
+        "status": "LIMITED_OBSERVE",
+        "engine": "none",
+        "checkpoint": "slot_4a_limited_observation_only",
+        "execution_permitted": False,
+        "runner": "NONE",
+        "jsr_count": 0,
+        "release_eligible": False,
+        "reasons": [],
+        "sanitized_summary": W.sanitized_summary(verdict, calls_used=calls_used,
+                                                  max_calls=(permit or {}).get("max_calls", 0)),
+    }
+
+
 def observe(config):
+    if not isinstance(config, dict):
+        raise ValueError("BLOCKED: observation config malformed")
+    # $4A uses the per-run permit layer, not the permanent reference-JSR gate.
+    if config.get("api_id") == "slot-4a":
+        return observe_4a(config)
     # Gate every branch (slot-1e and reset-only alike) before any dispatch or bios_path access.
     G.require_allowed(config.get("api_id"))
     if config.get("api_id") == "slot-1e":
