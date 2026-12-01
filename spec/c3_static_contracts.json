@@ -70,6 +70,7 @@
       "src/overrides/slot_44.s",
       "src/overrides/slot_45.s",
       "src/overrides/slot_46.s",
+      "src/overrides/slot_47.s",
       "src/overrides/slot_4F.s",
       "src/reset_entry.s"
     ],
@@ -415,6 +416,11 @@
       "transfers": []
     },
     "src/overrides/slot_46.s": {
+      "role": "api",
+      "tam": [],
+      "transfers": []
+    },
+    "src/overrides/slot_47.s": {
       "role": "api",
       "tam": [],
       "transfers": []

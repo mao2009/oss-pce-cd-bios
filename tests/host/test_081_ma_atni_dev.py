@@ -20,6 +20,7 @@ This does NOT execute the assembled bytes. The assembled routine is checked by a
 pinned-Geargrafx run (not yet written; real_core_evidence stays empty). Source-level checks
 below cover the side-effect contract (ZP, stores, MPR, stack, flags) textually.
 """
+import functools
 import math
 import re
 import sys
@@ -56,6 +57,7 @@ def oracle_mag(m):
     return math.floor(K * math.atan(m / 32768.0) + 0.5)
 
 
+@functools.lru_cache(maxsize=1)
 def expected_table():
     """Minimax-with-pins rule from docs/81-ma-atni-contract.md, derived from the oracle only.
 

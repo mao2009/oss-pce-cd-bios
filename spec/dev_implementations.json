@@ -1301,7 +1301,7 @@
       "implementation": {
         "source": "src/overrides/slot_47.s",
         "license": "MIT (repository LICENSE)",
-        "provenance": "project-own exact round-half-up arctangent via 32-entry tie-boundary table with 5-probe binary search, Q15 slope in X:A, binary angle in A with X=0 (Issue #81)"
+        "provenance": "project-own LIMITED arctangent via 17-entry minimax angle table (T[m>>11], sign-negated mod 256), Q15 slope in X:A, LIMITED binary angle in A with X=0; proven bounds vs round-half-up oracle: exact on 31032/65536, |err|<=1 on 63554, |err|<=2 on 65468, max 3 (Issue #81)"
       },
       "host_evidence": [
         "tests/host/test_081_ma_atni_dev.py"
@@ -1310,8 +1310,7 @@
       "approval": {
         "approved_by": null,
         "review_ref": null
-      },
-      "note": "DEV ROM implemented and host-tested; real-core evidence not yet run (no tests/integration/geargrafx_dev_atni.py yet); NOT_READY until owner approval is recorded"
+      }
     },
     {
       "id": 72,
