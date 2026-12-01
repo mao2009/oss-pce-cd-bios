@@ -14,9 +14,11 @@ no commercial-media access. This file pins the following and nothing else:
   ``tools/dev_implementations.validate`` (top-level must be false) plus the
   ``tools/build_rom.release_gate`` BLOCKED refusal; forged ``True`` is a
   detected problem, never a pass.
-- Contract pins allow legitimate sourced progress (UNKNOWN -> HYPOTHESIS /
-  BLOCKED with sources) while refusing forged promotion (VERIFIED/OBSERVED
-  or sourced claims without sources). Strict ``== UNKNOWN`` pins were
+- Contract pins allow legitimate progress (HYPOTHESIS with sources +
+  confidence SOURCE_SUPPORTED, or reasoned BLOCKED with value/confidence
+  UNKNOWN and no sources required, per canonical adjudicate_claim) while
+  refusing forged promotion (VERIFIED/OBSERVED or HYPOTHESIS without
+  sources/confidence). Strict ``== UNKNOWN`` pins were
   over-fixation: they would fail a legitimate sourced update.
 - Existing host judges (tools/adreset_fixture.py, tools/ad_trans_fixture.py)
   keep their fail-closed verdicts: BLOCKED for malformed input, REJECTED for
@@ -95,13 +97,18 @@ AD_SLOTS = (
 
 MUL_BOUNDARY = (0, 1, 255, 256, 65535)
 
-# Contract pins allow legitimate sourced progress (UNKNOWN -> HYPOTHESIS /
-# BLOCKED with sources, matching tools/failclosed_725p10.py allowlist) while
-# refusing forged promotion. VERIFIED/OBSERVED can only come from an executed
+# Contract pins allow legitimate sourced progress (HYPOTHESIS with sources +
+# confidence SOURCE_SUPPORTED, or reasoned BLOCKED with value/confidence
+# UNKNOWN and no sources required, matching canonical
+# tools/contracts.py::adjudicate_claim) while refusing forged promotion.
+# VERIFIED/OBSERVED can only come from an executed
 # reference callee (verification is NOT_RUN for every slot), so they are
 # always refused here.
 ALLOWED_AD_CONTRACT_STATUS = frozenset({"UNKNOWN", "HYPOTHESIS", "BLOCKED"})
 FORBIDDEN_AD_PROMOTION = frozenset({"VERIFIED", "OBSERVED"})
+# Reference-BIOS-axis value tokens refused wherever a value/status is read
+# (parity with sibling AD-guard suites): VERIFIED alone is not enough.
+FORBIDDEN_AD_VALUE_TOKENS = frozenset({"VERIFIED", "OBSERVED", "DEV_CALLABLE", "PASS"})
 # DEV ledger: NOT_READY is the current refusal state; DEV_CALLABLE (with full
 # owner approval + evidence + implementation) and BLOCKED (with reason) are
 # legitimate limited-DEV progress. abi PROJECT_SPEC_ONLY is legitimate
@@ -116,6 +123,33 @@ REQUIRED_AD_DEV_KEYS = frozenset({
 
 def load_dev_doc():
     return json.loads((ROOT / "spec" / "dev_implementations.json").read_text(encoding="utf-8"))
+
+
+def _contains_forbidden_token(obj):
+    """True when any string leaf under obj equals a refused value token."""
+    if isinstance(obj, str):
+        return obj in FORBIDDEN_AD_VALUE_TOKENS
+    if isinstance(obj, dict):
+        return any(_contains_forbidden_token(v) for v in obj.values())
+    if isinstance(obj, (list, tuple)):
+        return any(_contains_forbidden_token(v) for v in obj)
+    return False
+
+
+def _canonical_dev_problems(doc, slot_id):
+    """Problems canonical dev_implementations.validate reports for this slot.
+
+    ad_release_problems stays fail-closed: anything the canonical ledger
+    validator rejects (missing DEV ROM implementation, absent evidence files,
+    BLOCKED-with-implementation, ...) must not pass here. An unavailable
+    validator is itself a problem, never a pass.
+    """
+    try:
+        canonical = devledger.validate(doc, build_load_slots(), set(build_overrides()))
+    except Exception as exc:  # noqa: BLE001
+        return [f"slot {slot_id:02X}: canonical dev validator unavailable ({exc}); refusing pass"]
+    prefix = f"slot {slot_id}:"
+    return [f"canonical dev ledger refuses: {p}" for p in canonical if p.startswith(prefix)]
 
 
 def ad_release_problems(doc):
@@ -167,16 +201,36 @@ def ad_release_problems(doc):
             if approval.get("approved_by") is not None or approval.get("review_ref") is not None:
                 problems.append(f"{label}: NOT_READY must carry null approval (unapproved refusal)")
         elif state == "DEV_CALLABLE":
-            # Legitimate limited-DEV progress: owner approval strings required;
+            # Legitimate limited-DEV progress mirrors canonical
+            # dev_implementations._approved_problems: owner approval strings
+            # plus non-empty host_evidence and real_core_evidence file lists;
             # still never release eligible (top-level stays False, gate still BLOCKED).
             if not (isinstance(approval.get("approved_by"), str) and approval["approved_by"].strip()
                     and isinstance(approval.get("review_ref"), str) and approval["review_ref"].strip()):
                 problems.append(f"{label}: DEV_CALLABLE needs owner approval strings")
+            for kind in ("host_evidence", "real_core_evidence"):
+                paths = row.get(kind)
+                if not (isinstance(paths, list) and paths
+                        and all(isinstance(p, str) and p.strip() for p in paths)):
+                    problems.append(f"{label}: DEV_CALLABLE needs non-empty {kind} file list (canonical)")
+            # Defer to the canonical validator: refuse to pass what it rejects
+            # (missing DEV ROM implementation, absent evidence files, ...).
+            problems.extend(_canonical_dev_problems(doc, slot_id))
         elif state == "BLOCKED":
-            if not (isinstance(row.get("reason"), str) and row["reason"].strip()) and row.get("implementation") is not None:
-                pass  # reason shape is checked by dev_implementations.validate; refusal itself is not promotion
-        if abi_status == "VERIFIED" or "VERIFIED" in json.dumps(row):
-            problems.append(f"{label}: VERIFIED is the reference-BIOS axis and is refused")
+            # Canonical BLOCKED is a reasoned refusal with no implementation.
+            # Defer to dev_implementations.validate for that case: refuse to
+            # pass what the canonical validator rejects.
+            if not (isinstance(row.get("reason"), str) and row["reason"].strip()):
+                problems.append(f"{label}: BLOCKED needs a non-empty reason (canonical)")
+            if row.get("implementation") is not None:
+                problems.append(f"{label}: BLOCKED must not claim an implementation (canonical rejects)")
+            else:
+                problems.extend(_canonical_dev_problems(doc, slot_id))
+        if (isinstance(abi_status, str) and abi_status in FORBIDDEN_AD_VALUE_TOKENS
+                or _contains_forbidden_token(row.get("abi_contract"))
+                or "VERIFIED" in json.dumps(row)):
+            problems.append(f"{label}: reference-BIOS-axis token"
+                            f" (VERIFIED/OBSERVED/DEV_CALLABLE/PASS) is refused")
     return problems
 
 
@@ -193,10 +247,22 @@ def ad_contract_problems(entry):
             continue
         if status in FORBIDDEN_AD_PROMOTION:
             problems.append(f"{field}: {status} is a forged promotion (refused)")
-        if status != "UNKNOWN" and not (isinstance(claim.get("sources"), list) and claim["sources"]):
-            problems.append(f"{field}: non-UNKNOWN status {status!r} needs sources (sourced update required)")
-        if claim.get("value") == "VERIFIED" or status == "VERIFIED":
-            problems.append(f"{field}: VERIFIED value/status is refused")
+        if status == "HYPOTHESIS":
+            # Canonical adjudicate_claim: HYPOTHESIS needs non-empty sources
+            # AND confidence SOURCE_SUPPORTED (sources alone never promote).
+            if not (isinstance(claim.get("sources"), list) and claim["sources"]):
+                problems.append(f"{field}: HYPOTHESIS needs sources (sourced update required)")
+            if claim.get("confidence") != "SOURCE_SUPPORTED":
+                problems.append(f"{field}: HYPOTHESIS needs confidence SOURCE_SUPPORTED (canonical)")
+        elif status == "BLOCKED":
+            # Canonical BLOCKED carries value/confidence UNKNOWN and needs no
+            # sources (sources may cite the blocking evidence, never required).
+            if claim.get("value") != "UNKNOWN" or claim.get("confidence") != "UNKNOWN":
+                problems.append(f"{field}: BLOCKED must carry value/confidence UNKNOWN (canonical)")
+        value = claim.get("value")
+        if isinstance(value, str) and value in FORBIDDEN_AD_VALUE_TOKENS:
+            problems.append(f"{field}: value token {value!r} is refused"
+                            " (VERIFIED/OBSERVED/DEV_CALLABLE/PASS)")
     verification = entry.get("verification", {})
     if verification != {"status": "NOT_RUN", "executed_callee": False, "evidence": []}:
         problems.append("verification must stay NOT_RUN (no executed callee)")
@@ -237,9 +303,11 @@ class AdSlotIdentityTests(unittest.TestCase):
                 self.assertNotIn("VERIFIED", json.dumps(entry.get("verification", {})))
 
     def test_ad_contract_fields_stay_unpromoted(self):
-        # Allows legitimate sourced HYPOTHESIS/BLOCKED (with sources); refuses
-        # VERIFIED/OBSERVED or unsourced promotion. Absence of the contract
-        # object or of a claim status is an error, never success.
+        # Allows legitimate HYPOTHESIS (sources + confidence
+        # SOURCE_SUPPORTED) or reasoned BLOCKED (value/confidence UNKNOWN,
+        # no sources required); refuses VERIFIED/OBSERVED or unsourced
+        # HYPOTHESIS. Absence of the contract object or of a claim status
+        # is an error, never success.
         contracts = load_contracts()
         for slot_id, _ in AD_SLOTS:
             with self.subTest(slot=hex(slot_id)):
@@ -365,9 +433,11 @@ class AdUnknownBlockedPreservedTests(unittest.TestCase):
                         )
 
     def test_unknown_tokens_spelled_canonically_or_sourced(self):
-        # UNKNOWN claims keep the canonical "UNKNOWN" spelling; a sourced
-        # HYPOTHESIS/BLOCKED update may carry a non-UNKNOWN value but must
-        # cite sources. VERIFIED values are always refused.
+        # UNKNOWN claims keep the canonical "UNKNOWN" spelling; a HYPOTHESIS
+        # update may carry a non-UNKNOWN value but must cite sources and carry
+        # confidence SOURCE_SUPPORTED; a BLOCKED update carries value/confidence
+        # UNKNOWN with no sources required. VERIFIED/OBSERVED/DEV_CALLABLE/PASS
+        # values are always refused.
         contracts = load_contracts()
         for slot_id, _ in AD_SLOTS:
             with self.subTest(slot=hex(slot_id)):
@@ -378,9 +448,13 @@ class AdUnknownBlockedPreservedTests(unittest.TestCase):
                         if record.get("status") == "UNKNOWN":
                             if "value" in record:
                                 self.assertEqual(record["value"], "UNKNOWN")
-                        else:
-                            self.assertTrue(record.get("sources"), "sourced update must cite sources")
-                        self.assertNotEqual(record.get("value"), "VERIFIED")
+                        elif record.get("status") == "HYPOTHESIS":
+                            self.assertTrue(record.get("sources"), "HYPOTHESIS update must cite sources")
+                            self.assertEqual(record.get("confidence"), "SOURCE_SUPPORTED")
+                        else:  # BLOCKED: value/confidence UNKNOWN, no sources required
+                            self.assertEqual(record.get("value"), "UNKNOWN")
+                            self.assertEqual(record.get("confidence"), "UNKNOWN")
+                        self.assertNotIn(record.get("value"), FORBIDDEN_AD_VALUE_TOKENS)
 
     def test_ad_forged_contract_promotion_is_rejected(self):
         # Negative control: in-memory promotion to VERIFIED/OBSERVED (or an
