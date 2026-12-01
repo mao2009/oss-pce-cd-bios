@@ -103,7 +103,7 @@ class BuildDotmod24HostTests(unittest.TestCase):
 # BIT/BVC site 0x676, rewrite, -8 shifted tail; tail run 0x73B-0x7BC
 # pure -8 shift); zero diffs at/above file 0x800 both ways
 # (FALLBACK/BOOT/VECTORS + banks 1-31 identical). No unexplained delta.
-            pinned = "a69295f8f6eaf4fad17e019c88ef59e79eb8003d1844eee1f0b8261e3206c8d0"
+            pinned = "dd0370f36abd84840997850b8e1f33a838f41431629c89636182d5e1ac0c7ce3"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline")
 

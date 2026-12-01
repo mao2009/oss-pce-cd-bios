@@ -66,11 +66,11 @@ PROJECT_SPEC_ONLY. Genuine ABI stays UNVERIFIED/HYPOTHESIS.
 | 2 | Input A | UNKNOWN | DMA-mode byte, legal `$00`/`$01` only (bit 0). Bits 7-1 reserved, must be zero | S1 gives no value domain; `$00`/`$01` is the smallest domain covering an off/on mode bit. Everything else DENY |
 | 3 | Inputs X/Y | UNKNOWN | not read, never written | Minimal scope; no register contract claimed |
 | 4 | OK path (`A <= $01`) | UNKNOWN | mirror `$2243 := A`; VDC AR := 15, DCR-low := A (ST0+ST1 only; high byte never touched, no ST2 write); `C=0`; A/X/Y/MPRs and I/D/T preserved | S1 hint shape only. `C=0/C=1` follows the S4 sibling convention, never genuine proof |
-| 5 | Reject path (`A >= $02`) | UNKNOWN | `C=1`; no VDC access, no RAM write outside the call's own transient stack slots; A/X/Y/MPRs and other flags preserved (N/Z are the `CMP` result, not a contract — same class as the `$3A` reject path) | Fail-closed. Reserved modes stay unimplemented by design |
+| 5 | Reject path (`A >= $02`) | UNKNOWN | `C=1`; no VDC access; the routine executes no pushes on the reject path, so only the caller's JSR return address is written (balanced by RTS); A/X/Y/MPRs and other flags preserved (N/Z are the `CMP` result, not a contract — same class as the `$3A` reject path) | Fail-closed. Reserved modes stay unimplemented by design |
 | 6 | VDC side effects | UNKNOWN | AR left at 15 (documented, cf. `$3A` leaves AR=0 and `$2E` leaves AR=5). DCR-low = accepted mode from the next horizontal display period onward (same effectiveness wording as `$2E`) | Only ST0+ST1. No VRAM/SATB/VCE/status claim |
 | 7 | Mirror `$2243` | S1 names `$2243` as updated; direction/owner/timing UNKNOWN genuine | DEV-owned mirror: written on ok path only, published before the ST1 write; never read back (plain write, no RMW, so no init marker is needed — unlike the `$2E` shadow) | S5: exclusive in-tree owner. Caller must not write VDC DCR or `$2243` outside this routine while relying on the mirror |
 | 8 | MPR precondition | UNKNOWN | MPR1 must map work RAM (`$F8`) at call time; the routine never remaps MPR1. MPR0 is windowed to `$FF` under `SEI` and restored (S4 discipline) | Caller precondition, harness-checked, never probed in-body |
-| 9 | Stack | UNKNOWN | max 3 simultaneous transient pushes (`PHP/PHA/PHA`) + 2 JSR bytes = 5 below caller SP. Caller SP (before JSR) must be `>= $05`; `$04` or lower is out of contract. Balanced before RTS; pushed bytes keep their values but only `$21(SP-4)..$21(SP)` may differ in a RAM diff | Same bound as `$2E` (identical push count) |
+| 9 | Stack | UNKNOWN | max 4 simultaneous transient pushes (`PHP/PHY/PHA/PHA`) + 2 JSR bytes = 6 below caller SP. Caller SP (before JSR) must be `>= $06`; `$05` or lower is out of contract. Balanced before RTS; pushed bytes keep their values but only `$21(SP-5)..$21(SP)` may differ in a RAM diff | Y preserved via `PHY/PLY` (cf. `$3A`); bound grows by one vs `$2E` |
 | 10 | IRQ/NMI/timing | UNKNOWN | IRQs masked across the MPR0 window; NMI assumed absent (PCE has no NMI source in use). No VBlank wait (timing not constrained) | Same ceiling as S4 siblings |
 | 11 | Flags | UNKNOWN | ok: caller flags restored via `PLP`, then `C=0`. reject: `C=1` (`SEC` after the taken `BCS`; `CMP` already set C). V preserved (no shift/rotate/decimal op touches it); Z/N on ok path are the restored caller values | S4 convention, never genuine proof |
 | 12 | Errors beyond range | UNKNOWN | none defined. Range is the only check; every other misuse class is out of contract, not reported | No public error codes exist to report |
@@ -78,10 +78,11 @@ PROJECT_SPEC_ONLY. Genuine ABI stays UNVERIFIED/HYPOTHESIS.
 ## 4. Body budget and static-shape contract
 
 Linked body target `<= 40` bytes (sibling class: `$23`/`$2E`/`$3A` shapes).
-`src/overrides/slot_34.s` is 38 bytes: `CMP/BCS` validate-first (window
-stays one straight-line run), `PHP/SEI/PHA/TMA/PHA/LDA/TAM`, `LDA #$0F` +
-`STA a:$0000`, `PLA/TAY/PLA`, `STA $2243` + `STA a:$0002`, `PHA/TYA/TAM/PLA/PLP/CLC/RTS`,
-`SEC/RTS` reject. Static checks in `tests/host/test_062_ex_dmamod_dev.py`
+`src/overrides/slot_34.s` is 40 bytes: `CMP/BCS` validate-first (window
+stays one straight-line run), `PHP/SEI/PHY/PHA/TMA/PHA/LDA/TAM`, `LDA #$0F` +
+`STA a:$0000`, `PLA/TAY/PLA`, `STA $2243` + `STA a:$0002`, `PHA/TYA/TAM/PLA/PLY/PLP/CLC/RTS`,
+`SEC/RTS` reject. `PHY` follows `SEI` and `PLY` precedes `PLP` (`PLY` sets N/Z,
+same discipline as `$3A`). Static checks in `tests/host/test_062_ex_dmamod_dev.py`
 pin the exact instruction sequence, the absolute (`a:`) VDC forms (zero-page
 form would hit `$20xx`), the absence of any ST2/high-byte write, MPR0
 save/restore pairing, and the no-reference-code header markers

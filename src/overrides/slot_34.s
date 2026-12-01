@@ -32,12 +32,14 @@
 ;        and EX_SETWRT (slot $3A). MPR1 (work RAM $2000-$3FFF, including the
 ;        $2243 mirror and the stack page $2100-$21FF) is never remapped, so the
 ;        caller must enter with MPR1 = $F8. NMI assumed absent.
-;   stack: max 3 bytes simultaneous below the JSR return (PHP, PHA A, PHA MPR0);
-;        caller SP (before JSR) must be >= $05. SP=$04 or lower is out of contract.
-;        PHP/PHA (and the caller's own JSR) DO write stack RAM: the transient pushes
-;        touch exactly $21(caller_SP)..$21(caller_SP-3) on the reject path (JSR
-;        return address + PHP + PHA) and additionally $21(caller_SP-4) on the ok
-;        path (MPR0 save), all inside the caller's own stack area and balanced
+;   stack: max 4 bytes simultaneous below the JSR return (PHP, PHY Y, PHA A,
+;        PHA MPR0); caller SP (before JSR) must be >= $06. SP=$05 or lower is
+;        out of contract. PHP/PHY/PHA (and the caller's own JSR) DO write stack
+;        RAM: on the reject path the routine executes no pushes, so only the
+;        caller's JSR return address touches $21(caller_SP)..$21(caller_SP-1);
+;        on the ok path the transient pushes touch exactly
+;        $21(caller_SP)..$21(caller_SP-5) (JSR return address + PHP + PHY +
+;        PHA A + PHA MPR0), all inside the caller's own stack area and balanced
 ;        before RTS (SP restored; the written bytes keep their pushed values).
 ;   ABI remains UNVERIFIED and this ROM stays DEV ONLY (release_eligible: false).
 ; Full contract: docs/62-ex-dmamod-contract.md (DEV-only PROJECT_SPEC_ONLY).
@@ -49,15 +51,16 @@ api_slot_34:
     bcs dmamod_reject         ; A >= $02: reject with nothing touched
     php
     sei                       ; no IRQ while MPR0 points at the I/O page
+    phy                       ; save caller Y (ok path clobber fix; restored by ply)
     pha                       ; caller A (mode byte; restored below)
     tma #$01                  ; A = caller MPR0
-    pha                       ; save MPR0 (3 pushes max: flags, A, MPR0)
+    pha                       ; save MPR0 (4 pushes max: flags, Y, A, MPR0)
     lda #$FF
     tam #$01                  ; MPR0 = $FF: VDC ports at $0000/$0002 (stack unaffected)
     lda #$0F
     sta a:$0000               ; ST0: select VDC register 15 (DCR); a: forces absolute form
     pla                       ; A = caller MPR0
-    tay                       ; park MPR0 in Y (X is never touched)
+    tay                       ; park MPR0 in Y (Y saved by PHY, X never touched)
     pla                       ; A = caller A (mode byte)
     sta $2243                 ; publish the mirror first (MPR1 work RAM)
     sta a:$0002               ; ST1: DCR low = mode (high byte never written)
@@ -65,6 +68,7 @@ api_slot_34:
     tya
     tam #$01                  ; restore MPR0
     pla                       ; A = caller A
+    ply                       ; Y = caller Y (must precede PLP: PLY sets N/Z)
     plp                       ; restores caller flags incl. C
     clc                       ; ok: C=0 (same result convention as EX_SETWRT)
     rts

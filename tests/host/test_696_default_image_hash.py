@@ -51,8 +51,8 @@ Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
   bytes at/above file 0x800 in both comparisons (FALLBACK/BOOT/VECTORS
   and banks 1-31 bitwise identical). No unexplained delta (STOP rule
   satisfied).
-- Diet generation $34 (Issue #62, this branch, base 00b497db): slot_34 EX_DMAMOD insertion (OVERRIDES +38B 0x26, FALLBACK -5B one stub removed, net +33B shift for later bodies; APITABLE JMP operands -5 early/+33 later, $34 entry stub->body; shifted-tail absolute-operand fixups +33 as enumerated; OVERRIDES start $E238 end $E7D5 size 0x59E, $E800 floor intact headroom 0x2B). Bindiff base-vs-branch confined to APITABLE fixups + FALLBACK stub removal + new body + shifted-tail fixups; no logic change elsewhere (STOP rule satisfied, see PR body).
-- observed value (this branch): bc71dff292591145bdfee9fd1505b3eff6566687fed8d93cad68daa33267a5c8
+- Diet generation $34 (Issue #62, this branch, base 00b497db): slot_34 EX_DMAMOD insertion (OVERRIDES +40B 0x28, FALLBACK -5B one stub removed, net +35B shift vs base, +2B Y-fix vs pre-fix for later bodies; APITABLE JMP operands -5 early/+33 later, $34 entry stub->body; shifted-tail absolute-operand fixups +33/+2 as enumerated; OVERRIDES start $E238 end $E7D7 size 0x5A0, $E800 floor intact headroom 0x29). Bindiff base-vs-branch confined to APITABLE fixups + FALLBACK stub removal + new body + shifted-tail fixups; no logic change elsewhere (STOP rule satisfied, see PR body).
+- observed value (Wave 5 Y-fix): 1dd42da26a7afc624c2e3f6086cbd2f8529c828bc30cd550bc9175bec39dd41c
   (rebuilt in the merged worktree with the pinned cc65 71746c8 toolchain,
   including fresh temporary directories; DEV ROM deterministic across
   three independent rebuilds, SHA 08652c9b...; independent rebuild
@@ -91,7 +91,7 @@ MODE = "debug"
 VARIANT = "main"
 
 EXPECTED_DEFAULT_SHA256 = (
-    "bc71dff292591145bdfee9fd1505b3eff6566687fed8d93cad68daa33267a5c8"
+    "1dd42da26a7afc624c2e3f6086cbd2f8529c828bc30cd550bc9175bec39dd41c"
 )
 
 REBASELINE_HINT = (
