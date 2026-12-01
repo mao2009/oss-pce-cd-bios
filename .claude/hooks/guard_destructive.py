@@ -1887,18 +1887,22 @@ def find_rule(args, ps, ctx, depth, fed=False):
                          fed if a in ("-exec", "-execdir") else False)
 
 
-# Commands on this list must not run another program, whatever their options. sort (--compress-program=PROG) and
-# rg (--pre=PROG) do run a named program, so they are NOT here; they are treated as possible wrappers (reviewer
-# CRITICAL on 714345c). Keep this list to commands whose options cannot name a program.
-NON_EXEC_COMMANDS = frozenset({
-    "echo", "printf", "grep", "egrep", "fgrep", "cat", "ls", "pwd", "cd", "head", "tail", "wc",
-    "uniq", "cut", "tr", "which", "type", "test", "true", "false", "diff", "file", "stat", "du", "df", "basename",
-    "dirname", "realpath", "date", "touch", "mkdir"})
+# X3a (Issue #639): the no-launch projection of LAUNCH_TABLE. Commands on this list must not run another
+# program, whatever their options. sort (--compress-program=PROG) and rg (--pre=PROG) do run a named program,
+# so they are NOT here; they stay OPTION (reviewer CRITICAL on 714345c). NONE and FIXED_HELPER come from the
+# table above (single source); cd/touch/mkdir are the non-launching builtins and write commands whose options
+# cannot name a program. Other CD aliases (chdir, pushd, ...) stay UNKNOWN_CHECKED (fail closed, no widening).
+NON_EXEC_COMMANDS = frozenset(
+    [name for name, cls in LAUNCH_CLASS.items() if cls in ("NONE", "FIXED_HELPER")]
+    + ["cd", "touch", "mkdir"])
 
 
 def _cmd_name(word):
-    n = posixpath.basename(word.replace("\\", "/")).lower()
-    return n[:-4] if n.endswith(".exe") else n
+    # X3a (Issue #639): one argv-position normalization for every command-position judgment
+    # (basename, lowercase, .exe strip, leading = and trailing dots/spaces). command_name() is the
+    # single implementation, shared with the PATH check and analyze_argv dispatch; path words
+    # (./cat, /bin/sh) judge by basename and the python-position rule applies on top.
+    return command_name(word)
 
 
 def _call_target(words, ps):
@@ -1944,13 +1948,14 @@ def _func_call_name(word, ps):
 
     Bash resolves the exact name (no basename, no .exe strip, case-sensitive);
     `f.exe` (cat) must not resolve to `f` (node). PowerShell folds case.
-    Executable-path normalization stays separate (command_name, _cmd_name)."""
+    Executable-path normalization stays separate (command_name)."""
     return word.lower() if ps else word
 
 
 def python_position_args(words):
     """The arguments of the python process this segment runs, or None if python does not run here.
 
+    X3a: the no-python short-circuit is NON_EXEC_COMMANDS, the no-launch projection of LAUNCH_TABLE.
     The command word is the first word after keywords and assignments. A known non-executing command (echo, grep,
     printf, ...) runs no python. Any other command may be a wrapper, known or not (nice, taskset -c 0, uv run,
     busybox, ...): then python is the first later word whose name is python, so no prefix hides it. Words come from
