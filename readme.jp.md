@@ -20,7 +20,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-365b94.svg)](LICENSE)
 
 ![Experimental](https://img.shields.io/badge/status-EXPERIMENTAL-805ad5.svg)
-![DEV services](https://img.shields.io/badge/DEV%20routines-18%2F81-17a2b8.svg)
+![DEV services](https://img.shields.io/badge/DEV%20routines-19%2F81-17a2b8.svg)
 ![Reference ABI](https://img.shields.io/badge/verified%20ABI-0%2F81-e55364.svg)
 ![Release](https://img.shields.io/badge/release-BLOCKED-c0392b.svg)
 ![G5](https://img.shields.io/badge/G5__OBSERVED-false-6b7280.svg)
@@ -43,13 +43,13 @@
 | できていること | まだできないこと |
 | :-- | :-- |
 | 再現可能なDEV ROMと固定版Geargrafxの検証 | 互換System Card BIOSとしての配布 |
-| 開発用ルーチン **18 / 81**、残り **63スタブ** | 正式ABI検証 **0 / 81** |
+| 開発用ルーチン **19 / 81**、残り **62スタブ** | 正式ABI検証 **0 / 81** |
 | 合成CDでのPUBLIC IPLと実験的CDサービスの結合検証 | 市販タイトル画面到達（**G5_OBSERVED=false**） |
 | 商用CDの最初の停止APIの特定（読取り専用） | 実験コードを真正APIと認定すること |
 
 <sub>数値・図は **2026-11-18 / main `fa694281`** のスナップショット。CIバッジだけはGitHub Actionsの現在の結果です。過去の基点は `f90c16b`（2026-10-22）。</sub>
 
-DEV実装数: **18/81**、未実装スタブ: **63/81**、Owner承認済み **DEV_CALLABLE: 0**、真正 **ABI VERIFIED: 0/81**、参照 **JSR permitted: 0/81**。これらは別々の評価軸です。詳細は [実装状況](docs/status.md) を参照。
+DEV実装数: **19/81**、未実装スタブ: **62/81**、Owner承認済み **DEV_CALLABLE: 0**、真正 **ABI VERIFIED: 0/81**、参照 **JSR permitted: 0/81**。これらは別々の評価軸です。詳細は [実装状況](docs/status.md) を参照。
 
 ## 商用CDの観測
 

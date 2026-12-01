@@ -42,7 +42,7 @@
       "url": "https://github.com/mao2009/oss-pce-cd-bios",
       "codeRepository": "https://github.com/mao2009/oss-pce-cd-bios",
       "license": "https://github.com/mao2009/oss-pce-cd-bios/blob/main/LICENSE",
-      "description": "Development-only open-source replacement for the PC Engine / TurboGrafx-CD Super System Card 3.0 BIOS. Eighteen DEV-only implemented slots in this revision (EX_GETVER, EX_JOYSNS, EX_JOYREP, EX_SCRSIZ, EX_BGON, EX_SETWRT, EX_BINBCD, EX_BCDBIN, EX_RND, MA_MUL8U, MA_MUL8S, MA_MUL16U, MA_DIV16S, MA_DIV16U, MA_SQRT, MA_SIN, MA_COS, MA_MUL16S; none approved or ABI-verified). 63 nonreturning stub slots in this revision. On main 5a8dc5a, 14 DEV-only slots and 67 nonreturning stubs (no EX_BGON); full ABI and commercial compatibility unverified.",      "programmingLanguage": "Assembly",
+      "description": "Development-only open-source replacement for the PC Engine / TurboGrafx-CD Super System Card 3.0 BIOS. Nineteen DEV-only implemented slots in this revision (EX_GETVER, EX_JOYSNS, EX_JOYREP, EX_SCRSIZ, EX_BGON, EX_DMAMOD, EX_SETWRT, EX_BINBCD, EX_BCDBIN, EX_RND, MA_MUL8U, MA_MUL8S, MA_MUL16U, MA_DIV16S, MA_DIV16U, MA_SQRT, MA_SIN, MA_COS, MA_MUL16S; none approved or ABI-verified). 62 nonreturning stub slots in this revision. On main 5a8dc5a, 14 DEV-only slots and 67 nonreturning stubs (no EX_BGON); full ABI and commercial compatibility unverified.",      "programmingLanguage": "Assembly",
       "keywords": [
         "PC Engine",
         "TurboGrafx-CD",
@@ -124,7 +124,7 @@
               <div><b>0x1E</b> EX_GETVER → X=3 / Y=0</div>
               <div><b>0x43</b> MA_DIV16U / DEV only</div>
               <div><b>CORE</b> Geargrafx / cold + warm</div>
-              <div><b>63</b> remaining stub slots in this revision.</div><div>Historical main 5a8dc5a: 67 remaining stub slots</div><div>Historical main 2954e90: 68 remaining stub slots</div>
+              <div><b>62</b> remaining stub slots in this revision.</div><div>Historical main 5a8dc5a: 67 remaining stub slots</div><div>Historical main 2954e90: 68 remaining stub slots</div>
             </div>
             <div class="terminal-foot"><span>ABI: UNVERIFIED</span><strong>RELEASE: BLOCKED</strong></div>
           </div>
@@ -158,7 +158,7 @@
         </div>
         <div class="stats" aria-label="プロジェクトの実績">
           <div class="stat"><div class="stat-value"><span>19</span> / 81</div><div class="stat-label">この版のDEV実装済みスロット数。過去のmain 5a8dc5aでは14。過去のmain 2954e90では13。承認なし・ABI未検証</div></div>
-          <div class="stat"><div class="stat-value">63</div><div class="stat-label">この版の未実装スタブ数。過去のmain 5a8dc5aでは67スロット。過去のmain 2954e90では68スロット</div></div>
+          <div class="stat"><div class="stat-value">62</div><div class="stat-label">この版の未実装スタブ数。過去のmain 5a8dc5aでは67スロット。過去のmain 2954e90では68スロット</div></div>
           <div class="stat"><div class="stat-value">0</div><div class="stat-label">BIOS経由で起動を検証できたCDプログラム数（この時点）</div></div>
         </div>
         <div class="milestones" aria-label="検証段階ごとのロードマップ">

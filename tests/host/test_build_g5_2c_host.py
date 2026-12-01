@@ -168,7 +168,7 @@ class BuildIrqon2cHostTests(unittest.TestCase):
 # BIT/BVC site 0x676, rewrite, -8 shifted tail; tail run 0x73B-0x7BC
 # pure -8 shift); zero diffs at/above file 0x800 both ways
 # (FALLBACK/BOOT/VECTORS + banks 1-31 identical). No unexplained delta.
-            pinned = "76ff70b0f0b447398bee5c03bc918cbdb9705a4d30372f1203a549a12c38c647"
+            pinned = "a69295f8f6eaf4fad17e019c88ef59e79eb8003d1844eee1f0b8261e3206c8d0"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from pinned baseline")
 
