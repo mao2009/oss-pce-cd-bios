@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Issue #400: ADPCM DMA-from-CD guest on the pinned real core (DEVELOPMENT ONLY, synthetic CD).
+"""Issue #400 / #299: ADPCM DMA-from-CD guest on the pinned real core (DEVELOPMENT ONLY, synthetic CD).
 
 src/ad_trans_dma_probe.s is a project-owned HuC6280 guest. It runs one READ(6) over the SCSI
 registers and lets the ADPCM DMA ($180B) move the 2048 DATA-IN bytes of LBA 5 into ADPCM RAM at $0100.
 Positive: all bytes match the synthetic sector, nothing else in ADPCM RAM changes.
-Negative: the same ROM with cd_dma_enable=0 never arms the DMA; the data phase cannot drain (code 11)
-and ADPCM RAM stays zero. The SAME judge accepts the positive and refuses every mutated observation,
+Negative (dma-not-armed): the same ROM with cd_dma_enable=0 never arms the DMA; the data phase cannot
+drain (code 11) and ADPCM RAM stays zero.
+Negative (invalid-dest, Issue #299): the same ROM with cd_dest=$F900 ($F900+2048 overflows the 64KiB
+window) is refused by the guest with code 13 before the DMA is armed, and ADPCM RAM stays zero.
+The SAME judge accepts the positive and refuses every mutated observation,
 and each refusal must come from the check id the mutation declares (see MUTATIONS).
 Not BIOS, not AD_TRANS ($11), not a System Card compatibility claim; release_eligible=false.
 
@@ -41,15 +44,19 @@ from make_cd_image import BIN_NAME, build_image, sector_payload  # noqa: E402
 BANK_BASE, BANK_BYTES, IMAGE_BYTES = 0xE000, 0x2000, 256 * 1024
 LBA, SECTOR = 5, 2048
 DEST = 0x0100
+DEST_INVALID = 0xF900  # DEST_INVALID+SECTOR overflows the 64KiB ADPCM window (Issue #299)
 MAX_STEPS = 30_000_000
 ERR_DMA_NOT_DRAINED = 11
+ERR_INVALID_DEST = 13  # guest-side refusal before the DMA is armed (stage 6)
 STAGE_DATA_WAIT = 7   # guest sets RES+1=7 right before waiting for the data phase to drain
+STAGE_PROGRAM = 6     # guest sets RES+1=6 while programming the ADPCM destination
 RES_STAGE_DONE = 9    # guest sets RES+1=9 on the success path
 RAM_SIZE = 0x10000
-JUDGE_NAME = "ad-trans-dma-judge-v3"
-SCHEMA = "ad-trans-dma-manifest-v2"
+JUDGE_NAME = "ad-trans-dma-judge-v4"
+SCHEMA = "ad-trans-dma-manifest-v3"
 DEFAULT_OUT = ROOT / "build" / "ad-trans-dma"
-CASES = (("pos-dma-sector", "pos.pce"), ("neg-dma-not-armed", "neg.pce"))
+CASES = (("pos-dma-sector", "pos.pce"), ("neg-dma-not-armed", "neg.pce"),
+         ("neg-invalid-dest", "neg-invalid-dest.pce"))
 PROBE_SOURCE = "geargrafx_ad_trans_dma_probe.cpp"
 PROBE_TARGET = "ad-trans-dma-probe"
 GUEST_SOURCE = "src/ad_trans_dma_probe.s"
@@ -77,7 +84,8 @@ def build_guest(directory: Path):
     symbols = {}
     for address, name in re.findall(r"^al ([0-9A-Fa-f]{6}) \.([A-Za-z_][A-Za-z_0-9]*)$", labels.read_text(), re.M):
         symbols[name] = int(address, 16)
-    needed = ("cd_entry", "cd_cdb", "cd_dma_enable", "cd_halt_ok", "cd_halt_fail", "cd_unexpected_interrupt")
+    needed = ("cd_entry", "cd_cdb", "cd_dma_enable", "cd_dest_lo", "cd_dest_hi",
+              "cd_halt_ok", "cd_halt_fail", "cd_unexpected_interrupt")
     if any(name not in symbols for name in needed) or symbols["cd_entry"] != 0xF000:
         raise ValueError("guest symbols or placement mismatch")
     (directory / "trace-labels.txt").write_text(
@@ -96,6 +104,27 @@ def with_dma_enable(rom: bytes, symbols: dict, value: int) -> bytes:
     patched = bytearray(rom)
     patched[dma_enable_offset(symbols)] = value
     return bytes(patched)
+
+
+def dest_offset(symbols: dict) -> int:
+    """File offset of the cd_dest_lo input byte inside the 256 KiB ROM image (hi follows lo)."""
+    return symbols["cd_dest_lo"] - BANK_BASE
+
+
+def with_dest(rom: bytes, symbols: dict, dest: int) -> bytes:
+    """Test input: patch only the cd_dest_lo/hi bytes (the invalid-dest negative, Issue #299)."""
+    if not 0 <= dest <= 0xFFFF:
+        raise ValueError("dest is not a 16-bit ADPCM address")
+    patched = bytearray(rom)
+    patched[dest_offset(symbols)] = dest & 0xFF
+    patched[dest_offset(symbols) + 1] = (dest >> 8) & 0xFF
+    return bytes(patched)
+
+
+def read_dest(rom: bytes, symbols: dict) -> int:
+    """The cd_dest_lo/hi input bytes as one little-endian ADPCM address."""
+    offset = dest_offset(symbols)
+    return rom[offset] | (rom[offset + 1] << 8)
 
 
 def run_probe(probe: Path, rom: Path, cue: Path, labels: Path) -> bytes:
@@ -174,6 +203,23 @@ def judge(case: str, obs: dict) -> str:
                  f"{case}: write latch not at the programmed address")
         _require(adpcm["dma"] == 0, "neg.adpcm_dma_off", f"{case}: DMA still armed")
         return "NEG_DMA_NOT_ARMED_NO_TRANSFER"
+    if case == "neg-invalid-dest":
+        _require(obs["reason"] == "cd_halt_fail" and obs["halt_confirmed"], "neg-invalid-dest.halt_fail",
+                 f"{case}: guest did not reach cd_halt_fail ({obs['reason']})")
+        _require(result[0] == ERR_INVALID_DEST, "neg-invalid-dest.result_res",
+                 f"{case}: expected INVALID_DEST, got code {result[0]}")
+        _require(result[1] == STAGE_PROGRAM, "neg-invalid-dest.result_stage",
+                 f"{case}: expected stage {STAGE_PROGRAM}, got {result[1]}")
+        _require(result[7] == 1, "neg-invalid-dest.dma_flag_armed",
+                 f"{case}: guest did not record cd_dma_enable=1 (arm requested, dest refused)")
+        _require(ram == bytes(RAM_SIZE), "neg-invalid-dest.ram_zero",
+                 f"{case}: ADPCM RAM changed although the invalid dest was refused")
+        _require(obs["ram_post_nonzero"] == 0, "neg-invalid-dest.ram_post_field",
+                 f"{case}: ram_post_nonzero is not 0")
+        _require(adpcm["write_address"] == 0, "neg-invalid-dest.adpcm_write_address",
+                 f"{case}: write latch moved although no address was programmed")
+        _require(adpcm["dma"] == 0, "neg-invalid-dest.adpcm_dma_off", f"{case}: DMA still armed")
+        return "NEG_INVALID_DEST_NO_TRANSFER"
     raise ValueError(f"unknown case {case}")
 
 
@@ -197,6 +243,18 @@ def _fake_neg_ram(obs):
     ram[DEST:DEST + SECTOR] = sector_payload(LBA)
     obs["ram_hex"] = ram.hex()
     obs["ram_post_nonzero"] = SECTOR
+
+
+def _fake_invalid_dest_ram_wrap(obs):
+    """Forge the wrapped write a 16-bit DMA pointer would have produced (tail + wrapped head).
+    The refused guest never programs an address, so any such byte must fail the ram_zero check."""
+    image = sector_payload(LBA)
+    head = RAM_SIZE - DEST_INVALID  # bytes that fit before the 64KiB edge
+    ram = bytearray(RAM_SIZE)
+    ram[DEST_INVALID:] = image[:head]
+    ram[:SECTOR - head] = image[head:]
+    obs["ram_hex"] = ram.hex()
+    obs["ram_post_nonzero"] = sum(1 for byte in ram if byte)
 
 
 def _set_result(index, value):
@@ -230,6 +288,12 @@ MUTATIONS = (
     ("neg-adpcm-dma-forged", "neg-dma-not-armed", _set_adpcm("dma", 1), "neg.adpcm_dma_off"),
     ("neg-adpcm-write-address-forged", "neg-dma-not-armed", _set_adpcm("write_address", DEST + SECTOR),
      "neg.adpcm_write_address"),
+    ("neg-invalid-dest-result-hex-res-forged-ok", "neg-invalid-dest", _set_result(0, 0),
+     "neg-invalid-dest.result_res"),
+    ("neg-invalid-dest-result-hex-stage-forged", "neg-invalid-dest", _set_result(1, RES_STAGE_DONE),
+     "neg-invalid-dest.result_stage"),
+    ("neg-invalid-dest-ram-wrap-faked", "neg-invalid-dest", _fake_invalid_dest_ram_wrap,
+     "neg-invalid-dest.ram_zero"),
 )
 
 
@@ -272,15 +336,26 @@ def run(out: Path, argv: list) -> int:
     raw_dir.mkdir(parents=True, exist_ok=True)
     rom_dir.mkdir(parents=True, exist_ok=True)
     rom_pos, symbols, cc65_version = build_guest(out / "guest")
+    if symbols["cd_dest_hi"] != symbols["cd_dest_lo"] + 1:
+        raise ValueError("cd_dest_lo/hi are not adjacent patchable bytes")
     rom_neg = with_dma_enable(rom_pos, symbols, 0)
-    if sum(a != b for a, b in zip(rom_pos, rom_neg)) != 1 or rom_pos[dma_enable_offset(symbols)] != 1:
-        raise ValueError("positive ROM must have cd_dma_enable=1 and the negative ROM must differ in exactly that byte")
+    rom_inv = with_dest(rom_pos, symbols, DEST_INVALID)
+    dma_off, dest_off = dma_enable_offset(symbols), dest_offset(symbols)
+    if rom_pos[dma_off] != 1 or read_dest(rom_pos, symbols) != DEST:
+        raise ValueError("positive ROM must have cd_dma_enable=1 and cd_dest=$0100")
+    if sum(a != b for a, b in zip(rom_pos, rom_neg)) != 1 or rom_neg[dma_off] != 0:
+        raise ValueError("dma-not-armed ROM must differ from the positive ROM in exactly the cd_dma_enable byte")
+    if (not [i for i, (a, b) in enumerate(zip(rom_pos, rom_inv)) if a != b]
+            or any(i not in (dest_off, dest_off + 1)
+                   for i, (a, b) in enumerate(zip(rom_pos, rom_inv)) if a != b)
+            or read_dest(rom_inv, symbols) != DEST_INVALID):
+        raise ValueError("invalid-dest ROM must differ from the positive ROM only in the cd_dest bytes")
     disc = build_image(out / "disc", sectors=16)
     cue = out / "disc" / "oss-pce-cd-test.cue"
     (out / "probe").mkdir(parents=True, exist_ok=True)
     probe = compile_probe(out / "probe", source_name=PROBE_SOURCE, target_name=PROBE_TARGET)
     labels = out / "guest" / "trace-labels.txt"
-    roms = {"pos-dma-sector": rom_pos, "neg-dma-not-armed": rom_neg}
+    roms = {"pos-dma-sector": rom_pos, "neg-dma-not-armed": rom_neg, "neg-invalid-dest": rom_inv}
     for case, rom_name in CASES:
         (rom_dir / rom_name).write_bytes(roms[case])
     cases, base = {}, {}
@@ -311,6 +386,8 @@ def run(out: Path, argv: list) -> int:
         "disc_bin_sha256": disc["bin_sha256"],
         "cd_dma_enable_address": dma_enable_offset(symbols) + BANK_BASE,
         "cd_dma_enable_patch": {"symbol": "cd_dma_enable", "pos": 1, "neg": 0},
+        "cd_dest_address": dest_offset(symbols) + BANK_BASE,
+        "cd_dest_patch": {"symbol": "cd_dest_lo", "pos": DEST, "neg-invalid-dest": DEST_INVALID},
         "max_steps": MAX_STEPS,
         "command": "python3 tests/integration/geargrafx_ad_trans_dma.py " + " ".join(argv),
         "verify_command": "python3 tests/integration/geargrafx_ad_trans_dma.py --out build/ad-trans-dma --verify",
@@ -332,9 +409,10 @@ def run(out: Path, argv: list) -> int:
     for name, check in mutation_checks.items():
         print(f"MUTATION {name} -> {check}")
     print(f"MANIFEST {out / 'manifest.json'} sha256={sha256_hex((out / 'manifest.json').read_bytes())}")
-    print("PASS issue-400 ADPCM DMA-from-CD guest (pinned core, synthetic CD, project-owned guest)")
+    print("PASS issue-400/299 ADPCM DMA-from-CD guest (pinned core, synthetic CD, project-owned guest)")
     print("  positive: 2048 bytes of LBA 5 land at ADPCM RAM $0100 byte-for-byte; all other RAM zero")
     print("  negative: DMA not armed -> DMA_NOT_DRAINED at stage 7, ADPCM RAM zero; "
+          "invalid dest $F900 refused with code 13 at stage 6, ADPCM RAM zero; "
           f"{len(MUTATIONS)} forgeries refused by their declared checks")
     print("LIMIT: device-layer observation of the pinned core only; not AD_TRANS ($11), not BIOS; release_eligible=false.")
     return 0
@@ -365,12 +443,13 @@ def verify(out: Path) -> int:
     _expect("max_steps", manifest["max_steps"], MAX_STEPS)
     _expect("disc_recipe", manifest["disc_recipe"], DISC_RECIPE)
     # Rebuild from source with the same recipe as run(): guest ROMs (cc65), probe binary (compile_probe).
-    # The cd_dma_enable address is re-derived from the rebuilt guest.lbl, not read from the manifest.
+    # The cd_dma_enable/cd_dest addresses are re-derived from the rebuilt guest.lbl, not read from the manifest.
     with tempfile.TemporaryDirectory() as scratch:
         scratch = Path(scratch)
         rebuilt_pos, rebuilt_symbols, cc65_version = build_guest(scratch / "guest")
         rebuilt_roms = {"pos-dma-sector": rebuilt_pos,
-                        "neg-dma-not-armed": with_dma_enable(rebuilt_pos, rebuilt_symbols, 0)}
+                        "neg-dma-not-armed": with_dma_enable(rebuilt_pos, rebuilt_symbols, 0),
+                        "neg-invalid-dest": with_dest(rebuilt_pos, rebuilt_symbols, DEST_INVALID)}
         (scratch / "probe").mkdir()
         rebuilt_probe_sha = sha256_hex(compile_probe(scratch / "probe", source_name=PROBE_SOURCE,
                                                      target_name=PROBE_TARGET).read_bytes())
@@ -378,7 +457,10 @@ def verify(out: Path) -> int:
     _expect("probe_binary_sha256 (rebuilt)", manifest["probe_binary_sha256"], rebuilt_probe_sha)
     _expect("cd_dma_enable_address (rebuilt guest.lbl)", manifest["cd_dma_enable_address"],
             rebuilt_symbols["cd_dma_enable"])
+    _expect("cd_dest_address (rebuilt guest.lbl)", manifest["cd_dest_address"],
+            rebuilt_symbols["cd_dest_lo"])
     offset = dma_enable_offset(rebuilt_symbols)
+    dest_off = dest_offset(rebuilt_symbols)
     # Disc: regenerate the image from the recipe in a scratch directory and compare with the on-disk BIN.
     with tempfile.TemporaryDirectory() as scratch:
         regenerated = build_image(Path(scratch), sectors=16)["bin_sha256"]
@@ -386,10 +468,15 @@ def verify(out: Path) -> int:
     _expect("disc_bin_sha256 (on disk)", manifest["disc_bin_sha256"],
             sha256_hex((out / "disc" / BIN_NAME).read_bytes()))
     # cd_dma_enable: the recorded input byte must be 1 in the positive ROM and 0 in the negative ROM,
-    # and it must be the only byte that differs between them.
+    # and it must be the only byte that differs between them. cd_dest: the recorded input must be $0100
+    # in the positive and dma-not-armed ROMs and $F900 in the invalid-dest ROM, and the only difference
+    # between the positive and invalid-dest ROMs.
     patch = manifest["cd_dma_enable_patch"]
     if patch != {"symbol": "cd_dma_enable", "pos": 1, "neg": 0}:
         raise ValueError("cd_dma_enable_patch differs from the driver's recorded input")
+    dest_patch = manifest["cd_dest_patch"]
+    if dest_patch != {"symbol": "cd_dest_lo", "pos": DEST, "neg-invalid-dest": DEST_INVALID}:
+        raise ValueError("cd_dest_patch differs from the driver's recorded input")
     base, roms = {}, {}
     for case, rom_name in CASES:
         entry = manifest["cases"][case]
@@ -403,13 +490,22 @@ def verify(out: Path) -> int:
                 != entry["json_line_sha256"]:
             raise ValueError(f"{case}: recomputed verdict or line hash differs from the manifest")
         base[case] = obs
-    pos_rom, neg_rom = roms["pos-dma-sector"], roms["neg-dma-not-armed"]
+    pos_rom, neg_rom, inv_rom = roms["pos-dma-sector"], roms["neg-dma-not-armed"], roms["neg-invalid-dest"]
     _expect("cd_dma_enable input (positive ROM)", patch["pos"], pos_rom[offset])
     _expect("cd_dma_enable input (negative ROM)", patch["neg"], neg_rom[offset])
+    _expect("cd_dma_enable input (invalid-dest ROM)", 1, inv_rom[offset])
     diffs = [i for i, (a, b) in enumerate(zip(pos_rom, neg_rom)) if a != b]
     if diffs != [offset]:
         raise ValueError(f"positive and negative ROMs must differ only at cd_dma_enable (offset {offset:#x}), "
                          f"found {diffs[:4]}")
+    _expect("cd_dest input (positive ROM)", dest_patch["pos"], read_dest(pos_rom, rebuilt_symbols))
+    _expect("cd_dest input (dma-not-armed ROM)", dest_patch["pos"], read_dest(neg_rom, rebuilt_symbols))
+    _expect("cd_dest input (invalid-dest ROM)", dest_patch["neg-invalid-dest"],
+            read_dest(inv_rom, rebuilt_symbols))
+    inv_diffs = [i for i, (a, b) in enumerate(zip(pos_rom, inv_rom)) if a != b]
+    if not inv_diffs or any(i not in (dest_off, dest_off + 1) for i in inv_diffs):
+        raise ValueError(f"positive and invalid-dest ROMs must differ only at cd_dest (offset {dest_off:#x}), "
+                         f"found {inv_diffs[:4]}")
     mutation_test(base)
     print(f"VERIFY PASS {out / 'manifest.json'}: driver, guest/probe sources, guest ROMs and probe binary rebuilt "
           f"and matched (cc65, cd_dma_enable from guest.lbl), disc, core pin, max_steps, disc_recipe, "
