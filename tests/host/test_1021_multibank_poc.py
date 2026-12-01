@@ -8,13 +8,21 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
-from environment import ROOT as R  # noqa
+from environment import ROOT as R, requires_cc65  # noqa
 
-TOOLS_DIR = os.environ.get("TOOLS_DIR", "/tmp/oss-pce-cd-bios-tools-1000")
-os.environ.setdefault("TOOLS_DIR", TOOLS_DIR)
+
+def _code(src):
+    return "\n".join(line.split(";")[0] for line in src.splitlines())
 
 
 class Test1021MultibankPoc(unittest.TestCase):
+    def test_import_does_not_mutate_environ(self):
+        before = dict(os.environ)
+        import importlib
+        import tests.host.test_1021_multibank_poc as mod  # noqa: F401
+        self.assertEqual(dict(os.environ), before)
+
+    @requires_cc65
     def test_normal_debug_build_unchanged_path(self):
         # default profile builds
         with tempfile.TemporaryDirectory() as td:
@@ -27,6 +35,7 @@ class Test1021MultibankPoc(unittest.TestCase):
             self.assertFalse(m["release_eligible"])
             self.assertEqual(m["mode"], "debug")
 
+    @requires_cc65
     def test_multibank_experimental_build(self):
         with tempfile.TemporaryDirectory() as td:
             out = Path(td) / "mb"
@@ -55,27 +64,92 @@ class Test1021MultibankPoc(unittest.TestCase):
 
 
     def test_dispatcher_does_not_clobber_20fe(self):
-        src = (ROOT / "src" / "trampoline" / "multibank_dispatcher.s").read_text(encoding="utf-8")
+        src = _code((ROOT / "src" / "trampoline" / "multibank_dispatcher.s").read_text(encoding="utf-8"))
         self.assertNotIn("$20FE", src)
 
-    def test_dispatcher_preserves_mpr6_via_y(self):
-        src = (ROOT / "src" / "trampoline" / "multibank_dispatcher.s").read_text(encoding="utf-8")
-        self.assertIn("tay", src)
-        self.assertIn("tya", src)
+    def test_dispatcher_preserves_mpr6_on_stack(self):
+        src = _code((ROOT / "src" / "trampoline" / "multibank_dispatcher.s").read_text(encoding="utf-8"))
+        self.assertIn("tma6", src)
+        self.assertIn("tam6", src)
+        # MPR6 travels on the stack; Y holds caller Y for the body, never MPR6.
+        self.assertNotIn("tay", src.split())
+        self.assertNotIn("tya", src.split())
 
     def test_dispatcher_stack_precondition_documented(self):
         src = (ROOT / "src" / "trampoline" / "multibank_dispatcher.s").read_text(encoding="utf-8")
-        self.assertIn("S >= $08", src)
+        self.assertIn("S >= $0C", src)
         doc = (ROOT / "docs" / "1021-multibank-poc.md").read_text(encoding="utf-8")
-        self.assertIn("S >= $08", doc)
+        self.assertIn("S >= $0C", doc)
         bank1 = (ROOT / "src" / "bank1" / "slot_3F_bank1.s").read_text(encoding="utf-8")
-        self.assertIn("S >= $08", bank1)
+        self.assertIn("S >= $0C", bank1)
 
     def test_20fe_before_after_equal_contract(self):
         # Static contract: dispatcher never references $20FE, so its value is
         # identical before and after a multibank call (no restore needed).
-        src = (ROOT / "src" / "trampoline" / "multibank_dispatcher.s").read_text(encoding="utf-8")
+        src = _code((ROOT / "src" / "trampoline" / "multibank_dispatcher.s").read_text(encoding="utf-8"))
         self.assertNotIn("20FE", src.replace("$", ""))
+
+    @requires_cc65
+    @requires_cc65
+    def test_no_t_consuming_instructions(self):
+        # T=1 is out of contract: neither dispatcher nor body may contain
+        # block-transfer instructions that consume the T flag. T=0 execution
+        # is proven by the real-core harness; IRQ/T reentrancy stays #1024.
+        from build_rom import parse_dbg, decode
+        from build_multibank_experimental import _dispatcher_spans
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "mb"
+            subprocess.run([sys.executable, str(ROOT / "tools" / "build_rom.py"),
+                            "--profile", "multibank-experimental",
+                            "--mode", "debug", "--output", str(out)],
+                           check=True, timeout=180, env={**os.environ})
+            bank0 = (out / "bank0.bin").read_bytes()
+            dbg = parse_dbg((out / "dev.dbg").read_text(encoding="utf-8"))
+            checked = 0
+            for address, size in _dispatcher_spans(dbg):
+                raw = bytes(bank0[address - 0xE000:address - 0xE000 + size])
+                length, mnemonic, _ = decode(raw, address)
+                self.assertNotIn(mnemonic, ("tia", "tdd", "tii", "tin", "tai"),
+                                 f"T-consuming ${address:04X}")
+                checked += 1
+            self.assertGreater(checked, 0)
+
+    @requires_cc65
+    def test_verify_rejects_mutations(self):
+        from build_multibank_experimental import verify_multibank
+        from build_rom import parse_dbg
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "mb"
+            subprocess.run([sys.executable, str(ROOT / "tools" / "build_rom.py"),
+                            "--profile", "multibank-experimental",
+                            "--mode", "debug", "--output", str(out)],
+                           check=True, timeout=180, env={**os.environ})
+            bank0 = (out / "bank0.bin").read_bytes()
+            bank1 = (out / "bank1.bin").read_bytes()
+            data = (out / "dev-multibank-experimental-not-compatible.pce").read_bytes()
+            dbg = parse_dbg((out / "dev.dbg").read_text(encoding="utf-8"))
+            b1dbg = parse_dbg((out / "bank1.dbg").read_text(encoding="utf-8"))
+            ov = {0x3F}
+            # Baseline accepts (imported set must cover linked overrides; use
+            # the full table-driven set from a fresh debug build manifest).
+            m = json.loads((out / "manifest.json").read_text())
+            full_ov = set(m["overridden_slots"])
+            verify_multibank(bank0, bank1, data, dbg, b1dbg, full_ov)
+            # Bad total size.
+            with self.assertRaises(ValueError):
+                verify_multibank(bank0, bank1, data[:-1], dbg, b1dbg, full_ov)
+            # Corrupted $E0BD table entry (low byte of JMP target).
+            bad = bytearray(bank0)
+            bad[3 * 0x3F + 1] ^= 0xFF
+            with self.assertRaises(ValueError):
+                verify_multibank(bytes(bad), bank1,
+                                bytes(bad) + bank1 + data[16384:],
+                                dbg, b1dbg, full_ov)
+            # Bank1 reduced to padding.
+            with self.assertRaises(ValueError):
+                verify_multibank(bank0, b"\xFF" * 8192,
+                                bank0 + b"\xFF" * 8192 + data[16384:],
+                                dbg, b1dbg, full_ov)
 
 if __name__ == "__main__":
     unittest.main()

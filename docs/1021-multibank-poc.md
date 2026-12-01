@@ -5,12 +5,24 @@ Default DEV ROM unchanged. release_eligible=false. API entry $E0BD unchanged.
 
 ## Stack precondition
 
-Dispatcher entry requires `S >= $08`: the slot body needs `S >= $05` and the
-dispatcher adds 3 bytes (`php` + `jsr $C000` return). Entries with `S = $05..$07`
-wrap the stack page and are unsupported. `S = $05` at entry is rejected/unsafe.
+Dispatcher entry requires `S >= $0C` (experimental-only). The dispatcher
+performs 5 stack saves (`php`/`pha`/`phx`/`phy`/`pha` for P/A/X/Y/MPR6) plus
+the `jsr $C000` return address (2 bytes) before the bank1 body runs, and the
+body itself requires `S >= $05` at its own entry. Hence body entry
+S = dispatcher entry - 7, so dispatcher entries with `S = $05..$0B` would wrap
+and are unsupported in this profile. The normal single-bank DEV ROM keeps its
+own `S >= $05` contract (body linked directly, no dispatcher overhead); the
+`$0C` requirement applies only to `multibank-experimental` calls through
+`$E0BD` and must be met before any dispatcher-based call is promoted.
 
-## $20FE preservation
+## MPR6 / register preservation (stack-only)
 
-The dispatcher saves/restores MPR6 in `Y` (bank1 body preserves `Y`); it never
-writes `$20FE`, so the CD-read input cell (`IN_DL`/`IN_BASE_HI`/`CBLK_LO`)
-is unchanged across the call.
+The dispatcher saves caller `A` (multiplicand), `X` (multiplier), `Y`, `P`, and
+`MPR6` on the stack page only; it never uses `$20FE` or any fixed RAM cell, so
+the CD-read input cell (`IN_DL`/`IN_BASE_HI`/`CBLK_LO`) is unchanged across the
+call. Body inputs are restored from stack slots via `TSX`-indexed loads before
+`jsr $C000`; after return the results (`A`=low, `X`=high) are held on the stack
+while `MPR6` is restored, then popped back. `Y`/`P` follow the existing body
+contract (body `PHY`/`PHP` ... `PLY`/`PLP`). Interrupts are masked (`SEI`) only
+across the MPR6 switch window and the caller flags (incl. `I`) are restored by
+the final `PLP`.
