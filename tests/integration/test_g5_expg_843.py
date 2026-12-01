@@ -93,10 +93,14 @@ CR_TAIL = bytes((
 # slot_43.o 0xB8 (C) + slot_44.o 0x80 (D) + slot_3C.o 0x20 /
 # slot_3D.o 0x25 / slot_3F.o 0x2A (H) + slot_45.o 0xB5 (G-sin) +
 # slot_41.o 0x4D / slot_3E.o 0x32 / slot_4F.o 0x8A (G-extra).
-# OVERRIDES start $E23D, end $E7B4, size 0x578 (1400B, measured).
+# OVERRIDES start $E238, end $E7EB, size 0x5B4 (1460B, measured).
+# Issue #81 (agent/81-matni-dev, MA_ATNI slot $47 LIMITED 60B at
+# $E726-$E761): ExpG image base-vs-branch 1494B in 147 ranges, all
+# within file 0x0000-0x07EB (embedded DEV bank0: $47 table retarget,
+# -5 operand fixups, 60 new bytes); zero at/above 0x0800.
 # Rebuilt in the merged worktree with pinned cc65 71746c8;
 # independent rebuild cross-checked against the test-reported actual.
-EXPG_IMAGE_SHA256 = "ad0e93fcd820134e9a9947957361ef83b9a049cea9d11408d5daf30b07edf7e1"
+EXPG_IMAGE_SHA256 = "0e8fcb7a2bd50a6acec2c9aab90c67fb7f466911804ff9ffb8c3cfd90528f4df"
 
 # Payload CODE ($3000): seeds the $2502/$2503 shadow, snapshots the $20F3 /
 # $20F7 mirrors pre-chain, calls the 8 ExpG slots through the real table
