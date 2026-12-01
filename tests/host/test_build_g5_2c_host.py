@@ -152,8 +152,23 @@ class BuildIrqon2cHostTests(unittest.TestCase):
             data = rom.read_bytes()
             self.assertEqual(len(data), 262144)
             self.assertNotIn("ex_irqon_entry", syms)
-            # Quad-diet re-pin (this merge of ORIG_HEAD d15a67c + MERGE_HEAD 53fd920 [origin/main 61e6c50 + docs-only #976]: C+D shared (-39B slot_42/43 + -4B slot_44), plus H (-18B slot_3C/3D/3F, main-only) plus G (-4B slot_41/3E, branch-only). Rebuilt in the merged worktree with pinned cc65 71746c8 (deterministic; independent rebuild cross-checked). Module evidence (dev.map Modules list): slot_42.o 0x122 / slot_43.o 0xB8 + slot_44.o 0x80 + slot_3C.o 0x20 / slot_3D.o 0x25 / slot_3F.o 0x2A + slot_41.o 0x4D / slot_3E.o 0x32 / slot_4F.o 0x8A; OVERRIDES $E23D-$E7BC (0x580 = base 0x5C1 - 65). Byte-diff merged-vs-HEAD 1170 bytes in file 0xB8-0x7CE (H sites + link shift); merged-vs-MAIN 1118 bytes in file 0xBE-0x7C0 (G sites + link shift); BOOT/VECTORS/banks 1-31 identical. Pin matches neither parent.
-            pinned = "380114ee620756333e34be2860c6bc2e66a74b35891b02566b891f5a520e96fb"
+# combined-diet re-pin (this merge of agent/w13-g-arith-diet 9816516c
+# + origin/main 51cd80a2): diets C (-39B $42/$43 tail share) + D (-4B
+# slot_44 fold) + H (-18B slot_3C/3D/3F) + G-sin (-8B slot_45 MA_SIN
+# arith diet) + G-extra (-4B slot_41/3E) all present; OVERRIDES start
+# $E23D end $E7B4 size 0x578 (1400B = base 0x5C1 - 73); $E800 floor
+# intact (headroom 0x4B). Rebuilt in the merged worktree with pinned
+# cc65 71746c8; deterministic (DEV ROM SHA 08652c9b... across three
+# independent rebuilds); cross-checked vs test-reported actuals.
+# Byte-diff (DEV ROM file offsets, ref builds from `git archive` of
+# both parents in /tmp): vs HEAD 9816516c 1112B in file 0xBE-0x7B8 =
+# G-extra diet only (tail run 0x73B-0x7B8 pure -4 shift); vs MAIN
+# 51cd80a2 328B in file 0xD3-0x7BC = G-sin diet only (3 -8 fixups:
+# APITABLE 0xD3 slot $46 + 0xEE slot $4F + slot_41 JMP operand 0x411,
+# BIT/BVC site 0x676, rewrite, -8 shifted tail; tail run 0x73B-0x7BC
+# pure -8 shift); zero diffs at/above file 0x800 both ways
+# (FALLBACK/BOOT/VECTORS + banks 1-31 identical). No unexplained delta.
+            pinned = "76ff70b0f0b447398bee5c03bc918cbdb9705a4d30372f1203a549a12c38c647"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from pinned baseline")
 

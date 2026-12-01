@@ -21,54 +21,54 @@ B1_BODY = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28, 0x60))
 # produce byte-identical full ROMs for all 16 overlapping configs; the
 # current tree keeps the same vector. Full evidence (16 SHA pairs, diff
 # map, method) is recorded in PR #891; these pins keep the runnable
-# continuity guard. Quad-diet baseline (C+D+H+G all present in this tree;
-# DEV ROM OVERRIDES $E23D-$E7BC 0x580 = base 0x5C1 - 65: slot_42/43 tail-share
-# -39B, slot_44 fold -4B, slot_3C/3D fall-through -6B, slot_3F dead-A RMW -12B,
-# slot_41 tail-share -2B, slot_3E INC -2B): rebuilt in the merged worktree
-# with pinned cc65 71746c8; independent rebuild cross-checked against
-# test-reported actuals.
-# Full-ROM SHA pins below are drift detectors for the
+# continuity guard. Combined-diet re-pin (this merge of
+# agent/w13-g-arith-diet 9816516c + origin/main 51cd80a2: diets C -39B
+# $42/$43 tail share + D -4B slot_44 fold + H -18B slot_3C/3D/3F +
+# G-sin -8B slot_45 MA_SIN arith diet + G-extra -4B slot_41/3E;
+# OVERRIDES start $E23D end $E7B4 size 0x578/1400B, headroom 0x4B below
+# $E800): rebuilt in the merged worktree with pinned cc65 71746c8;
+# deterministic (DEV ROM SHA 08652c9b... across rebuilds); cross-checked
+# vs test-reported actuals. Byte-diff (DEV ROM file offsets): vs HEAD
+# 9816516c 1112B in file 0xBE-0x7B8 = G-extra only; vs MAIN 51cd80a2
+# 328B in file 0xD3-0x7BC = G-sin only; zero diffs at/above file 0x800.
+# Full-ROM SHA
+# pins below are drift detectors for the
 # overlapping 16: intentional builder changes need Owner-approved pin
-# updates, never silent expectation edits. Quad-diet re-pin (this merge of
-# ORIG_HEAD d15a67c + MERGE_HEAD 53fd920 [origin/main 61e6c50 + docs-only
-# #976]: C+D shared (-39B slot_42/43 + -4B slot_44) + H (-18B slot_3C/3D/3F)
-# + G (-4B slot_41/3E); OVERRIDES $E23D-$E7BC (0x580). Rebuilt in the merged
-# worktree with pinned cc65 71746c8; byte-diff merged-vs-HEAD 1170 bytes in
-# file 0xB8-0x7CE (H sites), merged-vs-MAIN 1118 bytes in 0xBE-0x7C0 (G sites).
+# updates, never silent expectation edits.
 PAIR1_STUB35_VECTOR = (0x4C, 0xF0, 0xE1)
 PINNED_OVERLAPPING_16_STUB = {
     "stub-stub-stub-stub":
-        "380114ee620756333e34be2860c6bc2e66a74b35891b02566b891f5a520e96fb",
+        "76ff70b0f0b447398bee5c03bc918cbdb9705a4d30372f1203a549a12c38c647",
     "stub-stub-stub-experimental":
-        "90b5a8cac30713c163c67bc2d3de9021f4a895a62bc61f8138fc249965628e7d",
+        "70b56c3f6c642f27f83f68f8a3719ce6a1d1ef12c41a7f6cb73f520179b9a5e2",
     "stub-stub-experimental-stub":
-        "cf0f8503b3d05c5af56f6af0df517bcdda4a48f2ecbeb94df29cdc04468f023a",
+        "614f018a25376da7e493da7b768b8087165f05090df817ddc5c767e50d881187",
     "stub-stub-experimental-experimental":
-        "7c5034cbcc59511144e671260ebc5f821736e953a47f664c15690d590c694bcd",
+        "c03f923e2a656278864ad5d43fe7bcdf0168955958853611b0c33fafbee98cb2",
     "stub-experimental-stub-stub":
-        "ffeeeba46f48ba501a73797cdf53e6f2ae085e394a23979de9dd8a3c3c708dc8",
+        "cd3bd9421718149aeea22da00e57520cd38623941ca27ae844a17cd60f1d28f0",
     "stub-experimental-stub-experimental":
-        "a3bc6adf041e1525200231f4eb7070a6580b500181af0dc8f825586b19e93037",
+        "8f1899c245f49d0c2e8776c0cefe0cba142795bf1e967e936b19b1784ecfa868",
     "stub-experimental-experimental-stub":
-        "088438fa19d7be7bec289bb586f18b73fde4f8980f4341699deb0c1386cc3abc",
+        "ec9089d0382ae9d3db77ea7e70dda8eab243bb979382bcb993b33da7f98b8406",
     "stub-experimental-experimental-experimental":
-        "9d508639c86ab6d0faa633473859c9a71122bbb0f79a0bf9614d731774c9d935",
+        "788dfe11c8562db408f585dc947d6a84175e5ddde4d3e0c7b869902391206114",
     "experimental-stub-stub-stub":
-        "eec5004cdea34cbb7db47d1a702edf46ee3d063e64529ee68bc99a9402eb91c6",
+        "48e16cbca28d00c3016c3301ab8928e7fff6814ccc89d60c7a9f76fe243d86c3",
     "experimental-stub-stub-experimental":
-        "80166fda4bfc6f92b061d5574faed1ee1dd393c8a2bd9d9c2933fc758d55e529",
+        "052a2950dc767039c5d18c7408d2c3ac2779b74a6a0ffb5ff6576454c82588e1",
     "experimental-stub-experimental-stub":
-        "1228a507dc9aa3fa33a9e4e4e2241fda52892a0936fd2de1a6caf683ec564c1e",
+        "3c331ddd2813c1334bc8a450b43ec0fa16d57c504a4537d5206babcefb610e52",
     "experimental-stub-experimental-experimental":
-        "776504d4b7f1559a22d7ff57b5a00a3804ef297a3fc4495935f6634faf010db2",
+        "7138d96aa98723be7abc36707102a7cb92064ea465badedadce605d1422d3dee",
     "experimental-experimental-stub-stub":
-        "18cf71dac57bc231ca37422a479f1de529ff121e3ba8804ef74d982e6f289661",
+        "0d374249d3b2d4f2051051948574c9d39297906f85d3c370645206ba395ece69",
     "experimental-experimental-stub-experimental":
-        "915ac116feec239a04901b416d48ed790e9d2753056ecc5155808b9180aad3a6",
+        "dbc5afbd5c9ea7bed435041ef442b7fed385e7887207258b78fe77b5b453c2d8",
     "experimental-experimental-experimental-stub":
-        "806c07b6646e107dc4f85427dcb895442c59f970f2ebc18553661817275e38cd",
+        "ebae13ff2fd12696ddb1519943e0800acd5eba500ba9373f019da902ca3811b8",
     "experimental-experimental-experimental-experimental":
-        "3c99613720d3dc46c074140acb14d1c7f7deaf67d7c128741819bb986daaa756",
+        "5f0b824f517d2b1198ece24e5db8c98ee97fa8d7c2b8eec811b4ab0976dcbd4a",
 }
 
 
@@ -168,7 +168,7 @@ class BuildSprdma35HostTests(unittest.TestCase):
             data = rom.read_bytes()
             self.assertEqual(len(data), 262144)
             self.assertNotIn("ex_sprdma_entry", syms)
-            pinned = "380114ee620756333e34be2860c6bc2e66a74b35891b02566b891f5a520e96fb"  # quad-diet re-pin (this merge); see PINNED_OVERLAPPING_16_STUB note
+            pinned = "76ff70b0f0b447398bee5c03bc918cbdb9705a4d30372f1203a549a12c38c647"  # combined-diet re-pin; see PINNED_OVERLAPPING_16_STUB note
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline")
 
@@ -540,9 +540,10 @@ class BuildSprdma35HostTests(unittest.TestCase):
         self.assertEqual(len(names), 32)
         self.assertEqual(len(shas), 32)
         self.assertEqual(default_sha,
-                         # Quad-diet re-pin (this merge). See
-                         # PINNED_OVERLAPPING_16_STUB note.
-                         "380114ee620756333e34be2860c6bc2e66a74b35891b02566b891f5a520e96fb",
+                         # combined-diet re-pin (C -39B + D -4B + G-sin
+                         # -8B + H -18B + G-extra -4B; see
+                         # PINNED_OVERLAPPING_16_STUB note).
+                         "76ff70b0f0b447398bee5c03bc918cbdb9705a4d30372f1203a549a12c38c647",
                          "all-stub default differs from pinned baseline")
 
 

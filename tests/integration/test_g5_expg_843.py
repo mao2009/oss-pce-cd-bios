@@ -77,22 +77,26 @@ CR_TAIL = bytes((
 
 # Full-ExpG image SHA256 pin (Issue #843 commonized build; any BOOT drift
 # changes this hash). Measured from the deterministic debug build.
-# Quad-diet re-pin (this merge of ORIG_HEAD d15a67c + MERGE_HEAD 53fd920
-# [origin/main 61e6c50 + docs-only #976]: DEV ROM OVERRIDES -65B total: C+D
-# shared (-39B slot_42/43 tail-share, -4B slot_44 fold) + H (-18B slot_3C/3D
-# fall-through -6B + slot_3F dead-A RMW -12B) + G (-4B slot_41 tail-share +
-# slot_3E INC): byte-diff evidence (merged vs each parent, pinned cc65
-# 71746c8, full 256 KiB ExpG image): vs HEAD d15a67c 1170 diff bytes in file
-# 0xB8-0x7CE (H sites + link shift); vs MAIN 53fd920 1118 diff bytes in file
-# 0xBE-0x7C0 (G sites + link shift); redirect windows, BOOT/VECTORS and the
-# remaining bytes bitwise identical. Rebuilt in the merged worktree with
-# pinned cc65 71746c8; independent rebuild cross-checked.
-# DEV-module evidence (dev.map Modules list): slot_42.o 0x122 == main,
-# slot_44.o 0x80 == main, slot_3C.o 0x20 / slot_3D.o 0x25 / slot_3F.o 0x2A
-# == H tip, slot_41.o 0x4D / slot_3E.o 0x32 / slot_4F.o 0x8A == G tip, all
-# other modules byte-identical across merged tree and both parents.
-# OVERRIDES start $E23D, end $E7BC, size 0x580 (1408, measured).
-EXPG_IMAGE_SHA256 = "25ac2f70a80024b73f6284c5736530022aa8ba2bdde5f9e99527afaf8c5ff9f8"
+# Quad diets plus G-sin (this merge of agent/w13-g-arith-diet 9816516c +
+# origin/main 51cd80a2: DEV ROM OVERRIDES -73B total: C+D shared (-39B
+# slot_42/43 tail-share, -4B slot_44 fold) + H (-18B slot_3C/3D
+# fall-through -6B + slot_3F dead-A RMW -12B) + G-sin (-8B slot_45
+# MA_SIN arith diet) + G-extra (-4B slot_41 tail-share + slot_3E INC):
+# byte-diff evidence (DEV ROM, pinned cc65 71746c8, file offsets, ref
+# builds from `git archive` of both parents in /tmp): merged vs HEAD
+# 9816516c 1112 diff bytes in file 0xBE-0x7B8 (G-extra sites + -4 link
+# shift; tail pure -4 shift); merged vs MAIN 51cd80a2 328 diff bytes in
+# file 0xD3-0x7BC (G-sin sites + -8 link shift; tail pure -8 shift);
+# ExpG-image redirect windows, BOOT/VECTORS and the remaining bytes
+# bitwise identical; zero diffs at/above file 0x800. No unexplained delta.
+# DEV-module evidence (dev.map Modules list): slot_42.o 0x122 /
+# slot_43.o 0xB8 (C) + slot_44.o 0x80 (D) + slot_3C.o 0x20 /
+# slot_3D.o 0x25 / slot_3F.o 0x2A (H) + slot_45.o 0xB5 (G-sin) +
+# slot_41.o 0x4D / slot_3E.o 0x32 / slot_4F.o 0x8A (G-extra).
+# OVERRIDES start $E23D, end $E7B4, size 0x578 (1400B, measured).
+# Rebuilt in the merged worktree with pinned cc65 71746c8;
+# independent rebuild cross-checked against the test-reported actual.
+EXPG_IMAGE_SHA256 = "ad0e93fcd820134e9a9947957361ef83b9a049cea9d11408d5daf30b07edf7e1"
 
 # Payload CODE ($3000): seeds the $2502/$2503 shadow, snapshots the $20F3 /
 # $20F7 mirrors pre-chain, calls the 8 ExpG slots through the real table
