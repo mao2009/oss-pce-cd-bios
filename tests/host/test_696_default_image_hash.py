@@ -56,6 +56,22 @@ Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
   including fresh temporary directories; DEV ROM deterministic across
   three independent rebuilds, SHA 08652c9b...; independent rebuild
   cross-checked against test-reported actuals).
+- re-based on PR branch agent/55-irqoff-dev (parent origin/main 00b497db,
+  Issue #55): +2B slot_2D SEI/RTS body (api_slot_2D $E296, `78 60`);
+  FALLBACK 63->62 stubs so api_unimplemented $E23B->$E236 and all later
+  overrides shift -5 (slots $1E/$21/$22/$23) or -3 ($2E-$4F); OVERRIDES
+  $E238-$E7B1 size 0x57A, $E800 floor intact (headroom 0x4F); ROM size
+  unchanged (262144). Procedure: `python3 tools/build_rom.py --mode debug`
+  then build_ipl_loader_bios(original, out, sel=0x0109, mode='debug',
+  variant='main', defines=()) with pinned cc65 71746c8. Byte-diff
+  origin/main 00b497db vs branch (G5 stub image): 1359 diff bytes in file
+  0x5B-0x7B4 = 19 APITABLE JMP retargets (each matches its symbol delta)
+  + 62 FALLBACK JMP retargets + 22 LDX-imm cascade steps from the removed
+  $2D stub + link-shifted OVERRIDES (14 bodies byte-identical; $41/$42/
+  $45/$46 differ only by single -3 absolute-operand fixups);
+  BOOT/VECTORS/banks 1-31 identical. Rebuilt in this worktree with fresh
+  temporary directories; cross-checked vs test-reported actuals.
+- observed value (Issue #55 branch): 80486e52de0723c95492d66f3e81d1b57ca92dc87078426a0921896639900b3c.
 
 Scope notes:
 - The pinned value covers the full 256 KiB image, i.e. the DEV API table plus
@@ -90,7 +106,7 @@ MODE = "debug"
 VARIANT = "main"
 
 EXPECTED_DEFAULT_SHA256 = (
-    "0e4c63c1bf03bc3599420782659ad79c04f96882bc287403a90ddf934eda811f"
+    "80486e52de0723c95492d66f3e81d1b57ca92dc87078426a0921896639900b3c"
 )
 
 REBASELINE_HINT = (
