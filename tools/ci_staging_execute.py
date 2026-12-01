@@ -1,6 +1,6 @@
 """Staging executor for the dev fast-feedback workflow (Issue #895).
 
-Runs exactly the command set the shadow selector planned (plan.json from
+Runs exactly the command set the shadow selector planned (optionally in parallel with --jobs) (plan.json from
 `test_staging_select.py --json`, possibly narrowed by the label floor in
 ci_staging_floor.py). It never invents commands: every argv must come from
 the plan, and the plan's own vocabulary (make targets, scripts, unittest
@@ -16,6 +16,10 @@ import json
 import os
 import subprocess
 import sys
+import signal
+import threading
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
@@ -23,6 +27,7 @@ from test_staging_select import FULL_L3_SEQUENCE  # noqa: E402 (read-only vocabu
 from ci_staging_commands import is_canonical_argv, is_l4_sweep, resolve_argv  # noqa: E402 (shared R2-2 contract)
 from ci_staging_commands import _allowed_make_targets  # noqa: E402 (same vocabulary)
 from ci_staging_prep import prep_for  # noqa: E402 (fixture prep shape)
+from ci_staging_dag import waves as _dag_waves  # noqa: E402
 
 
 def _valid_argv(argv):
@@ -146,7 +151,57 @@ def validate_handoff(plan, plan_path="plan"):
     return level, commands
 
 
-def execute(plan_path, results_path, require_cc65=True):
+
+def _execute_serial(plan_path, results_path, require_cc65, plan, level, selected,
+                    l4_opt_in, argvs, env):
+    results_list = []
+    code = 0
+    n = len(selected)
+    # Fill results in plan order; track started/finished.
+    for index, command in enumerate(selected):
+        argv = argvs[index]
+        started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        start = time.monotonic()
+        if argv is None:
+            finished_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            results_list.append({"argv": None, "exit_code": None,
+                                 "note": "not an executable entry",
+                                 "started_at": started_at,
+                                 "finished_at": finished_at,
+                                 "duration_s": round(time.monotonic()-start,3)})
+            code = 1
+            break
+        try:
+            print(f"+ {' '.join(argv)}", flush=True)
+            proc = subprocess.run(argv, env=env, capture_output=True,
+                                  text=True, timeout=3600)
+            note = (proc.stdout + proc.stderr)[-500:]
+            print(f"= exit {proc.returncode} ({' '.join(argv)})", flush=True)
+            finished_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            results_list.append({"argv": argv, "exit_code": proc.returncode,
+                                 "note": note, "started_at": started_at,
+                                 "finished_at": finished_at,
+                                 "duration_s": round(time.monotonic()-start,3)})
+            if proc.returncode != 0:
+                code = proc.returncode
+                break
+        except (OSError, subprocess.SubprocessError) as error:
+            finished_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            results_list.append({"argv": argv, "exit_code": None,
+                                 "note": f"could not start: {error}",
+                                 "started_at": started_at,
+                                 "finished_at": finished_at,
+                                 "duration_s": round(time.monotonic()-start,3)})
+            code = 1
+            break
+    results = {"level": level, "advisory_only": True, "commands": results_list}
+    with open(results_path, "w", encoding="utf-8") as fh:
+        json.dump(results, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+    return code
+
+
+def execute(plan_path, results_path, require_cc65=True, jobs=1):
     """Run every planned command in order. Returns 0 iff all succeed."""
     with open(plan_path, encoding="utf-8") as fh:
         plan = json.load(fh)
@@ -155,39 +210,159 @@ def execute(plan_path, results_path, require_cc65=True):
     # sweep resolves only as the single opted-in trailing entry (the
     # handoff above already rejected every other sweep shape).
     l4_opt_in = plan.get("l4_opt_in") is True
-    results = {"level": level, "advisory_only": True, "commands": []}
-    code = 0
+    env = dict(os.environ)
+    if require_cc65:
+        env["OSS_PCE_REQUIRE_CC65"] = "1"
+
+    allow_l4_for = {}
     for index, command in enumerate(selected):
-        allow_l4 = (l4_opt_in and is_l4_sweep(command)
-                    and index == len(selected) - 1)
-        argv = _resolve_argv(command, allow_l4=allow_l4)
-        if argv is None:
-            results["commands"].append({"argv": None,
-                                       "exit_code": None,
-                                       "note": "not an executable entry"})
-            code = 1
-            break
-        env = dict(os.environ)
-        if require_cc65:
-            env["OSS_PCE_REQUIRE_CC65"] = "1"
+        allow_l4_for[index] = (l4_opt_in and is_l4_sweep(command)
+                               and index == len(selected) - 1)
+
+    argvs = []
+    for index, command in enumerate(selected):
+        argvs.append(_resolve_argv(command, allow_l4=allow_l4_for[index]))
+
+    if jobs <= 1:
+        return _execute_serial(plan_path, results_path, require_cc65, plan,
+                               level, selected, l4_opt_in, argvs, env)
+
+    n = len(selected)
+    results_list = [None] * n
+    code = 0
+    cancel_event = threading.Event()
+    stopped = False
+
+    def _iso():
+        return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    def _kill(proc):
         try:
-            print(f"+ {' '.join(argv)}", flush=True)
-            proc = subprocess.run(argv, env=env, capture_output=True,
-                                  text=True, timeout=3600)
-            note = (proc.stdout + proc.stderr)[-500:]
-            print(f"= exit {proc.returncode} "
-                  f"({' '.join(argv)})", flush=True)
-            results["commands"].append({"argv": argv,
-                                       "exit_code": proc.returncode,
-                                       "note": note})
-            if proc.returncode != 0:
-                code = proc.returncode
-                break
-        except (OSError, subprocess.SubprocessError) as error:
-            results["commands"].append({"argv": argv, "exit_code": None,
-                                       "note": f"could not start: {error}"})
-            code = 1
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
+    def _run_one(index):
+        argv = argvs[index]
+        started_at = _iso()
+        start = time.monotonic()
+        if argv is None:
+            finished_at = _iso()
+            return index, {"argv": None, "exit_code": None,
+                           "note": "not an executable entry",
+                           "started_at": started_at,
+                           "finished_at": finished_at,
+                           "duration_s": round(time.monotonic() - start, 3)}
+        print(f"+ {' '.join(argv)}", flush=True)
+        proc = None
+        stdout = ""
+        stderr = ""
+        exit_code = None
+        note = ""
+        timed_out = False
+        cancelled = False
+        try:
+            proc = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True,
+                                    start_new_session=True)
+        except OSError as error:
+            finished_at = _iso()
+            return index, {"argv": argv, "exit_code": None,
+                           "note": f"could not start: {error}",
+                           "started_at": started_at,
+                           "finished_at": finished_at,
+                           "duration_s": round(time.monotonic() - start, 3)}
+        deadline = start + 3600
+        try:
+            while True:
+                if cancel_event.is_set():
+                    cancelled = True
+                    _kill(proc)
+                    break
+                if time.monotonic() >= deadline:
+                    timed_out = True
+                    _kill(proc)
+                    break
+                try:
+                    stdout, stderr = proc.communicate(timeout=1)
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+        except Exception as error:  # noqa: BLE001
+            note = f"could not run: {error}"
+            try:
+                _kill(proc)
+            except Exception:
+                pass
+        if cancelled:
+            try:
+                stdout, stderr = proc.communicate(timeout=10)
+            except Exception:
+                pass
+            note = "cancelled: stopped after a prior failure"
+        elif timed_out:
+            try:
+                stdout, stderr = proc.communicate(timeout=10)
+            except Exception:
+                pass
+            note = "timed out after 3600s"
+        if note == "":
+            note = (stdout + stderr)[-500:]
+        if proc is not None:
+            if timed_out or cancelled:
+                exit_code = None
+            elif proc.returncode is not None:
+                exit_code = proc.returncode
+            else:
+                try:
+                    exit_code = proc.wait(timeout=10)
+                except Exception:
+                    exit_code = None
+        if not cancelled and not timed_out and exit_code is not None:
+            print(f"= exit {exit_code} ({' '.join(argv)})", flush=True)
+        finished_at = _iso()
+        return index, {"argv": argv, "exit_code": exit_code,
+                       "note": note,
+                       "started_at": started_at,
+                       "finished_at": finished_at,
+                       "duration_s": round(time.monotonic() - start, 3)}
+
+    wave_list = _dag_waves(selected)
+    for wi, wave in enumerate(wave_list):
+        if stopped:
             break
+        # Run this wave with bounded concurrency.
+        maxw = max(1, min(jobs, len(wave)))
+        import concurrent.futures
+        with concurrent.futures.ThreadPoolExecutor(max_workers=maxw) as pool:
+            futures = [pool.submit(_run_one, idx) for idx in wave]
+            for fut in concurrent.futures.as_completed(futures):
+                idx, res = fut.result()
+                results_list[idx] = res
+                if code == 0 and res.get("exit_code") != 0:
+                    code = res.get("exit_code")
+                    if code is None:
+                        code = 1
+                    cancel_event.set()
+                    stopped = True
+        # If failure occurred, cancel already set; ensure remaining in wave finish.
+    # Mark unexecuted entries as failures.
+    for index in range(n):
+        if results_list[index] is None:
+            results_list[index] = {"argv": argvs[index],
+                                   "exit_code": None,
+                                   "note": "not executed: stopped after first failure",
+                                   "started_at": None,
+                                   "finished_at": None,
+                                   "duration_s": None}
+            if code == 0:
+                code = 1
+
+    results = {"level": level, "advisory_only": True,
+               "commands": [r for r in results_list if r is not None]}
     with open(results_path, "w", encoding="utf-8") as fh:
         json.dump(results, fh, indent=2, sort_keys=True)
         fh.write("\n")
@@ -293,6 +468,9 @@ def main(argv=None):
     parser.add_argument("--results-out", required=True)
     parser.add_argument("--summary-out", default=None)
     parser.add_argument("--no-require-cc65", action="store_true")
+    parser.add_argument("--jobs", type=int, default=1,
+                        choices=(1, 2, 4, 8, 16),
+                        help="parallel job count (default 1 = serial)")
     parser.add_argument("--validate-only", action="store_true",
                         help="check the handoff (and fixture prep shape) "
                              "without running anything: exit 0 iff the "
@@ -317,7 +495,8 @@ def main(argv=None):
         return 0
     try:
         code = execute(args.plan, args.results_out,
-                       require_cc65=not args.no_require_cc65)
+                       require_cc65=not args.no_require_cc65,
+                       jobs=args.jobs)
     except (OSError, ValueError) as error:
         print(f"staging execute: invalid plan: {error}", file=sys.stderr)
         return 1
