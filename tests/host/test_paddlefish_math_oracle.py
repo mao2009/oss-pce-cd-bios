@@ -17,13 +17,29 @@ Genuine reference-BIOS ABI execution is BLOCKED_ABI / OBSERVATION_ONLY:
 this file asserts only math truth and divide-by-zero SAFETY handling and
 never claims BIOS parity or System Card compatibility.
 
+Reporting contract (CI fail-closed aggregation): this file contains ZERO
+``skipTest`` calls. Arithmetic-oracle validation (38 tests: MUL/DIV/SQRT/
+SIN-COS/ATNI math truth) EXECUTES here and must PASS. Genuine-ABI
+non-execution is recorded as host-side safety-gate PASS pins against the
+authorized ledgers (``spec/api_contracts.json`` verification NOT_RUN,
+``spec/dev_implementations.json`` NOT_READY, ``spec/abi1_reference_review.json``
+VERIFIED 0) -- explicitly NOT ABI execution. A PASS in
+``MathAbiBlockedLedgerTests`` means "ledger still says BLOCKED", never
+"BIOS executed". Unlisted SKIP reasons are rejected by
+``tools/ci_sharding.py`` aggregation, so BLOCKED_ABI must be pinned via
+ledger assertions, never via skips or allowlist edits.
+
 Fixed-seed random: SEED = 20261201 (recorded here; every randomized case
 below derives from ``random.Random(SEED + slot_tag)`` so reruns are exact).
 """
 
+import json
 import math
 import random
 import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
 
 SEED = 20261201
 
@@ -588,34 +604,147 @@ class AtniDomainTests(unittest.TestCase):
                                        oracle_atan2_deg(y, x))
 
 
-class GenuineAbiBlockedTests(unittest.TestCase):
-    """Genuine reference-BIOS ABI: BLOCKED_ABI / OBSERVATION_ONLY.
+class MathAbiBlockedLedgerTests(unittest.TestCase):
+    """MATH genuine-ABI state: BLOCKED_ABI / OBSERVATION_ONLY ledger PIN.
 
-    These are not passing BIOS claims. Each skips so a green suite can never
-    be misread as System Card parity. Real ABI verification needs an observed
-    callee execution on pinned hardware/core with an owner-approved gate,
-    which this host-only file does not attempt.
+    Host-side safety-gate PIN, explicitly NOT ABI execution. Each test
+    PASSES iff the authorized ledger still records the MATH ABI as
+    un-runnable (``spec/api_contracts.json`` contract UNKNOWN +
+    verification NOT_RUN with zero executed callee evidence;
+    ``spec/dev_implementations.json`` NOT_READY with null approval).
+    A PASS here means "still blocked", never "BIOS executed".
+    Genuine reference-BIOS callee execution remains NOT_RUN; this file
+    performs none and claims no System Card parity.
     """
 
+    # spec/api_contracts.json slot numbers for the MATH group.
+    MUL_SLOTS = (0x3F, 0x40, 0x41, 0x4F)
+    DIV_SLOTS = (0x42, 0x43)
+    SQRT_SLOTS = (0x44,)
+    SINCOS_SLOTS = (0x45, 0x46)
+    ATNI_SLOTS = (0x47,)
+    MATH_SLOTS = MUL_SLOTS + DIV_SLOTS + SQRT_SLOTS + SINCOS_SLOTS + ATNI_SLOTS
+    # spec/dev_implementations.json ids mirror the same candidates.
+    DEV_MUL_IDS = (63, 64, 65, 79)
+    DEV_DIV_IDS = (66, 67)
+    DEV_SQRT_IDS = (68,)
+    DEV_SINCOS_IDS = (69, 70)
+    DEV_ATNI_IDS = (71,)
+
+    @staticmethod
+    def _load_api_contracts():
+        path = ROOT / "spec" / "api_contracts.json"
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    @staticmethod
+    def _load_dev_ledger():
+        path = ROOT / "spec" / "dev_implementations.json"
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def _assert_api_slot_blocked(self, contracts, slot):
+        apis = contracts["apis"]
+        self.assertLess(slot, len(apis), f"slot {slot:#04x} missing from ledger")
+        api = apis[slot]
+        for field, claim in api["contract"].items():
+            self.assertEqual(
+                claim.get("status"), "UNKNOWN",
+                f"{BLOCKED_ABI}: slot {slot:#04x} field {field} must stay UNKNOWN, "
+                f"got {claim.get('status')!r} ({OBSERVATION_ONLY}, no callee fact)",
+            )
+        self.assertEqual(
+            api.get("verification"),
+            {"status": "NOT_RUN", "executed_callee": False, "evidence": []},
+            f"{BLOCKED_ABI}: slot {slot:#04x} verification must stay NOT_RUN "
+            f"with zero callee evidence ({OBSERVATION_ONLY})",
+        )
+
+    def _assert_dev_slot_blocked(self, ledger, dev_id, allowed_abi):
+        by_id = {entry["id"]: entry for entry in ledger["slots"]}
+        self.assertIn(dev_id, by_id, f"dev slot {dev_id} missing from ledger")
+        entry = by_id[dev_id]
+        self.assertEqual(entry.get("state"), "NOT_READY",
+                          f"{BLOCKED_ABI}: dev slot {dev_id} must stay NOT_READY")
+        contract = entry.get("abi_contract") or {}
+        self.assertIn(contract.get("status"), allowed_abi,
+                      f"{BLOCKED_ABI}: dev slot {dev_id} abi must stay in {allowed_abi}")
+        approval = entry.get("approval") or {}
+        self.assertIsNone(approval.get("approved_by"),
+                           f"dev slot {dev_id} must stay unapproved")
+        self.assertIsNone(approval.get("review_ref"),
+                           f"dev slot {dev_id} must stay unapproved")
+
     def test_mul_register_abi_is_blocked(self):
-        self.skipTest(BLOCKED_ABI + ": MA_MUL register/flag/stack ABI unverified; "
-                      + OBSERVATION_ONLY + " math truth only")
+        contracts = self._load_api_contracts()
+        ledger = self._load_dev_ledger()
+        for slot in self.MUL_SLOTS:
+            with self.subTest(slot=hex(slot)):
+                self._assert_api_slot_blocked(contracts, slot)
+        for dev_id in self.DEV_MUL_IDS:
+            with self.subTest(dev_id=dev_id):
+                self._assert_dev_slot_blocked(ledger, dev_id, {"PROJECT_SPEC_ONLY"})
+        self.assertIs(False, ledger.get("release_eligible"),
+                      "dev ledger release_eligible must stay false")
 
     def test_div_flag_abi_is_blocked(self):
-        self.skipTest(BLOCKED_ABI + ": MA_DIV flag/register ABI unverified; "
-                      + OBSERVATION_ONLY + " safety + identity only")
+        contracts = self._load_api_contracts()
+        ledger = self._load_dev_ledger()
+        for slot in self.DIV_SLOTS:
+            with self.subTest(slot=hex(slot)):
+                self._assert_api_slot_blocked(contracts, slot)
+        for dev_id in self.DEV_DIV_IDS:
+            with self.subTest(dev_id=dev_id):
+                self._assert_dev_slot_blocked(ledger, dev_id, {"PROJECT_SPEC_ONLY"})
+        # spec/api_slots.json carries candidate names only: slots 66/67
+        # define no flag/register/div-zero contract, so the oracle div-zero
+        # sentinels asserted above stay project SAFETY pins, not ABI claims.
+        api_slots = json.loads((ROOT / "spec" / "api_slots.json").read_text(encoding="utf-8"))
+        names = {entry["id"]: entry.get("candidate_name") for entry in api_slots["slots"]}
+        self.assertEqual(names.get(66), "MA_DIV16S")
+        self.assertEqual(names.get(67), "MA_DIV16U")
+        for entry in api_slots["slots"]:
+            if entry["id"] in (66, 67):
+                self.assertEqual(set(entry.keys()), {"id", "candidate_name"},
+                                 "api_slots 66/67 must carry no ABI contract")
 
     def test_sqrt_register_abi_is_blocked(self):
-        self.skipTest(BLOCKED_ABI + ": MA_SQRT register ABI unverified; "
-                      + OBSERVATION_ONLY + " floor-sqrt domain only")
+        contracts = self._load_api_contracts()
+        ledger = self._load_dev_ledger()
+        for slot in self.SQRT_SLOTS:
+            with self.subTest(slot=hex(slot)):
+                self._assert_api_slot_blocked(contracts, slot)
+        for dev_id in self.DEV_SQRT_IDS:
+            with self.subTest(dev_id=dev_id):
+                self._assert_dev_slot_blocked(ledger, dev_id, {"UNKNOWN"})
 
     def test_sin_cos_register_abi_is_blocked(self):
-        self.skipTest(BLOCKED_ABI + ": MA_SIN/MA_COS register ABI unverified; "
-                      + OBSERVATION_ONLY + " Q15 math truth only")
+        contracts = self._load_api_contracts()
+        ledger = self._load_dev_ledger()
+        for slot in self.SINCOS_SLOTS:
+            with self.subTest(slot=hex(slot)):
+                self._assert_api_slot_blocked(contracts, slot)
+        for dev_id in self.DEV_SINCOS_IDS:
+            with self.subTest(dev_id=dev_id):
+                self._assert_dev_slot_blocked(ledger, dev_id, {"UNKNOWN"})
 
     def test_atni_full_abi_is_blocked(self):
-        self.skipTest(BLOCKED_ABI + ": MA_ATNI ($47) contract UNKNOWN (stub); "
-                      + OBSERVATION_ONLY + " generic atan2 properties only, no BIOS mapping")
+        contracts = self._load_api_contracts()
+        ledger = self._load_dev_ledger()
+        for slot in self.ATNI_SLOTS:
+            with self.subTest(slot=hex(slot)):
+                self._assert_api_slot_blocked(contracts, slot)
+        by_id = {entry["id"]: entry for entry in ledger["slots"]}
+        self.assertIsNone(by_id[71].get("implementation"),
+                          f"{BLOCKED_ABI}: MA_ATNI ($47) stays a stub with no implementation")
+        for dev_id in self.DEV_ATNI_IDS:
+            with self.subTest(dev_id=dev_id):
+                self._assert_dev_slot_blocked(ledger, dev_id, {"UNKNOWN"})
+        # Global gate: genuine reference ABI VERIFIED stays 0; the MATH
+        # verification above stays NOT_RUN, so no callee PASS exists.
+        review = json.loads((ROOT / "spec" / "abi1_reference_review.json").read_text(encoding="utf-8"))
+        self.assertEqual(review.get("summary", {}).get("reference_abi_verified"), 0,
+                          "reference_abi_verified must stay 0")
+        self.assertIs(False, review.get("release_eligible"),
+                      "abi1 review release_eligible must stay false")
 
 
 if __name__ == "__main__":
