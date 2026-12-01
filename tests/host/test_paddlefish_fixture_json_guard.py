@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Wave3 pilot W1: host-only Tier0 guard for fixture JSON validity.
 
-Scope is HOST_MODEL only. This test reads the checked-in synthetic
-fixtures under tests/fixtures/ as plain JSON text and checks their
-shape (parses, required keys, sane value ranges, unique case ids).
-It never opens ./rom/, never runs an emulator, core, BIOS, or build,
-and never executes any reference callee.
+Scope is HOST_MODEL only and limited to exactly the SCOPED_JSON set below
+(nine slot fixtures + the single-sector mode2 fixture + two #365
+evidence files; the #367 TSV ledger is presence-only here). This test reads
+those checked-in synthetic fixtures under tests/fixtures/ as plain JSON
+text and checks their shape (parses, required keys, sane value ranges,
+unique case ids). It never opens ./rom/, never runs an emulator, core,
+BIOS, or build, and never executes any reference callee. It makes no claim
+about fixtures outside SCOPED_JSON.
 
 Grounding (PROJECT_CONTRACT / SAFETY_INVARIANT): every scoped slot
 fixture declares itself synthetic, BLOCKED_ABI, release_eligible=false
@@ -19,6 +22,7 @@ File-hash note: sha256 digests are computed only as a stability aid
 for reviewers (exact bytes hashed). They are informational, not a
 compatibility claim, and no digest is pinned in this file.
 """
+import copy
 import hashlib
 import json
 import re
@@ -85,6 +89,43 @@ EVIDENCE_365_REQUIRED_KEYS = (
 # cases that would need the reference JSR, which is never called).
 SLOT_OUTCOMES = ("POSITIVE", "NEGATIVE", "UNKNOWN", "BLOCKED")
 MODE2_POLARITIES = ("positive", "negative")
+
+
+# Bare claim words that must never appear in a scoped fixture, even in
+# lowercase (checked against upper-cased raw text with word boundaries, so
+# "unverified" and "observed_vector" stay allowed). Parity with
+# test_cdstat_slot09_fixture.py FORBIDDEN_WORDS.
+FORBIDDEN_WORDS = ("PASS", "VERIFIED", "OBSERVED", "DEV_CALLABLE")
+
+
+def forbidden_hits(raw):
+    """Return the forbidden words present in raw text (case-insensitive)."""
+    upper = raw.upper()
+    return [word for word in FORBIDDEN_WORDS if re.search(r"\b" + word + r"\b", upper)]
+
+
+def slot_promotion_reasons(doc, raw):
+    """Reasons a slot fixture doc must be refused as a promotion attempt."""
+    reasons = []
+    if doc.get("abi_status") != "BLOCKED_ABI":
+        reasons.append("abi_status must stay BLOCKED_ABI")
+    if doc.get("release_eligible") is not False:
+        reasons.append("release_eligible must be false")
+    if doc.get("execution") != "NOT_RUN":
+        reasons.append("execution must be NOT_RUN")
+    for word in forbidden_hits(raw):
+        reasons.append(f"forbidden word {word} present")
+    return reasons
+
+
+def evidence_365_promotion_reasons(doc, raw):
+    """Reasons a #365 evidence doc must be refused as a promotion attempt."""
+    reasons = []
+    if doc.get("bios") != "SYNTHETIC":
+        reasons.append("bios must stay SYNTHETIC")
+    for word in forbidden_hits(raw):
+        reasons.append(f"forbidden word {word} present")
+    return reasons
 
 
 def load_fixture(name):
@@ -177,13 +218,61 @@ class NoVerifiedClaimTests(unittest.TestCase):
                 self.assertEqual(doc["bios"], "SYNTHETIC")
                 self.assertEqual(doc["issue"], 365)
 
-    def test_no_bare_verified_token_in_scoped_raw_text(self):
+    def test_no_forbidden_word_in_scoped_raw_text(self):
+        # All four bare claim words are refused case-insensitively: the raw
+        # text is upper-cased before the word-boundary search, so a lowercase
+        # "verified by run" insertion is still caught while "unverified" and
+        # "observed_vector" stay allowed (no word boundary inside them).
         for name in SCOPED_JSON:
             with self.subTest(fixture=name):
                 _doc, raw = load_fixture(name)
-                self.assertIsNone(
-                    re.search(r"\bVERIFIED\b", raw),
-                    f"{name} must not claim VERIFIED",
+                self.assertEqual(
+                    forbidden_hits(raw),
+                    [],
+                    f"{name} must not claim {forbidden_hits(raw)}",
+                )
+
+
+class PromotionMutantTests(unittest.TestCase):
+    """In-memory mutants prove the promotion judges refuse unsafe edits."""
+
+    def test_promotion_mutants_are_refused(self):
+        slot_base, _slot_raw = load_fixture("cdstat-slot09-cases.json")
+        evidence_base, _evidence_raw = load_fixture(EVIDENCE_365_FILES[0])
+
+        def slot_doc(mutator):
+            doc = copy.deepcopy(slot_base)
+            mutator(doc)
+            return doc, json.dumps(doc, ensure_ascii=False)
+
+        def evidence_doc(mutator):
+            doc = copy.deepcopy(evidence_base)
+            mutator(doc)
+            return doc, json.dumps(doc, ensure_ascii=False)
+
+        release_doc, release_raw = slot_doc(lambda d: d.update(release_eligible=True))
+        abi_doc, abi_raw = slot_doc(lambda d: d.update(abi_status="RESOLVED"))
+        exec_doc, exec_raw = slot_doc(lambda d: d.update(execution="RUN"))
+        verified_doc, verified_raw = slot_doc(
+            lambda d: d["cases"][0].update(basis="verified by run")
+        )
+        bios_doc, bios_raw = evidence_doc(lambda d: d.update(bios="REAL"))
+        mutants = {
+            "release_eligible_true": (slot_promotion_reasons(release_doc, release_raw), "release_eligible"),
+            "abi_status_resolved": (slot_promotion_reasons(abi_doc, abi_raw), "abi_status"),
+            "execution_run": (slot_promotion_reasons(exec_doc, exec_raw), "execution"),
+            "lowercase_verified_insertion": (
+                slot_promotion_reasons(verified_doc, verified_raw),
+                "VERIFIED",
+            ),
+            "bios_real": (evidence_365_promotion_reasons(bios_doc, bios_raw), "bios"),
+        }
+        for name, (reasons, needle) in mutants.items():
+            with self.subTest(mutant=name):
+                self.assertTrue(reasons, f"{name} must be refused")
+                self.assertTrue(
+                    any(needle in reason for reason in reasons),
+                    f"{name}: {reasons} must mention {needle!r}",
                 )
 
 
@@ -220,23 +309,24 @@ class ValueRangesTests(unittest.TestCase):
     def test_positive_case_tracks_are_valid_track_numbers(self):
         # NEGATIVE/UNKNOWN/BLOCKED cases deliberately carry out-of-range or
         # malformed track values (0, -1, 256, bool, str, ...); only POSITIVE
-        # cases must name a real track on the synthetic medium.
+        # cases must name a real track on the synthetic medium. Wherever a
+        # POSITIVE case carries a track field it must be a strict int 1..99
+        # (bool is not an int); cases without a track field (fade/pause/pcm
+        # shapes) carry no track claim and are not checked here.
         for name in SLOT_FILES:
             with self.subTest(fixture=name):
                 doc, _raw = load_fixture(name)
                 for case in doc["cases"]:
                     if case.get("expected") != "POSITIVE":
                         continue
-                    for key in ("track",):
-                        value = case.get(key, None)
-                        if isinstance(value, bool) or not isinstance(value, int):
-                            continue
+                    if "track" in case:
+                        value = case["track"]
+                        self.assertIs(type(value), int, f"{name}:{case.get('id')}")
                         self.assertGreaterEqual(value, 1, f"{name}:{case.get('id')}")
                         self.assertLessEqual(value, 99, f"{name}:{case.get('id')}")
                     if case.get("kind") == "track":
                         value = case.get("value")
-                        if isinstance(value, bool) or not isinstance(value, int):
-                            continue
+                        self.assertIs(type(value), int, f"{name}:{case.get('id')}")
                         self.assertGreaterEqual(value, 1, f"{name}:{case.get('id')}")
                         self.assertLessEqual(value, 99, f"{name}:{case.get('id')}")
 
