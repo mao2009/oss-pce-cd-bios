@@ -96,10 +96,13 @@ class BuildSatclr36HostTests(unittest.TestCase):
             data = rom.read_bytes()
             self.assertEqual(len(data), 262144)
             self.assertNotIn("ex_satclr_entry", syms)
-            # merged-diet re-pin (this merge: -39B $42/$43 tail share + -4B slot_44
-            # fold + -8B slot_45 MA_SIN diet; OVERRIDES 0x58E/1422B end $E7CA;
-            # rebuilt in merged worktree with pinned cc65 71746c8).
-            pinned = "7ff0fdf33396e407c0e106912bb537ec65552b9a57a93b133f005ee8ee94263f"
+            # merged-diet re-pin (this merge of agent/w13-g-arith-diet 6ac333c
+            # + origin/main 61e6c50: C -39B $42/$43 tail share + D -4B slot_44
+            # fold + G -8B slot_45 MA_SIN diet + H -18B slot_3C/3D/3F;
+            # OVERRIDES start $E23D end $E7B8 size 0x57C/1404B, headroom 0x47;
+            # rebuilt in merged worktree with pinned cc65 71746c8;
+            # cross-checked vs test-reported actuals).
+            pinned = "a38bf3a10a66284ae71cf89c8868ac3a586721950a97f8ae4b5d7fd03ffd4f62"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline")
 
@@ -371,8 +374,9 @@ class BuildSatclr36HostTests(unittest.TestCase):
         self.assertEqual(len(names), 16)
         self.assertEqual(len(shas), 16)
         self.assertEqual(default_sha,
-                         # merged-diet re-pin (this merge: C -39B + D -4B + G -8B; see pin above).
-                         "7ff0fdf33396e407c0e106912bb537ec65552b9a57a93b133f005ee8ee94263f",
+                         # merged-diet re-pin (this merge: C -39B + D -4B + G -8B + H -18B;
+                         # OVERRIDES 0x57C/1404B end $E7B8; see pin above).
+                         "a38bf3a10a66284ae71cf89c8868ac3a586721950a97f8ae4b5d7fd03ffd4f62",
                          "all-stub default differs from pinned baseline")
 
     def test_redirect_operand_change_one_byte_match(self):

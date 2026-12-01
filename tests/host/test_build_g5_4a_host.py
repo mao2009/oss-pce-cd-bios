@@ -80,9 +80,9 @@ class BuildMemopen4AHostTests(unittest.TestCase):
         # New stub SHA256 must match (diff 0 bytes); experimental wiring is
         # covered separately and is NOT byte-identical by design.
         # (merged tree: the pre-$4A baseline above is history; the live pin
-        # below covers diets C -39B + D -4B + G -8B; OVERRIDES 0x58E/1422B
-        # end $E7CA; rebuilt in the merged worktree with pinned cc65 71746c8,
-        # cross-checked vs test-reported actuals.)
+        # below covers diets C -39B + D -4B + G -8B + H -18B; OVERRIDES start
+        # $E23D end $E7B8 size 0x57C/1404B; rebuilt in the merged worktree
+        # with pinned cc65 71746c8, cross-checked vs test-reported actuals.)
         import sys
         import tempfile
         import hashlib
@@ -95,12 +95,14 @@ class BuildMemopen4AHostTests(unittest.TestCase):
             data = rom.read_bytes()
             self.assertEqual(len(data), 262144)
             self.assertNotIn("ex_memopen_entry", syms)
-            # merged-diet re-pin (this merge of 5dc8cf1 + origin/main 8d57f95):
-            # diets C (-39B $42/$43 tail share) + D (-4B slot_44 fold) + G
-            # (-8B slot_45 MA_SIN arith diet) all present; OVERRIDES 0x58E
-            # (1422B) ending $E7CA. Rebuilt in the merged worktree with pinned
-            # cc65 71746c8; cross-checked vs test-reported actuals.
-            pinned = "7ff0fdf33396e407c0e106912bb537ec65552b9a57a93b133f005ee8ee94263f"
+            # merged-diet re-pin (this merge of agent/w13-g-arith-diet 6ac333c
+            # + origin/main 61e6c50): diets C (-39B $42/$43 tail share) + D
+            # (-4B slot_44 fold) + G (-8B slot_45 MA_SIN arith diet) + H
+            # (-18B slot_3C/3D fall-through + slot_3F dead-A RMW) all present;
+            # OVERRIDES start $E23D end $E7B8 size 0x57C (1404B); $E800 floor
+            # intact (headroom 0x47). Rebuilt in the merged worktree with
+            # pinned cc65 71746c8; cross-checked vs test-reported actuals.
+            pinned = "a38bf3a10a66284ae71cf89c8868ac3a586721950a97f8ae4b5d7fd03ffd4f62"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline fa694281")
 

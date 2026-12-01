@@ -152,12 +152,20 @@ class BuildRcroff2bHostTests(unittest.TestCase):
             data = rom.read_bytes()
             self.assertEqual(len(data), 262144)
             self.assertNotIn("ex_rcroff_entry", syms)
-            # merged-diet re-pin (this merge of 5dc8cf1 + origin/main 8d57f95):
-            # diets C (-39B $42/$43 tail share) + D (-4B slot_44 fold) + G
-            # (-8B slot_45 MA_SIN arith diet) all present; OVERRIDES 0x58E
-            # (1422B) ending $E7CA. Rebuilt in the merged worktree with pinned
-            # cc65 71746c8; cross-checked vs test-reported actuals.
-            pinned = "7ff0fdf33396e407c0e106912bb537ec65552b9a57a93b133f005ee8ee94263f"
+            # merged-diet re-pin (this merge of agent/w13-g-arith-diet 6ac333c
+            # + origin/main 61e6c50): diets C (-39B $42/$43 tail share) + D
+            # (-4B slot_44 fold) + G (-8B slot_45 MA_SIN arith diet) + H
+            # (-18B slot_3C/3D fall-through + slot_3F dead-A RMW) all present;
+            # OVERRIDES start $E23D end $E7B8 size 0x57C (1404B = base 0x5C1
+            # - 69); $E800 floor intact (headroom 0x47). Rebuilt in the merged
+            # worktree with pinned cc65 71746c8; cross-checked vs
+            # test-reported actuals. Byte-diff (DEV ROM file offsets): vs main
+            # tip 327B = G diet only (2 APITABLE lo-operand fixups -8, BIT/BVC
+            # opcode + diet rewrite, -8 link-shifted tail); vs G tip 6ac333c
+            # 1169B = H diet only (sites identical to main tip, cumulative
+            # -6/-18 shifts, -3/-6/-18 APITABLE staircase); max 0x7CA,
+            # FALLBACK/BOOT/VECTORS + banks 1-31 identical.
+            pinned = "a38bf3a10a66284ae71cf89c8868ac3a586721950a97f8ae4b5d7fd03ffd4f62"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from pinned baseline")
 

@@ -42,7 +42,7 @@
       "url": "https://github.com/mao2009/oss-pce-cd-bios",
       "codeRepository": "https://github.com/mao2009/oss-pce-cd-bios",
       "license": "https://github.com/mao2009/oss-pce-cd-bios/blob/main/LICENSE",
-      "description": "Development-only open-source replacement for the PC Engine / TurboGrafx-CD Super System Card 3.0 BIOS. Eighteen DEV-only implemented slots in this revision (EX_GETVER, EX_JOYSNS, EX_JOYREP, EX_BGON, EX_SETWRT, EX_BINBCD, EX_BCDBIN, EX_RND, MA_MUL8U, MA_MUL8S, MA_MUL16U, MA_DIV16S, MA_DIV16U, MA_SQRT, MA_SIN, MA_COS, MA_MUL16S; none approved or ABI-verified). 63 nonreturning stub slots in this revision. On main 5a8dc5a, 14 DEV-only slots and 67 nonreturning stubs (no EX_BGON); full ABI and commercial compatibility unverified.",      "programmingLanguage": "Assembly",
+      "description": "Development-only open-source replacement for the PC Engine / TurboGrafx-CD Super System Card 3.0 BIOS. Eighteen DEV-only implemented slots in this revision (EX_GETVER, EX_JOYSNS, EX_JOYREP, EX_SCRSIZ, EX_BGON, EX_SETWRT, EX_BINBCD, EX_BCDBIN, EX_RND, MA_MUL8U, MA_MUL8S, MA_MUL16U, MA_DIV16S, MA_DIV16U, MA_SQRT, MA_SIN, MA_COS, MA_MUL16S; none approved or ABI-verified). 63 nonreturning stub slots in this revision. On main 5a8dc5a, 14 DEV-only slots and 67 nonreturning stubs (no EX_BGON); full ABI and commercial compatibility unverified.",      "programmingLanguage": "Assembly",
       "keywords": [
         "PC Engine",
         "TurboGrafx-CD",
@@ -153,7 +153,7 @@
           <div class="section-heading">
             <p class="eyebrow">02 / Progress</p>
             <h2 id="progress-title">Evidence before green checkmarks.</h2>
-            <p class="section-intro">Dated snapshot of <a href="https://github.com/mao2009/oss-pce-cd-bios/commit/f90c16b6ca7b3cd6f0ee66935aa08d43c329628d">2026-10-22 main (f90c16b)</a>, which includes the MA_MUL16S DEV routine merged in <a href="https://github.com/mao2009/oss-pce-cd-bios/pull/495">#495</a> (Issue <a href="https://github.com/mao2009/oss-pce-cd-bios/issues/494">#494</a>). Nine installed DEV routines are not nine reference-ABI-verified or owner-approved services. No retail-game boot has been demonstrated.</p>
+            <p class="section-intro">Dated snapshot of <a href="https://github.com/mao2009/oss-pce-cd-bios/commit/f90c16b6ca7b3cd6f0ee66935aa08d43c329628d">2026-10-22 main (f90c16b)</a>, which includes the MA_MUL16S DEV routine merged in <a href="https://github.com/mao2009/oss-pce-cd-bios/pull/495">#495</a> (Issue <a href="https://github.com/mao2009/oss-pce-cd-bios/issues/494">#494</a>). This revision holds eighteen DEV implementations, including EX_JOYSNS ($21) and EX_SCRSIZ ($23); historical main 5a8dc5a held fourteen and historical main f90c16b held nine. None is reference-ABI-verified or owner-approved. No retail-game boot has been demonstrated.</p>
           </div>
           <a href="https://github.com/mao2009/oss-pce-cd-bios/blob/main/docs/status.md">Detailed status ↗</a>
         </div>
@@ -189,7 +189,7 @@
           <article class="path-card"><span class="path-category">Testing / Tooling</span><h3>Make results reproducible</h3><p>Improve real-core observations, negative tests, setup instructions, or evidence collection.</p><a href="https://github.com/mao2009/oss-pce-cd-bios/issues/103">Explore emulator tooling Issue #103 ↗</a></article>
           <article class="path-card"><span class="path-category">Firmware / Systems</span><h3>Build the next CD service</h3><p>Investigate CD_READ caller requirements before implementing a minimal, independently verified callee.</p><a href="https://github.com/mao2009/oss-pce-cd-bios/issues/148">Explore CD_READ research Issue #148 ↗</a></article>
         </div>
-        <div class="terminal-inline" aria-label="Contributor quick start">
+        <div class="terminal-inline" role="region" aria-label="Contributor quick start" tabindex="0">
           <p class="mono">/ quick start · Linux + pinned tools</p>
           <pre><code><span>$</span> git clone https://github.com/mao2009/oss-pce-cd-bios.git
 <span>$</span> cd oss-pce-cd-bios

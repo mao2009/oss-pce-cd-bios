@@ -8,5 +8,8 @@
 .segment "OVERRIDES"
 .export api_slot_3C
 api_slot_3C:
-    jmp ex_binbcd_packed
+    ; Fall-through diet (-3 bytes, class G): the entry aliases the included
+    ; body below. The removed JMP touched no flags/stack/RAM, so the contract
+    ; above is unchanged (same entry PC behaviour, one fewer jump). Link
+    ; parity is preserved (even delta with slot_3D/slot_3F; OVERRIDES end odd).
 .include "../ex_binbcd.s"

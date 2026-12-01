@@ -77,16 +77,18 @@ CR_TAIL = bytes((
 
 # Full-ExpG image SHA256 pin (Issue #843 commonized build; any BOOT drift
 # changes this hash). Measured from the deterministic debug build.
-# merged-diet re-pin (this merge of 5dc8cf1 + origin/main 8d57f95): diets C
-# (-39B $42/$43 tail share) + D (-4B slot_44 fold) + G (-8B slot_45 MA_SIN
-# arith diet) all present; OVERRIDES 0x58E (1422B) ending $E7CA, $E800 floor
-# intact. ExpG image delta vs either parent is diet-regions + link-shift
-# fixups only (all diff bytes below file 0x800; BOOT/VECTORS/rest of image
-# bitwise identical — byte-diff evidenced on the DEV ROM vs both parents:
-# 326B vs main = G diet, 675B vs branch tip = C+D diets). Rebuilt in the
-# merged worktree with pinned cc65 71746c8; independent rebuild cross-checked
-# against the test-reported actual; deterministic.
-EXPG_IMAGE_SHA256 = "6a59a340b27f887710269ff197a45eebd80f3dbaec26afb428bc6ef2f8ad03b0"
+# merged-diet re-pin (this merge of agent/w13-g-arith-diet 6ac333c +
+# origin/main 61e6c50): diets C (-39B $42/$43 tail share) + D (-4B slot_44
+# fold) + G (-8B slot_45 MA_SIN arith diet) + H (-18B slot_3C/3D
+# fall-through + slot_3F dead-A RMW) all present; OVERRIDES start $E23D
+# end $E7B8 size 0x57C (1404B), $E800 floor intact. ExpG image delta vs
+# either parent is diet-regions + link-shift fixups only (all diff bytes
+# below file 0x800; BOOT/VECTORS/rest of image bitwise identical —
+# byte-diff evidenced on the DEV ROM vs both parents: 327B vs main tip =
+# G diet, 1169B vs G tip = H diet). Rebuilt in the merged worktree with
+# pinned cc65 71746c8; independent rebuild cross-checked against the
+# test-reported actual; deterministic.
+EXPG_IMAGE_SHA256 = "16626f7cff279d65c7cd3a140280833efe4d7f02ca4e2a84c2248f340dfdbb08"
 
 # Payload CODE ($3000): seeds the $2502/$2503 shadow, snapshots the $20F3 /
 # $20F7 mirrors pre-chain, calls the 8 ExpG slots through the real table
