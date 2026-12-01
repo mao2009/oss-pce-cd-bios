@@ -96,17 +96,17 @@ CR_TAIL = bytes((
 # OVERRIDES start $E23D, end $E7B4, size 0x578 (1400B, measured).
 # Rebuilt in the merged worktree with pinned cc65 71746c8;
 # independent rebuild cross-checked against the test-reported actual.
-# Re-pin for EX_SETRCR slot $38 (Issue #66, this branch): OVERRIDES
-# start $E238, end $E7C7, size 0x590 (1424B = base 0x578 + 24B body;
-# FALLBACK reclaims 5B when the $38 stub becomes an override).
-# Bindiff (base ExpG image rebuilt from origin/main in a transient
-# worktree vs this branch, pinned cc65 71746c8): 1474 diff bytes in
-# file 0x000-0x7C7 ($38 table entry 0xA8-0xAA: 4cffe1 -> 4cc2e2, i.e.
-# JMP fallback-stub -> JMP api_slot_38 body, plus the -5 link-shifted
-# JMP operands, the FALLBACK 5B reclaim and the 24B body); zero diffs
-# at/above file 0x800 (BOOT/VECTORS + banks 1-31 identical). New value
-# cross-checked vs test-reported actuals.
-EXPG_IMAGE_SHA256 = "23c3106581d3e448c55f8ccb273e4257abf14a9051c9b1077eb3e3233e723d5a"
+# $38 re-pin (Issue #66, merged): OVERRIDES $E229-$E7EA size 0x5C2
+# (net +19B), headroom 0x15; ExpG rebuilt with pinned cc65 71746c8;
+# cross-checked vs test-reported actual.
+# $39 re-pin (Issue #67, merged): OVERRIDES $E22E-$E7D7 size 0x5AA
+# (net +19B), headroom 0x28; ExpG rebuilt with pinned cc65 71746c8;
+# cross-checked vs test-reported actual.
+# $3B re-pin (Issue #69, merged with $2D/Issue #55): +24B slot_3B body
+# (VDC DESR); FALLBACK 62->61 stubs; OVERRIDES $E233-$E7C4 size 0x592
+# (net +19B), $E800 floor intact (headroom 0x3B); ExpG image rebuilt
+# with pinned cc65 71746c8; cross-checked vs test-reported actual.
+EXPG_IMAGE_SHA256 = "eda1d8688877ecd44196a3089762521b4b87b6d3a0f57b407e9646d25efc3f9a"
 
 # Payload CODE ($3000): seeds the $2502/$2503 shadow, snapshots the $20F3 /
 # $20F7 mirrors pre-chain, calls the 8 ExpG slots through the real table

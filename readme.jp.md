@@ -49,7 +49,7 @@
 
 <sub>数値・図は **2026-11-18 / main `fa694281`** のスナップショット。CIバッジだけはGitHub Actionsの現在の結果です。過去の基点は `f90c16b`（2026-10-22）。</sub>
 
-DEV実装数: **19/81**、未実装スタブ: **62/81**、Owner承認済み **DEV_CALLABLE: 0**、真正 **ABI VERIFIED: 0/81**、参照 **JSR permitted: 0/81**。これらは別々の評価軸です。詳細は [実装状況](docs/status.md) を参照。
+DEV実装数: **22/81**、未実装スタブ: **59/81**、Owner承認済み **DEV_CALLABLE: 0**、真正 **ABI VERIFIED: 0/81**、参照 **JSR permitted: 0/81**。これらは別々の評価軸です。詳細は [実装状況](docs/status.md) を参照。
 
 ## 商用CDの観測
 
