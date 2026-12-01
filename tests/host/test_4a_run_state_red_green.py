@@ -133,6 +133,17 @@ class A4RunStateRedGreenTests(unittest.TestCase):
         cfg["permit"] = {"schema": W.PERMIT_SCHEMA}
         self.assert_refused(cfg, "PERMIT_MISSING_")
 
+    def test_unhashable_generation_fails_closed(self):
+        # R3 reviewer P1: unhashable generation must raise ValueError (fail-closed),
+        # never TypeError from the run-state cache lookup.
+        for bad_generation in ([GENERATION], {"gen": GENERATION}, {GENERATION}):
+            cfg = valid_call("unhashable-gen")
+            cfg["permit"]["generation"] = bad_generation
+            with self.assertRaises(ValueError):
+                adapter.observe_4a(cfg)
+            # invalidate path must likewise fail closed, not crash.
+            adapter.invalidate_4a_run(cfg)
+
     def test_compile_probe_never_called(self):
         cfg = valid_call("no-probe")
         with mock.patch.object(adapter, "compile_probe",

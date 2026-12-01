@@ -147,7 +147,12 @@ def _permit_key(permit):
     run_id = permit.get("run_id")
     if not (isinstance(run_id, str) and run_id.strip()):
         return None
-    return (run_id, permit.get("generation"))
+    key = (run_id, permit.get("generation"))
+    try:
+        hash(key)
+    except TypeError:
+        return None
+    return key
 
 
 def get_4a_run(config):
