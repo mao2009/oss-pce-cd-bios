@@ -26,13 +26,17 @@ POSITIVE, NEGATIVE, UNKNOWN = "POSITIVE", "NEGATIVE", "UNKNOWN"
 SUPPORTED_TRANSPORT = {"playing"}
 
 # Wiring scans (git grep, case-insensitive, untracked non-ignored files included).
-# Broad: the fixture name must not appear anywhere except the fixture and this test (docs/ is out of scope).
+# Broad: the fixture name must not appear anywhere except the fixture, this test and the
+# host-only JSON guard (docs/ is out of scope).
 BROAD_TERM = r"cdpcmrd[-_]slot0e|tests/fixtures/cdpcmrd"
 BROAD_SCOPE = [".", ":!docs"]
 # Entry: the candidate name or entry address must not be wired into build or source files.
 ENTRY_TERM = r"CD_PCMRD|\$E02A|0xE02A"
 ENTRY_SCOPE = ["src", "tools", "tests/fixtures/*.s", "Makefile"]
-SCAN_ALLOWED_PATHS = {FIXTURE_REL, TEST_REL}
+SCAN_ALLOWED_PATHS = {FIXTURE_REL, TEST_REL,
+                       # Second authorized host-only reader: the Tier0 JSON guard validates fixture
+                       # shape/promotion refusal as plain JSON text (no wiring into build/ROM/callables).
+                       "tests/host/test_paddlefish_fixture_json_guard.py"}
 # Exact (path, stripped line) pairs that are not wiring. Each entry needs a reason.
 ENTRY_ALLOWED_LINES = {
     # Plan generator: MEDIA is a name set that classifies which candidates need synthetic media.

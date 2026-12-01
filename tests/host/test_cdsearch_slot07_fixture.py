@@ -42,6 +42,9 @@ C_SUFFIXES = {".c", ".h", ".cpp", ".hpp", ".cc"}
 # Preprocessed assembler/include (.S .inc .i): C comment rules plus ";" whole-line comments. Plain ".s" is NOT here.
 PP_SUFFIXES = {".S", ".inc", ".i"}
 SELF = Path(__file__).resolve()
+# Second authorized host-only reader: the Tier0 JSON guard validates fixture shape/promotion
+# refusal as plain JSON text (no emulator, core, BIOS or build); it must not wire the fixture anywhere.
+GUARD_REL = "tests/host/test_paddlefish_fixture_json_guard.py"
 WILDCARD = re.compile(r"[\w./\-]*[*?][\w./*?\-]*")
 
 
@@ -102,7 +105,7 @@ def _tracked_files(root):
 def wiring_violations(root):
     """Return relative paths where the fixture is really wired (build, ROM jump table, exec registration).
     Every tracked text file is scanned (any suffix: .bat .cmd .asm .c .h .ld .s .mk .py ...), case-insensitively,
-    except docs/, *.md, the fixture itself and this test. spec/ JSON is judged structurally (documentary keys
+    except docs/, *.md, the fixture itself, this test, and the host-only JSON guard. spec/ JSON is judged structurally (documentary keys
     allowed). Comment lines are ignored; .py files need an exec/load keyword besides the name.
     LIMITS (ponytail): text scan only. Not caught: a name assembled at run time (N=cdsearch- then $(N)slot07,
     string concatenation), wildcard forms beyond fnmatch-style tokens (regex, brace expansion), a loader in a
@@ -114,7 +117,7 @@ def wiring_violations(root):
     hits = set()
     for path in _tracked_files(root):
         rel = path.relative_to(root)
-        if SKIP_DIRS & set(rel.parts) or path.suffix == ".md" or path.resolve() == SELF or rel.as_posix() == FIXTURE_REL:
+        if SKIP_DIRS & set(rel.parts) or path.suffix == ".md" or path.resolve() == SELF or rel.as_posix() == FIXTURE_REL or rel.as_posix() == GUARD_REL:
             continue
         if b"\0" in path.read_bytes()[:4096]:
             continue
