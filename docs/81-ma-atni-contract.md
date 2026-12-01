@@ -6,7 +6,8 @@ System Card MA_ATNI ABI (genuine ABI stays UNVERIFIED).** This ROM stays DEV ONL
 
 The reference contract is fully UNKNOWN (`spec/api_contracts.json`: arguments / returns /
 clobbered are all `UNKNOWN`, entry `HYPOTHESIS`). Nothing below describes the genuine
-System Card behavior; it defines only what the DEV override in `src/overrides/slot_47.s`
+System Card behavior; it defines only what the DEV override formerly in `src/overrides/slot_47.s`
+(now stored as the experimental fixture `tests/fixtures/slot_47.s`, NOT auto-assembled into any ROM)
 does, mirroring the fixed-point convention of the sibling DEV math overrides MA_SIN
 (slot `$45`, Issue #79) and MA_COS (slot `$46`, Issue #80): binary angle out, Q15 in/out
 where applicable, `Y`/`P` kept, `X = $00` zero-extension for a byte result (as in MA_SQRT,
@@ -74,3 +75,30 @@ row); exactness is future work requiring a layout decision, not a silent change.
   empty until an owner-approved observation is committed.
 - No second argument / `atan2` form: single-slope `atan` only. A two-argument quadrant form
   would be a separate contract and a separate issue.
+
+## R3 Lane C strip (PR #1028) — #1010 takeover note
+
+R3 removed ATNI from the ordinary DEV ROM wiring: `src/overrides/slot_47.s` is no
+longer auto-discovered by `tools/build_rom.py` (the `src/overrides` glob and the
+`0x47` entry in `_dev_override_list`) and the file is retained only as an
+experimental fixture at `tests/fixtures/slot_47.s` (never assembled into a ROM).
+The ledger (`spec/dev_implementations.json` slot 71) already records
+`implementation: null` / `state: NOT_READY`, and the genuine ABI remains UNKNOWN.
+
+Pieces #1010 should absorb (do NOT edit #1010 branch from here):
+- Contract + oracle: `docs/81-ma-atni-contract.md`, `tests/host/test_081_ma_atni_dev.py`,
+  `tests/host/test_081b_ma_atni_staleN_red.py`, and the experimental fixture
+  `tests/fixtures/slot_47.s` (synthetic, source-level only).
+- The stale-N regression guard (`test_081b`) is the merge-blocker evidence #1010 must
+  keep green if it re-introduces the override.
+- The independent atan oracle and proven error bounds (exact 31032 / within-1 63554 /
+  within-2 65468 / max-err-3 68) are the acceptance oracle for any future ATNI work.
+- Genuine ABI remains UNKNOWN and must stay a stub (`implementation: null`) until a
+  verified reference contract exists; no VERIFIED rows.
+
+BLOCKED_DEPENDENCY (not fixed here): `test_linked_dev_rom_keeps_overrides_out_of_probe_overlay`
+fails because the OVERRIDES segment (including the 62-byte ATNI routine when wired)
+exceeds the `$E800` probe-overlay headroom. Root cause is capacity ownership of the
+OVERRIDES segment / probe overlay budget; R3 deliberately removed ATNI wiring rather
+than relaxing the boundary. Re-introducing ATNI requires a capacity-owner decision
+on overlay headroom, not a test/gate change.

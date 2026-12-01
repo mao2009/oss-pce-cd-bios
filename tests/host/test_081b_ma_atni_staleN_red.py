@@ -29,7 +29,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = ROOT / "src" / "overrides" / "slot_47.s"
+SOURCE = ROOT / "tests" / "fixtures" / "slot_47.s"
 TABLE_LABEL = "at_t17:"
 
 # Mnemonics that refresh N/Z from an explicit operand (65C02/HuC6280). Stores

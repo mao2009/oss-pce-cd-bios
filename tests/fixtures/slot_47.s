@@ -1,3 +1,5 @@
+; EXPERIMENTAL FIXTURE (PROJECT-INVENTED): not auto-assembled; kept for synthetic oracle/tests only.
+; Not a compatible System Card BIOS routine; genuine ABI remains UNKNOWN.
 ; MA_ATNI — slot $47, candidate entry $E0D5. DEV ROM only (Issue #81).
 ;
 ; Project-own routine, NOT the reference System Card MA_ATNI ABI (remains UNVERIFIED).
