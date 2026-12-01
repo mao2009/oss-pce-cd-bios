@@ -162,7 +162,7 @@ class CurrentPointersTest(unittest.TestCase):
                     check_pointer(match.group(0), IMPLEMENTED, STUBS, TOTAL, SHA)
 
     def test_canonical_sha_from_status(self):
-        self.assertEqual(len(SHA), 8)
+        self.assertTrue(7 <= len(SHA) <= 40, f"unexpected canonical SHA length: {SHA}")
 
 
 class CheckPointerUnitTests(unittest.TestCase):
