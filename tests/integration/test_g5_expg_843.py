@@ -96,7 +96,17 @@ CR_TAIL = bytes((
 # OVERRIDES start $E23D, end $E7B4, size 0x578 (1400B, measured).
 # Rebuilt in the merged worktree with pinned cc65 71746c8;
 # independent rebuild cross-checked against the test-reported actual.
-EXPG_IMAGE_SHA256 = "ad0e93fcd820134e9a9947957361ef83b9a049cea9d11408d5daf30b07edf7e1"
+# Re-pin for EX_SETRCR slot $38 (Issue #66, this branch): OVERRIDES
+# start $E238, end $E7C7, size 0x590 (1424B = base 0x578 + 24B body;
+# FALLBACK reclaims 5B when the $38 stub becomes an override).
+# Bindiff (base ExpG image rebuilt from origin/main in a transient
+# worktree vs this branch, pinned cc65 71746c8): 1474 diff bytes in
+# file 0x000-0x7C7 ($38 table entry 0xA8-0xAA: 4cffe1 -> 4cc2e2, i.e.
+# JMP fallback-stub -> JMP api_slot_38 body, plus the -5 link-shifted
+# JMP operands, the FALLBACK 5B reclaim and the 24B body); zero diffs
+# at/above file 0x800 (BOOT/VECTORS + banks 1-31 identical). New value
+# cross-checked vs test-reported actuals.
+EXPG_IMAGE_SHA256 = "23c3106581d3e448c55f8ccb273e4257abf14a9051c9b1077eb3e3233e723d5a"
 
 # Payload CODE ($3000): seeds the $2502/$2503 shadow, snapshots the $20F3 /
 # $20F7 mirrors pre-chain, calls the 8 ExpG slots through the real table
