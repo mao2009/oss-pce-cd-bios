@@ -96,7 +96,15 @@ CR_TAIL = bytes((
 # OVERRIDES start $E23D, end $E7B4, size 0x578 (1400B, measured).
 # Rebuilt in the merged worktree with pinned cc65 71746c8;
 # independent rebuild cross-checked against the test-reported actual.
-EXPG_IMAGE_SHA256 = "ad0e93fcd820134e9a9947957361ef83b9a049cea9d11408d5daf30b07edf7e1"
+# re-pin for EX_SETRED slot $39 (Issue #67, this branch): DEV OVERRIDES
+# $E238-$E7C7 size 0x590 (base 0x578 + 24B body; FALLBACK reclaims 5B,
+# net ROM growth +19B); ExpG image rebuilt in this worktree with the
+# pinned cc65 71746c8 toolchain; cross-checked vs test-reported actual.
+# ExpG bindiff before/after: 1470 diff bytes in file 0x5B-0x7C7
+# (APITABLE operand fixups + FALLBACK/OVERRIDES span, incl. $39 entry
+# redirect and 24B body); zero diffs at/above file 0x7C8 (BOOT/VECTORS
+# and banks identical); sizes unchanged (262144). No unexplained delta.
+EXPG_IMAGE_SHA256 = "03dda466d7abbf8ea051fd0a43329726d599a34911bf7548ce3c03ce156caa9d"
 
 # Payload CODE ($3000): seeds the $2502/$2503 shadow, snapshots the $20F3 /
 # $20F7 mirrors pre-chain, calls the 8 ExpG slots through the real table
