@@ -3301,6 +3301,121 @@ class ReviewRound7MutationTests(unittest.TestCase):
                                 + "\n".join(failing))
 
 
+class IssueAImplicitLaunchTests(unittest.TestCase):
+    """Issue #664 Issue A: external launchers / external-command handoff / implicit launch via PATH
+    (outside #640 X3b scope). Decision-level only; nothing is executed. Narrow fail-closed only:
+    a grammar wrapper with no command word (sudo -s, env -i, timeout 5, flock /tmp/l) and a bare
+    non-grammar wrapper (fakeroot with no arguments) run a shell or nothing inspectable: DENY.
+    su/runuser without -c/--command runs a shell as another user: DENY. No ALLOW is added.
+    The issue-table repros (flock/chroot/taskset tar -I sh, ssh -oProxyCommand, watch/su/script strings,
+    rsync remote via PATH ssh) stay DENY; ordinary uses (nice -n 5 ls, timeout 5 sort x) stay ALLOW."""
+
+    DENY = [
+        # grammar wrappers with no command word: implicit shell / nothing inspectable
+        "sudo -s", "sudo -i", "sudo --shell", "sudo --login",
+        "env -i", "nice", "timeout", "timeout 5", "time", "time -p", "nohup",
+        "flock /tmp/l",
+        # bare non-grammar wrappers with no arguments
+        "fakeroot", "busybox", "unshare", "nsenter", "chrt", "taskset", "strace",
+        "unbuffer", "setsid", "watch", "sshpass", "chroot", "su", "runuser", "script",
+        "doas", "xargs", "stdbuf", "ionice",
+        # su/runuser without -c/--command runs a shell (user name is not a command)
+        "su user", "su - user", "runuser -u x", "runuser -u x -- ls",
+        # issue-table repros (outside X3b, pinned here as Issue A scope)
+        "flock /tmp/l tar -I sh -xf a", "chroot / tar -I sh -xf a",
+        "taskset 1 ssh -oProxyCommand=x h", "chrt 0 tar -I sh", "unbuffer tar -I sh",
+        "strace -o /dev/null tar -I sh", "nsenter -t 1 tar -I sh", "unshare -r tar -I sh",
+        "setpriv --reuid 1 tar -I sh", "runuser -u x -- tar -I sh", "fakeroot tar -I sh",
+        "busybox tar -I sh", "sshpass -p x ssh -oProxyCommand=x h",
+        "watch 'tar -I sh -xf a'", "su -c 'tar -I sh' user", "script -c 'tar -I sh' /dev/null",
+        "rsync -a a host:b",
+    ]
+    ALLOW = [
+        # ordinary launcher use: the command they start is allowed
+        "nice -n 5 ls", "timeout 5 sort x", "timeout 5 echo hi", "flock /tmp/l ls",
+        "sudo -u root echo hi", "sudo --help", "sudo --version",
+        "su -c 'ls' user", "su --help", "runuser -c 'ls' root",
+        "watch ls", "timeout --help", "timeout --version", "chroot --help",
+        "env -i echo hi", "time ls", "nohup ls",
+        "setsid ls", "stdbuf ls", "ionice -c 2 ls", "doas ls", "xargs ls",
+    ]
+
+    def test_issuea_deny_list(self):
+        for cmd in self.DENY:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(verdict(cmd), "DENY")
+
+    def test_issuea_allow_list(self):
+        for cmd in self.ALLOW:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(verdict(cmd), "ALLOW")
+
+    def test_issuea_reasons(self):
+        cases = [
+            ("Bash", "sudo -s", "DENY", "wrapper"),
+            ("Bash", "su user", "DENY", "wrapper"),
+            ("Bash", "fakeroot", "DENY", "wrapper"),
+            ("Bash", "timeout 5", "DENY", "wrapper"),
+            ("Bash", "rsync -a a host:b", "DENY", "write"),
+        ]
+        for tool, cmd, want, kind in cases:
+            with self.subTest(tool=tool, cmd=cmd):
+                got, reason = guard.decide(payload(cmd, tool), repo_root=REPO)
+                self.assertEqual(got.upper(), want, reason)
+                self.assertEqual(reason.split(":", 1)[0], kind, reason)
+
+
+class IssueAMutationTests(unittest.TestCase):
+    """Issue #664 Issue A: each implicit-launch rule must be detected by a named IssueAImplicitLaunchTests failure.
+    Each mutant is a temporary copy of the hook and this test module; no repository file is changed."""
+
+    MUTANTS = {
+        "grammar bare check removed": (
+            "        if start >= len(args):",
+            "        if False:"),
+        "non-grammar bare check removed": (
+            "    if not args:",
+            "    if False:"),
+        "su/runuser implicit shell check removed": (
+            "        if not has_cmd and not has_help:",
+            "        if False:"),
+        "timeout bare check removed": (
+            "            if not any(_timeout_cands):",
+            "            if False:"),
+    }
+
+    def _run(self, hook_text):
+        with tempfile.TemporaryDirectory() as td:
+            root = os.path.realpath(td)
+            hooks = os.path.join(root, ".claude", "hooks")
+            host = os.path.join(root, "tests", "host")
+            os.makedirs(hooks)
+            os.makedirs(host)
+            write_text(os.path.join(hooks, "guard_destructive.py"), hook_text)
+            with open(THIS_FILE, encoding="utf-8") as f:
+                write_text(os.path.join(host, "test_claude_destructive_guard.py"), f.read())
+            proc = subprocess.run([sys.executable, "-m", "unittest", "-v",
+                                   "test_claude_destructive_guard.IssueAImplicitLaunchTests"], cwd=host,
+                                  capture_output=True, text=True, timeout=300)
+            return proc.returncode, proc.stderr
+
+    def test_issuea_tests_detect_each_mutant(self):
+        with open(HOOK, encoding="utf-8") as f:
+            original = f.read()
+        code, out = self._run(original)
+        self.assertEqual(code, 0, "unmutated copy must pass IssueAImplicitLaunchTests:\n" + out[-800:])
+        for name, (old, new) in self.MUTANTS.items():
+            if name in KNOWN_UNRESOLVED_MUTANTS:
+                continue
+            with self.subTest(mutant=name):
+                self.assertEqual(original.count(old), 1, "mutation target not found exactly once: " + name)
+                code, out = self._run(original.replace(old, new))
+                failing = [ln for ln in out.splitlines() if ln.startswith(("FAIL:", "ERROR:"))]
+                detected = any("IssueAImplicitLaunchTests." in ln for ln in failing)
+                self.assertTrue(detected, "mutant not detected by an IssueAImplicitLaunchTests test: " + name + "\n"
+                                + "\n".join(failing))
+
+
 class Round8ExpectationTests(unittest.TestCase):
     """Issue #640 X3b, round 8 (Owner decision, 2026-11-05). Each expectation below was an ALLOW that is now DENY under an
     approved rule, moved here so that every change is one explicit assertion with its reason:

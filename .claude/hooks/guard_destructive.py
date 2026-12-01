@@ -3606,7 +3606,19 @@ def wrapper_candidates(name, args, ctx):
     X3c (Issue #641): wrappers without an exact WRAPPER_OPTS grammar (stdbuf, taskset, chrt, ionice, setsid,
     unbuffer, xargs, exec, command, busybox, script, doas, watch, su, runuser, strace, ...) keep this
     all-suffix analysis. That is the issue's unknown-grammar rule (an undeclared option inspects every later
-    word), applied uniformly and fail-closed: no exact grammar is guessed, so no unsafe form is newly allowed."""
+    word), applied uniformly and fail-closed: no exact grammar is guessed, so no unsafe form is newly allowed.
+
+    Issue #664 Issue A (outside #640 X3b scope): implicit shell/command handoff, fail-closed only. A grammar wrapper
+    with no command word runs a shell or does nothing inspectable (sudo -s, env -i, timeout 5): DENY. A bare
+    non-grammar wrapper (fakeroot with no arguments) is likewise DENY. su/runuser without -c/--command runs a
+    shell as another user (the user name is not a command): DENY. No ALLOW is added."""
+    if name in ("su", "runuser"):
+        # su/runuser without -c/--command runs a shell (su user, runuser -u x). The user name is an operand, not a
+        # command, so suffix analysis would misread it as a safe bare command. Help display runs no shell.
+        has_cmd = any(a == "-c" or a == "--command" or a.startswith("--command=") for a in args)
+        has_help = any(a in ("--help", "--version", "-h", "-V") for a in args)
+        if not has_cmd and not has_help:
+            raise Deny("wrapper", name + " without -c runs a shell: not inspected")
     if name in ("nohup", "flock"):
         ctx = wrapper_write_context(ctx)
     if name == "env":
@@ -3621,7 +3633,23 @@ def wrapper_candidates(name, args, ctx):
         raise Deny("claude-write", "nohup run inside .claude/ writes nohup.out there")
     if name in WRAPPER_OPTS:
         start = wrapper_command_index(name, args, ctx)
-        return [args[start:]] if start < len(args) else []
+        if start >= len(args):
+            # Issue #664 Issue A: a grammar wrapper with no command word runs a shell or does nothing inspectable:
+            # DENY (fail closed). sudo --help/--version only displays help, so it stays ALLOW. flock -c/--command
+            # carries the command in its option value (analysed as text, preserving its own reason), so it is not bare.
+            if name == "sudo" and any(a in ("--help", "--version") for a in args):
+                return []
+            if name == "flock" and any(a == "-c" or a.startswith("-c") or a.startswith("--command") for a in args):
+                return []
+            raise Deny("wrapper", name + " without a command is not inspected")
+        return [args[start:]]
+    if not args:
+        # Issue #664 Issue A: a bare non-grammar wrapper with no arguments runs a shell or does nothing inspectable.
+        # exec/command/builtin/coproc are shell keywords with redirection-only forms (exec < file): owned by #637,
+        # not by this issue, so they keep their existing handling.
+        if name in ("exec", "command", "builtin", "coproc"):
+            return [[]]
+        raise Deny("wrapper", name + " with no arguments is not inspected")
     return [args[k:] for k in range(len(args) + 1)]
 
 
@@ -3734,7 +3762,14 @@ def analyze_argv(words, ctx, ps, depth, fed=False, outer_funcs=None,
         if name == "timeout":
             # timeout's option grammar (long options with a separate value, non-integer durations) is not parsed, so
             # the command it runs is taken from its grammar (timeout_candidates), with conservative extra candidates.
-            for cand in timeout_candidates(words[1:]):
+            # Issue #664 Issue A: timeout with no command (timeout, timeout 5) runs nothing inspectable: DENY.
+            # --help/--version only displays help, so it stays ALLOW.
+            _timeout_cands = timeout_candidates(words[1:])
+            if not any(_timeout_cands):
+                if any(a in ("--help", "--version") for a in words[1:]):
+                    return
+                raise Deny("wrapper", "timeout without a command is not inspected")
+            for cand in _timeout_cands:
                 _nested_argv(cand, ctx, ps, depth + 1, fed, outer_funcs)
             return
         if handoff(name):
