@@ -21,6 +21,7 @@ are ever rendered. Permit contents (identifiers, hashes, paths, bytes) are never
 Synthetic inputs only: no emulator, no BIOS, no ROM byte is read.
 """
 import argparse
+import copy
 import math
 import sys
 
@@ -68,8 +69,11 @@ def _permit_problems(permit):
         return ["PERMIT_MALFORMED"]
     keys = set(permit)
     if keys != PERMIT_KEYS:
-        for key in sorted(keys - PERMIT_KEYS):
-            problems.append(f"UNRECOGNIZED_PERMIT_FIELD_{key}")
+        # Validate key types before any sorting: mixed-type keys must not raise.
+        # Unknown keys are never echoed raw; only the fixed base code is emitted.
+        unknown = [key for key in keys if key not in PERMIT_KEYS]
+        if unknown:
+            problems.append("UNRECOGNIZED_PERMIT_FIELD")
         for key in sorted(PERMIT_KEYS - keys):
             problems.append(f"PERMIT_MISSING_{key}")
         return problems
@@ -121,8 +125,12 @@ def evaluate(permit, *, expected_generation, calls_used=0, now=0.0,
     try:
         _permanent.require_allowed(TARGET_API_ID)
         reasons.append("PERMANENT_GATE_BYPASS_FORBIDDEN")
-    except _permanent.GateRefused:
-        pass
+    except _permanent.GateRefused as exc:
+        message = str(exc)
+        if (message.startswith("GATE_LEDGER_UNUSABLE")
+                or message.startswith("GATE_TARGET_UNMAPPED")
+                or not message.startswith("BLOCKED")):
+            reasons.append("PERMANENT_GATE_UNDECIDABLE")
     except Exception:
         reasons.append("PERMANENT_GATE_UNDECIDABLE")
     if permit is None:
@@ -176,36 +184,65 @@ class Wave1Run:
     """Per-run single-use state for one permit. Expiry or ``invalidate()`` denies afterwards."""
 
     def __init__(self, permit, *, expected_generation, now=0.0):
-        self.permit = permit
+        # Snapshot the permit so external mutation cannot change budget/deadline.
+        self.permit = copy.deepcopy(permit) if isinstance(permit, dict) else permit
         self.expected_generation = expected_generation
         self.start_now = now
         self.calls_used = 0
         self.invalidated = False
+        self.stopped = False
+        self._terminal = False
+        # Track last observed consumption to reject regressions.
+        self._last_now = now
+        self._last_elapsed = 0.0
+        self._last_instructions = 0
 
     def invalidate(self):
         self.invalidated = True
+        self._terminal = True
+
+    def _deny(self, reasons):
+        return {
+            "slot": TARGET_SLOT_HEX,
+            "candidate_entry": TARGET_ENTRY,
+            "decision": DECISION_DENY,
+            "execution_permitted": False,
+            "runner": "NONE",
+            "jsr_count": 0,
+            "release_eligible": False,
+            "reasons": reasons,
+        }
 
     def observe_call(self, *, now=0.0, elapsed_seconds=0.0, instructions_executed=0, stack_ok=False):
-        if self.invalidated:
-            # Defense in depth: the permanent gate is re-checked on this path too,
-            # so an invalidated run can never diverge from the permanent verdict.
+        if self._terminal or self.invalidated or self.stopped:
             try:
                 _permanent.require_allowed(TARGET_API_ID)
-                reasons = ["RUN_INVALIDATED", "PERMANENT_GATE_BYPASS_FORBIDDEN"]
-            except _permanent.GateRefused:
-                reasons = ["RUN_INVALIDATED"]
+                reasons = ["RUN_STOPPED", "RUN_INVALIDATED", "PERMANENT_GATE_BYPASS_FORBIDDEN"]
+            except _permanent.GateRefused as exc:
+                message = str(exc)
+                if (message.startswith("GATE_LEDGER_UNUSABLE")
+                        or message.startswith("GATE_TARGET_UNMAPPED")
+                        or not message.startswith("BLOCKED")):
+                    reasons = ["RUN_STOPPED", "RUN_INVALIDATED", "PERMANENT_GATE_UNDECIDABLE"]
+                else:
+                    reasons = ["RUN_STOPPED", "RUN_INVALIDATED"]
             except Exception:
-                reasons = ["RUN_INVALIDATED", "PERMANENT_GATE_UNDECIDABLE"]
-            return {
-                "slot": TARGET_SLOT_HEX,
-                "candidate_entry": TARGET_ENTRY,
-                "decision": DECISION_DENY,
-                "execution_permitted": False,
-                "runner": "NONE",
-                "jsr_count": 0,
-                "release_eligible": False,
-                "reasons": reasons,
-            }
+                reasons = ["RUN_STOPPED", "RUN_INVALIDATED", "PERMANENT_GATE_UNDECIDABLE"]
+            return self._deny(reasons)
+
+        # Reject time / elapsed / cumulative-instruction regression.
+        regression_reasons = []
+        if _is_number(now) and now < self._last_now:
+            regression_reasons.append("TIME_REGRESSION")
+        if _is_number(elapsed_seconds) and elapsed_seconds < self._last_elapsed:
+            regression_reasons.append("ELAPSED_REGRESSION")
+        if type(instructions_executed) is int and instructions_executed < self._last_instructions:
+            regression_reasons.append("INSTRUCTION_REGRESSION")
+        if regression_reasons:
+            self._terminal = True
+            self.stopped = True
+            return self._deny(regression_reasons)
+
         verdict = evaluate(
             self.permit,
             expected_generation=self.expected_generation,
@@ -215,8 +252,28 @@ class Wave1Run:
             instructions_executed=instructions_executed,
             stack_ok=stack_ok,
         )
+        stop_reasons = {"TIMEOUT_STOP", "EXPIRED", "INSTRUCTIONS_OVER_BUDGET",
+                        "BAD_STACK_STOP", "OVER_COUNT"}
+        if stop_reasons & set(verdict.get("reasons", [])):
+            self.stopped = True
+            self._terminal = True
         if is_limited_observe(verdict["decision"]):
             self.calls_used += 1
+            # Update last observed consumption only on accepted observe.
+            if _is_number(now):
+                self._last_now = now
+            if _is_number(elapsed_seconds):
+                self._last_elapsed = elapsed_seconds
+            if type(instructions_executed) is int:
+                self._last_instructions = instructions_executed
+        else:
+            # Update watermarks even on deny? Track max to reject regression relative to any call.
+            if _is_number(now) and now > self._last_now:
+                self._last_now = now
+            if _is_number(elapsed_seconds) and elapsed_seconds > self._last_elapsed:
+                self._last_elapsed = elapsed_seconds
+            if type(instructions_executed) is int and instructions_executed > self._last_instructions:
+                self._last_instructions = instructions_executed
         return verdict
 
 
@@ -230,7 +287,8 @@ _FIXED_CODES = frozenset({
     "PERMANENT_GATE_BYPASS_FORBIDDEN", "PERMANENT_GATE_UNDECIDABLE", "NO_PERMIT",
     "GENERATION_UNDECIDABLE", "GENERATION_MISMATCH", "COUNT_UNDECIDABLE",
     "OVER_COUNT", "TIME_UNDECIDABLE", "EXPIRED", "TIMEOUT_STOP",
-    "INSTRUCTIONS_OVER_BUDGET", "BAD_STACK_STOP", "RUN_INVALIDATED",
+    "INSTRUCTIONS_OVER_BUDGET", "BAD_STACK_STOP", "RUN_INVALIDATED", "RUN_STOPPED",
+    "TIME_REGRESSION", "ELAPSED_REGRESSION", "INSTRUCTION_REGRESSION",
     "LOG_UNDECIDABLE", "UNRECOGNIZED_PERMIT_FIELD",
 })
 

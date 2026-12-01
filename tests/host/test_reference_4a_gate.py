@@ -146,7 +146,7 @@ class Wave1GateTest(unittest.TestCase):
         permit = valid_permit(safety_gate_approved=True)
         verdict = W.evaluate(permit, **CALL)
         self.assertEqual(verdict["decision"], "DENY")
-        self.assertTrue(any(r.startswith("UNRECOGNIZED_PERMIT_FIELD_") for r in verdict["reasons"]))
+        self.assertIn("UNRECOGNIZED_PERMIT_FIELD", verdict["reasons"])
 
     def test_no_private_data_in_logs(self):
         secret_hash = "9f3c" * 8  # 32 synthetic hex chars, fits the generation field limit
