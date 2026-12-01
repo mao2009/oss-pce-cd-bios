@@ -39,7 +39,34 @@ def hypothesis(dividend, divisor):
 
 
 def check_case(dividend, divisor, observed):
+    """Mismatch strings for one case; observed = (quotient, remainder, C, V, N, Z).
+
+    Strict validation: ``observed`` must be a tuple/list of exactly 6 elements.
+    Quotient and remainder must be ints in 0..255 (bool is NOT accepted, even
+    though bool is an int subclass). C/V/N/Z must be ints of exactly 0 or 1
+    (bool likewise rejected). Missing/extra/malformed inputs produce a
+    non-empty error list instead of a false match.
+    """
     want = hypothesis(dividend, divisor)
     names = ("quotient", "remainder", "C", "V", "N", "Z")
-    return [f"{names[i]}: got {got:02x} want {exp:02x}"
-            for i, (got, exp) in enumerate(zip(observed, want)) if got != exp]
+    if not isinstance(observed, (tuple, list)):
+        return [f"observed: expected a 6-element tuple/list, got {type(observed).__name__}"]
+    if len(observed) != 6:
+        return [f"observed: expected 6 elements, got {len(observed)}"]
+    errors = []
+    for idx in (0, 1):
+        got = observed[idx]
+        if isinstance(got, bool) or not isinstance(got, int):
+            errors.append(f"{names[idx]}: invalid value {got!r} (expected int 0..255)")
+        elif not (0 <= got <= 255):
+            errors.append(f"{names[idx]}: {got} out of range 0..255")
+    for idx in (2, 3, 4, 5):
+        got = observed[idx]
+        if isinstance(got, bool) or not isinstance(got, int):
+            errors.append(f"{names[idx]}: invalid value {got!r} (expected 0 or 1)")
+        elif got not in (0, 1):
+            errors.append(f"{names[idx]}: {got} out of range (expected 0 or 1)")
+    if errors:
+        return errors
+    return [f"{names[i]}: got {observed[i]:02x} want {want[i]:02x}"
+            for i in range(6) if observed[i] != want[i]]

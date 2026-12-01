@@ -79,6 +79,45 @@ class Slot50StaysBlockedTests(unittest.TestCase):
             self.assertEqual(got, want, (n, d))
             self.assertEqual(hyp.check_case(n, d, got), [], (n, d))
 
+    def test_check_case_strict_validation(self):
+        good = hyp.hypothesis(7, 3)
+        # exact match returns no mismatches
+        self.assertEqual(hyp.check_case(7, 3, good), [])
+        self.assertEqual(hyp.check_case(7, 3, list(good)), [])
+        # div-by-zero boundary
+        div0 = hyp.hypothesis(5, 0)
+        self.assertEqual(hyp.check_case(5, 0, div0), [])
+        # per-field single mismatches
+        for i in range(6):
+            bad = list(good)
+            bad[i] = good[i] ^ 1 if i < 2 else (1 - good[i])
+            # keep in range for quotient/remainder
+            if i in (0, 1):
+                bad[i] = (good[i] + 1) & 0xFF
+                if bad[i] == good[i]:
+                    bad[i] = (good[i] + 2) & 0xFF
+            self.assertEqual(len(hyp.check_case(7, 3, tuple(bad))), 1, i)
+        # missing / extra / empty
+        for obs in ((), (1,), (1, 2, 3, 4, 5), (1, 2, 3, 4, 5, 6, 7)):
+            self.assertNotEqual(hyp.check_case(7, 3, obs), [], repr(obs))
+        # None / malformed containers
+        for obs in (None, {}, 42, "abc"):
+            self.assertNotEqual(hyp.check_case(7, 3, obs), [], repr(obs))
+        # string/float/bool elements
+        for obs in ((True, 1, 0, 0, 0, 0), ("1", 1, 0, 0, 0, 0),
+                    (1.0, 1, 0, 0, 0, 0), (1, False, 0, 0, 0, 0)):
+            self.assertNotEqual(hyp.check_case(7, 3, obs), [], repr(obs))
+        # byte out of range
+        for obs in ((256, 1, 0, 0, 0, 0), (-1, 1, 0, 0, 0, 0),
+                    (1, 256, 0, 0, 0, 0), (1, -1, 0, 0, 0, 0)):
+            self.assertNotEqual(hyp.check_case(7, 3, obs), [], repr(obs))
+        # bad flags
+        for badflag in (2, -1, None):
+            for idx in (2, 3, 4, 5):
+                obs = list(good)
+                obs[idx] = badflag
+                self.assertNotEqual(hyp.check_case(7, 3, tuple(obs)), [], (idx, badflag))
+
     def test_fixture_is_hypothesis_only(self):
         fixture = json.loads((ROOT / "tests" / "fixtures" / "ma-div8u-edge-hypothesis.json").read_text())
         self.assertEqual(fixture["status"], "HYPOTHESIS")
