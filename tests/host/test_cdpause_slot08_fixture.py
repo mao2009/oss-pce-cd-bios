@@ -263,8 +263,10 @@ class CdPauseArgumentValidation(unittest.TestCase):
 
 
 ENTRY_TOKEN_RE = re.compile(r"\$E018|0xE018|CD_PAUSE", re.IGNORECASE)
-# Whole-file exemptions (mirrors #357): this fixture and this checker name the token by design; neither is a callable entry.
-SELF_PATHS = {FIXTURE_REL, "tests/host/test_cdpause_slot08_fixture.py"}
+# Whole-file exemptions (mirrors #357): this fixture, this checker, and the host-only Tier0 JSON
+# guard name the token by design; none is a callable entry.
+SELF_PATHS = {FIXTURE_REL, "tests/host/test_cdpause_slot08_fixture.py",
+               "tests/host/test_paddlefish_fixture_json_guard.py"}
 # Exact (path, stripped line) pairs that already mention CD_PAUSE in prose, comments or a scenario-name list.
 # Per-line matching: a new binding on any other line of these files, or in any other file, fails the wiring check.
 # None of these lines binds $E018/0xE018 or exposes this fixture as a callable entry.

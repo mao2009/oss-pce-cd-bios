@@ -18,6 +18,9 @@ ROOT = Path(__file__).resolve().parents[2]
 FIXTURE_REL = "tests/fixtures/cddinfo-slot0b-cases.json"
 FIXTURE = ROOT / FIXTURE_REL
 SELF_REL = "tests/host/test_cddinfo_slot0b_fixture.py"
+# Second authorized host-only reader: the Tier0 JSON guard validates fixture shape/promotion
+# refusal as plain JSON text (no emulator, core, BIOS or build); it must not wire the fixture anywhere.
+GUARD_REL = "tests/host/test_paddlefish_fixture_json_guard.py"
 WIRING_EXCLUDE_PREFIXES = ("docs/", "spec/")
 WIRING_RE = re.compile(r"E021|CD_DINFO", re.IGNORECASE)
 # Known non-wiring strings, matched by (path, stripped line). Each is a scenario-table label or a test/ledger
@@ -212,8 +215,8 @@ class CdDinfoSlot0bFixtureTests(unittest.TestCase):
                              capture_output=True, text=True)
         self.assertIn(out.returncode, (0, 1))
         hits = {p for p in out.stdout.splitlines()
-                if p not in (FIXTURE_REL, SELF_REL) and not p.startswith("docs/") and not p.endswith(".md")}
-        self.assertEqual(sorted(hits), [], "fixture referenced outside tests/docs")
+                if p not in (FIXTURE_REL, SELF_REL, GUARD_REL) and not p.startswith("docs/") and not p.endswith(".md")}
+        self.assertEqual(sorted(hits), [], "fixture referenced outside tests/docs and the JSON guard")
 
     def test_candidate_is_not_referenced_by_any_tracked_non_doc_file(self):
         # String-occurrence check (文字列出現の検査), case-insensitive, over every git-tracked file except
