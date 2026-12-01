@@ -361,11 +361,31 @@ class AdZeroReleaseGateTests(unittest.TestCase):
                 row = dev[slot]
                 state = row.get("state")
                 implementation = row.get("implementation")
+                expected_source = f"src/overrides/slot_{slot:02X}.s"
                 if state == "NOT_READY":
-                    # Unstarted DEV work claims nothing; evidence lists may
-                    # still grow as host-model/synthetic notes without
-                    # promoting the row.
-                    self.assertIsNone(implementation)
+                    # NOT_READY is independent of implementation presence
+                    # (mirrors tools/dev_implementations.py: only BLOCKED
+                    # forbids an implementation; NOT_READY may carry an
+                    # unapproved implementation). NOT_READY is never
+                    # DEV_CALLABLE and never PASS; approval and evidence are
+                    # neither required nor promoting here. When an
+                    # implementation is present, override/source/license must
+                    # agree.
+                    self.assertNotEqual(state, "DEV_CALLABLE")
+                    if implementation is None:
+                        self.assertIsNone(implementation)
+                        self.assertFalse(
+                            (ROOT / expected_source).is_file(),
+                            f"override {expected_source} present without ledger implementation",
+                        )
+                    else:
+                        self.assertIsInstance(implementation, dict)
+                        self.assertEqual(implementation.get("source"), expected_source)
+                        self.assertTrue((ROOT / expected_source).is_file())
+                        self.assertTrue(
+                            isinstance(implementation.get("license"), str)
+                            and implementation["license"].strip()
+                        )
                 elif state == "BLOCKED":
                     self.assertIsNone(implementation)
                     self.assertTrue(isinstance(row.get("reason"), str) and row["reason"])
@@ -375,7 +395,6 @@ class AdZeroReleaseGateTests(unittest.TestCase):
                     # tools/dev_implementations.py; unapproved DEV_CALLABLE
                     # is refused).
                     self.assertIsInstance(implementation, dict)
-                    expected_source = f"src/overrides/slot_{slot:02X}.s"
                     self.assertEqual(implementation.get("source"), expected_source)
                     self.assertTrue((ROOT / expected_source).is_file())
                     self.assertTrue(
