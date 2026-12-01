@@ -133,11 +133,68 @@ def observe_jsr(config):
         return jsr_observation(row)
 
 
+_MISSING = object()
+
+# Per-run state for $4A limited observation, keyed by permit run_id (plus generation).
+# This is the only source of consumption/terminal/regression enforcement; the stateless
+# W.evaluate below is never used for run enforcement.
+_4A_RUNS = {}
+
+
+def _permit_key(permit):
+    if not isinstance(permit, dict):
+        return None
+    run_id = permit.get("run_id")
+    if not (isinstance(run_id, str) and run_id.strip()):
+        return None
+    return (run_id, permit.get("generation"))
+
+
+def get_4a_run(config):
+    """Return (creating if needed) the Wave1Run state for a $4A observation config."""
+    if not isinstance(config, dict):
+        return None
+    permit = config.get("permit")
+    expected_generation = config.get("expected_generation")
+    now = config.get("now", 0.0)
+    if not W._is_number(now):
+        now = 0.0
+    key = _permit_key(permit)
+    run = _4A_RUNS.get(key) if key is not None else None
+    if run is None:
+        run = W.Wave1Run(permit, expected_generation=expected_generation, now=now)
+        if key is not None:
+            _4A_RUNS[key] = run
+    return run
+
+
+def invalidate_4a_run(target=None, **kwargs):
+    """Invalidate the per-run state for a permit/config/run. Fail-closed: unknown state is a no-op."""
+    run = None
+    if isinstance(target, W.Wave1Run):
+        run = target
+    elif isinstance(target, dict):
+        if "permit" in target or "expected_generation" in target:
+            run = get_4a_run(target)
+        else:
+            run = get_4a_run({"permit": target,
+                              "expected_generation": kwargs.get("expected_generation")})
+    if run is not None:
+        run.invalidate()
+    return run
+
+
+def reset_4a_runs():
+    """Clear all per-run $4A state (test helper; not an observation path)."""
+    _4A_RUNS.clear()
+
+
 def observe_4a(config):
     """$4A limited-observation path (slot 0x4A / 74). Never runs the emulator.
 
-    Uses the per-run permit layer (reference_4a_gate) instead of the permanent
-    reference-JSR gate. Produces no genuine execution: runner NONE, jsr_count 0.
+    Uses the per-run permit layer (reference_4a_gate.Wave1Run) for consumption,
+    expiry, monotonicity, stop and invalidation. Produces no genuine execution:
+    runner NONE, jsr_count 0. Unknown or missing telemetry fails closed.
     """
     if not isinstance(config, dict):
         raise ValueError("BLOCKED: $4A observation config malformed")
@@ -145,15 +202,21 @@ def observe_4a(config):
         raise ValueError("BLOCKED: $4A observation supports only slot-4a")
     permit = config.get("permit")
     expected_generation = config.get("expected_generation")
-    calls_used = config.get("calls_used", 0)
-    now = config.get("now", 0.0)
-    elapsed_seconds = config.get("elapsed_seconds", 0.0)
-    instructions_executed = config.get("instructions_executed", 0)
-    stack_ok = config.get("stack_ok", False)
-    verdict = W.evaluate(
-        permit,
-        expected_generation=expected_generation,
-        calls_used=calls_used,
+    # Missing telemetry must not be masked by defaults: pass non-numeric sentinels so
+    # the gate reports TIME_UNDECIDABLE / COUNT_UNDECIDABLE / BAD_STACK_STOP.
+    now = config.get("now", _MISSING)
+    elapsed_seconds = config.get("elapsed_seconds", _MISSING)
+    instructions_executed = config.get("instructions_executed", _MISSING)
+    stack_ok = config.get("stack_ok", _MISSING)
+    # Optional explicit invalidation request (fail-closed: unknown state no-op).
+    if (config.get("invalidate") is True or config.get("invalidate_run") is True
+            or config.get("invalidate_permit") is True):
+        invalidate_4a_run(config)
+    run = get_4a_run(config)
+    if run is None:
+        run = W.Wave1Run(permit, expected_generation=expected_generation,
+                         now=0.0 if not W._is_number(now) else now)
+    verdict = run.observe_call(
         now=now,
         elapsed_seconds=elapsed_seconds,
         instructions_executed=instructions_executed,
@@ -161,6 +224,7 @@ def observe_4a(config):
     )
     if not W.is_limited_observe(verdict["decision"]):
         raise ValueError("BLOCKED: $4A limited observation refused: " + ", ".join(verdict.get("reasons", [])))
+    max_calls = run.permit.get("max_calls", 0) if isinstance(run.permit, dict) else 0
     return {
         "schema": SCHEMA,
         "api_id": "slot-4a",
@@ -172,8 +236,8 @@ def observe_4a(config):
         "jsr_count": 0,
         "release_eligible": False,
         "reasons": [],
-        "sanitized_summary": W.sanitized_summary(verdict, calls_used=calls_used,
-                                                  max_calls=(permit or {}).get("max_calls", 0)),
+        "sanitized_summary": W.sanitized_summary(verdict, calls_used=run.calls_used,
+                                                  max_calls=max_calls),
     }
 
 
