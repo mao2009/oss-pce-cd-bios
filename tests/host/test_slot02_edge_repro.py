@@ -65,8 +65,11 @@ class Slot02RangeEdgeTests(unittest.TestCase):
     def test_range_refuse_preserves_state(self):
         good = P.proto_v1_full(_inputs_for_base(150), sel_track=1, index01=150)
         before = dict(good["state"])
+        # State is flat ints, so shallow dict() fully isolates the expected
+        # snapshot from the callee input: an in-place RANGE-refuse clobber
+        # of base/offset/gen corrupts only the callee copy, never `before`.
         bad = P.proto_v1_full(_inputs_for_base(0x200000), sel_track=1,
-                              index01=150, state=before)
+                              index01=150, state=dict(before))
         self.assertEqual(bad["a"], P.ERR_RANGE)
         self.assertEqual(
             (bad["state"]["base_hi"], bad["state"]["base_mid"], bad["state"]["base_lo"]),
@@ -107,7 +110,7 @@ class Slot02OffsetEdgeTests(unittest.TestCase):
         self._check_offset(155, 150)
 
     def test_offset_multibyte_borrow(self):
-        # LO borrow cascading into MID and HI (0x1200 - 0x1234 path shape).
+        # LO borrow cascading into MID and HI across the shapes below.
         self._check_offset(0x2000, 0x1234)
         self._check_offset(0x10000, 0x00FF)
         self._check_offset(0x010000, 150)
