@@ -56,6 +56,25 @@ Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
   including fresh temporary directories; DEV ROM deterministic across
   three independent rebuilds, SHA 08652c9b...; independent rebuild
   cross-checked against test-reported actuals).
+- Issue #81 branch (agent/81-matni-dev, MA_ATNI slot $47 LIMITED override):
+  slot_47.o 0x3C (60B: 43B code + 17B minimax table) at cpu $E726-$E761;
+  OVERRIDES start $E238 end $E7EB size 0x5B4 (1460B = base 0x578 + 0x3C
+  body - 0x5 FALLBACK stub removal), $E800 floor intact (headroom 0x15).
+  Removal of the old 5-byte $47 FALLBACK stub shifts FALLBACK/OVERRIDES
+  -5, so absolute-operand fixups ripple through APITABLE/FALLBACK/
+  OVERRIDES; slot $4F shifts +0x37 ($E72B->$E762).
+- byte-diff evidence (256 KiB image, pinned toolchain, base origin/main
+  00b497db image 0e4c63c1... vs branch image): 1496 diff bytes in
+  149 ranges, ALL within file 0x0000-0x07EB (DEV ROM bank0 window:
+  $47 table-entry retarget at file 0xD5-0xD7, -5 operand fixups,
+  60 new override bytes at file 0x726-0x761). Zero diff bytes at/above
+  file 0x0800 (remaining banks, loader and synthetic media bitwise
+  identical). No unexplained delta (STOP rule satisfied).
+- observed value (Issue #81 branch):
+  05a18579a0aed9e68c34c11bb451b2d150abd435216bd3ccea8d681db9114d1f
+  (rebuilt in the branch worktree with the pinned cc65 71746c8 toolchain
+  in two independent temporary directories; both builds byte-identical;
+  base image rebuilt from origin/main 00b497db reproduces 0e4c63c1...).
 
 Scope notes:
 - The pinned value covers the full 256 KiB image, i.e. the DEV API table plus
@@ -90,7 +109,7 @@ MODE = "debug"
 VARIANT = "main"
 
 EXPECTED_DEFAULT_SHA256 = (
-    "0e4c63c1bf03bc3599420782659ad79c04f96882bc287403a90ddf934eda811f"
+    "05a18579a0aed9e68c34c11bb451b2d150abd435216bd3ccea8d681db9114d1f"
 )
 
 REBASELINE_HINT = (
