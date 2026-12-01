@@ -18,6 +18,7 @@
 - `rm`: 単一の通常ファイルで、リポジトリ内、かつ `.git` と `.claude` の外のものだけ許可。再帰（`-r`/`-R`/`-d`/`--recursive`）は常に拒否。ワイルドカード、未展開の `$VAR`、`~user`、シンボリックリンクも拒否
 - `git clean` のフラグに `f` を含むもの、`git reset --hard`/`--merge`、`git checkout -f`/`--`/`.`、`git restore`（`--staged` のみ除く）、`git switch -f`/`--discard-changes`、`git branch -D`/`-f`、`git stash clear`/`drop`、強制・削除の `git push`、`git worktree prune`
 - `git worktree remove`: **常に拒否**。`.claude/worktree-owners.json` に所有者が記録されていても許可しない。`--force` の有無、対象パス、Owner 承認の有無にかかわらず、このフック経由の削除は禁止（所有者登録は削除権限を意味しない）
+- ライフサイクル上の補足: `git worktree remove` の常時拒否は意図的であり、作業環境ライフサイクルの `RELEASED` はこのフック経由の自動削除では到達しない。所有者が承認済みシェルで手動実行する手順は `docs/parallel-ops-process-safety.md` の post-merge 節に従う。所有者登録は削除権限を意味しない（既存規則の再確認であり、緩和ではない）
 - `find -delete`、`find -exec` 内の拒否対象コマンド
 - `xargs`、`sudo`、`env`、`command`、`nohup`、`time`、`timeout`、`nice` などのラッパーを剥がして再判定
 - ラッパー自身の書き込みも検査する: GNU `time -o`（指定ファイルへ計測結果を書き込む）は形にかかわらず常に拒否。`flock` のロックファイルは、存在しなければ新規作成されるため、`.claude/` 内と `.git` 内に作る場合は拒否する（リポジトリ外のロックファイルは従来どおり許可。数値のみの場合は開いているファイル記述子で、何も作成しない）。`nohup` はカレントディレクトリが `.claude/` 内の場合、`nohup.out` への追記が起きるため拒否。`flock`・`nohup` の書き込み判定では、存在するカレントディレクトリの symlink を実体パスに解決し、`.claude/`・`.git` への symlink 経由の誤許可を防ぐ
@@ -28,7 +29,7 @@
 - 書き込み先が静的に決まらない場合を拒否: 書き込み先に未展開の `$NAME`、`${NAME}`、`$(...)`、バッククォート、glob（`*?[]{}`）を含む場合（例: `echo x > docs/$NAME.md`、`X=.claude; echo x > $X/f`）。書き込み系コマンド（`tee`・`cp`・`touch` など）の引数に `$` やバッククォートを含む場合も拒否する（`sed -i 's/a$/b/'` のような正規表現も拒否される。過剰な拒否である）。`echo $X` のような読み取りは許可
 - 64 KB（UTF-8 バイト数）を超えるコマンドは "too large to inspect" として拒否する。正規表現を使わず語の線形走査で判定するため、上限内の入力は処理時間が抑えられる
 - `git push` の refspec 削除（`:branch`、`+:branch`）と `--prune` を拒否
-- `python -c` で、次の危険語（部分一致の正規表現。`rmtree`、`remove`、`unlink`、`rmdir`、`removedirs`、`system`、`subprocess`、`popen`、`shutil`、`spawn`、`exec`、`eval`、`__import__`、`open(`、`write`、`truncate`、`ctypes`、`socket`、`replace`、`rename`、`chmod`、`chown`、`symlink`、`copy`、`move`、`dump`（単語境界。`dumps` は除く）、`link`、`fileio`、`touch`、`mkdir`、`makedirs`、`mkfifo`、`mknod`、`utime`、`getattr`、`globals`、`locals`、`vars`、`builtins`、`__dict__`）を含むものは拒否する。`open(` は読み取りモードや付随呼び出しの有無によらず拒否する（`main` と同じ契約）。読み取り専用 `open()` の許可は #629 で撤回し、後続 Issue で扱う。
+- `python -c` で、次の危険語（部分一致の正規表現。`rmtree`、`remove`、`unlink`、`rmdir`、`removedirs`、`system`、`subprocess`、`popen`、`shutil`、`spawn`、`exec`、`eval`、`__import__`、`open(`、`write`、`truncate`、`ctypes`、`socket`、`replace`、`rename`、`chmod`、`chown`、`symlink`、`copy`、`move`、`dump`（単語境界。`dumps` は除く）、`link`、`fileio`、`touch`、`mkdir`、`makedirs`、`mkfifo`、`mknod`、`utime`、`getattr`、`globals`、`locals`、`vars`、`builtins`、`__dict__`）を含むものは拒否する。`open(` は読み取りモードや付随呼び出しの有無によらず拒否する（`main` と同じ契約）。読み取り専用 `open()` の許可は #629 で撤回し、後続 Issue（#684）で扱う。#684 は DENY 固定のみを行い、ALLOW 緩和は行わない。素の `open(` を含む `python -c` は fail-closed で DENY に固定し、#629 の 4 回の binding-track 回避（関数・クラス本体・match・パラメータ・デコレータ・metaclass・属性／添字への再束縛・キーワードコールバック・pickle 経由）と組み合わせた形も DENY に固定する。
   - 部分一致のため、`str.replace`、`copy.deepcopy`、`vars`、`print('touchscreen')` などの正常系も拒否される。これは既知の過剰拒否（fail-closed）であり、危険語の拡張を原則維持する判断に従い、ALLOW 範囲は拡張しない（#629）。
 - python の引数が静的に確定しないコマンド: コマンド列に python の語が含まれ、その区間に未展開の glob・`$`・バッククォートなどが含まれる場合、python へ渡る引数を確定できないため拒否する（X1）。既知の過剰拒否（Owner 受容済み、#632 レビュー MEDIUM M2）: `rg` のようなプログラム実行経路（`--pre`）を持つツールは「プログラムを実行しないコマンド」の一覧に入れられないため、`rg python3 *.py` のように python の語がデータ引数でも、展開を含む区間は拒否される。展開を含まない形（`rg python3 README`）と、実行経路を持たないツール（`grep python3 *.py`）は許可される
 - PowerShell の `Remove-Item`/`ri`/`del`/`erase` で `-Recurse`/`-Force` の略記（`-r`、`-fo` など）を含むもの（単一ファイルの場合は rm と同じ規則）
@@ -63,7 +64,7 @@
 - `python -c` の検査は危険語の一致（部分一致）と `open(` の検出であり、Python コード全体の AST allowlist ではない。次の回避経路が残る。いずれも `main` でも ALLOW であり、既存の未解決事項として #630 で管理し、Owner が暫定受容している。
   - 反射による書き込み。例: `python3 -c "import operator, io; operator.attrgetter('op'+'en')(io)('a.txt','w')"`。
   - `open(` を含まない形で危険語リストにない API。例: `os.fork()`、`zipfile.ZipFile(p,'w')`、`sqlite3.connect(...)`。
-  - pickle の class / match による束縛経由（`open(` を含まない形）。例: `import pickle` と、`def __class_getitem__(cls, x, json=pickle): return json.loads(b'')` を持つ `class A:` を定義して `A[1]` で呼ぶ形（判定のみで ALLOW を確認）。同じ形でも `open(` を含むものは拒否される。
+  - pickle の class / match による束縛経由（`open(` を含まない形）。例: `import pickle` と、`def __class_getitem__(cls, x, json=pickle): return json.loads(b'')` を持つ `class A:` を定義して `A[1]` で呼ぶ形（判定のみで ALLOW を確認）。同じ形でも `open(` を含むものは拒否される（#684 で DENY 固定。素の `open(` と #629 の 4 回の binding-track 回避を組み合わせた形も fail-closed で DENY）。
   - 未列挙のファイル操作・間接呼び出しには残余リスクがある。OS レベルの保護（読み取り専用マウントなど）を併用すること。
 - `.claude/worktree-owners.json` は暗号や署名で守られていない。書き込みの拒否規則だけで守られており、この規則を回避する書き方があれば所有者の記録は改ざんされうる
 - `.claude/` 配下は同じリポジトリ内のエージェントが編集できる。フック定義そのものを変更されると保護は外れる。そのため、ユーザー側の設定（`~/.claude/settings.json`）で同じフックを有効化するのは、リポジトリ所有者が行うこと

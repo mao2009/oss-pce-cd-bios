@@ -41,14 +41,16 @@ OVERFLOW = object()  # the server produced more buffered output than this client
 class Client:
     """Newline-delimited JSON-RPC over a child's stdio; every send and every read has a deadline.
 
-    Memory is bounded on both ends: one reply line may not exceed MAX_LINE, the pump holds at most
-    MAX_QUEUED_BYTES, and no request consumes more than MAX_REPLY_BYTES while waiting for its reply.
+    Memory is bounded on both ends: one reply line may not exceed max_line, the pump holds at most
+    max_queued bytes, and no request consumes more than max_reply bytes while waiting for its reply.
     A child that stops reading stdin cannot block a write forever: the write is bounded by the same deadline.
+    Defaults are the checkpoint caps; image-bearing clients pass larger explicit caps.
     """
 
-    def __init__(self, argv, cwd):
+    def __init__(self, argv, cwd, max_line=MAX_LINE, max_queued=MAX_QUEUED_BYTES, max_reply=MAX_REPLY_BYTES):
         self.proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.DEVNULL, text=True, bufsize=1)
+        self._max_line, self._max_queued, self._max_reply = max_line, max_queued, max_reply
         self.lines, self.next_id, self.schemas = queue.Queue(), 0, {}
         self._lock = threading.Lock()
         self._queued = 0  # buffered stdout bytes not yet consumed by a request
@@ -58,15 +60,15 @@ class Client:
     def _pump(self):
         try:
             while True:
-                line = self.proc.stdout.readline(MAX_LINE + 1)
+                line = self.proc.stdout.readline(self._max_line + 1)
                 if not line:
                     break
-                if len(line) > MAX_LINE and not line.endswith("\n"):
+                if len(line) > self._max_line and not line.endswith("\n"):
                     self._overflow = True
                     self.lines.put(OVERSIZE)
                     return
                 with self._lock:
-                    if self._queued + len(line) > MAX_QUEUED_BYTES:
+                    if self._queued + len(line) > self._max_queued:
                         self._overflow = True
                         self.lines.put(OVERFLOW)
                         return
@@ -125,7 +127,7 @@ class Client:
             with self._lock:
                 self._queued = max(0, self._queued - len(line))
             received += len(line)
-            if received > MAX_REPLY_BYTES:
+            if received > self._max_reply:
                 raise Fail("FAIL", "response_overflow")
             try:
                 reply = json.loads(line)

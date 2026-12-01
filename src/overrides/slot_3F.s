@@ -25,9 +25,10 @@ api_slot_3F:
     lda #0
     pha                  ; hi (product high byte)
     tsx                  ; X = S: hi $2101,x  lo $2102,x  m $2103,x
-    lda $2102,x          ; C = multiplier bit 0; each ROR lo below leaves the next bit in C
-    lsr a
-    sta $2102,x
+    lsr $2102,x          ; C = multiplier bit 0 (lo >>= 1 in place); each ROR lo below leaves the next bit in C.
+                         ; Diet (-4 bytes, class G): single RMW instead of LDA/LSR-A/STA. A is dead here (reloaded
+                         ; in every round) and P is restored by PLP, so N/Z/C/RAM end state is identical. Stack-only,
+                         ; no I/O; IRQ window shrinks (one instruction instead of three). Link parity kept (even delta).
     ldy #8               ; round counter (Y was saved above and is restored below)
 @round:
     bcc @skip
@@ -36,12 +37,11 @@ api_slot_3F:
     adc $2103,x          ; hi += m; C = carry out
     sta $2101,x
 @skip:
-    lda $2101,x          ; hi: carry enters bit 7, bit 0 becomes C
-    ror a
-    sta $2101,x
-    lda $2102,x          ; lo: hi bit 0 enters bit 7, lo bit 0 becomes the next C
-    ror a
-    sta $2102,x
+    ror $2101,x          ; hi: carry enters bit 7, bit 0 becomes C (A is dead;
+                         ; reloaded below/next round, P restored by PLP)
+    ror $2102,x          ; lo: hi bit 0 enters bit 7, lo bit 0 becomes the next C.
+                         ; Diet (-8 bytes, class G): single RMWs instead of two LDA/ROR-A/STA
+                         ; triples. Memory/C/N/Z end state identical; stack-only, no I/O.
     dey                  ; N/Z only, C is kept
     bne @round
     plx                  ; X = product high

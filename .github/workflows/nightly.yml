@@ -5,8 +5,7 @@ on:
     - cron: '0 18 * * *'
   workflow_dispatch:
 permissions:
-  contents: read
-  actions: read
+  contents: read  # Least privilege (Issue #688): default is contents-only; the plan job declares its own actions scope.
 concurrency:
   group: oss-pce-cd-bios-nightly
   cancel-in-progress: false
@@ -14,6 +13,9 @@ jobs:
   plan:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read  # Least privilege (Issue #688): gh api artifacts/runs + gh run download in nightly_plan.sh.
     outputs:
       build: ${{ steps.decide.outputs.build }}
       source_sha: ${{ steps.decide.outputs.source_sha }}

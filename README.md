@@ -59,6 +59,8 @@ Both local, anonymized observations reached INFO/BODY loading and IPLJMP, with m
 
 [Sanitized evidence and limits](docs/g5-commercial-reobservation-2026-11-18.md) · [Issue #802](https://github.com/mao2009/oss-pce-cd-bios/issues/802) · [API Issue #84](https://github.com/mao2009/oss-pce-cd-bios/issues/84)
 
+Post-`$4A` progress under a fabricated RTS is SIMULATED only; see [G5 evidence addendum](docs/g5-evidence-2026-11-18.md).
+
 ## Architecture
 
 ![Experimental boot flow and evidence boundaries](assets/readme/architecture.svg)
@@ -79,7 +81,7 @@ make test-real-core # Pinned Geargrafx core diagnostics
 make check          # Source, structure, and safety checks
 ```
 
-See [Building](docs/building.md), [Testing](docs/testing.md), and [Geargrafx](docs/emulator-geargrafx.md). Commercial discs require explicit local opt-in, read-only handling, and sanitized evidence; they are not part of public CI.
+See [Building](docs/building.md), [Testing](docs/testing.md), and [Geargrafx](docs/emulator-geargrafx.md). Host prerequisites and checks: [Development environment](docs/development-environment.md). Commercial discs require explicit local opt-in, read-only handling, and sanitized evidence; they are not part of public CI.
 
 ## Roadmap
 

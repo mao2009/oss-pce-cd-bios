@@ -86,6 +86,14 @@ ALWAYS_DENY = {"unlink", "shred", "rmdir", "rd", "dd", "mkfs", "truncate", "wipe
                # popd and Pop-Location return to a directory the guard cannot know (the stack is not tracked): denied.
                "popd", "pop-location"}
 PY_NAME = re.compile(r"^python(3(\.\d+)?)?$|^py$")
+# Issue #637: python binary aliases for the stdin-program refusal only. `pythonw`
+# (Windows no-console CPython), `python2[.x]` and `pypy[3][.x]` read their program
+# from stdin exactly like `python3`, but PY_NAME (the -c/AST path of #630) does not
+# name them. Routing them into python_rule would ALLOW safe-looking `-c` code that
+# is unknown-DENY today, so PY_NAME stays untouched: only the three stdin-program
+# sites below use PY_STDIN_NAME. The change adds DENY (bare/flags-only with piped
+# or redirected stdin, and `-` naming stdin) and never ALLOW.
+PY_STDIN_NAME = re.compile(r"^python[0-9.]*w?$|^pypy[0-9.]*$|^py$")
 # A parenthesised group runs in a subshell: its cwd never reaches the
 # parent, but a filesystem change inside it outlives the subshell, so taint
 # still merges. split_segments emits these sentinels for unquoted parens
@@ -163,7 +171,6 @@ PIPE_END = "\x02e"
 # so the placeholder can never collide with user text.
 SUBST = "\x00SUBST\x00"
 EVAL_LIKE = SHELLS | PS_HOSTS | {"eval", "source", "."}
-INTERP = {"perl", "node", "ruby", "php", "awk", "gawk", "lua"}
 # Commands that write to their arguments: a .claude/ target is denied for these.
 WRITE_NAMES = {"tee", "cp", "mv", "install", "rsync", "touch", "mkdir", "ln", "chmod",
                "chown", "scp", "curl", "wget", "tar", "unzip", "zip", "patch",
@@ -178,6 +185,9 @@ DANGER_PY = re.compile(r"rmtree|remove|unlink|rmdir|removedirs|system|subprocess
 # shell grammars (X3c) and interpreter or tool forms (X3d) are decided by their own units. A name in no class is
 # UNKNOWN (UNKNOWN_CHECKED: the existing rules apply). A launcher class is FORM_DEPENDENT: its status depends on
 # the form it is given, so the name alone never proves safety or danger.
+# X3d (Issue #642): INTERP names live in the same single source (LAUNCH_TABLE). A file operand
+# (perl x.pl), a code flag (-e), and stdin-as-program (-) are forms, not names: they keep the
+# existing judgments (python_rule, _interp_program, stdin-program refusal, deny-by-default) and add no ALLOW.
 LAUNCH_TABLE = (
     ("NONE", "echo printf cat ls pwd head tail wc uniq cut tr basename dirname realpath date stat du df "
              "test true false which type grep egrep fgrep"),
@@ -186,12 +196,19 @@ LAUNCH_TABLE = (
     ("GIT", "git"),
     ("PKG", "npm npx yarn pnpm pip pip3 uv pipx"),
     ("DANGEROUS", "rm"),
+    ("INTERP", "perl node ruby php awk gawk lua"),
 )
+# X3d single source: the INTERP set is the INTERP projection of LAUNCH_TABLE (identical membership,
+# no allow widening). Other tool classes (GIT, PKG, OPTION, PY) stay FORM_DEPENDENT via name_status.
+INTERP = {name for cls, names in LAUNCH_TABLE for name in names.split() if cls == "INTERP"}
 LAUNCH_CLASS = {name: cls for cls, names in LAUNCH_TABLE for name in names.split()}
 LAUNCH_CLASS.update({n: "CD" for n in CD_NAMES})
 LAUNCH_CLASS.update({n: "WRAPPER" for n in WRAPPERS})
-LAUNCH_CLASS.update({n: "SHELL" for n in SHELLS | PS_HOSTS | {"eval", "source", "."}})
-LAUNCH_CLASS.update({n: "INTERP" for n in INTERP})
+# X3c (Issue #641): the remaining SHELL names of the X3a table (fish, csh, ash; cmd stays DANGEROUS) are
+# classified here so launch_class/name_status name them, but they are NOT added to the SHELLS dispatch
+# set: their -c strings are not parsed, so every invocation with arguments stays DENY (fail closed,
+# no allow widening). Only the parsed shells recurse; everything else in this class denies by form.
+LAUNCH_CLASS.update({n: "SHELL" for n in SHELLS | PS_HOSTS | {"eval", "source", ".", "fish", "csh", "ash"}})
 LAUNCH_CLASS.update({n: "DANGEROUS" for n in PS_RM | ALWAYS_DENY})
 
 
@@ -1882,18 +1899,22 @@ def find_rule(args, ps, ctx, depth, fed=False):
                          fed if a in ("-exec", "-execdir") else False)
 
 
-# Commands on this list must not run another program, whatever their options. sort (--compress-program=PROG) and
-# rg (--pre=PROG) do run a named program, so they are NOT here; they are treated as possible wrappers (reviewer
-# CRITICAL on 714345c). Keep this list to commands whose options cannot name a program.
-NON_EXEC_COMMANDS = frozenset({
-    "echo", "printf", "grep", "egrep", "fgrep", "cat", "ls", "pwd", "cd", "head", "tail", "wc",
-    "uniq", "cut", "tr", "which", "type", "test", "true", "false", "diff", "file", "stat", "du", "df", "basename",
-    "dirname", "realpath", "date", "touch", "mkdir"})
+# X3a (Issue #639): the no-launch projection of LAUNCH_TABLE. Commands on this list must not run another
+# program, whatever their options. sort (--compress-program=PROG) and rg (--pre=PROG) do run a named program,
+# so they are NOT here; they stay OPTION (reviewer CRITICAL on 714345c). NONE and FIXED_HELPER come from the
+# table above (single source); cd/touch/mkdir are the non-launching builtins and write commands whose options
+# cannot name a program. Other CD aliases (chdir, pushd, ...) stay UNKNOWN_CHECKED (fail closed, no widening).
+NON_EXEC_COMMANDS = frozenset(
+    [name for name, cls in LAUNCH_CLASS.items() if cls in ("NONE", "FIXED_HELPER")]
+    + ["cd", "touch", "mkdir"])
 
 
 def _cmd_name(word):
-    n = posixpath.basename(word.replace("\\", "/")).lower()
-    return n[:-4] if n.endswith(".exe") else n
+    # X3a (Issue #639): one argv-position normalization for every command-position judgment
+    # (basename, lowercase, .exe strip, leading = and trailing dots/spaces). command_name() is the
+    # single implementation, shared with the PATH check and analyze_argv dispatch; path words
+    # (./cat, /bin/sh) judge by basename and the python-position rule applies on top.
+    return command_name(word)
 
 
 def _call_target(words, ps):
@@ -1939,13 +1960,14 @@ def _func_call_name(word, ps):
 
     Bash resolves the exact name (no basename, no .exe strip, case-sensitive);
     `f.exe` (cat) must not resolve to `f` (node). PowerShell folds case.
-    Executable-path normalization stays separate (command_name, _cmd_name)."""
+    Executable-path normalization stays separate (command_name)."""
     return word.lower() if ps else word
 
 
 def python_position_args(words):
     """The arguments of the python process this segment runs, or None if python does not run here.
 
+    X3a: the no-python short-circuit is NON_EXEC_COMMANDS, the no-launch projection of LAUNCH_TABLE.
     The command word is the first word after keywords and assignments. A known non-executing command (echo, grep,
     printf, ...) runs no python. Any other command may be a wrapper, known or not (nice, taskset -c 0, uv run,
     busybox, ...): then python is the first later word whose name is python, so no prefix hides it. Words come from
@@ -3286,7 +3308,7 @@ def stdin_program_refusal(words, piped, seg):
         return None
     for j in range(i, len(words)):
         name = _cmd_name(words[j])
-        if PY_NAME.match(name):
+        if PY_STDIN_NAME.match(name):
             if piped and _python_program(words[j + 1:]) == 'none':
                 return Deny("stdin-program", "python with piped stdin and no program word runs stdin: not inspected")
             return None
@@ -3315,7 +3337,7 @@ def stdin_program_refusal(words, piped, seg):
             continue
         for k, part in enumerate(parts):
             pname = _cmd_name(part)
-            if PY_NAME.match(pname):
+            if PY_STDIN_NAME.match(pname):
                 if piped and _python_program(parts[k + 1:]) == 'none':
                     return Deny("stdin-program", "python with piped stdin and no program word runs stdin: not inspected")
                 break
@@ -3363,17 +3385,38 @@ def shell_rule(args, ctx, depth, fed=False):
     raise Deny("shell", "shell without -c is not inspected")
 
 
+# X3c (Issue #641): the option name of a PowerShell host argument: the part before an attached = or : value
+# (powershell -File=x.ps1, -EncodedCommand:..., -en:...). The value itself is never an option name.
+def _pwsh_option_word(a):
+    opt = a
+    for sep in ("=", ":"):
+        if sep in opt:
+            opt = opt.split(sep, 1)[0]
+    return opt
+
+
 def pwsh_rule(args, ctx, depth, fed=False):
+    # X3c (Issue #641): PowerShell hosts are SHELL launchers. -EncodedCommand accepts every unambiguous
+    # truncation, so every prefix from -e up is UNKNOWN_EXECUTION (the fail-closed reading treats even an
+    # ambiguous -e as encoded). A script file (-File, including truncations and attached =/: values), a
+    # positional script, or any other form without -c/-Command runs a file the guard does not inspect:
+    # DENY. Only -c/-Command text is analysed recursively (the depth limit is enforced by the nested call).
+    # No ALLOW is added: every previously allowed form still allows, every other form now denies.
     low = [a.lower() for a in args]
     for a in low:
-        if a.startswith("-enc") or a in ("-e", "-ec"):
+        opt = _pwsh_option_word(a)
+        if len(opt) >= 2 and "-encodedcommand".startswith(opt):
             raise Deny("powershell", "encoded command is not inspected")
-        if len(a) >= 2 and "-file".startswith(a):
+        if len(opt) >= 2 and ("-file".startswith(opt) or opt.startswith("-file")):
             raise Deny("powershell", "-File script is not inspected")
     for i, a in enumerate(low):
-        if a == "-c" or (len(a) > 2 and "-command".startswith(a)):
+        opt = _pwsh_option_word(a)
+        if opt == "-c" or (len(opt) > 2 and "-command".startswith(opt)):
+            if i + 1 >= len(args):
+                raise Deny("powershell", "-Command without code is not inspected")
             _nested_text(" ".join(args[i + 1:]), ctx, True, depth + 1, fed=fed)
             return
+    raise Deny("powershell", "powershell without -c/-Command is not inspected")
 
 
 def check_assign(word):
@@ -3558,7 +3601,24 @@ def wrapper_candidates(name, args, ctx):
     """A wrapper's own options are not parsed here: their arity differs per tool and option (--unset X, nice --adjustment
     5, stdbuf -o L), so a misread option would hide the command it starts. Every suffix of the words is therefore analysed
     as a possible command; the real one is among them. env -S (--split-string) takes one string that is split into
-    several words, so it is denied."""
+    several words, so it is denied.
+
+    X3c (Issue #641): wrappers without an exact WRAPPER_OPTS grammar (stdbuf, taskset, chrt, ionice, setsid,
+    unbuffer, xargs, exec, command, busybox, script, doas, watch, su, runuser, strace, ...) keep this
+    all-suffix analysis. That is the issue's unknown-grammar rule (an undeclared option inspects every later
+    word), applied uniformly and fail-closed: no exact grammar is guessed, so no unsafe form is newly allowed.
+
+    Issue #664 Issue A (outside #640 X3b scope): implicit shell/command handoff, fail-closed only. A grammar wrapper
+    with no command word runs a shell or does nothing inspectable (sudo -s, env -i, timeout 5): DENY. A bare
+    non-grammar wrapper (fakeroot with no arguments) is likewise DENY. su/runuser without -c/--command runs a
+    shell as another user (the user name is not a command): DENY. No ALLOW is added."""
+    if name in ("su", "runuser"):
+        # su/runuser without -c/--command runs a shell (su user, runuser -u x). The user name is an operand, not a
+        # command, so suffix analysis would misread it as a safe bare command. Help display runs no shell.
+        has_cmd = any(a == "-c" or a == "--command" or a.startswith("--command=") for a in args)
+        has_help = any(a in ("--help", "--version", "-h", "-V") for a in args)
+        if not has_cmd and not has_help:
+            raise Deny("wrapper", name + " without -c runs a shell: not inspected")
     if name in ("nohup", "flock"):
         ctx = wrapper_write_context(ctx)
     if name == "env":
@@ -3573,7 +3633,23 @@ def wrapper_candidates(name, args, ctx):
         raise Deny("claude-write", "nohup run inside .claude/ writes nohup.out there")
     if name in WRAPPER_OPTS:
         start = wrapper_command_index(name, args, ctx)
-        return [args[start:]] if start < len(args) else []
+        if start >= len(args):
+            # Issue #664 Issue A: a grammar wrapper with no command word runs a shell or does nothing inspectable:
+            # DENY (fail closed). sudo --help/--version only displays help, so it stays ALLOW. flock -c/--command
+            # carries the command in its option value (analysed as text, preserving its own reason), so it is not bare.
+            if name == "sudo" and any(a in ("--help", "--version") for a in args):
+                return []
+            if name == "flock" and any(a == "-c" or a.startswith("-c") or a.startswith("--command") for a in args):
+                return []
+            raise Deny("wrapper", name + " without a command is not inspected")
+        return [args[start:]]
+    if not args:
+        # Issue #664 Issue A: a bare non-grammar wrapper with no arguments runs a shell or does nothing inspectable.
+        # exec/command/builtin/coproc are shell keywords with redirection-only forms (exec < file): owned by #637,
+        # not by this issue, so they keep their existing handling.
+        if name in ("exec", "command", "builtin", "coproc"):
+            return [[]]
+        raise Deny("wrapper", name + " with no arguments is not inspected")
     return [args[k:] for k in range(len(args) + 1)]
 
 
@@ -3737,7 +3813,14 @@ def analyze_argv(words, ctx, ps, depth, fed=False, outer_funcs=None,
         if name == "timeout":
             # timeout's option grammar (long options with a separate value, non-integer durations) is not parsed, so
             # the command it runs is taken from its grammar (timeout_candidates), with conservative extra candidates.
-            for cand in timeout_candidates(words[1:]):
+            # Issue #664 Issue A: timeout with no command (timeout, timeout 5) runs nothing inspectable: DENY.
+            # --help/--version only displays help, so it stays ALLOW.
+            _timeout_cands = timeout_candidates(words[1:])
+            if not any(_timeout_cands):
+                if any(a in ("--help", "--version") for a in words[1:]):
+                    return
+                raise Deny("wrapper", "timeout without a command is not inspected")
+            for cand in _timeout_cands:
                 _nested_argv(cand, ctx, ps, depth + 1, fed, outer_funcs)
             return
         if handoff(name):
@@ -3812,7 +3895,9 @@ def analyze_argv(words, ctx, ps, depth, fed=False, outer_funcs=None,
     # not the text-scan first token (which may be a wrapper operand).
     # Named code/file stays ALLOW (stdin as data); bare/unknown with fed
     # (pipe-fed OR input-redirected seg_taint) is DENY with stdin-program.
-    if PY_NAME.match(name):
+    # Issue #637: PY_STDIN_NAME (not PY_NAME) so pythonw/pypy/python2 aliases
+    # are refused here too; `-c`/file routing below stays on PY_NAME.
+    if PY_STDIN_NAME.match(name):
         _prog = _python_program(args)
         if _prog == 'stdin':
             raise Deny("stdin-program", "python with `-` runs its program from stdin: not inspected")

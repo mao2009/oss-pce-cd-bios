@@ -1,5 +1,19 @@
 PYTHON ?= python3
 MODE ?= debug
+# Directory holding this Makefile (with trailing slash), so that clean removes this checkout's build/ wherever make is run from.
+# MAKEFILE_LIST is whitespace-separated and make expands '$' in its own values, so a checkout path with spaces
+# or '$' (and multiple -f makefiles) cannot be recovered exactly; tools/clean.py refuses those cases (fail-closed).
+# MAKEFILE_LIST itself is command-line/`-e`-overridable (`make MAKEFILE_LIST=<alien>/ clean` would otherwise
+# redirect the anchor), so its `$(origin ...)` travels in PCE_CLEAN_ML_ORIGIN and tools/clean.py only trusts
+# the `file' origin (plain make); `override' pins these carriers against `make VAR=...' command-line and `-e'
+# environment overrides, which would otherwise redirect deletion to an unrelated checkout. The recipe reads them
+# from the exported environment instead of interpolating them into shell code, so shell metacharacters in the
+# path (a literal '$', backticks, quotes, backslashes) are never expanded or substituted by the shell.
+override REPO_ROOT := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
+override export PCE_CLEAN_ANCHOR := $(REPO_ROOT)
+override export PCE_CLEAN_WORDS := $(words $(MAKEFILE_LIST))
+override export PCE_CLEAN_ML_ORIGIN := $(origin MAKEFILE_LIST)
+override export PCE_CLEAN_TOOL := $(REPO_ROOT)tools/clean.py
 
 .PHONY: setup build test test-real-core host-test check clean release setup-geargrafx integration integration-test irq-postaccept-boundary block-transfer-matrix
 
@@ -12,8 +26,10 @@ setup-geargrafx:
 build:
 	$(PYTHON) tools/build.py --mode "$(MODE)"
 
-# Required host gate (no Geargrafx needed): OSS_PCE_REQUIRE_CC65=1 turns any missing cc65 into a FAILURE, never a SKIP.
-# Real-core checks are NOT run here; they are the required separate gate `test-real-core` (CI runs both).
+# Required host gate (Issue #330/#398: intentionally cc65-gated, fail-closed): OSS_PCE_REQUIRE_CC65=1 turns any
+# missing cc65 into a FAILURE, never a SKIP (not relaxed to cc65-free; that would weaken the Required gate).
+# No Geargrafx here: real-core checks run only via the separate required gate `test-real-core` (CI runs both)
+# and the Linux-pinned opt-in `routine-real-core` (never invoked by test, integration, check, or any workflow).
 test: build
 	OSS_PCE_REQUIRE_CC65=1 $(PYTHON) -m unittest discover -s tests/host -v
 	@echo 'INFO: real Geargrafx checks are not part of make test; run make test-real-core (informational only)'
@@ -161,8 +177,12 @@ verify-build-diff:
 rom-provenance:
 	$(PYTHON) tools/rom_provenance.py --reproduce smoke --mode "$(MODE)"
 
+# The recipe takes the deletion target from the protected PCE_CLEAN_*
+# environment (never from shell-interpolated make variables), and
+# tools/clean.py removes build/ only when the anchor is unambiguous and
+# demonstrably holds this Makefile (fail-closed otherwise).
 clean:
-	$(PYTHON) -c 'from pathlib import Path; import shutil; p = Path("build"); shutil.rmtree(p) if p.exists() else None'
+	$(PYTHON) "$$PCE_CLEAN_TOOL"
 
 release:
 	@echo 'BLOCKED: BIOS APIs and System Card boot are unimplemented; no BIOS release is available.' >&2
@@ -311,7 +331,8 @@ dev-cd-stat-observation-integration: dev-cd-media-state
 	$(PYTHON) tests/integration/geargrafx_cd_stat_observation.py --mode "$(MODE)"
 
 .PHONY: routine-real-core
-# Opt-in (#330): Linux-pinned real-core routine tests; not a dependency of test/integration/check.
+# Opt-in (#330, stays out of CI): Linux-pinned real-core routine tests; not a dependency of test/integration/check,
+# and invoked by no workflow (explicit local opt-in only, TOOLS_DIR-gated).
 routine-real-core:
 	@[ "$$(uname -s)" = Linux ] || { echo 'BLOCKED: real-core target requires Linux' >&2; exit 1; }
 	@[ -n "$(TOOLS_DIR)" ] || { echo 'ERROR: TOOLS_DIR is required (e.g. TOOLS_DIR=$$HOME/oss-pce-cd-bios-tools)' >&2; exit 1; }
@@ -353,8 +374,10 @@ ipl-loader-integration:
 .PHONY: dev-bios-ipl-loader-integration
 dev-bios-ipl-loader-integration: dev-rom
 	$(PYTHON) tests/integration/geargrafx_dev_bios_ipl_loader.py --mode "$(MODE)"
-# Issue #692: detect the DEV unimplemented-API stub (api_unimplemented) on the pinned core, distinct from budget.
-# Synthetic media only. NOT in CI: workflow run steps are pinned by the trusted guard allowlist (needs a main-only change).
+# Issue #692/#698: detect the DEV unimplemented-API stub (api_unimplemented) on the pinned core, distinct from budget.
+# Synthetic media only. Additive non-required CI job core-harness.yml/api-unimplemented-integration runs this target
+# plus the three harness mutations (expect_wrong_slot / mark_before / no_label); it backs no Required Check and
+# changes no Required workflow, gate, or release decision. NOT compatible, release_eligible=false.
 .PHONY: api-unimplemented-integration
 api-unimplemented-integration: dev-rom
 	$(PYTHON) tests/integration/geargrafx_api_unimplemented.py --mode "$(MODE)"

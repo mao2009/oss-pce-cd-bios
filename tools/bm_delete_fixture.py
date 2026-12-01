@@ -1,8 +1,9 @@
 """Issue #38: READ-ONLY synthetic fixtures for the BM_DELETE delete judge (tools/bm_delete_judge.py).
 
 Pure stdlib. SYNTHETIC bytes only. No file is opened, no real backup RAM or user save is read or written.
-ReadOnlyImage is an immutable snapshot: every write path raises, so a judge run cannot alter the image it
-was given. Not a BIOS routine; the BM_DELETE call ABI is UNKNOWN (docs/38-bm-delete-contract.md), so the
+ReadOnlyImage is an item-protocol read-only snapshot (deep-copied, never aliased):
+`__setitem__`/`__delitem__` raise, so a judge run cannot alter the image it
+was given via the item protocol. Not a BIOS routine; the BM_DELETE call ABI is UNKNOWN (docs/38-bm-delete-contract.md), so the
 API stays BLOCKED_ABI and release_eligible=false.
 
   python3 tools/bm_delete_fixture.py   # prints the judged outcome of each synthetic scenario
@@ -19,7 +20,11 @@ N_EMPTY_FILE = b"\x00\x00EMPTY     "
 
 
 class ReadOnlyImage:
-    """Immutable snapshot of a synthetic mock image. The caller's structure is deep-copied, never aliased."""
+    """Item-protocol read-only snapshot (deep-copied, never aliased).
+
+    Only `__setitem__`/`__delitem__` raise; nested containers (e.g.
+    `_data['entries'].append`) stay mutable by design. Callers must use
+    `to_image()` deep copies; the judge only ever sees those copies."""
 
     __slots__ = ("_data",)
 
