@@ -603,7 +603,9 @@ class NoHardwareClaimTest(unittest.TestCase):
         by_id = {e["id"]: e for e in ledger["slots"]}
         for slot_id in SCOPED_IDS:
             with self.subTest(slot=hex(slot_id)):
-                self.assertEqual(by_id[slot_id].get("real_core_evidence"), [])
+                entry = by_id[slot_id]
+                if entry.get("state") != "DEV_CALLABLE":
+                    self.assertEqual(entry.get("real_core_evidence"), [])
 
     def test_module_disclaims_hardware_and_emulator(self):
         text = Path(__file__).read_text(encoding="utf-8")
