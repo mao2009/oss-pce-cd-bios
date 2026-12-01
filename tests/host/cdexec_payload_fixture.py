@@ -39,6 +39,28 @@ PAYLOAD_CODE = b"".join(code for code, _ in LISTING)
 EXPECTED_CODE_SHA256 = "7bd3e70e73d178b492c8b3d216b53ab1faaa385cdfa4fc6c1301b0cdaa1392f6"
 EXPECTED_SECTOR_SHA256 = "530822389a169917a6ef775b5ddd972556eaf684558436e5b3b143fa5c8e9be2"
 
+# ca65 相互照合用の正準ソース（自作。LISTING と同じ 5 命令のみ。JSR/JMP/BIOS 呼び出しを含まない）。
+# tests/host/test_cdexec_payload_cc65_crosscheck.py がピン留め cc65 で組み立て、
+# 先頭 len(PAYLOAD_CODE) バイトが PAYLOAD_CODE と一致することを確認する。
+CA65_SOURCE = """\
+.setcpu "huc6280"
+.segment "CODE"
+    lda #$A5
+    sta $3F00
+    lda #$5A
+    sta $3F01
+    rts
+"""
+# 上記ソースの link 用最小構成（PLACE_BASE=$3000 配置の検証用。実コア実行の配線ではない）。
+CA65_LINK_CFG = """\
+MEMORY {
+    RAM: start = $3000, size = $0F00, fill = yes, fillval = $00, file = %O;
+}
+SEGMENTS {
+    CODE: load = RAM, type = rw;
+}
+"""
+
 # 安全な非実行参照ケース（純正参照入力を模すが、命令・アドレスは持たない）。未確定値は None（UNKNOWN）。
 # 純正 slot 05 の JSR 実行は 0 回。危険な純正 JSR は #173 の実行時遮断が証明されるまで許可しない。
 REFERENCE_JSR_ALLOWED = 0
