@@ -20,8 +20,8 @@ must not be wired into any build, ROM or callable entry.
 The global candidate-string occurrence check used by some fixtures is intentionally
 not repeated here: $0F/$E02D/CD_FADE already have legitimate pre-existing references
 (slot ledger, scenario table, Issue #282 contract tests). Instead the wiring tests
-below pin the fixture filename (only this test may reference it) and the absence of
-build/ROM/callable markers.
+below pin the fixture filename (only this test and the host-only JSON guard may reference it)
+and the absence of build/ROM/callable markers.
 """
 import fnmatch
 import hashlib
@@ -35,6 +35,9 @@ ROOT = Path(__file__).resolve().parents[2]
 FIXTURE_REL = "tests/fixtures/cdfade-slot0f-cases.json"
 FIXTURE = ROOT / FIXTURE_REL
 SELF_REL = "tests/host/test_cd_fade_fixture.py"
+# Second authorized host-only reader: the Tier0 JSON guard validates fixture shape/promotion
+# refusal as plain JSON text (no emulator, core, BIOS or build); it must not wire the fixture anywhere.
+GUARD_REL = "tests/host/test_paddlefish_fixture_json_guard.py"
 # sha256 of the canonical JSON (sort_keys, compact separators, UTF-8). Editing the fixture requires updating it here.
 FIXTURE_SHA256 = "b415bbb7be3ad65d3aef59eaf40169ff5ea6700ca8b171891493e560f4af8c4f"
 POSITIVE, NEGATIVE, UNKNOWN, BLOCKED = "POSITIVE", "NEGATIVE", "UNKNOWN", "BLOCKED"
@@ -420,8 +423,8 @@ class CdFadeSlot0fFixtureTests(unittest.TestCase):
         out = subprocess.run(["git", "-C", str(ROOT), "grep", "-l", "-F", "cdfade-slot0f", "--", "."],
                              capture_output=True, text=True)
         self.assertIn(out.returncode, (0, 1))
-        hits = {p for p in out.stdout.splitlines() if p not in (FIXTURE_REL, SELF_REL)}
-        self.assertEqual(sorted(hits), [], "fixture referenced outside its test")
+        hits = {p for p in out.stdout.splitlines() if p not in (FIXTURE_REL, SELF_REL, GUARD_REL)}
+        self.assertEqual(sorted(hits), [], "fixture referenced outside its test and the JSON guard")
 
     def test_fixture_is_not_pulled_in_by_wildcard_selectors(self):
         # A build/ROM/release selector that includes the fixture through a glob (e.g. a wildcard

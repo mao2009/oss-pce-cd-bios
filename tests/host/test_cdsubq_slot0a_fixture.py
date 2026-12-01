@@ -13,6 +13,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "tests" / "fixtures" / "cdsubq-slot0a-cases.json"
+# Second authorized host-only reader: the Tier0 JSON guard validates fixture shape/promotion
+# refusal as plain JSON text (no emulator, core, BIOS or build); it must not wire the fixture anywhere.
+GUARD_REL = "tests/host/test_paddlefish_fixture_json_guard.py"
 # sha256 of the canonical JSON (sort_keys, compact separators, UTF-8) of the fixture data.
 FIXTURE_SHA256 = "d5f18d810edf55da9de9bc384ba748c61c77872be91a6500105c387cdb27d605"
 POSITIVE, NEGATIVE = "POSITIVE", "NEGATIVE"
@@ -165,13 +168,15 @@ class CdSubqSlot0aFixtureTests(unittest.TestCase):
                 continue
             if rel.as_posix() == "tests/fixtures/cdsubq-slot0a-cases.json":
                 continue
+            if rel.as_posix() == GUARD_REL:
+                continue
             raw = path.read_bytes()
             if b"\x00" in raw[:4096]:
                 continue
             low = raw.decode("utf-8", errors="ignore").lower()
             if "cdsubq-slot0a" in low or "cdsubq_slot0a" in low:
                 hits.append(rel.as_posix())
-        self.assertEqual(hits, [], "fixture named outside the fixture and this test")
+        self.assertEqual(hits, [], "fixture named outside the fixture, this test and the JSON guard")
 
 
 if __name__ == "__main__":
