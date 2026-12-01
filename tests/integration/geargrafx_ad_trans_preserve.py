@@ -28,6 +28,7 @@ import platform
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -35,7 +36,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(ROOT / "tools"))
 from environment import DEPENDENCIES, executable  # noqa: E402
 from geargrafx_api import compile_probe  # noqa: E402
-from make_cd_image import build_image, sector_payload  # noqa: E402
+from make_cd_image import BIN_NAME, build_image, sector_payload  # noqa: E402
 
 BANK_BASE, BANK_BYTES, IMAGE_BYTES = 0xE000, 0x2000, 256 * 1024
 LBA, SECTOR, RAM_SIZE = 5, 2048, 0x10000
@@ -48,6 +49,9 @@ PROBE_SOURCE = "geargrafx_ad_trans_preserve_probe.cpp"
 PROBE_TARGET = "ad-trans-preserve-probe"
 JUDGE_NAME = "ad-trans-preserve-judge-v1"
 SCHEMA = "ad-trans-preserve-manifest-v1"
+EXPECTED_OBSERVATION_KIND = "REAL_CORE_DEVICE_LAYER_PROJECT_GUEST_INTERNAL_JSR"
+EXPECTED_DISC = "SYNTHETIC"
+EXPECTED_SLOT_CONNECTION = "NONE_INTERNAL_JSR_ONLY"
 DEFAULT_OUT = ROOT / "build" / "ad-trans-preserve"
 DISC_RECIPE = "tools/make_cd_image.py build_image(sectors=16); guest reads LBA 5 = sector_payload(5)"
 
@@ -334,8 +338,8 @@ def run(out: Path, argv: list) -> int:
     mutation_checks = mutation_test(obs)
     manifest = {
         "schema": SCHEMA, "judge": JUDGE_NAME, "release_eligible": False,
-        "observation_kind": "REAL_CORE_DEVICE_LAYER_PROJECT_GUEST_INTERNAL_JSR", "disc": "SYNTHETIC",
-        "slot_connection": "NONE_INTERNAL_JSR_ONLY",
+        "observation_kind": EXPECTED_OBSERVATION_KIND, "disc": EXPECTED_DISC,
+        "slot_connection": EXPECTED_SLOT_CONNECTION,
         "verdict": verdict, "reason": obs["reason"], "steps": obs["steps"],
         "raw_file": "raw/preserve.stdout", "raw_sha256": sha256_hex(raw),
         "rom_file": "rom/preserve.pce", "rom_sha256": sha256_hex(rom),
@@ -363,21 +367,53 @@ def run(out: Path, argv: list) -> int:
     return 0
 
 
+def _expect(label: str, recorded, recomputed) -> None:
+    if recorded != recomputed:
+        raise ValueError(f"{label}: recorded {recorded!r} does not match recomputed {recomputed!r}")
+
+
+def _check_guest_sources(recorded) -> None:
+    # R1-2: the key set must be EXACTLY the pinned GUEST_SOURCES. Iterating only the recorded
+    # entries lets a deleted entry bypass verification, so missing/extra/wrong-type entries fail here.
+    if type(recorded) is not dict:
+        raise ValueError(f"guest_sources_sha256 must be an object, got {type(recorded).__name__}")
+    if set(recorded.keys()) != set(GUEST_SOURCES):
+        raise ValueError(f"guest_sources_sha256 keys {sorted(recorded.keys())} != pinned {sorted(GUEST_SOURCES)}")
+    for src in GUEST_SOURCES:
+        digest = recorded[src]
+        if type(digest) is not str:
+            raise ValueError(f"guest_sources_sha256[{src}] must be a hex string")
+        _expect(f"guest_sources_sha256[{src}]", digest, sha256_hex((ROOT / src).read_bytes()))
+
+
 def verify(out: Path) -> int:
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
-    if manifest.get("schema") != SCHEMA or manifest.get("judge") != JUDGE_NAME or manifest.get("release_eligible") is not False:
-        raise ValueError("manifest schema, judge or release_eligible mismatch")
-    if manifest.get("slot_connection") != "NONE_INTERNAL_JSR_ONLY":
-        raise ValueError("manifest slot_connection mismatch (slot-$11 must stay out of scope)")
+    if manifest.get("schema") != SCHEMA or manifest.get("judge") != JUDGE_NAME:
+        raise ValueError("manifest schema or judge mismatch")
+    if manifest.get("release_eligible") is not False:
+        raise ValueError("manifest must keep release_eligible=false")
+    _expect("observation_kind", manifest.get("observation_kind"), EXPECTED_OBSERVATION_KIND)
+    _expect("disc", manifest.get("disc"), EXPECTED_DISC)
+    _expect("slot_connection", manifest.get("slot_connection"), EXPECTED_SLOT_CONNECTION)
     if manifest["driver_sha256"] != sha256_hex(Path(__file__).read_bytes()):
         raise ValueError("driver_sha256 differs from the working tree")
-    for src, digest in manifest["guest_sources_sha256"].items():
-        if digest != sha256_hex((ROOT / src).read_bytes()):
-            raise ValueError(f"{src} differs from the recorded source")
+    _check_guest_sources(manifest.get("guest_sources_sha256"))
     if manifest["linker_cfg_sha256"] != sha256_hex((ROOT / LINKER_CFG).read_bytes()):
         raise ValueError("linker cfg differs from the recorded one")
     if manifest["probe_source_sha256"] != sha256_hex((ROOT / "tests/integration" / PROBE_SOURCE).read_bytes()):
         raise ValueError("probe source differs from the recorded one")
+    _expect("geargrafx_revision", manifest.get("geargrafx_revision"), DEPENDENCIES["geargrafx"]["revision"])
+    _expect("geargrafx_source_sha256", manifest.get("geargrafx_source_sha256"),
+            DEPENDENCIES["geargrafx"]["sha256"])
+    _expect("disc_recipe", manifest.get("disc_recipe"), DISC_RECIPE)
+    _expect("max_steps", manifest.get("max_steps"), MAX_STEPS)
+    # Disc: regenerate the synthetic image from the recipe in a scratch directory (deterministic
+    # generation) and compare with both the manifest digest and the on-disk BIN.
+    with tempfile.TemporaryDirectory() as scratch:
+        regenerated = build_image(Path(scratch), sectors=16)["bin_sha256"]
+    _expect("disc_bin_sha256 (recipe)", manifest.get("disc_bin_sha256"), regenerated)
+    _expect("disc_bin_sha256 (on disk)", manifest.get("disc_bin_sha256"),
+            sha256_hex((out / "disc" / BIN_NAME).read_bytes()))
     if sha256_hex((out / manifest["rom_file"]).read_bytes()) != manifest["rom_sha256"]:
         raise ValueError("ROM does not match its recorded sha256")
     if sha256_hex((out / "probe" / PROBE_TARGET).read_bytes()) != manifest["probe_binary_sha256"]:
@@ -389,8 +425,8 @@ def verify(out: Path) -> int:
     if judge(obs) != manifest["verdict"]:
         raise ValueError("recomputed verdict differs from the manifest")
     mutation_test(obs)
-    print(f"VERIFY PASS {out / 'manifest.json'}: sources and raw observation match, verdict re-judged, "
-          f"{len(MUTATIONS)} forgeries refused by their declared checks; no core call")
+    print(f"VERIFY PASS {out / 'manifest.json'}: sources, core pin, disc recipe+digest, raw observation "
+          f"match, verdict re-judged, {len(MUTATIONS)} forgeries refused by their declared checks; no core call")
     return 0
 
 
