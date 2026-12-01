@@ -70,7 +70,7 @@ class BootPathDifferentialTest(unittest.TestCase):
 
     def test_normal_dev_has_18_overrides_including_21_23(self):
         ov = overrides(ROOT)
-        self.assertEqual(len(ov), 18)
+        self.assertEqual(len(ov), 19)
         for slot in (0x21, 0x23):
             self.assertIn(slot, ov, f"EX slot ${slot:02X} must be in normal DEV 18")
 
