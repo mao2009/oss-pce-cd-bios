@@ -124,10 +124,11 @@ class BuildSatclr36HostTests(unittest.TestCase):
 # absolute-operand fixups); BOOT/VECTORS/banks 1-31 identical, ROM size
 # unchanged (262144). All seven stub-default builders converge to the same
 # image; cross-checked vs test-reported actuals.
-# $3B re-pin (Issue #69, merged): same 7f8487c9 stub image as the
+# $3B re-pin (Issue #69, merged): same 7f8487c9 stub image.
+# $39 re-pin (Issue #67, merged): same cf036d1a stub image as the
 # other builders (FALLBACK 62->61, OVERRIDES 0x592 end $E7C4,
 # $E800 floor intact); cross-checked vs test-reported actuals.
-            pinned = "7f8487c97b6f0c516003d3a82a45bd0dfdd39276970c8855fe6c7b12bc68cda8"
+            pinned = "cf036d1a7f782aac44451d4c692bc130ee20aa3f906cf1cd764aa5e6d98679e4"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline")
 
@@ -408,10 +409,12 @@ class BuildSatclr36HostTests(unittest.TestCase):
                          # as the other builders; see $2D note at pin above.
                          # $3B re-pin (Issue #69, merged): OVERRIDES 0x592 end
                          # $E7C4 (FALLBACK 62->61, +24B slot_3B body, net +19B);
+# $39 re-pin (Issue #67, merged): OVERRIDES 0x5AA end
+                         # $E7D7 (FALLBACK 61->60, +24B slot_39 body, net +19B);
                          # $E800 floor intact (headroom 0x3B). Same 7f8487c9
                          # stub image as the other builders; cross-checked
                          # vs test-reported actuals.
-                         "7f8487c97b6f0c516003d3a82a45bd0dfdd39276970c8855fe6c7b12bc68cda8",
+                         "cf036d1a7f782aac44451d4c692bc130ee20aa3f906cf1cd764aa5e6d98679e4",
                          "all-stub default differs from pinned baseline")
 
     def test_redirect_operand_change_one_byte_match(self):

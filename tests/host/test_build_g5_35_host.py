@@ -39,6 +39,10 @@ B1_BODY = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28, 0x60))
 # stub-$35 == all-stub-baseline invariant is unchanged and still enforced
 # per-combo above; zero diffs at/above file 0x800 verified on an
 # experimental combo (1357 diff bytes, all in file <0x800).
+# $39 re-pin (Issue #67, merged): +24B slot_39 body; FALLBACK 61->60;
+# OVERRIDES $E22E-$E7D7 size 0x5AA (net +19B), headroom 0x28; 16 fresh
+# SHAs below (same matrix, pinned cc65 71746c8, debug); cross-checked
+# vs test-reported actuals.
 # $3B re-pin (Issue #69, merged with $2D/Issue #55): +24B slot_3B body
 # (VDC DESR); FALLBACK 62->61 stubs so api_unimplemented $E236->$E231
 # and all later overrides shift -5 more; OVERRIDES $E233-$E7C4 size
@@ -54,37 +58,37 @@ B1_BODY = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28, 0x60))
 PAIR1_STUB35_VECTOR = (0x4C, 0xEB, 0xE1)  # $2D re-pin: linked $35 FALLBACK stub $E1F0->$E1EB (-5, 63->62 stubs); within-tree stub-$35 == baseline invariant unchanged
 PINNED_OVERLAPPING_16_STUB = {
     "stub-stub-stub-stub":
-        "7f8487c97b6f0c516003d3a82a45bd0dfdd39276970c8855fe6c7b12bc68cda8",
+        "cf036d1a7f782aac44451d4c692bc130ee20aa3f906cf1cd764aa5e6d98679e4",
     "stub-stub-stub-experimental":
-        "d67e8a5a5e2dd730fa9a552d1010e2bb9989b23bec75cebd7d97e64561c9f7b9",
+        "691c5e21724c7c9a06c2a0d3deb619456eb687c02c76eaad547480f9f40fbe57",
     "stub-stub-experimental-stub":
-        "35c32cb39d22820073a34dcfcb59d49e495fcfe9f2ed75f4c1a426e50c2c7296",
+        "ffd849d30265dfde03f712aa3e4250549544377b6526f646264ff7c1943d9715",
     "stub-stub-experimental-experimental":
-        "d5ba007c890c524997c231bedfa24eacd96f2f94020679d98cf122f95b13b655",
+        "f164e93eea2f8607f4d0b3ceebd67299362bf18887b1a9b74806844d8ea1d8b3",
     "stub-experimental-stub-stub":
-        "f6c0bee887b1aabfe111c7ff69068a8999821b3f9fc525453121d18445257491",
+        "33398ce191ead461b8e0d8c301a28df44239f1bd14e59a559671008c7e31a424",
     "stub-experimental-stub-experimental":
-        "24de8e81ae1eb7ba46d019e07a844b5736ed981352a330eed91a679e5e413d39",
+        "001d833482d6153ce6f46c84f93c4c33607519dda00ed86a23e939cd88238959",
     "stub-experimental-experimental-stub":
-        "6b411ed4be9369e5ebb33b4aca96b621676b679bb3da70c1c0c681782089343f",
+        "ac38a6913180a3ca882fa910b5baf99f9006bc3a6e093c9ddad2f8b6ba6a824b",
     "stub-experimental-experimental-experimental":
-        "7efbbdd4a01fb89dc805045b029a357b88ac932cf03df03e95c9383a73f13f4e",
+        "55ac032d6f4c512bc94476ee7b60ba6ae04407f1863265d85741d400ec6acb24",
     "experimental-stub-stub-stub":
-        "8a6da9617dd7b76934769d945978dc6a6b99ec30a2286d30b71dcc5eb9f28407",
+        "2d276ea7a30cebf27eda1df5e4e7c84726eecdc8bb64104219920430144a4ac1",
     "experimental-stub-stub-experimental":
-        "549ec2b31682942d25d355dca6771dbf77967aec7faf3029f216ed016f3a2387",
+        "5728a7542a338cbff960b1abb04b8aca80c89b0e25d9f83f3eb961512d14710a",
     "experimental-stub-experimental-stub":
-        "10fc8577453b77a894ba44c8f42b0d7fa60465440a1a0fc77f040acdd3f0ad48",
+        "8cafa73342dbeaa23292208c635d1379b0638711c1cae432104fc6c6f6cd15dc",
     "experimental-stub-experimental-experimental":
-        "0008a72186157b3225a13c759b4dddde72df38a9b5dd889105f4c735056f3cbe",
+        "24d6268ce42fc328453868d42aab08cf72cc15ae8dcd456d13af886d01f5a847",
     "experimental-experimental-stub-stub":
-        "1e5d529084089aa90435b8fdaffe90490e3702ea9ac6ef1ca906a644b71fe849",
+        "7427f50376b4ab64045f41dbd6b844219a57c755f1fea96cbaacf584166f6178",
     "experimental-experimental-stub-experimental":
-        "02c72a21c195b6a982b17b099dc60847819bd5d348689d2d52211e7734fdbc50",
+        "dc661072353638decbcc9d343f92aceaa2b8d8d694c48c6a5d71dfe308a833e2",
     "experimental-experimental-experimental-stub":
-        "f83e4fd11b6c9706e4cbed7cbf7f34ad3f9922a35273f80b36826ffb59d71506",
+        "c357df484901e5e5d64db26e670c88be84ffe07e72946ee896f201c7110fe9ff",
     "experimental-experimental-experimental-experimental":
-        "851518ff425543173d477f8a61168554291490d0af0c8faf33e770ea5686dd81",
+        "a2d8a72f274e6cb287eb5b07fac2a0458d6a4951103f31dad2109710bf641d69",
 }
 
 
@@ -184,7 +188,7 @@ class BuildSprdma35HostTests(unittest.TestCase):
             data = rom.read_bytes()
             self.assertEqual(len(data), 262144)
             self.assertNotIn("ex_sprdma_entry", syms)
-            pinned = "7f8487c97b6f0c516003d3a82a45bd0dfdd39276970c8855fe6c7b12bc68cda8"  # $2D re-pin (Issue #55); see PINNED_OVERLAPPING_16_STUB note
+            pinned = "cf036d1a7f782aac44451d4c692bc130ee20aa3f906cf1cd764aa5e6d98679e4"  # $2D re-pin (Issue #55); see PINNED_OVERLAPPING_16_STUB note
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline")
 
@@ -561,7 +565,7 @@ class BuildSprdma35HostTests(unittest.TestCase):
                          # PINNED_OVERLAPPING_16_STUB note).
                          # $2D re-pin (Issue #55): same 4b19e48a image.
                          # $3B re-pin (Issue #69, merged): same 7f8487c9 image.
-                         "7f8487c97b6f0c516003d3a82a45bd0dfdd39276970c8855fe6c7b12bc68cda8",
+                         "cf036d1a7f782aac44451d4c692bc130ee20aa3f906cf1cd764aa5e6d98679e4",
                          "all-stub default differs from pinned baseline")
 
 

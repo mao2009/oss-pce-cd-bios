@@ -1,9 +1,9 @@
 # Roadmap — evidence-graded milestones (no date promises)
 
-**Historical main snapshot (2026-11-06, `5a8dc5a`):** DEV implementation count **14/81**, **67 stubs**; owner-approved DEV_CALLABLE **0**, reference ABI VERIFIED **0/81**, reference JSR permitted **0/81**. This revision (EX_JOYSNS $21, EX_SCRSIZ $23, EX_IRQOFF $2D and EX_SETDMA $3B) has **20/81** DEV implementations and **61 stubs**. These are not compatible BIOS API counts and release remains blocked. See [status](status.md).
+**Historical main snapshot (2026-11-06, `5a8dc5a`):** DEV implementation count **14/81**, **67 stubs**; owner-approved DEV_CALLABLE **0**, reference ABI VERIFIED **0/81**, reference JSR permitted **0/81**. This revision (EX_JOYSNS $21, EX_SCRSIZ $23, EX_IRQOFF $2D, EX_SETRED $39 and EX_SETDMA $3B) has **21/81** DEV implementations and **60 stubs**. These are not compatible BIOS API counts and release remains blocked. See [status](status.md).
 Historical main `f90c16b` had 9 DEV implementations and 72 stubs; historical main `2954e90` had 13 DEV implementations and 68 stubs. [PR #524](https://github.com/mao2009/oss-pce-cd-bios/pull/524) is **merged**, not an outstanding Draft. Synthetic disc and ABI experiments do not prove System Card or retail compatibility.
 
-Current DEV implementation count: 20/81; current stubs: 61/81; owner-approved DEV_CALLABLE: 0; reference ABI VERIFIED: 0/81; reference JSR permitted: 0/81.
+Current DEV implementation count: 21/81; current stubs: 60/81; owner-approved DEV_CALLABLE: 0; reference ABI VERIFIED: 0/81; reference JSR permitted: 0/81.
 
 ## M0 — Foundation and diagnostics
 
