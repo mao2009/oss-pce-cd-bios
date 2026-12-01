@@ -340,9 +340,16 @@ class AdSlotIdentityTests(unittest.TestCase):
                     self.assertIsNone(row["approval"]["review_ref"])
 
     def test_ad_slots_refuse_release_without_approval(self):
-        # Scope: AD $10-$17 release refusal (top-level gate + per-slot
-        # approval). Absence of any required field is an error, never a
-        # vacuous pass; every AD slot is checked, not $10 only.
+        # Scope: AD $10-$17 release refusal with DEV-approval vs genuine-ABI
+        # vs release-eligibility as independent axes. Absence of any required
+        # field is an error, never a vacuous pass; every AD slot is checked,
+        # not $10 only. Approval is canonical-conditional (mirrors
+        # ad_release_problems with no new rules): NOT_READY carries null
+        # approval; DEV_CALLABLE carries owner approval strings plus
+        # non-empty host_evidence/real_core_evidence file lists; BLOCKED
+        # carries no approval-value pin beyond the keys present (reason and
+        # implementation are checked by the shared judge). Release stays
+        # refused in every case (top-level False, per-slot never True).
         doc = load_dev_doc()
         self.assertIn("release_eligible", doc, "top-level release_eligible missing (absence is an error)")
         self.assertIs(doc["release_eligible"], False)
@@ -354,12 +361,74 @@ class AdSlotIdentityTests(unittest.TestCase):
                 row = dev[slot_id]
                 for key in sorted(REQUIRED_AD_DEV_KEYS):
                     self.assertIn(key, row, f"required key {key!r} missing (absence is an error)")
+                # Release-eligibility axis (independent of approval/ABI).
                 self.assertIsNot(row.get("release_eligible"), True, "per-slot release_eligible True is forged")
+                # Genuine-ABI axis (independent of approval/release).
+                self.assertIn(row["abi_contract"]["status"], ALLOWED_AD_ABI_STATUS)
+                self.assertNotEqual(row["abi_contract"]["status"], "VERIFIED")
+                self.assertNotIn("VERIFIED", json.dumps(row))
+                # DEV-approval axis (canonical-conditional, same as judge).
                 approval = row["approval"]
                 self.assertIn("approved_by", approval, "approval.approved_by missing (absence is an error)")
                 self.assertIn("review_ref", approval, "approval.review_ref missing (absence is an error)")
-                self.assertIsNone(approval["approved_by"])
-                self.assertIsNone(approval["review_ref"])
+                state = row.get("state")
+                if state == "NOT_READY":
+                    self.assertIsNone(approval["approved_by"])
+                    self.assertIsNone(approval["review_ref"])
+                elif state == "DEV_CALLABLE":
+                    self.assertIsInstance(approval["approved_by"], str)
+                    self.assertTrue(approval["approved_by"].strip())
+                    self.assertIsInstance(approval["review_ref"], str)
+                    self.assertTrue(approval["review_ref"].strip())
+                    for kind in ("host_evidence", "real_core_evidence"):
+                        paths = row.get(kind)
+                        self.assertIsInstance(paths, list, f"{kind} must be a list (canonical)")
+                        self.assertTrue(paths, f"DEV_CALLABLE needs non-empty {kind} (canonical)")
+                        for path in paths:
+                            self.assertIsInstance(path, str)
+                            self.assertTrue(path.strip())
+                # BLOCKED pins no approval values here; the shared judge
+                # (ad_release_problems == [] above) covers reason/implementation.
+
+    def test_ad_release_approval_and_abi_mutants_share_judge(self):
+        # Same judge path (ad_release_problems) for clean/mutant fixtures;
+        # DEV-approval vs genuine-ABI vs release-eligibility stay independent.
+        # Unapproved DEV_CALLABLE and genuine VERIFIED are refused; an
+        # approved DEV_CALLABLE (canonical approval + evidence) still refuses
+        # release (top-level stays False, build gate stays BLOCKED).
+        # Unapproved DEV_CALLABLE (state claims progress without basis).
+        unapproved = load_dev_doc()
+        row = next(e for e in unapproved["slots"] if e.get("id") == 0x10)
+        row["state"] = "DEV_CALLABLE"
+        row["approval"] = {"approved_by": None, "review_ref": None}
+        row["host_evidence"] = []
+        row["real_core_evidence"] = []
+        self.assertTrue(ad_release_problems(unapproved), "unapproved DEV_CALLABLE must be rejected")
+        # Genuine VERIFIED ABI is refused even with null approval and release False.
+        verified = load_dev_doc()
+        vrow = next(e for e in verified["slots"] if e.get("id") == 0x11)
+        vrow["abi_contract"] = {"status": "VERIFIED", "note": "forged"}
+        self.assertTrue(ad_release_problems(verified), "genuine VERIFIED must be rejected")
+        # Approved DEV_CALLABLE (canonical approval + evidence lists) still
+        # refuses release: approval/evidence honored, top-level stays False.
+        approved = load_dev_doc()
+        arow = next(e for e in approved["slots"] if e.get("id") == 0x10)
+        arow["state"] = "DEV_CALLABLE"
+        arow["approval"] = {"approved_by": "owner", "review_ref": "ref-001"}
+        arow["host_evidence"] = ["tests/host/test_paddlefish_ad_math.py"]
+        arow["real_core_evidence"] = ["tools/dev_implementations.py"]
+        self.assertIs(approved["release_eligible"], False)
+        self.assertIsNot(arow.get("release_eligible"), True)
+        self.assertEqual(arow["abi_contract"]["status"], "UNKNOWN")
+        problems = ad_release_problems(approved)
+        label = "slot 10"
+        self.assertFalse(any("needs owner approval strings" in p and label in p for p in problems),
+                         f"canonical approval must be honored: {problems}")
+        self.assertFalse(any("needs non-empty" in p and label in p for p in problems),
+                         f"canonical evidence lists must be honored: {problems}")
+        self.assertIs(approved["release_eligible"], False)
+        with self.assertRaises(buildrom.ReleaseBlocked):
+            buildrom.release_gate(set(build_overrides()))
 
     def test_ad_release_missing_field_is_rejected_not_passed(self):
         # Absence = error: each required-field deletion must yield problems.
