@@ -152,6 +152,18 @@ class Test1021MultibankPoc(unittest.TestCase):
         self.assertEqual(cross_end, 0xE801)
 
     @requires_cc65
+    def test_evidence_identity_wellformed(self):
+        import sys as _sys
+        _sys.path.insert(0, str(ROOT / "tests" / "integration"))
+        from geargrafx_multibank_3f import git_state, HISTORICAL_RED
+        st = git_state()
+        self.assertEqual(set(st), {"commit", "tree", "clean"})
+        self.assertIsInstance(st["clean"], bool)
+        self.assertRegex(st["commit"], r"^[0-9a-f]{40}$")
+        self.assertRegex(st["tree"], r"^[0-9a-f]{40}$")
+        h = HISTORICAL_RED["rom_sha256"]
+        self.assertRegex(h, r"^[0-9a-f]{64}$")
+
     def test_witness_gate_fail_closed(self):
         # R4-1: explicit branches (no bare assert) for witness validation.
         # Runs identically under `python -O` / PYTHONOPTIMIZE=1.

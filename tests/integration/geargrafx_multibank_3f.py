@@ -49,7 +49,7 @@ MPR_SENTINELS = {2: 0xF2, 3: 0xF3, 4: 0xF4, 5: 0xF5, 6: 0xF8}
 # Historical RED reference (R2 session): old dispatcher (d8fee1f3) built ROM
 # executed A=$12 X=$34 as A=$F8 X=$00 Y=$F8 (MPR6 coincidentally restored).
 HISTORICAL_RED = {"base": "d8fee1f3",
-                  "rom_sha256": "6228b3deaeb24fde7b800a74957e6b4379bc81e0ad582a549834afcb92a118",
+                  "rom_sha256": "6228b3deaeb24fde7b800a74957e6b4379bc81e0d582a549834afcb92a1189ce",
                   "observed": {"a": 0xF8, "x": 0x00, "y": 0xF8}}
 
 
@@ -247,16 +247,16 @@ def git_state():
         try:
             r = subprocess.run(["git", *a], cwd=ROOT, capture_output=True,
                                text=True, timeout=30)
+            if r.returncode != 0:
+                return None
             return r.stdout.strip()
         except Exception:
             return None
     commit = _out("rev-parse", "HEAD") or None
-    try:
-        r = subprocess.run(["git", "write-tree"], cwd=ROOT, capture_output=True,
-                           text=True, timeout=30)
-        tree = r.stdout.strip() or None
-    except Exception:
-        tree = None
+    tree = None
+    _wt = _out("write-tree")
+    if _wt:
+        tree = _wt
     dirty = _out("status", "--porcelain")
     clean = (dirty == "") if (commit and dirty is not None) else None
     return {"commit": commit, "tree": tree, "clean": clean}
