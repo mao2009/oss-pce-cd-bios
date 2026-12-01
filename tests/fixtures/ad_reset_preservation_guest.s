@@ -25,6 +25,7 @@
 .segment "CODE"
 .import ad_reset_idle
 .export ad_guest_entry
+.export ad_halt
 RES        = $2300           ; result block, CPU $2300 (MPR1 = work RAM)
 AD_STATUS  = $180C
 AD_CONTROL = $180D
@@ -166,5 +167,5 @@ ad_guest_entry:
 
     lda #$A5
     sta RES+72
-@halt:
-    bra @halt
+ad_halt:
+    bra ad_halt
