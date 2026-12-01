@@ -93,10 +93,20 @@ CR_TAIL = bytes((
 # slot_43.o 0xB8 (C) + slot_44.o 0x80 (D) + slot_3C.o 0x20 /
 # slot_3D.o 0x25 / slot_3F.o 0x2A (H) + slot_45.o 0xB5 (G-sin) +
 # slot_41.o 0x4D / slot_3E.o 0x32 / slot_4F.o 0x8A (G-extra).
-# OVERRIDES start $E23D, end $E7B4, size 0x578 (1400B, measured).
+# OVERRIDES start $E23D, end $E7B4, size 0x578 (1400B, measured) pre-#90.
+# Issue #90 generation (agent/90-div8u-dev): slot_50 MA_DIV8U body (+69B,
+# OVERRIDES module Offs 0x578 Size 0x45, CPU $E7B0) replaces the slot $50
+# 5-byte fallback stub, so FALLBACK 0x13D->0x138 and every later body
+# shifts -5 (JMP operands track exactly -5); OVERRIDES start $E238 end
+# $E7F4 size 0x5BD (1469B), $E800 floor intact (12B slack).
+# ExpG byte-diff evidence (#90; pinned cc65 71746c8; ref base build from
+# 00b497db in /tmp): 1492 diff bytes, all within file 0x5B-0x7F4 ($50
+# entry redirect + stub removal + -5 operand track + 69B body; experimental
+# bodies at/above file $1000, BOOT/VECTORS and banks bitwise identical).
+# No unexplained delta (STOP rule satisfied).
 # Rebuilt in the merged worktree with pinned cc65 71746c8;
 # independent rebuild cross-checked against the test-reported actual.
-EXPG_IMAGE_SHA256 = "ad0e93fcd820134e9a9947957361ef83b9a049cea9d11408d5daf30b07edf7e1"
+EXPG_IMAGE_SHA256 = "dc08cf4dc65c5dadfc581b2ba910f9e61b87aa996e79dc3065c2736d0bc73e69"
 
 # Payload CODE ($3000): seeds the $2502/$2503 shadow, snapshots the $20F3 /
 # $20F7 mirrors pre-chain, calls the 8 ExpG slots through the real table
