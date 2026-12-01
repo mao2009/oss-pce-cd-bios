@@ -5216,6 +5216,28 @@ class PythonOpenTests(unittest.TestCase):
         "_ = open('a.txt').read()\nA[1]",
         "import pickle\nmatch pickle:\n    case json:\n        json.loads(b'')\n_ = open('a.txt').read()",
     ]
+    # DENY pin for #684 (fail-closed, no allow-relaxing): bare open() stays DENY, and the four
+    # binding-track bypass shapes from the #629 reviews stay DENY when combined with open().
+    # Each entry contains open(, so the current open( rule refuses it via python-c (double-quoted
+    # literals keep the shell single-quoted, so the python-c rule decides, not the X1 unexpanded rule).
+    # If a future change re-allows read-only open(), these must fail closed here.
+    BINDING_TRACK_DENY_PIN = [
+        # R1: shadowed/aliased open (function-def and parameter shadowing) + bare open.
+        "def open(path):\n    return path\nopen(\"x\")",
+        "def f(open):\n    return open(\"x\")",
+        # R2: class-body Name-store rebinding + open.
+        "open(\"a.txt\")\nimport zipfile\nclass X:\n    load = zipfile.ZipFile\nX.load(\"o.zip\", \"w\")",
+        # R2: decorator without a call expression + open.
+        "open(\"a.txt\")\nimport os\n@os.startfile\ndef f():\n    pass",
+        # R2: metaclass keyword + open.
+        "open(\"a.txt\")\nimport zipfile\nclass A(metaclass=zipfile.ZipFile):\n    pass",
+        # R3: attribute-store rebinding + open.
+        "import json, zipfile; json.load = zipfile.ZipFile; json.load(\"o.zip\", \"w\"); open(\"a.txt\")",
+        # R4: keyword callback + open.
+        "import json, sqlite3; json.load(open(\"a.txt\"), parse_float=sqlite3.connect)",
+        # R4: subscript-store rebinding + open.
+        "import sys, zipfile; sys.modules[\"json\"] = zipfile; import json; json.load(\"o.zip\", \"w\"); open(\"a.txt\")",
+    ]
 
     def _verdict(self, code):
         return verdict("python3 -c " + repr(code))
@@ -5237,6 +5259,12 @@ class PythonOpenTests(unittest.TestCase):
 
     def test_pickle_routes_with_open_are_refused(self):
         for code in self.PICKLE_ROUTES_WITH_OPEN:
+            with self.subTest(code=code):
+                self.assertEqual(self._verdict(code), "DENY")
+
+    def test_binding_track_bypass_stays_denied(self):
+        # #684 DENY pin: the four binding-track bypass shapes stay fail-closed with open().
+        for code in self.BINDING_TRACK_DENY_PIN:
             with self.subTest(code=code):
                 self.assertEqual(self._verdict(code), "DENY")
 
@@ -5265,7 +5293,7 @@ class PythonOpenMutationTests(unittest.TestCase):
             ""),
     }
     DETECTING = ["test_any_open_call_is_refused", "test_wider_danger_list_is_refused",
-                 "test_ordinary_dumps_is_not_over_refused"]
+                 "test_ordinary_dumps_is_not_over_refused", "test_binding_track_bypass_stays_denied"]
 
     def _run(self, hook_text):
         with tempfile.TemporaryDirectory() as td:
