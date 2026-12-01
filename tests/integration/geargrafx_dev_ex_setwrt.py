@@ -11,6 +11,7 @@ Missing pinned tools are BLOCKED (exit 3); a missing observable is never PASS.
 import argparse
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,33 @@ sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_rom import verify_dev_rom  # noqa: E402
 import geargrafx_api as api  # noqa: E402
+
+def slot_body_window(data, slot, rom_dir):
+    """File-offset window of exactly the api_slot_XX body, from link symbols.
+
+    Start = the slot's JMP target (as before). End = the lowest api_slot_*
+    symbol address above the start (the next linked override body), read from
+    dev.lbl written next to the ROM by tools/build_rom.py. The window tracks
+    link order instead of assuming a fixed post-body length, so a later
+    linked body reusing the same opcode bytes (e.g. slot $3B's STA $0002)
+    cannot break mutant-pattern uniqueness. No fixed lengths.
+    """
+    start = data[3 * slot + 1] | data[3 * slot + 2] << 8
+    lbl = rom_dir / "dev.lbl"
+    symbols = {}
+    for address, name in re.findall(r'^al ([0-9A-Fa-f]{6}) \.(api_slot_[0-9A-Fa-f]{2})$',
+                                     lbl.read_text(encoding="utf-8"), re.M):
+        value = int(address, 16)
+        if name in symbols and symbols[name] != value:
+            raise ValueError(f"contradictory link symbol {name}")
+        symbols[name] = value
+    if symbols.get(f"api_slot_{slot:02X}") != start:
+        raise ValueError(f"link symbols disagree with the slot ${slot:02X} table entry")
+    ends = sorted(addr for addr in symbols.values() if addr > start)
+    if not ends:
+        raise ValueError(f"no link symbol above the slot ${slot:02X} body: body end underivable")
+    return start - 0xE000, ends[0] - 0xE000
+
 
 BLOCKED_EXIT = 3
 SLOT = 0x3A
@@ -240,8 +268,9 @@ def main():
                                                 f"setwrt-{high:02x}{low:02x}-p{p_in:02x}-sp{sp:02x}",
                                                 low, high, init, p_in, sp))
         # Each mutant edits instructions inside the slot $3A body only. The real core must reject every one.
-        body = data[3 * SLOT + 1] | data[3 * SLOT + 2] << 8
-        window = body - 0xE000, body - 0xE000 + 0x60
+        # The search window is exactly the api_slot_3A body bounds from the link symbols
+        # (dev.lbl next to the ROM), not a fixed post-body length.
+        window = slot_body_window(data, SLOT, args.rom.parent)
         mutants = (
             # Normal-path mutants: expect MAWR_CHANGED (writes skipped -> MAWR wrong)
             ("low_write_nopped", [(bytes([0x8D, 0x02, 0x00]), bytes([0xEA] * 3))], 0x34, 0x12),

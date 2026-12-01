@@ -73,6 +73,14 @@ Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
   temporary directories; cross-checked vs test-reported actuals.
 - observed value (Issue #55 branch): 80486e52de0723c95492d66f3e81d1b57ca92dc87078426a0921896639900b3c.
 
+- re-based on PR branch agent/69-setdma-dev (parent origin/main e8b55880,
+  Issue #69): +19B net slot_3B SETDMA body (24B body minus 5B FALLBACK
+  reclaim); OVERRIDES $E238-$E7C4 size 0x592, $E800 floor intact (headroom
+  0x3C/0x3B); ROM size unchanged (262144). Byte-diff vs origin/main e8b55880
+  (G5 stub image): 1468 diff bytes confined to file 0x5B-0x7C4, zero bytes
+  at/above file 0x800; BOOT/VECTORS/banks 1-31 identical.
+- observed value (Issue #69 branch): 282dc80d25b5a4c7e45b4c66793c7e86d8a33900a392d68657b3f877d27b83b3.
+
 Scope notes:
 - The pinned value covers the full 256 KiB image, i.e. the DEV API table plus
   the loader. An unrelated API-slot change therefore also moves this hash; that
@@ -106,7 +114,7 @@ MODE = "debug"
 VARIANT = "main"
 
 EXPECTED_DEFAULT_SHA256 = (
-    "80486e52de0723c95492d66f3e81d1b57ca92dc87078426a0921896639900b3c"
+    "282dc80d25b5a4c7e45b4c66793c7e86d8a33900a392d68657b3f877d27b83b3"
 )
 
 REBASELINE_HINT = (

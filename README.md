@@ -40,13 +40,13 @@
 | What works today | What is not established |
 | :-- | :-- |
 | Reproducible DEV ROM and pinned Geargrafx diagnostics | A distributable, compatible System Card BIOS |
-| **19 of 81** project-defined DEV routines; **62** nonreturning stubs | Reference-BIOS ABI verification: **0 of 81** |
+| **20 of 81** project-defined DEV routines; **61** nonreturning stubs | Reference-BIOS ABI verification: **0 of 81** |
 | PUBLIC IPL and experimental CD-service integration on synthetic media | Retail title-screen success (**G5_OBSERVED=false**) |
 | Read-only commercial-CD tracing to the first blocking API | Approval of experimental routines as genuine BIOS services |
 
 <sub>Figures and diagrams are a dated **2026-11-18** snapshot tied to experimental commit `fa694281`; they are not live compatibility statistics. CI workflow badges reflect current GitHub Actions status. Historical reference: `f90c16b` (2026-10-22).</sub>
 
-Current DEV implementation count: **19/81**; current stubs: **62/81**; owner-approved **DEV_CALLABLE: 0**; reference **ABI VERIFIED: 0/81**; reference **JSR permitted: 0/81**. These are distinct metrics; see [implementation status](docs/status.md).
+Current DEV implementation count: **20/81**; current stubs: **61/81**; owner-approved **DEV_CALLABLE: 0**; reference **ABI VERIFIED: 0/81**; reference **JSR permitted: 0/81**. These are distinct metrics; see [implementation status](docs/status.md).
 
 ## Commercial CD observations
 
