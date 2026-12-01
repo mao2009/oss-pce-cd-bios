@@ -51,7 +51,7 @@ Pinned ledger sources for slot 13 (no new source is introduced):
 | S6 | slot `$0D` synthetic fixture baseline (Issue #272) | synthetic fixture | `grounded_request=current_q`; `request_provenance` states unverified author choice (`HYPOTHESIS`); `abi_status=BLOCKED_ABI`, `release_eligible=false`, `execution=NOT_RUN` |
 | S7 | `tests/host/test_cd_subrq_subrd_fixture.py` | pure-host judge | `GROUNDED_REQUEST=current_q` is an unverified author choice; any other request string is unmodelled (`UNKNOWN`), never a refusal |
 
-Survey scope: S1-S7 plus `docs/blackbox-priorities-81.md` slot `$0D` row
+Original survey scope: S1-S7 plus `docs/blackbox-priorities-81.md` slot `$0D` row
 (`UNVERIFIED`, `G:0/3`, `P4`, `未観測`). No additional public document is
 surveyed in this note. No System Card firmware, disassembly, retail data, or
 `./rom/` content is read.
@@ -113,3 +113,39 @@ independent verification, and owner approval. Until then `current_q` stays
 2. Keep the synthetic fixture and the real ABI in separate records.
 3. Do not add `measurement_point_id`, `observation_kind`, or evidence entries
    for slot `$0D` until a real measurable claim exists.
+
+## 8. Additional public-source comparison (2026-12-01)
+
+This is a reference-only comparison, not a verified callee contract. No source
+text or code is incorporated into firmware. The following pages were examined
+in addition to the original survey; availability and transcription are not a
+license or a provenance approval.
+
+| ID | Public source and locator | Source claim and limit | Disposition |
+| --- | --- | --- | --- |
+| S8 | [Zeograd, The system card](https://www.zeograd.com/download/pce_bios.html), System Card 3.0, `CD_SUBRQ` section | Names function `$0D`, describes a Q-subchannel read, gives no input, and has both an A-error-status description and a separate note involving carry, A, `$1803`, `$1807` and `$227E`. It does not describe a `current_q` selector or encoding. These output statements require reconciliation; they do not establish a complete contract. | REFERENCE_ONLY, PENDING; author says information involves reverse engineering or reports from others; no independent callee verification. |
+| S9 | [Stum, PC Engine CD-ROM² BIOS Method offsets](https://www.stum.de/2025/pcenginebiosoffsets/), 2025-07-28, method table | Lists `cd_subrd` at JSR `$E027` across the displayed generations. This supports the spelling/entry association in that source, not behavior or equivalence of the names. | REFERENCE_ONLY, PENDING; no method contract in the table. |
+| S10 | [CD-ROM SYSTEM BIOS Ver1.00, hosted transcription](https://www.scribd.com/document/942024379/Hu7-CD-System-BIOS-Manual), printed p. 19 and entry equates | The hosted transcription labels `CD_SUBRD` as reading playing subcode channel bits, lists no input, and describes A and carry outputs with a drive-ready/rotation qualification. Its equate list associates `cd_subrd` with `$E027`. It does not document a `current_q` request selector. | REFERENCE_ONLY, PENDING; uploader, rights and source authenticity unverified; machine transcription contains obvious OCR errors (including the section number/name and channel-bit diagram), so exact bit positions and the section identifier cannot be relied upon without an independently authenticated readable original. Version 1.00 cannot by itself establish System Card 3.0 behavior. |
+| S11 | [HuC pcengine.inc](https://raw.githubusercontent.com/pce-devel/huc/54f5c73606c1e7142e8095c727cab2767e2b3cb3/include/hucc/pcengine.inc), pinned `54f5c73606c1e7142e8095c727cab2767e2b3cb3`, System Card equates | Caller declaration associates `cd_subrd` with `$00:E027`; `cd_subq` is a separate `$00:E01E` declaration. Corrects the original S1 locator: the declarations are around lines 431–446, not 468–552. | CALLER_SOURCE, PENDING; BSL-1.0 header, reference only; names and addresses do not prove callee semantics. |
+
+**Comparison and unresolved questions.** S8 describes Q specifically, while the
+S10 transcription describes channel bits more broadly; this is a difference in
+description, not proof of contradictory hardware behavior. The two descriptions
+and their possible shared provenance have not been independently verified. S9,
+S10 and S11 associate `SUBRD` with `$E027`, while S8 calls `$0D` `SUBRQ`;
+this supports a possible naming correspondence, but does not prove the spellings
+are equivalent or the behavior identical across revisions. Neither public
+source supplies the fixture string `current_q`, a selection mechanism, or an
+encoding. A Q bit in a returned subcode sample is not evidence of a selectable
+Q request or of a complete current Q frame. It remains unknown whether a
+request-kind argument exists, how carry and A interact on all paths, exactly
+which channel bits are returned, whether samples are latched or synchronized,
+and what occurs with no media or a stopped drive.
+
+The S8 and S10 claims are source-reported only: no independent callee execution
+or physical-hardware validation is supplied. The #272 requirement for a
+publicly grounded Q request kind remains unmet; `current_q` remains a synthetic
+author choice, and other model request strings remain UNKNOWN rather than
+refused. The `$0A` `CD_SUBQ` entry is a separate candidate and cannot be used
+to fill the `$0D` contract. No fixture, ABI ledger, gate or release status is
+changed by this comparison.
