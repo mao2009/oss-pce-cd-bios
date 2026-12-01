@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -170,6 +171,348 @@ class DagTests(unittest.TestCase):
         import argparse
         # just ensure module imports
         self.assertIsNotNone(dag.waves)
+
+
+# R2-2 T1: fail-stop in wave (deterministic; threading.Event/Barrier only).
+# Forces waves [[0,1,2],[3]] over canonical triples [check,
+# verify-build-diff, rom-provenance, build]: idx0 fails only after idx1 has
+# started, idx2 must never spawn (lazy top-up), idx3 never runs.
+class FailStopWaveTests(unittest.TestCase):
+    def test_fail_stop_freezes_popen_and_skips_pending(self):
+        commands = [{"make": "check"}, {"make": "verify-build-diff"},
+                    {"make": "rom-provenance"}, {"make": "build"}]
+        plan = _plan(commands)
+        vbd_started = threading.Event()
+        popen_argvs = []
+        popen_lock = threading.Lock()
+
+        class _SpinProc:
+            def __init__(self):
+                self.returncode = None
+                self.pid = 1001
+                self.calls = 0
+
+            def communicate(self, timeout=None):
+                self.calls += 1
+                if self.calls > 20000:
+                    # Failsafe: never hang the suite if stop is broken.
+                    self.returncode = 0
+                    return "", ""
+                raise subprocess.TimeoutExpired(cmd="x", timeout=timeout)
+
+        def fake_popen(argv, **kwargs):
+            with popen_lock:
+                popen_argvs.append(list(argv))
+            if argv == ["make", "verify-build-diff"]:
+                vbd_started.set()
+                return _SpinProc()
+            if argv == ["make", "check"]:
+                # idx0 fails only after idx1 is provably running.
+                self.assertTrue(vbd_started.wait(timeout=10))
+                proc = _Proc(1, "", "fail")
+                proc.pid = 1000
+                return proc
+            # Idx2/idx3 must never spawn post-fix; return quick success
+            # so a pre-fix eager run still terminates (and goes RED).
+            proc = _Proc(0, "", "")
+            proc.pid = 1002
+            return proc
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "plan.json"
+            p.write_text(json.dumps(plan), encoding="utf-8")
+            r = Path(tmp) / "r.json"
+            with mock.patch.object(exe, "_dag_waves",
+                                     return_value=[[0, 1, 2], [3]]):
+                with mock.patch("subprocess.Popen",
+                                 side_effect=fake_popen):
+                    with mock.patch("os.killpg") as killpg:
+                        code = exe.execute(str(p), str(r), require_cc65=False,
+                                           jobs=2)
+            self.assertNotEqual(code, 0)
+            with popen_lock:
+                frozen = len(popen_argvs)
+            # Popen must freeze: idx2 pends, idx3 is in a later wave.
+            self.assertEqual(frozen, 2)
+            d = json.loads(r.read_text())
+            self.assertEqual(len(d["commands"]), 4)
+            # Plan order preserved.
+            self.assertEqual([c["argv"] for c in d["commands"]],
+                             [["make", "check"], ["make", "verify-build-diff"],
+                              ["make", "rom-provenance"], ["make", "build"]])
+            # idx0 failed; idx1 was cancelled mid-run.
+            self.assertNotEqual(d["commands"][0]["exit_code"], 0)
+            self.assertIsNone(d["commands"][1]["exit_code"])
+            self.assertIn("cancelled", d["commands"][1]["note"])
+            # Pending/later entries never attempted: no started_at, skip note.
+            for i in (2, 3):
+                self.assertIsNone(d["commands"][i]["started_at"])
+                self.assertIn("stopp", d["commands"][i]["note"])
+            killpg.assert_called()
+
+
+# R2-2 T2: overlap proof (Barrier rendezvous, no sleeps).
+class OverlapProofTests(unittest.TestCase):
+    def test_wave_pair_truly_overlaps(self):
+        commands = [{"make": "check"}, {"make": "verify-build-diff"}]
+        plan = _plan(commands)
+        barrier = threading.Barrier(2, timeout=30)
+        broken = []
+        active = 0
+        peak = [0]
+        lock = threading.Lock()
+
+        class _RendezvousProc:
+            def __init__(self):
+                self.returncode = None
+                self.pid = 2001
+
+            def communicate(self, timeout=None):
+                nonlocal active
+                with lock:
+                    active += 1
+                    peak[0] = max(peak[0], active)
+                try:
+                    barrier.wait(timeout=30)
+                except threading.BrokenBarrierError:
+                    broken.append(True)
+                with lock:
+                    active -= 1
+                self.returncode = 0
+                return "", ""
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "plan.json"
+            p.write_text(json.dumps(plan), encoding="utf-8")
+            r = Path(tmp) / "r.json"
+            with mock.patch("subprocess.Popen",
+                             side_effect=lambda *a, **k: _RendezvousProc()):
+                with mock.patch("os.killpg"):
+                    code = exe.execute(str(p), str(r), require_cc65=False,
+                                       jobs=2)
+            self.assertEqual(code, 0)
+            self.assertEqual(broken, [])
+            self.assertGreaterEqual(peak[0], 2)
+            d = json.loads(r.read_text())
+            self.assertEqual([c["exit_code"] for c in d["commands"]], [0, 0])
+
+
+# R2-2 T3: reverse-completion order still aligns argv.
+class OrderPreservationTests(unittest.TestCase):
+    def test_reverse_completion_keeps_argv_alignment(self):
+        commands = [{"make": "check"}, {"make": "verify-build-diff"},
+                    {"make": "rom-provenance"}]
+        plan = _plan(commands)
+        released = [threading.Event() for _ in range(3)]
+        done = [threading.Event() for _ in range(3)]
+
+        class _ChainProc:
+            def __init__(self, idx):
+                self.returncode = None
+                self.pid = 3000 + idx
+                self.idx = idx
+
+            def communicate(self, timeout=None):
+                if self.idx < 2:
+                    # Idx1 waits for idx2, idx0 waits for idx1: strict
+                    # reverse completion, no sleeps.
+                    if not released[self.idx + 1].wait(timeout=30):
+                        raise AssertionError("chain wait timed out")
+                self.returncode = 0
+                released[self.idx].set()
+                done[self.idx].set()
+                return "", ""
+
+        def fake_popen(argv, **kwargs):
+            idx = ["check", "verify-build-diff", "rom-provenance"].index(
+                argv[1])
+            return _ChainProc(idx)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "plan.json"
+            p.write_text(json.dumps(plan), encoding="utf-8")
+            r = Path(tmp) / "r.json"
+            with mock.patch.object(exe, "_dag_waves",
+                                     return_value=[[0, 1, 2]]):
+                with mock.patch("subprocess.Popen",
+                                 side_effect=fake_popen):
+                    with mock.patch("os.killpg"):
+                        code = exe.execute(str(p), str(r), require_cc65=False,
+                                           jobs=4)
+            self.assertEqual(code, 0)
+            self.assertTrue(all(e.is_set() for e in done))
+            d = json.loads(r.read_text())
+            self.assertEqual([c["argv"] for c in d["commands"]],
+                             [["make", "check"], ["make", "verify-build-diff"],
+                              ["make", "rom-provenance"]])
+            self.assertEqual([c["exit_code"] for c in d["commands"]],
+                             [0, 0, 0])
+
+
+# R2-2 T4: real _kill path against a real `sleep` child (killpg + reap,
+# orphan check via killpg(pid, 0); fallback branch with mocked killpg).
+class RealKillTests(unittest.TestCase):
+    def _run_pair(self, killpg_patch):
+        commands = [{"make": "check"}, {"make": "verify-build-diff"}]
+        plan = _plan(commands)
+        real_popen = subprocess.Popen
+        sleep_started = threading.Event()
+        made = []
+        self.addCleanup(self._reap_all, made)
+
+        def fake_popen(argv, **kwargs):
+            if argv == ["make", "verify-build-diff"]:
+                proc = real_popen(["sleep", "10"],
+                                  stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True,
+                                  start_new_session=True)
+                made.append(proc)
+                sleep_started.set()
+                return proc
+            self.assertTrue(sleep_started.wait(timeout=30))
+            proc = _Proc(1, "", "fail")
+            proc.pid = 4000
+            return proc
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "plan.json"
+            p.write_text(json.dumps(plan), encoding="utf-8")
+            r = Path(tmp) / "r.json"
+            with mock.patch.object(exe, "_dag_waves",
+                                     return_value=[[0, 1]]):
+                with mock.patch("subprocess.Popen",
+                                 side_effect=fake_popen):
+                    if killpg_patch is None:
+                        code = exe.execute(str(p), str(r),
+                                           require_cc65=False, jobs=2)
+                    else:
+                        with killpg_patch:
+                            code = exe.execute(str(p), str(r),
+                                               require_cc65=False, jobs=2)
+            d = json.loads(r.read_text())
+        return code, d, made
+
+    @staticmethod
+    def _reap_all(made):
+        for proc in made:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                pass
+
+    def test_real_killpg_reaps_sleep(self):
+        real_killpg = os.killpg
+        code, d, made = self._run_pair(None)
+        self.assertNotEqual(code, 0)
+        self.assertEqual(len(made), 1)
+        proc = made[0]
+        # Cancelled sleeper, reaped: no orphan survives.
+        self.assertIsNone(d["commands"][1]["exit_code"])
+        self.assertIn("cancelled", d["commands"][1]["note"])
+        self.assertIsNotNone(proc.poll())
+        with self.assertRaises(OSError):
+            real_killpg(proc.pid, 0)
+
+    def test_fallback_kill_when_killpg_fails(self):
+        real_killpg = os.killpg
+        code, d, made = self._run_pair(
+            mock.patch("os.killpg", side_effect=OSError("boom")))
+        self.assertNotEqual(code, 0)
+        self.assertEqual(len(made), 1)
+        proc = made[0]
+        self.assertIsNone(d["commands"][1]["exit_code"])
+        self.assertIn("kill_failed", d["commands"][1]["note"])
+        self.assertIsNotNone(proc.poll())
+        with self.assertRaises(OSError):
+            real_killpg(proc.pid, 0)
+
+
+# R2-2 T5: exception mid-run still writes results.
+class MidRunExceptionTests(unittest.TestCase):
+    def test_exception_mid_run_writes_results(self):
+        commands = [{"make": "check"}, {"make": "verify-build-diff"},
+                    {"make": "rom-provenance"}]
+        plan = _plan(commands)
+
+        class _BoomProc:
+            def __init__(self):
+                self.returncode = None
+                self.pid = 5001
+
+            def communicate(self, timeout=None):
+                raise RuntimeError("boom")
+
+        def fake_popen(argv, **kwargs):
+            if argv == ["make", "verify-build-diff"]:
+                return _BoomProc()
+            proc = _Proc(0, "", "")
+            proc.pid = 5000
+            return proc
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "plan.json"
+            p.write_text(json.dumps(plan), encoding="utf-8")
+            r = Path(tmp) / "r.json"
+            with mock.patch.object(exe, "_dag_waves",
+                                     return_value=[[0, 1, 2]]):
+                with mock.patch("subprocess.Popen",
+                                 side_effect=fake_popen):
+                    with mock.patch("os.killpg"):
+                        code = exe.execute(str(p), str(r), require_cc65=False,
+                                           jobs=4)
+            self.assertNotEqual(code, 0)
+            self.assertTrue(r.exists())
+            d = json.loads(r.read_text())
+            self.assertEqual(len(d["commands"]), 3)
+            notes = " ".join(c.get("note") or "" for c in d["commands"])
+            self.assertTrue("boom" in notes or "unhandled exception" in notes)
+
+
+# Non-injected: real dag.waves() still co-groups [check, verify-build-diff]
+# and the FULL_L3 schedule is unchanged (never asserts test co-grouping).
+class SchedulePinTests(unittest.TestCase):
+    def test_full_l3_schedule_unchanged(self):
+        from test_staging_select import FULL_L3_SEQUENCE
+        self.assertEqual(dag.waves(FULL_L3_SEQUENCE),
+                         [[0], [1], [2], [3, 4], [5], [6], [7]])
+
+
+# R2-3 resource vocabulary (rewritten post-port spellings): R/W tokens,
+# prefix-aware conflict, universal serialisation.
+class ResourceVocabularyTests(unittest.TestCase):
+    def test_vbd_holds_tmpdir_write_and_shared_reads(self):
+        rs = dag.resource_set({"make": "verify-build-diff"})
+        self.assertIn("W:tmpdir:verify-build-diff", rs)
+        self.assertTrue(any(str(t).startswith("R:") for t in rs))
+        self.assertNotIn("*", rs)
+
+    def test_check_holds_build_check_and_tmpdir_writes(self):
+        rs = dag.resource_set({"make": "check"})
+        self.assertIn("W:build/check", rs)
+        self.assertIn("W:tmpdir:check", rs)
+
+    def test_universal_target_never_shares_a_wave(self):
+        self.assertEqual(dag.waves([{"make": "build"}, {"make": "check"}]),
+                         [[0], [1]])
+        self.assertEqual(dag.resource_set({"make": "test"}), {"*"})
+
+    def test_prefix_write_conflicts_but_read_read_does_not(self):
+        self.assertTrue(dag.resources_conflict({"W:build/debug/bios-dev"},
+                                                {"R:build/debug"}))
+        self.assertFalse(dag.resources_conflict({"R:cc65"},
+                                                 {"R:cc65", "R:git"}))
+
+    def test_shared_reads_cogroup_but_shared_tmpdir_serialises(self):
+        self.assertFalse(dag.resources_conflict(
+            dag.resource_set({"make": "check"}),
+            dag.resource_set({"make": "verify-build-diff"})))
+        self.assertTrue(dag.resources_conflict(
+            dag.resource_set({"make": "verify-build-diff"}),
+            dag.resource_set({"make": "verify-build-diff"})))
 
 
 if __name__ == "__main__":

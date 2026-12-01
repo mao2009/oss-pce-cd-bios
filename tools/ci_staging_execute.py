@@ -232,9 +232,30 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1):
     code = 0
     cancel_event = threading.Event()
     stopped = False
+    stop_lock = threading.Lock()
 
     def _iso():
         return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    def _publish_stop():
+        """Idempotent fail-stop publication: stopped + cancel_event together."""
+        nonlocal stopped
+        with stop_lock:
+            if not stopped:
+                stopped = True
+                cancel_event.set()
+
+    def _admit():
+        """Spawn permit: False iff a prior failure already stopped the run."""
+        with stop_lock:
+            return not stopped
+
+    def _skip_record(argv, note):
+        """Unstarted/stopped skip: never attempted, so never stamps started_at."""
+        return {"argv": argv, "exit_code": None,
+                "note": note,
+                "started_at": None, "finished_at": _iso(),
+                "duration_s": None}
 
     def _kill(proc):
         kill_failed = False
@@ -264,10 +285,18 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1):
 
     def _run_one_impl(index):
         argv = argvs[index]
+        # Admission gate BEFORE stamping, printing, or spawning: a worker
+        # that loses the race with fail-stop never attempts the command.
+        if not _admit():
+            return index, _skip_record(
+                argv, "skipped: stopped after a prior failure")
         started_at = _iso()
         start = time.monotonic()
         if argv is None:
             finished_at = _iso()
+            # Unexecutable entry: attempted (stamped) and terminally
+            # failing, so publish stop before returning.
+            _publish_stop()
             return index, {"argv": None, "exit_code": None,
                            "note": "not an executable entry",
                            "started_at": started_at,
@@ -288,8 +317,25 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1):
                                     start_new_session=True)
         except OSError as error:
             finished_at = _iso()
+            _publish_stop()
             return index, {"argv": argv, "exit_code": None,
                            "note": f"could not start: {error}",
+                           "started_at": started_at,
+                           "finished_at": finished_at,
+                           "duration_s": round(time.monotonic() - start, 3)}
+        if cancel_event.is_set():
+            # Stop published during spawn: take the cancelled-kill path
+            # with the truthful (post-admission) stamp.
+            kill_note = "kill_failed" if _kill(proc) else ""
+            try:
+                stdout, stderr = proc.communicate(timeout=10)
+            except Exception:
+                pass
+            finished_at = _iso()
+            _publish_stop()
+            return index, {"argv": argv, "exit_code": None,
+                           "note": ("cancelled: stopped after a prior failure"
+                                      + (" (kill_failed)" if kill_note else "")),
                            "started_at": started_at,
                            "finished_at": finished_at,
                            "duration_s": round(time.monotonic() - start, 3)}
@@ -346,51 +392,84 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1):
         if not cancelled and not timed_out and exit_code is not None:
             print(f"= exit {exit_code} ({' '.join(argv)})", flush=True)
         finished_at = _iso()
+        if exit_code is None or exit_code != 0:
+            # Every failing terminal path publishes stop before returning
+            # (nonzero/None exit, timeout, cancel, run failure); the
+            # supervisor keeps its own redundant check below.
+            _publish_stop()
         return index, {"argv": argv, "exit_code": exit_code,
                        "note": note,
                        "started_at": started_at,
                        "finished_at": finished_at,
                        "duration_s": round(time.monotonic() - start, 3)}
 
+    from collections import deque
     wave_list = _dag_waves(selected)
     for wi, wave in enumerate(wave_list):
-        if stopped:
-            break
-        # Run this wave with bounded concurrency.
+        with stop_lock:
+            if stopped:
+                break
+        # Run this wave with bounded concurrency, topping up lazily in
+        # plan order: a pending entry is submitted only while no failure
+        # has stopped the run, so a fail-stop never spawns losers.
         maxw = max(1, min(jobs, len(wave)))
         import concurrent.futures
+        in_flight = set()
         try:
             with concurrent.futures.ThreadPoolExecutor(max_workers=maxw) as pool:
-                futures = [pool.submit(_run_one, idx) for idx in wave]
-                for fut in concurrent.futures.as_completed(futures):
-                    idx, res = fut.result()
-                    results_list[idx] = res
-                    if code == 0 and res.get("exit_code") != 0:
-                        code = res.get("exit_code")
-                        if code is None:
-                            code = 1
-                        cancel_event.set()
-                        stopped = True
+                pending = deque(wave)
+                with stop_lock:
+                    initial = 0 if stopped else min(maxw, len(pending))
+                for _ in range(initial):
+                    in_flight.add(pool.submit(_run_one, pending.popleft()))
+                while in_flight:
+                    done, _not = concurrent.futures.wait(
+                        in_flight,
+                        return_when=concurrent.futures.FIRST_COMPLETED)
+                    for fut in done:
+                        in_flight.discard(fut)
+                        idx, res = fut.result()
+                        results_list[idx] = res
+                        if code == 0 and res.get("exit_code") != 0:
+                            fail_code = res.get("exit_code")
+                            code = fail_code if fail_code is not None else 1
+                            # Redundant supervisor-side publication (the
+                            # worker already published); belt-and-braces
+                            # cancel of not-yet-started futures.
+                            _publish_stop()
+                            for other in list(in_flight):
+                                other.cancel()
+                    with stop_lock:
+                        if stopped or not pending:
+                            top_up = None
+                        else:
+                            top_up = pending.popleft()
+                    if top_up is not None:
+                        in_flight.add(pool.submit(_run_one, top_up))
         except Exception as error:  # noqa: BLE001
+            _publish_stop()
+            for fut in list(in_flight):
+                fut.cancel()
+            # Bounded drain: never wait out a stuck worker here (pool
+            # shutdown already reaps submitted work).
+            deadline = time.monotonic() + 30
+            for fut in list(in_flight):
+                try:
+                    fut.result(timeout=max(0, deadline - time.monotonic()))
+                except Exception:
+                    pass
             for idx in wave:
                 if results_list[idx] is None:
-                    results_list[idx] = {"argv": argvs[idx], "exit_code": None,
-                                         "note": f"unhandled exception: {error}",
-                                         "started_at": None, "finished_at": None,
-                                         "duration_s": None}
+                    results_list[idx] = _skip_record(
+                        argvs[idx], f"unhandled exception: {error}")
             code = 1
-            cancel_event.set()
-            stopped = True
+            break
         # If failure occurred, cancel already set; ensure remaining in wave finish.
     # Mark unexecuted entries as failures.
     for index in range(n):
         if results_list[index] is None:
-            results_list[index] = {"argv": argvs[index],
-                                   "exit_code": None,
-                                   "note": "not executed: stopped after first failure",
-                                   "started_at": None,
-                                   "finished_at": None,
-                                   "duration_s": None}
+            results_list[index] = _skip_record(
+                argvs[index], "not executed: stopped after first failure")
             if code == 0:
                 code = 1
 
