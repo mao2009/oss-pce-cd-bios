@@ -58,6 +58,7 @@
       "src/overrides/slot_22.s",
       "src/overrides/slot_23.s",
       "src/overrides/slot_2E.s",
+      "src/overrides/slot_38.s",
       "src/overrides/slot_3A.s",
       "src/overrides/slot_3C.s",
       "src/overrides/slot_3D.s",
@@ -337,6 +338,22 @@
           "0x0002"
         ],
         "mapping": "window"
+      }
+    },
+    "src/overrides/slot_38.s": {
+      "role": "api",
+      "tam": [],
+      "transfers": [],
+      "mmio": {
+        "device": "VDC address / data ports",
+        "addresses": [
+          "0x0000",
+          "0x0002",
+          "0x0003"
+        ],
+        "mapping": "precondition",
+        "entry": "api_slot_38",
+        "callers": []
       }
     },
     "src/overrides/slot_3A.s": {
