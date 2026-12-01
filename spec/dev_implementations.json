@@ -956,11 +956,17 @@
       "candidate_name": "EX_SETRCR",
       "state": "NOT_READY",
       "abi_contract": {
-        "status": "UNKNOWN",
+        "status": "PROJECT_SPEC_ONLY",
         "note": "reference System Card contract not verified; DEV-only project spec"
       },
-      "implementation": null,
-      "host_evidence": [],
+      "implementation": {
+        "source": "src/overrides/slot_38.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract in docs/66-ex-setrcr-contract.md (Issue #66)"
+      },
+      "host_evidence": [
+        "tests/host/test_066_ex_setrcr_dev.py"
+      ],
       "real_core_evidence": [],
       "approval": {
         "approved_by": null,

@@ -196,7 +196,15 @@ class BuildRcroff2bHostTests(unittest.TestCase):
 # 1496 bytes in file 0x5B-0x7D7, zero at/above file 0x800. All seven
 # stub-default builders converge to the same image; cross-checked
 # vs test-reported actuals.
-            pinned = "cf036d1a7f782aac44451d4c692bc130ee20aa3f906cf1cd764aa5e6d98679e4"
+# $38 re-pin (Issue #66, merged with $2D/$3B/$39): +24B slot_38 body
+# (VDC RCR); FALLBACK 60->59 stubs so api_unimplemented $E22E->$E229
+# and all later overrides shift -5 more; OVERRIDES $E229-$E7EA size
+# 0x5C2 (net +19B), $E800 floor intact (headroom 0x15); DEV ROM
+# 265dc6e7... deterministic across rebuilds; merged-vs-main bindiff
+# 1518 bytes in file 0x5B-0x7EA, zero at/above file 0x800. All seven
+# stub-default builders converge to the same image; cross-checked
+# vs test-reported actuals.
+            pinned = "a38feed928ad64e19941a3497aafe345672a631c9c0fa07c52e3fa0673b4e667"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from pinned baseline")
 

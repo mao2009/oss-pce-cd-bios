@@ -91,6 +91,16 @@ Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
   (two identical rebuilds); cross-checked vs test-reported actuals.
 - observed value (merged $39): 601c97b40eb2d5b4b62faeebee2bae04af0344690abec57c14c1b8fcd3e6664f.
 
+- re-based on merge of origin/main 1a24c21b (Issues #55 #69 #67 merged) plus
+  EX_SETRCR $38 (Issue #66): +19B net slot_38 body (24B body minus 5B
+  FALLBACK reclaim, 60->59 stubs); OVERRIDES $E229-$E7EA size 0x5C2,
+  $E800 floor intact (headroom 0x15); ROM size unchanged (262144).
+  Byte-diff vs origin/main 1a24c21b (G5 stub image): 1518 diff bytes
+  confined to file 0x5B-0x7EA, zero bytes at/above file 0x800;
+  BOOT/VECTORS/banks 1-31 identical. Rebuilt deterministically
+  (two identical rebuilds); cross-checked vs test-reported actuals.
+- observed value (merged $38): 24e4ca3405e2f1b33757f18b795b198e1c78faff0ee33665b5c60fd936b7a68e.
+
 Scope notes:
 - The pinned value covers the full 256 KiB image, i.e. the DEV API table plus
   the loader. An unrelated API-slot change therefore also moves this hash; that
@@ -124,7 +134,7 @@ MODE = "debug"
 VARIANT = "main"
 
 EXPECTED_DEFAULT_SHA256 = (
-    "601c97b40eb2d5b4b62faeebee2bae04af0344690abec57c14c1b8fcd3e6664f"
+    "24e4ca3405e2f1b33757f18b795b198e1c78faff0ee33665b5c60fd936b7a68e"
 )
 
 REBASELINE_HINT = (

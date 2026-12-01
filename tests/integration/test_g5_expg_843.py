@@ -96,6 +96,9 @@ CR_TAIL = bytes((
 # OVERRIDES start $E23D, end $E7B4, size 0x578 (1400B, measured).
 # Rebuilt in the merged worktree with pinned cc65 71746c8;
 # independent rebuild cross-checked against the test-reported actual.
+# $38 re-pin (Issue #66, merged): OVERRIDES $E229-$E7EA size 0x5C2
+# (net +19B), headroom 0x15; ExpG rebuilt with pinned cc65 71746c8;
+# cross-checked vs test-reported actual.
 # $39 re-pin (Issue #67, merged): OVERRIDES $E22E-$E7D7 size 0x5AA
 # (net +19B), headroom 0x28; ExpG rebuilt with pinned cc65 71746c8;
 # cross-checked vs test-reported actual.
@@ -103,7 +106,7 @@ CR_TAIL = bytes((
 # (VDC DESR); FALLBACK 62->61 stubs; OVERRIDES $E233-$E7C4 size 0x592
 # (net +19B), $E800 floor intact (headroom 0x3B); ExpG image rebuilt
 # with pinned cc65 71746c8; cross-checked vs test-reported actual.
-EXPG_IMAGE_SHA256 = "4e76427e43f5d0e8cdc53e2c1b100b424b873f6bd128db12ca95f33f8d00eb36"
+EXPG_IMAGE_SHA256 = "eda1d8688877ecd44196a3089762521b4b87b6d3a0f57b407e9646d25efc3f9a"
 
 # Payload CODE ($3000): seeds the $2502/$2503 shadow, snapshots the $20F3 /
 # $20F7 mirrors pre-chain, calls the 8 ExpG slots through the real table
