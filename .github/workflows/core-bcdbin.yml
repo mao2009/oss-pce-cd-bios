@@ -16,6 +16,8 @@ jobs:
   bcdbin-core:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    permissions:
+      contents: read  # Least privilege (Issue #688): checkout/cache/build/upload only; no secrets or API calls.
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:

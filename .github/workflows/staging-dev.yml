@@ -5,9 +5,7 @@ on:
             unlabeled]
   workflow_dispatch:
 permissions:
-  contents: read
-  issues: read
-  pull-requests: read
+  contents: read  # Least privilege (Issue #688): default is contents-only; the guard job declares its own issues/pull-requests scope.
 concurrency:
   # Same non-interference contract as the Required workflows (B2): PR runs
   # share one group per workflow+PR so a newer HEAD cancels only its own
