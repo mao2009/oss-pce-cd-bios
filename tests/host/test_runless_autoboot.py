@@ -34,16 +34,26 @@ the insertion shift. The mutant is built purely in-memory/in-temp-dir inside
 the RED/control tests (no src/ change, never committed) and the file is
 deleted before each test ends.
 
-Static spelling guard (option-a fix for the Wave-14 follow-up review): the
-probe source must contain no DIRECT numeric spelling of the controller port
-``$1000`` (= 4096) in assembly code -- plain ``$1000``, ca65-legal padded hex
-(``$01000``, ``$001000``, ...), bare decimal (``4096``, ``04096``, ..., optional
-``,X``/``,Y``), or the exact binary form. Longer LBA-style literals (``$10000``,
-``$010000``), immediate constant loads (``LDA #4096``), and longer decimals stay
-silent (negative controls below). Constructed/indirect ports (a
+Static spelling guard (option-a fix for the Wave-14 follow-up review, R16-1
+extends it to TST/TSB/TRB): the probe source must contain no DIRECT numeric
+spelling of the controller port ``$1000`` (= 4096) in assembly code --
+plain ``$1000``, ca65-legal padded hex (``$01000``, ``$001000``, ...), bare
+decimal (``4096``, ``04096``, ..., optional ``,X``/``,Y``), or the exact binary
+form. HuC6280 test/set/clear forms count as direct reads: ``TST #imm,mem``
+reads the absolute address in its SECOND operand (``tst #$08,4096`` spins on
+the RUN bit exactly like ``lda 4096`` / ``and #$08`` / ``bne``), and absolute
+``TSB``/``TRB`` read-modify-write the port -- so decimal/binary spellings of
+those operands trip the guard too (``tst #$08,%1000000000000``, ``tsb 4096``,
+``trb 4096``). Longer LBA-style literals (``$10000``, ``$010000``), immediate
+constant loads (``LDA #4096``, bare ``TST #4096`` with no memory operand), and
+longer decimals stay silent (negative controls below). Detection boundary:
+literal spellings only. The hex rule is mnemonic-ungated (any ``$1000``
+spelling trips it, TST/TSB/TRB included); decimal/binary stay
+operand-positioned behind the mnemonic gate. JMP/JSR stay excluded (control
+flow to a wait loop, not reads). Constructed/indirect ports (a
 runtime-computed pointer fed to ``LDA (zp),Y``, off-file alias equates,
-macro-generated operands) stay OUT OF SCOPE: this is a literal-spelling guard,
-not assembler analysis.
+equate/`=` aliases resolving to $1000, macro-generated operands) stay OUT OF
+SCOPE: this is a literal-spelling guard, not assembler analysis.
 
 Genuine System Card RUN behavior (press-to-boot, disc boot, CD-hardware IPL,
 commercial media, reference BIOS behavior) is UNKNOWN and stays UNOBSERVED:
@@ -114,23 +124,31 @@ MPR_READY_OFFSET = SYMBOL_OFFSETS["startup_mpr_ready"]
 # so immediates (LDA #4096: a constant load, not a port read) and longer
 # numerics (40960, ...) stay silent. The mnemonic allow-list covers every
 # absolute-addressed load/store/compare/read-modify op that can observe the
-# port, including LDX/LDY (index-register loads) and CPX/CPY (index-register
-# compares): `ldx 4096`, `ldy 4096`, `cpx 4096`, and the binary-spelled
-# `ldx %0001000000000000` all read the port and must be caught. TST/JMP/JSR
-# are deliberately NOT listed: JMP/JSR to a wait loop are control flow, not
-# reads (no port observation), and no genuine TST-from-absolute read case
-# applies to this guard -- so they stay silent by decision, not omission.
+# port, including LDX/LDY (index-register loads), CPX/CPY (index-register
+# compares), TSB/TRB (absolute read-modify-write: `tsb 4096`, `trb 4096`),
+# and TST (HuC6280 `TST #imm,mem` reads the absolute address in its SECOND
+# operand: `tst #$08,4096` spins on the RUN bit exactly like `lda 4096` /
+# `and #$08` / `bne`, so it must be caught; the TST branch matches `#imm,`
+# then the port, so bare `tst #4096` (immediate shape, no memory operand)
+# stays silent). The binary-spelled `ldx %0001000000000000` reads the port
+# and must be caught, as must `tst #$08,%1000000000000000`. JMP/JSR stay
+# deliberately unlisted: jumps to a wait loop are control flow, not reads
+# (no port observation) -- silent by decision, not omission. The optional
+# ,X/,Y suffix is tolerated uniformly without enforcing which indexed forms
+# the hardware offers (fail-closed spelling guard, not assembler validation).
 # Matching runs on the `;`-stripped code part of each line: prose may name
 # the port, code may not spell it.
 # Constructed/indirect forms (runtime-computed pointers, off-file equates,
 # macro-generated operands) are OUT OF SCOPE -- literal spellings only.
 CONTROLLER_HEX = re.compile(r"\$0*1000(?![0-9A-Fa-f])")
 CONTROLLER_DEC = re.compile(
-    r"(?:lda|sta|stx|sty|ldx|ldy|cpx|cpy|cmp|and|ora|eor|adc|sbc|bit|inc|dec|asl|lsr|rol|ror)"
-    r"\s+0*4096(?![0-9])(?:\s*,\s*[xy])?", re.IGNORECASE)
+    r"(?:lda|sta|stx|sty|ldx|ldy|cpx|cpy|cmp|and|ora|eor|adc|sbc|bit|inc|dec|asl|lsr|rol|ror|tsb|trb)"
+    r"\s+0*4096(?![0-9])(?:\s*,\s*[xy])?"
+    r"|tst\s+#[^;\n]*?,\s*0*4096(?![0-9])(?:\s*,\s*[xy])?", re.IGNORECASE)
 CONTROLLER_BIN = re.compile(
-    r"(?:lda|sta|stx|sty|ldx|ldy|cpx|cpy|cmp|and|ora|eor|adc|sbc|bit|inc|dec|asl|lsr|rol|ror)"
-    r"\s+%0*1000000000000(?![01])(?:\s*,\s*[xy])?", re.IGNORECASE)
+    r"(?:lda|sta|stx|sty|ldx|ldy|cpx|cpy|cmp|and|ora|eor|adc|sbc|bit|inc|dec|asl|lsr|rol|ror|tsb|trb)"
+    r"\s+%0*1000000000000(?![01])(?:\s*,\s*[xy])?"
+    r"|tst\s+#[^;\n]*?,\s*%0*1000000000000(?![01])(?:\s*,\s*[xy])?", re.IGNORECASE)
 
 
 def find_direct_controller_accesses(text):
@@ -161,6 +179,21 @@ RUN_WAIT_EVASION_LDX_DECIMAL = "wait:\n    ldx 4096\n    txa\n    and #$08\n    
 RUN_WAIT_EVASION_LDY_DECIMAL = "wait:\n    ldy 4096\n    tya\n    and #$08\n    bne wait\n"
 RUN_WAIT_EVASION_CPX_DECIMAL = "    ldx #$08\nwait:\n    cpx 4096\n    bne wait\n"
 RUN_WAIT_EVASION_LDX_BINARY = "wait:\n    ldx %0001000000000000\n    txa\n    and #$08\n    bne wait\n"
+# TST evasions (R16-1 residual: TST was absent from the allow-lists, so
+# `tst #$08,4096` / `tst #$08,%1000000000000` evaded as genuine two-instruction
+# RUN-waits -- TST sets flags from the port read, BNE spins while RUN reads
+# released). TSB/TRB absolute (`tsb 4096`, `trb 4096`) read-modify-write the
+# port and must be caught in decimal/binary spellings (hex stays covered by
+# the mnemonic-ungated hex rule). ca65-legal: assembled with the pinned
+# toolchain ca65 (V2.19 Git 71746c829) -- `tst #$08,4096` ($93),
+# `tst #$08,4096,x` / `TST #$08,$01000,X` ($B3), `tsb`/`trb 4096` all
+# assemble; `tst #$08,4096,y` and `tsb 4096,x` are rejected (Illegal
+# addressing mode), so the guard's uniform ,X/,Y tolerance is fail-closed
+# rather than a hardware claim. Consistent with the committed
+# `tst #$80, $2200` fixture (tests/fixtures/opcodes.s) and the repo parser
+# (`TST #imm, mem[,x]` in tools/c3_asm.py).
+RUN_WAIT_EVASION_TST_DECIMAL = "wait:\n    tst #$08,4096\n    bne wait\n"
+RUN_WAIT_EVASION_TST_BINARY = "wait:\n    tst #$08,%0001000000000000\n    bne wait\n"
 CONTROLLER_SPELLING_RED_CASES = (
     RUN_WAIT_EVASION_DECIMAL,
     RUN_WAIT_EVASION_HEX_PADDED,
@@ -168,11 +201,20 @@ CONTROLLER_SPELLING_RED_CASES = (
     RUN_WAIT_EVASION_LDY_DECIMAL,
     RUN_WAIT_EVASION_CPX_DECIMAL,
     RUN_WAIT_EVASION_LDX_BINARY,
+    RUN_WAIT_EVASION_TST_DECIMAL,
+    RUN_WAIT_EVASION_TST_BINARY,
     "    sta $001000\n",
     "    lda 04096\n",
     "    lda $01000,x\n",
     "    LDA 4096,Y\n",
     "    lda %0001000000000000\n",
+    "    tst #$08,04096\n",
+    "    TST #$08,4096,X\n",
+    "    tst #$02,%0001000000000000,x\n",
+    "    tsb 4096\n",
+    "    trb 4096\n",
+    "    tsb %0001000000000000\n",
+    "    trb 04096\n",
 )
 # Negative controls: legitimate numerics the guard must NOT flag (LBA-style
 # long hex incl. longer binary, immediates, longer decimals, the probe's own
@@ -185,6 +227,10 @@ CONTROLLER_SPELLING_GREEN_CASES = (
     "    lda 40960 ; longer decimal, not 4096\n",
     "    sta $2200\n",
     "    ldx #$B0\n",
+    "    tst #$08,40960 ; longer decimal, not 4096\n",
+    "    tst #$08,$10 ; zero-page test, not the port\n",
+    "    tsb $2200 ; work-RAM RMW, not the port\n",
+    "    tst #4096 ; immediate shape, no memory operand\n",
 )
 
 
