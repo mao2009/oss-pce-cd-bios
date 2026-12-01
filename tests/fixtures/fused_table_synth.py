@@ -18,6 +18,13 @@ tests/host/test_fused_table_zero_rule.py:
 Budgets are symbolic step counts (SHORT_STEPS and 2*SHORT_STEPS); cycles
 are the strings "cold"/"warm", recorded separately, never summed.
 Step indices are NOT frames; no frame-indexed mapping exists here.
+
+Post-cap constructors (R15-3): seeded_transfers_table_after_cap places
+TABLE events ONLY after the detail-cap window, and
+seeded_transfers_dispersed_table spreads them before/after it, so a
+cap-then-aggregate mutant (detail cap applied before TABLE aggregation)
+is killed while the real aggregate-then-cap detector still observes the
+full total. Same stub-region convention throughout.
 """
 
 TABLE_BASE = 0xE000
@@ -79,6 +86,75 @@ def seeded_transfers(k, nontable, seed=SEED):
     for j in range(nontable):
         caller = PAYLOAD_LO + 0x500 + j
         transfers.append((caller, 0xE0F3 + j, 2))
+    return transfers
+
+
+def seeded_transfers_table_after_cap(k, nontable_before, seed=SEED):
+    """Synthetic transfer list: TABLE events ONLY after the detail cap.
+
+    Emits nontable_before stub-region transfers first (>= DETAIL_CAP,
+    enforced below), then K seeded table calls from watched payload
+    callers. Aggregated with a cap <= nontable_before (e.g. the default
+    DETAIL_CAP), every TABLE event sits at index >= cap: a
+    cap-then-aggregate mutant observes total 0 / all-zero hist, while
+    the real aggregate-then-cap detector observes total K.
+    Synthetic/model only; same stub-region convention as
+    seeded_transfers.
+    """
+    if (not isinstance(nontable_before, int)
+            or isinstance(nontable_before, bool)
+            or nontable_before < DETAIL_CAP):
+        raise ValueError("nontable_before must be an int >= DETAIL_CAP: %r"
+                         % (nontable_before,))
+    slots = seeded_slots(seed, k)  # validates k range/type
+    transfers = []
+    for j in range(nontable_before):
+        caller = PAYLOAD_LO + 0x500 + j
+        transfers.append((caller, 0xE0F3 + j, 2))
+    for i, slot in enumerate(slots):
+        caller = PAYLOAD_LO + 0x100 + 2 * i
+        transfers.append((caller, entry_of(slot), 2 if i % 2 == 0 else 0))
+    return transfers
+
+
+def seeded_transfers_dispersed_table(k, nontable, seed=SEED):
+    """Synthetic transfer list: TABLE events dispersed before/after cap.
+
+    K seeded table calls are spread evenly over the full list (integer
+    round-half-up stride: first table at index 0, last at total - 1);
+    nontable stub transfers fill the gaps. For k >= 2 with a total
+    beyond the detail cap, table events land structurally on both sides
+    of any cap in [1, total): aggregate-then-cap still observes total
+    K while cap-then-aggregate observes only the retained prefix.
+    Synthetic/model only; same stub-region convention.
+    """
+    if (not isinstance(nontable, int) or isinstance(nontable, bool)
+            or nontable < 0):
+        raise ValueError("nontable out of range: %r" % (nontable,))
+    slots = seeded_slots(seed, k)  # validates k range/type
+    total = k + nontable
+    if k == 0:
+        positions = []
+    elif k == 1:
+        positions = [0]
+    else:
+        positions = [((i * (total - 1)) + ((k - 1) // 2)) // (k - 1)
+                     for i in range(k)]
+    table_at = dict(zip(positions, slots))
+    transfers = []
+    table_i = 0
+    stub_j = 0
+    for idx in range(total):
+        if idx in table_at:
+            slot = table_at[idx]
+            caller = PAYLOAD_LO + 0x100 + 2 * table_i
+            transfers.append((caller, entry_of(slot),
+                              2 if table_i % 2 == 0 else 0))
+            table_i += 1
+        else:
+            caller = PAYLOAD_LO + 0x500 + stub_j
+            transfers.append((caller, 0xE0F3 + stub_j, 2))
+            stub_j += 1
     return transfers
 
 
