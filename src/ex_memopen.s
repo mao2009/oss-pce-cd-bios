@@ -26,22 +26,30 @@
 ;     genuine $4A semantics are UNKNOWN (no public source defines inputs,
 ;     outputs, flags, or side effects), so this body performs NO invented
 ;     service and returns NO invented success value. What is grounded:
-;     (a) within the tested simulated return path only, the two observed
-;         commercial+experimental call paths required entry-state-preserving
-;         return with entry Carry (local-only return-semantics matrix:
-;         forcing C=0 diverts CUE[0] from $23 to $05 while A/X/Y forcing
-;         changes nothing; CUE[1] is insensitive to all single-element
-;         changes); this is path-specific, NOT genuine ABI, and no universal
-;         Carry requirement is established (synthetic-media coverage is
-;         separate; genuine reference execution is 0/81);
+;     (a) the preservation-only experimental return shape was compatible
+;         with the two tested commercial-media call paths (local-only
+;         return-semantics matrix, tested simulated return path only,
+;         commercial+experimental class, NOT genuine reference execution):
+;         forcing return Carry to zero changed the observed continuation
+;         in CUE[0] (from $23 to $05), while no continuation difference
+;         was observed for the tested Carry perturbation in CUE[1]; the
+;         tested A/X/Y perturbations produced no observed continuation
+;         difference; these observations do not establish that full
+;         entry-state preservation or Carry preservation is universally
+;         required, and the genuine ABI remains UNKNOWN (synthetic-media
+;         coverage is separate; genuine reference execution is 0/81);
 ;     (b) MPR1=$F8 entry discipline (observed + documented).
 ;   Processing (REAL, not a bare RTS): full register/flag/MPR preservation
 ;     plus the MPR1=$F8 entry gate. Preservation is load-bearing: dropping
 ;     any save/restore is caught by the synthetic mutants.
 ;   Success (MPR1=$F8): restores Y/X/A then P and returns via RTS. Entry
 ;     Carry is preserved (project-experimental convention, NOT genuine ABI;
-;     path-specific observed requirement within the tested simulated path:
-;     CUE[0] only, CUE[1] C-insensitive; no CLC/SEC
+;     preservation-only shape was compatible with the two tested
+;     commercial-media call paths: forcing return Carry to zero changed
+;     the observed continuation in CUE[0], while no continuation
+;     difference was observed for the tested Carry perturbation in CUE[1];
+;     the tested A/X/Y perturbations produced no observed continuation
+;     difference; no universal Carry requirement is established; no CLC/SEC
 ;     fabricated). Preservation is latch-exact: on the pinned core the P
 ;     latch has no B bit (HuC6280 SetP masks the popped byte with $EF, so
 ;     PHP's forced B in the stacked image never enters the latch and a
@@ -57,6 +65,11 @@
 ;     no MMIO, no bus access beyond the caller stack. Do not call with
 ;     MPR1!=$F8 (BLOCKED); the refusal exists only for synthetic gate
 ;     mutants with MPR1=$F8 forced to refuse, where the stack is safe.
+;     The forced-refusal synthetic tests retain a valid MPR1=$F8 stack
+;     mapping and verify that the experimental refusal sets Carry while
+;     preserving the remaining tested state. Actual invalid MPR1 mappings
+;     are outside the supported contract: normal return, register
+;     preservation, stack integrity, and memory safety are not guaranteed.
 ;   Observability: none beyond the return itself (no CRES write: no
 ;     collision-free record area is established for $4A; the probe observes
 ;     entry state externally). Only stack pushes occur (JSR + saves); no
@@ -96,7 +109,7 @@ ex_memopen_entry:
     plx                       ; X = entry X
     pla                       ; A = entry A (no invented code: $4A owns no code space)
     plp                       ; P = entry P, latch-exact (Carry preserved:
-                              ; observed requirement)
+                              ; tested-path compatibility only; genuine ABI UNKNOWN)
     rts
 @refuse:
     ; --- refusal: MPR1 is not work RAM; nothing may be trusted below ---
