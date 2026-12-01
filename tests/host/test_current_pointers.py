@@ -2,7 +2,9 @@
 
 These docs are dated/current pointers rather than full ledger claim blocks, so they
 are not part of PUBLIC_DOCS in test_public_docs_current.py. Each must still carry
-the current DEV/stub counts and snapshot commit.
+the current DEV/stub counts and snapshot commit inside its explicitly identified
+current section. Section scoping (not whole-document search) keeps legitimate
+historical records outside the current section from masking or breaking the check.
 """
 import json
 import re
@@ -30,6 +32,26 @@ def canonical_sha():
 
 SHA = canonical_sha()
 
+HEADING_RE = re.compile(r"^#{1,6}\s", re.MULTILINE)
+COMMIT_RE = re.compile(r"(?<![0-9a-fA-F])(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}(?![0-9a-fA-F])")
+DEV_RE = re.compile(r"(?<!\d)(\d+)/(\d+)(?!\d)")
+NUM_RE = re.compile(r"(?<!\d)(\d+)(?!\d)")
+STUB_WORD_RE = re.compile(r"stub", re.IGNORECASE)
+
+# Current-section heading per file. None means the pointer lives before the
+# first heading, so the section runs from the document start to it.
+SECTION_SPECS = {
+    "docs/architecture.md": r"^## Current status pointer\b",
+    "docs/api-inventory.md": None,
+    "docs/building.md": r"^## Multi-sector DEV-only IPL diagnostic targets\b",
+    "docs/testing.md": r"^## Multi-sector loader integration evidence\b",
+    "docs/system-card-rom.md": r"^## Current-status pointer\s*$",
+    "docs/readme-visuals.md": r"^## Asset ledger\s*$",
+    "docs/README.md": r"^## Start here\s*$",
+}
+
+FILES = list(SECTION_SPECS)
+
 
 def _line_of(text, pos):
     start = text.rfind("\n", 0, pos) + 1
@@ -41,7 +63,7 @@ def _line_of(text, pos):
 
 def _nearest_commit(line, pos, line_start):
     local = pos - line_start
-    commits = [(m.start(), m.group(0)) for m in re.finditer(r"(?<![0-9a-fA-F])(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}(?![0-9a-fA-F])", line)]
+    commits = [(m.start(), m.group(0)) for m in COMMIT_RE.finditer(line)]
     if not commits:
         return None
     return min(commits, key=lambda item: abs(item[0] - local))[1]
@@ -51,169 +73,189 @@ def _is_current(text, pos, sha):
     line, line_start = _line_of(text, pos)
     commit = _nearest_commit(line, pos, line_start)
     if commit is None:
+        # A claim and its commit citation may wrap across one line break
+        # ("... at main\n`sha` ..."). Fall back to the following line.
+        line_end = line_start + len(line)
+        if line_end < len(text):
+            nxt_end = text.find("\n", line_end + 1)
+            if nxt_end == -1:
+                nxt_end = len(text)
+            nxt = COMMIT_RE.search(text[line_end + 1:nxt_end])
+            if nxt:
+                commit = nxt.group(0)
+    if commit is None:
         return True
     return commit.lower() == sha.lower()
 
 
-def check_pointer(text, dev, stubs, total, sha):
-    """Validate a single current-pointer block. Raises ValueError on any mismatch."""
-    if not _is_current(text, 0, sha) and sha.lower() not in text.lower():
-        pass
-    if not re.search(r"(?<![0-9a-fA-F])" + re.escape(sha) + r"(?![0-9a-fA-F])", text):
-        raise ValueError("pointer is missing the canonical snapshot SHA")
-    # dev counts (ignore 0/81 non-DEV metrics and historical lines)
+def _sha_token_re(sha):
+    return re.compile(r"(?<![0-9a-fA-F])" + re.escape(sha) + r"(?![0-9a-fA-F])", re.IGNORECASE)
+
+
+def extract_section(text, spec, name):
+    """Return the current section: explicit heading up to the next heading."""
+    if spec is None:
+        # Pointer prologue: document start up to the first heading below the title.
+        first = None
+        for m in HEADING_RE.finditer(text):
+            if m.start() > 0:
+                first = m
+                break
+        end = first.start() if first else len(text)
+        return text[:end]
+    flags = re.MULTILINE
+    matches = list(re.compile(spec, flags).finditer(text))
+    if not matches:
+        raise ValueError(f"{name}: current section heading not found")
+    if len(matches) > 1:
+        raise ValueError(f"{name}: duplicate current section headings")
+    start = matches[0].start()
+    following = HEADING_RE.search(text, matches[0].end())
+    end = following.start() if following else len(text)
+    return text[start:end]
+
+
+def validate_section(section, dev, stubs, total, sha, name="<section>"):
+    """Validate every current-attributed claim inside one current section."""
+    if not _sha_token_re(sha).search(section):
+        raise ValueError(f"{name}: section is missing the canonical snapshot SHA")
+    # DEV counts: every non-zero N/81 claim on a current-attributed line must equal dev.
     dev_tokens = []
-    for match in re.finditer(r"(?<!\d)(\d+)/(\d+)(?!\d)", text):
-        value = int(match.group(1))
-        denom = int(match.group(2))
+    for match in DEV_RE.finditer(section):
+        value, denom = int(match.group(1)), int(match.group(2))
         if denom != total:
             continue
         if value == 0:
             continue
-        if not _is_current(text, match.start(), sha):
+        if not _is_current(section, match.start(), sha):
             continue
         dev_tokens.append(value)
     if not dev_tokens:
-        raise ValueError("pointer is missing a DEV count")
+        raise ValueError(f"{name}: section is missing a DEV count")
     if any(value != dev for value in dev_tokens):
-        raise ValueError("pointer DEV count does not match the ledger")
-    # stub counts adjacent to a stub label
+        raise ValueError(f"{name}: section DEV count does not match the ledger")
+    # Stub counts adjacent to a stub label on current-attributed lines.
     stub_tokens = []
-    for match in re.finditer(r"stub", text, re.IGNORECASE):
+    for match in STUB_WORD_RE.finditer(section):
         window_start = max(0, match.start() - 20)
-        window_end = min(len(text), match.end() + 20)
-        window = text[window_start:window_end]
+        window_end = min(len(section), match.end() + 20)
+        window = section[window_start:window_end]
         candidates = []
-        for number in re.finditer(r"(?<!\d)(\d+)(?!\d)", window):
+        for number in NUM_RE.finditer(window):
             pos = window_start + number.start()
-            if not _is_current(text, pos, sha):
+            if not _is_current(section, pos, sha):
                 continue
             candidates.append((abs((window_start + number.start()) - match.start()), int(number.group(1))))
         if candidates:
             candidates.sort()
             stub_tokens.append(candidates[0][1])
     if not stub_tokens:
-        raise ValueError("pointer is missing a stub count")
+        raise ValueError(f"{name}: section is missing a stub count")
     if any(value != stubs for value in stub_tokens):
-        raise ValueError("pointer stub count does not match the ledger")
+        raise ValueError(f"{name}: section stub count does not match the ledger")
     return True
 
 
-FILES = [
-    "docs/architecture.md",
-    "docs/api-inventory.md",
-    "docs/building.md",
-    "docs/testing.md",
-    "docs/system-card-rom.md",
-    "docs/readme-visuals.md",
-    "docs/README.md",
-]
-
-POINTER_LOCATORS = {
-    "docs/architecture.md": re.compile(
-        r"main `(?P<sha>[0-9a-f]{7,40})`.*?Current DEV ledger: (?P<dev>\d+)/(?P<total>\d+) implementations, (?P<stubs>\d+) stubs",
-        re.DOTALL,
-    ),
-    "docs/api-inventory.md": re.compile(
-        r"current main `(?P<sha>[0-9a-f]{7,40})` \([^)]*\) has \*\*(?P<dev>\d+)/(?P<total>\d+) project-defined DEV implementations\*\* and \*\*(?P<stubs>\d+) stubs\*\*"
-    ),
-    "docs/building.md": re.compile(
-        r"As of main `(?P<sha>[0-9a-f]{7,40})` \([^)]*\): DEV implementation count \*\*(?P<dev>\d+)/(?P<total>\d+)\*\*, \*\*(?P<stubs>\d+) stubs\*\*"
-    ),
-    "docs/testing.md": re.compile(
-        r"as of [^)]*? main (?P<sha>[0-9a-f]{7,40}): DEV implementation count (?P<dev>\d+)/(?P<total>\d+), (?P<stubs>\d+) stubs"
-    ),
-    "docs/system-card-rom.md": re.compile(
-        r"Current DEV ledger \((?P<dev>\d+)/(?P<total>\d+) implementations, (?P<stubs>\d+) stubs at [^)]*\n`(?P<sha>[0-9a-f]{7,40})`",
-        re.DOTALL,
-    ),
-    "docs/readme-visuals.md": re.compile(
-        r"\| `assets/readme/overview\.svg` \| (?P<dev>\d+)/(?P<total>\d+) DEV, (?P<stubs>\d+) stubs vs 0/81 ABI, blocked release \| \*\*Dated snapshot [^(]*\(main (?P<sha>[0-9a-f]{7,40})\)\*\* \|"
-    ),
-    "docs/README.md": re.compile(
-        r"\| \[Status\]\(status\.md\) \| DEV (?P<dev>\d+)/(?P<total>\d+), (?P<stubs>\d+) stubs, ABI VERIFIED 0/81, release gate \(main (?P<sha>[0-9a-f]{7,40})(?:, [^)]*)?\) \|"
-    ),
-}
+def validate_file(name, text, dev, stubs, total, sha):
+    """Full per-file validation path used by the live test and synthetic tests."""
+    section = extract_section(text, SECTION_SPECS[name], name)
+    return validate_section(section, dev, stubs, total, sha, name)
 
 
 class CurrentPointersTest(unittest.TestCase):
     def test_ledger_derived_totals(self):
         self.assertEqual(len(SLOTS), TOTAL)
 
+    def test_canonical_sha_from_status(self):
+        self.assertTrue(7 <= len(SHA) <= 40, f"unexpected canonical SHA length: {SHA}")
+
     def test_each_file_carries_current_pointer(self):
         for name in FILES:
             with self.subTest(doc=name):
                 text = (ROOT / name).read_text(encoding="utf-8")
-                pattern = POINTER_LOCATORS[name]
-                matches = list(pattern.finditer(text))
-                self.assertGreaterEqual(len(matches), 1, f"{name} has no current pointer")
-                # 2+ matches with differing values -> FAIL
-                dev_vals = {m.group("dev") for m in matches}
-                stub_vals = {m.group("stubs") for m in matches}
-                sha_vals = {m.group("sha") for m in matches}
-                self.assertEqual(len(dev_vals), 1, f"{name} has contradictory DEV counts: {dev_vals}")
-                self.assertEqual(len(stub_vals), 1, f"{name} has contradictory stub counts: {stub_vals}")
-                self.assertEqual(len(sha_vals), 1, f"{name} has contradictory snapshot SHAs: {sha_vals}")
-                for match in matches:
-                    self.assertEqual(match.group("dev"), str(IMPLEMENTED))
-                    self.assertEqual(match.group("total"), str(TOTAL))
-                    self.assertEqual(match.group("stubs"), str(STUBS))
-                    self.assertEqual(match.group("sha"), SHA)
-                    check_pointer(match.group(0), IMPLEMENTED, STUBS, TOTAL, SHA)
-
-    def test_canonical_sha_from_status(self):
-        self.assertTrue(7 <= len(SHA) <= 40, f"unexpected canonical SHA length: {SHA}")
+                self.assertTrue(validate_file(name, text, IMPLEMENTED, STUBS, TOTAL, SHA))
 
 
-class CheckPointerUnitTests(unittest.TestCase):
-    def test_matching_block_passes(self):
-        text = "Current DEV ledger: 23/81 implementations, 58 stubs, main 233bd189"
-        self.assertTrue(check_pointer(text, 23, 58, 81, "233bd189"))
+def _doc(heading, body):
+    return f"{heading}\n\n{body}\n"
 
-    def test_block_with_21_vs_22_fails(self):
-        text = "Current DEV ledger: 21/81 implementations, 59 stubs, main 233bd189"
+
+CUR_HEADING = "## Current status pointer (2026-12-01, main `233bd189`)"
+CUR_BODY = "Current DEV ledger: 22/81 implementations, 59 stubs, main 233bd189."
+
+
+class SectionValidationTests(unittest.TestCase):
+    """Same validate_file path as the live test, on synthetic file texts."""
+
+    def test_normal_section_passes(self):
+        text = _doc(CUR_HEADING, CUR_BODY) + "## Next\n\nOther.\n"
+        self.assertTrue(validate_file("docs/architecture.md", text, 22, 59, 81, "233bd189"))
+
+    def test_dev_21_fails(self):
+        text = _doc(CUR_HEADING, "Current DEV ledger: 21/81 implementations, 59 stubs, main 233bd189.")
         with self.assertRaises(ValueError):
-            check_pointer(text, 22, 59, 81, "233bd189")
+            validate_file("docs/architecture.md", text, 22, 59, 81, "233bd189")
 
-    def test_block_with_23_vs_22_fails(self):
-        text = "Current DEV ledger: 23/81 implementations, 59 stubs, main 233bd189"
+    def test_dev_23_fails_against_ledger_22(self):
+        text = _doc(CUR_HEADING, "Current DEV ledger: 23/81 implementations, 59 stubs, main 233bd189.")
         with self.assertRaises(ValueError):
-            check_pointer(text, 22, 59, 81, "233bd189")
+            validate_file("docs/architecture.md", text, 22, 59, 81, "233bd189")
 
-    def test_159_stubs_vs_59_fails(self):
-        text = "Current DEV ledger: 22/81 implementations, 159 stubs, main 233bd189"
+    def test_stubs_159_fails(self):
+        text = _doc(CUR_HEADING, "Current DEV ledger: 22/81 implementations, 159 stubs, main 233bd189.")
         with self.assertRaises(ValueError):
-            check_pointer(text, 22, 59, 81, "233bd189")
+            validate_file("docs/architecture.md", text, 22, 59, 81, "233bd189")
 
-    def test_historic_18_line_ignored(self):
-        text = ("Current DEV ledger: 22/81 implementations, 59 stubs, main 233bd189\n"
-                "Historical main fa694281 had 18/81 DEV implementations")
-        self.assertTrue(check_pointer(text, 22, 59, 81, "233bd189"))
-
-    def test_historic_19_line_ignored(self):
-        text = ("Current DEV ledger: 22/81 implementations, 59 stubs, main 233bd189\n"
-                "Historical main fa694281 had 19/81 DEV implementations")
-        self.assertTrue(check_pointer(text, 22, 59, 81, "233bd189"))
-
-    def test_empty_text_fails(self):
+    def test_appended_contradictory_dev_fails(self):
+        text = (_doc(CUR_HEADING, CUR_BODY + "\nCurrent DEV ledger: 21/81 implementations, 60 stubs.")
+                + "## Next\n\nOther.\n")
         with self.assertRaises(ValueError):
-            check_pointer("", 22, 59, 81, "233bd189")
+            validate_file("docs/architecture.md", text, 22, 59, 81, "233bd189")
 
-    def test_two_contradictory_blocks_fails(self):
-        text = ("Current DEV ledger: 22/81 implementations, 59 stubs, main 233bd189\n"
-                "Current DEV ledger: 21/81 implementations, 59 stubs, main 233bd189")
+    def test_appended_contradictory_stubs_fails(self):
+        text = (_doc(CUR_HEADING, CUR_BODY + "\nCurrent DEV ledger: 22/81 implementations, 60 stubs.")
+                + "## Next\n\nOther.\n")
         with self.assertRaises(ValueError):
-            check_pointer(text, 22, 59, 81, "233bd189")
+            validate_file("docs/architecture.md", text, 22, 59, 81, "233bd189")
+
+    def test_missing_section_fails(self):
+        text = "## Other\n\nNothing here.\n"
+        with self.assertRaises(ValueError):
+            validate_file("docs/architecture.md", text, 22, 59, 81, "233bd189")
+
+    def test_duplicate_sections_fail(self):
+        text = _doc(CUR_HEADING, CUR_BODY) + _doc(CUR_HEADING, CUR_BODY)
+        with self.assertRaises(ValueError):
+            validate_file("docs/architecture.md", text, 22, 59, 81, "233bd189")
+
+    def test_moved_claim_fails(self):
+        text = ("## Current status pointer (2026-12-01, main `233bd189`)\n\nSee below.\n"
+                + "## Other\n\nCurrent DEV ledger: 22/81 implementations, 59 stubs, main 233bd189.\n")
+        with self.assertRaises(ValueError):
+            validate_file("docs/architecture.md", text, 22, 59, 81, "233bd189")
 
     def test_sha_mismatch_fails(self):
-        text = "Current DEV ledger: 22/81 implementations, 59 stubs, main f90c16b"
+        text = _doc("## Current status pointer (2026-12-01, main `f90c16b`)",
+                    "Current DEV ledger: 22/81 implementations, 59 stubs, main f90c16b.")
         with self.assertRaises(ValueError):
-            check_pointer(text, 22, 59, 81, "233bd189")
+            validate_file("docs/architecture.md", text, 22, 59, 81, "233bd189")
 
-    def test_full_consistent_update_passes(self):
-        text = ("## Current ledger snapshot — 2026-12-01 (233bd189)\n"
-                "Current DEV ledger: 22/81 implementations, 59 stubs, main 233bd189")
-        self.assertTrue(check_pointer(text, 22, 59, 81, "233bd189"))
+    def test_historic_18_section_passes(self):
+        text = (_doc(CUR_HEADING, CUR_BODY)
+                + "## Historical (fa694281)\n\nAt fa694281 the ledger held 18/81 with 63 stubs.\n")
+        self.assertTrue(validate_file("docs/architecture.md", text, 22, 59, 81, "233bd189"))
+
+    def test_historic_19_section_passes(self):
+        # Fictitious commit (verified: not a repo object) so no real history is misattributed.
+        text = (_doc(CUR_HEADING, CUR_BODY)
+                + "## Historical (deadd00)\n\nAt deadd00 the ledger held 19/81 with 62 stubs.\n")
+        self.assertTrue(validate_file("docs/architecture.md", text, 22, 59, 81, "233bd189"))
+
+    def test_consistent_synthetic_ledger_update_passes(self):
+        text = (_doc("## Current status pointer (2026-12-01, main `aaaaaaa`)",
+                     "Current DEV ledger: 23/81 implementations, 58 stubs, main aaaaaaa.")
+                + "## Next\n\nOther.\n")
+        self.assertTrue(validate_file("docs/architecture.md", text, 23, 58, 81, "aaaaaaa"))
 
 
 if __name__ == "__main__":
