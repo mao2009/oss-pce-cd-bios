@@ -88,8 +88,11 @@ HuCCのラッパー (`call_bios` 等) による保存・復元は、BIOSの保�
 | `$D8` のデータトラック指定 → PLAYING かつ無音 | SCSI層の挙動。CD_PLAY のエラー返却の有無とは別 | UNKNOWN |
 | `$DA` で位置保持 | CD_PAUSE/`$C0` 再開の位置保持の証拠にはならない | UNKNOWN |
 
-台帳検査案 (今回は未実装): 本書のモード/種別値を `tests/host` で他の文書・仕様JSONと照合し、
-`spec/api_contracts.json` の CD_PLAY が全て UNKNOWN/HYPOTHESIS のままであることと、本書が VERIFIED を含まないことを確認する。
+台帳検査 (`tests/host/test_150_cd_play_ledger_guard.py`, host-only) は値の真偽を検証しない。確認するのは次の4点のみである:
+(1) 本書が呼出側 (HuCC) の符号の綴り (`_bh` の `$00/$40/$80/$C0`、`_dh` の上位2bit/下位6bit、`CD_PLAYMODE=%00111111`、0/1/2=`CDPLAY_MUTE/REPEAT/NORMAL` と `CDPLAY_ENDOFDISC=0` への「XXX: really?」注記) を CALLER として記載していること。
+(2) `spec/api_contracts.json` の CD_PLAY の status が全て UNKNOWN/HYPOTHESIS、value が全て UNKNOWN のまま (呼出側の数値を仕様値として昇格させない) であること。
+(3) 他文書 (`cdda-unresolved-facts.md`、`cdda-core-observation.md`) が BIOS 数式 (`_bh`/`_dh`/`CDPLAY_*`) を持たず、SCSI 層と BIOS ABI を対応づけないこと。
+(4) 本書が VERIFIED/OBSERVED を達成状態として含まないこと。
 
 ## 5. 項目別ステータス (全件 実コア検証なし)
 

@@ -131,10 +131,12 @@ class BmDeleteBlockerSynthetic(unittest.TestCase):
                          bytes.fromhex(warm["buffer_hex"])[PRES_OFFSET])
 
     def test_1c_evidence_pins_versions_and_hashes(self):
+        from environment import DEPENDENCIES
         self.assertTrue(self.bios_sha256)
         self.assertEqual(self.rom_sha256_probe, self.bios_sha256)
-        self.assertTrue(self.cc65_pin.startswith("71746c8"))
-        self.assertTrue(self.geargrafx_pin.startswith("b49ae82a"))
+        self.assertTrue(self.cue_sha256)
+        self.assertEqual(self.cc65_pin, DEPENDENCIES["cc65"]["revision"])
+        self.assertEqual(self.geargrafx_pin, DEPENDENCIES["geargrafx"]["revision"])
         self.assertEqual(ENTRY, 0xE054)
 
     # ---- harness self-checks (no extra real-core runs) ----

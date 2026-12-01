@@ -51,7 +51,9 @@ def _type_is(value, allowed):
 
 
 def make_image(entries=(), formatted=True, capacity=2048):
-    """Build a synthetic clean image. entries is an iterable of (name, data); name must be exact bytes/bytearray of length 12."""
+    """Build a synthetic clean image. entries is an iterable of (name, data); name must be exact bytes/bytearray of length 12.
+
+    Trusted-helper only: callers pass controlled values (never external untrusted bytes)."""
     lst = []
     for name, data in entries:
         if not _type_is(name, (bytes, bytearray)) or len(name) != 12:
@@ -136,7 +138,13 @@ def _snapshot(image):
 
 
 def _clean_errors(image):
-    """Return a reason string when the PROJECT-INVENTED CLEAN invariants fail, else None."""
+    """Return a reason string when the PROJECT-INVENTED CLEAN invariants fail, else None.
+
+    Numeric contract (explicit): `isinstance(int)` accepts `bool`, so `capacity=True`
+    (`True == 1`) or `end=False` (`False == 0`) pass this audit on empty images and
+    reach NOT_FOUND via `judge`; only exact-`bool` `formatted` is separately required.
+    Tightening numerics to `type(value) is int` would be a behavior change (CORRUPTED)
+    and stays deferred — this note pins the current allowance."""
     if not isinstance(image, dict):
         return "image must be a dict"
     for key in ("entries", "formatted", "capacity", "end"):
@@ -181,10 +189,14 @@ def mock_free(image):
 
 
 def mock_add(image, name, data):
-    """PROJECT-INVENTED preparation op: append (name, data); capacity/duplicate overflow is a test error."""
+    """PROJECT-INVENTED preparation op: append (name, data); capacity/duplicate overflow is a test error.
+
+    Trusted CLEAN-image helper only (not a safe boundary for external untrusted bytes:
+    a bytes-subclass entry could run `__bytes__` inside `_snapshot`). External inputs
+    must go through `judge`'s gate first."""
     image = _snapshot(image)
     if not validate_input(name):
-        raise ValueError("mock_add name must be 12 bytes")
+        raise ValueError("mock_add name must be exact bytes/bytearray of length 12")
     if not isinstance(data, (bytes, bytearray)):
         raise ValueError("mock_add data must be bytes")
     blob = bytes(name)
@@ -200,6 +212,7 @@ def mock_add(image, name, data):
 def mock_delete(image, name):
     """PROJECT-INVENTED delete on a CLEAN image. Returns (MockStatus, new_image); input image never mutated.
 
+    Trusted CLEAN-image helper only (not a safe boundary for external untrusted bytes).
     Callers must run validate_input and _clean_errors first (judge does so); this function re-checks
     fail-closed and returns HarnessOutcome-layer values only via judge, never as MockStatus.
     Exact-type name gate (validate_input) runs before any bytes(name) copy, so subclass/redirect

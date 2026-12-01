@@ -281,7 +281,7 @@ VERIFIED（真正 BIOS の確認）は 0 件。`release_eligible=false`。
        raising special method を持つ場合を含む））なら `CORRUPTED`＋空画像規約。例外を投げない。
        exact `bool/int/str/bytes` の異常値（例: `formatted=1`、`capacity="2048"`）は snapshot-able 異常として
        入力同一スナップショットを返す（T18）。スカラ型の許可リストは可変物のエイリアス共有を防ぐためであり、
-       値の正当性（bool 性・正数・範囲・終端一致）は監査層が判定する。exact-type 判定は当該層の
+       値の正当性（bool 性・正数・範囲・終端一致）は監査層が判定する。
        格納済み key の反復＋`type(key) is str` 判定は当該層の membership/subscript より先に行うため、
        非 str key・str subclass key・同ハッシュ衝突 key の special method（`__hash__`/`__eq__` 等）は
        実行されない。exact-str の正常画像と exact-str の余分 key は gate を通過する（余分 key は

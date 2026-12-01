@@ -12,8 +12,10 @@ setup-geargrafx:
 build:
 	$(PYTHON) tools/build.py --mode "$(MODE)"
 
-# Required host gate (no Geargrafx needed): OSS_PCE_REQUIRE_CC65=1 turns any missing cc65 into a FAILURE, never a SKIP.
-# Real-core checks are NOT run here; they are the required separate gate `test-real-core` (CI runs both).
+# Required host gate (Issue #330/#398: intentionally cc65-gated, fail-closed): OSS_PCE_REQUIRE_CC65=1 turns any
+# missing cc65 into a FAILURE, never a SKIP (not relaxed to cc65-free; that would weaken the Required gate).
+# No Geargrafx here: real-core checks run only via the separate required gate `test-real-core` (CI runs both)
+# and the Linux-pinned opt-in `routine-real-core` (never invoked by test, integration, check, or any workflow).
 test: build
 	OSS_PCE_REQUIRE_CC65=1 $(PYTHON) -m unittest discover -s tests/host -v
 	@echo 'INFO: real Geargrafx checks are not part of make test; run make test-real-core (informational only)'
@@ -311,7 +313,8 @@ dev-cd-stat-observation-integration: dev-cd-media-state
 	$(PYTHON) tests/integration/geargrafx_cd_stat_observation.py --mode "$(MODE)"
 
 .PHONY: routine-real-core
-# Opt-in (#330): Linux-pinned real-core routine tests; not a dependency of test/integration/check.
+# Opt-in (#330, stays out of CI): Linux-pinned real-core routine tests; not a dependency of test/integration/check,
+# and invoked by no workflow (explicit local opt-in only, TOOLS_DIR-gated).
 routine-real-core:
 	@[ "$$(uname -s)" = Linux ] || { echo 'BLOCKED: real-core target requires Linux' >&2; exit 1; }
 	@[ -n "$(TOOLS_DIR)" ] || { echo 'ERROR: TOOLS_DIR is required (e.g. TOOLS_DIR=$$HOME/oss-pce-cd-bios-tools)' >&2; exit 1; }
@@ -353,8 +356,10 @@ ipl-loader-integration:
 .PHONY: dev-bios-ipl-loader-integration
 dev-bios-ipl-loader-integration: dev-rom
 	$(PYTHON) tests/integration/geargrafx_dev_bios_ipl_loader.py --mode "$(MODE)"
-# Issue #692: detect the DEV unimplemented-API stub (api_unimplemented) on the pinned core, distinct from budget.
-# Synthetic media only. NOT in CI: workflow run steps are pinned by the trusted guard allowlist (needs a main-only change).
+# Issue #692/#698: detect the DEV unimplemented-API stub (api_unimplemented) on the pinned core, distinct from budget.
+# Synthetic media only. Additive non-required CI job core-harness.yml/api-unimplemented-integration runs this target
+# plus the three harness mutations (expect_wrong_slot / mark_before / no_label); it backs no Required Check and
+# changes no Required workflow, gate, or release decision. NOT compatible, release_eligible=false.
 .PHONY: api-unimplemented-integration
 api-unimplemented-integration: dev-rom
 	$(PYTHON) tests/integration/geargrafx_api_unimplemented.py --mode "$(MODE)"

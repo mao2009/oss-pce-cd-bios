@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "name": "test-staging-map-v0",
-  "phase": "Phase 1 (table + review; no Makefile/CI/test-body changes)",
-  "base_commit": "2399a50b5e67f25b9efae206e2690984879c8746",
-  "base_desc": "origin/main, Merge PR #851",
+  "phase": "Phase 1 maintenance (ledger refresh + additive non-required wiring; no test-body/Required/pin changes)",
+  "base_commit": "864744463d80807e1536c94fe4b4481bf79ba390",
+  "base_desc": "origin/main, Merge PR #923 (Phase 1 maintenance: additive non-required wiring only)",
   "local_media": {
     "rom_dir_present": "not-asserted (presence-independent; never checked)",
     "access": "none",
@@ -41,7 +41,7 @@
     "commercial_media_access": "none (tracked-files-only enumeration; synthetic fixtures only)"
   },
   "ci_facts": {
-    "core_harness_jobs_total": 8,
+    "core_harness_jobs_total": 9,
     "core_harness_test_jobs": [
       "core-harness",
       "dev-boot-internal-integration",
@@ -49,7 +49,8 @@
       "dev-ipl-boot-integration",
       "ipl-loader-integration",
       "dev-bios-ipl-loader-integration",
-      "synthetic-track-select-integration"
+      "synthetic-track-select-integration",
+      "api-unimplemented-integration"
     ],
     "core_harness_guard_jobs": [
       "guard-core-harness"
@@ -62,14 +63,15 @@
       "dev-ipl-boot-integration": 30,
       "ipl-loader-integration": 30,
       "dev-bios-ipl-loader-integration": 45,
-      "synthetic-track-select-integration": 30
+      "synthetic-track-select-integration": 30,
+      "api-unimplemented-integration": 30
     },
     "integration_direct_units": 21,
     "integration_unittest_modules": 32,
     "integration_unittest_count": 715,
-    "host_tests_double_run": true,
-    "host_tests_double_run_detail": "ci/host-tests runs `make test` AND `ci_sharding.py run-host`; ~9m59s each in run 45990514643.",
-    "build_model": "Per-job serial setup+build (redundant across the 8 parallel jobs); tests parallel. Wall-time win, not CPU win.",
+    "host_tests_double_run": false,
+    "host_tests_double_run_detail": "ci/host-tests runs ci_sharding.py run-host once with evidence (post-#895 dedup; `make test` second execution removed, same IDs, fail-closed cc65 gate kept). Single-execution wall time is the baseline; runner/attempt differences apply.",
+    "build_model": "Per-job serial setup+build (redundant across the 9 parallel jobs); tests parallel. Wall-time win, not CPU win.",
     "wall_vs_cpu": "Reported CI times are runner wall-clock (ubuntu-24.04, cache/toolchain state dependent); runner and attempt differences apply. Local timings are not comparable to CI."
   },
   "static_units_defined": [
@@ -711,8 +713,13 @@
         "dev-rom",
         "tests/integration/geargrafx_api_unimplemented.py --mode $(MODE)"
       ],
-      "ci_jobs": [],
-      "note": "Issue #692 stub-vs-budget detection; pinned-guard-allowlist exclusion keeps it out of CI (needs a main-only change)."
+      "ci_jobs": [
+        {
+          "job": "core-harness/api-unimplemented-integration (30 min)",
+          "class": "ci-nonrequired"
+        }
+      ],
+      "note": "Issue #692/#698 stub-vs-budget detection plus 3 harness mutations; additive non-required CI job, backs no Required Check."
     },
     "api-entry-integration": {
       "expands": [
@@ -748,7 +755,7 @@
         "tests/integration/geargrafx_bcdbin.py"
       ],
       "ci_jobs": [],
-      "note": "Issue #330 Linux-pinned routine set (TOOLS_DIR-gated); opt-in."
+      "note": "Issue #330 Linux-pinned routine set (TOOLS_DIR-gated); opt-in, invoked by no workflow."
     },
     "irq-postaccept-boundary": {
       "expands": [
@@ -2038,7 +2045,8 @@
         "tests/integration/geargrafx_experimental_track_contract.py",
         "tests/integration/geargrafx_ipl_loader.py",
         "tests/integration/geargrafx_mpr_bank_probe.py",
-        "tests/integration/geargrafx_synthetic_track_select.py"
+        "tests/integration/geargrafx_synthetic_track_select.py",
+        "tests/integration/geargrafx_api_unimplemented.py"
       ],
       "level": "L3",
       "category": "real-core",
@@ -2053,7 +2061,8 @@
           "tests/integration/geargrafx_experimental_track_contract.py",
           "tests/integration/geargrafx_ipl_loader.py",
           "tests/integration/geargrafx_mpr_bank_probe.py",
-          "tests/integration/geargrafx_synthetic_track_select.py"
+          "tests/integration/geargrafx_synthetic_track_select.py",
+          "tests/integration/geargrafx_api_unimplemented.py"
         ],
         "dev_targets": [
           "dev-boot-internal-integration",
@@ -2062,18 +2071,18 @@
           "mpr-bank-probe",
           "ipl-loader-integration",
           "dev-bios-ipl-loader-integration",
-          "dev-synthetic-track-select-integration"
+          "dev-synthetic-track-select-integration",
+          "api-unimplemented-integration"
         ],
         "static_units": []
       },
-      "reason": "Scripts run by core-harness.yml non-guard jobs on every PR (30 min each; dev-bios-ipl-loader 45 min) but backing no Required Check. Change validates via its job plus L3; never a Required substitute."
+      "reason": "Scripts run by core-harness.yml non-guard jobs on every PR (30 min each; dev-bios-ipl-loader 45 min) but backing no Required Check. Change validates via its job plus L3; never a Required substitute. api-unimplemented (Issue #698) runs normal cases plus 3 harness mutations here."
     },
     {
       "id": "integration-optin",
       "match_type": "exact-list",
       "match": [
         "tests/integration/geargrafx_api_entry.py",
-        "tests/integration/geargrafx_api_unimplemented.py",
         "tests/integration/geargrafx_cd_base.py",
         "tests/integration/geargrafx_cd_stat_observation.py",
         "tests/integration/geargrafx_cdda_scenarios.py",
@@ -2097,7 +2106,6 @@
         "host": [],
         "integration_scripts": [
           "tests/integration/geargrafx_api_entry.py",
-          "tests/integration/geargrafx_api_unimplemented.py",
           "tests/integration/geargrafx_cd_base.py",
           "tests/integration/geargrafx_cd_stat_observation.py",
           "tests/integration/geargrafx_cdda_scenarios.py",
@@ -2114,7 +2122,6 @@
           "tests/integration/geargrafx_slot02_return.py"
         ],
         "dev_targets": [
-          "api-unimplemented-integration",
           "api-entry-integration",
           "slot02-return-integration",
           "public-dev-gap-integration",
@@ -2129,7 +2136,7 @@
         ],
         "static_units": []
       },
-      "reason": "Explicit opt-in only: no workflow invokes these targets (Makefile comments or pinned-guard-allowlist exclusion). Not run by CI; L4 extended validation, never a Required substitute. geargrafx_dev_mul16s --full (dev-mul16s-sweep) is covered here while the default sweep stays in the required dev-integration row."
+      "reason": "Explicit opt-in only: no workflow invokes these targets. Not run by CI; L4 extended validation, never a Required substitute. geargrafx_dev_mul16s --full (dev-mul16s-sweep) is covered here while the default sweep stays in the required dev-integration row. (api-unimplemented moved to integration-ci-nonrequired on #698 wiring.)"
     },
     {
       "id": "integration-support",
