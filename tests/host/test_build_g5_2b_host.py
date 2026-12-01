@@ -152,20 +152,8 @@ class BuildRcroff2bHostTests(unittest.TestCase):
             data = rom.read_bytes()
             self.assertEqual(len(data), 262144)
             self.assertNotIn("ex_rcroff_entry", syms)
-            # Merge re-pin (origin/main C+D diets + w13-h H diet, all present
-            # in this tree): DEV ROM OVERRIDES -61B (slot_42/43 tail-share
-            # -39B, slot_44 trial-select fold -4B, slot_3C/3D fall-through
-            # -6B, slot_3F dead-A RMW -12B). Rebuilt in the merged worktree
-            # with pinned cc65 71746c8; module evidence (dev.map Modules
-            # list): slot_42.o 0x122 == main, slot_44.o 0x80 == main,
-            # slot_3C.o 0x20 / slot_3D.o 0x25 / slot_3F.o 0x2A == H tip,
-            # all other modules byte-identical across merged tree and both
-            # parents. Byte-diff merged-vs-base: 1248 bytes, all in embedded
-            # bank0 file range 0xB8-0x7FD (APITABLE lo-operand fixups + diet
-            # sites + cumulative link shift); merged-vs-main isolates the H
-            # sites, merged-vs-HEAD isolates the C+D sites (shifted -18).
-            # Deterministic (independent rebuild cross-checked).
-            pinned = "09fe005718baffb688d818068087b7b74c5db29da590595cb0f3159c04a3f207"
+            # Quad-diet re-pin (this merge of ORIG_HEAD d15a67c + MERGE_HEAD 53fd920 [origin/main 61e6c50 + docs-only #976]: C+D shared (-39B slot_42/43 + -4B slot_44), plus H (-18B slot_3C/3D/3F, main-only) plus G (-4B slot_41/3E, branch-only). Rebuilt in the merged worktree with pinned cc65 71746c8 (deterministic; independent rebuild cross-checked). Module evidence (dev.map Modules list): slot_42.o 0x122 / slot_43.o 0xB8 + slot_44.o 0x80 + slot_3C.o 0x20 / slot_3D.o 0x25 / slot_3F.o 0x2A + slot_41.o 0x4D / slot_3E.o 0x32 / slot_4F.o 0x8A; OVERRIDES $E23D-$E7BC (0x580 = base 0x5C1 - 65). Byte-diff merged-vs-HEAD 1170 bytes in file 0xB8-0x7CE (H sites + link shift); merged-vs-MAIN 1118 bytes in file 0xBE-0x7C0 (G sites + link shift); BOOT/VECTORS/banks 1-31 identical. Pin matches neither parent.
+            pinned = "380114ee620756333e34be2860c6bc2e66a74b35891b02566b891f5a520e96fb"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from pinned baseline")
 

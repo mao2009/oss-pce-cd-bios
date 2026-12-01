@@ -77,11 +77,13 @@ class BuildMemopen4AHostTests(unittest.TestCase):
         # sel=0x109, track=2, mode=debug, defines=["-D", "IPL_PUBLIC"],
         # cd_read="commercial" (default), variant="byteid-stub" for both.
         # Old SHA256 (256KiB): 3d7e14093de3b10eb8c73bafa2dd3946b12ebeec9dfc0dd5ae0d164d0b657034.
-        # Merge diets (C+D + H, all in this tree): stub pin is now
-        # 09fe005718baffb688d818068087b7b74c5db29da590595cb0f3159c04a3f207,
+        # Quad diets (this merge of ORIG_HEAD d15a67c + MERGE_HEAD 53fd920
+        # [origin/main 61e6c50 + docs-only #976]: C+D shared + H (-18B) + G (-4B)):
+        # stub pin is now
+        # 380114ee620756333e34be2860c6bc2e66a74b35891b02566b891f5a520e96fb,
         # with the delta byte-diff evidenced as diet-region + link-shift
-        # fixups only (merged-vs-base 1248 bytes in 0xB8-0x7FD; merged-vs-main
-        # isolates the H sites, merged-vs-HEAD the C+D sites); experimental
+        # fixups only (merged-vs-HEAD 1170 bytes in file 0xB8-0x7CE = H sites;
+        # merged-vs-MAIN 1118 bytes in file 0xBE-0x7C0 = G sites); experimental
         # wiring is covered separately and is NOT byte-identical by design.
         import sys
         import tempfile
@@ -95,13 +97,8 @@ class BuildMemopen4AHostTests(unittest.TestCase):
             data = rom.read_bytes()
             self.assertEqual(len(data), 262144)
             self.assertNotIn("ex_memopen_entry", syms)
-            # Merge re-pin (C+D + H diets, all in this tree; DEV ROM
-            # OVERRIDES -61B). Rebuilt in the merged worktree with pinned
-            # cc65 71746c8; module evidence: slot_42.o 0x122 == main,
-            # slot_44.o 0x80 == main, slot_3C.o 0x20 / slot_3D.o 0x25 /
-            # slot_3F.o 0x2A == H tip; byte-diff merged-vs-base 1248 bytes
-            # in 0xB8-0x7FD only. Deterministic (independent rebuild checked).
-            pinned = "09fe005718baffb688d818068087b7b74c5db29da590595cb0f3159c04a3f207"
+            # Quad-diet re-pin (this merge of ORIG_HEAD d15a67c + MERGE_HEAD 53fd920 [origin/main 61e6c50 + docs-only #976]: C+D shared (-39B slot_42/43 + -4B slot_44), plus H (-18B slot_3C/3D/3F, main-only) plus G (-4B slot_41/3E, branch-only). Rebuilt in the merged worktree with pinned cc65 71746c8 (deterministic; independent rebuild cross-checked). Module evidence (dev.map Modules list): slot_42.o 0x122 / slot_43.o 0xB8 + slot_44.o 0x80 + slot_3C.o 0x20 / slot_3D.o 0x25 / slot_3F.o 0x2A + slot_41.o 0x4D / slot_3E.o 0x32 / slot_4F.o 0x8A; OVERRIDES $E23D-$E7BC (0x580 = base 0x5C1 - 65). Byte-diff merged-vs-HEAD 1170 bytes in file 0xB8-0x7CE (H sites + link shift); merged-vs-MAIN 1118 bytes in file 0xBE-0x7C0 (G sites + link shift); BOOT/VECTORS/banks 1-31 identical. Pin matches neither parent.
+            pinned = "380114ee620756333e34be2860c6bc2e66a74b35891b02566b891f5a520e96fb"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline fa694281")
 
