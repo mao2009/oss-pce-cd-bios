@@ -87,12 +87,20 @@ class BuildScrmod25HostTests(unittest.TestCase):
             data = rom.read_bytes()
             self.assertEqual(len(data), 262144)
             self.assertNotIn("ex_scrmod_entry", syms)
-            # Combined-diet re-pin (this merge): slot_42/43 tail-share diet
-            # (-39B, origin/main 4196fca6) + slot_44 trial-select fold (-4B,
-            # branch tip). Rebuilt in the merged worktree with pinned cc65
-            # 71746c8; module evidence: slot_42.o == main, slot_44.o == branch,
-            # all other modules identical, APITABLE operand fixups only.
-            pinned = "1b540de1083c2db67fcdf2823fe20ba179a48ebb092774ce1bfeedf1c9b1943b"
+            # Merge re-pin (origin/main C+D diets + w13-h H diet, all present
+            # in this tree): DEV ROM OVERRIDES -61B (slot_42/43 tail-share
+            # -39B, slot_44 trial-select fold -4B, slot_3C/3D fall-through
+            # -6B, slot_3F dead-A RMW -12B). Rebuilt in the merged worktree
+            # with pinned cc65 71746c8; module evidence (dev.map Modules
+            # list): slot_42.o 0x122 == main, slot_44.o 0x80 == main,
+            # slot_3C.o 0x20 / slot_3D.o 0x25 / slot_3F.o 0x2A == H tip,
+            # all other modules byte-identical across merged tree and both
+            # parents. Byte-diff merged-vs-base: 1248 bytes, all in embedded
+            # bank0 file range 0xB8-0x7FD (APITABLE lo-operand fixups + diet
+            # sites + cumulative link shift); merged-vs-main isolates the H
+            # sites, merged-vs-HEAD isolates the C+D sites (shifted -18).
+            # Deterministic (independent rebuild cross-checked).
+            pinned = "09fe005718baffb688d818068087b7b74c5db29da590595cb0f3159c04a3f207"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline")
 

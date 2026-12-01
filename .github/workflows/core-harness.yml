@@ -258,6 +258,40 @@ jobs:
         run: |
           set -euo pipefail
           make dev-bios-ipl-loader-integration
+  # Issue #698: DEV unimplemented-API stub detection (256 KiB DEV image, synthetic media, pinned Geargrafx).
+  # Additive job: no needs, no secrets, uploads NO artifact, changes no existing job. Backs no Required Check.
+  # NOT compatible, NOT a System Card BIOS, NOT a BIOS ABI, release_eligible=false. Normal cases plus the three
+  # harness mutations (expect_wrong_slot / mark_before / no_label must each print MUTATION_DETECTED, else fail).
+  api-unimplemented-integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Restore pinned toolchain input cache
+        uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
+        with:
+          # Input-only cache (Issue #849): only the SHA256-verified source
+          # archives are cached; every worker still verifies checksums and
+          # rebuilds its toolchain from source via make setup below.
+          key: toolchain-inputs-${{ runner.os }}-${{ hashFiles('tools/dependencies.json', 'tools/setup.py', 'tools/environment.py') }}
+          path: |
+            /tmp/oss-pce-cd-bios-tools-*/cc65-*.tar.gz
+            /tmp/oss-pce-cd-bios-tools-*/geargrafx-*.tar.gz
+            /tmp/oss-pce-cd-bios-tools-*/actionlint-*.tar.gz
+      - name: Prepare existing pinned source toolchain and Geargrafx
+        run: make setup
+      - name: DEV unimplemented-API stub detection, synthetic media only (normal plus 3 mutations)
+        run: |
+          set -euo pipefail
+          make api-unimplemented-integration
+          python3 tests/integration/geargrafx_api_unimplemented.py --mode debug --mutation expect_wrong_slot
+          python3 tests/integration/geargrafx_api_unimplemented.py --mode debug --mutation mark_before
+          python3 tests/integration/geargrafx_api_unimplemented.py --mode debug --mutation no_label
   # Synthetic CUE data-track selection (INDEX 01 / pregap / audio refusal), real Geargrafx cold and warm. Additive job: no
   # needs, no secrets, changes no existing job. Original synthetic media only; NOT a BIOS TOC/API and NOT compatible.
   synthetic-track-select-integration:
