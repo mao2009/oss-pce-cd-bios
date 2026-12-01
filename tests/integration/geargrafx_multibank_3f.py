@@ -243,24 +243,23 @@ def fault_variants(trusted: bytes):
 
 def git_state():
     """(commit, tree, clean) of the harness checkout; None-fields on failure."""
-    def _run(*a):
+    def _out(*a):
         try:
             r = subprocess.run(["git", *a], cwd=ROOT, capture_output=True,
                                text=True, timeout=30)
-            return r.stdout.strip() or None
+            return r.stdout.strip()
         except Exception:
             return None
-    commit = _run("rev-parse", "HEAD")
-    tree = None
+    commit = _out("rev-parse", "HEAD") or None
     try:
         r = subprocess.run(["git", "write-tree"], cwd=ROOT, capture_output=True,
                            text=True, timeout=30)
         tree = r.stdout.strip() or None
     except Exception:
-        pass
-    dirty = _run("status", "--porcelain")
-    return {"commit": commit, "tree": tree,
-            "clean": (dirty == "" if commit else None)}
+        tree = None
+    dirty = _out("status", "--porcelain")
+    clean = (dirty == "") if (commit and dirty is not None) else None
+    return {"commit": commit, "tree": tree, "clean": clean}
 
 
 def tool_revisions():
