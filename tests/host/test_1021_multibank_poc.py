@@ -52,5 +52,30 @@ class Test1021MultibankPoc(unittest.TestCase):
         self.assertTrue((ROOT / "src" / "trampoline" / "multibank_dispatcher.s").exists())
 
 
+
+
+    def test_dispatcher_does_not_clobber_20fe(self):
+        src = (ROOT / "src" / "trampoline" / "multibank_dispatcher.s").read_text(encoding="utf-8")
+        self.assertNotIn("$20FE", src)
+
+    def test_dispatcher_preserves_mpr6_via_y(self):
+        src = (ROOT / "src" / "trampoline" / "multibank_dispatcher.s").read_text(encoding="utf-8")
+        self.assertIn("tay", src)
+        self.assertIn("tya", src)
+
+    def test_dispatcher_stack_precondition_documented(self):
+        src = (ROOT / "src" / "trampoline" / "multibank_dispatcher.s").read_text(encoding="utf-8")
+        self.assertIn("S >= $08", src)
+        doc = (ROOT / "docs" / "1021-multibank-poc.md").read_text(encoding="utf-8")
+        self.assertIn("S >= $08", doc)
+        bank1 = (ROOT / "src" / "bank1" / "slot_3F_bank1.s").read_text(encoding="utf-8")
+        self.assertIn("S >= $08", bank1)
+
+    def test_20fe_before_after_equal_contract(self):
+        # Static contract: dispatcher never references $20FE, so its value is
+        # identical before and after a multibank call (no restore needed).
+        src = (ROOT / "src" / "trampoline" / "multibank_dispatcher.s").read_text(encoding="utf-8")
+        self.assertNotIn("20FE", src.replace("$", ""))
+
 if __name__ == "__main__":
     unittest.main()

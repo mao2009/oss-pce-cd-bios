@@ -1,4 +1,6 @@
 ; MA_MUL8U bank1 body (slot $3F) for multibank experimental PoC (Issue #1021).
+; Multibank entry precondition: S >= $08 (dispatcher adds 3 bytes: php + jsr $C000)
+; on top of this body's own S >= $05 requirement; S=$05..$07 wraps.
 ; Byte-identical algorithm to src/overrides/slot_3F.s; only segment changed.
 .setcpu "huc6280"
 .segment "CODE"
