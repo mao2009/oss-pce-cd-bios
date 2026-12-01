@@ -133,7 +133,7 @@ def check(label, rows, halt, a, x, y=Y_PRESET, sp=0xFF):
                 "sp": s[5], "s20fe": s[7],
                 "pc": cold["pc"], "mpr": list(cold["mpr"])}
     want = {"a": lo, "x": hi, "p": expected_p(a), "y": y, "sp": sp, "s20fe": 0xA5}
-    if observed != want:
+    if {k: observed[k] for k in want} != want:
         raise Mismatch(f"{label}: observed {observed} want {want}")
     return observed
 
