@@ -98,7 +98,8 @@ class Slot50StaysBlockedTests(unittest.TestCase):
                     bad[i] = (good[i] + 2) & 0xFF
             self.assertEqual(len(hyp.check_case(7, 3, tuple(bad))), 1, i)
         # missing / extra / empty
-        for obs in ((), (1,), (1, 2, 3, 4, 5), (1, 2, 3, 4, 5, 6, 7)):
+        for obs in ((), (1,), (1, 2), (1, 2, 3), (1, 2, 3, 4),
+                    (1, 2, 3, 4, 5), (1, 2, 3, 4, 5, 6, 7)):
             self.assertNotEqual(hyp.check_case(7, 3, obs), [], repr(obs))
         # None / malformed containers
         for obs in (None, {}, 42, "abc"):
@@ -112,7 +113,7 @@ class Slot50StaysBlockedTests(unittest.TestCase):
                     (1, 256, 0, 0, 0, 0), (1, -1, 0, 0, 0, 0)):
             self.assertNotEqual(hyp.check_case(7, 3, obs), [], repr(obs))
         # bad flags
-        for badflag in (2, -1, None):
+        for badflag in (2, -1, None, True, False):
             for idx in (2, 3, 4, 5):
                 obs = list(good)
                 obs[idx] = badflag
