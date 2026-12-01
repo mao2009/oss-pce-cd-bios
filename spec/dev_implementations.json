@@ -1298,13 +1298,20 @@
         "status": "UNKNOWN",
         "note": "reference System Card contract not verified; DEV-only project spec"
       },
-      "implementation": null,
-      "host_evidence": [],
+      "implementation": {
+        "source": "src/overrides/slot_47.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own exact round-half-up arctangent via 32-entry tie-boundary table with 5-probe binary search, Q15 slope in X:A, binary angle in A with X=0 (Issue #81)"
+      },
+      "host_evidence": [
+        "tests/host/test_081_ma_atni_dev.py"
+      ],
       "real_core_evidence": [],
       "approval": {
         "approved_by": null,
         "review_ref": null
-      }
+      },
+      "note": "DEV ROM implemented and host-tested; real-core evidence not yet run (no tests/integration/geargrafx_dev_atni.py yet); NOT_READY until owner approval is recorded"
     },
     {
       "id": 72,
