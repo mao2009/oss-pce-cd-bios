@@ -56,13 +56,30 @@ Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
   including fresh temporary directories; DEV ROM deterministic across
   three independent rebuilds, SHA 08652c9b...; independent rebuild
   cross-checked against test-reported actuals).
-- re-pin for EX_SETDMA slot $3B (Issue #69, this branch): OVERRIDES
-  $E238-$E7C7 size 0x590 (1424B = base 0x578 + 24B body; FALLBACK reclaims
-  5B when the $3B stub becomes an override, so net ROM growth is +19B),
-  headroom 0x39 below $E800. Rebuilt in this worktree with the pinned
-  cc65 71746c8 toolchain; deterministic (same-source rebuilds byte-identical
-  per test_default_build_is_deterministic); cross-checked vs test-reported
-  actuals. New observed value: 6a02a16af5a6711456d34c0ba0284303f69a0d10035d6301b1abb7a55eb3b314.
+- re-based on PR branch agent/55-irqoff-dev (parent origin/main 00b497db,
+  Issue #55): +2B slot_2D SEI/RTS body (api_slot_2D $E296, `78 60`);
+  FALLBACK 63->62 stubs so api_unimplemented $E23B->$E236 and all later
+  overrides shift -5 (slots $1E/$21/$22/$23) or -3 ($2E-$4F); OVERRIDES
+  $E238-$E7B1 size 0x57A, $E800 floor intact (headroom 0x4F); ROM size
+  unchanged (262144). Procedure: `python3 tools/build_rom.py --mode debug`
+  then build_ipl_loader_bios(original, out, sel=0x0109, mode='debug',
+  variant='main', defines=()) with pinned cc65 71746c8. Byte-diff
+  origin/main 00b497db vs branch (G5 stub image): 1359 diff bytes in file
+  0x5B-0x7B4 = 19 APITABLE JMP retargets (each matches its symbol delta)
+  + 62 FALLBACK JMP retargets + 22 LDX-imm cascade steps from the removed
+  $2D stub + link-shifted OVERRIDES (14 bodies byte-identical; $41/$42/
+  $45/$46 differ only by single -3 absolute-operand fixups);
+  BOOT/VECTORS/banks 1-31 identical. Rebuilt in this worktree with fresh
+  temporary directories; cross-checked vs test-reported actuals.
+- observed value (Issue #55 branch): 80486e52de0723c95492d66f3e81d1b57ca92dc87078426a0921896639900b3c.
+
+- re-based on PR branch agent/69-setdma-dev (parent origin/main e8b55880,
+  Issue #69): +19B net slot_3B SETDMA body (24B body minus 5B FALLBACK
+  reclaim); OVERRIDES $E238-$E7C4 size 0x592, $E800 floor intact (headroom
+  0x3C/0x3B); ROM size unchanged (262144). Byte-diff vs origin/main e8b55880
+  (G5 stub image): 1468 diff bytes confined to file 0x5B-0x7C4, zero bytes
+  at/above file 0x800; BOOT/VECTORS/banks 1-31 identical.
+- observed value (Issue #69 branch): 282dc80d25b5a4c7e45b4c66793c7e86d8a33900a392d68657b3f877d27b83b3.
 
 Scope notes:
 - The pinned value covers the full 256 KiB image, i.e. the DEV API table plus
@@ -97,7 +114,7 @@ MODE = "debug"
 VARIANT = "main"
 
 EXPECTED_DEFAULT_SHA256 = (
-    "6a02a16af5a6711456d34c0ba0284303f69a0d10035d6301b1abb7a55eb3b314"
+    "282dc80d25b5a4c7e45b4c66793c7e86d8a33900a392d68657b3f877d27b83b3"
 )
 
 REBASELINE_HINT = (

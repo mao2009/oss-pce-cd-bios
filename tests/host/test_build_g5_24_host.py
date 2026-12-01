@@ -103,7 +103,27 @@ class BuildDotmod24HostTests(unittest.TestCase):
 # BIT/BVC site 0x676, rewrite, -8 shifted tail; tail run 0x73B-0x7BC
 # pure -8 shift); zero diffs at/above file 0x800 both ways
 # (FALLBACK/BOOT/VECTORS + banks 1-31 identical). No unexplained delta.
-            pinned = "aec7477b375ec0070378b6b27e1c700106a398e327d4dc571d4fd9cb4ba26ec0"
+# $2D re-pin (Issue #55, this branch): +2B SEI/RTS body (api_slot_2D $E296,
+# `78 60`); FALLBACK 63->62 stubs so api_unimplemented $E23B->$E236 and all
+# later overrides shift -5 (slots $1E/$21/$22/$23) or -3 ($2E-$4F);
+# OVERRIDES $E238-$E7B1 size 0x57A, $E800 floor intact (headroom 0x4F).
+# Byte-diff origin/main 00b497db vs branch (pinned cc65 71746c8, G5 stub
+# image): 1359 diff bytes in file 0x5B-0x7B4 = 19 APITABLE JMP retargets
+# (each matches its symbol delta) + 62 FALLBACK JMP retargets + 22
+# LDX-imm cascade steps from the removed $2D stub + link-shifted OVERRIDES
+# (14 bodies byte-identical; $41/$42/$45/$46 differ only by single -3
+# absolute-operand fixups); BOOT/VECTORS/banks 1-31 identical, ROM size
+# unchanged (262144). All seven stub-default builders converge to the same
+# image; cross-checked vs test-reported actuals.
+# $3B re-pin (Issue #69, merged with $2D/Issue #55): +24B slot_3B body
+# (VDC DESR); FALLBACK 62->61 stubs so api_unimplemented $E236->$E231
+# and all later overrides shift -5 more; OVERRIDES $E233-$E7C4 size
+# 0x592 (net +19B), $E800 floor intact (headroom 0x3B); DEV ROM
+# 3b533774... deterministic across rebuilds; merged-vs-main bindiff
+# 1468 bytes in file 0x5B-0x7C4, zero at/above file 0x800. All seven
+# stub-default builders converge to the same image; cross-checked
+# vs test-reported actuals.
+            pinned = "7f8487c97b6f0c516003d3a82a45bd0dfdd39276970c8855fe6c7b12bc68cda8"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline")
 
