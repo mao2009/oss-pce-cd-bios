@@ -261,13 +261,44 @@ class CovermapNoVerifiedTests(unittest.TestCase):
         ]
         self.assertEqual(bad, [])
 
-    def test_all_rows_remain_not_ready(self):
-        bad = [
+    def test_all_row_states_use_canonical_vocabulary(self):
+        # Canonical vocabulary from tools/dev_implementations.py STATES
+        # ({NOT_READY, DEV_CALLABLE, BLOCKED}). An approved DEV_CALLABLE
+        # or a reasoned BLOCKED (null implementation) is legitimate
+        # DEV-ledger progress per dev.validate and must not fail this map;
+        # an unapproved DEV_CALLABLE or an unreasoned/implemented BLOCKED
+        # still fails. No count or id set is pinned.
+        canonical = {"NOT_READY", "DEV_CALLABLE", "BLOCKED"}
+        bad_state = [
             (s["id"], s.get("state"))
             for s in _dev_slots()
-            if s.get("state") != "NOT_READY"
+            if s.get("state") not in canonical
         ]
-        self.assertEqual(bad, [])
+        self.assertEqual(bad_state, [])
+        bad_unapproved = [
+            s["id"]
+            for s in _dev_slots()
+            if s.get("state") == "DEV_CALLABLE"
+            and not (
+                isinstance(s.get("approval"), dict)
+                and isinstance(s["approval"].get("approved_by"), str)
+                and s["approval"]["approved_by"].strip()
+                and isinstance(s["approval"].get("review_ref"), str)
+                and s["approval"]["review_ref"].strip()
+            )
+        ]
+        self.assertEqual(bad_unapproved, [])
+        bad_blocked = [
+            s["id"]
+            for s in _dev_slots()
+            if s.get("state") == "BLOCKED"
+            and not (
+                isinstance(s.get("reason"), str)
+                and s["reason"]
+                and s.get("implementation") is None
+            )
+        ]
+        self.assertEqual(bad_blocked, [])
 
     def test_scope_disclaimer_wording_is_not_a_row_claim(self):
         # Documents the prose-vs-claim distinction: the ledger scope note
