@@ -28,22 +28,30 @@ OVERLAY_FLOOR = 0xE800
 SLOT_POC = 0x3F
 
 
-def _overrides_end(dbg) -> int:
-    """Max end address of every instruction span linked into OVERRIDES."""
-    segs = {s['id']: s for s in dbg.get('seg', [])}
-    spans = {s['id']: s for s in dbg.get('span', [])}
-    end = 0
-    for line in dbg.get('line', []):
-        for sid in filter(None, line.get('span', '').split('+')):
-            span = spans[sid]
-            if 'type' in span:
-                continue
-            seg = segs[span['seg']]
-            if seg['name'] != 'OVERRIDES':
-                continue
-            stop = int(seg['start'], 0) + int(span['start']) + int(span['size'])
-            end = max(end, stop)
-    return end
+def _overrides_extent(dbg) -> tuple[int, int]:
+    """Linked OVERRIDES segment (start, exclusive end) from ld65 metadata.
+
+    Uses the linker's segment placement, not instruction spans, so data and
+    reserved space count toward the $E800 overlay floor. Fail-closed: missing,
+    malformed, ambiguous or duplicated OVERRIDES records are refused.
+    """
+    found = []
+    for s in dbg.get('seg', []):
+        if s.get('name') != 'OVERRIDES':
+            continue
+        try:
+            start = int(s['start'], 0)
+            size = int(s['size'], 0)
+        except (KeyError, TypeError, ValueError) as e:
+            raise ValueError(f'OVERRIDES segment metadata malformed: {e}')
+        if not (0xE000 <= start < 0x10000) or not (0 < size <= 0x2000):
+            raise ValueError(f'OVERRIDES segment out of range: start=${start:04X} size=${size:04X}')
+        found.append((start, start + size))
+    if not found:
+        raise ValueError('OVERRIDES segment missing from debug info')
+    if len(found) != 1:
+        raise ValueError(f'ambiguous OVERRIDES segment records: {len(found)}')
+    return found[0]
 
 
 def _dispatcher_spans(dbg) -> list[tuple[int, int]]:
@@ -103,10 +111,10 @@ def verify_multibank(bank0: bytes, bank1: bytes, data: bytes, dbg: dict,
         raise ValueError(f'bank1 size {len(bank1)} != {BANK_BYTES}')
     # Bank0 table/markers/vectors via the existing single-bank verifier.
     verify_bank(bank0, overridden_set, dbg, deadline=deadline)
-    # OVERRIDES must stay below the $E800 diagnostic overlay floor.
-    end = _overrides_end(dbg)
-    if end > OVERLAY_FLOOR:
-        raise ValueError(f'OVERRIDES end ${end:04X} erodes $E800 overlay floor')
+    # OVERRIDES linked extent must stay below the $E800 diagnostic overlay floor.
+    ov_start, ov_end = _overrides_extent(dbg)
+    if ov_end > OVERLAY_FLOOR:
+        raise ValueError(f'OVERRIDES extent ${ov_start:04X}-${ov_end:04X} erodes $E800 overlay floor')
     # $E0BD table entry must hit the dispatcher linked from multibank_dispatcher.s.
     labels = {s['name']: int(s['val'], 0) for s in dbg.get('sym', [])
               if s.get('type') == 'lab' and 'val' in s}
@@ -173,7 +181,13 @@ def verify_multibank(bank0: bytes, bank1: bytes, data: bytes, dbg: dict,
         raise ValueError('multibank map does not declare slot 3F in bank1 $C000 window')
 
 
-def run_profile(output, mode="debug", deadline=None):
+def run_profile(output, mode="debug", deadline=None, variant_sources=None):
+    """Build the experimental ROM. `variant_sources` optionally replaces the
+    dispatcher/body assembly with instrumented text for witness builds:
+    {'dispatcher': asm_text, 'body': asm_text}. Variants are recorded in the
+    manifest and still pass the full structural verification."""
+    if variant_sources is not None and set(variant_sources) - {"dispatcher", "body"}:
+        raise ValueError("variant_sources keys must be a subset of {'dispatcher', 'body'}")
     if mode not in ("debug", "release"):
         raise ValueError("MODE must be debug or release")
     output = Path(output)
@@ -187,7 +201,23 @@ def run_profile(output, mode="debug", deadline=None):
             ov[num] = p
     overridden_set = set(ov) | {SLOT_POC}
 
+    disp_src: Path = DISPATCHER_SRC
+    body_src: Path = BANK1_SRC
+    variant_hashes = None
     ca65, ld65 = executable("ca65"), executable("ld65")
+    if variant_sources:
+        variant_hashes = {}
+        if "dispatcher" in variant_sources:
+            disp_src = output / "variant_dispatcher.s"
+            disp_src.write_text(variant_sources["dispatcher"], encoding="utf-8")
+            variant_hashes["dispatcher"] = hashlib.sha256(
+                variant_sources["dispatcher"].encode()).hexdigest()
+        if "body" in variant_sources:
+            body_src = output / "variant_body.s"
+            body_src.write_text(variant_sources["body"], encoding="utf-8")
+            variant_hashes["body"] = hashlib.sha256(
+                variant_sources["body"].encode()).hexdigest()
+
     for tool in (ca65, ld65):
         v = _bounded_run([tool, "--version"], deadline=deadline, capture_output=True,
                          text=True, check=True)
@@ -212,7 +242,7 @@ def run_profile(output, mode="debug", deadline=None):
     _asm(ROOT / "src" / "boot.s", output / "boot.o")
     for i in sorted(ov):
         _asm(ov[i], output / (ov[i].stem + ".o"))
-    _asm(DISPATCHER_SRC, output / "slot_3F.o")
+    _asm(disp_src, output / "slot_3F.o")
 
     first_bank = output / "bank0.bin"
     _bounded_run([ld65, "-C", str(BANK0_CFG), "-o", str(first_bank),
@@ -224,7 +254,7 @@ def run_profile(output, mode="debug", deadline=None):
 
     o1 = output / "slot_3F_bank1.o"
     dep1 = o1.with_suffix('.d')
-    _bounded_run([ca65, str(BANK1_SRC), '-o', str(o1), '--create-dep', str(dep1), '-g'],
+    _bounded_run([ca65, str(body_src), '-o', str(o1), '--create-dep', str(dep1), '-g'],
                  deadline=deadline, check=True)
     includes.update(
         Path(d).resolve()
@@ -255,6 +285,7 @@ def run_profile(output, mode="debug", deadline=None):
                 "rom_bytes": IMAGE_BYTES, "rom_sha256": hashlib.sha256(data).hexdigest(),
                 "cc65_revision": DEPENDENCIES["cc65"]["revision"],
                 "overridden_slots": sorted(overridden_set),
+                "variant_sources_sha256": variant_hashes,
                 "abi": "UNVERIFIED", "release_eligible": False}
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(f"DEV ONLY: multibank ROM generated at {target}")

@@ -18,8 +18,9 @@ own `S >= $05` contract (body linked directly, no dispatcher overhead); the
 
 ## MPR6 / register preservation (stack-only)
 
-The dispatcher saves caller `A` (multiplicand), `X` (multiplier), `Y`, `P`, and
-`MPR6` on the stack page only; it never uses `$20FE` or any fixed RAM cell, so
+The dispatcher saves caller `A` (multiplicand), `X` (multiplier), `P`, and
+`MPR6` on the stack page only (`Y` passes through untouched and is preserved
+by the body); it never uses `$20FE` or any fixed RAM cell, so
 the CD-read input cell (`IN_DL`/`IN_BASE_HI`/`CBLK_LO`) is unchanged across the
 call. Body inputs are restored from stack slots via `TSX`-indexed loads before
 `jsr $C000`; after return the results (`A`=low, `X`=high) are held on the stack
@@ -27,3 +28,15 @@ while `MPR6` is restored, then popped back. `Y`/`P` follow the existing body
 contract (body `PHY`/`PHP` ... `PLY`/`PLP`). Interrupts are masked (`SEI`) only
 across the MPR6 switch window and the caller flags (incl. `I`) are restored by
 the final `PLP`.
+
+## Verified domain (real-core proof scope)
+
+- `MPR1` = work RAM (`$F8`) is a caller precondition, validated by the harness
+  before `JSR`; `MPR1` != `$F8` is out of contract.
+- Verified domain is T=0, I=1 (guest enters with `SEI`; `T` never set). The
+  dispatcher and body contain no block-transfer instructions (`TIA/TDD/TII`/
+  `TIN`/`TAI`), enforced by a static host check; `ADC` and other T-sensitive
+  data-path instructions are *not* excluded and remain correct only inside
+  the verified T=0 domain.
+- T=1 entry and IRQ reentrancy across the switch window are explicitly
+  UNVERIFIED and stay in #1024. Nothing in this PoC claims T=1 safety.

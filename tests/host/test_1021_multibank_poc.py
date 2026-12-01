@@ -90,10 +90,11 @@ class Test1021MultibankPoc(unittest.TestCase):
         self.assertNotIn("20FE", src.replace("$", ""))
 
     @requires_cc65
-    def test_no_t_consuming_instructions(self):
-        # T=1 is out of contract: neither dispatcher nor body may contain
-        # block-transfer instructions that consume the T flag. T=0 execution
-        # is proven by the real-core harness; IRQ/T reentrancy stays #1024.
+    def test_no_block_transfer_instructions(self):
+        # Only block-transfer instructions (TIA/TDD/TII/TIN/TAI) are excluded
+        # here. T-sensitive data-path instructions such as ADC are NOT excluded
+        # and remain correct only inside the verified T=0 domain (see docs and
+        # the real-core harness). T=1 entry and IRQ reentrancy stay in #1024.
         from build_rom import parse_dbg, decode
         from build_multibank_experimental import _dispatcher_spans, _bank1_spans
         with tempfile.TemporaryDirectory() as td:
@@ -121,8 +122,76 @@ class Test1021MultibankPoc(unittest.TestCase):
                 checked += 1
             self.assertGreater(checked, 0)
 
+    def test_overrides_extent_fail_closed(self):
+        from build_multibank_experimental import _overrides_extent
+        good = {"seg": [{"id": "8", "name": "OVERRIDES", "start": "0x00E229",
+                            "size": "0x05D3"}]}
+        start, end = _overrides_extent(good)
+        self.assertEqual((start, end), (0xE229, 0xE7FC))
+        # Exact $E800 end is accepted (exclusive bound).
+        edge = {"seg": [{"id": "8", "name": "OVERRIDES", "start": "0x00E229",
+                            "size": hex(0xE800 - 0xE229)}]}
+        _, edge_end = _overrides_extent(edge)
+        self.assertEqual(edge_end, 0xE800)
+        # Missing / malformed / duplicated records are refused. Floor
+        # enforcement lives in verify_multibank (tested below with real dbg).
+        with self.assertRaises(ValueError):
+            _overrides_extent({"seg": []})
+        with self.assertRaises(ValueError):
+            _overrides_extent({"seg": [{"id": "8", "name": "OVERRIDES",
+                                           "start": "nope", "size": "0x10"}]})
+        with self.assertRaises(ValueError):
+            _overrides_extent({"seg": [{"id": "8", "name": "OVERRIDES",
+                                           "start": "0x00E229", "size": "0x05D3"},
+                                          {"id": "9", "name": "OVERRIDES",
+                                           "start": "0x00E229", "size": "0x05D3"}]})
+        # Pure measurement: a crossing extent is reported, not refused here.
+        _, cross_end = _overrides_extent(
+            {"seg": [{"id": "8", "name": "OVERRIDES",
+                         "start": "0x00E229", "size": "0x05D8"}]})
+        self.assertEqual(cross_end, 0xE801)
+
     @requires_cc65
-    def test_verify_rejects_mutations(self):
+    def test_input_rom_gate_rejects_untrusted(self):
+        # R3-1: six untrusted inputs are refused before any probe execution.
+        import sys as _sys
+        _sys.path.insert(0, str(ROOT / "tests" / "integration"))
+        from geargrafx_multibank_3f import verify_input_rom, guest, ENTRY
+        from build_multibank_experimental import run_profile
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "trusted"
+            run_profile(out, "debug")
+            trusted = (out / "dev-multibank-experimental-not-compatible.pce").read_bytes()
+            code_len = len(guest(0xE000, ENTRY, 0, 0)[0])
+            info = verify_input_rom(trusted, trusted, code_len)
+            # Declared entry target matches the trusted table dispatch.
+            exp_entry = trusted[3 * 0x3F + 1] | (trusted[3 * 0x3F + 2] << 8)
+            self.assertEqual(info["entry"], exp_entry)
+            self.assertTrue(0xE100 <= info["entry"] < 0xE800)
+            # 1. normal single-bank DEV ROM (same $E0BD contract, no bank1).
+            dev = (Path(td) / "normal.pce")
+            subprocess.run([_sys.executable, str(ROOT / "tools" / "build_rom.py"),
+                            "--mode", "debug", "--output", str(Path(td) / "n")],
+                           check=True, timeout=180, env={**os.environ})
+            normal = (Path(td) / "n" / "dev-only-not-compatible-syscard3.pce").read_bytes()
+            with self.assertRaises(ValueError):
+                verify_input_rom(normal, trusted, code_len)
+            # 2. tampered byte. 3. foreign synthetic ROM. 4. bad size.
+            bad = bytearray(trusted); bad[9000] ^= 0xFF
+            with self.assertRaises(ValueError):
+                verify_input_rom(bytes(bad), trusted, code_len)
+            with self.assertRaises(ValueError):
+                verify_input_rom(bytes((i * 37) & 0xFF for i in range(262144)),
+                                 trusted, code_len)
+            with self.assertRaises(ValueError):
+                verify_input_rom(trusted[:-1], trusted, code_len)
+            # 5. bad reset vector. 6. guest overflow past $FFF6.
+            bad = bytearray(trusted)
+            bad[0x1FFE:0x2000] = bytes((0x00, 0x10))
+            with self.assertRaises(ValueError):
+                verify_input_rom(bytes(bad), trusted, code_len)
+            with self.assertRaises(ValueError):
+                verify_input_rom(trusted, trusted, 0xFFF6 - 0xE100 + 1)
         from build_multibank_experimental import verify_multibank
         from build_rom import parse_dbg
         with tempfile.TemporaryDirectory() as td:
@@ -171,6 +240,15 @@ class Test1021MultibankPoc(unittest.TestCase):
                 verify_multibank(bank0, b"\xFF" * 8192,
                                 bank0 + b"\xFF" * 8192 + data[16384:],
                                 dbg, b1dbg, full_ov)
+            # OVERRIDES extent crossing $E800 is refused at verify level
+            # (typed/reserved data beyond instruction spans).
+            import copy as _copy
+            cross_dbg = _copy.deepcopy(dbg)
+            for s in cross_dbg["seg"]:
+                if s.get("name") == "OVERRIDES":
+                    s["size"] = hex(int(s["size"], 0) + 8)
+            with self.assertRaises(ValueError):
+                verify_multibank(bank0, bank1, data, cross_dbg, b1dbg, full_ov)
             # Map declares the wrong bank.
             with tempfile.TemporaryDirectory() as maptd:
                 import build_multibank_experimental as bmb
