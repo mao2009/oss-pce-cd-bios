@@ -86,6 +86,14 @@ ALWAYS_DENY = {"unlink", "shred", "rmdir", "rd", "dd", "mkfs", "truncate", "wipe
                # popd and Pop-Location return to a directory the guard cannot know (the stack is not tracked): denied.
                "popd", "pop-location"}
 PY_NAME = re.compile(r"^python(3(\.\d+)?)?$|^py$")
+# Issue #637: python binary aliases for the stdin-program refusal only. `pythonw`
+# (Windows no-console CPython), `python2[.x]` and `pypy[3][.x]` read their program
+# from stdin exactly like `python3`, but PY_NAME (the -c/AST path of #630) does not
+# name them. Routing them into python_rule would ALLOW safe-looking `-c` code that
+# is unknown-DENY today, so PY_NAME stays untouched: only the three stdin-program
+# sites below use PY_STDIN_NAME. The change adds DENY (bare/flags-only with piped
+# or redirected stdin, and `-` naming stdin) and never ALLOW.
+PY_STDIN_NAME = re.compile(r"^python[0-9.]*w?$|^pypy[0-9.]*$|^py$")
 # A parenthesised group runs in a subshell: its cwd never reaches the
 # parent, but a filesystem change inside it outlives the subshell, so taint
 # still merges. split_segments emits these sentinels for unquoted parens
@@ -3296,7 +3304,7 @@ def stdin_program_refusal(words, piped, seg):
         return None
     for j in range(i, len(words)):
         name = _cmd_name(words[j])
-        if PY_NAME.match(name):
+        if PY_STDIN_NAME.match(name):
             if piped and _python_program(words[j + 1:]) == 'none':
                 return Deny("stdin-program", "python with piped stdin and no program word runs stdin: not inspected")
             return None
@@ -3325,7 +3333,7 @@ def stdin_program_refusal(words, piped, seg):
             continue
         for k, part in enumerate(parts):
             pname = _cmd_name(part)
-            if PY_NAME.match(pname):
+            if PY_STDIN_NAME.match(pname):
                 if piped and _python_program(parts[k + 1:]) == 'none':
                     return Deny("stdin-program", "python with piped stdin and no program word runs stdin: not inspected")
                 break
@@ -3771,7 +3779,9 @@ def analyze_argv(words, ctx, ps, depth, fed=False, outer_funcs=None,
     # not the text-scan first token (which may be a wrapper operand).
     # Named code/file stays ALLOW (stdin as data); bare/unknown with fed
     # (pipe-fed OR input-redirected seg_taint) is DENY with stdin-program.
-    if PY_NAME.match(name):
+    # Issue #637: PY_STDIN_NAME (not PY_NAME) so pythonw/pypy/python2 aliases
+    # are refused here too; `-c`/file routing below stays on PY_NAME.
+    if PY_STDIN_NAME.match(name):
         _prog = _python_program(args)
         if _prog == 'stdin':
             raise Deny("stdin-program", "python with `-` runs its program from stdin: not inspected")
