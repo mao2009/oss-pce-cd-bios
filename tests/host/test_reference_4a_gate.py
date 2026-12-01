@@ -206,6 +206,53 @@ class Wave1GateTest(unittest.TestCase):
         self.assertNotIn("Traceback", result.stderr)
         self.assertNotIn("ALLOWED", result.stdout)
 
+    def test_nonfinite_expiry_and_time_deny(self):
+        # A non-finite not_after must not disable run-scoped expiry.
+        for not_after in (float("inf"), float("-inf"), float("nan")):
+            with self.subTest(not_after=not_after):
+                verdict = W.evaluate(valid_permit(not_after=not_after), **CALL)
+                self.assertEqual(verdict["decision"], "DENY")
+                self.assertIn("EXPIRY_INVALID", verdict["reasons"])
+        # Non-finite observation time is undecidable and must deny.
+        for now in (float("inf"), float("-inf"), float("nan")):
+            with self.subTest(now=now):
+                verdict = W.evaluate(valid_permit(), **{**CALL, "now": now})
+                self.assertEqual(verdict["decision"], "DENY")
+        # Non-finite budgets are refused, not clamped.
+        for field in ("max_seconds",):
+            for bad in (float("inf"), float("-inf"), float("nan")):
+                with self.subTest(field=field, bad=bad):
+                    verdict = W.evaluate(valid_permit(**{field: bad}), **CALL)
+                    self.assertEqual(verdict["decision"], "DENY")
+                    self.assertIn("BUDGET_INVALID", verdict["reasons"])
+
+    def test_hostile_uppercase_and_counters_redacted(self):
+        # Uppercase-shaped hostile strings must not pass the log renderer.
+        hostile = {"decision": "DENY",
+                   "reasons": ["API_KEY", "PASSWORD", "PERMIT_MISSING_/tmp/x",
+                                 "UNRECOGNIZED_PERMIT_FIELD_evil", "GENERATION_MISMATCH"]}
+        line = W.sanitized_summary(hostile)
+        for secret in ("API_KEY", "PASSWORD", "/tmp/x", "evil"):
+            self.assertNotIn(secret, line)
+        self.assertIn("REDACTED", line)
+        self.assertIn("GENERATION_MISMATCH", line)
+        # The variable permit-field prefix collapses to its fixed base code.
+        self.assertIn("UNRECOGNIZED_PERMIT_FIELD", line)
+        self.assertNotIn("UNRECOGNIZED_PERMIT_FIELD_evil", line)
+        # Fixed-schema missing-field codes still render.
+        fixed = {"decision": "DENY", "reasons": ["PERMIT_MISSING_generation"]}
+        self.assertIn("PERMIT_MISSING_generation", W.sanitized_summary(fixed))
+        # Non-numeric counters are never rendered verbatim.
+        for bad in ("SECRET", "/tmp/x", -1, 1.5, None):
+            with self.subTest(bad=bad):
+                line = W.sanitized_summary({"decision": "DENY", "reasons": ["DENY"]},
+                                           calls_used=bad, max_calls=bad)
+                self.assertNotIn(str(bad), line.replace("REDACTED", ""))
+        # Well-formed counters still render.
+        line = W.sanitized_summary({"decision": "DENY", "reasons": ["DENY"]},
+                                   calls_used=1, max_calls=2)
+        self.assertIn("calls=1/2", line)
+
     def test_malformed_permit_inputs_deny(self):
         for permit in ([], "permit", 74, {"schema": W.PERMIT_SCHEMA}):
             with self.subTest(permit=permit):

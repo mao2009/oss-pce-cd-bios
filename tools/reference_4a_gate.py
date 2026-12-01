@@ -21,7 +21,7 @@ are ever rendered. Permit contents (identifiers, hashes, paths, bytes) are never
 Synthetic inputs only: no emulator, no BIOS, no ROM byte is read.
 """
 import argparse
-import re
+import math
 import sys
 
 try:
@@ -55,7 +55,11 @@ def is_limited_observe(decision):
 
 
 def _is_number(value):
-    return (type(value) is int or type(value) is float) and value == value  # reject NaN
+    # Finite numbers only: NaN and +/-inf are undecidable and must deny.
+    # A non-finite ``not_after`` would otherwise disable run-scoped expiry.
+    if type(value) is int:  # ``type(x) is int`` excludes bool by construction
+        return True
+    return type(value) is float and math.isfinite(value)
 
 
 def _permit_problems(permit):
@@ -183,6 +187,15 @@ class Wave1Run:
 
     def observe_call(self, *, now=0.0, elapsed_seconds=0.0, instructions_executed=0, stack_ok=False):
         if self.invalidated:
+            # Defense in depth: the permanent gate is re-checked on this path too,
+            # so an invalidated run can never diverge from the permanent verdict.
+            try:
+                _permanent.require_allowed(TARGET_API_ID)
+                reasons = ["RUN_INVALIDATED", "PERMANENT_GATE_BYPASS_FORBIDDEN"]
+            except _permanent.GateRefused:
+                reasons = ["RUN_INVALIDATED"]
+            except Exception:
+                reasons = ["RUN_INVALIDATED", "PERMANENT_GATE_UNDECIDABLE"]
             return {
                 "slot": TARGET_SLOT_HEX,
                 "candidate_entry": TARGET_ENTRY,
@@ -191,7 +204,7 @@ class Wave1Run:
                 "runner": "NONE",
                 "jsr_count": 0,
                 "release_eligible": False,
-                "reasons": ["RUN_INVALIDATED"],
+                "reasons": reasons,
             }
         verdict = evaluate(
             self.permit,
@@ -207,7 +220,43 @@ class Wave1Run:
         return verdict
 
 
-_SAFE_CODE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
+# Exact fixed-code allowlist for log rendering. Only codes this module itself
+# emits are ever rendered; anything else (paths, hashes, bytes,
+# attacker-controlled strings, even uppercase-shaped ones) is redacted.
+_FIXED_CODES = frozenset({
+    "PERMIT_MALFORMED", "SCHEMA_MISMATCH", "SLOT_MISMATCH", "API_MISMATCH",
+    "ENTRY_MISMATCH", "GENERATION_EMPTY", "PURPOSE_MISMATCH", "BUDGET_INVALID",
+    "RUN_ID_EMPTY", "EXPIRY_INVALID", "SAVE_DATA_UNPROTECTED",
+    "PERMANENT_GATE_BYPASS_FORBIDDEN", "PERMANENT_GATE_UNDECIDABLE", "NO_PERMIT",
+    "GENERATION_UNDECIDABLE", "GENERATION_MISMATCH", "COUNT_UNDECIDABLE",
+    "OVER_COUNT", "TIME_UNDECIDABLE", "EXPIRED", "TIMEOUT_STOP",
+    "INSTRUCTIONS_OVER_BUDGET", "BAD_STACK_STOP", "RUN_INVALIDATED",
+    "LOG_UNDECIDABLE", "UNRECOGNIZED_PERMIT_FIELD",
+})
+
+
+def _public_code(code):
+    """Map one internal reason to its log-safe rendering."""
+    if code in _FIXED_CODES:
+        return code
+    # ``PERMIT_MISSING_<key>`` is safe only when <key> is one of this module's
+    # own schema fields; any other suffix is redacted, never echoed.
+    if isinstance(code, str) and code.startswith("PERMIT_MISSING_"):
+        if code[len("PERMIT_MISSING_"):] in PERMIT_KEYS:
+            return code
+        return "REDACTED"
+    # ``UNRECOGNIZED_PERMIT_FIELD_<key>`` carries a caller-controlled key name,
+    # so only the fixed base code is rendered.
+    if isinstance(code, str) and code.startswith("UNRECOGNIZED_PERMIT_FIELD"):
+        return "UNRECOGNIZED_PERMIT_FIELD"
+    return "REDACTED"
+
+
+def _public_counter(value):
+    """Render a call counter, or a fixed placeholder for non-numeric input."""
+    if type(value) is int and 0 <= value:
+        return str(value)
+    return "REDACTED"
 
 
 def sanitized_summary(verdict, *, calls_used=0, max_calls=0):
@@ -215,16 +264,17 @@ def sanitized_summary(verdict, *, calls_used=0, max_calls=0):
     reasons = verdict.get("reasons") if isinstance(verdict, dict) else None
     if not isinstance(reasons, list):
         reasons = ["LOG_UNDECIDABLE"]
-    # Whitelist: only fixed gate codes are rendered; anything else (paths, hashes,
-    # bytes, attacker-controlled strings) is replaced, never echoed.
-    codes = [code if _SAFE_CODE.match(code) else "REDACTED" for code in reasons
-             if isinstance(code, str)]
+    strings = [code for code in reasons if isinstance(code, str)]
+    if not strings and reasons:
+        strings = ["LOG_UNDECIDABLE"]
+    codes = [_public_code(code) for code in strings]
     decision = verdict.get("decision") if isinstance(verdict, dict) else None
     if decision not in (DECISION_DENY, DECISION_LIMITED):
         decision = DECISION_DENY
     return (
         f"slot={TARGET_SLOT_HEX} decision={decision} "
-        f"reasons=[{','.join(codes)}] calls={calls_used}/{max_calls}"
+        f"reasons=[{','.join(codes)}] "
+        f"calls={_public_counter(calls_used)}/{_public_counter(max_calls)}"
     )
 
 
