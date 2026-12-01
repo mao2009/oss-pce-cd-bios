@@ -2,9 +2,10 @@
 
 Host-only Tier0: parses ``spec/api_slots.json`` and
 ``spec/dev_implementations.json`` as a coverage map, pins 81 rows,
-counts DEV vs stub as an informational ledger observation, and pins
-that at least one host test file exists per area group (A-F) via a
-filename scan.
+checks DEV vs stub ledger internal consistency without pinning any
+fixed count, and pins that at least one host test file exists per
+area group (A-F) via a filename scan (existence only, not behavior
+proof).
 
 This is an OBSERVATION_ONLY ledger guard, not a success claim:
 it never executes a ROM, never touches an emulator, never reads a
@@ -34,14 +35,14 @@ API_SLOTS_FILE = ROOT / "spec" / "api_slots.json"
 DEV_LEDGER_FILE = ROOT / "spec" / "dev_implementations.json"
 HOST_TEST_DIR = ROOT / "tests" / "host"
 
-# Informational pin of the current ledger observation (DEV-only axis,
-# unverified against any reference System Card). If the ledger grows a
-# new DEV override this pin fails loudly so the map is updated.
-EXPECTED_DEV_IDS = frozenset(
-    {30, 33, 34, 35, 46, 58, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 79}
-)
-EXPECTED_DEV_COUNT = 18
-EXPECTED_STUB_COUNT = 63
+# Informational observation of the ledger split at the time of writing
+# (DEV-only axis, unverified against any reference System Card):
+# 18 DEV rows (ids 30, 33-35, 46, 58, 60-70, 79) vs 63 stubs.
+# Deliberately NOT pinned: a new DEV override must not fail this map
+# for its count. Growth is accepted; only structural inconsistency
+# (gap/overlap, implemented-vs-override mismatch, missing area
+# coverage) fails.
+OVERRIDES_PREFIX = "src/overrides/"
 
 GROUPS = {
     # group: (label, range inclusive, filename regex over tests/host/*.py)
@@ -111,10 +112,18 @@ class CovermapRowCountTests(unittest.TestCase):
 
 
 class CovermapGroupPartitionTests(unittest.TestCase):
+    """Filename hits below pin existence only, not BIOS behavior.
+
+    A matching test-file name proves a host test file exists for the
+    area; it says nothing about what that file executes or whether the
+    corresponding BIOS function behaves correctly.
+    """
+
     def test_groups_partition_all_81_slots_without_overlap(self):
         covered = []
         for _label, span, _pat in GROUPS.values():
             covered.extend(span)
+        self.assertEqual(len(covered), 81)
         self.assertEqual(sorted(covered), list(range(81)))
 
     def test_group_sizes_match_inventory_areas(self):
@@ -163,7 +172,7 @@ class CovermapGroupPartitionTests(unittest.TestCase):
 
 
 class CovermapDevStubCountTests(unittest.TestCase):
-    """DEV vs stub counts are informational ledger observations only."""
+    """DEV vs stub ledger internal consistency (counts not pinned)."""
 
     def _split(self):
         dev = sorted(
@@ -174,22 +183,47 @@ class CovermapDevStubCountTests(unittest.TestCase):
         )
         return dev, stub
 
+    def _override_ids(self):
+        return sorted(
+            s["id"]
+            for s in _dev_slots()
+            if isinstance(s.get("implementation"), dict)
+            and str(s["implementation"].get("source", "")).startswith(
+                OVERRIDES_PREFIX
+            )
+        )
+
     def test_dev_plus_stub_covers_all_81(self):
         dev, stub = self._split()
         self.assertEqual(len(dev) + len(stub), 81)
         self.assertEqual(sorted(dev + stub), list(range(81)))
 
-    def test_dev_count_is_18_informational(self):
-        dev, _stub = self._split()
-        self.assertEqual(len(dev), EXPECTED_DEV_COUNT)
+    def test_dev_and_stub_sets_are_disjoint(self):
+        dev, stub = self._split()
+        self.assertEqual(set(dev) & set(stub), set())
 
-    def test_stub_count_is_63_informational(self):
-        _dev, stub = self._split()
-        self.assertEqual(len(stub), EXPECTED_STUB_COUNT)
-
-    def test_dev_id_set_matches_expected_observation(self):
+    def test_implemented_set_equals_override_set(self):
+        # Every implemented row must carry an src/overrides/ source and
+        # every src/overrides/ row must be implemented: a row claiming
+        # implementation without an override source (or vice versa) is
+        # a ledger mismatch. No fixed count or id set is asserted, so
+        # a newly added DEV override passes as long as it is wired up.
         dev, _stub = self._split()
-        self.assertEqual(frozenset(dev), EXPECTED_DEV_IDS)
+        self.assertEqual(self._override_ids(), dev)
+
+    def test_every_override_source_names_its_own_slot(self):
+        # Repo convention: src/overrides/slot_XX.s where XX is the hex
+        # slot id (e.g. id 30 -> slot_1E.s). Catches copy/paste wiring
+        # mistakes without pinning which slots are implemented.
+        for entry in _dev_slots():
+            if entry.get("implementation") is None:
+                continue
+            with self.subTest(slot=entry["id"]):
+                source = str(entry["implementation"].get("source", ""))
+                self.assertTrue(
+                    source.endswith("/slot_%02X.s" % entry["id"]),
+                    "%r does not name slot %d" % (source, entry["id"]),
+                )
 
     def test_every_dev_row_has_source_license_provenance_shape(self):
         for entry in _dev_slots():
