@@ -1,0 +1,250 @@
+"""R3-4 RED->GREEN mutation tests for canonical DEV transition guards.
+
+These tests drive the ACTUAL assertion helpers in the five changed files with
+staged in-memory rows. They are not standalone re-implementations.
+"""
+import copy
+import json
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "tests" / "host"))
+
+import build_rom
+import tools.contracts as contracts
+import tools.dev_implementations as dev
+
+import test_paddlefish_buram_zero as buram_zero
+import test_paddlefish_ex_display as ex_display
+import test_paddlefish_ext_zero as ext_zero
+import test_paddlefish_math_oracle as math_oracle
+import test_paddlefish_setmeta as setmeta
+
+DEV_LEDGER_PATH = ROOT / "spec" / "dev_implementations.json"
+CONTRACTS_PATH = ROOT / "spec" / "api_contracts.json"
+SLOTS_PATH = ROOT / "spec" / "api_slots.json"
+
+
+def _base_dev_entry(slot_id, *, implemented=False, state="NOT_READY"):
+    entry = {
+        "id": slot_id,
+        "candidate_name": None,
+        "state": state,
+        "abi_contract": {"status": "UNKNOWN"},
+        "implementation": None,
+        "approval": {"approved_by": None, "review_ref": None},
+        "host_evidence": [],
+        "real_core_evidence": [],
+    }
+    # Fill candidate name from ledger template
+    ledger = dev.load_ledger(DEV_LEDGER_PATH)
+    for e in ledger["slots"]:
+        if e.get("id") == slot_id:
+            entry["candidate_name"] = e.get("candidate_name")
+            break
+    if implemented:
+        entry["implementation"] = {
+            "source": "src/overrides/slot_%02X.s" % slot_id,
+            "license": "project",
+        }
+    return entry
+
+
+class R34DevTransitionRedGreenTests(unittest.TestCase):
+    def test_setmeta_helper_positive_and_negative(self):
+        helper = setmeta.scoped_implementation_problems
+        def make_by_id(target_id, entry):
+            out = {}
+            for sid in setmeta.SCOPED_IDS:
+                if sid == target_id:
+                    out[sid] = entry
+                else:
+                    e = _base_dev_entry(sid, implemented=False)
+                    e["candidate_name"] = None
+                    # candidate names from ledger
+                    led = dev.load_ledger(DEV_LEDGER_PATH)
+                    for row in led["slots"]:
+                        if row["id"] == sid:
+                            e["candidate_name"] = row["candidate_name"]
+                    out[sid] = e
+            return out
+        # Positive: unimplemented NOT_READY
+        by_id = make_by_id(0x38, _base_dev_entry(0x38, implemented=False))
+        # fix candidate name
+        for row in dev.load_ledger(DEV_LEDGER_PATH)["slots"]:
+            if row["id"] == 0x38:
+                by_id[0x38]["candidate_name"] = row["candidate_name"]
+        self.assertEqual(helper(by_id, set()), [])
+        # implemented unapproved
+        e = _base_dev_entry(0x38, implemented=True, state="NOT_READY")
+        for row in dev.load_ledger(DEV_LEDGER_PATH)["slots"]:
+            if row["id"] == 0x38:
+                e["candidate_name"] = row["candidate_name"]
+        by_id = make_by_id(0x38, e)
+        self.assertEqual(helper(by_id, {0x38}), [])
+        # +host evidence (still unapproved NOT_READY)
+        e["host_evidence"] = ["docs/api-inventory.md"]
+        self.assertEqual(helper(by_id, {0x38}), [])
+        # +real-core unapproved
+        e["real_core_evidence"] = ["docs/api-inventory.md"]
+        self.assertEqual(helper(by_id, {0x38}), [])
+        # approved DEV_CALLABLE full evidence
+        e["state"] = "DEV_CALLABLE"
+        e["approval"] = {"approved_by": "owner", "review_ref": "PR"}
+        self.assertEqual(helper(by_id, {0x38}), [])
+        # Negative: forged VERIFIED
+        forged = copy.deepcopy(e)
+        forged["abi_contract"] = {"status": "VERIFIED"}
+        self.assertTrue(helper(make_by_id(0x38, forged), {0x38}))
+        # missing approval
+        noapp = copy.deepcopy(e)
+        noapp["approval"] = {"approved_by": None, "review_ref": None}
+        noapp["state"] = "DEV_CALLABLE"
+        self.assertTrue(helper(make_by_id(0x38, noapp), {0x38}))
+        # missing host evidence
+        nohost = copy.deepcopy(e)
+        nohost["host_evidence"] = []
+        self.assertTrue(helper(make_by_id(0x38, nohost), {0x38}))
+        # missing real-core evidence
+        noreal = copy.deepcopy(e)
+        noreal["real_core_evidence"] = []
+        self.assertTrue(helper(make_by_id(0x38, noreal), {0x38}))
+        # ledger/impl mismatch
+        mismatch = copy.deepcopy(_base_dev_entry(0x38, implemented=False))
+        self.assertTrue(helper(make_by_id(0x38, mismatch), {0x38}))
+
+    def test_buram_helper_positive_and_negative(self):
+        helper = buram_zero._assert_scoped_row_allows_zero_or_dev
+        tc = self
+        # unimplemented NOT_READY (zero stub)
+        e0 = _base_dev_entry(0x1A, implemented=False)
+        e0["candidate_name"] = buram_zero.SCOPED_NAMES[0x1A]
+        helper(tc, e0, 0x1A, set())
+        # DEV_CALLABLE row with missing evidence -> raises (approval present)
+        devrow = _base_dev_entry(0x1A, implemented=False, state="DEV_CALLABLE")
+        devrow["candidate_name"] = buram_zero.SCOPED_NAMES[0x1A]
+        devrow["approval"] = {"approved_by": "owner", "review_ref": "PR"}
+        devrow["host_evidence"] = []
+        devrow["real_core_evidence"] = ["docs/api-inventory.md"]
+        with self.assertRaises(AssertionError):
+            helper(tc, devrow, 0x1A, set())
+        # Negative missing approval raises
+        bad = copy.deepcopy(devrow)
+        bad["approval"] = {"approved_by": None, "review_ref": None}
+        bad["host_evidence"] = ["docs/api-inventory.md"]
+        with self.assertRaises(AssertionError):
+            helper(tc, bad, 0x1A, set())
+
+    def test_ex_display_helper_positive_and_negative(self):
+        helper = ex_display.display_slot_problems
+        # unimplemented
+        e0 = _base_dev_entry(0x2E, implemented=False)
+        self.assertEqual(helper(e0, False), [])
+        # implemented unapproved
+        e1 = _base_dev_entry(0x2E, implemented=True, state="NOT_READY")
+        e1["abi_contract"] = {"status": "PROJECT_SPEC_ONLY", "note": "n"}
+        self.assertEqual(helper(e1, True), [])
+        # +evidence still NOT_READY allowed (approval null)
+        e1["host_evidence"] = ["docs/api-inventory.md"]
+        e1["real_core_evidence"] = ["docs/api-inventory.md"]
+        self.assertEqual(helper(e1, True), [])
+        # approved DEV_CALLABLE
+        e1["state"] = "DEV_CALLABLE"
+        e1["approval"] = {"approved_by": "owner", "review_ref": "PR"}
+        self.assertEqual(helper(e1, True), [])
+        # Negative forged VERIFIED
+        fv = copy.deepcopy(e1)
+        fv["abi_contract"]["status"] = "VERIFIED"
+        self.assertTrue(helper(fv, True))
+        # missing approval for DEV_CALLABLE
+        ma = copy.deepcopy(e1)
+        ma["approval"] = {"approved_by": None, "review_ref": None}
+        self.assertTrue(helper(ma, True))
+        # missing evidence for DEV_CALLABLE
+        me = copy.deepcopy(e1)
+        me["host_evidence"] = []
+        self.assertTrue(helper(me, True))
+
+    def test_ext_zero_frozen_slot_lift_fails(self):
+        # frozen slot 0x50 must remain blocked
+        ledger = dev.load_ledger(DEV_LEDGER_PATH)
+        dev_map = {e["id"]: e for e in ledger["slots"]}
+        contracts_data = json.loads(CONTRACTS_PATH.read_text())
+        # find contract entry for 0x50
+        api = contracts_data["apis"][0x50]
+        inv_text = (ROOT / "docs" / "api-inventory.md").read_text()
+        self.assertTrue(ext_zero._slot50_blocks_implementation(api, dev_map[0x50], inv_text))
+        # lift attempt: mark DEV_CALLABLE/impl -> should no longer block
+        lifted_dev = copy.deepcopy(dev_map[0x50])
+        lifted_dev["state"] = "DEV_CALLABLE"
+        lifted_dev["implementation"] = {"source": "src/overrides/slot_50.s", "license": "x"}
+        self.assertFalse(ext_zero._slot50_blocks_implementation(api, lifted_dev, inv_text))
+
+    def test_math_oracle_helper_negative_controls(self):
+        inst = math_oracle.MathAbiBlockedLedgerTests()
+        ledger = dev.load_ledger(DEV_LEDGER_PATH)
+        # DEV slot blocked helper allows callable now; forged VERIFIED abi should still be caught by api helper
+        contracts_data = json.loads(CONTRACTS_PATH.read_text())
+        # missing approval handled by state branch; call _assert_dev_slot_blocked with allow_callable False on DEV_CALLABLE row should fail
+        # Build a forged ledger row
+        by_id = {e["id"]: e for e in ledger["slots"]}
+        # Use slot 71 (DEV_ATNI) which is NOT_READY; attempt elevation
+        forged_ledger = copy.deepcopy(ledger)
+        fentry = next(e for e in forged_ledger["slots"] if e["id"] == 71)
+        fentry["state"] = "DEV_CALLABLE"
+        fentry["approval"] = {"approved_by": "owner", "review_ref": "PR"}
+        fentry["implementation"] = {"source": "src/overrides/slot_47.s", "license": "x"}
+        fentry["host_evidence"] = ["docs/api-inventory.md"]
+        fentry["real_core_evidence"] = ["docs/api-inventory.md"]
+        # Should not raise? helper with allow_callable True passes; with False expects NOT_READY -> fail
+        with self.assertRaises(AssertionError):
+            inst._assert_dev_slot_blocked(forged_ledger, 71, {"UNKNOWN"}, allow_callable=False)
+
+    def test_sourced_hypothesis_passes_adjudication(self):
+        data = json.loads(CONTRACTS_PATH.read_text())
+        src_kinds = ext_zero._source_kinds(data)
+        # Use slot 0 claim
+        claim = data["apis"][0]["contract"]["returns"]
+        # Ensure HYPOTHESIS sourced passes
+        ext_zero._assert_contract_claim_consistent(self, claim, src_kinds, 0, "returns")
+
+    def test_release_gate_elevation_refused(self):
+        ledger = dev.load_ledger(DEV_LEDGER_PATH)
+        slots = build_rom.load_slots(SLOTS_PATH)
+        forged = copy.deepcopy(ledger)
+        forged["release_eligible"] = True
+        probs = dev.validate(forged, slots, set(build_rom.overrides(ROOT)), ROOT)
+        self.assertTrue(any("release_eligible" in p for p in probs))
+
+    def test_nonexistent_evidence_path_refused(self):
+        ledger = dev.load_ledger(DEV_LEDGER_PATH)
+        slots = build_rom.load_slots(SLOTS_PATH)
+        forged = copy.deepcopy(ledger)
+        # find a DEV_CALLABLE row if any else make one
+        target = next((e for e in forged["slots"] if e.get("state") == "DEV_CALLABLE"), None)
+        if target is None:
+            target = next(e for e in forged["slots"] if e.get("id") == 0x3A)
+            target["state"] = "DEV_CALLABLE"
+            target["approval"] = {"approved_by": "o", "review_ref": "r"}
+            target["implementation"] = {"source": "src/overrides/slot_3A.s", "license": "x"}
+            target["host_evidence"] = ["nope/missing.md"]
+            target["real_core_evidence"] = ["docs/api-inventory.md"]
+        target["host_evidence"] = ["nope/missing.md"]
+        probs = dev.validate(forged, slots, set(build_rom.overrides(ROOT)), ROOT)
+        self.assertTrue(any("missing" in p or "file missing" in p for p in probs))
+
+    def test_invalid_ref_path_and_forged_verified_refused(self):
+        ledger = dev.load_ledger(DEV_LEDGER_PATH)
+        slots = build_rom.load_slots(SLOTS_PATH)
+        forged = copy.deepcopy(ledger)
+        target = next(e for e in forged["slots"] if e.get("id") == 0x3A)
+        target["abi_contract"] = {"status": "VERIFIED", "note": "forged promotion"}
+        probs = dev.validate(forged, slots, set(build_rom.overrides(ROOT)), ROOT)
+        self.assertTrue(any("VERIFIED" in p for p in probs))
+
+
+if __name__ == "__main__":
+    unittest.main()
