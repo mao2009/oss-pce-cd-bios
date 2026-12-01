@@ -5,10 +5,13 @@
 ; reads $1801 in the data phase; the DMA unit pulls each byte itself (src/cd_read_probe.s is the
 ; reference for the SCSI steps only).
 ; cd_dma_enable = 0 is the negative case: the DMA is never armed, so the data phase cannot drain.
+; cd_dest_lo/hi = $F900 is the invalid-dest negative (Issue #299): dest+2048 overflows the 64KiB
+; ADPCM window, so the guest refuses with code 13 before arming the DMA and ADPCM RAM stays zero.
+; The 16-bit ADPCM write pointer would otherwise wrap (u16 increment in the pinned core).
 .setcpu "huc6280"
 .segment "BOOT"
 .export cd_entry, cd_stack_ready, cd_buffer_ready, cd_command_sent, cd_data_done
-.export cd_halt_ok, cd_halt_fail, cd_unexpected_interrupt, cd_cdb, cd_dma_enable
+.export cd_halt_ok, cd_halt_fail, cd_unexpected_interrupt, cd_cdb, cd_dma_enable, cd_dest_lo, cd_dest_hi
 
 CD_STATUS = $1800        ; read: SCSI bus flags (mask $F8)
 CD_DATA   = $1801
@@ -154,11 +157,21 @@ cd_command_sent:
 @program:
     lda #6
     sta RES+1
+    lda cd_dest_hi           ; reject dest+2048 overflowing the 64KiB window (dest > $F800)
+    cmp #$F8
+    bcc @dest_ok
+    bne @bad_dest
+    lda cd_dest_lo
+    beq @dest_ok
+@bad_dest:
+    lda #13                  ; ERR_INVALID_DEST: refusing before the DMA is armed keeps RAM zero
+    jmp fail
+@dest_ok:
     lda #$00                 ; clear the write-latch bit so the next set latches
     sta ADPCM_CTRL
-    lda #<ADPCM_DEST
+    lda cd_dest_lo
     sta ADPCM_ADDR_LO
-    lda #>ADPCM_DEST
+    lda cd_dest_hi
     sta ADPCM_ADDR_HI
     lda #$03                 ; bit1 0->1: write address = ADDRESS
     sta ADPCM_CTRL
@@ -339,6 +352,12 @@ cd_cdb:
 ; 1 = arm the ADPCM DMA (positive case); 0 = never arm (negative case). Patched by the driver.
 cd_dma_enable:
     .byte $01
+; Patchable ADPCM destination (little-endian). Default ADPCM_DEST ($0100); the driver patches
+; $F900 ($F900+2048 overflows the 64KiB window) for the invalid-dest negative. Patched by the driver.
+cd_dest_lo:
+    .byte <ADPCM_DEST
+cd_dest_hi:
+    .byte >ADPCM_DEST
 
 .segment "VECTORS"
     .word cd_unexpected_interrupt ; IRQ2 / BRK
