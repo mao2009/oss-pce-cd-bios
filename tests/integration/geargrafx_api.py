@@ -68,6 +68,13 @@ def require_mpr_bytes(snapshot, label):
 
 
 
+# Step budget for the return path below (tests/integration/geargrafx_api_probe.cpp
+# accepts argv[3] up to 2048; overshoot is harmless because the post-call trap
+# self-loops, so every later snapshot still parks there). A body that never
+# returns would miss the trap and fail, as required.
+PROBE_RETURN_STEPS = 2048
+
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
 from environment import DEPENDENCIES, dependency_dir
@@ -120,8 +127,11 @@ def compile_probe(output, source_name='geargrafx_api_probe.cpp', target_name='ge
     return target
 
 
-def run_probe(probe, rom, cue):
-    result = subprocess.run([str(probe), str(rom), str(cue)], timeout=30,
+def run_probe(probe, rom, cue, count=None):
+    argv = [str(probe), str(rom), str(cue)]
+    if count is not None:
+        argv.append(str(count))
+    result = subprocess.run(argv, timeout=30,
                             check=True, capture_output=True, text=True)
     observations = [json.loads(line[4:]) for line in result.stdout.splitlines() if line.startswith('OBS ')]
     caps = [json.loads(line[4:]) for line in result.stdout.splitlines() if line.startswith('CAP ')]
@@ -159,7 +169,7 @@ def main():
                                'geargrafx_profile': 'separate debugger-enabled source-identical build',
                                'source_archive_sha256': DEPENDENCIES['geargrafx']['sha256']},
                 'api_exit': {'status': 'OBSERVED_ONE_SLOT',
-                             'reason': 'slot $1E EX_GETVER returns the DEV-defined contract; the other 80 slots are nonreturning stubs'},
+                             'reason': 'slot $1E EX_GETVER returns the DEV-defined contract; the other 79 slots are nonreturning stubs'},
                 'nmi': {'status': 'NOT_TESTED', 'reason': 'pinned Geargrafx HuC6280 has no NMI input or $FFFC dispatch'}}
     with tempfile.TemporaryDirectory(prefix='pce-api-probe-') as tmp:
         folder = Path(tmp)
@@ -176,17 +186,68 @@ def main():
             raise ValueError('reset vector or padded bank mapping mismatch')
         evidence['observations']['reset'] = rows
         evidence['bank1'] = bank
+        ledger = json.loads((ROOT / "spec" / "dev_implementations.json").read_text(encoding="utf-8"))
+        implemented = {int(entry["id"]) for entry in ledger["slots"] if entry.get("implementation")}
         for slot in (0, 0x48, 0x50):
             target = int.from_bytes(data[slot*3+1:slot*3+3], 'little')
+            entry = 0xe000 + slot*3
+            if slot in implemented:
+                # Implemented slot: the table points at a real body that must
+                # return to its caller per its DEV contract (guest setup follows
+                # the proven dev_getver/dev_bcd pattern: explicit MPR1/SP/regs
+                # so stack/ZP/MPR state is caller-defined, never reset luck).
+                # MA_DIV8U ($50) DEV contract (docs/90-ma-div8u-contract.md):
+                # A=dividend, X=divisor in; A=quotient, X=remainder out.
+                div_dividend, div_divisor = 0x56, 0x12
+                div_quo, div_rem = divmod(div_dividend, div_divisor)
+                code = bytes((0x78, 0xd8,                    # SEI, CLD
+                              0xa9, 0xf8, 0x53, 0x02,          # LDA #$F8; TAM #$02 -> MPR1 = work RAM
+                              0xa2, 0xff, 0x9a,                # LDX #$FF; TXS
+                              0xa2, div_divisor, 0xa0, 0x34,   # LDX #divisor; LDY #y
+                              0xa9, div_dividend, 0x38,        # LDA #dividend; SEC (C preserved out)
+                              0x20, entry & 255, entry >> 8,  # JSR entry
+                              0x80, 0xfe))                    # trap: BRA self
+                trap = reset + len(code) - 2
+                variant = bytearray(data)
+                variant[reset_at:reset_at+len(code)] = code
+                rom = folder / f'slot-{slot:02x}.pce'
+                rom.write_bytes(variant)
+                rows, _ = run_probe(probe, rom, cue, PROBE_RETURN_STEPS)
+                for row in rows[1:]:
+                    if row['pc'] != trap or row['mpr'][7] != 0:
+                        raise ValueError(f'implemented slot ${slot:02X} did not return to caller: {row}')
+                    if row['mpr'][1] != 0xF8:
+                        raise ValueError(f'implemented slot ${slot:02X} changed MPR1: {row}')
+                    if row['sp'] != 0xFF:
+                        raise ValueError(f'implemented slot ${slot:02X} unbalanced stack: {row}')
+                    if (row['a'], row['x'], row['y']) != (div_quo, div_rem, 0x34):
+                        raise ValueError(f'implemented slot ${slot:02X} broke its DEV contract: {row}')
+                evidence['observations'][f'slot_{slot:02X}'] = rows
+                evidence.setdefault('slot_routing', {})[f'{slot:02X}'] = 'return-via-ledger'
+                # Wrong target must trap at the stub loop instead of returning.
+                bad = bytearray(variant)
+                bad[slot*3+1:slot*3+3] = data[0*3+1:0*3+3]
+                rom.write_bytes(bad)
+                rows, _ = run_probe(probe, rom, cue, PROBE_RETURN_STEPS)
+                stub_target = int.from_bytes(bad[0*3+1:0*3+3], 'little')
+                loop = int.from_bytes(bad[stub_target-0xe000+3:stub_target-0xe000+5], 'little')
+                assert_execution(rows, loop, 0)
+                try:
+                    assert_execution(rows, trap, slot)
+                except ValueError:
+                    evidence['negative_cases'].append({'case': f'wrong_slot_target_{slot:02X}', 'observations': rows})
+                else:
+                    raise ValueError('negative wrong-entry ROM unexpectedly passed')
+                continue
             handler = int.from_bytes(data[target-0xe000+3:target-0xe000+5], 'little')
             variant = bytearray(data)
-            entry = 0xe000 + slot*3
             variant[reset_at:reset_at+6] = bytes((0x78, 0xa2, 0xff, 0x4c, entry & 255, entry >> 8))
             rom = folder / f'slot-{slot:02x}.pce'
             rom.write_bytes(variant)
             rows, _ = run_probe(probe, rom, cue)
             assert_execution(rows, handler, slot)
             evidence['observations'][f'slot_{slot:02X}'] = rows
+            evidence.setdefault('slot_routing', {})[f'{slot:02X}'] = 'trap-via-ledger'
             # Wrong target must fail the exact same real-core checkpoint assertion.
             bad = bytearray(variant)
             other = 1 if slot == 0 else 0
