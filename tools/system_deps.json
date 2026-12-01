@@ -1,0 +1,181 @@
+{
+  "schema": 1,
+  "description": "Single source of truth for host system (apt) dependencies. Scripts read this file; do not duplicate the package list in docs or shell scripts.",
+  "apt_packages": [
+    {
+      "name": "build-essential",
+      "purpose": "C/C++ toolchain (gcc, g++, make) and binutils (ar) for cc65/Geargrafx builds",
+      "min_version": null,
+      "required": true,
+      "notes": "Covers the setup.py host-tool check for make, gcc, g++ and ar."
+    },
+    {
+      "name": "python3",
+      "purpose": "Host build/test scripts (requires Python 3.10+)",
+      "min_version": "3.10",
+      "required": true,
+      "notes": "Interpreter version is probed separately by scripts/doctor.sh; the apt package alone does not guarantee the version."
+    },
+    {
+      "name": "curl",
+      "purpose": "Checksum-verified archive downloads in tools/setup.py",
+      "min_version": null,
+      "required": true,
+      "notes": "Checked by tools/setup.py alongside the compiler toolchain."
+    },
+    {
+      "name": "git",
+      "purpose": "SDL3 source checkout and diagnostic version checks",
+      "min_version": null,
+      "required": true,
+      "notes": "Needed for the fixed-SDL3-release clone path in docs/emulator-geargrafx.md."
+    },
+    {
+      "name": "cmake",
+      "purpose": "SDL3 user-space build (system cmake preferred)",
+      "min_version": "3.16",
+      "required": false,
+      "notes": "System cmake >= 3.16 preferred (3.28.3 verified on Ubuntu 24.04). A user-space fallback (e.g. historical Wave16 record 3.31.6) is only for hosts without system cmake; see docs/development-environment.md."
+    },
+    {
+      "name": "pkg-config",
+      "purpose": "Detect SDL3 and GL development modules for the desktop build",
+      "min_version": null,
+      "required": false,
+      "notes": "Required only for the optional desktop/MCP build; scripts/doctor.sh probes 'pkg-config --exists sdl3' and GL modules."
+    },
+    {
+      "name": "libasound2-dev",
+      "purpose": "SDL3 ALSA audio backend headers (desktop only)",
+      "min_version": null,
+      "required": false,
+      "notes": "From the docs/emulator-geargrafx.md desktop prerequisite list."
+    },
+    {
+      "name": "libpulse-dev",
+      "purpose": "SDL3 PulseAudio backend headers (desktop only)",
+      "min_version": null,
+      "required": false,
+      "notes": "From the docs/emulator-geargrafx.md desktop prerequisite list."
+    },
+    {
+      "name": "libx11-dev",
+      "purpose": "SDL3 X11 backend headers (desktop only)",
+      "min_version": null,
+      "required": false,
+      "notes": "From the docs/emulator-geargrafx.md desktop prerequisite list."
+    },
+    {
+      "name": "libxext-dev",
+      "purpose": "SDL3 X11 extensions headers (desktop only)",
+      "min_version": null,
+      "required": false,
+      "notes": "From the docs/emulator-geargrafx.md desktop prerequisite list."
+    },
+    {
+      "name": "libxrandr-dev",
+      "purpose": "SDL3 XRandR headers (desktop only)",
+      "min_version": null,
+      "required": false,
+      "notes": "From the docs/emulator-geargrafx.md desktop prerequisite list."
+    },
+    {
+      "name": "libxcursor-dev",
+      "purpose": "SDL3 X cursor headers (desktop only)",
+      "min_version": null,
+      "required": false,
+      "notes": "From the docs/emulator-geargrafx.md desktop prerequisite list."
+    },
+    {
+      "name": "libxfixes-dev",
+      "purpose": "SDL3 XFixes headers (desktop only)",
+      "min_version": null,
+      "required": false,
+      "notes": "From the docs/emulator-geargrafx.md desktop prerequisite list."
+    },
+    {
+      "name": "libxi-dev",
+      "purpose": "SDL3 XInput headers (desktop only)",
+      "min_version": null,
+      "required": false,
+      "notes": "From the docs/emulator-geargrafx.md desktop prerequisite list."
+    },
+    {
+      "name": "libxss-dev",
+      "purpose": "SDL3 X screensaver headers (desktop only)",
+      "min_version": null,
+      "required": false,
+      "notes": "From the docs/emulator-geargrafx.md desktop prerequisite list."
+    },
+    {
+      "name": "libwayland-dev",
+      "purpose": "SDL3 Wayland backend headers (desktop only)",
+      "min_version": null,
+      "required": false,
+      "notes": "From the docs/emulator-geargrafx.md desktop prerequisite list."
+    },
+    {
+      "name": "libxkbcommon-dev",
+      "purpose": "SDL3 keyboard headers for Wayland/XKB (desktop only)",
+      "min_version": null,
+      "required": false,
+      "notes": "From the docs/emulator-geargrafx.md desktop prerequisite list."
+    },
+    {
+      "name": "libdrm-dev",
+      "purpose": "SDL3 KMS/DRM headers (desktop only)",
+      "min_version": null,
+      "required": false,
+      "notes": "From the docs/emulator-geargrafx.md desktop prerequisite list."
+    },
+    {
+      "name": "libgbm-dev",
+      "purpose": "SDL3 GBM buffer headers (desktop only)",
+      "min_version": null,
+      "required": false,
+      "notes": "From the docs/emulator-geargrafx.md desktop prerequisite list."
+    },
+    {
+      "name": "libgl1-mesa-dev",
+      "purpose": "Provides the libGL.so dev symlink needed by the Geargrafx desktop link step (-lGL)",
+      "min_version": null,
+      "required": false,
+      "notes": "Required only for the desktop link; scripts/doctor.sh probes -lGL with a trivial link in a tempdir."
+    },
+    {
+      "name": "libegl1-mesa-dev",
+      "purpose": "SDL3 EGL headers (desktop only)",
+      "min_version": null,
+      "required": false,
+      "notes": "From the docs/emulator-geargrafx.md desktop prerequisite list."
+    },
+    {
+      "name": "libdbus-1-dev",
+      "purpose": "SDL3 D-Bus headers (desktop only)",
+      "min_version": null,
+      "required": false,
+      "notes": "From the docs/emulator-geargrafx.md desktop prerequisite list."
+    },
+    {
+      "name": "libudev-dev",
+      "purpose": "SDL3 device hotplug headers (desktop only)",
+      "min_version": null,
+      "required": false,
+      "notes": "From the docs/emulator-geargrafx.md desktop prerequisite list."
+    },
+    {
+      "name": "libxtst-dev",
+      "purpose": "SDL3 XTest headers (desktop only)",
+      "min_version": null,
+      "required": false,
+      "notes": "From the docs/emulator-geargrafx.md desktop prerequisite list."
+    },
+    {
+      "name": "python3-yaml",
+      "purpose": "PyYAML for artifact-guard/YAML host tests (apt alternative to pip install pyyaml)",
+      "min_version": null,
+      "required": false,
+      "notes": "Optional apt path; 'pip install pyyaml' is the documented alternative in docs/building.md."
+    }
+  ]
+}

@@ -13,11 +13,11 @@ import re
 import subprocess
 
 if __package__:
-    from .build_rom import API_IMPLEMENTATION, BANK_BYTES, IMAGE_BYTES, ROOT, assemble_api_objects, verify_dev_rom
+    from .build_rom import API_IMPLEMENTATION, BANK_BYTES, IMAGE_BYTES, ROOT, _bounded_run, assemble_api_objects, verify_dev_rom
     from .build_cdload_exec import DEFAULT_LBA, DISC_SECTORS, EXEC_ADDRESS, EXPECTED_MPR, SECTOR_BYTES, parse_labels
     from .environment import DEPENDENCIES, executable
 else:
-    from build_rom import API_IMPLEMENTATION, BANK_BYTES, IMAGE_BYTES, ROOT, assemble_api_objects, verify_dev_rom
+    from build_rom import API_IMPLEMENTATION, BANK_BYTES, IMAGE_BYTES, ROOT, _bounded_run, assemble_api_objects, verify_dev_rom
     from build_cdload_exec import DEFAULT_LBA, DISC_SECTORS, EXEC_ADDRESS, EXPECTED_MPR, SECTOR_BYTES, parse_labels
     from environment import DEPENDENCIES, executable
 
@@ -50,28 +50,29 @@ def dev_boot_units():
     ]
 
 
-def build_dev_boot_internal(original_path: Path, output: Path, mode="debug") -> Path:
+def build_dev_boot_internal(original_path: Path, output: Path, mode="debug", deadline=None) -> Path:
+    """Assemble/link the DEV-only internal boot ROM. `deadline` bounds every child (R5-1)."""
     if mode not in ("debug", "release"):
         raise ValueError("MODE must be debug or release")
     original = original_path.read_bytes()
-    verify_dev_rom(original, manifest=original_path.parent / "manifest.json")
+    verify_dev_rom(original, manifest=original_path.parent / "manifest.json", deadline=deadline)
     ca65, ld65 = executable("ca65"), executable("ld65")
     for tool in (ca65, ld65):
-        version = subprocess.run([tool, "--version"], check=True, capture_output=True, text=True)
+        version = _bounded_run([tool, "--version"], deadline=deadline, check=True, capture_output=True, text=True)
         if DEPENDENCIES["cc65"]["revision"][:9] not in version.stdout + version.stderr:
             raise ValueError("internal boot compiler/linker does not report pinned cc65 build ID")
     output.mkdir(parents=True, exist_ok=True)
     debug_flags = ["-g"] if mode == "debug" else []
 
-    objects = assemble_api_objects(output, mode)
+    objects = assemble_api_objects(output, mode, deadline=deadline)
     for source, defines in dev_boot_units():
         obj = output / (source.stem + ".o")
-        subprocess.run([ca65, str(source), *defines, "-o", str(obj), *debug_flags], check=True)
+        _bounded_run([ca65, str(source), *defines, "-o", str(obj), *debug_flags], deadline=deadline, check=True)
         objects.append(obj)
     bank = output / "bank0.bin"
     rom_labels = output / "dev-boot.lbl"
-    subprocess.run([ld65, "-C", str(ROOT / "src/bank0.cfg"), "-o", str(bank), "-Ln", str(rom_labels),
-                    "-m", str(output / "dev-boot.map"), *map(str, objects)], check=True)
+    _bounded_run([ld65, "-C", str(ROOT / "src/bank0.cfg"), "-o", str(bank), "-Ln", str(rom_labels),
+                    "-m", str(output / "dev-boot.map"), *map(str, objects)], deadline=deadline, check=True)
     rom_symbols = parse_needed_labels(rom_labels, REQUIRED)
     missing = [name for name in REQUIRED if name not in rom_symbols]
     if missing:
@@ -91,10 +92,10 @@ def build_dev_boot_internal(original_path: Path, output: Path, mode="debug") -> 
         raise ValueError("dev_boot_reset must be a single SEI")
 
     payload_obj = output / "cd_load_exec_payload.o"
-    subprocess.run([ca65, str(ROOT / "src/cd_load_exec_payload.s"), "-o", str(payload_obj), *debug_flags], check=True)
+    _bounded_run([ca65, str(ROOT / "src/cd_load_exec_payload.s"), "-o", str(payload_obj), *debug_flags], deadline=deadline, check=True)
     payload_bin, payload_labels = output / "payload.bin", output / "payload.lbl"
-    subprocess.run([ld65, "-C", str(ROOT / "src/cd_load_exec_payload.cfg"), "-o", str(payload_bin),
-                    "-Ln", str(payload_labels), str(payload_obj)], check=True)
+    _bounded_run([ld65, "-C", str(ROOT / "src/cd_load_exec_payload.cfg"), "-o", str(payload_bin),
+                    "-Ln", str(payload_labels), str(payload_obj)], deadline=deadline, check=True)
     code = payload_bin.read_bytes()
     pay_symbols = parse_labels(payload_labels)
     if pay_symbols.get("payload_entry") != EXEC_ADDRESS or not 1 <= len(code) <= 255:
@@ -135,5 +136,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
         raise SystemExit(f"dev-boot-internal build FAIL/BLOCKED: {error}") from error
