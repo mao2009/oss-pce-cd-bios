@@ -90,13 +90,12 @@ class Test1021MultibankPoc(unittest.TestCase):
         self.assertNotIn("20FE", src.replace("$", ""))
 
     @requires_cc65
-    @requires_cc65
     def test_no_t_consuming_instructions(self):
         # T=1 is out of contract: neither dispatcher nor body may contain
         # block-transfer instructions that consume the T flag. T=0 execution
         # is proven by the real-core harness; IRQ/T reentrancy stays #1024.
         from build_rom import parse_dbg, decode
-        from build_multibank_experimental import _dispatcher_spans
+        from build_multibank_experimental import _dispatcher_spans, _bank1_spans
         with tempfile.TemporaryDirectory() as td:
             out = Path(td) / "mb"
             subprocess.run([sys.executable, str(ROOT / "tools" / "build_rom.py"),
@@ -104,13 +103,21 @@ class Test1021MultibankPoc(unittest.TestCase):
                             "--mode", "debug", "--output", str(out)],
                            check=True, timeout=180, env={**os.environ})
             bank0 = (out / "bank0.bin").read_bytes()
+            bank1 = (out / "bank1.bin").read_bytes()
             dbg = parse_dbg((out / "dev.dbg").read_text(encoding="utf-8"))
+            b1dbg = parse_dbg((out / "bank1.dbg").read_text(encoding="utf-8"))
             checked = 0
             for address, size in _dispatcher_spans(dbg):
                 raw = bytes(bank0[address - 0xE000:address - 0xE000 + size])
                 length, mnemonic, _ = decode(raw, address)
                 self.assertNotIn(mnemonic, ("tia", "tdd", "tii", "tin", "tai"),
                                  f"T-consuming ${address:04X}")
+                checked += 1
+            for address, size in _bank1_spans(b1dbg):
+                raw = bytes(bank1[address - 0xC000:address - 0xC000 + size])
+                length, mnemonic, _ = decode(raw, address)
+                self.assertNotIn(mnemonic, ("tia", "tdd", "tii", "tin", "tai"),
+                                 f"T-consuming bank1 ${address:04X}")
                 checked += 1
             self.assertGreater(checked, 0)
 
@@ -145,11 +152,39 @@ class Test1021MultibankPoc(unittest.TestCase):
                 verify_multibank(bytes(bad), bank1,
                                 bytes(bad) + bank1 + data[16384:],
                                 dbg, b1dbg, full_ov)
+            # Bank2 padding corruption.
+            with self.assertRaises(ValueError):
+                bad2 = bank0 + bank1 + b"\x00" + data[2 * 8192 + 1:]
+                verify_multibank(bank0, bank1, bad2, dbg, b1dbg, full_ov)
+            # Dispatcher JSR retargeted out of window ($C000 -> $C001).
+            with self.assertRaises(ValueError):
+                e = bank0[3 * 0x3F + 1] | (bank0[3 * 0x3F + 2] << 8)
+                raw = bytearray(bank0)
+                j = bytes(raw).index(bytes([0x20, 0x00, 0xC0]), e - 0xE000)
+                raw[j + 1] ^= 0x01
+                badb0 = bytes(raw)
+                verify_multibank(badb0, bank1,
+                                badb0 + bank1 + data[16384:],
+                                dbg, b1dbg, full_ov)
             # Bank1 reduced to padding.
             with self.assertRaises(ValueError):
                 verify_multibank(bank0, b"\xFF" * 8192,
                                 bank0 + b"\xFF" * 8192 + data[16384:],
                                 dbg, b1dbg, full_ov)
+            # Map declares the wrong bank.
+            with tempfile.TemporaryDirectory() as maptd:
+                import build_multibank_experimental as bmb
+                fakemap = Path(maptd) / "multibank_map.json"
+                m2 = json.loads((ROOT / "spec" / "multibank_map.json").read_text())
+                m2["slots"]["3F"]["bank"] = 2
+                fakemap.write_text(json.dumps(m2))
+                real_map = bmb.MAP_FILE
+                bmb.MAP_FILE = fakemap
+                try:
+                    with self.assertRaises(ValueError):
+                        verify_multibank(bank0, bank1, data, dbg, b1dbg, full_ov)
+                finally:
+                    bmb.MAP_FILE = real_map
 
 if __name__ == "__main__":
     unittest.main()

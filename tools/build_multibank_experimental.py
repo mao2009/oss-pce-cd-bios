@@ -67,6 +67,27 @@ def _dispatcher_spans(dbg) -> list[tuple[int, int]]:
     return sorted(found)
 
 
+def _bank1_spans(bank1_dbg) -> list[tuple[int, int]]:
+    """(address, size) of instructions assembled from slot_3F_bank1.o."""
+    mods = {m['id'] for m in bank1_dbg.get('mod', []) if Path(m['name']).name == 'slot_3F_bank1.o'}
+    files = {f['id'] for f in bank1_dbg.get('file', []) if f.get('mod') in mods}
+    segs = {s['id']: s for s in bank1_dbg.get('seg', [])}
+    spans = {s['id']: s for s in bank1_dbg.get('span', [])}
+    found = set()
+    for line in bank1_dbg.get('line', []):
+        if line.get('file') not in files:
+            continue
+        for sid in filter(None, line.get('span', '').split('+')):
+            span = spans[sid]
+            if 'type' in span:
+                continue
+            seg = segs[span['seg']]
+            if seg['name'] != 'CODE':
+                raise ValueError('bank1 body emits code outside CODE')
+            found.add((int(seg['start'], 0) + int(span['start']), int(span['size'])))
+    return sorted(found)
+
+
 def verify_multibank(bank0: bytes, bank1: bytes, data: bytes, dbg: dict,
                      bank1_dbg: dict, overridden_set: set[int], deadline=None) -> None:
     """Fail-closed structural verification for the $3F PoC only (not a generic linker).
@@ -126,6 +147,16 @@ def verify_multibank(bank0: bytes, bank1: bytes, data: bytes, dbg: dict,
         raise ValueError(f'bank1 body ${body if body is not None else -1} != $C000 window start')
     if bank1[0] == 0xFF:
         raise ValueError('bank1 entry is padding, not linked code')
+    # Bank1 instruction boundaries (full decode; T-consumers rejected).
+    for address, size in _bank1_spans(bank1_dbg):
+        if not (BANK1_WINDOW_START <= address < BANK1_WINDOW_END):
+            raise ValueError(f'bank1 code ${address:04X} outside $C000-$DFFF window')
+        raw = bytes(bank1[address - BANK1_WINDOW_START:address - BANK1_WINDOW_START + size])
+        length, mnemonic, _ = decode(raw, address, deadline=deadline)
+        if mnemonic == '.byte' or length != size:
+            raise ValueError(f'bank1 ${address:04X}: instruction boundary mismatch')
+        if mnemonic in ('tia', 'tdd', 'tii', 'tin', 'tai'):
+            raise ValueError(f'bank1 ${address:04X}: T-consuming {mnemonic} (T=1 out of contract)')
     # Banks 2..31 must remain all padding.
     for i in range(2, 32):
         seg = data[i * BANK_BYTES:(i + 1) * BANK_BYTES]
