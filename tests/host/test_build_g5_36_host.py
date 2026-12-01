@@ -96,9 +96,8 @@ class BuildSatclr36HostTests(unittest.TestCase):
             data = rom.read_bytes()
             self.assertEqual(len(data), 262144)
             self.assertNotIn("ex_satclr_entry", syms)
-            # Triple-diet re-pin (this merge of origin/main 8d57f95 + w14-g
-            # 43b731f; module evidence in merge commit message).
-            pinned = "78e689f4d65afaeb2611a859f0fd422a21e29cd4c4871d0da7ee7735e58da529"
+            # Quad-diet re-pin (this merge of ORIG_HEAD d15a67c + MERGE_HEAD 53fd920 [origin/main 61e6c50 + docs-only #976]: C+D shared (-39B slot_42/43 + -4B slot_44), plus H (-18B slot_3C/3D/3F, main-only) plus G (-4B slot_41/3E, branch-only). Rebuilt in the merged worktree with pinned cc65 71746c8 (deterministic; independent rebuild cross-checked). Module evidence (dev.map Modules list): slot_42.o 0x122 / slot_43.o 0xB8 + slot_44.o 0x80 + slot_3C.o 0x20 / slot_3D.o 0x25 / slot_3F.o 0x2A + slot_41.o 0x4D / slot_3E.o 0x32 / slot_4F.o 0x8A; OVERRIDES $E23D-$E7BC (0x580 = base 0x5C1 - 65). Byte-diff merged-vs-HEAD 1170 bytes in file 0xB8-0x7CE (H sites + link shift); merged-vs-MAIN 1118 bytes in file 0xBE-0x7C0 (G sites + link shift); BOOT/VECTORS/banks 1-31 identical. Pin matches neither parent.
+            pinned = "380114ee620756333e34be2860c6bc2e66a74b35891b02566b891f5a520e96fb"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline")
 
@@ -370,10 +369,10 @@ class BuildSatclr36HostTests(unittest.TestCase):
         self.assertEqual(len(names), 16)
         self.assertEqual(len(shas), 16)
         self.assertEqual(default_sha,
-                         # Triple-diet re-pin (this merge of origin/main 8d57f95 +
-                         # w14-g 43b731f; rebuilt in the merged worktree with
+                         # Quad-diet re-pin (this merge of ORIG_HEAD d15a67c +
+                         # MERGE_HEAD 53fd920; rebuilt in the merged worktree with
                          # pinned cc65 71746c8).
-                         "78e689f4d65afaeb2611a859f0fd422a21e29cd4c4871d0da7ee7735e58da529",
+                         "380114ee620756333e34be2860c6bc2e66a74b35891b02566b891f5a520e96fb",
                          "all-stub default differs from pinned baseline")
 
     def test_redirect_operand_change_one_byte_match(self):

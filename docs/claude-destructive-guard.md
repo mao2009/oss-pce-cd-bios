@@ -18,6 +18,7 @@
 - `rm`: 単一の通常ファイルで、リポジトリ内、かつ `.git` と `.claude` の外のものだけ許可。再帰（`-r`/`-R`/`-d`/`--recursive`）は常に拒否。ワイルドカード、未展開の `$VAR`、`~user`、シンボリックリンクも拒否
 - `git clean` のフラグに `f` を含むもの、`git reset --hard`/`--merge`、`git checkout -f`/`--`/`.`、`git restore`（`--staged` のみ除く）、`git switch -f`/`--discard-changes`、`git branch -D`/`-f`、`git stash clear`/`drop`、強制・削除の `git push`、`git worktree prune`
 - `git worktree remove`: **常に拒否**。`.claude/worktree-owners.json` に所有者が記録されていても許可しない。`--force` の有無、対象パス、Owner 承認の有無にかかわらず、このフック経由の削除は禁止（所有者登録は削除権限を意味しない）
+- ライフサイクル上の補足: `git worktree remove` の常時拒否は意図的であり、作業環境ライフサイクルの `RELEASED` はこのフック経由の自動削除では到達しない。所有者が承認済みシェルで手動実行する手順は `docs/parallel-ops-process-safety.md` の post-merge 節に従う。所有者登録は削除権限を意味しない（既存規則の再確認であり、緩和ではない）
 - `find -delete`、`find -exec` 内の拒否対象コマンド
 - `xargs`、`sudo`、`env`、`command`、`nohup`、`time`、`timeout`、`nice` などのラッパーを剥がして再判定
 - ラッパー自身の書き込みも検査する: GNU `time -o`（指定ファイルへ計測結果を書き込む）は形にかかわらず常に拒否。`flock` のロックファイルは、存在しなければ新規作成されるため、`.claude/` 内と `.git` 内に作る場合は拒否する（リポジトリ外のロックファイルは従来どおり許可。数値のみの場合は開いているファイル記述子で、何も作成しない）。`nohup` はカレントディレクトリが `.claude/` 内の場合、`nohup.out` への追記が起きるため拒否。`flock`・`nohup` の書き込み判定では、存在するカレントディレクトリの symlink を実体パスに解決し、`.claude/`・`.git` への symlink 経由の誤許可を防ぐ

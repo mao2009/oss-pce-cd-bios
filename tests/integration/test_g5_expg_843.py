@@ -77,17 +77,22 @@ CR_TAIL = bytes((
 
 # Full-ExpG image SHA256 pin (Issue #843 commonized build; any BOOT drift
 # changes this hash). Measured from the deterministic debug build.
-# Triple-diet re-pin (this merge of origin/main 8d57f95 + w14-g 43b731f:
-# w12-c -39B shared by both parents + slot_44 -4B (main) + w14-g -4B).
-# Rebuilt in the merged worktree with pinned cc65 71746c8 (twice
-# byte-identical). DEV-module evidence: slot_41.o 0x4D / slot_3E.o 0x32 /
-# slot_4F.o 0x8A (w14-g) + slot_42.o 0x122 / slot_43.o 0xB8 (w12-c) +
-# slot_44.o 0x80, OVERRIDES $E23D-$E7CE (0x592); APITABLE diffs are
-# JMP-operand bytes only; BOOT/VECTORS/padding identical. DEV-ROM byte-diff
-# vs origin/main: 1131 bytes confined to CPU $E0BE-$E7D2 (w14-g delta);
-# vs branch tip: 390 bytes confined to CPU $E0D0-$E7D2 (slot_44 delta);
-# no unexplained delta (see merge commit message).
-EXPG_IMAGE_SHA256 = "0b44c15ae8d67b529f8051a109450f80048a80f5574aae2117e73e305df83aa1"
+# Quad-diet re-pin (this merge of ORIG_HEAD d15a67c + MERGE_HEAD 53fd920
+# [origin/main 61e6c50 + docs-only #976]: DEV ROM OVERRIDES -65B total: C+D
+# shared (-39B slot_42/43 tail-share, -4B slot_44 fold) + H (-18B slot_3C/3D
+# fall-through -6B + slot_3F dead-A RMW -12B) + G (-4B slot_41 tail-share +
+# slot_3E INC): byte-diff evidence (merged vs each parent, pinned cc65
+# 71746c8, full 256 KiB ExpG image): vs HEAD d15a67c 1170 diff bytes in file
+# 0xB8-0x7CE (H sites + link shift); vs MAIN 53fd920 1118 diff bytes in file
+# 0xBE-0x7C0 (G sites + link shift); redirect windows, BOOT/VECTORS and the
+# remaining bytes bitwise identical. Rebuilt in the merged worktree with
+# pinned cc65 71746c8; independent rebuild cross-checked.
+# DEV-module evidence (dev.map Modules list): slot_42.o 0x122 == main,
+# slot_44.o 0x80 == main, slot_3C.o 0x20 / slot_3D.o 0x25 / slot_3F.o 0x2A
+# == H tip, slot_41.o 0x4D / slot_3E.o 0x32 / slot_4F.o 0x8A == G tip, all
+# other modules byte-identical across merged tree and both parents.
+# OVERRIDES start $E23D, end $E7BC, size 0x580 (1408, measured).
+EXPG_IMAGE_SHA256 = "25ac2f70a80024b73f6284c5736530022aa8ba2bdde5f9e99527afaf8c5ff9f8"
 
 # Payload CODE ($3000): seeds the $2502/$2503 shadow, snapshots the $20F3 /
 # $20F7 mirrors pre-chain, calls the 8 ExpG slots through the real table

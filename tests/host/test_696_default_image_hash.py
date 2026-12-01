@@ -17,24 +17,30 @@ Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
 - diet generation 2 (agent/w12-d-api-shrink): slot_44 trial-select fold
   (DEV ROM -4B; APITABLE entries for slots $45/$46/$4F, the 12B->8B trial
   site, and 4 link-shift fixups only) -> f0ba7648e60b92542a1ef4e18f12...
-- triple-diet pin (this merge of origin/main 8d57f95 + agent/w14-g-cd-scsi 43b731f):
-  both parents already share the w12-c diet (-39B slot_42/43 tail share);
-  origin/main adds the slot_44 trial-select fold (-4B, slot_44.o 0x80) while
-  this branch adds the w14-g diet (-4B: slot_41.o 0x4D shared-tail JMP to
-  mul16s_epilogue in slot_4F + slot_3E.o 0x32 INC $2500, slot_4F.o 0x8A
-  unchanged). The pin below matches neither parent. Merged-tree module
-  evidence (dev.map Segment/Modules lists, pinned cc65 71746c8): OVERRIDES
-  $E23D-$E7CE (0x592 = either parent's 0x596 minus the other parent's -4B),
-  slot_41.o 0x4D / slot_3E.o 0x32 / slot_4F.o 0x8A (w14-g) + slot_42.o 0x122 /
-  slot_43.o 0xB8 (w12-c) + slot_44.o 0x80 (slot_44 diet); APITABLE diffs are
-  JMP-operand bytes only (opcodes stable); BOOT/VECTORS/padding identical.
-  DEV-ROM byte-diff (merged tree vs each parent, pinned toolchain, debug):
-  vs origin/main 1131 differing bytes confined to file 0xBE-0x7D2
-  (CPU $E0BE-$E7D2: 10 API-table JMP operands + the w14-g diet sites and
-  their -4 link-shifted region); vs branch tip 390 differing bytes confined
-  to CPU $E0D0-$E7D2 (slot_44 trial-fold site + its -4 link shift); zero
-  bytes differ at/above $E800 or outside bank0 in either comparison.
-  No unexplained delta.
+- diet generation H (agent/w13-h-nonarith-diet): slot_3C/3D entry
+  fall-through (-6B) + slot_3F dead-A single-RMW rewrites (-12B), DEV ROM
+  OVERRIDES -18B -> 79c3a33c9b1ec188348717764fb25ccbd43b6246b73ff1e4bd59484897345e72
+  (byte-diff vs base: 1216 bytes, all in embedded bank0 file range
+  0xB8-0x7FD: 11 APITABLE lo-operand fixups + diet-site rewrites +
+  cumulative link shift; FALLBACK/BOOT/VECTORS and banks 1-31 identical).
+- diet generation C+D (origin/main #931/#933): slot_42/43 tail-share -39B +
+  slot_44 trial-select fold -4B -> 6dd24d1097e42c3005ca759555a2f05101ebd92add1062a79d2b447c4caaca2c
+  (byte-diff vs base: 681 bytes, diet region + link-shift fixups only).
+- diet generation G (agent/w14-g-cd-scsi): slot_41 shared-tail JMP to
+  mul16s_epilogue in slot_4F (-2B) + slot_3E INC $2500 (-2B), DEV ROM -4B.
+- quad-diet pin (this merge of ORIG_HEAD d15a67c + MERGE_HEAD 53fd920
+  [origin/main 61e6c50 + docs-only #976]): all four diets C+D+H+G present,
+  so the pin below matches neither parent (HEAD-side triple-diet 6fc2f452...
+  covers C+D+G only; MAIN-side combined a67deebe... covers C+D+H only).
+  Merged-tree module evidence (dev.map Modules list, pinned cc65 71746c8):
+  slot_42.o 0x122 / slot_43.o 0xB8 (C) + slot_44.o 0x80 (D) + slot_3C.o 0x20 /
+  slot_3D.o 0x25 / slot_3F.o 0x2A (H) + slot_41.o 0x4D / slot_3E.o 0x32 /
+  slot_4F.o 0x8A (G); OVERRIDES $E23D-$E7BC (0x580 = base 0x5C1 - 65).
+  Byte-diff merged-vs-each-parent (pinned toolchain, full 256 KiB default
+  image): vs HEAD d15a67c 1170 bytes confined to file 0xB8-0x7CE (H sites +
+  link shift); vs MAIN 53fd920 1118 bytes confined to file 0xBE-0x7C0 (G
+  sites + link shift); FALLBACK/BOOT/VECTORS and banks 1-31 identical,
+  nothing at/above $E800. No unexplained delta.
 - procedure: `make setup`, then `python3 tools/build_rom.py --mode debug`,
   then `build_ipl_loader_bios(original, out, sel=0x0109, mode="debug",
   variant="main", defines=())` with no extra defines (the default DEV build).
@@ -42,8 +48,8 @@ Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
   tests/integration/geargrafx_ipl_loader.py (no commercial media, no BIOS bytes).
 - pinned cc65 revision 71746c829e77f74c2b601a7d16821170c2610df3
   (tools/dependencies.json); the builder refuses any other toolchain.
-- observed value (triple diets, merged tree):
-  6fc2f4528a4fd80e4496c55e3f97da25f951c9919624b71bd01fdc71ea29c5b3
+- observed value (quad diets C+D+H+G, merged tree):
+  4b4973b10eda80446043d98e7c8fd1aaa4cc062726d2ca5602ae85ead4d8992d
   (rebuilt in the merged worktree with the pinned cc65 71746c8 toolchain,
   including fresh temporary directories; rebuilt twice byte-identical.
   Byte-diff vs each parent isolates exactly the other parent's diet delta
@@ -82,7 +88,7 @@ MODE = "debug"
 VARIANT = "main"
 
 EXPECTED_DEFAULT_SHA256 = (
-    "6fc2f4528a4fd80e4496c55e3f97da25f951c9919624b71bd01fdc71ea29c5b3"
+    "4b4973b10eda80446043d98e7c8fd1aaa4cc062726d2ca5602ae85ead4d8992d"
 )
 
 REBASELINE_HINT = (
