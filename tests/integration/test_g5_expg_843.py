@@ -96,7 +96,7 @@ CR_TAIL = bytes((
 # OVERRIDES start $E23D, end $E7B4, size 0x578 (1400B, measured).
 # Rebuilt in the merged worktree with pinned cc65 71746c8;
 # independent rebuild cross-checked against the test-reported actual.
-EXPG_IMAGE_SHA256 = "ad0e93fcd820134e9a9947957361ef83b9a049cea9d11408d5daf30b07edf7e1"
+EXPG_IMAGE_SHA256 = "13585f2e65641adb1cae5d765e034658166331de3e75bdf173d17dd06e7d2050"
 
 # Payload CODE ($3000): seeds the $2502/$2503 shadow, snapshots the $20F3 /
 # $20F7 mirrors pre-chain, calls the 8 ExpG slots through the real table
