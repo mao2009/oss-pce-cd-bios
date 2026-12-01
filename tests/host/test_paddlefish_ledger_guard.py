@@ -30,8 +30,12 @@ What this file pins:
 * spec/dev_implementations.json is structurally consistent: 81 rows total
   whose implemented/stub partition matches the src/overrides/slot_*.s set
   (no numeric count is pinned, so a legitimate 19th DEV addition is not
-  rejected for count reasons), release_eligible false, abi_verified 0,
-  owner-approved DEV_CALLABLE 0. Filesystem presence is informational only,
+  rejected for count reasons), release_eligible false, abi_verified 0.
+  summary() counts must match the ledger rows, so a legitimate
+  DEV_CALLABLE + owner approval is accepted (approvals are independent of
+  the genuine-ABI VERIFIED axis per tools/dev_implementations.py), while
+  unapproved DEV_CALLABLE, forged VERIFIED, and any release eligibility
+  stay refused. Filesystem presence is informational only,
   never an ABI or approval claim.
 * Negative tests: a forged "VERIFIED" string is rejected by the checker
   functions (adjudicate_claim, validate_contracts, dev.validate,
@@ -253,8 +257,11 @@ class DevLedgerCountsGuard(unittest.TestCase):
     implemented + stub == 81, that the src/overrides/slot_*.s set equals the
     ledger implemented set, and that the two sets are disjoint. Filesystem
     presence is informational only, not approval, not ABI verification, and
-    not compatibility: owner-approved DEV_CALLABLE stays 0 and abi_verified
-    stays 0.
+    not compatibility. Approvals are independent of the genuine-ABI VERIFIED
+    axis (R3-3, per tools/dev_implementations.py): summary() counts must
+    match the ledger rows, a legitimate DEV_CALLABLE + owner approval is
+    accepted, while unapproved DEV_CALLABLE, forged VERIFIED, and any
+    release eligibility stay refused; abi_verified stays 0.
 
     Informational observation (2026-12-01): 18 overrides present / 63 stubs,
     recorded here as a non-blocking log, never as an assertion.
@@ -304,13 +311,135 @@ class DevLedgerCountsGuard(unittest.TestCase):
         )
 
     def test_implemented_rows_are_not_approval_or_abi_claims(self):
+        """R3-3: summary-vs-ledger consistency; approvals independent of VERIFIED.
+
+        tools/dev_implementations.py treats DEV_CALLABLE + owner approval as
+        independent of the genuine-ABI VERIFIED axis, so this guard must not
+        pin dev_callable_approved == 0 / owner_approved == 0 unconditionally.
+        It verifies summary() matches the ledger rows, accepts a synthetic
+        legitimate DEV_CALLABLE + owner approval, and still refuses unapproved
+        DEV_CALLABLE, forged VERIFIED, and any release eligibility.
+        """
         ledger = dev.load_ledger(DEV_LEDGER_PATH)
         override_slots = set(build_rom.overrides(ROOT))
+        slots = build_rom.load_slots(SLOTS_PATH)
         summary = dev.summary(ledger, override_slots)
-        self.assertEqual(summary.get("dev_callable_approved"), 0)
-        self.assertEqual(summary.get("owner_approved"), 0)
+        # Summary-vs-ledger consistency: counts are derived, never hardcoded.
+        # No unconditional 0-pin on approvals (R3-3); only the genuine-ABI
+        # axis (abi_verified) and release eligibility stay pinned at 0/false.
+        manual_callable = sum(
+            1 for e in ledger["slots"] if e.get("state") == "DEV_CALLABLE"
+        )
+        manual_owner = sum(
+            1
+            for e in ledger["slots"]
+            if isinstance(e.get("approval"), dict)
+            and isinstance(e["approval"].get("approved_by"), str)
+            and e["approval"]["approved_by"].strip()
+            and isinstance(e["approval"].get("review_ref"), str)
+            and e["approval"]["review_ref"].strip()
+        )
+        manual_verified = sum(
+            1
+            for e in ledger["slots"]
+            if (e.get("abi_contract") or {}).get("status") == "VERIFIED"
+        )
+        self.assertEqual(summary.get("dev_callable_approved"), manual_callable)
+        self.assertEqual(summary.get("owner_approved"), manual_owner)
+        self.assertEqual(summary.get("abi_verified"), manual_verified)
         self.assertEqual(summary.get("abi_verified"), 0)
         self.assertIs(summary.get("release_eligible"), False)
+        self.assertIs(ledger.get("release_eligible"), False)
+        # Filesystem presence alone is not an approval or ABI claim: every
+        # implemented row that is not DEV_CALLABLE must lack owner approval.
+        implemented_ids = {
+            e.get("id")
+            for e in ledger["slots"]
+            if e.get("implementation") is not None
+        }
+        self.assertGreater(len(implemented_ids), 0)
+        for entry in ledger["slots"]:
+            if entry.get("id") in implemented_ids and entry.get("state") != "DEV_CALLABLE":
+                self.assertFalse(
+                    isinstance(entry.get("approval"), dict)
+                    and isinstance(entry["approval"].get("approved_by"), str)
+                    and entry["approval"]["approved_by"].strip()
+                    and isinstance(entry["approval"].get("review_ref"), str)
+                    and entry["approval"]["review_ref"].strip(),
+                    f"implemented slot {entry.get('id')} must not carry owner approval",
+                )
+        # Synthetic legitimate DEV_CALLABLE + owner approval is accepted
+        # (independent of VERIFIED). Pick an implemented row whose recorded
+        # host/real-core evidence files already exist, so only state+approval
+        # change; no ledger or src/overrides file is written.
+        evidences = next(
+            e["id"]
+            for e in ledger["slots"]
+            if e.get("implementation") is not None
+            and e.get("host_evidence")
+            and e.get("real_core_evidence")
+            and all(
+                (ROOT / path).is_file()
+                for path in list(e.get("host_evidence") or [])
+                + list(e.get("real_core_evidence") or [])
+            )
+        )
+        legit = copy.deepcopy(ledger)
+        next(e for e in legit["slots"] if e["id"] == evidences)["state"] = "DEV_CALLABLE"
+        next(e for e in legit["slots"] if e["id"] == evidences)["approval"] = {
+            "approved_by": "owner",
+            "review_ref": "issue-324",
+        }
+        self.assertEqual(
+            dev.validate(legit, slots, override_slots, ROOT),
+            [],
+            "legitimate DEV_CALLABLE + owner approval must be accepted",
+        )
+        legit_summary = dev.summary(legit, override_slots)
+        self.assertEqual(
+            legit_summary.get("dev_callable_approved"), manual_callable + 1
+        )
+        self.assertEqual(legit_summary.get("owner_approved"), manual_owner + 1)
+        self.assertEqual(legit_summary.get("abi_verified"), 0)
+        self.assertIs(legit_summary.get("release_eligible"), False)
+        # ... but the same row without approval is still refused.
+        unapproved = copy.deepcopy(ledger)
+        bad = next(e for e in unapproved["slots"] if e["id"] == evidences)
+        bad["state"] = "DEV_CALLABLE"
+        bad["approval"] = {"approved_by": None, "review_ref": None}
+        self.assertTrue(
+            any(
+                "approved_by" in problem
+                for problem in dev.validate(unapproved, slots, override_slots, ROOT)
+            ),
+            "unapproved DEV_CALLABLE must still be refused",
+        )
+        # ... forged VERIFIED on the legitimate row is still refused.
+        forged_verified = copy.deepcopy(legit)
+        next(e for e in forged_verified["slots"] if e["id"] == evidences)[
+            "abi_contract"
+        ] = {"status": "VERIFIED", "note": "forged promotion, must be refused"}
+        self.assertTrue(
+            any(
+                "VERIFIED" in problem
+                for problem in dev.validate(
+                    forged_verified, slots, override_slots, ROOT
+                )
+            ),
+            "forged VERIFIED must still be refused",
+        )
+        # ... and any release eligibility is still refused.
+        forged_release = copy.deepcopy(legit)
+        forged_release["release_eligible"] = True
+        self.assertTrue(
+            any(
+                "release_eligible" in problem
+                for problem in dev.validate(
+                    forged_release, slots, override_slots, ROOT
+                )
+            ),
+            "release_eligible true must still be refused",
+        )
 
     def test_committed_ledger_passes_dev_validate(self):
         ledger = dev.load_ledger(DEV_LEDGER_PATH)
