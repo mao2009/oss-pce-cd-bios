@@ -122,11 +122,13 @@ find_pc() {
 }
 case "$*" in
   *--path*)
+    if [ "${MOCK_PKG_FAIL_PATH:-0}" = "1" ]; then printf '%s\n' "${PREFIX}/lib/pkgconfig/sdl3.pc"; exit 1; fi
     if [ "${MOCK_PKG_EMPTY_PATH:-0}" = "1" ]; then exit 0; fi
     pc="$(find_pc)" || { echo "mock pkg-config: sdl3 not found" >&2; exit 1; }
     printf '%s\\n' "$pc"
     exit 0 ;;
   *--variable=libdir*)
+    if [ "${MOCK_PKG_FAIL_LIBDIR:-0}" = "1" ]; then printf '%s\n' "${PREFIX}/lib"; exit 1; fi
     if [ "${MOCK_PKG_EMPTY_LIBDIR:-0}" = "1" ]; then exit 0; fi
     pc="$(find_pc)" || { echo "mock pkg-config: sdl3 not found" >&2; exit 1; }
     libdir="$(grep '^libdir=' "$pc" | head -n 1 | cut -d= -f2-)"
@@ -146,6 +148,7 @@ case "$*" in
   *--exists*)
     if find_pc >/dev/null 2>&1; then exit 0; else exit 1; fi ;;
   *--modversion*)
+    if [ "${MOCK_PKG_FAIL_MODVERSION:-0}" = "1" ]; then printf '%s\n' "${SDL_VERSION:-3.2.28}"; exit 1; fi
     pc="$(find_pc)" || { echo "mock pkg-config: sdl3 not found" >&2; exit 1; }
     grep '^Version:' "$pc" | head -n 1 | awk '{print $2}'
     exit 0 ;;
@@ -797,6 +800,97 @@ class FetchDesktopDepsCase(unittest.TestCase):
             prefix,
             extra_env={"MOCK_PKG_EMPTY_PATH": "1",
                        "MOCK_PKG_EMPTY_LIBDIR": "1"})
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertIn("BLOCKED", proc.stderr)
+        self.assertFalse(Path(prefix, ".verified-sdl3").exists(),
+                         "unverifiable post-install must write no marker")
+
+    def test_r21_nonzero_path_reuse_blocked(self):
+        # R21-1: reuse path with valid marker + local pc but
+        # `pkg-config --path sdl3` printing a valid under-PREFIX path then
+        # exiting nonzero must BLOCK (no READY, no download).
+        prefix = str(self.work / "prefix-r21-fail-path-reuse")
+        Path(prefix).mkdir(parents=True)
+        _write_pc_file(prefix, CANONICAL_VERSION)
+        Path(prefix, ".verified-sdl3").write_text(
+            "version=%s\nrev=tarball:release-%s\n"
+            % (CANONICAL_VERSION, CANONICAL_VERSION))
+        proc, _before, _after = self._run(
+            prefix, extra_env={"MOCK_PKG_FAIL_PATH": "1"})
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertIn("BLOCKED", proc.stderr)
+        self.assertFalse(self._log_exists("curl.log"),
+                         "nonzero --path reuse must stop before any download")
+
+    def test_r21_nonzero_libdir_reuse_blocked(self):
+        # R21-1: reuse path with `pkg-config --variable=libdir sdl3`
+        # printing a valid under-PREFIX libdir then exiting nonzero must
+        # BLOCK (no READY, no download).
+        prefix = str(self.work / "prefix-r21-fail-libdir-reuse")
+        Path(prefix).mkdir(parents=True)
+        _write_pc_file(prefix, CANONICAL_VERSION)
+        Path(prefix, ".verified-sdl3").write_text(
+            "version=%s\nrev=tarball:release-%s\n"
+            % (CANONICAL_VERSION, CANONICAL_VERSION))
+        proc, _before, _after = self._run(
+            prefix, extra_env={"MOCK_PKG_FAIL_LIBDIR": "1"})
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertIn("BLOCKED", proc.stderr)
+        self.assertFalse(self._log_exists("curl.log"),
+                         "nonzero libdir reuse must stop before any download")
+
+    def test_r21_nonzero_modversion_reuse_blocked(self):
+        # R21-1: reuse path with `pkg-config --modversion sdl3` printing
+        # the requested version then exiting nonzero must BLOCK
+        # (no READY, no download).
+        prefix = str(self.work / "prefix-r21-fail-ver-reuse")
+        Path(prefix).mkdir(parents=True)
+        _write_pc_file(prefix, CANONICAL_VERSION)
+        Path(prefix, ".verified-sdl3").write_text(
+            "version=%s\nrev=tarball:release-%s\n"
+            % (CANONICAL_VERSION, CANONICAL_VERSION))
+        proc, _before, _after = self._run(
+            prefix, extra_env={"MOCK_PKG_FAIL_MODVERSION": "1"})
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertIn("BLOCKED", proc.stderr)
+        self.assertFalse(self._log_exists("curl.log"),
+                         "nonzero --modversion reuse must stop before any download")
+
+    def test_r21_nonzero_path_post_install_blocked_no_marker(self):
+        # R21-1: post-install path with a successful mock install but
+        # `pkg-config --path sdl3` exiting nonzero (valid stdout) must
+        # BLOCK (no READY, no marker).
+        prefix = str(self.work / "prefix-r21-fail-path-post")
+        proc, _before, _after = self._run(
+            prefix, extra_env={"MOCK_PKG_FAIL_PATH": "1"})
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertIn("BLOCKED", proc.stderr)
+        self.assertFalse(Path(prefix, ".verified-sdl3").exists(),
+                         "unverifiable post-install must write no marker")
+
+    def test_r21_nonzero_libdir_post_install_blocked_no_marker(self):
+        # R21-1: post-install path with `pkg-config --variable=libdir sdl3`
+        # exiting nonzero (valid stdout) must BLOCK (no READY, no marker).
+        prefix = str(self.work / "prefix-r21-fail-libdir-post")
+        proc, _before, _after = self._run(
+            prefix, extra_env={"MOCK_PKG_FAIL_LIBDIR": "1"})
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
+        self.assertIn("BLOCKED", proc.stderr)
+        self.assertFalse(Path(prefix, ".verified-sdl3").exists(),
+                         "unverifiable post-install must write no marker")
+
+    def test_r21_nonzero_modversion_post_install_blocked_no_marker(self):
+        # R21-1: post-install path with `pkg-config --modversion sdl3`
+        # exiting nonzero (valid stdout) must BLOCK (no READY, no marker).
+        prefix = str(self.work / "prefix-r21-fail-ver-post")
+        proc, _before, _after = self._run(
+            prefix, extra_env={"MOCK_PKG_FAIL_MODVERSION": "1"})
         self.assertNotEqual(proc.returncode, 0)
         self.assertNotIn("DESKTOP-DEPS-READY", proc.stdout)
         self.assertIn("BLOCKED", proc.stderr)

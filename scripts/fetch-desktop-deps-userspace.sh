@@ -152,7 +152,7 @@ if [ "$_CANON_PREFIX" != "/" ]; then _CANON_PREFIX="${_CANON_PREFIX%/}"; fi
 # BLOCKED (no READY, no marker write). Used BOTH on the reuse path and
 # after install on the build path (before marker write + READY).
 _r19_verify_resolved_sdl3() {
-    _R19_V_VER="$(pkg-config --modversion sdl3 2>/dev/null || true)"
+    _R19_V_VER="$(pkg-config --modversion sdl3 2>/dev/null)" || { echo "BLOCKED: SDL3 version query failed; refusing READY" >&2; return 1; }
     if [ -z "${_R19_V_VER:-}" ]; then
         echo "BLOCKED: SDL3 version query failed or empty; refusing READY" >&2
         return 1
@@ -161,8 +161,8 @@ _r19_verify_resolved_sdl3() {
         echo "BLOCKED: SDL3 version mismatch (pkg-config reports '$_R19_V_VER', requested '$SDL_VERSION'); refusing READY" >&2
         return 1
     fi
-    _R19_V_PC="$(pkg-config --path sdl3 2>/dev/null || true)"
-    _R19_V_LIBDIR="$(pkg-config --variable=libdir sdl3 2>/dev/null || true)"
+    _R19_V_PC="$(pkg-config --path sdl3 2>/dev/null)" || { echo "BLOCKED: cannot verify SDL3 under PREFIX $PREFIX (pkg-config --path sdl3 failed); refusing READY" >&2; return 1; }
+    _R19_V_LIBDIR="$(pkg-config --variable=libdir sdl3 2>/dev/null)" || { echo "BLOCKED: cannot verify SDL3 under PREFIX $PREFIX (pkg-config --variable=libdir sdl3 failed); refusing READY" >&2; return 1; }
     if [ -z "${_R19_V_PC:-}" ]; then
         echo "BLOCKED: cannot verify SDL3 under PREFIX $PREFIX (pkg-config --path sdl3 empty or failed); refusing READY" >&2
         return 1
