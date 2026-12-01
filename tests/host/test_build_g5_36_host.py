@@ -112,7 +112,19 @@ class BuildSatclr36HostTests(unittest.TestCase):
 # BIT/BVC site 0x676, rewrite, -8 shifted tail; tail run 0x73B-0x7BC
 # pure -8 shift); zero diffs at/above file 0x800 both ways
 # (FALLBACK/BOOT/VECTORS + banks 1-31 identical). No unexplained delta.
-            pinned = "76ff70b0f0b447398bee5c03bc918cbdb9705a4d30372f1203a549a12c38c647"
+# $2D re-pin (Issue #55, this branch): +2B SEI/RTS body (api_slot_2D $E296,
+# `78 60`); FALLBACK 63->62 stubs so api_unimplemented $E23B->$E236 and all
+# later overrides shift -5 (slots $1E/$21/$22/$23) or -3 ($2E-$4F);
+# OVERRIDES $E238-$E7B1 size 0x57A, $E800 floor intact (headroom 0x4F).
+# Byte-diff origin/main 00b497db vs branch (pinned cc65 71746c8, G5 stub
+# image): 1359 diff bytes in file 0x5B-0x7B4 = 19 APITABLE JMP retargets
+# (each matches its symbol delta) + 62 FALLBACK JMP retargets + 22
+# LDX-imm cascade steps from the removed $2D stub + link-shifted OVERRIDES
+# (14 bodies byte-identical; $41/$42/$45/$46 differ only by single -3
+# absolute-operand fixups); BOOT/VECTORS/banks 1-31 identical, ROM size
+# unchanged (262144). All seven stub-default builders converge to the same
+# image; cross-checked vs test-reported actuals.
+            pinned = "4b19e48aff5343b9db51fcbacaa7fb931d68b028b4e94d2ac641238a3f9ffa05"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline")
 
@@ -387,7 +399,11 @@ class BuildSatclr36HostTests(unittest.TestCase):
                          # combined-diet re-pin (this merge: C -39B + D
                          # -4B + G-sin -8B + H -18B + G-extra -4B;
                          # OVERRIDES 0x578/1400B end $E7B4; see pin above).
-                         "76ff70b0f0b447398bee5c03bc918cbdb9705a4d30372f1203a549a12c38c647",
+                         # $2D re-pin (Issue #55): OVERRIDES 0x57A end $E7B1
+                         # (FALLBACK 63->62, +2B slot_2D body); $E800 floor
+                         # intact (headroom 0x4F). Same 4b19e48a stub image
+                         # as the other builders; see $2D note at pin above.
+                         "4b19e48aff5343b9db51fcbacaa7fb931d68b028b4e94d2ac641238a3f9ffa05",
                          "all-stub default differs from pinned baseline")
 
     def test_redirect_operand_change_one_byte_match(self):
