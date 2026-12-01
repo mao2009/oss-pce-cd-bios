@@ -68,11 +68,11 @@ class BootPathDifferentialTest(unittest.TestCase):
         cls.public_syms = syms
         cls.public_path = rom
 
-    def test_normal_dev_has_18_overrides_including_21_23(self):
+    def test_normal_dev_has_19_overrides_including_21_23_2D(self):
         ov = overrides(ROOT)
-        self.assertEqual(len(ov), 19)
-        for slot in (0x21, 0x23):
-            self.assertIn(slot, ov, f"EX slot ${slot:02X} must be in normal DEV 18")
+        self.assertEqual(len(ov), 21)
+        for slot in (0x21, 0x23, 0x2D):
+            self.assertIn(slot, ov, f"EX slot ${slot:02X} must be in normal DEV 20")
 
     def test_public_loader_keeps_18_overrides(self):
         # PUBLIC loader reuses assemble_api_objects: $21/$23 table targets

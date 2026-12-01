@@ -764,16 +764,23 @@
       "candidate_name": "EX_IRQOFF",
       "state": "NOT_READY",
       "abi_contract": {
-        "status": "UNKNOWN",
-        "note": "reference System Card contract not verified; DEV-only project spec"
+        "status": "PROJECT_SPEC_ONLY",
+        "note": "reference System Card contract not verified; DEV-only project spec. project-own contract, Issue #55 (SEI mask-only: I := 1, all other P bits/A/X/Y/MPRs/SP preserved, no RAM or I/O side effects; no reference code used)"
       },
-      "implementation": null,
-      "host_evidence": [],
+      "implementation": {
+        "source": "src/overrides/slot_2D.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract, Issue #55 (SEI mask-only; no reference code used)"
+      },
+      "host_evidence": [
+        "tests/host/test_055_ex_irqoff_dev.py"
+      ],
       "real_core_evidence": [],
       "approval": {
         "approved_by": null,
         "review_ref": null
-      }
+      },
+      "note": "DEV ROM implemented and host-tested; NOT_READY until owner approval is recorded. Genuine ABI UNKNOWN/UNVERIFIED per docs/55-ex-irqoff-contract.md; no VDC/IDR/IRR/SR/handler claim."
     },
     {
       "id": 46,
@@ -1011,11 +1018,17 @@
       "candidate_name": "EX_SETDMA",
       "state": "NOT_READY",
       "abi_contract": {
-        "status": "UNKNOWN",
+        "status": "PROJECT_SPEC_ONLY",
         "note": "reference System Card contract not verified; DEV-only project spec"
       },
-      "implementation": null,
-      "host_evidence": [],
+      "implementation": {
+        "source": "src/overrides/slot_3B.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract in docs/69-ex-setdma-contract.md (Issue #69)"
+      },
+      "host_evidence": [
+        "tests/host/test_069_ex_setdma_dev.py"
+      ],
       "real_core_evidence": [],
       "approval": {
         "approved_by": null,
