@@ -71,6 +71,7 @@
       "src/overrides/slot_45.s",
       "src/overrides/slot_46.s",
       "src/overrides/slot_4F.s",
+      "src/overrides/slot_50.s",
       "src/reset_entry.s"
     ],
     "fixture": [
@@ -420,6 +421,11 @@
       "transfers": []
     },
     "src/overrides/slot_4F.s": {
+      "role": "api",
+      "tam": [],
+      "transfers": []
+    },
+    "src/overrides/slot_50.s": {
       "role": "api",
       "tam": [],
       "transfers": []

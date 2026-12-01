@@ -1,0 +1,69 @@
+# MA_DIV8U DEV contract (Issue #90, slot `$50`)
+
+DEV API candidate MA_DIV8U (slot `$50`, candidate entry `0xE0F0` = HYPOTHESIS) **project-own contract**.
+The reference System Card calling convention is **UNVERIFIED** (`spec/dev_implementations.json` slot 80
+`abi_contract.status` stays `UNKNOWN` until genuine verification; this file never asserts VERIFIED).
+This ROM stays DEV ONLY (`release_eligible: false`). No reference BIOS code is used, no reference JSR
+is executed (the reference-JSR gate stays closed).
+
+Implementation: `src/overrides/slot_50.s` (OVERRIDES segment, single file, no `src/math` link:
+the DEV ROM links only `src/overrides/slot_*.s` via `tools/build_rom.py` glob discovery).
+Algorithm is original 8-bit restoring division (8 iterations), unsigned.
+
+## Scope
+
+- Implements **MA_DIV8U only**: unsigned 8-bit dividend / unsigned 8-bit divisor.
+- **MA_CBASIS (radix conversion) is explicitly out of scope.** The candidate name
+  `MA_DIV8U / MA_CBASIS` records a literature conflict (see Issue #90): the two names collide
+  on slot `$50` across sources/generations. This PR does not reconcile the conflict and does
+  not implement any radix conversion. MA_CBASIS remains UNKNOWN / NOT_READY.
+- Genuine ABI (register placement, flag returns, MPR/stack expectations of the reference BIOS)
+  remains UNVERIFIED. The table below is the DEV ROM's own definition.
+
+## Inputs / outputs (register passing, mirrors `MA_MUL8U` slot `$3F` style)
+
+| Item | Definition (project-own, DEV only) |
+| --- | --- |
+| In | `A` = dividend (unsigned 8-bit, `0..255`); `X` = divisor (unsigned 8-bit, `0..255`). Every pair is valid |
+| Out | `A` = quotient (unsigned 8-bit); `X` = remainder (unsigned 8-bit). For a non-zero divisor `0 <= remainder < divisor` and `quotient * divisor + remainder == dividend` |
+| C | `1` on divide-by-zero, else `0` (project contract, mirrors slot `$43` `C=1` convention; not a reference claim) |
+| V | Always `0` (cleared via `CLV` on both paths) |
+| N, Z | Reflect the returned quotient (`N` = quotient bit 7, `Z` = quotient == 0) |
+| Y | Preserved (`PHY` / `PLY`) |
+| P (I, D, T) | Preserved from the caller: `PHP` saves the caller flags, `PLP` restores them, then only `N/Z/C/V` are re-applied (`LDA` sets `N/Z`, `CLC`/`SEC` sets `C`, `CLV` clears `V`; `I/D/T` are untouched after `PLP`). `D` is forced binary inside via `CLD`. `B` is not a stored flag (`PHP` pushes `B=1`, `PLP` drops it) |
+| Divide-by-zero | Quotient `$FF` (8-bit max, the 8-bit analogue of slot `$43` quotient `$FFFF`), remainder = dividend, `C=1`, `V=0`, `N/Z` from `$FF` (`N=1`, `Z=0`) |
+| Clobbered | `A`, `X` (the results); zero page `$F7` (quotient), `$F8` (divisor copy), `$F9` (remainder). No other RAM, no BSS, no I/O, no MPR access, `I` never changed |
+| Stack | `JSR` return (2 bytes) plus `PHP` + `PHY` (2 bytes). Balanced before `RTS`. Caller `S >= $04` so entry `S >= $02` (the real-core boundary, if later added, checks entry `S=$02`) |
+| Precondition | Caller `T=0` at entry. `T=1` is OUT OF CONTRACT (same discipline as slots `$42`/`$43`): the routine does not execute `CLT`, and `T=1` block-transfer behaviour on the pinned core / real hardware is UNKNOWN |
+| Reentrancy | **Not reentrant** (shared ZP `$F7-$F9`, same class as `src/math/ma_div16u.s`): do not call from an interrupt that may preempt another call |
+
+## Why this output placement
+
+`MA_MUL8U` (slot `$3F`) passes both 8-bit operands in `A`/`X` and returns the product in `A`/`X`.
+The 8-bit divide mirrors that register-only shape: no caller stack pushes are required
+(unlike the 16-bit divides slots `$42`/`$43`, whose 16-bit operands do not fit in `A`/`X`
+and whose divisor bytes are passed on the stack). The quotient goes in `A` (the primary
+result register, as in `MUL8U` low byte) and the remainder in `X`.
+
+## Edge cases (host oracle in `tests/host/test_090_ma_div8u_dev.py`)
+
+| dividend / divisor | quotient | remainder | C | note |
+| --- | --- | --- | --- | --- |
+| `0 / 1` | `$00` | `$00` | 0 | `Z=1` |
+| `255 / 1` | `$FF` | `$00` | 0 | max quotient, exact |
+| `255 / 255` | `$01` | `$00` | 0 | exact |
+| `255 / 2` | `$7F` | `$01` | 0 | max dividend, small divisor |
+| `0 / 0` | `$FF` | `$00` | 1 | div-by-zero, remainder = dividend |
+| `123 / 0` | `$FF` | `$7B` | 1 | div-by-zero, remainder = dividend |
+| `7 / 3` | `$02` | `$01` | 0 | `2*3+1 == 7`, `1 < 3` |
+
+The host test checks **all 65,536 pairs** (`0..255` x `0..255`) against the independent
+oracle `q, r = divmod(n, d)` (div-zero replaced by the project contract above).
+
+## What this does NOT prove
+
+- Not the reference `MA_DIV8U` ABI (registers, flags, and error behaviour unknown).
+- Not `MA_CBASIS` in any form.
+- Not real-core executed in this PR (host model only; a Geargrafx judge may be added later
+  under a separate issue without changing this contract).
+- `release_eligible` stays `false`; `docs/abi-contracts.md` and other shared ledgers are untouched.
