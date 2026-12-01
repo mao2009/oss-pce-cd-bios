@@ -15,12 +15,21 @@ Scope (2 candidate slots):
   destructive write unless the caller passes the explicit keyword
   ``allow_destructive=True`` (exact ``True`` only).
 
+A legitimate DEV addition for these slots is allowed: state ``NOT_READY``
+(stub or implemented-pending-approval) or ``DEV_CALLABLE`` with a matching
+``src/overrides/slot_XX.s`` implementation, existing evidence files, and
+owner approval, all enforced through ``tools/dev_implementations.py``
+consistency (ledger presence matches override presence). The reference-BIOS
+axis stays pinned (``UNKNOWN`` or ``PROJECT_SPEC_ONLY``, never ``VERIFIED``).
+
 What this file pins:
 
-* Ledger zero state: names/entries/mapping (HYPOTHESIS), UNKNOWN contracts,
-  NOT_READY stubs with null implementation, no override files, NOT_RUN
-  verification, zero VERIFIED rows, validators pass, forged VERIFIED refused.
-* Synthetic zero-test model (PROJECT-INVENTED, never a System Card claim):
+* Ledger zero-or-consistent-DEV state: names/entries/mapping (HYPOTHESIS),
+  UNKNOWN-or-PROJECT_SPEC_ONLY contracts, NOT_READY stubs or consistent DEV
+  rows with matching ledger/override presence plus existing evidence and
+  owner approval when DEV_CALLABLE, NOT_RUN verification, zero VERIFIED
+  rows, validators pass, forged VERIFIED refused.
+* HOST_MODEL synthetic zero-test model (PROJECT-INVENTED, never a System Card claim):
   ``MockBram = {entries, formatted, capacity, end}`` with 12-byte names,
   ``MOCK_ENTRY_OVERHEAD = 18`` mock-internal arithmetic, and strict
   fail-closed gates. READ is read-only. WRITE is refused without explicit
@@ -33,6 +42,7 @@ import copy
 import json
 import sys
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -54,8 +64,53 @@ SCOPED_IDS = (26, 27)
 SCOPED_NAMES = {26: "BM_READ", 27: "BM_WRITE"}
 EXPECTED_ENTRIES = {26: "0xE04E", 27: "0xE051"}
 
+# Scoped slots accept the committed zero state OR a legitimate consistent DEV
+# addition: NOT_READY stub, NOT_READY with implementation pending approval, or
+# DEV_CALLABLE with implementation + existing evidence files + owner approval.
+# The reference-BIOS axis stays pinned: UNKNOWN or PROJECT_SPEC_ONLY only,
+# never VERIFIED. Ledger/override consistency runs through dev.validate.
+ALLOWED_SCOPED_STATES = ("NOT_READY", "DEV_CALLABLE")
+ALLOWED_SCOPED_ABI = ("UNKNOWN", "PROJECT_SPEC_ONLY")
+
+
+def _assert_scoped_row_allows_zero_or_dev(testcase, entry, slot_id, override_slots):
+    """Zero stub or consistent DEV row; ledger presence matches override presence."""
+    testcase.assertEqual(entry.get("candidate_name"), SCOPED_NAMES[slot_id])
+    testcase.assertIn(entry.get("state"), ALLOWED_SCOPED_STATES)
+    testcase.assertIn(entry.get("abi_contract", {}).get("status"), ALLOWED_SCOPED_ABI)
+    implemented = slot_id in override_slots
+    testcase.assertEqual(entry.get("implementation") is not None, implemented,
+                         "ledger implementation presence must match override presence")
+    if entry.get("implementation") is not None:
+        expected = "src/overrides/slot_%02X.s" % slot_id
+        testcase.assertEqual(entry["implementation"].get("source"), expected)
+        testcase.assertTrue((ROOT / expected).is_file())
+        testcase.assertTrue(isinstance(entry["implementation"].get("license"), str)
+                            and entry["implementation"]["license"].strip())
+    if entry.get("state") == "DEV_CALLABLE":
+        approval = entry.get("approval") or {}
+        testcase.assertTrue(isinstance(approval.get("approved_by"), str)
+                            and approval["approved_by"].strip())
+        testcase.assertTrue(isinstance(approval.get("review_ref"), str)
+                            and approval["review_ref"].strip())
+        for kind in ("host_evidence", "real_core_evidence"):
+            paths = entry.get(kind) or []
+            testcase.assertTrue(paths, "DEV_CALLABLE needs %s" % kind)
+            for path in paths:
+                target = (ROOT / path).resolve()
+                testcase.assertTrue(target.is_relative_to(ROOT.resolve()) and target.is_file(),
+                                    "missing evidence file: %s" % path)
+    elif entry.get("implementation") is None:
+        # Bare zero stub: no approval, empty evidence.
+        testcase.assertIsNone((entry.get("approval") or {}).get("approved_by"))
+        testcase.assertIsNone((entry.get("approval") or {}).get("review_ref"))
+        testcase.assertEqual(entry.get("host_evidence"), [])
+        testcase.assertEqual(entry.get("real_core_evidence"), [])
+
 # ---------------------------------------------------------------------------
-# Synthetic zero-test model (PROJECT-INVENTED, host-only, no BIOS claim).
+# HOST_MODEL synthetic zero-test model (PROJECT-INVENTED, host-only, no BIOS
+# claim). Real-core BURAM validation stays a follow-up; this model never
+# reaches hardware, saves, or devices.
 # ---------------------------------------------------------------------------
 
 NAME_LEN = 12
@@ -202,7 +257,7 @@ def make_image(entries=(), formatted=True, capacity=MOCK_DEFAULT_CAPACITY):
 
 
 def mock_read(image, name):
-    """Synthetic READ: (verdict, data-or-None, reason). Never mutates input."""
+    """HOST_MODEL synthetic READ (PROJECT-INVENTED): (verdict, data-or-None, reason). Never mutates input."""
     if not _is_snapshotable(image):
         return CORRUPTED, None, "unsnapshotable image"
     snap = _snapshot(image)
@@ -221,7 +276,7 @@ def mock_read(image, name):
 
 
 def mock_write(image, name, data, *, allow_destructive=False):
-    """Synthetic WRITE: (verdict, image-or-snapshot, reason).
+    """HOST_MODEL synthetic WRITE (PROJECT-INVENTED): (verdict, image-or-snapshot, reason).
 
     Refusal order: destructive permission -> structure -> audit ->
     unformatted BLOCKED -> name -> data type -> capacity. On failure the
@@ -281,7 +336,7 @@ def _good_name(seed=0x41):
 
 
 class ScopedLedgerPinTest(unittest.TestCase):
-    """The 2 scoped rows pin BM_READ/BM_WRITE stubs with exact names/entries."""
+    """The 2 scoped rows pin BM_READ/BM_WRITE zero-or-consistent-DEV rows."""
 
     def test_scoped_names_match_api_slots_inventory(self):
         slots = {s["id"]: s["candidate_name"] for s in _load_json(SLOTS_PATH)["slots"]}
@@ -302,33 +357,35 @@ class ScopedLedgerPinTest(unittest.TestCase):
                 self.assertEqual(int(EXPECTED_ENTRIES[slot_id], 16), 0xE000 + 3 * slot_id)
                 self.assertRegex(EXPECTED_ENTRIES[slot_id], r"^0xE0[0-9A-F]{2}$")
 
-    def test_dev_rows_are_not_ready_stubs_without_approval(self):
+    def test_dev_rows_are_zero_or_consistent_dev(self):
+        ledger = dev.load_ledger(DEV_LEDGER_PATH)
+        slots = build_rom.load_slots(SLOTS_PATH)
+        override_slots = set(build_rom.overrides(ROOT))
+        self.assertEqual(dev.validate(ledger, slots, override_slots, ROOT), [])
+        by_id = {e["id"]: e for e in ledger["slots"]}
+        for slot_id in SCOPED_IDS:
+            with self.subTest(slot=hex(slot_id)):
+                _assert_scoped_row_allows_zero_or_dev(self, by_id[slot_id], slot_id, override_slots)
+
+    def test_abi_status_is_unknown_or_project_spec_only(self):
         ledger = dev.load_ledger(DEV_LEDGER_PATH)
         by_id = {e["id"]: e for e in ledger["slots"]}
+        for slot_id in SCOPED_IDS:
+            with self.subTest(slot=hex(slot_id)):
+                self.assertIn(by_id[slot_id]["abi_contract"]["status"], ALLOWED_SCOPED_ABI)
+
+    def test_override_filesystem_matches_ledger(self):
+        ledger = dev.load_ledger(DEV_LEDGER_PATH)
+        by_id = {e["id"]: e for e in ledger["slots"]}
+        override_slots = set(build_rom.overrides(ROOT))
         for slot_id in SCOPED_IDS:
             with self.subTest(slot=hex(slot_id)):
                 entry = by_id[slot_id]
-                self.assertEqual(entry.get("candidate_name"), SCOPED_NAMES[slot_id])
-                self.assertEqual(entry.get("state"), "NOT_READY")
-                self.assertIsNone(entry.get("implementation"))
-                self.assertIsNone(entry.get("approval", {}).get("approved_by"))
-                self.assertIsNone(entry.get("approval", {}).get("review_ref"))
-                self.assertEqual(entry.get("host_evidence"), [])
-                self.assertEqual(entry.get("real_core_evidence"), [])
-
-    def test_abi_status_is_unknown_for_both_stubs(self):
-        ledger = dev.load_ledger(DEV_LEDGER_PATH)
-        by_id = {e["id"]: e for e in ledger["slots"]}
-        for slot_id in SCOPED_IDS:
-            with self.subTest(slot=hex(slot_id)):
-                self.assertEqual(by_id[slot_id]["abi_contract"]["status"], "UNKNOWN")
-
-    def test_override_filesystem_has_no_buram_slot_files(self):
-        for slot_id in SCOPED_IDS:
-            with self.subTest(slot=hex(slot_id)):
-                self.assertFalse((ROOT / "src" / "overrides" / ("slot_%02X.s" % slot_id)).is_file())
-        self.assertNotIn(26, set(build_rom.overrides(ROOT)))
-        self.assertNotIn(27, set(build_rom.overrides(ROOT)))
+                self.assertEqual(slot_id in override_slots, entry.get("implementation") is not None)
+                if slot_id in override_slots:
+                    expected = "src/overrides/slot_%02X.s" % slot_id
+                    self.assertEqual(entry["implementation"].get("source"), expected)
+                    self.assertTrue((ROOT / expected).is_file())
 
 
 class NoVerifiedPromotionTest(unittest.TestCase):
@@ -342,12 +399,19 @@ class NoVerifiedPromotionTest(unittest.TestCase):
 
     def test_dev_summary_counts_zero_verified_and_no_release(self):
         ledger = dev.load_ledger(DEV_LEDGER_PATH)
-        summary = dev.summary(ledger, set(build_rom.overrides(ROOT)))
+        override_slots = set(build_rom.overrides(ROOT))
+        summary = dev.summary(ledger, override_slots)
         self.assertEqual(summary.get("abi_verified"), 0)
-        self.assertEqual(summary.get("dev_callable_approved"), 0)
-        self.assertEqual(summary.get("owner_approved"), 0)
         self.assertIs(summary.get("release_eligible"), False)
         self.assertIs(ledger.get("release_eligible"), False)
+        by_id = {e["id"]: e for e in ledger["slots"]}
+        for slot_id in SCOPED_IDS:
+            with self.subTest(slot=hex(slot_id)):
+                self.assertNotEqual(by_id[slot_id].get("abi_contract", {}).get("status"), "VERIFIED")
+        # Approval counts are derived, never pinned to zero: a legitimate DEV
+        # addition may raise them while abi_verified stays 0.
+        self.assertEqual(summary.get("dev_callable_approved"),
+                         sum(1 for e in ledger["slots"] if e.get("state") == "DEV_CALLABLE"))
 
     def test_scoped_api_contracts_verification_stays_not_run(self):
         apis = {a["slot"]: a for a in _load_json(CONTRACTS_PATH)["apis"]}
@@ -629,6 +693,93 @@ class UnformattedBlockedTest(unittest.TestCase):
         self.assertEqual(result, _empty_image())
 
 
+class ScopedDevAdditionConsistencyTest(unittest.TestCase):
+    """$1A DEV-addition mutants: consistent addition accepted, the rest refused.
+
+    Consistent means ledger presence matches override presence with an existing
+    ``src/overrides/slot_1A.s`` source, a license, existing evidence files,
+    and owner approval; abi stays PROJECT_SPEC_ONLY (never VERIFIED). The
+    HOST_MODEL gates are never weakened by ledger state: destructive writes
+    still need allow_destructive=True exactly.
+    """
+
+    def _slots(self):
+        return build_rom.load_slots(SLOTS_PATH)
+
+    def _real_overrides(self):
+        return set(build_rom.overrides(ROOT))
+
+    def _consistent_dev_mutant(self):
+        ledger = dev.load_ledger(DEV_LEDGER_PATH)
+        target = next(e for e in ledger["slots"] if e["id"] == 26)
+        target["state"] = "DEV_CALLABLE"
+        target["abi_contract"] = {"status": "PROJECT_SPEC_ONLY",
+                                  "note": "DEV-only project spec; reference contract not verified"}
+        target["implementation"] = {"source": "src/overrides/slot_1A.s",
+                                    "license": "MIT (repository LICENSE)"}
+        target["host_evidence"] = ["tests/host/test_paddlefish_buram_zero.py"]
+        target["real_core_evidence"] = ["tests/host/test_paddlefish_buram_zero.py"]
+        target["approval"] = {"approved_by": "owner", "review_ref": "issue-324"}
+        return ledger
+
+    def _validate_with_dev_file(self, ledger, override_slots):
+        real_is_file = Path.is_file
+
+        def _fake_is_file(self):
+            if self.name == "slot_1A.s" and "overrides" in str(self):
+                return True
+            return real_is_file(self)
+
+        with unittest.mock.patch.object(Path, "is_file", _fake_is_file):
+            return dev.validate(ledger, self._slots(), override_slots, ROOT)
+
+    def test_consistent_dev_addition_is_accepted(self):
+        ledger = self._consistent_dev_mutant()
+        problems = self._validate_with_dev_file(ledger, self._real_overrides() | {26})
+        self.assertEqual(problems, [])
+
+    def test_confused_override_without_ledger_is_rejected(self):
+        ledger = dev.load_ledger(DEV_LEDGER_PATH)
+        problems = self._validate_with_dev_file(ledger, self._real_overrides() | {26})
+        self.assertTrue(any("lacks an implementation" in p for p in problems), problems)
+
+    def test_confused_ledger_without_override_is_rejected(self):
+        ledger = self._consistent_dev_mutant()
+        problems = self._validate_with_dev_file(ledger, self._real_overrides())
+        self.assertTrue(any("claims an implementation" in p for p in problems), problems)
+
+    def test_unapproved_dev_callable_is_rejected(self):
+        ledger = self._consistent_dev_mutant()
+        target = next(e for e in ledger["slots"] if e["id"] == 26)
+        target["approval"] = {"approved_by": None, "review_ref": None}
+        problems = self._validate_with_dev_file(ledger, self._real_overrides() | {26})
+        self.assertTrue(any("approved_by" in p for p in problems), problems)
+
+    def test_dev_callable_without_evidence_is_rejected(self):
+        ledger = self._consistent_dev_mutant()
+        target = next(e for e in ledger["slots"] if e["id"] == 26)
+        target["host_evidence"] = []
+        target["real_core_evidence"] = []
+        problems = self._validate_with_dev_file(ledger, self._real_overrides() | {26})
+        self.assertTrue(any("needs host_evidence" in p or "needs real_core_evidence" in p
+                            for p in problems), problems)
+
+    def test_forged_verified_with_evidence_is_rejected(self):
+        ledger = self._consistent_dev_mutant()
+        target = next(e for e in ledger["slots"] if e["id"] == 26)
+        target["abi_contract"] = {"status": "VERIFIED", "note": "forged promotion"}
+        problems = self._validate_with_dev_file(ledger, self._real_overrides() | {26})
+        self.assertTrue(any("VERIFIED" in p for p in problems), problems)
+
+    def test_ledger_dev_state_never_weakens_host_model_gates(self):
+        image = make_image(entries=[(_good_name(), b"kept")])
+        before = copy.deepcopy(image)
+        verdict, result, _ = mock_write(image, _good_name(), b"overwrite")
+        self.assertEqual(verdict, REFUSED_UNCONFIRMED)
+        self.assertEqual(result, before)
+        self.assertEqual(image, before)
+
+
 class ZeroTestHygieneTest(unittest.TestCase):
     """The zero-test itself stays host-only: no ROM/emulator/build/merge."""
 
@@ -654,12 +805,14 @@ class ZeroTestHygieneTest(unittest.TestCase):
                 self.assertNotRegex(line, r"^import o" + "s\b")
 
     def test_ledger_pins_cover_both_slots_without_promotion(self):
+        override_slots = set(build_rom.overrides(ROOT))
         for slot_id in SCOPED_IDS:
             entry = _dev_entry(slot_id)
             with self.subTest(slot=hex(slot_id)):
                 self.assertEqual(entry["candidate_name"], SCOPED_NAMES[slot_id])
-                self.assertIsNone(entry.get("implementation"))
-                self.assertEqual(entry["abi_contract"]["status"], "UNKNOWN")
+                self.assertIn(entry.get("state"), ALLOWED_SCOPED_STATES)
+                self.assertIn(entry.get("abi_contract", {}).get("status"), ALLOWED_SCOPED_ABI)
+                self.assertEqual(entry.get("implementation") is not None, slot_id in override_slots)
 
 
 if __name__ == "__main__":
