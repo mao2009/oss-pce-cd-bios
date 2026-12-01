@@ -77,11 +77,11 @@ class Test1021MultibankPoc(unittest.TestCase):
 
     def test_dispatcher_stack_precondition_documented(self):
         src = (ROOT / "src" / "trampoline" / "multibank_dispatcher.s").read_text(encoding="utf-8")
-        self.assertIn("S >= $0C", src)
+        self.assertIn("S >= $0B", src)
         doc = (ROOT / "docs" / "1021-multibank-poc.md").read_text(encoding="utf-8")
-        self.assertIn("S >= $0C", doc)
+        self.assertIn("S >= $0B", doc)
         bank1 = (ROOT / "src" / "bank1" / "slot_3F_bank1.s").read_text(encoding="utf-8")
-        self.assertIn("S >= $0C", bank1)
+        self.assertIn("S >= $0B", bank1)
 
     def test_20fe_before_after_equal_contract(self):
         # Static contract: dispatcher never references $20FE, so its value is

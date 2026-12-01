@@ -5,14 +5,15 @@ Default DEV ROM unchanged. release_eligible=false. API entry $E0BD unchanged.
 
 ## Stack precondition
 
-Dispatcher entry requires `S >= $0C` (experimental-only). The dispatcher
-performs 5 stack saves (`php`/`pha`/`phx`/`phy`/`pha` for P/A/X/Y/MPR6) plus
-the `jsr $C000` return address (2 bytes) before the bank1 body runs, and the
+Dispatcher entry requires `S >= $0B` (experimental-only). The dispatcher
+performs 4 stack saves (`php`/`pha`/`phx`/`pha` for P/A/X/MPR6; Y passes
+through untouched) plus one balanced transient push and the `jsr $C000`
+return address (2 bytes) before the bank1 body runs, and the
 body itself requires `S >= $05` at its own entry. Hence body entry
-S = dispatcher entry - 7, so dispatcher entries with `S = $05..$0B` would wrap
+S = dispatcher entry - 6, so dispatcher entries with `S = $05..$0A` would wrap
 and are unsupported in this profile. The normal single-bank DEV ROM keeps its
 own `S >= $05` contract (body linked directly, no dispatcher overhead); the
-`$0C` requirement applies only to `multibank-experimental` calls through
+`$0B` requirement applies only to `multibank-experimental` calls through
 `$E0BD` and must be met before any dispatcher-based call is promoted.
 
 ## MPR6 / register preservation (stack-only)

@@ -1,12 +1,12 @@
 ; Bank0 trampoline: far-call dispatcher for slot $3F (Issue #1021 multibank PoC).
 ; MPR7 stays bank0. MPR6 temporarily switched to bank1 ($C000-$DFFF).
-; Experimental-only precondition: S >= $0C at dispatcher entry. The dispatcher
-; performs 4 stack saves (P/A/X/MPR6) plus one transient push and the JSR
-; before the bank1 body runs, and the body itself requires S >= $05 at its own
-; entry (5 pushes, indexed $21xx,X without wrap). Hence dispatcher entry needs
-; S >= $0C (body entry S = dispatcher entry - 7). The normal single-bank DEV ROM
+; Experimental-only precondition: S >= $0B at dispatcher entry. The dispatcher
+; performs 4 stack saves (P/A/X/MPR6) plus one balanced transient push and the
+; JSR (6 bytes total) before the bank1 body runs, and the body itself requires
+; S >= $05 at its own entry (5 pushes, indexed $21xx,X without wrap). Hence
+; dispatcher entry needs S >= $0B (body entry S = dispatcher entry - 6). The normal single-bank DEV ROM
 ; (src/overrides/slot_3F.s linked directly) keeps its own S >= $05 contract;
-; this $0C requirement applies only to the multibank-experimental profile and
+; this $0B requirement applies only to the multibank-experimental profile and
 ; must be satisfied before promoting any dispatcher-based call to normal DEV.
 ; Results are saved on the stack before the MPR6 restore (TAM needs A), then
 ; reloaded. The three leftover save slots (MPR6/Xmult/Amult) are DROPPED with

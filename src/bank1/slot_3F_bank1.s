@@ -1,7 +1,7 @@
 ; MA_MUL8U bank1 body (slot $3F) for multibank experimental PoC (Issue #1021).
-; Dispatcher-entry precondition: S >= $0C at the Bank0 dispatcher entry.
-; The dispatcher performs 5 stack saves + JSR (7 bytes) before this body runs,
-; and this body requires S >= $05 at its own entry; hence S >= $0C overall.
+; Dispatcher-entry precondition: S >= $0B at the Bank0 dispatcher entry.
+; The dispatcher performs 4 stack saves + JSR (6 bytes) before this body runs,
+; and this body requires S >= $05 at its own entry; hence S >= $0B overall.
 ; The normal single-bank DEV ROM keeps S >= $05. MPR6 is managed by the
 ; trampoline (MPR6=bank1 on entry here, restored after); MPR7 stays bank0.
 ; Y is preserved by this body, which the dispatcher relies on only for the

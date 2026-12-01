@@ -140,10 +140,10 @@ def main():
                                           "expected_a": lo, "expected_x": hi})
             run_case(probe, data, folder, cue, reset, "mb-y00", 0x12, 0x34, y=0x00)
             evidence["cases"].append({"a": 0x12, "x": 0x34, "y": 0x00, "sp": 0xFF})
-            for sp in (0x0E, 0x80):
-                # $0E is the minimum caller SP: dispatcher entry S = $0C, body
+            for sp in (0x0D, 0x80):
+                # $0D is the minimum caller SP: dispatcher entry S = $0B, body
                 # entry S = $05 (exact contract floor). $0C caller SP would give
-                # dispatcher entry $0A < $0C and is out of contract by design.
+                # dispatcher entry $0A < $0B and is out of contract by design.
                 run_case(probe, data, folder, cue, reset, f"mbsp-{sp:02x}", 0x25, 0x5B, sp=sp)
                 evidence["cases"].append({"a": 0x25, "x": 0x5B, "y": Y_PRESET, "sp": sp})
     except Mismatch as e:
