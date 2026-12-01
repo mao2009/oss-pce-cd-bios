@@ -43,31 +43,86 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+# Sector sizes (raw bytes per frame) for the CUE modes understood here.  This
+# mirrors tools/cue_analysis.MODES but only the frame size is needed to derive
+# the mountable layout; content validation (sync/MSF) is deliberately NOT
+# performed, so media identity stays measurable for any structurally valid CUE.
+_SECTOR_BYTES = {
+    "MODE1/2048": 2048,
+    "MODE1/2352": 2352,
+    "MODE2/2336": 2336,
+    "MODE2/2352": 2352,
+    "AUDIO": 2352,
+}
+
+
 def media_identity(cue_path: Path) -> dict:
     """Return the deterministic content identity for the exact mountable CUE/BIN set.
 
-    FILE order and spelling are part of the identity.  `analyze` supplies the
-    parsed MODE1/2352/index layout and also rejects malformed referenced media.
-    This validates host inputs only; it is not a guest cryptographic proof.
+    FILE order and spelling are part of the identity.  Layout is derived from
+    the parsed CUE sheet and BIN sizes only (no BIN content is read or
+    validated), so identity remains measurable for any structurally valid
+    mountable CUE.  This validates host inputs only; it is not a guest
+    cryptographic proof.
     """
     cue_path = Path(cue_path)
     try:
-        report = analyze(cue_path)
-        files = parse_cue(cue_path)["files"]
+        sheet = parse_cue(cue_path)
+        files = sheet["files"]
         references = []
-        for entry in files:
-            relative = entry["name"]
-            path = cue_path.parent / relative
+        layout = []
+        disc_cursor = 0
+        for file in files:
+            if not file["tracks"]:
+                raise SelectionError(f"FILE {file.get('name')!r} has no tracks")
+            # Sector size must be consistent within one FILE.
+            sizes = {_SECTOR_BYTES.get(t["mode"]) for t in file["tracks"]}
+            if len(sizes) != 1 or None in sizes:
+                raise SelectionError(f"FILE {file['name']!r} mixes or has unknown sector sizes")
+            sector_bytes = sizes.pop()
+            relative_file = file["name"]
+            path = cue_path.parent / relative_file
             if not path.is_file() or path.is_symlink():
-                raise SelectionError(f"referenced BIN is not a regular file: {relative}")
-            references.append({"path": relative, "bytes": path.stat().st_size, "sha256": _sha256(path)})
+                raise SelectionError(f"referenced BIN is not a regular file: {relative_file}")
+            if path.stat().st_size % sector_bytes:
+                raise SelectionError(f"{relative_file}: size is not a multiple of {sector_bytes}")
+            file_frames = path.stat().st_size // sector_bytes
+            references.append({"path": relative_file, "bytes": path.stat().st_size,
+                               "sha256": _sha256(path)})
+            # Validate INDEX ordering per FILE (same contract as cue_analysis).
+            for track in file["tracks"]:
+                if 1 not in track["index"]:
+                    raise SelectionError(f"track {track['number']}: INDEX 01 is required")
+                if 0 in track["index"] and track["index"][0] > track["index"][1]:
+                    raise SelectionError(f"track {track['number']}: INDEX 00 is after INDEX 01")
+                if "pregap" in track and 0 in track["index"]:
+                    raise SelectionError(f"track {track['number']}: PREGAP and INDEX 00 both given")
+            starts = [min(t["index"].values()) for t in file["tracks"]]
+            if starts != sorted(starts):
+                raise SelectionError(f"{relative_file}: INDEX offsets are not increasing")
+            if not starts or starts[0] != 0:
+                raise SelectionError(f"{relative_file}: BIN frames before the first track are not mapped")
+            for position, track in enumerate(file["tracks"]):
+                bin_start_frame = starts[position]
+                index01_frame = track["index"][1]
+                bin_pregap = index01_frame - bin_start_frame
+                pregap_frames = bin_pregap + track.get("pregap", 0)
+                bin_end_frame = starts[position + 1] if position + 1 < len(starts) else file_frames
+                user_data_frames = bin_end_frame - index01_frame
+                if user_data_frames <= 0:
+                    raise SelectionError(f"{relative_file}: track {track['number']} has non-positive user data length")
+                pregap_lba = disc_cursor
+                start_lba = pregap_lba + pregap_frames
+                layout.append({"number": track["number"], "mode": track["mode"], "file": relative_file,
+                               "index": {str(k): v for k, v in sorted(track["index"].items())},
+                               "index01_frame": index01_frame, "pregap_start_lba": pregap_lba,
+                               "start_lba": start_lba, "length_frames": user_data_frames,
+                               "sector_bytes": sector_bytes})
+                disc_cursor = start_lba + user_data_frames
     except (OSError, ValueError) as error:
         if isinstance(error, SelectionError):
             raise
         raise SelectionError(f"cannot identify mounted media: {error}") from error
-    layout = [{key: track[key] for key in ("number", "mode", "file", "index", "index01_frame",
-                                            "pregap_start_lba", "start_lba", "length_frames", "sector_bytes")}
-              for track in report["tracks"]]
     return {"cue": cue_path.name, "cue_sha256": _sha256(cue_path), "files": references, "layout": layout}
 
 
