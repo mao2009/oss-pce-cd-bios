@@ -27,7 +27,7 @@ Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
   slot_42.o 0x122 / slot_43.o 0xB8 (C) + slot_44.o 0x80 (D) +
   slot_3C.o 0x20 / slot_3D.o 0x25 / slot_3F.o 0x2A (H) +
   slot_45.o 0xB5 (G-sin) + slot_41.o 0x4D / slot_3E.o 0x32 /
-  slot_4F.o 0x8A (G-extra); OVERRIDES start $E23D end $E7B4 size 0x578
+  slot_4F.o 0x8A (G-extra); pre-#90 OVERRIDES start $E23D end $E7B4 size 0x578
   (1400B = base 0x5C1 - 73), $E800 floor intact (headroom 0x4B);
   MA_COS (slot $46) still a 9-byte CLC/ADC/JMP tail-call into
   api_slot_45 (operand-only move).
@@ -50,8 +50,28 @@ Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
   0x678-0x7BC; tail run 0x73B-0x7BC is a pure -8 shift). Zero diff
   bytes at/above file 0x800 in both comparisons (FALLBACK/BOOT/VECTORS
   and banks 1-31 bitwise identical). No unexplained delta (STOP rule
-  satisfied).
-- observed value (merged tree): 0e4c63c1bf03bc3599420782659ad79c04f96882bc287403a90ddf934eda811f
+  satisfied for that generation).
+- Issue #90 generation (agent/90-div8u-dev): slot_50 MA_DIV8U project-own
+  body (+69B: OVERRIDES module Offs 0x578 Size 0x45, CPU $E7B0; PHP/CLD/PHY
+  prologue, RTS-terminated) replaces the slot $50 5-byte fallback stub
+  (LDX #$50; JMP unimplemented), so FALLBACK 0x13D->0x138 and every later
+  body shifts -5 (JMP operands track exactly -5, high bytes unchanged).
+  New-tree module evidence (dev.map Modules list, pinned cc65 71746c8):
+  all 18 pre-existing OVERRIDES (Offs, Size) pairs identical to the pre-#90
+  map; one appended module Offs 0x578 Size 0x45; APITABLE/BOOT/VECTORS sizes
+  unchanged; OVERRIDES start $E238 end $E7F4 size 0x5BD (1469B = 1400 + 69),
+  $E800 floor intact (headroom 0x0C = 12B).
+- byte-diff evidence for the #90 re-baseline (DEV ROM = loader-image diff;
+  pinned toolchain, file offsets, ref base build from 00b497db in /tmp):
+  1493 diff bytes, all within file 0x5B-0x7F4 (table + OVERRIDES only):
+  (a) APITABLE $50 entry $F0-$F2: JMP $E236 -> JMP $E7B0 (2 bytes);
+  (b) 5-byte deletion of the slot $50 fallback stub A2 50 4C 3B E2;
+  (c) 79 JMP-operand bytes tracking exactly -5 (high bytes E2-E7 unchanged);
+  (d) 69-byte slot_50 body at file $7B0-$7F4 (08 D8 5A ... 60).
+  Zero diff bytes below file 0x5B (reset/boot/table start) and at/above file
+  0x7F5 (FALLBACK/BOOT/VECTORS and banks 1-31 bitwise identical).
+  No unexplained delta (STOP rule satisfied).
+- observed value (#90 tree): 007dbdecf5c22098a887f3a4be2ba04b84b0b6de850073a1a07a47baf07857be
   (rebuilt in the merged worktree with the pinned cc65 71746c8 toolchain,
   including fresh temporary directories; DEV ROM deterministic across
   three independent rebuilds, SHA 08652c9b...; independent rebuild
@@ -90,7 +110,7 @@ MODE = "debug"
 VARIANT = "main"
 
 EXPECTED_DEFAULT_SHA256 = (
-    "0e4c63c1bf03bc3599420782659ad79c04f96882bc287403a90ddf934eda811f"
+    "007dbdecf5c22098a887f3a4be2ba04b84b0b6de850073a1a07a47baf07857be"
 )
 
 REBASELINE_HINT = (
