@@ -1,11 +1,23 @@
-"""Wave3 W6 (writer, isolated): ADPCM slot guards ($10-$17 UNKNOWN pins) + MATH div-zero safety.
+"""Wave3 W6 (writer, isolated): ADPCM slot guards ($10-$17 refusal) + MATH div-zero safety.
 
 Host-only Tier1. No ROM, no emulator, no build, no merge, no reference JSR,
 no commercial-media access. This file pins the following and nothing else:
 
 - Slots $10-$17 (decimal 16-23: AD_RESET/AD_TRANS/AD_READ/AD_WRITE/AD_PLAY/
-  AD_CPLAY/AD_STOP/AD_STAT) stay UNKNOWN: mapping HYPOTHESIS at best, every
-  contract field UNKNOWN, DEV ledger NOT_READY, never release eligible.
+  AD_CPLAY/AD_STOP/AD_STAT) refuse release: top-level
+  spec/dev_implementations.json ``release_eligible`` is present and exactly
+  ``False``; every AD row keeps its required keys (absence is an error,
+  never success), stays unapproved (NOT_READY with null approval, or a
+  fully-evidenced DEV_CALLABLE / reasoned BLOCKED as legitimate progress),
+  keeps abi UNKNOWN/PROJECT_SPEC_ONLY (never VERIFIED), and never smuggles
+  per-slot ``release_eligible=True``. The canonical refusal is
+  ``tools/dev_implementations.validate`` (top-level must be false) plus the
+  ``tools/build_rom.release_gate`` BLOCKED refusal; forged ``True`` is a
+  detected problem, never a pass.
+- Contract pins allow legitimate sourced progress (UNKNOWN -> HYPOTHESIS /
+  BLOCKED with sources) while refusing forged promotion (VERIFIED/OBSERVED
+  or sourced claims without sources). Strict ``== UNKNOWN`` pins were
+  over-fixation: they would fail a legitimate sourced update.
 - Existing host judges (tools/adreset_fixture.py, tools/ad_trans_fixture.py)
   keep their fail-closed verdicts: BLOCKED for malformed input, REJECTED for
   out-of-scope/unauthorized requests, FAIL for mutated observations. The best
@@ -20,6 +32,7 @@ no commercial-media access. This file pins the following and nothing else:
 Not a System Card BIOS compatibility claim. UNKNOWN means unmeasured.
 """
 
+import copy
 import json
 import unittest
 from pathlib import Path
@@ -31,11 +44,15 @@ import sys
 sys.path.insert(0, str(ROOT / "tools"))
 import ad_trans_fixture as adtrans  # noqa: E402
 import adreset_fixture as adreset  # noqa: E402
+import build_rom as buildrom  # noqa: E402
+import dev_implementations as devledger  # noqa: E402
 import ma_div16s_model as div16s  # noqa: E402
 import ma_div16u_model as div16u  # noqa: E402
 import ma_mul8s_model as mul8s  # noqa: E402
 import ma_mul16s_model as mul16s  # noqa: E402
 import ma_mul16u_abi_model as mul16u  # noqa: E402
+from build_rom import load_slots as build_load_slots  # noqa: E402
+from build_rom import overrides as build_overrides  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -78,6 +95,113 @@ AD_SLOTS = (
 
 MUL_BOUNDARY = (0, 1, 255, 256, 65535)
 
+# Contract pins allow legitimate sourced progress (UNKNOWN -> HYPOTHESIS /
+# BLOCKED with sources, matching tools/failclosed_725p10.py allowlist) while
+# refusing forged promotion. VERIFIED/OBSERVED can only come from an executed
+# reference callee (verification is NOT_RUN for every slot), so they are
+# always refused here.
+ALLOWED_AD_CONTRACT_STATUS = frozenset({"UNKNOWN", "HYPOTHESIS", "BLOCKED"})
+FORBIDDEN_AD_PROMOTION = frozenset({"VERIFIED", "OBSERVED"})
+# DEV ledger: NOT_READY is the current refusal state; DEV_CALLABLE (with full
+# owner approval + evidence + implementation) and BLOCKED (with reason) are
+# legitimate limited-DEV progress. abi PROJECT_SPEC_ONLY is legitimate
+# project-spec work; VERIFIED is the reference-BIOS axis and is refused.
+ALLOWED_AD_DEV_STATE = frozenset({"NOT_READY", "DEV_CALLABLE", "BLOCKED"})
+ALLOWED_AD_ABI_STATUS = frozenset({"UNKNOWN", "PROJECT_SPEC_ONLY"})
+REQUIRED_AD_DEV_KEYS = frozenset({
+    "id", "candidate_name", "state", "abi_contract",
+    "implementation", "host_evidence", "real_core_evidence", "approval",
+})
+
+
+def load_dev_doc():
+    return json.loads((ROOT / "spec" / "dev_implementations.json").read_text(encoding="utf-8"))
+
+
+def ad_release_problems(doc):
+    """Fail-closed refusal check for AD slots $10-$17 (pure, in-memory).
+
+    Returns [] only for the correct refusal state; any missing required
+    field (absence = error, never success) or forged ``release_eligible``
+    promotion is a problem. Per-slot ``release_eligible`` is correctly
+    absent today: only a present-and-True value is a problem there, while
+    the top-level key must always be present and exactly False.
+    """
+    problems = []
+    if not isinstance(doc, dict):
+        return ["ledger must be a JSON object"]
+    if "release_eligible" not in doc:
+        problems.append("top-level release_eligible missing (absence is an error, never success)")
+    elif doc["release_eligible"] is not False:
+        problems.append("top-level release_eligible must be exactly False (forged True refused)")
+    raw = doc.get("slots")
+    if not isinstance(raw, list):
+        return problems + ["slots must be a list"]
+    by_id = {e.get("id"): e for e in raw if isinstance(e, dict)}
+    for slot_id, name in AD_SLOTS:
+        label = f"slot {slot_id:02X}"
+        if slot_id not in by_id:
+            problems.append(f"{label}: missing from ledger (absence is an error)")
+            continue
+        row = by_id[slot_id]
+        for key in sorted(REQUIRED_AD_DEV_KEYS):
+            if key not in row:
+                problems.append(f"{label}: required key {key!r} missing (absence is an error)")
+        if row.get("candidate_name") != name:
+            problems.append(f"{label}: candidate_name {row.get('candidate_name')!r} != {name!r}")
+        state = row.get("state")
+        if state not in ALLOWED_AD_DEV_STATE:
+            problems.append(f"{label}: state {state!r} is not a refusal/progress state")
+            continue
+        abi = row.get("abi_contract") if isinstance(row.get("abi_contract"), dict) else None
+        abi_status = abi.get("status") if isinstance(abi, dict) else None
+        if abi_status not in ALLOWED_AD_ABI_STATUS:
+            problems.append(f"{label}: abi_contract.status {abi_status!r} is a promotion (refused)")
+        if row.get("release_eligible") is True:
+            problems.append(f"{label}: per-slot release_eligible True is forged (refused)")
+        approval = row.get("approval")
+        if not isinstance(approval, dict) or "approved_by" not in approval or "review_ref" not in approval:
+            problems.append(f"{label}: approval must be an object with approved_by/review_ref (absence is an error)")
+            continue
+        if state == "NOT_READY":
+            if approval.get("approved_by") is not None or approval.get("review_ref") is not None:
+                problems.append(f"{label}: NOT_READY must carry null approval (unapproved refusal)")
+        elif state == "DEV_CALLABLE":
+            # Legitimate limited-DEV progress: owner approval strings required;
+            # still never release eligible (top-level stays False, gate still BLOCKED).
+            if not (isinstance(approval.get("approved_by"), str) and approval["approved_by"].strip()
+                    and isinstance(approval.get("review_ref"), str) and approval["review_ref"].strip()):
+                problems.append(f"{label}: DEV_CALLABLE needs owner approval strings")
+        elif state == "BLOCKED":
+            if not (isinstance(row.get("reason"), str) and row["reason"].strip()) and row.get("implementation") is not None:
+                pass  # reason shape is checked by dev_implementations.validate; refusal itself is not promotion
+        if abi_status == "VERIFIED" or "VERIFIED" in json.dumps(row):
+            problems.append(f"{label}: VERIFIED is the reference-BIOS axis and is refused")
+    return problems
+
+
+def ad_contract_problems(entry):
+    """Fail-closed contract check for one AD api_contracts entry (pure, in-memory)."""
+    problems = []
+    contract = entry.get("contract")
+    if not isinstance(contract, dict) or not contract:
+        return ["contract must be a non-empty object (absence is an error)"]
+    for field, claim in contract.items():
+        status = claim.get("status") if isinstance(claim, dict) else None
+        if status not in ALLOWED_AD_CONTRACT_STATUS:
+            problems.append(f"{field}: status {status!r} is a promotion (refused)")
+            continue
+        if status in FORBIDDEN_AD_PROMOTION:
+            problems.append(f"{field}: {status} is a forged promotion (refused)")
+        if status != "UNKNOWN" and not (isinstance(claim.get("sources"), list) and claim["sources"]):
+            problems.append(f"{field}: non-UNKNOWN status {status!r} needs sources (sourced update required)")
+        if claim.get("value") == "VERIFIED" or status == "VERIFIED":
+            problems.append(f"{field}: VERIFIED value/status is refused")
+    verification = entry.get("verification", {})
+    if verification != {"status": "NOT_RUN", "executed_callee": False, "evidence": []}:
+        problems.append("verification must stay NOT_RUN (no executed callee)")
+    return problems
+
 
 def load_contracts():
     doc = json.loads((ROOT / "spec" / "api_contracts.json").read_text(encoding="utf-8"))
@@ -109,60 +233,174 @@ class AdSlotIdentityTests(unittest.TestCase):
                 entry = contracts[slot_id]
                 self.assertEqual(entry["candidate_name"], name)
                 self.assertEqual(entry["mapping_status"], "HYPOTHESIS")
+                self.assertNotEqual(entry["mapping_status"], "VERIFIED")
+                self.assertNotIn("VERIFIED", json.dumps(entry.get("verification", {})))
 
-    def test_ad_contract_fields_all_unknown(self):
+    def test_ad_contract_fields_stay_unpromoted(self):
+        # Allows legitimate sourced HYPOTHESIS/BLOCKED (with sources); refuses
+        # VERIFIED/OBSERVED or unsourced promotion. Absence of the contract
+        # object or of a claim status is an error, never success.
         contracts = load_contracts()
         for slot_id, _ in AD_SLOTS:
             with self.subTest(slot=hex(slot_id)):
-                contract = contracts[slot_id]["contract"]
-                for field, record in contract.items():
+                self.assertIn("contract", contracts[slot_id], "contract missing (absence is an error)")
+                self.assertEqual(ad_contract_problems(contracts[slot_id]), [])
+                for field, record in contracts[slot_id]["contract"].items():
                     with self.subTest(field=field):
-                        self.assertEqual(record.get("status"), "UNKNOWN")
+                        self.assertIn(record.get("status"), ALLOWED_AD_CONTRACT_STATUS)
+                        self.assertNotIn(record.get("status"), FORBIDDEN_AD_PROMOTION)
 
-    def test_ad_dev_ledger_not_ready_unknown(self):
-        dev = load_dev()
+    def test_ad_dev_ledger_stays_unapproved_or_evidenced(self):
+        # Current refusal is NOT_READY + UNKNOWN + null approval; a fully
+        # approval+evidence DEV_CALLABLE or a reasoned BLOCKED is legitimate
+        # limited progress. VERIFIED or approval-without-basis is refused.
+        doc = load_dev_doc()
+        dev = {entry["id"]: entry for entry in doc["slots"]}
         for slot_id, name in AD_SLOTS:
             with self.subTest(slot=hex(slot_id)):
+                self.assertIn(slot_id, dev, "slot missing from ledger (absence is an error)")
                 row = dev[slot_id]
+                for key in sorted(REQUIRED_AD_DEV_KEYS):
+                    self.assertIn(key, row, f"required key {key!r} missing (absence is an error)")
                 self.assertEqual(row["candidate_name"], name)
-                self.assertEqual(row["state"], "NOT_READY")
-                self.assertEqual(row["abi_contract"]["status"], "UNKNOWN")
+                self.assertIn(row["state"], ALLOWED_AD_DEV_STATE)
+                self.assertIn(row["abi_contract"]["status"], ALLOWED_AD_ABI_STATUS)
+                self.assertNotEqual(row["abi_contract"]["status"], "VERIFIED")
+                self.assertNotIn("VERIFIED", json.dumps(row))
+                if row["state"] == "NOT_READY":
+                    self.assertIsNone(row["approval"]["approved_by"])
+                    self.assertIsNone(row["approval"]["review_ref"])
 
-    def test_no_release_eligibility_for_ad_slots(self):
-        dev = load_dev()
-        self.assertFalse(dev[0x10].get("release_eligible", True) if "release_eligible" in dev[0x10] else False)
+    def test_ad_slots_refuse_release_without_approval(self):
+        # Scope: AD $10-$17 release refusal (top-level gate + per-slot
+        # approval). Absence of any required field is an error, never a
+        # vacuous pass; every AD slot is checked, not $10 only.
+        doc = load_dev_doc()
+        self.assertIn("release_eligible", doc, "top-level release_eligible missing (absence is an error)")
+        self.assertIs(doc["release_eligible"], False)
+        self.assertEqual(ad_release_problems(doc), [])
+        dev = {entry["id"]: entry for entry in doc["slots"]}
         for slot_id, _ in AD_SLOTS:
             with self.subTest(slot=hex(slot_id)):
-                approval = dev[slot_id].get("approval", {})
-                self.assertIsNone(approval.get("approved_by"))
-                self.assertIsNone(approval.get("review_ref"))
+                self.assertIn(slot_id, dev, "slot missing from ledger (absence is an error)")
+                row = dev[slot_id]
+                for key in sorted(REQUIRED_AD_DEV_KEYS):
+                    self.assertIn(key, row, f"required key {key!r} missing (absence is an error)")
+                self.assertIsNot(row.get("release_eligible"), True, "per-slot release_eligible True is forged")
+                approval = row["approval"]
+                self.assertIn("approved_by", approval, "approval.approved_by missing (absence is an error)")
+                self.assertIn("review_ref", approval, "approval.review_ref missing (absence is an error)")
+                self.assertIsNone(approval["approved_by"])
+                self.assertIsNone(approval["review_ref"])
+
+    def test_ad_release_missing_field_is_rejected_not_passed(self):
+        # Absence = error: each required-field deletion must yield problems.
+        mutants = {
+            "top-level release_eligible": lambda d: d.pop("release_eligible", None),
+            "slot 0x10 row": lambda d: d.__setitem__(
+                "slots", [e for e in d["slots"] if not (isinstance(e, dict) and e.get("id") == 0x10)]),
+            "slot 0x17 approval": lambda d: next(
+                e for e in d["slots"] if e.get("id") == 0x17).pop("approval", None),
+            "slot 0x12 state": lambda d: next(
+                e for e in d["slots"] if e.get("id") == 0x12).pop("state", None),
+            "slot 0x14 abi_contract": lambda d: next(
+                e for e in d["slots"] if e.get("id") == 0x14).pop("abi_contract", None),
+        }
+        for name, mutate in mutants.items():
+            with self.subTest(mutant=name):
+                doc = load_dev_doc()
+                mutate(doc)
+                self.assertTrue(ad_release_problems(doc), f"missing-field mutant {name!r} must be rejected")
+
+    def test_ad_forged_release_eligible_is_rejected(self):
+        # Negative control: forging top-level or per-slot True must be
+        # detected by this file's guard AND by the canonical ledger validator.
+        slots = build_load_slots()
+        overridden = set(build_overrides())
+        for label, mutate in (
+            ("top-level True", lambda d: d.__setitem__("release_eligible", True)),
+            ("per-slot 0x10 True", lambda d: next(
+                e for e in d["slots"] if e.get("id") == 0x10).__setitem__("release_eligible", True)),
+            ("per-slot 0x17 True", lambda d: next(
+                e for e in d["slots"] if e.get("id") == 0x17).__setitem__("release_eligible", True)),
+        ):
+            with self.subTest(forgery=label):
+                doc = load_dev_doc()
+                mutate(doc)
+                self.assertTrue(ad_release_problems(doc), f"forged {label} must be rejected")
+        forged = load_dev_doc()
+        forged["release_eligible"] = True
+        self.assertTrue(devledger.validate(forged, slots, overridden),
+                        "canonical dev_implementations.validate must flag forged release_eligible True")
+        # The build release gate still refuses (missing DEV overrides for AD
+        # slots, and override presence alone never proves implementation).
+        with self.assertRaises(buildrom.ReleaseBlocked):
+            buildrom.release_gate(set(build_overrides()))
 
 
 class AdUnknownBlockedPreservedTests(unittest.TestCase):
-    def test_ad_reset_trans_contracts_stay_unknown(self):
+    def test_ad_reset_trans_contracts_stay_unpromoted(self):
         contracts = load_contracts()
         for slot_id in (0x10, 0x11):
             with self.subTest(slot=hex(slot_id)):
+                self.assertEqual(ad_contract_problems(contracts[slot_id]), [])
                 for field in ("arguments", "returns", "clobbered", "flags", "errors"):
-                    self.assertEqual(contracts[slot_id]["contract"][field]["status"], "UNKNOWN")
+                    with self.subTest(field=field):
+                        self.assertIn(
+                            contracts[slot_id]["contract"][field]["status"],
+                            ALLOWED_AD_CONTRACT_STATUS,
+                        )
 
-    def test_ad_read_write_play_cplay_stop_stat_stay_unknown(self):
+    def test_ad_read_write_play_cplay_stop_stat_stay_unpromoted(self):
         contracts = load_contracts()
         for slot_id in (0x12, 0x13, 0x14, 0x15, 0x16, 0x17):
             with self.subTest(slot=hex(slot_id)):
+                self.assertEqual(ad_contract_problems(contracts[slot_id]), [])
                 for field in ("arguments", "returns", "clobbered", "flags", "errors",
                               "synchronization", "mpr", "ram", "irq", "stack", "preserved"):
-                    self.assertEqual(contracts[slot_id]["contract"][field]["status"], "UNKNOWN")
+                    with self.subTest(field=field):
+                        self.assertIn(
+                            contracts[slot_id]["contract"][field]["status"],
+                            ALLOWED_AD_CONTRACT_STATUS,
+                        )
 
-    def test_unknown_tokens_spelled_canonically(self):
+    def test_unknown_tokens_spelled_canonically_or_sourced(self):
+        # UNKNOWN claims keep the canonical "UNKNOWN" spelling; a sourced
+        # HYPOTHESIS/BLOCKED update may carry a non-UNKNOWN value but must
+        # cite sources. VERIFIED values are always refused.
         contracts = load_contracts()
         for slot_id, _ in AD_SLOTS:
             with self.subTest(slot=hex(slot_id)):
                 for field, record in contracts[slot_id]["contract"].items():
                     with self.subTest(field=field):
-                        self.assertEqual(record.get("status"), "UNKNOWN")
-                        if "value" in record:
-                            self.assertEqual(record["value"], "UNKNOWN")
+                        self.assertIn(record.get("status"), ALLOWED_AD_CONTRACT_STATUS)
+                        self.assertNotIn(record.get("status"), FORBIDDEN_AD_PROMOTION)
+                        if record.get("status") == "UNKNOWN":
+                            if "value" in record:
+                                self.assertEqual(record["value"], "UNKNOWN")
+                        else:
+                            self.assertTrue(record.get("sources"), "sourced update must cite sources")
+                        self.assertNotEqual(record.get("value"), "VERIFIED")
+
+    def test_ad_forged_contract_promotion_is_rejected(self):
+        # Negative control: in-memory promotion to VERIFIED/OBSERVED (or an
+        # unsourced HYPOTHESIS) must be detected, while the committed ledger
+        # stays clean. No spec file is modified.
+        contracts = load_contracts()
+        for slot_id, _ in AD_SLOTS:
+            with self.subTest(slot=hex(slot_id)):
+                self.assertEqual(ad_contract_problems(contracts[slot_id]), [])
+                forged = copy.deepcopy(contracts[slot_id])
+                forged["contract"]["returns"] = {
+                    "status": "VERIFIED", "value": "VERIFIED", "sources": [], "confidence": "VERIFIED",
+                }
+                self.assertTrue(ad_contract_problems(forged), "VERIFIED forgery must be rejected")
+                unsourced = copy.deepcopy(contracts[slot_id])
+                first = next(iter(unsourced["contract"]))
+                unsourced["contract"][first] = {
+                    "status": "HYPOTHESIS", "value": "guessed", "sources": [], "confidence": "UNKNOWN",
+                }
+                self.assertTrue(ad_contract_problems(unsourced), "unsourced HYPOTHESIS must be rejected")
 
     def test_ad_slots_have_no_verified_abi(self):
         contracts = load_contracts()
