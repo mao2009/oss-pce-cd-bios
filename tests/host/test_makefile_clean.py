@@ -6,7 +6,9 @@ deletion) when the owning checkout cannot be identified exactly -- notably
 when the checkout path contains spaces (MAKEFILE_LIST is
 whitespace-separated, so $(lastword ...) mis-resolves), when it contains '$'
 (which the shell would expand inside the old double-quoted recipe), when
-multiple -f makefiles make ownership ambiguous, or when an external
+multiple -f makefiles make ownership ambiguous, when MAKEFILE_LIST is
+overridden on the command line or via -e (which would redirect the anchor
+onto an alien checkout), or when an external
 REPO_ROOT / PCE_CLEAN_* override tries to redirect deletion.
 
 These tests drive REAL GNU make against copies of the repository Makefile
@@ -285,6 +287,56 @@ class CleanTargetTests(unittest.TestCase):
             self.assertNotIn("touchMARKER", result.stderr)
             self.assertFalse((checkout / "build").exists())
             self.assertTrue((invoker / "build" / "precious.txt").is_file())
+
+    def test_makefile_list_cmdline_override_is_refused(self):
+        """R4-1a: `make MAKEFILE_LIST=<alien>/ clean` must not redirect deletion."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            checkout = tmp / "real"
+            _copy_repo_makefile(checkout)
+            (checkout / "build").mkdir(parents=True)
+            (checkout / "build" / "artifact.bin").write_bytes(b"x")
+            alien = tmp / "alien"
+            _copy_repo_makefile(alien)
+            (alien / "build").mkdir(parents=True)
+            (alien / "build" / "precious.txt").write_text("not ours")
+            # MAKEFILE_LIST is command-line-overridable: without an origin
+            # check the anchor and tool both resolve onto the alien
+            # checkout and delete its build with exit 0. The fix refuses
+            # with both builds preserved.
+            result = _run_make(
+                ["-f", str(checkout / "Makefile"), "clean",
+                 "MAKEFILE_LIST=%s/Makefile" % alien],
+                cwd=tmp,
+            )
+            self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+            self.assertTrue((checkout / "build" / "artifact.bin").is_file())
+            self.assertTrue((alien / "build" / "precious.txt").is_file())
+
+    def test_makefile_list_env_override_is_refused(self):
+        """R4-1b: `MAKEFILE_LIST=<alien>/ make -e clean` must not redirect deletion."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            checkout = tmp / "real"
+            _copy_repo_makefile(checkout)
+            (checkout / "build").mkdir(parents=True)
+            (checkout / "build" / "artifact.bin").write_bytes(b"x")
+            alien = tmp / "alien"
+            _copy_repo_makefile(alien)
+            (alien / "build").mkdir(parents=True)
+            (alien / "build" / "precious.txt").write_text("not ours")
+            env = dict(os.environ, MAKEFILE_LIST="%s/Makefile" % alien)
+            result = subprocess.run(
+                [MAKE, "-e", "-f", str(checkout / "Makefile"), "clean"],
+                cwd=str(tmp),
+                capture_output=True,
+                text=True,
+                timeout=120,
+                env=env,
+            )
+            self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+            self.assertTrue((checkout / "build" / "artifact.bin").is_file())
+            self.assertTrue((alien / "build" / "precious.txt").is_file())
 
     def test_single_quote_dirname_cleans_correctly(self):
         """A single-quote dirname is cleaned exactly (quote audit: no breakout)."""

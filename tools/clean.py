@@ -2,8 +2,9 @@
 """Fail-closed deleter for the ``make clean`` target (issue #584).
 
 The owning checkout's directory is conveyed exclusively through the
-``PCE_CLEAN_ANCHOR`` / ``PCE_CLEAN_WORDS`` environment variables, which the
-Makefile sets with ``override export`` from ``$(MAKEFILE_LIST)``.  This
+``PCE_CLEAN_ANCHOR`` / ``PCE_CLEAN_WORDS`` / ``PCE_CLEAN_ML_ORIGIN``
+environment variables, which the Makefile sets with ``override export``
+from ``$(MAKEFILE_LIST)``.  This
 module is the only place that interprets them, and it never re-parses the
 path as shell code: the ``clean`` recipe invokes this file by an absolute
 path taken from the protected ``PCE_CLEAN_TOOL`` environment variable
@@ -27,6 +28,16 @@ Fail-closed contract (any refusal exits 1 and deletes nothing):
   sentinel -- the anchor does not demonstrably hold this Makefile; refuse.
 * ``build`` is a symlink -- refuse instead of following it out of the
   checkout.
+* ``PCE_CLEAN_ML_ORIGIN != "file"`` -- ``MAKEFILE_LIST`` is
+  command-line- and ``-e``-overridable (``make MAKEFILE_LIST=<alien>/
+  clean`` or ``MAKEFILE_LIST=<alien>/ make -e clean`` would otherwise
+  redirect the anchor and tool onto the alien checkout), so refuse
+  unless the anchor provably came from make reading the file itself.
+  Plain invocations (``-f`` or cwd, with or without ``-e`` and an
+  unrelated environment) all report the ``file`` origin; only an explicit
+  ``MAKEFILE_LIST`` override reports ``command line`` or ``environment
+  override``.  The carrier is ``override``-pinned, so the override cannot
+  also forge the origin attestation.
 
 ``REPO_ROOT`` from the invoking environment or the make command line is
 deliberately never consulted: the Makefile pins it with ``override``, so an
@@ -46,6 +57,13 @@ def _refuse(reason):
 def main():
     anchor = os.environ.get("PCE_CLEAN_ANCHOR", "")
     words = os.environ.get("PCE_CLEAN_WORDS", "")
+    ml_origin = os.environ.get("PCE_CLEAN_ML_ORIGIN", "")
+    if ml_origin != "file":
+        return _refuse(
+            "MAKEFILE_LIST origin is not provably make-read "
+            "(PCE_CLEAN_ML_ORIGIN=" + ml_origin + "; command-line or -e "
+            "MAKEFILE_LIST overrides are unsupported)"
+        )
     if words != "1":
         return _refuse(
             "owning Makefile is ambiguous "

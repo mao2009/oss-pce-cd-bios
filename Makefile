@@ -3,13 +3,16 @@ MODE ?= debug
 # Directory holding this Makefile (with trailing slash), so that clean removes this checkout's build/ wherever make is run from.
 # MAKEFILE_LIST is whitespace-separated and make expands '$' in its own values, so a checkout path with spaces
 # or '$' (and multiple -f makefiles) cannot be recovered exactly; tools/clean.py refuses those cases (fail-closed).
-# `override' pins these carriers against `make VAR=...' command-line and `-e' environment overrides, which would
-# otherwise redirect deletion to an unrelated checkout. The recipe reads them from the exported environment instead
-# of interpolating them into shell code, so shell metacharacters in the path (a literal '$', backticks, quotes,
-# backslashes) are never expanded or substituted by the shell.
+# MAKEFILE_LIST itself is command-line/`-e`-overridable (`make MAKEFILE_LIST=<alien>/ clean` would otherwise
+# redirect the anchor), so its `$(origin ...)` travels in PCE_CLEAN_ML_ORIGIN and tools/clean.py only trusts
+# the `file' origin (plain make); `override' pins these carriers against `make VAR=...' command-line and `-e'
+# environment overrides, which would otherwise redirect deletion to an unrelated checkout. The recipe reads them
+# from the exported environment instead of interpolating them into shell code, so shell metacharacters in the
+# path (a literal '$', backticks, quotes, backslashes) are never expanded or substituted by the shell.
 override REPO_ROOT := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 override export PCE_CLEAN_ANCHOR := $(REPO_ROOT)
 override export PCE_CLEAN_WORDS := $(words $(MAKEFILE_LIST))
+override export PCE_CLEAN_ML_ORIGIN := $(origin MAKEFILE_LIST)
 override export PCE_CLEAN_TOOL := $(REPO_ROOT)tools/clean.py
 
 .PHONY: setup build test test-real-core host-test check clean release setup-geargrafx integration integration-test irq-postaccept-boundary block-transfer-matrix
