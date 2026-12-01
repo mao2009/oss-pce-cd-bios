@@ -10,19 +10,24 @@ slot toward reference-ABI VERIFIED.
 
 Scope (4 candidate slots):
 
-* ``$38`` (56) EX_SETRCR -- stub (no override). Candidate RCR domain.
-* ``$39`` (57) EX_SETRED -- stub (no override). Candidate MAR domain.
+* ``$38`` (56) EX_SETRCR -- currently a stub (no override). Candidate RCR domain.
+* ``$39`` (57) EX_SETRED -- currently a stub (no override). Candidate MAR domain.
 * ``$3A`` (58) EX_SETWRT -- DEV (src/overrides/slot_3A.s). VRAM word
   address ``$0000..$7FFF`` from ``A`` (low) / ``X`` (high); ``X >= $80``
   is rejected with ``C=1`` and nothing modified.
-* ``$3B`` (59) EX_SETDMA -- stub (no override). Candidate DMA domain;
+* ``$3B`` (59) EX_SETDMA -- currently a stub (no override). Candidate DMA domain;
   a single ``A/X`` word check is at most a necessary condition because
   a DMA call sequences several VDC registers (out of scope here).
 
 What this file pins:
 
-* DEV vs stub status matches spec/dev_implementations.json and the
-  src/overrides/slot_*.s filesystem (1 DEV + 3 stubs in scope).
+* Per-slot DEV vs stub state is derived from spec/dev_implementations.json
+  and the src/overrides/slot_*.s filesystem: an override file present
+  means the ledger must claim a matching implementation (and stay
+  consistent on state/approval/evidence), while an absent override means
+  the ledger row stays NOT_READY with null implementation and empty
+  evidence. No fixed "$3A is the only DEV" set is pinned, so a
+  consistent future $38/$39/$3B DEV addition stays accepted.
 * No VERIFIED promotion on either axis: committed ledgers carry no
   VERIFIED token, dev.validate()/contracts.validate_contracts()
   pass, reference_jsr_gate.require_allowed() refuses every scoped
@@ -36,7 +41,9 @@ What this file pins:
 * ``$3A`` gate completion is recorded as PARTIAL, not PASS: the DEV
   project contract exists but the reference ABI stays UNVERIFIED,
   ``NOT_READY`` without owner approval, and real-core evidence empty.
-  The GATE_RECORD pin below is that record.
+  The GATE_RECORD pin below is replaced by a per-slot derived gate:
+  only the $3A PARTIAL record is pinned, every other scoped gate follows
+  implementation presence (present -> PARTIAL, absent -> STUB).
 * No hardware claim: real-core evidence stays empty for all four
   slots and the reference verification axis stays NOT_RUN.
 """
@@ -70,25 +77,18 @@ SCOPED_NAMES = {
     58: "EX_SETWRT",
     59: "EX_SETDMA",
 }
-EXPECTED_DEV_IDS = frozenset({58})
-EXPECTED_STUB_IDS = frozenset({56, 57, 59})
-EXPECTED_SOURCES = {58: "src/overrides/slot_3A.s"}
-EXPECTED_ABI = {
-    56: "UNKNOWN",
-    57: "UNKNOWN",
-    58: "PROJECT_SPEC_ONLY",
-    59: "UNKNOWN",
-}
-
-# Gate record for this wave: $3A is PARTIAL (DEV project contract
-# exists, reference ABI unverified), the three stubs are STUB.
-# PARTIAL is a record, never a PASS.
-GATE_RECORD = {
-    "$38": "STUB",
-    "$39": "STUB",
-    "$3A": "PARTIAL",
-    "$3B": "STUB",
-}
+# Per-slot DEV-vs-stub state is derived from the filesystem + ledger,
+# never from a fixed set: a consistent $38/$39/$3B DEV addition (override
+# file + matching ledger implementation, still NOT_READY without owner
+# approval and still UNVERIFIED on the reference axis) must stay accepted.
+# Only $3A carries a pinned DEV contract (SETWRT_* below).
+SETWRT_SLOT = 0x3A
+SETWRT_SOURCE_REL = "src/overrides/slot_3A.s"
+SETWRT_ABI_STATUS = "PROJECT_SPEC_ONLY"
+# Observed ABI statuses for DEV rows in this repo are PROJECT_SPEC_ONLY
+# (most) or UNKNOWN (e.g. slots $44/$45/$46); VERIFIED is always refused
+# here (reference-BIOS axis, checked by dev.validate and below).
+ALLOWED_ABI_STATUSES = frozenset({"UNKNOWN", "PROJECT_SPEC_ONLY"})
 
 # Candidate 16-bit VDC word-address domain (project hypothesis, NOT a
 # reference ABI claim): X is the high byte, so X >= $80 overflows the
@@ -173,11 +173,109 @@ def apply_word(snapshot, slot, a, x):
     return True, out
 
 
-def setmeta_gate(slot):
-    """Recorded gate for one scoped slot: PARTIAL ($3A) or STUB."""
+def expected_source(slot_id):
+    """Committed override path for one scoped slot (ledger source contract)."""
+    return "src/overrides/slot_%02X.s" % slot_id
+
+
+def scoped_implementation_problems(by_id, override_slots):
+    """Per-slot filesystem+ledger consistency for the scoped range.
+
+    Override present -> the ledger must claim a matching implementation
+    with a consistent state/approval/evidence triple (NOT_READY without
+    approval, or DEV_CALLABLE with owner approval plus host and real-core
+    evidence lists); VERIFIED and BLOCKED-with-implementation are refused.
+    Override absent -> the row must stay NOT_READY with null
+    implementation, null approval, and empty evidence lists.
+    Source-string format is checked here; file existence for the committed
+    tree is pinned separately so forged consistent additions (new source
+    string + matching override set) are accepted by this checker and only
+    the committed-tree test requires the file to exist.
+    """
+    problems = []
+    for slot_id in SCOPED_IDS:
+        label = "slot $%02X" % slot_id
+        entry = by_id.get(slot_id)
+        if not isinstance(entry, dict):
+            problems.append("%s: missing ledger row" % label)
+            continue
+        has_override = slot_id in set(override_slots)
+        impl = entry.get("implementation")
+        has_impl = impl is not None
+        if has_override != has_impl:
+            problems.append(
+                "%s: override is %s but the ledger %s an implementation"
+                % (label, "present" if has_override else "absent",
+                   "claims" if has_impl else "lacks")
+            )
+            continue
+        abi = entry.get("abi_contract", {}).get("status") if isinstance(entry.get("abi_contract"), dict) else None
+        if abi == "VERIFIED":
+            problems.append("%s: VERIFIED is the reference-BIOS axis and is refused here" % label)
+        elif abi not in ALLOWED_ABI_STATUSES:
+            problems.append("%s: unknown abi_contract status %r" % (label, abi))
+        state = entry.get("state")
+        approval = entry.get("approval") if isinstance(entry.get("approval"), dict) else {}
+        approved = isinstance(approval.get("approved_by"), str) and approval["approved_by"].strip() \
+            and isinstance(approval.get("review_ref"), str) and approval["review_ref"].strip()
+        if has_impl:
+            expected = expected_source(slot_id)
+            if not isinstance(impl, dict) or impl.get("source") != expected:
+                problems.append("%s: implementation source must be %s" % (label, expected))
+            if state == "NOT_READY":
+                if approval.get("approved_by") is not None or approval.get("review_ref") is not None:
+                    problems.append("%s: NOT_READY must not carry owner approval" % label)
+            elif state == "DEV_CALLABLE":
+                if not approved:
+                    problems.append("%s: DEV_CALLABLE needs approval.approved_by and approval.review_ref" % label)
+                for kind in ("host_evidence", "real_core_evidence"):
+                    paths = entry.get(kind)
+                    if not isinstance(paths, list) or not paths or not all(isinstance(x, str) for x in paths):
+                        problems.append("%s: DEV_CALLABLE needs a non-empty %s path list" % (label, kind))
+            elif state == "BLOCKED":
+                problems.append("%s: BLOCKED slot must not have an implementation" % label)
+            else:
+                problems.append("%s: unknown state %r" % (label, state))
+        else:
+            if state != "NOT_READY":
+                problems.append("%s: stub without override must stay NOT_READY (got %r)" % (label, state))
+            if approval.get("approved_by") is not None or approval.get("review_ref") is not None:
+                problems.append("%s: stub without override must not carry owner approval" % label)
+            for kind in ("host_evidence", "real_core_evidence"):
+                if entry.get(kind) not in ([], None):
+                    # Committed stubs carry []; None is tolerated as empty here
+                    # but the committed-tree test pins [] exactly.
+                    if entry.get(kind) != []:
+                        problems.append("%s: stub without override must keep %s empty" % (label, kind))
+    return problems
+
+
+def current_scoped_state():
+    """Committed ledger rows + override set for the scoped range."""
+    ledger = dev.load_ledger(DEV_LEDGER_PATH)
+    by_id = {e["id"]: e for e in ledger["slots"] if isinstance(e, dict)}
+    return by_id, set(build_rom.overrides(ROOT))
+
+
+def setmeta_gate(slot, ledger_by_id=None, override_slots=None):
+    """Derived gate for one scoped slot: PARTIAL when implemented, else STUB.
+
+    The gate follows implementation presence from the ledger/filesystem
+    (overrideable via the optional args for forged-input unit checks),
+    so $3A stays PARTIAL while a consistent future $38/$39/$3B DEV also
+    reports PARTIAL instead of failing a fixed set. PARTIAL is a record,
+    never a PASS and never a reference-ABI claim.
+    """
     if slot not in SCOPED_IDS:
         raise ValueError("slot out of W16 scope: %r" % (slot,))
-    return "PARTIAL" if slot == 0x3A else "STUB"
+    if ledger_by_id is None or override_slots is None:
+        ledger_by_id, override_slots = current_scoped_state()
+    entry = ledger_by_id.get(slot)
+    has_impl = isinstance(entry, dict) and entry.get("implementation") is not None
+    has_override = slot in set(override_slots)
+    if has_impl or has_override:
+        return "PARTIAL"
+    return "STUB"
 
 
 def _load_json(path):
@@ -190,7 +288,7 @@ def _dev_entry(slot_id):
 
 
 class ScopedLedgerPinTest(unittest.TestCase):
-    """The 4 scoped rows pin 1 DEV ($3A) + 3 stubs with exact names/entries."""
+    """Scoped rows derive DEV vs stub per-slot from ledger + filesystem."""
 
     def test_scoped_names_match_api_slots_inventory(self):
         slots = {s["id"]: s["candidate_name"] for s in _load_json(SLOTS_PATH)["slots"]}
@@ -205,45 +303,75 @@ class ScopedLedgerPinTest(unittest.TestCase):
                 self.assertEqual(apis[slot_id]["candidate_entry"], candidate_entry(slot_id))
                 self.assertEqual(apis[slot_id]["candidate_name"], SCOPED_NAMES[slot_id])
 
-    def test_dev_stub_split_pins_single_dev_3a(self):
-        ledger = dev.load_ledger(DEV_LEDGER_PATH)
-        by_id = {e["id"]: e for e in ledger["slots"]}
+    def test_ledger_matches_override_filesystem_per_slot(self):
+        by_id, override_slots = current_scoped_state()
+        self.assertEqual(scoped_implementation_problems(by_id, override_slots), [])
         for slot_id in SCOPED_IDS:
             with self.subTest(slot=hex(slot_id)):
                 entry = by_id[slot_id]
-                if slot_id in EXPECTED_DEV_IDS:
+                if slot_id in override_slots:
                     self.assertIsNotNone(entry.get("implementation"))
-                    self.assertEqual(entry["implementation"]["source"], EXPECTED_SOURCES[slot_id])
-                    self.assertTrue((ROOT / EXPECTED_SOURCES[slot_id]).is_file())
+                    self.assertEqual(entry["implementation"]["source"], expected_source(slot_id))
                 else:
-                    self.assertIn(slot_id, EXPECTED_STUB_IDS)
                     self.assertIsNone(entry.get("implementation"))
 
-    def test_scoped_rows_are_not_ready_without_owner_approval(self):
-        ledger = dev.load_ledger(DEV_LEDGER_PATH)
-        by_id = {e["id"]: e for e in ledger["slots"]}
+    def test_committed_override_files_exist_for_implementations(self):
+        by_id, override_slots = current_scoped_state()
         for slot_id in SCOPED_IDS:
             with self.subTest(slot=hex(slot_id)):
                 entry = by_id[slot_id]
-                self.assertEqual(entry.get("state"), "NOT_READY")
-                self.assertIsNone(entry.get("approval", {}).get("approved_by"))
-                self.assertIsNone(entry.get("approval", {}).get("review_ref"))
+                if entry.get("implementation") is not None:
+                    rel = entry["implementation"]["source"]
+                    self.assertEqual(rel, expected_source(slot_id))
+                    self.assertTrue((ROOT / rel).is_file())
+                    self.assertIn(slot_id, override_slots)
+                else:
+                    self.assertNotIn(slot_id, override_slots)
+                    self.assertFalse((ROOT / expected_source(slot_id)).is_file())
 
-    def test_abi_status_project_only_for_dev_unknown_for_stubs(self):
-        ledger = dev.load_ledger(DEV_LEDGER_PATH)
-        by_id = {e["id"]: e for e in ledger["slots"]}
+    def test_setwrt_dev_contract_preserved(self):
+        # Only the $3A DEV contract is pinned: source, file, PROJECT_SPEC_ONLY,
+        # NOT_READY without approval. Other scoped slots are covered by the
+        # per-slot derivation above and may gain a consistent DEV later.
+        entry = _dev_entry(SETWRT_SLOT)
+        self.assertIsNotNone(entry.get("implementation"))
+        self.assertEqual(entry["implementation"]["source"], SETWRT_SOURCE_REL)
+        self.assertTrue((ROOT / SETWRT_SOURCE_REL).is_file())
+        self.assertIn(SETWRT_SLOT, set(build_rom.overrides(ROOT)))
+        self.assertEqual(entry.get("state"), "NOT_READY")
+        self.assertEqual(entry["abi_contract"]["status"], SETWRT_ABI_STATUS)
+        self.assertIsNone(entry.get("approval", {}).get("approved_by"))
+        self.assertIsNone(entry.get("approval", {}).get("review_ref"))
+
+    def test_scoped_rows_not_ready_without_owner_approval_unless_callable(self):
+        by_id, _ = current_scoped_state()
         for slot_id in SCOPED_IDS:
             with self.subTest(slot=hex(slot_id)):
-                self.assertEqual(by_id[slot_id]["abi_contract"]["status"], EXPECTED_ABI[slot_id])
+                entry = by_id[slot_id]
+                state = entry.get("state")
+                approval = entry.get("approval", {}) if isinstance(entry.get("approval"), dict) else {}
+                if entry.get("implementation") is None:
+                    self.assertEqual(state, "NOT_READY")
+                    self.assertIsNone(approval.get("approved_by"))
+                    self.assertIsNone(approval.get("review_ref"))
+                else:
+                    self.assertIn(state, ("NOT_READY", "DEV_CALLABLE"))
+                    if state == "NOT_READY":
+                        self.assertIsNone(approval.get("approved_by"))
+                        self.assertIsNone(approval.get("review_ref"))
+                    else:
+                        self.assertTrue(isinstance(approval.get("approved_by"), str) and approval["approved_by"].strip())
+                        self.assertTrue(isinstance(approval.get("review_ref"), str) and approval["review_ref"].strip())
 
-    def test_override_filesystem_matches_split(self):
-        override_slots = set(build_rom.overrides(ROOT))
-        for slot_id in EXPECTED_DEV_IDS:
+    def test_abi_status_never_verified_allows_unknown_or_project_spec(self):
+        by_id, _ = current_scoped_state()
+        for slot_id in SCOPED_IDS:
             with self.subTest(slot=hex(slot_id)):
-                self.assertIn(slot_id, override_slots)
-        for slot_id in EXPECTED_STUB_IDS:
-            with self.subTest(slot=hex(slot_id)):
-                self.assertNotIn(slot_id, override_slots)
+                status = by_id[slot_id]["abi_contract"]["status"]
+                self.assertIn(status, ALLOWED_ABI_STATUSES)
+                self.assertNotEqual(status, "VERIFIED")
+        # The $3A DEV row specifically stays PROJECT_SPEC_ONLY.
+        self.assertEqual(by_id[SETWRT_SLOT]["abi_contract"]["status"], SETWRT_ABI_STATUS)
 
     def test_scoped_reference_axis_stays_not_started(self):
         apis = {a["slot"]: a for a in _load_json(CONTRACTS_PATH)["apis"]}
@@ -411,11 +539,16 @@ class VdcSnapshotTest(unittest.TestCase):
 
     def test_setdma_single_word_is_necessary_not_sufficient(self):
         # $3B needs a source/dest/length register sequence, so the shared
-        # word guard is recorded as necessary-only: a valid word still
-        # leaves the $3B gate at STUB and claims no single AR.
+        # word guard is recorded as necessary-only and $3B claims no single
+        # AR. The gate follows implementation presence: STUB today, PARTIAL
+        # after a consistent future DEV addition (never a PASS).
         self.assertEqual(setmeta_guard(0x3B, 0x34, 0x12), (True, 0x1234))
         self.assertIsNone(EXPECTED_AR[0x3B])
-        self.assertEqual(setmeta_gate(0x3B), "STUB")
+        by_id, override_slots = current_scoped_state()
+        if 0x3B in override_slots or by_id[0x3B].get("implementation") is not None:
+            self.assertEqual(setmeta_gate(0x3B), "PARTIAL")
+        else:
+            self.assertEqual(setmeta_gate(0x3B), "STUB")
 
 
 class SetwrtSourceContractTest(unittest.TestCase):
@@ -444,13 +577,21 @@ class SetwrtSourceContractTest(unittest.TestCase):
         self.assertIn("rts", tail)
 
     def test_partial_gate_3a_recorded_not_pass(self):
-        self.assertEqual(GATE_RECORD, {"$38": "STUB", "$39": "STUB", "$3A": "PARTIAL", "$3B": "STUB"})
+        # $3A stays PARTIAL (DEV project contract exists, reference ABI
+        # unverified, NOT_READY without owner approval, real-core evidence
+        # empty). Every scoped gate is derived from implementation presence
+        # (present -> PARTIAL, absent -> STUB); PARTIAL is a record, never
+        # a PASS and never a reference-ABI claim.
+        by_id, override_slots = current_scoped_state()
+        self.assertEqual(setmeta_gate(SETWRT_SLOT), "PARTIAL")
         for slot_id in SCOPED_IDS:
             with self.subTest(slot=hex(slot_id)):
-                self.assertEqual(setmeta_gate(slot_id), GATE_RECORD["$%02X" % slot_id])
-        entry = _dev_entry(0x3A)
+                entry = by_id[slot_id]
+                expected = "PARTIAL" if (slot_id in override_slots or entry.get("implementation") is not None) else "STUB"
+                self.assertEqual(setmeta_gate(slot_id), expected)
+        entry = _dev_entry(SETWRT_SLOT)
         self.assertEqual(entry["state"], "NOT_READY")
-        self.assertEqual(entry["abi_contract"]["status"], "PROJECT_SPEC_ONLY")
+        self.assertEqual(entry["abi_contract"]["status"], SETWRT_ABI_STATUS)
         self.assertEqual(entry.get("real_core_evidence"), [])
 
 
@@ -473,10 +614,86 @@ class NoHardwareClaimTest(unittest.TestCase):
         # negative case (refused by the validator), never a promotion claim.
         self.assertIn('"status": "VERIFIED", "note": "forged promotion"', text)
 
-    def test_no_stub_slot_gains_an_override_file(self):
-        for slot_id in EXPECTED_STUB_IDS:
+    def test_scoped_gates_follow_implementation_presence(self):
+        # No fixed DEV/stub set: any scoped override present must have a
+        # matching ledger implementation (checked per-slot above), and the
+        # gate simply follows that presence. A consistent future $38/$39/$3B
+        # DEV therefore reports PARTIAL instead of failing this file.
+        by_id, override_slots = current_scoped_state()
+        for slot_id in SCOPED_IDS:
             with self.subTest(slot=hex(slot_id)):
-                self.assertFalse((ROOT / "src" / "overrides" / ("slot_%02X.s" % slot_id)).is_file())
+                entry = by_id[slot_id]
+                has_impl = entry.get("implementation") is not None
+                self.assertEqual(has_impl, (slot_id in override_slots))
+                self.assertEqual(
+                    setmeta_gate(slot_id),
+                    "PARTIAL" if has_impl else "STUB",
+                )
+
+
+class ScopedExtensionRegressionTest(unittest.TestCase):
+    """A consistent future $38/$39/$3B DEV stays accepted (R2-10)."""
+
+    def _forged_state_with_38_dev(self):
+        ledger = dev.load_ledger(DEV_LEDGER_PATH)
+        forged = copy.deepcopy(ledger)
+        forged_by_id = {e["id"]: e for e in forged["slots"]}
+        target = forged_by_id[0x38]
+        target["implementation"] = {
+            "source": expected_source(0x38),
+            "license": "MIT (repository LICENSE)",
+            "provenance": "forged consistent addition (unit-test only, never written back)",
+        }
+        target["abi_contract"] = {"status": "PROJECT_SPEC_ONLY", "note": "forged consistent addition"}
+        _, committed_overrides = current_scoped_state()
+        forged_overrides = set(committed_overrides) | {0x38}
+        return forged_by_id, forged_overrides
+
+    def test_consistent_38_addition_is_accepted_by_scoped_checker(self):
+        by_id, forged_overrides = self._forged_state_with_38_dev()
+        self.assertEqual(scoped_implementation_problems(by_id, forged_overrides), [])
+        self.assertEqual(setmeta_gate(0x38, by_id, forged_overrides), "PARTIAL")
+        # The $3A PARTIAL contract stays intact alongside the addition.
+        self.assertEqual(setmeta_gate(SETWRT_SLOT, by_id, forged_overrides), "PARTIAL")
+
+    def test_inconsistent_38_claim_without_override_is_rejected(self):
+        by_id, forged_overrides = self._forged_state_with_38_dev()
+        forged_overrides = set(forged_overrides) - {0x38}
+        self.assertTrue(scoped_implementation_problems(by_id, forged_overrides))
+
+    def test_override_without_ledger_claim_is_rejected(self):
+        by_id, committed_overrides = current_scoped_state()
+        # Filesystem gains slot_38.s while the ledger row is still a stub.
+        self.assertIsNone(by_id[0x38].get("implementation"))
+        forged_overrides = set(committed_overrides) | {0x38}
+        self.assertTrue(scoped_implementation_problems(by_id, forged_overrides))
+
+    def test_wrong_source_38_is_rejected(self):
+        by_id, forged_overrides = self._forged_state_with_38_dev()
+        by_id[0x38]["implementation"]["source"] = expected_source(0x39)
+        self.assertTrue(scoped_implementation_problems(by_id, forged_overrides))
+
+    def test_forged_verified_38_is_rejected_by_scoped_checker(self):
+        by_id, forged_overrides = self._forged_state_with_38_dev()
+        by_id[0x38]["abi_contract"] = {"status": "VERIFIED", "note": "forged promotion"}
+        problems = scoped_implementation_problems(by_id, forged_overrides)
+        self.assertTrue(any("VERIFIED" in p for p in problems), f"must refuse VERIFIED: {problems}")
+
+    def test_forged_verified_38_is_rejected_by_dev_validate(self):
+        ledger = dev.load_ledger(DEV_LEDGER_PATH)
+        slots = build_rom.load_slots(SLOTS_PATH)
+        forged = copy.deepcopy(ledger)
+        target = next(e for e in forged["slots"] if e["id"] == 0x38)
+        target["implementation"] = {
+            "source": expected_source(0x38),
+            "license": "MIT (repository LICENSE)",
+            "provenance": "forged consistent addition (unit-test only, never written back)",
+        }
+        target["abi_contract"] = {"status": "VERIFIED", "note": "forged promotion"}
+        _, committed_overrides = current_scoped_state()
+        forged_overrides = set(committed_overrides) | {0x38}
+        problems = dev.validate(forged, slots, forged_overrides, ROOT)
+        self.assertTrue(any("VERIFIED" in p for p in problems), f"must refuse VERIFIED: {problems}")
 
 
 if __name__ == "__main__":
