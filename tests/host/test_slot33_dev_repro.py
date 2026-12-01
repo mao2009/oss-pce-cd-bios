@@ -14,12 +14,12 @@ wired into the DEV ROM on this branch); the assemble smoke below SKIPs
 Test-organization note: DevModelTests is a SPEC EXAMPLE ONLY (a labelled
 Python illustration of the DEV contract, disconnected from the assembled
 bytes). DevImplementationRegressionTests is the IMPLEMENTATION REGRESSION
-suite: every check there is bound to the actual bytes/mnemonics/branch
-targets of src/ex_cr_family.s (NEED_CR33 head plus the shared reject/tail
-it branches to). Only the regression suite may be cited as evidence that
-the source implements the contract.
+suite: every check there pins the exact normalized instruction sequence
+of the NEED_CR33 body and the shared cr_reject / cr_tail_publish blocks
+in src/ex_cr_family.s against an independently-defined static sequence
+(order + no-insertion enforced). Only the regression suite may be cited
+as evidence that the source implements the contract.
 """
-import re
 import subprocess
 import sys
 import tempfile
@@ -52,7 +52,7 @@ def slot33_dev(shadow_lo, marker):
 
 
 def _code_lines(fragment):
-    """Strip comments/directives/labels; return lower-cased code lines."""
+    """Strip comments/directives/labels; return normalized code lines."""
     lines = []
     for raw in fragment.splitlines():
         code = raw.split(";", 1)[0].strip()
@@ -63,7 +63,7 @@ def _code_lines(fragment):
             continue
         if s.endswith(":"):
             continue
-        lines.append(code.strip().lower())
+        lines.append(" ".join(s.split()).lower())
     return lines
 
 
@@ -88,6 +88,52 @@ def _scope(text):
     reject_frag, tail_frag = after_reject.split("cr_tail_publish:", 1)
     return (_code_lines(head_frag), _code_lines(reject_frag),
             _code_lines(tail_frag))
+
+
+# Independently-defined normalized pins for the 3 in-scope blocks.
+# Written by hand from the reviewed source (NOT generated from the source
+# at test time): each regression test below asserts exact list equality,
+# so any insertion, deletion, reorder, or operand change in any block
+# fails. In particular an `lda #$00` (or any flag-clobbering instruction)
+# inserted after AND #$3F, or between CMP #$A5 and BNE, breaks equality.
+# Normalization is `_code_lines` only (comment/blank/label/directive
+# strip + whitespace-fold + lowercase); there is no per-mnemonic
+# denylist and no parser/interpreter here.
+EXPECTED_CR33_HEAD = [
+    "php",
+    "pha",
+    "lda $2503",
+    "cmp #$a5",
+    "bne cr_reject",
+    "sei",
+    "tma #$01",
+    "pha",
+    "lda #$ff",
+    "tam #$01",
+    "lda #$05",
+    "sta a:$0000",
+    "lda $2502",
+    "and #$3f",
+    "bra cr_tail_publish",
+]
+
+EXPECTED_CR_REJECT = [
+    "pla",
+    "plp",
+    "sec",
+    "rts",
+]
+
+EXPECTED_CR_TAIL_PUBLISH = [
+    "sta $2502",
+    "sta a:$0002",
+    "pla",
+    "tam #$01",
+    "pla",
+    "plp",
+    "clc",
+    "rts",
+]
 
 
 class DevModelTests(unittest.TestCase):
@@ -129,134 +175,52 @@ class DevModelTests(unittest.TestCase):
 class DevImplementationRegressionTests(unittest.TestCase):
     """IMPLEMENTATION REGRESSION: bound to actual src/ex_cr_family.s.
 
-    Host-only static control-flow checks (no emulator, no HuC6280
+    Host-only static exact-sequence pins (no emulator, no HuC6280
     interpreter, no $33 BIOS wiring, no ROM build). Scope is the NEED_CR33
     head plus the shared reject/tail it branches to; sibling $2C/$2B heads
-    are out of scope. Each test resolves the head's real branch targets
-    (bne -> cr_reject, bra -> cr_tail_publish) and then asserts the content
-    of the targeted block, so a moved/retargeted label is caught.
+    are out of scope. Each test asserts exact equality between the
+    normalized source block and its independently-defined EXPECTED pin,
+    so order is enforced and any insertion (e.g. `lda #$00` after
+    AND #$3F, or a flag-breaker between CMP and BNE), deletion, reorder,
+    or operand change fails. Branch targets are pinned as part of the
+    head sequence and the label/scope test checks the targets exist in
+    this same unit (Issue #843 single source).
     """
 
     def _scope(self, text=None):
         src = text if text is not None else SRC.read_text(encoding="utf-8")
         return _scope(src)
 
-    def test_marker_read_before_compare(self):
+    def test_cr33_head_exact_sequence(self):
         head, _, _ = self._scope()
-        self.assertIn("lda $2503", head,
-                      "head must read the $2503 init marker from work RAM")
-        self.assertIn("cmp #$a5", head,
-                      "head must compare the marker against $A5")
-        self.assertLess(head.index("lda $2503"), head.index("cmp #$a5"),
-                        "marker read must precede the CMP")
+        self.assertEqual(head, EXPECTED_CR33_HEAD,
+                         "NEED_CR33 body must match the pinned sequence "
+                         "(marker read, CMP $A5, reject branch, $2502 read, "
+                         "AND #$3F, publish branch; no insertions)")
 
-    def test_reject_branch_direction_targets_shared_reject(self):
-        # Catches mutant (1): inverted marker branch (bne -> beq).
-        head, _, _ = self._scope()
-        cmp_idx = head.index("cmp #$a5")
-        tail_after_cmp = head[cmp_idx + 1:]
-        bne = [ln for ln in tail_after_cmp if ln.split() and ln.split()[0] == "bne"]
-        self.assertEqual(len([ln for ln in head if ln.split()[0] == "bne"]), 1,
-                         "head must have exactly one BNE (unseeded -> reject)")
-        self.assertTrue(bne and bne[0] == "bne cr_reject",
-                        f"CMP must be followed by 'bne cr_reject', got {bne}")
-        for bad in ("beq", "bcc", "bcs"):
-            self.assertNotIn(bad, [ln.split()[0] for ln in head],
-                             f"head must not use {bad.upper()} for the validity check")
+    def test_cr_reject_exact_sequence(self):
+        _, reject, _ = self._scope()
+        self.assertEqual(reject, EXPECTED_CR_REJECT,
+                         "cr_reject must match the pinned sequence "
+                         "(restore, SEC for C=1, RTS; no stores)")
+
+    def test_cr_tail_publish_exact_sequence(self):
+        _, _, tail = self._scope()
+        self.assertEqual(tail, EXPECTED_CR_TAIL_PUBLISH,
+                         "cr_tail_publish must match the pinned sequence "
+                         "(shadow publish, VDC write, restore, CLC for C=0, RTS)")
+
+    def test_entry_labels_and_branch_targets_in_scope(self):
         src = SRC.read_text(encoding="utf-8")
+        head_frag = src.split(".ifdef NEED_CR33", 1)[1].split(".endif", 1)[0]
+        self.assertIn("ex_dspoff:", head_frag)
+        self.assertIn("experimental_slot_33:", head_frag)
         self.assertIn("cr_reject:", src)
-        self.assertIn("bne cr_reject", src.split(".ifdef NEED_CR33", 1)[1].split(".endif", 1)[0])
-
-    def test_success_branch_targets_shared_publish_tail(self):
-        head, _, _ = self._scope()
-        bras = [ln for ln in head if ln.split() and ln.split()[0] == "bra"]
-        self.assertEqual(len(bras), 1,
-                         "head ok path must have exactly one BRA to the shared tail")
-        self.assertEqual(bras[0], "bra cr_tail_publish",
-                         f"ok path must BRA to cr_tail_publish, got {bras}")
-        src = SRC.read_text(encoding="utf-8")
         self.assertIn("cr_tail_publish:", src)
-        self.assertNotIn("jmp", head)
-        self.assertNotIn("jsr", head)
-
-    def test_shadow_read_and_bb_sb_clear_mask(self):
-        # Catches mutant (2): changed clear mask (e.g. AND #$7F keeps BB).
-        head, _, tail = self._scope()
-        self.assertIn("lda $2502", head,
-                      "head must read the $2502 CR-low shadow image")
-        self.assertIn("and #$3f", head,
-                      "head must AND #$3F to clear BB+SB")
-        self.assertEqual(sum(1 for ln in head if "and #$3f" in ln), 1,
-                         "exactly one AND #$3F in the $33 head")
-        self.assertLess(head.index("lda $2502"), head.index("and #$3f"),
-                        "shadow read must precede the mask")
-        m = re.search(r"and\s+#\$([0-9a-fA-F]{2})", " ".join(head))
-        self.assertIsNotNone(m)
-        mask = int(m.group(1), 16)
-        self.assertEqual(mask, 0x3F)
-        self.assertEqual((~mask) & 0xFF, 0xC0,
-                         "clear mask must clear exactly BB+SB ($C0)")
-        scope = head + tail
-        self.assertFalse(any("ora " in ln for ln in scope),
-                         "$33 ok path must clear bits (AND), never set them (ORA)")
-
-    def test_success_path_writes_shadow_then_vdc_and_preserves_marker(self):
-        head, _, tail = self._scope()
-        # Resolve the real BRA target and check THAT block.
-        self.assertIn("bra cr_tail_publish", head)
-        self.assertIn("sta $2502", tail,
-                      "success tail must publish the new CR-low shadow image")
-        self.assertIn("sta a:$0002", tail,
-                      "success tail must write the new CR low to the VDC (ST1)")
-        self.assertEqual(sum(1 for ln in tail if ln == "sta $2502"), 1)
-        self.assertEqual(sum(1 for ln in tail if ln == "sta a:$0002"), 1)
-        self.assertLess(tail.index("sta $2502"), tail.index("sta a:$0002"),
-                        "shadow publish must precede the VDC write")
-        for ln in head + tail:
-            self.assertNotIn("$2503", ln.replace("lda $2503", ""),
-                             "success path must never write the $2503 marker")
-        self.assertFalse(any(re.match(r"(stx|sty)\s+", ln) for ln in tail),
-                         "success tail must not use STX/STY")
-
-    def test_reject_path_has_no_writes(self):
-        # Catches mutant (4): illicit reject-path write (e.g. STA $2502).
-        head, reject, _ = self._scope()
-        self.assertIn("bne cr_reject", head)
-        for ln in reject:
-            op = ln.split()[0] if ln.split() else ""
-            self.assertNotIn(op, ("sta", "stx", "sty"),
-                             f"reject path must execute no store, got '{ln}'")
-        blob = "\n".join(reject)
-        for addr in ("$2502", "$2503", "$2504", "$0000", "$0002", "$0003"):
-            self.assertNotIn(addr, blob,
-                             f"reject path must not touch {addr}")
-        self.assertNotIn("and ", blob)
-        self.assertNotIn("ora ", blob)
-
-    def test_carry_discipline_per_path(self):
-        # Catches mutant (3): changed success Carry (CLC -> SEC).
-        _, reject, tail = self._scope()
-        self.assertIn("sec", reject, "reject path must set C=1")
-        self.assertNotIn("clc", reject, "reject path must not clear Carry")
-        self.assertIn("clc", tail, "success path must clear C=0")
-        self.assertNotIn("sec", tail, "success path must not set Carry")
-        self.assertEqual(reject[-2:], ["sec", "rts"],
-                         "reject must end with SEC/RTS (C=1 on return)")
-        self.assertEqual(tail[-2:], ["clc", "rts"],
-                         "success tail must end with CLC/RTS (C=0 on return)")
-
-    def test_proper_return_paths(self):
-        head, reject, tail = self._scope()
-        self.assertEqual(reject[-1], "rts")
-        self.assertEqual(tail[-1], "rts")
-        for ln in head:
-            op = ln.split()[0] if ln.split() else ""
-            self.assertNotIn(op, ("rts", "rti", "jmp", "jsr", "brk"),
-                             f"head must exit only via branches, got '{ln}'")
-        src = SRC.read_text(encoding="utf-8")
         self.assertIn(".export ex_dspoff, experimental_slot_33", src)
-        self.assertIn("cr_reject", src)
-        self.assertIn("cr_tail_publish", src)
+        head, _, _ = self._scope()
+        self.assertIn("bne cr_reject", head)
+        self.assertIn("bra cr_tail_publish", head)
 
 
 class DevSourceStaticTests(unittest.TestCase):
