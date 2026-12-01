@@ -70,8 +70,11 @@ class G5FourASimHostTests(unittest.TestCase):
         diffs = [i for i, (a, b) in enumerate(zip(std, diag)) if a != b]
         self.assertEqual(len(diffs), 5)
         # Fallback offset derived from label, table entry $E0DE intact.
+        # Issue #81: the $4A FALLBACK stub moved -5 with the $47 stub
+        # removal (jmp $E23B->$E236); window bytes verified by rebuilding
+        # the standard image on both trees (base a24a4c3be2).
         self.assertEqual(info["table_entry"], "$E0DE")
-        self.assertEqual(info["before"], "a24a4c3be2")
+        self.assertEqual(info["before"], "a24a4c36e2")
         self.assertEqual(info["after"], "60eaeaeaea")
         self.assertEqual(info["classification"][:9], "SIMULATED")
         self.assertFalse(info["dev_callable"])

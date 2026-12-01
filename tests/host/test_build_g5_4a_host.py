@@ -81,7 +81,8 @@ class BuildMemopen4AHostTests(unittest.TestCase):
         # covered separately and is NOT byte-identical by design.
         # (merged tree: the pre-$4A baseline above is history; the live pin
         # below covers diets C -39B + D -4B + H -18B + G-sin -8B + G-extra
-        # -4B; OVERRIDES start $E23D end $E7B4 size 0x578/1400B; rebuilt
+        # -4B plus Issue #81 MA_ATNI slot $47 LIMITED 60B; OVERRIDES start
+        # $E238 end $E7EB size 0x5B4/1460B; rebuilt
         # in the merged worktree with pinned cc65 71746c8, deterministic
         # (DEV ROM SHA 08652c9b...), cross-checked vs test-reported actuals.)
         import sys
@@ -100,8 +101,9 @@ class BuildMemopen4AHostTests(unittest.TestCase):
 # + origin/main 51cd80a2): diets C (-39B $42/$43 tail share) + D (-4B
 # slot_44 fold) + H (-18B slot_3C/3D/3F) + G-sin (-8B slot_45 MA_SIN
 # arith diet) + G-extra (-4B slot_41/3E) all present; OVERRIDES start
-# $E23D end $E7B4 size 0x578 (1400B = base 0x5C1 - 73); $E800 floor
-# intact (headroom 0x4B). Rebuilt in the merged worktree with pinned
+# $E238 end $E7EB size 0x5B4 (1460B = 0x578 + 0x3C body - 0x5 $47 stub);
+# $E800 floor intact (headroom 0x15). Rebuilt in the merged worktree
+# with pinned
 # cc65 71746c8; deterministic (DEV ROM SHA 08652c9b... across three
 # independent rebuilds); cross-checked vs test-reported actuals.
 # Byte-diff (DEV ROM file offsets, ref builds from `git archive` of
@@ -112,7 +114,11 @@ class BuildMemopen4AHostTests(unittest.TestCase):
 # BIT/BVC site 0x676, rewrite, -8 shifted tail; tail run 0x73B-0x7BC
 # pure -8 shift); zero diffs at/above file 0x800 both ways
 # (FALLBACK/BOOT/VECTORS + banks 1-31 identical). No unexplained delta.
-            pinned = "76ff70b0f0b447398bee5c03bc918cbdb9705a4d30372f1203a549a12c38c647"
+# Issue #81 (agent/81-matni-dev, MA_ATNI slot $47 LIMITED 60B at
+# $E726-$E761): G5 image base-vs-branch 1495B in 148 ranges, all within
+# file 0x0000-0x07EB (embedded DEV bank0: $47 table retarget 0xD5-0xD7,
+# -5 operand fixups, 60 new bytes at 0x726-0x761); zero at/above 0x0800.
+            pinned = "3d46fe39fa8fee4c4d70023515b9cec53682cb23c9a1ea76af02ffc0cf84cb59"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline fa694281")
 
