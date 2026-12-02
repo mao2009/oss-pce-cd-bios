@@ -54,7 +54,9 @@ permitted 0/81, `DEV_CALLABLE 0`).
   then additionally requires a clean tree on both sides, pinned cc65
   toolchain mapping (`cc65_revision` plus actual `ca65`/`ld65` strings
   reporting the pinned build ID, actual `python`/`platform` matching
-  `run_conditions`), and the mandatory probe SHA-256.
+  `run_conditions`), the mandatory probe SHA-256, and the mandatory runner
+  SHA-256 (hash of the actual runner script/source used, distinct from the
+  compiled probe binary; stale or untrusted runner evidence is refused).
 - Per-bank matching: the manifest carries `bank0_sha256`/`bank1_sha256`;
   `verify_bank_shas(supplied, trusted, manifest)` requires supplied banks
   byte-identical to the trusted in-harness build and both equal to the
@@ -107,14 +109,18 @@ permitted 0/81, `DEV_CALLABLE 0`).
    full required real-core set with per-case observed results matching the
    `A*X` product (`A`/`X`/`Y`/`SP` echo, `$A5` sentinel, `P` mask,
    64-hex `variant_sha256`); `failures` must be an explicit empty list
-   (missing failure info is NOT ok); `probe_sha256` (top-level and
-   provenance) is mandatory 64-hex and must agree; `mode` must match on
-   manifest / `run_conditions` / provenance `run` / top-level; both sides
-   must report a clean tree; pinned `cc65_revision` plus actual `ca65`/`ld65`
-   strings reporting the pinned build ID and `python`/`platform` matching
-   `run_conditions` are re-verified. Rule implementations delegate to the
-   canonical verifiers (`verify_multibank_manifest` / `verify_multibank_map`)
-   so this gate cannot diverge from the build/harness placement checks.
+   (missing failure info is NOT ok); `probe_sha256` and `runner_sha256`
+   (top-level and provenance) are mandatory 64-hex and must agree;
+   `runner_sha256` must match the trusted canonical runner script/source
+   (`tests/integration/geargrafx_multibank_3f.py`) so missing, mismatched,
+   or stale runner evidence is refused (never confused with probe hash);
+   `mode` must match on manifest / `run_conditions` / provenance `run` /
+   top-level; both sides must report a clean tree; pinned `cc65_revision`
+   plus actual `ca65`/`ld65` strings reporting the pinned build ID and
+   `python`/`platform` matching `run_conditions` are re-verified. Rule
+   implementations delegate to the canonical verifiers
+   (`verify_multibank_manifest` / `verify_multibank_map`) so this gate
+   cannot diverge from the build/harness placement checks.
 7. ABI/release guard intact (`abi UNVERIFIED`, `release_eligible false`,
    map profile not `dev`).
 

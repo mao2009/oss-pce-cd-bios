@@ -136,11 +136,12 @@ def _check_cases(cases) -> tuple[list[str], set]:
                 blockers.append(f"{prefix} observed s20fe ${observed['s20fe']:02X} != $A5 sentinel")
         else:
             blockers.append(f"{prefix} observed missing s20fe sentinel")
-        if "p" in observed:
-            if not _is_byte(observed["p"]):
-                blockers.append(f"{prefix} observed p not a byte")
-            elif (observed["p"] & 0xCF) != (_expected_p(a) & 0xCF):
-                blockers.append(f"{prefix} observed P ${observed['p']:02X} mismatch")
+        if "p" not in observed:
+            blockers.append(f"{prefix} observed missing p")
+        elif not _is_byte(observed["p"]):
+            blockers.append(f"{prefix} observed p not a byte")
+        elif (observed["p"] & 0xCF) != (_expected_p(a) & 0xCF):
+            blockers.append(f"{prefix} observed P ${observed['p']:02X} mismatch")
         expected = case.get("expected")
         if expected is not None:
             if not isinstance(expected, dict):
@@ -352,7 +353,7 @@ def assess_promotion(manifest: dict, map_dict: dict, evidence: dict | None = Non
                         blockers.append(f"evidence {bank_field} missing or not 64-hex")
                     elif bank_shas.get(bank_field) != manifest.get(bank_field):
                         blockers.append(f"evidence {bank_field} mismatch (bank_shas vs manifest)")
-            # Probe / runner hashes: mandatory 64-hex, top-level must agree.
+            # Probe hashes: mandatory 64-hex, top-level must agree.
             if not _is_hex64(prov_probe):
                 blockers.append("evidence probe SHA-256 missing or not 64-hex (fail-closed)")
             top_probe = evidence.get("probe_sha256")
@@ -360,6 +361,30 @@ def assess_promotion(manifest: dict, map_dict: dict, evidence: dict | None = Non
                 blockers.append("evidence top-level probe SHA-256 missing or not 64-hex")
             elif _is_hex64(prov_probe) and top_probe != prov_probe:
                 blockers.append("evidence probe SHA-256 mismatch (top-level vs provenance)")
+            # Runner hash: mandatory 64-hex, top-level must agree, must match the
+            # trusted canonical runner script/source used (distinct from probe).
+            prov_runner = prov.get("runner_sha256")
+            if not _is_hex64(prov_runner):
+                blockers.append("evidence runner SHA-256 missing or not 64-hex (fail-closed)")
+            top_runner = evidence.get("runner_sha256")
+            if not _is_hex64(top_runner):
+                blockers.append("evidence top-level runner SHA-256 missing or not 64-hex")
+            elif _is_hex64(prov_runner) and top_runner != prov_runner:
+                blockers.append("evidence runner SHA-256 mismatch (top-level vs provenance)")
+            expected_runner_sha = None
+            try:
+                from build_multibank_experimental import ROOT as _MB_ROOT
+                runner_path = _MB_ROOT / "tests" / "integration" / "geargrafx_multibank_3f.py"
+                import hashlib as _hashlib
+                expected_runner_sha = _hashlib.sha256(runner_path.read_bytes()).hexdigest()
+            except Exception as e:  # pragma: no cover - unreadable canonical runner is a blocker
+                blockers.append(f"canonical runner unavailable: {e}")
+            if expected_runner_sha is not None and _is_hex64(prov_runner):
+                if prov_runner != expected_runner_sha:
+                    blockers.append("evidence runner SHA-256 mismatch (stale or untrusted runner evidence)")
+            if expected_runner_sha is not None and _is_hex64(top_runner):
+                if top_runner != expected_runner_sha:
+                    blockers.append("evidence top-level runner SHA-256 mismatch (stale or untrusted runner evidence)")
             # Top-level ROM SHAs, when present, must agree; hollow omissions caught
             # via the provenance rom record above, but a present mismatch is refused.
             for field in ("trusted_sha256", "supplied_sha256"):

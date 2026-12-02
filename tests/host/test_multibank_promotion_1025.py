@@ -353,12 +353,19 @@ def _expected_case(a: int, x: int, y: int, sp: int) -> dict:
     }
 
 
-def _synthetic_evidence(manifest: dict, probe_sha: str = "12" * 32) -> dict:
+def _canonical_runner_sha256() -> str:
+    runner = ROOT / "tests" / "integration" / "geargrafx_multibank_3f.py"
+    return hashlib.sha256(runner.read_bytes()).hexdigest()
+
+
+def _synthetic_evidence(manifest: dict, probe_sha: str = "12" * 32,
+                        runner_sha: str | None = None) -> dict:
     import sys as _sys2
     sys.path.insert(0, str(ROOT / "tools"))
     from multibank_promotion_gate import REQUIRED_EVIDENCE_CASES
     cases = [_expected_case(a, x, y, sp)
              for (a, x, y, sp) in sorted(REQUIRED_EVIDENCE_CASES)]
+    runner_sha = _canonical_runner_sha256() if runner_sha is None else runner_sha
     prov = {
         "git": {"commit": manifest["source_sha"],
                  "tree": manifest["source_tree"], "clean": True},
@@ -374,6 +381,7 @@ def _synthetic_evidence(manifest: dict, probe_sha: str = "12" * 32) -> dict:
                  "supplied_sha256": manifest["rom_sha256"],
                  "supplied_is_trusted": True},
         "probe_sha256": probe_sha,
+        "runner_sha256": runner_sha,
         "tools": {
             "pinned": {"cc65": manifest["cc65_revision"]},
             "actual": {"ca65": manifest["tool_versions"]["ca65"],
@@ -393,6 +401,7 @@ def _synthetic_evidence(manifest: dict, probe_sha: str = "12" * 32) -> dict:
         "bank_shas": {"bank0_sha256": manifest["bank0_sha256"],
                        "bank1_sha256": manifest["bank1_sha256"]},
         "probe_sha256": probe_sha,
+        "runner_sha256": runner_sha,
         "trusted_sha256": manifest["rom_sha256"],
         "supplied_sha256": manifest["rom_sha256"],
         "mode": manifest["mode"],
@@ -441,6 +450,7 @@ class PromotionGateTests(unittest.TestCase):
                 "bank_shas": {"bank0_sha256": manifest["bank0_sha256"],
                                "bank1_sha256": manifest["bank1_sha256"]},
                 "probe_sha256": probe,
+                "runner_sha256": prov["runner_sha256"],
                 "trusted_sha256": manifest["rom_sha256"],
                 "supplied_sha256": manifest["rom_sha256"],
                 "mode": manifest["mode"],
@@ -596,6 +606,48 @@ class PromotionGateTests(unittest.TestCase):
         verdict = assess_promotion(manifest, _canonical_map(), evidence)
         self.assertFalse(verdict["ready"])
 
+    def test_missing_observed_p_refused(self):
+        # W5-01 RED: remove p from each otherwise-valid synthetic positive case -> BLOCKED.
+        sys.path.insert(0, str(ROOT / "tools"))
+        from multibank_promotion_gate import assess_promotion
+        manifest = _synthetic_manifest()
+        base = _synthetic_evidence(manifest)
+        for idx, case in enumerate(base["cases"]):
+            with self.subTest(case_index=idx, case=(case["a"], case["x"], case["y"], case["sp"])):
+                evidence = copy.deepcopy(base)
+                del evidence["cases"][idx]["observed"]["p"]
+                verdict = assess_promotion(manifest, _canonical_map(), evidence)
+                self.assertFalse(verdict["ready"])
+                self.assertEqual(verdict["readiness"], "BLOCKED")
+                self.assertTrue(any("observed missing p" in b for b in verdict["blockers"]),
+                                msg=verdict["blockers"])
+
+    def test_observed_p_wrong_type_range_mismatch_refused(self):
+        sys.path.insert(0, str(ROOT / "tools"))
+        from multibank_promotion_gate import assess_promotion
+        manifest = _synthetic_manifest()
+        # wrong type
+        evidence = _synthetic_evidence(manifest)
+        evidence["cases"][0]["observed"]["p"] = "0x84"
+        verdict = assess_promotion(manifest, _canonical_map(), evidence)
+        self.assertFalse(verdict["ready"])
+        self.assertTrue(any("observed p not a byte" in b for b in verdict["blockers"]),
+                        msg=verdict["blockers"])
+        # out of range
+        evidence = _synthetic_evidence(manifest)
+        evidence["cases"][0]["observed"]["p"] = 256
+        verdict = assess_promotion(manifest, _canonical_map(), evidence)
+        self.assertFalse(verdict["ready"])
+        self.assertTrue(any("observed p not a byte" in b for b in verdict["blockers"]),
+                        msg=verdict["blockers"])
+        # mismatch (wrong P mask bits)
+        evidence = _synthetic_evidence(manifest)
+        evidence["cases"][0]["observed"]["p"] ^= 0x80  # flip N bit, inside 0xCF mask
+        verdict = assess_promotion(manifest, _canonical_map(), evidence)
+        self.assertFalse(verdict["ready"])
+        self.assertTrue(any("observed P" in b and "mismatch" in b for b in verdict["blockers"]),
+                        msg=verdict["blockers"])
+
     def test_per_bank_probe_mismatch_refused(self):
         sys.path.insert(0, str(ROOT / "tools"))
         from multibank_promotion_gate import assess_promotion
@@ -608,6 +660,66 @@ class PromotionGateTests(unittest.TestCase):
         verdict = assess_promotion(manifest, _canonical_map(), evidence)
         self.assertFalse(verdict["ready"])
         self.assertTrue(any("probe SHA-256 mismatch" in b for b in verdict["blockers"]))
+
+    def test_missing_runner_evidence_refused(self):
+        # W5-02: missing runner hash is fail-closed (distinct from probe).
+        sys.path.insert(0, str(ROOT / "tools"))
+        from multibank_promotion_gate import assess_promotion
+        manifest = _synthetic_manifest()
+        # Missing from provenance
+        evidence = _synthetic_evidence(manifest)
+        del evidence["provenance"]["runner_sha256"]
+        verdict = assess_promotion(manifest, _canonical_map(), evidence)
+        self.assertFalse(verdict["ready"])
+        self.assertTrue(any("runner SHA-256 missing" in b for b in verdict["blockers"]),
+                        msg=verdict["blockers"])
+        # Missing at top-level
+        evidence = _synthetic_evidence(manifest)
+        del evidence["runner_sha256"]
+        verdict = assess_promotion(manifest, _canonical_map(), evidence)
+        self.assertFalse(verdict["ready"])
+        self.assertTrue(any("top-level runner SHA-256 missing" in b for b in verdict["blockers"]),
+                        msg=verdict["blockers"])
+        # Missing both
+        evidence = _synthetic_evidence(manifest)
+        del evidence["provenance"]["runner_sha256"]
+        del evidence["runner_sha256"]
+        verdict = assess_promotion(manifest, _canonical_map(), evidence)
+        self.assertFalse(verdict["ready"])
+        self.assertTrue(any("runner SHA-256 missing" in b for b in verdict["blockers"]),
+                        msg=verdict["blockers"])
+
+    def test_stale_runner_evidence_refused(self):
+        # W5-02: stale/mismatched runner evidence is fail-closed and never
+        # confused with probe hash.
+        sys.path.insert(0, str(ROOT / "tools"))
+        from multibank_promotion_gate import assess_promotion
+        manifest = _synthetic_manifest()
+        stale = "99" * 32
+        # Stale in provenance (canonical runner differs)
+        evidence = _synthetic_evidence(manifest)
+        evidence["provenance"]["runner_sha256"] = stale
+        evidence["runner_sha256"] = stale
+        verdict = assess_promotion(manifest, _canonical_map(), evidence)
+        self.assertFalse(verdict["ready"])
+        self.assertTrue(any("stale or untrusted runner evidence" in b for b in verdict["blockers"]),
+                        msg=verdict["blockers"])
+        # Top-level vs provenance mismatch
+        evidence = _synthetic_evidence(manifest)
+        evidence["runner_sha256"] = stale
+        verdict = assess_promotion(manifest, _canonical_map(), evidence)
+        self.assertFalse(verdict["ready"])
+        self.assertTrue(any("runner SHA-256 mismatch (top-level vs provenance)" in b
+                            for b in verdict["blockers"]), msg=verdict["blockers"])
+        # Ensure probe hash is not confused: changing runner hash must not
+        # satisfy runner checks via probe hash.
+        evidence = _synthetic_evidence(manifest)
+        evidence["provenance"]["runner_sha256"] = evidence["provenance"]["probe_sha256"]
+        evidence["runner_sha256"] = evidence["probe_sha256"]
+        verdict = assess_promotion(manifest, _canonical_map(), evidence)
+        self.assertFalse(verdict["ready"])
+        self.assertTrue(any("runner" in b.lower() for b in verdict["blockers"]),
+                        msg=verdict["blockers"])
 
     def test_required_cases_match_harness(self):
         sys.path.insert(0, str(ROOT / "tools"))
@@ -629,9 +741,20 @@ class PromotionGateTests(unittest.TestCase):
                 "provenance": {"manifest_link": {"commit_match": True, "tree_match": True}},
                 "cases": [{}],
             }
+            missing_p = copy.deepcopy(good)
+            del missing_p["cases"][0]["observed"]["p"]
+            stale_runner = copy.deepcopy(good)
+            stale_runner["runner_sha256"] = "99" * 32
+            stale_runner["provenance"]["runner_sha256"] = "99" * 32
+            missing_runner = copy.deepcopy(good)
+            del missing_runner["runner_sha256"]
+            del missing_runner["provenance"]["runner_sha256"]
             payload = Path(payload_dir) / "promotion_gate.json"
             payload.write_text(json.dumps({"manifest": manifest, "good": good,
                                            "hollow": hollow,
+                                           "missing_p": missing_p,
+                                           "stale_runner": stale_runner,
+                                           "missing_runner": missing_runner,
                                            "map": _canonical_map()}), encoding="utf-8")
             probe = Path(payload_dir) / "probe_promotion_O.py"
             probe.write_text(
@@ -642,9 +765,10 @@ class PromotionGateTests(unittest.TestCase):
                 "good_verdict = assess_promotion(pair['manifest'], pair['map'], pair['good'])\n"
                 "if not good_verdict['ready']:\n"
                 "    raise SystemExit(f'good evidence refused under -O: {good_verdict[\"blockers\"]}')\n"
-                "hollow_verdict = assess_promotion(pair['manifest'], pair['map'], pair['hollow'])\n"
-                "if hollow_verdict['ready']:\n"
-                "    raise SystemExit('hollow evidence accepted under -O')\n",
+                "for name in ('hollow', 'missing_p', 'stale_runner', 'missing_runner'):\n"
+                "    verdict = assess_promotion(pair['manifest'], pair['map'], pair[name])\n"
+                "    if verdict['ready']:\n"
+                "        raise SystemExit(f'{name} evidence accepted under -O')\n",
                 encoding="utf-8")
             result = subprocess.run(
                 [sys.executable, "-O", str(probe)],

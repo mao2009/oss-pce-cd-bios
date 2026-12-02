@@ -336,6 +336,24 @@ def read_probe_sha256(probe) -> str:
     return digest
 
 
+def read_runner_sha256(runner_path: Path | str | None = None) -> str:
+    """SHA-256 of the actual runner script/source used (fail-closed, no assert).
+
+    Binds evidence to the runner that produced it, distinct from the compiled
+    probe binary. Defaults to this harness file (__file__). Raises ValueError
+    when the runner is unreadable/missing or the digest is not 64-hex, so stale
+    or unbound runner evidence cannot be recorded as canonical.
+    """
+    path = Path(__file__) if runner_path is None else Path(runner_path)
+    try:
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError as e:
+        raise ValueError(f'runner script unreadable, refusing run before core execution: {e}')
+    if not _is_hex(digest, 64):
+        raise ValueError('runner SHA-256 is malformed (not 64-hex)')
+    return digest
+
+
 def verify_bank_shas(supplied: bytes, trusted: bytes, manifest: dict) -> dict:
     """Per-bank SHA-256 matching for execution evidence (fail-closed, no assert).
 
@@ -415,18 +433,20 @@ def link_execution_evidence(manifest: dict, git: dict, trusted_sha256: str,
 
 
 def collect_run_provenance(manifest: dict, trusted_sha256: str, supplied_sha256: str,
-                           probe_sha256, mode: str, argv) -> dict:
+                           probe_sha256, mode: str, argv, runner_sha256=None) -> dict:
     """Unified run provenance with evidence-to-commit linkage (fail-closed).
 
     Bundles git commit/tree/clean, the trusted manifest linkage, ROM /
-    supplied / probe SHA-256, per-bank SHAs, pinned + actual tool revisions,
-    and run conditions into one record. The probe SHA-256 is MANDATORY: None,
-    missing or malformed digests are refused with ValueError. Non-git
-    manifests are refused (diagnostics-only, never canonical evidence).
-    Manifest mode and run_conditions.mode must both equal the run mode (T2).
-    Raises ValueError on any forged, missing or mismatched field (explicit
-    branches only, so `python -O` cannot disable the gate). Callers store
-    the returned dict as evidence["provenance"].
+    supplied / probe / runner SHA-256, per-bank SHAs, pinned + actual tool
+    revisions, and run conditions into one record. The probe SHA-256 and
+    runner SHA-256 are MANDATORY: None, missing or malformed digests are
+    refused with ValueError. The runner hash binds to the actual runner
+    script/source used (default: this harness file), distinct from the
+    compiled probe binary. Non-git manifests are refused (diagnostics-only,
+    never canonical evidence). Manifest mode and run_conditions.mode must
+    both equal the run mode (T2). Raises ValueError on any forged, missing
+    or mismatched field (explicit branches only, so `python -O` cannot
+    disable the gate). Callers store the returned dict as evidence["provenance"].
     """
     if not isinstance(manifest, dict):
         raise ValueError('provenance manifest is not an object')
@@ -436,6 +456,10 @@ def collect_run_provenance(manifest: dict, trusted_sha256: str, supplied_sha256:
         raise ValueError('supplied ROM SHA-256 is missing or not 64-hex')
     if not _is_hex(probe_sha256, 64):
         raise ValueError('probe SHA-256 is missing, None, or not 64-hex (fail-closed: probe evidence required)')
+    if runner_sha256 is None:
+        runner_sha256 = read_runner_sha256()
+    if not _is_hex(runner_sha256, 64):
+        raise ValueError('runner SHA-256 is missing, None, or not 64-hex (fail-closed: runner evidence required)')
     if mode not in ('debug', 'release'):
         raise ValueError(f'run mode {mode!r} invalid')
     if manifest.get('source_root_is_git_repo') is not True:
@@ -497,6 +521,7 @@ def collect_run_provenance(manifest: dict, trusted_sha256: str, supplied_sha256:
             'supplied_is_trusted': supplied_sha256 == trusted_sha256,
         },
         'probe_sha256': probe_sha256,
+        'runner_sha256': runner_sha256,
         'tools': {'pinned': pinned, 'actual': actual},
         'run': {
             'argv': list(argv),
@@ -553,6 +578,10 @@ def main():
             # execution. read_probe_sha256 raises ValueError, which main
             # maps to BLOCKED (exit 3) -- never a silent None.
             evidence["probe_sha256"] = read_probe_sha256(probe)
+            # Runner evidence (W5-02): bind to the actual runner script/source
+            # used, distinct from the compiled probe binary. Fail-closed: an
+            # unreadable runner halts before any core execution.
+            evidence["runner_sha256"] = read_runner_sha256()
             # Unified provenance with evidence-to-commit linkage (fail-closed,
             # explicit checks only). Re-hashes bank1/dispatcher inputs via the
             # minimal multibank unit and binds manifest <-> git <-> ROM.
@@ -560,7 +589,7 @@ def main():
             evidence["provenance"] = collect_run_provenance(
                 trusted_manifest, evidence["trusted_sha256"],
                 evidence["supplied_sha256"], evidence.get("probe_sha256"),
-                args.mode, sys.argv)
+                args.mode, sys.argv, evidence.get("runner_sha256"))
             # Per-bank evidence (after the probe gate, before any core run):
             # supplied banks must equal trusted banks and both must match
             # the manifest bank SHAs.

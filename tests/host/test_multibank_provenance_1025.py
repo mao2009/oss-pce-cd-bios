@@ -270,6 +270,12 @@ class HarnessProvenanceTests(unittest.TestCase):
                 self.assertTrue(rec['manifest_link']['tree_match'])
                 self.assertTrue(rec['rom']['supplied_is_trusted'])
                 self.assertIn('ca65', rec['tools']['actual'])
+                self.assertRegex(rec['runner_sha256'], r'^[0-9a-f]{64}$')
+                self.assertEqual(
+                    rec['runner_sha256'],
+                    hashlib.sha256(
+                        (ROOT / 'tests' / 'integration' / 'geargrafx_multibank_3f.py').read_bytes()
+                    ).hexdigest())
                 # Forged commit linkage is refused.
                 tampered = copy.deepcopy(manifest)
                 tampered['source_sha'] = 'b' * 40
@@ -310,8 +316,9 @@ class HarnessProvenanceTests(unittest.TestCase):
 
     def test_harness_helpers_have_no_assert(self):
         text = (ROOT / "tests" / "integration" / "geargrafx_multibank_3f.py").read_text(encoding="utf-8")
-        # Slice the three new helpers and forbid bare asserts there.
-        for name in ('def actual_tool_versions', 'def read_probe_sha256', 'def collect_run_provenance'):
+        # Slice the helpers and forbid bare asserts there.
+        for name in ('def actual_tool_versions', 'def read_probe_sha256',
+                     'def read_runner_sha256', 'def collect_run_provenance'):
             start = text.index(name)
             tail = text[start:start + 8000]
             # Stop at the next top-level def.
