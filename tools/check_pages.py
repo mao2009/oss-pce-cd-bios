@@ -422,6 +422,8 @@ def check_dev_rom_counts():
             raise ValueError(f"{page}: JSON-LD API list missing: {', '.join(missing)}")
         if unexpected:
             raise ValueError(f"{page}: JSON-LD API list unexpected: {', '.join(unexpected)}")
+    if f"This revision contains {word} DEV routines" not in english:
+        raise ValueError("site/index.html: milestone DEV count does not match the ledger")
     if "nine installed dev routines" in english.lower() or "are not nine " in english.lower():
         raise ValueError("site/index.html: stale Nine routine wording")
 
