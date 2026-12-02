@@ -7,11 +7,17 @@ if __package__:
                             load_slots, render_table, parse_dbg, verify_bank, verify_image,
                             source_provenance, override_code, decode, REL2,
                             _bounded_run, executable, DEPENDENCIES)
+    from .multibank_link import (plan_banks, bank_image_offset,
+                                 link_multibank_image, verify_physical_positions,
+                                 summarize_bank, format_usage_report)
 else:
     from build_rom import (IMAGE_BYTES, BANK_BYTES, ROOT, FIRST_ENTRY, LAST_SLOT,
                            load_slots, render_table, parse_dbg, verify_bank, verify_image,
                            source_provenance, override_code, decode, REL2,
                            _bounded_run, executable, DEPENDENCIES)
+    from multibank_link import (plan_banks, bank_image_offset,
+                                link_multibank_image, verify_physical_positions,
+                                summarize_bank, format_usage_report)
 
 PROFILE_ID = "multibank-experimental"
 ROM_NAME = "dev-multibank-experimental-not-compatible.pce"
@@ -823,6 +829,20 @@ def _verify_body_slot(bank_bytes: bytes, bank_dbg: dict, slot: int, bank: int,
                          f'${target:04X} outside bank windows (bad cross-bank call)')
 
 
+def _run_ld65_for_bank(args: list, bank: int, deadline=None) -> None:
+    """Run ld65 for one bank; map memory-area overflow to a hard ValueError."""
+    try:
+        _bounded_run(args, deadline=deadline, check=True,
+                     capture_output=True, text=True)
+    except subprocess.CalledProcessError as error:
+        text = ((error.stderr or '') + (error.stdout or '')).lower()
+        if 'overflow' in text:
+            raise ValueError(
+                f'bank {bank} overflow: linker memory area overflow; '
+                f'code does not fit in one 8 KiB bank') from error
+        raise
+
+
 def verify_multibank(bank0: bytes, bank1: bytes, data: bytes, dbg: dict,
                      bank1_dbg: dict, overridden_set: set[int], deadline=None,
                      map_path=None) -> None:
@@ -840,13 +860,22 @@ def verify_multibank(bank0: bytes, bank1: bytes, data: bytes, dbg: dict,
     undeclared banks/slots, out-of-range/oversize records, bad cross-bank
     calls, and undeclared shared-routine refs; covers all 32 ROM banks.
     Raises ValueError on any violation. Never relaxes normal DEV checks.
+    Physical placement and bank content binding are also verified via the
+    generic linker (verify_physical_positions, 1053).
     """
+
     if len(data) != IMAGE_BYTES:
         raise ValueError(f'multibank image size {len(data)} != {IMAGE_BYTES}')
     if len(bank0) != BANK_BYTES:
         raise ValueError(f'bank0 size {len(bank0)} != {BANK_BYTES}')
     if len(bank1) != BANK_BYTES:
         raise ValueError(f'bank1 size {len(bank1)} != {BANK_BYTES}')
+    # Generic linker: the declared slot->bank plan must be well-formed and
+    # bank0 must never own a slot body (bodies live in extra banks only).
+    _linked_map = json.loads(MAP_FILE.read_text(encoding='utf-8'))
+    _plan = plan_banks(_linked_map)
+    if sorted(s for slots in _plan.values() for s in slots) != [SLOT_POC]:
+        raise ValueError('multibank map plan does not match the linked $3F PoC layout')
     # Bank0 table/markers/vectors via the existing single-bank verifier.
     verify_bank(bank0, overridden_set, dbg, deadline=deadline)
     # OVERRIDES linked extent must stay below the $E800 diagnostic overlay floor.
@@ -910,6 +939,12 @@ def verify_multibank(bank0: bytes, bank1: bytes, data: bytes, dbg: dict,
                                 bank, banks, deadline=deadline)
         _verify_body_slot(bank_bytes, bank_dbg, slot, bank, spec['body_start'],
                           shared_bank0, banks, dbg, deadline=deadline)
+    # Generic linker: content-bound physical position verify (1053, W4-01).
+    # Pins bank placement and contents to the linked binaries that passed
+    # the per-bank checks above. Keeps ROM-total vs per-bank consistent.
+    verify_physical_positions(data, {0: bank0, 1: bank1})
+
+
 
 
 def run_profile(output, mode="debug", deadline=None, variant_sources=None):
@@ -976,10 +1011,10 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None):
     _asm(disp_src, output / "slot_3F.o")
 
     first_bank = output / "bank0.bin"
-    _bounded_run([ld65, "-C", str(BANK0_CFG), "-o", str(first_bank),
-                  "-m", str(output / "dev.map"), "-Ln", str(output / "dev.lbl"),
-                  "--dbgfile", str(output / "dev.dbg"), *map(str, objs)],
-                 deadline=deadline, check=True)
+    _run_ld65_for_bank([ld65, "-C", str(BANK0_CFG), "-o", str(first_bank),
+                        "-m", str(output / "dev.map"), "-Ln", str(output / "dev.lbl"),
+                        "--dbgfile", str(output / "dev.dbg"), *map(str, objs)],
+                       0, deadline=deadline)
     bank0 = first_bank.read_bytes()
     dbg = parse_dbg((output / "dev.dbg").read_text(encoding="utf-8"))
 
@@ -992,17 +1027,31 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None):
         for d in dep1.read_text(encoding='utf-8').splitlines()[0].partition(':')[2].split()[1:]
     )
     bank1_out = output / "bank1.bin"
-    _bounded_run([ld65, "-C", str(BANK1_CFG), "-o", str(bank1_out),
-                  "-m", str(output / "bank1.map"),
-                  "--dbgfile", str(output / "bank1.dbg"), str(o1)],
-                 deadline=deadline, check=True)
+    _run_ld65_for_bank([ld65, "-C", str(BANK1_CFG), "-o", str(bank1_out),
+                        "-m", str(output / "bank1.map"),
+                        "--dbgfile", str(output / "bank1.dbg"), str(o1)],
+                       1, deadline=deadline)
     bank1 = bank1_out.read_bytes()
     bank1_dbg = parse_dbg((output / "bank1.dbg").read_text(encoding="utf-8"))
 
+    # Generic linker: assemble the fixed 256 KiB image with physical position
+    # verify (bank N at file offset N*8KiB, undeclared banks $FF padding).
+    # Byte-identical to the former bank0+bank1+$FF concatenation.
     target = output / ROM_NAME
-    data = bank0 + bank1 + b"\xFF" * (IMAGE_BYTES - 2 * BANK_BYTES)
+    data = link_multibank_image({0: bank0, 1: bank1})
     verify_multibank(bank0, bank1, data, dbg, bank1_dbg, overridden_set, deadline=deadline)
     target.write_bytes(data)
+
+    # Generic linker: per-bank placement + usage reporting (hard reject on
+    # overflow; never wraps). Bank0 headroom is measured against the $E800
+    # diagnostic overlay floor via the linked OVERRIDES extent.
+    _ov_start, _ov_end = _overrides_extent(dbg)
+    _bank_usage = [
+        summarize_bank(0, dbg, "0xE000-0xFFFF", bank_image_offset(0),
+                       extra_headroom=OVERLAY_FLOOR - _ov_end),
+        summarize_bank(1, bank1_dbg, "0xC000-0xDFFF", bank_image_offset(1)),
+    ]
+    print(format_usage_report(_bank_usage))
 
     prov_inputs = multibank_inputs(ov, frozenset(includes))
     manifest = {**source_provenance(ROOT, ov, frozenset(includes), deadline=deadline),
@@ -1017,6 +1066,8 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None):
                                    "platform": sys.platform},
                 "rom_bytes": IMAGE_BYTES, "rom_sha256": hashlib.sha256(data).hexdigest(),
                 "cc65_revision": DEPENDENCIES["cc65"]["revision"],
+                "bank_usage": _bank_usage,
+                "linker": {"module": "tools/multibank_link.py", "banks": [0, 1]},
                 "overridden_slots": sorted(overridden_set),
                 "variant_sources_sha256": variant_hashes,
                 "abi": "UNVERIFIED", "release_eligible": False}
