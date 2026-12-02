@@ -134,6 +134,7 @@ class Test1021MultibankPoc(unittest.TestCase):
         # Include-expanded source (see test_dispatcher_does_not_clobber_20fe).
         src = _dispatcher_effective_code()
         self.assertNotIn("20FE", src.replace("$", ""))
+
     @requires_cc65
     def test_no_block_transfer_instructions(self):
         # Only block-transfer instructions (TIA/TDD/TII/TIN/TAI) are excluded
