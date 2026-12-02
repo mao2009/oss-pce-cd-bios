@@ -249,7 +249,7 @@ class R41FutureResultExceptionTests(unittest.TestCase):
         futs = {}
         for i, cmd in ((0, {"argv": ["make", "check"]}),
                        (2, {"argv": ["make", "rom-provenance"]}),
-                       (3, {"argv": ["make", "build"]})): 
+                       (3, {"argv": ["make", "build"]})):
             fut = mock.Mock()
             fut.cancelled.return_value = False
             fut.result.return_value = (
