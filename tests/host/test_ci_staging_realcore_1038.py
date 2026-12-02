@@ -3,14 +3,12 @@
 The monolithic staging ``{"make": "test-real-core"}`` step expands into
 one serial ``direct`` group plus the four Required-CI unittest shards
 (``rc-0``..``rc-3``), re-aggregated fail-closed. Synthetic evidence
-fixtures only (no emulator, no builds, no private media); every anomaly
-below must RED the aggregator.
+fixtures and mocked execution only (no emulator, no builds, no private
+media); every anomaly below must RED the aggregator.
 
-Lane scope: this module and ``tools/ci_staging_realcore.py`` are the whole
-lane. No executor, DAG, vocabulary, workflow, or Makefile change lives
-here: cross-command waves belong to #1041 (``agent/ci-staging-parallel``)
-and resource classification to #1040 (``agent/ci-w2-r1-resourcefix``),
-reused read-only, never duplicated.
+Issue #1038 wires the approved executor deferral and advisory workflow
+fan-out. Required workflows, shard membership/runners, DAG vocabulary,
+and the Makefile remain read-only and are never duplicated here.
 """
 import copy
 import json
@@ -25,6 +23,7 @@ sys.path[:0] = [str(ROOT / "tools")]
 
 import ci_sharding as shard  # noqa: E402
 import ci_staging_realcore as rc  # noqa: E402
+from test_staging_select import FULL_L3_SEQUENCE  # noqa: E402
 
 _SYNTHETIC_MANIFEST = {"rc-0": ["test_m_a"], "rc-1": ["test_m_b"],
                        "rc-2": ["test_m_c"], "rc-3": ["test_m_d"]}
@@ -170,6 +169,48 @@ class EquivalenceTests(unittest.TestCase):
                          sorted(shard.INTEGRATION_SHARDS))
 
 
+class DeferredPlanTests(unittest.TestCase):
+    def test_deferred_marker_and_group_ids_are_exact(self):
+        self.assertEqual(
+            rc.DEFERRED_REALCORE_MARKER, "deferred-to-split")
+        self.assertEqual(
+            rc.deferred_plan_summary(),
+            "deferred-to-split: test-real-core -> direct, rc-0, rc-1, rc-2, rc-3")
+        self.assertEqual(rc.STAGING_SHARD_IDS,
+                         ("rc-0", "rc-1", "rc-2", "rc-3"))
+
+    def test_deferred_plan_preserves_the_monolithic_scope_union(self):
+        groups = rc.expand_test_real_core({"make": "test-real-core"})
+        split_ids = ["direct"] + [g["group_id"] for g in groups["shards"]]
+        full_targets = [entry["make"] for entry in FULL_L3_SEQUENCE]
+        deferred_targets = [target for target in full_targets
+                            if target != rc.TEST_REAL_CORE_TARGET]
+        # Replacing the one monolithic entry in place with exactly these
+        # five groups leaves every other FULL_L3 target untouched.
+        realcore_at = full_targets.index(rc.TEST_REAL_CORE_TARGET)
+        expanded = (full_targets[:realcore_at] + split_ids
+                    + full_targets[realcore_at + 1:])
+        self.assertEqual(expanded[:realcore_at],
+                         deferred_targets[:realcore_at])
+        self.assertEqual(expanded[realcore_at:realcore_at + 5], split_ids)
+        self.assertEqual(expanded[realcore_at + 5:],
+                         deferred_targets[realcore_at:])
+        self.assertEqual(split_ids,
+                         ["direct"] + list(rc.STAGING_SHARD_IDS))
+        # The real-core portion is also exactly the live unittest universe
+        # plus the Required direct-unit manifest (no copied membership).
+        live = shard._live_ids_by_module()
+        split_ids_live = sorted(
+            test_id
+            for group in groups["shards"]
+            for module in group["modules"]
+            for test_id in live.get(module, []))
+        self.assertEqual(split_ids_live,
+                         sorted(test_id for ids in live.values()
+                                for test_id in ids))
+        self.assertEqual(groups["direct"]["units"], list(shard.DIRECT_UNITS))
+
+
 class AggregateGreenTests(unittest.TestCase):
     def test_full_synthetic_split_is_green(self):
         evs = _green_set()
@@ -242,6 +283,16 @@ class AggregateRedTests(unittest.TestCase):
         evs[0]["failures"] = 1
         problems = self._aggregate(evs)
         self.assertTrue(any("direct" in p for p in problems), problems)
+
+    def test_identity_without_toolchain_pins_is_red(self):
+        evs = _green_set()
+        identity = {key: _IDENTITY[key]
+                    for key in ("sha", "run_id", "run_attempt")}
+        problems = rc.aggregate_realcore(
+            evs, live_by_module=_live_by_module(evs),
+            shards=dict(_SYNTHETIC_MANIFEST), identity=identity)
+        self.assertTrue(any("toolchain pin" in problem
+                            for problem in problems), problems)
 
     def test_unknown_group_is_red(self):
         evs = _green_set() + [dict(_green_set()[1], shard_id="rc-9")]
@@ -387,17 +438,110 @@ class TimingTests(unittest.TestCase):
             rc.serial_vs_split({"rc-0": 10.0}, overhead_s=float("-inf"))
 
 
+class WorkflowWiringTests(unittest.TestCase):
+    def _workflow(self):
+        import yaml
+        return yaml.safe_load(
+            (ROOT / ".github/workflows/staging-dev.yml").read_text(
+                encoding="utf-8"))
+
+    def test_five_isolated_groups_use_required_runners_and_scoped_artifacts(self):
+        jobs = self._workflow()["jobs"]
+        group_ids = ["direct"] + list(rc.STAGING_SHARD_IDS)
+        for group_id in group_ids:
+            with self.subTest(group_id=group_id):
+                job_name = ("staging-rc-direct" if group_id == "direct"
+                            else "staging-" + group_id)
+                job = jobs[job_name]
+                self.assertEqual(job["needs"], ["guard", "plan"])
+                self.assertIn("level == 'L3'", job["if"])
+                self.assertIn("should_execute == '1'", job["if"])
+                self.assertEqual(job["timeout-minutes"], 30)
+                checkout = job["steps"][0]
+                self.assertEqual(checkout["with"]["fetch-depth"], 0)
+                self.assertIs(checkout["with"]["persist-credentials"], False)
+                runner = next(step for step in job["steps"]
+                              if "tools/ci_sharding.py" in step.get("run", ""))
+                if group_id == "direct":
+                    self.assertIn("run-direct", runner["run"])
+                else:
+                    self.assertIn("run-shard --shard " + group_id,
+                                  runner["run"])
+                self.assertIn("--evidence-out intermediate/staging-rc/",
+                              runner["run"])
+                upload = next(step for step in job["steps"]
+                              if "upload-artifact@" in step.get("uses", ""))
+                self.assertEqual(
+                    upload["with"]["name"],
+                    "intermediate-staging-rc-%s-${{ github.sha }}" % group_id)
+                self.assertEqual(upload["with"]["if-no-files-found"], "error")
+
+    def test_aggregate_and_l3_only_executor_deferral_are_fail_closed(self):
+        jobs = self._workflow()["jobs"]
+        aggregate = jobs["staging-rc-aggregate"]
+        self.assertEqual(
+            aggregate["needs"],
+            ["guard", "plan", "staging-rc-direct", "staging-rc-0",
+             "staging-rc-1", "staging-rc-2", "staging-rc-3"])
+        self.assertEqual(aggregate["timeout-minutes"], 10)
+        self.assertIn("always()", aggregate["if"])
+        first_step = aggregate["steps"][0]["run"]
+        for group_id in ["direct"] + list(rc.STAGING_SHARD_IDS):
+            job_name = ("staging-rc-direct" if group_id == "direct"
+                        else "staging-" + group_id)
+            self.assertIn('test "${{ needs.%s.result }}" = "success"'
+                          % job_name, first_step)
+        aggregate_run = "\n".join(
+            step.get("run", "") for step in aggregate["steps"])
+        self.assertIn("ci_staging_realcore.py aggregate", aggregate_run)
+        self.assertIn("--identity-json", aggregate_run)
+        execute_run = "\n".join(
+            step.get("run", "") for step in jobs["execute"]["steps"])
+        self.assertIn('= "L3"', execute_run)
+        self.assertEqual(execute_run.count("--defer-realcore-to-split"), 2)
+
+
 class NonInterferenceTests(unittest.TestCase):
-    def test_no_required_workflow_or_executor_edits_in_lane(self):
-        # The lane is additive: these Required/#1041-owned files must not
-        # name the staging split (no duplicate scheduling logic checked in
-        # under another lane's file).
+    def test_required_manifest_and_workflow_remain_untouched(self):
+        # The split reuses the Required runners read-only. The executor is
+        # now an approved consumer of the shared deferred marker, while no
+        # Required workflow/manifest/Makefile may gain staging scheduling.
         for rel in (".github/workflows/ci.yml",
-                    "tools/ci_staging_execute.py",
                     "tools/ci_sharding.py", "Makefile"):
             text = (ROOT / rel).read_text(encoding="utf-8")
             self.assertNotIn("staging-rc", text, rel)
             self.assertNotIn("ci_staging_realcore", text, rel)
+        executor = (ROOT / "tools/ci_staging_execute.py").read_text(
+            encoding="utf-8")
+        self.assertIn("from ci_staging_realcore import", executor)
+        self.assertIn("deferred_plan_summary()", executor)
+
+    def test_aggregate_cli_accepts_repeated_evidence_flags(self):
+        # Live incident (dispatch run 46861492485): the advisory workflow
+        # passes one --evidence flag per split group. With argparse "store"
+        # only the last flag survived and the aggregate RED on the four
+        # silently dropped groups. action="extend" must accumulate all.
+        import tempfile
+        import unittest.mock as mock
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = []
+            for name in ("direct", "rc-0", "rc-1", "rc-2", "rc-3"):
+                path = os.path.join(tmp, name + ".json")
+                with open(path, "w", encoding="utf-8") as fh:
+                    json.dump({"shard_id": name}, fh)
+                paths.append(path)
+            argv = ["aggregate"]
+            for path in paths:
+                argv += ["--evidence", path]
+            with mock.patch.object(rc, "aggregate_realcore",
+                                    return_value=[]) as agg:
+                self.assertEqual(rc.main(argv), 0)
+            self.assertEqual(agg.call_count, 1)
+            (evidences,), kwargs = agg.call_args
+            self.assertEqual(len(evidences), 5, evidences)
+            self.assertEqual(sorted(e.get("shard_id") for e in evidences),
+                             ["direct", "rc-0", "rc-1", "rc-2",
+                              "rc-3"])
 
     def test_expand_cli_roundtrip(self):
         proc = subprocess.run(

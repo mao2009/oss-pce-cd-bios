@@ -117,6 +117,132 @@ class ParallelTests(unittest.TestCase):
         self.assertTrue(dag.validate_disjointness())
 
 
+class DeferredRealCoreTests(unittest.TestCase):
+    _COMMANDS = [{"make": "build"}, {"make": "test-real-core"},
+                 {"make": "check"}]
+
+    def _write_plan(self, tmp, commands=None, level="L1"):
+        path = Path(tmp) / "plan.json"
+        path.write_text(json.dumps(_plan(commands or self._COMMANDS)
+                                   if level == "L1" else
+                                   {"level": level,
+                                    "commands": commands or self._COMMANDS}),
+                        encoding="utf-8")
+        return path
+
+    def test_flag_defers_entry_runs_rest_and_records_unstarted_skip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = self._write_plan(tmp)
+            out = Path(tmp) / "results.json"
+            with mock.patch("subprocess.run") as run:
+                run.side_effect = [
+                    mock.Mock(returncode=0, stdout="", stderr=""),
+                    mock.Mock(returncode=0, stdout="", stderr="")]
+                code = exe.execute(str(plan), str(out), require_cc65=False,
+                                   defer_realcore_to_split=True)
+            self.assertEqual(code, 0)
+            self.assertEqual([call.args[0] for call in run.call_args_list],
+                             [["make", "build"], ["make", "check"]])
+            results = json.loads(out.read_text(encoding="utf-8"))
+            deferred = results["commands"][1]
+            self.assertEqual(deferred["argv"], ["make", "test-real-core"])
+            self.assertIsNone(deferred["exit_code"])
+            self.assertIsNone(deferred["started_at"])
+            self.assertIsNone(deferred["duration_s"])
+            self.assertEqual(deferred["note"],
+                             "deferred-to-split: test-real-core -> direct, "
+                             "rc-0, rc-1, rc-2, rc-3")
+            self.assertIn("GREEN:", exe.render(results))
+            self.assertNotIn("FAILED:", exe.render(results))
+
+    def test_flag_without_monolithic_entry_errors_before_spawn(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = self._write_plan(tmp, [{"make": "build"},
+                                          {"make": "check"}])
+            out = Path(tmp) / "results.json"
+            with mock.patch("subprocess.run") as run:
+                with self.assertRaisesRegex(ValueError, "no monolithic"):
+                    exe.execute(str(plan), str(out), require_cc65=False,
+                                defer_realcore_to_split=True)
+            run.assert_not_called()
+            self.assertFalse(out.exists())
+
+    def test_serial_vs_deferred_results_match_non_realcore_subset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = self._write_plan(tmp)
+            serial_out = Path(tmp) / "serial.json"
+            split_out = Path(tmp) / "split.json"
+            with mock.patch("subprocess.run") as run:
+                run.side_effect = [
+                    mock.Mock(returncode=0, stdout="a", stderr=""),
+                    mock.Mock(returncode=0, stdout="rc", stderr=""),
+                    mock.Mock(returncode=0, stdout="b", stderr="")]
+                serial_code = exe.execute(
+                    str(plan), str(serial_out), require_cc65=False)
+            with mock.patch("subprocess.run") as run:
+                run.side_effect = [
+                    mock.Mock(returncode=0, stdout="a", stderr=""),
+                    mock.Mock(returncode=0, stdout="b", stderr="")]
+                split_code = exe.execute(
+                    str(plan), str(split_out), require_cc65=False,
+                    defer_realcore_to_split=True)
+            self.assertEqual(serial_code, split_code)
+            serial = json.loads(serial_out.read_text(encoding="utf-8"))
+            split = json.loads(split_out.read_text(encoding="utf-8"))
+            serial_subset = [c for c in serial["commands"]
+                             if c["argv"] != ["make", "test-real-core"]]
+            split_subset = [c for c in split["commands"]
+                            if c["argv"] != ["make", "test-real-core"]]
+            self.assertEqual(
+                [(c["argv"], c["exit_code"]) for c in serial_subset],
+                [(c["argv"], c["exit_code"]) for c in split_subset])
+
+    def test_deferral_does_not_relax_l3_coverage(self):
+        from test_staging_select import FULL_L3_SEQUENCE
+        for missing in ("test-real-core", "check"):
+            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as tmp:
+                commands = [dict(entry) for entry in FULL_L3_SEQUENCE
+                            if entry["make"] != missing]
+                plan = self._write_plan(tmp, commands, level="L3")
+                out = Path(tmp) / "results.json"
+                with mock.patch("subprocess.run") as run:
+                    with self.assertRaisesRegex(ValueError, "declares L3"):
+                        exe.execute(str(plan), str(out), require_cc65=False,
+                                    defer_realcore_to_split=True)
+                run.assert_not_called()
+
+    def test_validate_only_accepts_flag_without_spawning(self):
+        from test_staging_select import FULL_L3_SEQUENCE
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = self._write_plan(
+                tmp, [dict(entry) for entry in FULL_L3_SEQUENCE], level="L3")
+            with mock.patch("subprocess.run") as run, \
+                    mock.patch("subprocess.Popen") as popen:
+                level, count = exe.validate_only(
+                    str(plan), defer_realcore_to_split=True)
+            self.assertEqual(level, "L3")
+            self.assertEqual(count, len(FULL_L3_SEQUENCE))
+            run.assert_not_called()
+            popen.assert_not_called()
+
+    def test_parallel_execution_also_defers_without_affecting_exit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = self._write_plan(tmp)
+            out = Path(tmp) / "results.json"
+            with mock.patch("subprocess.Popen") as popen, \
+                    mock.patch("os.killpg"):
+                popen.side_effect = [_Proc(0, "", ""), _Proc(0, "", "")]
+                code = exe.execute(str(plan), str(out), require_cc65=False,
+                                   jobs=2, defer_realcore_to_split=True)
+            self.assertEqual(code, 0)
+            self.assertEqual(popen.call_count, 2)
+            self.assertNotIn(["make", "test-real-core"],
+                             [call.args[0] for call in popen.call_args_list])
+            deferred = json.loads(out.read_text(encoding="utf-8"))["commands"][1]
+            self.assertIsNone(deferred["started_at"])
+            self.assertIn("deferred-to-split", deferred["note"])
+
+
 class IsolationTests(unittest.TestCase):
     def test_test_real_core_alone_in_wave(self):
         from test_staging_select import FULL_L3_SEQUENCE
