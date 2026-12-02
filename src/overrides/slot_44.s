@@ -97,9 +97,7 @@ loop:
     ora #1              ; A = trial_lo = (root << 2) | 1
     sta $F7             ; trial_lo
     lda #0              ; A = 0 (LDA keeps C; N=0, Z=1)
-    bcc trial_hi_done   ; C=0 (root bit 6 clear) -> trial_hi stays 0
-    lda #1              ; C=1 -> trial_hi = 1 (LDA keeps C; N=0, Z=0)
-trial_hi_done:
+    rol a               ; A = trial_hi (old C into bit 0; new C = 0, dead: next LDA/CMP reset flags)
     sta $F8             ; trial_hi
     ;
     ; if rem >= trial: rem -= trial; root = (root << 1) | 1
