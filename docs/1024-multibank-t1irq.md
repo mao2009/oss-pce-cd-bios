@@ -54,3 +54,9 @@ multibank-experimental debug image SHA256
 (pre-diet `1d6a7e03...`). All 7 GREEN observations byte-identical;
 RED stray-PC notes moved with the diet (R-REGX `$E7EC`->`$E7E9`, same
 no-halt class) while every mutant stays detected. T=1/IRQ stay UNVERIFIED.
+
+Durable record: `docs/evidence/1024-laneC-t1irq/evidence.json` (7 GREEN +
+6 RED, bound to PR HEAD `1eabbeb8`/tree `246117e6...`, trusted ROM /
+probe / runner / variant SHA-256 in the `binding` object; R-SEI is a
+static host gate). The evidence commit is docs-only, so the bound bytes
+are unaffected (test/doc-only delta equivalence).

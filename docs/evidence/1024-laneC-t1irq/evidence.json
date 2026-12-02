@@ -1,0 +1,177 @@
+{
+ "binding": {
+  "pr": 1044,
+  "issue": 1024,
+  "lane": "C (T=1/IRQ/MPR/stack/caller-bank, F-6)",
+  "git_commit": "1eabbeb8a1ca64238d87077a231d650003ddf855",
+  "git_tree": "246117e6b96ff81b009b9ca28ff026b3d22b5cba",
+  "merge_base_with_origin_main": "fda163c0fd8f33428876aba1faec787969973038",
+  "origin_main_at_binding": "682ac8cbb296c88dd65cf9b8a205bd66b2602ae2",
+  "main_advance_rom_impact": "none: git diff fda163c0..682ac8cb -- src/ is empty (docs/tests/tools-only); trusted ROM bytes unaffected",
+  "trusted_sha256": "f9b1c96b65492785d7f611fc696ece33454ad8d6d5bd3b4a16ce67b6c85425fd",
+  "probe_source_sha256": "b1512dd54293f83b9fcf1541194e346d6564863322928e88150b4510c315d12a",
+  "probe_binary_sha256": "b5f0d3b2b31fd7b3867391c0e88dea6082bce66facb8ccc10f55159975d86e31",
+  "probe_binary_note": "compiled probe links pinned Geargrafx debugger objects; binary hash is env-specific, source hash is repo-pinned",
+  "runner": "tests/integration/geargrafx_multibank_t1irq.py",
+  "runner_sha256": "fc25a4a738d9b86a8dd723f5879a5d640640a684f6a5927fe65dce59705e6262",
+  "host_gate": "tests/host/test_1024_multibank_t1irq.py",
+  "host_gate_sha256": "c2d7d49097891ff163dfd0699729b452fcc40cdfdf099d4be1b6f01c1c6be8e9",
+  "build_script_sha256": "4d4b40b0e7cbaeeb86802f3b641f227bee6a8930eac3019e2261f2367ca9945e",
+  "dispatcher_src_sha256": "b59f4fafcfcba77791d0542dc8f4d7e80033f415af6cc872720dc3acbecbf1e8",
+  "bank1_src_sha256": "9ea4b73d3e83962fc3b4f27257f5b5186a52b892797d07a451bdff7ab65ed9d4",
+  "geargrafx_revision": "b49ae82a012eade566d72e9d61c9d95a5caa4da3",
+  "cc65_revision": "71746c829e77f74c2b601a7d16821170c2610df3",
+  "tool_versions": {
+   "ca65": "ca65 V2.19 - Git 71746c829",
+   "ld65": "ld65 V2.19 - Git 71746c829",
+   "python": "3.12.3",
+   "platform": "linux"
+  },
+  "durable_path": "docs/evidence/1024-laneC-t1irq/evidence.json",
+  "scope_note": "T=1 mid-stream and IRQ reentrancy stay UNVERIFIED by design; PoC success is NOT ABI VERIFIED; genuine System Card ABI stays VERIFIED 0/81"
+ },
+ "argv": [
+  "tests/integration/geargrafx_multibank_t1irq.py",
+  "--all",
+  "--out",
+  "/tmp/laneC-evidence-raw.json"
+ ],
+ "mode": "debug",
+ "run_utc": "2026-12-02T09:31:19.223645+00:00",
+ "scope": "lane-C T=1/IRQ/MPR/stack/caller-bank; genuine ABI stays UNVERIFIED",
+ "green": [
+  {
+   "case": "MPR6=$F8",
+   "observed": {
+    "a": 168,
+    "x": 3,
+    "p": 13,
+    "y": 86,
+    "sp": 255,
+    "s20fe": 165,
+    "praw": 157
+   },
+   "variant_sha256": "fd095c339b15b1a35885a4e0919b9e03887746acc329c5d74c552b513cbf8257"
+  },
+  {
+   "case": "MPR6=$00",
+   "observed": {
+    "a": 168,
+    "x": 3,
+    "p": 13,
+    "y": 86,
+    "sp": 255,
+    "s20fe": 165,
+    "praw": 157
+   },
+   "variant_sha256": "1864f67d8130d71eb8bb56d9be9e1602d87ac37963ed5dd0d14cbb6af8ba0bf0"
+  },
+  {
+   "case": "MPR6=$02",
+   "observed": {
+    "a": 168,
+    "x": 3,
+    "p": 13,
+    "y": 86,
+    "sp": 255,
+    "s20fe": 165,
+    "praw": 157
+   },
+   "variant_sha256": "52d58b2628d85e7a36f23f12ebcb15ff804b47485f4983310d0b1eb0514c6d66"
+  },
+  {
+   "case": "caller SP=$0D floor (dispatcher $0B/body $05)",
+   "observed": {
+    "a": 39,
+    "x": 13,
+    "p": 13,
+    "y": 86,
+    "sp": 13,
+    "s20fe": 165,
+    "praw": 157
+   },
+   "variant_sha256": "3defe3244fb7a8ec1a62b7a7e412646e0b4f4ce9659530f144585434b91cea92"
+  },
+  {
+   "case": "I=0 entry preserves I=0",
+   "observed": {
+    "a": 168,
+    "x": 3,
+    "p": 9,
+    "y": 86,
+    "sp": 255,
+    "s20fe": 165,
+    "praw": 153
+   },
+   "variant_sha256": "c1499e988d9c848f7ddfaa9bc447d26e66410c1816a552038ef8e74d939369ca"
+  },
+  {
+   "case": "SET-before-JSR consumed (T=0, UNVERIFIED characterisation)",
+   "observed": {
+    "a": 168,
+    "x": 3,
+    "p": 13,
+    "y": 86,
+    "sp": 255,
+    "s20fe": 165,
+    "praw": 157
+   },
+   "variant_sha256": "ddc59d979000a72c64ffea381d183cac3ad1e99ef14ebea11fe1dd183ee94168"
+  },
+  {
+   "case": "JSR from $D000 alias, MPR6=0 restored",
+   "observed": {
+    "a": 168,
+    "x": 3,
+    "p": 13,
+    "y": 86,
+    "sp": 255,
+    "s20fe": 165,
+    "praw": 157
+   },
+   "variant_sha256": "ca4d5fb3499e7342b409447efde1c7cdf014e08a714e6365b0099cc886789d1f"
+  }
+ ],
+ "red": [
+  {
+   "name": "R-SAVE",
+   "note": "MPR6 stack save dropped (save leak)",
+   "detected": "R-SAVE: no halt (pc $0415 want $F04A)",
+   "variant_sha256": "4334fdaebbf466564ee8a70873babaceb25cd0d4e5c0b3d6bacc872748464e07"
+  },
+  {
+   "name": "R-RESTORE",
+   "note": "MPR6 restore retargeted (restore leak)",
+   "detected": "R-RESTORE: MPR5 $F8 want $F5",
+   "variant_sha256": "e6aaf50045f931b3c3b2af7e49c497984ce058799441c6347c70c7747da9ad4b"
+  },
+  {
+   "name": "R-REGX",
+   "note": "result-high PLX removed (register corruption)",
+   "detected": "R-REGX: no halt (pc $E7E9 want $F04A)",
+   "variant_sha256": "2bf51ed261004a838e5c0b9391b9457e0f38f88671746b76f9ecb57879ce89d5"
+  },
+  {
+   "name": "R-BANK",
+   "note": "wrong bank selected (padding executed)",
+   "detected": "R-BANK: no halt (pc $C43B want $F04A)",
+   "variant_sha256": "81a840010effdfcd646fa818a7fb262d9dab273291eb7c01e9388e7a569c2854"
+  },
+  {
+   "name": "R-ENTRY",
+   "note": "entry table corrupted (wrong entry)",
+   "detected": "R-ENTRY: no halt (pc $F014 want $F04A)",
+   "variant_sha256": "560e5f9d21d761e9272785ecafdcb5db86c22bd71d8c6e125ef257eb756bc0e7"
+  },
+  {
+   "name": "R-STACK",
+   "note": "caller SP=$0C below $0D floor",
+   "detected": "R-STACK: observed {'a': 52, 'x': 0, 'p': 13, 'y': 86, 'sp': 12, 's20fe': 165, 'praw': 157} want {'a': 168, 'x': 3, 'p': 13, 'y': 86, 'sp': 12, 's20fe': 165}",
+   "variant_sha256": "8e7e26e93720e43335e5b0c563e91c2012036a98b370cc3791460e36b2c79bed"
+  }
+ ],
+ "failures": [],
+ "trusted_sha256": "f9b1c96b65492785d7f611fc696ece33454ad8d6d5bd3b4a16ce67b6c85425fd",
+ "geargrafx_revision": "b49ae82a012eade566d72e9d61c9d95a5caa4da3",
+ "cc65_revision": "71746c829e77f74c2b601a7d16821170c2610df3"
+}
