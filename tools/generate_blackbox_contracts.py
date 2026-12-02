@@ -104,8 +104,9 @@ def main():
         fail(f"overlay missing root keys {missing_root}")
     if extra_root:
         fail(f"overlay has unexpected root keys {extra_root}")
-    if overlay.get("schema_version") != 1:
-        fail(f"overlay schema_version must be 1, got {overlay.get('schema_version')!r}")
+    sv = overlay.get("schema_version")
+    if type(sv) is not int or sv != 1:
+        fail(f"overlay schema_version must be integer 1, got {overlay.get('schema_version')!r}")
     if overlay.get("schema") != "oss-pce-cd-bios/blackbox-contract-overlay/v1":
         fail(f"overlay schema mismatch: {overlay.get('schema')!r}")
     ov_slots = overlay.get("slots", {})
@@ -176,11 +177,15 @@ def main():
             fv = ov.get(fk)
             if not isinstance(fv, dict) or fv.get("status") not in ALLOWED_STATUS:
                 fail(f"slot {sid}: {fk} must be object with valid status")
+            if "note" in fv and not isinstance(fv["note"], str):
+                fail(f"slot {sid}: {fk}.note must be string when present")
         tm = ov.get("timeout_ms")
         if not isinstance(tm, dict) or tm.get("status") not in {"UNKNOWN", "KNOWN", "NOT_APPLICABLE"}:
             fail(f"slot {sid}: timeout_ms must be object with valid status")
         if "value" in tm and tm["value"] is not None and (type(tm["value"]) is not int or tm["value"] < 0):
             fail(f"slot {sid}: timeout_ms.value invalid")
+        if "note" in tm and not isinstance(tm["note"], str):
+            fail(f"slot {sid}: timeout_ms.note must be string when present")
         if ov.get("blocked_reason") is not None and not isinstance(ov.get("blocked_reason"), str):
             fail(f"slot {sid}: blocked_reason must be string or null")
         for field, allowed in (("fixture_kind", ALLOWED_FIXTURE), ("execution_environment", ALLOWED_ENV),

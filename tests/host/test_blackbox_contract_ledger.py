@@ -229,3 +229,30 @@ class TestBlackboxLedgerOverlay(unittest.TestCase):
         r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "test_selection_tags": [{}]}))
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("test_selection_tags", r.stderr + r.stdout)
+
+    def test_schema_version_bool_rejected(self):
+        r = self._run_gen(lambda ov: ov.__setitem__("schema_version", True))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("schema_version", r.stderr + r.stdout)
+
+    def test_schema_version_float_rejected(self):
+        r = self._run_gen(lambda ov: ov.__setitem__("schema_version", 1.0))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("schema_version", r.stderr + r.stdout)
+
+    def test_schema_version_string_rejected(self):
+        r = self._run_gen(lambda ov: ov.__setitem__("schema_version", "1"))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("schema_version", r.stderr + r.stdout)
+
+    def test_status_field_note_type_rejected(self):
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"],
+                             "input_registers": {**ov["slots"]["0"]["input_registers"], "note": 123}}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("note", r.stderr + r.stdout)
+
+    def test_timeout_ms_note_type_rejected(self):
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"],
+                             "timeout_ms": {**ov["slots"]["0"]["timeout_ms"], "note": []}}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("note", r.stderr + r.stdout)
