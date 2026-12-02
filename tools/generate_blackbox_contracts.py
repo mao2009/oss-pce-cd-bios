@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Generate spec/blackbox_contracts.json from canonical ledgers + BB overlay.
+
+Derived (read-only, from canonical specs): slot id/name/entry, DEV/STUB
+classification, dev_implementations state/abi_contract/approval, reference JSR
+execution/release_eligible/hazard controls, api_contracts mapping/contract
+presence.  BB-specific (from spec/blackbox_contract_overlay.json): verification
+state, register/memory/side-effect/termination contracts, fixtures, tags, cost,
+blocked reason, cases.
+
+Deterministic: same inputs -> byte-identical JSON.  Fail-closed: unknown slots,
+missing overlay entries, invalid states, or canonical drift fail generation.
+"""
+from __future__ import annotations
+
+import argparse, json, sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SLOTS = ROOT / "spec/api_slots.json"
+DEV = ROOT / "spec/dev_implementations.json"
+CONTRACTS = ROOT / "spec/api_contracts.json"
+JSR = ROOT / "spec/reference_jsr_gate.json"
+OVERLAY = ROOT / "spec/blackbox_contract_overlay.json"
+OUT = ROOT / "spec/blackbox_contracts.json"
+
+BB_STATES = {
+    "BB_UNTESTED",
+    "BB_CONTRACT_DEFINED",
+    "BB_DEV_BEHAVIOR_VERIFIED",
+    "BB_SYNTHETIC_VERIFIED",
+    "BB_STUB_STOP_VERIFIED",
+    "BB_BLOCKED_ABI",
+    "BB_BLOCKED_DEPENDENCY",
+}
+ALLOWED_FIXTURE = {"UNKNOWN", "NONE", "SYNTHETIC_CD", "RAM_PAYLOAD", "IPL_LOADER", "MULTIBANK_EXPERIMENTAL", "HOST_ONLY"}
+ALLOWED_ENV = {"UNKNOWN", "HOST_ONLY", "GEARGRAFX_REAL_CORE", "GEARGRAFX_SYNTHETIC", "ANY"}
+ALLOWED_COST = {"UNKNOWN", "LOW", "MEDIUM", "HIGH", "REAL_CORE"}
+ALLOWED_CONTRACT = {"NONE", "DEV_OBSERVED", "SYNTHETIC_CONTRACT", "STUB_STOP_CONTRACT", "BLOCKED"}
+# Mapping from Issue #1055 vocabulary to prompt/BB vocabulary (documented, not auto-promoting).
+ISSUE_STATE_MAP = {
+    "BLACKBOX_PASS": "BB_DEV_BEHAVIOR_VERIFIED|BB_SYNTHETIC_VERIFIED",
+    "BLACKBOX_FAIL": "BB_CONTRACT_DEFINED",  # failure keeps contract defined; result tracked in cases
+    "STUB_EXPECTED": "BB_STUB_STOP_VERIFIED",
+    "BLOCKED_ABI": "BB_BLOCKED_ABI",
+    "BLOCKED_IMPLEMENTATION": "BB_BLOCKED_DEPENDENCY",
+    "BLOCKED_ENVIRONMENT": "BB_BLOCKED_DEPENDENCY",
+    "NOT_RUN": "BB_UNTESTED|BB_CONTRACT_DEFINED",
+    "NOT_APPLICABLE": "BB_BLOCKED_DEPENDENCY",
+}
+
+
+def load_json(path: Path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def fail(msg: str):
+    print(f"ERROR: {msg}", file=sys.stderr)
+    raise SystemExit(2)
+
+
+def slot_entry(slot: int) -> str:
+    return f"0xE{slot * 3:03X}"
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--check", action="store_true", help="fail if OUT differs from generated")
+    ap.add_argument("--out", default=str(OUT))
+    args = ap.parse_args()
+
+    slots = load_json(SLOTS)["slots"]
+    dev = {s["id"]: s for s in load_json(DEV)["slots"]}
+    contracts = {a["slot"]: a for a in load_json(CONTRACTS)["apis"]}
+    jsr = load_json(JSR)["slots"]
+    overlay = load_json(OVERLAY)
+    ov_slots = overlay.get("slots", {})
+
+    if len(slots) != 81:
+        fail(f"api_slots.json must have 81 slots, got {len(slots)}")
+    ids = [s["id"] for s in slots]
+    if ids != list(range(81)):
+        fail(f"api_slots ids must be 0..80 in order, got {ids[:5]}...{ids[-5:]}")
+
+    rows = []
+    for s in slots:
+        sid = s["id"]
+        key = str(sid)
+        if key not in ov_slots:
+            fail(f"overlay missing slot {sid}")
+        ov = ov_slots[key]
+        bb_state = ov.get("bb_verification_state")
+        if bb_state not in BB_STATES:
+            fail(f"slot {sid}: invalid bb_verification_state {bb_state!r}")
+        for field, allowed in (("fixture_kind", ALLOWED_FIXTURE), ("execution_environment", ALLOWED_ENV),
+                               ("execution_cost", ALLOWED_COST), ("contract_under_test", ALLOWED_CONTRACT)):
+            v = ov.get(field)
+            if v not in allowed:
+                fail(f"slot {sid}: invalid {field} {v!r}")
+        if not isinstance(ov.get("provenance"), list) or not ov.get("provenance"):
+            fail(f"slot {sid}: provenance must be non-empty list")
+        if not isinstance(ov.get("test_selection_tags"), list):
+            fail(f"slot {sid}: test_selection_tags must be list")
+        if not isinstance(ov.get("cases"), list):
+            fail(f"slot {sid}: cases must be list")
+        d = dev.get(sid)
+        c = contracts.get(sid)
+        j = jsr.get(key) or jsr.get(sid)
+        if d is None:
+            fail(f"dev_implementations missing slot {sid}")
+        if c is None:
+            fail(f"api_contracts missing slot {sid}")
+        # reference_jsr_gate is sparse: slots without an explicit entry are BLOCKED by default.
+        jsr_execution = (j or {}).get("execution", "BLOCKED")
+        jsr_release = (j or {}).get("release_eligible", False)
+        has_impl = d.get("implementation") is not None
+        derived = {
+            "slot": sid,
+            "slot_hex": f"${sid:02X}",
+            "candidate_name": s["candidate_name"],
+            "candidate_entry": slot_entry(sid),
+            "dev_impl_class": "DEV" if has_impl else "STUB",
+            "dev_impl_state": d.get("state"),
+            "dev_abi_contract_status": (d.get("abi_contract") or {}).get("status"),
+            "dev_implementation_source": (d.get("implementation") or {}).get("source") if has_impl else None,
+            "reference_jsr_execution": jsr_execution,
+            "reference_jsr_release_eligible": jsr_release,
+            "reference_jsr_gate_recorded": j is not None,
+            "genuine_abi_verified": False,  # derived invariant: no slot VERIFIED in this project state
+            "release_eligible": False,      # derived invariant
+        }
+        # Invariant checks against canonical sources.
+        if derived["reference_jsr_execution"] != "BLOCKED":
+            fail(f"slot {sid}: reference JSR unexpectedly not BLOCKED")
+        if derived["reference_jsr_release_eligible"] is not False:
+            fail(f"slot {sid}: reference JSR release_eligible unexpectedly not false")
+        if d.get("state") != "NOT_READY":
+            fail(f"slot {sid}: dev_implementations state unexpectedly {d.get('state')!r}")
+        # BB-specific fields (overlay-owned).
+        bb = {
+            "bb_verification_state": bb_state,
+            "input_registers": ov.get("input_registers"),
+            "output_registers": ov.get("output_registers"),
+            "memory_io": ov.get("memory_io"),
+            "allowed_side_effects": ov.get("allowed_side_effects"),
+            "forbidden_side_effects": ov.get("forbidden_side_effects"),
+            "initial_state": ov.get("initial_state"),
+            "termination": ov.get("termination"),
+            "timeout_ms": ov.get("timeout_ms"),
+            "fixture_kind": ov.get("fixture_kind"),
+            "execution_environment": ov.get("execution_environment"),
+            "contract_under_test": ov.get("contract_under_test"),
+            "provenance": ov.get("provenance", []),
+            "test_selection_tags": ov.get("test_selection_tags", []),
+            "execution_cost": ov.get("execution_cost"),
+            "blocked_reason": ov.get("blocked_reason"),
+            "cases": ov.get("cases", []),
+        }
+        rows.append({"derived": derived, "bb": bb})
+
+    out = {
+        "schema_version": 1,
+        "schema": "oss-pce-cd-bios/blackbox-contract-ledger/v1",
+        "generated_from": {
+            "api_slots": "spec/api_slots.json",
+            "dev_implementations": "spec/dev_implementations.json",
+            "api_contracts": "spec/api_contracts.json",
+            "reference_jsr_gate": "spec/reference_jsr_gate.json",
+            "overlay": "spec/blackbox_contract_overlay.json",
+        },
+        "state_model": {
+            "bb_verification_states": sorted(BB_STATES),
+            "issue_1055_state_map": ISSUE_STATE_MAP,
+            "notes": [
+                "BB_* states track blackbox contract/verification only.",
+                "BB_PASS-like outcomes must not promote genuine_abi_verified/reference_jsr/release_eligible.",
+                "STUB_EXPECTED maps to BB_STUB_STOP_VERIFIED only when stub stop contract is verified.",
+            ],
+        },
+        "summary": {
+            "total": len(rows),
+            "dev_impl": sum(1 for r in rows if r["derived"]["dev_impl_class"] == "DEV"),
+            "stub_impl": sum(1 for r in rows if r["derived"]["dev_impl_class"] == "STUB"),
+            "bb_states": {s: sum(1 for r in rows if r["bb"]["bb_verification_state"] == s) for s in sorted(BB_STATES)},
+            "genuine_abi_verified": 0,
+            "reference_jsr_allowed": 0,
+            "release_eligible": False,
+        },
+        "slots": rows,
+    }
+
+    text = json.dumps(out, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
+    out_path = Path(args.out)
+    if args.check:
+        old = out_path.read_text(encoding="utf-8") if out_path.exists() else ""
+        if old != text:
+            fail(f"{out_path} is stale; run tools/generate_blackbox_contracts.py")
+        print(f"OK {out_path}")
+        return
+    if str(out_path) == "/dev/stdout":
+        sys.stdout.write(text)
+    else:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(text, encoding="utf-8")
+        print(f"WROTE {out_path} ({len(rows)} slots)")
+
+
+if __name__ == "__main__":
+    main()

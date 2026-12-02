@@ -1,0 +1,4461 @@
+{
+  "schema": "oss-pce-cd-bios/blackbox-contract-overlay/v1",
+  "schema_version": 1,
+  "slots": {
+    "0": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "1": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "10": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "11": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "12": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "13": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "14": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "15": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "16": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "17": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "18": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "19": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "2": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "20": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "21": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "22": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "23": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "24": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "25": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "26": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "27": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "28": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "29": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "3": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "30": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "31": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "32": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "33": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "34": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "35": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "36": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "37": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "38": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "39": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "4": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "40": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "41": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "42": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "43": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "44": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "45": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "46": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "47": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "48": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "49": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "5": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "50": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "51": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "52": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "53": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "54": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "55": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "56": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "57": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "58": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "59": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "6": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "60": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "61": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "62": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "63": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "64": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "65": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "66": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "67": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "68": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "69": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "7": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "70": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "71": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "72": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "73": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "74": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "75": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "76": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "77": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "78": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "79": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "8": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "80": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    },
+    "9": {
+      "allowed_side_effects": {
+        "status": "UNKNOWN",
+        "value": []
+      },
+      "bb_verification_state": "BB_UNTESTED",
+      "blocked_reason": null,
+      "cases": [],
+      "contract_under_test": "NONE",
+      "execution_cost": "UNKNOWN",
+      "execution_environment": "UNKNOWN",
+      "fixture_kind": "UNKNOWN",
+      "forbidden_side_effects": {
+        "status": "UNKNOWN",
+        "value": [
+          "undocumented RAM/VRAM writes outside declared contract",
+          "stack imbalance",
+          "MPR corruption",
+          "unbounded execution"
+        ]
+      },
+      "initial_state": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "input_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "memory_io": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "output_registers": {
+        "note": "not yet specified; do not infer from implementation",
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "provenance": [
+        "spec/api_slots.json",
+        "spec/dev_implementations.json",
+        "spec/api_contracts.json",
+        "spec/reference_jsr_gate.json"
+      ],
+      "termination": {
+        "status": "UNKNOWN",
+        "value": null
+      },
+      "test_selection_tags": [],
+      "timeout_ms": {
+        "status": "UNKNOWN",
+        "value": null
+      }
+    }
+  }
+}
