@@ -5,9 +5,9 @@ Serial baseline (reported in #1038): an L3 staging run spends 1671s in
 ``dev-integration``. Required CI already distributes the same integration
 unittest set over ``rc-0``..``rc-3`` (``tools/ci_sharding.py``
 ``INTEGRATION_SHARDS``, balanced by measured module wall time); the
-staging executor still runs it as one serial ``make test-real-core`` step.
-This module expands that single staging command into independent groups
-and re-aggregates them fail-closed::
+staging executor runs it as one serial ``make test-real-core`` step unless
+explicitly deferred to this split. This module expands that single staging
+command into independent groups and re-aggregates them fail-closed::
 
     {"make": "test-real-core"}
       -> run-direct (every DIRECT_UNIT, serial, manifest order: the
@@ -24,20 +24,18 @@ full ``make integration-test`` discover). ``aggregate_realcore`` reuses
 failed test, any unlisted SKIP, and any missing group is RED.
 
 Advisory status (not Required-equivalent): identity verification in this
-module is OPTIONAL (``identity=None`` skips binding) and exists only for
-smoke-evidence handoff; a staging GREEN is NOT a Required GREEN. There is
-no smoke-evidence handoff here and no Required-equivalence claim. Binding
-to the real run identity must happen at actual executor wiring time
-(#1041 owns the executor); until then staging aggregation is diagnostic
-only.
+module is OPTIONAL for diagnostic CLI use (``identity=None`` skips binding).
+The staging workflow binds the real SHA/run identity and authoritative
+toolchain pins at aggregate time; a staging GREEN is NOT a Required GREEN.
+There is no smoke-evidence handoff here and no Required-equivalence claim.
 
 Shared-state / artifact races between runners:
 - Every group writes a DISTINCT evidence path
   (``<root>/shard-<id>/evidence.json``); artifact names are staging-scoped
   (``intermediate-staging-rc-*``) so they can never collide with the
   Required ``intermediate-shard-*`` artifacts.
-- Fixtures (``make build``) are built ONCE before the split; split groups
-  only read them.
+- Fixtures (``make build``) are built once in each isolated checkout before
+  that checkout's group runs; no fixture directory is shared between jobs.
 - Parallel co-located execution on one checkout is NOT offered:
   integration tests write shared ``build/debug`` files, so parallel groups
   require isolated checkouts (one runner per group, exactly as Required CI
@@ -46,10 +44,10 @@ Shared-state / artifact races between runners:
 Dependencies (read-only reuse, no duplicates):
 - Shard membership + runners + aggregation checks: ``tools/ci_sharding.py``
   (Required CI, Issue #846) -- imported, never copied.
-- Cross-command waves (``build``/``test``/``check``/...) : owned by #1041
-  (``agent/ci-staging-parallel``, ``tools/ci_staging_dag.py``). This module
-  takes no position on cross-command scheduling and edits no executor,
-  DAG, vocabulary, workflow, or Makefile file owned by that lane.
+- Cross-command waves (``build``/``test``/``check``/...) remain owned by
+  #1033 (``tools/ci_staging_dag.py``). This module takes no position on
+  cross-command scheduling; #1038 only defers the isolated real-core entry
+  in the executor and fans it out in the advisory workflow.
 - Resource classification fixes: owned by #1040
   (``agent/ci-w2-r1-resourcefix``). This module adds no resource sets.
 """
@@ -76,6 +74,19 @@ DEFAULT_EVIDENCE_ROOT = os.path.join("intermediate", "staging-rc")
 # {"make": ...} entry and its resolved ["make", ...] argv form are accepted
 # so the planner and the executor agree on what "the test-real-core step" is.
 TEST_REAL_CORE_TARGET = "test-real-core"
+DEFERRED_REALCORE_MARKER = "deferred-to-split"
+
+
+def deferred_plan_summary():
+    """Canonical result note for a test-real-core entry deferred to split.
+
+    The executor records this exact marker and the five independently
+    scheduled group ids; keeping one definition prevents the serial handoff
+    and the staging workflow documentation from drifting.
+    """
+    return "%s: %s -> %s" % (
+        DEFERRED_REALCORE_MARKER, TEST_REAL_CORE_TARGET,
+        ", ".join(("direct",) + STAGING_SHARD_IDS))
 
 
 def is_test_real_core_command(command):

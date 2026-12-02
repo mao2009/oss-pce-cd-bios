@@ -28,6 +28,9 @@ from ci_staging_commands import is_canonical_argv, is_l4_sweep, resolve_argv  # 
 from ci_staging_commands import _allowed_make_targets  # noqa: E402 (same vocabulary)
 from ci_staging_prep import prep_for  # noqa: E402 (fixture prep shape)
 from ci_staging_dag import waves as _dag_waves  # noqa: E402
+from ci_staging_realcore import (TEST_REAL_CORE_TARGET,
+                                 deferred_plan_summary,
+                                 is_test_real_core_command)
 
 
 def _valid_argv(argv):
@@ -152,23 +155,60 @@ def validate_handoff(plan, plan_path="plan"):
 
 
 
+def _deferred_realcore_indices(commands, plan_path, enabled):
+    """Validate opt-in deferral and return the exact entries to defer.
+
+    Coverage validation deliberately runs before this helper: the canonical
+    FULL_L3 plan still contains test-real-core. Deferral changes execution
+    only, never what an L3 handoff must declare. More than one monolithic
+    entry is ambiguous and therefore refused rather than silently narrowed.
+    """
+    indices = [index for index, command in enumerate(commands)
+               if is_test_real_core_command(command)]
+    if not enabled:
+        return []
+    if not indices:
+        raise ValueError(f"plan {plan_path} opts into --defer-realcore-to-split "
+                         "but has no monolithic {'make': 'test-real-core'} "
+                         "entry (fail-closed)")
+    if len(indices) != 1:
+        raise ValueError(f"plan {plan_path} opts into --defer-realcore-to-split "
+                         "but has multiple monolithic test-real-core entries "
+                         "(fail-closed)")
+    return indices
+
+
+def _deferred_record(index, argvs):
+    """Unstarted skip record for a command owned by the split workflow."""
+    return {"argv": argvs[index], "exit_code": None,
+            "note": deferred_plan_summary(),
+            "started_at": None,
+            "finished_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "duration_s": None}
+
+
 def _execute_serial(plan_path, results_path, require_cc65, plan, level, selected,
-                    l4_opt_in, argvs, env):
-    results_list = []
+                    l4_opt_in, argvs, env, deferred_indices=()):
+    results_list = [None] * len(selected)
+    deferred = set(deferred_indices)
+    for index in deferred:
+        results_list[index] = _deferred_record(index, argvs)
     code = 0
     n = len(selected)
     # Fill results in plan order; track started/finished.
     for index, command in enumerate(selected):
+        if index in deferred:
+            continue
         argv = argvs[index]
         started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         start = time.monotonic()
         if argv is None:
             finished_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-            results_list.append({"argv": None, "exit_code": None,
+            results_list[index] = {"argv": None, "exit_code": None,
                                  "note": "not an executable entry",
                                  "started_at": started_at,
                                  "finished_at": finished_at,
-                                 "duration_s": round(time.monotonic()-start,3)})
+                                 "duration_s": round(time.monotonic()-start,3)}
             code = 1
             break
         try:
@@ -178,34 +218,44 @@ def _execute_serial(plan_path, results_path, require_cc65, plan, level, selected
             note = (proc.stdout + proc.stderr)[-500:]
             print(f"= exit {proc.returncode} ({' '.join(argv)})", flush=True)
             finished_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-            results_list.append({"argv": argv, "exit_code": proc.returncode,
+            results_list[index] = {"argv": argv, "exit_code": proc.returncode,
                                  "note": note, "started_at": started_at,
                                  "finished_at": finished_at,
-                                 "duration_s": round(time.monotonic()-start,3)})
+                                 "duration_s": round(time.monotonic()-start,3)}
             if proc.returncode != 0:
                 code = proc.returncode
                 break
         except (OSError, subprocess.SubprocessError) as error:
             finished_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-            results_list.append({"argv": argv, "exit_code": None,
+            results_list[index] = {"argv": argv, "exit_code": None,
                                  "note": f"could not start: {error}",
                                  "started_at": started_at,
                                  "finished_at": finished_at,
-                                 "duration_s": round(time.monotonic()-start,3)})
+                                 "duration_s": round(time.monotonic()-start,3)}
             code = 1
             break
-    results = {"level": level, "advisory_only": True, "commands": results_list}
+    results = {"level": level, "advisory_only": True,
+               "commands": [r for r in results_list if r is not None]}
     with open(results_path, "w", encoding="utf-8") as fh:
         json.dump(results, fh, indent=2, sort_keys=True)
         fh.write("\n")
     return code
 
 
-def execute(plan_path, results_path, require_cc65=True, jobs=1):
-    """Run every planned command in order. Returns 0 iff all succeed."""
+def execute(plan_path, results_path, require_cc65=True, jobs=1,
+            defer_realcore_to_split=False):
+    """Run every planned command in order. Returns 0 iff all succeed.
+
+    With ``defer_realcore_to_split``, the monolithic test-real-core entry is
+    validated as part of the plan but recorded as an unstarted
+    ``deferred-to-split`` skip; the staging workflow's isolated split jobs own
+    its execution. The deferred entry never affects this process's exit code.
+    """
     with open(plan_path, encoding="utf-8") as fh:
         plan = json.load(fh)
     level, selected = validate_handoff(plan, plan_path)
+    deferred_indices = _deferred_realcore_indices(
+        selected, plan_path, defer_realcore_to_split)
     # Defense in depth: the run loop re-applies the same L4 gate, so a
     # sweep resolves only as the single opted-in trailing entry (the
     # handoff above already rejected every other sweep shape).
@@ -225,10 +275,14 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1):
 
     if jobs <= 1:
         return _execute_serial(plan_path, results_path, require_cc65, plan,
-                               level, selected, l4_opt_in, argvs, env)
+                               level, selected, l4_opt_in, argvs, env,
+                               deferred_indices)
 
     n = len(selected)
     results_list = [None] * n
+    deferred = set(deferred_indices)
+    for index in deferred:
+        results_list[index] = _deferred_record(index, argvs)
     code = 0
     cancel_event = threading.Event()
     stopped = False
@@ -531,7 +585,7 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1):
         # A `with` block would run shutdown(wait=True) before the
         # except body; here publish/cancel precede shutdown (finally).
         pool = concurrent.futures.ThreadPoolExecutor(max_workers=maxw)
-        pending = deque(wave)
+        pending = deque(idx for idx in wave if idx not in deferred)
         in_flight = set()
         submitted = {}
         supervisor_error = None
@@ -680,11 +734,19 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1):
     return code
 
 
+def _is_deferred_result(command):
+    """True only for the executor's own unstarted real-core deferral."""
+    return (command.get("note") == deferred_plan_summary()
+            and command.get("argv") == ["make", TEST_REAL_CORE_TARGET]
+            and command.get("exit_code") is None
+            and command.get("started_at") is None)
+
+
 def render(results):
     """Human-readable execution report. Pure function."""
     lines = [f"staging execution (level {results.get('level')}, advisory)"]
     failed = [c for c in results.get("commands", [])
-              if c.get("exit_code") != 0]
+              if c.get("exit_code") != 0 and not _is_deferred_result(c)]
     for command in results.get("commands", []):
         lines.append(f"- exit {command.get('exit_code')}: "
                      f"{' '.join(command.get('argv') or [])}")
@@ -692,9 +754,12 @@ def render(results):
         lines.append(f"FAILED: {len(failed)} command(s) failed; "
                      "stopping at the first failure (fail-closed)")
     else:
-        lines.append(f"GREEN: {len(results.get('commands', []))} "
-                     "command(s) executed; advisory only, never Required "
-                     "evidence")
+        commands = results.get("commands", [])
+        deferred = sum(_is_deferred_result(c) for c in commands)
+        lines.append(f"GREEN: {len(commands) - deferred} "
+                     "command(s) executed"
+                     + (f"; {deferred} deferred-to-split" if deferred else "")
+                     + "; advisory only, never Required evidence")
     return "\n".join(lines) + "\n"
 
 
@@ -718,7 +783,8 @@ def _parse_expect_flag(value, name):
                      "(fail-closed: expected '1' or '0')")
 
 
-def validate_only(plan_path, expect_build=None, expect_dev_rom=None):
+def validate_only(plan_path, expect_build=None, expect_dev_rom=None,
+                  defer_realcore_to_split=False):
     """Handoff + prep-shape check with zero subprocess calls.
 
     Runs validate_handoff() (declared level, non-empty command list,
@@ -732,11 +798,15 @@ def validate_only(plan_path, expect_build=None, expect_dev_rom=None):
     raises BEFORE any fixture side effect: zero subprocess, zero prep
     either way. Returns (level, count). Raises OSError/ValueError on
     any refusal -- before any fixture build, so a bad handoff fails
-    before setup, never after it.
+    before setup, never after it. With ``defer_realcore_to_split`` the
+    monolithic entry remains part of handoff/L3/prep validation and is only
+    marked for execution deferral; this path still spawns nothing.
     """
     with open(plan_path, encoding="utf-8") as fh:
         plan = json.load(fh)
     level, commands = validate_handoff(plan, plan_path)
+    _deferred_realcore_indices(
+        commands, plan_path, defer_realcore_to_split)
     # Strict per-entry resolution BEFORE any prep: validate_handoff
     # accepts entries the run loop would refuse loudly (e.g. unknown
     # binaries), so re-check every entry here with the exact resolver
@@ -782,6 +852,10 @@ def main(argv=None):
     parser.add_argument("--jobs", type=int, default=1,
                         choices=(1, 2, 4, 8, 16),
                         help="parallel job count (default 1 = serial)")
+    parser.add_argument("--defer-realcore-to-split", action="store_true",
+                        help="validate but do not execute the monolithic "
+                             "test-real-core entry; isolated staging split "
+                             "jobs own it (L3 workflow wiring only)")
     parser.add_argument("--validate-only", action="store_true",
                         help="check the handoff (and fixture prep shape) "
                              "without running anything: exit 0 iff the "
@@ -799,7 +873,8 @@ def main(argv=None):
     if args.validate_only:
         try:
             validate_only(args.plan, expect_build=args.expect_build,
-                          expect_dev_rom=args.expect_dev_rom)
+                          expect_dev_rom=args.expect_dev_rom,
+                          defer_realcore_to_split=args.defer_realcore_to_split)
         except (OSError, ValueError) as error:
             print(f"staging execute: invalid plan: {error}", file=sys.stderr)
             return 1
@@ -807,7 +882,8 @@ def main(argv=None):
     try:
         code = execute(args.plan, args.results_out,
                        require_cc65=not args.no_require_cc65,
-                       jobs=args.jobs)
+                       jobs=args.jobs,
+                       defer_realcore_to_split=args.defer_realcore_to_split)
     except (OSError, ValueError) as error:
         print(f"staging execute: invalid plan: {error}", file=sys.stderr)
         return 1
