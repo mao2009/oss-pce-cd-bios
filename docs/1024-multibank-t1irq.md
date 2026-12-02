@@ -44,3 +44,13 @@ Real-core runner: `tests/integration/geargrafx_multibank_t1irq.py --all`
 (pinned Geargrafx revision from `tools/dependencies.json`, currently
 `b49ae82a012eade566d72e9d61c9d95a5caa4da3`). Host sensitivity (mocked rows):
 `tests/host/test_1024_multibank_t1irq.py`.
+
+## Evidence binding (post-#1043 diet re-run)
+
+Real-core evidence regenerated from the post-sync HEAD (merge of
+`origin/main` fda163c0, incl. the #1043 slot_44 diet): trusted
+multibank-experimental debug image SHA256
+`f9b1c96b65492785d7f611fc696ece33454ad8d6d5bd3b4a16ce67b6c85425fd`
+(pre-diet `1d6a7e03...`). All 7 GREEN observations byte-identical;
+RED stray-PC notes moved with the diet (R-REGX `$E7EC`->`$E7E9`, same
+no-halt class) while every mutant stays detected. T=1/IRQ stay UNVERIFIED.

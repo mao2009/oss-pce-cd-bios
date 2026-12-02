@@ -35,7 +35,6 @@ def _mock_rows(a, x, p_raw, y=Y_PRESET, sp=0xFF, mpr6=0xF8, pc=0xF010,
                mpr_over=None, ram20fe=0xA5):
     import geargrafx_multibank_t1irq as h
     lo, hi = h.expected(a, x)
-    assert a == lo or True  # rows carry the OBSERVED product, not the inputs
     ram = bytearray(512)
     ram[0] = a
     ram[1] = x
