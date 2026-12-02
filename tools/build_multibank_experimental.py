@@ -24,6 +24,7 @@ ROM_NAME = "dev-multibank-experimental-not-compatible.pce"
 EXIT_OK, EXIT_ERROR = 0, 2
 
 DISPATCHER_SRC = ROOT / "src" / "trampoline" / "multibank_dispatcher.s"
+FAR_CALL_INC = ROOT / "src" / "trampoline" / "far_call.inc"
 BANK1_SRC = ROOT / "src" / "bank1" / "slot_3F_bank1.s"
 BANK0_CFG = ROOT / "src" / "bank0.cfg"
 BANK1_CFG = ROOT / "src" / "bank1.cfg"
@@ -45,6 +46,7 @@ REQUIRED_MULTIBANK_INPUTS = (
     'src/bank0.cfg',
     'src/bank1.cfg',
     'src/trampoline/multibank_dispatcher.s',
+    'src/trampoline/far_call.inc',
     'src/bank1/slot_3F_bank1.s',
     'spec/multibank_map.json',
 )
@@ -74,6 +76,7 @@ def multibank_inputs(overrides_dict: dict, includes: frozenset = frozenset()):
     tracked['src/bank0.cfg'] = BANK0_CFG
     tracked['src/bank1.cfg'] = BANK1_CFG
     tracked['src/trampoline/multibank_dispatcher.s'] = DISPATCHER_SRC
+    tracked['src/trampoline/far_call.inc'] = FAR_CALL_INC
     tracked['src/bank1/slot_3F_bank1.s'] = BANK1_SRC
     tracked['spec/multibank_map.json'] = MAP_FILE
     for path in sorted(includes):
