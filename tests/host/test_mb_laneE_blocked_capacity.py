@@ -13,19 +13,29 @@ Scope discipline (no silent intake of unmerged spec):
   candidate mapping, and the 44-byte body is pure `nop` + `rts`.
 - The $34/$47/$50 net budgets (35/55/64) are cited as measurements of
   unmerged PR lanes (their own dev.map module sizes minus the 5-byte
-  FALLBACK stub, an arithmetic fact of the layout, not merged spec). If any
-  of those PRs revise their bodies, only the cited messages go stale; the
-  $2C fixture proof and the headroom measurement stand on the merged tree.
+  FALLBACK stub -- an arithmetic fact of the layout, not merged spec; see
+  docs/1020-mb-laneE-capacity-survey.md for the HEAD + conditions labels).
+  If any of those PRs revise their bodies, only the cited messages go stale;
+  the structural gates and the headroom measurement stand on the merged tree.
 
-What this pins (fail-closed: any of these turning false means bank0 capacity
-changed and docs/1020-mb-laneE-capacity-survey.md must be re-surveyed):
-- OVERRIDES ends at $E7EA on the base commit, headroom to the $E800 probe-
-  overlay floor is 21 bytes (docs/1020-mb-laneE-capacity-survey.md section 1).
-- 21 < 39, so the E2 slot-$2C net budget (+39 B) does not fit (BLOCKED).
-- A synthetic 44 B slot-$2C body links fine and passes verify_dev_rom (the
-  documented blind spot) but trips the capacity floor.
+Diet-proof design (PR #1046 R1 review: pinning an absolute OVERRIDES end /
+headroom recurs on every diet, so re-pinning $E7EA/21B to $E7E7/24B after
+#1043 is forbidden):
+- No absolute end/headroom pin anywhere in this file. Headroom is measured
+  from the linked dev.map at runtime on every run.
+- The permanent gates are STRUCTURAL: the $E800 probe-overlay floor holds,
+  the image is exactly 256 KiB with banks 1..31 padding, and the segment
+  layout is consistent. A diet that frees bank0 can only move these further
+  from violation, never trip them.
+- The RED proof is a DYNAMIC overflow fixture: its net growth is
+  headroom+1, so it lands on/above $E800 on ANY tree, current or diet-sized.
+- Per-slot BLOCKED is asserted only where the CURRENT headroom is actually
+  short. A diet that frees a slot turns that slot's check from RED-proof to
+  fits-now without failing the suite. Net growth (body-5, base-independent)
+  is never confused with shortfall (net-headroom, headroom-dependent).
 """
 import importlib.util
+import re
 import shutil
 import sys
 import tempfile
@@ -35,21 +45,42 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
-from build_rom import build, verify_dev_rom  # noqa: E402
+from build_rom import IMAGE_BYTES, build, verify_dev_rom  # noqa: E402
 from environment import requires_cc65  # noqa: E402
 
 # Net bank0 growth per added override = body bytes minus the 5-byte FALLBACK
-# stub (LDX #slot + JMP) the override replaces. Sources: task budget for E2
-# ($2C +39 B net); open-PR-lane dev.map module sizes for the rest ($34 R1
-# 40 B -> +35; $47 60 B -> +55; $50 69 B -> +64). Unmerged measurements, not pins.
+# stub (LDX #slot + JMP) the override replaces. Base-independent arithmetic:
+# the stub count and the body travel with the slot, not with the tree.
+# Sources: task budget for E2 ($2C body 44 B -> +39 B net); open-PR-lane
+# dev.map module sizes for the rest ($34 R1 40 B -> +35; $47 60 B -> +55;
+# $50 69 B -> +64). Unmerged measurements with HEAD + condition labels in
+# docs/1020-mb-laneE-capacity-survey.md -- never established spec.
 E2_SLOT_2C_NET = 39
 DMAMOD_SLOT_34_NET = 35
 ATNI_SLOT_47_NET = 55
 DIV8U_SLOT_50_NET = 64
 
-# Measured basis on origin/main 9bed9805 (see docs/1020-mb-laneE-capacity-survey.md).
-BASIS_OVERRIDES_END = 0xE7EA
-BASIS_HEADROOM = 21
+# (label, net) for every queued body this lane surveys. Order is doc order.
+QUEUED_NETS = (
+    ("$2C/E2", E2_SLOT_2C_NET),
+    ("$34/PR#1011", DMAMOD_SLOT_34_NET),
+    ("$47/PR#1010", ATNI_SLOT_47_NET),
+    ("$50/PR#1012", DIV8U_SLOT_50_NET),
+)
+
+
+def shortfall(net, headroom):
+    """Bytes a net growth still exceeds headroom by (>0 means BLOCKED here).
+
+    Net and shortfall are different quantities: net is base-independent
+    (body minus the 5 B stub), shortfall subtracts the CURRENT headroom.
+    """
+    return net - headroom
+
+
+def blocked_labels(headroom):
+    """Labels of QUEUED_NETS that do not fit in `headroom` (pure decision)."""
+    return [label for label, net in QUEUED_NETS if shortfall(net, headroom) > 0]
 
 
 def _load_floor_helpers():
@@ -70,9 +101,24 @@ def _load_floor_helpers():
 check_capacity_floor, FLOOR, parse_dev_map_segments = _load_floor_helpers()
 
 
-def _synthetic_root(folder, slot_hex, body_bytes):
-    """Temp-only over-floor fixture root: synthetic NOP sled, never merged."""
-    root = folder / f"slot-{slot_hex}-root"
+def _module_overrides_size(map_text, object_name):
+    """OVERRIDES bytes contributed by one linked object module (0 when absent)."""
+    size = 0
+    in_module = False
+    for line in map_text.splitlines():
+        if not line[:1].isspace():
+            in_module = line.strip() == f"{object_name}:"
+            continue
+        if in_module and line.split()[0] == "OVERRIDES":
+            match = re.search(r"Size=([0-9A-Fa-f]+)", line)
+            if match:
+                size += int(match.group(1), 16)
+    return size
+
+
+def _synthetic_root(folder, dirname, slot_hex, body_bytes):
+    """Temp-only fixture root: synthetic NOP sled, never merged."""
+    root = folder / dirname
     shutil.copytree(ROOT / "src", root / "src", dirs_exist_ok=True)
     body = " nop\n" * (body_bytes - 1) + " rts\n"
     (root / "src" / "overrides" / f"slot_{slot_hex}.s").write_text(
@@ -80,6 +126,11 @@ def _synthetic_root(folder, slot_hex, body_bytes):
         f".export api_slot_{slot_hex}\napi_slot_{slot_hex}:\n" + body,
         encoding="utf-8")
     return root
+
+
+def _measure_headroom(segments):
+    """Current bank0 headroom from a linked dev.map (inclusive-end convention)."""
+    return FLOOR - segments["OVERRIDES"]["end"] - 1
 
 
 @requires_cc65
@@ -97,43 +148,124 @@ class LaneEBlockedCapacityTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def test_basis_headroom_matches_survey(self):
-        """Pin the BLOCKED basis to the merged tree; fail closed on any drift."""
-        end = self.segments["OVERRIDES"]["end"]
-        self.assertEqual(BASIS_OVERRIDES_END, end,
-                         f"OVERRIDES end moved ${end:04X}: re-survey "
-                         "docs/1020-mb-laneE-capacity-survey.md before trusting this lane")
-        headroom = FLOOR - end - 1
-        self.assertEqual(BASIS_HEADROOM, headroom,
-                         f"headroom is {headroom}B, not {BASIS_HEADROOM}B: re-survey the lane")
-        # The real ROM itself stays below the floor (structural, not just pinned).
-        check_capacity_floor(self.rom, self.segments)
+    def test_structural_gates_hold_on_merged_tree(self):
+        """Floor, size, and layout consistency: diets move these AWAY from red."""
+        end = check_capacity_floor(self.rom, self.segments)
+        self.assertLess(end, FLOOR)
+        # dev.map size agrees with its own start/end (layout consistency).
+        for name, seg in self.segments.items():
+            self.assertEqual(seg["end"] - seg["start"] + 1, seg["size"],
+                             f"{name} dev.map size disagrees with start/end")
+        # 256 KiB image, banks 1..31 padding, overlay window padding.
+        self.assertEqual(len(self.rom), IMAGE_BYTES)
         verify_dev_rom(self.rom, root=ROOT)
 
-    def test_headroom_below_every_queued_net_budget(self):
-        """BLOCKED inequalities: no queued body fits in the measured headroom."""
-        headroom = FLOOR - self.segments["OVERRIDES"]["end"] - 1
-        for name, net in (("$2C/E2", E2_SLOT_2C_NET),
-                          ("$34/PR#1011", DMAMOD_SLOT_34_NET),
-                          ("$47/PR#1010", ATNI_SLOT_47_NET),
-                          ("$50/PR#1012", DIV8U_SLOT_50_NET)):
-            self.assertLess(headroom, net,
-                            f"headroom {headroom}B now covers {name} net +{net}B: "
-                            "capacity changed, re-survey and revisit BLOCKED_CAPACITY")
+    def test_blocked_only_where_short_at_current_headroom(self):
+        """Per-slot BLOCKED follows the RUNTIME headroom; freed slots pass."""
+        headroom = _measure_headroom(self.segments)
+        self.assertGreaterEqual(headroom, 0,
+                                "real ROM already reaches the probe overlay")
+        for label, net in QUEUED_NETS:
+            with self.subTest(slot=label):
+                short = shortfall(net, headroom)
+                if short > 0:
+                    self.assertLess(headroom, net,
+                                    f"{label} net +{net}B is short {short}B "
+                                    f"at current headroom {headroom}B: BLOCKED")
+                # else: a diet freed this slot -- improvement never fails.
 
-    def test_e2_synthetic_body_trips_the_floor(self):
-        """RED proof of the E2 claim on the merged tree: 44 B body, +39 B net."""
-        body_bytes = E2_SLOT_2C_NET + 5  # 44 B: the 5 B stub it replaces + 39 B net
-        root = _synthetic_root(self.folder, "2C", body_bytes)
+    def test_e2_body_at_current_headroom(self):
+        """E2 claim evaluated against the CURRENT headroom, never a stale pin.
+
+        Slot $2C is still unimplemented on this tree, so a 44 B synthetic body
+        grows OVERRIDES by exactly the +39 B net. While the headroom is short
+        of that, the fixture must trip the floor (RED proof with the current
+        shortfall); once a diet frees >= 39 B, the same fixture must link
+        below the floor (fits-now GREEN, not a failure).
+        """
+        if (ROOT / "src" / "overrides" / "slot_2C.s").exists():
+            self.skipTest("slot $2C is implemented on this tree: E2 premise answered")
+        headroom = _measure_headroom(self.segments)
+        root = _synthetic_root(self.folder, "slot-2C-e2-root", "2C", E2_SLOT_2C_NET + 5)
         out = self.folder / "e2-out"
         rom = build(out, root=root).read_bytes()
-        verify_dev_rom(rom, root=root)  # old gates stay green: the documented blind spot
+        verify_dev_rom(rom, root=root)  # old gates stay green: the blind spot
         segments = parse_dev_map_segments((out / "dev.map").read_text())
         net = segments["OVERRIDES"]["end"] - self.segments["OVERRIDES"]["end"]
         self.assertEqual(E2_SLOT_2C_NET, net,
                          f"E2 fixture net growth is {net}B, expected {E2_SLOT_2C_NET}B")
+        if shortfall(E2_SLOT_2C_NET, headroom) > 0:
+            with self.assertRaisesRegex(ValueError, "probe overlay"):
+                check_capacity_floor(rom, segments)
+        else:
+            check_capacity_floor(rom, segments)  # freed: fits below the floor
+
+    def test_dynamic_overflow_fixture_trips_the_floor(self):
+        """Diet-proof RED: net headroom+1 lands on/above $E800 on ANY tree.
+
+        Sized from the REAL linked dev.map at runtime (inclusive-end
+        convention: first free byte is end+1, headroom is FLOOR-end-1), so a
+        diet that moves the real end cannot silently shrink the fixture below
+        the floor the way a fixed-size body could. The bounded top-up covers
+        the bytes a fixture reclaims if its carrier slot ever ships in-tree
+        (measured from the maps, never assumed). The intruding image still
+        links and passes the structural verifier, so only the floor trips.
+        """
+        real_end = self.segments["OVERRIDES"]["end"]
+        headroom = _measure_headroom(self.segments)
+        self.assertGreaterEqual(headroom, 0)
+        want_net = headroom + 1  # minimal growth that reaches $E800
+        # Carrier $01 is unimplemented on this tree (pure append there, net =
+        # body - 5 B stub); if a later tree implements it, the loop below tops
+        # up exactly the reclaimed bytes instead of assuming pure growth.
+        body_size = want_net + 5
+        if body_size < 2:
+            body_size = 2  # keep the NOP* + RTS body shape valid
+        segments = None
+        for attempt in range(3):
+            label = "growth-root" if attempt == 0 else f"growth-root-topup{attempt}"
+            root = _synthetic_root(self.folder, label, "01", body_size)
+            out = self.folder / f"{label}-out"
+            rom = build(out, root=root).read_bytes()
+            verify_dev_rom(rom, root=root)  # old gates stay green: the blind spot
+            fixture_map = (out / "dev.map").read_text()
+            segments = parse_dev_map_segments(fixture_map)
+            if segments["OVERRIDES"]["end"] >= FLOOR:
+                break
+            added = _module_overrides_size(fixture_map, "slot_01.o")
+            reclaimed = added - (segments["OVERRIDES"]["end"] - real_end)
+            body_size = want_net + reclaimed + 1
+        self.assertGreaterEqual(segments["OVERRIDES"]["end"], FLOOR)
         with self.assertRaisesRegex(ValueError, "probe overlay"):
             check_capacity_floor(rom, segments)
+
+    def test_capacity_improvement_never_fails(self):
+        """Pure decision check: bigger headroom blocks a subset, never errors.
+
+        Simulates diets (including headrooms no tree has yet) through the same
+        blocked_labels() helper the tree tests use. Larger headroom must only
+        ever shrink the BLOCKED set -- improvement itself is not a failure.
+        """
+        self.assertEqual(blocked_labels(0),
+                         [label for label, _ in QUEUED_NETS])
+        diet_like = set(blocked_labels(40))
+        self.assertLess(diet_like, set(blocked_labels(0)))
+        self.assertEqual(diet_like, {"$47/PR#1010", "$50/PR#1012"})
+        self.assertEqual(blocked_labels(10 ** 6), [])
+
+    def test_net_is_not_shortfall(self):
+        """Arithmetic guard: net is base-independent, shortfall is not."""
+        for _, net in QUEUED_NETS:
+            self.assertEqual(shortfall(net, 24), net - 24)
+            self.assertEqual(shortfall(net, 21), net - 21)
+            self.assertEqual(shortfall(net, 21) - shortfall(net, 24), 3)
+        # Worked example at headroom 24 (the #1043 tree; an argument here,
+        # never measured from the tree): nets stay fixed while each diet
+        # only shrinks the shortfalls.
+        self.assertEqual(
+            [(label, net, shortfall(net, 24)) for label, net in QUEUED_NETS],
+            [("$2C/E2", 39, 15), ("$34/PR#1011", 35, 11),
+             ("$47/PR#1010", 55, 31), ("$50/PR#1012", 64, 40)])
 
 
 if __name__ == "__main__":
