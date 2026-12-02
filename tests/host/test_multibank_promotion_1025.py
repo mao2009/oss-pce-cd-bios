@@ -1,0 +1,354 @@
+"""Lane H provenance leftovers (Refs #1025): T1/T2/T3 + promotion gate (host-only).
+
+Covers the #1045 FOLLOW_UP items transferred to #1025:
+- T1 non-git manifest refused as canonical evidence (diagnostics-only);
+- T2 manifest.mode vs run_conditions.mode consistency in both gates;
+- T3 closed input-path alphabet (absolute/traversal/out-of-scope refused);
+plus per-bank SHA-256, per-variant refusal, multi-API map completeness,
+real toolchain mapping, generalized commit/tree linkage, and the
+machine-checkable multibank->normal DEV promotion gate (which never
+promotes genuine ABI/release gates).
+
+Explicit ValueError checks only (no assert gates), so everything here must
+also pass under `python -O`.
+"""
+import copy
+import hashlib
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+
+from build_multibank_experimental import (  # noqa: E402
+    PROFILE_ID,
+    REQUIRED_MULTIBANK_INPUTS,
+    _is_hex64,
+    _validate_multibank_key,
+    multibank_inputs,
+    verify_multibank_manifest,
+    verify_multibank_map,
+)
+from build_rom import overrides  # noqa: E402
+from environment import requires_cc65  # noqa: E402
+
+
+def _trusted_manifest(output_dir: Path) -> dict:
+    from build_multibank_experimental import run_profile
+    run_profile(output_dir, "debug")
+    return json.loads((output_dir / "manifest.json").read_text(encoding="utf-8"))
+
+
+def _clean_for_positive(manifest: dict) -> dict:
+    normalized = copy.deepcopy(manifest)
+    normalized["working_tree_dirty"] = False
+    return normalized
+
+
+class ClosedAlphabetTests(unittest.TestCase):
+    def test_required_keys_in_alphabet(self):
+        for key in REQUIRED_MULTIBANK_INPUTS:
+            with self.subTest(key=key):
+                self.assertIsNotNone(_validate_multibank_key(key))
+
+    def test_override_keys_in_alphabet(self):
+        self.assertEqual(_validate_multibank_key("src/overrides/slot_1E.s"), "override")
+        self.assertEqual(_validate_multibank_key("src/overrides/slot_3F.s"), "override")
+
+    def test_legit_include_keys_pass(self):
+        self.assertEqual(_validate_multibank_key("include:src/ex_bcdbin.s"), "include")
+        self.assertEqual(_validate_multibank_key("include:src/overrides/extra.inc"), "include")
+
+    def test_absolute_traversal_out_of_scope_refused(self):
+        for bad in ("/etc/passwd", "C:\\Windows\\x", "../evil.s",
+                    "src/../../evil.s", "include:/etc/passwd",
+                    "include:/tmp/abs.s", "include:../evil.s",
+                    "include:src/../../evil.s", "include:src\\evil.s",
+                    "include:", "evil", "", "src/overrides/evil.s",
+                    "src/overrides/slot_ZZ.s", "include:src//x.s"):
+            with self.subTest(key=bad):
+                self.assertIsNone(_validate_multibank_key(bad), msg=bad)
+
+    def test_build_inputs_reject_out_of_scope_include(self):
+        ov = {k: v for k, v in overrides().items() if k != 0x3F}
+        with self.assertRaises(ValueError):
+            multibank_inputs(ov, frozenset({Path("/etc/passwd")}))
+        with self.assertRaises(ValueError):
+            multibank_inputs(ov, frozenset({(ROOT / ".." / "evil.s").resolve()}))
+
+    def test_no_assert_in_new_helpers(self):
+        for path, names in (
+            (ROOT / "tools" / "build_multibank_experimental.py",
+             ("_validate_multibank_key", "_resolve_multibank_input",
+              "verify_multibank_map", "multibank_inputs")),
+            (ROOT / "tools" / "multibank_promotion_gate.py", ("assess_promotion",)),
+            (ROOT / "tests" / "integration" / "geargrafx_multibank_3f.py",
+             ("verify_bank_shas", "link_execution_evidence")),
+        ):
+            text = Path(path).read_text(encoding="utf-8")
+            for name in names:
+                with self.subTest(helper=name):
+                    self.assertIn(f"def {name}(", text)
+            for line in text.splitlines():
+                code = line.split("#", 1)[0].strip()
+                if code.startswith("assert "):
+                    self.fail(f"{path.name} must not use assert: {line!r}")
+
+
+class ManifestGateLaneHTests(unittest.TestCase):
+    @requires_cc65
+    def test_trusted_manifest_has_bank_shas_and_passes(self):
+        with tempfile.TemporaryDirectory() as td:
+            raw = _trusted_manifest(Path(td) / "mb")
+            manifest = _clean_for_positive(raw)
+            self.assertTrue(_is_hex64(manifest["bank0_sha256"]))
+            self.assertTrue(_is_hex64(manifest["bank1_sha256"]))
+            self.assertEqual(manifest["mode"], manifest["run_conditions"]["mode"])
+            self.assertEqual(verify_multibank_manifest(manifest), manifest)
+
+    @requires_cc65
+    def test_t1_non_git_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            raw = _trusted_manifest(Path(td) / "mb")
+            manifest = _clean_for_positive(raw)
+            non_git = copy.deepcopy(manifest)
+            non_git["source_root_is_git_repo"] = False
+            non_git["source_sha"] = None
+            non_git["source_tree"] = None
+            non_git["working_tree_dirty"] = None
+            with self.assertRaises(ValueError):
+                verify_multibank_manifest(non_git)
+            # Even hash-correct non-git content is refused.
+            non_git2 = copy.deepcopy(manifest)
+            non_git2["source_root_is_git_repo"] = None
+            with self.assertRaises(ValueError):
+                verify_multibank_manifest(non_git2)
+
+    @requires_cc65
+    def test_t2_mode_mismatch_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            raw = _trusted_manifest(Path(td) / "mb")
+            manifest = _clean_for_positive(raw)
+            mismatched = copy.deepcopy(manifest)
+            mismatched["run_conditions"]["mode"] = (
+                "release" if manifest["mode"] == "debug" else "debug")
+            with self.assertRaises(ValueError):
+                verify_multibank_manifest(mismatched)
+
+    @requires_cc65
+    def test_t3_extra_absolute_traversal_key_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            raw = _trusted_manifest(Path(td) / "mb")
+            manifest = _clean_for_positive(raw)
+            for bad_key in ("../evil.s", "/etc/passwd",
+                            "include:/etc/passwd", "include:../evil.s",
+                            "evil", "src/overrides/evil.s"):
+                with self.subTest(key=bad_key):
+                    forged = copy.deepcopy(manifest)
+                    forged["multibank_inputs_sha256"][bad_key] = "ab" * 32
+                    with self.assertRaises(ValueError):
+                        verify_multibank_manifest(forged)
+
+    @requires_cc65
+    def test_per_variant_wellformed_still_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            raw = _trusted_manifest(Path(td) / "mb")
+            manifest = _clean_for_positive(raw)
+            variant = copy.deepcopy(manifest)
+            variant["variant_sources_sha256"] = {"body": "ab" * 32}
+            with self.assertRaises(ValueError):
+                verify_multibank_manifest(variant)
+            malformed = copy.deepcopy(manifest)
+            malformed["variant_sources_sha256"] = {"body": "not-hex"}
+            with self.assertRaises(ValueError):
+                verify_multibank_manifest(malformed)
+
+    @requires_cc65
+    def test_map_completeness_enforced(self):
+        with tempfile.TemporaryDirectory() as td:
+            raw = _trusted_manifest(Path(td) / "mb")
+            manifest = _clean_for_positive(raw)
+            # On-disk map parses.
+            map_dict = json.loads((ROOT / "spec" / "multibank_map.json").read_text())
+            self.assertEqual(verify_multibank_map(map_dict), map_dict)
+            # Mapped slot missing from overridden_slots is refused.
+            missing = copy.deepcopy(manifest)
+            missing["overridden_slots"] = [s for s in missing["overridden_slots"] if s != 0x3F]
+            with self.assertRaises(ValueError):
+                verify_multibank_manifest(missing)
+            # Broken map shapes refused directly.
+            bad = copy.deepcopy(map_dict)
+            bad["slots"] = {}
+            with self.assertRaises(ValueError):
+                verify_multibank_map(bad)
+            bad2 = copy.deepcopy(map_dict)
+            bad2["slots"]["ZZ"] = {"bank": 1, "dispatcher": "bank0",
+                                  "body": "bank1", "entry": "0xE0BD"}
+            with self.assertRaises(ValueError):
+                verify_multibank_map(bad2)
+
+    @requires_cc65
+    def test_laneH_survives_python_O(self):
+        with tempfile.TemporaryDirectory() as td:
+            raw = _trusted_manifest(Path(td) / "mb")
+            manifest = _clean_for_positive(raw)
+            payload = Path(td) / "laneH.json"
+            payload.write_text(json.dumps({"good": manifest}), encoding="utf-8")
+            probe = Path(td) / "probe_laneH_O.py"
+            probe.write_text(
+                "import json, copy, sys; sys.path.insert(0, 'tools')\n"
+                "from build_multibank_experimental import verify_multibank_manifest\n"
+                "import pathlib\n"
+                f"pair = json.loads(pathlib.Path({str(payload)!r}).read_text())\n"
+                "good = pair['good']\n"
+                "verify_multibank_manifest(good)\n"
+                "bad = copy.deepcopy(good)\n"
+                "bad['source_root_is_git_repo'] = False\n"
+                "try:\n"
+                "    verify_multibank_manifest(bad)\n"
+                "except ValueError:\n"
+                "    pass\n"
+                "else:\n"
+                "    raise SystemExit('T1 non-git accepted under -O')\n"
+                "bad = copy.deepcopy(good)\n"
+                "bad['run_conditions']['mode'] = 'release' if good['mode'] == 'debug' else 'debug'\n"
+                "try:\n"
+                "    verify_multibank_manifest(bad)\n"
+                "except ValueError:\n"
+                "    pass\n"
+                "else:\n"
+                "    raise SystemExit('T2 mismatch accepted under -O')\n"
+                "bad = copy.deepcopy(good)\n"
+                "bad['multibank_inputs_sha256']['include:/etc/passwd'] = 'ab' * 32\n"
+                "try:\n"
+                "    verify_multibank_manifest(bad)\n"
+                "except ValueError:\n"
+                "    pass\n"
+                "else:\n"
+                "    raise SystemExit('T3 absolute accepted under -O')\n",
+                encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, "-O", str(probe)],
+                cwd=str(ROOT), capture_output=True, text=True, timeout=120)
+            self.assertEqual(result.returncode, 0, msg=result.stderr[-2000:])
+
+
+class HarnessLinkageLaneHTests(unittest.TestCase):
+    @requires_cc65
+    def test_t2_harness_mode_mismatch_refused(self):
+        import sys as _sys
+        _sys.path.insert(0, str(ROOT / "tests" / "integration"))
+        from unittest import mock as _mock
+        from geargrafx_multibank_3f import collect_run_provenance, git_state
+        with tempfile.TemporaryDirectory() as td:
+            raw = _trusted_manifest(Path(td) / "mb")
+            manifest = _clean_for_positive(raw)
+            git = git_state()
+            clean_git = {"commit": git["commit"], "tree": manifest["source_tree"], "clean": True}
+            with _mock.patch("geargrafx_multibank_3f.git_state", return_value=clean_git):
+                mismatched = copy.deepcopy(manifest)
+                mismatched["run_conditions"]["mode"] = (
+                    "release" if manifest["mode"] == "debug" else "debug")
+                with self.assertRaises(ValueError):
+                    collect_run_provenance(
+                        mismatched, manifest["rom_sha256"], manifest["rom_sha256"],
+                        "ab" * 32, manifest["mode"], ["prog"])
+
+    @requires_cc65
+    def test_t1_harness_non_git_refused(self):
+        import sys as _sys
+        _sys.path.insert(0, str(ROOT / "tests" / "integration"))
+        from unittest import mock as _mock
+        from geargrafx_multibank_3f import collect_run_provenance, git_state
+        with tempfile.TemporaryDirectory() as td:
+            raw = _trusted_manifest(Path(td) / "mb")
+            manifest = _clean_for_positive(raw)
+            git = git_state()
+            clean_git = {"commit": git["commit"], "tree": manifest["source_tree"], "clean": True}
+            with _mock.patch("geargrafx_multibank_3f.git_state", return_value=clean_git):
+                non_git = copy.deepcopy(manifest)
+                non_git["source_root_is_git_repo"] = False
+                with self.assertRaises(ValueError):
+                    collect_run_provenance(
+                        non_git, manifest["rom_sha256"], manifest["rom_sha256"],
+                        "ab" * 32, manifest["mode"], ["prog"])
+
+    @requires_cc65
+    def test_per_bank_shas_match_and_mismatch_refused(self):
+        import sys as _sys
+        _sys.path.insert(0, str(ROOT / "tests" / "integration"))
+        from geargrafx_multibank_3f import verify_bank_shas, verify_input_rom, guest, ENTRY
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "mb"
+            raw = _trusted_manifest(out)
+            manifest = _clean_for_positive(raw)
+            trusted = (out / "dev-multibank-experimental-not-compatible.pce").read_bytes()
+            self.assertEqual(
+                hashlib.sha256(trusted[:8192]).hexdigest(), manifest["bank0_sha256"])
+            self.assertEqual(
+                hashlib.sha256(trusted[8192:16384]).hexdigest(), manifest["bank1_sha256"])
+            self.assertEqual(
+                verify_bank_shas(trusted, trusted, manifest)["bank0_sha256"],
+                manifest["bank0_sha256"])
+            code_len = len(guest(0xE000, ENTRY, 0, 0)[0])
+            info = verify_input_rom(trusted, trusted, code_len)
+            self.assertIn("reset", info)
+            swapped = bytearray(trusted)
+            swapped[:8192], swapped[8192:16384] = swapped[8192:16384], swapped[:8192]
+            with self.assertRaises(ValueError):
+                verify_bank_shas(bytes(swapped), trusted, manifest)
+
+
+class PromotionGateTests(unittest.TestCase):
+    @requires_cc65
+    def test_promotion_needs_evidence_and_never_clears_abi(self):
+        import sys as _sys
+        _sys.path.insert(0, str(ROOT / "tools"))
+        from multibank_promotion_gate import assess_promotion
+        with tempfile.TemporaryDirectory() as td:
+            raw = _trusted_manifest(Path(td) / "mb")
+            manifest = _clean_for_positive(raw)
+            map_dict = json.loads((ROOT / "spec" / "multibank_map.json").read_text())
+            # No evidence: blocked, but ABI/release still guarded.
+            verdict = assess_promotion(manifest, map_dict, None)
+            self.assertFalse(verdict["ready"])
+            self.assertTrue(verdict["abi_release_guarded"])
+            self.assertTrue(any("execution evidence" in b for b in verdict["blockers"]))
+            # Well-formed bound evidence: materials complete.
+            evidence = {
+                "provenance": {"manifest_link": {"commit_match": True, "tree_match": True}},
+                "cases": [{"a": 0}],
+                "failures": [],
+            }
+            verdict = assess_promotion(manifest, map_dict, evidence)
+            self.assertTrue(verdict["ready"], msg=verdict["blockers"])
+            self.assertTrue(verdict["abi_release_guarded"])
+            # Genuine gates can never be cleared here.
+            bad = copy.deepcopy(manifest)
+            bad["release_eligible"] = True
+            verdict = assess_promotion(bad, map_dict, evidence)
+            self.assertFalse(verdict["ready"])
+            bad = copy.deepcopy(manifest)
+            bad["abi"] = "VERIFIED"
+            verdict = assess_promotion(bad, map_dict, evidence)
+            self.assertFalse(verdict["ready"])
+            # Mode mismatch and non-git are promotion blockers.
+            bad = copy.deepcopy(manifest)
+            bad["run_conditions"]["mode"] = "release" if manifest["mode"] == "debug" else "debug"
+            self.assertFalse(assess_promotion(bad, map_dict, evidence)["ready"])
+
+    def test_promotion_doc_pins_no_promotion(self):
+        text = (ROOT / "docs" / "1020-multibank-promotion-conditions.md").read_text()
+        for phrase in ("promotes nothing", "separate PR", "never",
+                       "diagnostics-only", "run_conditions.mode", "Closed key alphabet",
+                       "bank0_sha256", "verify_multibank_map"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
+
+
+if __name__ == "__main__":
+    unittest.main()
