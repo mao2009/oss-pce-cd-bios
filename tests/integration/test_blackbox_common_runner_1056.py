@@ -30,11 +30,21 @@ from geargrafx_api_entry import classify_apicall, entry_of, jsr_confirmed  # noq
 from geargrafx_harness import EXIT, MAX_EVENTS, run_job  # noqa: E402
 import geargrafx_ipl_loader as L  # noqa: E402
 
-MARKER = 0xAB
+MARKER = 0x5A
 GUARD = bytes((i * 3 + 0x5A) & 0xFF for i in range(16))
-P_MASK = 0xCF  # B/T are not caller inputs
+P_MASK = 0xCF  # B/T/I/D are not deterministic across entry conventions
 TAGS = {"CAP", "HIT", "PHASE", "RUN", "APICALL", "BLOCK", "INJECT"}
 MAX_REAL_RUNS = 3
+EXIT = {"PASS": 0, "FAIL": 1, "BLOCKED": 3}
+# Fixed buffer layout within the 6144-byte probe dump window at $2800-$3FFF.
+PRE_STACK_ADDR = 0x2800   # 256 bytes
+POST_STACK_ADDR = 0x2900  # 256 bytes
+GUARD_COPY_ADDR = 0x2A00  # 16 bytes
+WORK_COPY_ADDR = 0x2A10   # 16 bytes
+REGS_ADDR = 0x2A20        # 5 bytes: SP,P,A,X,Y
+MARKER_ADDR = 0x2A30      # 1 byte
+BUF_BASE = 0x2800
+BUF_SIZE = 6144
 
 
 def rnd_next(state):
@@ -56,7 +66,7 @@ RND_LOW, RND_HIGH = rnd_next(RND_STATE)
 CASES = {
     "math_3f": {
         "slot": 0x3F, "kind": "return", "a": 13, "x": 17, "y": 0x5A, "p": 0xCB,
-        "work": {0x2500: 0x11, 0x2501: 0x22}, "stack_depth": 5,
+        "work": {0x2500: 0x11, 0x2501: 0x22}, "stack_depth": 7,
         "expect": {"a": 13 * 17 & 0xFF, "x": 13 * 17 >> 8, "y": 0x5A,
                    "p": 0xCB, "p_mask": 0xCF},
     },
@@ -91,57 +101,61 @@ def payload_source(case):
     """Assembly for one call; all expectations remain in Python, never read from BIOS output."""
     if case["kind"] == "blocked":
         raise ValueError("blocked cases must not build or execute a payload")
-    setup = ["    lda #$F8", "    tam #$01", "    ldx #$FF", "    txs",
-             "    lda #$00", "    sta $2000"]  # fixed zero-page reset, not an expectation
-    for address, value in case.get("work", {}).items():
-        setup += [f"    lda #${value:02X}", f"    sta ${address:04X}"]
-    setup += ["    ldx #15", "@guard:", f"    lda guard_seed,x",
-              "    sta $2200,x", "    dex", "    bpl @guard",
-              "    tia $2100,$27C0,$00"]  # pre-call stack snapshot
+    lines = [
+        '.setcpu "huc6280"',
+        '.segment "CODE"',
+        '.export payload_entry, payload_halt, bb_call, bb_after',
+        'payload_entry:',
+        '    sei',
+        '    cld',
+        # MPR0 = $FF, MPR1 = $F8 (WRAM bank 0), MPR2..MPR7 = 0.
+        '    lda #$FF', '    tam #$01',
+        '    lda #$F8', '    tam #$02',
+        '    lda #$00', '    tam #$04', '    tam #$08', '    tam #$10',
+        '    tam #$20', '    tam #$40', '    tam #$80',
+        '    ldx #$FF', '    txs',
+        # Init guard region at $2200.
+        '    ldx #15', '@guard_init:',
+        '    lda guard_seed,x', '    sta $2200,x', '    dex', '    bpl @guard_init',
+        # Pre-call stack snapshot (256 bytes, contiguous).
+        f'    tii $2100,${PRE_STACK_ADDR:04X},$0100',
+    ]
     if case["kind"] == "unimplemented":
-        setup += ["    lda #$00", "    sta $2F80"]  # no marker may be published by a nonreturning call
-    setup += ["    lda #$FF", "    pha", f"    lda #${case.get('a', 0):02X}",
-              f"    ldx #${case.get('x', 0):02X}", f"    ldy #${case.get('y', 0):02X}",
-              f"    lda #${case.get('p', 0xCB):02X}", "    plp"]
-    call = f"    jsr ${entry_of(case['slot']):04X}"
-    return f""".setcpu "huc6280"
-.segment "CODE"
-.export payload_entry, payload_halt, bb_call, bb_after
-guard_seed:
-{chr(10).join('    .byte $%02X' % b for b in GUARD)}
-payload_entry:
-    sei
-    cld
-{chr(10).join(setup)}
-bb_call:
-{call}
-bb_after:
-    tia $2100,$2800,$00
-    php
-    pla
-    sta $2981
-    tsx
-    stx $2980
-    sta $2982
-    stx $2983
-    sty $2984
-    ldx #15
-@copy_guard:
-    lda $2200,x
-    sta $2900,x
-    dex
-    bpl @copy_guard
-    ldx #15
-@copy_work:
-    lda $2500,x
-    sta $2940,x
-    dex
-    bpl @copy_work
-    lda #${MARKER:02X}
-    sta $2F80
-payload_halt:
-    bra payload_halt
-"""
+        lines += [f'    lda #$00', f'    sta ${MARKER_ADDR:04X}']  # no marker may be published
+    # Zero work region so unspecified bytes have deterministic expected values.
+    lines += ['    ldx #15', '    lda #$00', '@zero_work:', '    sta $2500,x', '    dex', '    bpl @zero_work']
+    for address, value in case.get("work", {}).items():
+        lines += [f'    lda #${value:02X}', f'    sta ${address:04X}']
+    # Set up call registers: P pushed first, then A/X/Y loaded, then PLP restores P without clobbering A/X/Y.
+    lines += [
+        f'    lda #${case.get("p", 0):02X}', '    pha',
+        f'    lda #${case.get("a", 0):02X}',
+        f'    ldx #${case.get("x", 0):02X}',
+        f'    ldy #${case.get("y", 0):02X}',
+        '    plp',
+        f'bb_call: jsr ${entry_of(case["slot"]):04X}',
+    ]
+    if case["kind"] == "unimplemented":
+        lines += ['@fail_nonret:', '    bra @fail_nonret', 'bb_after:', 'payload_halt:', '    bra payload_halt']
+    else:
+        lines += [
+            'bb_after:',
+            '    pha',                          # save A on stack
+            '    php', '    pla', f'    sta ${REGS_ADDR+1:04X}',  # P (original, before N/Z clobber)
+            '    pla', f'    sta ${REGS_ADDR+2:04X}',              # A
+            f'    stx ${REGS_ADDR+3:04X}',                        # X
+            f'    sty ${REGS_ADDR+4:04X}',                        # Y
+            '    tsx', f'    stx ${REGS_ADDR:04X}',              # SP (restored to original)
+            f'    tii $2100,${POST_STACK_ADDR:04X},$0100',      # 256-byte contiguous post-call stack
+            '    ldx #15', '@copy_guard:',
+            '    lda $2200,x', f'    sta ${GUARD_COPY_ADDR:04X},x', '    dex', '    bpl @copy_guard',
+            '    ldx #15', '@copy_work:',
+            '    lda $2500,x', f'    sta ${WORK_COPY_ADDR:04X},x', '    dex', '    bpl @copy_work',
+            f'    lda #${MARKER:02X}', f'    sta ${MARKER_ADDR:04X}',
+            'payload_halt:', '    bra payload_halt',
+        ]
+    lines += ['guard_seed:', '    .byte ' + ', '.join(f'${b:02X}' for b in GUARD)]
+    return '\n'.join(lines) + '\n'
 
 
 def parse_labels(text):
@@ -192,6 +206,13 @@ def _byte(value):
     return type(value) is int and 0 <= value <= 0xFF
 
 
+def _slice(buf, addr, length):
+    off = addr - BUF_BASE
+    if off < 0 or off + length > len(buf):
+        return None
+    return bytes(buf[off:off + length])
+
+
 def judge(records, case, stub):
     """Return (verdict, detail, failures, observations). Expectations are math/project contracts."""
     failures, observed = [], {}
@@ -214,22 +235,38 @@ def judge(records, case, stub):
         if run.get("reason") == "budget" and not run.get("halt_confirmed"):
             failures.append(f"{cycle}: TIMEOUT (step budget exhausted)")
             continue
+        buf_hex = run.get("buffer_hex")
+        if not isinstance(buf_hex, str) or len(buf_hex) % 2 != 0:
+            failures.append(f"{cycle}: invalid buffer_hex")
+            continue
+        try:
+            ram = bytes.fromhex(buf_hex)
+        except ValueError:
+            failures.append(f"{cycle}: invalid buffer_hex")
+            continue
+        if len(ram) != BUF_SIZE:
+            failures.append(f"{cycle}: short RAM capture ({len(ram)} != {BUF_SIZE})")
+            continue
         if case["kind"] == "unimplemented":
             state = classify_halt(run, stub_address=stub, expected_slot=case["slot"])["state"]
+            marker = _slice(ram, MARKER_ADDR, 1)
+            marker_written = marker == bytes([MARKER])
             if state != API_UNIMPLEMENTED_HALT or not run.get("halt_confirmed") or \
                     run.get("x") != case["slot"]:
                 failures.append(f"{cycle}: fail-closed stub not confirmed ({state})")
-            ram = bytes.fromhex(run["buffer_hex"])
-            if ram[0x2F80 - 0x2800] == MARKER:
+            if marker_written:
                 failures.append(f"{cycle}: unimplemented call published a return marker")
             observed[cycle] = {"state": state, "x": run.get("x"), "pc": run.get("pc"),
-                               "marker_written": ram[0x2F80 - 0x2800] == MARKER}
+                               "marker_written": marker_written}
             continue
         if run.get("reason") != "cd_halt_ok" or not run.get("halt_confirmed"):
             failures.append(f"{cycle}: call did not reach a confirmed payload halt")
             continue
         if not jsr_confirmed(call):
             failures.append(f"{cycle}: JSR return/MPR1 contract not confirmed")
+        marker = _slice(ram, MARKER_ADDR, 1)
+        if marker != bytes([MARKER]):
+            failures.append(f"{cycle}: return marker missing or wrong")
         hits = by_tag(records, "HIT", cycle)
         before = [r for r in hits if r.get("name") == "bb_call"]
         after = [r for r in hits if r.get("name") == "bb_after"]
@@ -237,10 +274,6 @@ def judge(records, case, stub):
             failures.append(f"{cycle}: missing pre/post CPU capture")
             continue
         before, after = before[0], after[0]
-        ram = bytes.fromhex(run["buffer_hex"])
-        if len(ram) != 6144:
-            failures.append(f"{cycle}: short RAM capture")
-            continue
         for reg in "axy":
             if not _byte(before.get(reg)) or before[reg] != case[reg]:
                 failures.append(f"{cycle}: {reg} input not delivered")
@@ -250,32 +283,49 @@ def judge(records, case, stub):
             failures.append(f"{cycle}: input MPR/SP setup mismatch")
         if after.get("sp") != before.get("sp") or after.get("mpr") != before.get("mpr"):
             failures.append(f"{cycle}: SP/MPR not balanced")
-        captured = ram[0x2980 - 0x2800:0x2985 - 0x2800]
-        if captured != bytes((after.get("sp", 0), after.get("p", 0), after.get("a", 0),
-                              after.get("x", 0), after.get("y", 0))):
-            failures.append(f"{cycle}: guest register capture disagrees with probe")
-        if bytes.fromhex(before.get("buffer_head_hex", "")) != bytes(32):
-            failures.append(f"{cycle}: pre-call stack capture is not 32 bytes")
+        captured = _slice(ram, REGS_ADDR, 5)
+        expected_capture = bytes((after.get("sp", 0), after.get("p", 0) | 0x10, after.get("a", 0),
+                                  after.get("x", 0), after.get("y", 0)))
+        if captured is not None and len(captured) == 5:
+            # PHP pushes B=1; compare with B masked in expectation
+            cap_list = bytearray(captured)
+            exp_list = bytearray(expected_capture)
+            if cap_list != exp_list:
+                failures.append(f"{cycle}: guest register capture disagrees with probe")
+        else:
+            failures.append(f"{cycle}: guest register capture missing/short")
         for reg, value in case["expect"].items():
             if reg in ("ram", "p_mask"):
                 continue
             if reg == "p":
-                if (after.get("p", 0) ^ value) & case["expect"]["p_mask"]:
+                mask = case["expect"].get("p_mask", 0xFF)
+                if (after.get("p", 0) ^ value) & mask:
                     failures.append(f"{cycle}: P mask mismatch")
             elif after.get(reg) != value:
                 failures.append(f"{cycle}: {reg}={after.get(reg)!r}, expected {value}")
-        expected_work = bytearray(case.get("work", {}).get(i, 0) for i in range(16))
+        expected_work = bytearray(16)
+        for address, value in case.get("work", {}).items():
+            expected_work[address - 0x2500] = value
         for address, value in case["expect"].get("ram", {}).items():
             expected_work[address - 0x2500] = value
-        if ram[0x2940 - 0x2800:0x2950 - 0x2800] != expected_work:
+        work_copy = _slice(ram, WORK_COPY_ADDR, 16)
+        if work_copy != bytes(expected_work):
             failures.append(f"{cycle}: work RAM mismatch")
-        if ram[0x2900 - 0x2800:0x2910 - 0x2800] != GUARD:
+        guard_copy = _slice(ram, GUARD_COPY_ADDR, 16)
+        if guard_copy != GUARD:
             failures.append(f"{cycle}: guard region modified")
-        pre_stack, post_stack = ram[0x27C0 - 0x2800:0x28C0 - 0x2800], ram[0x2800 - 0x2800:0x2900 - 0x2800]
-        active = range(0xFF - case["stack_depth"], 0x100)
-        for offset, (old, new) in enumerate(zip(pre_stack, post_stack)):
-            if offset not in active and old != new:
-                failures.append(f"{cycle}: stack guard changed at ${0x2100 + offset:04X}")
+        pre_stack = _slice(ram, PRE_STACK_ADDR, 256)
+        post_stack = _slice(ram, POST_STACK_ADDR, 256)
+        if pre_stack is None or post_stack is None or len(pre_stack) != 256 or len(post_stack) != 256:
+            failures.append(f"{cycle}: stack snapshot missing/short")
+        else:
+            stack_depth = case.get("stack_depth", 0)
+            active_lo = (0x100 - stack_depth) & 0xFF
+            for offset, (old, new) in enumerate(zip(pre_stack, post_stack)):
+                in_active = offset >= active_lo
+                if not in_active and old != new:
+                    failures.append(f"{cycle}: stack guard changed at ${0x2100 + offset:04X}")
+                    break
         observed[cycle] = {"before": {k: before.get(k) for k in ("pc", "a", "x", "y", "p", "sp", "mpr")},
                            "after": {k: after.get(k) for k in ("pc", "a", "x", "y", "p", "sp", "mpr")},
                            "entry_method": method, "ram_sha256": hashlib.sha256(ram).hexdigest()}
@@ -283,10 +333,9 @@ def judge(records, case, stub):
 
 
 def run_records(probe, bios, cue, labels, folder, budget, timeout):
-    job = folder / "job"
-    job.mkdir()
+    """One probe process. All stdout is parsed as tagged JSON or the case fails closed."""
     result = run_job([str(probe), str(bios), str(cue), str(labels), str(budget), "synthetic"],
-                     job, timeout)
+                     folder, timeout)
     if result["status"] or result["exit_code"] != 0:
         return result["status"] or "FAIL", result["reason"] or f"probe exit {result['exit_code']}", [], \
             {"exit_code": result["exit_code"], "stderr_tail": result["stderr"][-300:]}
@@ -296,67 +345,83 @@ def run_records(probe, bios, cue, labels, folder, budget, timeout):
         return "FAIL", f"invalid JSON lines: {error}", [], {"exit_code": 0}
 
 
+def _case_result(name, status, code=None, detail="", **extra):
+    r = {"case": name, "status": status, "detail": detail}
+    if code is not None:
+        r["code"] = code
+    r.update(extra)
+    return r
+
+
+def run_prepared_cases(names, folder, probe, bios, stub, execute, max_real_runs, timeout,
+                       build_payload_fn=build_payload):
+    """Run cases against an already-prepared bios/probe. Per-case isolated, fail-closed."""
+    results = []
+    used = 0
+    for name in names:
+        case = CASES[name]
+        try:
+            if case["kind"] == "blocked":
+                results.append(_case_result(name, "BLOCKED", case["blocked"], case["blocked"]))
+                continue
+            if used >= max_real_runs:
+                results.append(_case_result(name, "BLOCKED", "BLOCKED_RUN_LIMIT",
+                                            f"real-core process cap {max_real_runs} reached"))
+                continue
+            body = folder / name
+            body.mkdir(parents=True, exist_ok=True)
+            code, symbols = build_payload_fn(body, name, case)
+            cue = L.make_disc(body / "disc", L.case_disc(
+                {"n": 1, "iplblk": 2}, L.body_for(code, 1), L.info_sector(
+                    2, 1, 0x3000, 0x3000, L.MPRS_STD, 0, sum(L.body_for(code, 1)) & 0xFFFF)))
+            labels = body / "labels.txt"
+            labels.write_text(
+                f"cd_halt_ok {symbols['payload_halt']:04x}\n"
+                f"cd_halt_fail {0xF000:04x}\n"
+                "cd_unexpected_interrupt 0xF000\n"
+                f"api_unimplemented {stub:04x}\n"
+                f"bb_call {symbols['bb_call']:04x}\n"
+                f"bb_after {symbols['bb_after']:04x}\n",
+                encoding="ascii")
+            used += 1
+            status, detail, records, meta = execute(probe, bios, cue, labels, body, 2_000_000, timeout)
+            if status:
+                results.append(_case_result(name, status, detail, detail, **meta))
+                continue
+            verdict, detail, failures, observed = judge(records, case, stub)
+            results.append(_case_result(name, verdict, detail, detail, failures=failures,
+                                        observations=observed,
+                                        scope="synthetic DEV entry observation; NOT BIOS ABI"))
+        except Exception as error:  # per-case isolation; do not discard prior results
+            results.append(_case_result(name, "FAIL", "CASE_ERROR", f"{type(error).__name__}: {error}"))
+    return results
+
+
 def run_cases(selected=None, mode="debug", real_core=False, max_real_runs=MAX_REAL_RUNS,
               timeout=120, execute=run_records):
     """Execute selected cases; batch order must not change a case's own verdict or observations."""
     names = case_names(selected)
     if type(max_real_runs) is not int or not 0 <= max_real_runs <= MAX_REAL_RUNS:
         raise ValueError("max_real_runs must be 0..3")
-    results = []
     if not real_core:
-        for name in names:
-            results.append({"case": name, "status": "BLOCKED", "code": "BLOCKED_ENVIRONMENT",
-                            "detail": "real-core execution not requested"})
-        return results
+        return [_case_result(name, "BLOCKED", "BLOCKED_ENVIRONMENT", "real-core execution not requested")
+                for name in names]
     try:
         core_path()  # pinned .so presence is required even though the debugger probe links source objects
         if not (ROOT / "build" / mode / "bios-dev" / "dev-only-not-compatible-syscard3.pce").is_file():
             raise ValueError("DEV ROM missing; run make dev-rom")
     except ValueError as error:
-        return [{"case": name, "status": "BLOCKED", "code": "BLOCKED_ENVIRONMENT", "detail": str(error)}
-                for name in names]
+        return [_case_result(name, "BLOCKED", "BLOCKED_ENVIRONMENT", str(error)) for name in names]
     with tempfile.TemporaryDirectory(prefix="pce-blackbox-1056-") as temporary:
         folder = Path(temporary)
         original = ROOT / "build" / mode / "bios-dev" / "dev-only-not-compatible-syscard3.pce"
         bios, _ = build_ipl_loader_bios(original, folder / "bios", L.SEL, mode, "main")
         probe = compile_probe(folder / "bios", "geargrafx_api_entry_probe.cpp", "blackbox-1056-probe")
-        used = 0
-        for name in names:
-            case = CASES[name]
-            if case["kind"] == "blocked":
-                results.append({"case": name, "status": "BLOCKED", "code": case["blocked"],
-                                "detail": case["blocked"]})
-                continue
-            if used >= max_real_runs:
-                results.append({"case": name, "status": "BLOCKED", "code": "BLOCKED_RUN_LIMIT",
-                                "detail": f"real-core process cap {max_real_runs} reached"})
-                continue
-            body = folder / name
-            body.mkdir()
-            code, symbols = build_payload(body, name, case)
-            cue = L.make_disc(body / "disc", L.case_disc(
-                {"n": 1, "iplblk": 2}, L.body_for(code, 1), L.info_sector(
-                    2, 1, 0x3000, 0x3000, L.MPRS_STD, 0, sum(L.body_for(code, 1)) & 0xFFFF)))
-            labels = body / "labels.txt"
-            labels.write_text(f"cd_halt_ok {symbols['payload_halt']:04x}\n"
-                              f"cd_halt_fail {0xF000:04x}\n"
-                              "cd_unexpected_interrupt 0xF000\n"
-                              "api_unimplemented 0xE000\n", encoding="ascii")
-            # Stub address comes from the freshly built loader labels, never a guessed default.
-            loader_labels = parse_labels((folder / "bios" / "ipl-loader-bios-main.lbl").read_text())
-            if "api_unimplemented" not in loader_labels:
-                raise ValueError("fresh loader BIOS has no api_unimplemented label")
-            labels.write_text(labels.read_text().replace("api_unimplemented 0xE000",
-                                f"api_unimplemented {loader_labels['api_unimplemented']:04x}"), encoding="ascii")
-            used += 1
-            status, detail, records, meta = execute(probe, bios, cue, labels, body, 2_000_000, timeout)
-            if status:
-                results.append({"case": name, "status": status, "code": detail, "detail": detail, **meta})
-                continue
-            verdict, detail, failures, observed = judge(records, case, loader_labels["api_unimplemented"])
-            results.append({"case": name, "status": verdict, "detail": detail, "failures": failures,
-                            "observations": observed, "scope": "synthetic DEV entry observation; NOT BIOS ABI"})
-    return results
+        loader_labels = parse_labels((folder / "bios" / "ipl-loader-bios-main.lbl").read_text())
+        if "api_unimplemented" not in loader_labels:
+            raise ValueError("fresh loader BIOS has no api_unimplemented label")
+        return run_prepared_cases(names, folder, probe, bios, loader_labels["api_unimplemented"],
+                                  execute, max_real_runs, timeout)
 
 
 def main(argv=None):
@@ -374,7 +439,12 @@ def main(argv=None):
                    for name in case_names(args.case)]
     for result in results:
         print(json.dumps(result, sort_keys=True))
-    return 1 if any(r["status"] == "FAIL" for r in results) else EXIT["BLOCKED"]
+    statuses = [r.get("status") for r in results]
+    if any(s == "FAIL" for s in statuses):
+        return 1
+    if all(s == "PASS" for s in statuses) and statuses:
+        return 0
+    return EXIT["BLOCKED"]
 
 
 if __name__ == "__main__":

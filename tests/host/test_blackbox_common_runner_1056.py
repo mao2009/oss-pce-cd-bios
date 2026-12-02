@@ -5,6 +5,7 @@ batch isolation, and fail-closed behavior with synthetic records.
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import sys
 import unittest
@@ -14,48 +15,125 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests/integration"))
 sys.path.insert(0, str(ROOT / "tools"))
 
+_MOD = None
+
+
+def load_runner():
+    global _MOD
+    if _MOD is not None:
+        return _MOD
+    path = ROOT / "tests/integration/test_blackbox_common_runner_1056.py"
+    spec = importlib.util.spec_from_file_location("bb_runner_1056_impl", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    _MOD = mod
+    return mod
+
 
 class TestCaseSelection(unittest.TestCase):
     def test_case_names_default(self):
-        import test_blackbox_common_runner_1056 as m
+        m = load_runner()
         self.assertEqual(m.case_names(), list(m.CASES.keys()))
         self.assertEqual(len(m.CASES), 5)
 
     def test_case_names_single(self):
-        import test_blackbox_common_runner_1056 as m
+        m = load_runner()
         self.assertEqual(m.case_names("math_3f"), ["math_3f"])
 
     def test_case_names_unknown_rejected(self):
-        import test_blackbox_common_runner_1056 as m
+        m = load_runner()
         with self.assertRaises(ValueError):
             m.case_names("nope")
 
 
+def _make_pass_records(m, case, stub=0xE000):
+    """Minimal synthetic records that satisfy judge() for a return case."""
+    PRE_STACK_ADDR=m.PRE_STACK_ADDR; POST_STACK_ADDR=m.POST_STACK_ADDR; GUARD_COPY_ADDR=m.GUARD_COPY_ADDR
+    WORK_COPY_ADDR=m.WORK_COPY_ADDR; REGS_ADDR=m.REGS_ADDR; MARKER_ADDR=m.MARKER_ADDR
+    BUF_BASE=m.BUF_BASE; BUF_SIZE=m.BUF_SIZE; GUARD=m.GUARD; MARKER=m.MARKER
+    recs = [{"tag": "CAP", "cycle": "cold", "instruction_step": True, "cdrom_media": True, "disc_given": True}]
+    entry = 0xE000 + case["slot"] * 3
+    for cycle in ("cold", "warm"):
+        ram = bytearray(BUF_SIZE)
+        # pre/post stack: identical, so no guard change
+        pre = bytes(range(256))
+        ram[PRE_STACK_ADDR - BUF_BASE:PRE_STACK_ADDR - BUF_BASE + 256] = pre
+        ram[POST_STACK_ADDR - BUF_BASE:POST_STACK_ADDR - BUF_BASE + 256] = pre
+        ram[GUARD_COPY_ADDR - BUF_BASE:GUARD_COPY_ADDR - BUF_BASE + 16] = GUARD
+        work = bytearray(16)
+        for a, v in case.get("work", {}).items():
+            work[a - 0x2500] = v
+        for a, v in case.get("expect", {}).get("ram", {}).items():
+            work[a - 0x2500] = v
+        ram[WORK_COPY_ADDR - BUF_BASE:WORK_COPY_ADDR - BUF_BASE + 16] = work
+        after = {"a": case["expect"].get("a", case["a"]), "x": case["expect"].get("x", case["x"]),
+                 "y": case["expect"].get("y", case["y"]), "p": case["expect"].get("p", case["p"]),
+                 "sp": 0xFF, "mpr": [0xFF, 0xF8, 0, 0, 0, 0, 0, 0], "pc": 0x3100}
+        # apply P mask
+        if "p" in case["expect"]:
+            mask = case["expect"].get("p_mask", 0xFF)
+            after["p"] = (case["p"] & ~mask) | (case["expect"]["p"] & mask)
+        ram[REGS_ADDR - BUF_BASE:REGS_ADDR - BUF_BASE + 5] = bytes((after["sp"], after["p"], after["a"], after["x"], after["y"]))
+        ram[MARKER_ADDR - BUF_BASE] = MARKER
+        recs.append({"tag": "RUN", "cycle": cycle, "reason": "cd_halt_ok", "halt_confirmed": True,
+                     "buffer_hex": ram.hex(), **{k: after[k] for k in ("pc","a","x","y","p","sp","mpr")}})
+        recs.append({"tag": "APICALL", "cycle": cycle, "entry_pc": entry, "caller_pc": 0x3050,
+                     "in_table": True, "slot": case["slot"], "sp_delta": 2,
+                     "sp_before": 0xFF, "sp_after": 0xFD, "mpr": [0xFF,0xF8,0,0,0,0,0,0],
+                     "return_matches_caller": True, "stack_check": "MATCH"})
+        recs.append({"tag": "HIT", "cycle": cycle, "name": "bb_call", "pc": 0x3050,
+                     "a": case["a"], "x": case["x"], "y": case["y"], "p": case["p"], "sp": 0xFF,
+                     "mpr": [0xFF,0xF8,0,0,0,0,0,0], "buffer_head_hex": "00"*32})
+        recs.append({"tag": "HIT", "cycle": cycle, "name": "bb_after", **{k: after[k] for k in ("pc","a","x","y","p","sp","mpr")}})
+    return recs
+
+
 class TestBatchIsolation(unittest.TestCase):
     def test_blocked_cases_no_real_core(self):
-        import test_blackbox_common_runner_1056 as m
-        # real_core False -> all blocked, no execution
+        m = load_runner()
         results = m.run_cases(real_core=False)
         self.assertEqual(len(results), 5)
         self.assertTrue(all(r["status"] == "BLOCKED" for r in results))
 
-    def test_batch_order_independent_with_mock(self):
-        import test_blackbox_common_runner_1056 as m
+    def test_mock_seam_single_batch_order_isolation(self):
+        m = load_runner()
         calls = []
-        def fake_execute(probe, bios, cue, labels, folder, budget, timeout):
+        def fake_build(folder, name, case):
+            (folder / "dummy.bin").write_bytes(b"\x00")
+            return b"\x00", {"payload_halt": 0x3100, "bb_call": 0x3050, "bb_after": 0x3060}
+        def fake_exec(probe, bios, cue, labels, folder, budget, timeout):
             calls.append(folder.name)
-            # return a minimal failing status to avoid needing real records
-            return "FAIL", "mocked", [], {"exit_code": 1}
-        # run only two return-kind cases; bankswitch_3f is blocked by kind
-        names = ["math_3f", "ram_3e"]
-        # We can't fully run without real core build artifacts; but we can
-        # verify the blocked/selection logic. Use real_core=False for safety.
-        r1 = m.run_cases("math_3f", real_core=False)
-        r2 = m.run_cases("math_3f", real_core=False)
-        self.assertEqual(r1, r2)
+            name = folder.name
+            case = m.CASES[name]
+            return None, None, _make_pass_records(m, case, stub=0xE000), {"exit_code": 0}
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td)
+            names = ["math_3f", "ram_3e"]
+            r1 = m.run_prepared_cases(names, folder / "a", "p", "b", 0xE000, fake_exec, 3, 120, fake_build)
+            r2 = m.run_prepared_cases(list(reversed(names)), folder / "b", "p", "b", 0xE000, fake_exec, 3, 120, fake_build)
+        self.assertEqual([r["status"] for r in r1], ["PASS", "PASS"])
+        self.assertEqual({r["case"]: r["status"] for r in r1}, {r["case"]: r["status"] for r in r2})
+        self.assertEqual(calls, ["math_3f", "ram_3e", "ram_3e", "math_3f"])
+
+    def test_per_case_failure_isolated(self):
+        m = load_runner()
+        def fake_build(folder, name, case):
+            return b"\x00", {"payload_halt": 0x3100, "bb_call": 0x3050, "bb_after": 0x3060}
+        def fake_exec(probe, bios, cue, labels, folder, budget, timeout):
+            if folder.name == "math_3f":
+                raise RuntimeError("boom")
+            return "FAIL", "forced", [], {"exit_code": 1}
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            results = m.run_prepared_cases(["math_3f", "ram_3e"], Path(td), "p", "b", 0xE000, fake_exec, 3, 120, fake_build)
+        self.assertEqual(results[0]["status"], "FAIL")
+        self.assertIn("CASE_ERROR", results[0]["code"])
+        self.assertEqual(results[1]["status"], "FAIL")
+        self.assertEqual(results[1]["code"], "forced")
 
     def test_unknown_case_rejected(self):
-        import test_blackbox_common_runner_1056 as m
+        m = load_runner()
         with self.assertRaises(ValueError):
             m.run_cases("bogus", real_core=False)
 
@@ -65,12 +143,95 @@ class TestJudgeFailClosed(unittest.TestCase):
         return {"tag": "CAP", "cycle": "cold", "instruction_step": True, "cdrom_media": True, "disc_given": True}
 
     def test_missing_caps_blocked(self):
-        import test_blackbox_common_runner_1056 as m
+        m = load_runner()
         verdict, detail, failures, obs = m.judge([], m.CASES["math_3f"], 0xE000)
         self.assertEqual(verdict, "BLOCKED")
 
     def test_missing_warm_run_fails(self):
-        import test_blackbox_common_runner_1056 as m
+        m = load_runner()
         records = [self._base_cap(), {"tag": "RUN", "cycle": "cold", "reason": "cd_halt_ok", "halt_confirmed": True}]
         verdict, detail, failures, obs = m.judge(records, m.CASES["math_3f"], 0xE000)
         self.assertEqual(verdict, "FAIL")
+
+    def test_short_buffer_fails(self):
+        m = load_runner()
+        case = m.CASES["math_3f"]
+        recs = _make_pass_records(m, case)
+        for r in recs:
+            if r.get("tag") == "RUN":
+                r["buffer_hex"] = "00" * 16
+        verdict, _, failures, _ = m.judge(recs, case, 0xE000)
+        self.assertEqual(verdict, "FAIL")
+        self.assertTrue(any("short RAM capture" in f for f in failures))
+
+    def test_invalid_buffer_hex_fails(self):
+        m = load_runner()
+        case = m.CASES["math_3f"]
+        recs = _make_pass_records(m, case)
+        for r in recs:
+            if r.get("tag") == "RUN":
+                r["buffer_hex"] = "ZZ"
+        verdict, _, failures, _ = m.judge(recs, case, 0xE000)
+        self.assertEqual(verdict, "FAIL")
+
+    def test_guard_corruption_fails(self):
+        m = load_runner()
+        case = m.CASES["math_3f"]
+        recs = _make_pass_records(m, case)
+        for r in recs:
+            if r.get("tag") == "RUN":
+                ram = bytearray(bytes.fromhex(r["buffer_hex"]))
+                ram[m.GUARD_COPY_ADDR - m.BUF_BASE] ^= 0xFF
+                r["buffer_hex"] = ram.hex()
+        verdict, _, failures, _ = m.judge(recs, case, 0xE000)
+        self.assertEqual(verdict, "FAIL")
+        self.assertTrue(any("guard region modified" in f for f in failures))
+
+    def test_stack_guard_corruption_fails(self):
+        m = load_runner()
+        case = m.CASES["math_3f"]
+        recs = _make_pass_records(m, case)
+        for r in recs:
+            if r.get("tag") == "RUN":
+                ram = bytearray(bytes.fromhex(r["buffer_hex"]))
+                # corrupt a byte outside active stack window (offset 0 is outside active for depth 5)
+                ram[m.POST_STACK_ADDR - m.BUF_BASE] ^= 0x01
+                r["buffer_hex"] = ram.hex()
+        verdict, _, failures, _ = m.judge(recs, case, 0xE000)
+        self.assertEqual(verdict, "FAIL")
+        self.assertTrue(any("stack guard changed" in f for f in failures))
+
+    def test_register_mismatch_fails(self):
+        m = load_runner()
+        case = m.CASES["math_3f"]
+        recs = _make_pass_records(m, case)
+        for r in recs:
+            if r.get("tag") == "HIT" and r.get("name") == "bb_after":
+                r["a"] = (r.get("a", 0) ^ 0x01) & 0xFF
+        verdict, _, failures, _ = m.judge(recs, case, 0xE000)
+        self.assertEqual(verdict, "FAIL")
+
+
+class TestMainExitCodes(unittest.TestCase):
+    def _run_main(self, m, results):
+        import io, contextlib
+        old = m.run_cases
+        m.run_cases = lambda *a, **k: results
+        try:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                return m.main([])
+        finally:
+            m.run_cases = old
+
+    def test_all_pass_returns_zero(self):
+        m = load_runner()
+        self.assertEqual(self._run_main(m, [{"case": "x", "status": "PASS"}]), 0)
+
+    def test_fail_returns_one(self):
+        m = load_runner()
+        self.assertEqual(self._run_main(m, [{"case": "x", "status": "FAIL"}]), 1)
+
+    def test_blocked_only_returns_blocked(self):
+        m = load_runner()
+        self.assertEqual(self._run_main(m, [{"case": "x", "status": "BLOCKED"}]), m.EXIT["BLOCKED"])
