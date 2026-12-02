@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -75,6 +76,10 @@ class _SpinProc:
         if self.calls > self.limit:
             self.returncode = 0
             return "", ""
+        # Pacing (1ms): prompt cancel delivery (ms-scale) always wins
+        # over the failsafe limit (~20s), so the spinner is cancelled
+        # deterministically instead of racing into failsafe success.
+        time.sleep(0.001)
         raise subprocess.TimeoutExpired(cmd="x", timeout=timeout)
 
     def poll(self):

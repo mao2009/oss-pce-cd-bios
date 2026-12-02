@@ -198,6 +198,11 @@ class FailStopWaveTests(unittest.TestCase):
                     # Failsafe: never hang the suite if stop is broken.
                     self.returncode = 0
                     return "", ""
+                # Pacing (1ms): prompt cancel delivery (ms-scale) always
+                # wins over the failsafe limit (~20s), so the spinner is
+                # cancelled deterministically instead of racing into
+                # failsafe success on loaded CI runners.
+                time.sleep(0.001)
                 raise subprocess.TimeoutExpired(cmd="x", timeout=timeout)
 
         def fake_popen(argv, **kwargs):
