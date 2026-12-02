@@ -77,6 +77,7 @@ def _make_pass_records(m, case, stub=0xE000):
         ram[REGS_ADDR - BUF_BASE:REGS_ADDR - BUF_BASE + 5] = bytes((after["sp"], after["p"] | 0x10, after["a"], after["x"], after["y"]))
         ram[MARKER_ADDR - BUF_BASE] = MARKER
         recs.append({"tag": "RUN", "cycle": cycle, "reason": "cd_halt_ok", "halt_confirmed": True,
+                     "apicall_truncated": False, "apicall_dropped": 0,
                      "buffer_hex": ram.hex(), **{k: after[k] for k in ("pc","a","x","y","p","sp","mpr")}})
         recs.append({"tag": "APICALL", "cycle": cycle, "entry_pc": entry, "caller_pc": 0x3050,
                      "in_table": True, "slot": case["slot"], "sp_delta": 2,
@@ -86,6 +87,31 @@ def _make_pass_records(m, case, stub=0xE000):
                      "a": case["a"], "x": case["x"], "y": case["y"], "p": case["p"], "sp": 0xFF,
                      "mpr": [0xFF,0xF8,0,0,0,0,0,0], "buffer_head_hex": "00"*32})
         recs.append({"tag": "HIT", "cycle": cycle, "name": "bb_after", **{k: after[k] for k in ("pc","a","x","y","p","sp","mpr")}})
+    return recs
+
+
+def _make_unimpl_records(m, case, stub=0xE000):
+    """Minimal synthetic records that satisfy judge() for an unimplemented/stub case."""
+    PRE_STACK_ADDR=m.PRE_STACK_ADDR; POST_STACK_ADDR=m.POST_STACK_ADDR; GUARD_COPY_ADDR=m.GUARD_COPY_ADDR
+    WORK_COPY_ADDR=m.WORK_COPY_ADDR; REGS_ADDR=m.REGS_ADDR; MARKER_ADDR=m.MARKER_ADDR
+    BUF_BASE=m.BUF_BASE; BUF_SIZE=m.BUF_SIZE; GUARD=m.GUARD; MARKER=m.MARKER
+    recs = [{"tag": "CAP", "cycle": "cold", "instruction_step": True, "cdrom_media": True, "disc_given": True}]
+    entry = 0xE000 + case["slot"] * 3
+    for cycle in ("cold", "warm"):
+        ram = bytearray(BUF_SIZE)
+        pre = bytes(range(256))
+        ram[PRE_STACK_ADDR - BUF_BASE:PRE_STACK_ADDR - BUF_BASE + 256] = pre
+        ram[POST_STACK_ADDR - BUF_BASE:POST_STACK_ADDR - BUF_BASE + 256] = pre
+        ram[GUARD_COPY_ADDR - BUF_BASE:GUARD_COPY_ADDR - BUF_BASE + 16] = GUARD
+        # no marker written
+        recs.append({"tag": "RUN", "cycle": cycle, "reason": "api_unimplemented", "halt_confirmed": True,
+                     "apicall_truncated": False, "apicall_dropped": 0,
+                     "x": case["slot"], "pc": stub, "buffer_hex": ram.hex(),
+                     "a": 0, "y": 0, "p": 0, "sp": 0xFF, "mpr": [0xFF,0xF8,0,0,0,0,0,0]})
+        recs.append({"tag": "APICALL", "cycle": cycle, "entry_pc": entry, "caller_pc": 0x3050,
+                     "in_table": True, "slot": case["slot"], "sp_delta": 2,
+                     "sp_before": 0xFF, "sp_after": 0xFD, "mpr": [0xFF,0xF8,0,0,0,0,0,0],
+                     "return_matches_caller": True, "stack_check": "MATCH"})
     return recs
 
 
@@ -230,6 +256,69 @@ class TestJudgeFailClosed(unittest.TestCase):
         for r in recs:
             if r.get("tag") == "RUN":
                 r["halt_confirmed"] = "false"  # truthy string must not pass
+        verdict, _, failures, _ = m.judge(recs, case, 0xE000)
+        self.assertEqual(verdict, "FAIL")
+
+    def test_apicall_truncated_rejected(self):
+        m = load_runner()
+        case = m.CASES["math_3f"]
+        recs = _make_pass_records(m, case)
+        recs[1]["apicall_truncated"] = True
+        recs[1]["apicall_dropped"] = 1
+        verdict, _, failures, _ = m.judge(recs, case, 0xE000)
+        self.assertEqual(verdict, "FAIL")
+        self.assertTrue(any("truncated/dropped" in f for f in failures))
+
+    def test_apicall_dropped_nonzero_rejected(self):
+        m = load_runner()
+        case = m.CASES["math_3f"]
+        recs = _make_pass_records(m, case)
+        recs[1]["apicall_dropped"] = 2
+        verdict, _, _f, _ = m.judge(recs, case, 0xE000)
+        self.assertEqual(verdict, "FAIL")
+
+    def test_apicall_dropped_bool_rejected(self):
+        m = load_runner()
+        case = m.CASES["math_3f"]
+        recs = _make_pass_records(m, case)
+        recs[1]["apicall_dropped"] = False
+        verdict, _, _f, _ = m.judge(recs, case, 0xE000)
+        self.assertEqual(verdict, "FAIL")
+
+    def test_apicall_truncated_missing_rejected(self):
+        m = load_runner()
+        case = m.CASES["math_3f"]
+        recs = _make_pass_records(m, case)
+        del recs[1]["apicall_truncated"]
+        verdict, _, _f, _ = m.judge(recs, case, 0xE000)
+        self.assertEqual(verdict, "FAIL")
+
+    def test_unimplemented_stub_normal_pass(self):
+        m = load_runner()
+        case = m.CASES["unimplemented_02"]
+        recs = _make_unimpl_records(m, case, stub=0xE000)
+        verdict, detail, failures, _ = m.judge(recs, case, 0xE000)
+        self.assertEqual(verdict, "PASS", (detail, failures))
+
+    def test_unimplemented_jsr_mismatch_rejected(self):
+        m = load_runner()
+        case = m.CASES["unimplemented_02"]
+        recs = _make_unimpl_records(m, case, stub=0xE000)
+        for r in recs:
+            if r.get("tag") == "APICALL":
+                r["stack_check"] = "MISMATCH"
+                r["return_matches_caller"] = False
+        verdict, _, failures, _ = m.judge(recs, case, 0xE000)
+        self.assertEqual(verdict, "FAIL")
+        self.assertTrue(any("JSR return/MPR1" in f for f in failures))
+
+    def test_unimplemented_mpr1_wrong_rejected(self):
+        m = load_runner()
+        case = m.CASES["unimplemented_02"]
+        recs = _make_unimpl_records(m, case, stub=0xE000)
+        for r in recs:
+            if r.get("tag") == "APICALL":
+                r["mpr"] = [0xFF, 0x00, 0, 0, 0, 0, 0, 0]
         verdict, _, failures, _ = m.judge(recs, case, 0xE000)
         self.assertEqual(verdict, "FAIL")
 

@@ -232,6 +232,12 @@ def judge(records, case, stub):
         method = classify_apicall(call, stub)
         if method != "JSR" or call.get("entry_pc") != entry_of(case["slot"]):
             failures.append(f"{cycle}: entry method/PC mismatch ({method})")
+        trunc = run.get("apicall_truncated")
+        drop = run.get("apicall_dropped")
+        if trunc is not False or type(drop) is not int or drop != 0:
+            failures.append(f"{cycle}: apicall trace truncated/dropped ({trunc!r},{drop!r})")
+        if not jsr_confirmed(call):
+            failures.append(f"{cycle}: JSR return/MPR1 contract not confirmed")
         if run.get("reason") == "budget" and run.get("halt_confirmed") is not True:
             failures.append(f"{cycle}: TIMEOUT (step budget exhausted)")
             continue
@@ -262,8 +268,6 @@ def judge(records, case, stub):
         if run.get("reason") != "cd_halt_ok" or run.get("halt_confirmed") is not True:
             failures.append(f"{cycle}: call did not reach a confirmed payload halt")
             continue
-        if not jsr_confirmed(call):
-            failures.append(f"{cycle}: JSR return/MPR1 contract not confirmed")
         marker = _slice(ram, MARKER_ADDR, 1)
         if marker != bytes([MARKER]):
             failures.append(f"{cycle}: return marker missing or wrong")
