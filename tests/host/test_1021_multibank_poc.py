@@ -106,8 +106,7 @@ class Test1021MultibankPoc(unittest.TestCase):
 
     def test_dispatcher_preserves_mpr6_on_stack(self):
         # Include-expanded source (see test_dispatcher_does_not_clobber_20fe).
-        src = _dispatcher_effective_code()
-        self.assertIn("tma6", src)
+        src = _dispatcher_effective_code()        self.assertIn("tma6", src)
         self.assertIn("tam6", src)
         # MPR6 restore is a second TAM6 (switch + restore on one path).
         self.assertGreaterEqual(src.split().count("tam6"), 2)
@@ -134,7 +133,6 @@ class Test1021MultibankPoc(unittest.TestCase):
         # Include-expanded source (see test_dispatcher_does_not_clobber_20fe).
         src = _dispatcher_effective_code()
         self.assertNotIn("20FE", src.replace("$", ""))
-
     @requires_cc65
     def test_no_block_transfer_instructions(self):
         # Only block-transfer instructions (TIA/TDD/TII/TIN/TAI) are excluded

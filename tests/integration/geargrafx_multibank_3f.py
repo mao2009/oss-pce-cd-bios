@@ -336,17 +336,117 @@ def read_probe_sha256(probe) -> str:
     return digest
 
 
+def read_runner_sha256(runner_path: Path | str | None = None) -> str:
+    """SHA-256 of the actual runner script/source used (fail-closed, no assert).
+
+    Binds evidence to the runner that produced it, distinct from the compiled
+    probe binary. Defaults to this harness file (__file__). Raises ValueError
+    when the runner is unreadable/missing or the digest is not 64-hex, so stale
+    or unbound runner evidence cannot be recorded as canonical.
+    """
+    path = Path(__file__) if runner_path is None else Path(runner_path)
+    try:
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError as e:
+        raise ValueError(f'runner script unreadable, refusing run before core execution: {e}')
+    if not _is_hex(digest, 64):
+        raise ValueError('runner SHA-256 is malformed (not 64-hex)')
+    return digest
+
+
+def verify_bank_shas(supplied: bytes, trusted: bytes, manifest: dict) -> dict:
+    """Per-bank SHA-256 matching for execution evidence (fail-closed, no assert).
+
+    Requires 256 KiB images, supplied banks byte-identical to the trusted
+    in-harness build, and both bank SHAs equal the manifest's bank0_sha256 /
+    bank1_sha256. Returns {'bank0_sha256', 'bank1_sha256'}. Raises ValueError
+    on any length, padding, mismatch, or malformed manifest field, so a
+    swapped bank or a forged manifest can never pass as witnessed evidence.
+    """
+    if not isinstance(manifest, dict):
+        raise ValueError('bank evidence manifest is not an object')
+    if len(supplied) != IMAGE_BYTES or len(trusted) != IMAGE_BYTES:
+        raise ValueError('bank evidence image size invalid (not multibank profile)')
+    for field in ('bank0_sha256', 'bank1_sha256'):
+        if not _is_hex(manifest.get(field), 64):
+            raise ValueError(f'manifest {field} is missing or not 64-hex')
+    bank0_sup = hashlib.sha256(bytes(supplied[:BANK_BYTES])).hexdigest()
+    bank1_sup = hashlib.sha256(bytes(supplied[BANK_BYTES:2 * BANK_BYTES])).hexdigest()
+    bank0_tru = hashlib.sha256(bytes(trusted[:BANK_BYTES])).hexdigest()
+    bank1_tru = hashlib.sha256(bytes(trusted[BANK_BYTES:2 * BANK_BYTES])).hexdigest()
+    if bank0_sup != manifest.get('bank0_sha256'):
+        raise ValueError('supplied bank0 does not match manifest bank0_sha256')
+    if bank1_sup != manifest.get('bank1_sha256'):
+        raise ValueError('supplied bank1 does not match manifest bank1_sha256')
+    if bank0_tru != manifest.get('bank0_sha256'):
+        raise ValueError('trusted bank0 does not match manifest bank0_sha256')
+    if bank1_tru != manifest.get('bank1_sha256'):
+        raise ValueError('trusted bank1 does not match manifest bank1_sha256')
+    if bank0_sup != bank0_tru:
+        raise ValueError('supplied bank0 differs from trusted bank0')
+    if bank1_sup != bank1_tru:
+        raise ValueError('supplied bank1 differs from trusted bank1')
+    return {'bank0_sha256': bank0_sup, 'bank1_sha256': bank1_sup}
+
+
+def link_execution_evidence(manifest: dict, git: dict, trusted_sha256: str,
+                            supplied_sha256: str, probe_sha256, mode: str) -> dict:
+    """Generalized evidence-to-commit/tree linkage (fail-closed, no assert).
+
+    Binds one execution evidence record to its sources: the manifest's
+    source_sha/source_tree describe this checkout (git commit/tree), the
+    manifest's rom_sha256 describes the trusted bytes, and the manifest's
+    mode/run_conditions.mode describe the run mode. Non-git manifests are
+    refused (diagnostics-only, never canonical evidence). Returns the
+    manifest_link mapping; raises ValueError on any mismatch.
+    """
+    if not isinstance(manifest, dict):
+        raise ValueError('evidence manifest is not an object')
+    if not isinstance(git, dict):
+        raise ValueError('evidence git state is not an object')
+    if manifest.get('source_root_is_git_repo') is not True:
+        raise ValueError('evidence requires canonical git manifest (non-git inputs are diagnostics-only)')
+    if manifest.get('source_sha') != git.get('commit'):
+        raise ValueError('manifest source_sha does not match harness git commit')
+    if manifest.get('source_tree') != git.get('tree'):
+        raise ValueError('manifest source_tree does not match harness git tree')
+    if manifest.get('rom_sha256') != trusted_sha256:
+        raise ValueError('manifest rom_sha256 does not match trusted ROM bytes')
+    if manifest.get('mode') != mode:
+        raise ValueError('manifest mode does not match run mode')
+    run = manifest.get('run_conditions')
+    if not isinstance(run, dict):
+        raise ValueError('manifest run_conditions is missing or not an object')
+    if run.get('mode') != mode:
+        raise ValueError('manifest run_conditions.mode does not match run mode')
+    if manifest.get('mode') != run.get('mode'):
+        raise ValueError('manifest mode != run_conditions.mode (inconsistent)')
+    return {
+        'source_sha': manifest.get('source_sha'),
+        'source_tree': manifest.get('source_tree'),
+        'rom_sha256': manifest.get('rom_sha256'),
+        'bank0_sha256': manifest.get('bank0_sha256'),
+        'bank1_sha256': manifest.get('bank1_sha256'),
+        'commit_match': manifest.get('source_sha') == git.get('commit'),
+        'tree_match': manifest.get('source_tree') == git.get('tree'),
+    }
+
+
 def collect_run_provenance(manifest: dict, trusted_sha256: str, supplied_sha256: str,
-                           probe_sha256, mode: str, argv) -> dict:
+                           probe_sha256, mode: str, argv, runner_sha256=None) -> dict:
     """Unified run provenance with evidence-to-commit linkage (fail-closed).
 
     Bundles git commit/tree/clean, the trusted manifest linkage, ROM /
-    supplied / probe SHA-256, pinned + actual tool revisions, and run
-    conditions into one record. The probe SHA-256 is MANDATORY: None,
-    missing or malformed digests are refused with ValueError. Raises
-    ValueError on any forged, missing or mismatched field (explicit
-    branches only, so `python -O` cannot disable the gate). Callers store
-    the returned dict as evidence["provenance"].
+    supplied / probe / runner SHA-256, per-bank SHAs, pinned + actual tool
+    revisions, and run conditions into one record. The probe SHA-256 and
+    runner SHA-256 are MANDATORY: None, missing or malformed digests are
+    refused with ValueError. The runner hash binds to the actual runner
+    script/source used (default: this harness file), distinct from the
+    compiled probe binary. Non-git manifests are refused (diagnostics-only,
+    never canonical evidence). Manifest mode and run_conditions.mode must
+    both equal the run mode (T2). Raises ValueError on any forged, missing
+    or mismatched field (explicit branches only, so `python -O` cannot
+    disable the gate). Callers store the returned dict as evidence["provenance"].
     """
     if not isinstance(manifest, dict):
         raise ValueError('provenance manifest is not an object')
@@ -356,8 +456,14 @@ def collect_run_provenance(manifest: dict, trusted_sha256: str, supplied_sha256:
         raise ValueError('supplied ROM SHA-256 is missing or not 64-hex')
     if not _is_hex(probe_sha256, 64):
         raise ValueError('probe SHA-256 is missing, None, or not 64-hex (fail-closed: probe evidence required)')
+    if runner_sha256 is None:
+        runner_sha256 = read_runner_sha256()
+    if not _is_hex(runner_sha256, 64):
+        raise ValueError('runner SHA-256 is missing, None, or not 64-hex (fail-closed: runner evidence required)')
     if mode not in ('debug', 'release'):
         raise ValueError(f'run mode {mode!r} invalid')
+    if manifest.get('source_root_is_git_repo') is not True:
+        raise ValueError('provenance requires canonical git manifest (non-git inputs are diagnostics-only)')
     git = git_state()
     if not isinstance(git, dict):
         raise ValueError('git state is not an object')
@@ -368,22 +474,16 @@ def collect_run_provenance(manifest: dict, trusted_sha256: str, supplied_sha256:
     if not isinstance(git.get('clean'), bool):
         raise ValueError('git clean flag is missing or not a bool')
     # Verify the trusted manifest provenance first (re-hashes bank1/dispatcher
-    # inputs from disk via the minimal multibank unit).
+    # inputs from disk via the minimal multibank unit; also enforces T1/T2/T3,
+    # per-bank SHAs, variant refusal, and multi-API map completeness).
     try:
         from build_multibank_experimental import verify_multibank_manifest  # noqa
     except Exception as e:
         raise ValueError(f'cannot load multibank provenance verifier: {e}')
     verify_multibank_manifest(manifest)
-    # Evidence-to-commit linkage: the manifest must describe this checkout and
-    # this trusted ROM; otherwise the evidence floats free of its sources.
-    if manifest.get('source_sha') != git['commit']:
-        raise ValueError('manifest source_sha does not match harness git commit')
-    if manifest.get('source_tree') != git['tree']:
-        raise ValueError('manifest source_tree does not match harness git tree')
-    if manifest.get('rom_sha256') != trusted_sha256:
-        raise ValueError('manifest rom_sha256 does not match trusted ROM bytes')
-    if manifest.get('mode') != mode:
-        raise ValueError('manifest mode does not match run mode')
+    # Generalized evidence-to-commit/tree linkage (T2 cross-checked inside).
+    manifest_link = link_execution_evidence(
+        manifest, git, trusted_sha256, supplied_sha256, probe_sha256, mode)
     if manifest.get('working_tree_dirty') is not False or git['clean'] is not True:
         raise ValueError('provenance requires a clean tree (manifest and harness agree)')
     pinned = tool_revisions()
@@ -398,21 +498,30 @@ def collect_run_provenance(manifest: dict, trusted_sha256: str, supplied_sha256:
             raise ValueError(f'actual {tool_name} version does not report the pinned cc65 build ID')
     if not isinstance(actual.get('python'), str) or not actual['python']:
         raise ValueError('actual python version missing')
+    if not isinstance(actual.get('platform'), str) or not actual['platform']:
+        raise ValueError('actual platform missing')
+    # Real toolchain mapping: pinned revision must appear in both actual
+    # assembler/linker strings, and the run python/platform must match the
+    # manifest run_conditions (what ran == what was recorded).
+    run_cond = manifest.get('run_conditions')
+    if not isinstance(run_cond, dict):
+        raise ValueError('manifest run_conditions is missing or not an object')
+    if run_cond.get('python') != actual.get('python'):
+        raise ValueError('manifest run_conditions.python does not match actual python')
+    if run_cond.get('platform') != actual.get('platform'):
+        raise ValueError('manifest run_conditions.platform does not match actual platform')
+    if run_cond.get('mode') != mode:
+        raise ValueError('manifest run_conditions.mode does not match run mode')
     return {
         'git': git,
-        'manifest_link': {
-            'source_sha': manifest.get('source_sha'),
-            'source_tree': manifest.get('source_tree'),
-            'rom_sha256': manifest.get('rom_sha256'),
-            'commit_match': manifest.get('source_sha') == git['commit'],
-            'tree_match': manifest.get('source_tree') == git['tree'],
-        },
+        'manifest_link': manifest_link,
         'rom': {
             'trusted_sha256': trusted_sha256,
             'supplied_sha256': supplied_sha256,
             'supplied_is_trusted': supplied_sha256 == trusted_sha256,
         },
         'probe_sha256': probe_sha256,
+        'runner_sha256': runner_sha256,
         'tools': {'pinned': pinned, 'actual': actual},
         'run': {
             'argv': list(argv),
@@ -469,6 +578,10 @@ def main():
             # execution. read_probe_sha256 raises ValueError, which main
             # maps to BLOCKED (exit 3) -- never a silent None.
             evidence["probe_sha256"] = read_probe_sha256(probe)
+            # Runner evidence (W5-02): bind to the actual runner script/source
+            # used, distinct from the compiled probe binary. Fail-closed: an
+            # unreadable runner halts before any core execution.
+            evidence["runner_sha256"] = read_runner_sha256()
             # Unified provenance with evidence-to-commit linkage (fail-closed,
             # explicit checks only). Re-hashes bank1/dispatcher inputs via the
             # minimal multibank unit and binds manifest <-> git <-> ROM.
@@ -476,7 +589,11 @@ def main():
             evidence["provenance"] = collect_run_provenance(
                 trusted_manifest, evidence["trusted_sha256"],
                 evidence["supplied_sha256"], evidence.get("probe_sha256"),
-                args.mode, sys.argv)
+                args.mode, sys.argv, evidence.get("runner_sha256"))
+            # Per-bank evidence (after the probe gate, before any core run):
+            # supplied banks must equal trusted banks and both must match
+            # the manifest bank SHAs.
+            evidence["bank_shas"] = verify_bank_shas(supplied, trusted, trusted_manifest)
             for a, x in CASES:
                 _, obs, vsha = run_case(probe, base, folder, cue, reset,
                                         f"mb-{a:02x}-{x:02x}", a, x)

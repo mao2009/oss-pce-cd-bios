@@ -24,6 +24,7 @@ from build_multibank_experimental import (  # noqa: E402
     BANK1_CFG,
     BANK1_SRC,
     DISPATCHER_SRC,
+    FAR_CALL_INC,
     MAP_FILE,
     PROFILE_ID,
     REQUIRED_MULTIBANK_INPUTS,
@@ -67,6 +68,7 @@ class InputsDictTests(unittest.TestCase):
         self.assertEqual(tracked['src/bank1/slot_3F_bank1.s'], BANK1_SRC)
         self.assertEqual(tracked['src/bank1.cfg'], BANK1_CFG)
         self.assertEqual(tracked['src/trampoline/multibank_dispatcher.s'], DISPATCHER_SRC)
+        self.assertEqual(tracked['src/trampoline/far_call.inc'], FAR_CALL_INC)
         self.assertEqual(tracked['src/bank0.cfg'], BANK0_CFG)
         self.assertEqual(tracked['spec/multibank_map.json'], MAP_FILE)
 
@@ -75,6 +77,7 @@ class InputsDictTests(unittest.TestCase):
             set(REQUIRED_MULTIBANK_INPUTS),
             {'src/bank0.cfg', 'src/bank1.cfg',
              'src/trampoline/multibank_dispatcher.s',
+             'src/trampoline/far_call.inc',
              'src/bank1/slot_3F_bank1.s',
              'spec/multibank_map.json'})
 
@@ -270,6 +273,12 @@ class HarnessProvenanceTests(unittest.TestCase):
                 self.assertTrue(rec['manifest_link']['tree_match'])
                 self.assertTrue(rec['rom']['supplied_is_trusted'])
                 self.assertIn('ca65', rec['tools']['actual'])
+                self.assertRegex(rec['runner_sha256'], r'^[0-9a-f]{64}$')
+                self.assertEqual(
+                    rec['runner_sha256'],
+                    hashlib.sha256(
+                        (ROOT / 'tests' / 'integration' / 'geargrafx_multibank_3f.py').read_bytes()
+                    ).hexdigest())
                 # Forged commit linkage is refused.
                 tampered = copy.deepcopy(manifest)
                 tampered['source_sha'] = 'b' * 40
@@ -310,8 +319,9 @@ class HarnessProvenanceTests(unittest.TestCase):
 
     def test_harness_helpers_have_no_assert(self):
         text = (ROOT / "tests" / "integration" / "geargrafx_multibank_3f.py").read_text(encoding="utf-8")
-        # Slice the three new helpers and forbid bare asserts there.
-        for name in ('def actual_tool_versions', 'def read_probe_sha256', 'def collect_run_provenance'):
+        # Slice the helpers and forbid bare asserts there.
+        for name in ('def actual_tool_versions', 'def read_probe_sha256',
+                     'def read_runner_sha256', 'def collect_run_provenance'):
             start = text.index(name)
             tail = text[start:start + 8000]
             # Stop at the next top-level def.

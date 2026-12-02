@@ -1,0 +1,108 @@
+; Common far-call trampoline body for the multibank-experimental profile
+; (Refs #1020 lane B; PoC precedent Issue #1021 slot $3F MA_MUL8U).
+;
+; One source of truth for every migrated slot's Bank0 trampoline. Each slot
+; owns a thin instance file in `src/trampoline/` (e.g.
+; `multibank_dispatcher.s` holds the $3F instance) that defines FAR_BANK and
+; includes this file; the body below assembles inline with only the
+; target-bank immediate parameterized. Byte shape is identical for every
+; instance, so review, decode, and host verification effort is shared while
+; each instance keeps inline bytes (no inter-slot JMP coupling, no size
+; regression at N=1). Plain include (not a .macro) is deliberate: ca65
+; attributes all macro-expanded bytes to the single invocation line, which
+; would collapse the ld65 line spans the structural verifiers decode
+; instruction-by-instruction; included lines keep one span per instruction.
+;
+; Contract (aligned with docs/1020-multibank-formal.md, PR #1042 review):
+; - MPR6 save/switch/restore is guaranteed: caller MPR6 is pushed on the
+;   stack (`tma6`/`pha`), MPR6 is switched to FAR_BANK (`tam6`), and the
+;   saved value is restored from the stack before return. MPR7 (bank0) is
+;   NEVER touched: no `tam7`/`tma7` anywhere in this file.
+; - MPR1 = work RAM ($F8) is a CALLER precondition: every stack access below
+;   (`$21xx,X`, pushes) assumes the stack page is RAM. MPR1 != $F8 is out of
+;   contract (validated by the harness, never by this code).
+; - Register transparency is per-API, not per-dispatcher: the dispatcher
+;   never writes Y (caller Y flows into the body, which preserves-or-returns
+;   it per its own contract); caller A/X are ferried from stack slots into
+;   the body and the body's A/X results are stashed on the stack across the
+;   MPR6 restore, then reloaded. P travels via PHP/PLP (D is the body's
+;   business; I masks only the MPR switch window via SEI/PLP pairing).
+;   Leftover save slots are DROPPED with TSX/INX/TXS (never popped into
+;   A/X/Y, which would clobber results); TSX destroys X, so results are
+;   stashed first and reloaded with LDA abs,X + TAX (no LDX abs,X on HuC6280).
+; - No WRAM scratch: stack page only. `$20FE` and every other fixed RAM cell
+;   are untouched, so call-irrelevant cells (e.g. CD-read inputs) are
+;   unchanged across the call.
+; - Two return paths, distinguished (PR #1042):
+;   (1) API body -> Bank0 dispatcher: the dispatcher `jsr` to the fixed body
+;   window start ($C000) stacks a logical bank0 address (the dispatcher
+;   lives in $E000-$FFFF under fixed MPR7), so the body `rts` returns to the
+;   dispatcher even while MPR6 still selects the body bank.
+;   (2) Bank0 dispatcher -> original caller: the caller `jsr` to the
+;   dispatcher stacks a logical address in the CALLER's window -- a caller
+;   in $C000-$DFFF stacks an address in that window, NOT a bank0 address.
+;   Only the dispatcher->body `jsr` stacks a bank0 address. The dispatcher
+;   restores MPR6 from the stack before its own `rts`, so that `rts` returns
+;   to the original caller bank/window.
+; - Stack bound is per-API, NOT blanket: this body has a fixed net cost of
+;   6 bytes before the body runs (4 stack saves + 1 balanced transient push
+;   + 2-byte `jsr` return address), so dispatcher entry S must satisfy
+;   S >= body_entry_min + 6. The $3F instance's $0B bound ($05 body + 6) is
+;   the PoC precedent only; every new instance MUST declare and re-prove its
+;   own bound (see tests/host/test_wave4_laneB_dispatcher.py STACK_BOUNDS --
+;   unlisted slots fail closed). Do NOT blindly apply $0D/$0B/$05 elsewhere.
+; - T-flag/IRQ scope: SEI masks only the MPR6 switch window; the final PLP
+;   restores caller P (incl. I). Verified domain is T=0, I=1 (guest enters
+;   with SEI); this file contains no block-transfer instructions
+;   (TIA/TDD/TII/TIN/TAI -- host-enforced). T=1 entry and IRQ reentrancy
+;   across the switch window are explicitly UNVERIFIED (tracked in #1024).
+.ifndef FAR_BANK
+.error "far_call.inc requires FAR_BANK to be defined by the including slot file"
+.endif
+    php              ; [1] save caller P (I/D/C/N/Z incl. T via PLP)
+    sei              ; IRQs off across the MPR6 switch window
+    pha              ; [2] save A (TMA6 below clobbers A)
+    phx              ; [3] save X (Y passes through untouched)
+    tma6             ; A = current MPR6
+    pha              ; [4] save MPR6 on stack (no fixed RAM, no $20FE)
+    lda #FAR_BANK
+    tam6             ; MPR6 = body bank ($C000-$DFFF window)
+    ; Restore body inputs from stack slots (X = S after 4 pushes):
+    ; $2101,x=top=MPR6, $2102,x=Xin, $2103,x=Ain, $2104,x=P.
+    ; (No LDX abs,X on HuC6280: Xin is ferried through A + 1 transient push.)
+    tsx
+    lda $2103,x      ; A = body input A
+    pha              ; [5] transient Ain (X still S, so the base below is valid)
+    lda $2102,x      ; A = body input X
+    tax              ; X = body input X
+    pla              ; A = body input A
+    jsr $C000        ; body bank entry: Y/P per body contract, results per body contract
+    pha              ; [6] save result A (TAM6 needs A next)
+    phx              ; [7] save result X
+    tsx              ; top=result X: $2101=X, $2102=A, $2103=MPR6
+    lda $2103,x      ; A = saved MPR6
+    tam6             ; MPR6 restore (single return path; no early exit above)
+    plx              ; X = result X (kept)
+    pla              ; A = result A (kept)
+    ; Drop the leftover saves (MPR6/Xin/Ain) without touching A/X/Y.
+    pha              ; stash A (A is now scratch-safe)
+    txa              ; A = result X
+    pha              ; stash X (X is now scratch-safe)
+    tsx              ; X = current S
+    inx              ; skip hiStash, loStash, MPR6, Xin, Ain (N/Z churn
+    inx              ; is covered by the final PLP)
+    inx
+    inx
+    inx
+    txs              ; S = entry-1; garbage below is abandoned, P0 on top
+    dex              ; rebase X to the stash frame (4 bytes down)
+    dex
+    dex
+    dex
+    lda $2101,x      ; A = stashed result A
+    pha              ; park A in the garbage zone (above P0)
+    lda $2100,x      ; A = stashed result X (X base unchanged by PHA)
+    tax              ; X = result X
+    pla              ; A = result A
+    plp              ; restore caller P (incl. I from SEI window)
+    rts
