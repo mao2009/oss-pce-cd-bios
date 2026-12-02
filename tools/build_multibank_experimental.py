@@ -340,6 +340,18 @@ def load_multibank_map(map_path=None) -> dict:
         banks[bank] = {'role': role, 'window_start': wstart, 'window_end': wend, 'mpr': mpr}
     if 0 not in banks:
         raise ValueError('multibank map declares no bank0 common bank')
+    # MPR number vs logical window: MPRn maps exactly 8 KiB at n*$2000, so a
+    # declared window must start at mpr*$2000 (MPR6 <-> $C000, MPR7 <-> $E000).
+    # A bare 0-7 range check is not enough: it accepts a ledger whose MPR
+    # disagrees with its window while the linked image stays put.
+    for bank, spec in sorted(banks.items()):
+        want_start = spec['mpr'] * 0x2000
+        if spec['window_start'] != want_start:
+            raise ValueError(f"multibank map bank {bank} window "
+                             f"${spec['window_start']:04X} != MPR{spec['mpr']} window "
+                             f"${want_start:04X} (MPR/window mismatch)")
+    if len({spec['mpr'] for spec in banks.values()}) != len(banks):
+        raise ValueError('multibank map assigns the same MPR to two banks')
     if banks[0]['window_start'] != FIRST_ENTRY:
         raise ValueError('multibank map bank0 window must start at the API table '
                          f'${FIRST_ENTRY:04X} (logical-physical mismatch)')
@@ -485,8 +497,137 @@ def _bank1_spans(bank1_dbg) -> list[tuple[int, int]]:
     return _body_spans_for(bank1_dbg, SLOT_POC)
 
 
+def _instruction_starts(dbg: dict) -> set[int]:
+    """Every linked instruction address in `dbg` (all segments, fail-closed).
+
+    Built from ld65 line spans (data spans carry a type and are skipped),
+    exactly like the per-module collectors below. A jump target is allowed
+    only if it lands on one of these addresses: padding, data and
+    mid-instruction bytes are never valid targets. Malformed records raise
+    ValueError (never KeyError/AttributeError, never assert).
+    """
+    if not isinstance(dbg, dict):
+        raise ValueError('debug info is not an object')
+    segs = {s['id']: s for s in dbg.get('seg', [])
+            if isinstance(s, dict) and 'id' in s}
+    spans = {s['id']: s for s in dbg.get('span', [])
+             if isinstance(s, dict) and 'id' in s}
+    if not segs or not spans:
+        raise ValueError('debug info has no segments/spans')
+    starts = set()
+    for line in dbg.get('line', []):
+        if not isinstance(line, dict):
+            raise ValueError('debug info line record is not an object')
+        for sid in filter(None, str(line.get('span') or '').split('+')):
+            span = spans.get(sid)
+            if span is None:
+                raise ValueError(f'debug info span {sid!r} missing')
+            if 'type' in span:
+                continue
+            seg = segs.get(span.get('seg'))
+            if seg is None:
+                raise ValueError(f'debug info segment for span {sid!r} missing')
+            try:
+                starts.add(int(seg['start'], 0) + int(span['start']))
+            except (KeyError, TypeError, ValueError) as e:
+                raise ValueError(f'debug info address malformed: {e}')
+    if not starts:
+        raise ValueError('debug info contains no instructions')
+    return starts
+
+
+def _span_sizes(dbg: dict) -> dict[int, int]:
+    """{instruction address: size} for every linked instruction in `dbg`."""
+    if not isinstance(dbg, dict):
+        raise ValueError('debug info is not an object')
+    segs = {s['id']: s for s in dbg.get('seg', [])
+            if isinstance(s, dict) and 'id' in s}
+    spans = {s['id']: s for s in dbg.get('span', [])
+             if isinstance(s, dict) and 'id' in s}
+    found: dict[int, int] = {}
+    for line in dbg.get('line', []):
+        if not isinstance(line, dict):
+            raise ValueError('debug info line record is not an object')
+        for sid in filter(None, str(line.get('span') or '').split('+')):
+            span = spans.get(sid)
+            if span is None:
+                raise ValueError(f'debug info span {sid!r} missing')
+            if 'type' in span:
+                continue
+            seg = segs.get(span.get('seg'))
+            if seg is None:
+                raise ValueError(f'debug info segment for span {sid!r} missing')
+            try:
+                addr = int(seg['start'], 0) + int(span['start'])
+                size = int(span['size'])
+            except (KeyError, TypeError, ValueError) as e:
+                raise ValueError(f'debug info address malformed: {e}')
+            if not (size > 0):
+                raise ValueError(f'debug info span {sid!r} has no size')
+            found[addr] = size
+    if not found:
+        raise ValueError('debug info contains no instructions')
+    return found
+
+
+def _target_kind(span_sizes: dict[int, int], target: int) -> str:
+    """Classify an invalid jump target: inside a linked instruction
+    (mid-instruction) or anywhere else (padding/data)."""
+    for addr, size in span_sizes.items():
+        if addr < target < addr + size:
+            return 'mid-instruction jump'
+    return 'padding-target jump'
+
+
+def _bank0_valid_targets(bank0: bytes, dbg: dict) -> set[int]:
+    """Allowed direct-transfer targets inside bank0 (mirrors verify_overrides).
+
+    Linked instruction starts, plus the linked API-table JMP targets and the
+    table slot addresses themselves. Anything else in the bank0 range is
+    padding, data or mid-instruction and is refused. `bank0` is the linked
+    bank0 image (table bytes are read from it, not from the ledger).
+    """
+    valid = set(_instruction_starts(dbg))
+    for i in range(LAST_SLOT + 1):
+        if bank0[3 * i] != 0x4C:
+            raise ValueError(f'API ${i:02X} at ${FIRST_ENTRY + 3 * i:04X} is not JMP abs')
+        valid.add(bank0[3 * i + 1] | (bank0[3 * i + 2] << 8))
+        valid.add(FIRST_ENTRY + 3 * i)
+    return valid
+
+
+def _parse_lda_imm(operand: str):
+    """Immediate operand `#$BB` -> int, anything else -> None."""
+    if isinstance(operand, str) and operand.startswith('#$'):
+        try:
+            return int(operand[2:], 16)
+        except ValueError:
+            return None
+    return None
+
+
+def _parse_tam_reg(operand: str) -> int:
+    """MPR register selected by a tam/tma operand (da65 renders `tam6` as
+    mnemonic tam with operand `#$40`).
+
+    The operand byte is a single-bit mask (ca65: tam0->$01 ... tam6->$40,
+    tam7->$80). Returns the register number (0-7). Anything else is
+    malformed and refused fail-closed: an unrecognized MPR encoding must
+    never pass as a verified switch."""
+    if not (isinstance(operand, str) and operand.startswith('#$')):
+        raise ValueError(f'MPR transfer operand {operand!r} is not an immediate')
+    try:
+        value = int(operand[2:], 16)
+    except ValueError:
+        raise ValueError(f'MPR transfer operand {operand!r} is not hex')
+    if value not in (0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80):
+        raise ValueError(f'MPR transfer operand {operand!r} is not a single MPR')
+    return value.bit_length() - 1
+
+
 def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
-                          body_start: int, deadline=None) -> None:
+                          body_start: int, bank: int, banks: dict,
+                          deadline=None) -> None:
     """Per-slot API table-dispatcher and dispatcher-body checks (fail-closed)."""
     labels = {s['name']: int(s['val'], 0) for s in dbg.get('sym', [])
               if s.get('type') == 'lab' and 'val' in s}
@@ -507,22 +648,54 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
         raise ValueError(f'slot ${slot:02X} dispatcher ${disp:04X} outside bank0 '
                          f'body / overlay floor (out-of-range)')
     # Dispatcher must contain exactly one JSR to the declared body_start on an
-    # instruction boundary, and no JSR/JMP outside the bank0 body or body_start.
+    # instruction boundary. Every other direct transfer must land on a linked
+    # bank0 instruction (or table address); indirect JMP/JSR is unjustified in
+    # this profile and is rejected rather than accepted blindly. The physical
+    # bank switched into MPR6 must be the ledger slot bank (`lda #bank; tam`
+    # pairs are matched against the ledger; the dynamic `lda abs,x; tam`
+    # restore reloads the saved MPR and is accepted as restore, not proven).
     spans = _dispatcher_spans_for(dbg, slot)
     if not spans:
         raise ValueError(f'slot ${slot:02X} dispatcher contains no code')
+    if disp not in {a for a, _ in spans}:
+        raise ValueError(f'slot ${slot:02X} dispatcher entry ${disp:04X} is not '
+                         'an instruction boundary')
+    valid = _bank0_valid_targets(bank0, dbg)
+    bank0_spans = _span_sizes(dbg)
     jsr_body = 0
+    tam_switches = 0
+    prev = (None, None)
     for address, size in spans:
         raw = bytes(bank0[address - FIRST_ENTRY:address - FIRST_ENTRY + size])
         length, mnemonic, operand = decode(raw, address, deadline=deadline)
         if mnemonic == '.byte' or length != size:
             raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X}: '
                              'instruction boundary mismatch')
+        if mnemonic == 'tam':
+            reg = _parse_tam_reg(operand)
+            imm = _parse_lda_imm(prev[1]) if prev[0] == 'lda' else None
+            if imm is not None:
+                if imm not in banks:
+                    raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                                     f'switches to undeclared bank{imm} '
+                                     '(dispatcher bank-target mismatch)')
+                if banks[imm]['mpr'] != reg:
+                    raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                                     f'switches to bank{imm} via MPR{reg}, ledger says '
+                                     f"MPR{banks[imm]['mpr']} "
+                                     '(dispatcher bank-target mismatch)')
+                if imm == bank:
+                    tam_switches += 1
+            prev = (mnemonic, operand)
+            continue
+        if mnemonic in ('jmp', 'jsr') and operand.startswith('('):
+            raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                             f'unresolved indirect {mnemonic.upper()} (unjustified)')
         target = None
-        if mnemonic == 'jsr' and not operand.startswith('('):
+        if mnemonic in ('jmp', 'jsr'):
             target = raw[1] | (raw[2] << 8)
-        elif mnemonic == 'jmp' and not operand.startswith('('):
-            target = raw[1] | (raw[2] << 8)
+        elif mnemonic in REL2 or mnemonic.startswith(('bbr', 'bbs')):
+            target = address + size + (raw[-1] - 256 if raw[-1] & 0x80 else raw[-1])
         if target is not None:
             if target == body_start:
                 if mnemonic == 'jsr':
@@ -530,20 +703,60 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
                 else:
                     raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
                                      f'JMP to body ${target:04X} (must be JSR)')
-            elif not (FIRST_ENTRY <= target < 0xFFF6):
+            elif FIRST_ENTRY <= target < 0xFFF6:
+                if target not in valid:
+                    raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                                     f'{mnemonic.upper()} ${target:04X} is not a linked '
+                                     f'bank0 instruction ({_target_kind(bank0_spans, target)})')
+            else:
                 raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
                                  f'{mnemonic.upper()} ${target:04X} outside bank0 body '
                                  '(bad cross-bank call)')
+        prev = (mnemonic, operand)
     if jsr_body != 1:
         raise ValueError(f'slot ${slot:02X} dispatcher must contain exactly one '
                          f'JSR ${body_start:04X}, found {jsr_body} (mismatched body)')
+    if tam_switches < 1:
+        raise ValueError(f'slot ${slot:02X} dispatcher never switches to its '
+                         f'ledger bank{bank} (dispatcher bank-target mismatch)')
 
 
 def _verify_body_slot(bank_bytes: bytes, bank_dbg: dict, slot: int, bank: int,
-                    body_start: int, shared_bank0: list[int], deadline=None) -> None:
-    """Per-slot body checks: label, bounds, decode, cross-bank calls, shared refs."""
-    wstart = body_start - (body_start % BANK_BYTES) if False else None  # placeholder guard
-    del wstart
+                    body_start: int, shared_bank0: list[int], banks: dict,
+                    bank0_dbg: dict, deadline=None) -> None:
+    """Per-slot body checks: label, placement, decode, transfers, shared refs.
+
+    The linked CODE segment must equal the ledger bank window (start and
+    size); the body entry must be the linked label on a real instruction
+    boundary. Direct JMP/JSR/branch targets must land on linked instruction
+    boundaries: intra-bank targets on this bank's instructions, bank0 targets
+    on declared shared routines that are themselves linked bank0
+    instructions. Indirect JMP/JSR is unjustified in this profile and is
+    rejected. The body must not touch MPRs (`tam`/`tma`): only the bank0
+    dispatcher switches banks, pinned by _verify_dispatcher_slot.
+    """
+    # Linked CODE segment vs ledger first: the image base is the bank window
+    # start, taken from the linked CODE segment and required to start exactly
+    # at the ledger window start and fit inside it (the window is BANK_BYTES;
+    # the linked code is smaller, the rest is padding). Never trusted from
+    # the ledger alone.
+    code_segs = []
+    for s in bank_dbg.get('seg', []):
+        if s.get('name') != 'CODE':
+            continue
+        try:
+            code_segs.append((int(s['start'], 0), int(s['size'], 0)))
+        except (KeyError, TypeError, ValueError) as e:
+            raise ValueError(f'slot ${slot:02X} CODE segment metadata malformed: {e}')
+    if len(code_segs) != 1:
+        raise ValueError(f'slot ${slot:02X} bank{bank} has {len(code_segs)} '
+                         'CODE segments (want exactly one)')
+    img_base, img_size = code_segs[0]
+    wstart, wend = banks[bank]['window_start'], banks[bank]['window_end']
+    if img_base != wstart or not (0 < img_size <= wend - wstart):
+        raise ValueError(f'slot ${slot:02X} linked CODE ${img_base:04X}+${img_size:X} '
+                         f'outside ledger bank{bank} window ${wstart:04X}-${wend:04X} '
+                         '(logical-physical mismatch)')
     b1labels = {s['name']: int(s['val'], 0) for s in bank_dbg.get('sym', [])
                 if s.get('type') == 'lab' and 'val' in s}
     name = f'api_slot_{slot:02X}'
@@ -555,14 +768,12 @@ def _verify_body_slot(bank_bytes: bytes, bank_dbg: dict, slot: int, bank: int,
     spans = _body_spans_for(bank_dbg, slot)
     if not spans:
         raise ValueError(f'slot ${slot:02X} body contains no code (mismatched body)')
-    # Byte offset inside the physical bank image: the image base is the bank
-    # window start, recovered from the linked CODE segment (identical for all
-    # spans of this bank).
-    code_starts = sorted({int(s['start'], 0) for s in bank_dbg.get('seg', [])
-                          if s.get('name') == 'CODE'})
-    if not code_starts:
-        raise ValueError(f'slot ${slot:02X} bank{bank} has no CODE segment')
-    img_base = code_starts[0]
+    bank_spans = _span_sizes(bank_dbg)
+    bank_starts = set(bank_spans)
+    if body_start not in bank_starts:
+        raise ValueError(f'slot ${slot:02X} body_start ${body_start:04X} is not '
+                         'a linked instruction boundary (mismatched body)')
+    bank0_starts = _instruction_starts(bank0_dbg)
     for address, size in spans:
         if not (img_base <= address < img_base + BANK_BYTES):
             raise ValueError(f'slot ${slot:02X} body ${address:04X} outside '
@@ -575,21 +786,38 @@ def _verify_body_slot(bank_bytes: bytes, bank_dbg: dict, slot: int, bank: int,
         if mnemonic in ('tia', 'tdd', 'tii', 'tin', 'tai'):
             raise ValueError(f'slot ${slot:02X} body ${address:04X}: T-consuming '
                              f'{mnemonic} (T=1 out of contract)')
+        if mnemonic in ('tam', 'tma'):
+            raise ValueError(f'slot ${slot:02X} body ${address:04X}: MPR switch '
+                             f'{mnemonic.upper()} in body (only the dispatcher '
+                             'switches banks)')
+        if mnemonic in ('jmp', 'jsr') and operand.startswith('('):
+            raise ValueError(f'slot ${slot:02X} body ${address:04X} '
+                             f'unresolved indirect {mnemonic.upper()} (unjustified)')
         target = None
-        if mnemonic in ('jmp', 'jsr') and not operand.startswith('('):
+        if mnemonic in ('jmp', 'jsr'):
             target = raw[1] | (raw[2] << 8)
         elif mnemonic in REL2 or mnemonic.startswith(('bbr', 'bbs')):
             target = address + size + (raw[-1] - 256 if raw[-1] & 0x80 else raw[-1])
         if target is None:
             continue
         if img_base <= target < img_base + BANK_BYTES:
-            continue  # intra-bank call/branch: allowed
+            # Intra-bank transfer: must land on a linked instruction.
+            if target not in bank_starts:
+                raise ValueError(f'slot ${slot:02X} body ${address:04X} '
+                                 f'{mnemonic.upper()} ${target:04X} is not a linked '
+                                 f'instruction ({_target_kind(bank_spans, target)})')
+            continue
         if FIRST_ENTRY <= target < 0x10000:
-            # Cross-bank call into bank0: only a declared shared routine.
+            # Cross-bank call into bank0: only a declared shared routine,
+            # and the declaration must itself be linked bank0 code.
             if target not in shared_bank0:
                 raise ValueError(f'slot ${slot:02X} body ${address:04X} '
                                  f'{mnemonic.upper()} ${target:04X}: undeclared shared-routine '
                                  'ref (bad cross-bank call)')
+            if target not in bank0_starts:
+                raise ValueError(f'slot ${slot:02X} body ${address:04X} '
+                                 f'{mnemonic.upper()} ${target:04X}: declared shared '
+                                 'routine is not linked bank0 code')
             continue
         raise ValueError(f'slot ${slot:02X} body ${address:04X} {mnemonic.upper()} '
                          f'${target:04X} outside bank windows (bad cross-bank call)')
@@ -600,12 +828,18 @@ def verify_multibank(bank0: bytes, bank1: bytes, data: bytes, dbg: dict,
                      map_path=None) -> None:
     """Map-driven structural verification (multi-slot ledger; not a generic linker).
 
-    Reuses verify_bank for the bank0 table/markers/vectors; enforces the four
-    ledger consistencies for every mapped slot: slot-physical bank,
-    API table-dispatcher, dispatcher-body, and logical-physical windows.
-    Rejects undeclared banks/slots, out-of-range/oversize records, bad
-    cross-bank calls, and undeclared shared-routine refs; covers all 32 ROM
-    banks. Raises ValueError on any violation. Never relaxes normal DEV checks.
+    Experimental-profile guarantees (see docs/1021-multibank-poc.md): the
+    ledger MPR of each bank equals its linked CPU window (MPRn <-> n*$2000);
+    the linked CODE segment of each body bank equals its ledger window; each
+    dispatcher entry is a linked instruction that performs exactly one JSR to
+    the ledger body_start after one adjacent `lda #bank; tam` switch to the
+    ledger slot bank; every direct JMP/JSR/branch target lands on a linked
+    instruction (intra-bank) or on a declared shared routine that is itself
+    linked bank0 code; bodies never touch MPRs and indirect JMP/JSR is
+    rejected. Reuses verify_bank for the bank0 table/markers/vectors; rejects
+    undeclared banks/slots, out-of-range/oversize records, bad cross-bank
+    calls, and undeclared shared-routine refs; covers all 32 ROM banks.
+    Raises ValueError on any violation. Never relaxes normal DEV checks.
     """
     if len(data) != IMAGE_BYTES:
         raise ValueError(f'multibank image size {len(data)} != {IMAGE_BYTES}')
@@ -656,6 +890,13 @@ def verify_multibank(bank0: bytes, bank1: bytes, data: bytes, dbg: dict,
             raise ValueError('bank1 is all padding (no code linked)')
         if bank1[0] == 0xFF:
             raise ValueError('bank1 entry is padding, not linked code')
+    # Shared-routine actual placement: every declared bank0 address must be a
+    # linked bank0 instruction, not just a ledger entry in the window.
+    bank0_starts = _instruction_starts(dbg)
+    for addr in shared_bank0:
+        if addr not in bank0_starts:
+            raise ValueError(f'declared shared routine ${addr:04X} is not '
+                             'linked bank0 code')
     # Per-slot ledger enforcement.
     for slot in sorted(slots):
         spec = slots[slot]
@@ -666,9 +907,9 @@ def verify_multibank(bank0: bytes, bank1: bytes, data: bytes, dbg: dict,
             raise ValueError(f'map slot ${slot:02X} bank{bank} has no built image '
                              '(undeclared/unbuilt bank)')
         _verify_dispatcher_slot(bank0, dbg, slot, spec['entry'], spec['body_start'],
-                                deadline=deadline)
+                                bank, banks, deadline=deadline)
         _verify_body_slot(bank_bytes, bank_dbg, slot, bank, spec['body_start'],
-                          shared_bank0, deadline=deadline)
+                          shared_bank0, banks, dbg, deadline=deadline)
 
 
 def run_profile(output, mode="debug", deadline=None, variant_sources=None):

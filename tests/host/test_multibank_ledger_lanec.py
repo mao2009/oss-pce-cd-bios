@@ -155,6 +155,32 @@ class TestMapLedger(unittest.TestCase):
         finally:
             p.unlink(missing_ok=True)
 
+    def test_mpr_change_rejected(self):
+        # W4-03: bank1 MPR 6 -> 5 while the window stays $C000-$DFFF. The old
+        # range check (0-7) accepted this and no later gate used the field.
+        from build_multibank_experimental import load_multibank_map
+        p = _write_map(lambda m: m["banks"]["1"].__setitem__("mpr", 5))
+        try:
+            with self.assertRaises(ValueError) as ctx:
+                load_multibank_map(p)
+            self.assertIn("MPR/window mismatch", str(ctx.exception))
+        finally:
+            p.unlink(missing_ok=True)
+
+    def test_window_mpr_mismatch_rejected(self):
+        # W4-03: window moved to $A000-$BFFF while MPR stays 6. Window and MPR
+        # must agree (MPRn <-> n*$2000), not merely be in range.
+        from build_multibank_experimental import load_multibank_map
+        def _mut(m):
+            m["banks"]["1"]["window"] = "0xA000-0xBFFF"
+        p = _write_map(_mut)
+        try:
+            with self.assertRaises(ValueError) as ctx:
+                load_multibank_map(p)
+            self.assertIn("MPR/window mismatch", str(ctx.exception))
+        finally:
+            p.unlink(missing_ok=True)
+
 
 class TestVerifierRed(unittest.TestCase):
     """Linked-image RED tests (cc65-gated; single shared build)."""
@@ -177,6 +203,11 @@ class TestVerifierRed(unittest.TestCase):
             shutil.rmtree(cls._tmp, ignore_errors=True)
             cls._tmp = None
             cls._out = None
+
+    def tearDown(self):
+        for tmp in getattr(self, "_variant_dirs", []):
+            shutil.rmtree(tmp, ignore_errors=True)
+        self._variant_dirs = []
 
     def _parts(self):
         from build_rom import parse_dbg
@@ -269,6 +300,227 @@ class TestVerifierRed(unittest.TestCase):
         with self.assertRaises(ValueError):
             bmb.verify_multibank(bad, bank1, bad + bank1 + data[2 * 8192:],
                                  dbg, b1dbg, overridden)
+
+    # --- W4-03/W4-04 placement and control-transfer REDs ---
+
+    def _jsr_pos(self, bank0):
+        entry = bank0[3 * 0x3F + 1] | (bank0[3 * 0x3F + 2] << 8)
+        return bytes(bank0).index(bytes((0x20, 0x00, 0xC0)), entry - 0xE000)
+
+    def _variant_bank1(self, asm_body):
+        """Link a fault-injection bank1 body (single object, fast).
+
+        The variant keeps the api_slot_3F label at $C000 in CODE so only the
+        injected transfer differs from the genuine body; the shared baseline
+        bank0/dbg from setUpClass is reused for verification.
+        """
+        from build_rom import executable
+        from build_multibank_experimental import BANK1_CFG
+        if not hasattr(self, "_variant_dirs"):
+            self._variant_dirs = []
+        tmp = Path(tempfile.mkdtemp(prefix="lanec-b1-"))
+        self._variant_dirs.append(tmp)
+        src = tmp / "variant_body.s"
+        src.write_text(".setcpu \"huc6280\"\n.segment \"CODE\"\n"
+                       ".export api_slot_3F\napi_slot_3F:\n" + asm_body,
+                       encoding="utf-8")
+        obj = tmp / "slot_3F_bank1.o"
+        subprocess.run([executable("ca65"), str(src), "-o", str(obj), "-g"],
+                       check=True, timeout=120)
+        out = tmp / "bank1.bin"
+        dbgfile = tmp / "bank1.dbg"
+        subprocess.run([executable("ld65"), "-C", str(BANK1_CFG),
+                        "-o", str(out), "--dbgfile", str(dbgfile), str(obj)],
+                       check=True, timeout=120)
+        from build_rom import parse_dbg
+        return out.read_bytes(), parse_dbg(dbgfile.read_text(encoding="utf-8"))
+
+    @requires_cc65
+    def test_red_mpr_change_linked(self):
+        # W4-03: MPR 6 -> 5 with real linked inputs is refused (ledger level).
+        import build_multibank_experimental as bmb
+        bank0, bank1, data, dbg, b1dbg, overridden = self._parts()
+        p = _write_map(lambda m: m["banks"]["1"].__setitem__("mpr", 5))
+        real = bmb.MAP_FILE
+        bmb.MAP_FILE = p
+        try:
+            with self.assertRaises(ValueError) as ctx:
+                bmb.verify_multibank(bank0, bank1, data, dbg, b1dbg, overridden)
+            self.assertIn("MPR/window mismatch", str(ctx.exception))
+        finally:
+            bmb.MAP_FILE = real
+            p.unlink(missing_ok=True)
+
+    @requires_cc65
+    def test_red_window_mismatch_linked(self):
+        # W4-03: self-consistent ledger pair (MPR5/$A000 window) against the
+        # real image linked at $C000/MPR6 is refused: the dispatcher's
+        # `lda #1; tam6` switch no longer matches the ledger bank1 MPR.
+        import build_multibank_experimental as bmb
+        bank0, bank1, data, dbg, b1dbg, overridden = self._parts()
+        def _mut(m):
+            m["banks"]["1"]["window"] = "0xA000-0xBFFF"
+            m["banks"]["1"]["mpr"] = 5
+            m["slots"]["3F"]["body_start"] = "0xA000"
+        p = _write_map(_mut)
+        real = bmb.MAP_FILE
+        bmb.MAP_FILE = p
+        try:
+            with self.assertRaises(ValueError) as ctx:
+                bmb.verify_multibank(bank0, bank1, data, dbg, b1dbg, overridden)
+            self.assertIn("bank-target mismatch", str(ctx.exception))
+        finally:
+            bmb.MAP_FILE = real
+            p.unlink(missing_ok=True)
+
+    @requires_cc65
+    def test_red_dispatcher_bank_target(self):
+        # W4-03: `lda #$01; tam6` retargeted to bank2: the physical bank
+        # switched into MPR6 no longer matches the ledger slot bank.
+        import build_multibank_experimental as bmb
+        bank0, bank1, data, dbg, b1dbg, overridden = self._parts()
+        raw = bytearray(bank0)
+        jsr = self._jsr_pos(bank0)
+        lda = bytes(raw).rindex(bytes((0xA9, 0x01)), 0, jsr)
+        raw[lda + 1] = 0x02
+        bad = bytes(raw)
+        with self.assertRaises(ValueError) as ctx:
+            bmb.verify_multibank(bad, bank1, bad + bank1 + data[2 * 8192:],
+                                 dbg, b1dbg, overridden)
+        self.assertIn("bank-target mismatch", str(ctx.exception))
+
+    @requires_cc65
+    def test_red_body_entry_mismatch(self):
+        # W4-03: ledger body_start moved to $C001 (in-window, on no
+        # instruction) with real linked inputs is refused: the linked
+        # dispatcher JSR $C000 no longer reaches the declared body.
+        import build_multibank_experimental as bmb
+        bank0, bank1, data, dbg, b1dbg, overridden = self._parts()
+        p = _write_map(lambda m: m["slots"]["3F"].__setitem__("body_start", "0xC001"))
+        real = bmb.MAP_FILE
+        bmb.MAP_FILE = p
+        try:
+            with self.assertRaises(ValueError) as ctx:
+                bmb.verify_multibank(bank0, bank1, data, dbg, b1dbg, overridden)
+            self.assertIn("bad cross-bank call", str(ctx.exception))
+        finally:
+            bmb.MAP_FILE = real
+            p.unlink(missing_ok=True)
+
+    @requires_cc65
+    def test_red_body_entry_not_boundary(self):
+        # W4-03: body_start equal to the linked label but on no linked
+        # instruction (entry span removed from debug info) is refused.
+        import build_multibank_experimental as bmb
+        import copy
+        bank0, bank1, data, dbg, b1dbg, overridden = self._parts()
+        fake = copy.deepcopy(b1dbg)
+        segs = {s["id"]: s for s in fake.get("seg", [])}
+        spans = {s["id"]: s for s in fake.get("span", [])}
+        for line in fake.get("line", []):
+            keep = []
+            for sid in filter(None, str(line.get("span") or "").split("+")):
+                span = spans.get(sid)
+                if (span is not None and "type" not in span
+                        and int(segs[span["seg"]]["start"], 0) + int(span["start"])
+                        == 0xC000):
+                    continue
+                keep.append(sid)
+            line["span"] = "+".join(keep)
+        with self.assertRaises(ValueError) as ctx:
+            bmb.verify_multibank(bank0, bank1, data, dbg, fake, overridden)
+        self.assertIn("instruction boundary", str(ctx.exception))
+
+    @requires_cc65
+    def test_red_padding_target_jump(self):
+        # W4-04: intra-bank JSR into padding ($C800, no linked code) is refused.
+        import build_multibank_experimental as bmb
+        bank0, bank1, data, dbg, b1dbg, overridden = self._parts()
+        vb1, vb1dbg = self._variant_bank1("    jsr $C800\n    rts\n")
+        with self.assertRaises(ValueError) as ctx:
+            bmb.verify_multibank(bank0, vb1, bank0 + vb1 + data[2 * 8192:],
+                                 dbg, vb1dbg, overridden)
+        self.assertIn("padding-target jump", str(ctx.exception))
+
+    @requires_cc65
+    def test_red_mid_instruction_jump(self):
+        # W4-04: JSR to $C001, the middle of `lda #$12`, is refused.
+        import build_multibank_experimental as bmb
+        bank0, bank1, data, dbg, b1dbg, overridden = self._parts()
+        vb1, vb1dbg = self._variant_bank1("    lda #$12\n    jsr $C001\n    rts\n")
+        with self.assertRaises(ValueError) as ctx:
+            bmb.verify_multibank(bank0, vb1, bank0 + vb1 + data[2 * 8192:],
+                                 dbg, vb1dbg, overridden)
+        self.assertIn("mid-instruction jump", str(ctx.exception))
+
+    @requires_cc65
+    def test_red_unresolved_indirect_body(self):
+        # W4-04: patching a 3-byte body span (`lsr $2102,x`) to JSR-indirect
+        # form keeps the span length, so only the indirect gate can fire.
+        import build_multibank_experimental as bmb
+        from build_rom import decode
+        from build_multibank_experimental import _body_spans_for
+        bank0, bank1, data, dbg, b1dbg, overridden = self._parts()
+        at = None
+        for address, size in _body_spans_for(b1dbg, 0x3F):
+            raw = bytes(bank1[address - 0xC000:address - 0xC000 + size])
+            length, mnemonic, _ = decode(raw, address)
+            if mnemonic == "lsr" and size == 3 and length == 3:
+                at = address
+                break
+        self.assertIsNotNone(at, "no 3-byte lsr span to fault")
+        raw = bytearray(bank1)
+        raw[at - 0xC000] = 0x6C  # JMP (abs): same length, indirect form
+        bad = bytes(raw)
+        with self.assertRaises(ValueError) as ctx:
+            bmb.verify_multibank(bank0, bad, bank0 + bad + data[2 * 8192:],
+                                 dbg, b1dbg, overridden)
+        self.assertIn("indirect", str(ctx.exception))
+
+    @requires_cc65
+    def test_red_unresolved_indirect_dispatcher(self):
+        # W4-04: patching the dispatcher JSR to JMP-indirect form keeps the
+        # span length, so only the indirect gate can fire.
+        import build_multibank_experimental as bmb
+        bank0, bank1, data, dbg, b1dbg, overridden = self._parts()
+        raw = bytearray(bank0)
+        raw[self._jsr_pos(bank0)] = 0x6C  # JMP (abs): same length, indirect
+        bad = bytes(raw)
+        with self.assertRaises(ValueError) as ctx:
+            bmb.verify_multibank(bad, bank1, bad + bank1 + data[2 * 8192:],
+                                 dbg, b1dbg, overridden)
+        self.assertIn("indirect", str(ctx.exception))
+
+    @requires_cc65
+    def test_red_undeclared_shared_jump(self):
+        # W4-04: a body JSR into bank0 ($E200) with an empty shared-routine
+        # ledger is refused.
+        import build_multibank_experimental as bmb
+        bank0, bank1, data, dbg, b1dbg, overridden = self._parts()
+        vb1, vb1dbg = self._variant_bank1("    jsr $E200\n    rts\n")
+        with self.assertRaises(ValueError) as ctx:
+            bmb.verify_multibank(bank0, vb1, bank0 + vb1 + data[2 * 8192:],
+                                 dbg, vb1dbg, overridden)
+        self.assertIn("undeclared shared-routine", str(ctx.exception))
+
+    @requires_cc65
+    def test_red_declared_shared_not_code(self):
+        # W4-03: a declared shared routine ($E900, padding below the $F000
+        # BOOT segment) that is not linked bank0 code is refused.
+        import build_multibank_experimental as bmb
+        bank0, bank1, data, dbg, b1dbg, overridden = self._parts()
+        def _mut(m):
+            m["shared_routines"] = {"bank0": ["0xE900"]}
+        p = _write_map(_mut)
+        real = bmb.MAP_FILE
+        bmb.MAP_FILE = p
+        try:
+            with self.assertRaises(ValueError) as ctx:
+                bmb.verify_multibank(bank0, bank1, data, dbg, b1dbg, overridden)
+            self.assertIn("not linked bank0 code", str(ctx.exception))
+        finally:
+            bmb.MAP_FILE = real
+            p.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
