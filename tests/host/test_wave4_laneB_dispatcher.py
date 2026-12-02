@@ -1,0 +1,349 @@
+"""Issue #1020 lane B: common far-call dispatcher (host-only, no ROM bytes).
+
+Pins the Lane B contract for the shared trampoline body
+(`src/trampoline/far_call.inc`) and its per-slot instances:
+- (1) PoC measurement: the $3F dispatcher byte sequence and size.
+- (2) Multi-API design: one shared source body, inline bytes per instance,
+  MPR6 save/switch/restore guaranteed, MPR7 never touched, MPR1=$F8 caller
+  precondition, per-API A/X/Y/P transparency, no WRAM scratch, two return
+  paths distinguished, per-API stack bounds (never a blanket $0D/$0B/$05),
+  T-flag/IRQ scope.
+- (3) Sharing capacity effect: shared source must not change linked bytes
+  (byte-identity with the PoC) and must not grow single-slot size; the
+  rejected shared-tail alternative is recorded in the lane doc, not here.
+
+A failure means the shared body drifted (new instructions, new addressing,
+or a shape change with FAR_BANK), an instance was added without its own
+re-proved stack bound, or #1042 review language regressed. It is NOT
+evidence of ABI verification, boot, or compatibility.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+from environment import requires_cc65  # noqa: E402
+
+SHARED = ROOT / "src" / "trampoline" / "far_call.inc"
+INSTANCE_3F = ROOT / "src" / "trampoline" / "multibank_dispatcher.s"
+
+# Measured PoC dispatcher bytes (2026-12-02, multibank-experimental debug
+# build, entry $E7BE): 59 bytes / 43 instructions. The Lane B refactor must
+# keep this sequence byte-identical; any edit that changes linked bytes fails
+# closed here before it can reach the structural verifier.
+POC_DISPATCHER_BLOB = bytes.fromhex(
+    "08 78 48 DA 43 40 48 A9 01 53 40 BA BD 03 21 48 BD 02 21 AA 68 "
+    "20 00 C0 48 DA BA BD 03 21 53 40 FA 68 48 8A 48 BA E8 E8 E8 E8 "
+    "E8 9A CA CA CA CA BD 01 21 48 BD 00 21 AA 68 28 60")
+POC_DISPATCHER_LEN = 59
+POC_DISPATCHER_INSTRUCTIONS = 43
+POC_BODY_LEN = 42
+
+# Per-API stack bounds. Each far_call.inc instance MUST be listed here with
+# its own re-proved bound: dispatcher_entry_min is the minimum S at the
+# dispatcher entry, body_entry_min the minimum S at the body entry; the
+# shared body costs a fixed net 6 bytes (4 saves + balanced transient + the
+# 2-byte JSR), so dispatcher_entry_min - 6 == body_entry_min must hold and is
+# re-verified against linked bytes below. The $3F row is the PoC precedent
+# only -- new slots must add their own row, never inherit this one.
+STACK_BOUNDS = {
+    0x3F: {"dispatcher_entry_min": 0x0B, "body_entry_min": 0x05},
+}
+
+PUSHES = {"php", "pha", "phx", "phy"}
+POPS = {"plp", "pla", "plx", "ply"}
+
+
+def _code(text):
+    return "\n".join(line.split(";")[0] for line in text.splitlines())
+
+
+def _build_multibank(output):
+    subprocess.run(
+        [sys.executable, str(ROOT / "tools" / "build_rom.py"),
+         "--profile", "multibank-experimental",
+         "--mode", "debug", "--output", str(output)],
+        check=True, timeout=180, env={**os.environ})
+
+
+def _instances():
+    """{slot: (instance_path, bank)} for every far_call.inc instance file."""
+    found = {}
+    for path in sorted((ROOT / "src" / "trampoline").glob("*.s")):
+        text = path.read_text(encoding="utf-8")
+        if '.include "far_call.inc"' not in text:
+            continue
+        slot_match = re.search(r"slot \$([0-9A-Fa-f]{2})", text)
+        bank_match = re.search(r"FAR_BANK\s*=\s*(\d+)", text)
+        if slot_match is None or bank_match is None:
+            raise ValueError(f"{path.name}: far_call.inc instance must declare "
+                             "its slot ($XX) and FAR_BANK")
+        found[int(slot_match.group(1), 16)] = (path, int(bank_match.group(1)))
+    return found
+
+
+class TestLaneBContractLanguage(unittest.TestCase):
+    def test_import_does_not_mutate_environ(self):
+        before = dict(os.environ)
+        import tests.host.test_wave4_laneB_dispatcher as mod  # noqa: F401
+        self.assertEqual(dict(os.environ), before)
+
+    def test_shared_body_exists(self):
+        self.assertTrue(SHARED.exists())
+        self.assertTrue(INSTANCE_3F.exists())
+
+    def test_two_return_paths_distinguished_in_shared_body(self):
+        text = SHARED.read_text(encoding="utf-8")
+        for phrase in ("Two return paths", "API body -> Bank0 dispatcher",
+                       "Bank0 dispatcher -> original caller",
+                       "CALLER's window", "NOT a bank0 address",
+                       "restores MPR6 from the stack before its own `rts`"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
+
+    def test_no_blanket_bank0_return_claim(self):
+        # PR #1042 review: the old blanket "the JSR/RTS return address is a
+        # logical bank0 address" must not appear in the shared body or any
+        # instance (only the dispatcher->body JSR stacks a bank0 address).
+        for path in (SHARED, INSTANCE_3F):
+            with self.subTest(file=path.name):
+                self.assertNotIn("return address is a logical bank0",
+                                 path.read_text(encoding="utf-8"))
+
+    def test_no_blanket_sp_bound_in_shared_body(self):
+        # The PoC $0D/$0B/$05 levels are instance- and PoC-scoped; the shared
+        # body documents only its fixed 6-byte net cost. $0B/$0D may appear
+        # there solely in the sentence naming the $3F PoC precedent.
+        code = SHARED.read_text(encoding="utf-8")
+        for line in code.splitlines():
+            if "$0B" in line or "$0D" in line:
+                self.assertTrue(any(tag in line for tag in
+                                     ("$3F", "precedent", "blindly", "per-API")),
+                                f"blanket PoC bound leaked into shared body: {line!r}")
+        self.assertIn("6 bytes", code)
+        inst = INSTANCE_3F.read_text(encoding="utf-8")
+        self.assertIn("S >= $0B", inst)
+        self.assertIn("PoC-scoped", inst)
+
+    def test_t_irq_mpr_scope_documented(self):
+        for path in (SHARED, INSTANCE_3F):
+            with self.subTest(file=path.name):
+                text = path.read_text(encoding="utf-8")
+                for phrase in ("MPR7", "MPR1", "$F8", "T=0", "#1024",
+                               "SEI", "PLP", "$20FE"):
+                    self.assertIn(phrase, text)
+
+    def test_every_instance_has_proved_bound(self):
+        # Fail-closed against blindly applying the PoC bound: any far_call.inc
+        # instance whose slot is not in STACK_BOUNDS fails here.
+        for slot, (path, _bank) in _instances().items():
+            with self.subTest(slot=hex(slot)):
+                self.assertIn(slot, STACK_BOUNDS,
+                              f"{path.name}: slot ${slot:02X} has no re-proved "
+                              "stack bound (do not inherit the $3F $0B bound)")
+
+    def test_instance_selects_bank_only(self):
+        # The instance file must not duplicate dispatcher logic: exactly one
+        # FAR_BANK definition and one far_call.inc include, no raw switch
+        # instructions of its own.
+        code = _code(INSTANCE_3F.read_text(encoding="utf-8"))
+        self.assertEqual(len(re.findall(r"FAR_BANK\s*=", code)), 1)
+        self.assertIn('.include "far_call.inc"', code)
+        for token in ("tma6", "tam6", "tsx", "txs", "jsr"):
+            with self.subTest(token=token):
+                self.assertNotIn(token, code.split())
+
+
+class TestLaneBPocMeasurement(unittest.TestCase):
+    @requires_cc65
+    def test_dispatcher_blob_and_size(self):
+        from build_rom import parse_dbg, decode  # noqa: E402
+        from build_multibank_experimental import (  # noqa: E402
+            _bank1_spans, _dispatcher_spans, _overrides_extent)
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "mb"
+            _build_multibank(out)
+            dbg = parse_dbg((out / "dev.dbg").read_text(encoding="utf-8"))
+            b1dbg = parse_dbg((out / "bank1.dbg").read_text(encoding="utf-8"))
+            bank0 = (out / "bank0.bin").read_bytes()
+            bank1 = (out / "bank1.bin").read_bytes()
+            spans = _dispatcher_spans(dbg)
+            blob = b"".join(bytes(bank0[a - 0xE000:a - 0xE000 + s])
+                            for a, s in spans)
+            self.assertEqual(len(spans), POC_DISPATCHER_INSTRUCTIONS)
+            self.assertEqual(len(blob), POC_DISPATCHER_LEN)
+            self.assertEqual(blob, POC_DISPATCHER_BLOB)
+            # Entry still the $E0BD target, below the $E800 overlay floor.
+            labels = {s["name"]: int(s["val"], 0)
+                      for s in dbg.get("sym", [])
+                      if s.get("type") == "lab" and "val" in s}
+            entry = bank0[3 * 0x3F + 1] | (bank0[3 * 0x3F + 2] << 8)
+            self.assertEqual(entry, labels["api_slot_3F"])
+            self.assertLess(entry, 0xE800)
+            _, ov_end = _overrides_extent(dbg)
+            self.assertLessEqual(ov_end, 0xE800)
+            # Body unchanged: 42 bytes (PoC precedent for the bound proof).
+            body = b"".join(bytes(bank1[a - 0xC000:a - 0xC000 + s])
+                            for a, s in _bank1_spans(b1dbg))
+            self.assertEqual(len(body), POC_BODY_LEN)
+            # Linked bytes decode to exactly the span lengths (da65).
+            for address, size in spans:
+                raw = bytes(bank0[address - 0xE000:address - 0xE000 + size])
+                length, mnemonic, _op = decode(raw, address)
+                self.assertNotEqual(mnemonic, ".byte")
+                self.assertEqual(length, size)
+
+    @requires_cc65
+    def test_shared_body_shape_invariant_across_banks(self):
+        # Parameterizing FAR_BANK must change only the `lda #imm` byte:
+        # assemble a scratch BANK=2 instance and compare shape with the PoC.
+        from build_rom import decode  # noqa: E402
+        from environment import executable  # noqa: E402
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            # The pinned ca65 resolves .include against the includer's
+            # directory and rejects absolute include paths (old-version
+            # limitation), so stage a local copy of the shared body.
+            (work / "far_call.inc").write_bytes(SHARED.read_bytes())
+            (work / "inst.s").write_text(
+                '.setcpu "huc6280"\n.segment "OVERRIDES"\n'
+                '.export api_scratch\nFAR_BANK = 2\napi_scratch:\n'
+                '.include "far_call.inc"\n',
+                encoding="utf-8")
+            (work / "mem.cfg").write_text(
+                'MEMORY { ROM: start = $E000, size = $2000, file = %O; }\n'
+                'SEGMENTS { OVERRIDES: load = ROM, type = ro, start = $E100; }\n',
+                encoding="utf-8")
+            ca65, ld65 = executable("ca65"), executable("ld65")
+            subprocess.run([ca65, str(work / "inst.s"), "-o", str(work / "inst.o"),
+                            "-g"], check=True, timeout=60, env={**os.environ})
+            subprocess.run([ld65, "-C", str(work / "mem.cfg"), "-o", str(work / "out.bin"),
+                            str(work / "inst.o")], check=True, timeout=60,
+                           env={**os.environ})
+            raw = (work / "out.bin").read_bytes()
+            blob = bytes(raw[0x100 - 0x000:0x100 + POC_DISPATCHER_LEN])
+            self.assertEqual(len(blob), POC_DISPATCHER_LEN)
+            diffs = [i for i in range(len(blob)) if blob[i] != POC_DISPATCHER_BLOB[i]]
+            # Index 8 is the `lda #FAR_BANK` immediate (A9 at 7, imm at 8).
+            self.assertEqual(diffs, [8],
+                             f"BANK=2 instance differs outside the bank immediate: {diffs}")
+            self.assertEqual(blob[8], 0x02)
+            # Scratch instance still decodes cleanly, instruction by instruction.
+            address = 0xE100
+            remaining = bytes(blob)
+            while remaining:
+                length, mnemonic, _op = decode(remaining, address)
+                self.assertNotEqual(mnemonic, ".byte")
+                address += length
+                remaining = remaining[length:]
+            self.assertEqual(address, 0xE100 + POC_DISPATCHER_LEN)
+
+
+class TestLaneBStackBounds(unittest.TestCase):
+    @requires_cc65
+    def test_net_cost_and_body_depth_prove_each_bound(self):
+        # Re-prove every STACK_BOUNDS row against linked bytes: the shared
+        # body must cost a fixed net 6 bytes before its JSR, and the slot
+        # body must push exactly body_entry_min bytes before its first TSX.
+        from build_rom import parse_dbg, decode  # noqa: E402
+        from build_multibank_experimental import (  # noqa: E402
+            _bank1_spans, _dispatcher_spans)
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "mb"
+            _build_multibank(out)
+            dbg = parse_dbg((out / "dev.dbg").read_text(encoding="utf-8"))
+            b1dbg = parse_dbg((out / "bank1.dbg").read_text(encoding="utf-8"))
+            bank0 = (out / "bank0.bin").read_bytes()
+            bank1 = (out / "bank1.bin").read_bytes()
+            disp = [(a, bytes(bank0[a - 0xE000:a - 0xE000 + s]))
+                    for a, s in _dispatcher_spans(dbg)]
+            body = [(a, bytes(bank1[a - 0xC000:a - 0xC000 + s]))
+                    for a, s in _bank1_spans(b1dbg)]
+            for slot, bounds in STACK_BOUNDS.items():
+                with self.subTest(slot=hex(slot)):
+                    # Dispatcher net SP cost before the body JSR.
+                    depth = 0
+                    saw_jsr = False
+                    for address, raw in disp:
+                        length, mnemonic, _op = decode(raw, address)
+                        if mnemonic == "jsr":
+                            depth += 2
+                            saw_jsr = True
+                            break
+                        if mnemonic in PUSHES:
+                            depth += 1
+                        elif mnemonic in POPS:
+                            depth -= 1
+                    self.assertTrue(saw_jsr)
+                    self.assertEqual(depth, 6)
+                    self.assertEqual(bounds["dispatcher_entry_min"] - depth,
+                                     bounds["body_entry_min"])
+                    # Body push depth before its first TSX.
+                    bdepth = 0
+                    saw_tsx = False
+                    for address, raw in body:
+                        length, mnemonic, _op = decode(raw, address)
+                        if mnemonic == "tsx":
+                            saw_tsx = True
+                            break
+                        if mnemonic in PUSHES:
+                            bdepth += 1
+                        elif mnemonic in POPS:
+                            bdepth -= 1
+                    self.assertTrue(saw_tsx)
+                    self.assertEqual(bdepth, bounds["body_entry_min"])
+
+
+class TestLaneBDispatcherSafety(unittest.TestCase):
+    @requires_cc65
+    def test_dispatcher_instruction_allowlist(self):
+        # The shared body may only use ferry/stack/switch/return
+        # instructions: no WRAM stores (sta/stx/sty), no MPR7 switch, no
+        # block-transfer, no interrupt control besides the SEI/PLP window.
+        from build_rom import parse_dbg, decode  # noqa: E402
+        from build_multibank_experimental import _dispatcher_spans  # noqa: E402
+        allowed = {"php", "sei", "pha", "phx", "tma", "lda", "tam",
+                   "tsx", "tax", "pla", "jsr", "plx", "txa", "inx",
+                   "txs", "dex", "plp", "rts"}
+        forbidden = {"sta", "stx", "sty", "cli", "brk", "rti",
+                     "tia", "tdd", "tii", "tin", "tai"}
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "mb"
+            _build_multibank(out)
+            dbg = parse_dbg((out / "dev.dbg").read_text(encoding="utf-8"))
+            bank0 = (out / "bank0.bin").read_bytes()
+            counts = {}
+            for address, size in _dispatcher_spans(dbg):
+                raw = bytes(bank0[address - 0xE000:address - 0xE000 + size])
+                length, mnemonic, operand = decode(raw, address)
+                self.assertNotIn(mnemonic, forbidden, f"${address:04X}")
+                self.assertIn(mnemonic, allowed, f"${address:04X}")
+                if mnemonic in ("tma", "tam"):
+                    self.assertEqual(operand, "#$40", f"${address:04X}")
+                counts[mnemonic] = counts.get(mnemonic, 0) + 1
+            # Exactly one body call, one MPR6 round-trip, one SEI/PLP window.
+            self.assertEqual(counts.get("jsr"), 1)
+            self.assertEqual(counts.get("tma"), 1)
+            self.assertEqual(counts.get("tam"), 2)
+            self.assertEqual(counts.get("sei"), 1)
+            self.assertEqual(counts.get("plp"), 1)
+
+    def test_no_fixed_ram_writes_in_source(self):
+        # Static backstop for the allowlist: no absolute-indexed stores and
+        # no MPR7 switch mnemonics anywhere in the shared body or instance.
+        for path in (SHARED, INSTANCE_3F):
+            with self.subTest(file=path.name):
+                code = _code(path.read_text(encoding="utf-8"))
+                for token in ("sta ", "stx ", "sty ", "tam7", "tma7",
+                              "20FE", "20ff", "20FF"):
+                    self.assertNotIn(token, code.replace("$", ""))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -24,6 +24,7 @@ from build_multibank_experimental import (  # noqa: E402
     BANK1_CFG,
     BANK1_SRC,
     DISPATCHER_SRC,
+    FAR_CALL_INC,
     MAP_FILE,
     PROFILE_ID,
     REQUIRED_MULTIBANK_INPUTS,
@@ -67,6 +68,7 @@ class InputsDictTests(unittest.TestCase):
         self.assertEqual(tracked['src/bank1/slot_3F_bank1.s'], BANK1_SRC)
         self.assertEqual(tracked['src/bank1.cfg'], BANK1_CFG)
         self.assertEqual(tracked['src/trampoline/multibank_dispatcher.s'], DISPATCHER_SRC)
+        self.assertEqual(tracked['src/trampoline/far_call.inc'], FAR_CALL_INC)
         self.assertEqual(tracked['src/bank0.cfg'], BANK0_CFG)
         self.assertEqual(tracked['spec/multibank_map.json'], MAP_FILE)
 
@@ -75,6 +77,7 @@ class InputsDictTests(unittest.TestCase):
             set(REQUIRED_MULTIBANK_INPUTS),
             {'src/bank0.cfg', 'src/bank1.cfg',
              'src/trampoline/multibank_dispatcher.s',
+             'src/trampoline/far_call.inc',
              'src/bank1/slot_3F_bank1.s',
              'spec/multibank_map.json'})
 
