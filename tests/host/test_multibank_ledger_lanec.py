@@ -842,6 +842,7 @@ class TestVerifierRed(unittest.TestCase):
         msg = str(ctx.exception)
         self.assertTrue(
             "terminal span must be RTS" in msg or "straight-line" in msg
+            or "falls through into data or padding" in msg
             or "JSR" in msg.upper(),
             msg)
 
@@ -870,6 +871,7 @@ class TestVerifierRed(unittest.TestCase):
         msg = str(ctx.exception)
         self.assertTrue(
             "terminal span must be RTS" in msg or "straight-line" in msg
+            or "falls through into data or padding" in msg
             or "NOP" in msg.upper(),
             msg)
 
