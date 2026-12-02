@@ -187,7 +187,40 @@ class Test1021MultibankPoc(unittest.TestCase):
         with self.assertRaises(ValueError):
             _apply_witness_body("; moved anchor\n    rts\n")
 
-    def test_input_rom_gate_rejects_untrusted(self):
+    def test_green_variant_hashes_recorded(self):
+        # R5-1: every GREEN case records the executed variant ROM sha256.
+        # Uses a mocked probe (no Geargrafx needed); fails closed on
+        # missing/malformed hash or content mismatch, under -O too.
+        import sys as _sys
+        import hashlib as _hl
+        from unittest import mock as _mock
+        _sys.path.insert(0, str(ROOT / "tests" / "integration"))
+        import geargrafx_multibank_3f as h
+        code_e, _ = h.guest(0xE000, h.ENTRY, 0x12, 0x34)
+        self.assertTrue(len(code_e) > 0)
+        _, halt_f000 = h.guest(0xF000, h.ENTRY, 0x12, 0x34)
+        reset = 0xF000
+        base = bytes(256 * 1024)
+        variant = bytearray(base)
+        variant[reset - 0xE000:reset - 0xE000 + len(code_e)] = code_e
+        want_sha = _hl.sha256(bytes(variant)).hexdigest()
+        self.assertRegex(want_sha, r"^[0-9a-f]{64}$")
+        rows = [{"phase": "loaded"}, {"phase": "cold", "pc": halt_f000,
+                "sp": 0xFF,
+                "mpr": [0, 0xF8, 0xF2, 0xF3, 0xF4, 0xF5, 0xF8, 0],
+                "work_ram_0200_hex": "a8030d56" + "00" + "ff" + "00" + "a5" + "00" * 504}]
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td)
+            (folder / "original.bin").write_bytes(bytes(2352 * 32))
+            cue = folder / "original.cue"
+            cue.write_text("x")
+            with _mock.patch.object(h.dev, "run_probe", return_value=rows) as rp:
+                _, obs, vsha = h.run_case(object(), bytes(base), folder,
+                                          cue, reset, "t", 0x12, 0x34)
+                rp.assert_called_once()
+            self.assertEqual(vsha, want_sha)
+            self.assertRegex(vsha, r"^[0-9a-f]{64}$")
+            self.assertEqual((obs["a"], obs["x"]), (0xA8, 0x03))
         # R3-1: six untrusted inputs are refused before any probe execution.
         import sys as _sys
         _sys.path.insert(0, str(ROOT / "tests" / "integration"))

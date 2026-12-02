@@ -15,9 +15,10 @@ Guest: SEI, MPR1=$F8 work RAM, caller SP param, MPR2-5/MPR6 sentinels,
 D=1/C=1 on purpose, Y preset, $20FE sentinel, LDA #a, JSR $E0BD, stores
 A/X/P/Y/SP/sentinel, halts. MPR state is read from the probe cold row.
 
-Witness mode (R3-2): instrumented trusted copy proves same-run Bank1
-entry (A/X/Y at $2212-14, MPR6=1 at $2215) and exit (A/X at $2210/11)
-alongside the identical caller-visible contract.
+Witness mode (R3-2): instrumented trusted copy proves same-run Bank1 entry
+(A/X/Y at $2212-14, live MPR6=1 at $2215). Exit values come from the caller
+guest stores ($2200/01) in the same run; the restore path is covered by the
+trusted build verification plus the MPR/X-entry fault injections.
 
 Run: python3 tests/integration/geargrafx_multibank_3f.py --all
 Needs the pinned cc65 and Geargrafx core (make setup). Missing tools exit 3.
@@ -153,9 +154,10 @@ def run_case(probe, base, folder, cue, reset, label, a, x, y=Y_PRESET, sp=0xFF):
     variant[reset - 0xE000:reset - 0xE000 + len(code)] = code
     rom = folder / f"{label}.pce"
     rom.write_bytes(variant)
+    vsha = hashlib.sha256(bytes(variant)).hexdigest()
     rows = dev.run_probe(probe, rom.resolve(), cue)
     observed = check(label, rows, halt, a, x, y, sp)
-    return rows, observed
+    return rows, observed, vsha
 
 
 def _apply_witness_body(body_text: str) -> str:
@@ -327,21 +329,21 @@ def main():
             except OSError:
                 evidence["probe_sha256"] = None
             for a, x in CASES:
-                _, obs = run_case(probe, base, folder, cue, reset,
-                                  f"mb-{a:02x}-{x:02x}", a, x)
+                _, obs, vsha = run_case(probe, base, folder, cue, reset,
+                                        f"mb-{a:02x}-{x:02x}", a, x)
                 lo, hi = expected(a, x)
                 evidence["cases"].append({"a": a, "x": x, "y": Y_PRESET, "sp": 0xFF,
                                           "expected": {"a": lo, "x": hi},
-                                          "observed": obs})
-            _, obs = run_case(probe, base, folder, cue, reset, "mb-y00",
+                                          "observed": obs, "variant_sha256": vsha})
+            _, obs, vsha = run_case(probe, base, folder, cue, reset, "mb-y00",
                               0x12, 0x34, y=0x00)
             evidence["cases"].append({"a": 0x12, "x": 0x34, "y": 0x00, "sp": 0xFF,
-                                      "observed": obs})
+                                      "observed": obs, "variant_sha256": vsha})
             for sp in (0x0D, 0x80):
-                _, obs = run_case(probe, base, folder, cue, reset,
-                                  f"mbsp-{sp:02x}", 0x25, 0x5B, sp=sp)
+                _, obs, vsha = run_case(probe, base, folder, cue, reset,
+                                        f"mbsp-{sp:02x}", 0x25, 0x5B, sp=sp)
                 evidence["cases"].append({"a": 0x25, "x": 0x5B, "y": Y_PRESET,
-                                          "sp": sp, "observed": obs})
+                                          "sp": sp, "observed": obs, "variant_sha256": vsha})
             if args.witness:
                 wdir = Path(tmp) / "witness"
                 wrom = run_profile(wdir, args.mode,
