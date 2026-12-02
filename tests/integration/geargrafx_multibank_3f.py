@@ -320,15 +320,33 @@ def actual_tool_versions():
     return record
 
 
+def read_probe_sha256(probe) -> str:
+    """SHA-256 of the compiled probe binary (fail-closed, no assert).
+
+    Reads the probe file produced by api.compile_probe and returns its
+    64-hex digest. Raises ValueError when the file is unreadable, missing
+    or the digest is not 64-hex, so callers halt BEFORE any core execution
+    (explicit branches only, so `python -O` cannot disable the gate)."""
+    try:
+        digest = hashlib.sha256(Path(probe).read_bytes()).hexdigest()
+    except OSError as e:
+        raise ValueError(f'probe binary unreadable, refusing run before core execution: {e}')
+    if not _is_hex(digest, 64):
+        raise ValueError('probe SHA-256 is malformed (not 64-hex)')
+    return digest
+
+
 def collect_run_provenance(manifest: dict, trusted_sha256: str, supplied_sha256: str,
                            probe_sha256, mode: str, argv) -> dict:
     """Unified run provenance with evidence-to-commit linkage (fail-closed).
 
     Bundles git commit/tree/clean, the trusted manifest linkage, ROM /
     supplied / probe SHA-256, pinned + actual tool revisions, and run
-    conditions into one record. Raises ValueError on any forged, missing or
-    mismatched field (explicit branches only, so `python -O` cannot disable
-    the gate). Callers store the returned dict as evidence["provenance"].
+    conditions into one record. The probe SHA-256 is MANDATORY: None,
+    missing or malformed digests are refused with ValueError. Raises
+    ValueError on any forged, missing or mismatched field (explicit
+    branches only, so `python -O` cannot disable the gate). Callers store
+    the returned dict as evidence["provenance"].
     """
     if not isinstance(manifest, dict):
         raise ValueError('provenance manifest is not an object')
@@ -336,8 +354,8 @@ def collect_run_provenance(manifest: dict, trusted_sha256: str, supplied_sha256:
         raise ValueError('trusted ROM SHA-256 is missing or not 64-hex')
     if not _is_hex(supplied_sha256, 64):
         raise ValueError('supplied ROM SHA-256 is missing or not 64-hex')
-    if probe_sha256 is not None and not _is_hex(probe_sha256, 64):
-        raise ValueError('probe SHA-256 is malformed')
+    if not _is_hex(probe_sha256, 64):
+        raise ValueError('probe SHA-256 is missing, None, or not 64-hex (fail-closed: probe evidence required)')
     if mode not in ('debug', 'release'):
         raise ValueError(f'run mode {mode!r} invalid')
     git = git_state()
@@ -446,11 +464,11 @@ def main():
             cue.write_text('FILE "original.bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n')
             probe = api.compile_probe(folder)
             evidence["probe"] = str(probe)
-            try:
-                evidence["probe_sha256"] = hashlib.sha256(
-                    Path(probe).read_bytes()).hexdigest()
-            except OSError:
-                evidence["probe_sha256"] = None
+            # Fail-closed probe evidence (R1): an unreadable probe halts the
+            # run HERE, before provenance is recorded and before any core
+            # execution. read_probe_sha256 raises ValueError, which main
+            # maps to BLOCKED (exit 3) -- never a silent None.
+            evidence["probe_sha256"] = read_probe_sha256(probe)
             # Unified provenance with evidence-to-commit linkage (fail-closed,
             # explicit checks only). Re-hashes bank1/dispatcher inputs via the
             # minimal multibank unit and binds manifest <-> git <-> ROM.

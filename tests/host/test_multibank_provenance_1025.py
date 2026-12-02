@@ -101,7 +101,7 @@ class InputsDictTests(unittest.TestCase):
                 self.fail(f'verification must not use assert (survive -O): {line!r}')
         harness = (ROOT / "tests" / "integration" / "geargrafx_multibank_3f.py").read_text(encoding="utf-8")
         # New provenance helpers must not introduce bare asserts either.
-        for name in ('collect_run_provenance', 'actual_tool_versions'):
+        for name in ('collect_run_provenance', 'actual_tool_versions', 'read_probe_sha256'):
             self.assertIn(f'def {name}(', harness)
 
 
@@ -282,11 +282,20 @@ class HarnessProvenanceTests(unittest.TestCase):
                     collect_run_provenance(
                         manifest, '0' * 64, '0' * 64, '0' * 64,
                         manifest['mode'], ['prog'])
-                # Malformed probe digest is refused (None probe is allowed).
-                rec_none = collect_run_provenance(
-                    manifest, manifest['rom_sha256'], manifest['rom_sha256'],
-                    None, manifest['mode'], ['prog'])
-                self.assertIsNone(rec_none['probe_sha256'])
+                # Probe SHA-256 is MANDATORY (R1 fail-closed): None, bad
+                # length and non-hex digests are all refused.
+                with self.assertRaises(ValueError):
+                    collect_run_provenance(
+                        manifest, manifest['rom_sha256'], manifest['rom_sha256'],
+                        None, manifest['mode'], ['prog'])
+                with self.assertRaises(ValueError):
+                    collect_run_provenance(
+                        manifest, manifest['rom_sha256'], manifest['rom_sha256'],
+                        '0' * 63, manifest['mode'], ['prog'])
+                with self.assertRaises(ValueError):
+                    collect_run_provenance(
+                        manifest, manifest['rom_sha256'], manifest['rom_sha256'],
+                        'z' * 64, manifest['mode'], ['prog'])
                 with self.assertRaises(ValueError):
                     collect_run_provenance(
                         manifest, manifest['rom_sha256'], manifest['rom_sha256'],
@@ -297,12 +306,12 @@ class HarnessProvenanceTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     collect_run_provenance(
                         raw, raw['rom_sha256'], raw['rom_sha256'],
-                        None, raw['mode'], ['prog'])
+                        '0' * 64, raw['mode'], ['prog'])
 
     def test_harness_helpers_have_no_assert(self):
         text = (ROOT / "tests" / "integration" / "geargrafx_multibank_3f.py").read_text(encoding="utf-8")
-        # Slice the two new helpers and forbid bare asserts there.
-        for name in ('def actual_tool_versions', 'def collect_run_provenance'):
+        # Slice the three new helpers and forbid bare asserts there.
+        for name in ('def actual_tool_versions', 'def read_probe_sha256', 'def collect_run_provenance'):
             start = text.index(name)
             tail = text[start:start + 8000]
             # Stop at the next top-level def.
@@ -312,6 +321,166 @@ class HarnessProvenanceTests(unittest.TestCase):
                 code = line.split('#', 1)[0].strip()
                 if code.startswith('assert '):
                     self.fail(f'{name} must not use assert: {line!r}')
+
+
+class ProbeShaMandatoryTests(unittest.TestCase):
+    """R1: probe SHA-256 is mandatory fail-closed evidence (host-only).
+
+    Valid 64-hex is GREEN; None, bad length and non-hex are RED; an
+    unreadable probe binary refuses before any core execution. Explicit
+    ValueError checks only, so the gates survive `python -O`.
+    """
+
+    def test_read_probe_sha256_valid(self):
+        import sys as _sys
+        _sys.path.insert(0, str(ROOT / "tests" / "integration"))
+        from geargrafx_multibank_3f import read_probe_sha256
+        with tempfile.TemporaryDirectory() as td:
+            blob = Path(td) / "probe.bin"
+            blob.write_bytes(b"probe-bytes")
+            self.assertEqual(read_probe_sha256(blob),
+                             hashlib.sha256(b"probe-bytes").hexdigest())
+
+    def test_read_probe_sha256_unreadable_refuses(self):
+        import sys as _sys
+        _sys.path.insert(0, str(ROOT / "tests" / "integration"))
+        from geargrafx_multibank_3f import read_probe_sha256
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaises(ValueError):
+                read_probe_sha256(Path(td) / "missing-probe")
+
+    def test_probe_gate_placed_before_core_execution(self):
+        # Static ordering guard: inside main(), the probe gate must precede
+        # the first core execution call (run_case/dev.run_probe call sites).
+        text = (ROOT / "tests" / "integration" / "geargrafx_multibank_3f.py").read_text(encoding="utf-8")
+        main_at = text.index("def main():")
+        body = text[main_at:]
+        gate = body.index('evidence["probe_sha256"] = read_probe_sha256(probe)')
+        for marker in ("= run_case(probe", "= dev.run_probe(probe"):
+            first_core = body.index(marker)
+            self.assertLess(gate, first_core,
+                            f"probe gate must precede {marker}")
+        self.assertNotIn('evidence["probe_sha256"] = None', text)
+
+    def test_probe_read_failure_refuses_before_core(self):
+        # main() with an unproducible probe binary exits BLOCKED without
+        # ever invoking the core runner. Heavy stages are mocked; the probe
+        # gate and the core-call boundary are real.
+        import sys as _sys
+        _sys.path.insert(0, str(ROOT / "tests" / "integration"))
+        from unittest import mock as _mock
+        import geargrafx_multibank_3f as mb3f
+        with tempfile.TemporaryDirectory() as td:
+            rom = Path(td) / "trusted.pce"
+            rom.write_bytes(b"T" * 256 * 1024)
+            manifest = {"profile": "multibank-experimental"}
+            (Path(td) / "manifest.json").write_text(json.dumps(manifest))
+            # NOTE: main() binds run_profile via a function-local import, so
+            # patch it at its home module; the probe gate and the core-call
+            # boundary under test are real.
+            with _mock.patch("build_multibank_experimental.run_profile",
+                                     return_value=rom) as _run, \
+                 _mock.patch.object(mb3f, "verify_input_rom",
+                                     return_value={"reset": 0xE100, "entry": 0xE000}) as _gate, \
+                 _mock.patch("geargrafx_api.compile_probe",
+                             return_value=str(Path(td) / "missing-probe")) as _probe, \
+                 _mock.patch("geargrafx_dev_bcd.run_probe",
+                             side_effect=AssertionError("core executed")) as _core, \
+                 _mock.patch("sys.argv", ["prog"]):
+                self.assertEqual(mb3f.main(), mb3f.BLOCKED_EXIT)
+                _run.assert_called_once()
+                _gate.assert_called_once()
+                _probe.assert_called_once()
+                _core.assert_not_called()
+
+    @requires_cc65
+    def test_probe_sha_regressions(self):
+        import sys as _sys
+        _sys.path.insert(0, str(ROOT / "tests" / "integration"))
+        from unittest import mock as _mock
+        from geargrafx_multibank_3f import collect_run_provenance, git_state, read_probe_sha256
+        with tempfile.TemporaryDirectory() as td:
+            raw = _trusted_manifest(Path(td) / "mb")
+            manifest = _clean_for_positive(raw)
+            git = git_state()
+            clean_git = {'commit': git['commit'], 'tree': manifest['source_tree'], 'clean': True}
+            blob = Path(td) / "probe.bin"
+            blob.write_bytes(b"probe-bytes")
+            with _mock.patch('geargrafx_multibank_3f.git_state', return_value=clean_git):
+                # GREEN: valid hash accepted and recorded.
+                rec = collect_run_provenance(
+                    manifest, manifest['rom_sha256'], manifest['rom_sha256'],
+                    read_probe_sha256(blob), manifest['mode'], ['prog'])
+                self.assertEqual(rec['probe_sha256'], hashlib.sha256(b"probe-bytes").hexdigest())
+                # RED: None rejected.
+                with self.assertRaises(ValueError):
+                    collect_run_provenance(
+                        manifest, manifest['rom_sha256'], manifest['rom_sha256'],
+                        None, manifest['mode'], ['prog'])
+                # RED: bad length rejected (63 and 65).
+                with self.assertRaises(ValueError):
+                    collect_run_provenance(
+                        manifest, manifest['rom_sha256'], manifest['rom_sha256'],
+                        '0' * 63, manifest['mode'], ['prog'])
+                with self.assertRaises(ValueError):
+                    collect_run_provenance(
+                        manifest, manifest['rom_sha256'], manifest['rom_sha256'],
+                        '0' * 65, manifest['mode'], ['prog'])
+                # RED: non-hex rejected.
+                with self.assertRaises(ValueError):
+                    collect_run_provenance(
+                        manifest, manifest['rom_sha256'], manifest['rom_sha256'],
+                        'z' * 64, manifest['mode'], ['prog'])
+                # RED: unreadable probe file refuses.
+                with self.assertRaises(ValueError):
+                    read_probe_sha256(Path(td) / "missing-probe")
+
+    def test_probe_sha_regressions_survive_python_O(self):
+        # All five regressions must behave identically under `python -O`
+        # (which strips asserts): valid GREEN, None/bad-length/non-hex/
+        # unreadable RED. Drives the real collect_run_provenance and
+        # read_probe_sha256 in a subprocess. The probe gate fires before
+        # any git/manifest linkage, so RED cases must raise with a probe
+        # message while the GREEN case must pass the probe gate (it fails
+        # later on the throwaway manifest, which proves the probe gate let
+        # it through).
+        script = (
+            "import sys; sys.path.insert(0, 'tests/integration'); sys.path.insert(0, 'tools')\n"
+            "from geargrafx_multibank_3f import collect_run_provenance, read_probe_sha256\n"
+            "import pathlib, tempfile\n"
+            "good = 'ab' * 32\n"
+            "manifest = {'profile': 'x'}\n"
+            "for digest in (None, '0' * 63, '0' * 65, 'z' * 64, 'AB' * 32):\n"
+            "    try:\n"
+            "        collect_run_provenance(manifest, good, good, digest, 'debug', ['prog'])\n"
+            "    except ValueError as e:\n"
+            "        if 'probe SHA-256' not in str(e):\n"
+            "            raise SystemExit(f'wrong gate for {digest!r}: {e}')\n"
+            "    else:\n"
+            "        raise SystemExit(f'probe gate accepted {digest!r} under -O')\n"
+            "try:\n"
+            "    collect_run_provenance(manifest, good, good, good, 'debug', ['prog'])\n"
+            "except ValueError as e:\n"
+            "    if 'probe SHA-256' in str(e):\n"
+            "        raise SystemExit(f'valid probe hash refused under -O: {e}')\n"
+            "except Exception as e:\n"
+            "    raise SystemExit(f'unexpected failure under -O: {e}')\n"
+            "with tempfile.TemporaryDirectory() as td:\n"
+            "    blob = pathlib.Path(td) / 'probe.bin'\n"
+            "    blob.write_bytes(b'probe-bytes')\n"
+            "    if len(read_probe_sha256(blob)) != 64:\n"
+            "        raise SystemExit('valid probe hash rejected under -O')\n"
+            "    try:\n"
+            "        read_probe_sha256(pathlib.Path(td) / 'missing')\n"
+            "    except ValueError:\n"
+            "        pass\n"
+            "    else:\n"
+            "        raise SystemExit('unreadable probe accepted under -O')\n"
+        )
+        result = subprocess.run(
+            [sys.executable, '-O', '-c', script],
+            cwd=str(ROOT), capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, msg=result.stderr[-2000:])
 
 
 if __name__ == '__main__':
