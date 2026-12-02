@@ -218,7 +218,12 @@ class Test1021MultibankPoc(unittest.TestCase):
                 _, obs, vsha = h.run_case(object(), bytes(base), folder,
                                           cue, reset, "t", 0x12, 0x34)
                 rp.assert_called_once()
+                called_rom = rp.call_args[0][1]
+                self.assertEqual(Path(str(called_rom)).resolve(),
+                                 (folder / "t.pce").resolve())
             self.assertEqual(vsha, want_sha)
+            self.assertEqual(_hl.sha256((folder / "t.pce").read_bytes()).hexdigest(),
+                             vsha)
             self.assertRegex(vsha, r"^[0-9a-f]{64}$")
             self.assertEqual((obs["a"], obs["x"]), (0xA8, 0x03))
         # R3-1: six untrusted inputs are refused before any probe execution.
