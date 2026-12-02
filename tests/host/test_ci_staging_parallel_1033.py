@@ -515,5 +515,194 @@ class ResourceVocabularyTests(unittest.TestCase):
             dag.resource_set({"make": "verify-build-diff"})))
 
 
+# Wave 7 independent-review MERGE_BLOCKERs F-001/F-002 (deterministic;
+# threading.Event only, no sleeps).
+class F001aCleanupExceptionTests(unittest.TestCase):
+    def test_post_loop_iso_failure_keeps_admitted_stamp(self):
+        plan = _plan([{"make": "build"}])
+        communicated = threading.Event()
+
+        class _DoneProc:
+            def __init__(self):
+                self.pid = 6001
+                self.returncode = None
+
+            def communicate(self, timeout=None):
+                self.returncode = 0
+                communicated.set()
+                return "out", ""
+
+            def poll(self):
+                return self.returncode
+
+            def kill(self):
+                pass
+
+            def wait(self, timeout=None):
+                return self.returncode
+
+        proc = _DoneProc()
+        real_now = exe.datetime.now
+        calls = {"n": 0}
+
+        def fake_now(tz=None):
+            calls["n"] += 1
+            # 1st call stamps started_at; 2nd (post-loop finished_at)
+            # raises only after communicate provably completed.
+            if calls["n"] == 2:
+                self.assertTrue(communicated.is_set())
+                raise RuntimeError("iso-boom")
+            return real_now(tz)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "plan.json"
+            p.write_text(json.dumps(plan), encoding="utf-8")
+            r = Path(tmp) / "r.json"
+            with mock.patch.object(exe, "_dag_waves",
+                                     return_value=[[0]]):
+                with mock.patch("subprocess.Popen",
+                                 return_value=proc):
+                    with mock.patch("os.killpg"):
+                        with mock.patch.object(exe, "datetime") as mock_dt:
+                            mock_dt.now.side_effect = fake_now
+                            code = exe.execute(str(p), str(r),
+                                               require_cc65=False, jobs=2)
+            self.assertNotEqual(code, 0)
+            self.assertTrue(r.exists())
+            d = json.loads(r.read_text())
+            self.assertEqual(len(d["commands"]), 1)
+            rec = d["commands"][0]
+            # Admitted stamp preserved (not None) with explicit mark.
+            self.assertIsNotNone(rec["started_at"])
+            self.assertIn("attempted, cleanup exception", rec["note"])
+            self.assertIn("iso-boom", rec["note"])
+            self.assertIsNone(rec["exit_code"])
+            # Already-completed child reaped.
+            self.assertIsNotNone(proc.poll())
+
+
+class F001bUnreapedKillTests(unittest.TestCase):
+    def test_unreaped_proc_best_effort_kill(self):
+        plan = _plan([{"make": "build"}])
+
+        class _HungProc:
+            def __init__(self):
+                self.pid = 6002
+                self.returncode = None
+
+            def communicate(self, timeout=None):
+                # Never reaps, including the after-kill reap attempt.
+                return "", ""
+
+            def poll(self):
+                return None
+
+            def kill(self):
+                pass
+
+            def wait(self, timeout=None):
+                return None
+
+        proc = _HungProc()
+        real_now = exe.datetime.now
+        calls = {"n": 0}
+
+        def fake_now(tz=None):
+            calls["n"] += 1
+            if calls["n"] == 2:
+                raise RuntimeError("iso-boom-unreaped")
+            return real_now(tz)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "plan.json"
+            p.write_text(json.dumps(plan), encoding="utf-8")
+            r = Path(tmp) / "r.json"
+            with mock.patch.object(exe, "_dag_waves",
+                                     return_value=[[0]]):
+                with mock.patch("subprocess.Popen",
+                                 return_value=proc):
+                    with mock.patch("os.killpg") as killpg:
+                        with mock.patch.object(exe, "datetime") as mock_dt:
+                            mock_dt.now.side_effect = fake_now
+                            code = exe.execute(str(p), str(r),
+                                               require_cc65=False, jobs=2)
+            self.assertNotEqual(code, 0)
+            killpg.assert_called()
+            self.assertTrue(r.exists())
+            d = json.loads(r.read_text())
+            self.assertEqual(len(d["commands"]), 1)
+            rec = d["commands"][0]
+            self.assertIsNone(rec["exit_code"])
+            self.assertIsNotNone(rec["started_at"])
+            self.assertIn("attempted, cleanup exception", rec["note"])
+
+
+class F002CancelledFutureTests(unittest.TestCase):
+    def test_cancelled_result_is_clean_skip(self):
+        import concurrent.futures as cf
+        plan = _plan([{"make": "check"}, {"make": "verify-build-diff"}])
+        fail_record = {"argv": ["make", "check"], "exit_code": 1,
+                       "note": "fail", "started_at": "2026-01-01T00:00:00+00:00",
+                       "finished_at": "2026-01-01T00:00:01+00:00",
+                       "duration_s": 0.1}
+        fut_fail = mock.Mock()
+        fut_fail.cancelled.return_value = False
+        fut_fail.result.return_value = (0, fail_record)
+        fut_fail.cancel.return_value = False
+        fut_cancelled = mock.Mock()
+        fut_cancelled.cancelled.return_value = False
+        fut_cancelled.result.side_effect = cf.CancelledError("CancelledError")
+        fut_cancelled.cancel.return_value = True
+
+        class _FakePool:
+            def __init__(self, *a, **k):
+                self._futs = [fut_fail, fut_cancelled]
+                self._i = 0
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def submit(self, fn, *a, **k):
+                fut = self._futs[self._i]
+                self._i += 1
+                return fut
+
+        def fake_wait(in_flight, **k):
+            # Deterministic plan order: fail first, cancelled second.
+            for fut in (fut_fail, fut_cancelled):
+                if fut in in_flight:
+                    return ({fut}, set())
+            return (set(), set())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "plan.json"
+            p.write_text(json.dumps(plan), encoding="utf-8")
+            r = Path(tmp) / "r.json"
+            with mock.patch.object(exe, "_dag_waves",
+                                     return_value=[[0, 1]]):
+                with mock.patch("concurrent.futures.ThreadPoolExecutor",
+                                 _FakePool):
+                    with mock.patch("concurrent.futures.wait",
+                                     side_effect=fake_wait):
+                        code = exe.execute(str(p), str(r),
+                                           require_cc65=False, jobs=2)
+            self.assertNotEqual(code, 0)
+            # Early cancelled() probe must run before result().
+            self.assertTrue(fut_cancelled.cancelled.called)
+            self.assertTrue(r.exists())
+            d = json.loads(r.read_text())
+            self.assertEqual(len(d["commands"]), 2)
+            self.assertEqual([c["argv"] for c in d["commands"]],
+                             [["make", "check"], ["make", "verify-build-diff"]])
+            notes = " ".join((c.get("note") or "") for c in d["commands"])
+            self.assertNotIn("unhandled exception: CancelledError", notes)
+            self.assertNotIn("unhandled exception", notes)
+            # Cancelled-not-started slot keeps None stamp via end-fill.
+            self.assertIsNone(d["commands"][1]["started_at"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -274,16 +274,60 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1):
         return kill_failed
 
     def _run_one(index):
+        proc_cell = [None]
+        started_cell = [None]
         try:
-            return _run_one_impl(index)
+            return _run_one_impl(index, _proc_cell=proc_cell,
+                                 _started_cell=started_cell)
         except Exception as error:  # noqa: BLE001
-            finished_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            # F-001: post-spawn cleanup escape must not orphan the child
+            # group and must not rewrite an admitted stamp to None.
+            proc = proc_cell[0]
+            if proc is not None:
+                try:
+                    try:
+                        alive = (proc.poll() is None
+                                 if hasattr(proc, "poll")
+                                 else proc.returncode is None)
+                    except Exception:
+                        alive = True
+                    if alive:
+                        try:
+                            _kill(proc)
+                        except Exception:
+                            pass
+                        try:
+                            try:
+                                proc.communicate(timeout=10)
+                            except Exception:
+                                try:
+                                    proc.wait(timeout=5)
+                                except Exception:
+                                    pass
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
+            try:
+                finished_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            except Exception:
+                finished_at = "unknown"
+            try:
+                _publish_stop()
+            except Exception:
+                pass
+            started_at = started_cell[0]
+            if started_at is not None:
+                return index, {"argv": argvs[index], "exit_code": None,
+                               "note": f"attempted, cleanup exception: {error}",
+                               "started_at": started_at, "finished_at": finished_at,
+                               "duration_s": None}
             return index, {"argv": argvs[index], "exit_code": None,
                            "note": f"unhandled exception: {error}",
                            "started_at": None, "finished_at": finished_at,
                            "duration_s": None}
 
-    def _run_one_impl(index):
+    def _run_one_impl(index, _proc_cell=None, _started_cell=None):
         argv = argvs[index]
         # Admission gate BEFORE stamping, printing, or spawning: a worker
         # that loses the race with fail-stop never attempts the command.
@@ -291,6 +335,8 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1):
             return index, _skip_record(
                 argv, "skipped: stopped after a prior failure")
         started_at = _iso()
+        if _started_cell is not None:
+            _started_cell[0] = started_at
         start = time.monotonic()
         if argv is None:
             finished_at = _iso()
@@ -323,6 +369,8 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1):
                            "started_at": started_at,
                            "finished_at": finished_at,
                            "duration_s": round(time.monotonic() - start, 3)}
+        if _proc_cell is not None:
+            _proc_cell[0] = proc
         if cancel_event.is_set():
             # Stop published during spawn: take the cancelled-kill path
             # with the truthful (post-admission) stamp.
@@ -428,7 +476,16 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1):
                         return_when=concurrent.futures.FIRST_COMPLETED)
                     for fut in done:
                         in_flight.discard(fut)
-                        idx, res = fut.result()
+                        if fut.cancelled():
+                            # F-002: cancelled-not-started is a clean skip;
+                            # leave the slot None for end-fill (None stamp).
+                            continue
+                        try:
+                            idx, res = fut.result()
+                        except concurrent.futures.CancelledError:
+                            # F-002: explicit clean skip, never
+                            # 'unhandled exception: CancelledError'.
+                            continue
                         results_list[idx] = res
                         if code == 0 and res.get("exit_code") != 0:
                             fail_code = res.get("exit_code")
@@ -456,6 +513,8 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1):
             for fut in list(in_flight):
                 try:
                     fut.result(timeout=max(0, deadline - time.monotonic()))
+                except concurrent.futures.CancelledError:
+                    continue
                 except Exception:
                     pass
             for idx in wave:
