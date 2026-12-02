@@ -64,11 +64,17 @@ class Test1021MultibankPoc(unittest.TestCase):
 
 
     def test_dispatcher_does_not_clobber_20fe(self):
-        src = _code((ROOT / "src" / "trampoline" / "multibank_dispatcher.s").read_text(encoding="utf-8"))
-        self.assertNotIn("$20FE", src)
+        # Lane B: dispatcher is the instance file plus the shared far_call.inc
+        # body; neither may reference $20FE.
+        for name in ("multibank_dispatcher.s", "far_call.inc"):
+            with self.subTest(file=name):
+                src = _code((ROOT / "src" / "trampoline" / name).read_text(encoding="utf-8"))
+                self.assertNotIn("$20FE", src)
 
     def test_dispatcher_preserves_mpr6_on_stack(self):
-        src = _code((ROOT / "src" / "trampoline" / "multibank_dispatcher.s").read_text(encoding="utf-8"))
+        # Lane B: the MPR6 save/switch/restore sequence lives in the shared
+        # far_call.inc body; the instance file only selects FAR_BANK.
+        src = _code((ROOT / "src" / "trampoline" / "far_call.inc").read_text(encoding="utf-8"))
         self.assertIn("tma6", src)
         self.assertIn("tam6", src)
         # MPR6 travels on the stack; Y holds caller Y for the body, never MPR6.
@@ -86,8 +92,10 @@ class Test1021MultibankPoc(unittest.TestCase):
     def test_20fe_before_after_equal_contract(self):
         # Static contract: dispatcher never references $20FE, so its value is
         # identical before and after a multibank call (no restore needed).
-        src = _code((ROOT / "src" / "trampoline" / "multibank_dispatcher.s").read_text(encoding="utf-8"))
-        self.assertNotIn("20FE", src.replace("$", ""))
+        for name in ("multibank_dispatcher.s", "far_call.inc"):
+            with self.subTest(file=name):
+                src = _code((ROOT / "src" / "trampoline" / name).read_text(encoding="utf-8"))
+                self.assertNotIn("20FE", src.replace("$", ""))
 
     @requires_cc65
     def test_no_block_transfer_instructions(self):

@@ -134,6 +134,81 @@ reaching it would need `test-real-core` decomposition (follow-up
 Independent Beam Free reviews: BLOCKED on 1 MERGE_BLOCKER (fixed),
 then MERGE_READY with 0 MERGE_BLOCKERs.
 
+## Part 3: staging test-real-core decomposition (Issue #1038)
+
+The advisory staging workflow now replaces only the L3 executor's monolithic
+`test-real-core` command with five independently scheduled jobs: `direct` and
+`rc-0`..`rc-3`. Each job has its own checkout, runs `make setup` and
+`make build`, then invokes the same `tools/ci_sharding.py` Required runner for
+that group. No co-located parallel mode is introduced: integration tests write
+shared `build/debug` paths, so isolated runners are mandatory.
+
+`tools/ci_staging_execute.py --defer-realcore-to-split` is opt-in and
+fail-closed. It requires exactly one monolithic `{"make": "test-real-core"}`
+entry in the effective plan. L3 handoff coverage is validated before
+deferral, so FULL_L3 semantics do not change. At execution the entry becomes
+an unstarted skip whose canonical note is
+`deferred-to-split: test-real-core -> direct, rc-0, rc-1, rc-2, rc-3`; it does
+not affect the executor exit code. `--validate-only` accepts the same flag,
+checks that the entry exists, and spawns nothing. Non-L3 workflow runs do not
+pass the flag and retain serial behavior.
+
+The aggregate job asserts that all five split needs succeeded, downloads their
+staging-scoped `intermediate-staging-rc-*` artifacts, and calls
+`ci_staging_realcore.py aggregate --identity-json`. The identity binds
+`github.sha`, `run_id`, and `run_attempt` plus the authoritative cc65 and
+Geargrafx pins read through `ci_sharding._tool_pins()`. Missing, duplicate,
+unknown, failed, tampered, or unexpectedly skipped group evidence remains RED.
+
+### Scope union
+
+The split imports `DIRECT_UNITS` and `INTEGRATION_SHARDS` from
+`tools/ci_sharding.py`; it does not copy or rebalance them. Therefore:
+
+`(FULL_L3 minus test-real-core) + {direct, rc-0, rc-1, rc-2, rc-3}`
+
+has the same test scope as the former FULL_L3 sequence with one monolithic
+`test-real-core` entry. The direct group covers the same ordered direct units;
+the four module-disjoint groups cover exactly the live integration-test ID
+universe. No test is removed or narrowed.
+
+### Wall arithmetic (parallel values are ESTIMATED, not CI measurements)
+
+The only measured staging input remains the 1670.8 s monolithic real-core
+wall reported in Part 2. The 653 s four-shard total and 163.25 s/shard target
+come from the wall-time-balanced manifest design, not from this workflow run.
+Using `serial_vs_split` conservatively (direct phase first, then four shards
+in parallel) gives the following arithmetic:
+
+| Quantity | Seconds | Evidence status |
+| --- | ---: | --- |
+| Monolithic `test-real-core` | 1670.8 | measured input from Part 2 |
+| Four-shard total target | 653.0 | ESTIMATED design target (4 x 163.25) |
+| Direct residual (`1670.8 - 653`) | 1017.8 | DERIVED ESTIMATE, not separately measured |
+| Conservative split real-core wall (`1017.8 + 163.25 + overhead`) | 1181.05 + overhead | ESTIMATED until CI measures it |
+| Conservative real-core saving | 489.75 - overhead (29.3% before overhead) | ESTIMATED |
+| Full-L3 sum-of-parts before split | 2189.9 | measured mixed-run arithmetic from Part 2 |
+| Full-L3 split proxy (`2189.9 - 1670.8 + 1181.05`) | 1700.15 + overhead | ESTIMATED (22.4% before overhead) |
+
+The workflow actually starts all five groups together, so its critical path
+can be lower than this conservative `serial_vs_split` model. No parallel wall,
+speedup, or staging goal attainment is claimed until CI measures actual group,
+queue, setup, and aggregate durations.
+
+### Advisory boundary and residual risks
+
+- Staging GREEN is **not Required GREEN**. Required workflow names, needs,
+  runners, manifests, and gates are unchanged.
+- Actual split walls, runner queue time, repeated `setup`/`build` cost, and
+  aggregate overhead are unmeasured. The 30-minute group and 10-minute
+  aggregate timeouts must be evaluated against CI evidence.
+- Artifact retention is one day; a later aggregate cannot reconstruct expired
+  evidence. Missing artifacts fail closed when the workflow runs.
+- Five isolated checkouts increase runner usage. This is intentional to avoid
+  shared-tree races, not a claim of lower total compute.
+- Local validation is host/synthetic only. No Geargrafx execution, private
+  media, commercial-disc observation, or hardware claim is made here.
+
 ## Part 4: isolate the release refusal gate (Issue #1035, Seam A)
 
 `api-source.yml` now runs `make dev-release-gate-blocked` in the dedicated
