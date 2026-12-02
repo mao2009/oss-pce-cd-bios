@@ -61,7 +61,7 @@ class Test1020FormalContractClauses(unittest.TestCase):
                 self.assertIn(phrase, self.text)
 
     def test_mpr_stack_return_contract_defined(self):
-        for phrase in ("S >= $0B", "S >= $05", "MPR1", "$F8",
+        for phrase in ("S >= $0D", "S >= $0B", "S >= $05", "MPR1", "$F8",
                        "T=0", "UNVERIFIED", "SEI", "PLP", "rts"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, self.text)
@@ -73,6 +73,38 @@ class Test1020FormalContractClauses(unittest.TestCase):
                        "ABI `UNVERIFIED`"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, self.text)
+
+
+class Test1020ReturnStackContracts(unittest.TestCase):
+    """R1 (PR #1042 review 6146595737): two return paths + three SP levels."""
+    @classmethod
+    def setUpClass(cls):
+        cls.text = DOC.read_text(encoding="utf-8")
+
+    def test_three_sp_levels_distinguished(self):
+        for phrase in ("S >= $0D", "S >= $0B", "S >= $05",
+                       "caller needs", "Dispatcher\n  entry needs",
+                       "Body entry needs"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, self.text)
+
+    def test_two_return_paths_distinguished(self):
+        for phrase in ("two distinct paths",
+                       "API body -> Bank0 dispatcher return",
+                       "Bank0 dispatcher -> original caller return",
+                       "not a\n  bank0 address",
+                       "Only the dispatcher->body",
+                       "returns to the original caller bank",
+                       "MPR6 from the stack before its own `rts`"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, self.text)
+
+    def test_no_blanket_bank0_return_claim(self):
+        self.assertNotIn("return address is a logical bank0 address", self.text)
+
+    def test_poc_scoped_not_unconditional(self):
+        self.assertIn("current-PoC contract only, not unconditional", self.text)
+        self.assertIn("Future APIs must re-prove", self.text)
 
 
 class Test1020NoAbiPromotionClaim(unittest.TestCase):

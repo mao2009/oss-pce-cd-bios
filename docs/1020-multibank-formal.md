@@ -58,11 +58,18 @@ to normal DEV, and nothing here claims ABI VERIFIED (stays UNVERIFIED, 0/81).
   (`tma6`/`pha`), switches it to the body bank (`tam6`), and restores
   it from the stack before return. MPR7 (bank0) is never switched.
   `MPR1` = work RAM (`$F8`) remains a caller precondition.
-- Stack precondition: the PoC proves `S >= $0B` at dispatcher entry
-  (experimental-only) with `S >= $05` at the body entry. Formal
-  migration keeps the normal single-bank DEV contract (`S >= $05`,
-  body linked directly) and keeps the `$0B` overhead scoped to
-  dispatcher-based calls until a sub-issue re-proves a tighter bound.
+- Stack precondition (current-PoC contract only, not unconditional for all
+  future APIs): three distinct levels. The original caller needs `S >= $0D`
+  at its own call site: the caller `jsr` to the Bank0 dispatcher pushes 2
+  return bytes, so the dispatcher observes `S = caller S - 2`. Dispatcher
+  entry needs `S >= $0B` (experimental-only). Body entry needs `S >= $05`
+  (5 pushes, indexed `$21xx,X` without wrap; dispatcher net cost before the
+  body runs is 4 stack saves plus the `jsr`, i.e. 6 bytes, so dispatcher
+  entry `S >= $0B` implies body entry `S >= $05`). Formal migration keeps
+  the normal single-bank DEV contract (`S >= $05`, body linked directly)
+  and keeps the `$0D`/`$0B` overhead scoped to dispatcher-based calls until
+  a sub-issue re-proves a tighter bound. Future APIs must re-prove their
+  own stack bounds; these levels are not unconditional.
 - Register preservation: `Y` passes through untouched (dispatcher never
   writes `Y`; the body preserves it), `P`/`A`/`X`/target-MPR travel on
   the stack, and leftover save slots are dropped without popping into
@@ -73,9 +80,19 @@ to normal DEV, and nothing here claims ABI VERIFIED (stays UNVERIFIED, 0/81).
   T=0, I=1 (guest enters with `SEI`); block-transfer instructions stay
   excluded by static check; T=1 entry and IRQ reentrancy across the
   switch window remain UNVERIFIED (tracked in #1024).
-- Return: the `jsr`/`rts` return address is a logical bank0 address
-  (MPR7 fixed), so indexed stack restoration stays valid even when the
-  caller issued `jsr` from the body window; MPR restore precedes `rts`.
+- Return (two distinct paths; current-PoC contract only, not unconditional
+  for all future APIs): (1) API body -> Bank0 dispatcher return: the
+  dispatcher `jsr` to the fixed body window start stacks a logical bank0
+  address (the dispatcher lives in `$E000-$FFFF` under fixed MPR7), so the
+  body `rts` returns to the dispatcher even while MPR6 still selects the
+  body bank. (2) Bank0 dispatcher -> original caller return: the caller
+  `jsr` to the dispatcher stacks a logical address in the *caller* window
+  -- a caller in `$C000-$DFFF` stacks an address in that window, not a
+  bank0 address. Only the dispatcher->body `jsr` stacks a bank0 address.
+  The dispatcher restores MPR6 from the stack before its own `rts`, so
+  that `rts` returns to the original caller bank/window. Indexed stack
+  restoration stays valid because each `rts` consumes the address its own
+  `jsr` stacked; MPR restore precedes the dispatcher `rts`.
 
 ## 5. Invariants this migration must not change
 
