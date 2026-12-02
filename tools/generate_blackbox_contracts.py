@@ -95,6 +95,19 @@ def main():
     jsr_doc = load_json(JSR)
     jsr = jsr_doc["slots"]
     overlay = load_json(OVERLAY)
+    if not isinstance(overlay, dict):
+        fail("overlay root must be an object")
+    expected_root = {"schema_version", "schema", "slots"}
+    extra_root = sorted(set(overlay.keys()) - expected_root)
+    missing_root = sorted(expected_root - set(overlay.keys()))
+    if missing_root:
+        fail(f"overlay missing root keys {missing_root}")
+    if extra_root:
+        fail(f"overlay has unexpected root keys {extra_root}")
+    if overlay.get("schema_version") != 1:
+        fail(f"overlay schema_version must be 1, got {overlay.get('schema_version')!r}")
+    if overlay.get("schema") != "oss-pce-cd-bios/blackbox-contract-overlay/v1":
+        fail(f"overlay schema mismatch: {overlay.get('schema')!r}")
     ov_slots = overlay.get("slots", {})
 
     def ensure_unique_int_ids(items, key, label):
@@ -175,12 +188,15 @@ def main():
             v = ov.get(field)
             if v not in allowed:
                 fail(f"slot {sid}: invalid {field} {v!r}")
-        if not isinstance(ov.get("provenance"), list) or not ov.get("provenance"):
-            fail(f"slot {sid}: provenance must be non-empty list")
-        if not isinstance(ov.get("test_selection_tags"), list):
-            fail(f"slot {sid}: test_selection_tags must be list")
-        if not isinstance(ov.get("cases"), list):
-            fail(f"slot {sid}: cases must be list")
+        prov = ov.get("provenance")
+        if not isinstance(prov, list) or not prov or not all(isinstance(x, str) for x in prov):
+            fail(f"slot {sid}: provenance must be non-empty list of strings")
+        tags = ov.get("test_selection_tags")
+        if not isinstance(tags, list) or not all(isinstance(x, str) for x in tags):
+            fail(f"slot {sid}: test_selection_tags must be list of strings")
+        cases = ov.get("cases")
+        if not isinstance(cases, list) or not all(isinstance(x, dict) for x in cases):
+            fail(f"slot {sid}: cases must be list of objects")
         d = dev.get(sid)
         c = contracts.get(sid)
         j = jsr.get(key) or jsr.get(sid)

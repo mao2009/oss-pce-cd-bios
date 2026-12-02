@@ -199,3 +199,33 @@ class TestBlackboxLedgerOverlay(unittest.TestCase):
         r = self._run_gen(lambda ov: None, dev_mutator=md)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("duplicate", r.stderr + r.stdout)
+
+    def test_overlay_schema_version_rejected(self):
+        r = self._run_gen(lambda ov: ov.__setitem__("schema_version", 2))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("schema_version", r.stderr + r.stdout)
+
+    def test_overlay_schema_id_rejected(self):
+        r = self._run_gen(lambda ov: ov.__setitem__("schema", "wrong"))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("schema", r.stderr + r.stdout)
+
+    def test_overlay_extra_root_key_rejected(self):
+        r = self._run_gen(lambda ov: ov.__setitem__("extra", True))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("unexpected root keys", r.stderr + r.stdout)
+
+    def test_cases_null_element_rejected(self):
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [None]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("cases", r.stderr + r.stdout)
+
+    def test_provenance_non_string_rejected(self):
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "provenance": [123]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("provenance", r.stderr + r.stdout)
+
+    def test_test_selection_tags_non_string_rejected(self):
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "test_selection_tags": [{}]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("test_selection_tags", r.stderr + r.stdout)
