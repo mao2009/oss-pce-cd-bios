@@ -523,5 +523,172 @@ class TestVerifierRed(unittest.TestCase):
             p.unlink(missing_ok=True)
 
 
+    # --- W5-03: dispatcher bank-switch/JSR ordering + MPR restore ---
+
+    def _variant_dispatcher(self, asm_text):
+        """Build a variant multibank ROM with a mutated dispatcher source.
+
+        Returns (bank0, bank1, data, dbg, b1dbg, overridden). The variant is
+        a real linked ROM; verification is the caller's responsibility so
+        RED tests can assert the exact rejection.
+        """
+        import build_multibank_experimental as bmb
+        from build_rom import parse_dbg
+        if not hasattr(self, "_variant_dirs"):
+            self._variant_dirs = []
+        tmp = Path(tempfile.mkdtemp(prefix="lanec-disp-"))
+        self._variant_dirs.append(tmp)
+        out = tmp / "mb"
+        bmb.run_profile(out, "debug", variant_sources={"dispatcher": asm_text})
+        bank0 = (out / "bank0.bin").read_bytes()
+        bank1 = (out / "bank1.bin").read_bytes()
+        data = (out / bmb.ROM_NAME).read_bytes()
+        dbg = parse_dbg((out / "dev.dbg").read_text(encoding="utf-8"))
+        b1dbg = parse_dbg((out / "bank1.dbg").read_text(encoding="utf-8"))
+        overridden = set(json.loads((out / "manifest.json").read_text())["overridden_slots"])
+        return bank0, bank1, data, dbg, b1dbg, overridden
+
+    def _dispatcher_asm(self, body_lines):
+        """Canonical dispatcher with a caller-supplied body sequence."""
+        head = (
+            '.setcpu "huc6280"\n'
+            '.segment "OVERRIDES"\n'
+            '.export api_slot_3F\n'
+            'api_slot_3F:\n'
+            '    php\n'
+            '    sei\n'
+            '    pha\n'
+            '    phx\n'
+            '    tma6\n'
+            '    pha\n'
+        )
+        tail = (
+            '    pha\n'          # [6] save result low
+            '    phx\n'          # [7] save result high
+            '    tsx\n'
+            '    lda $2103,x\n'
+            '    tam6\n'         # restore MPR6
+            '    plx\n'
+            '    pla\n'
+            '    pha\n'
+            '    txa\n'
+            '    pha\n'
+            '    tsx\n'
+            '    inx\n'
+            '    inx\n'
+            '    inx\n'
+            '    inx\n'
+            '    inx\n'
+            '    txs\n'
+            '    dex\n'
+            '    dex\n'
+            '    dex\n'
+            '    dex\n'
+            '    lda $2101,x\n'
+            '    pha\n'
+            '    lda $2100,x\n'
+            '    tax\n'
+            '    pla\n'
+            '    plp\n'
+            '    rts\n'
+        )
+        return head + body_lines + tail
+
+    @requires_cc65
+    def test_red_w5_03_jsr_before_target_bank_switch(self):
+        # W5-03: JSR to body happens before the target-bank switch - the body
+        # would execute with the wrong MPR6 content. Must be rejected.
+        import build_multibank_experimental as bmb
+        asm = self._dispatcher_asm(
+            '    tsx\n'
+            '    lda $2103,x\n'
+            '    pha\n'
+            '    lda $2102,x\n'
+            '    tax\n'
+            '    pla\n'
+            '    jsr $C000\n'   # JSR before switch
+            '    lda #$01\n'
+            '    tam6\n'         # switch too late
+        )
+        with self.assertRaises(ValueError) as ctx:
+            self._variant_dispatcher(asm)
+        msg = str(ctx.exception)
+        self.assertTrue(
+            "ordering" in msg or "not active" in msg or "bank-switch" in msg,
+            msg)
+
+    @requires_cc65
+    def test_red_w5_03_jsr_after_switch_to_wrong_bank(self):
+        # W5-03: MPR6 is switched to the wrong bank before JSR to body.
+        # The verifier must reject the wrong-bank switch / ordering.
+        import build_multibank_experimental as bmb
+        asm = self._dispatcher_asm(
+            '    lda #$02\n'    # wrong bank
+            '    tam6\n'
+            '    tsx\n'
+            '    lda $2103,x\n'
+            '    pha\n'
+            '    lda $2102,x\n'
+            '    tax\n'
+            '    pla\n'
+            '    jsr $C000\n'
+        )
+        with self.assertRaises(ValueError) as ctx:
+            self._variant_dispatcher(asm)
+        msg = str(ctx.exception)
+        self.assertTrue(
+            "bank-target mismatch" in msg or "ordering" in msg
+            or "not active" in msg or "undeclared" in msg,
+            msg)
+
+    @requires_cc65
+    def test_red_w5_03_invalid_mpr_restore(self):
+        # W5-03: dynamic TAM restore targets the wrong MPR register.
+        import build_multibank_experimental as bmb
+        asm = self._dispatcher_asm(
+            '    lda #$01\n'
+            '    tam6\n'
+            '    tsx\n'
+            '    lda $2103,x\n'
+            '    pha\n'
+            '    lda $2102,x\n'
+            '    tax\n'
+            '    pla\n'
+            '    jsr $C000\n'
+        )
+        # Patch the restore TAM to target MPR5 ($20) instead of MPR6 ($40).
+        asm = asm.replace('    lda $2103,x\n    tam6\n    plx\n',
+                          '    lda $2103,x\n    tam5\n    plx\n', 1)
+        with self.assertRaises(ValueError) as ctx:
+            self._variant_dispatcher(asm)
+        msg = str(ctx.exception)
+        self.assertTrue(
+            "invalid MPR op" in msg or "contract MPR" in msg
+            or "MPR5" in msg,
+            msg)
+
+    @requires_cc65
+    def test_red_w5_03_missing_target_bank_switch(self):
+        # W5-03: no switch to the target bank at all - JSR would run under
+        # the caller's MPR6. Must be rejected.
+        import build_multibank_experimental as bmb
+        asm = self._dispatcher_asm(
+            '    tsx\n'        # no lda #$01; tam6
+            '    lda $2103,x\n'
+            '    pha\n'
+            '    lda $2102,x\n'
+            '    tax\n'
+            '    pla\n'
+            '    jsr $C000\n'
+        )
+        with self.assertRaises(ValueError) as ctx:
+            self._variant_dispatcher(asm)
+        msg = str(ctx.exception)
+        self.assertTrue(
+            "never switches" in msg or "ordering" in msg
+            or "not active" in msg or "bank-target mismatch" in msg,
+            msg)
+
+
 if __name__ == "__main__":
     unittest.main()

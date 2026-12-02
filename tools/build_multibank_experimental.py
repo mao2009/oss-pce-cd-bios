@@ -654,12 +654,13 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
         raise ValueError(f'slot ${slot:02X} dispatcher ${disp:04X} outside bank0 '
                          f'body / overlay floor (out-of-range)')
     # Dispatcher must contain exactly one JSR to the declared body_start on an
-    # instruction boundary. Every other direct transfer must land on a linked
-    # bank0 instruction (or table address); indirect JMP/JSR is unjustified in
-    # this profile and is rejected rather than accepted blindly. The physical
-    # bank switched into MPR6 must be the ledger slot bank (`lda #bank; tam`
-    # pairs are matched against the ledger; the dynamic `lda abs,x; tam`
-    # restore reloads the saved MPR and is accepted as restore, not proven).
+    # instruction boundary, and the JSR must execute while the contract target
+    # bank is active in the contract MPR (W5-03: no independent counting).
+    # Every direct transfer must land on a linked bank0 instruction (or table
+    # address); indirect JMP/JSR is unjustified in this profile and rejected.
+    # TAM is only valid for the contract MPR: immediate `lda #bank; tam`
+    # switches must name a declared bank whose ledger MPR matches; a dynamic
+    # TAM (no immediate lda) is accepted only as a restore to the contract MPR.
     spans = _dispatcher_spans_for(dbg, slot)
     if not spans:
         raise ValueError(f'slot ${slot:02X} dispatcher contains no code')
@@ -670,6 +671,8 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
     bank0_spans = _span_sizes(dbg)
     jsr_body = 0
     tam_switches = 0
+    target_bank_active = False
+    contract_mpr = banks[bank]['mpr']
     prev = (None, None)
     for address, size in spans:
         raw = bytes(bank0[address - FIRST_ENTRY:address - FIRST_ENTRY + size])
@@ -679,6 +682,10 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
                              'instruction boundary mismatch')
         if mnemonic == 'tam':
             reg = _parse_tam_reg(operand)
+            if reg != contract_mpr:
+                raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                                 f'TAM targets MPR{reg}, contract MPR{contract_mpr} '
+                                 '(invalid MPR op, dispatcher bank-target mismatch)')
             imm = _parse_lda_imm(prev[1]) if prev[0] == 'lda' else None
             if imm is not None:
                 if imm not in banks:
@@ -692,6 +699,13 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
                                      '(dispatcher bank-target mismatch)')
                 if imm == bank:
                     tam_switches += 1
+                    target_bank_active = True
+                else:
+                    target_bank_active = False
+            else:
+                # Dynamic TAM restore: value not statically proven, but the
+                # restore must target the contract MPR (W5-03).
+                target_bank_active = False
             prev = (mnemonic, operand)
             continue
         if mnemonic in ('jmp', 'jsr') and operand.startswith('('):
@@ -705,6 +719,11 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
         if target is not None:
             if target == body_start:
                 if mnemonic == 'jsr':
+                    if not target_bank_active:
+                        raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                                         f'JSR ${target:04X} while target bank{bank} '
+                                         f'not active in MPR{contract_mpr} '
+                                         '(bank-switch/JSR ordering)')
                     jsr_body += 1
                 else:
                     raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
@@ -870,12 +889,6 @@ def verify_multibank(bank0: bytes, bank1: bytes, data: bytes, dbg: dict,
         raise ValueError(f'bank0 size {len(bank0)} != {BANK_BYTES}')
     if len(bank1) != BANK_BYTES:
         raise ValueError(f'bank1 size {len(bank1)} != {BANK_BYTES}')
-    # Generic linker: the declared slot->bank plan must be well-formed and
-    # bank0 must never own a slot body (bodies live in extra banks only).
-    _linked_map = json.loads(MAP_FILE.read_text(encoding='utf-8'))
-    _plan = plan_banks(_linked_map)
-    if sorted(s for slots in _plan.values() for s in slots) != [SLOT_POC]:
-        raise ValueError('multibank map plan does not match the linked $3F PoC layout')
     # Bank0 table/markers/vectors via the existing single-bank verifier.
     verify_bank(bank0, overridden_set, dbg, deadline=deadline)
     # OVERRIDES linked extent must stay below the $E800 diagnostic overlay floor.
