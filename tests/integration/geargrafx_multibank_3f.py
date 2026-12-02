@@ -282,6 +282,147 @@ def tool_revisions():
         return {}
 
 
+def _is_hex(value, length) -> bool:
+    """Explicit hex check (no assert: must survive `python -O`)."""
+    if not isinstance(value, str) or len(value) != length:
+        return False
+    try:
+        int(value, 16)
+    except ValueError:
+        return False
+    if any(c not in '0123456789abcdefABCDEF' for c in value):
+        return False
+    return value == value.lower()
+
+
+def actual_tool_versions():
+    """Actual assembler/linker version strings plus interpreter identity.
+
+    Complements tool_revisions() (pinned revisions) with what really ran.
+    Explicit checks only; missing output is reported as None and refused by
+    collect_run_provenance (never silently accepted, never assert-gated)."""
+    record = {"python": sys.version.split()[0] if isinstance(sys.version, str) else None,
+              "platform": sys.platform, "ca65": None, "ld65": None}
+    try:
+        from environment import executable  # noqa
+    except Exception:
+        return record
+    for name in ('ca65', 'ld65'):
+        try:
+            tool = executable(name)
+            proc = subprocess.run([tool, '--version'], capture_output=True,
+                                  text=True, timeout=30)
+            combined = ((proc.stdout or '') + (proc.stderr or '')).strip()
+            first = combined.splitlines()[0].strip() if combined else None
+            record[name] = first if first else None
+        except Exception:
+            record[name] = None
+    return record
+
+
+def read_probe_sha256(probe) -> str:
+    """SHA-256 of the compiled probe binary (fail-closed, no assert).
+
+    Reads the probe file produced by api.compile_probe and returns its
+    64-hex digest. Raises ValueError when the file is unreadable, missing
+    or the digest is not 64-hex, so callers halt BEFORE any core execution
+    (explicit branches only, so `python -O` cannot disable the gate)."""
+    try:
+        digest = hashlib.sha256(Path(probe).read_bytes()).hexdigest()
+    except OSError as e:
+        raise ValueError(f'probe binary unreadable, refusing run before core execution: {e}')
+    if not _is_hex(digest, 64):
+        raise ValueError('probe SHA-256 is malformed (not 64-hex)')
+    return digest
+
+
+def collect_run_provenance(manifest: dict, trusted_sha256: str, supplied_sha256: str,
+                           probe_sha256, mode: str, argv) -> dict:
+    """Unified run provenance with evidence-to-commit linkage (fail-closed).
+
+    Bundles git commit/tree/clean, the trusted manifest linkage, ROM /
+    supplied / probe SHA-256, pinned + actual tool revisions, and run
+    conditions into one record. The probe SHA-256 is MANDATORY: None,
+    missing or malformed digests are refused with ValueError. Raises
+    ValueError on any forged, missing or mismatched field (explicit
+    branches only, so `python -O` cannot disable the gate). Callers store
+    the returned dict as evidence["provenance"].
+    """
+    if not isinstance(manifest, dict):
+        raise ValueError('provenance manifest is not an object')
+    if not _is_hex(trusted_sha256, 64):
+        raise ValueError('trusted ROM SHA-256 is missing or not 64-hex')
+    if not _is_hex(supplied_sha256, 64):
+        raise ValueError('supplied ROM SHA-256 is missing or not 64-hex')
+    if not _is_hex(probe_sha256, 64):
+        raise ValueError('probe SHA-256 is missing, None, or not 64-hex (fail-closed: probe evidence required)')
+    if mode not in ('debug', 'release'):
+        raise ValueError(f'run mode {mode!r} invalid')
+    git = git_state()
+    if not isinstance(git, dict):
+        raise ValueError('git state is not an object')
+    if not _is_hex(git.get('commit'), 40):
+        raise ValueError('git commit is missing or not 40-hex')
+    if not _is_hex(git.get('tree'), 40):
+        raise ValueError('git tree is missing or not 40-hex')
+    if not isinstance(git.get('clean'), bool):
+        raise ValueError('git clean flag is missing or not a bool')
+    # Verify the trusted manifest provenance first (re-hashes bank1/dispatcher
+    # inputs from disk via the minimal multibank unit).
+    try:
+        from build_multibank_experimental import verify_multibank_manifest  # noqa
+    except Exception as e:
+        raise ValueError(f'cannot load multibank provenance verifier: {e}')
+    verify_multibank_manifest(manifest)
+    # Evidence-to-commit linkage: the manifest must describe this checkout and
+    # this trusted ROM; otherwise the evidence floats free of its sources.
+    if manifest.get('source_sha') != git['commit']:
+        raise ValueError('manifest source_sha does not match harness git commit')
+    if manifest.get('source_tree') != git['tree']:
+        raise ValueError('manifest source_tree does not match harness git tree')
+    if manifest.get('rom_sha256') != trusted_sha256:
+        raise ValueError('manifest rom_sha256 does not match trusted ROM bytes')
+    if manifest.get('mode') != mode:
+        raise ValueError('manifest mode does not match run mode')
+    if manifest.get('working_tree_dirty') is not False or git['clean'] is not True:
+        raise ValueError('provenance requires a clean tree (manifest and harness agree)')
+    pinned = tool_revisions()
+    actual = actual_tool_versions()
+    if not isinstance(pinned.get('cc65'), str) or not _is_hex(pinned.get('cc65'), 40):
+        raise ValueError('pinned cc65 revision missing or malformed')
+    for tool_name in ('ca65', 'ld65'):
+        text = actual.get(tool_name)
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError(f'actual {tool_name} version missing')
+        if pinned['cc65'][:9] not in text:
+            raise ValueError(f'actual {tool_name} version does not report the pinned cc65 build ID')
+    if not isinstance(actual.get('python'), str) or not actual['python']:
+        raise ValueError('actual python version missing')
+    return {
+        'git': git,
+        'manifest_link': {
+            'source_sha': manifest.get('source_sha'),
+            'source_tree': manifest.get('source_tree'),
+            'rom_sha256': manifest.get('rom_sha256'),
+            'commit_match': manifest.get('source_sha') == git['commit'],
+            'tree_match': manifest.get('source_tree') == git['tree'],
+        },
+        'rom': {
+            'trusted_sha256': trusted_sha256,
+            'supplied_sha256': supplied_sha256,
+            'supplied_is_trusted': supplied_sha256 == trusted_sha256,
+        },
+        'probe_sha256': probe_sha256,
+        'tools': {'pinned': pinned, 'actual': actual},
+        'run': {
+            'argv': list(argv),
+            'mode': mode,
+            'python': actual.get('python'),
+            'platform': actual.get('platform'),
+        },
+    }
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--rom", type=Path, default=None,
@@ -323,11 +464,19 @@ def main():
             cue.write_text('FILE "original.bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n')
             probe = api.compile_probe(folder)
             evidence["probe"] = str(probe)
-            try:
-                evidence["probe_sha256"] = hashlib.sha256(
-                    Path(probe).read_bytes()).hexdigest()
-            except OSError:
-                evidence["probe_sha256"] = None
+            # Fail-closed probe evidence (R1): an unreadable probe halts the
+            # run HERE, before provenance is recorded and before any core
+            # execution. read_probe_sha256 raises ValueError, which main
+            # maps to BLOCKED (exit 3) -- never a silent None.
+            evidence["probe_sha256"] = read_probe_sha256(probe)
+            # Unified provenance with evidence-to-commit linkage (fail-closed,
+            # explicit checks only). Re-hashes bank1/dispatcher inputs via the
+            # minimal multibank unit and binds manifest <-> git <-> ROM.
+            trusted_manifest = json.loads((build_dir / "manifest.json").read_text(encoding="utf-8"))
+            evidence["provenance"] = collect_run_provenance(
+                trusted_manifest, evidence["trusted_sha256"],
+                evidence["supplied_sha256"], evidence.get("probe_sha256"),
+                args.mode, sys.argv)
             for a, x in CASES:
                 _, obs, vsha = run_case(probe, base, folder, cue, reset,
                                         f"mb-{a:02x}-{x:02x}", a, x)
