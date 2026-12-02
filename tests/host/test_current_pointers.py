@@ -115,17 +115,45 @@ def extract_section(text, spec, name):
     return text[start:end]
 
 
+LABEL_RES = [
+    (re.compile(r"(?<![A-Z_])DEV(?![A-Z_])"), "dev"),
+    (re.compile(r"(?<![A-Z_])ABI(?![A-Z_])"), "abi"),
+    (re.compile(r"(?<![A-Z_])JSR(?![A-Z_])"), "jsr"),
+]
+
+
+def _claim_key(section, match_start, match_end):
+    """Axis of an N/81 claim: nearest DEV/ABI/JSR label in its clause.
+
+    Unlabeled claims default to DEV (fail-closed); ABI/JSR axes are validated
+    by test_public_docs_current.py, not here.
+    """
+    line, line_start = _line_of(section, match_start)
+    rel_start, rel_end = match_start - line_start, match_end - line_start
+    before = re.split(r"[,;]", line[:rel_start])[-1]
+    hits = [(m.start(), key) for rx, key in LABEL_RES for m in rx.finditer(before)]
+    if hits:
+        return max(hits)[1]
+    after = re.split(r"[,;]", line[rel_end:], maxsplit=1)[0]
+    hits = [(m.start(), key) for rx, key in LABEL_RES for m in rx.finditer(after)]
+    if hits:
+        return min(hits)[1]
+    return "dev"
+
+
 def validate_section(section, dev, stubs, total, sha, name="<section>"):
     """Validate every current-attributed claim inside one current section."""
     if not _sha_token_re(sha).search(section):
         raise ValueError(f"{name}: section is missing the canonical snapshot SHA")
-    # DEV counts: every non-zero N/81 claim on a current-attributed line must equal dev.
+    # DEV counts: every DEV-attributed N/81 claim on a current-attributed line
+    # must equal dev. ABI/JSR axes (e.g. legitimate 0/81) are skipped here and
+    # checked by test_public_docs_current.py; magnitude alone never decides.
     dev_tokens = []
     for match in DEV_RE.finditer(section):
         value, denom = int(match.group(1)), int(match.group(2))
         if denom != total:
             continue
-        if value == 0:
+        if _claim_key(section, match.start(), match.end()) != "dev":
             continue
         if not _is_current(section, match.start(), sha):
             continue
@@ -134,7 +162,9 @@ def validate_section(section, dev, stubs, total, sha, name="<section>"):
         raise ValueError(f"{name}: section is missing a DEV count")
     if any(value != dev for value in dev_tokens):
         raise ValueError(f"{name}: section DEV count does not match the ledger")
-    # Stub counts adjacent to a stub label on current-attributed lines.
+    # Stub counts: bare numbers adjacent to a stub label on current-attributed
+    # lines. Numbers inside N/81 ratios are not stub counts.
+    ratio_spans = [m.span() for m in DEV_RE.finditer(section)]
     stub_tokens = []
     for match in STUB_WORD_RE.finditer(section):
         window_start = max(0, match.start() - 20)
@@ -143,6 +173,8 @@ def validate_section(section, dev, stubs, total, sha, name="<section>"):
         candidates = []
         for number in NUM_RE.finditer(window):
             pos = window_start + number.start()
+            if any(rs <= pos < re_ for rs, re_ in ratio_spans):
+                continue
             if not _is_current(section, pos, sha):
                 continue
             candidates.append((abs((window_start + number.start()) - match.start()), int(number.group(1))))
@@ -250,6 +282,43 @@ class SectionValidationTests(unittest.TestCase):
         text = (_doc(CUR_HEADING, CUR_BODY)
                 + "## Historical (deadd00)\n\nAt deadd00 the ledger held 19/81 with 62 stubs.\n")
         self.assertTrue(validate_file("docs/architecture.md", text, 22, 59, 81, "233bd189"))
+
+    def test_appended_dev_zero_fails(self):
+        text = (_doc(CUR_HEADING, CUR_BODY + "\nCurrent DEV ledger: 0/81 implementations.")
+                + "## Next\n\nOther.\n")
+        with self.assertRaises(ValueError):
+            validate_file("docs/architecture.md", text, 22, 59, 81, "233bd189")
+
+    def test_replaced_dev_zero_fails(self):
+        text = _doc(CUR_HEADING,
+                    "Current DEV ledger: 0/81 implementations, 59 stubs, main 233bd189.")
+        with self.assertRaises(ValueError):
+            validate_file("docs/architecture.md", text, 22, 59, 81, "233bd189")
+
+    def test_legitimate_abi_zero_passes(self):
+        text = (_doc(CUR_HEADING, CUR_BODY + "\nReference ABI VERIFIED 0/81, main 233bd189.")
+                + "## Next\n\nOther.\n")
+        self.assertTrue(validate_file("docs/architecture.md", text, 22, 59, 81, "233bd189"))
+
+    def test_legitimate_jsr_zero_passes(self):
+        text = (_doc(CUR_HEADING, CUR_BODY + "\nReference JSR permitted 0/81, main 233bd189.")
+                + "## Next\n\nOther.\n")
+        self.assertTrue(validate_file("docs/architecture.md", text, 22, 59, 81, "233bd189"))
+
+    def test_mixed_dev_zero_with_legitimate_abi_jsr_fails(self):
+        text = (_doc(CUR_HEADING,
+                     CUR_BODY + "\nCurrent DEV ledger: 0/81 implementations.\n"
+                     "Reference ABI VERIFIED 0/81, reference JSR permitted 0/81, main 233bd189.")
+                + "## Next\n\nOther.\n")
+        with self.assertRaises(ValueError):
+            validate_file("docs/architecture.md", text, 22, 59, 81, "233bd189")
+
+    def test_consistent_synthetic_ledger_zero_passes(self):
+        text = (_doc("## Current status pointer (2026-12-01, main `bbbbbbb`)",
+                     "Current DEV ledger: 0/81 implementations, 81 stubs, main bbbbbbb.\n"
+                     "Reference ABI VERIFIED 0/81, reference JSR permitted 0/81, main bbbbbbb.")
+                + "## Next\n\nOther.\n")
+        self.assertTrue(validate_file("docs/architecture.md", text, 0, 81, 81, "bbbbbbb"))
 
     def test_consistent_synthetic_ledger_update_passes(self):
         text = (_doc("## Current status pointer (2026-12-01, main `aaaaaaa`)",
