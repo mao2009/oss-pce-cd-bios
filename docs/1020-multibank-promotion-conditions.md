@@ -83,18 +83,41 @@ permitted 0/81, `DEV_CALLABLE 0`).
 ## Promotion gate (`tools/multibank_promotion_gate.py`)
 
 `assess_promotion(manifest, map_dict, evidence=None)` returns
-`{"ready", "blockers", "abi_release_guarded": True}`. Ready requires ALL of:
+`{"ready", "blockers", "abi_release_guarded": True, "readiness"}`.
+`readiness` is `MATERIALS_COMPLETE` when ready, else `BLOCKED` -- never
+`VERIFIED`, never a release claim. Ready requires ALL of:
 
 1. Canonical git evidence (clean tree, 40-hex commit/tree linkage).
 2. Mode consistency (`mode == run_conditions.mode == run mode`).
 3. Provenance shape (pinned toolchain, per-bank SHAs, required inputs, no variant).
-4. Multi-API map completeness + every mapped slot in `overridden_slots`.
+4. Multi-API map completeness + every mapped slot in `overridden_slots`,
+   plus caller-map equality: the caller-passed `map_dict` must equal the
+   canonical `spec/multibank_map.json` bound by `verify_multibank_manifest`
+   (substitution with another well-formed map is refused).
 5. `verify_multibank_manifest` passes on disk (structural verification bound).
-6. Execution evidence supplied: `evidence.provenance.manifest_link`
-   `commit_match`/`tree_match` true, non-empty real-core `cases`, no `failures`.
+6. Execution evidence bound to real SHAs (never self-reported flags alone):
+   `manifest.source_sha`/`source_tree`/`rom_sha256`/`bank0_sha256`/
+   `bank1_sha256` must equal `provenance.git commit`/`tree`,
+   `provenance.manifest_link` SHAs, `provenance.rom trusted/supplied` SHAs
+   (with `supplied_is_trusted is True`), `evidence.bank_shas`, and
+   `evidence.trusted_sha256`/`supplied_sha256` when present. Hollow evidence
+   such as `{"provenance": {"manifest_link": {"commit_match": true,
+   "tree_match": true}}, "cases": [{}]}` is refused: the flags must be
+   true AND the recomputed SHA equalities must hold; `cases` must cover the
+   full required real-core set with per-case observed results matching the
+   `A*X` product (`A`/`X`/`Y`/`SP` echo, `$A5` sentinel, `P` mask,
+   64-hex `variant_sha256`); `failures` must be an explicit empty list
+   (missing failure info is NOT ok); `probe_sha256` (top-level and
+   provenance) is mandatory 64-hex and must agree; `mode` must match on
+   manifest / `run_conditions` / provenance `run` / top-level; both sides
+   must report a clean tree; pinned `cc65_revision` plus actual `ca65`/`ld65`
+   strings reporting the pinned build ID and `python`/`platform` matching
+   `run_conditions` are re-verified. Rule implementations delegate to the
+   canonical verifiers (`verify_multibank_manifest` / `verify_multibank_map`)
+   so this gate cannot diverge from the build/harness placement checks.
 7. ABI/release guard intact (`abi UNVERIFIED`, `release_eligible false`,
    map profile not `dev`).
 
 An empty blocker list means MATERIALS_COMPLETE at most -- never ALLOWED,
-never a promotion. Promotion itself is a separate PR with owner approval
-when evidence exists.
+never VERIFIED, never a promotion. Promotion itself is a separate PR with
+owner approval when evidence exists.

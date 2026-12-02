@@ -34,7 +34,7 @@ from build_multibank_experimental import (  # noqa: E402
     verify_multibank_map,
 )
 from build_rom import overrides  # noqa: E402
-from environment import requires_cc65  # noqa: E402
+from environment import DEPENDENCIES, requires_cc65  # noqa: E402
 
 
 def _trusted_manifest(output_dir: Path) -> dict:
@@ -303,12 +303,115 @@ class HarnessLinkageLaneHTests(unittest.TestCase):
                 verify_bank_shas(bytes(swapped), trusted, manifest)
 
 
+def _synthetic_manifest() -> dict:
+    """Self-consistent manifest that passes verify_multibank_manifest without cc65."""
+    ov = {k: v for k, v in overrides().items() if k != 0x3F}
+    tracked = multibank_inputs(ov, frozenset())
+    return {
+        "profile": PROFILE_ID,
+        "mode": "debug",
+        "status": "development-diagnostic-not-compatible-bios",
+        "release_eligible": False,
+        "abi": "UNVERIFIED",
+        "cc65_revision": DEPENDENCIES["cc65"]["revision"],
+        "variant_sources_sha256": None,
+        "rom_sha256": "ab" * 32,
+        "bank0_sha256": "cd" * 32,
+        "bank1_sha256": "ef" * 32,
+        "source_root_is_git_repo": True,
+        "source_sha": "11" * 20,
+        "source_tree": "22" * 20,
+        "working_tree_dirty": False,
+        "tool_versions": {
+            "ca65": f"ca65 V2.19 fake {DEPENDENCIES['cc65']['revision'][:9]}",
+            "ld65": f"ld65 V2.19 fake {DEPENDENCIES['cc65']['revision'][:9]}",
+        },
+        "run_conditions": {
+            "mode": "debug",
+            "profile": PROFILE_ID,
+            "python": sys.version.split()[0],
+            "platform": sys.platform,
+        },
+        "multibank_inputs_sha256": {
+            k: hashlib.sha256(Path(p).read_bytes()).hexdigest()
+            for k, p in sorted(tracked.items())
+        },
+        "overridden_slots": sorted(set(ov) | {0x3F}),
+    }
+
+
+def _expected_case(a: int, x: int, y: int, sp: int) -> dict:
+    lo = (a * x) & 0xFF
+    hi = (a * x >> 8) & 0xFF
+    exp_p = 0x04 | 0x08 | 0x01 | (0x80 if a & 0x80 else 0) | (0x02 if a == 0 else 0)
+    return {
+        "a": a, "x": x, "y": y, "sp": sp,
+        "expected": {"a": lo, "x": hi},
+        "observed": {"a": lo, "x": hi, "y": y, "sp": sp,
+                       "s20fe": 0xA5, "p": exp_p},
+        "variant_sha256": "34" * 32,
+    }
+
+
+def _synthetic_evidence(manifest: dict, probe_sha: str = "12" * 32) -> dict:
+    import sys as _sys2
+    sys.path.insert(0, str(ROOT / "tools"))
+    from multibank_promotion_gate import REQUIRED_EVIDENCE_CASES
+    cases = [_expected_case(a, x, y, sp)
+             for (a, x, y, sp) in sorted(REQUIRED_EVIDENCE_CASES)]
+    prov = {
+        "git": {"commit": manifest["source_sha"],
+                 "tree": manifest["source_tree"], "clean": True},
+        "manifest_link": {
+            "source_sha": manifest["source_sha"],
+            "source_tree": manifest["source_tree"],
+            "rom_sha256": manifest["rom_sha256"],
+            "bank0_sha256": manifest["bank0_sha256"],
+            "bank1_sha256": manifest["bank1_sha256"],
+            "commit_match": True, "tree_match": True,
+        },
+        "rom": {"trusted_sha256": manifest["rom_sha256"],
+                 "supplied_sha256": manifest["rom_sha256"],
+                 "supplied_is_trusted": True},
+        "probe_sha256": probe_sha,
+        "tools": {
+            "pinned": {"cc65": manifest["cc65_revision"]},
+            "actual": {"ca65": manifest["tool_versions"]["ca65"],
+                        "ld65": manifest["tool_versions"]["ld65"],
+                        "python": manifest["run_conditions"]["python"],
+                        "platform": manifest["run_conditions"]["platform"]},
+        },
+        "run": {"mode": manifest["mode"],
+                 "python": manifest["run_conditions"]["python"],
+                 "platform": manifest["run_conditions"]["platform"],
+                 "argv": ["prog"]},
+    }
+    return {
+        "provenance": prov,
+        "cases": cases,
+        "failures": [],
+        "bank_shas": {"bank0_sha256": manifest["bank0_sha256"],
+                       "bank1_sha256": manifest["bank1_sha256"]},
+        "probe_sha256": probe_sha,
+        "trusted_sha256": manifest["rom_sha256"],
+        "supplied_sha256": manifest["rom_sha256"],
+        "mode": manifest["mode"],
+    }
+
+
+def _canonical_map() -> dict:
+    return json.loads((ROOT / "spec" / "multibank_map.json").read_text(encoding="utf-8"))
+
+
 class PromotionGateTests(unittest.TestCase):
     @requires_cc65
     def test_promotion_needs_evidence_and_never_clears_abi(self):
         import sys as _sys
         _sys.path.insert(0, str(ROOT / "tools"))
+        _sys.path.insert(0, str(ROOT / "tests" / "integration"))
+        from unittest import mock as _mock
         from multibank_promotion_gate import assess_promotion
+        from geargrafx_multibank_3f import collect_run_provenance, git_state
         with tempfile.TemporaryDirectory() as td:
             raw = _trusted_manifest(Path(td) / "mb")
             manifest = _clean_for_positive(raw)
@@ -317,16 +420,42 @@ class PromotionGateTests(unittest.TestCase):
             verdict = assess_promotion(manifest, map_dict, None)
             self.assertFalse(verdict["ready"])
             self.assertTrue(verdict["abi_release_guarded"])
+            self.assertEqual(verdict["readiness"], "BLOCKED")
             self.assertTrue(any("execution evidence" in b for b in verdict["blockers"]))
-            # Well-formed bound evidence: materials complete.
+            # Fully bound evidence: real provenance + full required cases.
+            git = git_state()
+            clean_git = {"commit": git["commit"],
+                         "tree": manifest["source_tree"], "clean": True}
+            with _mock.patch("geargrafx_multibank_3f.git_state", return_value=clean_git):
+                probe = "ab" * 32
+                prov = collect_run_provenance(
+                    manifest, manifest["rom_sha256"], manifest["rom_sha256"],
+                    probe, manifest["mode"], ["prog"])
+            from multibank_promotion_gate import REQUIRED_EVIDENCE_CASES
+            cases = [_expected_case(a, x, y, sp)
+                     for (a, x, y, sp) in sorted(REQUIRED_EVIDENCE_CASES)]
             evidence = {
-                "provenance": {"manifest_link": {"commit_match": True, "tree_match": True}},
-                "cases": [{"a": 0}],
+                "provenance": prov,
+                "cases": cases,
                 "failures": [],
+                "bank_shas": {"bank0_sha256": manifest["bank0_sha256"],
+                               "bank1_sha256": manifest["bank1_sha256"]},
+                "probe_sha256": probe,
+                "trusted_sha256": manifest["rom_sha256"],
+                "supplied_sha256": manifest["rom_sha256"],
+                "mode": manifest["mode"],
             }
             verdict = assess_promotion(manifest, map_dict, evidence)
             self.assertTrue(verdict["ready"], msg=verdict["blockers"])
             self.assertTrue(verdict["abi_release_guarded"])
+            self.assertEqual(verdict["readiness"], "MATERIALS_COMPLETE")
+            # Hollow evidence from W4-05 must stay blocked even with a good manifest.
+            hollow = {
+                "provenance": {"manifest_link": {"commit_match": True, "tree_match": True}},
+                "cases": [{}],
+            }
+            hollow_verdict = assess_promotion(manifest, map_dict, hollow)
+            self.assertFalse(hollow_verdict["ready"])
             # Genuine gates can never be cleared here.
             bad = copy.deepcopy(manifest)
             bad["release_eligible"] = True
@@ -340,6 +469,199 @@ class PromotionGateTests(unittest.TestCase):
             bad = copy.deepcopy(manifest)
             bad["run_conditions"]["mode"] = "release" if manifest["mode"] == "debug" else "debug"
             self.assertFalse(assess_promotion(bad, map_dict, evidence)["ready"])
+
+    def test_synthetic_positive_is_materials_complete_only(self):
+        sys.path.insert(0, str(ROOT / "tools"))
+        from multibank_promotion_gate import assess_promotion
+        manifest = _synthetic_manifest()
+        self.assertEqual(verify_multibank_manifest(manifest), manifest)
+        evidence = _synthetic_evidence(manifest)
+        verdict = assess_promotion(manifest, _canonical_map(), evidence)
+        self.assertTrue(verdict["ready"], msg=verdict["blockers"])
+        self.assertTrue(verdict["abi_release_guarded"])
+        self.assertEqual(verdict["readiness"], "MATERIALS_COMPLETE")
+        self.assertNotEqual(verdict["readiness"], "VERIFIED")
+
+    def test_hollow_evidence_refused(self):
+        sys.path.insert(0, str(ROOT / "tools"))
+        from multibank_promotion_gate import assess_promotion
+        manifest = _synthetic_manifest()
+        hollow = {
+            "provenance": {"manifest_link": {"commit_match": True, "tree_match": True}},
+            "cases": [{}],
+        }
+        verdict = assess_promotion(manifest, _canonical_map(), hollow)
+        self.assertFalse(verdict["ready"])
+        self.assertEqual(verdict["readiness"], "BLOCKED")
+        joined = "\n".join(verdict["blockers"])
+        self.assertIn("failures info missing", joined)
+        self.assertIn("missing required case", joined)
+        self.assertIn("recomputed", joined)
+
+    def test_empty_cases_refused(self):
+        sys.path.insert(0, str(ROOT / "tools"))
+        from multibank_promotion_gate import assess_promotion
+        manifest = _synthetic_manifest()
+        evidence = _synthetic_evidence(manifest)
+        evidence["cases"] = []
+        self.assertFalse(assess_promotion(manifest, _canonical_map(), evidence)["ready"])
+
+    def test_missing_required_case_refused(self):
+        sys.path.insert(0, str(ROOT / "tools"))
+        from multibank_promotion_gate import assess_promotion
+        manifest = _synthetic_manifest()
+        evidence = _synthetic_evidence(manifest)
+        evidence["cases"] = evidence["cases"][:-1]
+        verdict = assess_promotion(manifest, _canonical_map(), evidence)
+        self.assertFalse(verdict["ready"])
+        self.assertTrue(any("missing required case" in b for b in verdict["blockers"]))
+
+    def test_stale_commit_tree_refused(self):
+        sys.path.insert(0, str(ROOT / "tools"))
+        from multibank_promotion_gate import assess_promotion
+        manifest = _synthetic_manifest()
+        evidence = _synthetic_evidence(manifest)
+        evidence["provenance"]["git"]["commit"] = "99" * 20
+        self.assertFalse(assess_promotion(manifest, _canonical_map(), evidence)["ready"])
+        evidence = _synthetic_evidence(manifest)
+        evidence["provenance"]["git"]["tree"] = "99" * 20
+        verdict = assess_promotion(manifest, _canonical_map(), evidence)
+        self.assertFalse(verdict["ready"])
+        self.assertTrue(any("tree SHA mismatch" in b for b in verdict["blockers"]))
+
+    def test_rom_hash_mismatch_refused(self):
+        sys.path.insert(0, str(ROOT / "tools"))
+        from multibank_promotion_gate import assess_promotion
+        manifest = _synthetic_manifest()
+        evidence = _synthetic_evidence(manifest)
+        evidence["provenance"]["rom"]["trusted_sha256"] = "99" * 32
+        verdict = assess_promotion(manifest, _canonical_map(), evidence)
+        self.assertFalse(verdict["ready"])
+        self.assertTrue(any("ROM SHA-256 mismatch" in b for b in verdict["blockers"]))
+
+    def test_mode_mismatch_refused(self):
+        sys.path.insert(0, str(ROOT / "tools"))
+        from multibank_promotion_gate import assess_promotion
+        manifest = _synthetic_manifest()
+        evidence = _synthetic_evidence(manifest)
+        evidence["provenance"]["run"]["mode"] = "release"
+        self.assertFalse(assess_promotion(manifest, _canonical_map(), evidence)["ready"])
+        evidence = _synthetic_evidence(manifest)
+        evidence["mode"] = "release"
+        verdict = assess_promotion(manifest, _canonical_map(), evidence)
+        self.assertFalse(verdict["ready"])
+        self.assertTrue(any("mode mismatch" in b for b in verdict["blockers"]))
+
+    def test_toolchain_mismatch_refused(self):
+        sys.path.insert(0, str(ROOT / "tools"))
+        from multibank_promotion_gate import assess_promotion
+        manifest = _synthetic_manifest()
+        evidence = _synthetic_evidence(manifest)
+        evidence["provenance"]["tools"]["actual"]["ca65"] = "ca65 BOGUS"
+        verdict = assess_promotion(manifest, _canonical_map(), evidence)
+        self.assertFalse(verdict["ready"])
+        self.assertTrue(any("pinned cc65" in b for b in verdict["blockers"]))
+
+    def test_missing_failure_info_refused(self):
+        sys.path.insert(0, str(ROOT / "tools"))
+        from multibank_promotion_gate import assess_promotion
+        manifest = _synthetic_manifest()
+        evidence = _synthetic_evidence(manifest)
+        del evidence["failures"]
+        verdict = assess_promotion(manifest, _canonical_map(), evidence)
+        self.assertFalse(verdict["ready"])
+        self.assertTrue(any("failures info missing" in b for b in verdict["blockers"]))
+        evidence = _synthetic_evidence(manifest)
+        evidence["failures"] = ["boom"]
+        self.assertFalse(assess_promotion(manifest, _canonical_map(), evidence)["ready"])
+
+    def test_canonical_map_substitution_refused(self):
+        sys.path.insert(0, str(ROOT / "tools"))
+        from multibank_promotion_gate import assess_promotion
+        manifest = _synthetic_manifest()
+        evidence = _synthetic_evidence(manifest)
+        substituted = copy.deepcopy(_canonical_map())
+        substituted["slots"]["00"] = {"bank": 0, "dispatcher": "bank0",
+                                         "body": "bank0", "entry": "0xE000"}
+        verdict = assess_promotion(manifest, substituted, evidence)
+        self.assertFalse(verdict["ready"])
+        self.assertTrue(any("canonical manifest-bound map" in b for b in verdict["blockers"]))
+
+    def test_wrong_observed_result_refused(self):
+        sys.path.insert(0, str(ROOT / "tools"))
+        from multibank_promotion_gate import assess_promotion
+        manifest = _synthetic_manifest()
+        evidence = _synthetic_evidence(manifest)
+        evidence["cases"][0]["observed"]["a"] ^= 0xFF
+        verdict = assess_promotion(manifest, _canonical_map(), evidence)
+        self.assertFalse(verdict["ready"])
+
+    def test_per_bank_probe_mismatch_refused(self):
+        sys.path.insert(0, str(ROOT / "tools"))
+        from multibank_promotion_gate import assess_promotion
+        manifest = _synthetic_manifest()
+        evidence = _synthetic_evidence(manifest)
+        evidence["bank_shas"]["bank0_sha256"] = "99" * 32
+        self.assertFalse(assess_promotion(manifest, _canonical_map(), evidence)["ready"])
+        evidence = _synthetic_evidence(manifest)
+        evidence["probe_sha256"] = "99" * 32
+        verdict = assess_promotion(manifest, _canonical_map(), evidence)
+        self.assertFalse(verdict["ready"])
+        self.assertTrue(any("probe SHA-256 mismatch" in b for b in verdict["blockers"]))
+
+    def test_required_cases_match_harness(self):
+        sys.path.insert(0, str(ROOT / "tools"))
+        sys.path.insert(0, str(ROOT / "tests" / "integration"))
+        from multibank_promotion_gate import REQUIRED_EVIDENCE_CASES
+        import geargrafx_multibank_3f as harness
+        expected = {(a, x, harness.Y_PRESET, 0xFF) for (a, x) in harness.CASES}
+        expected |= {(0x12, 0x34, 0x00, 0xFF),
+                     (0x25, 0x5B, harness.Y_PRESET, 0x0D),
+                     (0x25, 0x5B, harness.Y_PRESET, 0x80)}
+        self.assertEqual(set(REQUIRED_EVIDENCE_CASES), expected)
+
+    def test_promotion_gate_survives_python_O(self):
+        payload_dir = tempfile.mkdtemp()
+        try:
+            manifest = _synthetic_manifest()
+            good = _synthetic_evidence(manifest)
+            hollow = {
+                "provenance": {"manifest_link": {"commit_match": True, "tree_match": True}},
+                "cases": [{}],
+            }
+            payload = Path(payload_dir) / "promotion_gate.json"
+            payload.write_text(json.dumps({"manifest": manifest, "good": good,
+                                           "hollow": hollow,
+                                           "map": _canonical_map()}), encoding="utf-8")
+            probe = Path(payload_dir) / "probe_promotion_O.py"
+            probe.write_text(
+                "import json, sys; sys.path.insert(0, 'tools')\n"
+                "from multibank_promotion_gate import assess_promotion\n"
+                "import pathlib\n"
+                f"pair = json.loads(pathlib.Path({str(payload)!r}).read_text())\n"
+                "good_verdict = assess_promotion(pair['manifest'], pair['map'], pair['good'])\n"
+                "if not good_verdict['ready']:\n"
+                "    raise SystemExit(f'good evidence refused under -O: {good_verdict[\"blockers\"]}')\n"
+                "hollow_verdict = assess_promotion(pair['manifest'], pair['map'], pair['hollow'])\n"
+                "if hollow_verdict['ready']:\n"
+                "    raise SystemExit('hollow evidence accepted under -O')\n",
+                encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, "-O", str(probe)],
+                cwd=str(ROOT), capture_output=True, text=True, timeout=120)
+            self.assertEqual(result.returncode, 0, msg=result.stderr[-2000:])
+        finally:
+            import shutil
+            shutil.rmtree(payload_dir, ignore_errors=True)
+
+    def test_no_assert_in_promotion_gate(self):
+        text = (ROOT / "tools" / "multibank_promotion_gate.py").read_text(encoding="utf-8")
+        self.assertIn("def assess_promotion(", text)
+        self.assertIn("def _check_cases(", text)
+        for line in text.splitlines():
+            code = line.split("#", 1)[0].strip()
+            if code.startswith("assert "):
+                self.fail(f"promotion gate must not use assert: {line!r}")
 
     def test_promotion_doc_pins_no_promotion(self):
         text = (ROOT / "docs" / "1020-multibank-promotion-conditions.md").read_text()
