@@ -46,14 +46,20 @@ No `./rom/` access. No reference BIOS. No retail media.
 
 ## Validity vs HEAD
 
-`evidence.json` was generated on PR_HEAD `1eabbeb8` (tree `246117e6...`).
-The commit adding this folder touches **docs/evidence + one doc pointer
-paragraph only** (no `src/`, `tools/`, or test-code change), so the trusted
-ROM bytes and all variant bytes are unaffected (test/doc-only delta
-equivalence). Main advances after the PR merge-base (`fda163c0` →
-`682ac8cb`: #1042/#1045/#1046/#1047) are docs/tests/tools-provenance only;
-`git diff fda163c0..682ac8cb -- src/` is empty, so ROM behavior is
-unaffected. A post-sync re-run is still expected before integration.
+`evidence.json` was regenerated on PR HEAD `a876eea7` (tree `3678e11a...`,
+merge of `origin/main` `e679530c` into `agent/mb-t1irq-C-20261202`) by
+`tests/integration/geargrafx_multibank_t1irq.py --all`. Result: **GREEN 7 /
+RED 6**, `failures=[]`, trusted ROM SHA-256 `f9b1c96b...` (unchanged from the
+prior binding). The commit updating this folder is **docs/evidence only**
+(no `src/`, `tools/`, or test-code change), so the bound code/run HEAD remains
+`a876eea7`; keep the docs-only evidence-commit distinction clear.
+
+`git diff e679530c..a876eea7 -- src/ tools/build_multibank_experimental.py`
+is empty (tests-only delta relative to `origin/main` at binding). Source
+hashes for host gate/build script/dispatcher changed relative to the prior
+evidence commit because of merged PR work, but the rerun on this HEAD
+produced identical GREEN/RED observations and identical trusted/variant
+SHA-256 values.
 
 ## Independent review
 
