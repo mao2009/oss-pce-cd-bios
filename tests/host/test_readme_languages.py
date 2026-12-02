@@ -58,13 +58,15 @@ class ReadmeLanguageTests(unittest.TestCase):
                 self.assertIn("</svg>", data)
 
     def test_badges_are_shared(self):
+        slots = self.ledger["slots"]
+        dev = sum(bool(x["implementation"]) for x in slots)
         for badge in (
             "actions/workflows/ci.yml/badge.svg",
             "actions/workflows/core-harness.yml/badge.svg",
             "actions/workflows/api-source.yml/badge.svg",
             "license-MIT",
             "status-EXPERIMENTAL",
-            "19%2F81",
+            f"DEV%20routines-{dev}%2F{len(slots)}-",
             "verified%20ABI-0%2F81",
             "release-BLOCKED",
             "G5__OBSERVED-false",
@@ -86,6 +88,18 @@ class ReadmeLanguageTests(unittest.TestCase):
             self.assertIn("G5_OBSERVED=false", body)
             self.assertIn("fa694281", body)
             self.assertIn("f90c16b", body)
+
+    def test_summary_tables_and_overview_follow_ledger(self):
+        slots = self.ledger["slots"]
+        dev = sum(bool(x["implementation"]) for x in slots)
+        total = len(slots)
+        stubs = total - dev
+        self.assertIn(f"**{dev} of {total}** project-defined DEV routines; **{stubs}** nonreturning stubs", self.en)
+        self.assertIn(f"開発用ルーチン **{dev} / {total}**、残り **{stubs}スタブ**", self.jp)
+        overview = (ROOT / "assets/readme/overview.svg").read_text(encoding="utf-8")
+        self.assertIn(f">{dev} / {total}<", overview)
+        self.assertIn(f">{stubs} nonreturning stubs<", overview)
+        self.assertIn(f"{dev} development routines", overview)
 
     def test_g5_scope_and_evidence_links_match(self):
         for body in (self.en, self.jp):
