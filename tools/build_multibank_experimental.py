@@ -772,6 +772,15 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
                                  f'{mnemonic.upper()} ${target:04X} outside bank0 body '
                                  '(bad cross-bank call)')
         prev = (mnemonic, operand)
+    # Terminal span must be RTS; a terminal JSR/body call or any other
+    # non-RTS span would fall off after the body returns (F1-RESIDUAL).
+    last_addr, last_size = last_span
+    last_raw = bytes(bank0[last_addr - FIRST_ENTRY:last_addr - FIRST_ENTRY + last_size])
+    _, last_mnemonic, _ = decode(last_raw, last_addr, deadline=deadline)
+    if last_mnemonic != 'rts':
+        raise ValueError(f'slot ${slot:02X} dispatcher ${last_addr:04X} '
+                         f'terminal span must be RTS, got {last_mnemonic.upper()} '
+                         '(straight-line ordering proof)')
     if jsr_body != 1:
         raise ValueError(f'slot ${slot:02X} dispatcher must contain exactly one '
                          f'JSR ${body_start:04X}, found {jsr_body} (mismatched body)')

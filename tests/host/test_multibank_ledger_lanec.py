@@ -811,6 +811,68 @@ class TestVerifierRed(unittest.TestCase):
             "straight-line" in msg or "non-terminal" in msg or "RTS" in msg.upper(),
             msg)
 
+    @requires_cc65
+    def test_red_f1_residual_terminal_jsr_body_no_epilogue(self):
+        # F1-RESIDUAL: terminal JSR $C000 with no epilogue/RTS - the body JSR
+        # is the last dispatcher span, so execution falls off after body return.
+        # Must be rejected fail-closed even though tam_switches>=1 and jsr_body==1.
+        asm = (
+            '.setcpu "huc6280"\n'
+            '.segment "OVERRIDES"\n'
+            '.export api_slot_3F\n'
+            'api_slot_3F:\n'
+            '    php\n'
+            '    sei\n'
+            '    pha\n'
+            '    phx\n'
+            '    tma6\n'
+            '    pha\n'
+            '    lda #$01\n'
+            '    tam6\n'
+            '    tsx\n'
+            '    lda $2103,x\n'
+            '    pha\n'
+            '    lda $2102,x\n'
+            '    tax\n'
+            '    pla\n'
+            '    jsr $C000\n'
+        )
+        with self.assertRaises(ValueError) as ctx:
+            self._variant_dispatcher(asm)
+        msg = str(ctx.exception)
+        self.assertTrue(
+            "terminal span must be RTS" in msg or "straight-line" in msg
+            or "JSR" in msg.upper(),
+            msg)
+
+    @requires_cc65
+    def test_red_f1_residual_terminal_nop_missing_rts(self):
+        # F1-RESIDUAL: terminal nop after body JSR+epilogue where the final RTS
+        # is missing - execution falls off after the nop. Rejected fail-closed.
+        asm = self._dispatcher_asm(
+            '    lda #$01\n'
+            '    tam6\n'
+            '    tsx\n'
+            '    lda $2103,x\n'
+            '    pha\n'
+            '    lda $2102,x\n'
+            '    tax\n'
+            '    pla\n'
+            '    jsr $C000\n'
+        )
+        # Replace the final epilogue RTS with a NOP so the terminal span is
+        # non-RTS while tam_switches>=1 and jsr_body==1 still hold.
+        tail_rts = '    plp\n    rts\n'
+        self.assertIn(tail_rts, asm)
+        asm = asm.replace(tail_rts, '    plp\n    nop\n', 1)
+        with self.assertRaises(ValueError) as ctx:
+            self._variant_dispatcher(asm)
+        msg = str(ctx.exception)
+        self.assertTrue(
+            "terminal span must be RTS" in msg or "straight-line" in msg
+            or "NOP" in msg.upper(),
+            msg)
+
 
 if __name__ == "__main__":
     unittest.main()
