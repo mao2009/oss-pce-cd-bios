@@ -6,6 +6,7 @@ injection. Synthetic fixtures only; no commercial inputs, no ./rom access.
 import concurrent.futures as cf
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,9 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 import ci_staging_execute as exe
+
+
+_REAL_POPEN = subprocess.Popen
 
 
 def _plan(commands):
@@ -443,36 +447,94 @@ class R32CommunicateExceptionTests(unittest.TestCase):
 
 
 class R32RealGroupReapTests(unittest.TestCase):
-    def test_real_sleep_group_killed_and_reaped(self):
+    """Product-side kill/reap proof for a parent+descendant group (R4-2).
+
+    The fixture parent spawns a same-group descendant; every recovery
+    assertion runs BEFORE the test fallback cleanup (the finally block
+    only runs after assertions, and a flag proves it had not run yet).
+    A negative control disables the product group-kill and shows the
+    same assertions go RED even though the fallback cleanup still runs.
+    """
+    FIXTURE = ["python3", "-c",
+               "import subprocess; "
+               "p = subprocess.Popen(['sleep', '60']); "
+               "print(p.pid, flush=True); "
+               "p.wait()"]
+
+    class _BoomAfterSpawn:
+        def __init__(self, real):
+            self._real = real
+            self.pid = real.pid
+            self.returncode = None
+
+        def communicate(self, timeout=None):
+            raise RuntimeError("real-comm-boom")
+
+        def poll(self):
+            return self._real.poll()
+
+        def kill(self):
+            return self._real.kill()
+
+        def wait(self, timeout=None):
+            return self._real.wait(timeout=timeout)
+
+    @staticmethod
+    def _desc_state(pid):
+        """/proc state letter, or None when fully reaped."""
+        try:
+            with open(f"/proc/{pid}/stat", encoding="utf-8") as fh:
+                data = fh.read()
+        except OSError:
+            return None
+        tail = data.rsplit(")", 1)[-1].strip()
+        return tail.split()[0] if tail else None
+
+    def _spawn_group(self, made):
+        real = _REAL_POPEN(self.FIXTURE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True,
+                          start_new_session=True)
+        made.append(real)
+        desc = int(real.stdout.readline().strip())
+        pgid = os.getpgid(real.pid)
+        # Pre-check: descendant provably in the same process group.
+        self.assertEqual(os.getpgid(desc), pgid)
+        os.kill(desc, 0)
+        return real, self._BoomAfterSpawn(real), desc, pgid
+
+    def _assert_product_recovery(self, real_killpg, proc, desc, pgid,
+                                 code, rec):
+        """All product-side recovery evidence, callable for +/- control."""
+        self.assertNotEqual(code, 0)
+        self.assertIsNone(rec["exit_code"])
+        self.assertIn("real-comm-boom", rec["note"])
+        self.assertIsNotNone(rec["started_at"])
+        # Parent reaped by the product worker (not by test fallback).
+        self.assertIsNotNone(proc.poll())
+        # Whole process group gone.
+        with self.assertRaises(OSError):
+            real_killpg(pgid, 0)
+        # Descendant no longer executing: gone, or zombie awaiting
+        # reparent reap (never R/S/D/T running states).
+        try:
+            os.kill(desc, 0)
+            state = self._desc_state(desc)
+        except OSError:
+            state = None
+        self.assertIn(state, (None, "Z"),
+                      f"descendant still executing: state={state!r}")
+
+    def _run_case(self, kill_patch, real_killpg=None):
         plan = _plan([{"make": "build"}])
-        real_popen = subprocess.Popen
-
-        class _BoomAfterSpawn:
-            def __init__(self, real):
-                self._real = real
-                self.pid = real.pid
-                self.returncode = None
-
-            def communicate(self, timeout=None):
-                raise RuntimeError("real-comm-boom")
-
-            def poll(self):
-                return self._real.poll()
-
-            def kill(self):
-                return self._real.kill()
-
-            def wait(self, timeout=None):
-                return self._real.wait(timeout=timeout)
-
+        if real_killpg is None:
+            real_killpg = os.killpg
         made = []
+        fallback_ran = []
 
         def fake_popen(argv, **kwargs):
-            real = real_popen(["sleep", "15"], stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, text=True,
-                              start_new_session=True)
-            made.append(real)
-            return _BoomAfterSpawn(real)
+            real, wrapped, desc, pgid = self._spawn_group(made)
+            made.append((desc, pgid))
+            return wrapped
 
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "plan.json"
@@ -483,10 +545,31 @@ class R32RealGroupReapTests(unittest.TestCase):
                                          return_value=[[0]]):
                     with mock.patch("subprocess.Popen",
                                      side_effect=fake_popen):
-                        code = exe.execute(str(p), str(r),
-                                           require_cc65=False, jobs=2)
+                        if kill_patch is None:
+                            code = exe.execute(str(p), str(r),
+                                               require_cc65=False, jobs=2)
+                        else:
+                            with kill_patch:
+                                code = exe.execute(str(p), str(r),
+                                                   require_cc65=False,
+                                                   jobs=2)
+                d = json.loads(r.read_text())
+                rec = d["commands"][0]
+                proc = made[0]
+                desc, pgid = made[1]
+                # Product recovery assertions BEFORE fallback cleanup.
+                self.assertEqual(fallback_ran, [])
+                self._assert_product_recovery(real_killpg, proc, desc,
+                                              pgid, code, rec)
             finally:
                 for pr in made:
+                    if isinstance(pr, tuple):
+                        desc_pid = pr[0]
+                        try:
+                            os.kill(desc_pid, signal.SIGKILL)
+                        except Exception:
+                            pass
+                        continue
                     try:
                         pr.kill()
                     except Exception:
@@ -495,24 +578,31 @@ class R32RealGroupReapTests(unittest.TestCase):
                         pr.wait(timeout=5)
                     except Exception:
                         pass
-            self.assertNotEqual(code, 0)
-            d = json.loads(r.read_text())
-            self.assertIsNone(d["commands"][0]["exit_code"])
-            self.assertIsNotNone(d["commands"][0]["started_at"])
-            proc = made[0]
-            # Reaped by the worker: group gone before test cleanup.
-            try:
-                os.killpg(proc.pid, 0)
-                alive = True
-            except OSError:
-                alive = False
-            self.assertFalse(alive)
-            try:
-                proc.wait(timeout=5)
-            except Exception:
-                pass
-            self.assertIsNotNone(proc.poll())
+                fallback_ran.append(True)
+                # Orphan scan: nothing of ours survives the test.
+                for pr in made:
+                    if isinstance(pr, tuple):
+                        continue
+                    try:
+                        pr.wait(timeout=5)
+                    except Exception:
+                        pass
+                    self.assertIsNotNone(pr.poll())
+            return code
 
+    def test_real_group_killed_and_reaped_before_fallback(self):
+        self._run_case(None)
+
+    def test_negative_control_kill_disabled_goes_red(self):
+        """With the product group-kill disabled, recovery assertions
+        must fail even though the test fallback cleanup still runs."""
+        # Capture the real killpg BEFORE patching: observations must
+        # use it, or the mock would satisfy the group-gone check itself.
+        real = os.killpg
+        with self.assertRaises(AssertionError):
+            self._run_case(mock.patch(
+                "os.killpg", side_effect=OSError("control-no-kill")),
+                real_killpg=real)
 
 if __name__ == "__main__":
     unittest.main()

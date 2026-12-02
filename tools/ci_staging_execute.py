@@ -314,6 +314,13 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1):
         except Exception as error:  # noqa: BLE001
             # F-001: post-spawn cleanup escape must not orphan the child
             # group and must not rewrite an admitted stamp to None.
+            # R4-1: publish at recognition (before the possibly blocking
+            # cleanup below) so no new admission happens while this
+            # worker's cleanup is still in flight.
+            try:
+                _publish_stop()
+            except Exception:
+                pass
             proc = proc_cell[0]
             if proc is not None:
                 try:
@@ -416,8 +423,13 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1):
         if _proc_cell is not None:
             _proc_cell[0] = proc
         if cancel_event.is_set():
-            # Stop published during spawn: kill + reap with the truthful
-            # (post-admission) stamp; never report success.
+            # Stop published during spawn: publish (idempotent) before
+            # the kill + reap, with the truthful (post-admission) stamp;
+            # never report success.
+            try:
+                _publish_stop()
+            except Exception:
+                pass
             _, _, kill_failed, reap_failed = _drain_after_kill(proc)
             finished_at = _iso()
             _publish_stop()
@@ -449,6 +461,15 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1):
             note = f"could not run: {error}"
             run_failed = True
         if cancelled or timed_out or run_failed:
+            # R4-1: publish fail-stop at recognition, BEFORE the
+            # (possibly blocking) kill + reap cleanup, so the supervisor
+            # cannot admit or top up new work while cleanup is still in
+            # flight. Idempotent; the cancelled path's stop is already
+            # set, the timeout/run_failed paths set it here first.
+            try:
+                _publish_stop()
+            except Exception:
+                pass
             # Centralized kill + reap for every abnormal path (R3-2):
             # kill success and reap success are tracked separately, a
             # second failing communicate() still falls back to wait(),
@@ -544,6 +565,21 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1):
                         # 'unhandled exception: CancelledError'.
                         continue
                     except Exception as error:
+                        # R4-1: an unexpected collect failure is itself a
+                        # terminal signal: publish stop and cancel
+                        # outstanding futures instead of silently
+                        # continuing admission/top-up. CancelledError stays
+                        # the clean F-002 skip path above and never lands
+                        # here as an abnormal failure.
+                        try:
+                            _publish_stop()
+                        except Exception:
+                            pass
+                        for other in list(in_flight):
+                            try:
+                                other.cancel()
+                            except Exception:
+                                pass
                         if (idx_hint is not None
                                 and results_list[idx_hint] is None):
                             results_list[idx_hint] = _skip_record(
