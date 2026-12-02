@@ -95,8 +95,18 @@ def dag_problems(workflow_text):
         if banned in prov_block:
             problems.append(f"provenance job must not run worker work ({banned})")
     for job in WORKER_JOBS:
-        if f"  {job}:\n    needs: [scope, provenance]\n" not in text:
-            problems.append(f"worker {job} must need [scope, provenance]")
+        block = re.search(rf"(?m)^  {re.escape(job)}:\n((?:    [^\n]*\n)+)", text)
+        if block is None:
+            problems.append(f"worker {job} is missing")
+            continue
+        needs = re.search(r"(?m)^    needs:\s*(.+)$", block.group(1))
+        need_val = needs.group(1).strip() if needs else ""
+        if "provenance" not in need_val:
+            problems.append(f"worker {job} must need provenance")
+        if re.search(r"\bscope\b", need_val):
+            problems.append(
+                f"worker {job} must not need scope directly "
+                "(provenance already gates scope)")
     if "provenance, host-tests" not in text:
         problems.append("verify-full must need provenance")
     if 'test "${{ needs.provenance.result }}" = "success"' not in text:
@@ -346,15 +356,15 @@ class ProvenanceDagTests(unittest.TestCase):
 
     def test_worker_missing_provenance_red(self):
         text = self._text().replace(
-            "  static-release:\n    needs: [scope, provenance]\n",
+            "  static-release:\n    needs: provenance\n",
             "  static-release:\n    needs: scope\n", 1)
         problems = dag_problems(text)
         self.assertTrue(any("static-release" in p and "provenance" in p
                             for p in problems), problems)
 
     def test_some_workers_bypass_red(self):
-        text = self._text().replace("needs: [scope, provenance]",
-                                      "needs: scope")
+        text = self._text().replace("\n    needs: provenance\n",
+                                      "\n    needs: scope\n")
         problems = dag_problems(text)
         self.assertEqual(len(WORKER_JOBS),
                          sum(1 for p in problems if "must need" in p), problems)
