@@ -689,6 +689,128 @@ class TestVerifierRed(unittest.TestCase):
             or "not active" in msg or "bank-target mismatch" in msg,
             msg)
 
+    # --- F1: straight-line control-flow rejection (W5-03 proof soundness) ---
+
+    @requires_cc65
+    def test_red_f1_bra_over_target_bank_tam(self):
+        # F1(a): bra over target-bank TAM before body JSR - runtime would skip
+        # the switch, but a linear scan could unsoundly see the TAM. Rejected.
+        asm = self._dispatcher_asm(
+            '    bra @skip\n'
+            '    lda #$01\n'
+            '    tam6\n'
+            '@skip:\n'
+            '    tsx\n'
+            '    lda $2103,x\n'
+            '    pha\n'
+            '    lda $2102,x\n'
+            '    tax\n'
+            '    pla\n'
+            '    jsr $C000\n'
+        )
+        with self.assertRaises(ValueError) as ctx:
+            self._variant_dispatcher(asm)
+        msg = str(ctx.exception)
+        self.assertTrue(
+            "straight-line" in msg or "breaks" in msg or "BRA" in msg.upper(),
+            msg)
+
+    @requires_cc65
+    def test_red_f1_conditional_branch_over_target_bank_tam(self):
+        # F1(b): conditional branch over target-bank TAM - runtime may skip
+        # the switch. Rejected fail-closed (straight-line only).
+        asm = self._dispatcher_asm(
+            '    clc\n'
+            '    bcc @skip\n'
+            '    lda #$01\n'
+            '    tam6\n'
+            '@skip:\n'
+            '    tsx\n'
+            '    lda $2103,x\n'
+            '    pha\n'
+            '    lda $2102,x\n'
+            '    tax\n'
+            '    pla\n'
+            '    jsr $C000\n'
+        )
+        with self.assertRaises(ValueError) as ctx:
+            self._variant_dispatcher(asm)
+        msg = str(ctx.exception)
+        self.assertTrue(
+            "straight-line" in msg or "breaks" in msg or "BCC" in msg.upper(),
+            msg)
+
+    @requires_cc65
+    def test_red_f1_jmp_over_target_bank_tam(self):
+        # F1(c): jmp over target-bank TAM before body JSR - runtime skips the
+        # switch. Rejected fail-closed.
+        asm = self._dispatcher_asm(
+            '    jmp @skip\n'
+            '    lda #$01\n'
+            '    tam6\n'
+            '@skip:\n'
+            '    tsx\n'
+            '    lda $2103,x\n'
+            '    pha\n'
+            '    lda $2102,x\n'
+            '    tax\n'
+            '    pla\n'
+            '    jsr $C000\n'
+        )
+        with self.assertRaises(ValueError) as ctx:
+            self._variant_dispatcher(asm)
+        msg = str(ctx.exception)
+        self.assertTrue(
+            "straight-line" in msg or "breaks" in msg or "JMP" in msg.upper(),
+            msg)
+
+    @requires_cc65
+    def test_red_f1_branch_over_body_jsr(self):
+        # F1(d): branch over body JSR causing runtime skip - the JSR exists in
+        # spans but control flow can bypass it. Rejected fail-closed.
+        asm = self._dispatcher_asm(
+            '    lda #$01\n'
+            '    tam6\n'
+            '    bra @skip\n'
+            '    tsx\n'
+            '    lda $2103,x\n'
+            '    pha\n'
+            '    lda $2102,x\n'
+            '    tax\n'
+            '    pla\n'
+            '    jsr $C000\n'
+            '@skip:\n'
+        )
+        with self.assertRaises(ValueError) as ctx:
+            self._variant_dispatcher(asm)
+        msg = str(ctx.exception)
+        self.assertTrue(
+            "straight-line" in msg or "breaks" in msg or "BRA" in msg.upper(),
+            msg)
+
+    @requires_cc65
+    def test_red_f1_early_rts_before_body_jsr(self):
+        # F1(e): early RTS before body JSR - returns before the body executes.
+        # Rejected as non-terminal RTS (straight-line only).
+        asm = self._dispatcher_asm(
+            '    rts\n'
+            '    lda #$01\n'
+            '    tam6\n'
+            '    tsx\n'
+            '    lda $2103,x\n'
+            '    pha\n'
+            '    lda $2102,x\n'
+            '    tax\n'
+            '    pla\n'
+            '    jsr $C000\n'
+        )
+        with self.assertRaises(ValueError) as ctx:
+            self._variant_dispatcher(asm)
+        msg = str(ctx.exception)
+        self.assertTrue(
+            "straight-line" in msg or "non-terminal" in msg or "RTS" in msg.upper(),
+            msg)
+
 
 if __name__ == "__main__":
     unittest.main()

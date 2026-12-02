@@ -661,6 +661,13 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
     # TAM is only valid for the contract MPR: immediate `lda #bank; tam`
     # switches must name a declared bank whose ledger MPR matches; a dynamic
     # TAM (no immediate lda) is accepted only as a restore to the contract MPR.
+    #
+    # W5-03 ordering proof is straight-line-only by construction: the scan
+    # walks dispatcher spans in address order and tracks MPR state linearly.
+    # Any control-flow instruction that breaks straight-line execution makes
+    # that scan unsound, so it is rejected fail-closed. The only allowed
+    # exceptions are the single JSR to body_start and a terminal RTS (final
+    # dispatcher span).
     spans = _dispatcher_spans_for(dbg, slot)
     if not spans:
         raise ValueError(f'slot ${slot:02X} dispatcher contains no code')
@@ -674,6 +681,7 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
     target_bank_active = False
     contract_mpr = banks[bank]['mpr']
     prev = (None, None)
+    last_span = spans[-1]
     for address, size in spans:
         raw = bytes(bank0[address - FIRST_ENTRY:address - FIRST_ENTRY + size])
         length, mnemonic, operand = decode(raw, address, deadline=deadline)
@@ -711,6 +719,25 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
         if mnemonic in ('jmp', 'jsr') and operand.startswith('('):
             raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
                              f'unresolved indirect {mnemonic.upper()} (unjustified)')
+        # W5-03 / F1: reject control flow that breaks straight-line execution.
+        # The MPR-state scan is only sound when execution is straight-line;
+        # any branch/jump/call/return edge (other than the single allowed JSR
+        # to body_start and a terminal RTS) invalidates the ordering proof.
+        if mnemonic == 'rts':
+            if (address, size) != last_span:
+                raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                                 'non-terminal RTS breaks straight-line ordering proof')
+            prev = (mnemonic, operand)
+            continue
+        if mnemonic in ('rti', 'brk'):
+            raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                             f'{mnemonic.upper()} breaks straight-line ordering proof')
+        if mnemonic == 'jmp':
+            raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                             'JMP breaks straight-line ordering proof')
+        if mnemonic in REL2 or mnemonic.startswith(('bbr', 'bbs')):
+            raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                             f'{mnemonic.upper()} breaks straight-line ordering proof')
         target = None
         if mnemonic in ('jmp', 'jsr'):
             target = raw[1] | (raw[2] << 8)
@@ -729,6 +756,10 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
                     raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
                                      f'JMP to body ${target:04X} (must be JSR)')
             elif FIRST_ENTRY <= target < 0xFFF6:
+                if mnemonic == 'jsr':
+                    raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                                     f'JSR ${target:04X} breaks straight-line ordering proof '
+                                     f'(only JSR ${body_start:04X} allowed)')
                 if target not in valid:
                     raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
                                      f'{mnemonic.upper()} ${target:04X} is not a linked '
@@ -869,17 +900,22 @@ def verify_multibank(bank0: bytes, bank1: bytes, data: bytes, dbg: dict,
 
     Experimental-profile guarantees (see docs/1021-multibank-poc.md): the
     ledger MPR of each bank equals its linked CPU window (MPRn <-> n*$2000);
-    the linked CODE segment of each body bank equals its ledger window; each
-    dispatcher entry is a linked instruction that performs exactly one JSR to
-    the ledger body_start after one adjacent `lda #bank; tam` switch to the
-    ledger slot bank; every direct JMP/JSR/branch target lands on a linked
-    instruction (intra-bank) or on a declared shared routine that is itself
-    linked bank0 code; bodies never touch MPRs and indirect JMP/JSR is
-    rejected. Reuses verify_bank for the bank0 table/markers/vectors; rejects
-    undeclared banks/slots, out-of-range/oversize records, bad cross-bank
-    calls, and undeclared shared-routine refs; covers all 32 ROM banks.
-    Raises ValueError on any violation. Never relaxes normal DEV checks.
-    Physical placement and bank content binding are also verified via the
+    the linked CODE segment of each body bank equals its ledger window. Each
+    dispatcher is straight-line by construction (W5-03 precondition): only the
+    single JSR to the ledger body_start and a terminal RTS are allowed; any
+    branch/jmp/bsr/bbr/bbs/rti/brk or non-terminal RTS is rejected fail-closed.
+    The linear MPR-state scan proves the body JSR executes while the contract
+    target bank is active in the contract MPR via an adjacent `lda #bank; tam`
+    switch; any `tam` must target the contract MPR, and a dynamic `tam` restore
+    (no immediately preceding `lda #imm`) is accepted only for that contract MPR
+    with its restored value remaining runtime-proven. Every direct JMP/JSR/branch
+    target in bodies lands on a linked instruction (intra-bank) or on a declared
+    shared routine that is itself linked bank0 code; bodies never touch MPRs and
+    indirect JMP/JSR is rejected. Reuses verify_bank for the bank0
+    table/markers/vectors; rejects undeclared banks/slots, out-of-range/oversize
+    records, bad cross-bank calls, and undeclared shared-routine refs; covers all
+    32 ROM banks. Raises ValueError on any violation. Never relaxes normal DEV
+    checks. Physical placement and bank content binding are also verified via the
     generic linker (verify_physical_positions, 1053).
     """
 

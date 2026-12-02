@@ -66,17 +66,22 @@ ledger declarations:
 - Physical bank vs dispatcher switch target: every adjacent
   `lda #bank; tam` pair in the dispatcher must name a declared bank
   whose ledger MPR matches the switched register, and at least one must
-  target the slot's own bank. The `lda abs,x; tam` restore reloads the
-  saved MPR dynamically; its correctness rests on real-core proof, not
-  on this static check.
+  target the slot's own bank. A dynamic `tam` restore (no immediately
+  preceding `lda #imm`) is statically checked to target the contract
+  MPR only; the restored bank value remains runtime-proven, not
+  statically proven by this check.
 - Linked CODE vs ledger: each body bank's linked CODE segment must start
   exactly at its ledger window start and fit inside it; the body entry
   must be the linked `api_slot_XX` label on a real instruction boundary.
-- Control transfers: every direct JMP/JSR/branch target in dispatcher
-  and body must land on a linked instruction (intra-bank) or on a
-  declared shared routine that is itself linked bank0 code. Indirect
-  JMP/JSR is unjustified in this profile and is rejected, not accepted.
-  Bodies contain no `tam`/`tma`: only the dispatcher switches banks.
+- Control transfers: the dispatcher is straight-line by construction
+  (W5-03 ordering proof precondition) - only the single JSR to the
+  ledger body_start and a terminal RTS are allowed; any
+  branch/jmp/bsr/bbr/bbs/rti/brk or non-terminal RTS is rejected
+  fail-closed. In bodies, every direct JMP/JSR/branch target must land
+  on a linked instruction (intra-bank) or on a declared shared routine
+  that is itself linked bank0 code. Indirect JMP/JSR is unjustified in
+  this profile and is rejected, not accepted. Bodies contain no
+  `tam`/`tma`: only the dispatcher switches banks.
 
 Not proven here: T=1 behavior, IRQ reentrancy across the switch window,
 and the dynamic MPR restore value (see the real-core harness in
