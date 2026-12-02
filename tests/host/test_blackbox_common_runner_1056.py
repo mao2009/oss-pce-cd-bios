@@ -12,9 +12,6 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tests/integration"))
-sys.path.insert(0, str(ROOT / "tools"))
-
 _MOD = None
 
 
@@ -25,7 +22,11 @@ def load_runner():
     path = ROOT / "tests/integration/test_blackbox_common_runner_1056.py"
     spec = importlib.util.spec_from_file_location("bb_runner_1056_impl", path)
     mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    old_path = list(sys.path)
+    try:
+        spec.loader.exec_module(mod)
+    finally:
+        sys.path[:] = old_path
     _MOD = mod
     return mod
 
@@ -73,7 +74,7 @@ def _make_pass_records(m, case, stub=0xE000):
         if "p" in case["expect"]:
             mask = case["expect"].get("p_mask", 0xFF)
             after["p"] = (case["p"] & ~mask) | (case["expect"]["p"] & mask)
-        ram[REGS_ADDR - BUF_BASE:REGS_ADDR - BUF_BASE + 5] = bytes((after["sp"], after["p"], after["a"], after["x"], after["y"]))
+        ram[REGS_ADDR - BUF_BASE:REGS_ADDR - BUF_BASE + 5] = bytes((after["sp"], after["p"] | 0x10, after["a"], after["x"], after["y"]))
         ram[MARKER_ADDR - BUF_BASE] = MARKER
         recs.append({"tag": "RUN", "cycle": cycle, "reason": "cd_halt_ok", "halt_confirmed": True,
                      "buffer_hex": ram.hex(), **{k: after[k] for k in ("pc","a","x","y","p","sp","mpr")}})
@@ -112,8 +113,8 @@ class TestBatchIsolation(unittest.TestCase):
             names = ["math_3f", "ram_3e"]
             r1 = m.run_prepared_cases(names, folder / "a", "p", "b", 0xE000, fake_exec, 3, 120, fake_build)
             r2 = m.run_prepared_cases(list(reversed(names)), folder / "b", "p", "b", 0xE000, fake_exec, 3, 120, fake_build)
-        self.assertEqual([r["status"] for r in r1], ["PASS", "PASS"])
-        self.assertEqual({r["case"]: r["status"] for r in r1}, {r["case"]: r["status"] for r in r2})
+        self.assertEqual([r["status"] for r in r1], ["PASS", "PASS"], r1)
+        self.assertEqual({r["case"]: r["status"] for r in r1}, {r["case"]: r["status"] for r in r2}, (r1, r2))
         self.assertEqual(calls, ["math_3f", "ram_3e", "ram_3e", "math_3f"])
 
     def test_per_case_failure_isolated(self):
@@ -208,6 +209,27 @@ class TestJudgeFailClosed(unittest.TestCase):
         for r in recs:
             if r.get("tag") == "HIT" and r.get("name") == "bb_after":
                 r["a"] = (r.get("a", 0) ^ 0x01) & 0xFF
+        verdict, _, failures, _ = m.judge(recs, case, 0xE000)
+        self.assertEqual(verdict, "FAIL")
+
+    def test_bool_after_x_rejected(self):
+        m = load_runner()
+        case = m.CASES["math_3f"]
+        recs = _make_pass_records(m, case)
+        for r in recs:
+            if r.get("tag") == "HIT" and r.get("name") == "bb_after":
+                r["x"] = False  # bool must not be accepted as int
+        verdict, _, failures, _ = m.judge(recs, case, 0xE000)
+        self.assertEqual(verdict, "FAIL")
+        self.assertTrue(any("invalid after.x" in f for f in failures))
+
+    def test_halt_confirmed_string_rejected(self):
+        m = load_runner()
+        case = m.CASES["math_3f"]
+        recs = _make_pass_records(m, case)
+        for r in recs:
+            if r.get("tag") == "RUN":
+                r["halt_confirmed"] = "false"  # truthy string must not pass
         verdict, _, failures, _ = m.judge(recs, case, 0xE000)
         self.assertEqual(verdict, "FAIL")
 

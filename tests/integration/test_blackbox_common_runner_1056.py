@@ -232,7 +232,7 @@ def judge(records, case, stub):
         method = classify_apicall(call, stub)
         if method != "JSR" or call.get("entry_pc") != entry_of(case["slot"]):
             failures.append(f"{cycle}: entry method/PC mismatch ({method})")
-        if run.get("reason") == "budget" and not run.get("halt_confirmed"):
+        if run.get("reason") == "budget" and run.get("halt_confirmed") is not True:
             failures.append(f"{cycle}: TIMEOUT (step budget exhausted)")
             continue
         buf_hex = run.get("buffer_hex")
@@ -251,7 +251,7 @@ def judge(records, case, stub):
             state = classify_halt(run, stub_address=stub, expected_slot=case["slot"])["state"]
             marker = _slice(ram, MARKER_ADDR, 1)
             marker_written = marker == bytes([MARKER])
-            if state != API_UNIMPLEMENTED_HALT or not run.get("halt_confirmed") or \
+            if state != API_UNIMPLEMENTED_HALT or run.get("halt_confirmed") is not True or \
                     run.get("x") != case["slot"]:
                 failures.append(f"{cycle}: fail-closed stub not confirmed ({state})")
             if marker_written:
@@ -259,7 +259,7 @@ def judge(records, case, stub):
             observed[cycle] = {"state": state, "x": run.get("x"), "pc": run.get("pc"),
                                "marker_written": marker_written}
             continue
-        if run.get("reason") != "cd_halt_ok" or not run.get("halt_confirmed"):
+        if run.get("reason") != "cd_halt_ok" or run.get("halt_confirmed") is not True:
             failures.append(f"{cycle}: call did not reach a confirmed payload halt")
             continue
         if not jsr_confirmed(call):
@@ -281,13 +281,27 @@ def judge(records, case, stub):
             failures.append(f"{cycle}: P input not delivered")
         if before.get("sp") != 0xFF or before.get("mpr") != [0xFF, 0xF8, 0, 0, 0, 0, 0, 0]:
             failures.append(f"{cycle}: input MPR/SP setup mismatch")
+        # Strict after-observation validation (R2-2: reject bool/invalid shape).
+        after_ok = True
+        for reg in ("a", "x", "y", "p", "sp"):
+            if not _byte(after.get(reg)):
+                failures.append(f"{cycle}: invalid after.{reg}")
+                after_ok = False
+        mpr = after.get("mpr")
+        if not (isinstance(mpr, list) and len(mpr) == 8 and all(_byte(v) for v in mpr)):
+            failures.append(f"{cycle}: invalid after.mpr")
+            after_ok = False
+        if not (type(after.get("pc")) is int and 0 <= after["pc"] <= 0xFFFF):
+            failures.append(f"{cycle}: invalid after.pc")
+            after_ok = False
+        if not after_ok:
+            continue
         if after.get("sp") != before.get("sp") or after.get("mpr") != before.get("mpr"):
             failures.append(f"{cycle}: SP/MPR not balanced")
         captured = _slice(ram, REGS_ADDR, 5)
         expected_capture = bytes((after.get("sp", 0), after.get("p", 0) | 0x10, after.get("a", 0),
                                   after.get("x", 0), after.get("y", 0)))
         if captured is not None and len(captured) == 5:
-            # PHP pushes B=1; compare with B masked in expectation
             cap_list = bytearray(captured)
             exp_list = bytearray(expected_capture)
             if cap_list != exp_list:
