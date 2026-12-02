@@ -15,6 +15,41 @@ def _code(src):
     return "\n".join(line.split(";")[0] for line in src.splitlines())
 
 
+DISPATCHER = ROOT / "src" / "trampoline" / "multibank_dispatcher.s"
+FAR_CALL_INC = ROOT / "src" / "trampoline" / "far_call.inc"
+
+
+def _dispatcher_effective_sources():
+    """Source files holding the real $3F dispatcher bytes (W4-02 dual-layout).
+
+    Pre-#1050 the body lives inline in multibank_dispatcher.s; post-#1050
+    that file is a thin FAR_BANK + .include wrapper and the body lives in
+    far_call.inc. Static gates must inspect the include-expanded source,
+    never the wrapper alone, and stay green on both layouts: far_call.inc
+    bytes are used when present, legacy bytes otherwise.
+    """
+    paths = [DISPATCHER]
+    if FAR_CALL_INC.exists() or "far_call.inc" in DISPATCHER.read_text(encoding="utf-8"):
+        if not FAR_CALL_INC.exists():
+            raise ValueError(
+                "multibank_dispatcher.s references far_call.inc, but "
+                "src/trampoline/far_call.inc is missing")
+        paths.append(FAR_CALL_INC)
+    return paths
+
+
+def _dispatcher_effective_code():
+    """Comment-stripped dispatcher source with the include expanded."""
+    return "\n".join(_code(p.read_text(encoding="utf-8"))
+                       for p in _dispatcher_effective_sources())
+
+
+def _dispatcher_effective_text():
+    """Raw dispatcher source text with the include expanded (docs/comments kept)."""
+    return "\n".join(p.read_text(encoding="utf-8")
+                       for p in _dispatcher_effective_sources())
+
+
 class Test1021MultibankPoc(unittest.TestCase):
     def test_import_does_not_mutate_environ(self):
         before = dict(os.environ)
@@ -64,19 +99,29 @@ class Test1021MultibankPoc(unittest.TestCase):
 
 
     def test_dispatcher_does_not_clobber_20fe(self):
-        src = _code((ROOT / "src" / "trampoline" / "multibank_dispatcher.s").read_text(encoding="utf-8"))
+        # Include-expanded source: the wrapper alone would pass vacuously
+        # while the real body in far_call.inc goes unscanned.
+        src = _dispatcher_effective_code()
         self.assertNotIn("$20FE", src)
 
     def test_dispatcher_preserves_mpr6_on_stack(self):
-        src = _code((ROOT / "src" / "trampoline" / "multibank_dispatcher.s").read_text(encoding="utf-8"))
+        # Include-expanded source (see test_dispatcher_does_not_clobber_20fe).
+        src = _dispatcher_effective_code()
         self.assertIn("tma6", src)
         self.assertIn("tam6", src)
+        # MPR6 restore is a second TAM6 (switch + restore on one path).
+        self.assertGreaterEqual(src.split().count("tam6"), 2)
+        # MPR7 (bank0) is never switched here.
+        self.assertNotIn("tam7", src.split())
+        self.assertNotIn("tma7", src.split())
         # MPR6 travels on the stack; Y holds caller Y for the body, never MPR6.
         self.assertNotIn("tay", src.split())
         self.assertNotIn("tya", src.split())
 
     def test_dispatcher_stack_precondition_documented(self):
-        src = (ROOT / "src" / "trampoline" / "multibank_dispatcher.s").read_text(encoding="utf-8")
+        # Include-expanded: the $0B floor may live in the instance wrapper
+        # or the shared body, never assumed from the wrapper alone.
+        src = _dispatcher_effective_text()
         self.assertIn("S >= $0B", src)
         doc = (ROOT / "docs" / "1021-multibank-poc.md").read_text(encoding="utf-8")
         self.assertIn("S >= $0B", doc)
@@ -86,7 +131,8 @@ class Test1021MultibankPoc(unittest.TestCase):
     def test_20fe_before_after_equal_contract(self):
         # Static contract: dispatcher never references $20FE, so its value is
         # identical before and after a multibank call (no restore needed).
-        src = _code((ROOT / "src" / "trampoline" / "multibank_dispatcher.s").read_text(encoding="utf-8"))
+        # Include-expanded source (see test_dispatcher_does_not_clobber_20fe).
+        src = _dispatcher_effective_code()
         self.assertNotIn("20FE", src.replace("$", ""))
 
     @requires_cc65

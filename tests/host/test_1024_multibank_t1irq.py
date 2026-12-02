@@ -28,6 +28,41 @@ def _code(src):
     return "\n".join(line.split(";")[0] for line in src.splitlines())
 
 
+DISPATCHER = ROOT / "src" / "trampoline" / "multibank_dispatcher.s"
+FAR_CALL_INC = ROOT / "src" / "trampoline" / "far_call.inc"
+
+
+def _dispatcher_effective_sources():
+    """Source files holding the real $3F dispatcher bytes (W4-02 dual-layout).
+
+    Pre-#1050 the body lives inline in multibank_dispatcher.s; post-#1050
+    that file is a thin FAR_BANK + .include wrapper and the body lives in
+    far_call.inc. Static gates must inspect the include-expanded source,
+    never the wrapper alone, and stay green on both layouts: far_call.inc
+    bytes are used when present, legacy bytes otherwise.
+    """
+    paths = [DISPATCHER]
+    if FAR_CALL_INC.exists() or "far_call.inc" in DISPATCHER.read_text(encoding="utf-8"):
+        if not FAR_CALL_INC.exists():
+            raise ValueError(
+                "multibank_dispatcher.s references far_call.inc, but "
+                "src/trampoline/far_call.inc is missing")
+        paths.append(FAR_CALL_INC)
+    return paths
+
+
+def _dispatcher_effective_code():
+    """Comment-stripped dispatcher source with the include expanded."""
+    return "\n".join(_code(p.read_text(encoding="utf-8"))
+                       for p in _dispatcher_effective_sources())
+
+
+def _dispatcher_effective_text():
+    """Raw dispatcher source text with the include expanded (docs/comments kept)."""
+    return "\n".join(p.read_text(encoding="utf-8")
+                       for p in _dispatcher_effective_sources())
+
+
 Y_PRESET = 0x56
 
 
@@ -60,29 +95,42 @@ class TestLaneCT1IrqStatic(unittest.TestCase):
         self.assertEqual(dict(os.environ), before)
 
     def test_dispatcher_masks_irq_window_and_restores(self):
-        src = _code((ROOT / "src" / "trampoline" / "multibank_dispatcher.s").read_text())
+        # Include-expanded source: post-#1050 the wrapper alone holds no
+        # instructions, so gating on it would miss the real dispatcher bytes.
+        src = _dispatcher_effective_code()
         toks = src.split()
         self.assertIn("sei", toks)
         self.assertIn("plp", toks)
         self.assertIn("php", toks)
         self.assertIn("tma6", toks)
         self.assertIn("tam6", toks)
+        # MPR6 restore is a second TAM6 (switch + restore on one path).
+        self.assertGreaterEqual(toks.count("tam6"), 2)
+        # MPR7 (bank0) is never switched here.
+        self.assertNotIn("tam7", toks)
+        self.assertNotIn("tma7", toks)
         # No fixed-RAM save cell; MPR6 travels on the stack.
         self.assertNotIn("$20FE", src)
         self.assertNotIn("20FE", src.replace("$", ""))
 
     def test_no_block_transfer_instructions_static(self):
-        src = _code((ROOT / "src" / "trampoline" / "multibank_dispatcher.s").read_text().lower())
-        body = _code((ROOT / "src" / "bank1" / "slot_3F_bank1.s").read_text().lower())
+        # Every file holding dispatcher bytes is scanned, including the
+        # far_call.inc include target when present (post-#1050 layout).
+        sources = [_code(p.read_text(encoding="utf-8").lower())
+                   for p in _dispatcher_effective_sources()]
+        sources.append(_code((ROOT / "src" / "bank1" / "slot_3F_bank1.s").read_text().lower()))
         for bad in ("tia", "tdd", "tii", "tin", "tai"):
             # mnemonic token search: opcode position matters, but a strict
             # substring absence is the fail-closed static gate here; the
             # real-core verifier in build_multibank_experimental decodes.
-            self.assertNotIn(f"\n{bad} ", f"\n{src} ")
-            self.assertNotIn(f"\n{bad} ", f"\n{body} ")
+            for src in sources:
+                with self.subTest(bad=bad):
+                    self.assertNotIn(f"\n{bad} ", f"\n{src} ")
 
     def test_stack_floor_documented(self):
-        disp = (ROOT / "src" / "trampoline" / "multibank_dispatcher.s").read_text()
+        # Include-expanded: the $0B floor may be documented in the instance
+        # wrapper or the shared body, never assumed from the wrapper alone.
+        disp = _dispatcher_effective_text()
         doc = (ROOT / "docs" / "1021-multibank-poc.md").read_text()
         for text in (disp, doc):
             self.assertIn("S >= $0B", text)
