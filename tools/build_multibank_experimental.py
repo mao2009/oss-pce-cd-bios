@@ -27,6 +27,177 @@ BANK1_WINDOW_END = 0xE000
 OVERLAY_FLOOR = 0xE800
 SLOT_POC = 0x3F
 
+# Minimal provenance unit for the multibank profile (Issue #1025, F-3).
+# source_provenance() in build_rom.py only knows the single-bank inputs
+# (boot.s, bank0.cfg, api_slots.json, overrides, includes). The multibank
+# profile additionally links the bank1 body, the bank0 dispatcher, its own
+# linker script and the slot->bank map, so those files must be tracked here.
+# This helper is the single unit usable by multibank verification first;
+# normal DEV provenance is unchanged (see build_rom.source_provenance).
+REQUIRED_MULTIBANK_INPUTS = (
+    'src/bank0.cfg',
+    'src/bank1.cfg',
+    'src/trampoline/multibank_dispatcher.s',
+    'src/bank1/slot_3F_bank1.s',
+    'spec/multibank_map.json',
+)
+_HEX64 = frozenset('0123456789abcdef')
+
+
+def _is_hex64(value) -> bool:
+    """Explicit 64-hex check (no assert: must survive `python -O`)."""
+    if not isinstance(value, str) or len(value) != 64:
+        return False
+    for ch in value:
+        if ch not in _HEX64:
+            return False
+    return True
+
+
+def multibank_inputs(overrides_dict: dict, includes: frozenset = frozenset()):
+    """Tracked source files for the multibank profile: overrides + bank1/dispatcher inputs.
+
+    Returns {manifest_key: Path}. Covers the F-3 gap: bank1 body, bank1 cfg,
+    dispatcher, bank0 cfg, the slot->bank map, plus every --create-dep include
+    (as `include:...` keys, mirroring source_provenance). Callers hash the
+    returned paths; verification re-hashes them fail-closed.
+    """
+    tracked = {f'src/overrides/{overrides_dict[i].name}': overrides_dict[i]
+               for i in sorted(overrides_dict)}
+    tracked['src/bank0.cfg'] = BANK0_CFG
+    tracked['src/bank1.cfg'] = BANK1_CFG
+    tracked['src/trampoline/multibank_dispatcher.s'] = DISPATCHER_SRC
+    tracked['src/bank1/slot_3F_bank1.s'] = BANK1_SRC
+    tracked['spec/multibank_map.json'] = MAP_FILE
+    for path in sorted(includes):
+        key = (f'include:{path.relative_to(ROOT)}'
+               if path.is_relative_to(ROOT) else f'include:{path}')
+        tracked[key] = path
+    return tracked
+
+
+def _actual_tool_versions(deadline=None) -> dict:
+    """Actual assembler/linker version strings (complements pinned cc65_revision).
+
+    Records what really ran (first line of `ca65 --version` / `ld65 --version`),
+    not just the pinned revision string. Explicit checks only (no assert).
+    """
+    versions = {}
+    for name in ('ca65', 'ld65'):
+        tool = executable(name)
+        proc = _bounded_run([tool, '--version'], deadline=deadline,
+                            capture_output=True, text=True, check=True)
+        combined = (proc.stdout + proc.stderr).strip()
+        first = combined.splitlines()[0].strip() if combined else ''
+        if not first:
+            raise ValueError(f'{name} --version produced no output')
+        versions[name] = first
+    return versions
+
+
+def _source_tree(deadline=None):
+    """Git tree object for ROOT, or None when ROOT is not a repo top level."""
+    from build_rom import _git as _git_fn  # local import: private helper, normal DEV unchanged
+    top = _git_fn(ROOT, 'rev-parse', '--show-toplevel', deadline=deadline)
+    if top is None:
+        return None
+    try:
+        tracked = Path(top).resolve() == ROOT.resolve()
+    except OSError:
+        return None
+    if not tracked:
+        return None
+    return _git_fn(ROOT, 'write-tree', deadline=deadline)
+
+
+def verify_multibank_manifest(manifest: dict, deadline=None) -> dict:
+    """Fail-closed provenance check for a multibank manifest. Returns the manifest.
+
+    Rejects forged/missing/mismatched provenance with ValueError (never assert,
+    so `python -O` cannot disable the gate). Checks:
+    - manifest is a dict with the multibank profile/mode/status shape;
+    - pinned cc65_revision, clean tree, 40-hex source_sha when git-tracked;
+    - variant_sources_sha256 is None (instrumented witness builds are never
+      trusted inputs and must not pass as provenance);
+    - multibank_inputs_sha256 is present, holds every REQUIRED_MULTIBANK_INPUTS
+      key, every value is 64-hex, and every value matches the file on disk.
+    """
+    if not isinstance(manifest, dict):
+        raise ValueError('multibank manifest is not a JSON object')
+    if manifest.get('profile') != PROFILE_ID:
+        raise ValueError(f"multibank manifest profile {manifest.get('profile')!r} != {PROFILE_ID!r}")
+    if manifest.get('mode') not in ('debug', 'release'):
+        raise ValueError(f"multibank manifest mode {manifest.get('mode')!r} invalid")
+    if manifest.get('status') != 'development-diagnostic-not-compatible-bios':
+        raise ValueError('multibank manifest status is not the development diagnostic marker')
+    if manifest.get('release_eligible') not in (None, False):
+        raise ValueError('multibank manifest sets release_eligible (never provable here)')
+    if manifest.get('cc65_revision') != DEPENDENCIES['cc65']['revision']:
+        raise ValueError('multibank manifest cc65_revision is not the pinned revision')
+    if manifest.get('variant_sources_sha256') is not None:
+        raise ValueError('multibank manifest is a variant (instrumented) build, not trusted provenance')
+    rom_sha = manifest.get('rom_sha256')
+    if not _is_hex64(rom_sha):
+        raise ValueError('multibank manifest rom_sha256 is missing or not 64-hex')
+    if manifest.get('source_root_is_git_repo'):
+        source_sha = manifest.get('source_sha')
+        if not isinstance(source_sha, str) or len(source_sha) != 40:
+            raise ValueError('multibank manifest source_sha is missing or not a full commit SHA')
+        try:
+            int(source_sha, 16)
+        except ValueError:
+            raise ValueError('multibank manifest source_sha is not hex')
+        if manifest.get('working_tree_dirty') is not False:
+            raise ValueError('multibank manifest working_tree_dirty is not false (unclean tree)')
+        tree = manifest.get('source_tree')
+        if not isinstance(tree, str) or len(tree) != 40:
+            raise ValueError('multibank manifest source_tree is missing or not a full tree SHA')
+        try:
+            int(tree, 16)
+        except ValueError:
+            raise ValueError('multibank manifest source_tree is not hex')
+    versions = manifest.get('tool_versions')
+    if not isinstance(versions, dict):
+        raise ValueError('multibank manifest tool_versions is missing or not an object')
+    for tool_name in ('ca65', 'ld65'):
+        text = versions.get(tool_name)
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError(f'multibank manifest tool_versions[{tool_name}] is missing')
+        if DEPENDENCIES['cc65']['revision'][:9] not in text:
+            raise ValueError(f'multibank manifest tool_versions[{tool_name}] does not report the pinned cc65 build ID')
+    run = manifest.get('run_conditions')
+    if not isinstance(run, dict):
+        raise ValueError('multibank manifest run_conditions is missing or not an object')
+    if run.get('mode') not in ('debug', 'release'):
+        raise ValueError('multibank manifest run_conditions.mode invalid')
+    if run.get('profile') != PROFILE_ID:
+        raise ValueError('multibank manifest run_conditions.profile mismatch')
+    if not isinstance(run.get('python'), str) or not run.get('python'):
+        raise ValueError('multibank manifest run_conditions.python is missing')
+    recorded = manifest.get('multibank_inputs_sha256')
+    if not isinstance(recorded, dict) or not recorded:
+        raise ValueError('multibank manifest multibank_inputs_sha256 is missing or not an object')
+    for key in REQUIRED_MULTIBANK_INPUTS:
+        if key not in recorded:
+            raise ValueError(f'multibank provenance missing required input {key}')
+    for key, value in recorded.items():
+        if not _is_hex64(value):
+            raise ValueError(f'multibank provenance {key} is not 64-hex (forged/malformed)')
+    # Re-hash every recorded input from disk; any mismatch/missing file is refused.
+    for key in sorted(recorded):
+        if key.startswith('include:'):
+            raw = key[len('include:'):]
+            disk = (ROOT / raw) if not Path(raw).is_absolute() else Path(raw)
+        else:
+            disk = ROOT / key
+        try:
+            actual = hashlib.sha256(disk.read_bytes()).hexdigest()
+        except OSError as e:
+            raise ValueError(f'multibank provenance input {key} unreadable: {e}')
+        if actual != recorded[key]:
+            raise ValueError(f'multibank provenance mismatch for {key}: manifest {recorded[key][:12]}.. != disk {actual[:12]}..')
+    return manifest
+
 
 def _overrides_extent(dbg) -> tuple[int, int]:
     """Linked OVERRIDES segment (start, exclusive end) from ld65 metadata.
@@ -273,15 +444,17 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None):
     verify_multibank(bank0, bank1, data, dbg, bank1_dbg, overridden_set, deadline=deadline)
     target.write_bytes(data)
 
-    prov_inputs = {**{f'src/overrides/{ov[i].name}': ov[i] for i in sorted(ov)},
-                   'src/bank0.cfg': BANK0_CFG, 'src/bank1.cfg': BANK1_CFG,
-                   'src/trampoline/multibank_dispatcher.s': DISPATCHER_SRC,
-                   'src/bank1/slot_3F_bank1.s': BANK1_SRC}
+    prov_inputs = multibank_inputs(ov, frozenset(includes))
     manifest = {**source_provenance(ROOT, ov, frozenset(includes), deadline=deadline),
                 "status": "development-diagnostic-not-compatible-bios",
                 "mode": mode, "profile": PROFILE_ID,
                 "multibank_inputs_sha256": {n: hashlib.sha256(Path(p).read_bytes()).hexdigest()
                                             for n, p in sorted(prov_inputs.items())},
+                "source_tree": _source_tree(deadline=deadline),
+                "tool_versions": _actual_tool_versions(deadline=deadline),
+                "run_conditions": {"mode": mode, "profile": PROFILE_ID,
+                                   "python": sys.version.split()[0],
+                                   "platform": sys.platform},
                 "rom_bytes": IMAGE_BYTES, "rom_sha256": hashlib.sha256(data).hexdigest(),
                 "cc65_revision": DEPENDENCIES["cc65"]["revision"],
                 "overridden_slots": sorted(overridden_set),
