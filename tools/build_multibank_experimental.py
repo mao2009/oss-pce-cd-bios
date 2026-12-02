@@ -5,7 +5,7 @@ from pathlib import Path
 if __package__:
     from .build_rom import (IMAGE_BYTES, BANK_BYTES, ROOT, FIRST_ENTRY, LAST_SLOT,
                             load_slots, render_table, parse_dbg, verify_bank, verify_image,
-                            source_provenance, override_code, decode,
+                            source_provenance, override_code, decode, REL2,
                             _bounded_run, executable, DEPENDENCIES)
     from .multibank_link import (plan_banks, bank_image_offset,
                                  link_multibank_image, verify_physical_positions,
@@ -13,7 +13,7 @@ if __package__:
 else:
     from build_rom import (IMAGE_BYTES, BANK_BYTES, ROOT, FIRST_ENTRY, LAST_SLOT,
                            load_slots, render_table, parse_dbg, verify_bank, verify_image,
-                           source_provenance, override_code, decode,
+                           source_provenance, override_code, decode, REL2,
                            _bounded_run, executable, DEPENDENCIES)
     from multibank_link import (plan_banks, bank_image_offset,
                                 link_multibank_image, verify_physical_positions,
@@ -33,6 +33,7 @@ BANK1_WINDOW_START = 0xC000
 BANK1_WINDOW_END = 0xE000
 OVERLAY_FLOOR = 0xE800
 SLOT_POC = 0x3F
+NUM_BANKS = 32
 
 # Minimal provenance unit for the multibank profile (Issue #1025, F-3).
 # source_provenance() in build_rom.py only knows the single-bank inputs
@@ -426,9 +427,220 @@ def _overrides_extent(dbg) -> tuple[int, int]:
     return found[0]
 
 
-def _dispatcher_spans(dbg) -> list[tuple[int, int]]:
-    """(address, size) of instructions assembled from multibank_dispatcher.s."""
-    mods = {m['id'] for m in dbg.get('mod', []) if Path(m['name']).name == 'slot_3F.o'}
+def _parse_hex_int(text, what: str) -> int:
+    """Parse a `0x...` address literal, fail-closed (never assert, never bare int())."""
+    if not isinstance(text, str):
+        raise ValueError(f'multibank map {what} is not a string: {text!r}')
+    s = text.strip()
+    if not (s.startswith('0x') or s.startswith('0X')):
+        raise ValueError(f'multibank map {what} {text!r} is not a 0x address')
+    try:
+        value = int(s, 16)
+    except ValueError:
+        raise ValueError(f'multibank map {what} {text!r} is not hex')
+    if not (0 <= value <= 0xFFFF):
+        raise ValueError(f'multibank map {what} {text!r} out of range')
+    return value
+
+
+def _parse_window(text, what: str) -> tuple[int, int]:
+    """Parse a `"0xSTART-0xEND"` CPU window into (start, end_exclusive)."""
+    if not isinstance(text, str) or '-' not in text:
+        raise ValueError(f'multibank map {what} window {text!r} is not START-END')
+    first, _, last = text.partition('-')
+    start = _parse_hex_int(first.strip(), f'{what} window start')
+    end_incl = _parse_hex_int(last.strip(), f'{what} window end')
+    if not (start < end_incl + 1 <= 0x10000):
+        raise ValueError(f'multibank map {what} window {text!r} out of range')
+    return start, end_incl + 1
+
+
+def _normalize_bank_ref(ref, what: str) -> int:
+    """Accept a bank reference as int, `"1"`, or `"bank1"`; return the physical bank."""
+    if isinstance(ref, int) and not isinstance(ref, bool):
+        bank = ref
+    elif isinstance(ref, str):
+        s = ref.strip().lower()
+        if s.startswith('bank'):
+            s = s[len('bank'):]
+        try:
+            bank = int(s, 10)
+        except ValueError:
+            raise ValueError(f'multibank map {what} bank ref {ref!r} is not a bank number')
+    else:
+        raise ValueError(f'multibank map {what} bank ref {ref!r} is not a bank number')
+    if not (0 <= bank < NUM_BANKS):
+        raise ValueError(f'multibank map {what} bank {bank} out of range 0-{NUM_BANKS - 1}')
+    return bank
+
+
+def _parse_slot_key(key) -> int:
+    """Slot keys are canonical two-digit hex (`"3F"`); value must be an API slot."""
+    if not isinstance(key, str) or len(key) != 2:
+        raise ValueError(f'multibank map slot key {key!r} is not two-digit hex')
+    for ch in key:
+        if ch not in '0123456789ABCDEFabcdef':
+            raise ValueError(f'multibank map slot key {key!r} is not two-digit hex')
+    slot = int(key, 16)
+    if not (0x00 <= slot <= LAST_SLOT):
+        raise ValueError(f'multibank map slot ${slot:02X} out of range 0x00-0x{LAST_SLOT:02X}')
+    return slot
+
+
+def load_multibank_map(map_path=None) -> dict:
+    """Fail-closed ledger load: slot-physical bank, table-dispatcher, dispatcher-body,
+    logical-physical consistency, and shared-routine refs.
+
+    Returns `{'slots': {slot: {...}}, 'banks': {bank: {...}}, 'shared_bank0': [...]}`.
+    Every malformed/missing/undeclared/out-of-range/oversize/mismatched record
+    raises ValueError (never assert, so `python -O` cannot disable the gate).
+    `map_path=None` reads the live MAP_FILE global (monkeypatchable in tests).
+    """
+    path = MAP_FILE if map_path is None else Path(map_path)
+    try:
+        raw_text = Path(path).read_text(encoding='utf-8')
+    except OSError as e:
+        raise ValueError(f'multibank map missing/unreadable at {path}: {e}')
+    try:
+        m = json.loads(raw_text)
+    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+        raise ValueError(f'multibank map is not valid JSON: {e}')
+    if not isinstance(m, dict):
+        raise ValueError('multibank map root is not an object')
+    if m.get('schema_version') != 1:
+        raise ValueError('multibank map schema_version != 1')
+    if m.get('profile') != PROFILE_ID:
+        raise ValueError(f"multibank map profile {m.get('profile')!r} != {PROFILE_ID!r}")
+    raw_banks = m.get('banks')
+    if not isinstance(raw_banks, dict) or not raw_banks:
+        raise ValueError('multibank map banks missing or empty')
+    banks: dict[int, dict] = {}
+    for key, spec in raw_banks.items():
+        if not isinstance(key, str):
+            raise ValueError(f'multibank map bank key {key!r} is not a string')
+        try:
+            bank = int(key, 10)
+        except ValueError:
+            raise ValueError(f'multibank map bank key {key!r} is not a decimal bank number')
+        if not (0 <= bank < NUM_BANKS):
+            raise ValueError(f'multibank map bank {bank} out of range 0-{NUM_BANKS - 1}')
+        if bank in banks:
+            raise ValueError(f'multibank map duplicate bank {bank}')
+        if not isinstance(spec, dict):
+            raise ValueError(f'multibank map bank {bank} spec is not an object')
+        role = spec.get('role')
+        if not isinstance(role, str) or not role:
+            raise ValueError(f'multibank map bank {bank} role missing')
+        wstart, wend = _parse_window(spec.get('window'), f'bank {bank}')
+        if wend - wstart != BANK_BYTES:
+            raise ValueError(f'multibank map bank {bank} window size {wend - wstart} '
+                             f'!= BANK_BYTES {BANK_BYTES} (oversize/out-of-range)')
+        mpr = spec.get('mpr')
+        if isinstance(mpr, bool) or not isinstance(mpr, int) or not (0 <= mpr <= 7):
+            raise ValueError(f'multibank map bank {bank} mpr {mpr!r} out of range 0-7')
+        banks[bank] = {'role': role, 'window_start': wstart, 'window_end': wend, 'mpr': mpr}
+    if 0 not in banks:
+        raise ValueError('multibank map declares no bank0 common bank')
+    # MPR number vs logical window: MPRn maps exactly 8 KiB at n*$2000, so a
+    # declared window must start at mpr*$2000 (MPR6 <-> $C000, MPR7 <-> $E000).
+    # A bare 0-7 range check is not enough: it accepts a ledger whose MPR
+    # disagrees with its window while the linked image stays put.
+    for bank, spec in sorted(banks.items()):
+        want_start = spec['mpr'] * 0x2000
+        if spec['window_start'] != want_start:
+            raise ValueError(f"multibank map bank {bank} window "
+                             f"${spec['window_start']:04X} != MPR{spec['mpr']} window "
+                             f"${want_start:04X} (MPR/window mismatch)")
+    if len({spec['mpr'] for spec in banks.values()}) != len(banks):
+        raise ValueError('multibank map assigns the same MPR to two banks')
+    if banks[0]['window_start'] != FIRST_ENTRY:
+        raise ValueError('multibank map bank0 window must start at the API table '
+                         f'${FIRST_ENTRY:04X} (logical-physical mismatch)')
+    if banks[0]['mpr'] != 7:
+        raise ValueError('multibank map bank0 mpr must be 7 (logical-physical mismatch)')
+    # Body windows must sit strictly below the bank0 table window (no overlap).
+    for bank, spec in sorted(banks.items()):
+        if bank == 0:
+            continue
+        if not (spec['window_end'] <= FIRST_ENTRY):
+            raise ValueError(f'multibank map bank {bank} window overlaps bank0 table window')
+    raw_slots = m.get('slots')
+    if not isinstance(raw_slots, dict) or not raw_slots:
+        raise ValueError('multibank map slots missing or empty')
+    slots: dict[int, dict] = {}
+    for key, spec in raw_slots.items():
+        slot = _parse_slot_key(key)
+        if slot in slots:
+            raise ValueError(f'multibank map duplicate slot ${slot:02X}')
+        if not isinstance(spec, dict):
+            raise ValueError(f'multibank map slot ${slot:02X} spec is not an object')
+        bank = _normalize_bank_ref(spec.get('bank'), f'slot ${slot:02X}')
+        if bank not in banks:
+            raise ValueError(f'multibank map slot ${slot:02X} uses undeclared bank {bank}')
+        disp_bank = _normalize_bank_ref(spec.get('dispatcher'), f'slot ${slot:02X} dispatcher')
+        if disp_bank not in banks:
+            raise ValueError(f'multibank map slot ${slot:02X} dispatcher uses undeclared bank')
+        if disp_bank != 0:
+            raise ValueError(f'multibank map slot ${slot:02X} dispatcher must live in bank0')
+        body_bank = _normalize_bank_ref(spec.get('body'), f'slot ${slot:02X} body')
+        if body_bank not in banks:
+            raise ValueError(f'multibank map slot ${slot:02X} body uses undeclared bank')
+        if body_bank != bank:
+            raise ValueError(f'multibank map slot ${slot:02X} body bank {body_bank} '
+                             f'!= slot bank {bank} (mismatched body)')
+        entry = _parse_hex_int(spec.get('entry'), f'slot ${slot:02X} entry')
+        want_entry = FIRST_ENTRY + 3 * slot
+        if entry != want_entry:
+            raise ValueError(f'multibank map slot ${slot:02X} entry ${entry:04X} '
+                             f'!= table address ${want_entry:04X} (wrong entry)')
+        raw_start = spec.get('body_start')
+        if raw_start is None:
+            # Back-compat: a missing body_start defaults to the bank window start.
+            body_start = banks[bank]['window_start']
+        else:
+            body_start = _parse_hex_int(raw_start, f'slot ${slot:02X} body_start')
+        wstart, wend = banks[bank]['window_start'], banks[bank]['window_end']
+        if not (wstart <= body_start < wend):
+            raise ValueError(f'multibank map slot ${slot:02X} body_start ${body_start:04X} '
+                             f'outside bank{bank} window (mismatched body)')
+        slots[slot] = {'bank': bank, 'dispatcher_bank': disp_bank, 'body_bank': body_bank,
+                       'entry': entry, 'body_start': body_start}
+    raw_shared = m.get('shared_routines', {})
+    if raw_shared is None:
+        raw_shared = {}
+    if not isinstance(raw_shared, dict):
+        raise ValueError('multibank map shared_routines is not an object')
+    shared_bank0: list[int] = []
+    for key, addrs in raw_shared.items():
+        bank = _normalize_bank_ref(key, 'shared_routines')
+        if bank not in banks:
+            raise ValueError(f'multibank map shared_routines uses undeclared bank {bank}')
+        if not isinstance(addrs, list):
+            raise ValueError(f'multibank map shared_routines bank{bank} is not a list')
+        wstart, wend = banks[bank]['window_start'], banks[bank]['window_end']
+        for addr in addrs:
+            value = _parse_hex_int(addr, f'shared_routines bank{bank}')
+            if not (wstart <= value < wend):
+                raise ValueError(f'multibank map shared_routines bank{bank} '
+                                 f'${value:04X} outside bank window (out-of-range)')
+            if bank == 0:
+                if value in shared_bank0:
+                    raise ValueError(f'multibank map duplicate shared_routines bank0 '
+                                     f'${value:04X}')
+                shared_bank0.append(value)
+            else:
+                raise ValueError('multibank map shared_routines only supports bank0 '
+                                 'in this profile')
+    return {'slots': slots, 'banks': banks, 'shared_bank0': sorted(shared_bank0), 'raw': m}
+
+
+def _dispatcher_spans_for(dbg, slot: int) -> list[tuple[int, int]]:
+    """(address, size) of dispatcher instructions for slot `slot` (module `slot_XX.o`)."""
+    want = f'slot_{slot:02X}.o'.lower()
+    mods = {m['id'] for m in dbg.get('mod', []) if Path(m['name']).name.lower() == want}
+    if not mods:
+        raise ValueError(f'dispatcher for slot ${slot:02X} missing from bank0 debug info '
+                         f'(undeclared slot object {want})')
     files = {f['id'] for f in dbg.get('file', []) if f.get('mod') in mods}
     segs = {s['id']: s for s in dbg.get('seg', [])}
     spans = {s['id']: s for s in dbg.get('span', [])}
@@ -447,14 +659,27 @@ def _dispatcher_spans(dbg) -> list[tuple[int, int]]:
     return sorted(found)
 
 
-def _bank1_spans(bank1_dbg) -> list[tuple[int, int]]:
-    """(address, size) of instructions assembled from slot_3F_bank1.o."""
-    mods = {m['id'] for m in bank1_dbg.get('mod', []) if Path(m['name']).name == 'slot_3F_bank1.o'}
-    files = {f['id'] for f in bank1_dbg.get('file', []) if f.get('mod') in mods}
-    segs = {s['id']: s for s in bank1_dbg.get('seg', [])}
-    spans = {s['id']: s for s in bank1_dbg.get('span', [])}
+def _dispatcher_spans(dbg) -> list[tuple[int, int]]:
+    """(address, size) of instructions assembled from multibank_dispatcher.s."""
+    return _dispatcher_spans_for(dbg, SLOT_POC)
+
+
+def _body_spans_for(bank_dbg, slot: int) -> list[tuple[int, int]]:
+    """(address, size) of body instructions for slot `slot`.
+
+    Matches the bank object whose module name carries the slot hex
+    (`slot_XX_bank1.o`, `slot_XX.o`); rejects bodies emitting outside CODE.
+    """
+    frag = f'{slot:02X}'.lower()
+    mods = {m['id'] for m in bank_dbg.get('mod', [])
+            if frag in Path(m['name']).name.lower()}
+    if not mods:
+        raise ValueError(f'body for slot ${slot:02X} missing from bank debug info (mismatched body)')
+    files = {f['id'] for f in bank_dbg.get('file', []) if f.get('mod') in mods}
+    segs = {s['id']: s for s in bank_dbg.get('seg', [])}
+    spans = {s['id']: s for s in bank_dbg.get('span', [])}
     found = set()
-    for line in bank1_dbg.get('line', []):
+    for line in bank_dbg.get('line', []):
         if line.get('file') not in files:
             continue
         for sid in filter(None, line.get('span', '').split('+')):
@@ -463,9 +688,399 @@ def _bank1_spans(bank1_dbg) -> list[tuple[int, int]]:
                 continue
             seg = segs[span['seg']]
             if seg['name'] != 'CODE':
-                raise ValueError('bank1 body emits code outside CODE')
+                raise ValueError(f'slot ${slot:02X} body emits code outside CODE')
             found.add((int(seg['start'], 0) + int(span['start']), int(span['size'])))
     return sorted(found)
+
+
+def _bank1_spans(bank1_dbg) -> list[tuple[int, int]]:
+    """(address, size) of instructions assembled from slot_3F_bank1.o."""
+    return _body_spans_for(bank1_dbg, SLOT_POC)
+
+
+def _instruction_starts(dbg: dict) -> set[int]:
+    """Every linked instruction address in `dbg` (all segments, fail-closed).
+
+    Built from ld65 line spans (data spans carry a type and are skipped),
+    exactly like the per-module collectors below. A jump target is allowed
+    only if it lands on one of these addresses: padding, data and
+    mid-instruction bytes are never valid targets. Malformed records raise
+    ValueError (never KeyError/AttributeError, never assert).
+    """
+    if not isinstance(dbg, dict):
+        raise ValueError('debug info is not an object')
+    segs = {s['id']: s for s in dbg.get('seg', [])
+            if isinstance(s, dict) and 'id' in s}
+    spans = {s['id']: s for s in dbg.get('span', [])
+             if isinstance(s, dict) and 'id' in s}
+    if not segs or not spans:
+        raise ValueError('debug info has no segments/spans')
+    starts = set()
+    for line in dbg.get('line', []):
+        if not isinstance(line, dict):
+            raise ValueError('debug info line record is not an object')
+        for sid in filter(None, str(line.get('span') or '').split('+')):
+            span = spans.get(sid)
+            if span is None:
+                raise ValueError(f'debug info span {sid!r} missing')
+            if 'type' in span:
+                continue
+            seg = segs.get(span.get('seg'))
+            if seg is None:
+                raise ValueError(f'debug info segment for span {sid!r} missing')
+            try:
+                starts.add(int(seg['start'], 0) + int(span['start']))
+            except (KeyError, TypeError, ValueError) as e:
+                raise ValueError(f'debug info address malformed: {e}')
+    if not starts:
+        raise ValueError('debug info contains no instructions')
+    return starts
+
+
+def _span_sizes(dbg: dict) -> dict[int, int]:
+    """{instruction address: size} for every linked instruction in `dbg`."""
+    if not isinstance(dbg, dict):
+        raise ValueError('debug info is not an object')
+    segs = {s['id']: s for s in dbg.get('seg', [])
+            if isinstance(s, dict) and 'id' in s}
+    spans = {s['id']: s for s in dbg.get('span', [])
+             if isinstance(s, dict) and 'id' in s}
+    found: dict[int, int] = {}
+    for line in dbg.get('line', []):
+        if not isinstance(line, dict):
+            raise ValueError('debug info line record is not an object')
+        for sid in filter(None, str(line.get('span') or '').split('+')):
+            span = spans.get(sid)
+            if span is None:
+                raise ValueError(f'debug info span {sid!r} missing')
+            if 'type' in span:
+                continue
+            seg = segs.get(span.get('seg'))
+            if seg is None:
+                raise ValueError(f'debug info segment for span {sid!r} missing')
+            try:
+                addr = int(seg['start'], 0) + int(span['start'])
+                size = int(span['size'])
+            except (KeyError, TypeError, ValueError) as e:
+                raise ValueError(f'debug info address malformed: {e}')
+            if not (size > 0):
+                raise ValueError(f'debug info span {sid!r} has no size')
+            found[addr] = size
+    if not found:
+        raise ValueError('debug info contains no instructions')
+    return found
+
+
+def _target_kind(span_sizes: dict[int, int], target: int) -> str:
+    """Classify an invalid jump target: inside a linked instruction
+    (mid-instruction) or anywhere else (padding/data)."""
+    for addr, size in span_sizes.items():
+        if addr < target < addr + size:
+            return 'mid-instruction jump'
+    return 'padding-target jump'
+
+
+def _bank0_valid_targets(bank0: bytes, dbg: dict) -> set[int]:
+    """Allowed direct-transfer targets inside bank0 (mirrors verify_overrides).
+
+    Linked instruction starts, plus the linked API-table JMP targets and the
+    table slot addresses themselves. Anything else in the bank0 range is
+    padding, data or mid-instruction and is refused. `bank0` is the linked
+    bank0 image (table bytes are read from it, not from the ledger).
+    """
+    valid = set(_instruction_starts(dbg))
+    for i in range(LAST_SLOT + 1):
+        if bank0[3 * i] != 0x4C:
+            raise ValueError(f'API ${i:02X} at ${FIRST_ENTRY + 3 * i:04X} is not JMP abs')
+        valid.add(bank0[3 * i + 1] | (bank0[3 * i + 2] << 8))
+        valid.add(FIRST_ENTRY + 3 * i)
+    return valid
+
+
+def _parse_lda_imm(operand: str):
+    """Immediate operand `#$BB` -> int, anything else -> None."""
+    if isinstance(operand, str) and operand.startswith('#$'):
+        try:
+            return int(operand[2:], 16)
+        except ValueError:
+            return None
+    return None
+
+
+def _parse_tam_reg(operand: str) -> int:
+    """MPR register selected by a tam/tma operand (da65 renders `tam6` as
+    mnemonic tam with operand `#$40`).
+
+    The operand byte is a single-bit mask (ca65: tam0->$01 ... tam6->$40,
+    tam7->$80). Returns the register number (0-7). Anything else is
+    malformed and refused fail-closed: an unrecognized MPR encoding must
+    never pass as a verified switch."""
+    if not (isinstance(operand, str) and operand.startswith('#$')):
+        raise ValueError(f'MPR transfer operand {operand!r} is not an immediate')
+    try:
+        value = int(operand[2:], 16)
+    except ValueError:
+        raise ValueError(f'MPR transfer operand {operand!r} is not hex')
+    if value not in (0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80):
+        raise ValueError(f'MPR transfer operand {operand!r} is not a single MPR')
+    return value.bit_length() - 1
+
+
+def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
+                          body_start: int, bank: int, banks: dict,
+                          deadline=None) -> None:
+    """Per-slot API table-dispatcher and dispatcher-body checks (fail-closed)."""
+    labels = {s['name']: int(s['val'], 0) for s in dbg.get('sym', [])
+              if s.get('type') == 'lab' and 'val' in s}
+    want_entry = FIRST_ENTRY + 3 * slot
+    if entry != want_entry:
+        raise ValueError(f'${slot:02X} map entry ${entry:04X} != table address '
+                         f'${want_entry:04X} (wrong entry)')
+    name = f'api_slot_{slot:02X}'
+    disp = labels.get(name)
+    if disp is None:
+        raise ValueError(f'dispatcher label {name} missing from bank0 debug info')
+    off = entry - FIRST_ENTRY
+    table_entry = bank0[off + 1] | (bank0[off + 2] << 8)
+    if table_entry != disp:
+        raise ValueError(f'${slot:02X} table JMP ${table_entry:04X} != dispatcher ${disp:04X} '
+                         f'(wrong entry)')
+    if not (0xE100 <= disp < OVERLAY_FLOOR):
+        raise ValueError(f'slot ${slot:02X} dispatcher ${disp:04X} outside bank0 '
+                         f'body / overlay floor (out-of-range)')
+    # Dispatcher must contain exactly one JSR to the declared body_start on an
+    # instruction boundary, and the JSR must execute while the contract target
+    # bank is active in the contract MPR (W5-03: no independent counting).
+    # Every direct transfer must land on a linked bank0 instruction (or table
+    # address); indirect JMP/JSR is unjustified in this profile and rejected.
+    # TAM is only valid for the contract MPR: immediate `lda #bank; tam`
+    # switches must name a declared bank whose ledger MPR matches; a dynamic
+    # TAM (no immediate lda) is accepted only as a restore to the contract MPR.
+    #
+    # W5-03 ordering proof is straight-line-only by construction: the scan
+    # walks dispatcher spans in address order and tracks MPR state linearly.
+    # Any control-flow instruction that breaks straight-line execution makes
+    # that scan unsound, so it is rejected fail-closed. The only allowed
+    # exceptions are the single JSR to body_start and a terminal RTS (final
+    # dispatcher span).
+    spans = _dispatcher_spans_for(dbg, slot)
+    if not spans:
+        raise ValueError(f'slot ${slot:02X} dispatcher contains no code')
+    if disp not in {a for a, _ in spans}:
+        raise ValueError(f'slot ${slot:02X} dispatcher entry ${disp:04X} is not '
+                         'an instruction boundary')
+    valid = _bank0_valid_targets(bank0, dbg)
+    bank0_spans = _span_sizes(dbg)
+    jsr_body = 0
+    tam_switches = 0
+    target_bank_active = False
+    contract_mpr = banks[bank]['mpr']
+    prev = (None, None)
+    last_span = spans[-1]
+    for address, size in spans:
+        raw = bytes(bank0[address - FIRST_ENTRY:address - FIRST_ENTRY + size])
+        length, mnemonic, operand = decode(raw, address, deadline=deadline)
+        if mnemonic == '.byte' or length != size:
+            raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X}: '
+                             'instruction boundary mismatch')
+        if mnemonic == 'tam':
+            reg = _parse_tam_reg(operand)
+            if reg != contract_mpr:
+                raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                                 f'TAM targets MPR{reg}, contract MPR{contract_mpr} '
+                                 '(invalid MPR op, dispatcher bank-target mismatch)')
+            imm = _parse_lda_imm(prev[1]) if prev[0] == 'lda' else None
+            if imm is not None:
+                if imm not in banks:
+                    raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                                     f'switches to undeclared bank{imm} '
+                                     '(dispatcher bank-target mismatch)')
+                if banks[imm]['mpr'] != reg:
+                    raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                                     f'switches to bank{imm} via MPR{reg}, ledger says '
+                                     f"MPR{banks[imm]['mpr']} "
+                                     '(dispatcher bank-target mismatch)')
+                if imm == bank:
+                    tam_switches += 1
+                    target_bank_active = True
+                else:
+                    target_bank_active = False
+            else:
+                # Dynamic TAM restore: value not statically proven, but the
+                # restore must target the contract MPR (W5-03).
+                target_bank_active = False
+            prev = (mnemonic, operand)
+            continue
+        if mnemonic in ('jmp', 'jsr') and operand.startswith('('):
+            raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                             f'unresolved indirect {mnemonic.upper()} (unjustified)')
+        # W5-03 / F1: reject control flow that breaks straight-line execution.
+        # The MPR-state scan is only sound when execution is straight-line;
+        # any branch/jump/call/return edge (other than the single allowed JSR
+        # to body_start and a terminal RTS) invalidates the ordering proof.
+        if mnemonic == 'rts':
+            if (address, size) != last_span:
+                raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                                 'non-terminal RTS breaks straight-line ordering proof')
+            prev = (mnemonic, operand)
+            continue
+        if mnemonic in ('rti', 'brk'):
+            raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                             f'{mnemonic.upper()} breaks straight-line ordering proof')
+        if mnemonic == 'jmp':
+            raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                             'JMP breaks straight-line ordering proof')
+        if mnemonic in REL2 or mnemonic.startswith(('bbr', 'bbs')):
+            raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                             f'{mnemonic.upper()} breaks straight-line ordering proof')
+        target = None
+        if mnemonic in ('jmp', 'jsr'):
+            target = raw[1] | (raw[2] << 8)
+        elif mnemonic in REL2 or mnemonic.startswith(('bbr', 'bbs')):
+            target = address + size + (raw[-1] - 256 if raw[-1] & 0x80 else raw[-1])
+        if target is not None:
+            if target == body_start:
+                if mnemonic == 'jsr':
+                    if not target_bank_active:
+                        raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                                         f'JSR ${target:04X} while target bank{bank} '
+                                         f'not active in MPR{contract_mpr} '
+                                         '(bank-switch/JSR ordering)')
+                    jsr_body += 1
+                else:
+                    raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                                     f'JMP to body ${target:04X} (must be JSR)')
+            elif FIRST_ENTRY <= target < 0xFFF6:
+                if mnemonic == 'jsr':
+                    raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                                     f'JSR ${target:04X} breaks straight-line ordering proof '
+                                     f'(only JSR ${body_start:04X} allowed)')
+                if target not in valid:
+                    raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                                     f'{mnemonic.upper()} ${target:04X} is not a linked '
+                                     f'bank0 instruction ({_target_kind(bank0_spans, target)})')
+            else:
+                raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                                 f'{mnemonic.upper()} ${target:04X} outside bank0 body '
+                                 '(bad cross-bank call)')
+        prev = (mnemonic, operand)
+    # Terminal span must be RTS; a terminal JSR/body call or any other
+    # non-RTS span would fall off after the body returns (F1-RESIDUAL).
+    last_addr, last_size = last_span
+    last_raw = bytes(bank0[last_addr - FIRST_ENTRY:last_addr - FIRST_ENTRY + last_size])
+    _, last_mnemonic, _ = decode(last_raw, last_addr, deadline=deadline)
+    if last_mnemonic != 'rts':
+        raise ValueError(f'slot ${slot:02X} dispatcher ${last_addr:04X} '
+                         f'terminal span must be RTS, got {last_mnemonic.upper()} '
+                         '(straight-line ordering proof)')
+    if jsr_body != 1:
+        raise ValueError(f'slot ${slot:02X} dispatcher must contain exactly one '
+                         f'JSR ${body_start:04X}, found {jsr_body} (mismatched body)')
+    if tam_switches < 1:
+        raise ValueError(f'slot ${slot:02X} dispatcher never switches to its '
+                         f'ledger bank{bank} (dispatcher bank-target mismatch)')
+
+
+def _verify_body_slot(bank_bytes: bytes, bank_dbg: dict, slot: int, bank: int,
+                    body_start: int, shared_bank0: list[int], banks: dict,
+                    bank0_dbg: dict, deadline=None) -> None:
+    """Per-slot body checks: label, placement, decode, transfers, shared refs.
+
+    The linked CODE segment must equal the ledger bank window (start and
+    size); the body entry must be the linked label on a real instruction
+    boundary. Direct JMP/JSR/branch targets must land on linked instruction
+    boundaries: intra-bank targets on this bank's instructions, bank0 targets
+    on declared shared routines that are themselves linked bank0
+    instructions. Indirect JMP/JSR is unjustified in this profile and is
+    rejected. The body must not touch MPRs (`tam`/`tma`): only the bank0
+    dispatcher switches banks, pinned by _verify_dispatcher_slot.
+    """
+    # Linked CODE segment vs ledger first: the image base is the bank window
+    # start, taken from the linked CODE segment and required to start exactly
+    # at the ledger window start and fit inside it (the window is BANK_BYTES;
+    # the linked code is smaller, the rest is padding). Never trusted from
+    # the ledger alone.
+    code_segs = []
+    for s in bank_dbg.get('seg', []):
+        if s.get('name') != 'CODE':
+            continue
+        try:
+            code_segs.append((int(s['start'], 0), int(s['size'], 0)))
+        except (KeyError, TypeError, ValueError) as e:
+            raise ValueError(f'slot ${slot:02X} CODE segment metadata malformed: {e}')
+    if len(code_segs) != 1:
+        raise ValueError(f'slot ${slot:02X} bank{bank} has {len(code_segs)} '
+                         'CODE segments (want exactly one)')
+    img_base, img_size = code_segs[0]
+    wstart, wend = banks[bank]['window_start'], banks[bank]['window_end']
+    if img_base != wstart or not (0 < img_size <= wend - wstart):
+        raise ValueError(f'slot ${slot:02X} linked CODE ${img_base:04X}+${img_size:X} '
+                         f'outside ledger bank{bank} window ${wstart:04X}-${wend:04X} '
+                         '(logical-physical mismatch)')
+    b1labels = {s['name']: int(s['val'], 0) for s in bank_dbg.get('sym', [])
+                if s.get('type') == 'lab' and 'val' in s}
+    name = f'api_slot_{slot:02X}'
+    body = b1labels.get(name)
+    if body != body_start:
+        got = f'${body:04X}' if isinstance(body, int) else 'missing'
+        raise ValueError(f'slot ${slot:02X} body label {got} != map body_start '
+                         f'${body_start:04X} (mismatched body)')
+    spans = _body_spans_for(bank_dbg, slot)
+    if not spans:
+        raise ValueError(f'slot ${slot:02X} body contains no code (mismatched body)')
+    bank_spans = _span_sizes(bank_dbg)
+    bank_starts = set(bank_spans)
+    if body_start not in bank_starts:
+        raise ValueError(f'slot ${slot:02X} body_start ${body_start:04X} is not '
+                         'a linked instruction boundary (mismatched body)')
+    bank0_starts = _instruction_starts(bank0_dbg)
+    for address, size in spans:
+        if not (img_base <= address < img_base + BANK_BYTES):
+            raise ValueError(f'slot ${slot:02X} body ${address:04X} outside '
+                             f'bank{bank} window ${img_base:04X} (out-of-range)')
+        raw = bytes(bank_bytes[address - img_base:address - img_base + size])
+        length, mnemonic, operand = decode(raw, address, deadline=deadline)
+        if mnemonic == '.byte' or length != size:
+            raise ValueError(f'slot ${slot:02X} body ${address:04X}: '
+                             'instruction boundary mismatch')
+        if mnemonic in ('tia', 'tdd', 'tii', 'tin', 'tai'):
+            raise ValueError(f'slot ${slot:02X} body ${address:04X}: T-consuming '
+                             f'{mnemonic} (T=1 out of contract)')
+        if mnemonic in ('tam', 'tma'):
+            raise ValueError(f'slot ${slot:02X} body ${address:04X}: MPR switch '
+                             f'{mnemonic.upper()} in body (only the dispatcher '
+                             'switches banks)')
+        if mnemonic in ('jmp', 'jsr') and operand.startswith('('):
+            raise ValueError(f'slot ${slot:02X} body ${address:04X} '
+                             f'unresolved indirect {mnemonic.upper()} (unjustified)')
+        target = None
+        if mnemonic in ('jmp', 'jsr'):
+            target = raw[1] | (raw[2] << 8)
+        elif mnemonic in REL2 or mnemonic.startswith(('bbr', 'bbs')):
+            target = address + size + (raw[-1] - 256 if raw[-1] & 0x80 else raw[-1])
+        if target is None:
+            continue
+        if img_base <= target < img_base + BANK_BYTES:
+            # Intra-bank transfer: must land on a linked instruction.
+            if target not in bank_starts:
+                raise ValueError(f'slot ${slot:02X} body ${address:04X} '
+                                 f'{mnemonic.upper()} ${target:04X} is not a linked '
+                                 f'instruction ({_target_kind(bank_spans, target)})')
+            continue
+        if FIRST_ENTRY <= target < 0x10000:
+            # Cross-bank call into bank0: only a declared shared routine,
+            # and the declaration must itself be linked bank0 code.
+            if target not in shared_bank0:
+                raise ValueError(f'slot ${slot:02X} body ${address:04X} '
+                                 f'{mnemonic.upper()} ${target:04X}: undeclared shared-routine '
+                                 'ref (bad cross-bank call)')
+            if target not in bank0_starts:
+                raise ValueError(f'slot ${slot:02X} body ${address:04X} '
+                                 f'{mnemonic.upper()} ${target:04X}: declared shared '
+                                 'routine is not linked bank0 code')
+            continue
+        raise ValueError(f'slot ${slot:02X} body ${address:04X} {mnemonic.upper()} '
+                         f'${target:04X} outside bank windows (bad cross-bank call)')
 
 
 def _run_ld65_for_bank(args: list, bank: int, deadline=None) -> None:
@@ -483,100 +1098,106 @@ def _run_ld65_for_bank(args: list, bank: int, deadline=None) -> None:
 
 
 def verify_multibank(bank0: bytes, bank1: bytes, data: bytes, dbg: dict,
-                     bank1_dbg: dict, overridden_set: set[int], deadline=None) -> None:
-    """Fail-closed structural verification for the $3F PoC via the generic linker.
+                     bank1_dbg: dict, overridden_set: set[int], deadline=None,
+                     map_path=None) -> None:
+    """Map-driven structural verification (multi-slot ledger; not a generic linker).
 
-    PoC-specific body/dispatcher checks remain; image geometry (fixed 256 KiB,
-    physical bank positions, padding of undeclared banks) is enforced through
-    the generic linker in tools/multibank_link.py. Reuses verify_bank for the
-    bank0 table/markers/vectors. Raises ValueError on any violation. Never
-    relaxes normal DEV checks.
+    Experimental-profile guarantees (see docs/1021-multibank-poc.md): the
+    ledger MPR of each bank equals its linked CPU window (MPRn <-> n*$2000);
+    the linked CODE segment of each body bank equals its ledger window. Each
+    dispatcher is straight-line by construction (W5-03 precondition): only the
+    single JSR to the ledger body_start and a terminal RTS are allowed; any
+    branch/jmp/bsr/bbr/bbs/rti/brk or non-terminal RTS is rejected fail-closed.
+    The linear MPR-state scan proves the body JSR executes while the contract
+    target bank is active in the contract MPR via an adjacent `lda #bank; tam`
+    switch; any `tam` must target the contract MPR, and a dynamic `tam` restore
+    (no immediately preceding `lda #imm`) is accepted only for that contract MPR
+    with its restored value remaining runtime-proven. Every direct JMP/JSR/branch
+    target in bodies lands on a linked instruction (intra-bank) or on a declared
+    shared routine that is itself linked bank0 code; bodies never touch MPRs and
+    indirect JMP/JSR is rejected. Reuses verify_bank for the bank0
+    table/markers/vectors; rejects undeclared banks/slots, out-of-range/oversize
+    records, bad cross-bank calls, and undeclared shared-routine refs; covers all
+    32 ROM banks. Raises ValueError on any violation. Never relaxes normal DEV
+    checks. Physical placement and bank content binding are also verified via the
+    generic linker (verify_physical_positions, 1053).
     """
+
     if len(data) != IMAGE_BYTES:
         raise ValueError(f'multibank image size {len(data)} != {IMAGE_BYTES}')
     if len(bank0) != BANK_BYTES:
         raise ValueError(f'bank0 size {len(bank0)} != {BANK_BYTES}')
     if len(bank1) != BANK_BYTES:
         raise ValueError(f'bank1 size {len(bank1)} != {BANK_BYTES}')
-    # Generic linker: the declared slot->bank plan must be well-formed and
-    # bank0 must never own a slot body (bodies live in extra banks only).
-    _linked_map = json.loads(MAP_FILE.read_text(encoding='utf-8'))
-    _plan = plan_banks(_linked_map)
-    if sorted(s for slots in _plan.values() for s in slots) != [SLOT_POC]:
-        raise ValueError('multibank map plan does not match the linked $3F PoC layout')
     # Bank0 table/markers/vectors via the existing single-bank verifier.
     verify_bank(bank0, overridden_set, dbg, deadline=deadline)
     # OVERRIDES linked extent must stay below the $E800 diagnostic overlay floor.
     ov_start, ov_end = _overrides_extent(dbg)
     if ov_end > OVERLAY_FLOOR:
         raise ValueError(f'OVERRIDES extent ${ov_start:04X}-${ov_end:04X} erodes $E800 overlay floor')
-    # $E0BD table entry must hit the dispatcher linked from multibank_dispatcher.s.
-    labels = {s['name']: int(s['val'], 0) for s in dbg.get('sym', [])
-              if s.get('type') == 'lab' and 'val' in s}
-    entry = bank0[3 * SLOT_POC + 1] | (bank0[3 * SLOT_POC + 2] << 8)
-    disp = labels.get('api_slot_3F')
-    if disp is None:
-        raise ValueError('dispatcher label api_slot_3F missing from bank0 debug info')
-    if entry != disp:
-        raise ValueError(f'$E0BD table JMP ${entry:04X} != dispatcher ${disp:04X}')
-    if not (0xE100 <= disp < OVERLAY_FLOOR):
-        raise ValueError(f'dispatcher ${disp:04X} outside bank0 body / overlay floor')
-    # Dispatcher must contain exactly one JSR $C000 (the bank1 call) on an
-    # instruction boundary, and no JSR/JMP outside the bank0 body or $C000.
-    spans = _dispatcher_spans(dbg)
-    if not spans:
-        raise ValueError('dispatcher contains no code')
-    jsr_c000 = 0
-    for address, size in spans:
-        raw = bytes(bank0[address - FIRST_ENTRY:address - FIRST_ENTRY + size])
-        length, mnemonic, operand = decode(raw, address, deadline=deadline)
-        if mnemonic == '.byte' or length != size:
-            raise ValueError(f'dispatcher ${address:04X}: instruction boundary mismatch')
-        if mnemonic == 'jsr':
-            target = raw[1] | (raw[2] << 8)
-            if target == BANK1_WINDOW_START:
-                jsr_c000 += 1
-            elif not (0xE000 <= target < 0xFFF6):
-                raise ValueError(f'dispatcher ${address:04X} JSR ${target:04X} outside bank0 body')
-    if jsr_c000 != 1:
-        raise ValueError(f'dispatcher must contain exactly one JSR $C000, found {jsr_c000}')
-    # Bank1: real linked code at the MPR6 window start, inside bank bounds.
-    if bank1 == b'\xFF' * BANK_BYTES:
-        raise ValueError('bank1 is all padding (no code linked)')
-    b1labels = {s['name']: int(s['val'], 0) for s in bank1_dbg.get('sym', [])
-                if s.get('type') == 'lab' and 'val' in s}
-    body = b1labels.get('api_slot_3F')
-    if body != BANK1_WINDOW_START:
-        raise ValueError(f'bank1 body ${body if body is not None else -1} != $C000 window start')
-    if bank1[0] == 0xFF:
-        raise ValueError('bank1 entry is padding, not linked code')
-    # Bank1 instruction boundaries (full decode; T-consumers rejected).
-    for address, size in _bank1_spans(bank1_dbg):
-        if not (BANK1_WINDOW_START <= address < BANK1_WINDOW_END):
-            raise ValueError(f'bank1 code ${address:04X} outside $C000-$DFFF window')
-        raw = bytes(bank1[address - BANK1_WINDOW_START:address - BANK1_WINDOW_START + size])
-        length, mnemonic, _ = decode(raw, address, deadline=deadline)
-        if mnemonic == '.byte' or length != size:
-            raise ValueError(f'bank1 ${address:04X}: instruction boundary mismatch')
-        if mnemonic in ('tia', 'tdd', 'tii', 'tin', 'tai'):
-            raise ValueError(f'bank1 ${address:04X}: T-consuming {mnemonic} (T=1 out of contract)')
-    # Generic linker: content-bound physical position verify. The ROM-total
-    # image must embed exactly the same bank0/bank1 binaries that passed the
-    # per-bank checks above (verify_bank on bank0, decode on bank1), at
-    # bank*N file offsets; every other bank must remain all $FF padding.
-    # Bank0 table/BOOT/VECTORS positioning is additionally pinned by
-    # verify_bank above; this call pins the whole 256 KiB geometry and keeps
-    # ROM-total vs per-bank verification consistent.
+    # Ledger first: missing/unreadable map is refused before any layout check.
+    ledger = load_multibank_map(map_path)
+    slots = ledger['slots']
+    banks = ledger['banks']
+    shared_bank0 = ledger['shared_bank0']
+    # Declared-slot coverage: every mapped slot must be a built override.
+    if not isinstance(overridden_set, set):
+        try:
+            overridden_set = set(overridden_set)
+        except TypeError:
+            raise ValueError('overridden_set is not a set of slots')
+    for slot in sorted(slots):
+        if slot not in overridden_set:
+            raise ValueError(f'map slot ${slot:02X} is not a built override (undeclared slot)')
+    # Image coverage: the two built banks must match the image prefix; every
+    # declared bank beyond the built {0, 1} is refused (no silent unbuilt bank);
+    # every undeclared physical bank must remain all padding.
+    if bytes(data[:BANK_BYTES]) != bytes(bank0):
+        raise ValueError('image bank0 does not match linked bank0 (logical-physical mismatch)')
+    if bytes(data[BANK_BYTES:2 * BANK_BYTES]) != bytes(bank1):
+        raise ValueError('image bank1 does not match linked bank1 (logical-physical mismatch)')
+    for bank in sorted(banks):
+        if bank not in (0, 1):
+            raise ValueError(f'map declares bank{bank} with no built image '
+                             '(undeclared/unbuilt bank)')
+    for i in range(NUM_BANKS):
+        if i in banks:
+            continue
+        seg = data[i * BANK_BYTES:(i + 1) * BANK_BYTES]
+        if seg != b'\xFF' * BANK_BYTES:
+            raise ValueError(f'bank{i} not all padding')
+    # Bank1 must carry real linked code (not padding) when any slot maps to it.
+    if any(spec['bank'] == 1 for spec in slots.values()):
+        if bank1 == b'\xFF' * BANK_BYTES:
+            raise ValueError('bank1 is all padding (no code linked)')
+        if bank1[0] == 0xFF:
+            raise ValueError('bank1 entry is padding, not linked code')
+    # Shared-routine actual placement: every declared bank0 address must be a
+    # linked bank0 instruction, not just a ledger entry in the window.
+    bank0_starts = _instruction_starts(dbg)
+    for addr in shared_bank0:
+        if addr not in bank0_starts:
+            raise ValueError(f'declared shared routine ${addr:04X} is not '
+                             'linked bank0 code')
+    # Per-slot ledger enforcement.
+    for slot in sorted(slots):
+        spec = slots[slot]
+        bank = spec['bank']
+        if bank == 1:
+            bank_bytes, bank_dbg = bank1, bank1_dbg
+        else:
+            raise ValueError(f'map slot ${slot:02X} bank{bank} has no built image '
+                             '(undeclared/unbuilt bank)')
+        _verify_dispatcher_slot(bank0, dbg, slot, spec['entry'], spec['body_start'],
+                                bank, banks, deadline=deadline)
+        _verify_body_slot(bank_bytes, bank_dbg, slot, bank, spec['body_start'],
+                          shared_bank0, banks, dbg, deadline=deadline)
+    # Generic linker: content-bound physical position verify (1053, W4-01).
+    # Pins bank placement and contents to the linked binaries that passed
+    # the per-bank checks above. Keeps ROM-total vs per-bank consistent.
     verify_physical_positions(data, {0: bank0, 1: bank1})
-    # Declared slot->bank map must match the linked layout.
-    m = json.loads(MAP_FILE.read_text(encoding='utf-8'))
-    try:
-        declared = int(m['slots']['3F']['bank'])
-        window = m['banks']['1'].get('window', '')
-    except (KeyError, TypeError, ValueError) as e:
-        raise ValueError(f'multibank map unreadable: {e}')
-    if declared != 1 or 'C000' not in str(window).upper():
-        raise ValueError('multibank map does not declare slot 3F in bank1 $C000 window')
+
+
 
 
 def run_profile(output, mode="debug", deadline=None, variant_sources=None):
