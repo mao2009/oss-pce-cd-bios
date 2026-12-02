@@ -133,3 +133,37 @@ reaching it would need `test-real-core` decomposition (follow-up
 #1038). No 5-minute/10-minute bound is claimed. F3/F7/F8 review minors are tracked in #1039.
 Independent Beam Free reviews: BLOCKED on 1 MERGE_BLOCKER (fixed),
 then MERGE_READY with 0 MERGE_BLOCKERs.
+
+## Part 4: isolate the release refusal gate (Issue #1035, Seam A)
+
+`api-source.yml` now runs `make dev-release-gate-blocked` in the dedicated
+`bios-dev-release-gate-blocked` job instead of inside `bios-dev-full`.
+The Makefile target self-provisions through `tools/expect_exit.py` and
+`tools/build_rom.py --release-gate`: the latter reads source metadata and
+always refuses the incomplete firmware (exit 3 plus `BLOCKED:`). It does not
+consume a DEV ROM, cc65, Geargrafx, or another job's build artifacts, so the
+new job needs only the existing SHA-pinned checkout, `contents: read`, and a
+five-minute timeout. No cache, toolchain setup, fixture build, artifact, or
+new action was added. Both workers retain the same `scope` dependency and
+`docs_only != 'true'` condition; the workflow-level concurrency and
+PR-only cancellation contract is unchanged.
+
+Required semantics are preserved rather than delegated to a new required
+check: `bios-dev` still owns the branch-ruleset name and now needs both
+workers. Its `always()` aggregate requires `scope` success and both workers
+to succeed; if the currently disabled docs-only path is ever enabled, both
+workers must instead be skipped. Failure, cancellation, or an unexpected
+skip in either worker therefore fails `bios-dev`. `guard-bios-dev` remains
+the artifact publisher gated on `bios-dev-full`, not a second aggregate for
+the source-only gate. All six Required check names in
+`tools/test_staging_map.json` are unchanged.
+
+Wiring tests keep every existing assertion and add structured coverage for
+the extracted job's minimal shape, exactly-once gate execution, the sole
+aggregate consumer, and a shell-executed result matrix over scope, full,
+and gate outcomes (including the docs-only skip branch). No existing test
+was removed or relaxed. This split moves one 0.06-second reference command
+off the serial diagnostic path; it does not claim a material wall-time win,
+and no Geargrafx build or real-core execution is part of this change. The
+remaining long `bios-dev-full` steps and broader CI decomposition are
+non-goals.
