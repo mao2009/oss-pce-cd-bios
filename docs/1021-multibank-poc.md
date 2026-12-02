@@ -40,3 +40,16 @@ the final `PLP`.
   the verified T=0 domain.
 - T=1 entry and IRQ reentrancy across the switch window are explicitly
   UNVERIFIED and stay in #1024. Nothing in this PoC claims T=1 safety.
+
+## Bank-map ledger (Lane C, Refs #1020)
+
+`spec/multibank_map.json` (schema_version 1) is the machine-readable
+ledger. Each slot records `bank`, `dispatcher` (always bank0), `body`,
+`entry` (the slot's `$E000`-table address), and `body_start` (the fixed
+`jsr` target inside the slot bank window). Each bank records `role`,
+`window` (exactly one 8 KiB CPU window), and `mpr`. `shared_routines.bank0`
+lists the only bank0 addresses extra-bank bodies may call (empty for the
+PoC: the body makes no bank0 calls). The structural verifier
+(`tools/build_multibank_experimental.py`) enforces the ledger for every
+mapped slot and covers all 32 ROM banks; see
+`tests/host/test_multibank_ledger_lanec.py` for the RED cases.
