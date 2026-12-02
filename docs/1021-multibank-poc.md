@@ -40,3 +40,49 @@ the final `PLP`.
   the verified T=0 domain.
 - T=1 entry and IRQ reentrancy across the switch window are explicitly
   UNVERIFIED and stay in #1024. Nothing in this PoC claims T=1 safety.
+
+## Bank-map ledger (Lane C, Refs #1020)
+
+`spec/multibank_map.json` (schema_version 1) is the machine-readable
+ledger. Each slot records `bank`, `dispatcher` (always bank0), `body`,
+`entry` (the slot's `$E000`-table address), and `body_start` (the fixed
+`jsr` target inside the slot bank window). Each bank records `role`,
+`window` (exactly one 8 KiB CPU window), and `mpr`. `shared_routines.bank0`
+lists the only bank0 addresses extra-bank bodies may call (empty for the
+PoC: the body makes no bank0 calls). The structural verifier
+(`tools/build_multibank_experimental.py`) enforces the ledger for every
+mapped slot and covers all 32 ROM banks; see
+`tests/host/test_multibank_ledger_lanec.py` for the RED cases.
+
+## What the experimental profile guarantees (and does not)
+
+The static verifier pins the exact linked placement, not just the
+ledger declarations:
+
+- MPR number vs logical window: each bank window must start at
+  `mpr * $2000` (MPR6 `<->` `$C000`, MPR7 `<->` `$E000`); MPRs are unique.
+  Changing bank1 to MPR5 (or moving its window) is refused even though
+  the linked bytes are unchanged.
+- Physical bank vs dispatcher switch target: every adjacent
+  `lda #bank; tam` pair in the dispatcher must name a declared bank
+  whose ledger MPR matches the switched register, and at least one must
+  target the slot's own bank. A dynamic `tam` restore (no immediately
+  preceding `lda #imm`) is statically checked to target the contract
+  MPR only; the restored bank value remains runtime-proven, not
+  statically proven by this check.
+- Linked CODE vs ledger: each body bank's linked CODE segment must start
+  exactly at its ledger window start and fit inside it; the body entry
+  must be the linked `api_slot_XX` label on a real instruction boundary.
+- Control transfers: the dispatcher is straight-line by construction
+  (W5-03 ordering proof precondition) - only the single JSR to the
+  ledger body_start and a terminal RTS are allowed; any
+  branch/jmp/bsr/bbr/bbs/rti/brk or non-terminal RTS is rejected
+  fail-closed. In bodies, every direct JMP/JSR/branch target must land
+  on a linked instruction (intra-bank) or on a declared shared routine
+  that is itself linked bank0 code. Indirect JMP/JSR is unjustified in
+  this profile and is rejected, not accepted. Bodies contain no
+  `tam`/`tma`: only the dispatcher switches banks.
+
+Not proven here: T=1 behavior, IRQ reentrancy across the switch window,
+and the dynamic MPR restore value (see the real-core harness in
+`tests/integration/geargrafx_multibank_3f.py`, issue #1024).
