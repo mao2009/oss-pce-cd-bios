@@ -6,19 +6,25 @@ one serial ``direct`` group plus the four Required-CI unittest shards
 fixtures only (no emulator, no builds, no private media); every anomaly
 below must RED the aggregator.
 
-Lane scope: this module and ``tools/ci_staging_realcore.py`` are the whole
-lane. No executor, DAG, vocabulary, workflow, or Makefile change lives
-here: cross-command waves belong to #1041 (``agent/ci-staging-parallel``)
+Lane scope (F+G): this module, ``tools/ci_staging_realcore.py``, and the
+single-entry hook in ``tools/ci_staging_execute.py`` are the lane. No
+DAG, vocabulary, workflow, or Makefile change lives here:
+cross-command waves belong to #1041 (``agent/ci-staging-parallel``)
 and resource classification to #1040 (``agent/ci-w2-r1-resourcefix``),
-reused read-only, never duplicated.
+reused read-only, never duplicated. Required CI (``ci.yml``,
+``ci_sharding.py``, ``Makefile``) never imports staging: the dependency
+arrow is one-way, staging delegating to the pre-integrated Required
+runners (``run-direct`` / ``run-shard``).
 """
 import copy
 import json
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tools")]
@@ -387,17 +393,456 @@ class TimingTests(unittest.TestCase):
             rc.serial_vs_split({"rc-0": 10.0}, overhead_s=float("-inf"))
 
 
-class NonInterferenceTests(unittest.TestCase):
-    def test_no_required_workflow_or_executor_edits_in_lane(self):
-        # The lane is additive: these Required/#1041-owned files must not
-        # name the staging split (no duplicate scheduling logic checked in
-        # under another lane's file).
+class WiringContractTests(unittest.TestCase):
+    """Lane G wiring contracts (supersede the lane-F non-interference guard).
+
+    Lane F proved the split additive by asserting NO file outside
+    ``tools/ci_staging_realcore.py`` names it. Lane G wires the executor
+    hook, so that guard becomes a precise contract: Required CI stays
+    staging-free (one-way reuse), the executor hook exists exactly once
+    and routes ONLY the monolithic test-real-core entry, and the
+handoff vocabulary is unchanged. Each contract below would fail on a
+mere deletion of the guard (no hook) AND on an over-broad hook (scope
+creep into other entries or Required files)."""
+
+    def test_required_ci_stays_staging_free(self):
+        # One-way reuse: staging delegates to the Required runners, but
+        # Required CI never names staging (no reverse dependency, no
+        # staging branch inside Required files).
         for rel in (".github/workflows/ci.yml",
-                    "tools/ci_staging_execute.py",
                     "tools/ci_sharding.py", "Makefile"):
             text = (ROOT / rel).read_text(encoding="utf-8")
             self.assertNotIn("staging-rc", text, rel)
             self.assertNotIn("ci_staging_realcore", text, rel)
+
+    def test_executor_hook_is_present_and_singular(self):
+        # The hook lives in exactly one place: the executor imports the
+        # splitter once and routes through _split_request at both run
+        # paths (serial loop and parallel worker).
+        import ci_staging_execute as exe
+        self.assertTrue(hasattr(exe, "_split_request"))
+        self.assertTrue(hasattr(exe, "_execute_split_entry"))
+        text = (ROOT / "tools" / "ci_staging_execute.py").read_text(
+            encoding="utf-8")
+        self.assertIn("from ci_staging_realcore import (", text)
+        self.assertEqual(text.count("if _split_request(command, argv):"), 1)
+        self.assertEqual(
+            text.count("if _split_request(selected[index], argv):"), 1)
+
+    def test_only_test_real_core_routes_to_split(self):
+        # Scope battery: exactly the monolithic entry splits; every other
+        # entry -- including unresolvable ones (argv None is refused
+        # loudly, never split) -- takes the regular subprocess path.
+        import ci_staging_execute as exe
+        argv = ["make", "test-real-core"]
+        self.assertTrue(exe._split_request({"make": "test-real-core"},
+                                            argv))
+        self.assertTrue(exe._split_request({"argv": list(argv)}, argv))
+        for command, other in [
+                ({"make": "build"}, ["make", "build"]),
+                ({"make": "test"}, ["make", "test"]),
+                ({"make": "check"}, ["make", "check"]),
+                ({"make": "test-real-core", "extra": True},
+                 ["make", "test-real-core"]),
+                ({"make": "test-real-core"}, None),
+                ({"make": "no-such-target"}, None),
+                ({"make": "dev-mul16s-sweep"},
+                 ["make", "dev-mul16s-sweep"]),
+                ({"unittest": "test_x.py"},
+                 ["python3", "-m", "unittest", "discover", "-s",
+                  "tests/host", "-p", "test_x.py", "-v"]),
+                ({"script": "tests/integration/geargrafx_smoke.py"},
+                 ["python3", "tests/integration/geargrafx_smoke.py"]),
+                ("test-real-core", ["make", "test-real-core"]),
+                (None, ["make", "build"]),
+        ]:
+            with self.subTest(command=command):
+                self.assertFalse(exe._split_request(command, other))
+
+    def test_split_entry_keeps_handoff_vocabulary(self):
+        # Wiring changes WHERE the entry runs, never how it resolves or
+        # what it covers: the handoff still sees the canonical argv and
+        # L3 coverage still counts the entry.
+        import ci_staging_execute as exe
+        self.assertEqual(exe._resolve_argv({"make": "test-real-core"}),
+                         ["make", "test-real-core"])
+        self.assertIn("test-real-core",
+                      exe._covered_make_targets([{"make": "build"},
+                                                 {"make": "test-real-core"}]))
+
+    def test_serial_execute_delegates_split_entry(self):
+        # Behavioral: a plan holding the monolithic entry calls run_split
+        # (not a serial `make test-real-core` subprocess) and records the
+        # breakdown; a GREEN split exits 0 without spawning the monolith.
+        import ci_staging_execute as exe
+        plan = {"level": "L1",
+                "commands": [{"make": "test-real-core"}]}
+        fake = {"code": 0, "verdict": "GREEN", "problems": [],
+                "setup_s": 0.1, "aggregation_s": 0.2, "wall_s": 1.5,
+                "groups": {gid: {"build_s": 0.1, "run_s": 0.2,
+                                   "run_code": 0, "evidence": "e"}
+                            for gid in ("direct", "rc-0", "rc-1",
+                                        "rc-2", "rc-3")}}
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "plan.json"
+            p.write_text(json.dumps(plan), encoding="utf-8")
+            r = Path(tmp) / "r.json"
+            with mock.patch.object(rc, "run_split",
+                                   return_value=dict(fake)) as split:
+                with mock.patch("subprocess.run",
+                                 side_effect=AssertionError(
+                                     "monolith must not spawn")):
+                    code = exe.execute(str(p), str(r), require_cc65=False,
+                                       jobs=1)
+            self.assertEqual(code, 0)
+            split.assert_called_once()
+            record = json.loads(r.read_text())["commands"][0]
+            self.assertEqual(record["argv"], ["make", "test-real-core"])
+            self.assertEqual(record["exit_code"], 0)
+            self.assertIn("verdict=GREEN", record["note"])
+            self.assertEqual(record["staging_split"]["verdict"], "GREEN")
+
+    def test_parallel_execute_delegates_split_entry(self):
+        # Same delegation on the parallel path (jobs=2), with the
+        # universal-isolator wave intact (split entry alone in its wave).
+        import ci_staging_execute as exe
+        from ci_staging_dag import waves as dag_waves
+        selected = [{"make": "test-real-core"}]
+        self.assertEqual(dag_waves(selected), [[0]])
+        plan = {"level": "L1", "commands": selected}
+        fake = {"code": 0, "verdict": "GREEN", "problems": [],
+                "setup_s": 0.1, "aggregation_s": 0.2, "wall_s": 1.5,
+                "groups": {gid: {"build_s": 0.1, "run_s": 0.2,
+                                   "run_code": 0, "evidence": "e"}
+                            for gid in ("direct", "rc-0", "rc-1",
+                                        "rc-2", "rc-3")}}
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "plan.json"
+            p.write_text(json.dumps(plan), encoding="utf-8")
+            r = Path(tmp) / "r.json"
+            with mock.patch.object(rc, "run_split",
+                                   return_value=dict(fake)):
+                with mock.patch("subprocess.Popen",
+                                 side_effect=AssertionError(
+                                     "monolith must not spawn")):
+                    code = exe.execute(str(p), str(r), require_cc65=False,
+                                       jobs=2)
+            self.assertEqual(code, 0)
+            record = json.loads(r.read_text())["commands"][0]
+            self.assertEqual(record["exit_code"], 0)
+            self.assertEqual(record["staging_split"]["verdict"], "GREEN")
+
+    def test_red_split_stops_serial_run(self):
+        # Fail-closed preserved: a RED split stops the run exactly like a
+        # nonzero exit, and later entries never run.
+        import ci_staging_execute as exe
+        plan = {"level": "L1", "commands": [{"make": "test-real-core"},
+                                                {"make": "build"}]}
+        fake = {"code": 1, "verdict": "RED",
+                "problems": ["group rc-2: reports failures=1 errors=0"],
+                "setup_s": 0.1, "aggregation_s": 0.2, "wall_s": 1.5,
+                "groups": {}}
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "plan.json"
+            p.write_text(json.dumps(plan), encoding="utf-8")
+            r = Path(tmp) / "r.json"
+            with mock.patch.object(rc, "run_split",
+                                   return_value=dict(fake)):
+                with mock.patch("subprocess.run",
+                                 side_effect=AssertionError(
+                                     "later entries must not run")):
+                    code = exe.execute(str(p), str(r), require_cc65=False,
+                                       jobs=1)
+            self.assertNotEqual(code, 0)
+            records = json.loads(r.read_text())["commands"]
+            self.assertEqual(len(records), 1)
+            self.assertNotEqual(records[0]["exit_code"], 0)
+            self.assertIn("RED", records[0]["note"])
+
+    def test_other_entries_still_use_subprocess(self):
+        # No scope creep: a non-split entry still spawns its subprocess
+        # and never touches run_split.
+        import ci_staging_execute as exe
+        plan = {"level": "L1", "commands": [{"make": "build"}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "plan.json"
+            p.write_text(json.dumps(plan), encoding="utf-8")
+            r = Path(tmp) / "r.json"
+            with mock.patch.object(rc, "run_split",
+                                   side_effect=AssertionError(
+                                       "non-split entry must not split")):
+                with mock.patch("subprocess.run") as run:
+                    run.side_effect = [mock.Mock(returncode=0, stdout="a",
+                                                stderr="")]
+                    code = exe.execute(str(p), str(r), require_cc65=False,
+                                       jobs=1)
+            self.assertEqual(code, 0)
+            record = json.loads(r.read_text())["commands"][0]
+            self.assertNotIn("staging_split", record)
+
+class RuntimeWiringTests(unittest.TestCase):
+    """Safety-proving tests for the WIRED path (lane G, Issue #1038).
+
+    ``run_split`` end-to-end with stub runners in REAL same-commit git
+    worktrees (created, verified, then removed by the wiring itself).
+    Synthetic evidence only (no emulator; ``prepare=False`` skips builds
+    except one test proving the default fixture path). Every anomaly --
+    foreign run, stale sha, missing evidence, unbound identity -- must
+    RED or refuse; isolation (distinct out-of-repo worktrees) is
+    asserted from the runners' own recorded working directories."""
+
+    # Stub runner: copies a spec evidence file to the group's own
+    # evidence path and records its working directory in the sidecar.
+    # argv: [python, -c, SCRIPT, spec_path, evidence_rel, sidecar_path]
+    _COPY_SCRIPT = (
+        "import json, os, sys\n"
+        "spec, out, sidecar = sys.argv[1], sys.argv[2], sys.argv[3]\n"
+        "os.makedirs(os.path.dirname(out) or '.', exist_ok=True)\n"
+        "json.dump(json.load(open(spec)), open(out, 'w'), indent=2)\n"
+        "open(sidecar, 'a').write(os.getcwd() + '\\n')\n")
+    _SILENT_SCRIPT = (
+        "import os, sys\n"
+        "open(sys.argv[1], 'a').write(os.getcwd() + '\\n')\n")
+
+    def _head(self):
+        proc = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(ROOT),
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return proc.stdout.strip()
+
+    def _identity(self, sha=None, run_id="test-run-g", run_attempt="7"):
+        pins = rc._pinned_tool_pins(str(ROOT))
+        return {"sha": sha or self._head(), "run_id": run_id,
+                "run_attempt": run_attempt, "toolchain": dict(pins)}
+
+    def _specs(self, identity):
+        """Spec evidence files (direct + 4 shards) under tmp; returns dir."""
+        tmp = Path(tempfile.mkdtemp(prefix="laneG-specs-"))
+        direct = {
+            "schema": 1, "manifest_version": 1, "sha": identity["sha"],
+            "kind": "integration-direct", "shard_id": "direct",
+            "run_id": identity["run_id"],
+            "run_attempt": identity["run_attempt"],
+            "toolchain": dict(identity["toolchain"]),
+            "gate_states": {}, "started": "2026-12-02T00:00:00Z",
+            "planned_units": list(shard.DIRECT_UNITS),
+            "executed": [{"unit": u, "exit_code": 0, "duration_s": 0.01,
+                            "note": ""} for u in shard.DIRECT_UNITS],
+            "failures": 0, "errors": 0,
+        }
+        (tmp / "direct.json").write_text(json.dumps(direct),
+                                            encoding="utf-8")
+        for i, mod in enumerate(("test_m_a", "test_m_b",
+                                 "test_m_c", "test_m_d")):
+            gid = "rc-%d" % i
+            planned = ["%s.Class.test_%02d" % (mod, n) for n in range(2)]
+            spec = {
+                "schema": 1, "manifest_version": 1,
+                "sha": identity["sha"], "kind": "integration-unittest",
+                "shard_id": gid, "run_id": identity["run_id"],
+                "run_attempt": identity["run_attempt"],
+                "toolchain": dict(identity["toolchain"]),
+                "gate_states": {}, "gate_states_end": {},
+                "started": "2026-12-02T00:00:00Z",
+                "planned_ids": list(planned),
+                "executed": [{"id": pid, "result": "ok", "reason": "",
+                               "duration_s": 0.01} for pid in planned],
+                "failures": 0, "errors": 0, "duration_s": 0.5,
+            }
+            (tmp / ("%s.json" % gid)).write_text(json.dumps(spec),
+                                                   encoding="utf-8")
+        return tmp
+
+    def _live(self):
+        live = {}
+        for mod in ("test_m_a", "test_m_b", "test_m_c", "test_m_d"):
+            live[mod] = ["%s.Class.test_%02d" % (mod, n) for n in range(2)]
+        return live
+
+    def _groups(self, spec_dir, sidecar, silent=()):
+        """Synthetic expansion shaped like expand_test_real_core output."""
+        groups = {"direct": {
+            "group_id": "direct",
+            "artifact_name": "intermediate-staging-rc-direct",
+            "evidence_out": "staging-ev-direct/evidence.json",
+            "argv": [sys.executable, "-c", self._COPY_SCRIPT,
+                       str(spec_dir / "direct.json"),
+                       "staging-ev-direct/evidence.json", str(sidecar)]},
+            "shards": []}
+        for i in range(4):
+            gid = "rc-%d" % i
+            script = (self._SILENT_SCRIPT if gid in silent
+                      else self._COPY_SCRIPT)
+            argv = ([sys.executable, "-c", script]
+                    + ([] if gid in silent else
+                       [str(spec_dir / ("%s.json" % gid))]))
+            argv += ["staging-ev-%s/evidence.json" % gid, str(sidecar)]
+            groups["shards"].append({
+                "group_id": gid,
+                "artifact_name": "intermediate-staging-rc-%s" % gid,
+                "evidence_out": "staging-ev-%s/evidence.json" % gid,
+                "argv": argv})
+        return groups
+
+    def test_green_split_isolates_worktrees_and_binds_identity(self):
+        identity = self._identity()
+        spec_dir = self._specs(identity)
+        with tempfile.TemporaryDirectory(prefix="laneG-top-") as top:
+            sidecar = Path(top) / "cwd.log"
+            groups = self._groups(spec_dir, sidecar)
+            seen = {}
+            real = rc.aggregate_realcore
+
+            def spy(evidences, live_by_module=None, shards=None,
+                    identity=None):
+                seen["identity"] = identity
+                return real(evidences, live_by_module=live_by_module,
+                            shards=shards, identity=identity)
+
+            with mock.patch.object(rc, "aggregate_realcore",
+                                   side_effect=spy):
+                result = rc.run_split(
+                    repo_root=str(ROOT), checkout_root=top,
+                    identity=identity, jobs=2, groups=groups,
+                    prepare=False, live_by_module=self._live(),
+                    shards=dict(_SYNTHETIC_MANIFEST))
+            self.assertEqual(result["code"], 0, result["problems"])
+            self.assertEqual(result["verdict"], "GREEN")
+            # Identity was bound on the wired path (never None).
+            self.assertEqual(seen.get("identity"), identity)
+            # Five isolated out-of-repo worktrees, one runner each.
+            cwds = sidecar.read_text(encoding="utf-8").split()
+            self.assertEqual(len(cwds), 5)
+            self.assertEqual(len(set(cwds)), 5)
+            for cwd in cwds:
+                self.assertTrue(cwd.startswith(top + os.sep), cwd)
+                self.assertNotEqual(os.path.realpath(cwd),
+                                    os.path.realpath(str(ROOT)))
+                self.assertTrue(cwd.startswith(
+                    os.path.join(top, "checkouts") + os.sep), cwd)
+            # Worktrees removed afterwards; mirrored evidence kept.
+            self.assertFalse(os.path.exists(os.path.join(top, "checkouts",
+                                                          "direct")))
+            for gid in ("direct", "rc-0", "rc-1", "rc-2", "rc-3"):
+                rec = result["groups"][gid]
+                self.assertTrue(os.path.isfile(rec["evidence"]), gid)
+            self.assertEqual(result["checkout_root"], top)
+
+    def test_foreign_run_id_is_red(self):
+        identity = self._identity()
+        spec_dir = self._specs(identity)
+        foreign = json.loads((spec_dir / "rc-1.json").read_text())
+        foreign["run_id"] = "another-run"
+        (spec_dir / "rc-1.json").write_text(json.dumps(foreign))
+        with tempfile.TemporaryDirectory(prefix="laneG-top-") as top:
+            result = rc.run_split(
+                repo_root=str(ROOT), checkout_root=top,
+                identity=identity, jobs=2,
+                groups=self._groups(spec_dir, Path(top) / "cwd.log"),
+                prepare=False, live_by_module=self._live(),
+                shards=dict(_SYNTHETIC_MANIFEST))
+        self.assertEqual(result["verdict"], "RED")
+        self.assertNotEqual(result["code"], 0)
+        self.assertTrue(any("run_id" in p and "rc-1" in p
+                            for p in result["problems"]),
+                        result["problems"])
+
+    def test_stale_sha_evidence_is_red(self):
+        identity = self._identity()
+        spec_dir = self._specs(identity)
+        stale = json.loads((spec_dir / "rc-2.json").read_text())
+        stale["sha"] = "0" * 40
+        (spec_dir / "rc-2.json").write_text(json.dumps(stale))
+        with tempfile.TemporaryDirectory(prefix="laneG-top-") as top:
+            result = rc.run_split(
+                repo_root=str(ROOT), checkout_root=top,
+                identity=identity, jobs=2,
+                groups=self._groups(spec_dir, Path(top) / "cwd.log"),
+                prepare=False, live_by_module=self._live(),
+                shards=dict(_SYNTHETIC_MANIFEST))
+        self.assertEqual(result["verdict"], "RED")
+        self.assertTrue(any("sha" in p and "rc-2" in p
+                            for p in result["problems"]),
+                        result["problems"])
+
+    def test_missing_group_evidence_is_red(self):
+        identity = self._identity()
+        spec_dir = self._specs(identity)
+        with tempfile.TemporaryDirectory(prefix="laneG-top-") as top:
+            result = rc.run_split(
+                repo_root=str(ROOT), checkout_root=top,
+                identity=identity, jobs=2,
+                groups=self._groups(spec_dir, Path(top) / "cwd.log",
+                                    silent={"rc-3"}),
+                prepare=False, live_by_module=self._live(),
+                shards=dict(_SYNTHETIC_MANIFEST))
+        self.assertEqual(result["verdict"], "RED")
+        self.assertTrue(any("rc-3" in p
+                            for p in result["problems"]),
+                        result["problems"])
+
+    def test_unbound_identity_is_refused_before_running(self):
+        identity = self._identity()
+        spec_dir = self._specs(identity)
+        with tempfile.TemporaryDirectory(prefix="laneG-top-") as top:
+            sidecar = Path(top) / "cwd.log"
+            groups = self._groups(spec_dir, sidecar)
+            for bad in (dict(identity, run_id=""),
+                        dict(identity,
+                             toolchain={"cc65": "UNKNOWN",
+                                        "geargrafx": "UNKNOWN"})):
+                with self.subTest(bad=bad):
+                    with self.assertRaises(ValueError):
+                        rc.run_split(
+                            repo_root=str(ROOT), checkout_root=top,
+                            identity=bad, jobs=2, groups=groups,
+                            prepare=False, live_by_module=self._live(),
+                            shards=dict(_SYNTHETIC_MANIFEST))
+            self.assertFalse(sidecar.exists(),
+                             "refused binding must run no group")
+
+    def test_nonexistent_sha_never_runs(self):
+        identity = self._identity(sha="0" * 40)
+        spec_dir = self._specs(self._identity())
+        with tempfile.TemporaryDirectory(prefix="laneG-top-") as top:
+            sidecar = Path(top) / "cwd.log"
+            with self.assertRaises(ValueError):
+                rc.run_split(
+                    repo_root=str(ROOT), checkout_root=top,
+                    identity=identity, jobs=2,
+                    groups=self._groups(spec_dir, sidecar),
+                    prepare=False, live_by_module=self._live(),
+                    shards=dict(_SYNTHETIC_MANIFEST))
+            self.assertFalse(sidecar.exists(),
+                             "stale checkout must run no group")
+
+    def test_checkout_root_inside_repo_is_refused(self):
+        identity = self._identity()
+        with self.assertRaises(ValueError):
+            rc.run_split(repo_root=str(ROOT),
+                         checkout_root=str(ROOT / "intermediate" / "x"),
+                         identity=identity, groups=self._groups(
+                             Path(tempfile.mkdtemp()), Path("/dev/null")),
+                         prepare=False, live_by_module=self._live(),
+                         shards=dict(_SYNTHETIC_MANIFEST))
+
+    def test_default_prepare_path_is_green(self):
+        # The real default path (per-worktree fixture builds through the
+        # same `make build` recipe Required-CI workers run) with stub
+        # runners: proves setup/build phases execute per isolated
+        # checkout and still aggregate GREEN.
+        identity = self._identity()
+        spec_dir = self._specs(identity)
+        with tempfile.TemporaryDirectory(prefix="laneG-top-") as top:
+            result = rc.run_split(
+                repo_root=str(ROOT), checkout_root=top,
+                identity=identity, jobs=2,
+                groups=self._groups(spec_dir, Path(top) / "cwd.log"),
+                prepare=True, live_by_module=self._live(),
+                shards=dict(_SYNTHETIC_MANIFEST))
+        self.assertEqual(result["code"], 0, result["problems"])
+        for gid in ("direct", "rc-0", "rc-1", "rc-2", "rc-3"):
+            self.assertEqual(result["groups"][gid]["build_code"], 0, gid)
 
     def test_expand_cli_roundtrip(self):
         proc = subprocess.run(

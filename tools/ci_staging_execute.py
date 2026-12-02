@@ -28,6 +28,80 @@ from ci_staging_commands import is_canonical_argv, is_l4_sweep, resolve_argv  # 
 from ci_staging_commands import _allowed_make_targets  # noqa: E402 (same vocabulary)
 from ci_staging_prep import prep_for  # noqa: E402 (fixture prep shape)
 from ci_staging_dag import waves as _dag_waves  # noqa: E402
+from ci_staging_realcore import (  # noqa: E402 (lane G wiring, Issue #1038)
+    is_test_real_core_command as _is_test_real_core_command)
+import ci_staging_realcore as _staging_realcore  # noqa: E402
+
+
+def _split_request(command, argv):
+    """True iff this plan entry runs through the wired test-real-core split.
+
+    Exactly the monolithic ``{"make": "test-real-core"}`` entry (raw or
+    resolved argv form, lane G wiring Issue #1038): it fans out to the
+    direct + rc-0..rc-3 groups in isolated worktrees with runtime identity
+    binding instead of one serial ``make test-real-core`` subprocess.
+    Every other entry -- including unresolvable ones (``argv is None`` is
+    refused loudly by the normal path, never silently split) -- runs the
+    regular subprocess path, so the split can neither widen nor narrow
+    any other command's scope."""
+    return (argv is not None
+            and _is_test_real_core_command(command))
+
+
+def _split_note(result):
+    """Compact one-line note for a split result (fits the 500-char record)."""
+    parts = []
+    for gid in ["direct", "rc-0", "rc-1", "rc-2", "rc-3"]:
+        rec = result.get("groups", {}).get(gid, {})
+        parts.append("%s=%.1f/%.1fs" % (gid, rec.get("build_s", -1.0),
+                                         rec.get("run_s", -1.0)))
+    note = ("staging split [%s] setup=%.1fs aggregate=%.1fs wall=%.1fs "
+            "verdict=%s" % (" ".join(parts), result.get("setup_s", -1.0),
+                              result.get("aggregation_s", -1.0),
+                              result.get("wall_s", -1.0),
+                              result.get("verdict")))
+    problems = result.get("problems", [])
+    if problems:
+        note += (" first-reject: %s" % problems[0])[:200]
+    return note[:500]
+
+
+def _split_details(result):
+    """JSON-serializable split breakdown for the results file."""
+    return {
+        "verdict": result.get("verdict"),
+        "code": result.get("code"),
+        "setup_s": result.get("setup_s"),
+        "aggregation_s": result.get("aggregation_s"),
+        "wall_s": result.get("wall_s"),
+        "problems": list(result.get("problems", [])),
+        "groups": {
+            gid: {"build_s": rec.get("build_s"),
+                  "build_code": rec.get("build_code"),
+                  "run_s": rec.get("run_s"),
+                  "run_code": rec.get("run_code"),
+                  "evidence": rec.get("evidence")}
+            for gid, rec in result.get("groups", {}).items()
+        },
+    }
+
+
+def _execute_split_entry(command, argv, env):
+    """Run one test-real-core entry via the wired split.
+
+    Returns (exit_code, note, details): the split result code (0 iff the
+    fail-closed aggregation is GREEN), a compact note for the command
+    record, and the full timing/evidence breakdown. A refused binding
+    (stale/foreign/missing identity or checkout) raises nothing: it
+    returns exit 1 with the refusal as the note (explicit failure, never
+    a silent SKIP)."""
+    del command, argv  # routing decided by _split_request; groups fixed
+    try:
+        result = _staging_realcore.run_split(repo_root=os.getcwd(), env=env)
+    except (OSError, ValueError) as error:
+        note = ("staging split refused: %s" % error)[:500]
+        return 1, note, {"verdict": "RED", "refused": str(error)[:200]}
+    return result["code"], _split_note(result), _split_details(result)
 
 
 def _valid_argv(argv):
@@ -171,6 +245,27 @@ def _execute_serial(plan_path, results_path, require_cc65, plan, level, selected
                                  "duration_s": round(time.monotonic()-start,3)})
             code = 1
             break
+        if _split_request(command, argv):
+            # Lane G wiring (Issue #1038): the monolithic test-real-core
+            # entry fans out to the isolated-worktree split with runtime
+            # identity binding instead of one serial subprocess. A RED
+            # split stops the run exactly like a nonzero exit below.
+            print("+ staging split: make test-real-core "
+                  "(direct + rc-0..rc-3, isolated worktrees)", flush=True)
+            split_code, note, details = _execute_split_entry(
+                command, argv, env)
+            print(f"= split exit {split_code} (make test-real-core)",
+                  flush=True)
+            finished_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            results_list.append({"argv": argv, "exit_code": split_code,
+                                 "note": note, "started_at": started_at,
+                                 "finished_at": finished_at,
+                                 "duration_s": round(time.monotonic()-start,3),
+                                 "staging_split": details})
+            if split_code != 0:
+                code = split_code
+                break
+            continue
         try:
             print(f"+ {' '.join(argv)}", flush=True)
             proc = subprocess.run(argv, env=env, capture_output=True,
@@ -387,6 +482,27 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1):
                            "started_at": started_at,
                            "finished_at": finished_at,
                            "duration_s": round(time.monotonic() - start, 3)}
+        if _split_request(selected[index], argv):
+            # Lane G wiring (Issue #1038): the monolithic test-real-core
+            # entry runs the isolated-worktree split inline in this wave
+            # worker (the entry is a universal isolator, so it is alone
+            # in its wave). A RED split publishes fail-stop exactly like
+            # a nonzero exit below.
+            print("+ staging split: make test-real-core "
+                  "(direct + rc-0..rc-3, isolated worktrees)", flush=True)
+            split_code, note, details = _execute_split_entry(
+                selected[index], argv, env)
+            print(f"= split exit {split_code} (make test-real-core)",
+                  flush=True)
+            finished_at = _iso()
+            if split_code != 0:
+                _publish_stop()
+            return index, {"argv": argv, "exit_code": split_code,
+                           "note": note,
+                           "started_at": started_at,
+                           "finished_at": finished_at,
+                           "duration_s": round(time.monotonic() - start, 3),
+                           "staging_split": details}
         print(f"+ {' '.join(argv)}", flush=True)
         # Second admission check immediately before spawn (R3-1): a
         # sibling may have published fail-stop while this worker was
