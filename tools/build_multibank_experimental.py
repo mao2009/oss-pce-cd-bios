@@ -365,11 +365,14 @@ def verify_multibank(bank0: bytes, bank1: bytes, data: bytes, dbg: dict,
             raise ValueError(f'bank1 ${address:04X}: instruction boundary mismatch')
         if mnemonic in ('tia', 'tdd', 'tii', 'tin', 'tai'):
             raise ValueError(f'bank1 ${address:04X}: T-consuming {mnemonic} (T=1 out of contract)')
-    # Generic linker: physical position verify. Declared banks hold code at
+    # Generic linker: content-bound physical position verify. The ROM-total
+    # image must embed exactly the same bank0/bank1 binaries that passed the
+    # per-bank checks above (verify_bank on bank0, decode on bank1), at
     # bank*N file offsets; every other bank must remain all $FF padding.
     # Bank0 table/BOOT/VECTORS positioning is additionally pinned by
-    # verify_bank above; this call pins the whole 256 KiB geometry.
-    verify_physical_positions(data, {0, 1})
+    # verify_bank above; this call pins the whole 256 KiB geometry and keeps
+    # ROM-total vs per-bank verification consistent.
+    verify_physical_positions(data, {0: bank0, 1: bank1})
     # Declared slot->bank map must match the linked layout.
     m = json.loads(MAP_FILE.read_text(encoding='utf-8'))
     try:

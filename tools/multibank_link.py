@@ -17,6 +17,8 @@ gates survive ``python -O``.
 """
 from __future__ import annotations
 
+import hashlib
+
 BANK_BYTES = 8192
 IMAGE_BYTES = 256 * 1024
 NUM_BANKS = 32
@@ -139,34 +141,93 @@ def link_multibank_image(bank_bins: dict[int, bytes]) -> bytes:
     for bank in sorted(bank_bins):
         offset = bank_image_offset(bank)
         image[offset:offset + BANK_BYTES] = bank_bins[bank]
-    verify_physical_positions(bytes(image), set(bank_bins))
+    # Total-vs-per-bank consistency: verify the assembled image against the
+    # same per-bank binaries that were just linked (exact placement+contents).
+    verify_physical_positions(bytes(image), dict(bank_bins))
     return bytes(image)
 
 
-def verify_physical_positions(data: bytes, declared_banks: set[int]) -> None:
-    """Verify fixed image geometry: size, bank offsets, padding untouched.
+def _expected_hash_valid(text: str) -> bool:
+    """True when ``text`` is a 64-character lowercase/uppercase hex SHA-256."""
+    if not isinstance(text, str) or len(text) != 64:
+        return False
+    for char in text.lower():
+        if char not in "0123456789abcdef":
+            return False
+    return True
 
-    ``declared_banks`` holds every bank with linked code (bank0 plus each
-    extra bank from the map). Declared banks must contain at least one
-    non-padding byte; every other bank must remain all ``$FF``. This pins
-    the physical position: bank ``N`` occupies file bytes
-    ``[N*8KiB, (N+1)*8KiB)``.
+
+def verify_physical_positions(data: bytes, expected_banks: dict) -> None:
+    """Verify fixed image geometry with content binding to linked output.
+
+    ``expected_banks`` maps ``bank_id -> expected 8 KiB binary`` (``bytes``
+    or ``bytearray``) or ``bank_id -> trusted SHA-256 hex digest`` of that
+    binary. Every declared bank's file slice ``[N*8KiB, (N+1)*8KiB)`` must
+    equal its expected binary (or digest); every other bank must remain
+    all ``$FF`` padding. This pins both placement and contents: bank ``N``
+    occupies file bytes ``[N*8KiB, (N+1)*8KiB)`` with exactly the linked
+    bytes.
+
+    Callers must pass the same per-bank binaries they verified per-bank
+    (``verify_bank`` on bank0, instruction-boundary decode on extra banks
+    in ``build_multibank_experimental.verify_multibank``), so the ROM-total
+    check is consistent with the per-bank checks. A bare ``set`` of bank
+    ids, a missing bank0 entry, a short binary, or a malformed digest is
+    incomplete expected-bank info and is rejected.
     """
+    if not isinstance(data, (bytes, bytearray)):
+        raise ValueError("multibank image is not bytes")
     if len(data) != IMAGE_BYTES:
         raise ValueError(f"multibank image size {len(data)} != {IMAGE_BYTES}")
-    if not isinstance(declared_banks, set) or 0 not in declared_banks:
-        raise ValueError("declared banks must be a set containing bank0")
-    for bank in declared_banks:
-        if not isinstance(bank, int) or isinstance(bank, bool) or not 0 <= bank < NUM_BANKS:
+    if not isinstance(expected_banks, dict) or not expected_banks \
+            or 0 not in expected_banks:
+        raise ValueError(
+            "expected banks must be a dict {bank: 8 KiB binary or SHA-256 hex} "
+            "containing bank0 (incomplete expected-bank info)")
+    for bank, expected in expected_banks.items():
+        if not isinstance(bank, int) or isinstance(bank, bool) \
+                or not 0 <= bank < NUM_BANKS:
             raise ValueError(f"declared bank {bank!r} outside 0-{NUM_BANKS - 1}")
+        if isinstance(expected, (bytes, bytearray)):
+            if len(expected) != BANK_BYTES:
+                raise ValueError(
+                    f"bank {bank} expected binary size {len(expected)} != "
+                    f"{BANK_BYTES} (incomplete expected-bank info)")
+            if bytes(expected) == b"\xFF" * BANK_BYTES:
+                raise ValueError(
+                    f"bank {bank} expected binary is all padding (no code linked)")
+        elif isinstance(expected, str):
+            if not _expected_hash_valid(expected):
+                raise ValueError(
+                    f"bank {bank} expected hash is not a 64-char SHA-256 hex digest "
+                    "(incomplete expected-bank info)")
+            if expected.lower() == hashlib.sha256(b"\xFF" * BANK_BYTES).hexdigest():
+                raise ValueError(
+                    f"bank {bank} expected hash is all padding (no code linked)")
+        else:
+            raise ValueError(
+                f"bank {bank} expected content must be 8 KiB bytes or SHA-256 hex "
+                "(incomplete expected-bank info)")
     for bank in range(NUM_BANKS):
-        segment = data[bank * BANK_BYTES:(bank + 1) * BANK_BYTES]
-        if bank in declared_banks:
+        segment = bytes(data[bank * BANK_BYTES:(bank + 1) * BANK_BYTES])
+        if bank in expected_banks:
+            expected = expected_banks[bank]
+            if isinstance(expected, (bytes, bytearray)):
+                if segment != bytes(expected):
+                    raise ValueError(
+                        f"bank {bank} contents mismatch at physical offset "
+                        f"${bank * BANK_BYTES:05X} (declared placement+contents not verified)")
+            else:
+                if hashlib.sha256(segment).hexdigest() != expected.lower():
+                    raise ValueError(
+                        f"bank {bank} contents mismatch (SHA-256) at physical offset "
+                        f"${bank * BANK_BYTES:05X} (declared placement+contents not verified)")
             if segment == b"\xFF" * BANK_BYTES:
                 raise ValueError(f"bank {bank} declared but all padding (no code linked)")
         else:
             if segment != b"\xFF" * BANK_BYTES:
-                raise ValueError(f"bank {bank} not all padding")
+                raise ValueError(
+                    f"bank {bank} not all padding (undeclared-bank data injection)")
 
 
 def _seg_sizes(dbg: dict) -> dict[str, int]:

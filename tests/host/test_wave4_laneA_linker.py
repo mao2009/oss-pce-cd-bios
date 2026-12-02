@@ -8,6 +8,7 @@ hard reject (RED-GREEN), and Bank0 table/BOOT/VECTORS preservation.
 Experimental profile only; the normal DEV ROM path is untouched.
 """
 import copy
+import hashlib
 import json
 import os
 import subprocess
@@ -161,19 +162,131 @@ class TestImageGeometry(unittest.TestCase):
         bank0 = self._bank(b"\x4C" + b"\x00" * (BANK_BYTES - 1))
         bank1 = self._bank(b"\xEA" + b"\xFF" * (BANK_BYTES - 1))
         image = link_multibank_image({0: bank0, 1: bank1})
-        verify_physical_positions(image, {0, 1})
+        verify_physical_positions(image, {0: bank0, 1: bank1})
         with self.assertRaises(ValueError):
-            verify_physical_positions(image[:-1], {0, 1})
+            verify_physical_positions(image[:-1], {0: bank0, 1: bank1})
         tampered = bytearray(image)
         tampered[2 * BANK_BYTES] = 0x00
         with self.assertRaises(ValueError):
-            verify_physical_positions(bytes(tampered), {0, 1})
+            verify_physical_positions(bytes(tampered), {0: bank0, 1: bank1})
         empty = bytearray(image)
         empty[BANK_BYTES:2 * BANK_BYTES] = b"\xFF" * BANK_BYTES
         with self.assertRaises(ValueError):
-            verify_physical_positions(bytes(empty), {0, 1})
+            verify_physical_positions(bytes(empty), {0: bank0, 1: bank1})
         with self.assertRaises(ValueError):
-            verify_physical_positions(image, {1})
+            verify_physical_positions(image, {1: bank1})
+
+
+class TestVerifyContentsBinding(unittest.TestCase):
+    """W4-01: declared placement+contents bound to actual link output.
+
+    The pre-fix verifier only checked declared-non-$FF vs undeclared-all-$FF,
+    so swapped/tampered/misplaced declared bytes passed. These tests bind
+    each physical bank to its expected 8 KiB binary (or trusted SHA-256) and
+    require ROM-total vs per-bank consistency: the same per-bank binaries
+    verified per-bank must appear verbatim at bank*N file offsets.
+    """
+    def _banks(self):
+        bank0 = bytes([0x4C]) + b"\x00" * (BANK_BYTES - 1)
+        bank1 = b"\xEA" + b"\xFF" * (BANK_BYTES - 1)
+        return bank0, bank1
+
+    def test_bank0_bank1_swap_rejected(self):
+        bank0, bank1 = self._banks()
+        image = link_multibank_image({0: bank0, 1: bank1})
+        swapped = bank1 + bank0 + b"\xFF" * (IMAGE_BYTES - 2 * BANK_BYTES)
+        with self.assertRaises(ValueError):
+            verify_physical_positions(swapped, {0: bank0, 1: bank1})
+        # Control: the swapped image matches swapped expectations, proving the
+        # check binds contents to positions instead of mere non-padding.
+        verify_physical_positions(swapped, {0: bank1, 1: bank0})
+
+    def test_single_byte_tamper_rejected(self):
+        bank0, bank1 = self._banks()
+        image = link_multibank_image({0: bank0, 1: bank1})
+        for offset in (0, BANK_BYTES, BANK_BYTES + 7, 2 * BANK_BYTES - 1):
+            with self.subTest(offset=offset):
+                tampered = bytearray(image)
+                tampered[offset] ^= 0x01
+                with self.assertRaises(ValueError):
+                    verify_physical_positions(bytes(tampered), {0: bank0, 1: bank1})
+
+    def test_misplaced_physical_position_rejected(self):
+        bank0, bank1 = self._banks()
+        image = link_multibank_image({0: bank0, 1: bank1})
+        verify_physical_positions(image, {0: bank0, 1: bank1})
+        # Bank0's bytes duplicated at the bank1 offset: declared bank1 slot
+        # holds the wrong contents at the right position.
+        misplaced = bank0 + bank0 + b"\xFF" * (IMAGE_BYTES - 2 * BANK_BYTES)
+        with self.assertRaises(ValueError):
+            verify_physical_positions(misplaced, {0: bank0, 1: bank1})
+        # Bank1's bytes shifted to the undeclared bank2 offset, bank1 left
+        # as padding: both the placement and the padding checks must fire.
+        shifted = bytearray(image)
+        shifted[BANK_BYTES:2 * BANK_BYTES] = b"\xFF" * BANK_BYTES
+        shifted[2 * BANK_BYTES:3 * BANK_BYTES] = bank1
+        with self.assertRaises(ValueError):
+            verify_physical_positions(bytes(shifted), {0: bank0, 1: bank1})
+
+    def test_undeclared_bank_injection_rejected(self):
+        bank0, bank1 = self._banks()
+        image = link_multibank_image({0: bank0, 1: bank1})
+        tampered = bytearray(image)
+        tampered[2 * BANK_BYTES] = 0x00
+        with self.assertRaises(ValueError):
+            verify_physical_positions(bytes(tampered), {0: bank0, 1: bank1})
+        # Padding-tail injection inside a declared bank is also rejected: the
+        # pre-fix non-$FF check still saw "code present" and passed.
+        tail = bytearray(image)
+        tail[2 * BANK_BYTES - 1] ^= 0xFF
+        with self.assertRaises(ValueError):
+            verify_physical_positions(bytes(tail), {0: bank0, 1: bank1})
+
+    def test_incomplete_expected_info_rejected(self):
+        bank0, bank1 = self._banks()
+        image = link_multibank_image({0: bank0, 1: bank1})
+        # Bare id sets carry no contents: the pre-fix API accepted them.
+        with self.assertRaises(ValueError):
+            verify_physical_positions(image, {0, 1})
+        for bad in ({}, {1: bank1}, {0: bank0}, {0: bank0[:100], 1: bank1},
+                    {0: bank0, 1: b"\x00" * (BANK_BYTES - 1)},
+                    {0: bank0, 1: 1234},
+                    {0: bank0, 1: "not-a-hash"},
+                    {0: bank0, 1: hashlib.sha256(bank1).hexdigest()[:10]},
+                    {0: bank0, 1: b"\xFF" * BANK_BYTES},
+                    {0: bank0,
+                     1: hashlib.sha256(b"\xFF" * BANK_BYTES).hexdigest()}):
+            with self.subTest(expected=repr(bad)[:40]):
+                with self.assertRaises(ValueError):
+                    verify_physical_positions(image, bad)
+
+    def test_hash_form_accepts_and_rejects_tamper(self):
+        bank0, bank1 = self._banks()
+        image = link_multibank_image({0: bank0, 1: bank1})
+        hashed = {0: hashlib.sha256(bank0).hexdigest(),
+                  1: hashlib.sha256(bank1).hexdigest()}
+        verify_physical_positions(image, hashed)
+        tampered = bytearray(image)
+        tampered[BANK_BYTES] ^= 0x01
+        with self.assertRaises(ValueError):
+            verify_physical_positions(bytes(tampered), hashed)
+        swapped = bank1 + bank0 + b"\xFF" * (IMAGE_BYTES - 2 * BANK_BYTES)
+        with self.assertRaises(ValueError):
+            verify_physical_positions(swapped, hashed)
+
+    def test_link_total_vs_perbank_consistency(self):
+        bank0, bank1 = self._banks()
+        image = link_multibank_image({0: bank0, 1: bank1})
+        # The linked image embeds the per-bank binaries verbatim.
+        self.assertEqual(image[0:BANK_BYTES], bank0)
+        self.assertEqual(image[BANK_BYTES:2 * BANK_BYTES], bank1)
+        verify_physical_positions(image, {0: bank0, 1: bank1})
+        # A ROM-total image that differs by one bit from the per-bank verified
+        # binaries is rejected even though geometry (sizes/padding) is intact.
+        tampered = bytearray(image)
+        tampered[17] ^= 0x01
+        with self.assertRaises(ValueError):
+            verify_physical_positions(bytes(tampered), {0: bank0, 1: bank1})
 
 
 class TestUsageReporting(unittest.TestCase):
