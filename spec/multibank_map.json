@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "profile": "multibank-experimental",
+  "slots": {
+    "3F": { "bank": 1, "dispatcher": "bank0", "body": "bank1", "entry": "0xE0BD" }
+  },
+  "banks": {
+    "0": { "role": "common", "window": "0xE000-0xFFFF", "mpr": 7 },
+    "1": { "role": "api_slot_3F", "window": "0xC000-0xDFFF", "mpr": 6 }
+  }
+}

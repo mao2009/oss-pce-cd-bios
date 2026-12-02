@@ -548,7 +548,7 @@ def main() -> int:
     parser.add_argument('--mode', default=os.environ.get('MODE', 'debug'))
     parser.add_argument('--release-gate', action='store_true')
     parser.add_argument('--check-source', action='store_true')
-    parser.add_argument('--profile', default='dev', choices=('dev', 'g5-experimental'),
+    parser.add_argument('--profile', default='dev', choices=('dev', 'g5-experimental', 'multibank-experimental'),
                         help='dev: normal DEV ROM (default, byte-identical); '
                              'g5-experimental: G5 DEV profile (Issue #798, thin wrapper over '
                              'tools/build_dev_g5.py; normal DEV ROM rebuilt untouched)')
@@ -558,6 +558,15 @@ def main() -> int:
                              'media is generated under <output>/media')
     args = parser.parse_args()
     try:
+        if args.profile == 'multibank-experimental':
+            if args.release_gate or args.check_source:
+                raise ValueError('--release-gate/--check-source apply to the dev profile only')
+            if __package__:
+                from .build_multibank_experimental import run_profile
+            else:
+                from build_multibank_experimental import run_profile
+            run_profile(args.output or ROOT / 'build' / args.mode / 'bios-dev-multibank', args.mode)
+            return EXIT_OK
         if args.profile == 'g5-experimental':
             if args.release_gate or args.check_source:
                 raise ValueError('--release-gate/--check-source apply to the dev profile only')

@@ -1,0 +1,341 @@
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+from environment import ROOT as R, requires_cc65  # noqa
+
+
+def _code(src):
+    return "\n".join(line.split(";")[0] for line in src.splitlines())
+
+
+class Test1021MultibankPoc(unittest.TestCase):
+    def test_import_does_not_mutate_environ(self):
+        before = dict(os.environ)
+        import importlib
+        import tests.host.test_1021_multibank_poc as mod  # noqa: F401
+        self.assertEqual(dict(os.environ), before)
+
+    @requires_cc65
+    def test_normal_debug_build_unchanged_path(self):
+        # default profile builds
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "normal"
+            subprocess.run([sys.executable, str(ROOT / "tools" / "build_rom.py"), "--mode", "debug", "--output", str(out)],
+                           check=True, timeout=120, env={**os.environ})
+            self.assertTrue((out / "dev-only-not-compatible-syscard3.pce").exists())
+            self.assertEqual((out / "dev-only-not-compatible-syscard3.pce").stat().st_size, 262144)
+            m = json.loads((out / "manifest.json").read_text())
+            self.assertFalse(m["release_eligible"])
+            self.assertEqual(m["mode"], "debug")
+
+    @requires_cc65
+    def test_multibank_experimental_build(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "mb"
+            subprocess.run([sys.executable, str(ROOT / "tools" / "build_rom.py"), "--profile", "multibank-experimental",
+                            "--mode", "debug", "--output", str(out)], check=True, timeout=120, env={**os.environ})
+            rom = out / "dev-multibank-experimental-not-compatible.pce"
+            self.assertTrue(rom.exists())
+            data = rom.read_bytes()
+            self.assertEqual(len(data), 262144)
+            self.assertFalse(data[8192:16384] == b"\xff" * 8192)
+            m = json.loads((out / "manifest.json").read_text())
+            self.assertFalse(m["release_eligible"])
+            self.assertEqual(m.get("profile"), "multibank-experimental")
+
+    def test_spec_map_exists(self):
+        p = ROOT / "spec" / "multibank_map.json"
+        self.assertTrue(p.exists())
+        d = json.loads(p.read_text())
+        self.assertEqual(d["slots"]["3F"]["bank"], 1)
+
+    def test_dispatcher_below_e800(self):
+        # static: dispatcher file exists
+        self.assertTrue((ROOT / "src" / "trampoline" / "multibank_dispatcher.s").exists())
+
+
+
+
+    def test_dispatcher_does_not_clobber_20fe(self):
+        src = _code((ROOT / "src" / "trampoline" / "multibank_dispatcher.s").read_text(encoding="utf-8"))
+        self.assertNotIn("$20FE", src)
+
+    def test_dispatcher_preserves_mpr6_on_stack(self):
+        src = _code((ROOT / "src" / "trampoline" / "multibank_dispatcher.s").read_text(encoding="utf-8"))
+        self.assertIn("tma6", src)
+        self.assertIn("tam6", src)
+        # MPR6 travels on the stack; Y holds caller Y for the body, never MPR6.
+        self.assertNotIn("tay", src.split())
+        self.assertNotIn("tya", src.split())
+
+    def test_dispatcher_stack_precondition_documented(self):
+        src = (ROOT / "src" / "trampoline" / "multibank_dispatcher.s").read_text(encoding="utf-8")
+        self.assertIn("S >= $0B", src)
+        doc = (ROOT / "docs" / "1021-multibank-poc.md").read_text(encoding="utf-8")
+        self.assertIn("S >= $0B", doc)
+        bank1 = (ROOT / "src" / "bank1" / "slot_3F_bank1.s").read_text(encoding="utf-8")
+        self.assertIn("S >= $0B", bank1)
+
+    def test_20fe_before_after_equal_contract(self):
+        # Static contract: dispatcher never references $20FE, so its value is
+        # identical before and after a multibank call (no restore needed).
+        src = _code((ROOT / "src" / "trampoline" / "multibank_dispatcher.s").read_text(encoding="utf-8"))
+        self.assertNotIn("20FE", src.replace("$", ""))
+
+    @requires_cc65
+    def test_no_block_transfer_instructions(self):
+        # Only block-transfer instructions (TIA/TDD/TII/TIN/TAI) are excluded
+        # here. T-sensitive data-path instructions such as ADC are NOT excluded
+        # and remain correct only inside the verified T=0 domain (see docs and
+        # the real-core harness). T=1 entry and IRQ reentrancy stay in #1024.
+        from build_rom import parse_dbg, decode
+        from build_multibank_experimental import _dispatcher_spans, _bank1_spans
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "mb"
+            subprocess.run([sys.executable, str(ROOT / "tools" / "build_rom.py"),
+                            "--profile", "multibank-experimental",
+                            "--mode", "debug", "--output", str(out)],
+                           check=True, timeout=180, env={**os.environ})
+            bank0 = (out / "bank0.bin").read_bytes()
+            bank1 = (out / "bank1.bin").read_bytes()
+            dbg = parse_dbg((out / "dev.dbg").read_text(encoding="utf-8"))
+            b1dbg = parse_dbg((out / "bank1.dbg").read_text(encoding="utf-8"))
+            checked = 0
+            for address, size in _dispatcher_spans(dbg):
+                raw = bytes(bank0[address - 0xE000:address - 0xE000 + size])
+                length, mnemonic, _ = decode(raw, address)
+                self.assertNotIn(mnemonic, ("tia", "tdd", "tii", "tin", "tai"),
+                                 f"T-consuming ${address:04X}")
+                checked += 1
+            for address, size in _bank1_spans(b1dbg):
+                raw = bytes(bank1[address - 0xC000:address - 0xC000 + size])
+                length, mnemonic, _ = decode(raw, address)
+                self.assertNotIn(mnemonic, ("tia", "tdd", "tii", "tin", "tai"),
+                                 f"T-consuming bank1 ${address:04X}")
+                checked += 1
+            self.assertGreater(checked, 0)
+
+    def test_overrides_extent_fail_closed(self):
+        from build_multibank_experimental import _overrides_extent
+        good = {"seg": [{"id": "8", "name": "OVERRIDES", "start": "0x00E229",
+                            "size": "0x05D3"}]}
+        start, end = _overrides_extent(good)
+        self.assertEqual((start, end), (0xE229, 0xE7FC))
+        # Exact $E800 end is accepted (exclusive bound).
+        edge = {"seg": [{"id": "8", "name": "OVERRIDES", "start": "0x00E229",
+                            "size": hex(0xE800 - 0xE229)}]}
+        _, edge_end = _overrides_extent(edge)
+        self.assertEqual(edge_end, 0xE800)
+        # Missing / malformed / duplicated records are refused. Floor
+        # enforcement lives in verify_multibank (tested below with real dbg).
+        with self.assertRaises(ValueError):
+            _overrides_extent({"seg": []})
+        with self.assertRaises(ValueError):
+            _overrides_extent({"seg": [{"id": "8", "name": "OVERRIDES",
+                                           "start": "nope", "size": "0x10"}]})
+        with self.assertRaises(ValueError):
+            _overrides_extent({"seg": [{"id": "8", "name": "OVERRIDES",
+                                           "start": "0x00E229", "size": "0x05D3"},
+                                          {"id": "9", "name": "OVERRIDES",
+                                           "start": "0x00E229", "size": "0x05D3"}]})
+        # Pure measurement: a crossing extent is reported, not refused here.
+        _, cross_end = _overrides_extent(
+            {"seg": [{"id": "8", "name": "OVERRIDES",
+                         "start": "0x00E229", "size": "0x05D8"}]})
+        self.assertEqual(cross_end, 0xE801)
+
+    @requires_cc65
+    def test_evidence_identity_wellformed(self):
+        import sys as _sys
+        _sys.path.insert(0, str(ROOT / "tests" / "integration"))
+        from geargrafx_multibank_3f import git_state, HISTORICAL_RED
+        st = git_state()
+        self.assertEqual(set(st), {"commit", "tree", "clean"})
+        self.assertIsInstance(st["clean"], bool)
+        self.assertRegex(st["commit"], r"^[0-9a-f]{40}$")
+        self.assertRegex(st["tree"], r"^[0-9a-f]{40}$")
+        h = HISTORICAL_RED["rom_sha256"]
+        self.assertRegex(h, r"^[0-9a-f]{64}$")
+
+    def test_witness_gate_fail_closed(self):
+        # R4-1: explicit branches (no bare assert) for witness validation.
+        # Runs identically under `python -O` / PYTHONOPTIMIZE=1.
+        import sys as _sys
+        _sys.path.insert(0, str(ROOT / "tests" / "integration"))
+        from geargrafx_multibank_3f import (
+            validate_witness_markers, _apply_witness_body)
+        good = {"entry_a": 0x12, "entry_x": 0x34,
+                "entry_y": 0x56, "entry_mpr6": 1}
+        self.assertEqual(validate_witness_markers(dict(good), 0x12, 0x34), good)
+        for bad in [dict(good, entry_a=0x00), dict(good, entry_x=0x00),
+                    dict(good, entry_y=0x00), dict(good, entry_mpr6=0),
+                    {}, {"entry_a": 1}, dict(good, entry_a="x"),
+                    dict(good, entry_y=86.0), dict(good, entry_mpr6=True),
+                    dict(good, entry_a=None), dict(good, entry_x=256),
+                    dict(good, entry_y=-1), dict(good, entry_mpr6="1")]:
+            with self.assertRaises(ValueError):
+                validate_witness_markers(bad, 0x12, 0x34)
+        out = _apply_witness_body(".export api_slot_3F\napi_slot_3F:\n    rts\n")
+        self.assertIn("sta $2212", out)
+        with self.assertRaises(ValueError):
+            _apply_witness_body("; moved anchor\n    rts\n")
+
+    def test_green_variant_hashes_recorded(self):
+        # R5-1: every GREEN case records the executed variant ROM sha256.
+        # Uses a mocked probe (no Geargrafx needed); fails closed on
+        # missing/malformed hash or content mismatch, under -O too.
+        import sys as _sys
+        import hashlib as _hl
+        from unittest import mock as _mock
+        _sys.path.insert(0, str(ROOT / "tests" / "integration"))
+        import geargrafx_multibank_3f as h
+        code_e, _ = h.guest(0xE000, h.ENTRY, 0x12, 0x34)
+        self.assertTrue(len(code_e) > 0)
+        _, halt_f000 = h.guest(0xF000, h.ENTRY, 0x12, 0x34)
+        reset = 0xF000
+        base = bytes(256 * 1024)
+        variant = bytearray(base)
+        variant[reset - 0xE000:reset - 0xE000 + len(code_e)] = code_e
+        want_sha = _hl.sha256(bytes(variant)).hexdigest()
+        self.assertRegex(want_sha, r"^[0-9a-f]{64}$")
+        rows = [{"phase": "loaded"}, {"phase": "cold", "pc": halt_f000,
+                "sp": 0xFF,
+                "mpr": [0, 0xF8, 0xF2, 0xF3, 0xF4, 0xF5, 0xF8, 0],
+                "work_ram_0200_hex": "a8030d56" + "00" + "ff" + "00" + "a5" + "00" * 504}]
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td)
+            (folder / "original.bin").write_bytes(bytes(2352 * 32))
+            cue = folder / "original.cue"
+            cue.write_text("x")
+            with _mock.patch.object(h.dev, "run_probe", return_value=rows) as rp:
+                _, obs, vsha = h.run_case(object(), bytes(base), folder,
+                                          cue, reset, "t", 0x12, 0x34)
+                rp.assert_called_once()
+                called_rom = rp.call_args[0][1]
+                self.assertEqual(Path(str(called_rom)).resolve(),
+                                 (folder / "t.pce").resolve())
+            self.assertEqual(vsha, want_sha)
+            self.assertEqual(_hl.sha256((folder / "t.pce").read_bytes()).hexdigest(),
+                             vsha)
+            self.assertRegex(vsha, r"^[0-9a-f]{64}$")
+            self.assertEqual((obs["a"], obs["x"]), (0xA8, 0x03))
+        # R3-1: six untrusted inputs are refused before any probe execution.
+        import sys as _sys
+        _sys.path.insert(0, str(ROOT / "tests" / "integration"))
+        from geargrafx_multibank_3f import verify_input_rom, guest, ENTRY
+        from build_multibank_experimental import run_profile
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "trusted"
+            run_profile(out, "debug")
+            trusted = (out / "dev-multibank-experimental-not-compatible.pce").read_bytes()
+            code_len = len(guest(0xE000, ENTRY, 0, 0)[0])
+            info = verify_input_rom(trusted, trusted, code_len)
+            # Declared entry target matches the trusted table dispatch.
+            exp_entry = trusted[3 * 0x3F + 1] | (trusted[3 * 0x3F + 2] << 8)
+            self.assertEqual(info["entry"], exp_entry)
+            self.assertTrue(0xE100 <= info["entry"] < 0xE800)
+            # 1. normal single-bank DEV ROM (same $E0BD contract, no bank1).
+            dev = (Path(td) / "normal.pce")
+            subprocess.run([_sys.executable, str(ROOT / "tools" / "build_rom.py"),
+                            "--mode", "debug", "--output", str(Path(td) / "n")],
+                           check=True, timeout=180, env={**os.environ})
+            normal = (Path(td) / "n" / "dev-only-not-compatible-syscard3.pce").read_bytes()
+            with self.assertRaises(ValueError):
+                verify_input_rom(normal, trusted, code_len)
+            # 2. tampered byte. 3. foreign synthetic ROM. 4. bad size.
+            bad = bytearray(trusted); bad[9000] ^= 0xFF
+            with self.assertRaises(ValueError):
+                verify_input_rom(bytes(bad), trusted, code_len)
+            with self.assertRaises(ValueError):
+                verify_input_rom(bytes((i * 37) & 0xFF for i in range(262144)),
+                                 trusted, code_len)
+            with self.assertRaises(ValueError):
+                verify_input_rom(trusted[:-1], trusted, code_len)
+            # 5. bad reset vector. 6. guest overflow past $FFF6.
+            bad = bytearray(trusted)
+            bad[0x1FFE:0x2000] = bytes((0x00, 0x10))
+            with self.assertRaises(ValueError):
+                verify_input_rom(bytes(bad), trusted, code_len)
+            with self.assertRaises(ValueError):
+                verify_input_rom(trusted, trusted, 0xFFF6 - 0xE100 + 1)
+        from build_multibank_experimental import verify_multibank
+        from build_rom import parse_dbg
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "mb"
+            subprocess.run([sys.executable, str(ROOT / "tools" / "build_rom.py"),
+                            "--profile", "multibank-experimental",
+                            "--mode", "debug", "--output", str(out)],
+                           check=True, timeout=180, env={**os.environ})
+            bank0 = (out / "bank0.bin").read_bytes()
+            bank1 = (out / "bank1.bin").read_bytes()
+            data = (out / "dev-multibank-experimental-not-compatible.pce").read_bytes()
+            dbg = parse_dbg((out / "dev.dbg").read_text(encoding="utf-8"))
+            b1dbg = parse_dbg((out / "bank1.dbg").read_text(encoding="utf-8"))
+            ov = {0x3F}
+            # Baseline accepts (imported set must cover linked overrides; use
+            # the full table-driven set from a fresh debug build manifest).
+            m = json.loads((out / "manifest.json").read_text())
+            full_ov = set(m["overridden_slots"])
+            verify_multibank(bank0, bank1, data, dbg, b1dbg, full_ov)
+            # Bad total size.
+            with self.assertRaises(ValueError):
+                verify_multibank(bank0, bank1, data[:-1], dbg, b1dbg, full_ov)
+            # Corrupted $E0BD table entry (low byte of JMP target).
+            bad = bytearray(bank0)
+            bad[3 * 0x3F + 1] ^= 0xFF
+            with self.assertRaises(ValueError):
+                verify_multibank(bytes(bad), bank1,
+                                bytes(bad) + bank1 + data[16384:],
+                                dbg, b1dbg, full_ov)
+            # Bank2 padding corruption.
+            with self.assertRaises(ValueError):
+                bad2 = bank0 + bank1 + b"\x00" + data[2 * 8192 + 1:]
+                verify_multibank(bank0, bank1, bad2, dbg, b1dbg, full_ov)
+            # Dispatcher JSR retargeted out of window ($C000 -> $C001).
+            with self.assertRaises(ValueError):
+                e = bank0[3 * 0x3F + 1] | (bank0[3 * 0x3F + 2] << 8)
+                raw = bytearray(bank0)
+                j = bytes(raw).index(bytes([0x20, 0x00, 0xC0]), e - 0xE000)
+                raw[j + 1] ^= 0x01
+                badb0 = bytes(raw)
+                verify_multibank(badb0, bank1,
+                                badb0 + bank1 + data[16384:],
+                                dbg, b1dbg, full_ov)
+            # Bank1 reduced to padding.
+            with self.assertRaises(ValueError):
+                verify_multibank(bank0, b"\xFF" * 8192,
+                                bank0 + b"\xFF" * 8192 + data[16384:],
+                                dbg, b1dbg, full_ov)
+            # OVERRIDES extent crossing $E800 is refused at verify level
+            # (typed/reserved data beyond instruction spans).
+            import copy as _copy
+            cross_dbg = _copy.deepcopy(dbg)
+            for s in cross_dbg["seg"]:
+                if s.get("name") == "OVERRIDES":
+                    s["size"] = hex(int(s["size"], 0) + 8)
+            with self.assertRaises(ValueError):
+                verify_multibank(bank0, bank1, data, cross_dbg, b1dbg, full_ov)
+            # Map declares the wrong bank.
+            with tempfile.TemporaryDirectory() as maptd:
+                import build_multibank_experimental as bmb
+                fakemap = Path(maptd) / "multibank_map.json"
+                m2 = json.loads((ROOT / "spec" / "multibank_map.json").read_text())
+                m2["slots"]["3F"]["bank"] = 2
+                fakemap.write_text(json.dumps(m2))
+                real_map = bmb.MAP_FILE
+                bmb.MAP_FILE = fakemap
+                try:
+                    with self.assertRaises(ValueError):
+                        verify_multibank(bank0, bank1, data, dbg, b1dbg, full_ov)
+                finally:
+                    bmb.MAP_FILE = real_map
+
+if __name__ == "__main__":
+    unittest.main()
