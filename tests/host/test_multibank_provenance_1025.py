@@ -297,7 +297,7 @@ class HarnessProvenanceTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     collect_run_provenance(
                         raw, raw['rom_sha256'], raw['rom_sha256'],
-                        None, raw['mode'], ['prog']) 
+                        None, raw['mode'], ['prog'])
 
     def test_harness_helpers_have_no_assert(self):
         text = (ROOT / "tests" / "integration" / "geargrafx_multibank_3f.py").read_text(encoding="utf-8")
