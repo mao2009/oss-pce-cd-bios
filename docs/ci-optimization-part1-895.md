@@ -95,3 +95,41 @@ docs-only fast path stays disabled until its proof exists.
   fail-closed on untracked inputs.
 * Required CI on the PR itself plus owner review remain mandatory before
   any merge. No merge without owner approval.
+
+## Part 2: staging executor parallelism (Issue #1033)
+
+`tools/ci_staging_execute.py` gained opt-in parallel execution
+(`--jobs 1/2/4/8/16`, default 1 = serial-compatible) over a static DAG
+(`tools/ci_staging_dag.py`) built from measured per-command write-sets.
+Serial handoff validation, the canonical argv allowlist, the single
+trailing L4 sweep gate, fail-closed first-failure stop (with
+process-group kill and deterministic plan-order results), and the
+advisory-only labeling are unchanged. The workflow still invokes the
+executor without `--jobs`, so current CI runs the serial path.
+
+Measured L3 waves (greedy, from `dag.waves(FULL_L3_SEQUENCE)`):
+`build | test | test-real-core | check,verify-build-diff |
+rom-provenance | dev-integration | dev-release-gate-blocked`.
+Heavy commands are necessarily serial (shared-tree read/write
+hazards, proven by a real concurrent run that corrupted `smoke.o`).
+Per-command walls below each come from a different run/record (bases in
+the table; recorded in PERF_NOTES.md, folded into this doc at commit
+be67d6cd) -- they are not one measured L3 wall, so their sum is an
+arithmetic total, not a run result:
+`test-real-core` 1670.8 s (single run) dominates the 2189.9 s sum of
+parts (`build` 0.06 s, `test` 356.26 s from the full-L3 `--jobs 4`
+attempt that fail-stopped at `test` on an environmental shallow-git
+failure, `check` 2.70 s, `verify-build-diff` ~0 s, `rom-provenance`
+<1 s, `dev-integration` 159.0 s single run,
+`dev-release-gate-blocked` 0.06 s). Share figures and their
+denominators: ~76.3% = 1670.8 / ~2190 (sum-of-parts denominator);
+the ~82% figure uses a partial denominator excluding the 159 s
+`dev-integration` single-run figure (1670.8 / ~2031). Neither is a
+single-run L3 measurement. Command-level parallelism therefore yields
+~0% on full L3 (parallel wall ~= serial wall). Fast subset measured:
+`--jobs 1` 3.664 s vs `--jobs 4` 3.476 s (within noise; median-of-5
+recommended before citing). The 60% staging goal is not achieved;
+reaching it would need `test-real-core` decomposition (follow-up
+#1038). No 5-minute/10-minute bound is claimed. F3/F7/F8 review minors are tracked in #1039.
+Independent Beam Free reviews: BLOCKED on 1 MERGE_BLOCKER (fixed),
+then MERGE_READY with 0 MERGE_BLOCKERs.
