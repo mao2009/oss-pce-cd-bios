@@ -23,6 +23,14 @@ full ``make integration-test`` discover). ``aggregate_realcore`` reuses
 ``ci_sharding``'s fail-closed checks; any dropped, duplicated, unknown, or
 failed test, any unlisted SKIP, and any missing group is RED.
 
+Advisory status (not Required-equivalent): identity verification in this
+module is OPTIONAL (``identity=None`` skips binding) and exists only for
+smoke-evidence handoff; a staging GREEN is NOT a Required GREEN. There is
+no smoke-evidence handoff here and no Required-equivalence claim. Binding
+to the real run identity must happen at actual executor wiring time
+(#1041 owns the executor); until then staging aggregation is diagnostic
+only.
+
 Shared-state / artifact races between runners:
 - Every group writes a DISTINCT evidence path
   (``<root>/shard-<id>/evidence.json``); artifact names are staging-scoped
@@ -153,12 +161,17 @@ def aggregate_realcore(evidence_list, live_by_module=None, shards=None,
       ``INTEGRATION_SHARDS``; lets unit tests use a synthetic manifest).
     - ``identity``: expected {sha, run_id, run_attempt, toolchain{...}}
       binding (MAJOR 2, same shape as ``ci_sharding.aggregate``). When None,
-      identity binding is skipped (advisory staging use); the Required gate
-      keeps its own binding.
+      identity binding is skipped: staging aggregation is then advisory
+      smoke evidence only, NOT Required-equivalent, and a staging GREEN
+      must not be read as a Required GREEN. The real run-identity binding
+      must happen at actual executor wiring time (executor owned by #1041).
 
     Returns a list of problems (empty == GREEN). Reuses ``ci_sharding``'s
     shape, planned-vs-expected, skip-allowlist, gate-stability, duplicate,
-    and failure checks so staging accepts exactly what Required CI accepts.
+    and failure checks so staging accepts exactly what Required CI accepts,
+    including the allowlisted whole-class SKIP contract: test IDs covered
+    by an authorized ``setUpClass`` SKIP count as accounted-for in both the
+    per-shard missing check and the final live-union check.
     """
     problems = []
     if not evidence_list:
@@ -224,6 +237,7 @@ def aggregate_realcore(evidence_list, live_by_module=None, shards=None,
     # Unittest shards: planned must equal the live manifest mapping, executed
     # must equal planned modulo the allowlisted skips (identical to Required).
     gated_shards = set()
+    class_covered_ids = set()
     for sid in sorted(shards):
         entry = by_id.get(sid)
         if entry is None:
@@ -267,6 +281,11 @@ def aggregate_realcore(evidence_list, live_by_module=None, shards=None,
         for pid in sorted(set(expected) - set(executed_ids)):
             pid_class = ".".join(pid.split(".")[:2])
             if pid_class in pseudo_by_class:
+                # Authorized whole-class SKIP (same contract as Required
+                # CI): the pseudo ``setUpClass`` record is the evidence, so
+                # the covered IDs are accounted-for here and in the union
+                # gate below. Unauthorized skips never reach this branch.
+                class_covered_ids.add(pid)
                 continue
             problems.append("shard %s: expected ID missing from executed: %s"
                             % (sid, pid))
@@ -295,7 +314,11 @@ def aggregate_realcore(evidence_list, live_by_module=None, shards=None,
         if entry.get("gate_states", {}) != entry.get("gate_states_end", {}):
             problems.append("shard %s: gate changed during run; gated skip "
                             "timing unverifiable" % sid)
-    # Union gate: every live ID executed exactly once across shards.
+    # Union gate: every live ID executed exactly once across shards,
+    # modulo IDs covered by an authorized whole-class SKIP (recorded above
+    # via the same ``ci_sharding`` allowlist verification the per-shard
+    # check uses). Unauthorized, duplicate, missing, unknown, and
+    # gate-changed cases still RED through their own checks.
     seen_union = {}
     for entry in evidence_list:
         if entry.get("kind") != "integration-unittest":
@@ -311,7 +334,7 @@ def aggregate_realcore(evidence_list, live_by_module=None, shards=None,
     live_union = set()
     for ids in live_by_module.values():
         live_union.update(ids)
-    for rid in sorted(live_union - set(seen_union)):
+    for rid in sorted(live_union - set(seen_union) - class_covered_ids):
         problems.append("live test ID executed in no shard: %s" % rid)
     return problems
 
@@ -326,10 +349,12 @@ def serial_vs_split(shard_durations, direct_s=0.0, overhead_s=0.0):
     direct + max(shards) + overhead. All inputs must be finite and >= 0.
     """
     for sid, value in shard_durations.items():
-        if not isinstance(value, (int, float)) or value != value or value < 0:
+        if (not isinstance(value, (int, float)) or value != value or value < 0
+                or value in (float("inf"), float("-inf"))):
             raise ValueError("bad duration for %s: %r" % (sid, value))
     for name, value in (("direct_s", direct_s), ("overhead_s", overhead_s)):
-        if not isinstance(value, (int, float)) or value != value or value < 0:
+        if (not isinstance(value, (int, float)) or value != value or value < 0
+                or value in (float("inf"), float("-inf"))):
             raise ValueError("bad %s: %r" % (name, value))
     if not shard_durations:
         raise ValueError("no shard durations given")

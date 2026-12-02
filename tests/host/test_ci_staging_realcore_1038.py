@@ -249,6 +249,110 @@ class AggregateRedTests(unittest.TestCase):
         self.assertTrue(any("rc-9" in p for p in problems), problems)
 
 
+class ClassSkipUnionTests(unittest.TestCase):
+    """R1 (PR #1047 review 6146597795, MEDIUM/MERGE_BLOCKER): the final
+    live-union check must honor test IDs covered by an authorized
+    whole-class SKIP, exactly like the per-shard missing check (and
+    Required CI) does. Before the fix, a valid allowlisted ``setUpClass``
+    SKIP passed per-shard but REDed the union gate."""
+
+    _CLASS_MOD = "test_api_744_ipl_sel_boundary"
+    _CLASS = ("test_api_744_ipl_sel_boundary."
+              "BuilderRomBoundaryTest")
+    _REASON = "needs make dev-rom output (synthetic staging check)"
+    _MANIFEST = {"rc-0": ["test_m_a"], "rc-1": ["test_m_b"],
+                 "rc-2": ["test_m_c"],
+                 "rc-3": ["test_api_744_ipl_sel_boundary"]}
+    _TRIPPED = {"dev_rom_present": False}
+    _PRESENT = {"dev_rom_present": True}
+
+    def _class_ids(self, n=3):
+        return ["%s.BuilderRomBoundaryTest.test_%02d" % (self._CLASS_MOD, i)
+                for i in range(n)]
+
+    def _world(self, gate_start, gate_end=None, reason=None):
+        reason = self._REASON if reason is None else reason
+        evs = [_shard_evidence("rc-%d" % i, "test_m_%s" % c)
+               for i, c in enumerate("abc")]
+        planned = self._class_ids()
+        rc3 = _shard_evidence("rc-3", self._CLASS_MOD)
+        rc3["planned_ids"] = list(planned)
+        rc3["executed"] = [{
+            "id": "setUpClass (%s)" % self._CLASS,
+            "result": "skipped", "reason": reason, "duration_s": 0.0}]
+        rc3["gate_states"] = dict(gate_start)
+        rc3["gate_states_end"] = dict(
+            gate_end if gate_end is not None else gate_start)
+        evs = [_direct_evidence()] + evs + [rc3]
+        live = {}
+        for mod in ("test_m_a", "test_m_b", "test_m_c"):
+            live[mod] = ["%s.Class.test_%02d" % (mod, i) for i in range(3)]
+        live[self._CLASS_MOD] = sorted(planned)
+        return evs, live
+
+    def _aggregate(self, evs, live):
+        return rc.aggregate_realcore(
+            evs, live_by_module=live, shards=dict(self._MANIFEST),
+            identity=dict(_IDENTITY))
+
+    def test_valid_class_skip_is_green(self):
+        evs, live = self._world(dict(self._TRIPPED))
+        self.assertEqual(self._aggregate(evs, live), [])
+
+    def test_invalid_class_skip_stays_red(self):
+        evs, live = self._world(dict(self._TRIPPED))
+        rc0 = next(e for e in evs if e["shard_id"] == "rc-0")
+        rc0["executed"] = ([r for r in rc0["executed"]
+                              if r["id"] != rc0["planned_ids"][0]]
+                             + [{"id": "setUpClass (test_m_a.Class)",
+                                 "result": "skipped", "reason": "bogus",
+                                 "duration_s": 0.0}])
+        problems = self._aggregate(evs, live)
+        self.assertTrue(any("unlisted class-level SKIP" in p
+                            for p in problems), problems)
+
+    def test_gate_state_mismatch_stays_red(self):
+        # Gate not tripped (dev ROM present): the class rule does not apply.
+        evs, live = self._world(dict(self._PRESENT))
+        problems = self._aggregate(evs, live)
+        self.assertTrue(any("unlisted class-level SKIP" in p
+                            for p in problems), problems)
+
+    def test_gate_changed_midrun_stays_red(self):
+        evs, live = self._world(dict(self._TRIPPED),
+                                gate_end=dict(self._PRESENT))
+        problems = self._aggregate(evs, live)
+        self.assertTrue(any("gate changed during run" in p
+                            for p in problems), problems)
+
+    def test_missing_id_disguised_as_skip_stays_red(self):
+        # A dropped ID in a shard with NO class SKIP of its own must RED
+        # both per-shard and the union gate, even beside a valid class
+        # SKIP elsewhere.
+        evs, live = self._world(dict(self._TRIPPED))
+        rc0 = next(e for e in evs if e["shard_id"] == "rc-0")
+        rc0["executed"] = [r for r in rc0["executed"]
+                              if r["id"] != rc0["planned_ids"][0]]
+        problems = self._aggregate(evs, live)
+        self.assertTrue(any("expected ID missing from executed" in p
+                            for p in problems), problems)
+        self.assertTrue(any("executed in no shard" in p
+                            for p in problems), problems)
+
+    def test_duplicate_ids_stay_red(self):
+        evs, live = self._world(dict(self._TRIPPED))
+        rc1 = next(e for e in evs if e["shard_id"] == "rc-1")
+        rc1["executed"] = rc1["executed"] + [dict(rc1["executed"][0])]
+        problems = self._aggregate(evs, live)
+        self.assertTrue(any("duplicate" in p for p in problems), problems)
+
+    def test_missing_shard_stays_red(self):
+        evs, live = self._world(dict(self._TRIPPED))
+        evs = [e for e in evs if e["shard_id"] != "rc-2"]
+        problems = self._aggregate(evs, live)
+        self.assertTrue(any("rc-2" in p for p in problems), problems)
+
+
 class TimingTests(unittest.TestCase):
     def test_serial_vs_split_arithmetic(self):
         result = rc.serial_vs_split({"rc-0": 100.0, "rc-1": 163.0,
@@ -271,6 +375,16 @@ class TimingTests(unittest.TestCase):
             rc.serial_vs_split({"rc-0": -1.0})
         with self.assertRaises(ValueError):
             rc.serial_vs_split({"rc-0": float("nan")})
+
+    def test_inf_durations_raise(self):
+        # Non-finite walls would poison the additive arithmetic (inf serial
+        # wall, nan savings); reject fail-closed instead (Refs #1038).
+        with self.assertRaises(ValueError):
+            rc.serial_vs_split({"rc-0": float("inf")})
+        with self.assertRaises(ValueError):
+            rc.serial_vs_split({"rc-0": 10.0}, direct_s=float("inf"))
+        with self.assertRaises(ValueError):
+            rc.serial_vs_split({"rc-0": 10.0}, overhead_s=float("-inf"))
 
 
 class NonInterferenceTests(unittest.TestCase):
