@@ -106,7 +106,16 @@ CR_TAIL = bytes((
 # (VDC DESR); FALLBACK 62->61 stubs; OVERRIDES $E233-$E7C4 size 0x592
 # (net +19B), $E800 floor intact (headroom 0x3B); ExpG image rebuilt
 # with pinned cc65 71746c8; cross-checked vs test-reported actual.
-EXPG_IMAGE_SHA256 = "eda1d8688877ecd44196a3089762521b4b87b6d3a0f57b407e9646d25efc3f9a"
+# slot_44 trial_hi ROL diet re-pin (agent/mb-diet-B-20261202, Issues
+# #926/#1020): trial_hi select `lda #0/bcc/lda #1/sta` (8B) becomes
+# `lda #0/rol/sta` (5B), -3B; slot_44.o 0x80->0x7D, OVERRIDES
+# 0x5C2->0x5BF end $E7E7, $E800 floor intact. Base-vs-diet ExpG image
+# byte-diff (both built with pinned cc65 71746c8, base via `git archive`
+# of 9bed9805): 352 diff bytes, all below file 0x800 (3 APITABLE JMP
+# retargets + OVERRIDES -3 link shift; BOOT/VECTORS identical); base
+# rebuild reproduces the pre-diet pin, diet rebuild is deterministic
+# across runs; cross-checked vs test-reported actual.
+EXPG_IMAGE_SHA256 = "3b43d26d55d09bfb13ddd273abe19d380f1794833feb1d973d6872e0cc03256f"
 
 # Payload CODE ($3000): seeds the $2502/$2503 shadow, snapshots the $20F3 /
 # $20F7 mirrors pre-chain, calls the 8 ExpG slots through the real table

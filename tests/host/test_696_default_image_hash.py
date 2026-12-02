@@ -101,6 +101,18 @@ Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
   (two identical rebuilds); cross-checked vs test-reported actuals.
 - observed value (merged $38): 24e4ca3405e2f1b33757f18b795b198e1c78faff0ee33665b5c60fd936b7a68e.
 
+- re-based on slot_44 trial_hi ROL diet (agent/mb-diet-B-20261202,
+  Issues #926/#1020): trial_hi select `lda #0/bcc/lda #1/sta` (8B)
+  becomes `lda #0/rol/sta` (5B), -3B; ROL carries old C into bit 0
+  (LDA keeps C, downstream LDA/CMP reset flags before C is read).
+  OVERRIDES $E229-$E7E7 size 0x5BF (1471B = base 0x5C2 - 3), $E800
+  floor intact (headroom 0x18); ROM size unchanged (262144).
+  Byte-diff confined below file 0x800 (slot_44 body -3B plus -3
+  link-shift of slots $45/$46/$4F with absolute-operand fixups).
+  Rebuilt deterministically (two identical rebuilds); cross-checked
+  vs test-reported actuals.
+- observed value (slot_44 ROL diet): f59dccec1153ba00454a16c263507e338e54c15eee2b97e356bdf0f5f2c05b18.
+
 Scope notes:
 - The pinned value covers the full 256 KiB image, i.e. the DEV API table plus
   the loader. An unrelated API-slot change therefore also moves this hash; that
@@ -134,7 +146,7 @@ MODE = "debug"
 VARIANT = "main"
 
 EXPECTED_DEFAULT_SHA256 = (
-    "24e4ca3405e2f1b33757f18b795b198e1c78faff0ee33665b5c60fd936b7a68e"
+    "f59dccec1153ba00454a16c263507e338e54c15eee2b97e356bdf0f5f2c05b18"
 )
 
 REBASELINE_HINT = (

@@ -1,8 +1,14 @@
 # Implementation status — current notes and dated historical snapshots
 
-## 2026-11-18 latest main / commercial FIRST-mode observation (fa694281)
+## Current ledger snapshot — 2026-12-01 (`233bd189`)
 
-- PR #812 was merged (G5 synthetic integrated chain: project experimental `$02` 2-base, `$03` commercial FIRST and `$33` EX_DSPOFF). The current **normal DEV** count remains **22/81** with **59 stubs**; genuine ABI VERIFIED **0/81**, owner-approved DEV_CALLABLE **0**, reference JSR permitted **0/81**, `release_eligible=false`.
+- The normal DEV ledger has **22/81** implemented slots and **59 stubs**. Owner-approved DEV_CALLABLE remains **0**, reference ABI VERIFIED **0/81**, reference JSR permitted **0/81**, and `release_eligible=false`.
+- Merged DEV overrides: [#1009](https://github.com/mao2009/oss-pce-cd-bios/pull/1009) EX_IRQOFF ($2D), [#1013](https://github.com/mao2009/oss-pce-cd-bios/pull/1013) EX_SETDMA ($3B), [#1015](https://github.com/mao2009/oss-pce-cd-bios/pull/1015) EX_SETRED ($39), and [#1014](https://github.com/mao2009/oss-pce-cd-bios/pull/1014) EX_SETRCR ($38). [#1017](https://github.com/mao2009/oss-pce-cd-bios/pull/1017) adds a synthetic-only $4A observation gate; it grants no genuine execution permission and adds no DEV implementation slot. `G5_OBSERVED=false` remains unchanged.
+- Counts are derived from `spec/dev_implementations.json` at the named main revision, not from experimental variants or commercial compatibility results. No new ROM or commercial-media execution is claimed here.
+
+## 2026-11-18 historical commercial FIRST-mode observation (fa694281)
+
+- PR #812 was merged (G5 synthetic integrated chain: project experimental `$02` 2-base, `$03` commercial FIRST and `$33` EX_DSPOFF). At commit fa694281 the normal DEV ledger held **18/81** with **63 stubs** (all NOT_READY); genuine ABI VERIFIED **0/81**, owner-approved DEV_CALLABLE **0**, reference JSR permitted **0/81**, `release_eligible=false`, `G5_OBSERVED=false`. For latest figures see the Current ledger snapshot section above.
 - Owner-permitted, private read-only commercial CD observations on [Issue #802](https://github.com/mao2009/oss-pce-cd-bios/issues/802#issuecomment-6977401984): CUE[0] `$02 → $33 → $4A` and CUE[1] `$1E → $4A`. Both hit the unimplemented `$4A` stub; cold/warm agreed; game title screen not observed. The commercial prefixes **did not invoke `$03`**; its FIRST mode remains synthetic-only evidence in this scenario.
 - `G5_OBSERVED=false` and genuine `$4A` ABI UNKNOWN/BLOCKED. For the concise overview, see [project guide](project-guide.md), [G5 commercial re-observation](g5-commercial-reobservation-2026-11-18.md) and [visual README](../README.md).
 - Earlier dates below remain historical version-scoped evidence; they are not new measurements on this documentation change.
@@ -14,7 +20,7 @@
 - Closed by Owner: [#789](https://github.com/mao2009/oss-pce-cd-bios/issues/789) (matched-selection; PR #790 content verified in main), #783 and #777 (2026-11-18; scope superseded by the #788/#790/#801/#806 chain).
 - Open: #802 (next commercial step, including FIRST-mode runs), #634 (this doc-sync parent).
 - Correction: the 2026-11-18 audit's commercial NOT_RUN statement is superseded by Owner-permitted observations recorded on [Issue #802](https://github.com/mao2009/oss-pce-cd-bios/issues/802): standard G5 image runs reached IPLJMP with API orders `$02 -> $33 -> $4A` and `$1E -> $4A`, halting at the unimplemented `$4A` stub (HISTORICALLY_OBSERVED); the #803 SIMULATED diagnostic advanced conditionally to `$23 -> $25` and `$02`/`$21` -> `$1C` stops (SIMULATED_NEXT_API). Genuine `$4A` ABI stays UNKNOWN/BLOCKED; G5_OBSERVED=false. No commercial media was re-read for this documentation change.
-- Ledger reading: 22/81 counts slots with a present `implementation` entry (`src/overrides/slot_*.s`, 21 files); all 81 rows keep `state: NOT_READY` pending owner approval (DEV_CALLABLE 0). The two figures are different axes, not a contradiction. See the [2026-11-18 evidence addendum](g5-evidence-2026-11-18.md) for the variant ledger and the full evidence taxonomy.
+- Ledger reading (current main 233bd189, 2026-12-01): 22/81 counts slots with a present `implementation` entry (normal DEV override ledger); all 81 rows keep `state: NOT_READY` pending owner approval (DEV_CALLABLE 0). The two figures are different axes, not a contradiction. See the [2026-11-18 evidence addendum](g5-evidence-2026-11-18.md) for the variant ledger and the full evidence taxonomy.
 
 ## 2026-11-13 G5 update — merged on main `faad5170`
 
