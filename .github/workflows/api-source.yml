@@ -175,9 +175,10 @@ jobs:
             test "${{ needs.bios-dev-release-gate-blocked.result }}" = "success"
           fi
   guard-bios-dev:
-    # Publishes only what the bios-dev job handed over. It runs no build code: the trusted main tools, python3 resolved
-    # before anything else, the workflow files for the placement check, the download, the guard and the upload.
-    needs: bios-dev-full
+    # Publishes only what the bios-dev-full worker handed over. It runs no build code: the trusted main tools,
+    # python3 resolved before anything else, the workflow files for the placement check, the download, the guard and
+    # the upload. Both BIOS DEV workers must succeed before any publication or downstream attestation.
+    needs: [bios-dev-full, bios-dev-release-gate-blocked]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -201,8 +202,10 @@ jobs:
         id: pyresolve
         run: |
           echo "python=$(command -v python3)" >> "$GITHUB_OUTPUT"
-      - name: Require the real-core job to succeed (FAILURE, CANCELLED or SKIPPED fails this check)
-        run: test "${{ needs.bios-dev-full.result }}" = "success"
+      - name: Require all BIOS DEV gates to succeed (FAILURE, CANCELLED or SKIPPED fails this check)
+        run: |
+          test "${{ needs.bios-dev-full.result }}" = "success"
+          test "${{ needs.bios-dev-release-gate-blocked.result }}" = "success"
       - name: Guard placement (trusted)
         run: |
           "${{ steps.pyresolve.outputs.python }}" ".trusted-main/tools/artifact_guard.py" --root "$GITHUB_WORKSPACE" --check-placement

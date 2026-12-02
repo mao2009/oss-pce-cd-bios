@@ -229,16 +229,18 @@ workers. Its `always()` aggregate requires `scope` success and both workers
 to succeed; if the currently disabled docs-only path is ever enabled, both
 workers must instead be skipped. Failure, cancellation, or an unexpected
 skip in either worker therefore fails `bios-dev`. `guard-bios-dev` remains
-the artifact publisher gated on `bios-dev-full`, not a second aggregate for
-the source-only gate. All six Required check names in
-`tools/test_staging_map.json` are unchanged.
+the trusted artifact publisher for `bios-dev-full` outputs, but it also
+requires `bios-dev-release-gate-blocked` success before stage/upload so a
+failed, cancelled, or unexpectedly skipped release gate cannot publish
+evidence or be bypassed by the main-push attestation chain. All six
+Required check names in `tools/test_staging_map.json` are unchanged.
 
-Wiring tests keep every existing assertion and add structured coverage for
-the extracted job's minimal shape, exactly-once gate execution, the sole
-aggregate consumer, and a shell-executed result matrix over scope, full,
-and gate outcomes (including the docs-only skip branch). No existing test
-was removed or relaxed. This split moves one 0.06-second reference command
-off the serial diagnostic path; it does not claim a material wall-time win,
-and no Geargrafx build or real-core execution is part of this change. The
+Wiring tests keep existing assertions and add structured coverage for the
+extracted job's minimal shape, exactly-once gate execution, aggregate and
+guard fail-closed result matrices, guard publication gating, and main-push
+attestation dependency on `guard-bios-dev`. No existing test was removed or
+relaxed. This split moves one 0.06-second reference command off the serial
+diagnostic path; it does not claim a material wall-time win, and no
+Geargrafx build or real-core execution is part of this change. The
 remaining long `bios-dev-full` steps and broader CI decomposition are
 non-goals.

@@ -346,6 +346,7 @@ class ReleaseGateSplitWiringTests(unittest.TestCase):
         cls.full = cls.jobs["bios-dev-full"]
         cls.gate = cls.jobs["bios-dev-release-gate-blocked"]
         cls.aggregate = cls.jobs["bios-dev"]
+        cls.guard = cls.jobs["guard-bios-dev"]
 
     def test_gate_job_is_minimal_and_self_provisioning(self):
         self.assertEqual(self.gate["needs"], "scope")
@@ -370,14 +371,88 @@ class ReleaseGateSplitWiringTests(unittest.TestCase):
         self.assertEqual(runs, [("bios-dev-release-gate-blocked", "make dev-release-gate-blocked")])
         self.assertNotIn("make dev-release-gate-blocked", str(self.full))
 
-    def test_required_aggregate_is_the_only_gate_result_consumer(self):
+    def test_required_aggregate_and_guard_consume_gate_result(self):
+        # bios-dev is the Required name aggregate; guard-bios-dev is the
+        # publication/attestation gate. Both must fail closed on the split
+        # release-gate result so a failed/cancelled/skipped gate cannot
+        # publish evidence or be bypassed by main-push attestation.
         self.assertEqual(set(self.aggregate["needs"]), {"scope", "bios-dev-full",
                                                        "bios-dev-release-gate-blocked"})
         self.assertEqual(self.aggregate["if"], "always()")
         self.assertEqual(self.aggregate["permissions"], {"contents": "read"})
         self.assertNotIn("continue-on-error", self.aggregate)
         self.assertEqual(len(self.aggregate["steps"]), 1)
-        self.assertEqual(self.text.count("needs.bios-dev-release-gate-blocked.result"), 2)
+
+        self.assertEqual(set(self.guard["needs"]),
+                         {"bios-dev-full", "bios-dev-release-gate-blocked"})
+        self.assertEqual(self.guard["if"], "always()")
+        self.assertEqual(self.guard["permissions"], {"contents": "read"})
+        self.assertNotIn("continue-on-error", self.guard)
+        guard_runs = [s.get("run", "") for s in self.guard.get("steps", [])]
+        self.assertTrue(any("needs.bios-dev-full.result" in r
+                            and "needs.bios-dev-release-gate-blocked.result" in r
+                            for r in guard_runs),
+                        "guard-bios-dev must explicitly require both worker successes")
+        self.assertIn("intermediate-bios-dev-${{ github.sha }}",
+                      str(self.guard))
+        self.assertIn("Save diagnostic ROM and evidence, no linked GPL executable",
+                      str(self.guard))
+
+        gate_refs = self.text.count("needs.bios-dev-release-gate-blocked.result")
+        self.assertEqual(gate_refs, 3,
+                         "aggregate (2) + guard-bios-dev (1) should be the only gate-result consumers")
+
+    def test_guard_fails_closed_on_split_gate_results(self):
+        shell = shutil.which("sh") or shutil.which("bash")
+        if not shell:
+            self.skipTest("no POSIX shell available to run the guard gate command")
+        guard_run = None
+        for step in self.guard.get("steps", []):
+            run = step.get("run", "")
+            if "needs.bios-dev-release-gate-blocked.result" in run:
+                guard_run = run
+                break
+        self.assertIsNotNone(guard_run, "guard-bios-dev missing split-gate result check")
+        cases = [
+            ("success", "success", True),
+            ("success", "failure", False),
+            ("success", "cancelled", False),
+            ("success", "skipped", False),
+            ("failure", "success", False),
+            ("cancelled", "success", False),
+            ("skipped", "success", False),
+            ("failure", "failure", False),
+        ]
+        for full, gate, expected in cases:
+            with self.subTest(full=full, gate=gate):
+                command = guard_run
+                command = command.replace("${{ needs.bios-dev-full.result }}", full)
+                command = command.replace("${{ needs.bios-dev-release-gate-blocked.result }}", gate)
+                self.assertNotIn("${{", command)
+                result = subprocess.run([shell, "-e", "-c", command],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, expected,
+                                 result.stdout + result.stderr)
+
+    def test_attestation_requires_guard_and_main_push_only(self):
+        attest = self.jobs["attest-cdread"]
+        self.assertEqual(attest["needs"], "guard-bios-dev")
+        self.assertEqual(
+            attest["if"],
+            "github.event_name == 'push' && github.ref == 'refs/heads/main'")
+        self.assertEqual(attest["permissions"],
+                         {"id-token": "write", "attestations": "write"})
+        self.assertNotIn("continue-on-error", attest)
+        # No other job may sign or publish the guarded intermediate/final names.
+        signing_jobs = {"attest-cdread", "attest-cdread-verdict"}
+        for name, job in self.jobs.items():
+            if name in signing_jobs:
+                continue
+            perms = job.get("permissions", {})
+            self.assertNotEqual(perms.get("id-token"), "write",
+                                f"{name} must not gain id-token write")
+            self.assertNotEqual(perms.get("attestations"), "write",
+                                f"{name} must not gain attestations write")
 
     def test_aggregate_fails_closed_on_every_union_result(self):
         shell = shutil.which("sh") or shutil.which("bash")
