@@ -273,6 +273,38 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1):
                 pass
         return kill_failed
 
+    def _drain_after_kill(proc, timeout=10):
+        """Kill the process group, then reap the direct child.
+
+        Shared by the timeout / cancel / run_failed paths (R3-2): kill
+        alone never proves reaping, and a second failing communicate()
+        must still fall back to wait(). Returns (stdout, stderr,
+        kill_failed, reap_failed). Cleanup errors never propagate; a
+        failed reap is reported explicitly via reap_failed instead of
+        masquerading as success."""
+        stdout, stderr = "", ""
+        try:
+            kill_failed = _kill(proc)
+        except Exception:
+            kill_failed = True
+        reap_failed = False
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except Exception:
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                reap_failed = True
+        try:
+            alive = (proc.poll() is None
+                     if hasattr(proc, "poll")
+                     else proc.returncode is None)
+        except Exception:
+            alive = True
+        if alive:
+            reap_failed = True
+        return stdout, stderr, kill_failed, reap_failed
+
     def _run_one(index):
         proc_cell = [None]
         started_cell = [None]
@@ -349,6 +381,18 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1):
                            "finished_at": finished_at,
                            "duration_s": round(time.monotonic() - start, 3)}
         print(f"+ {' '.join(argv)}", flush=True)
+        # Second admission check immediately before spawn (R3-1): a
+        # sibling may have published fail-stop while this worker was
+        # suspended at stamping/printing. A loser here never calls
+        # Popen, keeping its truthful (post-admission) stamp.
+        if not _admit() or cancel_event.is_set():
+            finished_at = _iso()
+            _publish_stop()
+            return index, {"argv": argv, "exit_code": None,
+                           "note": "cancelled: stopped after a prior failure",
+                           "started_at": started_at,
+                           "finished_at": finished_at,
+                           "duration_s": round(time.monotonic() - start, 3)}
         proc = None
         stdout = ""
         stderr = ""
@@ -372,18 +416,16 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1):
         if _proc_cell is not None:
             _proc_cell[0] = proc
         if cancel_event.is_set():
-            # Stop published during spawn: take the cancelled-kill path
-            # with the truthful (post-admission) stamp.
-            kill_note = "kill_failed" if _kill(proc) else ""
-            try:
-                stdout, stderr = proc.communicate(timeout=10)
-            except Exception:
-                pass
+            # Stop published during spawn: kill + reap with the truthful
+            # (post-admission) stamp; never report success.
+            _, _, kill_failed, reap_failed = _drain_after_kill(proc)
             finished_at = _iso()
             _publish_stop()
+            suffix = (" (kill_failed)" if kill_failed else "")
+            suffix += (" (reap_failed)" if reap_failed else "")
             return index, {"argv": argv, "exit_code": None,
                            "note": ("cancelled: stopped after a prior failure"
-                                      + (" (kill_failed)" if kill_note else "")),
+                                      + suffix),
                            "started_at": started_at,
                            "finished_at": finished_at,
                            "duration_s": round(time.monotonic() - start, 3)}
@@ -392,13 +434,9 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1):
             while True:
                 if cancel_event.is_set():
                     cancelled = True
-                    if _kill(proc):
-                        note = (note + "; kill_failed") if note else "kill_failed"
                     break
                 if time.monotonic() >= deadline:
                     timed_out = True
-                    if _kill(proc):
-                        note = (note + "; kill_failed") if note else "kill_failed"
                     break
                 try:
                     stdout, stderr = proc.communicate(timeout=1)
@@ -406,25 +444,30 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1):
                 except subprocess.TimeoutExpired:
                     continue
         except Exception as error:  # noqa: BLE001
+            # Preserve the original failure; cleanup below appends
+            # kill/reap status without erasing this reason.
             note = f"could not run: {error}"
             run_failed = True
-            try:
-                if _kill(proc):
-                    note = (note + "; kill_failed") if note else "kill_failed"
-            except Exception:
-                pass
-        if cancelled:
-            try:
-                stdout, stderr = proc.communicate(timeout=10)
-            except Exception:
-                pass
-            note = "cancelled: stopped after a prior failure" + (" (kill_failed)" if "kill_failed" in note else "")
-        elif timed_out:
-            try:
-                stdout, stderr = proc.communicate(timeout=10)
-            except Exception:
-                pass
-            note = "timed out after 3600s" + (" (kill_failed)" if "kill_failed" in note else "")
+        if cancelled or timed_out or run_failed:
+            # Centralized kill + reap for every abnormal path (R3-2):
+            # kill success and reap success are tracked separately, a
+            # second failing communicate() still falls back to wait(),
+            # and an unreaped child is recorded explicitly.
+            _, _, kill_failed, reap_failed = _drain_after_kill(proc)
+            kill_mark = "; kill_failed" if kill_failed else ""
+            reap_mark = "; reap_failed" if reap_failed else ""
+            if cancelled:
+                note = ("cancelled: stopped after a prior failure"
+                        + (" (kill_failed)" if kill_failed else "")
+                        + (" (reap_failed)" if reap_failed else ""))
+            elif timed_out:
+                note = ("timed out after 3600s"
+                        + (" (kill_failed)" if kill_failed else "")
+                        + (" (reap_failed)" if reap_failed else ""))
+            else:
+                note = (note + kill_mark + reap_mark
+                        if note else (kill_mark.lstrip("; ")
+                                     + reap_mark))
         if note == "":
             note = (stdout + stderr)[-500:]
         if proc is not None:
@@ -462,66 +505,127 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1):
         # has stopped the run, so a fail-stop never spawns losers.
         maxw = max(1, min(jobs, len(wave)))
         import concurrent.futures
+        # Manual pool lifecycle (R3-1): the supervisor fail-stop is
+        # published BEFORE the executor shutdown wait, never after it.
+        # A `with` block would run shutdown(wait=True) before the
+        # except body; here publish/cancel precede shutdown (finally).
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=maxw)
+        pending = deque(wave)
         in_flight = set()
+        submitted = {}
+        supervisor_error = None
         try:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=maxw) as pool:
-                pending = deque(wave)
-                with stop_lock:
-                    initial = 0 if stopped else min(maxw, len(pending))
-                for _ in range(initial):
-                    in_flight.add(pool.submit(_run_one, pending.popleft()))
-                while in_flight:
-                    done, _not = concurrent.futures.wait(
-                        in_flight,
-                        return_when=concurrent.futures.FIRST_COMPLETED)
-                    for fut in done:
-                        in_flight.discard(fut)
-                        if fut.cancelled():
-                            # F-002: cancelled-not-started is a clean skip;
-                            # leave the slot None for end-fill (None stamp).
-                            continue
-                        try:
-                            idx, res = fut.result()
-                        except concurrent.futures.CancelledError:
-                            # F-002: explicit clean skip, never
-                            # 'unhandled exception: CancelledError'.
-                            continue
-                        results_list[idx] = res
-                        if code == 0 and res.get("exit_code") != 0:
-                            fail_code = res.get("exit_code")
-                            code = fail_code if fail_code is not None else 1
-                            # Redundant supervisor-side publication (the
-                            # worker already published); belt-and-braces
-                            # cancel of not-yet-started futures.
-                            _publish_stop()
-                            for other in list(in_flight):
+            with stop_lock:
+                initial = 0 if stopped else min(maxw, len(pending))
+            for _ in range(initial):
+                idx0 = pending.popleft()
+                try:
+                    fut = pool.submit(_run_one, idx0)
+                except Exception:
+                    pending.appendleft(idx0)
+                    raise
+                in_flight.add(fut)
+                submitted[fut] = idx0
+            while in_flight:
+                done, _not = concurrent.futures.wait(
+                    in_flight,
+                    return_when=concurrent.futures.FIRST_COMPLETED)
+                for fut in done:
+                    in_flight.discard(fut)
+                    idx_hint = submitted.pop(fut, None)
+                    if fut.cancelled():
+                        # F-002: cancelled-not-started is a clean skip;
+                        # leave the slot None for end-fill (None stamp).
+                        continue
+                    try:
+                        idx, res = fut.result()
+                    except concurrent.futures.CancelledError:
+                        # F-002: explicit clean skip, never
+                        # 'unhandled exception: CancelledError'.
+                        continue
+                    except Exception as error:
+                        if (idx_hint is not None
+                                and results_list[idx_hint] is None):
+                            results_list[idx_hint] = _skip_record(
+                                argvs[idx_hint],
+                                "unhandled supervisor collect "
+                                f"exception: {error}")
+                            if code == 0:
+                                code = 1
+                        continue
+                    results_list[idx] = res
+                    if code == 0 and res.get("exit_code") != 0:
+                        fail_code = res.get("exit_code")
+                        code = fail_code if fail_code is not None else 1
+                        # Redundant supervisor-side publication (the
+                        # worker already published); belt-and-braces
+                        # cancel of not-yet-started futures.
+                        _publish_stop()
+                        for other in list(in_flight):
+                            try:
                                 other.cancel()
-                    with stop_lock:
-                        if stopped or not pending:
-                            top_up = None
-                        else:
-                            top_up = pending.popleft()
-                    if top_up is not None:
-                        in_flight.add(pool.submit(_run_one, top_up))
+                            except Exception:
+                                pass
+                with stop_lock:
+                    if stopped or not pending:
+                        top_up = None
+                    else:
+                        top_up = pending.popleft()
+                if top_up is not None:
+                    try:
+                        fut = pool.submit(_run_one, top_up)
+                    except Exception:
+                        pending.appendleft(top_up)
+                        raise
+                    in_flight.add(fut)
+                    submitted[fut] = top_up
         except Exception as error:  # noqa: BLE001
-            _publish_stop()
-            for fut in list(in_flight):
-                fut.cancel()
-            # Bounded drain: never wait out a stuck worker here (pool
-            # shutdown already reaps submitted work).
-            deadline = time.monotonic() + 30
+            supervisor_error = error
+            # Fail-stop FIRST (before the shutdown wait below): prompt
+            # cancel, no further admission, running workers take their
+            # kill + reap paths via cancel_event.
+            try:
+                _publish_stop()
+            except Exception:
+                pass
             for fut in list(in_flight):
                 try:
-                    fut.result(timeout=max(0, deadline - time.monotonic()))
+                    fut.cancel()
+                except Exception:
+                    pass
+        finally:
+            try:
+                pool.shutdown(wait=True)
+            except Exception:
+                pass
+        if supervisor_error is not None:
+            # Preserve completed and reaped worker results (including
+            # admitted started_at) collected after the shutdown wait;
+            # only truly unstarted slots become supervisor skips.
+            for fut, idx_hint in list(submitted.items()):
+                if results_list[idx_hint] is not None:
+                    continue
+                try:
+                    if fut.cancelled():
+                        continue
+                except Exception:
+                    pass
+                try:
+                    idx, res = fut.result(timeout=0)
                 except concurrent.futures.CancelledError:
                     continue
                 except Exception:
-                    pass
+                    continue
+                else:
+                    results_list[idx] = res
             for idx in wave:
                 if results_list[idx] is None:
                     results_list[idx] = _skip_record(
-                        argvs[idx], f"unhandled exception: {error}")
-            code = 1
+                        argvs[idx],
+                        f"not executed: supervisor exception: "
+                        f"{supervisor_error}")
+            if code == 0:
+                code = 1
             break
         # If failure occurred, cancel already set; ensure remaining in wave finish.
     # Mark unexecuted entries as failures.
