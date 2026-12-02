@@ -37,6 +37,15 @@ ALLOWED_FIXTURE = {"UNKNOWN", "NONE", "SYNTHETIC_CD", "RAM_PAYLOAD", "IPL_LOADER
 ALLOWED_ENV = {"UNKNOWN", "HOST_ONLY", "GEARGRAFX_REAL_CORE", "GEARGRAFX_SYNTHETIC", "ANY"}
 ALLOWED_COST = {"UNKNOWN", "LOW", "MEDIUM", "HIGH", "REAL_CORE"}
 ALLOWED_CONTRACT = {"NONE", "DEV_OBSERVED", "SYNTHETIC_CONTRACT", "STUB_STOP_CONTRACT", "BLOCKED"}
+ALLOWED_STATUS = {"UNKNOWN", "KNOWN", "PARTIAL", "NOT_APPLICABLE"}
+REQUIRED_OV_KEYS = [
+    "bb_verification_state","input_registers","output_registers","memory_io",
+    "allowed_side_effects","forbidden_side_effects","initial_state","termination",
+    "timeout_ms","fixture_kind","execution_environment","contract_under_test",
+    "provenance","test_selection_tags","execution_cost","blocked_reason","cases",
+]
+STATUS_FIELD_KEYS = ["input_registers","output_registers","memory_io","allowed_side_effects",
+                     "forbidden_side_effects","initial_state","termination"]
 # Mapping from Issue #1055 vocabulary to prompt/BB vocabulary (documented, not auto-promoting).
 ISSUE_STATE_MAP = {
     "BLACKBOX_PASS": "BB_DEV_BEHAVIOR_VERIFIED|BB_SYNTHETIC_VERIFIED",
@@ -50,8 +59,16 @@ ISSUE_STATE_MAP = {
 }
 
 
+def _no_duplicate_keys(pairs):
+    keys = [k for k, _ in pairs]
+    dup = sorted({k for k in keys if keys.count(k) > 1})
+    if dup:
+        raise ValueError(f"duplicate JSON keys: {dup}")
+    return dict(pairs)
+
+
 def load_json(path: Path):
-    return json.loads(path.read_text(encoding="utf-8"))
+    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_no_duplicate_keys)
 
 
 def fail(msg: str):
@@ -69,18 +86,56 @@ def main():
     ap.add_argument("--out", default=str(OUT))
     args = ap.parse_args()
 
-    slots = load_json(SLOTS)["slots"]
-    dev = {s["id"]: s for s in load_json(DEV)["slots"]}
-    contracts = {a["slot"]: a for a in load_json(CONTRACTS)["apis"]}
-    jsr = load_json(JSR)["slots"]
+    slots_doc = load_json(SLOTS)
+    slots = slots_doc["slots"]
+    dev_doc = load_json(DEV)
+    dev_list = dev_doc["slots"]
+    contracts_doc = load_json(CONTRACTS)
+    contracts_list = contracts_doc["apis"]
+    jsr_doc = load_json(JSR)
+    jsr = jsr_doc["slots"]
     overlay = load_json(OVERLAY)
     ov_slots = overlay.get("slots", {})
+
+    def ensure_unique_int_ids(items, key, label):
+        seen = set()
+        ids = []
+        for i, item in enumerate(items):
+            if not isinstance(item, dict):
+                fail(f"{label}[{i}] is not an object")
+            if key not in item:
+                fail(f"{label}[{i}] missing {key}")
+            v = item[key]
+            if type(v) is not int:
+                fail(f"{label}[{i}].{key} must be int")
+            if v in seen:
+                fail(f"{label} duplicate {key} {v}")
+            seen.add(v)
+            ids.append(v)
+        return ids
+
+    dev_ids = ensure_unique_int_ids(dev_list, "id", "dev_implementations.slots")
+    contract_ids = ensure_unique_int_ids(contracts_list, "slot", "api_contracts.apis")
+    dev = {s["id"]: s for s in dev_list}
+    contracts = {a["slot"]: a for a in contracts_list}
 
     if len(slots) != 81:
         fail(f"api_slots.json must have 81 slots, got {len(slots)}")
     ids = [s["id"] for s in slots]
     if ids != list(range(81)):
         fail(f"api_slots ids must be 0..80 in order, got {ids[:5]}...{ids[-5:]}")
+    if sorted(dev_ids) != list(range(81)):
+        fail("dev_implementations.slots must contain ids 0..80 exactly once")
+    if sorted(contract_ids) != list(range(81)):
+        fail("api_contracts.apis must contain slots 0..80 exactly once")
+    if not isinstance(ov_slots, dict):
+        fail("overlay slots must be an object")
+    ov_keys = sorted(ov_slots.keys(), key=lambda k: int(k) if str(k).isdigit() else -1)
+    expected_keys = [str(i) for i in range(81)]
+    if ov_keys != expected_keys:
+        missing = [k for k in expected_keys if k not in ov_slots]
+        extra = [k for k in ov_keys if k not in expected_keys]
+        fail(f"overlay slot set mismatch missing={missing[:5]} extra={extra[:5]}")
 
     rows = []
     for s in slots:
@@ -89,9 +144,32 @@ def main():
         if key not in ov_slots:
             fail(f"overlay missing slot {sid}")
         ov = ov_slots[key]
+        if not isinstance(ov, dict):
+            fail(f"slot {sid}: overlay entry must be object")
+        missing = [k for k in REQUIRED_OV_KEYS if k not in ov]
+        if missing:
+            fail(f"slot {sid}: overlay missing keys {missing}")
+        extra = [k for k in ov.keys() if k not in REQUIRED_OV_KEYS]
+        if extra:
+            fail(f"slot {sid}: overlay has unexpected keys {extra}")
         bb_state = ov.get("bb_verification_state")
         if bb_state not in BB_STATES:
             fail(f"slot {sid}: invalid bb_verification_state {bb_state!r}")
+        # R1-2: evidence schema for VERIFIED-equivalent BB states is not yet defined;
+        # fail closed to prevent evidence-free promotion.
+        if bb_state in {"BB_DEV_BEHAVIOR_VERIFIED", "BB_SYNTHETIC_VERIFIED", "BB_STUB_STOP_VERIFIED"}:
+            fail(f"slot {sid}: {bb_state} requires evidence schema (not yet implemented); use BB_CONTRACT_DEFINED/BB_UNTESTED/BLOCKED")
+        for fk in STATUS_FIELD_KEYS:
+            fv = ov.get(fk)
+            if not isinstance(fv, dict) or fv.get("status") not in ALLOWED_STATUS:
+                fail(f"slot {sid}: {fk} must be object with valid status")
+        tm = ov.get("timeout_ms")
+        if not isinstance(tm, dict) or tm.get("status") not in {"UNKNOWN", "KNOWN", "NOT_APPLICABLE"}:
+            fail(f"slot {sid}: timeout_ms must be object with valid status")
+        if "value" in tm and tm["value"] is not None and (type(tm["value"]) is not int or tm["value"] < 0):
+            fail(f"slot {sid}: timeout_ms.value invalid")
+        if ov.get("blocked_reason") is not None and not isinstance(ov.get("blocked_reason"), str):
+            fail(f"slot {sid}: blocked_reason must be string or null")
         for field, allowed in (("fixture_kind", ALLOWED_FIXTURE), ("execution_environment", ALLOWED_ENV),
                                ("execution_cost", ALLOWED_COST), ("contract_under_test", ALLOWED_CONTRACT)):
             v = ov.get(field)

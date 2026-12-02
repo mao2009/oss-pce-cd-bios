@@ -147,18 +147,55 @@ class TestBlackboxLedgerOverlay(unittest.TestCase):
         for k, v in ov["slots"].items():
             self.assertTrue(forbidden.isdisjoint(v.keys()), f"slot {k} duplicates derived keys")
 
+    def _run_gen(self, ov_mutator, dev_mutator=None):
+        import tempfile, shutil
+        td = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, td, True)
+        tmp = Path(td)
+        for p in ["spec/api_slots.json","spec/dev_implementations.json","spec/api_contracts.json","spec/reference_jsr_gate.json","tools/generate_blackbox_contracts.py"]:
+            (tmp/p).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT/p, tmp/p)
+        ov = load(OVERLAY)
+        ov_mutator(ov)
+        (tmp/"spec/blackbox_contract_overlay.json").write_text(json.dumps(ov))
+        if dev_mutator:
+            dev = load(DEV)
+            dev_mutator(dev)
+            (tmp/"spec/dev_implementations.json").write_text(json.dumps(dev))
+        r = subprocess.run([sys.executable, str(tmp/"tools/generate_blackbox_contracts.py"), "--out", str(tmp/"out.json")],
+                           cwd=tmp, capture_output=True, text=True)
+        return r
+
     def test_invalid_state_rejected(self):
-        import tempfile, os, shutil
-        with tempfile.TemporaryDirectory() as td:
-            tmp = Path(td)
-            # copy needed files
-            for p in ["spec/api_slots.json","spec/dev_implementations.json","spec/api_contracts.json","spec/reference_jsr_gate.json","tools/generate_blackbox_contracts.py"]:
-                (tmp/p).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy(ROOT/p, tmp/p)
-            ov = load(OVERLAY)
-            ov["slots"]["0"]["bb_verification_state"] = "BLACKBOX_PASS"  # old/invalid for BB ledger
-            (tmp/"spec/blackbox_contract_overlay.json").write_text(json.dumps(ov))
-            r = subprocess.run([sys.executable, str(tmp/"tools/generate_blackbox_contracts.py"), "--out", str(tmp/"out.json")],
-                               cwd=tmp, capture_output=True, text=True)
-            self.assertNotEqual(r.returncode, 0)
-            self.assertIn("invalid bb_verification_state", r.stderr + r.stdout)
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "bb_verification_state": "BLACKBOX_PASS"}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("invalid bb_verification_state", r.stderr + r.stdout)
+
+    def test_verified_state_rejected_without_evidence_schema(self):
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "bb_verification_state": "BB_DEV_BEHAVIOR_VERIFIED"}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("evidence schema", r.stderr + r.stdout)
+
+    def test_extra_overlay_slot_rejected(self):
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("81", dict(ov["slots"]["0"])))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("slot set mismatch", r.stderr + r.stdout)
+
+    def test_missing_overlay_slot_rejected(self):
+        r = self._run_gen(lambda ov: ov["slots"].pop("80"))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("slot set mismatch", r.stderr + r.stdout)
+
+    def test_missing_required_field_rejected(self):
+        def m(ov):
+            del ov["slots"]["0"]["termination"]
+        r = self._run_gen(m)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("missing keys", r.stderr + r.stdout)
+
+    def test_duplicate_canonical_id_rejected(self):
+        def md(dev):
+            dev["slots"].append(dict(dev["slots"][0]))
+        r = self._run_gen(lambda ov: None, dev_mutator=md)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("duplicate", r.stderr + r.stdout)
