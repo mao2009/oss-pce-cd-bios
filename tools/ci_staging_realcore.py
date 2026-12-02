@@ -406,12 +406,18 @@ def main(argv=None):
     p.add_argument("--isolated-checkouts", action="store_true",
                    help=" runners are isolated: shards may share a wave")
     p = sub.add_parser("aggregate", help="fail-closed aggregation over evidences")
+    # action="extend": the advisory workflow passes one --evidence flag per
+    # split group; without extend, argparse "store" keeps only the last
+    # flag and the aggregate would RED on the silently dropped groups
+    # (live incident: dispatch run 46861492485 aggregated rc-3 alone).
     p.add_argument("--evidence", nargs="+", required=True,
+                   action="extend",
                    help="direct evidence + one evidence per shard")
     p.add_argument("--identity-json", default=None,
                    help="expected run identity JSON (else identity unbound)")
     p = sub.add_parser("timing", help="serial-vs-split wall arithmetic")
     p.add_argument("--evidence", nargs="+", required=True,
+                   action="extend",
                    help="one shard evidence per split group")
     p.add_argument("--direct-evidence", default=None)
     p.add_argument("--overhead", type=float, default=0.0)

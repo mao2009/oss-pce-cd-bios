@@ -516,6 +516,33 @@ class NonInterferenceTests(unittest.TestCase):
         self.assertIn("from ci_staging_realcore import", executor)
         self.assertIn("deferred_plan_summary()", executor)
 
+    def test_aggregate_cli_accepts_repeated_evidence_flags(self):
+        # Live incident (dispatch run 46861492485): the advisory workflow
+        # passes one --evidence flag per split group. With argparse "store"
+        # only the last flag survived and the aggregate RED on the four
+        # silently dropped groups. action="extend" must accumulate all.
+        import tempfile
+        import unittest.mock as mock
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = []
+            for name in ("direct", "rc-0", "rc-1", "rc-2", "rc-3"):
+                path = os.path.join(tmp, name + ".json")
+                with open(path, "w", encoding="utf-8") as fh:
+                    json.dump({"shard_id": name}, fh)
+                paths.append(path)
+            argv = ["aggregate"]
+            for path in paths:
+                argv += ["--evidence", path]
+            with mock.patch.object(rc, "aggregate_realcore",
+                                    return_value=[]) as agg:
+                self.assertEqual(rc.main(argv), 0)
+            self.assertEqual(agg.call_count, 1)
+            (evidences,), kwargs = agg.call_args
+            self.assertEqual(len(evidences), 5, evidences)
+            self.assertEqual(sorted(e.get("shard_id") for e in evidences),
+                             ["direct", "rc-0", "rc-1", "rc-2",
+                              "rc-3"])
+
     def test_expand_cli_roundtrip(self):
         proc = subprocess.run(
             [sys.executable, "tools/ci_staging_realcore.py", "expand"],
