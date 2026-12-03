@@ -33,8 +33,24 @@ jobs:
           # prove it runs all of them. Every change runs the full job until that proof exists.
           echo "docs_only=false" >> "$GITHUB_OUTPUT"
           echo "docs-only fast path is disabled; full CI runs"
-  bios-dev-full:
+  # The release gate only reads source metadata; it needs neither a built fixture nor the pinned toolchain.
+  bios-dev-release-gate-blocked:
     needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Incomplete firmware must be refused by the release gate (exit 3 + BLOCKED only)
+        run: make dev-release-gate-blocked
+  bios-dev-full:
+    # Depends on the release-refusal gate so a failed/cancelled/skipped gate cannot
+    # allow guarded publication/attestation through this worker's success path.
+    needs: [scope, bios-dev-release-gate-blocked]
     if: needs.scope.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -121,8 +137,6 @@ jobs:
           cmp build/debug/cdload-exec/cdload-exec-probe-not-bios.pce build/release/cdload-exec/cdload-exec-probe-not-bios.pce
           make dev-cdreset MODE=release
           cmp build/debug/cdreset-probe/cdreset-probe-not-bios.pce build/release/cdreset-probe/cdreset-probe-not-bios.pce
-      - name: Incomplete firmware must be refused by the release gate (exit 3 + BLOCKED only)
-        run: make dev-release-gate-blocked
       - name: Static checks with pinned actionlint
         run: make check
       - name: Verify CD load-and-execute evidence before archiving
@@ -143,9 +157,9 @@ jobs:
           if-no-files-found: error
           retention-days: 1
   bios-dev:
-    # This job keeps the branch-ruleset required check name. A skipped full job
-    # counts as success only after the independent scope check has passed.
-    needs: [scope, bios-dev-full]
+    # This job keeps the branch-ruleset required check name and aggregates both workers.
+    # A skipped worker counts as success only after the independent scope check has passed.
+    needs: [scope, bios-dev-full, bios-dev-release-gate-blocked]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -157,12 +171,15 @@ jobs:
           test "${{ needs.scope.result }}" = "success"
           if [ "${{ needs.scope.outputs.docs_only }}" = "true" ]; then
             test "${{ needs.bios-dev-full.result }}" = "skipped"
+            test "${{ needs.bios-dev-release-gate-blocked.result }}" = "skipped"
           else
             test "${{ needs.bios-dev-full.result }}" = "success"
+            test "${{ needs.bios-dev-release-gate-blocked.result }}" = "success"
           fi
   guard-bios-dev:
-    # Publishes only what the bios-dev job handed over. It runs no build code: the trusted main tools, python3 resolved
-    # before anything else, the workflow files for the placement check, the download, the guard and the upload.
+    # Publishes only what the bios-dev-full worker handed over. It runs no build code: the trusted main tools,
+    # python3 resolved before anything else, the workflow files for the placement check, the download, the guard and
+    # the upload. The release-refusal gate is enforced via bios-dev-full's dependency chain.
     needs: bios-dev-full
     if: always()
     runs-on: ubuntu-24.04
