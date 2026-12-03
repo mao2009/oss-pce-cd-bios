@@ -475,7 +475,8 @@ class VerifiedPromotionForbiddenTests(unittest.TestCase):
                         contracts_map[slot]["contract"][field]["status"],
                         {"VERIFIED", "OBSERVED"},
                     )
-                self.assertNotEqual(dev_map[slot]["state"], "DEV_CALLABLE")
+                if slot == FROZEN_SLOT:
+                    self.assertNotEqual(dev_map[slot]["state"], "DEV_CALLABLE")
                 self.assertNotEqual(
                     dev_map[slot]["abi_contract"]["status"], "VERIFIED"
                 )

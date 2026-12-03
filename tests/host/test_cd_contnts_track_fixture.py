@@ -32,6 +32,8 @@ WIRING_ALLOWLIST = {
     "spec/dev_implementations.json": {'"candidate_name": "CD_CONTNTS",'},  # NOT_READY registry line, not wiring
     "spec/api_contracts.json": {'"candidate_name": "CD_CONTNTS",', '"candidate_entry": "0xE024",',
                                 '"name": "CD_CONTNTS",', '"entry": "0xE024",'},
+    # Generated non-callable BB contract ledger (Issue #1055); derived layout-rule entries only, no wiring/callable.
+    "spec/blackbox_contracts.json": {'"candidate_name": "CD_CONTNTS",', '"candidate_entry": "0xE024",'},
 }
 WIRING_PATTERN = re.compile(r"E024|CD_CONTNTS|cdcontnts-track-cases")
 FORBIDDEN = ("VERIFIED", "DEV_CALLABLE", "PASS", "OBSERVED")

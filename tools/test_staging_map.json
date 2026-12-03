@@ -770,7 +770,7 @@
       ],
       "ci_jobs": [
         {
-          "job": "api-source/bios-dev-full",
+          "job": "api-source/bios-dev-release-gate-blocked",
           "class": "required-ci"
         }
       ],

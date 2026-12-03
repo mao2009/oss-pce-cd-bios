@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/mao2009/oss-pce-cd-bios/spec/blackbox-contract-overlay/v1",
+  "title": "Blackbox contract overlay (BB-specific, manually maintained)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "schema", "slots"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "schema": {"const": "oss-pce-cd-bios/blackbox-contract-overlay/v1"},
+    "slots": {
+      "type": "object",
+      "propertyNames": {"pattern": "^(?:[0-9]|[1-7][0-9]|80)$"},
+      "additionalProperties": {"$ref": "#/$defs/slot"}
+    }
+  },
+  "$defs": {
+    "state": {
+      "enum": [
+        "BB_UNTESTED",
+        "BB_CONTRACT_DEFINED",
+        "BB_DEV_BEHAVIOR_VERIFIED",
+        "BB_SYNTHETIC_VERIFIED",
+        "BB_STUB_STOP_VERIFIED",
+        "BB_BLOCKED_ABI",
+        "BB_BLOCKED_DEPENDENCY"
+      ]
+    },
+    "statusField": {
+      "type": "object",
+      "required": ["status"],
+      "properties": {
+        "status": {"enum": ["UNKNOWN", "KNOWN", "PARTIAL", "NOT_APPLICABLE"]},
+        "value": {},
+        "note": {"type": "string"}
+      },
+      "additionalProperties": true
+    },
+    "slot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bb_verification_state",
+        "input_registers",
+        "output_registers",
+        "memory_io",
+        "allowed_side_effects",
+        "forbidden_side_effects",
+        "initial_state",
+        "termination",
+        "timeout_ms",
+        "fixture_kind",
+        "execution_environment",
+        "contract_under_test",
+        "provenance",
+        "test_selection_tags",
+        "execution_cost",
+        "blocked_reason",
+        "cases"
+      ],
+      "properties": {
+        "bb_verification_state": {"$ref": "#/$defs/state"},
+        "input_registers": {"$ref": "#/$defs/statusField"},
+        "output_registers": {"$ref": "#/$defs/statusField"},
+        "memory_io": {"$ref": "#/$defs/statusField"},
+        "allowed_side_effects": {"$ref": "#/$defs/statusField"},
+        "forbidden_side_effects": {"$ref": "#/$defs/statusField"},
+        "initial_state": {"$ref": "#/$defs/statusField"},
+        "termination": {"$ref": "#/$defs/statusField"},
+        "timeout_ms": {"type": "object", "required": ["status"], "properties": {"status": {"enum": ["UNKNOWN", "KNOWN", "NOT_APPLICABLE"]}, "value": {"type": ["integer", "null"], "minimum": 0}, "note": {"type": "string"}}, "additionalProperties": true},
+        "fixture_kind": {"type": "string"},
+        "execution_environment": {"type": "string"},
+        "contract_under_test": {"type": "string"},
+        "provenance": {"type": "array", "items": {"type": "string"}},
+        "test_selection_tags": {"type": "array", "items": {"type": "string"}},
+        "execution_cost": {"type": "string"},
+        "blocked_reason": {"type": ["string", "null"]},
+        "cases": {"type": "array", "items": {"type": "object"}}
+      }
+    }
+  }
+}

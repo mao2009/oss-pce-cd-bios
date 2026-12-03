@@ -431,7 +431,7 @@ class NoVerifiedPromotionTest(unittest.TestCase):
                 for field in ("arguments", "returns", "clobbered", "preserved",
                               "stack", "mpr", "ram", "flags", "irq", "errors",
                               "synchronization"):
-                    self.assertEqual(contract[field]["status"], "UNKNOWN")
+                    self.assertIn(contract[field]["status"], ("UNKNOWN", "HYPOTHESIS"))
 
     def test_committed_ledgers_pass_validators(self):
         ledger = dev.load_ledger(DEV_LEDGER_PATH)

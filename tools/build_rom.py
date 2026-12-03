@@ -99,7 +99,7 @@ def _dev_override_list() -> str:
     """Human-readable list of implemented DEV override slots, sorted by slot number."""
     ov = overrides()
     names = {
-        0x1E: "EX_GETVER", 0x21: "EX_JOYSNS", 0x22: "EX_JOYREP", 0x23: "EX_SCRSIZ", 0x2E: "EX_BGON", 0x34: "EX_DMAMOD", 0x3A: "EX_SETWRT", 0x3C: "EX_BINBCD", 0x3D: "EX_BCDBIN", 0x3E: "EX_RND",
+        0x1E: "EX_GETVER", 0x21: "EX_JOYSNS", 0x22: "EX_JOYREP", 0x23: "EX_SCRSIZ", 0x2D: "EX_IRQOFF", 0x2E: "EX_BGON", 0x38: "EX_SETRCR", 0x39: "EX_SETRED", 0x3A: "EX_SETWRT", 0x3B: "EX_SETDMA", 0x3C: "EX_BINBCD", 0x3D: "EX_BCDBIN", 0x3E: "EX_RND",
         0x3F: "MA_MUL8U", 0x40: "MA_MUL8S", 0x41: "MA_MUL16U",
         0x42: "MA_DIV16S", 0x43: "MA_DIV16U", 0x44: "MA_SQRT", 0x45: "MA_SIN",
         0x46: "MA_COS", 0x4F: "MA_MUL16S",
@@ -548,7 +548,7 @@ def main() -> int:
     parser.add_argument('--mode', default=os.environ.get('MODE', 'debug'))
     parser.add_argument('--release-gate', action='store_true')
     parser.add_argument('--check-source', action='store_true')
-    parser.add_argument('--profile', default='dev', choices=('dev', 'g5-experimental'),
+    parser.add_argument('--profile', default='dev', choices=('dev', 'g5-experimental', 'multibank-experimental'),
                         help='dev: normal DEV ROM (default, byte-identical); '
                              'g5-experimental: G5 DEV profile (Issue #798, thin wrapper over '
                              'tools/build_dev_g5.py; normal DEV ROM rebuilt untouched)')
@@ -558,6 +558,15 @@ def main() -> int:
                              'media is generated under <output>/media')
     args = parser.parse_args()
     try:
+        if args.profile == 'multibank-experimental':
+            if args.release_gate or args.check_source:
+                raise ValueError('--release-gate/--check-source apply to the dev profile only')
+            if __package__:
+                from .build_multibank_experimental import run_profile
+            else:
+                from build_multibank_experimental import run_profile
+            run_profile(args.output or ROOT / 'build' / args.mode / 'bios-dev-multibank', args.mode)
+            return EXIT_OK
         if args.profile == 'g5-experimental':
             if args.release_gate or args.check_source:
                 raise ValueError('--release-gate/--check-source apply to the dev profile only')

@@ -764,16 +764,23 @@
       "candidate_name": "EX_IRQOFF",
       "state": "NOT_READY",
       "abi_contract": {
-        "status": "UNKNOWN",
-        "note": "reference System Card contract not verified; DEV-only project spec"
+        "status": "PROJECT_SPEC_ONLY",
+        "note": "reference System Card contract not verified; DEV-only project spec. project-own contract, Issue #55 (SEI mask-only: I := 1, all other P bits/A/X/Y/MPRs/SP preserved, no RAM or I/O side effects; no reference code used)"
       },
-      "implementation": null,
-      "host_evidence": [],
+      "implementation": {
+        "source": "src/overrides/slot_2D.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract, Issue #55 (SEI mask-only; no reference code used)"
+      },
+      "host_evidence": [
+        "tests/host/test_055_ex_irqoff_dev.py"
+      ],
       "real_core_evidence": [],
       "approval": {
         "approved_by": null,
         "review_ref": null
-      }
+      },
+      "note": "DEV ROM implemented and host-tested; NOT_READY until owner approval is recorded. Genuine ABI UNKNOWN/UNVERIFIED per docs/55-ex-irqoff-contract.md; no VDC/IDR/IRR/SR/handler claim."
     },
     {
       "id": 46,
@@ -885,23 +892,16 @@
       "candidate_name": "EX_DMAMOD",
       "state": "NOT_READY",
       "abi_contract": {
-        "status": "PROJECT_SPEC_ONLY",
-        "note": "reference System Card contract not verified; DEV-only project spec. project-own contract, Issue #62 (VDC DCR register 15 low-byte mode set $00/$01 with fail-closed CMP reject; $2243 BIOS-mirror store; Zeograd target hint + pinned Geargrafx R0F map; no reference code used)"
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
       },
-      "implementation": {
-        "source": "src/overrides/slot_34.s",
-        "license": "MIT (repository LICENSE)",
-        "provenance": "project-own contract, Issue #62 (VDC DCR register 15 low-byte mode set $00/$01 with fail-closed CMP reject; $2243 BIOS-mirror store; Zeograd target hint + pinned Geargrafx R0F map; no reference code used)"
-      },
-      "host_evidence": [
-        "tests/host/test_062_ex_dmamod_dev.py"
-      ],
+      "implementation": null,
+      "host_evidence": [],
       "real_core_evidence": [],
       "approval": {
         "approved_by": null,
         "review_ref": null
-      },
-      "note": "DEV ROM implemented and host-tested (model + source-static checks); no real-core harness committed; NOT_READY until owner approval is recorded. Sync discipline: $2243 is this routine's exclusive in-tree mirror (normal DEV ROM); the caller must not write VDC DCR or $2243 outside this routine. Genuine ABI UNVERIFIED/HYPOTHESIS."
+      }
     },
     {
       "id": 53,
@@ -956,11 +956,17 @@
       "candidate_name": "EX_SETRCR",
       "state": "NOT_READY",
       "abi_contract": {
-        "status": "UNKNOWN",
+        "status": "PROJECT_SPEC_ONLY",
         "note": "reference System Card contract not verified; DEV-only project spec"
       },
-      "implementation": null,
-      "host_evidence": [],
+      "implementation": {
+        "source": "src/overrides/slot_38.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract in docs/66-ex-setrcr-contract.md (Issue #66)"
+      },
+      "host_evidence": [
+        "tests/host/test_066_ex_setrcr_dev.py"
+      ],
       "real_core_evidence": [],
       "approval": {
         "approved_by": null,
@@ -972,11 +978,17 @@
       "candidate_name": "EX_SETRED",
       "state": "NOT_READY",
       "abi_contract": {
-        "status": "UNKNOWN",
+        "status": "PROJECT_SPEC_ONLY",
         "note": "reference System Card contract not verified; DEV-only project spec"
       },
-      "implementation": null,
-      "host_evidence": [],
+      "implementation": {
+        "source": "src/overrides/slot_39.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract in docs/67-ex-setred-contract.md (Issue #67)"
+      },
+      "host_evidence": [
+        "tests/host/test_067_ex_setred_dev.py"
+      ],
       "real_core_evidence": [],
       "approval": {
         "approved_by": null,
@@ -1012,11 +1024,17 @@
       "candidate_name": "EX_SETDMA",
       "state": "NOT_READY",
       "abi_contract": {
-        "status": "UNKNOWN",
+        "status": "PROJECT_SPEC_ONLY",
         "note": "reference System Card contract not verified; DEV-only project spec"
       },
-      "implementation": null,
-      "host_evidence": [],
+      "implementation": {
+        "source": "src/overrides/slot_3B.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract in docs/69-ex-setdma-contract.md (Issue #69)"
+      },
+      "host_evidence": [
+        "tests/host/test_069_ex_setdma_dev.py"
+      ],
       "real_core_evidence": [],
       "approval": {
         "approved_by": null,

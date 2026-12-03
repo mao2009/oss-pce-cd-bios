@@ -109,7 +109,7 @@ jobs:
   # and is not a worker: it follows the provenance gate but no gate follows
   # it.
   host-tests:
-    needs: [scope, provenance]
+    needs: provenance
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -161,7 +161,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
   integration-direct:
-    needs: [scope, provenance]
+    needs: provenance
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -200,7 +200,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
   real-core-shard-0:
-    needs: [scope, provenance]
+    needs: provenance
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -239,7 +239,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
   real-core-shard-1:
-    needs: [scope, provenance]
+    needs: provenance
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -278,7 +278,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
   real-core-shard-2:
-    needs: [scope, provenance]
+    needs: provenance
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -317,7 +317,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
   real-core-shard-3:
-    needs: [scope, provenance]
+    needs: provenance
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -356,7 +356,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
   static-release:
-    needs: [scope, provenance]
+    needs: provenance
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

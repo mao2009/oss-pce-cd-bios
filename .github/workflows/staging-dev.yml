@@ -1,4 +1,6 @@
 name: Staging dev fast feedback (non-required, Issue #895)
+# Advisory only: staging GREEN is NOT Required GREEN. Every split evidence
+# artifact below is staging-scoped and cannot satisfy a Required check.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled,
@@ -124,6 +126,213 @@ jobs:
           path: intermediate/
           if-no-files-found: error
           retention-days: 1
+  # Issue #1038: each group gets its own checkout/runner. Co-located
+  # parallel execution is deliberately absent because integration tests write
+  # shared build/debug paths. Artifacts are staging-scoped, never Required.
+  staging-rc-direct:
+    needs: [guard, plan]
+    if: ${{ needs.plan.outputs.level == 'L3' && needs.plan.outputs.should_execute == '1' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare pinned tools from source
+        run: make setup
+      - name: Build fixtures
+        run: make build
+      - name: Run the Required direct real-core group (staging-scoped)
+        run: python3 tools/ci_sharding.py run-direct --evidence-out intermediate/staging-rc/shard-direct/evidence.json
+      - name: Upload staging direct real-core evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: intermediate-staging-rc-direct-${{ github.sha }}
+          path: intermediate/staging-rc/shard-direct/evidence.json
+          if-no-files-found: error
+          retention-days: 1
+  staging-rc-0:
+    needs: [guard, plan]
+    if: ${{ needs.plan.outputs.level == 'L3' && needs.plan.outputs.should_execute == '1' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare pinned tools from source
+        run: make setup
+      - name: Build fixtures
+        run: make build
+      - name: Run Required real-core shard rc-0 (staging-scoped)
+        run: python3 tools/ci_sharding.py run-shard --shard rc-0 --evidence-out intermediate/staging-rc/shard-rc-0/evidence.json
+      - name: Upload staging real-core rc-0 evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: intermediate-staging-rc-rc-0-${{ github.sha }}
+          path: intermediate/staging-rc/shard-rc-0/evidence.json
+          if-no-files-found: error
+          retention-days: 1
+  staging-rc-1:
+    needs: [guard, plan]
+    if: ${{ needs.plan.outputs.level == 'L3' && needs.plan.outputs.should_execute == '1' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare pinned tools from source
+        run: make setup
+      - name: Build fixtures
+        run: make build
+      - name: Run Required real-core shard rc-1 (staging-scoped)
+        run: python3 tools/ci_sharding.py run-shard --shard rc-1 --evidence-out intermediate/staging-rc/shard-rc-1/evidence.json
+      - name: Upload staging real-core rc-1 evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: intermediate-staging-rc-rc-1-${{ github.sha }}
+          path: intermediate/staging-rc/shard-rc-1/evidence.json
+          if-no-files-found: error
+          retention-days: 1
+  staging-rc-2:
+    needs: [guard, plan]
+    if: ${{ needs.plan.outputs.level == 'L3' && needs.plan.outputs.should_execute == '1' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare pinned tools from source
+        run: make setup
+      - name: Build fixtures
+        run: make build
+      - name: Run Required real-core shard rc-2 (staging-scoped)
+        run: python3 tools/ci_sharding.py run-shard --shard rc-2 --evidence-out intermediate/staging-rc/shard-rc-2/evidence.json
+      - name: Upload staging real-core rc-2 evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: intermediate-staging-rc-rc-2-${{ github.sha }}
+          path: intermediate/staging-rc/shard-rc-2/evidence.json
+          if-no-files-found: error
+          retention-days: 1
+  staging-rc-3:
+    needs: [guard, plan]
+    if: ${{ needs.plan.outputs.level == 'L3' && needs.plan.outputs.should_execute == '1' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare pinned tools from source
+        run: make setup
+      - name: Build fixtures
+        run: make build
+      - name: Run Required real-core shard rc-3 (staging-scoped)
+        run: python3 tools/ci_sharding.py run-shard --shard rc-3 --evidence-out intermediate/staging-rc/shard-rc-3/evidence.json
+      - name: Upload staging real-core rc-3 evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: intermediate-staging-rc-rc-3-${{ github.sha }}
+          path: intermediate/staging-rc/shard-rc-3/evidence.json
+          if-no-files-found: error
+          retention-days: 1
+  staging-rc-aggregate:
+    needs: [guard, plan, staging-rc-direct, staging-rc-0, staging-rc-1, staging-rc-2, staging-rc-3]
+    # always() lets this job turn any failed/cancelled/skipped split need into
+    # an explicit RED assertion below instead of a silent aggregate skip.
+    if: ${{ always() && needs.guard.result == 'success' && needs.plan.result == 'success' && needs.plan.outputs.level == 'L3' && needs.plan.outputs.should_execute == '1' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Require every split group to succeed (fail-closed)
+        run: |
+          test "${{ needs.guard.result }}" = "success"
+          test "${{ needs.plan.result }}" = "success"
+          test "${{ needs.staging-rc-direct.result }}" = "success"
+          test "${{ needs.staging-rc-0.result }}" = "success"
+          test "${{ needs.staging-rc-1.result }}" = "success"
+          test "${{ needs.staging-rc-2.result }}" = "success"
+          test "${{ needs.staging-rc-3.result }}" = "success"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Download staging direct real-core evidence
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: intermediate-staging-rc-direct-${{ github.sha }}
+          path: ${{ runner.temp }}/staging-rc-direct
+      - name: Download staging real-core rc-0 evidence
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: intermediate-staging-rc-rc-0-${{ github.sha }}
+          path: ${{ runner.temp }}/staging-rc-0
+      - name: Download staging real-core rc-1 evidence
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: intermediate-staging-rc-rc-1-${{ github.sha }}
+          path: ${{ runner.temp }}/staging-rc-1
+      - name: Download staging real-core rc-2 evidence
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: intermediate-staging-rc-rc-2-${{ github.sha }}
+          path: ${{ runner.temp }}/staging-rc-2
+      - name: Download staging real-core rc-3 evidence
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: intermediate-staging-rc-rc-3-${{ github.sha }}
+          path: ${{ runner.temp }}/staging-rc-3
+      - name: Bind staging run identity and authoritative toolchain pins
+        run: |
+          python3 - <<'EOF'
+          import json
+          import os
+          import sys
+          sys.path.insert(0, "tools")
+          from ci_sharding import _tool_pins
+          identity = {
+              "sha": "${{ github.sha }}",
+              "run_id": "${{ github.run_id }}",
+              "run_attempt": "${{ github.run_attempt }}",
+              "toolchain": _tool_pins(),
+          }
+          print("staging aggregate identity: "
+                + json.dumps(identity, sort_keys=True))
+          with open(os.path.join(os.environ["RUNNER_TEMP"],
+                                 "staging-rc-identity.json"),
+                    "w", encoding="utf-8") as fh:
+              json.dump(identity, fh, sort_keys=True)
+              fh.write("\n")
+          EOF
+      - name: Aggregate staging real-core evidence (fail-closed; advisory only)
+        run: |
+          python3 tools/ci_staging_realcore.py aggregate \
+            --evidence "${{ runner.temp }}/staging-rc-direct/evidence.json" \
+            --evidence "${{ runner.temp }}/staging-rc-0/evidence.json" \
+            --evidence "${{ runner.temp }}/staging-rc-1/evidence.json" \
+            --evidence "${{ runner.temp }}/staging-rc-2/evidence.json" \
+            --evidence "${{ runner.temp }}/staging-rc-3/evidence.json" \
+            --identity-json "${{ runner.temp }}/staging-rc-identity.json"
   execute:
     needs: [guard, plan]
     # Advisory redundancy skip (Issue #909, strict gate Issue #910
@@ -170,7 +379,11 @@ jobs:
         # fixture outputs (--expect-build/--expect-dev-rom). A bad
         # handoff fails here -- before setup -- never after.
         run: |
-          python3 tools/ci_staging_execute.py "${{ runner.temp }}/intake-plan/effective-plan.json" --results-out "${{ runner.temp }}/staging-handoff.json" --validate-only --expect-build "${{ needs.plan.outputs.needs_build }}" --expect-dev-rom "${{ needs.plan.outputs.needs_dev_rom }}"
+          if [ "${{ needs.plan.outputs.level }}" = "L3" ]; then
+            python3 tools/ci_staging_execute.py "${{ runner.temp }}/intake-plan/effective-plan.json" --results-out "${{ runner.temp }}/staging-handoff.json" --validate-only --expect-build "${{ needs.plan.outputs.needs_build }}" --expect-dev-rom "${{ needs.plan.outputs.needs_dev_rom }}" --defer-realcore-to-split
+          else
+            python3 tools/ci_staging_execute.py "${{ runner.temp }}/intake-plan/effective-plan.json" --results-out "${{ runner.temp }}/staging-handoff.json" --validate-only --expect-build "${{ needs.plan.outputs.needs_build }}" --expect-dev-rom "${{ needs.plan.outputs.needs_dev_rom }}"
+          fi
       - name: Prepare pinned tools from source
         # Unconditional, after handoff validation (Issue #909): every
         # executed command runs on the pinned toolchain.
@@ -195,10 +408,18 @@ jobs:
         # summary handoff; the step still exits with the executor code.
         # Results live outside the repo for the same cleanliness reason.
         run: |
-          if python3 tools/ci_staging_execute.py "${{ runner.temp }}/intake-plan/effective-plan.json" --results-out "${{ runner.temp }}/staging-results.json" --summary-out "${{ runner.temp }}/staging-summary.md"; then
-            code=0
+          if [ "${{ needs.plan.outputs.level }}" = "L3" ]; then
+            if python3 tools/ci_staging_execute.py "${{ runner.temp }}/intake-plan/effective-plan.json" --results-out "${{ runner.temp }}/staging-results.json" --summary-out "${{ runner.temp }}/staging-summary.md" --defer-realcore-to-split; then
+              code=0
+            else
+              code=1
+            fi
           else
-            code=1
+            if python3 tools/ci_staging_execute.py "${{ runner.temp }}/intake-plan/effective-plan.json" --results-out "${{ runner.temp }}/staging-results.json" --summary-out "${{ runner.temp }}/staging-summary.md"; then
+              code=0
+            else
+              code=1
+            fi
           fi
           cat "${{ runner.temp }}/staging-summary.md" >> "$GITHUB_STEP_SUMMARY" || true
           exit $code

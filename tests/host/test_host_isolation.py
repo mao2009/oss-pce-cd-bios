@@ -9,8 +9,12 @@ step: identical discover scope, identical cc65 FAIL gate, no double execution.
 """
 import ast
 import re
+import shutil
+import subprocess
 import unittest
 from pathlib import Path
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 # Line-level execution paths: the Geargrafx fetch/build calls and a built-core presence check.
@@ -79,8 +83,6 @@ def dag_problems(workflow_text):
     if prov is None:
         return ["provenance prerequisite job is missing"]
     header = prov.group(1)
-    if "needs: scope" not in header:
-        problems.append("provenance job must need exactly scope")
     for perm in ("contents: read", "issues: read", "pull-requests: read"):
         if perm not in header:
             problems.append(f"provenance job is missing permission {perm}")
@@ -94,9 +96,61 @@ def dag_problems(workflow_text):
                    "run-shard", "run-direct", "run-static", "run-host"):
         if banned in prov_block:
             problems.append(f"provenance job must not run worker work ({banned})")
+    try:
+        workflow = yaml.safe_load(text)
+    except Exception as error:  # mutation tests may pass malformed YAML
+        return [f"workflow YAML is invalid: {error}"]
+    jobs = workflow.get("jobs") if isinstance(workflow, dict) else None
+    if not isinstance(jobs, dict):
+        return ["workflow jobs mapping is missing"]
+    prov_job = jobs.get("provenance")
+    if not isinstance(prov_job, dict):
+        problems.append("provenance job is missing")
+    else:
+        raw_needs = prov_job.get("needs")
+        if raw_needs is None:
+            needs = []
+        elif isinstance(raw_needs, str):
+            needs = [raw_needs]
+        elif isinstance(raw_needs, list):
+            needs = raw_needs
+        else:
+            problems.append("provenance job must need exactly scope")
+            needs = None
+        if needs is not None:
+            if not all(isinstance(n, str) for n in needs):
+                problems.append("provenance job must need exactly scope")
+            elif needs != ["scope"]:
+                problems.append("provenance job must need exactly scope")
     for job in WORKER_JOBS:
-        if f"  {job}:\n    needs: [scope, provenance]\n" not in text:
-            problems.append(f"worker {job} must need [scope, provenance]")
+        job_def = jobs.get(job)
+        if not isinstance(job_def, dict):
+            problems.append(f"worker {job} is missing")
+            continue
+        raw_needs = job_def.get("needs")
+        if raw_needs is None:
+            needs = []
+        elif isinstance(raw_needs, str):
+            needs = [raw_needs]
+        elif isinstance(raw_needs, list):
+            needs = raw_needs
+        else:
+            problems.append(f"worker {job} has invalid needs")
+            continue
+        if not all(isinstance(n, str) for n in needs):
+            problems.append(f"worker {job} has invalid needs")
+            continue
+        if needs != ["provenance"]:
+            if "provenance" not in needs:
+                problems.append(f"worker {job} must need provenance")
+            if "scope" in needs:
+                problems.append(
+                    f"worker {job} must not need scope directly "
+                    "(provenance already gates scope)")
+            extra = [n for n in needs if n not in {"provenance", "scope"}]
+            if extra or (needs.count("provenance") != 1 and "provenance" in needs):
+                problems.append(
+                    f"worker {job} must depend only on provenance")
     if "provenance, host-tests" not in text:
         problems.append("verify-full must need provenance")
     if 'test "${{ needs.provenance.result }}" = "success"' not in text:
@@ -295,18 +349,26 @@ class HostIsolationTests(unittest.TestCase):
 
 
     def test_documentation_fast_path_disabled_and_full_result_required(self):
-        # The docs-only fast path is disabled: the only value ever written to docs_only is false, so every change runs
-        # the full job. The required names must still reject both a failed scope and a failed full job.
-        for workflow, required, full in (
-                (".github/workflows/api-source.yml", "bios-dev", "bios-dev-full"),):
+        for workflow, required, full, gate in (
+                (".github/workflows/api-source.yml", "bios-dev", "bios-dev-full",
+                 "bios-dev-release-gate-blocked"),):
             with self.subTest(workflow=workflow):
                 text = (ROOT / workflow).read_text(encoding="utf-8")
-                self.assertIn(f"  {full}:\n    needs: scope\n    if: needs.scope.outputs.docs_only != 'true'", text)
+                self.assertIn(f"  {gate}:\n    needs: scope\n    if: needs.scope.outputs.docs_only != 'true'", text)
+                # bios-dev-full depends on the release-refusal gate so guarded
+                # publication/attestation cannot bypass it.
+                self.assertIn(f"  {full}:\n", text)
+                wf = yaml.safe_load(text)
+                self.assertEqual(wf["jobs"][full]["needs"], ["scope", gate])
+                self.assertEqual(wf["jobs"][full]["if"],
+                                 "needs.scope.outputs.docs_only != 'true'")
                 self.assertIn(f"  {required}:\n", text)
-                self.assertIn(f"    needs: [scope, {full}]\n    if: always()\n", text)
+                self.assertIn(f"    needs: [scope, {full}, {gate}]\n    if: always()\n", text)
                 self.assertIn('test "${{ needs.scope.result }}" = "success"', text)
                 self.assertIn(f'test "${{{{ needs.{full}.result }}}}" = "success"', text)
                 self.assertIn(f'test "${{{{ needs.{full}.result }}}}" = "skipped"', text)
+                self.assertIn(f'test "${{{{ needs.{gate}.result }}}}" = "success"', text)
+                self.assertIn(f'test "${{{{ needs.{gate}.result }}}}" = "skipped"', text)
                 # Disabled fast path: the only value written to docs_only is false. The Markdown contract tests that read
                 # docs/*.md run only in the full job, so no change may be classified documentation-only.
                 self.assertIn('echo "docs_only=false" >> "$GITHUB_OUTPUT"', text)
@@ -330,6 +392,161 @@ class HostIsolationTests(unittest.TestCase):
         self.assertNotIn("docs_only=true", text)
 
 
+class ReleaseGateSplitWiringTests(unittest.TestCase):
+    """Issue #1035 Seam A: the self-provisioning gate is isolated, not omitted."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.text = (ROOT / ".github/workflows/api-source.yml").read_text(encoding="utf-8")
+        cls.jobs = yaml.safe_load(cls.text)["jobs"]
+        cls.full = cls.jobs["bios-dev-full"]
+        cls.gate = cls.jobs["bios-dev-release-gate-blocked"]
+        cls.aggregate = cls.jobs["bios-dev"]
+        cls.guard = cls.jobs["guard-bios-dev"]
+
+    def test_gate_job_is_minimal_and_self_provisioning(self):
+        self.assertEqual(self.gate["needs"], "scope")
+        self.assertEqual(self.gate["if"], "needs.scope.outputs.docs_only != 'true'")
+        self.assertEqual(self.gate["runs-on"], "ubuntu-24.04")
+        self.assertGreaterEqual(self.gate["timeout-minutes"], 5)
+        self.assertLessEqual(self.gate["timeout-minutes"], 10)
+        self.assertEqual(self.gate["permissions"], {"contents": "read"})
+        self.assertNotIn("continue-on-error", self.gate)
+        self.assertEqual(self.gate["steps"], [
+            {"uses": "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683",
+             "with": {"persist-credentials": False}},
+            {"name": "Incomplete firmware must be refused by the release gate (exit 3 + BLOCKED only)",
+             "run": "make dev-release-gate-blocked"},
+        ])
+
+    def test_gate_runs_once_only_in_extracted_job(self):
+        runs = [(name, step.get("run"))
+                for name, job in self.jobs.items()
+                for step in job.get("steps", [])
+                if step.get("run") == "make dev-release-gate-blocked"]
+        self.assertEqual(runs, [("bios-dev-release-gate-blocked", "make dev-release-gate-blocked")])
+        self.assertNotIn("make dev-release-gate-blocked", str(self.full))
+
+    def test_required_aggregate_and_publication_chain_fail_closed(self):
+        # bios-dev is the Required name aggregate; guard-bios-dev is the
+        # publication/attestation gate. The release-refusal gate is enforced
+        # through bios-dev-full's dependency chain so a failed/cancelled/skipped
+        # gate cannot publish evidence or be bypassed by main-push attestation,
+        # while keeping guard-bios-dev compatible with the trusted artifact guard.
+        self.assertEqual(set(self.aggregate["needs"]), {"scope", "bios-dev-full",
+                                                       "bios-dev-release-gate-blocked"})
+        self.assertEqual(self.aggregate["if"], "always()")
+        self.assertEqual(self.aggregate["permissions"], {"contents": "read"})
+        self.assertNotIn("continue-on-error", self.aggregate)
+        self.assertEqual(len(self.aggregate["steps"]), 1)
+
+        self.assertEqual(set(self.full["needs"]),
+                         {"scope", "bios-dev-release-gate-blocked"})
+        self.assertEqual(self.full["if"],
+                         "needs.scope.outputs.docs_only != 'true'")
+
+        self.assertEqual(self.guard["needs"], "bios-dev-full")
+        self.assertEqual(self.guard["if"], "always()")
+        self.assertEqual(self.guard["permissions"], {"contents": "read"})
+        self.assertNotIn("continue-on-error", self.guard)
+        guard_runs = [s.get("run", "") for s in self.guard.get("steps", [])]
+        self.assertTrue(any(
+            (s.get("run") or "").strip() == 'test "${{ needs.bios-dev-full.result }}" = "success"'
+            for s in self.guard.get("steps", [])),
+            "guard-bios-dev must require bios-dev-full success at the trusted gate")
+        self.assertIn("intermediate-bios-dev-${{ github.sha }}",
+                      str(self.guard))
+        self.assertIn("Save diagnostic ROM and evidence, no linked GPL executable",
+                      str(self.guard))
+
+        gate_refs = self.text.count("needs.bios-dev-release-gate-blocked.result")
+        self.assertEqual(gate_refs, 2,
+                         "bios-dev aggregate should be the only gate-result consumer")
+
+    def test_split_gate_blocks_publication_and_attestation_by_dependency_chain(self):
+        # Structural fail-closed proof: guard-bios-dev refuses publication unless
+        # bios-dev-full succeeded; bios-dev-full cannot start when the split gate
+        # fails/cancels/is skipped (default needs behavior, no always()).
+        self.assertEqual(self.guard["needs"], "bios-dev-full")
+        gate_step = self.guard["steps"][3]
+        self.assertEqual(
+            (gate_step.get("run") or "").strip(),
+            'test "${{ needs.bios-dev-full.result }}" = "success"')
+        self.assertEqual(set(self.full["needs"]),
+                         {"scope", "bios-dev-release-gate-blocked"})
+        self.assertNotIn("always()", str(self.full.get("if", "")))
+        self.assertNotIn("!cancelled()", str(self.full.get("if", "")))
+        self.assertEqual(self.jobs["attest-cdread"]["needs"], "guard-bios-dev")
+        # Simulate the trusted guard gate: publication only on bios-dev-full success.
+        shell = shutil.which("sh") or shutil.which("bash")
+        if not shell:
+            self.skipTest("no POSIX shell available to run the guard gate command")
+        gate_run = gate_step["run"]
+        for full_result, expected in [("success", True), ("failure", False),
+                                      ("cancelled", False), ("skipped", False)]:
+            with self.subTest(full_result=full_result):
+                cmd = gate_run.replace("${{ needs.bios-dev-full.result }}", full_result)
+                self.assertNotIn("${{", cmd)
+                result = subprocess.run([shell, "-e", "-c", cmd],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, expected,
+                                 result.stdout + result.stderr)
+
+    def test_attestation_requires_guard_and_main_push_only(self):
+        attest = self.jobs["attest-cdread"]
+        self.assertEqual(attest["needs"], "guard-bios-dev")
+        self.assertEqual(
+            attest["if"],
+            "github.event_name == 'push' && github.ref == 'refs/heads/main'")
+        self.assertEqual(attest["permissions"],
+                         {"id-token": "write", "attestations": "write"})
+        self.assertNotIn("continue-on-error", attest)
+        # No other job may sign or publish the guarded intermediate/final names.
+        signing_jobs = {"attest-cdread", "attest-cdread-verdict"}
+        for name, job in self.jobs.items():
+            if name in signing_jobs:
+                continue
+            perms = job.get("permissions", {})
+            self.assertNotEqual(perms.get("id-token"), "write",
+                                f"{name} must not gain id-token write")
+            self.assertNotEqual(perms.get("attestations"), "write",
+                                f"{name} must not gain attestations write")
+
+    def test_aggregate_fails_closed_on_every_union_result(self):
+        shell = shutil.which("sh") or shutil.which("bash")
+        if not shell:
+            self.skipTest("no POSIX shell available to run the aggregate gate command")
+        script = self.aggregate["steps"][0]["run"]
+        cases = [
+            ("success", "false", "success", "success", True),
+            ("success", "false", "failure", "success", False),
+            ("success", "false", "cancelled", "success", False),
+            ("success", "false", "skipped", "success", False),
+            ("success", "false", "success", "failure", False),
+            ("success", "false", "success", "cancelled", False),
+            ("success", "false", "success", "skipped", False),
+            ("failure", "false", "success", "success", False),
+            ("cancelled", "false", "success", "success", False),
+            ("success", "true", "skipped", "skipped", True),
+            ("success", "true", "success", "skipped", False),
+            ("success", "true", "skipped", "success", False),
+            ("success", "true", "failure", "failure", False),
+        ]
+        for scope, docs_only, full, gate, expected in cases:
+            with self.subTest(scope=scope, docs_only=docs_only, full=full, gate=gate):
+                command = script
+                values = {"scope": scope, "bios-dev-full": full,
+                          "bios-dev-release-gate-blocked": gate}
+                for name, value in values.items():
+                    expression = "${{ needs." + name + ".result }}"
+                    self.assertIn(expression, command)
+                    command = command.replace(expression, value)
+                command = command.replace("${{ needs.scope.outputs.docs_only }}", docs_only)
+                self.assertNotIn("${{", command)
+                result = subprocess.run([shell, "-e", "-c", command], capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, expected, result.stdout + result.stderr)
+
+
 class ProvenanceDagTests(unittest.TestCase):
     """MAJOR 2: provenance guard precedes every build/test/upload worker.
 
@@ -346,15 +563,15 @@ class ProvenanceDagTests(unittest.TestCase):
 
     def test_worker_missing_provenance_red(self):
         text = self._text().replace(
-            "  static-release:\n    needs: [scope, provenance]\n",
+            "  static-release:\n    needs: provenance\n",
             "  static-release:\n    needs: scope\n", 1)
         problems = dag_problems(text)
         self.assertTrue(any("static-release" in p and "provenance" in p
                             for p in problems), problems)
 
     def test_some_workers_bypass_red(self):
-        text = self._text().replace("needs: [scope, provenance]",
-                                      "needs: scope")
+        text = self._text().replace("\n    needs: provenance\n",
+                                      "\n    needs: scope\n")
         problems = dag_problems(text)
         self.assertEqual(len(WORKER_JOBS),
                          sum(1 for p in problems if "must need" in p), problems)
@@ -384,6 +601,120 @@ class ProvenanceDagTests(unittest.TestCase):
                         count=1)
         self.assertIn("provenance prerequisite job is missing",
                       dag_problems(text))
+
+    def test_provenance_needs_exact_scope_scalar_green(self):
+        text = self._text()  # baseline: scalar needs: scope
+        self.assertEqual([], dag_problems(text))
+
+    def test_provenance_needs_exact_scope_list_green(self):
+        text = self._text().replace(
+            "\n    needs: scope\n",
+            "\n    needs: [scope]\n", 1)
+        self.assertEqual([], dag_problems(text))
+
+    def test_provenance_needs_scope_shadow_red(self):
+        text = self._text().replace(
+            "\n    needs: scope\n",
+            "\n    needs: scope-shadow\n", 1)
+        self.assertIn("provenance job must need exactly scope",
+                      dag_problems(text))
+
+    def test_provenance_needs_unrelated_with_scope_comment_red(self):
+        text = self._text().replace(
+            "\n    needs: scope\n",
+            "\n    needs: unrelated  # scope\n", 1)
+        self.assertIn("provenance job must need exactly scope",
+                      dag_problems(text))
+
+    def test_provenance_needs_scope_shadow_list_red(self):
+        text = self._text().replace(
+            "\n    needs: scope\n",
+            "\n    needs: [scope-shadow]\n", 1)
+        self.assertIn("provenance job must need exactly scope",
+                      dag_problems(text))
+
+    def test_provenance_needs_missing_red(self):
+        text = self._text().replace(
+            "\n    needs: scope\n",
+            "\n", 1)
+        self.assertIn("provenance job must need exactly scope",
+                      dag_problems(text))
+
+    def test_provenance_needs_invalid_type_red(self):
+        text = self._text().replace(
+            "\n    needs: scope\n",
+            "\n    needs: {bad: scope}\n", 1)
+        self.assertIn("provenance job must need exactly scope",
+                      dag_problems(text))
+
+    def test_provenance_needs_extra_dependency_red(self):
+        text = self._text().replace(
+            "\n    needs: scope\n",
+            "\n    needs: [scope, planner]\n", 1)
+        self.assertIn("provenance job must need exactly scope",
+                      dag_problems(text))
+
+    def test_worker_missing_entirely_red(self):
+        text = self._text().replace(
+            "  static-release:\n    needs: provenance\n",
+            "  static-release-renamed:\n    needs: provenance\n", 1)
+        problems = dag_problems(text)
+        self.assertTrue(any("static-release" in p and "missing" in p
+                            for p in problems), problems)
+
+    def test_worker_needs_provenance_lookalike_red(self):
+        text = self._text().replace(
+            "  static-release:\n    needs: provenance\n",
+            "  static-release:\n    needs: provenance-shadow\n", 1)
+        problems = dag_problems(text)
+        self.assertTrue(any("static-release" in p and "provenance" in p
+                            for p in problems), problems)
+        self.assertTrue(any("must depend only on provenance" in p
+                            for p in problems), problems)
+
+    def test_worker_needs_unrelated_with_provenance_comment_red(self):
+        # YAML strips comments; the dependency ID must be exact, not hidden in text.
+        text = self._text().replace(
+            "  static-release:\n    needs: provenance\n",
+            "  static-release:\n    needs: unrelated  # provenance\n", 1)
+        problems = dag_problems(text)
+        self.assertTrue(any("static-release" in p and "provenance" in p
+                            for p in problems), problems)
+
+    def test_worker_needs_list_with_lookalike_red(self):
+        text = self._text().replace(
+            "  static-release:\n    needs: provenance\n",
+            "  static-release:\n    needs: [provenance-shadow]\n", 1)
+        problems = dag_problems(text)
+        self.assertTrue(any("static-release" in p
+                            for p in problems), problems)
+
+    def test_provenance_failure_rejects_workers_and_verify_full(self):
+        # Workers must depend on provenance so a provenance failure/cancel/skip
+        # prevents them from running; verify-full must also require success.
+        text = self._text()
+        self.assertEqual([], dag_problems(text))
+        # Removing the provenance dependency from a worker is RED.
+        bypass = text.replace(
+            "  static-release:\n    needs: provenance\n",
+            "  static-release:\n    needs: scope\n", 1)
+        self.assertTrue(dag_problems(bypass))
+        # Making verify-full accept non-success provenance is RED.
+        weak = text.replace(
+            'test "${{ needs.provenance.result }}" = "success"',
+            'test "${{ needs.provenance.result }}" != "failure"', 1)
+        self.assertIn("verify-full must require provenance success "
+                      "(not skip/cancel)", dag_problems(weak))
+
+    def test_verify_full_rejects_failure_cancelled_skipped(self):
+        base = self._text()
+        for bad in ("failure", "cancelled", "skipped"):
+            text = base.replace(
+                'test "${{ needs.provenance.result }}" = "success"',
+                f'test "${{{{ needs.provenance.result }}}}" = "{bad}"', 1)
+            problems = dag_problems(text)
+            self.assertTrue(any("provenance success" in p for p in problems),
+                            (bad, problems))
 
     def test_verify_full_builds_before_gates_red(self):
         # The gate evaluation must precede setup/build in verify-full, so a

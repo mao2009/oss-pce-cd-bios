@@ -305,9 +305,14 @@ class ScopedLedgerPinTest(unittest.TestCase):
         for slot_id in COMMITTED_DEV_IDS:
             with self.subTest(slot=hex(slot_id)):
                 entry = by_id[slot_id]
-                self.assertEqual(entry.get("state"), "NOT_READY")
-                self.assertIsNone(entry.get("approval", {}).get("approved_by"))
-                self.assertIsNone(entry.get("approval", {}).get("review_ref"))
+                if entry.get("state") == "DEV_CALLABLE":
+                    self.assertTrue(_owner_approved(entry))
+                    for kind in ("host_evidence", "real_core_evidence"):
+                        self.assertTrue(entry.get(kind))
+                else:
+                    self.assertEqual(entry.get("state"), "NOT_READY")
+                    self.assertIsNone(entry.get("approval", {}).get("approved_by"))
+                    self.assertIsNone(entry.get("approval", {}).get("review_ref"))
         # Display family: unimplemented rows stay unapproved NOT_READY; an
         # implemented row is either unapproved NOT_READY (the limited-DEV
         # pattern all 18 committed DEV rows follow) or DEV_CALLABLE with

@@ -95,3 +95,189 @@ docs-only fast path stays disabled until its proof exists.
   fail-closed on untracked inputs.
 * Required CI on the PR itself plus owner review remain mandatory before
   any merge. No merge without owner approval.
+
+## Part 2: staging executor parallelism (Issue #1033)
+
+`tools/ci_staging_execute.py` gained opt-in parallel execution
+(`--jobs 1/2/4/8/16`, default 1 = serial-compatible) over a static DAG
+(`tools/ci_staging_dag.py`) built from measured per-command write-sets.
+Serial handoff validation, the canonical argv allowlist, the single
+trailing L4 sweep gate, fail-closed first-failure stop (with
+process-group kill and deterministic plan-order results), and the
+advisory-only labeling are unchanged. The workflow still invokes the
+executor without `--jobs`, so current CI runs the serial path.
+
+Measured L3 waves (greedy, from `dag.waves(FULL_L3_SEQUENCE)`):
+`build | test | test-real-core | check,verify-build-diff |
+rom-provenance | dev-integration | dev-release-gate-blocked`.
+Heavy commands are necessarily serial (shared-tree read/write
+hazards, proven by a real concurrent run that corrupted `smoke.o`).
+Per-command walls below each come from a different run/record (bases in
+the table; recorded in PERF_NOTES.md, folded into this doc at commit
+be67d6cd) -- they are not one measured L3 wall, so their sum is an
+arithmetic total, not a run result:
+`test-real-core` 1670.8 s (single run) dominates the 2189.9 s sum of
+parts (`build` 0.06 s, `test` 356.26 s from the full-L3 `--jobs 4`
+attempt that fail-stopped at `test` on an environmental shallow-git
+failure, `check` 2.70 s, `verify-build-diff` ~0 s, `rom-provenance`
+<1 s, `dev-integration` 159.0 s single run,
+`dev-release-gate-blocked` 0.06 s). Share figures and their
+denominators: ~76.3% = 1670.8 / ~2190 (sum-of-parts denominator);
+the ~82% figure uses a partial denominator excluding the 159 s
+`dev-integration` single-run figure (1670.8 / ~2031). Neither is a
+single-run L3 measurement. Command-level parallelism therefore yields
+~0% on full L3 (parallel wall ~= serial wall). Fast subset measured:
+`--jobs 1` 3.664 s vs `--jobs 4` 3.476 s (within noise; median-of-5
+recommended before citing). The 60% staging goal is not achieved;
+reaching it would need `test-real-core` decomposition (follow-up
+#1038). No 5-minute/10-minute bound is claimed. F3/F7/F8 review minors are tracked in #1039.
+Independent Beam Free reviews: BLOCKED on 1 MERGE_BLOCKER (fixed),
+then MERGE_READY with 0 MERGE_BLOCKERs.
+
+## Part 3: staging test-real-core decomposition (Issue #1038)
+
+The advisory staging workflow now replaces only the L3 executor's monolithic
+`test-real-core` command with five independently scheduled jobs: `direct` and
+`rc-0`..`rc-3`. Each job has its own checkout, runs `make setup` and
+`make build`, then invokes the same `tools/ci_sharding.py` Required runner for
+that group. No co-located parallel mode is introduced: integration tests write
+shared `build/debug` paths, so isolated runners are mandatory.
+
+`tools/ci_staging_execute.py --defer-realcore-to-split` is opt-in and
+fail-closed. It requires exactly one monolithic `{"make": "test-real-core"}`
+entry in the effective plan. L3 handoff coverage is validated before
+deferral, so FULL_L3 semantics do not change. At execution the entry becomes
+an unstarted skip whose canonical note is
+`deferred-to-split: test-real-core -> direct, rc-0, rc-1, rc-2, rc-3`; it does
+not affect the executor exit code. `--validate-only` accepts the same flag,
+checks that the entry exists, and spawns nothing. Non-L3 workflow runs do not
+pass the flag and retain serial behavior.
+
+The aggregate job asserts that all five split needs succeeded, downloads their
+staging-scoped `intermediate-staging-rc-*` artifacts, and calls
+`ci_staging_realcore.py aggregate --identity-json`. The identity binds
+`github.sha`, `run_id`, and `run_attempt` plus the authoritative cc65 and
+Geargrafx pins read through `ci_sharding._tool_pins()`. Missing, duplicate,
+unknown, failed, tampered, or unexpectedly skipped group evidence remains RED.
+
+### Scope union
+
+The split imports `DIRECT_UNITS` and `INTEGRATION_SHARDS` from
+`tools/ci_sharding.py`; it does not copy or rebalance them. Therefore:
+
+`(FULL_L3 minus test-real-core) + {direct, rc-0, rc-1, rc-2, rc-3}`
+
+has the same test scope as the former FULL_L3 sequence with one monolithic
+`test-real-core` entry. The direct group covers the same ordered direct units;
+the four module-disjoint groups cover exactly the live integration-test ID
+universe. No test is removed or narrowed.
+
+### Wall arithmetic (parallel values are ESTIMATED, not CI measurements)
+
+The only measured staging input remains the 1670.8 s monolithic real-core
+wall reported in Part 2. The 653 s four-shard total and 163.25 s/shard target
+come from the wall-time-balanced manifest design, not from this workflow run.
+Using `serial_vs_split` conservatively (direct phase first, then four shards
+in parallel) gives the following arithmetic:
+
+| Quantity | Seconds | Evidence status |
+| --- | ---: | --- |
+| Monolithic `test-real-core` | 1670.8 | measured input from Part 2 |
+| Four-shard total target | 653.0 | ESTIMATED design target (4 x 163.25) |
+| Direct residual (`1670.8 - 653`) | 1017.8 | DERIVED ESTIMATE, not separately measured |
+| Conservative split real-core wall (`1017.8 + 163.25 + overhead`) | 1181.05 + overhead | ESTIMATED until CI measures it |
+| Conservative real-core saving | 489.75 - overhead (29.3% before overhead) | ESTIMATED |
+| Full-L3 sum-of-parts before split | 2189.9 | measured mixed-run arithmetic from Part 2 |
+| Full-L3 split proxy (`2189.9 - 1670.8 + 1181.05`) | 1700.15 + overhead | ESTIMATED (22.4% before overhead) |
+
+The workflow actually starts all five groups together, so its critical path
+can be lower than this conservative `serial_vs_split` model. No parallel wall,
+speedup, or staging goal attainment is claimed until CI measures actual group,
+queue, setup, and aggregate durations.
+
+### Advisory boundary and residual risks
+
+- Staging GREEN is **not Required GREEN**. Required workflow names, needs,
+  runners, manifests, and gates are unchanged.
+- Actual split walls, runner queue time, repeated `setup`/`build` cost, and
+  aggregate overhead are unmeasured. The 30-minute group and 10-minute
+  aggregate timeouts must be evaluated against CI evidence.
+- Artifact retention is one day; a later aggregate cannot reconstruct expired
+  evidence. Missing artifacts fail closed when the workflow runs.
+- Five isolated checkouts increase runner usage. This is intentional to avoid
+  shared-tree races, not a claim of lower total compute.
+- Local validation is host/synthetic only. No Geargrafx execution, private
+  media, commercial-disc observation, or hardware claim is made here.
+
+## Part 4: isolate the release refusal gate (Issue #1035, Seam A)
+
+`api-source.yml` now runs `make dev-release-gate-blocked` in the dedicated
+`bios-dev-release-gate-blocked` job instead of inside `bios-dev-full`.
+The Makefile target self-provisions through `tools/expect_exit.py` and
+`tools/build_rom.py --release-gate`: the latter reads source metadata and
+always refuses the incomplete firmware (exit 3 plus `BLOCKED:`). It does not
+consume a DEV ROM, cc65, Geargrafx, or another job's build artifacts, so the
+new job needs only the existing SHA-pinned checkout, `contents: read`, and a
+five-minute timeout. No cache, toolchain setup, fixture build, artifact, or
+new action was added. Both workers retain the same `scope` dependency and
+`docs_only != 'true'` condition; the workflow-level concurrency and
+PR-only cancellation contract is unchanged.
+
+Required semantics are preserved rather than delegated to a new required
+check: `bios-dev` still owns the branch-ruleset name and now needs both
+workers. Its `always()` aggregate requires `scope` success and both workers
+to succeed; if the currently disabled docs-only path is ever enabled, both
+workers must instead be skipped. Failure, cancellation, or an unexpected
+skip in either worker therefore fails `bios-dev`. `bios-dev-full` also
+depends on `bios-dev-release-gate-blocked`, so a failed, cancelled, or
+unexpectedly skipped release gate blocks the full worker and the trusted
+`guard-bios-dev` publication/attestation chain (guard-bios-dev keeps the
+existing artifact-guard-compatible `needs: bios-dev-full` + success gate).
+All six Required check names in `tools/test_staging_map.json` are unchanged.
+
+Wiring tests keep existing assertions and add structured coverage for the
+extracted job's minimal shape, exactly-once gate execution, aggregate
+fail-closed result matrix, dependency-chain publication/attestation
+blocking, and main-push attestation dependency on `guard-bios-dev`. No
+existing test was removed or relaxed. This split moves one 0.06-second
+reference command off the serial diagnostic path; it does not claim a
+material wall-time win, and no Geargrafx build or real-core execution is
+part of this change. The remaining long `bios-dev-full` steps and broader
+CI decomposition are non-goals.
+
+## Part 5: Required CI scope/provenance DAG cleanup (Issue #1034 PR A)
+
+This slice is contract-preserving and makes no wall-time claim.
+
+* **Redundant worker `needs: scope` edges removed in `ci.yml`.** All seven
+  worker jobs (`host-tests`, `integration-direct`, `real-core-shard-0..3`,
+  `static-release`) now declare `needs: provenance` only. `provenance`
+  still declares `needs: scope`, so the scope gate remains transitively
+  required before any worker executes. `planner` keeps
+  `needs: [scope, provenance]` because it is advisory and not a worker
+  gate; `verify-full`, `verify`, and `guard-verify` keep their existing
+  needs and explicit result checks.
+* **DAG contract tests updated.** `tests/host/test_host_isolation.py`
+  `dag_problems` now asserts workers need `provenance` and do not carry a
+  redundant direct `scope` edge, while preserving the provenance-before-
+  workers, no-worker-work-in-provenance, and verify-full gate ordering
+  contracts. Negative mutation tests were updated to the new form.
+* **Measurement base retained.** `tools/ci_perf_report.py` remains the
+  non-gating measurement/report path for shard evidence; it reports
+  MISSING/INVALID rows as measurement gaps and never REDs a Required
+  check. Per-test/per-unit durations continue to feed the slowest-units
+  pool. Rebalancing decisions require measured evidence, not count ratios.
+* **#1038 reserved paths.** This PR does not touch
+  `.github/workflows/staging-dev.yml`, `tools/ci_staging_execute.py`,
+  `tools/ci_staging_realcore.py`, or
+  `tests/host/test_ci_staging_realcore_1038.py`; those remain owned by the
+  #1038 staging-real-core lane.
+
+### Required/contract invariants unchanged
+
+Required check names/count unchanged (`verify`, `guard-verify`,
+`bios-dev`, `guard-bios-dev`, `guard-core-harness`,
+`guard-bcdbin-core`). No worker removed, no test body changed, no
+product/ROM/cache/action-pin behavior changed, no docs-only fast path
+enabled. `verify-full` still gates on every worker result before
+setup/build, and the aggregate/smoke/handoff contracts are untouched.
