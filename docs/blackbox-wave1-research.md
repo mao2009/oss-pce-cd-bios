@@ -63,11 +63,11 @@ Source: scout report 562c32d4.
 See "CD/MATH detail (repo-evidence addendum)" below in this document (repo-evidence consolidation; scout retries timed out before producing artifacts).
 
 ## Cross-cutting Wave 1 findings
-- Genuine ABI VERIFIED remains 0/81. All slots have HYPOTHESIS mapping at best.
+- Genuine ABI VERIFIED remains 0/81. All slots have `mapping_status: HYPOTHESIS` at best in `spec/api_contracts.json` (top-level confidence varies: e.g. SOURCE_SUPPORTED/UNKNOWN; contract-field confidence is separate).
 - Most contract fields in `spec/api_contracts.json` are UNKNOWN; repo research docs add caller-source/HLE/secondary-public evidence but not callee ABI proof.
 - Name/identity ambiguity requires special evidence for $4A,$4B,$4C,$4D,$4E and possibly others.
-- DEV implementations (22) are PROJECT_SPEC_ONLY/DEV_EXPERIMENTAL, NOT_READY, not reference ABI.
-- Reference JSR gate remains BLOCKED for all slots; natural observation path preferred.
+- DEV implementations (22 slots with impl objects; 59 null) are all `NOT_READY` in `spec/dev_implementations.json` (PROJECT_SPEC_ONLY/DEV_EXPERIMENTAL where present), not reference ABI.
+- Reference JSR gate remains BLOCKED in current ledger (`spec/reference_jsr_gate.json`; `tools/reference_jsr_gate.py` fail-closed, no ALLOWED path); natural observation path preferred.
 ## CD/MATH detail (repo-evidence addendum)
 
 *Same evidence boundary as above; scout retries timed out before producing artifacts, so this section is direct repo-evidence consolidation.*
