@@ -173,6 +173,15 @@ class BootPathDifferentialTest(unittest.TestCase):
         while prev >= 0 and (lines[prev].strip() == "" or lines[prev].strip().startswith(";")):
             prev -= 1
         self.assertEqual(lines[prev].strip().lower(), "lda #$00")
+        window = "\n".join(lines[max(0, idx - 4):idx + 1]).lower()
+        self.assertNotIn("lda #$a5", window)
+        for i, l in enumerate(lines):
+            if re.search(r"\blda\s+#\$A5\b", l, re.I):
+                j = i + 1
+                while j < len(lines) and (lines[j].strip() == "" or lines[j].strip().startswith(";")):
+                    j += 1
+                if j < len(lines) and re.search(r"\bsta\s+\$2503\b", lines[j], re.I):
+                    self.fail(f"$A5 seed to $2503 at {i+1}")
         # $2400 appears in loader only as zero-page temps, not proto state.
         self.assertNotIn("ST_LAST", loader)
 
