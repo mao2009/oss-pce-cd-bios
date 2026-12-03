@@ -13,7 +13,7 @@ missing overlay entries, invalid states, or canonical drift fail generation.
 """
 from __future__ import annotations
 
-import argparse, json, sys
+import argparse, json, re, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -126,8 +126,12 @@ def _get_allowed_res():
     import re
     if _ALLOWED_ID_RE is None:
         _ALLOWED_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$')
-        # refs: repo-relative paths or #issue refs only; no URLs, no absolute paths, no schemes
-        _ALLOWED_REF_RE = re.compile(r'^(?:#\d{1,10}|[A-Za-z0-9][A-Za-z0-9._/-]{0,200}(?:#[A-Za-z0-9._-]{1,64})?)$')
+        # refs: approved public repo-relative locators or #issue refs only
+        _ALLOWED_REF_RE = re.compile(
+            r'^(?:#\d{1,10}|'
+            r'(?:spec|docs|tests|tools|src|include|scripts|\.github)/'
+            r'[A-Za-z0-9][A-Za-z0-9._/-]{0,200}(?:#[A-Za-z0-9._-]{1,64})?)$'
+        )
     return _ALLOWED_ID_RE, _ALLOWED_REF_RE
 
 
@@ -188,6 +192,9 @@ def validate_case(sid, ci, case):
     id_re, ref_re = _get_allowed_res()
     if not id_re.match(cid):
         fail(f"slot {sid}: case[{ci}].case_id has invalid format (fail-closed)")
+    # case_id must be a non-sensitive public case label, not an arbitrary private identifier
+    if not re.match(r'^(?:case|slot|bb|obs|syn|dev)-[A-Za-z0-9][A-Za-z0-9._-]{0,120}$', cid):
+        fail(f"slot {sid}: case[{ci}].case_id must use approved public case prefix (fail-closed)")
     verdict = case.get("verdict")
     if not isinstance(verdict, str):
         fail(f"slot {sid}: case[{ci}] verdict must be string (fail-closed)")

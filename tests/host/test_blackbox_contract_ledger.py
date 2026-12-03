@@ -350,8 +350,8 @@ class TestBlackboxLedgerOverlay(unittest.TestCase):
         self.assertNotIn("BAD\x00SECRET", r.stderr + r.stdout)
 
     def test_duplicate_case_id_rejected(self):
-        c1 = self._valid_case(case_id="dup-1")
-        c2 = self._valid_case(case_id="dup-1")
+        c1 = self._valid_case(case_id="case-dup-1")
+        c2 = self._valid_case(case_id="case-dup-1")
         r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [c1, c2]}))
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("duplicate case_id", r.stderr + r.stdout)
@@ -390,3 +390,27 @@ class TestBlackboxLedgerOverlay(unittest.TestCase):
         r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
         self.assertNotEqual(r.returncode, 0)
         self.assertNotIn("example.invalid", r.stderr + r.stdout)
+
+    def test_evidence_ref_rejects_private_path_components(self):
+        for ref in ["rom/example.bin", "home/example/private.bin"]:
+            with self.subTest(ref=ref):
+                case = self._valid_case(evidence_refs=[ref])
+                r = self._run_gen(lambda ov, c=case: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [c]}))
+                self.assertNotEqual(r.returncode, 0)
+
+    def test_evidence_ref_rejects_traversal(self):
+        case = self._valid_case(evidence_refs=["docs/../example.md"])
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+
+    def test_case_id_requires_approved_prefix(self):
+        case = self._valid_case(case_id="privateid-1")
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("approved public case prefix", r.stderr + r.stdout)
+
+    def test_hex_token_adjoining_alnum_rejected(self):
+        case = self._valid_case(note="repo-static-evidence-only")
+        case["evidence_refs"] = ["spec/" + "a" * 32 + ".json"]
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)

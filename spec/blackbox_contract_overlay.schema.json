@@ -5,8 +5,8 @@
       "properties": {
         "case_id": {
           "maxLength": 128,
-          "minLength": 1,
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+          "minLength": 3,
+          "pattern": "^(?:case|slot|bb|obs|syn|dev)-[A-Za-z0-9][A-Za-z0-9._-]{0,120}$",
           "type": "string"
         },
         "case_schema_version": {
@@ -19,7 +19,10 @@
           "items": {
             "maxLength": 255,
             "minLength": 1,
-            "pattern": "^(?:#\\d{1,10}|[A-Za-z0-9][A-Za-z0-9._/-]{0,200}(?:#[A-Za-z0-9._-]{1,64})?)$",
+            "not": {
+              "pattern": "\\.\\."
+            },
+            "pattern": "^(?:#\\d{1,10}|(?:spec|docs|tests|tools|src|include|scripts|\\.github)/[A-Za-z0-9](?:[A-Za-z0-9._/-]*[A-Za-z0-9])?(?:#[A-Za-z0-9._-]{1,64})?)$",
             "type": "string"
           },
           "maxItems": 32,
@@ -70,7 +73,10 @@
           "items": {
             "maxLength": 255,
             "minLength": 1,
-            "pattern": "^(?:#\\d{1,10}|[A-Za-z0-9][A-Za-z0-9._/-]{0,200}(?:#[A-Za-z0-9._-]{1,64})?)$",
+            "not": {
+              "pattern": "\\.\\."
+            },
+            "pattern": "^(?:#\\d{1,10}|(?:spec|docs|tests|tools|src|include|scripts|\\.github)/[A-Za-z0-9](?:[A-Za-z0-9._/-]*[A-Za-z0-9])?(?:#[A-Za-z0-9._-]{1,64})?)$",
             "type": "string"
           },
           "maxItems": 32,
@@ -285,6 +291,7 @@
   "$id": "https://github.com/mao2009/oss-pce-cd-bios/spec/blackbox-contract-overlay/v1",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
+  "description": "Blackbox contract overlay Schema expresses structural constraints; mandatory semantic validation (approved public locator namespace, private path components, hash/fingerprint tokens, non-echo) is enforced by tools/generate_blackbox_contracts.py and MUST NOT be treated as schema-only publication authority.",
   "properties": {
     "schema": {
       "const": "oss-pce-cd-bios/blackbox-contract-overlay/v1"
