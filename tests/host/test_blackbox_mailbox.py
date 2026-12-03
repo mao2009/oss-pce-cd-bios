@@ -1,61 +1,147 @@
 import unittest
 from tools.blackbox_mailbox import (
-    STATUS, NO_CALL_SENTINEL, PRE_CANARY, POST_CANARY,
-    make_synthetic_record, validate, checksum16, MailboxError,
+    STATUS, NO_CALL_SENTINEL, PRE_CANARY, POST_CANARY, SIZE, LAYOUT, MAGIC, VERSION,
+    make_synthetic_record, validate, validate_structure, validate_manifest_bound,
+    checksum16, layout_disjointness_errors, MailboxError, parse,
 )
 
 
-class BlackboxMailboxTests(unittest.TestCase):
-    def test_valid_roundtrip(self):
-        rec = make_synthetic_record(case_id=7, seq=3, status=STATUS["OK"], run_id=0x12345678)
-        out = validate(rec, expected_run_id=0x12345678, expected_case_id=7, expected_seq=3)
+def _fixed_record():
+    # Independently constructed fixed byte fixture (not via make_synthetic_record).
+    b = bytearray(SIZE)
+    b[0:4] = b"MBX1"
+    b[4] = 1  # version
+    b[5] = 0  # flags
+    b[6] = 7  # case_id
+    b[7] = 3  # seq
+    b[8] = STATUS["OK"]
+    b[9] = 0  # error
+    b[0x0A:0x0C] = (0xFFFF).to_bytes(2, "little")  # call_slot sentinel
+    b[0x0C:0x0E] = (0xFFFF).to_bytes(2, "little")  # call_entry_pc sentinel
+    b[0x0E:0x10] = (0xFFFF).to_bytes(2, "little")  # expected_ret_pc sentinel
+    b[0x10:0x18] = bytes([1, 2, 3, 4, 5, 6, 7, 8])  # input regs
+    b[0x18:0x20] = bytes([11, 12, 13, 14, 15, 16, 17, 18])  # obs regs
+    b[0x20:0x24] = PRE_CANARY.to_bytes(4, "little")
+    b[0x24:0x34] = bytes(range(16))  # result
+    b[0x34:0x38] = POST_CANARY.to_bytes(4, "little")
+    b[0x38:0x3A] = (9).to_bytes(2, "little")  # step_counter
+    b[0x3C:0x40] = (0x12345678).to_bytes(4, "little")  # run_id
+    for i in range(64):
+        b[0x40 + i] = i
+    b[0x3A:0x3C] = checksum16(bytes(b)).to_bytes(2, "little")
+    return bytes(b)
+
+
+class BlackboxMailboxLayoutTests(unittest.TestCase):
+    def test_layout_disjoint_and_covers_full_record(self):
+        self.assertEqual(layout_disjointness_errors(), [])
+
+    def test_fixed_fixture_parses_all_fields(self):
+        rec = parse(_fixed_record())
+        self.assertEqual(rec["magic"], b"MBX1")
+        self.assertEqual(rec["version"], 1)
+        self.assertEqual(rec["flags"], 0)
+        self.assertEqual(rec["case_id"], 7)
+        self.assertEqual(rec["seq"], 3)
+        self.assertEqual(rec["status"], STATUS["OK"])
+        self.assertEqual(rec["error"], 0)
+        self.assertEqual(rec["call_slot"], 0xFFFF)
+        self.assertEqual(rec["call_entry_pc"], 0xFFFF)
+        self.assertEqual(rec["expected_ret_pc"], 0xFFFF)
+        self.assertEqual(rec["input_regs"], [1, 2, 3, 4, 5, 6, 7, 8])
+        self.assertEqual(rec["obs_regs"], [11, 12, 13, 14, 15, 16, 17, 18])
+        self.assertEqual(rec["pre_canary"], PRE_CANARY)
+        self.assertEqual(rec["result"], list(range(16)))
+        self.assertEqual(rec["post_canary"], POST_CANARY)
+        self.assertEqual(rec["step_counter"], 9)
+        self.assertEqual(rec["run_id"], 0x12345678)
+        self.assertEqual(rec["scratch"], list(range(64)))
+
+    def test_register_roundtrip_independent(self):
+        rec = make_synthetic_record(input_regs=[9, 8, 7, 6, 5, 4, 3, 2], obs_regs=[1, 3, 5, 7, 9, 11, 13, 15])
+        out = parse(rec)
+        self.assertEqual(out["input_regs"], [9, 8, 7, 6, 5, 4, 3, 2])
+        self.assertEqual(out["obs_regs"], [1, 3, 5, 7, 9, 11, 13, 15])
+
+
+class BlackboxMailboxValidationTests(unittest.TestCase):
+    def test_valid_structural(self):
+        validate_structure(_fixed_record())
+
+    def test_valid_manifest_bound(self):
+        rec = _fixed_record()
+        out = validate_manifest_bound(rec, expected_run_id=0x12345678, expected_case_id=7, expected_seq=3, require_no_call=True)
         self.assertEqual(out["status"], STATUS["OK"])
-        self.assertEqual(out["case_id"], 7)
 
     def test_bad_magic_rejected(self):
-        b = bytearray(make_synthetic_record())
+        b = bytearray(_fixed_record())
         b[0:4] = b"NOPE"
-        b[58:60] = checksum16(bytes(b)).to_bytes(2, "little")
+        b[0x3A:0x3C] = checksum16(bytes(b)).to_bytes(2, "little")
         with self.assertRaises(MailboxError):
-            validate(bytes(b))
+            validate_structure(bytes(b))
 
     def test_bad_checksum_rejected(self):
-        b = bytearray(make_synthetic_record())
-        b[20] ^= 1
+        b = bytearray(_fixed_record())
+        b[0x20] ^= 1
         with self.assertRaises(MailboxError):
-            validate(bytes(b))
+            validate_structure(bytes(b))
 
     def test_canary_mismatch_rejected(self):
-        b = bytearray(make_synthetic_record())
-        b[32] ^= 1
-        b[58:60] = checksum16(bytes(b)).to_bytes(2, "little")
+        b = bytearray(_fixed_record())
+        b[0x20] ^= 1
+        b[0x3A:0x3C] = checksum16(bytes(b)).to_bytes(2, "little")
         with self.assertRaises(MailboxError):
-            validate(bytes(b))
+            validate_structure(bytes(b))
 
-    def test_stale_run_id_rejected(self):
-        rec = make_synthetic_record(run_id=1)
+    def test_unknown_flags_rejected(self):
+        b = bytearray(_fixed_record())
+        b[5] = 0x01
+        b[0x3A:0x3C] = checksum16(bytes(b)).to_bytes(2, "little")
         with self.assertRaises(MailboxError):
-            validate(rec, expected_run_id=2)
-
-    def test_no_call_sentinel_required(self):
-        rec = make_synthetic_record(call_slot=0x1234)
-        with self.assertRaises(MailboxError):
-            validate(rec, require_no_call=True)
-        ok = make_synthetic_record(call_slot=NO_CALL_SENTINEL, call_entry_pc=NO_CALL_SENTINEL)
-        validate(ok, require_no_call=True)
-
-    def test_forged_status_ok_needs_external_corroboration(self):
-        # Validator checks structure; a syntactically valid STATUS=OK record can still be forged.
-        rec = make_synthetic_record(status=STATUS["OK"])
-        out = validate(rec)
-        self.assertEqual(out["status"], STATUS["OK"])  # structural pass only, not a test PASS verdict
+            validate_structure(bytes(b))
 
     def test_invalid_status_rejected(self):
-        b = bytearray(make_synthetic_record())
-        b[9] = 99
-        b[58:60] = checksum16(bytes(b)).to_bytes(2, "little")
+        b = bytearray(_fixed_record())
+        b[8] = 99
+        b[0x3A:0x3C] = checksum16(bytes(b)).to_bytes(2, "little")
         with self.assertRaises(MailboxError):
-            validate(bytes(b))
+            validate_structure(bytes(b))
+
+    def test_stale_run_id_rejected(self):
+        with self.assertRaises(MailboxError):
+            validate_manifest_bound(_fixed_record(), expected_run_id=2, expected_case_id=7, expected_seq=3, require_no_call=True)
+
+    def test_wrong_case_id_rejected(self):
+        with self.assertRaises(MailboxError):
+            validate_manifest_bound(_fixed_record(), expected_run_id=0x12345678, expected_case_id=9, expected_seq=3, require_no_call=True)
+
+    def test_wrong_seq_rejected(self):
+        with self.assertRaises(MailboxError):
+            validate_manifest_bound(_fixed_record(), expected_run_id=0x12345678, expected_case_id=7, expected_seq=4, require_no_call=True)
+
+    def test_no_call_sentinel_required(self):
+        b = bytearray(_fixed_record())
+        b[0x0A:0x0C] = (0x1234).to_bytes(2, "little")
+        b[0x3A:0x3C] = checksum16(bytes(b)).to_bytes(2, "little")
+        with self.assertRaises(MailboxError):
+            validate_manifest_bound(bytes(b), expected_run_id=0x12345678, expected_case_id=7, expected_seq=3, require_no_call=True)
+
+    def test_no_call_ret_sentinel_required(self):
+        b = bytearray(_fixed_record())
+        b[0x0E:0x10] = (0x1234).to_bytes(2, "little")
+        b[0x3A:0x3C] = checksum16(bytes(b)).to_bytes(2, "little")
+        with self.assertRaises(MailboxError):
+            validate_manifest_bound(bytes(b), expected_run_id=0x12345678, expected_case_id=7, expected_seq=3, require_no_call=True)
+
+    def test_manifest_bound_requires_core_expectations(self):
+        with self.assertRaises(MailboxError):
+            validate(_fixed_record(), expected_run_id=0x12345678)
+
+    def test_structural_ok_does_not_mean_execution_proof(self):
+        # Structurally valid forged STATUS=OK can pass structure checks; not evidence of execution.
+        rec = _fixed_record()
+        out = validate_structure(rec)
+        self.assertEqual(out["status"], STATUS["OK"])
 
 
 if __name__ == "__main__":
