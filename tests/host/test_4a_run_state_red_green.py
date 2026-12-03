@@ -222,6 +222,30 @@ class A4RunStateRedGreenTests(unittest.TestCase):
         self.assertEqual(len(limited), 1)
         self.assertEqual(len(errors) + len(limited), 2)
 
+    def test_cache_hit_rejects_type_equal_save_data_protected(self):
+        cfg = valid_call("type-sdp", max_calls=2)
+        self.assertEqual(adapter.observe_4a(cfg)["status"], "LIMITED_OBSERVE")
+        bad = valid_call("type-sdp", max_calls=2)
+        bad["permit"]["save_data_protected"] = 1  # True == 1 but invalid type
+        with self.assertRaises(ValueError):
+            adapter.observe_4a(bad)
+
+    def test_cache_hit_rejects_type_equal_max_calls_float(self):
+        cfg = valid_call("type-mc", max_calls=2)
+        self.assertEqual(adapter.observe_4a(cfg)["status"], "LIMITED_OBSERVE")
+        bad = valid_call("type-mc", max_calls=2)
+        bad["permit"]["max_calls"] = 2.0  # 2 == 2.0 but invalid type
+        with self.assertRaises(ValueError):
+            adapter.observe_4a(bad)
+
+    def test_cache_hit_rejects_type_equal_max_instructions_float(self):
+        cfg = valid_call("type-mi", max_calls=2)
+        self.assertEqual(adapter.observe_4a(cfg)["status"], "LIMITED_OBSERVE")
+        bad = valid_call("type-mi", max_calls=2)
+        bad["permit"]["max_instructions"] = 1000.0
+        with self.assertRaises(ValueError):
+            adapter.observe_4a(bad)
+
 
 if __name__ == "__main__":
     unittest.main()

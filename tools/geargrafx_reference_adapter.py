@@ -180,6 +180,13 @@ def get_4a_run(config):
                 _4A_RUNS[key] = run
             return run
         # Cache hit: revalidate immutable identity and permit contents.
+        # Revalidate via canonical gate to reject type-equal but schema-invalid
+        # inputs (e.g. True==1, 2==2.0) that dict equality would accept.
+        permit_problems = W._permit_problems(permit)
+        if permit_problems:
+            raise ValueError("BLOCKED: $4A permit invalid on cache hit: " + ", ".join(permit_problems))
+        if not isinstance(expected_generation, str) or not expected_generation.strip():
+            raise ValueError("BLOCKED: $4A run identity mismatch (expected_generation)")
         if expected_generation != run.expected_generation:
             raise ValueError("BLOCKED: $4A run identity mismatch (expected_generation)")
         if permit != run.permit:
