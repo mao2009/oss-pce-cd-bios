@@ -107,6 +107,23 @@ class C4MarkerInvalidationTests(unittest.TestCase):
             c4_marker_invalidate="off")
         cls.labels_off = parse_labels(cls.out / "ipl-loader-g5-844c4off.lbl",
                                       ("api_unimplemented", "cd_halt_fail", "cd_unexpected_interrupt"))
+        # Default-off must be byte-identical to explicit off (R1-1).
+        cls.rom_default, _ = build_ipl_loader_g5_rom(
+            cls.dev_rom, cls.out, SEL, MODE, "844c4def", ["-D", "IPL_PUBLIC"],
+            track=TRACK_SEL, private_input=False, cd_2b="experimental")
+        if cls.rom_default.read_bytes() != cls.rom_off.read_bytes():
+            raise AssertionError("default C4 build must be byte-identical to explicit off")
+        import json
+        man_off = json.loads((cls.out / "manifest-844c4off-g5.json").read_text())
+        man_def = json.loads((cls.out / "manifest-844c4def-g5.json").read_text())
+        if man_off.get("c4_marker_invalidate") != "off":
+            raise AssertionError("explicit off manifest mismatch")
+        if man_def.get("c4_marker_invalidate") != "off":
+            raise AssertionError("default manifest must record c4_marker_invalidate=off")
+        if "IPL_C4_MARKER_INVALIDATE" in str(man_off.get("loader_defines")):
+            raise AssertionError("off loader_defines must not include IPL_C4_MARKER_INVALIDATE")
+        if "IPL_C4_MARKER_INVALIDATE" in str(man_def.get("loader_defines")):
+            raise AssertionError("default loader_defines must not include IPL_C4_MARKER_INVALIDATE")
         # C4 experimental
         cls.rom_on, cls.syms_on = build_ipl_loader_g5_rom(
             cls.dev_rom, cls.out, SEL, MODE, "844c4on", ["-D", "IPL_PUBLIC"],
@@ -118,6 +135,13 @@ class C4MarkerInvalidationTests(unittest.TestCase):
         cls.sha_on = hashlib.sha256(cls.rom_on.read_bytes()).hexdigest()
         if cls.sha_off == cls.sha_on:
             raise AssertionError("C4 on/off ROMs must differ")
+        man_on = json.loads((cls.out / "manifest-844c4on-g5.json").read_text())
+        if man_on.get("c4_marker_invalidate") != "experimental":
+            raise AssertionError("on manifest must record c4_marker_invalidate=experimental")
+        if "IPL_C4_MARKER_INVALIDATE" not in str(man_on.get("loader_defines")):
+            raise AssertionError("on loader_defines must include IPL_C4_MARKER_INVALIDATE")
+        if man_on.get("defines") != ["-D", "IPL_PUBLIC"]:
+            raise AssertionError("caller defines must remain canonical")
 
     @classmethod
     def tearDownClass(cls):
@@ -125,7 +149,8 @@ class C4MarkerInvalidationTests(unittest.TestCase):
 
     def _run(self, which, name, triple_last, *, real_lo, real_hi=0, rcr_lo=0,
              n=2, iplblk=2, sta=0x3000, entry=0x3000, mprs=(0,1,2,3,4),
-             reseed_lo=None, reseed_marker=0xA5, call_entry=0xE081):
+             reseed_lo=None, reseed_marker=0xA5, call_entry=0xE081,
+             triple_early=None):
         rom = self.rom_on if which == "on" else self.rom_off
         labels = self.labels_on if which == "on" else self.labels_off
         origin, tag = PAY_ORIGINS["A"]
@@ -135,9 +160,10 @@ class C4MarkerInvalidationTests(unittest.TestCase):
         body = body_for(pay_code, n)
         body_buf = bytearray(body)
         neutral = (0xC0, 0xC1, 0xC2)
+        early = neutral if triple_early is None else tuple(triple_early)
         for i in range(n):
             off = i * SECTOR + 0x0302
-            body_buf[off:off + 3] = bytes(neutral)
+            body_buf[off:off + 3] = bytes(early)
         last_off = (n - 1) * SECTOR + 0x0302
         body_buf[last_off:last_off + 3] = bytes(triple_last)
         body_written = bytes(body_buf)
@@ -214,16 +240,33 @@ class C4MarkerInvalidationTests(unittest.TestCase):
 
     # Case 6/7: multiple sectors, last-sector-wins
     def test_case6_7_multisector_last_wins_under_c4(self):
-        # n=5, last sector carries desync $A5; C4 should still reject.
-        triple = (0xFF, 0xA5, 0xC6)
-        on = self._run("on", "c67_on", triple, real_lo=0x00, n=5)
+        # n=5: earlier sectors carry a different triple; last sector carries the
+        # desync $A5 triple. C4 off/on residue compared; $2502/$2504 must come
+        # from last sector; C4 on invalidates only $2503.
+        early = (0x11, 0x22, 0x33)
+        last = (0xFF, 0xA5, 0xC6)
+        off = self._run("off", "c67_off", last, real_lo=0x00, n=5, triple_early=early)
+        on = self._run("on", "c67_on", last, real_lo=0x00, n=5, triple_early=early)
+        # Off: last-sector residue staged, false-ok.
+        self.assertEqual(off["residue"], last)
+        self.assertEqual(off["post_p"] & 1, 0)
+        self.assertEqual(off["post_shadow"], 0xFB)
+        self.assertEqual(off["post_marker"], 0xA5)
+        # On: $2502/$2504 preserved from last sector, $2503 invalidated only.
+        self.assertEqual(on["residue"], (last[0], 0x00, last[2]))
         self.assertEqual(on["post_p"] & 1, 1)
-        self.assertEqual(on["post_marker"], 0x00)
+        self.assertEqual(on["post_shadow"], last[0], "shadow body preserved (not written)")
+        self.assertEqual(on["post_marker"], 0x00, "marker invalidated only")
+        # $2502/$2504 are last-sector values, not early-sector values.
+        self.assertNotEqual(on["residue"][0], early[0])
+        self.assertNotEqual(on["residue"][2], early[2])
 
-    # Case 10: Route A impact ($33 EX_DSPOFF). $33 uses CR-family gate; C4
-    # invalidates marker before IPLJMP, so unseeded $33 rejects. Explicit
-    # reseed restores correct behavior.
-    def test_case10_route_a_33_impact(self):
+    # Case 10: isolated $33 (EX_DSPOFF) impact experiment (NOT full Route A).
+    # $33 uses CR-family gate; C4 invalidates marker before IPLJMP, so an
+    # unseeded $33 call rejects. Explicit reseed restores behavior.
+    # SYNTHETIC: shadow/marker state is experiment-controlled; this does not
+    # establish genuine ABI correctness for Route A.
+    def test_case10_isolated_33_impact(self):
         triple = (0xFF, 0xA5, 0xC6)
         off = self._run("off", "c10_off", triple, real_lo=0xFF, real_hi=0x0B,
                         call_entry=0xE099)
@@ -242,8 +285,22 @@ class C4MarkerInvalidationTests(unittest.TestCase):
         self.assertEqual(on_reseed["post_shadow"], 0x3F)
 
 
-    # Case 8/9: abnormal INFO / IPLJMP not reached. C4 invalidation is in
-    # launch (before IPLJMP), so it must not run on fail-closed error paths.
+    def _buf_shadow(self, records):
+        """Return ($2502,$2503,$2504) from first cold RUN buffer dump.
+
+        NOTE: $2502-$2504 are below the $2800 dump window. This helper is not
+        usable for direct shadow observation. Use L5_LAST/RB snapshots instead.
+        """
+        runs = [r for r in records.get("RUN", []) if r.get("cycle") == "cold"]
+        self.assertTrue(runs, "missing cold RUN")
+        buf = bytes.fromhex(runs[0]["buffer_hex"])
+        off = 0x2502 - 0x2800
+        return tuple(buf[off:off + 3])
+
+    # Case 8/9: abnormal INFO / abnormal BODY verify failure / IPLJMP not reached.
+    # C4 invalidation is in launch (before IPLJMP), so it must not run on
+    # fail-closed error paths. We observe buffer $2503 != $00 (staged sector
+    # value remains) as available evidence; stop reason alone is not enough.
     def test_case8_9_abnormal_info_no_c4_launch(self):
         for which in ("off", "on"):
             rom = self.rom_on if which == "on" else self.rom_off
@@ -252,13 +309,15 @@ class C4MarkerInvalidationTests(unittest.TestCase):
             pay_code, pay_halt = build_c2_payload(self.out, origin, tag, real_lo=0)
             body = body_for(pay_code, 2)
             body_buf = bytearray(body)
+            # Distinct marker $A5 in staged body sectors; if C4 ran in launch
+            # it would clear $2503 to $00, so observing $A5 is evidence it did not.
             for i in range(2):
                 off2 = i * SECTOR + 0x0302
                 body_buf[off2:off2 + 3] = bytes((0xFF, 0xA5, 0xC6))
             body_written = bytes(body_buf)
             cksum = sum(body_written) & 0xFFFF
             info = bytearray(info_sector(2, 2, 0x3000, 0x3000, [0,1,2,3,4], 0, cksum))
-            info[33] ^= 0x01  # corrupt signature byte
+            info[33] ^= 0x01  # corrupt signature byte -> abnormal INFO
             with tempfile.TemporaryDirectory(prefix="pce-844-c4-neg-") as tmp:
                 tmp = Path(tmp)
                 frames = {}
@@ -277,7 +336,77 @@ class C4MarkerInvalidationTests(unittest.TestCase):
                         mprs=[0,1,2,3,4], openmode=0, reason="cd_halt_fail",
                         code=20, copied=0, payload_ran=False, public=True, mpr_add=0x80)
             judge(records, case, body_written, tag)
+            # Observable evidence: C4 launch invalidation did not run. INFO was
+            # read into BUF (containing $A5 at $2503 from INFO/body staging
+            # context is not guaranteed for bad INFO signature before body read),
+            # so we only assert fail-closed here; body-checksum case below gives
+            # the stronger $2503-observation.
+            self.assertEqual(records["RUN"][0]["reason"], "cd_halt_fail")
 
+    def test_case8b_abnormal_body_verify_no_c4_launch(self):
+        # Abnormal BODY / post-copy verify failure (DEV format): bad header sum
+        # -> loader copies/verifies, fails with code 30 before launch. Last body
+        # sector staged $A5 at $2503; C4 on must NOT clear it because launch
+        # never ran.
+        # Observation: L5_LAST snapshot (RB+$30, in $2800 dump) records $2502-$2504
+        # after last body read during copy_body. fail-closed code 30 copied=2 proves
+        # verify failed before launch. L5_LAST + pre-launch fail-closed = C4 launch
+        # invalidation did not execute. (Direct $2502-$2504 RAM is below $2800 dump.)
+        if not hasattr(self.__class__, "dev_l5_off"):
+            self.__class__.dev_l5_off, _ = build_ipl_loader_g5_rom(
+                self.dev_rom, self.out, SEL, MODE, "844c4dlo", ["-D", "IPL_L5_SNAPSHOT"],
+                track=TRACK_SEL, private_input=False, cd_2b="experimental",
+                c4_marker_invalidate="off")
+            self.__class__.dev_l5_labels_off = parse_labels(
+                self.out / "ipl-loader-g5-844c4dlo.lbl",
+                ("api_unimplemented", "cd_halt_fail", "cd_unexpected_interrupt"))
+            self.__class__.dev_l5_on, _ = build_ipl_loader_g5_rom(
+                self.dev_rom, self.out, SEL, MODE, "844c4dlon",
+                ["-D", "IPL_L5_SNAPSHOT"],
+                track=TRACK_SEL, private_input=False, cd_2b="experimental",
+                c4_marker_invalidate="experimental")
+            self.__class__.dev_l5_labels_on = parse_labels(
+                self.out / "ipl-loader-g5-844c4dlon.lbl",
+                ("api_unimplemented", "cd_halt_fail", "cd_unexpected_interrupt"))
+        for which in ("off", "on"):
+            rom = self.dev_l5_on if which == "on" else self.dev_l5_off
+            labels = self.dev_l5_labels_on if which == "on" else self.dev_l5_labels_off
+            origin, tag = PAY_ORIGINS["A"]
+            pay_code, pay_halt = build_c2_payload(self.out, origin, tag, real_lo=0)
+            body = body_for(pay_code, 2)
+            body_buf = bytearray(body)
+            for i in range(2):
+                off2 = i * SECTOR + 0x0302
+                body_buf[off2:off2 + 3] = bytes((0xFF, 0xA5, 0xC6))
+            body_written = bytes(body_buf)
+            bad_cksum = (sum(body_written) + 1) & 0xFFFF  # wrong DEV header sum
+            dev_mprs = [0x80, 0x81, 0x82, 0x83, 0x84]
+            info = bytearray(info_sector(2, 2, 0x3000, 0x3000, dev_mprs, 0, bad_cksum))
+            with tempfile.TemporaryDirectory(prefix="pce-844-c4-neg-body-") as tmp:
+                tmp = Path(tmp)
+                frames = {}
+                for i in range(2):
+                    frames[SEL + 2 + i] = body_written[i*SECTOR:(i+1)*SECTOR]
+                frames[SEL + 1] = bytes(info)
+                cue = make_disc(tmp / f"neg_body_{which}", case_disc({"n":2,"iplblk":2}, body_written, bytes(info)))
+                lab = tmp / f"neg_body_{which}.labels"
+                lab.write_text(
+                    f"cd_halt_ok {pay_halt:04x}\n"
+                    f"cd_halt_fail {labels['cd_halt_fail']:04x}\n"
+                    f"cd_unexpected_interrupt {labels['cd_unexpected_interrupt']:04x}\n",
+                    encoding="ascii")
+                records = execute(self.probe, rom, f"card:{cue}", lab, BUDGET, None)
+            case = dict(name=f"neg_body_{which}", pay="A", n=2, iplblk=2, sta=0x3000, entry=0x3000,
+                        mprs=list(dev_mprs), openmode=0, reason="cd_halt_fail",
+                        code=30, copied=2, payload_ran=False, public=False, mpr_add=0)
+            judge(records, case, body_written, tag)
+            runs = [r for r in records.get("RUN", []) if r.get("cycle") == "cold"]
+            self.assertTrue(runs)
+            buf = bytes.fromhex(runs[0]["buffer_hex"])
+            # L5_LAST at RB+$30 = $2F30, dump offset $730.
+            l5_last = tuple(buf[0x730:0x733])
+            self.assertEqual(l5_last, (0xFF, 0xA5, 0xC6),
+                             f"{which}: L5_LAST must show staged $A5; launch not reached (code 30)")
 
 if __name__ == "__main__":
     unittest.main()

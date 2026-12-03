@@ -396,11 +396,45 @@ class SourcePinTests(unittest.TestCase):
         self.assertNotIn("sta ", tail)
 
     def test_loader_never_stores_shadow_cells_directly(self):
-        # The loader range-writes BUF indirectly; it must never address the
-        # shadow cells directly (direct-address audits would miss the range
-        # writer, and a direct store here would be a lineage break).
-        for cell in ("$2502", "$2503", "$2504"):
-            self.assertNotIn(f"sta {cell}", self.loader, cell)
+        # The loader range-writes BUF indirectly; it must never address shadow
+        # cells directly. Exception: one TEST-ONLY experimental C4 marker
+        # invalidation (Issue #844) may store $00 to $2503 inside
+        # IPL_C4_MARKER_INVALIDATE in launch, after final read/copy/verify and
+        # before IPLJMP. $2502/$2504 must never be directly stored. No
+        # unconditional shadow write is allowed.
+        self.assertNotIn("sta $2502", self.loader)
+        self.assertNotIn("sta $2504", self.loader)
+        # Exactly one direct $2503 store in the whole loader source.
+        stores = [i for i, l in enumerate(self.loader.splitlines())
+                  if re.search(r"\bsta\s+\$2503\b", l)]
+        self.assertEqual(len(stores), 1, f"expected exactly one sta $2503, got {stores}")
+        # The store must be inside IPL_C4_MARKER_INVALIDATE.
+        idx = stores[0]
+        lines = self.loader.splitlines()
+        pre = lines[:idx + 1]
+        ifdef_depth = 0
+        in_c4 = False
+        for l in pre:
+            s = l.strip()
+            if s.startswith(".ifdef IPL_C4_MARKER_INVALIDATE"):
+                ifdef_depth += 1
+                in_c4 = True
+            elif s.startswith(".ifdef") or s.startswith(".ifndef"):
+                ifdef_depth += 1
+            elif s.startswith(".endif"):
+                ifdef_depth -= 1
+                if ifdef_depth == 0:
+                    in_c4 = False
+        self.assertTrue(in_c4, "sta $2503 must be inside IPL_C4_MARKER_INVALIDATE")
+        # Must be in launch, before jmp (R_ENTRY).
+        launch_i = next(i for i, l in enumerate(lines) if l.strip() == "launch:")
+        jmp_i = next(i for i, l in enumerate(lines) if "jmp (R_ENTRY)" in l)
+        self.assertGreater(idx, launch_i)
+        self.assertLess(idx, jmp_i)
+        # Must write $00 (invalidation, not $A5 seed).
+        window = "\n".join(lines[max(0, idx - 3):idx + 1])
+        self.assertIn("lda #$00", window)
+        self.assertNotIn("lda #$A5", window)
 
     def test_l5_snapshot_code_ifdef_contained(self):
         depth = 0

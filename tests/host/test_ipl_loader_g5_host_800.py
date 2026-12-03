@@ -23,6 +23,7 @@ Part B (new builder, RED before tools/build_ipl_loader_g5.py exists):
 """
 import hashlib
 import json
+import re
 import os
 import sys
 import tempfile
@@ -127,6 +128,8 @@ class BootPathDifferentialTest(unittest.TestCase):
         # cd_read_link needs $2400 proto state + $20F2-$20F7 window/block;
         # ex_dspoff needs $2502/$2503 shadow seeded ($A5 marker). The PUBLIC
         # loader does not seed them (loader owns $2200/$2F00/$3000+ only).
+        # Exception: TEST-ONLY IPL_C4_MARKER_INVALIDATE may invalidate $2503
+        # marker in launch (no $A5 seed, no $2502/$2504 write).
         link = (ROOT / "src" / "cd_read_link.s").read_text(encoding="utf-8")
         self.assertIn("$2400", link)
         self.assertIn("INVALID_STATE", link)
@@ -136,6 +139,17 @@ class BootPathDifferentialTest(unittest.TestCase):
         loader = (ROOT / "tests" / "integration" / "ipl_loader_rom.s").read_text(
             encoding="utf-8")
         self.assertNotIn("$2502", loader)
+        self.assertNotIn("$2504", loader)
+        # $2503 may appear only as the single C4 guarded invalidation store.
+        if "$2503" in loader:
+            stores = [l for l in loader.splitlines() if re.search(r"\bsta\s+\$2503\b", l)]
+            self.assertEqual(len(stores), 1, stores)
+            self.assertIn("IPL_C4_MARKER_INVALIDATE", loader)
+            self.assertNotIn("lda #$A5", "\n".join(
+                loader.splitlines()[max(0, loader.splitlines().index(
+                    next(l for l in loader.splitlines() if re.search(r"\bsta\s+\$2503\b", l)))) - 3:
+                    loader.splitlines().index(
+                    next(l for l in loader.splitlines() if re.search(r"\bsta\s+\$2503\b", l))) + 1]))
         # $2400 appears in loader only as zero-page temps, not proto state.
         self.assertNotIn("ST_LAST", loader)
 
