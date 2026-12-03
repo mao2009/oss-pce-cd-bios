@@ -437,14 +437,18 @@ def _normalize_defines(defines) -> tuple:
     if rest[:2] == ["-D", "IPL_PUBLIC"] or rest[:2] == ["-D", "IPL_PUBLIC=1"]:
         base = ["-D", "IPL_PUBLIC"]
         rest = rest[2:]
-    # Accept optional test-only IPL_L5_SNAPSHOT as the only extra define.
+    # Accept optional test-only IPL_L5_SNAPSHOT only for DEV builds (R2-03:
+    # no observed PUBLIC+L5_SNAPSHOT path; restrict to needed combination).
     if rest == ["-D", "IPL_L5_SNAPSHOT"]:
+        if base == ["-D", "IPL_PUBLIC"]:
+            raise ValueError("IPL_L5_SNAPSHOT is test-only and not allowed with IPL_PUBLIC")
         base = base + ["-D", "IPL_L5_SNAPSHOT"]
         rest = []
     if rest:
-        raise ValueError("defines must be None, [], [\"-D\", \"IPL_PUBLIC\"] or "
-                         f"[\"-D\", \"IPL_PUBLIC=1\"] (optionally plus [\"-D\",\"IPL_L5_SNAPSHOT\"]): {defines!r}")
-    is_public = "-D IPL_PUBLIC" in " ".join(base)
+        raise ValueError("defines must be None, [], [\"-D\", \"IPL_PUBLIC\"], "
+                         "[\"-D\", \"IPL_PUBLIC=1\"], or [\"-D\", \"IPL_L5_SNAPSHOT\"] (DEV only): "
+                         f"{defines!r}")
+    is_public = base[:2] == ["-D", "IPL_PUBLIC"]
     return base, is_public
 
 

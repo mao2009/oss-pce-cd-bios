@@ -211,9 +211,9 @@ Result: 7/7 OK (cases 1,2,3,6/7,8/9,8b,10-isolated-$33).
 | 1. loader-staged $A5 + stale shadow | false-ok C=0, shadow=FB | reject C=1, marker=00, shadow preserved FF | n/a |
 | 2. explicit normal seed after loader | ok C=0, shadow=00 | reject C=1 (marker invalidated) | ok C=0, shadow=00 |
 | 3. invalid marker | reject C=1 | reject C=1 | n/a |
-| 6/7. multi-sector last-wins | (covered by C2) | reject C=1, marker=00 | n/a |
+| 6/7. multi-sector last-wins (distinct early/last triples) | false-ok C=0, residue=last | reject C=1, residue=(last_lo,00,last_res), $2502/$2504 preserved | n/a |
 | 8/9. abnormal INFO | fail-closed code=20 | same fail-closed | n/a |
-| 8b. abnormal BODY verify / IPLJMP not reached | fail-closed code=30, $2503=$A5 observed | same fail-closed, $2503=$A5 observed (no C4 launch) | n/a |
+| 8b. abnormal BODY verify / IPLJMP not reached | fail-closed code=30, copied=2; L5_LAST snapshot (copy-time, RB+$30) shows $A5 | same fail-closed; L5_LAST snapshot shows $A5 (not direct final $2503; direct cell below $2800 dump) | n/a |
 | 10. Isolated $33 impact (not full Route A) | ok C=0, shadow=3F | reject C=1, shadow FF | ok C=0, shadow=3F |
 
 ## 13. Verdict
@@ -221,7 +221,7 @@ Result: 7/7 OK (cases 1,2,3,6/7,8/9,8b,10-isolated-$33).
 - C2 continuity harness: **implemented and GREEN** (PR #1075, synthetic real-core).
 - C4 loader marker invalidation: **experimentally evaluated in test-only profile**.
   C4 rejects loader-staged false-ok in tested cases but also rejects unseeded
-  legitimate CR-family calls (Route A $33 impact). Explicit reseed after loader
+  legitimate CR-family calls (isolated $33 impact, not full Route A). Explicit reseed after loader
   restores success. Production adoption requires Owner judgment on §10 items,
   route-impact measurement, and contract/lifecycle decision.
 - No production code changed. No ABI/gate/promotion claim.

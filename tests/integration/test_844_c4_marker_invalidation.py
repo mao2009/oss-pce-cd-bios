@@ -345,13 +345,15 @@ class C4MarkerInvalidationTests(unittest.TestCase):
 
     def test_case8b_abnormal_body_verify_no_c4_launch(self):
         # Abnormal BODY / post-copy verify failure (DEV format): bad header sum
-        # -> loader copies/verifies, fails with code 30 before launch. Last body
-        # sector staged $A5 at $2503; C4 on must NOT clear it because launch
-        # never ran.
-        # Observation: L5_LAST snapshot (RB+$30, in $2800 dump) records $2502-$2504
-        # after last body read during copy_body. fail-closed code 30 copied=2 proves
-        # verify failed before launch. L5_LAST + pre-launch fail-closed = C4 launch
-        # invalidation did not execute. (Direct $2502-$2504 RAM is below $2800 dump.)
+        # -> loader copies/verifies, fails with code 30 before launch.
+        # Evidence classification (R2-01):
+        # - SYNTHETIC_REPRODUCED: L5_LAST snapshot (RB+$30, in $2800 dump) records
+        #   $2502-$2504 staged after last body read during copy_body.
+        # - SYNTHETIC_REPRODUCED: code 30, copied=2, payload not run.
+        # - SOURCE/CONTROL-FLOW INFERENCE: launch (where C4 invalidates $2503)
+        #   is after verify; fail-closed before launch implies C4 launch store did
+        #   not execute on this path. NOT a direct final-$2503 observation or
+        #   write trace (direct $2502-$2504 RAM is below $2800 dump).
         if not hasattr(self.__class__, "dev_l5_off"):
             self.__class__.dev_l5_off, _ = build_ipl_loader_g5_rom(
                 self.dev_rom, self.out, SEL, MODE, "844c4dlo", ["-D", "IPL_L5_SNAPSHOT"],
@@ -403,10 +405,11 @@ class C4MarkerInvalidationTests(unittest.TestCase):
             runs = [r for r in records.get("RUN", []) if r.get("cycle") == "cold"]
             self.assertTrue(runs)
             buf = bytes.fromhex(runs[0]["buffer_hex"])
-            # L5_LAST at RB+$30 = $2F30, dump offset $730.
+            # L5_LAST at RB+$30 = $2F30, dump offset $730 (copy-time staged snapshot).
             l5_last = tuple(buf[0x730:0x733])
             self.assertEqual(l5_last, (0xFF, 0xA5, 0xC6),
-                             f"{which}: L5_LAST must show staged $A5; launch not reached (code 30)")
+                             f"{which}: L5_LAST staged snapshot must be $A5; "
+                             f"direct final $2503 not observed (below dump)")
 
 if __name__ == "__main__":
     unittest.main()

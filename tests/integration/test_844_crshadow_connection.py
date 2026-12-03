@@ -395,46 +395,105 @@ class SourcePinTests(unittest.TestCase):
                            self.family.index("cr_tail_publish:")]
         self.assertNotIn("sta ", tail)
 
-    def test_loader_never_stores_shadow_cells_directly(self):
-        # The loader range-writes BUF indirectly; it must never address shadow
-        # cells directly. Exception: one TEST-ONLY experimental C4 marker
-        # invalidation (Issue #844) may store $00 to $2503 inside
-        # IPL_C4_MARKER_INVALIDATE in launch, after final read/copy/verify and
-        # before IPLJMP. $2502/$2504 must never be directly stored. No
-        # unconditional shadow write is allowed.
-        self.assertNotIn("sta $2502", self.loader)
-        self.assertNotIn("sta $2504", self.loader)
-        # Exactly one direct $2503 store in the whole loader source.
-        stores = [i for i, l in enumerate(self.loader.splitlines())
-                  if re.search(r"\bsta\s+\$2503\b", l)]
-        self.assertEqual(len(stores), 1, f"expected exactly one sta $2503, got {stores}")
-        # The store must be inside IPL_C4_MARKER_INVALIDATE.
-        idx = stores[0]
-        lines = self.loader.splitlines()
-        pre = lines[:idx + 1]
-        ifdef_depth = 0
-        in_c4 = False
-        for l in pre:
+    @staticmethod
+    def _loader_shadow_store_violations(loader_text):
+        """Return list of violations for C4 shadow-store contract (R2-02)."""
+        violations = []
+        lines = loader_text.splitlines()
+        # $2502/$2504 never directly stored.
+        for i, l in enumerate(lines):
+            if re.search(r"\bsta\s+\$2502\b", l):
+                violations.append(f"$2502 direct store at {i+1}: {l.strip()}")
+            if re.search(r"\bsta\s+\$2504\b", l):
+                violations.append(f"$2504 direct store at {i+1}: {l.strip()}")
+        # Track ifdef stack: (name, in_else). in_c4_positive = inside
+        # .ifdef IPL_C4_MARKER_INVALIDATE and not in its .else branch.
+        stack = []  # [(name, in_else)]
+        c4_stores = []
+        for i, l in enumerate(lines):
             s = l.strip()
-            if s.startswith(".ifdef IPL_C4_MARKER_INVALIDATE"):
-                ifdef_depth += 1
-                in_c4 = True
-            elif s.startswith(".ifdef") or s.startswith(".ifndef"):
-                ifdef_depth += 1
-            elif s.startswith(".endif"):
-                ifdef_depth -= 1
-                if ifdef_depth == 0:
-                    in_c4 = False
-        self.assertTrue(in_c4, "sta $2503 must be inside IPL_C4_MARKER_INVALIDATE")
-        # Must be in launch, before jmp (R_ENTRY).
-        launch_i = next(i for i, l in enumerate(lines) if l.strip() == "launch:")
-        jmp_i = next(i for i, l in enumerate(lines) if "jmp (R_ENTRY)" in l)
-        self.assertGreater(idx, launch_i)
-        self.assertLess(idx, jmp_i)
-        # Must write $00 (invalidation, not $A5 seed).
-        window = "\n".join(lines[max(0, idx - 3):idx + 1])
-        self.assertIn("lda #$00", window)
-        self.assertNotIn("lda #$A5", window)
+            if s.startswith(".ifdef ") or s.startswith(".ifndef "):
+                name = s.split()[1] if len(s.split()) > 1 else ""
+                stack.append((name, False))
+                continue
+            if s.startswith(".else"):
+                if stack:
+                    name, in_else = stack[-1]
+                    stack[-1] = (name, not in_else)
+                continue
+            if s.startswith(".endif"):
+                if stack:
+                    stack.pop()
+                continue
+            if re.search(r"\bsta\s+\$2503\b", l):
+                in_c4_positive = any(
+                    n == "IPL_C4_MARKER_INVALIDATE" and not ie for n, ie in stack
+                )
+                c4_stores.append((i, in_c4_positive, l))
+        if len(c4_stores) != 1:
+            violations.append(f"expected exactly 1 sta $2503, got {len(c4_stores)}")
+        else:
+            idx, in_c4_positive, _line = c4_stores[0]
+            if not in_c4_positive:
+                violations.append(f"sta $2503 not in positive IPL_C4_MARKER_INVALIDATE: line {idx+1}")
+            # Must be in launch, before jmp (R_ENTRY).
+            launch_i = next((i for i, l in enumerate(lines) if l.strip() == "launch:"), -1)
+            jmp_i = next((i for i, l in enumerate(lines) if "jmp (R_ENTRY)" in l), -1)
+            if not (launch_i < idx < jmp_i):
+                violations.append(f"sta $2503 not in launch..jmp(R_ENTRY): line {idx+1}")
+            # Effective write must be $00: immediately preceding non-empty
+            # non-comment line must be lda #$00.
+            prev = idx - 1
+            while prev >= 0 and (lines[prev].strip() == "" or lines[prev].strip().startswith(";")):
+                prev -= 1
+            if prev < 0 or lines[prev].strip().lower() != "lda #$00":
+                prev_text = lines[prev].strip() if prev >= 0 else "<BOF>"
+                violations.append(f"sta $2503 not immediately preceded by lda #$00: {prev_text}")
+            # No $A5 seed anywhere in the nearby window.
+            window = "\n".join(lines[max(0, idx - 4):idx + 1]).lower()
+            if "lda #$a5" in window:
+                violations.append("A5 seed near C4 marker store")
+        # Any $A5 seed to $2503 anywhere.
+        for i, l in enumerate(lines):
+            if re.search(r"\blda\s+#\$A5\b", l, re.I):
+                j = i + 1
+                while j < len(lines) and (lines[j].strip() == "" or lines[j].strip().startswith(";")):
+                    j += 1
+                if j < len(lines) and re.search(r"\bsta\s+\$2503\b", lines[j], re.I):
+                    violations.append(f"$A5 seed to $2503 at {i+1}")
+        return violations
+
+    def test_loader_never_stores_shadow_cells_directly(self):
+        # R2-02: exact conditional scope guard.
+        violations = self._loader_shadow_store_violations(self.loader)
+        self.assertEqual(violations, [], "shadow-store guard violations:\n" + "\n".join(violations))
+
+    def test_loader_shadow_store_guard_rejects_anomalies(self):
+        # R2-02 negative tests: guard must reject anomalous patterns.
+        base = self.loader
+        def mutate(old, new, label):
+            self.assertIn(old, base, f"mutation anchor missing: {label}")
+            bad = base.replace(old, new)
+            v = self._loader_shadow_store_violations(bad)
+            self.assertTrue(v, f"guard must reject: {label}")
+
+        mutate("sta $2503", "sta $2503\n    sta $2503", "extra marker store")
+        mutate("sta $2503", "sta $2502", "$2502 direct store")
+        mutate("sta $2503", "sta $2504", "$2504 direct store")
+        mutate("lda #$00\n    sta $2503", "lda #$A5\n    sta $2503", "$A5 seed")
+        mutate("lda #$00\n    sta $2503", "lda #$00\n    nop\n    sta $2503", "A changed before store")
+        mutate(
+            ".ifdef IPL_C4_MARKER_INVALIDATE",
+            ".ifdef IPL_C4_MARKER_INVALIDATE\n.else\n    lda #$00\n    sta $2503",
+            "store in C4 else branch")
+        mutate(
+            "    sta $2503\n.endif",
+            "    sta $2503\n.endif\n    lda #$00\n    sta $2503",
+            "store outside C4 conditional")
+        mutate(
+            "    sta $2503\n.endif",
+            ".ifdef IPL_PUBLIC\n.endif\n    sta $2503\n.endif",
+            "store after nested C4 frame close under outer conditional")
 
     def test_l5_snapshot_code_ifdef_contained(self):
         depth = 0
