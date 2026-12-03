@@ -28,24 +28,24 @@ Tiers are evidence-maturity labels for reference-BIOS ABI claims. They are ortho
 | Tier | Name | Allowed claims | Required evidence | Gate/approval | Cannot promote to |
 |---|---|---|---|---|---|
 | T1 | Repo/public-spec hypothesis | "Public/fixed-source material suggests X" (HYPOTHESIS/SOURCE_FACT/UNKNOWN). | Fixed locators/URLs, source kind, confidence, contradiction, provenance status. | No JSR. Provenance review before reuse of third-party material. | OBSERVED/PARTIAL/VERIFIED, DEV_CALLABLE, reference JSR ALLOW, release eligible. |
-| T2 | Track A natural pure-BIOS observation | "On synthetic/permitted setup, observable signal Y occurred under conditions Z; diagnostic/structural observation only." | Synthetic/non-proprietary inputs, pinned core/tool rev, sanitized metadata-only evidence, command/repro manifest, explicit non-ABI-verified scope. | No reference JSR gate bypass. No `./rom`/commercial media/proprietary bytes. | Genuine ABI OBSERVED/PARTIAL/VERIFIED, JSR ALLOW, release eligible, commercial compatibility, physical hardware proof. |
+| T2 | Track A natural pure-BIOS observation | "On permitted local setup, observable signal Y occurred under conditions Z; diagnostic/structural observation only." | Synthetic/non-proprietary fixtures, owner-authorized local read-only BIOS runtime input (no bytes/paths/hashes in public artifacts), pinned core/tool rev, sanitized metadata-only evidence, command/repro manifest, explicit non-ABI-verified scope. | No reference JSR gate bypass. No commercial game ROM/CD media. No `./rom` staging/commit. No proprietary bytes/hashes/paths in public artifacts. | Genuine ABI OBSERVED/PARTIAL/VERIFIED, JSR ALLOW, release eligible, commercial compatibility, physical hardware proof. |
 | T3 | Track B gated investigation JSR observation | "Under explicitly approved investigation run R, slot S produced observed outputs O" only within measured scope. | All T2 hygiene + exact slot/entry binding, hazard H1-H7 controls, authenticated owner approval (see §4), isolated runner, full transcript, producer-authenticated evidence path, explicit investigation label. | **Hard gate**: currently impossible by design (no ALLOWED, no runner). Any future path requires separate owner-approved design; unauthenticated approval input is insufficient. | ABI VERIFIED by itself, JSR ALLOW for normal/public path, release eligible, DEV_CALLABLE, compatibility claims. |
 | T4 | Genuine ABI VERIFIED | "Reference BIOS ABI for slot/field/domain D is VERIFIED" only for proven domain. | Domain-complete callee verification, authenticated/trusted evidence path (#124/#171-class requirements as applicable), independent review, reproducible evidence, owner approval. | Schema/tooling/trusted path must support it; currently unreachable. | Automatic release eligibility, commercial compatibility, unrelated slots/domains. |
 
 ## 3. Track A — Natural execution (no per-slot JSR injection)
 
 ### Definition
-Observe externally visible behavior through natural execution flows where no harness injects a direct per-slot JSR into an unknown-ABI reference candidate. BIOS/guest code runs normally; runner observes RAM/register/MPR/metadata through allowlisted, metadata-only channels.
+Observe externally visible behavior through natural execution flows where no harness injects a direct per-slot JSR into an unknown-ABI reference candidate. BIOS/guest code runs normally; runner observes RAM/register/MPR/metadata through allowlisted, metadata-only channels. **Targeted-call exclusion**: newly authored direct/indirect guest or host calls that deliberately exercise a specific unknown-ABI BIOS slot/candidate entry are prohibited in Track A, regardless of mechanism (host JSR injection, PC/register manipulation, synthetic guest JSR/indirect call, IPL payload targeting). Only already-authorized natural boot/public-path observation that does not deliberately target the slot is in scope; otherwise gate-compliant Track B authorization is required.
 
 ### Allowed
 - Synthetic disc/fixture inputs only.
-- Pinned Geargrafx core, local private BIOS path used only as runtime input; no bytes in repo/logs/artifacts.
+- Pinned Geargrafx core. Owner-authorized local read-only BIOS may be used only as local runtime input; no bytes/paths/hashes in repo/logs/public artifacts. This does not authorize commercial game ROM/CD media, `./rom` staging, or publication of non-public evidence.
 - RAM mailbox protocol written by guest payload; runner reads allowlisted RAM windows/register snapshots/metadata-only frame traces.
 - Cold/warm, timeout, isolation, reproducibility manifests.
 
 ### Forbidden
-- No ROM patching to force JSR targets, no PC/register injection into BIOS entry, no `require_allowed` bypass, no gate patching.
-- No private/commercial media, no disassembly, no ROM bytes.
+- No ROM patching to force JSR targets, no PC/register injection into BIOS entry, no `require_allowed` bypass, no gate patching. No newly authored synthetic guest payload that directly/indirectly targets a specific unknown-ABI slot/candidate entry; any such attempt is fail-closed reject/BLOCKED.
+- No commercial game ROM/CD media, no disassembly, no ROM/BIOS bytes in public artifacts. Owner-authorized local read-only BIOS runtime input is permitted only within its approved scope and must remain local-only/non-published.
 - No promotion of case PASS to ABI VERIFIED/JSR ALLOW/release eligible.
 
 ### Evidence produced
@@ -76,7 +76,7 @@ A narrowly scoped, owner-approved, isolated investigation that may execute a spe
 |---|---|---|---|---|---|
 | S0 | Hygiene baseline | Evidence register, provenance classifications, UNKNOWN/BLOCKED inventory | No execution | Missing provenance/ambiguous rights => BLOCKED | T1 |
 | S1 | T1 hypothesis package | Per-slot hypothesis ledger with fixed locators, contradictions, confidence | No JSR; no schema change unless owner-approved | Any ABI-verified/compat claim => reject | T1 |
-| S2 | Track A natural observation | Synthetic non-JSR diagnostics, sanitized evidence packs, negative-scope statements | No JSR bypass; no private media | Needs callee JSR or proprietary input => NOT_RUN/BLOCKED | T2 diagnostic only |
+| S2 | Track A natural observation | Synthetic-fixture diagnostics, sanitized evidence packs, negative-scope statements | No JSR bypass; no commercial game media; no private bytes/paths/hashes in public artifacts; owner-authorized local read-only BIOS runtime input only within approved scope | Needs targeted callee JSR or non-authorized proprietary input => NOT_RUN/BLOCKED | T2 diagnostic only |
 | S3 | Track B gate design (no execution) | Threat model, H1-H7 plan, authenticated approval design (verification method, scope binding, excluded mechanisms), runner design, audit schema | Owner decision required before any gate/policy change | Self-declared/unauthenticated approval or missing auth/runner => BLOCKED | No promotion |
 | S4 | Controlled Track B investigation | Minimal-scope exact-slot observations | Independent authenticated approval (tool-verified, scope-bound; not PR comment/issue/template/resolve() input), controlled hazards, trusted runner, legal/provenance clearance | Any ambiguity/scope drift/missing/unauthenticated auth => fail closed | T3 scoped observation |
 | S5 | Genuine ABI verification | Domain-complete callee verification, independent review | Trusted VERIFIED path, owner approval, schema support | Partial domain/missing auth/trusted path => not VERIFIED | T4 for proven domain only |
