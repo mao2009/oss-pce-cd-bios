@@ -3,8 +3,8 @@
 ; Body: src/bank2/slot_34_bank2.s
 ; ABI remains UNVERIFIED and this ROM stays DEV ONLY (release_eligible: false).
 ; Provenance: project-own algorithm lineage from PR #1011 (Issue #62);
-; no reference BIOS/System Card ROM bytes copied. S>=0x0C dispatcher
-; entry precondition (body S>=6 + dispatcher 6); below precondition is
+; no reference BIOS/System Card ROM bytes copied. S>=0x0A dispatcher
+; entry precondition (body S>=4 + dispatcher 6); below precondition is
 ; out of contract and behavior is undefined (caller responsibility).
 .setcpu "huc6280"
 .segment "OVERRIDES"

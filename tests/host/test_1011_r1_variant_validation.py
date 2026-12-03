@@ -37,5 +37,13 @@ class R1VariantValidation(unittest.TestCase):
                 run_profile(Path(td)/'o', 'debug', variant_sources={'slots': {'3F': {'evil': 'x'}}})
             self.assertIn('unexpected keys', str(ctx.exception))
 
+    @requires_cc65
+    def test_reject_non_mapping_variant_sources(self):
+        from build_multibank_experimental import run_profile
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaises(ValueError) as ctx:
+                run_profile(Path(td)/'o', 'debug', variant_sources=42)
+            self.assertIn('must be an object', str(ctx.exception))
+
 if __name__ == '__main__':
     unittest.main()

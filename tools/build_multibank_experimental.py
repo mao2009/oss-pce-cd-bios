@@ -1253,6 +1253,8 @@ def _verify_body_mpr_window(bank_bytes, spans, slot: int, img_base: int, mpr_ops
             continue  # the restore TAM itself
         if mnemonic == 'rts':
             raise ValueError(f'slot ${slot:02X} body ${address:04X}: RTS inside MPR0 window before restore')
+        if mnemonic in ('brk', 'rti'):
+            raise ValueError(f'slot ${slot:02X} body ${address:04X}: {mnemonic.upper()} inside MPR0 window before restore')
         # Check branches/jumps
         target = None
         if mnemonic in ('jmp', 'jsr'):
@@ -1404,6 +1406,8 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None):
     Variants are recorded in the manifest and still pass structural verification.
     """
     if variant_sources is not None:
+        if not isinstance(variant_sources, dict):
+            raise ValueError('variant_sources must be an object')
         if 'slots' in variant_sources:
             bad = set(variant_sources) - {'slots'}
             if bad:

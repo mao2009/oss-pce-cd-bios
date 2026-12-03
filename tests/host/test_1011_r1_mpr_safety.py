@@ -77,5 +77,11 @@ class R1MprSafety(unittest.TestCase):
             '    pla\n    tam #$01\nout:\n    rts\n',
             0x34, 2, 'escapes MPR0 window')
 
+    def test_reject_brk_in_mpr_window(self):
+        self._run_case(
+            '    tma #$01\n    pha\n    lda #$ff\n    tam #$01\n    brk\n'
+            '    pla\n    tam #$01\n    rts\n',
+            0x34, 2, 'BRK inside MPR0 window')
+
 if __name__ == '__main__':
     unittest.main()
