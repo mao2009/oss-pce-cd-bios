@@ -288,6 +288,14 @@ class TestBlackboxLedgerOverlay(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("invalid verdict", r.stderr + r.stdout)
 
+    def test_execution_result_verdict_rejected(self):
+        for v in ("PASS", "FAIL", "INCONCLUSIVE"):
+            with self.subTest(verdict=v):
+                case = self._valid_case(verdict=v, evidence_kind="PURE_BIOS_OBSERVED")
+                r = self._run_gen(lambda ov, c=case: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [c]}))
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("execution-result verdicts", r.stderr + r.stdout)
+
     def test_case_promotion_true_rejected(self):
         case = self._valid_case()
         case["promotion"]["genuine_abi_verified"] = True
@@ -299,7 +307,19 @@ class TestBlackboxLedgerOverlay(unittest.TestCase):
         case = self._valid_case(evidence_refs=["/home/loach/secret.json"])
         r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("private/path pattern", r.stderr + r.stdout)
+        self.assertIn("rejected", r.stderr + r.stdout)
+
+    def test_case_id_private_path_rejected(self):
+        case = self._valid_case(case_id="/home/loach/case")
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("rejected", r.stderr + r.stdout)
+
+    def test_case_hash_like_token_rejected(self):
+        case = self._valid_case(note="id " + "a" * 64)
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("hash/fingerprint-like token", r.stderr + r.stdout)
 
     def test_case_sanitization_false_rejected(self):
         case = self._valid_case()
@@ -315,11 +335,29 @@ class TestBlackboxLedgerOverlay(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("unexpected keys", r.stderr + r.stdout)
 
-    def test_pure_bios_observed_case_does_not_promote_bb_verified(self):
+    def test_pure_bios_observed_case_cannot_claim_pass(self):
         case = self._valid_case(verdict="PASS", evidence_kind="PURE_BIOS_OBSERVED", note="obs")
         r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        # R1-2 still blocks VERIFIED-equivalent bb state
-        r2 = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "bb_verification_state": "BB_DEV_BEHAVIOR_VERIFIED", "cases": [case]}))
-        self.assertNotEqual(r2.returncode, 0)
-        self.assertIn("evidence schema", r2.stderr + r2.stdout)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("execution-result verdicts", r.stderr + r.stdout)
+
+    def test_invalid_case_error_does_not_echo_raw_value(self):
+        case = self._valid_case(verdict="PASS")
+        case["verdict"] = "BAD\x00SECRET"  # not in enum; should not be echoed verbatim in a dangerous way
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("BAD\x00SECRET", r.stderr + r.stdout)
+
+    def test_duplicate_case_id_rejected(self):
+        c1 = self._valid_case(case_id="dup-1")
+        c2 = self._valid_case(case_id="dup-1")
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [c1, c2]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("duplicate case_id", r.stderr + r.stdout)
+
+    def test_unhashable_verdict_rejected_controlled(self):
+        case = self._valid_case()
+        case["verdict"] = ["NOT_RUN"]
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("must be string", r.stderr + r.stdout)

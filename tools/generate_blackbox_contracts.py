@@ -38,10 +38,13 @@ ALLOWED_ENV = {"UNKNOWN", "HOST_ONLY", "GEARGRAFX_REAL_CORE", "GEARGRAFX_SYNTHET
 ALLOWED_COST = {"UNKNOWN", "LOW", "MEDIUM", "HIGH", "REAL_CORE"}
 ALLOWED_CONTRACT = {"NONE", "DEV_OBSERVED", "SYNTHETIC_CONTRACT", "STUB_STOP_CONTRACT", "BLOCKED"}
 ALLOWED_STATUS = {"UNKNOWN", "KNOWN", "PARTIAL", "NOT_APPLICABLE"}
+# Execution-result verdicts (PASS/FAIL/INCONCLUSIVE) require verified observation
+# manifest binding (not yet implemented). Fail-closed: reject until schema v2.
 ALLOWED_CASE_VERDICTS = {
-    "PASS", "FAIL", "NOT_RUN", "NOT_APPLICABLE",
-    "BLOCKED_ABI", "BLOCKED_IMPLEMENTATION", "BLOCKED_ENVIRONMENT", "INCONCLUSIVE",
+    "NOT_RUN", "NOT_APPLICABLE",
+    "BLOCKED_ABI", "BLOCKED_IMPLEMENTATION", "BLOCKED_ENVIRONMENT",
 }
+REJECTED_EXECUTION_VERDICTS = {"PASS", "FAIL", "INCONCLUSIVE"}
 ALLOWED_EVIDENCE_KINDS = {
     "REPO_STATIC", "DEV_HOST", "DEV_REAL_CORE", "SYNTHETIC_OBSERVED",
     "PURE_BIOS_OBSERVED", "TRACK_A_NATURAL", "TRACK_B_GATED_INVESTIGATION",
@@ -103,7 +106,22 @@ def slot_entry(slot: int) -> str:
 
 
 
-_PRIVATE_PATH_PATTERNS = ("/home/", "/Users/", "C:\\", "\\Users\\", "file://", "/tmp/", "/var/tmp/", "./rom/", "syscard3.pce")
+_PRIVATE_PATH_PATTERNS = (
+    "/home/", "/Users/", "C:\\", "\\Users\\", "file://", "/tmp/", "/var/tmp/",
+    "./rom/", "syscard3.pce", "/etc/", "/var/", "/proc/", "/dev/",
+)
+# conservative public ref/id allowlist patterns
+_ALLOWED_ID_RE = None
+_ALLOWED_REF_RE = None
+
+def _get_allowed_res():
+    global _ALLOWED_ID_RE, _ALLOWED_REF_RE
+    import re
+    if _ALLOWED_ID_RE is None:
+        _ALLOWED_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$')
+        # refs: relative repo paths, issue/PR refs, or short schema refs; no absolute paths, no URLs
+        _ALLOWED_REF_RE = re.compile(r'^(?:[A-Za-z0-9][A-Za-z0-9._/#:-]{0,255})$')
+    return _ALLOWED_ID_RE, _ALLOWED_REF_RE
 
 
 def _reject_private_strings(sid, ci, field, value):
@@ -111,7 +129,13 @@ def _reject_private_strings(sid, ci, field, value):
         low = value.lower()
         for pat in _PRIVATE_PATH_PATTERNS:
             if pat.lower() in low:
-                fail(f"slot {sid}: case[{ci}].{field} contains private/path pattern {pat!r}")
+                fail(f"slot {sid}: case[{ci}].{field} rejected: private/path-like content (fail-closed)")
+        # reject obvious hex-blob/fingerprint-like long tokens and absolute paths
+        import re
+        if re.search(r'(?:^|[^A-Za-z0-9])[0-9a-fA-F]{32,}(?:[^A-Za-z0-9]|$)', value):
+            fail(f"slot {sid}: case[{ci}].{field} rejected: hash/fingerprint-like token (fail-closed)")
+        if value.startswith("/") or re.match(r'^[A-Za-z]:[\\\\/]', value):
+            fail(f"slot {sid}: case[{ci}].{field} rejected: absolute path (fail-closed)")
         if len(value) > 512:
             fail(f"slot {sid}: case[{ci}].{field} string too long")
         return
@@ -129,7 +153,8 @@ def _reject_private_strings(sid, ci, field, value):
                 fail(f"slot {sid}: case[{ci}].{field} key must be string")
             _reject_private_strings(sid, ci, f"{field}.{k}", v)
         return
-    if isinstance(value, (int, float, bool)) or value is None:
+    if isinstance(value, (bool, int, float)) or value is None:
+        # bool/int/float allowed structurally only in specific places; case schema rejects extras anyway
         return
     fail(f"slot {sid}: case[{ci}].{field} has unsupported type {type(value).__name__}")
 
@@ -150,20 +175,40 @@ def validate_case(sid, ci, case):
     cid = case.get("case_id")
     if not isinstance(cid, str) or not cid or len(cid) > 128:
         fail(f"slot {sid}: case[{ci}].case_id must be non-empty string <=128")
+    if cid.strip() != cid or not cid.strip():
+        fail(f"slot {sid}: case[{ci}].case_id must not have leading/trailing whitespace")
+    _reject_private_strings(sid, ci, "case_id", cid)
+    id_re, ref_re = _get_allowed_res()
+    if not id_re.match(cid):
+        fail(f"slot {sid}: case[{ci}].case_id has invalid format (fail-closed)")
     verdict = case.get("verdict")
+    if not isinstance(verdict, str):
+        fail(f"slot {sid}: case[{ci}] verdict must be string (fail-closed)")
+    if verdict in REJECTED_EXECUTION_VERDICTS:
+        fail(f"slot {sid}: case[{ci}] verdict rejected: execution-result verdicts require verified observation manifest binding (not yet implemented)")
     if verdict not in ALLOWED_CASE_VERDICTS:
-        fail(f"slot {sid}: case[{ci}] invalid verdict {verdict!r}")
+        fail(f"slot {sid}: case[{ci}] invalid verdict (fail-closed)")
     ek = case.get("evidence_kind")
+    if not isinstance(ek, str):
+        fail(f"slot {sid}: case[{ci}] evidence_kind must be string (fail-closed)")
     if ek not in ALLOWED_EVIDENCE_KINDS:
-        fail(f"slot {sid}: case[{ci}] invalid evidence_kind {ek!r}")
+        fail(f"slot {sid}: case[{ci}] invalid evidence_kind (fail-closed)")
     refs = case.get("evidence_refs")
     if not isinstance(refs, list) or not all(isinstance(x, str) and x for x in refs):
         fail(f"slot {sid}: case[{ci}].evidence_refs must be list of non-empty strings")
     _reject_private_strings(sid, ci, "evidence_refs", refs)
+    _, ref_re = _get_allowed_res()
+    for ri, rv in enumerate(refs):
+        if not ref_re.match(rv) or rv.startswith("/") or ".." in rv:
+            fail(f"slot {sid}: case[{ci}].evidence_refs[{ri}] has invalid format (fail-closed)")
     prov = case.get("provenance")
     if not isinstance(prov, list) or not prov or not all(isinstance(x, str) and x for x in prov):
         fail(f"slot {sid}: case[{ci}].provenance must be non-empty list of strings")
     _reject_private_strings(sid, ci, "provenance", prov)
+    _, ref_re = _get_allowed_res()
+    for pi, pv in enumerate(prov):
+        if not ref_re.match(pv) or pv.startswith("/") or ".." in pv:
+            fail(f"slot {sid}: case[{ci}].provenance[{pi}] has invalid format (fail-closed)")
     note = case.get("note")
     if not isinstance(note, str) or len(note) > 512:
         fail(f"slot {sid}: case[{ci}].note must be string <=512")
@@ -310,8 +355,14 @@ def main():
         cases = ov.get("cases")
         if not isinstance(cases, list) or not all(isinstance(x, dict) for x in cases):
             fail(f"slot {sid}: cases must be list of objects")
+        seen_case_ids = set()
         for ci, case in enumerate(cases):
             validate_case(sid, ci, case)
+            cid = case.get("case_id")
+            if isinstance(cid, str):
+                if cid in seen_case_ids:
+                    fail(f"slot {sid}: duplicate case_id (fail-closed)")
+                seen_case_ids.add(cid)
         d = dev.get(sid)
         c = contracts.get(sid)
         j = jsr.get(key) or jsr.get(sid)
