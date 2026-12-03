@@ -182,7 +182,7 @@ Owner decision is needed before any production C4 change:
 5. **Test migration**: which existing tests pin current IPLJMP residue/marker
    behavior and must be updated as part of same change?
 6. **Scope boundary**: is C4 limited to PUBLIC loader path, or also DEV/test
-   loader variants? 
+   loader variants?
 7. **Residual-risk communication**: C4 is not a full fix; Owner must accept the
    residual false-ok classes in §8 remain.
 
