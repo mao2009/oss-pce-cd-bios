@@ -48,7 +48,9 @@ jobs:
       - name: Incomplete firmware must be refused by the release gate (exit 3 + BLOCKED only)
         run: make dev-release-gate-blocked
   bios-dev-full:
-    needs: scope
+    # Depends on the release-refusal gate so a failed/cancelled/skipped gate cannot
+    # allow guarded publication/attestation through this worker's success path.
+    needs: [scope, bios-dev-release-gate-blocked]
     if: needs.scope.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -177,8 +179,8 @@ jobs:
   guard-bios-dev:
     # Publishes only what the bios-dev-full worker handed over. It runs no build code: the trusted main tools,
     # python3 resolved before anything else, the workflow files for the placement check, the download, the guard and
-    # the upload. Both BIOS DEV workers must succeed before any publication or downstream attestation.
-    needs: [bios-dev-full, bios-dev-release-gate-blocked]
+    # the upload. The release-refusal gate is enforced via bios-dev-full's dependency chain.
+    needs: bios-dev-full
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -202,10 +204,8 @@ jobs:
         id: pyresolve
         run: |
           echo "python=$(command -v python3)" >> "$GITHUB_OUTPUT"
-      - name: Require all BIOS DEV gates to succeed (FAILURE, CANCELLED or SKIPPED fails this check)
-        run: |
-          test "${{ needs.bios-dev-full.result }}" = "success"
-          test "${{ needs.bios-dev-release-gate-blocked.result }}" = "success"
+      - name: Require the real-core job to succeed (FAILURE, CANCELLED or SKIPPED fails this check)
+        run: test "${{ needs.bios-dev-full.result }}" = "success"
       - name: Guard placement (trusted)
         run: |
           "${{ steps.pyresolve.outputs.python }}" ".trusted-main/tools/artifact_guard.py" --root "$GITHUB_WORKSPACE" --check-placement

@@ -228,19 +228,19 @@ check: `bios-dev` still owns the branch-ruleset name and now needs both
 workers. Its `always()` aggregate requires `scope` success and both workers
 to succeed; if the currently disabled docs-only path is ever enabled, both
 workers must instead be skipped. Failure, cancellation, or an unexpected
-skip in either worker therefore fails `bios-dev`. `guard-bios-dev` remains
-the trusted artifact publisher for `bios-dev-full` outputs, but it also
-requires `bios-dev-release-gate-blocked` success before stage/upload so a
-failed, cancelled, or unexpectedly skipped release gate cannot publish
-evidence or be bypassed by the main-push attestation chain. All six
-Required check names in `tools/test_staging_map.json` are unchanged.
+skip in either worker therefore fails `bios-dev`. `bios-dev-full` also
+depends on `bios-dev-release-gate-blocked`, so a failed, cancelled, or
+unexpectedly skipped release gate blocks the full worker and the trusted
+`guard-bios-dev` publication/attestation chain (guard-bios-dev keeps the
+existing artifact-guard-compatible `needs: bios-dev-full` + success gate).
+All six Required check names in `tools/test_staging_map.json` are unchanged.
 
 Wiring tests keep existing assertions and add structured coverage for the
-extracted job's minimal shape, exactly-once gate execution, aggregate and
-guard fail-closed result matrices, guard publication gating, and main-push
-attestation dependency on `guard-bios-dev`. No existing test was removed or
-relaxed. This split moves one 0.06-second reference command off the serial
-diagnostic path; it does not claim a material wall-time win, and no
-Geargrafx build or real-core execution is part of this change. The
-remaining long `bios-dev-full` steps and broader CI decomposition are
-non-goals.
+extracted job's minimal shape, exactly-once gate execution, aggregate
+fail-closed result matrix, dependency-chain publication/attestation
+blocking, and main-push attestation dependency on `guard-bios-dev`. No
+existing test was removed or relaxed. This split moves one 0.06-second
+reference command off the serial diagnostic path; it does not claim a
+material wall-time win, and no Geargrafx build or real-core execution is
+part of this change. The remaining long `bios-dev-full` steps and broader
+CI decomposition are non-goals.
