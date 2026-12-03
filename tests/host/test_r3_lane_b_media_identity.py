@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tools.cue_analysis import analyze
 from tools.experimental_track_selection import (
     SelectionError, media_identity, verify_media_identity, selection_from_cue)
 from tools.g5_progress_model import check_embedded_selection_vs_executed
@@ -34,10 +35,19 @@ class R3LaneBMediaIdentityTests(unittest.TestCase):
             off = 241 * 2352
             data[off] = 1  # break sync
             (root / BIN_NAME).write_bytes(data)
+            # Content validation still detects the corruption.
+            report = analyze(cue)
+            self.assertFalse(report["structurally_valid"])
+            self.assertTrue(report["findings"])
+            # Layout-only identity remains measurable for D-gate comparison.
             ident = media_identity(cue)
-            self.assertIsNotNone(ident)
+            self.assertEqual(ident["cue"], CUE_NAME)
+            self.assertEqual(len(ident["layout"]), 2)
+            # Strict selection/analyze path still rejects invalid content.
             with self.assertRaises(SelectionError):
                 selection_from_cue(cue, cue)
+            # D-gate identity comparison itself is measurable on identical content.
+            verify_media_identity(ident, cue)
 
     def test_multi_bin_and_pregap(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -66,6 +76,20 @@ class R3LaneBMediaIdentityTests(unittest.TestCase):
             root = Path(tmp)
             (root / "a.bin").write_bytes(b"\x00" * (4 * 2352))
             (root / "t.cue").write_text('FILE "a.bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:01:00\n')
+            with self.assertRaises(SelectionError):
+                media_identity(root / "t.cue")
+
+    def test_index_beyond_file_frames_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "a.bin").write_bytes(b"\x00" * (10 * 2352))
+            (root / "t.cue").write_text(
+                'FILE "a.bin" BINARY\n'
+                '  TRACK 01 MODE1/2352\n'
+                '    INDEX 01 00:00:00\n'
+                '  TRACK 02 MODE1/2352\n'
+                '    INDEX 01 00:20:00\n'  # beyond 10 frames
+            )
             with self.assertRaises(SelectionError):
                 media_identity(root / "t.cue")
 
