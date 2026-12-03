@@ -11,6 +11,7 @@ Design a minimal pure System Card BIOS (syscard3.pce) blackbox observation runne
 
 - Owner permission (2026-12-03 chat) allows local read-only `syscard3.pce` + Geargrafx execution for blackbox observation only. No ROM bytes in git/logs/issues/PRs/artifacts.
 - No reference JSR gate bypass: no ROM patching to force JSR targets, no PC/register injection into BIOS entries, no `require_allowed` bypass.
+- **No newly authored targeted reference calls**: Track A must not author synthetic guest payloads that directly or indirectly JSR/call a specific unknown-ABI BIOS slot under investigation. Natural boot/public-path observation is allowed only when the call path is an existing authorized/non-targeted path and the slot is not deliberately exercised as a reference-call target. Any newly authored direct/indirect targeted call attempt is fail-closed reject/BLOCKED unless separate gate-compliant Track B authorization exists.
 - No disassembly/decompilation, no commercial media, no proprietary disc data.
 - Case PASS does not promote `genuine_abi_verified`, reference JSR ALLOW, or `release_eligible`.
 
@@ -34,7 +35,7 @@ local syscard3.pce path (CLI arg, local-only, never committed)
       -> C++ probe (normal RunToVBlank, no instruction stepping, no guest mutation)
       -> GeargrafxCore: LoadBiosFromBuffer(syscard3, true) + LoadMedia(cue)
       -> cold frames / optional warm ResetMedia(true)
-      -> guest payload executes natural BIOS calls and writes RAM mailbox
+      -> guest payload observes natural boot/public-path behavior and writes RAM mailbox (no newly authored targeted slot JSR/call)
       -> probe reads allowlisted mailbox + CPU/MPR/PC/CD metadata only
       -> Python runner validates fail-closed schema, caps, timeout, isolation
       -> metadata-only JSONL + sanitized manifest (local raw; sanitized summary only)
@@ -44,7 +45,7 @@ local syscard3.pce path (CLI arg, local-only, never committed)
 
 ### Principles
 - Mailbox is **guest-written, runner-read-only**. Payload is untrusted; runner corroborates with external case manifest and runner metadata.
-- No JSR injection. BIOS calls occur only through normal guest execution.
+- No JSR injection. BIOS calls occur only through normal guest execution. **Targeted-call exclusion**: newly authored direct/indirect calls to specific unknown-ABI slots under investigation are prohibited in Track A; runner/payload review must reject them. Natural boot/public-path observation != deliberately targeted reference call.
 - Fixed WRAM location, versioned layout, canaries, checksum, run/cycle identity.
 
 ### Proposed layout (candidate, requires collision audit)
@@ -112,9 +113,10 @@ CPU `$2680-$26FF` in WRAM (MPR1/F8 window), 128 bytes:
 
 1. Host-only schema/validator for mailbox layout, checksum, RUN_ID, stale-record rejection.
 2. Synthetic guest payload that writes mailbox with no BIOS call (negative control).
-3. Natural-execution probe extension: frame tracer skeleton + allowlisted mailbox read + MAILBOX event.
-4. One Track A synthetic case exercising a safe BIOS path; cold/warm; metadata-only manifest.
-5. Independent review before claiming any case as observed.
+3. Negative control: payload attempts/encodes a targeted slot call pattern => runner rejects/fail-closed (no execution authorization).
+4. Natural-execution probe extension: frame tracer skeleton + allowlisted mailbox read + MAILBOX event.
+5. One Track A synthetic case exercising an already-authorized natural boot/public-path observation; cold/warm; metadata-only manifest.
+6. Independent review before claiming any case as observed.
 
 ## 10. Non-promotion statement
 
