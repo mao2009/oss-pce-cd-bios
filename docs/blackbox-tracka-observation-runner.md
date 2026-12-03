@@ -50,6 +50,8 @@ local syscard3.pce path (CLI arg, local-only, never committed)
 
 ### Proposed layout (candidate, requires collision audit)
 
+> **Coordination note (2026-12-03)**: PR #1080 implements this v1 candidate layout for host-only structural/manifest-bound validation (`tools/blackbox_mailbox.py`). Any layout change must update both #1072 design and #1080 implementation in coordinated commits before dependent payload use.
+
 CPU `$2680-$26FF` in WRAM (MPR1/F8 window), 128 bytes:
 
 | Offset | Size | Field | Writer | Runner validation |
