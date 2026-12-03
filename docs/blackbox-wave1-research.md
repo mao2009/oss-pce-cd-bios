@@ -1,10 +1,10 @@
 # Wave 1 Public Spec Research - Partial Consolidation (2026-12-03)
 
-> **Evidence boundary**: repo-evidence consolidation only. No ROM/BIOS disassembly, no commercial media, no callee execution. Public web fetch incomplete for CD/MATH lanes (scout timeouts). All genuine ABI remains UNVERIFIED. This document does not promote `genuine_abi_verified`, reference JSR gate status, or release eligibility.
+> **Evidence boundary**: repo-evidence consolidation only. No ROM/BIOS disassembly, no commercial media, no genuine BIOS ROM callee execution. DEV-implementation real-core tests cited below are project-dev evidence only (NOT_READY, not genuine BIOS ABI evidence). Public web fetch incomplete for CD/MATH lanes (scout timeouts). All genuine ABI remains UNVERIFIED. This document does not promote `genuine_abi_verified`, reference JSR gate status, or release eligibility.
 
 
 Status: **REPO-EVIDENCE CONSOLIDATED (81/81 slots)**. 6/8 lanes collected by scout reports; CD 0-15 and MATH 60-71,79,80 consolidated from repo evidence directly after scout retries timed out (public web fetch incomplete for those lanes). See "CD/MATH detail (repo-evidence addendum)" below.
-Evidence boundary: repo docs/specs + public-source citations recorded in repo; no ROM/BIOS disassembly, no commercial media, no callee execution. All genuine ABI remains UNVERIFIED.
+Evidence boundary: repo docs/specs + public-source citations recorded in repo; no ROM/BIOS disassembly, no commercial media, no genuine BIOS ROM callee execution. DEV real-core test citations (where present) are project-dev evidence only, not genuine BIOS ABI evidence. All genuine ABI remains UNVERIFIED.
 
 ## Lane results
 
@@ -67,7 +67,7 @@ See "CD/MATH detail (repo-evidence addendum)" below in this document (repo-evide
 - Most contract fields in `spec/api_contracts.json` are UNKNOWN; repo research docs add caller-source/HLE/secondary-public evidence but not callee ABI proof.
 - Name/identity ambiguity requires special evidence for $4A,$4B,$4C,$4D,$4E and possibly others.
 - DEV implementations (22 slots with impl objects; 59 null) are all `NOT_READY` in `spec/dev_implementations.json` (PROJECT_SPEC_ONLY/DEV_EXPERIMENTAL where present), not reference ABI.
-- Reference JSR gate remains BLOCKED in current ledger (`spec/reference_jsr_gate.json`; `tools/reference_jsr_gate.py` fail-closed, no ALLOWED path); natural observation path preferred.
+- Reference JSR gate remains fail-closed/BLOCKED in current ledger scope (`spec/reference_jsr_gate.json` currently tracks slot 1 as BLOCKED/release_eligible=false; `tools/reference_jsr_gate.py` fail-closed, no ALLOWED path); natural observation path preferred.
 ## CD/MATH detail (repo-evidence addendum)
 
 *Same evidence boundary as above; scout retries timed out before producing artifacts, so this section is direct repo-evidence consolidation.*
