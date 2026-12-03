@@ -9,14 +9,19 @@ READ(6) transfer, last-sector-wins) -> IPLJMP to payload -> payload records
 residue, programs real VDC CR independently of residue, calls JSR $E081 ($2B)
 through the real table entry, records post-call state -> halt.
 
-Proves:
+Proves (synthetic real-core, observable scope):
 - PUBLIC loader execution path overwrites shadow cells with sector bytes
   (staging residue observed at IPLJMP).
 - Desync false-ok is reproducible through loader staging (marker $A5 + stale
-  shadow from sector -> ok path publishes stale image, C=0).
-- Sync-normal path is distinguishable (marker $A5 + shadow==real -> correct).
-- Reject path is distinguishable (marker != $A5 -> C=1, no CR/shadow write).
-- Cold/warm identical on all security-relevant state.
+  shadow from sector -> ok path publishes stale shadow image, C=0 observed).
+- Sync-normal path is distinguishable (marker $A5 + shadow==real -> correct
+  shadow publication, C=0 observed).
+- Reject path is distinguishable (marker != $A5 -> C=1, shadow/marker unchanged
+  observed; VDC write absence is SOURCE_CONFIRMED in ex_cr_family.s, not
+  MMIO-observed here).
+- Cold/warm identical on observed security-relevant state (residue, C, shadow,
+  marker, regs, done). VDC CR MMIO readback is NOT used (Geargrafx VRAM-only
+  read buffer); shadow publication is the observable proxy.
 
 Safety: synthetic CUE only; pinned geargrafx/cc65; no ./rom access; no
 commercial bytes/titles/paths/hashes/sector contents/audio/saves/firmware.
@@ -246,28 +251,35 @@ class C2LoaderContinuityTests(unittest.TestCase):
     def test_c2_desync_false_ok_via_public_loader(self):
         """C4a: loader-staged marker $A5 + stale shadow != real -> false-ok.
 
+        SYNTHETIC_REPRODUCED (observable scope): residue, C, shadow publication,
+        marker, regs are observed. Payload CR/RCR values are parameter echoes
+        (NOT VDC readback). VDC CR write is SOURCE_CONFIRMED in ex_cr_family.s
+        (same value published to $2502 and VDC CR low); Geargrafx data-port read
+        is VRAM-only read buffer, not CR readback.
+
         The last body sector carries (shadow=0xFF, marker=$A5, 0xC6) at
-        $0302-$0304. PUBLIC loader stages it. Payload programs real CR low=0x00
-        independently, then calls $2B. $2B gates on marker ($A5) and publishes
-        shadow&$FB=$FB - a stale-derived wrong image. C=0, AR not directly
-        readable from guest; C and CR/shadow prove the false-ok.
+        $0302-$0304. PUBLIC loader stages it. Payload programs VDC CR low=0x00
+        (parameter) before calling $2B. $2B gates on marker ($A5) and publishes
+        shadow&$FB=$FB - a stale-derived image. Observed: C=0, shadow=$FB.
         """
         triple = (0xFF, 0xA5, 0xC6)
         _, _, _, rpt = self._run_case(
             "c2_false_ok_c4a", triple, real_lo=0x00, real_hi=0x0B, rcr_lo=0x55)
         # Residue at IPLJMP came from loader staging (last-sector-wins).
         self.assertEqual(rpt["residue"], triple)
-        # Payload programmed real CR independently before JSR (echo confirms).
+        # Payload parameter echoes (NOT VDC readback).
         self.assertEqual(rpt["real_lo_echo"], 0x00)
         self.assertEqual(rpt["real_hi_echo"], 0x0B)
-        # False-ok: C=0, stale image published to shadow (and VDC CR by body
-        # semantics: sta $2502; sta a:$0002 - same value). VDC CR MMIO readback
-        # is not relied on (Geargrafx read buffer is VRAM-only).
+        # Observed false-ok: C=0, stale image published to shadow.
+        # SOURCE_CONFIRMED: ex_cr_family.s publishes same value to $2502 and VDC
+        # CR low (sta $2502; sta a:$0002). VDC CR MMIO readback not used.
         self.assertEqual(rpt["post_p"] & 0x01, 0x00, "C must be 0 on false-ok")
         self.assertEqual(rpt["post_shadow"], 0xFB, "stale shadow&$FB published to $2502")
         self.assertEqual(rpt["post_marker"], 0xA5, "marker preserved")
-        # Destruction proof: real CR was 0x00, non-target bits got set from stale.
-        self.assertNotEqual(0xFB & ~0x04, 0x00)
+        # Observed published shadow differs from programmed CR parameter in
+        # non-target bits (stale-derived publication, not CR readback).
+        self.assertNotEqual(rpt["post_shadow"] & ~0x04, rpt["real_lo_echo"] & ~0x04,
+                            "observed shadow has non-target bits not explained by programmed CR param")
         # Regs preserved (A,X,Y returned as caller set; P has C=0).
         self.assertEqual(rpt["post_a"], 0x11)
         self.assertEqual(rpt["post_x"], 0x22)
@@ -286,20 +298,28 @@ class C2LoaderContinuityTests(unittest.TestCase):
         self.assertEqual(rpt["post_marker"], 0xA5)
 
     def test_c2_reject_marker_mismatch_via_public_loader(self):
-        """C2: loader-staged marker $5A (not $A5) -> reject, no write."""
+        """C2: loader-staged marker $5A (not $A5) -> reject; shadow/marker unchanged (observed).
+
+        SYNTHETIC_REPRODUCED. Shadow/marker unchanged are observed. VDC write
+        absence on reject is SOURCE_CONFIRMED in ex_cr_family.s, not MMIO-observed
+        (Geargrafx data-port read is VRAM-only read buffer).
+        """
         triple = (0x5A, 0x5A, 0x5A)
         _, _, _, rpt = self._run_case(
             "c2_reject_c2", triple, real_lo=0x00, real_hi=0x0B, rcr_lo=0x55)
         self.assertEqual(rpt["residue"], triple)
-        self.assertEqual(rpt["real_lo_echo"], 0x00)
+        self.assertEqual(rpt["real_lo_echo"], 0x00)  # payload param echo, not VDC readback
         self.assertEqual(rpt["post_p"] & 0x01, 0x01, "C must be 1 on reject")
-        # No shadow write, no marker write. CR is not MMIO-readable in Geargrafx;
-        # reject path does no VDC write (pinned in ex_cr_family.s).
+        # Observed: no shadow write, no marker write.
         self.assertEqual(rpt["post_shadow"], 0x5A, "reject must not write shadow")
         self.assertEqual(rpt["post_marker"], 0x5A, "reject must not write marker")
 
     def test_c2_distinguishes_sync_vs_false_ok(self):
-        """Same marker $A5 + C=0, different CR outcome: sync vs false-ok."""
+        """Same marker $A5 + C=0, different shadow publication: sync vs false-ok.
+
+        SYNTHETIC_REPRODUCED. Shadow publication is the observable proxy;
+        VDC CR MMIO readback is not used (Geargrafx VRAM-only read buffer).
+        """
         _, _, _, sync = self._run_case(
             "c2_dist_sync", (0x04, 0xA5, 0x00), real_lo=0x04)
         _, _, _, false_ok = self._run_case(
@@ -309,8 +329,8 @@ class C2LoaderContinuityTests(unittest.TestCase):
         self.assertEqual(false_ok["post_p"] & 0x01, 0)
         self.assertEqual(sync["post_marker"], 0xA5)
         self.assertEqual(false_ok["post_marker"], 0xA5)
-        # But shadow outcomes differ: sync correct, false-ok stale-derived.
-        # $2B ok path publishes same value to $2502 and VDC CR (ex_cr_family.s).
+        # Observed shadow publication differs: sync correct, false-ok stale-derived.
+        # SOURCE_CONFIRMED: $2B publishes same value to $2502 and VDC CR low.
         self.assertEqual(sync["post_shadow"], 0x00)
         self.assertEqual(false_ok["post_shadow"], 0xFB)
         self.assertNotEqual(sync["post_shadow"], false_ok["post_shadow"])

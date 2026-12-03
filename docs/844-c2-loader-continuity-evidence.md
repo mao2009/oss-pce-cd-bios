@@ -16,10 +16,11 @@ test-only harness and evidence record. It is **not** a production mitigation.
 ## Harness
 
 - Payload (TEST-ONLY): `tests/integration/ipl_payload_844_c2.s`
-  - Records IPLJMP residue at `$2502-$2504`.
-  - Programs real VDC CR/RCR independently of residue.
+  - Records IPLJMP residue at `$2502-$2504` (observed).
+  - Programs VDC CR/RCR from payload parameters (echoed in C2RPT; NOT VDC readback).
   - Calls `$2B` via real table entry `JSR $E081`.
-  - Records post-call A/P/X/Y/SP, shadow, marker, and done marker.
+  - Records post-call A/P/X/Y/SP, shadow, marker, done (observed). VDC data-port
+    reads are recorded but NOT treated as CR readback (Geargrafx VRAM-only read buffer).
   - Preserves standard PRES layout for `geargrafx_ipl_loader.judge()`.
 - Integration test (real-core): `tests/integration/test_844_c2_loader_continuity.py`
   - Builds G5 2base PUBLIC ROM with `cd_2b=experimental`.
@@ -35,12 +36,18 @@ test-only harness and evidence record. It is **not** a production mitigation.
 - Command: `TOOLS_DIR=/home/loach/.cache/oss-pce-cd-bios-tools python3 -m unittest tests.integration.test_844_c2_loader_continuity -v`
 - Result: 4 tests, OK (16.4s, local run 2026-12-03)
 
-| Case | Loader-staged triple | Real CR (independent) | Result | Class |
+| Case | Loader-staged triple | VDC CR param (echo, not readback) | Observed result | Class |
 |---|---:|---:|---|---|
 | C4a desync false-ok | `(FF,A5,C6)` | lo=00 hi=0B | C=0, shadow=FB, marker=A5, A/X/Y preserved; cold==warm | SYNTHETIC_REPRODUCED |
 | C3 sync normal | `(04,A5,C6)` | lo=04 hi=0B | C=0, shadow=00, marker=A5; cold==warm | SYNTHETIC_REPRODUCED |
 | C2 reject marker mismatch | `(5A,5A,5A)` | lo=00 hi=0B | C=1, shadow=5A, marker=5A unchanged; cold==warm | SYNTHETIC_REPRODUCED |
 | Sync vs false-ok discrimination | both $A5, C=0 | 04 vs 00 | shadow 00 vs FB | SYNTHETIC_REPRODUCED |
+
+Evidence classification: **SYNTHETIC_REPRODUCED** = observed on synthetic real-core
+(residue, C, shadow, marker, regs, cold/warm). **SOURCE_CONFIRMED** = derived from
+`src/ex_cr_family.s` body semantics (same-value publish to `$2502` and VDC CR low;
+reject path no VDC write), not MMIO-observed in this harness. VDC data-port reads
+are not CR readback on Geargrafx (VRAM-only read buffer).
 
 ## Limits
 
