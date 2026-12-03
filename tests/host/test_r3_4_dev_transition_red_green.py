@@ -299,5 +299,83 @@ class R34DevTransitionRedGreenTests(unittest.TestCase):
             tc.test_dev_rows_are_not_ready_without_owner_approval()
 
 
+    def test_buram_actual_assertion_allows_hypothesis(self):
+        # R2-2: exercise changed assertion in buram_zero.
+        contracts = json.loads((ROOT / "spec" / "api_contracts.json").read_text())
+        for api in contracts["apis"]:
+            if api["slot"] in buram_zero.SCOPED_IDS:
+                for f in ("arguments", "returns", "clobbered", "preserved",
+                          "stack", "mpr", "ram", "flags", "irq", "errors", "synchronization"):
+                    api["contract"][f]["status"] = "HYPOTHESIS"
+        tc = buram_zero.NoVerifiedPromotionTest("test_scoped_contract_fields_stay_unknown")
+        with unittest.mock.patch.object(buram_zero, "_load_json",
+                                         side_effect=lambda p: contracts if p == buram_zero.CONTRACTS_PATH else json.loads(Path(p).read_text())):
+            tc.test_scoped_contract_fields_stay_unknown()
+
+    def test_buram_actual_assertion_rejects_verified(self):
+        contracts = json.loads((ROOT / "spec" / "api_contracts.json").read_text())
+        target = next(a for a in contracts["apis"] if a["slot"] in buram_zero.SCOPED_IDS)
+        target["contract"]["returns"]["status"] = "VERIFIED"
+        tc = buram_zero.NoVerifiedPromotionTest("test_scoped_contract_fields_stay_unknown")
+        with unittest.mock.patch.object(buram_zero, "_load_json",
+                                         side_effect=lambda p: contracts if p == buram_zero.CONTRACTS_PATH else json.loads(Path(p).read_text())):
+            with self.assertRaises(AssertionError):
+                tc.test_scoped_contract_fields_stay_unknown()
+
+    def test_ext_zero_actual_assertion_allows_dev_callable_nonfrozen(self):
+        # R2-2: exercise changed assertion in ext_zero.
+        contracts_map = ext_zero.load_contract_map()
+        dev_map, ledger = ext_zero.load_dev_map()
+        forged_dev = copy.deepcopy(dev_map)
+        forged_ledger = copy.deepcopy(ledger)
+        # pick a non-frozen target slot that exists in TARGETS
+        target = next(s for s in ext_zero.TARGETS if s != ext_zero.FROZEN_SLOT)
+        forged_dev[target]["state"] = "DEV_CALLABLE"
+        forged_dev[target]["abi_contract"] = dict(forged_dev[target].get("abi_contract") or {}, status="PROJECT_SPEC_ONLY")
+        forged_dev[target]["approval"] = {"approved_by": "owner", "review_ref": "PR"}
+        forged_dev[target]["host_evidence"] = ["docs/api-inventory.md"]
+        forged_dev[target]["real_core_evidence"] = ["docs/api-inventory.md"]
+        tc = ext_zero.VerifiedPromotionForbiddenTests("test_committed_ledgers_hold_no_verified_or_callable_row")
+        with unittest.mock.patch.object(ext_zero, "load_contract_map", return_value=contracts_map), \
+             unittest.mock.patch.object(ext_zero, "load_dev_map", return_value=(forged_dev, forged_ledger)):
+            tc.test_committed_ledgers_hold_no_verified_or_callable_row()
+
+    def test_ext_zero_actual_assertion_rejects_frozen_dev_callable(self):
+        contracts_map = ext_zero.load_contract_map()
+        dev_map, ledger = ext_zero.load_dev_map()
+        forged_dev = copy.deepcopy(dev_map)
+        forged_ledger = copy.deepcopy(ledger)
+        forged_dev[ext_zero.FROZEN_SLOT]["state"] = "DEV_CALLABLE"
+        tc = ext_zero.VerifiedPromotionForbiddenTests("test_committed_ledgers_hold_no_verified_or_callable_row")
+        with unittest.mock.patch.object(ext_zero, "load_contract_map", return_value=contracts_map), \
+             unittest.mock.patch.object(ext_zero, "load_dev_map", return_value=(forged_dev, forged_ledger)):
+            with self.assertRaises(AssertionError):
+                tc.test_committed_ledgers_hold_no_verified_or_callable_row()
+
+    def test_math_oracle_actual_assertion_allows_callable_with_evidence(self):
+        # R2-2: exercise changed _assert_dev_slot_blocked allow_callable path.
+        ledger = dev.load_ledger(DEV_LEDGER_PATH)
+        forged = copy.deepcopy(ledger)
+        target = next(e for e in forged["slots"] if e.get("id") in math_oracle.MathAbiBlockedLedgerTests.DEV_MUL_IDS)
+        target["state"] = "DEV_CALLABLE"
+        target["approval"] = {"approved_by": "owner", "review_ref": "PR"}
+        target["host_evidence"] = ["docs/api-inventory.md"]
+        target["real_core_evidence"] = ["docs/api-inventory.md"]
+        tc = math_oracle.MathAbiBlockedLedgerTests("test_mul_register_abi_is_blocked")
+        tc._assert_dev_slot_blocked(forged, target["id"], {"PROJECT_SPEC_ONLY"}, allow_callable=True)
+
+    def test_math_oracle_actual_assertion_rejects_callable_without_approval(self):
+        ledger = dev.load_ledger(DEV_LEDGER_PATH)
+        forged = copy.deepcopy(ledger)
+        target = next(e for e in forged["slots"] if e.get("id") in math_oracle.MathAbiBlockedLedgerTests.DEV_MUL_IDS)
+        target["state"] = "DEV_CALLABLE"
+        target["approval"] = {"approved_by": None, "review_ref": None}
+        target["host_evidence"] = ["docs/api-inventory.md"]
+        target["real_core_evidence"] = ["docs/api-inventory.md"]
+        tc = math_oracle.MathAbiBlockedLedgerTests("test_mul_register_abi_is_blocked")
+        with self.assertRaises(AssertionError):
+            tc._assert_dev_slot_blocked(forged, target["id"], {"PROJECT_SPEC_ONLY"}, allow_callable=True)
+
+
 if __name__ == "__main__":
     unittest.main()
