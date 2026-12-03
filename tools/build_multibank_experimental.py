@@ -56,6 +56,12 @@ _BANK_CFG_KEY_RE = re.compile(r'^src/bank(\d+)\.cfg$')
 _BANK_BODY_KEY_RE = re.compile(r'^src/bank(\d+)/slot_[0-9A-Fa-f]{2}_bank\d+\.s$')
 _DISPATCHER_KEY_RE = re.compile(r'^src/trampoline/multibank_dispatcher(?:_[0-9A-Fa-f]{2})?\.s$')
 
+# R1-01: per-slot explicit MPR operation allow contract. Default DENY.
+# Value: frozenset of allowed MPR bitmasks (immediate to TAM/TMA).
+_BODY_MPR_ALLOW = {
+    0x34: frozenset({0x01}),  # EX_DMAMOD: MPR0 window only (VDC I/O)
+}
+
 
 def _slot_dispatcher_src(slot: int) -> Path:
     """Dispatcher source for a map slot. Legacy $3F keeps its original filename."""
@@ -84,13 +90,45 @@ def _is_hex64(value) -> bool:
     return True
 
 
-def multibank_inputs(overrides_dict: dict, includes: frozenset = frozenset()):
-    """Tracked source files for the multibank profile: overrides + bank1/dispatcher inputs.
+def map_required_multibank_input_keys(map_dict: dict) -> tuple:
+    """R1-07: required multibank provenance keys derived from map (fail-closed).
 
-    Returns {manifest_key: Path}. Covers the F-3 gap: bank1 body, bank1 cfg,
-    dispatcher, bank0 cfg, the slot->bank map, plus every --create-dep include
-    (as `include:...` keys, mirroring source_provenance). Callers hash the
-    returned paths; verification re-hashes them fail-closed.
+    Every bank cfg, dispatcher, and body declared in the map is required.
+    """
+    if not isinstance(map_dict, dict):
+        return tuple(REQUIRED_MULTIBANK_INPUTS)
+    keys = set(REQUIRED_MULTIBANK_INPUTS)
+    keys.add('src/bank0.cfg')
+    keys.add('src/trampoline/far_call.inc')
+    keys.add('spec/multibank_map.json')
+    slots = map_dict.get('slots', {}) if isinstance(map_dict.get('slots'), dict) else {}
+    banks = map_dict.get('banks', {}) if isinstance(map_dict.get('banks'), dict) else {}
+    for bkey in banks.keys():
+        try:
+            b = int(bkey)
+        except Exception:
+            continue
+        if b == 0:
+            continue
+        keys.add(f'src/bank{b}.cfg')
+    for sk, spec in slots.items():
+        try:
+            slot = int(sk, 16) if isinstance(sk, str) else int(sk)
+            bank = int(spec.get('bank'))
+        except Exception:
+            continue
+        keys.add(f'src/trampoline/{_slot_dispatcher_src(slot).name}')
+        keys.add(f'src/bank{bank}/slot_{slot:02X}_bank{bank}.s')
+    return tuple(sorted(keys))
+
+
+def multibank_inputs(overrides_dict: dict, includes: frozenset = frozenset()):
+    """Tracked source files for the multibank profile: overrides + map-derived inputs.
+
+    Returns {manifest_key: Path}. Covers the F-3 gap: map-declared bank
+    bodies/cfgs/dispatchers, bank0 cfg, the slot->bank map, plus every
+    --create-dep include (as `include:...` keys, mirroring source_provenance).
+    Callers hash the returned paths; verification re-hashes them fail-closed.
 
     Fail-closed input scope (T3): every include must resolve inside ROOT.
     Absolute host paths, `..` traversal, and out-of-scope files are refused
@@ -430,6 +468,20 @@ def verify_multibank_manifest(manifest: dict, deadline=None) -> dict:
     except ValueError as e:
         raise ValueError(f'multibank map is not valid JSON: {e}')
     verify_multibank_map(map_dict)
+    # R1-07: map-derived required inputs must be present in provenance.
+    for key in map_required_multibank_input_keys(map_dict):
+        if key not in recorded:
+            raise ValueError(f'multibank provenance missing required input {key}')
+    # R1-07: every map-declared bank must have a per-bank sha256.
+    map_banks = map_dict.get('banks', {})
+    for bkey in sorted(map_banks.keys(), key=lambda x: int(x)):
+        try:
+            b = int(bkey)
+        except Exception:
+            continue
+        bank_field = f'bank{b}_sha256'
+        if not _is_hex64(manifest.get(bank_field)):
+            raise ValueError(f'multibank manifest {bank_field} is missing or not 64-hex')
     overridden = manifest.get('overridden_slots')
     if not isinstance(overridden, list) or not all(isinstance(s, int) for s in overridden):
         raise ValueError('multibank manifest overridden_slots is missing or malformed')
@@ -1106,6 +1158,7 @@ def _verify_body_slot(bank_bytes: bytes, bank_dbg: dict, slot: int, bank: int,
         raise ValueError(f'slot ${slot:02X} body_start ${body_start:04X} is not '
                          'a linked instruction boundary (mismatched body)')
     bank0_starts = _instruction_starts(bank0_dbg)
+    mpr_ops = []  # (address, mnemonic, imm)
     for address, size in spans:
         if not (img_base <= address < img_base + BANK_BYTES):
             raise ValueError(f'slot ${slot:02X} body ${address:04X} outside '
@@ -1120,10 +1173,17 @@ def _verify_body_slot(bank_bytes: bytes, bank_dbg: dict, slot: int, bank: int,
                              f'{mnemonic} (T=1 out of contract)')
         if mnemonic in ('tam', 'tma'):
             imm = raw[1] if len(raw) > 1 else 0
+            allowed_masks = _BODY_MPR_ALLOW.get(slot, frozenset())
+            if not allowed_masks:
+                raise ValueError(f'slot ${slot:02X} body ${address:04X}: MPR op '
+                                 f'{mnemonic.upper()} #${imm:02X} not allowed for this slot')
+            if imm not in allowed_masks:
+                raise ValueError(f'slot ${slot:02X} body ${address:04X}: MPR op '
+                                 f'{mnemonic.upper()} #${imm:02X} mask not in slot allow contract')
             if imm & 0xC0:
-                raise ValueError(f'slot ${slot:02X} body ${address:04X}: MPR switch '
-                                 f'{mnemonic.upper()} #${imm:02X} touches MPR6/MPR7 '
-                                 '(only the dispatcher switches MPR6; MPR7 is bank0)')
+                raise ValueError(f'slot ${slot:02X} body ${address:04X}: MPR op '
+                                 f'{mnemonic.upper()} #${imm:02X} touches MPR6/MPR7')
+            mpr_ops.append((address, mnemonic, imm))
         if mnemonic in ('jmp', 'jsr') and operand.startswith('('):
             raise ValueError(f'slot ${slot:02X} body ${address:04X} '
                              f'unresolved indirect {mnemonic.upper()} (unjustified)')
@@ -1155,6 +1215,55 @@ def _verify_body_slot(bank_bytes: bytes, bank_dbg: dict, slot: int, bank: int,
             continue
         raise ValueError(f'slot ${slot:02X} body ${address:04X} {mnemonic.upper()} '
                          f'${target:04X} outside bank windows (bad cross-bank call)')
+
+    # R1-01: for slots with MPR ops, verify save/switch/restore and no bypass.
+    if mpr_ops:
+        _verify_body_mpr_window(bank_bytes, spans, slot, img_base, mpr_ops, deadline=deadline)
+
+
+def _verify_body_mpr_window(bank_bytes, spans, slot: int, img_base: int, mpr_ops, deadline=None):
+    """R1-01: verify MPR0 save/switch/restore window for allowed slots.
+
+    Ensures: TMA(save) before first TAM(switch); TAM(restore) exists; no RTS/JMP/branch
+    escapes the switch->restore window; no multi-bit/forbidden masks (already checked).
+    """
+    # Collect decoded instructions in order for window analysis.
+    insns = []
+    for address, size in spans:
+        raw = bytes(bank_bytes[address - img_base:address - img_base + size])
+        length, mnemonic, operand = decode(raw, address, deadline=deadline)
+        insns.append((address, size, raw, mnemonic))
+    # For slot 34 (MPR0 only): expect TMA #$01 (save) before first TAM #$01 (switch).
+    tma_addrs = [a for a, m, imm in mpr_ops if m == 'tma']
+    tam_addrs = [a for a, m, imm in mpr_ops if m == 'tam']
+    if not tam_addrs:
+        return  # read-only MPR op, unusual but no window to verify
+    if not tma_addrs or min(tma_addrs) > min(tam_addrs):
+        raise ValueError(f'slot ${slot:02X} body: TAM before TMA save (MPR0 save/restore violated)')
+    switch_addr = min(tam_addrs)
+    restore_addr = max(tam_addrs)
+    if switch_addr == restore_addr:
+        raise ValueError(f'slot ${slot:02X} body ${switch_addr:04X}: MPR0 switched but never restored')
+    # Within [switch_addr, restore_addr] (inclusive of restore insn), forbid RTS and
+    # any control transfer whose target is outside the body or that bypasses restore.
+    for address, size, raw, mnemonic in insns:
+        if address < switch_addr or address > restore_addr:
+            continue
+        if address == restore_addr:
+            continue  # the restore TAM itself
+        if mnemonic == 'rts':
+            raise ValueError(f'slot ${slot:02X} body ${address:04X}: RTS inside MPR0 window before restore')
+        # Check branches/jumps
+        target = None
+        if mnemonic in ('jmp', 'jsr'):
+            target = raw[1] | (raw[2] << 8)
+        elif mnemonic in REL2 or mnemonic.startswith(('bbr', 'bbs')):
+            target = address + size + (raw[-1] - 256 if raw[-1] & 0x80 else raw[-1])
+        if target is not None:
+            # Target must stay within [switch_addr, restore_addr]
+            if not (switch_addr <= target <= restore_addr):
+                raise ValueError(f'slot ${slot:02X} body ${address:04X}: {mnemonic.upper()} '
+                                 f'${target:04X} escapes MPR0 window before restore')
 
 
 def _run_ld65_for_bank(args: list, bank: int, deadline=None) -> None:
@@ -1318,14 +1427,40 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None):
             ov[num] = p
     overridden_set = set(ov) | set(map_slots)
 
-    # Normalize variant_sources to per-slot form.
+    # Normalize variant_sources to per-slot form (R1-05 fail-closed).
     per_slot_variants = {}
     if variant_sources:
         if 'slots' in variant_sources:
-            for k, v in variant_sources['slots'].items():
-                s = int(k, 16) if isinstance(k, str) else int(k)
+            slots_val = variant_sources['slots']
+            if not isinstance(slots_val, dict):
+                raise ValueError('variant_sources.slots must be an object')
+            for k, v in slots_val.items():
+                if isinstance(k, str):
+                    try:
+                        s = int(k, 16)
+                    except ValueError as e:
+                        raise ValueError(f'variant_sources slot key {k!r} is not valid hex') from e
+                elif isinstance(k, int) and not isinstance(k, bool):
+                    s = k
+                else:
+                    raise ValueError(f'variant_sources slot key {k!r} has unexpected type')
+                if not (0 <= s <= 0xFF):
+                    raise ValueError(f'variant_sources slot ${s:X} out of range')
+                if s not in map_slots:
+                    raise ValueError(f'variant_sources references undefined slot ${s:02X}')
+                if not isinstance(v, dict):
+                    raise ValueError(f'variant_sources for slot ${s:02X} must be an object')
+                bad_keys = set(v) - {'dispatcher', 'body'}
+                if bad_keys:
+                    raise ValueError(f'variant_sources for slot ${s:02X} has unexpected keys: {sorted(bad_keys)}')
+                for vk in ('dispatcher', 'body'):
+                    if vk in v and not isinstance(v[vk], str):
+                        raise ValueError(f'variant_sources slot ${s:02X} {vk} must be a string')
                 per_slot_variants[s] = v
         else:
+            for vk in ('dispatcher', 'body'):
+                if vk in variant_sources and not isinstance(variant_sources[vk], str):
+                    raise ValueError(f'variant_sources {vk} must be a string')
             per_slot_variants[SLOT_POC] = variant_sources
 
     variant_hashes = None

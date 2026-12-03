@@ -2,9 +2,10 @@
 ; Wires the map: slot $34 -> bank 2 (MPR6), body at $C000.
 ; Body: src/bank2/slot_34_bank2.s
 ; ABI remains UNVERIFIED and this ROM stays DEV ONLY (release_eligible: false).
-; Provenance: design-intent from pceas-extracted System Card 3 disassembly
-; crosswalk (issue #62); no System Card 3 ROM bytes copied. S>=0x0C dispatcher
-; entry precondition.
+; Provenance: project-own algorithm lineage from PR #1011 (Issue #62);
+; no reference BIOS/System Card ROM bytes copied. S>=0x0C dispatcher
+; entry precondition (body S>=6 + dispatcher 6); below precondition is
+; out of contract and behavior is undefined (caller responsibility).
 .setcpu "huc6280"
 .segment "OVERRIDES"
 .export api_slot_34
