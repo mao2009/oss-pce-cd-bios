@@ -83,8 +83,6 @@ def dag_problems(workflow_text):
     if prov is None:
         return ["provenance prerequisite job is missing"]
     header = prov.group(1)
-    if "needs: scope" not in header:
-        problems.append("provenance job must need exactly scope")
     for perm in ("contents: read", "issues: read", "pull-requests: read"):
         if perm not in header:
             problems.append(f"provenance job is missing permission {perm}")
@@ -98,9 +96,61 @@ def dag_problems(workflow_text):
                    "run-shard", "run-direct", "run-static", "run-host"):
         if banned in prov_block:
             problems.append(f"provenance job must not run worker work ({banned})")
+    try:
+        workflow = yaml.safe_load(text)
+    except Exception as error:  # mutation tests may pass malformed YAML
+        return [f"workflow YAML is invalid: {error}"]
+    jobs = workflow.get("jobs") if isinstance(workflow, dict) else None
+    if not isinstance(jobs, dict):
+        return ["workflow jobs mapping is missing"]
+    prov_job = jobs.get("provenance")
+    if not isinstance(prov_job, dict):
+        problems.append("provenance job is missing")
+    else:
+        raw_needs = prov_job.get("needs")
+        if raw_needs is None:
+            needs = []
+        elif isinstance(raw_needs, str):
+            needs = [raw_needs]
+        elif isinstance(raw_needs, list):
+            needs = raw_needs
+        else:
+            problems.append("provenance job must need exactly scope")
+            needs = None
+        if needs is not None:
+            if not all(isinstance(n, str) for n in needs):
+                problems.append("provenance job must need exactly scope")
+            elif needs != ["scope"]:
+                problems.append("provenance job must need exactly scope")
     for job in WORKER_JOBS:
-        if f"  {job}:\n    needs: [scope, provenance]\n" not in text:
-            problems.append(f"worker {job} must need [scope, provenance]")
+        job_def = jobs.get(job)
+        if not isinstance(job_def, dict):
+            problems.append(f"worker {job} is missing")
+            continue
+        raw_needs = job_def.get("needs")
+        if raw_needs is None:
+            needs = []
+        elif isinstance(raw_needs, str):
+            needs = [raw_needs]
+        elif isinstance(raw_needs, list):
+            needs = raw_needs
+        else:
+            problems.append(f"worker {job} has invalid needs")
+            continue
+        if not all(isinstance(n, str) for n in needs):
+            problems.append(f"worker {job} has invalid needs")
+            continue
+        if needs != ["provenance"]:
+            if "provenance" not in needs:
+                problems.append(f"worker {job} must need provenance")
+            if "scope" in needs:
+                problems.append(
+                    f"worker {job} must not need scope directly "
+                    "(provenance already gates scope)")
+            extra = [n for n in needs if n not in {"provenance", "scope"}]
+            if extra or (needs.count("provenance") != 1 and "provenance" in needs):
+                problems.append(
+                    f"worker {job} must depend only on provenance")
     if "provenance, host-tests" not in text:
         problems.append("verify-full must need provenance")
     if 'test "${{ needs.provenance.result }}" = "success"' not in text:
@@ -513,15 +563,15 @@ class ProvenanceDagTests(unittest.TestCase):
 
     def test_worker_missing_provenance_red(self):
         text = self._text().replace(
-            "  static-release:\n    needs: [scope, provenance]\n",
+            "  static-release:\n    needs: provenance\n",
             "  static-release:\n    needs: scope\n", 1)
         problems = dag_problems(text)
         self.assertTrue(any("static-release" in p and "provenance" in p
                             for p in problems), problems)
 
     def test_some_workers_bypass_red(self):
-        text = self._text().replace("needs: [scope, provenance]",
-                                      "needs: scope")
+        text = self._text().replace("\n    needs: provenance\n",
+                                      "\n    needs: scope\n")
         problems = dag_problems(text)
         self.assertEqual(len(WORKER_JOBS),
                          sum(1 for p in problems if "must need" in p), problems)
@@ -551,6 +601,120 @@ class ProvenanceDagTests(unittest.TestCase):
                         count=1)
         self.assertIn("provenance prerequisite job is missing",
                       dag_problems(text))
+
+    def test_provenance_needs_exact_scope_scalar_green(self):
+        text = self._text()  # baseline: scalar needs: scope
+        self.assertEqual([], dag_problems(text))
+
+    def test_provenance_needs_exact_scope_list_green(self):
+        text = self._text().replace(
+            "\n    needs: scope\n",
+            "\n    needs: [scope]\n", 1)
+        self.assertEqual([], dag_problems(text))
+
+    def test_provenance_needs_scope_shadow_red(self):
+        text = self._text().replace(
+            "\n    needs: scope\n",
+            "\n    needs: scope-shadow\n", 1)
+        self.assertIn("provenance job must need exactly scope",
+                      dag_problems(text))
+
+    def test_provenance_needs_unrelated_with_scope_comment_red(self):
+        text = self._text().replace(
+            "\n    needs: scope\n",
+            "\n    needs: unrelated  # scope\n", 1)
+        self.assertIn("provenance job must need exactly scope",
+                      dag_problems(text))
+
+    def test_provenance_needs_scope_shadow_list_red(self):
+        text = self._text().replace(
+            "\n    needs: scope\n",
+            "\n    needs: [scope-shadow]\n", 1)
+        self.assertIn("provenance job must need exactly scope",
+                      dag_problems(text))
+
+    def test_provenance_needs_missing_red(self):
+        text = self._text().replace(
+            "\n    needs: scope\n",
+            "\n", 1)
+        self.assertIn("provenance job must need exactly scope",
+                      dag_problems(text))
+
+    def test_provenance_needs_invalid_type_red(self):
+        text = self._text().replace(
+            "\n    needs: scope\n",
+            "\n    needs: {bad: scope}\n", 1)
+        self.assertIn("provenance job must need exactly scope",
+                      dag_problems(text))
+
+    def test_provenance_needs_extra_dependency_red(self):
+        text = self._text().replace(
+            "\n    needs: scope\n",
+            "\n    needs: [scope, planner]\n", 1)
+        self.assertIn("provenance job must need exactly scope",
+                      dag_problems(text))
+
+    def test_worker_missing_entirely_red(self):
+        text = self._text().replace(
+            "  static-release:\n    needs: provenance\n",
+            "  static-release-renamed:\n    needs: provenance\n", 1)
+        problems = dag_problems(text)
+        self.assertTrue(any("static-release" in p and "missing" in p
+                            for p in problems), problems)
+
+    def test_worker_needs_provenance_lookalike_red(self):
+        text = self._text().replace(
+            "  static-release:\n    needs: provenance\n",
+            "  static-release:\n    needs: provenance-shadow\n", 1)
+        problems = dag_problems(text)
+        self.assertTrue(any("static-release" in p and "provenance" in p
+                            for p in problems), problems)
+        self.assertTrue(any("must depend only on provenance" in p
+                            for p in problems), problems)
+
+    def test_worker_needs_unrelated_with_provenance_comment_red(self):
+        # YAML strips comments; the dependency ID must be exact, not hidden in text.
+        text = self._text().replace(
+            "  static-release:\n    needs: provenance\n",
+            "  static-release:\n    needs: unrelated  # provenance\n", 1)
+        problems = dag_problems(text)
+        self.assertTrue(any("static-release" in p and "provenance" in p
+                            for p in problems), problems)
+
+    def test_worker_needs_list_with_lookalike_red(self):
+        text = self._text().replace(
+            "  static-release:\n    needs: provenance\n",
+            "  static-release:\n    needs: [provenance-shadow]\n", 1)
+        problems = dag_problems(text)
+        self.assertTrue(any("static-release" in p
+                            for p in problems), problems)
+
+    def test_provenance_failure_rejects_workers_and_verify_full(self):
+        # Workers must depend on provenance so a provenance failure/cancel/skip
+        # prevents them from running; verify-full must also require success.
+        text = self._text()
+        self.assertEqual([], dag_problems(text))
+        # Removing the provenance dependency from a worker is RED.
+        bypass = text.replace(
+            "  static-release:\n    needs: provenance\n",
+            "  static-release:\n    needs: scope\n", 1)
+        self.assertTrue(dag_problems(bypass))
+        # Making verify-full accept non-success provenance is RED.
+        weak = text.replace(
+            'test "${{ needs.provenance.result }}" = "success"',
+            'test "${{ needs.provenance.result }}" != "failure"', 1)
+        self.assertIn("verify-full must require provenance success "
+                      "(not skip/cancel)", dag_problems(weak))
+
+    def test_verify_full_rejects_failure_cancelled_skipped(self):
+        base = self._text()
+        for bad in ("failure", "cancelled", "skipped"):
+            text = base.replace(
+                'test "${{ needs.provenance.result }}" = "success"',
+                f'test "${{{{ needs.provenance.result }}}}" = "{bad}"', 1)
+            problems = dag_problems(text)
+            self.assertTrue(any("provenance success" in p for p in problems),
+                            (bad, problems))
 
     def test_verify_full_builds_before_gates_red(self):
         # The gate evaluation must precede setup/build in verify-full, so a

@@ -244,3 +244,40 @@ reference command off the serial diagnostic path; it does not claim a
 material wall-time win, and no Geargrafx build or real-core execution is
 part of this change. The remaining long `bios-dev-full` steps and broader
 CI decomposition are non-goals.
+
+## Part 5: Required CI scope/provenance DAG cleanup (Issue #1034 PR A)
+
+This slice is contract-preserving and makes no wall-time claim.
+
+* **Redundant worker `needs: scope` edges removed in `ci.yml`.** All seven
+  worker jobs (`host-tests`, `integration-direct`, `real-core-shard-0..3`,
+  `static-release`) now declare `needs: provenance` only. `provenance`
+  still declares `needs: scope`, so the scope gate remains transitively
+  required before any worker executes. `planner` keeps
+  `needs: [scope, provenance]` because it is advisory and not a worker
+  gate; `verify-full`, `verify`, and `guard-verify` keep their existing
+  needs and explicit result checks.
+* **DAG contract tests updated.** `tests/host/test_host_isolation.py`
+  `dag_problems` now asserts workers need `provenance` and do not carry a
+  redundant direct `scope` edge, while preserving the provenance-before-
+  workers, no-worker-work-in-provenance, and verify-full gate ordering
+  contracts. Negative mutation tests were updated to the new form.
+* **Measurement base retained.** `tools/ci_perf_report.py` remains the
+  non-gating measurement/report path for shard evidence; it reports
+  MISSING/INVALID rows as measurement gaps and never REDs a Required
+  check. Per-test/per-unit durations continue to feed the slowest-units
+  pool. Rebalancing decisions require measured evidence, not count ratios.
+* **#1038 reserved paths.** This PR does not touch
+  `.github/workflows/staging-dev.yml`, `tools/ci_staging_execute.py`,
+  `tools/ci_staging_realcore.py`, or
+  `tests/host/test_ci_staging_realcore_1038.py`; those remain owned by the
+  #1038 staging-real-core lane.
+
+### Required/contract invariants unchanged
+
+Required check names/count unchanged (`verify`, `guard-verify`,
+`bios-dev`, `guard-bios-dev`, `guard-core-harness`,
+`guard-bcdbin-core`). No worker removed, no test body changed, no
+product/ROM/cache/action-pin behavior changed, no docs-only fast path
+enabled. `verify-full` still gates on every worker result before
+setup/build, and the aggregate/smoke/handoff contracts are untouched.
