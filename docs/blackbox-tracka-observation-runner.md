@@ -1,0 +1,119 @@
+# Pure-BIOS Track A Observation Runner Design (#1068)
+
+> **Status**: DRAFT design proposal. No runner implementation/promotion by this document.
+> **Evidence boundary**: Read-only repo inspection and design synthesis. No ROM/BIOS disassembly, no commercial media, no callee execution. No ROM/BIOS bytes. Geargrafx observations are not proof of physical hardware behavior.
+
+## 1. Goal
+
+Design a minimal pure System Card BIOS (syscard3.pce) blackbox observation runner on pinned Geargrafx, using synthetic fixtures and **natural execution only** (Track A). The runner captures external/metadata-only observations to support hypothesis refinement, not ABI verification.
+
+## 2. Safety constraints
+
+- Owner permission (2026-12-03 chat) allows local read-only `syscard3.pce` + Geargrafx execution for blackbox observation only. No ROM bytes in git/logs/issues/PRs/artifacts.
+- No reference JSR gate bypass: no ROM patching to force JSR targets, no PC/register injection into BIOS entries, no `require_allowed` bypass.
+- No disassembly/decompilation, no commercial media, no proprietary disc data.
+- Case PASS does not promote `genuine_abi_verified`, reference JSR ALLOW, or `release_eligible`.
+
+## 3. Existing reusable components
+
+| Component | Reuse | Evidence |
+|---|---|---|
+| `tools/make_cd_image.py` | Deterministic synthetic CUE/BIN/track02 audio, SHA-256 manifest | `tools/make_cd_image.py` |
+| `tests/integration/geargrafx_api.py` | `compile_probe`, `run_probe`, observation parsing/validation patterns | `tests/integration/geargrafx_api.py` |
+| `tests/integration/geargrafx_frame_tracer.*` | Normal `RunToVBlank` execution, metadata-only RAM deltas, ring/cap/event schema, warm reset via `ResetMedia(true)` | `geargrafx_frame_tracer.cpp/py` |
+| `tests/integration/geargrafx_harness.py` | Private job dir, timeout/output caps, process-tree kill, staged disc, hash-only attestation | `geargrafx_harness.py` |
+| `tests/integration/geargrafx_cdread_probe.cpp` | RAM result/buffer dump pattern, confirmed halt, no guest mutation for positive path | `geargrafx_cdread_probe.cpp` |
+| `tests/integration/geargrafx_api_probe.cpp` | BIOS syscard load path `LoadBiosFromBuffer(...,true)+LoadMedia` | `geargrafx_api_probe.cpp` |
+
+## 4. Track A runner architecture
+
+```text
+local syscard3.pce path (CLI arg, local-only, never committed)
+  + synthetic CUE/BIN (make_cd_image.py, temp)
+  + synthetic diagnostic payload (IPL/boot-path loaded guest code)
+      -> C++ probe (normal RunToVBlank, no instruction stepping, no guest mutation)
+      -> GeargrafxCore: LoadBiosFromBuffer(syscard3, true) + LoadMedia(cue)
+      -> cold frames / optional warm ResetMedia(true)
+      -> guest payload executes natural BIOS calls and writes RAM mailbox
+      -> probe reads allowlisted mailbox + CPU/MPR/PC/CD metadata only
+      -> Python runner validates fail-closed schema, caps, timeout, isolation
+      -> metadata-only JSONL + sanitized manifest (local raw; sanitized summary only)
+```
+
+## 5. RAM mailbox protocol (proposal)
+
+### Principles
+- Mailbox is **guest-written, runner-read-only**. Payload is untrusted; runner corroborates with external case manifest and runner metadata.
+- No JSR injection. BIOS calls occur only through normal guest execution.
+- Fixed WRAM location, versioned layout, canaries, checksum, run/cycle identity.
+
+### Proposed layout (candidate, requires collision audit)
+
+CPU `$2680-$26FF` in WRAM (MPR1/F8 window), 128 bytes:
+
+| Offset | Size | Field | Writer | Runner validation |
+|---:|---:|---|---|---|
+| +00 | 4 | `MAGIC="MBX1"` | payload init | exact |
+| +04 | 1 | `VERSION=1` | payload init | exact |
+| +05 | 1 | `FLAGS` | payload | known bits only |
+| +06 | 1 | `CASE_ID` | payload | matches external manifest |
+| +07 | 1 | `SEQ` | payload | monotonic |
+| +08 | 1 | `STATUS` | payload | `IDLE/RUNNING/OK/FAIL/TIMEOUT_GUEST/INVALID` enum |
+| +09 | 1 | `ERROR` | payload | payload-local subcode |
+| +0A | 2 | `CALL_SLOT` | payload | expected slot or sentinel |
+| +0C | 2 | `CALL_ENTRY_PC` | payload | echo, not proof |
+| +0E | 2 | `EXPECTED_RET_PC` | payload | matches manifest |
+| +10 | 8 | `INPUT_A,X,Y,P,SP,MPR1,MPR2,RES` | payload | echoes planned inputs |
+| +18 | 8 | `OBS_A,X,Y,P,SP,MPR1,MPR2,RES` | payload | post-call observation, untrusted |
+| +20 | 4 | `PRE_CANARY` | payload init | exact |
+| +24 | 16 | `RESULT` | payload | case-specific structured bytes |
+| +34 | 4 | `POST_CANARY` | payload init | exact |
+| +38 | 2 | `STEP_COUNTER` | payload | monotonic |
+| +3A | 2 | `CHECKSUM16/CRC16` | payload | covers fixed fields; algorithm fixed in schema |
+| +3C | 4 | `RUN_ID` | payload init | case+cycle+nonce/hash fragment; prevents stale reuse |
+| +40 | 64 | `SCRATCH` | payload | case-specific; zero/canary outside used area |
+
+### Anti-self-report bias
+- Runner owns external case manifest (expected inputs/outputs/halt/metadata).
+- `STATUS=OK` alone is never sufficient for PASS.
+- Runner validates magic/version/RUN_ID/case/cycle/canaries/checksum/seq/monotonicity.
+- Runner corroborates with confirmed halt label/PC, step/budget, cold/warm consistency, optional APICALL trace metadata.
+- Negative controls: forged STATUS, bad checksum, wrong RUN_ID, no-call, budget timeout.
+
+## 6. Cold/warm, timeout, isolation
+
+- **Cold**: fresh core+media load. Reject stale valid RUN_ID.
+- **Warm**: `ResetMedia(true)` at requested frame; record RESET event; RUN_ID includes cycle.
+- **PASS rule**: cold and warm both satisfy all required checks; mismatch => FAIL/INCONCLUSIVE.
+- **Budget**: hard step/instruction/cycle budget and wall-clock timeout; budget exhaustion is non-PASS.
+- **Halt confirmation**: require N consecutive instructions at same halt PC for halt-expected cases (reuse 64-step discipline where applicable).
+- **Isolation**: private job dir, process-group kill, stdout/stderr/event caps, staged synthetic disc only, cleanup.
+
+## 7. Observation surface and gaps
+
+| Needed | Current | Gap | Smallest extension |
+|---|---|---|---|
+| Natural RunToVBlank execution | frame tracer yes | no mailbox protocol | add allowlisted MAILBOX event |
+| CPU A/X/Y/P/SP/PC/MPR | frame tracer/API probe yes | frame tracer lacks full P/SP semantics in some views | emit scalar snapshot in MAILBOX/event |
+| ZP/stack/RAM windows | partial (API probe hex windows; frame tracer metadata only) | no allowlisted small public window schema | allowlisted fixed mailbox window only, no raw dump |
+| VDC/VRAM/PSG/ADPCM/BRAM/pad/timer/IRQ | partial/specialized probes | no unified Track A metadata snapshot | add optional metadata-only device snapshot fields/capability bits |
+| BIOS identity handling | local-only paths used in some runs | no standard sanitized bios identity label policy | bios hash/label local-only; public manifest omits private hash unless approved |
+
+## 8. Evidence and reproducibility
+
+- **Manifest**: schema version, commit SHA, Geargrafx rev, synthetic fixture hash, case id, cold/warm, frame/budget, verdict, sanitization flags, `compatibility_claim=false`, `release_eligible=false`.
+- **JSONL**: CAP/RESET/MAILBOX/CD/RAM_SUMMARY/END metadata only; fail-closed field allowlist.
+- **Private raw artifacts**: local-only outside repo; never committed/uploaded.
+- **Determinism**: record pinned core, probe source sha, args, fixture generator/version, cycle schedule. Any non-determinism => INCONCLUSIVE/FAIL (not PASS).
+
+## 9. Smallest implementation slices
+
+1. Host-only schema/validator for mailbox layout, checksum, RUN_ID, stale-record rejection.
+2. Synthetic guest payload that writes mailbox with no BIOS call (negative control).
+3. Natural-execution probe extension: frame tracer skeleton + allowlisted mailbox read + MAILBOX event.
+4. One Track A synthetic case exercising a safe BIOS path; cold/warm; metadata-only manifest.
+5. Independent review before claiming any case as observed.
+
+## 10. Non-promotion statement
+
+Track A observations are diagnostic/structural only. They do **not** establish genuine ABI verification, reference JSR execution permission, release eligibility, or physical hardware compatibility.
