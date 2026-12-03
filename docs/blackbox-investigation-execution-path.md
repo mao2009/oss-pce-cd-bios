@@ -29,7 +29,7 @@ Tiers are evidence-maturity labels for reference-BIOS ABI claims. They are ortho
 |---|---|---|---|---|---|
 | T1 | Repo/public-spec hypothesis | "Public/fixed-source material suggests X" (HYPOTHESIS/SOURCE_FACT/UNKNOWN). | Fixed locators/URLs, source kind, confidence, contradiction, provenance status. | No JSR. Provenance review before reuse of third-party material. | OBSERVED/PARTIAL/VERIFIED, DEV_CALLABLE, reference JSR ALLOW, release eligible. |
 | T2 | Track A natural pure-BIOS observation | "On synthetic/permitted setup, observable signal Y occurred under conditions Z; diagnostic/structural observation only." | Synthetic/non-proprietary inputs, pinned core/tool rev, sanitized metadata-only evidence, command/repro manifest, explicit non-ABI-verified scope. | No reference JSR gate bypass. No `./rom`/commercial media/proprietary bytes. | Genuine ABI OBSERVED/PARTIAL/VERIFIED, JSR ALLOW, release eligible, commercial compatibility, physical hardware proof. |
-| T3 | Track B gated investigation JSR observation | "Under explicitly approved investigation run R, slot S produced observed outputs O" only within measured scope. | All T2 hygiene + exact slot/entry binding, hazard H1-H7 controls, authenticated owner approval, isolated runner, full transcript, producer-authenticated evidence path, explicit investigation label. | **Hard gate**: currently impossible by design (no ALLOWED, no runner). Any future path requires separate owner-approved design; unauthenticated approval input is insufficient. | ABI VERIFIED by itself, JSR ALLOW for normal/public path, release eligible, DEV_CALLABLE, compatibility claims. |
+| T3 | Track B gated investigation JSR observation | "Under explicitly approved investigation run R, slot S produced observed outputs O" only within measured scope. | All T2 hygiene + exact slot/entry binding, hazard H1-H7 controls, authenticated owner approval (see §4), isolated runner, full transcript, producer-authenticated evidence path, explicit investigation label. | **Hard gate**: currently impossible by design (no ALLOWED, no runner). Any future path requires separate owner-approved design; unauthenticated approval input is insufficient. | ABI VERIFIED by itself, JSR ALLOW for normal/public path, release eligible, DEV_CALLABLE, compatibility claims. |
 | T4 | Genuine ABI VERIFIED | "Reference BIOS ABI for slot/field/domain D is VERIFIED" only for proven domain. | Domain-complete callee verification, authenticated/trusted evidence path (#124/#171-class requirements as applicable), independent review, reproducible evidence, owner approval. | Schema/tooling/trusted path must support it; currently unreachable. | Automatic release eligibility, commercial compatibility, unrelated slots/domains. |
 
 ## 3. Track A — Natural execution (no per-slot JSR injection)
@@ -57,11 +57,11 @@ Diagnostic/structural observation records with explicit limits. Useful for hypot
 A narrowly scoped, owner-approved, isolated investigation that may execute a specific candidate slot under controlled conditions to collect ABI/hazard evidence. Not a gate bypass, not routine CI, not release evidence, not general authorization.
 
 ### Preconditions (all required before any execution)
-- Explicit Owner approval for exact scope (slot, case, command, host, core rev, fixture, time window).
+- Explicit Owner approval for exact scope (slot, case, command, host, core rev, fixture, time window), recorded as an **authenticated approval artifact**: cryptographically/verifiably authenticated or producer-authenticated record bound to exact scope+commit+slot+fixture+time window, verified by tooling, auditable. **Not sufficient**: GitHub PR review/comment, issue text, template field completion, or `tools/reference_jsr_gate.py resolve(approval=...)` caller-supplied input. Absent/ambiguous authentication => BLOCKED.
 - Hazard H1-H7 packet with controls, residual risk, abort criteria; uncontrolled hazards => BLOCKED.
 - ABI-unknown call envelope: minimal caller state, isolated snapshots, hard step/wall-clock budget.
 - Synthetic/non-proprietary inputs by default. Any private `./rom`/BIOS use requires separate owner authorization and local-only handling.
-- Authenticated audit record plan; unauthenticated `resolve(approval=...)` input is not authorization.
+- Authenticated audit record plan; unauthenticated `resolve(approval=...)` input is not authorization and is explicitly excluded from Track B approval authentication.
 - Sanitized evidence plan; raw private artifacts local-only.
 
 ### What remains BLOCKED even after Track B
@@ -77,8 +77,8 @@ A narrowly scoped, owner-approved, isolated investigation that may execute a spe
 | S0 | Hygiene baseline | Evidence register, provenance classifications, UNKNOWN/BLOCKED inventory | No execution | Missing provenance/ambiguous rights => BLOCKED | T1 |
 | S1 | T1 hypothesis package | Per-slot hypothesis ledger with fixed locators, contradictions, confidence | No JSR; no schema change unless owner-approved | Any ABI-verified/compat claim => reject | T1 |
 | S2 | Track A natural observation | Synthetic non-JSR diagnostics, sanitized evidence packs, negative-scope statements | No JSR bypass; no private media | Needs callee JSR or proprietary input => NOT_RUN/BLOCKED | T2 diagnostic only |
-| S3 | Track B gate design (no execution) | Threat model, H1-H7 plan, authenticated approval design, runner design, audit schema | Owner decision required before any gate/policy change | Self-declared/unauthenticated approval or missing auth/runner => BLOCKED | No promotion |
-| S4 | Controlled Track B investigation | Minimal-scope exact-slot observations | Independent authenticated approval, controlled hazards, trusted runner, legal/provenance clearance | Any ambiguity/scope drift/missing auth => fail closed | T3 scoped observation |
+| S3 | Track B gate design (no execution) | Threat model, H1-H7 plan, authenticated approval design (verification method, scope binding, excluded mechanisms), runner design, audit schema | Owner decision required before any gate/policy change | Self-declared/unauthenticated approval or missing auth/runner => BLOCKED | No promotion |
+| S4 | Controlled Track B investigation | Minimal-scope exact-slot observations | Independent authenticated approval (tool-verified, scope-bound; not PR comment/issue/template/resolve() input), controlled hazards, trusted runner, legal/provenance clearance | Any ambiguity/scope drift/missing/unauthenticated auth => fail closed | T3 scoped observation |
 | S5 | Genuine ABI verification | Domain-complete callee verification, independent review | Trusted VERIFIED path, owner approval, schema support | Partial domain/missing auth/trusted path => not VERIFIED | T4 for proven domain only |
 | S6 | Post-verification product claims | Separate compatibility/release decisions | Separate release/compat gates | Missing evidence => release_eligible false | No auto promotion |
 
@@ -99,7 +99,7 @@ A narrowly scoped, owner-approved, isolated investigation that may execute a spe
 | Observation scope | `<allowlisted fields only; forbidden: private bytes, extra slots, promotion claims>` |
 | Timeout/rollback | `<step budget, wall-clock, max attempts, cleanup, post-stop disposition>` |
 | Evidence to collect | `<commands, SHAs, hashes of synthetic fixtures, verdicts, H1-H7 observations, contradictions/UNKNOWN>` |
-| **Non-promotion statement** | This run, if approved, **does not** promote ABI VERIFIED, DEV_CALLABLE, JSR ALLOW, release eligible, or compatibility. It does not authorize execution outside exact approved scope. |
+| **Non-promotion statement** | This run, if approved, **does not** promote ABI VERIFIED, DEV_CALLABLE, JSR ALLOW, release eligible, or compatibility. It does not authorize execution outside exact approved scope. Template completion/Owner decision field is not machine authentication, not `tools/reference_jsr_gate.py` input, and does not authorize execution; future execution requires separately approved authenticated mechanism and fail-closed gate design. |
 | Owner decision | `PENDING / APPROVED / REJECTED` |
 | Owner/date/scope/conditions | `<required>` |
 
