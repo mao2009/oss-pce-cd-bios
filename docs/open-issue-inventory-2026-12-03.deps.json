@@ -6,7 +6,8 @@
     "parent_edges": 171,
     "missing_ref_count": 216,
     "cycle_count": 0,
-    "contradiction_count": 0
+    "contradiction_count": 0,
+    "missing_ref_classification_note": "Closed issues classified as CLOSED_RESOLVED by GitHub state; PR refs classified as PR_REFERENCE. Individual closed-issue resolution not re-adjudicated in this pass."
   },
   "missing_refs": [
     [
@@ -1091,5 +1092,1739 @@
     ]
   ],
   "cycles_explicit": [],
-  "contradictions": []
+  "contradictions": [],
+  "missing_refs_classified": [
+    {
+      "from": 81,
+      "ref": 800,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 124,
+      "ref": 125,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 124,
+      "ref": 153,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 124,
+      "ref": 156,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 140,
+      "ref": 135,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 149,
+      "ref": 148,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 150,
+      "ref": 141,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 151,
+      "ref": 141,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 173,
+      "ref": 366,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 173,
+      "ref": 367,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 173,
+      "ref": 178,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 173,
+      "ref": 179,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 183,
+      "ref": 121,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 184,
+      "ref": 182,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 185,
+      "ref": 121,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 186,
+      "ref": 138,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 188,
+      "ref": 139,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 188,
+      "ref": 148,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 188,
+      "ref": 366,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 188,
+      "ref": 367,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 189,
+      "ref": 148,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 189,
+      "ref": 366,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 189,
+      "ref": 367,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 190,
+      "ref": 148,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 218,
+      "ref": 217,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 219,
+      "ref": 174,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 225,
+      "ref": 207,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 225,
+      "ref": 208,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 225,
+      "ref": 209,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 230,
+      "ref": 170,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 230,
+      "ref": 228,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 231,
+      "ref": 133,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 231,
+      "ref": 135,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 231,
+      "ref": 144,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 232,
+      "ref": 144,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 233,
+      "ref": 174,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 236,
+      "ref": 122,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 236,
+      "ref": 135,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 238,
+      "ref": 174,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 240,
+      "ref": 170,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 244,
+      "ref": 215,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 244,
+      "ref": 220,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 244,
+      "ref": 215,
+      "kind": "parent",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 245,
+      "ref": 220,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 245,
+      "ref": 215,
+      "kind": "parent",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 246,
+      "ref": 215,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 246,
+      "ref": 220,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 246,
+      "ref": 215,
+      "kind": "parent",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 247,
+      "ref": 215,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 247,
+      "ref": 220,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 247,
+      "ref": 215,
+      "kind": "parent",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 251,
+      "ref": 141,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 251,
+      "ref": 215,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 271,
+      "ref": 596,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 311,
+      "ref": 228,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 330,
+      "ref": 398,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 337,
+      "ref": 227,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 337,
+      "ref": 336,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 339,
+      "ref": 338,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 339,
+      "ref": 338,
+      "kind": "parent",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 361,
+      "ref": 366,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 361,
+      "ref": 367,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 361,
+      "ref": 360,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 361,
+      "ref": 362,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 365,
+      "ref": 198,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 473,
+      "ref": 647,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 473,
+      "ref": 648,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 473,
+      "ref": 367,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 473,
+      "ref": 459,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 476,
+      "ref": 475,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 496,
+      "ref": 485,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 496,
+      "ref": 488,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 496,
+      "ref": 490,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 638,
+      "ref": 631,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 641,
+      "ref": 632,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 649,
+      "ref": 632,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 653,
+      "ref": 470,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 653,
+      "ref": 481,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 653,
+      "ref": 497,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 653,
+      "ref": 498,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 653,
+      "ref": 499,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 653,
+      "ref": 500,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 653,
+      "ref": 647,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 653,
+      "ref": 648,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 654,
+      "ref": 497,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 654,
+      "ref": 498,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 654,
+      "ref": 499,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 654,
+      "ref": 500,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 654,
+      "ref": 647,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 654,
+      "ref": 648,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 655,
+      "ref": 647,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 655,
+      "ref": 648,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 688,
+      "ref": 544,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 688,
+      "ref": 590,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 698,
+      "ref": 692,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 708,
+      "ref": 707,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 716,
+      "ref": 367,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 716,
+      "ref": 459,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 716,
+      "ref": 647,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 716,
+      "ref": 648,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 716,
+      "ref": 714,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 717,
+      "ref": 647,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 717,
+      "ref": 648,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 717,
+      "ref": 714,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 720,
+      "ref": 714,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 721,
+      "ref": 714,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 722,
+      "ref": 714,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 723,
+      "ref": 714,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 724,
+      "ref": 714,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 725,
+      "ref": 367,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 725,
+      "ref": 459,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 725,
+      "ref": 714,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 726,
+      "ref": 367,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 726,
+      "ref": 648,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 726,
+      "ref": 714,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 727,
+      "ref": 367,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 727,
+      "ref": 712,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 727,
+      "ref": 647,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 727,
+      "ref": 648,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 727,
+      "ref": 714,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 735,
+      "ref": 120,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 735,
+      "ref": 228,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 802,
+      "ref": 800,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 802,
+      "ref": 801,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 802,
+      "ref": 228,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 802,
+      "ref": 756,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 802,
+      "ref": 758,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 802,
+      "ref": 762,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 802,
+      "ref": 777,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 802,
+      "ref": 783,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 802,
+      "ref": 789,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 802,
+      "ref": 793,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 833,
+      "ref": 832,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 833,
+      "ref": 831,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 835,
+      "ref": 834,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 835,
+      "ref": 831,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 844,
+      "ref": 842,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 844,
+      "ref": 841,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 844,
+      "ref": 843,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 849,
+      "ref": 845,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 849,
+      "ref": 846,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 849,
+      "ref": 848,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 849,
+      "ref": 901,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 850,
+      "ref": 846,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 850,
+      "ref": 848,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 850,
+      "ref": 852,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 850,
+      "ref": 854,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 853,
+      "ref": 848,
+      "kind": "explicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 853,
+      "ref": 846,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 853,
+      "ref": 851,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 853,
+      "ref": 852,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 855,
+      "ref": 846,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 855,
+      "ref": 848,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 855,
+      "ref": 851,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 865,
+      "ref": 856,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 865,
+      "ref": 857,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 865,
+      "ref": 858,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 865,
+      "ref": 868,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 865,
+      "ref": 872,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 865,
+      "ref": 874,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 865,
+      "ref": 875,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 865,
+      "ref": 876,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 865,
+      "ref": 877,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 865,
+      "ref": 878,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 865,
+      "ref": 879,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 865,
+      "ref": 880,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 865,
+      "ref": 881,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 866,
+      "ref": 863,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 867,
+      "ref": 856,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 869,
+      "ref": 857,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 870,
+      "ref": 857,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 871,
+      "ref": 857,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 873,
+      "ref": 858,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 884,
+      "ref": 857,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 885,
+      "ref": 479,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 885,
+      "ref": 494,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 885,
+      "ref": 883,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 892,
+      "ref": 872,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 892,
+      "ref": 888,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 892,
+      "ref": 889,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 892,
+      "ref": 890,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 894,
+      "ref": 893,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 895,
+      "ref": 846,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 895,
+      "ref": 848,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 895,
+      "ref": 851,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 895,
+      "ref": 852,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 895,
+      "ref": 854,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 895,
+      "ref": 856,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 895,
+      "ref": 857,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 895,
+      "ref": 858,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 895,
+      "ref": 887,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 895,
+      "ref": 889,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 895,
+      "ref": 890,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 895,
+      "ref": 891,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 908,
+      "ref": 905,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 909,
+      "ref": 899,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 909,
+      "ref": 900,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 909,
+      "ref": 902,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 909,
+      "ref": 903,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 913,
+      "ref": 912,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 919,
+      "ref": 917,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 932,
+      "ref": 924,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 961,
+      "ref": 953,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 961,
+      "ref": 954,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 961,
+      "ref": 955,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 961,
+      "ref": 956,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 961,
+      "ref": 957,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 961,
+      "ref": 958,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 961,
+      "ref": 959,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 961,
+      "ref": 960,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 977,
+      "ref": 975,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 977,
+      "ref": 976,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 977,
+      "ref": 975,
+      "kind": "parent",
+      "ref_state": "closed",
+      "is_pr": false,
+      "classification": "CLOSED_RESOLVED"
+    },
+    {
+      "from": 978,
+      "ref": 924,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 979,
+      "ref": 924,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    },
+    {
+      "from": 980,
+      "ref": 924,
+      "kind": "implicit",
+      "ref_state": "closed",
+      "is_pr": true,
+      "classification": "PR_REFERENCE"
+    }
+  ],
+  "missing_refs_classification_summary": {
+    "CLOSED_RESOLVED": 111,
+    "PR_REFERENCE": 105
+  }
 }

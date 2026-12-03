@@ -53,14 +53,14 @@
       "BLOCKED_DEPENDENCY": 45,
       "CLOSE_CANDIDATE": 35,
       "NEEDS_RESEARCH": 26,
-      "READY_TO_START": 13,
+      "READY_TO_START": 12,
       "BLOCKED_ABI": 9,
       "PR_IN_PROGRESS": 7,
       "BLOCKED_OWNER_DECISION": 6,
       "BLOCKED_ENVIRONMENT": 4,
+      "BLOCKED_PERMISSION": 2,
       "BACKLOG": 2,
-      "SUPERSEDED_CANDIDATE": 1,
-      "BLOCKED_PERMISSION": 1
+      "SUPERSEDED_CANDIDATE": 1
     },
     "domain_counts": {
       "cd-rom": 73,
@@ -134,9 +134,10 @@
       },
       "emulator": {
         "BLOCKED_ENVIRONMENT": 1,
+        "BLOCKED_PERMISSION": 1,
         "CLOSE_CANDIDATE": 1,
         "PARTIALLY_IMPLEMENTED": 2,
-        "READY_TO_START": 3,
+        "READY_TO_START": 2,
         "TRACKING_PARENT": 3
       },
       "ex": {
@@ -212,8 +213,22 @@
       "safety-gate and security-gate domains are kept distinct by taxonomy rule; see report."
     ],
     "r2_audit": {
-      "independent_audit": "AUDIT_FAIL_then_fixed",
-      "audit_report": "/tmp/r2/audit_r2.md",
+      "r2_a1_initial": {
+        "verdict": "AUDIT_FAIL",
+        "reviewer_run": "5592f6f7-ca66-47e1-aa31-fd0d009cc38a",
+        "target_head": "bca0f56c896829a70f1eb2cf602264417796db66"
+      },
+      "r2_a2_targeted": {
+        "verdict": "AUDIT_FAIL",
+        "reviewer_run": "2771c381-ba79-4d4b-8c0f-92da49db6963",
+        "finding": "domain_status_matrix stale"
+      },
+      "r2_a3_final_targeted": {
+        "verdict": "AUDIT_PASS",
+        "reviewer_run": "a5f44881-f866-4beb-9127-99a428a2b7f1",
+        "scope": "domain_status_matrix consistency, totals 276, no promotion claims"
+      },
+      "audit_record": "docs/open-issue-inventory-2026-12-03.audit.md",
       "r2_08_live_ruleset": {
         "ruleset_id": 25220357,
         "name": "protect-main",
@@ -227,11 +242,19 @@
           "guard-bcdbin-core"
         ],
         "verified_at": "2026-12-03T08:35:00Z",
-        "source": "gh api repos/mao2009/oss-pce-cd-bios/rulesets/25220357 (live)",
-        "note": "docs/ruleset-required-checks-proposal.md describes a stale/unapplied proposal state; live ruleset API is source of truth for R2-08."
-      },
-      "r2_05_pr_snapshot": "2026-12-03T08:19:00Z snapshot + live refresh checks during R2; PR CI/mergeability may drift."
-    }
+        "source": "gh api repos/mao2009/oss-pce-cd-bios/rulesets/25220357 (live)"
+      }
+    },
+    "r3_audit": {
+      "status": "PENDING_FINAL_INDEPENDENT_REVIEW",
+      "audit_record": "docs/open-issue-inventory-2026-12-03.audit.md",
+      "r3_fixes": [
+        "R3-01 api-matrix canonical field mapping/provenance/source/evidence refs",
+        "R3-02 READY_TO_START permission/owner-decision audit (#635 reclassified)",
+        "R3-03 audit record consistency/permanent evidence"
+      ]
+    },
+    "r2_05_pr_snapshot": "2026-12-03T08:19:00Z snapshot + live refresh checks during R2; PR CI/mergeability may drift."
   },
   "issues": [
     {
@@ -10344,10 +10367,11 @@
       ],
       "created_at": "2026-11-04T06:56:18Z",
       "updated_at": "2026-11-30T05:01:43Z",
-      "primary_status": "READY_TO_START",
+      "primary_status": "BLOCKED_PERMISSION",
       "aux_blockers": [
-        "opt-in-local-commercial-media",
+        "BLOCKED_OWNER_DECISION",
         "no-agent-rom-access",
+        "opt-in-local-commercial-media",
         "owner-decision-needed-for-public-output-scope"
       ],
       "priority_existing_label": "P0",
@@ -10380,9 +10404,16 @@
       "close_candidate": false,
       "close_evidence": "",
       "owner_decision": true,
-      "next_action": "Prepare sanitized measurement plan/probe/output schema without private inputs; obtain owner ruling on publishable fields before any opt-in local run.",
-      "notes": "Do not treat doc mentions as completion; measurement itself remains unexecuted/unverified here.",
-      "audit_batch": "batch_08.json"
+      "next_action": "PREP_ONLY: prepare sanitized measurement plan/probe/output schema and fail-closed media-handling checks without private inputs. DO NOT execute commercial media measurement or access ./rom without explicit Owner permission/opt-in; execution remains BLOCKED_PERMISSION/BLOCKED_OWNER_DECISION.",
+      "notes": "Do not treat doc mentions as completion; measurement itself remains unexecuted/unverified here. | R3-02: reclassified from READY_TO_START; issue-level execution requires Owner permission/commercial-media opt-in, but sanitized preparation work is separately trackable.",
+      "audit_batch": "batch_08.json",
+      "preparation_ready": true,
+      "execution_ready": false,
+      "execution_blockers": [
+        "owner_permission_for_commercial_media",
+        "no_agent_rom_access",
+        "owner_decision_public_output_scope"
+      ]
     },
     {
       "number": 636,

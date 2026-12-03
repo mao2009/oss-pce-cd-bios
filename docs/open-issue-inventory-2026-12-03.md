@@ -1,6 +1,6 @@
-# Open Issue Inventory & Roadmap (R2, 2026-12-03 snapshot)
+# Open Issue Inventory & Roadmap (R3 convergence, 2026-12-03 snapshot)
 
-> **INVENTORY_PARTIAL (R2 draft, pending independent audit closure).** Snapshot-based audit; no Issue/PR closed or merged. Close candidates require independent audit and Owner approval before any closure action.
+> **R3 convergence draft (pending final independent review / CI green for MERGE_READY).** Snapshot-based audit; no Issue/PR closed or merged. Close candidates require independent audit and Owner approval before any closure action. INVENTORY_COMPLETE and PR MERGE_READY are independent judgments.
 
 ## Snapshot / Scope
 
@@ -12,7 +12,7 @@
 - Open PRs at snapshot: **10** (see PR overlap section for live refresh)
 - Constraints: no `./rom` access; no proprietary/commercial media disclosure; no ABI VERIFIED/JSR ALLOW/release-eligible promotion without evidence; safety gates preserved.
 
-## R2 Blocker Status
+## R2/R3 Blocker Status
 
 | R2 | Status | Notes |
 |---|---|---|
@@ -24,6 +24,9 @@
 | R2-06 BIOS API 81-slot matrix | DONE (evidence-based) | 22 DEV present / 59 STUB from `spec/dev_implementations.json`; all ABI VERIFIED/JSR ALLOW/DEV_CALLABLE remain NO/NOT_READY. |
 | R2-07 優先度再評価 | DONE | supervisor_priority recorded separately; issue labels unchanged. |
 | R2-08 branch protection | DONE | Live-verified 2026-12-03 via `gh api repos/mao2009/oss-pce-cd-bios/rulesets/25220357`: active `protect-main`, required checks = bios-dev, verify, guard-bios-dev, guard-verify, guard-core-harness, guard-bcdbin-core. Note: `docs/ruleset-required-checks-proposal.md` describes stale/unapplied proposal state; live ruleset API is source of truth. |
+| R3-01 API matrix canonical consistency | DONE (pending final review) | Regenerated 81-slot matrix from canonical specs: candidate_name/dev_impl_source/provenance/verification/evidence counts mapped to spec fields; slot 63 MA_MUL8U slot_3F.s reflected; unregistered JSR fail-closed. |
+| R3-02 READY_TO_START permission/owner audit | DONE (pending final review) | Audited 13 READY_TO_START issues; #635 reclassified to BLOCKED_PERMISSION with preparation_ready=true, execution_ready=false. |
+| R3-03 Audit record consistency | DONE (pending final review) | Permanent audit record added at docs/open-issue-inventory-2026-12-03.audit.md; JSON meta points to permanent record, no /tmp-only evidence reference. |
 
 ## Status Counts
 
@@ -34,14 +37,14 @@
 | BLOCKED_DEPENDENCY | 45 |
 | CLOSE_CANDIDATE | 35 |
 | NEEDS_RESEARCH | 26 |
-| READY_TO_START | 13 |
+| READY_TO_START | 12 |
 | BLOCKED_ABI | 9 |
 | PR_IN_PROGRESS | 7 |
 | BLOCKED_OWNER_DECISION | 6 |
 | BLOCKED_ENVIRONMENT | 4 |
+| BLOCKED_PERMISSION | 2 |
 | BACKLOG | 2 |
 | SUPERSEDED_CANDIDATE | 1 |
-| BLOCKED_PERMISSION | 1 |
 | **Total** | **276** |
 
 ## Supervisor Priority Counts
@@ -97,7 +100,7 @@
 | buram | 6 | 1 |  |  |  |  |  |  |  | 2 |  |  |  | 9 |
 | cd-rom | 17 | 9 | 3 |  | 2 | 36 |  | 3 | 2 | 1 |  |  |  | 73 |
 | ci | 1 | 3 | 2 |  |  |  | 1 | 5 |  | 2 |  |  |  | 14 |
-| emulator | 3 | 2 |  |  |  |  |  | 1 | 1 | 3 |  |  |  | 10 |
+| emulator | 3 | 2 |  |  |  |  |  | 1 | 1 | 2 |  | 1 |  | 10 |
 | ex | 2 | 20 | 10 | 1 |  |  | 1 |  |  |  |  |  |  | 34 |
 | ext |  | 1 | 7 |  | 1 |  |  |  |  |  |  |  |  | 9 |
 | math |  | 9 |  |  |  |  |  |  |  |  |  |  |  | 9 |
@@ -187,7 +190,7 @@ All items below remain OPEN. **No issue was closed.** Each requires independent 
 | #476 | BLOCKED_DEPENDENCY | other | Obtain owner-confirmed canonical ROM identity; then regenerate/verify 81-slot triage under non-distribution rules. |
 | #511 | SUPERSEDED_CANDIDATE | security-gate | Close or retitle/split #511 based on owner decision: track runner-trust hardening under #688 and keep any remaining artifact-guard scope as a new focused issue. |
 | #626 | BLOCKED_OWNER_DECISION | security-gate | Keep closed-to-implementation as withdrawn; track any redesign under #684/#630 with owner-approved scope. |
-| #635 | READY_TO_START | emulator | Prepare sanitized measurement plan/probe/output schema without private inputs; obtain owner ruling on publishable fields before any opt-in local run. |
+| #635 | BLOCKED_PERMISSION | emulator | PREP_ONLY: prepare sanitized measurement plan/probe/output schema and fail-closed media-handling checks without private inputs. DO NOT execute commercial media measurement or acces |
 | #649 | NEEDS_RESEARCH | security-gate | Research each listed form on current main with decision-level tests, then propose owner decisions (accept residual ALLOW vs DENY) and implementation slices. |
 | #684 | CLOSE_CANDIDATE | security-gate | Owner/independent audit should confirm deny-pin satisfies #684 acceptance despite redesign title; close only after approval. |
 | #698 | CLOSE_CANDIDATE | security-gate | Independently verify main CI job success, mutation checks, and owner-approved trusted allowlist handling; close only after approval. |
@@ -228,7 +231,7 @@ All items below remain OPEN. **No issue was closed.** Each requires independent 
 
 ## BIOS API 81-slot Matrix Summary (R2-06)
 
-Source of truth: `spec/dev_implementations.json` (release_eligible=false). Reference gate: `spec/reference_jsr_gate.json` fail-closed. No slot is ABI VERIFIED, JSR ALLOW, or DEV_CALLABLE.
+Source of truth: `spec/dev_implementations.json` (release_eligible=false), `spec/api_contracts.json`, `spec/reference_jsr_gate.json`. Unregistered JSR slots are fail-closed DENY. No slot is ABI VERIFIED, JSR ALLOW, or DEV_CALLABLE.
 
 | Metric | Value |
 |---|---:|
@@ -240,7 +243,7 @@ Source of truth: `spec/dev_implementations.json` (release_eligible=false). Refer
 | DEV_CALLABLE | 0 |
 | release_eligible | false |
 
-Full per-slot matrix is in `docs/open-issue-inventory-2026-12-03.api-matrix.json` (generated from spec evidence; missing evidence = UNKNOWN/NOT_RUN).
+Full per-slot matrix is in `docs/open-issue-inventory-2026-12-03.api-matrix.json` (R3 regenerated from canonical spec fields; missing evidence = UNKNOWN/NOT_RUN).
 
 ## Dependency / Critical Path (R2-04, summary)
 
@@ -278,7 +281,7 @@ Full per-slot matrix is in `docs/open-issue-inventory-2026-12-03.api-matrix.json
 | G | Multibank/toolchain | #926,#1020,#1021,#1024,#1025 | Runtime invariant evidence, staging/toolchain stability | Acceptance criteria met with independent review | Medium |
 | H | Domain implementation backlog | READY_TO_START/PARTIALLY_IMPLEMENTED per domain | Domain deps and ABI gates | Small, reviewable PRs with tests/docs | Medium |
 
-## Independent Audit Summary
+## Audit Summary
 
 - Batch worker audits: 12/12 completed, 276/276 issues covered.
 - This R2 draft includes aggregation consistency checks and close-candidate/PR overlap review; a separate independent re-audit pass is still required before marking `INVENTORY_COMPLETE`.
@@ -293,12 +296,12 @@ Full per-slot matrix is in `docs/open-issue-inventory-2026-12-03.api-matrix.json
 | BLOCKED_DEPENDENCY | 59 | 45 |
 | BLOCKED_ENVIRONMENT | 1 | 4 |
 | BLOCKED_OWNER_DECISION | 2 | 6 |
-| BLOCKED_PERMISSION | 1 | 1 |
+| BLOCKED_PERMISSION | 1 | 2 |
 | CLOSE_CANDIDATE | 0 | 35 |
 | NEEDS_RESEARCH | 41 | 26 |
 | PARTIALLY_IMPLEMENTED | 5 | 75 |
 | PR_IN_PROGRESS | 9 | 7 |
-| READY_TO_START | 46 | 13 |
+| READY_TO_START | 46 | 12 |
 | SUPERSEDED_CANDIDATE | 0 | 1 |
 | TRACKING_PARENT | 111 | 52 |
 | CLOSE_CANDIDATE | 0 (conservative) | 35 |
@@ -500,7 +503,7 @@ R2 reclassified many per-API tracker issues from `TRACKING_PARENT` to `PARTIALLY
 | 630 | guard: python -c の denylist を AST allowlist へ再設計（シェル語層・オプション層・AST層・グロブ | TRACKING_PARENT | P3 | security-gate |  |  |  |  |  | Reconcile parent checklist against child issue states (#649 open, any remaining layer gaps |
 | 633 | [P1][Boot][Experimental] 実験BIOSイメージ（#606〜#609）の成果追跡と、DEV ROM・互換BIOSとの境 | TRACKING_PARENT | P1 | boot-init |  |  |  |  |  | Audit #606-#609 artifacts against acceptance checklist; produce boundary doc/test evidence |
 | 634 | [P2][Docs][Status] 公開文書を DEV 14/81 に同期し、9/81 との矛盾を解消、実験BIOS・Frame Trac | CLOSE_CANDIDATE | P2 | other |  |  |  | Y |  | Run/confirm required checks and independent audit against #634 acceptance; close only afte |
-| 635 | [P0][CD][Measurement] 商用CDで最初に失敗するAPIと実行境界を特定するローカル計測（opt-in、非公開入力、サニタ | READY_TO_START | P0 | emulator |  |  |  |  | Y | Prepare sanitized measurement plan/probe/output schema without private inputs; obtain owne |
+| 635 | [P0][CD][Measurement] 商用CDで最初に失敗するAPIと実行境界を特定するローカル計測（opt-in、非公開入力、サニタ | BLOCKED_PERMISSION | P0 | emulator |  |  |  |  | Y | PREP_ONLY: prepare sanitized measurement plan/probe/output schema and fail-closed media-ha |
 | 636 | [Safety][Guard] Piece D：同一コマンド内の symlink 付け替え・ディレクトリ移動・.. による rm 判定の迂回 | CLOSE_CANDIDATE | P2 | security-gate |  |  |  | Y |  | Run independent audit against #636 acceptance (real-fs temp tests, mutation, Linux PASS, n |
 | 637 | [Safety][Guard] Issue Y：パイプ・heredoc など標準入力経由の Python コードの判定 | CLOSE_CANDIDATE | P2 | security-gate |  |  |  | Y |  | Independently audit #637 acceptance (behavior table, policy, mutation, no weakened expecta |
 | 638 | [Frame-Tracer][Tracking] Frame Tracer の追跡親（#619 Close 後の後継。#631 ほか未完了課 | TRACKING_PARENT | P2 | emulator |  |  |  |  |  | Review child issue states (#631 etc.), update checklist with evidence, split/track remaini |
