@@ -37,8 +37,7 @@ api_slot_21:
     asl a               ; dir nibble to high nibble
     pha                 ; temp: dir high nibble
 
-    lda #$00
-    sta a:$1000         ; SEL=0: buttons
+    stz a:$1000         ; SEL=0: buttons
     lda a:$1000
     and #$0F            ; button nibble
     tsx

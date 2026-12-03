@@ -1,7 +1,7 @@
 """Host checks for the project-own EX_DMAMOD (slot $34) DMA-mode contract (Issue #62, DEV only).
 
 Scope: a Python model of the documented contract (not the assembly) plus an exact instruction-sequence
-check of src/overrides/slot_34.s. No HuC6280 execution happens here. These checks are NOT evidence of
+check of src/bank2/slot_34_bank2.s (multibank-experimental body). No HuC6280 execution happens here. These checks are NOT evidence of
 behaviour on hardware or on the Geargrafx core; the genuine System Card EX_DMAMOD ABI stays
 UNVERIFIED/HYPOTHESIS (see docs/62-ex-dmamod-contract.md).
 
@@ -23,7 +23,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = ROOT / "src" / "overrides" / "slot_34.s"
+SOURCE = ROOT / "src" / "bank2" / "slot_34_bank2.s"
 
 # Exact instruction sequence (comments and directives stripped). Any change must update this on purpose.
 EXPECTED = [

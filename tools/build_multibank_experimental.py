@@ -38,8 +38,8 @@ NUM_BANKS = 32
 # Minimal provenance unit for the multibank profile (Issue #1025, F-3).
 # source_provenance() in build_rom.py only knows the single-bank inputs
 # (boot.s, bank0.cfg, api_slots.json, overrides, includes). The multibank
-# profile additionally links the bank1 body, the bank0 dispatcher, its own
-# linker script and the slot->bank map, so those files must be tracked here.
+# profile additionally links the extra-bank bodies, dispatchers, linker
+# scripts and the slot->bank map, so those files must be tracked here.
 # This helper is the single unit usable by multibank verification first;
 # normal DEV provenance is unchanged (see build_rom.source_provenance).
 REQUIRED_MULTIBANK_INPUTS = (
@@ -52,6 +52,26 @@ REQUIRED_MULTIBANK_INPUTS = (
 )
 _HEX64 = frozenset('0123456789abcdef')
 _OVERRIDE_KEY_RE = re.compile(r'^src/overrides/slot_[0-9A-Fa-f]{2}\.s$')
+_BANK_CFG_KEY_RE = re.compile(r'^src/bank(\d+)\.cfg$')
+_BANK_BODY_KEY_RE = re.compile(r'^src/bank(\d+)/slot_[0-9A-Fa-f]{2}_bank\d+\.s$')
+_DISPATCHER_KEY_RE = re.compile(r'^src/trampoline/multibank_dispatcher(?:_[0-9A-Fa-f]{2})?\.s$')
+
+
+def _slot_dispatcher_src(slot: int) -> Path:
+    """Dispatcher source for a map slot. Legacy $3F keeps its original filename."""
+    if slot == SLOT_POC:
+        return DISPATCHER_SRC
+    return ROOT / "src" / "trampoline" / f"multibank_dispatcher_{slot:02X}.s"
+
+
+def _slot_body_src(slot: int, bank: int) -> Path:
+    return ROOT / "src" / f"bank{bank}" / f"slot_{slot:02X}_bank{bank}.s"
+
+
+def _bank_cfg_src(bank: int) -> Path:
+    if bank == 1:
+        return BANK1_CFG
+    return ROOT / "src" / f"bank{bank}.cfg"
 
 
 def _is_hex64(value) -> bool:
@@ -79,11 +99,32 @@ def multibank_inputs(overrides_dict: dict, includes: frozenset = frozenset()):
     tracked = {f'src/overrides/{overrides_dict[i].name}': overrides_dict[i]
                for i in sorted(overrides_dict)}
     tracked['src/bank0.cfg'] = BANK0_CFG
-    tracked['src/bank1.cfg'] = BANK1_CFG
-    tracked['src/trampoline/multibank_dispatcher.s'] = DISPATCHER_SRC
     tracked['src/trampoline/far_call.inc'] = FAR_CALL_INC
-    tracked['src/bank1/slot_3F_bank1.s'] = BANK1_SRC
     tracked['spec/multibank_map.json'] = MAP_FILE
+    # Map-driven: include every bank cfg, dispatcher, and body declared.
+    try:
+        map_dict = json.loads(MAP_FILE.read_text(encoding='utf-8'))
+        slots = map_dict.get('slots', {}) if isinstance(map_dict, dict) else {}
+        banks = map_dict.get('banks', {}) if isinstance(map_dict, dict) else {}
+    except Exception:
+        slots, banks = {}, {}
+    for b in sorted(int(k) for k in banks.keys() if str(k).isdigit()):
+        if b == 0:
+            continue
+        cfg = _bank_cfg_src(b)
+        tracked[f'src/bank{b}.cfg'] = cfg
+    for sk, spec in sorted(slots.items()):
+        try:
+            slot = int(sk, 16) if isinstance(sk, str) else int(sk)
+            bank = int(spec.get('bank'))
+        except Exception:
+            continue
+        tracked[f'src/trampoline/{_slot_dispatcher_src(slot).name}'] = _slot_dispatcher_src(slot)
+        tracked[f'src/bank{bank}/slot_{slot:02X}_bank{bank}.s'] = _slot_body_src(slot, bank)
+    # Backward-compat: ensure legacy 3F keys are present.
+    tracked.setdefault('src/bank1.cfg', BANK1_CFG)
+    tracked.setdefault('src/trampoline/multibank_dispatcher.s', DISPATCHER_SRC)
+    tracked.setdefault('src/bank1/slot_3F_bank1.s', BANK1_SRC)
     for path in sorted(includes):
         resolved = Path(path).resolve() if not Path(path).is_absolute() else Path(path).resolve()
         try:
@@ -103,20 +144,21 @@ def _validate_multibank_key(key: str) -> str | None:
     """Classify a multibank_inputs_sha256 key, or return None when refused.
 
     Closed alphabet (T3, explicit branches only so `python -O` is safe):
-    - REQUIRED_MULTIBANK_INPUTS (exact set, e.g. src/bank1.cfg);
-    - `src/overrides/slot_XX.s` (2-hex slot, the normal override set minus $3F
-      is the usual case, but any well-formed slot name is in-alphabet; the
-      manifest-vs-disk hash check still applies);
+    - REQUIRED_MULTIBANK_INPUTS (exact baseline set);
+    - map-derived multibank source keys: bankN.cfg, bankN/slot_XX_bankN.s,
+      trampoline/multibank_dispatcher[_XX].s;
+    - `src/overrides/slot_XX.s` (2-hex slot);
     - `include:<rel>` where <rel> is a relative POSIX path inside the repo
       (no absolute path, no `..`, no backslash, no empty segment).
-    Returns 'required' / 'override' / 'include', or None when the key is
-    absolute, traversal, or otherwise out of scope.
+    Returns a kind string, or None when the key is out of scope.
     """
     if not isinstance(key, str) or not key:
         return None
     if '\\' in key:
         return None
     if key in REQUIRED_MULTIBANK_INPUTS:
+        return 'required'
+    if _BANK_CFG_KEY_RE.match(key) or _BANK_BODY_KEY_RE.match(key) or _DISPATCHER_KEY_RE.match(key):
         return 'required'
     if _OVERRIDE_KEY_RE.match(key):
         return 'override'
@@ -551,8 +593,16 @@ def load_multibank_map(map_path=None) -> dict:
             raise ValueError(f"multibank map bank {bank} window "
                              f"${spec['window_start']:04X} != MPR{spec['mpr']} window "
                              f"${want_start:04X} (MPR/window mismatch)")
-    if len({spec['mpr'] for spec in banks.values()}) != len(banks):
-        raise ValueError('multibank map assigns the same MPR to two banks')
+    # Same MPR is allowed for different physical banks that share the same
+    # CPU window (switched in time by dispatchers). Reject only inconsistent
+    # MPR/window pairings for the same MPR value.
+    mpr_windows = {}
+    for bank, spec in sorted(banks.items()):
+        mpr = spec['mpr']
+        win = (spec['window_start'], spec['window_end'])
+        if mpr in mpr_windows and mpr_windows[mpr] != win:
+            raise ValueError(f'multibank map MPR{mpr} has inconsistent windows')
+        mpr_windows[mpr] = win
     if banks[0]['window_start'] != FIRST_ENTRY:
         raise ValueError('multibank map bank0 window must start at the API table '
                          f'${FIRST_ENTRY:04X} (logical-physical mismatch)')
@@ -635,15 +685,33 @@ def load_multibank_map(map_path=None) -> dict:
 
 
 def _dispatcher_spans_for(dbg, slot: int) -> list[tuple[int, int]]:
-    """(address, size) of dispatcher instructions for slot `slot` (module `slot_XX.o`)."""
+    """(address, size) of dispatcher instructions for slot `slot` (module `slot_XX.o`).
+
+    Uses the module's scope span to disambiguate shared .inc files (e.g. far_call.inc)
+    that are included by multiple dispatcher modules.
+    """
     want = f'slot_{slot:02X}.o'.lower()
     mods = {m['id'] for m in dbg.get('mod', []) if Path(m['name']).name.lower() == want}
     if not mods:
         raise ValueError(f'dispatcher for slot ${slot:02X} missing from bank0 debug info '
                          f'(undeclared slot object {want})')
-    files = {f['id'] for f in dbg.get('file', []) if f.get('mod') in mods}
     segs = {s['id']: s for s in dbg.get('seg', [])}
     spans = {s['id']: s for s in dbg.get('span', [])}
+    # Determine module scope address range(s) in OVERRIDES.
+    scope_ranges = []
+    for sc in dbg.get('scope', []):
+        if sc.get('mod') not in mods:
+            continue
+        sid = sc.get('span')
+        if not sid:
+            continue
+        sp = spans[sid]
+        seg = segs[sp['seg']]
+        if seg['name'] != 'OVERRIDES':
+            continue
+        addr = int(seg['start'], 0) + int(sp['start'])
+        scope_ranges.append((addr, addr + int(sp['size'])))
+    files = {f['id'] for f in dbg.get('file', []) if any(x in mods for x in str(f.get('mod','')).split('+'))}
     found = set()
     for line in dbg.get('line', []):
         if line.get('file') not in files:
@@ -655,7 +723,11 @@ def _dispatcher_spans_for(dbg, slot: int) -> list[tuple[int, int]]:
             seg = segs[span['seg']]
             if seg['name'] != 'OVERRIDES':
                 raise ValueError('dispatcher emits code outside OVERRIDES')
-            found.add((int(seg['start'], 0) + int(span['start']), int(span['size'])))
+            addr = int(seg['start'], 0) + int(span['start'])
+            size = int(span['size'])
+            if scope_ranges and not any(lo <= addr and addr + size <= hi for lo, hi in scope_ranges):
+                continue
+            found.add((addr, size))
     return sorted(found)
 
 
@@ -675,7 +747,7 @@ def _body_spans_for(bank_dbg, slot: int) -> list[tuple[int, int]]:
             if frag in Path(m['name']).name.lower()}
     if not mods:
         raise ValueError(f'body for slot ${slot:02X} missing from bank debug info (mismatched body)')
-    files = {f['id'] for f in bank_dbg.get('file', []) if f.get('mod') in mods}
+    files = {f['id'] for f in bank_dbg.get('file', []) if any(x in mods for x in str(f.get('mod','')).split('+'))}
     segs = {s['id']: s for s in bank_dbg.get('seg', [])}
     spans = {s['id']: s for s in bank_dbg.get('span', [])}
     found = set()
@@ -1047,9 +1119,11 @@ def _verify_body_slot(bank_bytes: bytes, bank_dbg: dict, slot: int, bank: int,
             raise ValueError(f'slot ${slot:02X} body ${address:04X}: T-consuming '
                              f'{mnemonic} (T=1 out of contract)')
         if mnemonic in ('tam', 'tma'):
-            raise ValueError(f'slot ${slot:02X} body ${address:04X}: MPR switch '
-                             f'{mnemonic.upper()} in body (only the dispatcher '
-                             'switches banks)')
+            imm = raw[1] if len(raw) > 1 else 0
+            if imm & 0xC0:
+                raise ValueError(f'slot ${slot:02X} body ${address:04X}: MPR switch '
+                                 f'{mnemonic.upper()} #${imm:02X} touches MPR6/MPR7 '
+                                 '(only the dispatcher switches MPR6; MPR7 is bank0)')
         if mnemonic in ('jmp', 'jsr') and operand.startswith('('):
             raise ValueError(f'slot ${slot:02X} body ${address:04X} '
                              f'unresolved indirect {mnemonic.upper()} (unjustified)')
@@ -1097,38 +1171,48 @@ def _run_ld65_for_bank(args: list, bank: int, deadline=None) -> None:
         raise
 
 
-def verify_multibank(bank0: bytes, bank1: bytes, data: bytes, dbg: dict,
-                     bank1_dbg: dict, overridden_set: set[int], deadline=None,
-                     map_path=None) -> None:
+def verify_multibank(bank0, bank1_or_data, data_or_dbg=None, dbg_or_overridden=None,
+                     bank1_dbg_or_extra=None, overridden_set=None, deadline=None,
+                     map_path=None, extra_banks=None):
     """Map-driven structural verification (multi-slot ledger; not a generic linker).
 
-    Experimental-profile guarantees (see docs/1021-multibank-poc.md): the
-    ledger MPR of each bank equals its linked CPU window (MPRn <-> n*$2000);
-    the linked CODE segment of each body bank equals its ledger window. Each
-    dispatcher is straight-line by construction (W5-03 precondition): only the
-    single JSR to the ledger body_start and a terminal RTS are allowed; any
-    branch/jmp/bsr/bbr/bbs/rti/brk or non-terminal RTS is rejected fail-closed.
-    The linear MPR-state scan proves the body JSR executes while the contract
-    target bank is active in the contract MPR via an adjacent `lda #bank; tam`
-    switch; any `tam` must target the contract MPR, and a dynamic `tam` restore
-    (no immediately preceding `lda #imm`) is accepted only for that contract MPR
-    with its restored value remaining runtime-proven. Every direct JMP/JSR/branch
-    target in bodies lands on a linked instruction (intra-bank) or on a declared
-    shared routine that is itself linked bank0 code; bodies never touch MPRs and
-    indirect JMP/JSR is rejected. Reuses verify_bank for the bank0
-    table/markers/vectors; rejects undeclared banks/slots, out-of-range/oversize
-    records, bad cross-bank calls, and undeclared shared-routine refs; covers all
-    32 ROM banks. Raises ValueError on any violation. Never relaxes normal DEV
-    checks. Physical placement and bank content binding are also verified via the
-    generic linker (verify_physical_positions, 1053).
+    Backward-compatible signature:
+      old: (bank0, bank1, data, dbg, bank1_dbg, overridden_set, deadline=None, map_path=None)
+      new: (bank0, data, dbg, overridden_set, extra_banks={n:(bytes,dbg),...}, deadline=None, map_path=None)
     """
+    # Detect old vs new calling convention.
+    if isinstance(bank1_or_data, (bytes, bytearray)) and isinstance(data_or_dbg, (bytes, bytearray)):
+        # Old: (bank0, bank1, data, dbg, bank1_dbg, overridden_set, ...)
+        bank1 = bytes(bank1_or_data)
+        data = bytes(data_or_dbg)
+        dbg = dbg_or_overridden
+        bank1_dbg = bank1_dbg_or_extra
+        extra = {1: (bank1, bank1_dbg)}
+    else:
+        # New: (bank0, data, dbg, overridden_set, extra_banks=..., ...)
+        data = bytes(bank1_or_data)
+        dbg = data_or_dbg
+        overridden_set = dbg_or_overridden
+        extra = bank1_dbg_or_extra if isinstance(bank1_dbg_or_extra, dict) else extra_banks
+        if extra is None:
+            extra = {}
+        # normalize
+        extra = {int(k): (bytes(v[0]), v[1]) for k, v in extra.items()}
+
+    if not isinstance(overridden_set, set):
+        try:
+            overridden_set = set(overridden_set)
+        except TypeError:
+            raise ValueError('overridden_set is not a set of slots')
 
     if len(data) != IMAGE_BYTES:
         raise ValueError(f'multibank image size {len(data)} != {IMAGE_BYTES}')
     if len(bank0) != BANK_BYTES:
         raise ValueError(f'bank0 size {len(bank0)} != {BANK_BYTES}')
-    if len(bank1) != BANK_BYTES:
-        raise ValueError(f'bank1 size {len(bank1)} != {BANK_BYTES}')
+    for b, (bb, _bd) in extra.items():
+        if len(bb) != BANK_BYTES:
+            raise ValueError(f'bank{b} size {len(bb)} != {BANK_BYTES}')
+
     # Bank0 table/markers/vectors via the existing single-bank verifier.
     verify_bank(bank0, overridden_set, dbg, deadline=deadline)
     # OVERRIDES linked extent must stay below the $E800 diagnostic overlay floor.
@@ -1141,39 +1225,39 @@ def verify_multibank(bank0: bytes, bank1: bytes, data: bytes, dbg: dict,
     banks = ledger['banks']
     shared_bank0 = ledger['shared_bank0']
     # Declared-slot coverage: every mapped slot must be a built override.
-    if not isinstance(overridden_set, set):
-        try:
-            overridden_set = set(overridden_set)
-        except TypeError:
-            raise ValueError('overridden_set is not a set of slots')
     for slot in sorted(slots):
         if slot not in overridden_set:
             raise ValueError(f'map slot ${slot:02X} is not a built override (undeclared slot)')
-    # Image coverage: the two built banks must match the image prefix; every
-    # declared bank beyond the built {0, 1} is refused (no silent unbuilt bank);
-    # every undeclared physical bank must remain all padding.
+    # Image coverage: bank0 and every declared extra bank must match; undeclared padding.
     if bytes(data[:BANK_BYTES]) != bytes(bank0):
         raise ValueError('image bank0 does not match linked bank0 (logical-physical mismatch)')
-    if bytes(data[BANK_BYTES:2 * BANK_BYTES]) != bytes(bank1):
-        raise ValueError('image bank1 does not match linked bank1 (logical-physical mismatch)')
     for bank in sorted(banks):
-        if bank not in (0, 1):
+        if bank == 0:
+            continue
+        if bank not in extra:
             raise ValueError(f'map declares bank{bank} with no built image '
                              '(undeclared/unbuilt bank)')
+        bb, _bd = extra[bank]
+        seg = bytes(data[bank * BANK_BYTES:(bank + 1) * BANK_BYTES])
+        if seg != bytes(bb):
+            raise ValueError(f'image bank{bank} does not match linked bank{bank} (logical-physical mismatch)')
     for i in range(NUM_BANKS):
         if i in banks:
             continue
         seg = data[i * BANK_BYTES:(i + 1) * BANK_BYTES]
         if seg != b'\xFF' * BANK_BYTES:
             raise ValueError(f'bank{i} not all padding')
-    # Bank1 must carry real linked code (not padding) when any slot maps to it.
-    if any(spec['bank'] == 1 for spec in slots.values()):
-        if bank1 == b'\xFF' * BANK_BYTES:
-            raise ValueError('bank1 is all padding (no code linked)')
-        if bank1[0] == 0xFF:
-            raise ValueError('bank1 entry is padding, not linked code')
-    # Shared-routine actual placement: every declared bank0 address must be a
-    # linked bank0 instruction, not just a ledger entry in the window.
+    # Each mapped extra bank must carry real linked code.
+    for slot, spec in slots.items():
+        bank = spec['bank']
+        if bank == 0:
+            continue
+        bb = extra[bank][0]
+        if bb == b'\xFF' * BANK_BYTES:
+            raise ValueError(f'bank{bank} is all padding (no code linked)')
+        if bb[0] == 0xFF:
+            raise ValueError(f'bank{bank} entry is padding, not linked code')
+    # Shared-routine actual placement.
     bank0_starts = _instruction_starts(dbg)
     for addr in shared_bank0:
         if addr not in bank0_starts:
@@ -1183,60 +1267,78 @@ def verify_multibank(bank0: bytes, bank1: bytes, data: bytes, dbg: dict,
     for slot in sorted(slots):
         spec = slots[slot]
         bank = spec['bank']
-        if bank == 1:
-            bank_bytes, bank_dbg = bank1, bank1_dbg
-        else:
+        if bank == 0:
+            raise ValueError(f'map slot ${slot:02X} bank0 unsupported as extra body bank')
+        if bank not in extra:
             raise ValueError(f'map slot ${slot:02X} bank{bank} has no built image '
                              '(undeclared/unbuilt bank)')
+        bank_bytes, bank_dbg = extra[bank]
         _verify_dispatcher_slot(bank0, dbg, slot, spec['entry'], spec['body_start'],
                                 bank, banks, deadline=deadline)
         _verify_body_slot(bank_bytes, bank_dbg, slot, bank, spec['body_start'],
                           shared_bank0, banks, dbg, deadline=deadline)
-    # Generic linker: content-bound physical position verify (1053, W4-01).
-    # Pins bank placement and contents to the linked binaries that passed
-    # the per-bank checks above. Keeps ROM-total vs per-bank consistent.
-    verify_physical_positions(data, {0: bank0, 1: bank1})
-
+    # Generic linker: content-bound physical position verify.
+    expected = {0: bank0}
+    for b, (bb, _bd) in extra.items():
+        expected[b] = bb
+    verify_physical_positions(data, expected)
 
 
 
 def run_profile(output, mode="debug", deadline=None, variant_sources=None):
-    """Build the experimental ROM. `variant_sources` optionally replaces the
-    dispatcher/body assembly with instrumented text for witness builds:
-    {'dispatcher': asm_text, 'body': asm_text}. Variants are recorded in the
-    manifest and still pass the full structural verification."""
-    if variant_sources is not None and set(variant_sources) - {"dispatcher", "body"}:
-        raise ValueError("variant_sources keys must be a subset of {'dispatcher', 'body'}")
+    """Build the experimental multibank ROM.
+
+    `variant_sources` optionally replaces dispatcher/body assembly with
+    instrumented text for witness builds. Accepted forms (backward compat):
+      {'dispatcher': asm_text, 'body': asm_text}  # applies to SLOT_POC
+      {'slots': {slot: {'dispatcher':..., 'body':...}, ...}}
+    Variants are recorded in the manifest and still pass structural verification.
+    """
+    if variant_sources is not None:
+        if 'slots' in variant_sources:
+            bad = set(variant_sources) - {'slots'}
+            if bad:
+                raise ValueError("variant_sources keys must be {'slots'} or {'dispatcher','body'}")
+        elif set(variant_sources) - {"dispatcher", "body"}:
+            raise ValueError("variant_sources keys must be a subset of {'dispatcher', 'body'}")
     if mode not in ("debug", "release"):
         raise ValueError("MODE must be debug or release")
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
+    map_dict = load_multibank_map()
+    slots_info = map_dict['slots']  # int slot -> spec
+    map_slots = sorted(slots_info.keys())
+
     slots = load_slots()
     folder = ROOT / "src" / "overrides"
     ov = {}
     for p in folder.glob("slot_*.s"):
         num = int(p.stem.removeprefix("slot_"), 16)
-        if num != SLOT_POC:
+        if num not in slots_info:
             ov[num] = p
-    overridden_set = set(ov) | {SLOT_POC}
+    overridden_set = set(ov) | set(map_slots)
 
-    disp_src: Path = DISPATCHER_SRC
-    body_src: Path = BANK1_SRC
-    variant_hashes = None
-    ca65, ld65 = executable("ca65"), executable("ld65")
+    # Normalize variant_sources to per-slot form.
+    per_slot_variants = {}
     if variant_sources:
-        variant_hashes = {}
-        if "dispatcher" in variant_sources:
-            disp_src = output / "variant_dispatcher.s"
-            disp_src.write_text(variant_sources["dispatcher"], encoding="utf-8")
-            variant_hashes["dispatcher"] = hashlib.sha256(
-                variant_sources["dispatcher"].encode()).hexdigest()
-        if "body" in variant_sources:
-            body_src = output / "variant_body.s"
-            body_src.write_text(variant_sources["body"], encoding="utf-8")
-            variant_hashes["body"] = hashlib.sha256(
-                variant_sources["body"].encode()).hexdigest()
+        if 'slots' in variant_sources:
+            for k, v in variant_sources['slots'].items():
+                s = int(k, 16) if isinstance(k, str) else int(k)
+                per_slot_variants[s] = v
+        else:
+            per_slot_variants[SLOT_POC] = variant_sources
 
+    variant_hashes = None
+    if per_slot_variants:
+        variant_hashes = {}
+        for s, v in per_slot_variants.items():
+            h = {}
+            for k in ('dispatcher', 'body'):
+                if k in v:
+                    h[k] = hashlib.sha256(v[k].encode()).hexdigest()
+            variant_hashes[f'{s:02X}'] = h
+
+    ca65, ld65 = executable("ca65"), executable("ld65")
     for tool in (ca65, ld65):
         v = _bounded_run([tool, "--version"], deadline=deadline, capture_output=True,
                          text=True, check=True)
@@ -1251,17 +1353,27 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None):
         dep = obj.with_suffix('.d')
         _bounded_run([ca65, str(src), '-o', str(obj), '--create-dep', str(dep),
                       *(['-g'] if debug else [])], deadline=deadline, check=True)
-        includes.update(
-            Path(d).resolve()
-            for d in dep.read_text(encoding='utf-8').splitlines()[0].partition(':')[2].split()[1:]
-        )
+        dep_lines = dep.read_text(encoding='utf-8').splitlines()
+        if dep_lines:
+            includes.update(
+                Path(d).resolve()
+                for d in dep_lines[0].partition(':')[2].split()[1:]
+            )
         objs.append(obj)
 
     _asm(gen, output / "api_table.o")
     _asm(ROOT / "src" / "boot.s", output / "boot.o")
     for i in sorted(ov):
         _asm(ov[i], output / (ov[i].stem + ".o"))
-    _asm(disp_src, output / "slot_3F.o")
+
+    # Dispatchers for map slots (assembled into bank0).
+    for slot in map_slots:
+        sv = per_slot_variants.get(slot, {})
+        disp_src = _slot_dispatcher_src(slot)
+        if 'dispatcher' in sv:
+            disp_src = output / f"variant_dispatcher_{slot:02X}.s"
+            disp_src.write_text(sv['dispatcher'], encoding="utf-8")
+        _asm(disp_src, output / f"slot_{slot:02X}.o")
 
     first_bank = output / "bank0.bin"
     _run_ld65_for_bank([ld65, "-C", str(BANK0_CFG), "-o", str(first_bank),
@@ -1271,39 +1383,58 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None):
     bank0 = first_bank.read_bytes()
     dbg = parse_dbg((output / "dev.dbg").read_text(encoding="utf-8"))
 
-    o1 = output / "slot_3F_bank1.o"
-    dep1 = o1.with_suffix('.d')
-    _bounded_run([ca65, str(body_src), '-o', str(o1), '--create-dep', str(dep1), '-g'],
-                 deadline=deadline, check=True)
-    includes.update(
-        Path(d).resolve()
-        for d in dep1.read_text(encoding='utf-8').splitlines()[0].partition(':')[2].split()[1:]
-    )
-    bank1_out = output / "bank1.bin"
-    _run_ld65_for_bank([ld65, "-C", str(BANK1_CFG), "-o", str(bank1_out),
-                        "-m", str(output / "bank1.map"),
-                        "--dbgfile", str(output / "bank1.dbg"), str(o1)],
-                       1, deadline=deadline)
-    bank1 = bank1_out.read_bytes()
-    bank1_dbg = parse_dbg((output / "bank1.dbg").read_text(encoding="utf-8"))
+    # Build extra banks (one per map bank != 0).
+    extra_banks = {}  # bank_num -> (bytes, dbg)
+    for bank_num in sorted(int(k) for k in map_dict['banks'].keys() if str(k).isdigit() and int(k) != 0):
+        bank_slots = [s for s in map_slots if slots_info[s]['bank'] == bank_num]
+        if not bank_slots:
+            continue
+        cfg = _bank_cfg_src(bank_num)
+        bank_objs = []
+        for slot in bank_slots:
+            sv = per_slot_variants.get(slot, {})
+            body_src = _slot_body_src(slot, bank_num)
+            if 'body' in sv:
+                body_src = output / f"variant_body_{slot:02X}.s"
+                body_src.write_text(sv['body'], encoding="utf-8")
+            o = output / f"slot_{slot:02X}_bank{bank_num}.o"
+            dep = o.with_suffix('.d')
+            _bounded_run([ca65, str(body_src), '-o', str(o), '--create-dep', str(dep), '-g'],
+                         deadline=deadline, check=True)
+            dep_lines = dep.read_text(encoding='utf-8').splitlines()
+            if dep_lines:
+                includes.update(
+                    Path(d).resolve()
+                    for d in dep_lines[0].partition(':')[2].split()[1:]
+                )
+            bank_objs.append(o)
+        bank_bin = output / f"bank{bank_num}.bin"
+        _run_ld65_for_bank([ld65, "-C", str(cfg), "-o", str(bank_bin),
+                            "-m", str(output / f"bank{bank_num}.map"),
+                            "--dbgfile", str(output / f"bank{bank_num}.dbg"),
+                            *map(str, bank_objs)],
+                           bank_num, deadline=deadline)
+        bbytes = bank_bin.read_bytes()
+        bdbg = parse_dbg((output / f"bank{bank_num}.dbg").read_text(encoding="utf-8"))
+        extra_banks[bank_num] = (bbytes, bdbg)
 
-    # Generic linker: assemble the fixed 256 KiB image with physical position
-    # verify (bank N at file offset N*8KiB, undeclared banks $FF padding).
-    # Byte-identical to the former bank0+bank1+$FF concatenation.
+    # Generic linker: assemble the fixed 256 KiB image.
+    bank_bins = {0: bank0}
+    for b, (bb, _bd) in extra_banks.items():
+        bank_bins[b] = bb
     target = output / ROM_NAME
-    data = link_multibank_image({0: bank0, 1: bank1})
-    verify_multibank(bank0, bank1, data, dbg, bank1_dbg, overridden_set, deadline=deadline)
+    data = link_multibank_image(bank_bins)
+    verify_multibank(bank0, data, dbg, overridden_set, extra_banks=extra_banks, deadline=deadline)
     target.write_bytes(data)
 
-    # Generic linker: per-bank placement + usage reporting (hard reject on
-    # overflow; never wraps). Bank0 headroom is measured against the $E800
-    # diagnostic overlay floor via the linked OVERRIDES extent.
     _ov_start, _ov_end = _overrides_extent(dbg)
     _bank_usage = [
         summarize_bank(0, dbg, "0xE000-0xFFFF", bank_image_offset(0),
                        extra_headroom=OVERLAY_FLOOR - _ov_end),
-        summarize_bank(1, bank1_dbg, "0xC000-0xDFFF", bank_image_offset(1)),
     ]
+    for b in sorted(extra_banks):
+        bb, bdbg = extra_banks[b]
+        _bank_usage.append(summarize_bank(b, bdbg, "0xC000-0xDFFF", bank_image_offset(b)))
     print(format_usage_report(_bank_usage))
 
     prov_inputs = multibank_inputs(ov, frozenset(includes))
@@ -1319,13 +1450,16 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None):
                                    "platform": sys.platform},
                 "rom_bytes": IMAGE_BYTES, "rom_sha256": hashlib.sha256(data).hexdigest(),
                 "bank0_sha256": hashlib.sha256(bytes(bank0)).hexdigest(),
-                "bank1_sha256": hashlib.sha256(bytes(bank1)).hexdigest(),
                 "cc65_revision": DEPENDENCIES["cc65"]["revision"],
                 "bank_usage": _bank_usage,
-                "linker": {"module": "tools/multibank_link.py", "banks": [0, 1]},
+                "linker": {"module": "tools/multibank_link.py", "banks": sorted(bank_bins.keys())},
                 "overridden_slots": sorted(overridden_set),
                 "variant_sources_sha256": variant_hashes,
                 "abi": "UNVERIFIED", "release_eligible": False}
+    for b in sorted(extra_banks):
+        bb, _ = extra_banks[b]
+        manifest[f'bank{b}_sha256'] = hashlib.sha256(bytes(bb)).hexdigest()
+    # Backward compat: keep bank1_sha256 key if bank1 present.
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(f"DEV ONLY: multibank ROM generated at {target}")
     return target

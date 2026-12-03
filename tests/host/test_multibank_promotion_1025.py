@@ -305,9 +305,14 @@ class HarnessLinkageLaneHTests(unittest.TestCase):
 
 def _synthetic_manifest() -> dict:
     """Self-consistent manifest that passes verify_multibank_manifest without cc65."""
-    ov = {k: v for k, v in overrides().items() if k != 0x3F}
+    try:
+        from build_multibank_experimental import load_multibank_map
+        map_slots = set(load_multibank_map().get('slots', {}).keys())
+    except Exception:
+        map_slots = {0x3F}
+    ov = {k: v for k, v in overrides().items() if k not in map_slots}
     tracked = multibank_inputs(ov, frozenset())
-    return {
+    m = {
         "profile": PROFILE_ID,
         "mode": "debug",
         "status": "development-diagnostic-not-compatible-bios",
@@ -336,8 +341,16 @@ def _synthetic_manifest() -> dict:
             k: hashlib.sha256(Path(p).read_bytes()).hexdigest()
             for k, p in sorted(tracked.items())
         },
-        "overridden_slots": sorted(set(ov) | {0x3F}),
+        "overridden_slots": sorted(set(ov) | set(map_slots)),
     }
+    try:
+        from build_multibank_experimental import load_multibank_map
+        for b in sorted(load_multibank_map().get('banks', {}).keys()):
+            if b > 1:
+                m[f'bank{b}_sha256'] = (f'{b:02x}' * 32)[:64]
+    except Exception:
+        pass
+    return m
 
 
 def _expected_case(a: int, x: int, y: int, sp: int) -> dict:

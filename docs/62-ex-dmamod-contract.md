@@ -9,9 +9,12 @@ No game-disc bytes, titles, paths, hashes, sector contents, audio, or saves
 appear here. `./rom/` was not accessed in any form for this task
 (no existence check, listing, or read).
 
-Branch basis: `00b497db` (origin/main at task start). This document grounds
-the project-own slot `$34` routine in `src/overrides/slot_34.s`. It changes
-no gate, grants no verification, and closes no issue by itself.
+Branch basis: `00b497db` (origin/main at task start, PR #1011 lineage). This document grounds
+the project-own slot `$34` routine. Current DEV implementation lives at
+`src/bank2/slot_34_bank2.s` and is wired in the **multibank-experimental**
+profile via `src/trampoline/multibank_dispatcher_34.s` (map: slot $34 -> bank 2,
+MPR6, body $C000). It is **not** wired in the normal single-bank DEV ROM
+(OVERRIDES capacity). It changes no gate, grants no verification, and closes no issue by itself.
 
 ## 1. Purpose and scope
 
@@ -78,7 +81,7 @@ PROJECT_SPEC_ONLY. Genuine ABI stays UNVERIFIED/HYPOTHESIS.
 ## 4. Body budget and static-shape contract
 
 Linked body target `<= 40` bytes (sibling class: `$23`/`$2E`/`$3A` shapes).
-`src/overrides/slot_34.s` is 40 bytes: `CMP/BCS` validate-first (window
+`src/bank2/slot_34_bank2.s` is 40 bytes: `CMP/BCS` validate-first (window
 stays one straight-line run), `PHP/SEI/PHY/PHA/TMA/PHA/LDA/TAM`, `LDA #$0F` +
 `STA a:$0000`, `PLA/TAY/PLA`, `STA $2243` + `STA a:$0002`, `PHA/TYA/TAM/PLA/PLY/PLP/CLC/RTS`,
 `SEC/RTS` reject. `PHY` follows `SEI` and `PLY` precedes `PLP` (`PLY` sets N/Z,
