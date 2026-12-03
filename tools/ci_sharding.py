@@ -85,11 +85,13 @@ INTEGRATION_SHARDS = {
         "test_producer_boundary_realcore",
     ],
     "rc-3": [
-        # Pinned trio (test_844_crshadow_connection.py SourcePinTests):
+        # Pinned group (test_844_crshadow_connection.py SourcePinTests):
         # the 844 module was deliberately listed in rc-3 without moving
-        # existing entries; 862/rcroff_2b stay with it. The greedy balance
-        # below was computed around this constraint (run 46238476364).
+        # existing entries; 862/rcroff_2b/c2-continuity stay with it. The
+        # greedy balance below was computed around this constraint
+        # (run 46238476364; C2 continuity added as follow-up harness).
         "test_844_crshadow_connection",
+        "test_844_c2_loader_continuity",
         "test_862_loader_l5",
         "test_ex_bcdbin_real_core",
         "test_g5_chain_7api_24_36",
