@@ -1,0 +1,2632 @@
+{
+  "meta": {
+    "generated_at": "2026-12-03T08:19:00Z-snapshot-R2",
+    "source": "spec/dev_implementations.json, spec/api_contracts.json, spec/reference_jsr_gate.json",
+    "release_eligible": false,
+    "total": 81,
+    "dev_impl_present": 22,
+    "stub_only": 59,
+    "abi_verified": 0,
+    "jsr_allow": 0,
+    "dev_callable": 0,
+    "policy": "No ABI VERIFIED/JSR ALLOW/DEV_CALLABLE promotion without evidence. Missing evidence = UNKNOWN/NOT_RUN."
+  },
+  "rows": [
+    {
+      "slot": 0,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        9,
+        291,
+        654
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 1,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        10,
+        184
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 2,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        11,
+        186,
+        187,
+        802
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 3,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        12,
+        802
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 4,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        13,
+        219
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 5,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        14,
+        243
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 6,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        15
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 7,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        16
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 8,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        17
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 9,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        18,
+        230,
+        233
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 10,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        19
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 11,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        20,
+        238
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 12,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        21
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 13,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        22
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 14,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        23
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 15,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        24
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 16,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        25,
+        296
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 17,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        26,
+        301
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 18,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        28
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 19,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        29
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 20,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        30
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 21,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        31
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 22,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        32
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 23,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        33
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 24,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        34
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 25,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        35
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 26,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        36
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 27,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        37
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 28,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        38,
+        866,
+        1019
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 29,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        39,
+        1019
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 30,
+      "name": "",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        40
+      ],
+      "evidence_refs": {
+        "dev_implementations": true,
+        "host_evidence_count": 1,
+        "real_core_evidence_count": 1,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 31,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        41
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 32,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        42,
+        708
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 33,
+      "name": "",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        43
+      ],
+      "evidence_refs": {
+        "dev_implementations": true,
+        "host_evidence_count": 1,
+        "real_core_evidence_count": 1,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 34,
+      "name": "",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        44
+      ],
+      "evidence_refs": {
+        "dev_implementations": true,
+        "host_evidence_count": 1,
+        "real_core_evidence_count": 1,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 35,
+      "name": "",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        45
+      ],
+      "evidence_refs": {
+        "dev_implementations": true,
+        "host_evidence_count": 1,
+        "real_core_evidence_count": 1,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 36,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        46
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 37,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        47,
+        1019
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 38,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        48
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 39,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        49
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 40,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        50
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 41,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        51
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 42,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        52
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 43,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        53
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 44,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        54,
+        926
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 45,
+      "name": "",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        55
+      ],
+      "evidence_refs": {
+        "dev_implementations": true,
+        "host_evidence_count": 1,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 46,
+      "name": "",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        56
+      ],
+      "evidence_refs": {
+        "dev_implementations": true,
+        "host_evidence_count": 1,
+        "real_core_evidence_count": 1,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 47,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        57
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 48,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        58
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 49,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        59
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 50,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        60
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 51,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        61,
+        802
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 52,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        62
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 53,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        63,
+        835
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 54,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        64
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 55,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        65
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 56,
+      "name": "",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        66
+      ],
+      "evidence_refs": {
+        "dev_implementations": true,
+        "host_evidence_count": 1,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 57,
+      "name": "",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        67
+      ],
+      "evidence_refs": {
+        "dev_implementations": true,
+        "host_evidence_count": 1,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 58,
+      "name": "",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        68
+      ],
+      "evidence_refs": {
+        "dev_implementations": true,
+        "host_evidence_count": 1,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 59,
+      "name": "",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        69
+      ],
+      "evidence_refs": {
+        "dev_implementations": true,
+        "host_evidence_count": 1,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 60,
+      "name": "",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        70
+      ],
+      "evidence_refs": {
+        "dev_implementations": true,
+        "host_evidence_count": 1,
+        "real_core_evidence_count": 2,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 61,
+      "name": "",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        71
+      ],
+      "evidence_refs": {
+        "dev_implementations": true,
+        "host_evidence_count": 1,
+        "real_core_evidence_count": 2,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 62,
+      "name": "",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        72
+      ],
+      "evidence_refs": {
+        "dev_implementations": true,
+        "host_evidence_count": 1,
+        "real_core_evidence_count": 1,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 63,
+      "name": "",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        73,
+        1021
+      ],
+      "evidence_refs": {
+        "dev_implementations": true,
+        "host_evidence_count": 1,
+        "real_core_evidence_count": 1,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 64,
+      "name": "",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        74
+      ],
+      "evidence_refs": {
+        "dev_implementations": true,
+        "host_evidence_count": 1,
+        "real_core_evidence_count": 1,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 65,
+      "name": "",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        75
+      ],
+      "evidence_refs": {
+        "dev_implementations": true,
+        "host_evidence_count": 1,
+        "real_core_evidence_count": 1,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 66,
+      "name": "",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        76
+      ],
+      "evidence_refs": {
+        "dev_implementations": true,
+        "host_evidence_count": 1,
+        "real_core_evidence_count": 1,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 67,
+      "name": "",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        77
+      ],
+      "evidence_refs": {
+        "dev_implementations": true,
+        "host_evidence_count": 1,
+        "real_core_evidence_count": 1,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 68,
+      "name": "",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        78
+      ],
+      "evidence_refs": {
+        "dev_implementations": true,
+        "host_evidence_count": 1,
+        "real_core_evidence_count": 1,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 69,
+      "name": "",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        79
+      ],
+      "evidence_refs": {
+        "dev_implementations": true,
+        "host_evidence_count": 1,
+        "real_core_evidence_count": 1,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 70,
+      "name": "",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        80
+      ],
+      "evidence_refs": {
+        "dev_implementations": true,
+        "host_evidence_count": 1,
+        "real_core_evidence_count": 1,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 71,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        81
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 72,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        82
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 73,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        83
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 74,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        84,
+        1016
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 75,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        85
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 76,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        86
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 77,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        87
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 78,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        88
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 79,
+      "name": "",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        89
+      ],
+      "evidence_refs": {
+        "dev_implementations": true,
+        "host_evidence_count": 2,
+        "real_core_evidence_count": 1,
+        "contract_verification": "NOT_RUN"
+      }
+    },
+    {
+      "slot": 80,
+      "name": "",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_impl_source": null,
+      "dev_state": "NOT_READY",
+      "contract_status": "UNKNOWN",
+      "provenance_status": "UNKNOWN",
+      "abi_contract_status": "UNKNOWN",
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "UNKNOWN",
+      "real_core_test": "UNKNOWN",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "dev_callable": "NO",
+      "unmet_for_promotion": [
+        "reference ABI contract evidence not VERIFIED",
+        "reference JSR gate remains DENY/fail-closed",
+        "independent review/Owner approval not recorded"
+      ],
+      "related_issues": [
+        90
+      ],
+      "evidence_refs": {
+        "dev_implementations": false,
+        "host_evidence_count": 0,
+        "real_core_evidence_count": 0,
+        "contract_verification": "NOT_RUN"
+      }
+    }
+  ]
+}
