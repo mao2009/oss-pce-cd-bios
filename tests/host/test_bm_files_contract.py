@@ -2,12 +2,15 @@
 import json
 import os
 import re
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 LEDGER = ROOT / 'docs' / '39-bm-files-contract.md'
 CONTRACTS = ROOT / 'spec' / 'api_contracts.json'
+sys.path.insert(0, str(ROOT))
+from tools import reference_jsr_gate as gate  # noqa: E402
 
 
 class BmFilesContractLedger(unittest.TestCase):
@@ -47,10 +50,14 @@ class BmFilesContractLedger(unittest.TestCase):
         self.assertIsNone(entry['implementation'])
 
     def test_no_jsr_gate_for_e057(self):
-        gate = json.loads((ROOT / 'spec' / 'reference_jsr_gate.json').read_text(encoding='utf-8'))
-        slots = gate.get('slots', {})
+        gate_json = json.loads((ROOT / 'spec' / 'reference_jsr_gate.json').read_text(encoding='utf-8'))
+        slots = gate_json.get('slots', {})
         self.assertNotIn('29', slots)
         self.assertNotIn('0xE057', json.dumps(slots))
+        # Canonical gate must deny slot-1d (BM_FILES, id 29, candidate 0xE057).
+        with self.assertRaises(gate.GateRefused) as ctx:
+            gate.require_allowed('slot-1d')
+        self.assertIn('BLOCKED', str(ctx.exception))
 
 
 if __name__ == '__main__':
