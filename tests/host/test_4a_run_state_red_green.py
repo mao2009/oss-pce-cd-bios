@@ -1,5 +1,6 @@
 """RED->GREEN coverage for the R3 $4A per-run state fix (Issue #1027)."""
 import sys
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -164,6 +165,62 @@ class A4RunStateRedGreenTests(unittest.TestCase):
     def test_permanent_reference_jsr_still_deny(self):
         with self.assertRaises(G.GateRefused):
             G.require_allowed("slot-4a")
+
+    def test_cache_hit_rejects_mismatched_expected_generation(self):
+        cfg = valid_call("cache-gen", max_calls=2)
+        self.assertEqual(adapter.observe_4a(cfg)["status"], "LIMITED_OBSERVE")
+        bad = valid_call("cache-gen", max_calls=2,
+                         expected_generation="other-generation")
+        self.assert_refused(bad, "expected_generation")
+
+    def test_cache_hit_rejects_mutated_permit(self):
+        cfg = valid_call("cache-permit", max_calls=2)
+        self.assertEqual(adapter.observe_4a(cfg)["status"], "LIMITED_OBSERVE")
+        bad = valid_call("cache-permit", max_calls=2)
+        bad["permit"]["save_data_protected"] = False
+        self.assert_refused(bad, "permit")
+
+    def test_cache_hit_rejects_mutated_permit_budget(self):
+        cfg = valid_call("cache-budget", max_calls=3)
+        self.assertEqual(adapter.observe_4a(cfg)["status"], "LIMITED_OBSERVE")
+        bad = valid_call("cache-budget", max_calls=3)
+        bad["permit"]["max_calls"] = 99
+        self.assert_refused(bad, "permit")
+
+    def test_invalidate_rejects_mismatched_identity(self):
+        cfg = valid_call("inv-mismatch", max_calls=2)
+        self.assertEqual(adapter.observe_4a(cfg)["status"], "LIMITED_OBSERVE")
+        bad = valid_call("inv-mismatch", max_calls=2,
+                         expected_generation="other-generation")
+        with self.assertRaises(ValueError):
+            adapter.invalidate_4a_run(bad)
+
+    def test_concurrent_consumption_respects_max_calls(self):
+        cfg = valid_call("concurrent", max_calls=1)
+        results = []
+        errors = []
+        barrier = threading.Barrier(2)
+
+        def worker(now):
+            local = valid_call("concurrent", max_calls=1, now=now,
+                               elapsed_seconds=now / 100, instructions_executed=now)
+            try:
+                barrier.wait(timeout=5)
+                results.append(adapter.observe_4a(local))
+            except Exception as exc:
+                errors.append(exc)
+
+        t1 = threading.Thread(target=worker, args=(100,))
+        t2 = threading.Thread(target=worker, args=(101,))
+        t1.start()
+        t2.start()
+        t1.join(timeout=10)
+        t2.join(timeout=10)
+        self.assertFalse(t1.is_alive())
+        self.assertFalse(t2.is_alive())
+        limited = [r for r in results if r.get("status") == "LIMITED_OBSERVE"]
+        self.assertEqual(len(limited), 1)
+        self.assertEqual(len(errors) + len(limited), 2)
 
 
 if __name__ == "__main__":

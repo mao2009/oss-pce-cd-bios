@@ -25,6 +25,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -139,6 +140,7 @@ _MISSING = object()
 # This is the only source of consumption/terminal/regression enforcement; the stateless
 # W.evaluate below is never used for run enforcement.
 _4A_RUNS = {}
+_4A_LOCK = threading.RLock()
 
 
 def _permit_key(permit):
@@ -156,7 +158,12 @@ def _permit_key(permit):
 
 
 def get_4a_run(config):
-    """Return (creating if needed) the Wave1Run state for a $4A observation config."""
+    """Return (creating if needed) the Wave1Run state for a $4A observation config.
+
+    On cache hit the current expected_generation and permit must match the
+    cached run identity; mismatches are fail-closed (never reuse a run under a
+    different identity/permit).
+    """
     if not isinstance(config, dict):
         return None
     permit = config.get("permit")
@@ -165,33 +172,42 @@ def get_4a_run(config):
     if not W._is_number(now):
         now = 0.0
     key = _permit_key(permit)
-    run = _4A_RUNS.get(key) if key is not None else None
-    if run is None:
-        run = W.Wave1Run(permit, expected_generation=expected_generation, now=now)
-        if key is not None:
-            _4A_RUNS[key] = run
-    return run
+    with _4A_LOCK:
+        run = _4A_RUNS.get(key) if key is not None else None
+        if run is None:
+            run = W.Wave1Run(permit, expected_generation=expected_generation, now=now)
+            if key is not None:
+                _4A_RUNS[key] = run
+            return run
+        # Cache hit: revalidate immutable identity and permit contents.
+        if expected_generation != run.expected_generation:
+            raise ValueError("BLOCKED: $4A run identity mismatch (expected_generation)")
+        if permit != run.permit:
+            raise ValueError("BLOCKED: $4A run identity mismatch (permit)")
+        return run
 
 
 def invalidate_4a_run(target=None, **kwargs):
     """Invalidate the per-run state for a permit/config/run. Fail-closed: unknown state is a no-op."""
-    run = None
-    if isinstance(target, W.Wave1Run):
-        run = target
-    elif isinstance(target, dict):
-        if "permit" in target or "expected_generation" in target:
-            run = get_4a_run(target)
-        else:
-            run = get_4a_run({"permit": target,
-                              "expected_generation": kwargs.get("expected_generation")})
-    if run is not None:
-        run.invalidate()
-    return run
+    with _4A_LOCK:
+        run = None
+        if isinstance(target, W.Wave1Run):
+            run = target
+        elif isinstance(target, dict):
+            if "permit" in target or "expected_generation" in target:
+                run = get_4a_run(target)
+            else:
+                run = get_4a_run({"permit": target,
+                                  "expected_generation": kwargs.get("expected_generation")})
+        if run is not None:
+            run.invalidate()
+        return run
 
 
 def reset_4a_runs():
     """Clear all per-run $4A state (test helper; not an observation path)."""
-    _4A_RUNS.clear()
+    with _4A_LOCK:
+        _4A_RUNS.clear()
 
 
 def observe_4a(config):
@@ -213,37 +229,38 @@ def observe_4a(config):
     elapsed_seconds = config.get("elapsed_seconds", _MISSING)
     instructions_executed = config.get("instructions_executed", _MISSING)
     stack_ok = config.get("stack_ok", _MISSING)
-    # Optional explicit invalidation request (fail-closed: unknown state no-op).
-    if (config.get("invalidate") is True or config.get("invalidate_run") is True
-            or config.get("invalidate_permit") is True):
-        invalidate_4a_run(config)
-    run = get_4a_run(config)
-    if run is None:
-        run = W.Wave1Run(permit, expected_generation=expected_generation,
-                         now=0.0 if not W._is_number(now) else now)
-    verdict = run.observe_call(
-        now=now,
-        elapsed_seconds=elapsed_seconds,
-        instructions_executed=instructions_executed,
-        stack_ok=stack_ok,
-    )
-    if not W.is_limited_observe(verdict["decision"]):
-        raise ValueError("BLOCKED: $4A limited observation refused: " + ", ".join(verdict.get("reasons", [])))
-    max_calls = run.permit.get("max_calls", 0) if isinstance(run.permit, dict) else 0
-    return {
-        "schema": SCHEMA,
-        "api_id": "slot-4a",
-        "status": "LIMITED_OBSERVE",
-        "engine": "none",
-        "checkpoint": "slot_4a_limited_observation_only",
-        "execution_permitted": False,
-        "runner": "NONE",
-        "jsr_count": 0,
-        "release_eligible": False,
-        "reasons": [],
-        "sanitized_summary": W.sanitized_summary(verdict, calls_used=run.calls_used,
-                                                  max_calls=max_calls),
-    }
+    with _4A_LOCK:
+        # Optional explicit invalidation request (fail-closed: unknown state no-op).
+        if (config.get("invalidate") is True or config.get("invalidate_run") is True
+                or config.get("invalidate_permit") is True):
+            invalidate_4a_run(config)
+        run = get_4a_run(config)
+        if run is None:
+            run = W.Wave1Run(permit, expected_generation=expected_generation,
+                             now=0.0 if not W._is_number(now) else now)
+        verdict = run.observe_call(
+            now=now,
+            elapsed_seconds=elapsed_seconds,
+            instructions_executed=instructions_executed,
+            stack_ok=stack_ok,
+        )
+        if not W.is_limited_observe(verdict["decision"]):
+            raise ValueError("BLOCKED: $4A limited observation refused: " + ", ".join(verdict.get("reasons", [])))
+        max_calls = run.permit.get("max_calls", 0) if isinstance(run.permit, dict) else 0
+        return {
+            "schema": SCHEMA,
+            "api_id": "slot-4a",
+            "status": "LIMITED_OBSERVE",
+            "engine": "none",
+            "checkpoint": "slot_4a_limited_observation_only",
+            "execution_permitted": False,
+            "runner": "NONE",
+            "jsr_count": 0,
+            "release_eligible": False,
+            "reasons": [],
+            "sanitized_summary": W.sanitized_summary(verdict, calls_used=run.calls_used,
+                                                      max_calls=max_calls),
+        }
 
 
 def observe(config):
