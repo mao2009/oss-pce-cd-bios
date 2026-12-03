@@ -246,13 +246,21 @@
       }
     },
     "r3_audit": {
-      "status": "PENDING_FINAL_INDEPENDENT_REVIEW",
+      "status": "AUDIT_PASS",
       "audit_record": "docs/open-issue-inventory-2026-12-03.audit.md",
+      "r3_a1": {
+        "verdict": "AUDIT_PASS",
+        "reviewer_run": "36efb5f9-fa77-4880-a8cd-d5f6eba90cd4",
+        "target_head": "3ae0a1acaea99089448ace5c880f53a00ad9749f",
+        "pr_comment": "https://github.com/mao2009/oss-pce-cd-bios/pull/1077#issuecomment-7376753126",
+        "findings": "none"
+      },
       "r3_fixes": [
         "R3-01 api-matrix canonical field mapping/provenance/source/evidence refs",
         "R3-02 READY_TO_START permission/owner-decision audit (#635 reclassified)",
         "R3-03 audit record consistency/permanent evidence"
-      ]
+      ],
+      "note": "R3-A1 audit target was 3ae0a1ac; subsequent audit-metadata-only commit updates this record. CI/mergeability judged on final HEAD."
     },
     "r2_05_pr_snapshot": "2026-12-03T08:19:00Z snapshot + live refresh checks during R2; PR CI/mergeability may drift."
   },

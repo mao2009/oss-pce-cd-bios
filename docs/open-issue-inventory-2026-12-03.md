@@ -1,6 +1,6 @@
 # Open Issue Inventory & Roadmap (R3 convergence, 2026-12-03 snapshot)
 
-> **R3 convergence draft (pending final independent review / CI green for MERGE_READY).** Snapshot-based audit; no Issue/PR closed or merged. Close candidates require independent audit and Owner approval before any closure action. INVENTORY_COMPLETE and PR MERGE_READY are independent judgments.
+> **R3 convergence draft (R3-A1 independent review AUDIT_PASS; CI green + Owner approval pending for MERGE_READY).** Snapshot-based audit; no Issue/PR closed or merged. Close candidates require independent audit and Owner approval before any closure action. INVENTORY_COMPLETE and PR MERGE_READY are independent judgments.
 
 ## Snapshot / Scope
 
@@ -24,9 +24,9 @@
 | R2-06 BIOS API 81-slot matrix | DONE (evidence-based) | 22 DEV present / 59 STUB from `spec/dev_implementations.json`; all ABI VERIFIED/JSR ALLOW/DEV_CALLABLE remain NO/NOT_READY. |
 | R2-07 優先度再評価 | DONE | supervisor_priority recorded separately; issue labels unchanged. |
 | R2-08 branch protection | DONE | Live-verified 2026-12-03 via `gh api repos/mao2009/oss-pce-cd-bios/rulesets/25220357`: active `protect-main`, required checks = bios-dev, verify, guard-bios-dev, guard-verify, guard-core-harness, guard-bcdbin-core. Note: `docs/ruleset-required-checks-proposal.md` describes stale/unapplied proposal state; live ruleset API is source of truth. |
-| R3-01 API matrix canonical consistency | DONE (pending final review) | Regenerated 81-slot matrix from canonical specs: candidate_name/dev_impl_source/provenance/verification/evidence counts mapped to spec fields; slot 63 MA_MUL8U slot_3F.s reflected; unregistered JSR fail-closed. |
-| R3-02 READY_TO_START permission/owner audit | DONE (pending final review) | Audited 13 READY_TO_START issues; #635 reclassified to BLOCKED_PERMISSION with preparation_ready=true, execution_ready=false. |
-| R3-03 Audit record consistency | DONE (pending final review) | Permanent audit record added at docs/open-issue-inventory-2026-12-03.audit.md; JSON meta points to permanent record, no /tmp-only evidence reference. |
+| R3-01 API matrix canonical consistency | DONE (R3-A1 AUDIT_PASS) | Regenerated 81-slot matrix from canonical specs: candidate_name/dev_impl_source/provenance/verification/evidence counts mapped to spec fields; slot 63 MA_MUL8U slot_3F.s reflected; unregistered JSR fail-closed. |
+| R3-02 READY_TO_START permission/owner audit | DONE (R3-A1 AUDIT_PASS) | Audited 13 READY_TO_START issues; #635 reclassified to BLOCKED_PERMISSION with preparation_ready=true, execution_ready=false. |
+| R3-03 Audit record consistency | DONE (R3-A1 AUDIT_PASS) | Permanent audit record added at docs/open-issue-inventory-2026-12-03.audit.md; JSON meta points to permanent record, no /tmp-only evidence reference. |
 
 ## Status Counts
 
