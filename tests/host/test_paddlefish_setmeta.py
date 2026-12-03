@@ -598,12 +598,19 @@ class SetwrtSourceContractTest(unittest.TestCase):
 class NoHardwareClaimTest(unittest.TestCase):
     """Passing here claims nothing about hardware or any emulator core."""
 
-    def test_scoped_real_core_evidence_stays_empty(self):
+    def test_scoped_real_core_evidence_stays_empty_for_stubs(self):
+        # Canonical dev.validate permits evidence accumulation pre-approval,
+        # so an implemented NOT_READY row may carry real-core evidence while
+        # awaiting approval. Only unimplemented (stub) rows must keep empty
+        # evidence lists. $3A PARTIAL freeze and $50 freeze stay pinned.
         ledger = dev.load_ledger(DEV_LEDGER_PATH)
         by_id = {e["id"]: e for e in ledger["slots"]}
         for slot_id in SCOPED_IDS:
             with self.subTest(slot=hex(slot_id)):
-                self.assertEqual(by_id[slot_id].get("real_core_evidence"), [])
+                entry = by_id[slot_id]
+                if entry.get("implementation") is None:
+                    self.assertEqual(entry.get("real_core_evidence"), [])
+                    self.assertEqual(entry.get("host_evidence"), [])
 
     def test_module_disclaims_hardware_and_emulator(self):
         text = Path(__file__).read_text(encoding="utf-8")
