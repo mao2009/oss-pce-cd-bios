@@ -122,6 +122,7 @@ def validate_structure(payload: bytes) -> dict:
 
     Checks: size, magic, version, known flags, status enum, canaries, checksum, layout.
     Caller must perform manifest-bound validation before treating record as case evidence.
+    A structurally valid forged record may pass; structural pass is not execution proof.
     """
     rec = parse(payload)
     if rec["magic"] != MAGIC:
@@ -139,46 +140,66 @@ def validate_structure(payload: bytes) -> dict:
     return rec
 
 
-def validate_manifest_bound(payload: bytes, *, expected_run_id: int, expected_case_id: int,
-                            expected_seq: int, require_no_call: bool,
-                            expected_ret_pc: int | None = None) -> dict:
-    """Manifest-bound validation. Requires structural pass and external manifest expectations.
+def _require_int(name: str, value, *, lo: int, hi: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise MailboxError(f"{name} must be int")
+    if value < lo or value > hi:
+        raise MailboxError(f"{name} out of range")
+    return value
 
+
+def validate_manifest_bound(payload: bytes, *, expected_run_id: int, expected_case_id: int,
+                            expected_seq: int, call_policy: str = "no_call") -> dict:
+    """Manifest-bound validation. Requires structural pass and explicit external expectations.
+
+    F1 scope: only call_policy='no_call' is supported. Unsupported/unspecified policies are rejected.
     Does NOT prove genuine BIOS execution or prevent a well-formed forgery by itself.
     STATUS=OK is not a PASS verdict.
     """
     rec = validate_structure(payload)
-    if rec["run_id"] != expected_run_id:
+    run_id = _require_int("expected_run_id", expected_run_id, lo=0, hi=0xFFFFFFFF)
+    case_id = _require_int("expected_case_id", expected_case_id, lo=0, hi=0xFF)
+    seq = _require_int("expected_seq", expected_seq, lo=0, hi=0xFF)
+    if not isinstance(call_policy, str) or call_policy != "no_call":
+        raise MailboxError("unsupported call policy (F1 requires explicit no_call)")
+    if rec["run_id"] != run_id:
         raise MailboxError("stale/wrong run_id")
-    if rec["case_id"] != expected_case_id:
+    if rec["case_id"] != case_id:
         raise MailboxError("case_id mismatch")
-    if rec["seq"] != expected_seq:
+    if rec["seq"] != seq:
         raise MailboxError("seq mismatch")
-    if require_no_call:
-        if rec["call_slot"] != NO_CALL_SENTINEL or rec["call_entry_pc"] != NO_CALL_SENTINEL:
-            raise MailboxError("no-call sentinel required")
-        # RET policy coordinated with #1068; v1 requires sentinel when no-call.
-        if rec["expected_ret_pc"] != NO_CALL_SENTINEL:
-            raise MailboxError("no-call ret sentinel required")
-    if expected_ret_pc is not None and rec["expected_ret_pc"] != expected_ret_pc:
-        raise MailboxError("expected_ret_pc mismatch")
+    # no-call policy: all call/ret fields must be sentinel
+    if rec["call_slot"] != NO_CALL_SENTINEL or rec["call_entry_pc"] != NO_CALL_SENTINEL:
+        raise MailboxError("no-call sentinel required")
+    if rec["expected_ret_pc"] != NO_CALL_SENTINEL:
+        raise MailboxError("no-call ret sentinel required")
     return rec
 
 
 def validate(payload: bytes, *, expected_run_id: int | None = None, expected_case_id: int | None = None,
-             expected_seq: int | None = None, require_no_call: bool = False) -> dict:
+             expected_seq: int | None = None, require_no_call: bool | None = None,
+             call_policy: str | None = None) -> dict:
     """Compatibility wrapper. Prefer validate_structure/validate_manifest_bound.
 
-    If manifest expectations are omitted, only structural checks are performed.
-    Omitted expectations are NOT verified; caller must not treat result as manifest-bound evidence.
+    If no manifest expectations are provided, only structural checks are performed.
+    If any manifest expectation is provided, all core identity fields and an explicit
+    supported call policy are required (F1: no_call only).
     """
-    if expected_run_id is None and expected_case_id is None and expected_seq is None and not require_no_call:
+    manifest_args = [expected_run_id is not None, expected_case_id is not None, expected_seq is not None,
+                     require_no_call is not None, call_policy is not None]
+    if not any(manifest_args):
         return validate_structure(payload)
-    # If any manifest-bound expectation is provided, require all core identity fields.
     if expected_run_id is None or expected_case_id is None or expected_seq is None:
         raise MailboxError("manifest-bound validation requires expected_run_id/case_id/seq")
+    if call_policy is None:
+        if require_no_call is True:
+            call_policy = "no_call"
+        else:
+            raise MailboxError("manifest-bound validation requires explicit supported call policy")
+    if require_no_call is not None and require_no_call is not True:
+        raise MailboxError("unsupported call policy (F1 requires explicit no_call)")
     return validate_manifest_bound(payload, expected_run_id=expected_run_id, expected_case_id=expected_case_id,
-                                   expected_seq=expected_seq, require_no_call=require_no_call)
+                                   expected_seq=expected_seq, call_policy=call_policy)
 
 
 def make_synthetic_record(*, case_id=0, seq=0, status=STATUS["IDLE"], error=0, flags=0,

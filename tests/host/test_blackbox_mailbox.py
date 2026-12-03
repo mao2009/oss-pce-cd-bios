@@ -70,78 +70,101 @@ class BlackboxMailboxValidationTests(unittest.TestCase):
 
     def test_valid_manifest_bound(self):
         rec = _fixed_record()
-        out = validate_manifest_bound(rec, expected_run_id=0x12345678, expected_case_id=7, expected_seq=3, require_no_call=True)
+        out = validate_manifest_bound(rec, expected_run_id=0x12345678, expected_case_id=7, expected_seq=3, call_policy="no_call")
         self.assertEqual(out["status"], STATUS["OK"])
 
     def test_bad_magic_rejected(self):
-        b = bytearray(_fixed_record())
-        b[0:4] = b"NOPE"
+        b = bytearray(_fixed_record()); b[0:4] = b"NOPE"
         b[0x3A:0x3C] = checksum16(bytes(b)).to_bytes(2, "little")
         with self.assertRaises(MailboxError):
             validate_structure(bytes(b))
 
     def test_bad_checksum_rejected(self):
-        b = bytearray(_fixed_record())
-        b[0x20] ^= 1
+        b = bytearray(_fixed_record()); b[0x20] ^= 1
         with self.assertRaises(MailboxError):
             validate_structure(bytes(b))
 
     def test_canary_mismatch_rejected(self):
-        b = bytearray(_fixed_record())
-        b[0x20] ^= 1
+        b = bytearray(_fixed_record()); b[0x20] ^= 1
         b[0x3A:0x3C] = checksum16(bytes(b)).to_bytes(2, "little")
         with self.assertRaises(MailboxError):
             validate_structure(bytes(b))
 
     def test_unknown_flags_rejected(self):
-        b = bytearray(_fixed_record())
-        b[5] = 0x01
+        b = bytearray(_fixed_record()); b[5] = 0x01
         b[0x3A:0x3C] = checksum16(bytes(b)).to_bytes(2, "little")
         with self.assertRaises(MailboxError):
             validate_structure(bytes(b))
 
     def test_invalid_status_rejected(self):
-        b = bytearray(_fixed_record())
-        b[8] = 99
+        b = bytearray(_fixed_record()); b[8] = 99
         b[0x3A:0x3C] = checksum16(bytes(b)).to_bytes(2, "little")
         with self.assertRaises(MailboxError):
             validate_structure(bytes(b))
 
     def test_stale_run_id_rejected(self):
         with self.assertRaises(MailboxError):
-            validate_manifest_bound(_fixed_record(), expected_run_id=2, expected_case_id=7, expected_seq=3, require_no_call=True)
+            validate_manifest_bound(_fixed_record(), expected_run_id=2, expected_case_id=7, expected_seq=3, call_policy="no_call")
 
     def test_wrong_case_id_rejected(self):
         with self.assertRaises(MailboxError):
-            validate_manifest_bound(_fixed_record(), expected_run_id=0x12345678, expected_case_id=9, expected_seq=3, require_no_call=True)
+            validate_manifest_bound(_fixed_record(), expected_run_id=0x12345678, expected_case_id=9, expected_seq=3, call_policy="no_call")
 
     def test_wrong_seq_rejected(self):
         with self.assertRaises(MailboxError):
-            validate_manifest_bound(_fixed_record(), expected_run_id=0x12345678, expected_case_id=7, expected_seq=4, require_no_call=True)
+            validate_manifest_bound(_fixed_record(), expected_run_id=0x12345678, expected_case_id=7, expected_seq=4, call_policy="no_call")
 
     def test_no_call_sentinel_required(self):
-        b = bytearray(_fixed_record())
-        b[0x0A:0x0C] = (0x1234).to_bytes(2, "little")
+        b = bytearray(_fixed_record()); b[0x0A:0x0C] = (0x1234).to_bytes(2, "little")
         b[0x3A:0x3C] = checksum16(bytes(b)).to_bytes(2, "little")
         with self.assertRaises(MailboxError):
-            validate_manifest_bound(bytes(b), expected_run_id=0x12345678, expected_case_id=7, expected_seq=3, require_no_call=True)
+            validate_manifest_bound(bytes(b), expected_run_id=0x12345678, expected_case_id=7, expected_seq=3, call_policy="no_call")
 
     def test_no_call_ret_sentinel_required(self):
-        b = bytearray(_fixed_record())
-        b[0x0E:0x10] = (0x1234).to_bytes(2, "little")
+        b = bytearray(_fixed_record()); b[0x0E:0x10] = (0x1234).to_bytes(2, "little")
         b[0x3A:0x3C] = checksum16(bytes(b)).to_bytes(2, "little")
         with self.assertRaises(MailboxError):
-            validate_manifest_bound(bytes(b), expected_run_id=0x12345678, expected_case_id=7, expected_seq=3, require_no_call=True)
+            validate_manifest_bound(bytes(b), expected_run_id=0x12345678, expected_case_id=7, expected_seq=3, call_policy="no_call")
 
     def test_manifest_bound_requires_core_expectations(self):
         with self.assertRaises(MailboxError):
             validate(_fixed_record(), expected_run_id=0x12345678)
 
     def test_structural_ok_does_not_mean_execution_proof(self):
-        # Structurally valid forged STATUS=OK can pass structure checks; not evidence of execution.
         rec = _fixed_record()
         out = validate_structure(rec)
+        self.assertEqual(out["status"], STATUS["OK"])  # structural only
+
+    def test_unknown_flags_rejected(self):
+        b = bytearray(_fixed_record()); b[5] = 0x01
+        b[0x3A:0x3C] = checksum16(bytes(b)).to_bytes(2, "little")
+        with self.assertRaises(MailboxError):
+            validate_structure(bytes(b))
+
+    def test_r2_01_unsupported_call_policy_rejected(self):
+        with self.assertRaises(MailboxError):
+            validate_manifest_bound(_fixed_record(), expected_run_id=0x12345678, expected_case_id=7, expected_seq=3, call_policy="call")
+
+    def test_r2_01_wrapper_rejects_omitted_policy(self):
+        with self.assertRaises(MailboxError):
+            validate(_fixed_record(), expected_run_id=0x12345678, expected_case_id=7, expected_seq=3)
+
+    def test_r2_01_wrapper_rejects_false_no_call(self):
+        with self.assertRaises(MailboxError):
+            validate(_fixed_record(), expected_run_id=0x12345678, expected_case_id=7, expected_seq=3, require_no_call=False)
+
+    def test_r2_01_bool_float_none_ids_rejected(self):
+        for bad in [True, False, 1.0, None]:
+            with self.subTest(bad=bad):
+                with self.assertRaises(MailboxError):
+                    validate_manifest_bound(_fixed_record(), expected_run_id=bad, expected_case_id=7, expected_seq=3, call_policy="no_call")
+
+    def test_r2_02_forged_ok_not_execution_proof(self):
+        # Well-formed forged record with matching manifest IDs/checksum/canaries may pass checks.
+        rec = _fixed_record()  # structurally valid, STATUS=OK, matching IDs
+        out = validate_manifest_bound(rec, expected_run_id=0x12345678, expected_case_id=7, expected_seq=3, call_policy="no_call")
         self.assertEqual(out["status"], STATUS["OK"])
+        # Passing validation is not execution proof / PASS verdict / ABI verification.
 
 
 if __name__ == "__main__":
