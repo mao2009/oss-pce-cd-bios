@@ -19,6 +19,9 @@ class TestLaneEObservationConditions(unittest.TestCase):
         text = DOC.read_text(encoding="utf-8")
         self.assertIn("release_eligible=false", text)
         self.assertIn("G5_OBSERVED=false", text)
+        for bad in ("release_eligible=true", "G5_OBSERVED=true",
+                    "genuine ABI VERIFIED", "genuine ABI OBSERVED"):
+            self.assertNotIn(bad, text, f"forbidden promotion string: {bad}")
 
 if __name__ == "__main__":
     unittest.main()
