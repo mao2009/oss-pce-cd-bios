@@ -38,6 +38,28 @@ ALLOWED_ENV = {"UNKNOWN", "HOST_ONLY", "GEARGRAFX_REAL_CORE", "GEARGRAFX_SYNTHET
 ALLOWED_COST = {"UNKNOWN", "LOW", "MEDIUM", "HIGH", "REAL_CORE"}
 ALLOWED_CONTRACT = {"NONE", "DEV_OBSERVED", "SYNTHETIC_CONTRACT", "STUB_STOP_CONTRACT", "BLOCKED"}
 ALLOWED_STATUS = {"UNKNOWN", "KNOWN", "PARTIAL", "NOT_APPLICABLE"}
+ALLOWED_CASE_VERDICTS = {
+    "PASS", "FAIL", "NOT_RUN", "NOT_APPLICABLE",
+    "BLOCKED_ABI", "BLOCKED_IMPLEMENTATION", "BLOCKED_ENVIRONMENT", "INCONCLUSIVE",
+}
+ALLOWED_EVIDENCE_KINDS = {
+    "REPO_STATIC", "DEV_HOST", "DEV_REAL_CORE", "SYNTHETIC_OBSERVED",
+    "PURE_BIOS_OBSERVED", "TRACK_A_NATURAL", "TRACK_B_GATED_INVESTIGATION",
+}
+# Evidence kinds that can never by themselves justify BB_*_VERIFIED promotion or
+# genuine ABI / reference JSR / release eligibility changes.
+NON_PROMOTING_EVIDENCE_KINDS = set(ALLOWED_EVIDENCE_KINDS)
+REQUIRED_CASE_KEYS = {
+    "case_id", "case_schema_version", "verdict", "evidence_kind",
+    "evidence_refs", "sanitization", "promotion", "provenance", "note",
+}
+REQUIRED_SANITIZATION_KEYS = {
+    "no_rom_bytes", "no_private_paths", "no_disassembly", "no_nonpublic_media",
+}
+REQUIRED_PROMOTION_KEYS = {
+    "genuine_abi_verified", "reference_jsr_execution", "reference_jsr_release_eligible",
+    "release_eligible", "compatibility_claim",
+}
 REQUIRED_OV_KEYS = [
     "bb_verification_state","input_registers","output_registers","memory_io",
     "allowed_side_effects","forbidden_side_effects","initial_state","termination",
@@ -80,6 +102,92 @@ def slot_entry(slot: int) -> str:
     return f"0xE{slot * 3:03X}"
 
 
+
+_PRIVATE_PATH_PATTERNS = ("/home/", "/Users/", "C:\\", "\\Users\\", "file://", "/tmp/", "/var/tmp/", "./rom/", "syscard3.pce")
+
+
+def _reject_private_strings(sid, ci, field, value):
+    if isinstance(value, str):
+        low = value.lower()
+        for pat in _PRIVATE_PATH_PATTERNS:
+            if pat.lower() in low:
+                fail(f"slot {sid}: case[{ci}].{field} contains private/path pattern {pat!r}")
+        if len(value) > 512:
+            fail(f"slot {sid}: case[{ci}].{field} string too long")
+        return
+    if isinstance(value, list):
+        if len(value) > 32:
+            fail(f"slot {sid}: case[{ci}].{field} has too many elements")
+        for i, v in enumerate(value):
+            _reject_private_strings(sid, ci, f"{field}[{i}]", v)
+        return
+    if isinstance(value, dict):
+        if len(value) > 32:
+            fail(f"slot {sid}: case[{ci}].{field} has too many keys")
+        for k, v in value.items():
+            if not isinstance(k, str):
+                fail(f"slot {sid}: case[{ci}].{field} key must be string")
+            _reject_private_strings(sid, ci, f"{field}.{k}", v)
+        return
+    if isinstance(value, (int, float, bool)) or value is None:
+        return
+    fail(f"slot {sid}: case[{ci}].{field} has unsupported type {type(value).__name__}")
+
+
+def validate_case(sid, ci, case):
+    if not isinstance(case, dict):
+        fail(f"slot {sid}: case[{ci}] must be object")
+    keys = set(case.keys())
+    missing = sorted(REQUIRED_CASE_KEYS - keys)
+    extra = sorted(keys - REQUIRED_CASE_KEYS)
+    if missing:
+        fail(f"slot {sid}: case[{ci}] missing keys {missing}")
+    if extra:
+        fail(f"slot {sid}: case[{ci}] has unexpected keys {extra}")
+    csv = case.get("case_schema_version")
+    if type(csv) is not int or csv != 1:
+        fail(f"slot {sid}: case[{ci}].case_schema_version must be integer 1")
+    cid = case.get("case_id")
+    if not isinstance(cid, str) or not cid or len(cid) > 128:
+        fail(f"slot {sid}: case[{ci}].case_id must be non-empty string <=128")
+    verdict = case.get("verdict")
+    if verdict not in ALLOWED_CASE_VERDICTS:
+        fail(f"slot {sid}: case[{ci}] invalid verdict {verdict!r}")
+    ek = case.get("evidence_kind")
+    if ek not in ALLOWED_EVIDENCE_KINDS:
+        fail(f"slot {sid}: case[{ci}] invalid evidence_kind {ek!r}")
+    refs = case.get("evidence_refs")
+    if not isinstance(refs, list) or not all(isinstance(x, str) and x for x in refs):
+        fail(f"slot {sid}: case[{ci}].evidence_refs must be list of non-empty strings")
+    _reject_private_strings(sid, ci, "evidence_refs", refs)
+    prov = case.get("provenance")
+    if not isinstance(prov, list) or not prov or not all(isinstance(x, str) and x for x in prov):
+        fail(f"slot {sid}: case[{ci}].provenance must be non-empty list of strings")
+    _reject_private_strings(sid, ci, "provenance", prov)
+    note = case.get("note")
+    if not isinstance(note, str) or len(note) > 512:
+        fail(f"slot {sid}: case[{ci}].note must be string <=512")
+    _reject_private_strings(sid, ci, "note", note)
+    san = case.get("sanitization")
+    if not isinstance(san, dict):
+        fail(f"slot {sid}: case[{ci}].sanitization must be object")
+    if set(san.keys()) != REQUIRED_SANITIZATION_KEYS:
+        fail(f"slot {sid}: case[{ci}].sanitization keys must be {sorted(REQUIRED_SANITIZATION_KEYS)}")
+    for k in REQUIRED_SANITIZATION_KEYS:
+        if san.get(k) is not True:
+            fail(f"slot {sid}: case[{ci}].sanitization.{k} must be true (fail-closed)")
+    promo = case.get("promotion")
+    if not isinstance(promo, dict):
+        fail(f"slot {sid}: case[{ci}].promotion must be object")
+    if set(promo.keys()) != REQUIRED_PROMOTION_KEYS:
+        fail(f"slot {sid}: case[{ci}].promotion keys must be {sorted(REQUIRED_PROMOTION_KEYS)}")
+    for k in REQUIRED_PROMOTION_KEYS:
+        if promo.get(k) is not False:
+            fail(f"slot {sid}: case[{ci}].promotion.{k} must be false (non-promoting)")
+    # Fail-closed: no case can claim promotion.
+    if ek in NON_PROMOTING_EVIDENCE_KINDS:
+        # already enforced by promotion flags all false; keep explicit guard
+        pass
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true", help="fail if OUT differs from generated")
@@ -202,6 +310,8 @@ def main():
         cases = ov.get("cases")
         if not isinstance(cases, list) or not all(isinstance(x, dict) for x in cases):
             fail(f"slot {sid}: cases must be list of objects")
+        for ci, case in enumerate(cases):
+            validate_case(sid, ci, case)
         d = dev.get(sid)
         c = contracts.get(sid)
         j = jsr.get(key) or jsr.get(sid)

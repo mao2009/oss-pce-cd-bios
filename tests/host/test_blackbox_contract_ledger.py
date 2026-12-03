@@ -256,3 +256,70 @@ class TestBlackboxLedgerOverlay(unittest.TestCase):
                              "timeout_ms": {**ov["slots"]["0"]["timeout_ms"], "note": []}}))
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("note", r.stderr + r.stdout)
+
+    def _valid_case(self, **kw):
+        c = {
+            "case_id": "case-1",
+            "case_schema_version": 1,
+            "verdict": "NOT_RUN",
+            "evidence_kind": "REPO_STATIC",
+            "evidence_refs": ["spec/api_contracts.json"],
+            "sanitization": {
+                "no_rom_bytes": True, "no_private_paths": True,
+                "no_disassembly": True, "no_nonpublic_media": True,
+            },
+            "promotion": {
+                "genuine_abi_verified": False, "reference_jsr_execution": False,
+                "reference_jsr_release_eligible": False, "release_eligible": False,
+                "compatibility_claim": False,
+            },
+            "provenance": ["spec/api_contracts.json"],
+            "note": "synthetic/repo-only case",
+        }
+        c.update(kw)
+        return c
+
+    def test_valid_case_accepted(self):
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [self._valid_case()]}))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_case_invalid_verdict_rejected(self):
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [self._valid_case(verdict="MAYBE")]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("invalid verdict", r.stderr + r.stdout)
+
+    def test_case_promotion_true_rejected(self):
+        case = self._valid_case()
+        case["promotion"]["genuine_abi_verified"] = True
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("must be false", r.stderr + r.stdout)
+
+    def test_case_private_path_rejected(self):
+        case = self._valid_case(evidence_refs=["/home/loach/secret.json"])
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("private/path pattern", r.stderr + r.stdout)
+
+    def test_case_sanitization_false_rejected(self):
+        case = self._valid_case()
+        case["sanitization"]["no_rom_bytes"] = False
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("must be true", r.stderr + r.stdout)
+
+    def test_case_unknown_key_rejected(self):
+        case = self._valid_case()
+        case["extra"] = "bad"
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("unexpected keys", r.stderr + r.stdout)
+
+    def test_pure_bios_observed_case_does_not_promote_bb_verified(self):
+        case = self._valid_case(verdict="PASS", evidence_kind="PURE_BIOS_OBSERVED", note="obs")
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # R1-2 still blocks VERIFIED-equivalent bb state
+        r2 = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "bb_verification_state": "BB_DEV_BEHAVIOR_VERIFIED", "cases": [case]}))
+        self.assertNotEqual(r2.returncode, 0)
+        self.assertIn("evidence schema", r2.stderr + r2.stdout)
