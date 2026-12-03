@@ -73,6 +73,7 @@ INTEGRATION_SHARDS = {
     ],
     "rc-2": [
         "test_ex_dspoff_real_core",
+        "test_multibank_ex_dmamod_carry",
         "test_g5_2base",
         "test_g5_dotmod_24",
         "test_g5_expg_843",

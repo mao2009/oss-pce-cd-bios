@@ -1001,6 +1001,9 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
     contract_mpr = banks[bank]['mpr']
     prev = (None, None)
     last_span = spans[-1]
+    branch_edges = []  # (addr, target)
+    tam_mpr_addrs = []  # addresses of TAM to contract_mpr
+    jsr_body_addr = None
     for address, size in spans:
         raw = bytes(bank0[address - FIRST_ENTRY:address - FIRST_ENTRY + size])
         length, mnemonic, operand = decode(raw, address, deadline=deadline)
@@ -1013,6 +1016,7 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
                 raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
                                  f'TAM targets MPR{reg}, contract MPR{contract_mpr} '
                                  '(invalid MPR op, dispatcher bank-target mismatch)')
+            tam_mpr_addrs.append(address)
             imm = _parse_lda_imm(prev[1]) if prev[0] == 'lda' else None
             if imm is not None:
                 if imm not in banks:
@@ -1054,9 +1058,6 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
         if mnemonic == 'jmp':
             raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
                              'JMP breaks straight-line ordering proof')
-        if mnemonic in REL2 or mnemonic.startswith(('bbr', 'bbs')):
-            raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
-                             f'{mnemonic.upper()} breaks straight-line ordering proof')
         target = None
         if mnemonic in ('jmp', 'jsr'):
             target = raw[1] | (raw[2] << 8)
@@ -1071,9 +1072,21 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
                                          f'not active in MPR{contract_mpr} '
                                          '(bank-switch/JSR ordering)')
                     jsr_body += 1
+                    jsr_body_addr = address
                 else:
                     raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
                                      f'JMP to body ${target:04X} (must be JSR)')
+            elif mnemonic in REL2 or mnemonic.startswith(('bbr', 'bbs')):
+                # R2-01: allow forward in-dispatcher branches for result-carry merge.
+                # Must stay within dispatcher spans and on instruction boundary.
+                if target < address + size:
+                    raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                                     f'backward {mnemonic.upper()} breaks ordering proof')
+                disp_addrs = {a for a, _s in spans}
+                if target not in disp_addrs:
+                    raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                                     f'{mnemonic.upper()} ${target:04X} outside dispatcher spans')
+                branch_edges.append((address, target))
             elif FIRST_ENTRY <= target < 0xFFF6:
                 if mnemonic == 'jsr':
                     raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
@@ -1088,6 +1101,16 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
                                  f'{mnemonic.upper()} ${target:04X} outside bank0 body '
                                  '(bad cross-bank call)')
         prev = (mnemonic, operand)
+    # R2-01 carry-merge allows forward in-dispatcher branches, but they must not
+    # skip required TAM-to-contract-MPR or the body JSR.
+    for ba, bt in branch_edges:
+        for ta in tam_mpr_addrs:
+            if ba < ta < bt:
+                raise ValueError(f'slot ${slot:02X} dispatcher ${ba:04X} branch skips '
+                                 f'TAM at ${ta:04X} (breaks ordering proof)')
+        if jsr_body_addr is not None and ba < jsr_body_addr < bt:
+            raise ValueError(f'slot ${slot:02X} dispatcher ${ba:04X} branch skips '
+                             f'body JSR at ${jsr_body_addr:04X} (breaks ordering proof)')
     # Terminal span must be RTS; a terminal JSR/body call or any other
     # non-RTS span would fall off after the body returns (F1-RESIDUAL).
     last_addr, last_size = last_span
@@ -1222,50 +1245,156 @@ def _verify_body_slot(bank_bytes: bytes, bank_dbg: dict, slot: int, bank: int,
 
 
 def _verify_body_mpr_window(bank_bytes, spans, slot: int, img_base: int, mpr_ops, deadline=None):
-    """R1-01: verify MPR0 save/switch/restore window for allowed slots.
+    """R1-01/R2-02: verify MPR0 save/switch/restore window for allowed slots.
 
-    Ensures: TMA(save) before first TAM(switch); TAM(restore) exists; no RTS/JMP/branch
-    escapes the switch->restore window; no multi-bit/forbidden masks (already checked).
+    Conservative slot-specific structural contract: do not accept TMA/TAM count/order alone.
+    For slot $34, require the approved linked shape: SEI before switch, TMA#1;PHA save,
+    LDA#$FF;TAM#1 switch, restore via TYA;TAM#1 with Y loaded from saved MPR0 (PLA;TAY),
+    no CLI/PLP/RTI/BRK/RTS inside window, no branch/jump entering or escaping window,
+    and final TAM restores saved value (not constant FF).
     """
-    # Collect decoded instructions in order for window analysis.
     insns = []
     for address, size in spans:
         raw = bytes(bank_bytes[address - img_base:address - img_base + size])
         length, mnemonic, operand = decode(raw, address, deadline=deadline)
-        insns.append((address, size, raw, mnemonic))
-    # For slot 34 (MPR0 only): expect TMA #$01 (save) before first TAM #$01 (switch).
-    tma_addrs = [a for a, m, imm in mpr_ops if m == 'tma']
-    tam_addrs = [a for a, m, imm in mpr_ops if m == 'tam']
-    if not tam_addrs:
-        return  # read-only MPR op, unusual but no window to verify
-    if not tma_addrs or min(tma_addrs) > min(tam_addrs):
+        insns.append((address, size, raw, mnemonic, operand))
+    tma_ops = [(a, m, imm) for a, m, imm in mpr_ops if m == 'tma']
+    tam_ops = [(a, m, imm) for a, m, imm in mpr_ops if m == 'tam']
+    if not tam_ops:
+        return
+    if not tma_ops or min(a for a, _, _ in tma_ops) > min(a for a, _, _ in tam_ops):
         raise ValueError(f'slot ${slot:02X} body: TAM before TMA save (MPR0 save/restore violated)')
-    switch_addr = min(tam_addrs)
-    restore_addr = max(tam_addrs)
+    switch_addr = min(a for a, _, _ in tam_ops)
+    restore_addr = max(a for a, _, _ in tam_ops)
     if switch_addr == restore_addr:
         raise ValueError(f'slot ${slot:02X} body ${switch_addr:04X}: MPR0 switched but never restored')
-    # Within [switch_addr, restore_addr] (inclusive of restore insn), forbid RTS and
-    # any control transfer whose target is outside the body or that bypasses restore.
-    for address, size, raw, mnemonic in insns:
-        if address < switch_addr or address > restore_addr:
+    # General window invariants
+    sei_seen = False
+    for address, size, raw, mnemonic, operand in insns:
+        if address < switch_addr:
+            if mnemonic == 'sei':
+                sei_seen = True
+            if mnemonic == 'cli' or (mnemonic == 'plp'):
+                # PLP before window is allowed only if SEI re-established? keep conservative
+                pass
+            continue
+        if address > restore_addr:
             continue
         if address == restore_addr:
-            continue  # the restore TAM itself
+            continue
         if mnemonic == 'rts':
             raise ValueError(f'slot ${slot:02X} body ${address:04X}: RTS inside MPR0 window before restore')
         if mnemonic in ('brk', 'rti'):
             raise ValueError(f'slot ${slot:02X} body ${address:04X}: {mnemonic.upper()} inside MPR0 window before restore')
-        # Check branches/jumps
+        if mnemonic in ('cli', 'plp'):
+            raise ValueError(f'slot ${slot:02X} body ${address:04X}: {mnemonic.upper()} re-enables IRQ inside MPR0 window')
         target = None
         if mnemonic in ('jmp', 'jsr'):
             target = raw[1] | (raw[2] << 8)
         elif mnemonic in REL2 or mnemonic.startswith(('bbr', 'bbs')):
             target = address + size + (raw[-1] - 256 if raw[-1] & 0x80 else raw[-1])
         if target is not None:
-            # Target must stay within [switch_addr, restore_addr]
             if not (switch_addr <= target <= restore_addr):
                 raise ValueError(f'slot ${slot:02X} body ${address:04X}: {mnemonic.upper()} '
                                  f'${target:04X} escapes MPR0 window before restore')
+    if not sei_seen:
+        raise ValueError(f'slot ${slot:02X} body: MPR0 window without prior SEI')
+    # Also reject branches outside window that jump into window (mid-entry)
+    for address, size, raw, mnemonic, operand in insns:
+        if switch_addr <= address <= restore_addr:
+            continue
+        target = None
+        if mnemonic in ('jmp', 'jsr'):
+            target = raw[1] | (raw[2] << 8)
+        elif mnemonic in REL2 or mnemonic.startswith(('bbr', 'bbs')):
+            target = address + size + (raw[-1] - 256 if raw[-1] & 0x80 else raw[-1])
+        if target is not None and switch_addr < target <= restore_addr:
+            raise ValueError(f'slot ${slot:02X} body ${address:04X}: {mnemonic.upper()} '
+                             f'${target:04X} enters MPR0 window mid-sequence')
+
+    # Slot-specific strict shape for $34: prove saved MPR0 value is restored.
+    if slot == 0x34:
+        _verify_slot34_mpr0_shape(insns, switch_addr, restore_addr)
+
+
+def _verify_slot34_mpr0_shape(insns, switch_addr, restore_addr):
+    """R2-02: slot 34 approved MPR0 window shape.
+
+    Requires: TMA #$01; PHA (save) immediately before LDA #$FF; TAM #$01 (switch).
+    Requires restore as TYA; TAM #$01 where Y was loaded from saved MPR0 via PLA;TAY
+    in the window, and no instruction overwrites Y between that TAY and restore TYA.
+    """
+    PUSHES = {'pha', 'phx', 'phy', 'php'}
+    POPS = {'pla', 'plx', 'ply', 'plp'}
+    # Find indices
+    idx_by_addr = {a: i for i, (a, *_rest) in enumerate(insns)}
+    if switch_addr not in idx_by_addr or restore_addr not in idx_by_addr:
+        raise ValueError('slot $34 body: MPR0 switch/restore addresses not in decoded spans')
+    si = idx_by_addr[switch_addr]
+    ri = idx_by_addr[restore_addr]
+    # switch must be lda #$ff; tam #$01
+    sw = insns[si]
+    if not (sw[3] == 'tam' and sw[4].lower() == '#$01'):
+        raise ValueError('slot $34 body: switch is not TAM #$01')
+    if si < 2:
+        raise ValueError('slot $34 body: MPR0 save sequence too short')
+    lda_ff = insns[si - 1]
+    pha_save = insns[si - 2]
+    tma_save = insns[si - 3] if si >= 3 else None
+    if not (lda_ff[3] == 'lda' and lda_ff[4].lower() == '#$ff'):
+        raise ValueError('slot $34 body: MPR0 switch not preceded by LDA #$FF')
+    if not (pha_save[3] == 'pha'):
+        raise ValueError('slot $34 body: MPR0 save not followed by PHA')
+    if tma_save is None or not (tma_save[3] == 'tma' and tma_save[4].lower() == '#$01'):
+        raise ValueError('slot $34 body: MPR0 save not preceded by TMA #$01')
+    # restore must be tya; tam #$01
+    rt = insns[ri]
+    if not (rt[3] == 'tam' and rt[4].lower() == '#$01'):
+        raise ValueError('slot $34 body: restore is not TAM #$01')
+    if ri < 1:
+        raise ValueError('slot $34 body: restore sequence too short')
+    tya = insns[ri - 1]
+    if tya[3] != 'tya':
+        raise ValueError('slot $34 body: MPR0 restore not preceded by TYA (saved value not proven)')
+    # Find PLA;TAY that loads saved MPR0 into Y within window, after switch.
+    # Conservative: require the last Y-defining instruction before TYA in window to be TAY
+    # and it must be immediately preceded by PLA that reads the saved MPR0 slot.
+    # We also ensure Y is not clobbered between that TAY and restore TYA.
+    tay_idx = None
+    for j in range(ri - 2, si, -1):
+        m = insns[j][3]
+        if m == 'tay':
+            # check preceded by pla
+            if j > 0 and insns[j - 1][3] == 'pla':
+                tay_idx = j
+                break
+            raise ValueError('slot $34 body: TAY in MPR0 window not preceded by PLA (saved value not proven)')
+        if m in ('ldy', 'ply', 'iny', 'dey', 'say'):  # Y-clobbering
+            raise ValueError(f'slot $34 body: Y clobbered by {m.upper()} before MPR0 restore')
+    if tay_idx is None:
+        raise ValueError('slot $34 body: no PLA;TAY restoring saved MPR0 before TAM restore')
+    # Ensure Y not clobbered between tay_idx and restore tya
+    for j in range(tay_idx + 1, ri - 1):
+        m = insns[j][3]
+        if m in ('tay', 'ldy', 'ply', 'iny', 'dey', 'say'):
+            raise ValueError(f'slot $34 body: Y clobbered by {m.upper()} between saved-MPR0 load and restore')
+    # Ensure the PLA at tay_idx-1 is the MPR0 save (not some other PLA) by checking
+    # stack balance in a simple way: count pushes/pops between switch and that PLA.
+    # At switch, stack has saved MPR0 on top (from tma;pha). The first PLA after switch
+    # that reaches that depth should be it. We conservatively require no other PHA/PLA
+    # imbalance tricks: just ensure no PHA happens before this PLA except none.
+    pushes = 0
+    for j in range(si + 1, tay_idx - 1):
+        m = insns[j][3]
+        if m in PUSHES:
+            pushes += 1
+        elif m in POPS:
+            pushes -= 1
+        if pushes < 0:
+            raise ValueError('slot $34 body: stack underflow before saved MPR0 PLA')
+    if pushes != 0:
+        # allow the specific known pattern? No - be conservative
+        raise ValueError('slot $34 body: unexpected stack depth at saved MPR0 PLA (restore not proven)')
 
 
 def _run_ld65_for_bank(args: list, bank: int, deadline=None) -> None:

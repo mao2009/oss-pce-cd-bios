@@ -83,5 +83,32 @@ class R1MprSafety(unittest.TestCase):
             '    pla\n    tam #$01\n    rts\n',
             0x34, 2, 'BRK inside MPR0 window')
 
+    # R2-02 negative tests
+    def test_reject_fake_restore_wrong_value(self):
+        # R2-02 counterexample: restore TAM writes $FF, not saved MPR0
+        self._run_case(
+            '    sei\n    tma #$01\n    pha\n    lda #$ff\n    tam #$01\n'
+            '    pla\n    lda #$ff\n    tam #$01\n    rts\n',
+            0x34, 2, 'restore not preceded by TYA')
+
+    def test_reject_missing_sei(self):
+        self._run_case(
+            '    tma #$01\n    pha\n    lda #$ff\n    tam #$01\n'
+            '    pla\n    tay\n    tya\n    tam #$01\n    rts\n',
+            0x34, 2, 'without prior SEI')
+
+    def test_reject_cli_in_window(self):
+        self._run_case(
+            '    sei\n    tma #$01\n    pha\n    lda #$ff\n    tam #$01\n'
+            '    cli\n    pla\n    tay\n    tya\n    tam #$01\n    rts\n',
+            0x34, 2, 're-enables IRQ inside MPR0 window')
+
+    def test_reject_branch_into_window(self):
+        # Branch from outside window into middle of window
+        self._run_case(
+            '    sei\n    bra skip\n    tma #$01\n    pha\n    lda #$ff\n    tam #$01\n'
+            'skip:\n    pla\n    tay\n    tya\n    tam #$01\n    rts\n',
+            0x34, 2, 'enters MPR0 window')
+
 if __name__ == '__main__':
     unittest.main()

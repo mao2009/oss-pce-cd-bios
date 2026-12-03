@@ -1,5 +1,5 @@
 ; MA_SIN — slot $45 bank3 body for multibank experimental profile (Issue #79).
-; Dispatcher-entry precondition: S >= $0A at Bank0 dispatcher entry (body S>=4 + 6).
+; Dispatcher-entry precondition: S >= $08 at Bank0 dispatcher entry (body S>=2 + 6); caller SP >= $0A before public JSR (R2-03).
 ; MPR6 managed by trampoline; MPR7 stays bank0. Algorithm identical to src/overrides/slot_45.s.
 ; DEV ONLY / EXPERIMENTAL; ABI UNVERIFIED; release_eligible: false.
 ;
@@ -17,8 +17,10 @@
 ;   kept: Y and P (restored by PLY and PLP)
 ;   clobbered: A and X (the result)
 ;   uses: zero page $F7, $F9, $FA only. No I/O, no MPR access, I is never changed.
-;   precondition: caller SP (before JSR) >= $06 (same as slot $44 and $46): the routine
-;                 pushes php and phy, so the minimum SP is caller_SP - 4.
+;   precondition (body direct entry): caller SP (before JSR) >= $06 (same as slot $44 and $46): the routine
+;                 pushes php and phy, so the minimum SP is caller_SP - 4. Multibank-experimental
+;                 public dispatcher entry requires S >= $08 at dispatcher entry / caller SP >= $0A
+;                 before public JSR (R2-03; transitive to $46 tail-jump).
 ;   ABI remains UNVERIFIED and this ROM stays DEV ONLY (release_eligible: false).
 ;
 ; Quadrant folding (a = A, r = a & 63, quadrant q = a >> 6):

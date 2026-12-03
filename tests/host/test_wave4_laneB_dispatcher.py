@@ -332,11 +332,15 @@ class TestLaneBDispatcherSafety(unittest.TestCase):
         # block-transfer, no interrupt control besides the SEI/PLP window.
         from build_rom import parse_dbg, decode  # noqa: E402
         from build_multibank_experimental import _dispatcher_spans_for  # noqa: E402
-        allowed = {"php", "sei", "pha", "phx", "tma", "lda", "tam",
-                   "tsx", "tax", "pla", "jsr", "plx", "txa", "inx",
-                   "txs", "dex", "plp", "rts"}
-        forbidden = {"sta", "stx", "sty", "cli", "brk", "rti",
-                     "tia", "tdd", "tii", "tin", "tai"}
+        allowed_base = {"php", "sei", "pha", "phx", "tma", "lda", "tam",
+                        "tsx", "tax", "pla", "jsr", "plx", "txa", "inx",
+                        "txs", "dex", "plp", "rts"}
+        # R2-01: slot 34 result-carry merge needs in-place P0 bit0 update on stack page.
+        allowed_carry = allowed_base | {"bcc", "bra", "ora", "and", "sta"}
+        forbidden_base = {"sta", "stx", "sty", "cli", "brk", "rti",
+                          "tia", "tdd", "tii", "tin", "tai"}
+        forbidden_carry = {"stx", "sty", "cli", "brk", "rti",
+                           "tia", "tdd", "tii", "tin", "tai"}
         with tempfile.TemporaryDirectory() as td:
             out = Path(td) / "mb"
             _build_multibank(out)
@@ -344,6 +348,8 @@ class TestLaneBDispatcherSafety(unittest.TestCase):
             bank0 = (out / "bank0.bin").read_bytes()
             for slot in sorted(STACK_BOUNDS.keys()):
                 with self.subTest(slot=hex(slot)):
+                    allowed = allowed_carry if slot == 0x34 else allowed_base
+                    forbidden = forbidden_carry if slot == 0x34 else forbidden_base
                     counts = {}
                     for address, size in _dispatcher_spans_for(dbg, slot):
                         raw = bytes(bank0[address - 0xE000:address - 0xE000 + size])
@@ -352,6 +358,9 @@ class TestLaneBDispatcherSafety(unittest.TestCase):
                         self.assertIn(mnemonic, allowed, f"${address:04X}")
                         if mnemonic in ("tma", "tam"):
                             self.assertEqual(operand, "#$40", f"${address:04X}")
+                        if mnemonic == "sta":
+                            self.assertTrue(operand.lower().startswith("$21"),
+                                            f"${address:04X} sta must be stack-page: {operand}")
                         counts[mnemonic] = counts.get(mnemonic, 0) + 1
                     self.assertEqual(counts.get("jsr"), 1)
                     self.assertEqual(counts.get("tma"), 1)
@@ -364,10 +373,17 @@ class TestLaneBDispatcherSafety(unittest.TestCase):
         # no MPR7 switch mnemonics anywhere in the shared body or instance.
         for path in [SHARED] + [p for p, _ in _instances().values()]:
             with self.subTest(file=path.name):
-                code = _code(path.read_text(encoding="utf-8"))
-                for token in ("sta ", "stx ", "sty ", "tam7", "tma7",
+                raw = _code(path.read_text(encoding="utf-8"))
+                code = raw.replace("$", "")
+                # sta to stack page ($21xx,X) is allowed only in FAR_RESULT_CARRY merge.
+                for line in code.splitlines():
+                    s = line.strip().lower()
+                    if s.startswith("sta "):
+                        self.assertTrue(s.startswith("sta 21"),
+                                        f"non-stack-page sta in {path.name}: {line}")
+                for token in ("stx ", "sty ", "tam7", "tma7",
                               "20FE", "20ff", "20FF"):
-                    self.assertNotIn(token, code.replace("$", ""))
+                    self.assertNotIn(token, code)
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 ; Wires the map: slot $45 -> bank 3 (MPR6), body at $C000.
 ; Body: src/bank3/slot_45_bank3.s
 ; ABI remains UNVERIFIED and this ROM stays DEV ONLY (release_eligible: false).
-; S>=0x0A dispatcher-entry precondition (body S>=4 + dispatcher 6).
+; S>=0x08 dispatcher-entry precondition (body S>=2 + dispatcher 6); caller SP >= $0A before public JSR (R2-03).
 .setcpu "huc6280"
 .segment "OVERRIDES"
 .export api_slot_45

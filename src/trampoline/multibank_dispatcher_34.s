@@ -12,5 +12,6 @@
 FAR_SLOT  = $34
 FAR_BANK  = 2        ; physical bank selected in MPR6 ($C000-$DFFF window)
 FAR_ENTRY = $C000    ; body entry in the MPR6 window (spec/multibank_map.json)
+FAR_RESULT_CARRY = 1 ; R2-01: preserve body CLC/SEC result through dispatcher PLP
 api_slot_34:
 .include "far_call.inc"
