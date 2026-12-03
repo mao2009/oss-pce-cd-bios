@@ -63,6 +63,12 @@ REQUIRED_PROMOTION_KEYS = {
     "genuine_abi_verified", "reference_jsr_execution", "reference_jsr_release_eligible",
     "release_eligible", "compatibility_claim",
 }
+# v1: note is restricted to fixed reason codes to prevent arbitrary non-public data leakage.
+ALLOWED_CASE_NOTES = {
+    "", "not-run", "not-applicable", "blocked-abi", "blocked-implementation",
+    "blocked-environment", "repo-static-evidence-only", "synthetic-evidence-only",
+    "pending-evidence-schema",
+}
 REQUIRED_OV_KEYS = [
     "bb_verification_state","input_registers","output_registers","memory_io",
     "allowed_side_effects","forbidden_side_effects","initial_state","termination",
@@ -109,6 +115,7 @@ def slot_entry(slot: int) -> str:
 _PRIVATE_PATH_PATTERNS = (
     "/home/", "/Users/", "C:\\", "\\Users\\", "file://", "/tmp/", "/var/tmp/",
     "./rom/", "syscard3.pce", "/etc/", "/var/", "/proc/", "/dev/",
+    "/opt/", "/srv/", "/mnt/", "/media/", "/root/", "/run/", "/sys/",
 )
 # conservative public ref/id allowlist patterns
 _ALLOWED_ID_RE = None
@@ -118,9 +125,9 @@ def _get_allowed_res():
     global _ALLOWED_ID_RE, _ALLOWED_REF_RE
     import re
     if _ALLOWED_ID_RE is None:
-        _ALLOWED_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$')
-        # refs: relative repo paths, issue/PR refs, or short schema refs; no absolute paths, no URLs
-        _ALLOWED_REF_RE = re.compile(r'^(?:[A-Za-z0-9][A-Za-z0-9._/#:-]{0,255})$')
+        _ALLOWED_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$')
+        # refs: repo-relative paths or #issue refs only; no URLs, no absolute paths, no schemes
+        _ALLOWED_REF_RE = re.compile(r'^(?:#\d{1,10}|[A-Za-z0-9][A-Za-z0-9._/-]{0,200}(?:#[A-Za-z0-9._-]{1,64})?)$')
     return _ALLOWED_ID_RE, _ALLOWED_REF_RE
 
 
@@ -168,7 +175,7 @@ def validate_case(sid, ci, case):
     if missing:
         fail(f"slot {sid}: case[{ci}] missing keys {missing}")
     if extra:
-        fail(f"slot {sid}: case[{ci}] has unexpected keys {extra}")
+        fail(f"slot {sid}: case[{ci}] has unexpected keys (fail-closed)")
     csv = case.get("case_schema_version")
     if type(csv) is not int or csv != 1:
         fail(f"slot {sid}: case[{ci}].case_schema_version must be integer 1")
@@ -199,7 +206,7 @@ def validate_case(sid, ci, case):
     _reject_private_strings(sid, ci, "evidence_refs", refs)
     _, ref_re = _get_allowed_res()
     for ri, rv in enumerate(refs):
-        if not ref_re.match(rv) or rv.startswith("/") or ".." in rv:
+        if "://" in rv or ":" in rv or not ref_re.match(rv) or rv.startswith("/") or ".." in rv:
             fail(f"slot {sid}: case[{ci}].evidence_refs[{ri}] has invalid format (fail-closed)")
     prov = case.get("provenance")
     if not isinstance(prov, list) or not prov or not all(isinstance(x, str) and x for x in prov):
@@ -207,12 +214,13 @@ def validate_case(sid, ci, case):
     _reject_private_strings(sid, ci, "provenance", prov)
     _, ref_re = _get_allowed_res()
     for pi, pv in enumerate(prov):
-        if not ref_re.match(pv) or pv.startswith("/") or ".." in pv:
+        if "://" in pv or ":" in pv or not ref_re.match(pv) or pv.startswith("/") or ".." in pv:
             fail(f"slot {sid}: case[{ci}].provenance[{pi}] has invalid format (fail-closed)")
     note = case.get("note")
-    if not isinstance(note, str) or len(note) > 512:
-        fail(f"slot {sid}: case[{ci}].note must be string <=512")
-    _reject_private_strings(sid, ci, "note", note)
+    if not isinstance(note, str):
+        fail(f"slot {sid}: case[{ci}].note must be string (fail-closed)")
+    if note not in ALLOWED_CASE_NOTES:
+        fail(f"slot {sid}: case[{ci}].note not in allowed reason codes (fail-closed)")
     san = case.get("sanitization")
     if not isinstance(san, dict):
         fail(f"slot {sid}: case[{ci}].sanitization must be object")

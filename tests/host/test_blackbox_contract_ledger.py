@@ -274,7 +274,7 @@ class TestBlackboxLedgerOverlay(unittest.TestCase):
                 "compatibility_claim": False,
             },
             "provenance": ["spec/api_contracts.json"],
-            "note": "synthetic/repo-only case",
+            "note": "repo-static-evidence-only",
         }
         c.update(kw)
         return c
@@ -319,7 +319,7 @@ class TestBlackboxLedgerOverlay(unittest.TestCase):
         case = self._valid_case(note="id " + "a" * 64)
         r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("hash/fingerprint-like token", r.stderr + r.stdout)
+        self.assertNotIn("a" * 64, r.stderr + r.stdout)
 
     def test_case_sanitization_false_rejected(self):
         case = self._valid_case()
@@ -334,6 +334,7 @@ class TestBlackboxLedgerOverlay(unittest.TestCase):
         r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("unexpected keys", r.stderr + r.stdout)
+        self.assertNotIn("extra", r.stderr + r.stdout)
 
     def test_pure_bios_observed_case_cannot_claim_pass(self):
         case = self._valid_case(verdict="PASS", evidence_kind="PURE_BIOS_OBSERVED", note="obs")
@@ -361,3 +362,31 @@ class TestBlackboxLedgerOverlay(unittest.TestCase):
         r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("must be string", r.stderr + r.stdout)
+
+    def test_unknown_key_does_not_echo_secret(self):
+        case = self._valid_case()
+        case["SYNTH_SECRET_KEY"] = "bad"
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("SYNTH_SECRET_KEY", r.stderr + r.stdout)
+        self.assertIn("unexpected keys", r.stderr + r.stdout)
+
+    def test_note_rejects_embedded_absolute_path(self):
+        case = self._valid_case(note="input at /opt/example/private.bin")
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("/opt/example/private.bin", r.stderr + r.stdout)
+
+    def test_note_rejects_secret_like_string(self):
+        case = self._valid_case(note="SECRET_TEST_VALUE")
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+        # rejected by safe-char/format policy (underscore/caps allowed? underscore not in allowlist) - must be rejected
+        out = (r.stderr + r.stdout).lower()
+        self.assertTrue("rejected" in out or "fail-closed" in out or "invalid format" in out)
+
+    def test_evidence_ref_rejects_url(self):
+        case = self._valid_case(evidence_refs=["https://example.invalid/private"])
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("example.invalid", r.stderr + r.stdout)

@@ -6,7 +6,7 @@
         "case_id": {
           "maxLength": 128,
           "minLength": 1,
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
           "type": "string"
         },
         "case_schema_version": {
@@ -19,15 +19,24 @@
           "items": {
             "maxLength": 255,
             "minLength": 1,
-            "pattern": "^(?!/)(?!.*\\.\\.)[A-Za-z0-9][A-Za-z0-9._/#:-]{0,255}$",
+            "pattern": "^(?:#\\d{1,10}|[A-Za-z0-9][A-Za-z0-9._/-]{0,200}(?:#[A-Za-z0-9._-]{1,64})?)$",
             "type": "string"
           },
           "maxItems": 32,
           "type": "array"
         },
         "note": {
-          "maxLength": 512,
-          "type": "string"
+          "enum": [
+            "",
+            "not-run",
+            "not-applicable",
+            "blocked-abi",
+            "blocked-implementation",
+            "blocked-environment",
+            "repo-static-evidence-only",
+            "synthetic-evidence-only",
+            "pending-evidence-schema"
+          ]
         },
         "promotion": {
           "additionalProperties": false,
@@ -61,7 +70,7 @@
           "items": {
             "maxLength": 255,
             "minLength": 1,
-            "pattern": "^(?!/)(?!.*\\.\\.)[A-Za-z0-9][A-Za-z0-9._/#:-]{0,255}$",
+            "pattern": "^(?:#\\d{1,10}|[A-Za-z0-9][A-Za-z0-9._/-]{0,200}(?:#[A-Za-z0-9._-]{1,64})?)$",
             "type": "string"
           },
           "maxItems": 32,
