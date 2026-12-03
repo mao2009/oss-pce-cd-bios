@@ -28,8 +28,6 @@
   "slots": [
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE000",
-      "candidate_name": "CD_BOOT",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -114,8 +112,6 @@
     },
     {
       "call_contract_certainty": "PARTIAL",
-      "candidate_entry": "0xE003",
-      "candidate_name": "CD_RESET",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -201,8 +197,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE006",
-      "candidate_name": "CD_BASE",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -287,8 +281,6 @@
     },
     {
       "call_contract_certainty": "PARTIAL",
-      "candidate_entry": "0xE009",
-      "candidate_name": "CD_READ",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -373,8 +365,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE00C",
-      "candidate_name": "CD_SEEK",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -459,8 +449,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE00F",
-      "candidate_name": "CD_EXEC",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -545,8 +533,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE012",
-      "candidate_name": "CD_PLAY",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -631,8 +617,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE015",
-      "candidate_name": "CD_SEARCH",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -717,8 +701,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE018",
-      "candidate_name": "CD_PAUSE",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -803,8 +785,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE01B",
-      "candidate_name": "CD_STAT",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -889,8 +869,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE01E",
-      "candidate_name": "CD_SUBQ",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -975,8 +953,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE021",
-      "candidate_name": "CD_DINFO",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -1061,8 +1037,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE024",
-      "candidate_name": "CD_CONTNTS",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -1147,8 +1121,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE027",
-      "candidate_name": "CD_SUBRQ / CD_SUBRD",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -1233,8 +1205,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE02A",
-      "candidate_name": "CD_PCMRD",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -1319,8 +1289,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE02D",
-      "candidate_name": "CD_FADE",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -1405,8 +1373,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE030",
-      "candidate_name": "AD_RESET",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -1488,8 +1454,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE033",
-      "candidate_name": "AD_TRANS",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -1571,8 +1535,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE036",
-      "candidate_name": "AD_READ",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -1654,8 +1616,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE039",
-      "candidate_name": "AD_WRITE",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -1737,8 +1697,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE03C",
-      "candidate_name": "AD_PLAY",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -1820,8 +1778,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE03F",
-      "candidate_name": "AD_CPLAY",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -1903,8 +1859,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE042",
-      "candidate_name": "AD_STOP",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -1986,8 +1940,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE045",
-      "candidate_name": "AD_STAT",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -2069,8 +2021,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE048",
-      "candidate_name": "BM_FORMAT",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -2149,8 +2099,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE04B",
-      "candidate_name": "BM_FREE",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -2230,8 +2178,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE04E",
-      "candidate_name": "BM_READ",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -2310,8 +2256,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE051",
-      "candidate_name": "BM_WRITE",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -2390,8 +2334,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE054",
-      "candidate_name": "BM_DELETE",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -2471,8 +2413,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE057",
-      "candidate_name": "BM_FILES",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -2552,8 +2492,6 @@
     },
     {
       "call_contract_certainty": "PARTIAL",
-      "candidate_entry": "0xE05A",
-      "candidate_name": "EX_GETVER",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -2633,8 +2571,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE05D",
-      "candidate_name": "EX_SETVEC",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -2711,8 +2647,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE060",
-      "candidate_name": "EX_GETFNT",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -2789,8 +2723,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE063",
-      "candidate_name": "EX_JOYSNS",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -2871,8 +2803,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE066",
-      "candidate_name": "EX_JOYREP",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -2953,8 +2883,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE069",
-      "candidate_name": "EX_SCRSIZ",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -3041,8 +2969,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE06C",
-      "candidate_name": "EX_DOTMOD",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -3126,8 +3052,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE06F",
-      "candidate_name": "EX_SCRMOD",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -3212,8 +3136,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE072",
-      "candidate_name": "EX_IMODE",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -3297,8 +3219,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE075",
-      "candidate_name": "EX_VMODE",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -3382,8 +3302,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE078",
-      "candidate_name": "EX_HMODE",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -3467,8 +3385,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE07B",
-      "candidate_name": "EX_VSYNC",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -3552,8 +3468,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE07E",
-      "candidate_name": "EX_RCRON",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -3637,8 +3551,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE081",
-      "candidate_name": "EX_RCROFF",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -3722,8 +3634,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE084",
-      "candidate_name": "EX_IRQON",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -3807,8 +3717,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE087",
-      "candidate_name": "EX_IRQOFF",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -3893,8 +3801,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE08A",
-      "candidate_name": "EX_BGON",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -3981,8 +3887,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE08D",
-      "candidate_name": "EX_BGOFF",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -4066,8 +3970,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE090",
-      "candidate_name": "EX_SPRON",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -4151,8 +4053,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE093",
-      "candidate_name": "EX_SPROFF",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -4236,8 +4136,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE096",
-      "candidate_name": "EX_DSPON",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -4321,8 +4219,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE099",
-      "candidate_name": "EX_DSPOFF",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -4406,8 +4302,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE09C",
-      "candidate_name": "EX_DMAMOD",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -4491,8 +4385,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE09F",
-      "candidate_name": "EX_SPRDMA",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -4576,8 +4468,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE0A2",
-      "candidate_name": "EX_SATCLR",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -4661,8 +4551,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE0A5",
-      "candidate_name": "EX_SPRPUT",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -4746,8 +4634,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE0A8",
-      "candidate_name": "EX_SETRCR",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -4832,8 +4718,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE0AB",
-      "candidate_name": "EX_SETRED",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -4918,8 +4802,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE0AE",
-      "candidate_name": "EX_SETWRT",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -5004,8 +4886,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE0B1",
-      "candidate_name": "EX_SETDMA",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -5090,8 +4970,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE0B4",
-      "candidate_name": "EX_BINBCD",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -5171,8 +5049,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE0B7",
-      "candidate_name": "EX_BCDBIN",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -5252,8 +5128,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE0BA",
-      "candidate_name": "EX_RND",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -5332,8 +5206,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE0BD",
-      "candidate_name": "MA_MUL8U",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -5412,8 +5284,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE0C0",
-      "candidate_name": "MA_MUL8S",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -5492,8 +5362,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE0C3",
-      "candidate_name": "MA_MUL16U",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -5572,8 +5440,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE0C6",
-      "candidate_name": "MA_DIV16S",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -5652,8 +5518,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE0C9",
-      "candidate_name": "MA_DIV16U",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -5732,8 +5596,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE0CC",
-      "candidate_name": "MA_SQRT",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -5812,8 +5674,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE0CF",
-      "candidate_name": "MA_SIN",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -5892,8 +5752,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE0D2",
-      "candidate_name": "MA_COS",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -5972,8 +5830,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE0D5",
-      "candidate_name": "MA_ATNI",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -6049,8 +5905,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE0D8",
-      "candidate_name": "PSG_BIOS",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -6133,8 +5987,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE0DB",
-      "candidate_name": "GRP_BIOS",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -6217,8 +6069,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE0DE",
-      "candidate_name": "KEY_BIOS / EX_MEMOPEN",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -6303,8 +6153,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE0E1",
-      "candidate_name": "PSG_DRIVE / PSG_DRIVER",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -6387,8 +6235,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE0E4",
-      "candidate_name": "EX_COLORC / EX_COLORCMD",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -6471,8 +6317,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE0E7",
-      "candidate_name": "AD_STREAM_START",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -6552,8 +6396,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE0EA",
-      "candidate_name": "AD_STREAM_POLL",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -6633,8 +6475,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE0ED",
-      "candidate_name": "MA_MUL16S",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",
@@ -6713,8 +6553,6 @@
     },
     {
       "call_contract_certainty": "UNKNOWN",
-      "candidate_entry": "0xE0F0",
-      "candidate_name": "MA_DIV8U / MA_CBASIS",
       "canonical_refs": {
         "api_contracts": "spec/api_contracts.json",
         "api_slots": "spec/api_slots.json",

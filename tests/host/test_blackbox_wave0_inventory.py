@@ -27,7 +27,7 @@ class TestWave0Inventory(unittest.TestCase):
         self.assertEqual([r["slot"] for r in self.rows], list(range(81)))
 
     def test_required_fields(self):
-        req = {"slot","slot_hex","candidate_name","candidate_entry","name_certainty","entry_certainty",
+        req = {"slot","slot_hex","name_certainty","entry_certainty",
                "public_spec_presence","existing_observation_evidence","call_contract_certainty",
                "execution_permission_state","required_fixtures","required_observation_features",
                "unresolved_items","executability","issue_pr_correspondence","subsystem","canonical_refs"}
