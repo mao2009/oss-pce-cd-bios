@@ -245,6 +245,59 @@ class R34DevTransitionRedGreenTests(unittest.TestCase):
         probs = dev.validate(forged, slots, set(build_rom.overrides(ROOT)), ROOT)
         self.assertTrue(any("VERIFIED" in p for p in probs))
 
+    def test_setmeta_actual_assertion_allows_staged_evidence_for_impl_not_ready(self):
+        # R4: exercise the CHANGED assertion path, not only the helper.
+        ledger = dev.load_ledger(DEV_LEDGER_PATH)
+        forged = copy.deepcopy(ledger)
+        # Pick a scoped implemented NOT_READY row if present; otherwise fabricate.
+        target = None
+        for e in forged["slots"]:
+            if e["id"] in setmeta.SCOPED_IDS and e.get("implementation") is not None:
+                target = e
+                break
+        if target is None:
+            target = next(e for e in forged["slots"] if e["id"] in setmeta.SCOPED_IDS)
+            target["implementation"] = {"source": f"src/overrides/slot_{target['id']:02X}.s", "license": "x"}
+        target["state"] = "NOT_READY"
+        target.setdefault("approval", {})
+        target["approval"]["approved_by"] = None
+        target["approval"]["review_ref"] = None
+        target["real_core_evidence"] = ["docs/api-inventory.md"]
+        target["host_evidence"] = ["docs/api-inventory.md"]
+        tc = setmeta.NoHardwareClaimTest("test_scoped_real_core_evidence_stays_empty_for_stubs")
+        with unittest.mock.patch.object(setmeta.dev, "load_ledger", return_value=forged):
+            # New assertion: implemented NOT_READY may carry staged evidence.
+            tc.test_scoped_real_core_evidence_stays_empty_for_stubs()
+
+    def test_setmeta_actual_assertion_rejects_stub_evidence(self):
+        ledger = dev.load_ledger(DEV_LEDGER_PATH)
+        forged = copy.deepcopy(ledger)
+        target = next((e for e in forged["slots"] if e["id"] in setmeta.SCOPED_IDS
+                       and e.get("implementation") is None), None)
+        if target is None:
+            target = next(e for e in forged["slots"] if e["id"] in setmeta.SCOPED_IDS)
+            target["implementation"] = None
+        target["real_core_evidence"] = ["docs/api-inventory.md"]
+        tc = setmeta.NoHardwareClaimTest("test_scoped_real_core_evidence_stays_empty_for_stubs")
+        with unittest.mock.patch.object(setmeta.dev, "load_ledger", return_value=forged):
+            with self.assertRaises(AssertionError):
+                tc.test_scoped_real_core_evidence_stays_empty_for_stubs()
+
+    def test_ex_display_actual_assertion_allows_dev_callable_with_approval(self):
+        # R4: exercise changed assertion path in ex_display.
+        ledger = dev.load_ledger(DEV_LEDGER_PATH)
+        forged = copy.deepcopy(ledger)
+        target_id = next(iter(ex_display.COMMITTED_DEV_IDS))
+        target = next(e for e in forged["slots"] if e["id"] == target_id)
+        target["state"] = "DEV_CALLABLE"
+        target["approval"] = {"approved_by": "owner", "review_ref": "PR"}
+        target["host_evidence"] = ["docs/api-inventory.md"]
+        target["real_core_evidence"] = ["docs/api-inventory.md"]
+        tc = ex_display.ScopedLedgerPinTest("test_dev_rows_are_not_ready_without_owner_approval")
+        with unittest.mock.patch.object(ex_display.dev, "load_ledger", return_value=forged), \
+             unittest.mock.patch.object(ex_display.build_rom, "overrides", return_value=set()):
+            tc.test_dev_rows_are_not_ready_without_owner_approval()
+
 
 if __name__ == "__main__":
     unittest.main()
