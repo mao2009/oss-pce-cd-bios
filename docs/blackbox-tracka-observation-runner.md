@@ -70,7 +70,7 @@ CPU `$2680-$26FF` in WRAM (MPR1/F8 window), 128 bytes:
 | +34 | 4 | `POST_CANARY` | payload init | exact |
 | +38 | 2 | `STEP_COUNTER` | payload | monotonic |
 | +3A | 2 | `CHECKSUM16/CRC16` | payload | covers fixed fields; algorithm fixed in schema |
-| +3C | 4 | `RUN_ID` | payload init | case+cycle+nonce/hash fragment; prevents stale reuse |
+| +3C | 4 | `RUN_ID` | payload init | case+cycle+non-sensitive random nonce; prevents stale reuse. MUST NOT be derived from BIOS/file content, hashes, or fragments. |
 | +40 | 64 | `SCRATCH` | payload | case-specific; zero/canary outside used area |
 
 ### Anti-self-report bias
@@ -97,12 +97,14 @@ CPU `$2680-$26FF` in WRAM (MPR1/F8 window), 128 bytes:
 | CPU A/X/Y/P/SP/PC/MPR | frame tracer/API probe yes | frame tracer lacks full P/SP semantics in some views | emit scalar snapshot in MAILBOX/event |
 | ZP/stack/RAM windows | partial (API probe hex windows; frame tracer metadata only) | no allowlisted small public window schema | allowlisted fixed mailbox window only, no raw dump |
 | VDC/VRAM/PSG/ADPCM/BRAM/pad/timer/IRQ | partial/specialized probes | no unified Track A metadata snapshot | add optional metadata-only device snapshot fields/capability bits |
-| BIOS identity handling | local-only paths used in some runs | no standard sanitized bios identity label policy | bios hash/label local-only; public manifest omits private hash unless approved |
+| BIOS identity handling | local-only paths used in some runs | no standard sanitized bios identity label policy | BIOS hash/fingerprint/label derived from private bytes is local-only and excluded from public/committed artifacts by default (fail-closed). No "approved" public-hash exception in this design; any future exception requires separate owner-approved publication policy. |
+
+**PC/APICALL/BIOS-address metadata**: disassembly-adjacent. Raw BIOS-space PC/entrypoint addresses, APICALL traces, and detailed device snapshots are local-only by default; public/sanitized artifacts must not include them unless a separate owner-approved sanitization policy explicitly allows a redacted form. Default fail-closed.
 
 ## 8. Evidence and reproducibility
 
-- **Manifest**: schema version, commit SHA, Geargrafx rev, synthetic fixture hash, case id, cold/warm, frame/budget, verdict, sanitization flags, `compatibility_claim=false`, `release_eligible=false`.
-- **JSONL**: CAP/RESET/MAILBOX/CD/RAM_SUMMARY/END metadata only; fail-closed field allowlist.
+- **Manifest**: schema version, commit SHA, Geargrafx rev, synthetic fixture ID/hash (synthetic only), case id, cold/warm, frame/budget, verdict, sanitization flags, `compatibility_claim=false`, `release_eligible=false`. No BIOS path/hash/fingerprint/label derived from private bytes in public/committed manifests; `RUN_ID`/artifact IDs non-sensitive only.
+- **JSONL**: CAP/RESET/MAILBOX/CD/RAM_SUMMARY/END metadata only; fail-closed versioned field allowlist. **Allowed (public/sanitized, when non-sensitive)**: run/case IDs (non-sensitive), schema/case/verdict, timestamps, frame/step/budget, synthetic fixture IDs, Geargrafx/core rev labels, high-level CD event kind/response code, redacted/bucketed non-BIOS PC class only if explicitly approved. **Local-only by default**: raw BIOS-space PC/entrypoint addresses, APICALL trace addresses/args, raw memory/register dumps, device snapshots that may encode private content, BIOS identity. Unknown fields => reject/fail-closed. Raw traces are disassembly-adjacent and not published.
 - **Private raw artifacts**: local-only outside repo; never committed/uploaded.
 - **Determinism**: record pinned core, probe source sha, args, fixture generator/version, cycle schedule. Any non-determinism => INCONCLUSIVE/FAIL (not PASS).
 
