@@ -3,13 +3,13 @@
 > **Evidence boundary**: repo-evidence consolidation only. No ROM/BIOS disassembly, no commercial media, no genuine BIOS ROM callee execution. DEV-implementation real-core tests cited below are project-dev evidence only (NOT_READY, not genuine BIOS ABI evidence). Public web fetch incomplete for CD/MATH lanes (scout timeouts). All genuine ABI remains UNVERIFIED. This document does not promote `genuine_abi_verified`, reference JSR gate status, or release eligibility.
 
 
-Status: **REPO-EVIDENCE CONSOLIDATED (81/81 slots)**. 6/8 lanes collected by scout reports; CD 0-15 and MATH 60-71,79,80 consolidated from repo evidence directly after scout retries timed out (public web fetch incomplete for those lanes). See "CD/MATH detail (repo-evidence addendum)" below.
+Status: **PARTIAL/GROUPED REPO-EVIDENCE CONSOLIDATION** (81 slots covered by grouped lane summaries; not a per-slot external-source completion claim). 6/8 lanes collected by scout reports; CD 0-15 and MATH 60-71,79,80 consolidated from repo evidence directly after scout retries timed out (public web fetch incomplete for those lanes). Per-slot evidence tags/explicit UNKNOWNs and contradiction tracking are managed in #1066/#1076; this PR does not claim #1066 acceptance as complete per-slot external review. See "CD/MATH detail (repo-evidence addendum)" below.
 Evidence boundary: repo docs/specs + public-source citations recorded in repo; no ROM/BIOS disassembly, no commercial media, no genuine BIOS ROM callee execution. DEV real-core test citations (where present) are project-dev evidence only, not genuine BIOS ABI evidence. All genuine ABI remains UNVERIFIED.
 
 ## Lane results
 
-### ADPCM 16-23 ($10-$17) - COMPLETE
-Source: scout report b3e8642a (artifact context.md).
+### ADPCM 16-23 ($10-$17) - GROUPED REPO-EVIDENCE CONSOLIDATED (external fetch partial)
+Source: scout report b3e8642a (session-local) (session-local artifact, not archived in repo). External web-fetch chunk for $10-$13 (hex, decimal 16-19) timed out in later Wave 2 harvesting; repo-evidence fallback used for that subrange. Do not treat this lane as complete external-source review.
 - Mapping/name: HYPOTHESIS (HuCC equate + Hugo HLE selector; Zeograd/Stum corroborate names). Entry candidates $E030-$E045.
 - Contract: api_contracts all UNKNOWN; dev impl NOT_READY/null; BB_UNTESTED.
 - Key public-spec leads (Zeograd, RE-derived, provenance PENDING): AD_RESET IN/OUT N/A; AD_TRANS has block/buffer/dh/len fields but HuCC vs Zeograd dh contradiction (C6); AD_READ/WRITE have buffer/addr type/size fields but AD_WRITE BL/BH text garbled and VDTIN note ambiguous; AD_PLAY has START/LENGTH/RATE/MODE with async playback; AD_CPLAY heading only (no details); AD_STOP IN/OUT N/A; AD_STAT returns A/X status bits.
@@ -17,7 +17,7 @@ Source: scout report b3e8642a (artifact context.md).
 - Unknowns: all callee ABI/register/stack/MPR/RAM/flags/IRQ/error/sync/timing semantics; block basis; ADPCM RAM range/overflow; dependencies/order.
 
 ### BRAM 24-29 ($18-$1D) - COMPLETE
-Source: scout report d98c1c70.
+Source: scout report d98c1c70 (session-local).
 - Mapping/name: HYPOTHESIS (HuCC equate + Hugo selector). Entries $E048-$E057.
 - Contract: api_contracts all UNKNOWN; dev impl NOT_READY/null; BB_UNTESTED. Rich repo research docs exist: `docs/contracts/bm-format.md`, `docs/305-bm-free-contract.md`, `docs/38-bm-delete-contract.md`, `docs/39-bm-files-contract.md`, `docs/observation-conditions-25-1c.md`.
 - Caller-source facts (not callee ABI): BM_FREE no-arg macro, reads A status and _cx capacity, error forces _cx 0; BM_FORMAT wrapper checks bm_free then passes confirmation string pointer in _ax; BM_DELETE takes name<_ax> only, 12-byte name convention, 3-value comment (BM_OK/BM_NOT_FOUND/BM_NOT_FORMATTED) caller-expected only; BM_READ/BM_WRITE 4-arg caller wrappers; BM_FILES no HuCC wrapper found.
@@ -26,7 +26,7 @@ Source: scout report d98c1c70.
 - Unknowns: all callee ABI fields; confirmation/format semantics; capacity unit; name matching; atomicity/power-loss; BRAM unlock/MMIO/MPR/IRQ side effects; error taxonomy.
 
 ### SYS/INPUT 30-34 ($1E-$22) - COMPLETE
-Source: scout report 31da3984.
+Source: scout report 31da3984 (session-local).
 - Mapping/name: HYPOTHESIS (HuCC+Hugo). Entries $E05A-$E066.
 - DEV status: EX_GETVER has PROJECT_SPEC_ONLY impl (slot_1E.s), real-core tested, NOT_READY; EX_JOYSNS DEV_EXPERIMENTAL (slot_21.s, real $1000 I/O); EX_JOYREP PROJECT_SPEC_ONLY plain RTS (slot_22.s); EX_SETVEC/EX_GETFNT no impl.
 - Genuine ABI: all UNKNOWN. EX_GETVER caller hypothesis A:X version, X==3 SuperCD check (HuCC), but exact encoding UNKNOWN. EX_SETVEC/EX_GETFNT/EX_JOYSNS/EX_JOYREP all behavioral fields UNKNOWN.
@@ -34,7 +34,7 @@ Source: scout report 31da3984.
 - Unknowns: genuine inputs/outputs/flags/clobbers/stack/MPR/RAM/IRQ/errors/sync for all; EX_GETFNT font format/dest; EX_SETVEC vector format; EX_JOYSNS multi-pad/trigger/work-RAM; EX_JOYREP genuine behavior.
 
 ### VIDEO 35-51 ($23-$33) - COMPLETE
-Source: scout report 275be9b1.
+Source: scout report 275be9b1 (session-local).
 - Mapping/name: HYPOTHESIS. Minor name spelling differences: EX_VMODE/EX_VMOD, EX_HMODE/EX_HMOD. Entries $E069-$E099.
 - DEV status: EX_SCRSIZ (35) PROJECT_SPEC_ONLY impl; EX_IRQOFF (45) PROJECT_SPEC_ONLY SEI-only; EX_BGON (46) PROJECT_SPEC_ONLY CR-shadow RMW. Others NOT_READY/null (some experimental fragments in docs only, e.g. EX_RCROFF D2, EX_DSPOFF fragment/G5 experimental).
 - Genuine ABI: all UNKNOWN. Zeograd one-liners exist for some but are REFERENCE_ONLY/PENDING and sometimes conflict with DEV choices.
@@ -43,7 +43,7 @@ Source: scout report 275be9b1.
 - Unknowns: all genuine ABI fields; shadow/mirror semantics; timing; generation differences.
 
 ### DMA/RCR 52-59 ($34-$3B) - COMPLETE
-Source: scout report 12bf20f7.
+Source: scout report 12bf20f7 (session-local).
 - Mapping/name: HYPOTHESIS. Entries $E09C-$E0B1.
 - DEV status: 56 EX_SETRCR, 57 EX_SETRED, 58 EX_SETWRT, 59 EX_SETDMA have PROJECT_SPEC_ONLY DEV impls (NOT_READY, no real_core_evidence, no approval). 52-55 NOT_READY/null.
 - Genuine ABI: all UNKNOWN. EX_SPRDMA has Zeograd one-liner (DVSSR/$2214-2215) REFERENCE_ONLY; EX_SATCLR bare heading only. 63/64 contract docs: D1 functional BLOCKED, D2 preservation-only SIMULATED pathfinding only.
@@ -52,7 +52,7 @@ Source: scout report 12bf20f7.
 - Unknowns: genuine ABI for all; DMA trigger/wait/completion; SATB target/range; $2214/$2215 ownership; generation differences.
 
 ### PSG/GRP/KEY/misc 72-78 ($48-$4E) - COMPLETE
-Source: scout report 562c32d4.
+Source: scout report 562c32d4 (session-local).
 - Mapping/name: HYPOTHESIS with major ambiguity. HuCC/Hugo/Zeograd/Stum partially agree on names but with conflicts. Slots 77-78 have no api_contracts name_observations/mapping_sources/sources.
 - **Name/identity ambiguities (special evidence required):** $4A KEY_BIOS vs EX_MEMOPEN (generation-dependent bodies, Stum per-gen); $4B PSG_DRIVE vs PSG_DRIVER; $4C EX_COLORC vs EX_COLORCMD; $4D AD_STREAM_START and $4E AD_STREAM_POLL are Stum-unofficial names, absent from Zeograd/HuCC/Hugo, 1.0 N/A.
 - Genuine ABI: all UNKNOWN. $4A has deep repo research (`docs/84-4a-contract.md`) but genuine behavior UNKNOWN; experimental preservation-only path is not ABI.
