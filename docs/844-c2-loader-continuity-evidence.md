@@ -33,7 +33,7 @@ test-only harness and evidence record. It is **not** a production mitigation.
 
 - Toolchain: cc65 `71746c829e77f74c2b601a7d16821170c2610df3`, Geargrafx
   `b49ae82a012eade566d72e9d61c9d95a5caa4da3`
-- Command: `TOOLS_DIR=/home/loach/.cache/oss-pce-cd-bios-tools python3 -m unittest tests.integration.test_844_c2_loader_continuity -v`
+- Command: `TOOLS_DIR=<pinned-tools-dir> python3 -m unittest tests.integration.test_844_c2_loader_continuity -v`
 - Result: 4 tests, OK (16.4s, local run 2026-12-03)
 
 | Case | Loader-staged triple | VDC CR param (echo, not readback) | Observed result | Class |

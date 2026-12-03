@@ -190,7 +190,7 @@ Owner decision is needed before any production C4 change:
 
 ```sh
 # C2 continuity harness (real-core, pinned toolchain)
-TOOLS_DIR=/home/loach/.cache/oss-pce-cd-bios-tools \
+TOOLS_DIR=<pinned-tools-dir> \
 python3 -m unittest tests.integration.test_844_c2_loader_continuity -v
 
 # 844 structural connection (host-only)
