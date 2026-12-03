@@ -3,7 +3,7 @@
 > **Evidence boundary**: repo-evidence consolidation only. No ROM/BIOS disassembly, no commercial media, no callee execution. Public web fetch incomplete for CD/MATH lanes (scout timeouts). All genuine ABI remains UNVERIFIED. This document does not promote `genuine_abi_verified`, reference JSR gate status, or release eligibility.
 
 
-Status: **REPO-EVIDENCE CONSOLIDATED (81/81 slots)**. 6/8 lanes collected by scout reports; CD 0-15 and MATH 60-71,79,80 consolidated from repo evidence directly after scout retries timed out (public web fetch incomplete for those lanes). See `/tmp/wave1_cd_math_consolidated.md` for the CD/MATH addendum.
+Status: **REPO-EVIDENCE CONSOLIDATED (81/81 slots)**. 6/8 lanes collected by scout reports; CD 0-15 and MATH 60-71,79,80 consolidated from repo evidence directly after scout retries timed out (public web fetch incomplete for those lanes). See "CD/MATH detail (repo-evidence addendum)" below.
 Evidence boundary: repo docs/specs + public-source citations recorded in repo; no ROM/BIOS disassembly, no commercial media, no callee execution. All genuine ABI remains UNVERIFIED.
 
 ## Lane results
@@ -60,7 +60,7 @@ Source: scout report 562c32d4.
 - Unknowns: all behavioral fields; subfunction dispatch for PSG_BIOS/GRP_BIOS; $4A generation semantics; $4D/$4E official names/ABI/availability.
 
 ## CD 0-15 and MATH 60-71,79,80
-See `/tmp/wave1_cd_math_consolidated.md` (repo-evidence consolidation; scout retries timed out before producing artifacts).
+See "CD/MATH detail (repo-evidence addendum)" below in this document (repo-evidence consolidation; scout retries timed out before producing artifacts).
 
 ## Cross-cutting Wave 1 findings
 - Genuine ABI VERIFIED remains 0/81. All slots have HYPOTHESIS mapping at best.
