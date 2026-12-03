@@ -81,8 +81,6 @@ def dag_problems(workflow_text):
     if prov is None:
         return ["provenance prerequisite job is missing"]
     header = prov.group(1)
-    if "needs: scope" not in header:
-        problems.append("provenance job must need exactly scope")
     for perm in ("contents: read", "issues: read", "pull-requests: read"):
         if perm not in header:
             problems.append(f"provenance job is missing permission {perm}")
@@ -103,6 +101,25 @@ def dag_problems(workflow_text):
     jobs = workflow.get("jobs") if isinstance(workflow, dict) else None
     if not isinstance(jobs, dict):
         return ["workflow jobs mapping is missing"]
+    prov_job = jobs.get("provenance")
+    if not isinstance(prov_job, dict):
+        problems.append("provenance job is missing")
+    else:
+        raw_needs = prov_job.get("needs")
+        if raw_needs is None:
+            needs = []
+        elif isinstance(raw_needs, str):
+            needs = [raw_needs]
+        elif isinstance(raw_needs, list):
+            needs = raw_needs
+        else:
+            problems.append("provenance job must need exactly scope")
+            needs = None
+        if needs is not None:
+            if not all(isinstance(n, str) for n in needs):
+                problems.append("provenance job must need exactly scope")
+            elif needs != ["scope"]:
+                problems.append("provenance job must need exactly scope")
     for job in WORKER_JOBS:
         job_def = jobs.get(job)
         if not isinstance(job_def, dict):
@@ -418,6 +435,58 @@ class ProvenanceDagTests(unittest.TestCase):
         text = re.sub(r"(?m)^  provenance:\n(?:    [^\n]*\n)+", "", self._text(),
                         count=1)
         self.assertIn("provenance prerequisite job is missing",
+                      dag_problems(text))
+
+    def test_provenance_needs_exact_scope_scalar_green(self):
+        text = self._text()  # baseline: scalar needs: scope
+        self.assertEqual([], dag_problems(text))
+
+    def test_provenance_needs_exact_scope_list_green(self):
+        text = self._text().replace(
+            "\n    needs: scope\n",
+            "\n    needs: [scope]\n", 1)
+        self.assertEqual([], dag_problems(text))
+
+    def test_provenance_needs_scope_shadow_red(self):
+        text = self._text().replace(
+            "\n    needs: scope\n",
+            "\n    needs: scope-shadow\n", 1)
+        self.assertIn("provenance job must need exactly scope",
+                      dag_problems(text))
+
+    def test_provenance_needs_unrelated_with_scope_comment_red(self):
+        text = self._text().replace(
+            "\n    needs: scope\n",
+            "\n    needs: unrelated  # scope\n", 1)
+        self.assertIn("provenance job must need exactly scope",
+                      dag_problems(text))
+
+    def test_provenance_needs_scope_shadow_list_red(self):
+        text = self._text().replace(
+            "\n    needs: scope\n",
+            "\n    needs: [scope-shadow]\n", 1)
+        self.assertIn("provenance job must need exactly scope",
+                      dag_problems(text))
+
+    def test_provenance_needs_missing_red(self):
+        text = self._text().replace(
+            "\n    needs: scope\n",
+            "\n", 1)
+        self.assertIn("provenance job must need exactly scope",
+                      dag_problems(text))
+
+    def test_provenance_needs_invalid_type_red(self):
+        text = self._text().replace(
+            "\n    needs: scope\n",
+            "\n    needs: {bad: scope}\n", 1)
+        self.assertIn("provenance job must need exactly scope",
+                      dag_problems(text))
+
+    def test_provenance_needs_extra_dependency_red(self):
+        text = self._text().replace(
+            "\n    needs: scope\n",
+            "\n    needs: [scope, planner]\n", 1)
+        self.assertIn("provenance job must need exactly scope",
                       dag_problems(text))
 
     def test_worker_missing_entirely_red(self):
