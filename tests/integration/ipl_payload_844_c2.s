@@ -70,20 +70,22 @@ PRES = $2F80
 C2RPT = $2F40
 ; C2RPT layout (20 bytes, $2F40-$2F53):
 ;  +0..+2  residue $2502,$2503,$2504 at IPLJMP (payload entry, before CR prog)
-;  +3      REAL_LO echo
-;  +4      REAL_HI echo
-;  +5      RCR_LO echo
+;  +3      REAL_LO echo (payload param; NOT VDC readback)
+;  +4      REAL_HI echo (payload param; NOT VDC readback)
+;  +5      RCR_LO echo (payload param)
 ;  +6      post-call A
 ;  +7      post-call P
 ;  +8      post-call X
 ;  +9      post-call Y
 ;  +10     post-call SP
-;  +11     post-call $2502
-;  +12     post-call $2503
-;  +13     post-call VDC CR lo (AR=5, read $0002)
-;  +14     post-call VDC CR hi (read $0003)
-;  +15     pre-call VDC CR lo (after payload programmed real CR, before JSR)
-;  +16     pre-call VDC CR hi
+;  +11     post-call $2502 (shadow, observed proxy)
+;  +12     post-call $2503 (marker, observed)
+;  +13     post-call VDC data-port read lo ($0002, AR=5). NOT CR readback:
+;          Geargrafx read buffer is VRAM-only. SOURCE_CONFIRMED: ex_cr_family.s
+;          publishes same value to $2502 and VDC CR low.
+;  +14     post-call VDC data-port read hi ($0003). NOT CR readback (see +13).
+;  +15     pre-call VDC data-port read lo ($0002, AR=5). NOT CR readback.
+;  +16     pre-call VDC data-port read hi ($0003). NOT CR readback.
 ;  +17     entry MPR0 at payload start
 ;  +18     entry MPR1 at payload start
 ;  +19     C2 done marker ($C2)
