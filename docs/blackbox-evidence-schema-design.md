@@ -66,7 +66,7 @@ Fail-closed: unknown/missing verdict or missing required fields is validation er
 ```
 
 Notes:
-- `bios_identity` should use label/hash-only metadata (e.g. `sha256:<hex>` label) and never include ROM bytes/paths.
+- `bios_identity`: public/committed artifacts MUST NOT contain private BIOS/ROM/media hashes, fingerprints, or paths by default. Hash/fingerprint is not permission to publish. If identity is needed, use an owner-approved non-sensitive label scheme (not derived from private bytes) or a specific hash only when an explicit owner-approved publication policy records that exact hash as publishable. Default: excluded.
 - `observed/input/expected` may include small numeric register/MPR/RAM-window values and metadata-only summaries; no raw dumps of proprietary regions.
 - `evidence_refs` point to sanitized manifests/records; private raw artifacts remain local-only.
 
@@ -82,7 +82,7 @@ Minimum fields for a publishable/committed observation record:
 | `commit_sha` | yes | repo HEAD or observation basis SHA |
 | `geargrafx_rev` | yes | pinned core revision |
 | `fixture_id` / `fixture_sha256` | yes | synthetic/public fixture identity only |
-| `bios_identity_label` | cond | hash/label only if needed; no bytes/paths; not permission to publish input |
+| `bios_identity_label` | cond | **Default excluded** from public/committed artifacts. Private BIOS/ROM/media hashes/fingerprints/paths MUST NOT be published unless explicit owner-approved publication policy records that exact hash/label as publishable. Prefer owner-approved non-sensitive labels not derived from private bytes. |
 | `initial_state`, `input_summary`, `observed_summary` | yes | sanitized |
 | `expected_basis` | yes | refs/kind; no copyrighted expected bytes |
 | `reproducibility` | yes | repeats/cold_warm/deterministic |
@@ -94,7 +94,7 @@ Minimum fields for a publishable/committed observation record:
 
 - **MUST EXCLUDE**: ROM/BIOS image bytes, firmware bytes, copyrighted sector/audio/game assets, proprietary dumps, save data, user-private absolute paths, `./rom/` paths, raw RAM dumps containing private/proprietary-derived content.
 - **ALLOW (conditional/sanitized)**: Geargrafx version/rev, commit SHA, synthetic fixture hashes, small allowlisted RAM mailbox values, register/MPR snapshots, metadata-only frame traces, structural labels/hashes for public-approved artifacts.
-- **Hash policy**: hash/fingerprint is not permission to publish private input. Private BIOS/ROM/media hashes are excluded from public/committed artifacts unless an explicit owner-approved policy says otherwise.
+- **Hash policy**: hash/fingerprint is not permission to publish private input. Private BIOS/ROM/media hashes/fingerprints are **excluded by default** from public/committed artifacts. They may appear only when an explicit owner-approved publication policy records that exact hash as publishable; otherwise validators must reject them (fail-closed).
 - **Fail-closed validator**: unknown private key/path/hash/blob patterns rejected; sanitizer must not echo private values.
 
 ## 7. Overlay/generator changes (minimal additive plan)
@@ -115,7 +115,7 @@ Minimum fields for a publishable/committed observation record:
 ## 9. Risks / UNKNOWN
 
 - #1059/#1067 issue bodies are authoritative for acceptance; this design should be reconciled against them before implementation merge.
-- BIOS identity hash publication policy needs owner/maintainer confirmation (hash != permission).
+- BIOS identity publication policy is fail-closed by default: private hashes/fingerprints excluded unless explicit owner-approved publication policy records the exact value as publishable.
 - INCONCLUSIVE is included for fail-closed completeness; confirm with #1059 scope.
 - Runner-to-ledger adapter for #1056 results needs careful mapping to avoid overclaiming.
 
