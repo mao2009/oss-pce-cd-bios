@@ -43,7 +43,9 @@ class CandidateEntryRefused(Exception):
 # this is a DEV table structure rule, not reference-BIOS ABI evidence, and it does not verify any entry of the reference BIOS.
 # spec/blackbox_contracts.json is a generated, non-callable BB contract ledger derived from canonical specs; it carries
 # the same layout-rule candidate entries for all 81 slots and must remain non-release, non-ABI-verified.
-CANDIDATE_ENTRY_CARRIERS = {"spec/api_contracts.json", "spec/reference_jsr_gate.json", "spec/blackbox_contracts.json"}
+# spec/blackbox_wave0_inventory.json is a derived non-callable Wave 0 snapshot (Issue #1065); it carries the same
+# layout-rule candidate entries for identification only, with explicit uncertainty labels.
+CANDIDATE_ENTRY_CARRIERS = {"spec/api_contracts.json", "spec/reference_jsr_gate.json", "spec/blackbox_contracts.json", "spec/blackbox_wave0_inventory.json"}
 
 
 def layout_entry(slot):
@@ -73,6 +75,16 @@ def without_verified_candidate_entries(name, document):
             if slot != index:
                 raise CandidateEntryRefused(f"{name}: slot number differs from its position")
             slots.append((slot, derived))
+    elif name == "spec/blackbox_wave0_inventory.json":
+        rows = document.get("slots", [])
+        if len(rows) != 81:
+            raise CandidateEntryRefused(f"{name}: expected 81 slot rows")
+        slots = []
+        for index, row in enumerate(rows):
+            slot = row.get("slot")
+            if slot != index:
+                raise CandidateEntryRefused(f"{name}: slot number differs from its position")
+            slots.append((slot, row))
     else:
         slots = [(int(key), record) for key, record in document["slots"].items()]
     for slot, record in slots:

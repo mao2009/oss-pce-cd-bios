@@ -197,6 +197,8 @@ def main():
         rows.append({
             "slot": sid,
             "slot_hex": f"${sid:02X}",
+            "candidate_name": name,
+            "candidate_entry": f"0xE{sid*3:03X}",
             "name_certainty": name_certainty(api),
             "entry_certainty": entry_certainty(api),
             "public_spec_presence": public_spec_presence(api),
