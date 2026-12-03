@@ -56,6 +56,15 @@ YREG = $33
 .ifndef PSEED
 PSEED = $20
 .endif
+; Optional explicit re-seed (for C4 case 2): if RESEED_LO is defined, payload
+; writes RESEED_LO to $2502 and RESEED_MARKER (default $A5) to $2503 before
+; calling $2B. This models a caller that explicitly seeds after loader.
+.ifndef RESEED_MARKER
+RESEED_MARKER = $A5
+.endif
+.ifndef CALL_ENTRY
+CALL_ENTRY = $E081
+.endif
 
 PRES = $2F80
 C2RPT = $2F40
@@ -186,6 +195,14 @@ sumnc:
     lda #RCR_LO
     sta C2RPT+5
 
+    ; ---- optional explicit re-seed (C4 case 2) ----
+.ifdef RESEED_LO
+    lda #RESEED_LO
+    sta $2502
+    lda #RESEED_MARKER
+    sta $2503
+.endif
+
     ; ---- call $2B (EX_RCROFF) through real table entry ----
     ; Entry regs: A=AREG, X=XREG, Y=YREG, P from PSEED (T=0).
     ; $2B saves/restores MPR0, A, P, C; returns with CLC on ok, SEC on reject.
@@ -195,7 +212,7 @@ sumnc:
     pha
     lda #AREG
     plp                       ; P = PSEED image; A stays AREG
-    jsr $E081                 ; real table entry for $2B
+    jsr CALL_ENTRY            ; real table entry (default $2B/$E081)
 
     ; ---- capture post-call state ----
     sta C2RPT+6               ; post-call A

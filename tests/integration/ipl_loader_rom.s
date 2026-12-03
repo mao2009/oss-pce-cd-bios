@@ -686,6 +686,15 @@ launch:
     sta R_CODE
     lda #8
     sta R_STAGE
+.ifdef IPL_C4_MARKER_INVALIDATE
+    ; TEST-ONLY / EXPERIMENTAL (Issue #844 C4 candidate, NOT production).
+    ; Invalidate CR-shadow marker after final READ(6)/copy/sum and before
+    ; IPLJMP. $2503 only; $2502/$2504 preserved; no auto-seed; no RAM move.
+    ; Purpose: prevent loader-staged $A5 residue from satisfying the
+    ; CR-family gate. Production adoption requires Owner judgment.
+    lda #$00
+    sta $2503
+.endif
     ldx #$FF
     txs
     ldx #0

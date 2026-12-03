@@ -200,10 +200,27 @@ python3 -m unittest tests.integration.test_844_crshadow_connection -v
 python3 -m unittest tests.host.test_844_crshadow_survey -v
 ```
 
-## 12. Verdict
+## 12. Experimental results (this branch, test-only profile)
 
-- C2 continuity harness: **implemented and GREEN** on synthetic real core
-  (4 tests, cold/warm identical, PUBLIC loader execution path).
-- C4 loader marker invalidation: **concretized, NOT implemented**. Production
-  change requires Owner judgment on §10 items and route-impact measurement.
-- No production code was changed. No ABI/gate/promotion claim.
+Branch: `agent/844-c4-marker-invalidation-20261203` (based on C2).
+Test: `tests/integration/test_844_c4_marker_invalidation.py` (real-core, pinned).
+Result: 6/6 OK (cases 1,2,3,6/7,8/9,10).
+
+| Case | C4 off | C4 on (no reseed) | C4 on (explicit reseed) |
+|---|---|---|---|
+| 1. loader-staged $A5 + stale shadow | false-ok C=0, shadow=FB | reject C=1, marker=00, shadow preserved FF | n/a |
+| 2. explicit normal seed after loader | ok C=0, shadow=00 | reject C=1 (marker invalidated) | ok C=0, shadow=00 |
+| 3. invalid marker | reject C=1 | reject C=1 | n/a |
+| 6/7. multi-sector last-wins | (covered by C2) | reject C=1, marker=00 | n/a |
+| 8/9. abnormal INFO / IPLJMP not reached | fail-closed cd_halt_fail code=20 | fail-closed same (C4 not in launch path) | n/a |
+| 10. Route A $33 impact | ok C=0, shadow=3F | reject C=1, shadow FF | ok C=0, shadow=3F |
+
+## 13. Verdict
+
+- C2 continuity harness: **implemented and GREEN** (PR #1075, synthetic real-core).
+- C4 loader marker invalidation: **experimentally evaluated in test-only profile**.
+  C4 rejects loader-staged false-ok in tested cases but also rejects unseeded
+  legitimate CR-family calls (Route A $33 impact). Explicit reseed after loader
+  restores success. Production adoption requires Owner judgment on §10 items,
+  route-impact measurement, and contract/lifecycle decision.
+- No production code changed. No ABI/gate/promotion claim.
