@@ -125,23 +125,54 @@ class TestBatchIsolation(unittest.TestCase):
     def test_mock_seam_single_batch_order_isolation(self):
         m = load_runner()
         calls = []
+
         def fake_build(folder, name, case):
             (folder / "dummy.bin").write_bytes(b"\x00")
             return b"\x00", {"payload_halt": 0x3100, "bb_call": 0x3050, "bb_after": 0x3060}
+
         def fake_exec(probe, bios, cue, labels, folder, budget, timeout):
             calls.append(folder.name)
-            name = folder.name
-            case = m.CASES[name]
+            case = m.CASES[folder.name]
+            # Fresh records per execution - no shared mutable state.
             return None, None, _make_pass_records(m, case, stub=0xE000), {"exit_code": 0}
+
+        def stable(r):
+            # Compare contractual/deterministic fields only (exclude non-deterministic paths/ids).
+            return {
+                "case": r.get("case"),
+                "status": r.get("status"),
+                "code": r.get("code"),
+                "detail": r.get("detail"),
+                "failures": r.get("failures"),
+                "observations": r.get("observations"),
+            }
+
         import tempfile
         with tempfile.TemporaryDirectory() as td:
-            folder = Path(td)
-            names = ["math_3f", "ram_3e"]
-            r1 = m.run_prepared_cases(names, folder / "a", "p", "b", 0xE000, fake_exec, 3, 120, fake_build)
-            r2 = m.run_prepared_cases(list(reversed(names)), folder / "b", "p", "b", 0xE000, fake_exec, 3, 120, fake_build)
-        self.assertEqual([r["status"] for r in r1], ["PASS", "PASS"], r1)
-        self.assertEqual({r["case"]: r["status"] for r in r1}, {r["case"]: r["status"] for r in r2}, (r1, r2))
-        self.assertEqual(calls, ["math_3f", "ram_3e", "ram_3e", "math_3f"])
+            root = Path(td)
+            # 1) A single, 2) B single
+            single_a = m.run_prepared_cases(["math_3f"], root / "single_a", "p", "b", 0xE000, fake_exec, 3, 120, fake_build)
+            single_b = m.run_prepared_cases(["ram_3e"], root / "single_b", "p", "b", 0xE000, fake_exec, 3, 120, fake_build)
+            # 3) A->B forward, 4) B->A reverse
+            fwd = m.run_prepared_cases(["math_3f", "ram_3e"], root / "fwd", "p", "b", 0xE000, fake_exec, 3, 120, fake_build)
+            rev = m.run_prepared_cases(["ram_3e", "math_3f"], root / "rev", "p", "b", 0xE000, fake_exec, 3, 120, fake_build)
+
+        self.assertEqual([r["status"] for r in single_a], ["PASS"], single_a)
+        self.assertEqual([r["status"] for r in single_b], ["PASS"], single_b)
+        self.assertEqual([r["status"] for r in fwd], ["PASS", "PASS"], fwd)
+        self.assertEqual([r["status"] for r in rev], ["PASS", "PASS"], rev)
+
+        by_case = {}
+        for r in single_a + single_b + fwd + rev:
+            by_case.setdefault(r["case"], []).append(stable(r))
+        for case, items in by_case.items():
+            self.assertGreaterEqual(len(items), 3, case)
+            first = items[0]
+            for other in items[1:]:
+                self.assertEqual(first, other, case)
+
+        # Order/isolation: each case executed in its own named folder in expected sequence.
+        self.assertEqual(calls, ["math_3f", "ram_3e", "math_3f", "ram_3e", "ram_3e", "math_3f"])
 
     def test_per_case_failure_isolated(self):
         m = load_runner()
@@ -321,6 +352,43 @@ class TestJudgeFailClosed(unittest.TestCase):
                 r["mpr"] = [0xFF, 0x00, 0, 0, 0, 0, 0, 0]
         verdict, _, failures, _ = m.judge(recs, case, 0xE000)
         self.assertEqual(verdict, "FAIL")
+
+    def test_apicall_slot_mismatch_fails_return(self):
+        m = load_runner()
+        case = m.CASES["math_3f"]
+        recs = _make_pass_records(m, case)
+        for r in recs:
+            if r.get("tag") == "APICALL":
+                r["slot"] = case["slot"] + 1  # entry_pc still correct
+        verdict, _, failures, _ = m.judge(recs, case, 0xE000)
+        self.assertEqual(verdict, "FAIL")
+        self.assertTrue(any("APICALL slot mismatch" in f for f in failures))
+
+    def test_apicall_slot_mismatch_fails_unimplemented(self):
+        m = load_runner()
+        case = m.CASES["unimplemented_02"]
+        recs = _make_unimpl_records(m, case, stub=0xE000)
+        for r in recs:
+            if r.get("tag") == "APICALL":
+                r["slot"] = 0x03  # keep entry_pc for slot 0x02
+        verdict, _, failures, _ = m.judge(recs, case, 0xE000)
+        self.assertEqual(verdict, "FAIL")
+        self.assertTrue(any("APICALL slot mismatch" in f for f in failures))
+
+    def test_apicall_slot_invalid_type_or_missing_fails(self):
+        m = load_runner()
+        case = m.CASES["math_3f"]
+        for bad in [None, "2", True, False, 2.0, [2]]:
+            recs = _make_pass_records(m, case)
+            for r in recs:
+                if r.get("tag") == "APICALL":
+                    if bad is None:
+                        r.pop("slot", None)
+                    else:
+                        r["slot"] = bad
+            verdict, _, failures, _ = m.judge(recs, case, 0xE000)
+            self.assertEqual(verdict, "FAIL", bad)
+            self.assertTrue(any("APICALL slot mismatch" in f for f in failures), (bad, failures))
 
 
 class TestMainExitCodes(unittest.TestCase):

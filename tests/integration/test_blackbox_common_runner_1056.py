@@ -232,6 +232,9 @@ def judge(records, case, stub):
         method = classify_apicall(call, stub)
         if method != "JSR" or call.get("entry_pc") != entry_of(case["slot"]):
             failures.append(f"{cycle}: entry method/PC mismatch ({method})")
+        slot = call.get("slot")
+        if type(slot) is not int or slot != case["slot"]:
+            failures.append(f"{cycle}: APICALL slot mismatch")
         trunc = run.get("apicall_truncated")
         drop = run.get("apicall_dropped")
         if trunc is not False or type(drop) is not int or drop != 0:
