@@ -414,3 +414,44 @@ class TestBlackboxLedgerOverlay(unittest.TestCase):
         case["evidence_refs"] = ["spec/" + "a" * 32 + ".json"]
         r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
         self.assertNotEqual(r.returncode, 0)
+
+    def test_r4_01_nested_private_components_rejected(self):
+        for ref in ["docs/rom/example.bin", "docs/example/private.bin"]:
+            for field in ("evidence_refs", "provenance"):
+                with self.subTest(ref=ref, field=field):
+                    case = self._valid_case()
+                    case[field] = [ref] if field == "evidence_refs" else [ref]
+                    r = self._run_gen(lambda ov, c=case: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [c]}))
+                    self.assertNotEqual(r.returncode, 0)
+                    self.assertNotIn(ref.split("/")[-1], r.stderr + r.stdout)
+
+    def test_r4_01_adjoining_hex_ref_rejected(self):
+        ref = "docs/z" + "a" * 32 + "z.md"
+        for field in ("evidence_refs", "provenance"):
+            with self.subTest(field=field):
+                case = self._valid_case()
+                case[field] = [ref]
+                r = self._run_gen(lambda ov, c=case: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [c]}))
+                self.assertNotEqual(r.returncode, 0)
+                self.assertNotIn("a" * 32, r.stderr + r.stdout)
+
+    def test_r4_01_adjoining_hex_case_id_rejected(self):
+        cid = "case-" + "b" * 32
+        case = self._valid_case(case_id=cid)
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("b" * 32, r.stderr + r.stdout)
+
+    def test_r4_02_trailing_newline_rejected(self):
+        for ref in ["docs/example.md\n", "docs/example.md\r\n"]:
+            with self.subTest(ref=repr(ref)):
+                case = self._valid_case(evidence_refs=[ref])
+                r = self._run_gen(lambda ov, c=case: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [c]}))
+                self.assertNotEqual(r.returncode, 0)
+
+    def test_r4_02_trailing_slash_dot_consecutive_slash_rejected(self):
+        for ref in ["docs/example.md/", "docs/example.md.", "docs//example.md"]:
+            with self.subTest(ref=ref):
+                case = self._valid_case(evidence_refs=[ref])
+                r = self._run_gen(lambda ov, c=case: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [c]}))
+                self.assertNotEqual(r.returncode, 0)

@@ -125,12 +125,13 @@ def _get_allowed_res():
     global _ALLOWED_ID_RE, _ALLOWED_REF_RE
     import re
     if _ALLOWED_ID_RE is None:
-        _ALLOWED_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$')
-        # refs: approved public repo-relative locators or #issue refs only
+        _ALLOWED_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z')
+        # refs: approved public repo-relative locators or #issue refs only (canonical)
         _ALLOWED_REF_RE = re.compile(
             r'^(?:#\d{1,10}|'
             r'(?:spec|docs|tests|tools|src|include|scripts|\.github)/'
-            r'[A-Za-z0-9][A-Za-z0-9._/-]{0,200}(?:#[A-Za-z0-9._-]{1,64})?)$'
+            r'[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*'
+            r'(?:#[A-Za-z0-9][A-Za-z0-9._-]{0,63})?)\Z'
         )
     return _ALLOWED_ID_RE, _ALLOWED_REF_RE
 
@@ -141,12 +142,31 @@ def _reject_private_strings(sid, ci, field, value):
         for pat in _PRIVATE_PATH_PATTERNS:
             if pat.lower() in low:
                 fail(f"slot {sid}: case[{ci}].{field} rejected: private/path-like content (fail-closed)")
-        # reject obvious hex-blob/fingerprint-like long tokens and absolute paths
-        import re
-        if re.search(r'(?:^|[^A-Za-z0-9])[0-9a-fA-F]{32,}(?:[^A-Za-z0-9]|$)', value):
+        # reject hex/fingerprint-like tokens (including adjoining alphanumerics)
+        if re.search(r'[0-9a-fA-F]{32,}', value):
             fail(f"slot {sid}: case[{ci}].{field} rejected: hash/fingerprint-like token (fail-closed)")
         if value.startswith("/") or re.match(r'^[A-Za-z]:[\\\\/]', value):
             fail(f"slot {sid}: case[{ci}].{field} rejected: absolute path (fail-closed)")
+        if "\n" in value or "\r" in value or "\t" in value or "\x00" in value:
+            fail(f"slot {sid}: case[{ci}].{field} rejected: control character (fail-closed)")
+        if "://" in value or re.match(r'^[A-Za-z][A-Za-z0-9+.-]*:', value):
+            fail(f"slot {sid}: case[{ci}].{field} rejected: URL/scheme (fail-closed)")
+        # reject private-looking path components case-insensitively
+        segments = re.split(r'[\\\\/]+', value)
+        private_segs = {"rom", "roms", "home", "users", "private", "secrets", "secret", ".ssh", ".gnupg"}
+        for seg in segments:
+            seg_l = seg.lower()
+            if seg_l in private_segs:
+                fail(f"slot {sid}: case[{ci}].{field} rejected: private path component (fail-closed)")
+            for priv in private_segs:
+                if seg_l == priv or seg_l.startswith(priv + '.') or seg_l.startswith(priv + '_') or seg_l.startswith(priv + '-'):
+                    fail(f"slot {sid}: case[{ci}].{field} rejected: private path component (fail-closed)")
+        if ".." in segments:
+            fail(f"slot {sid}: case[{ci}].{field} rejected: path traversal (fail-closed)")
+        if "." in segments:
+            fail(f"slot {sid}: case[{ci}].{field} rejected: abnormal path segment (fail-closed)")
+        if "//" in value or "\\\\" in value:
+            fail(f"slot {sid}: case[{ci}].{field} rejected: abnormal separator (fail-closed)")
         if len(value) > 512:
             fail(f"slot {sid}: case[{ci}].{field} string too long")
         return
@@ -169,7 +189,6 @@ def _reject_private_strings(sid, ci, field, value):
         return
     fail(f"slot {sid}: case[{ci}].{field} has unsupported type {type(value).__name__}")
 
-
 def validate_case(sid, ci, case):
     if not isinstance(case, dict):
         fail(f"slot {sid}: case[{ci}] must be object")
@@ -190,10 +209,10 @@ def validate_case(sid, ci, case):
         fail(f"slot {sid}: case[{ci}].case_id must not have leading/trailing whitespace")
     _reject_private_strings(sid, ci, "case_id", cid)
     id_re, ref_re = _get_allowed_res()
-    if not id_re.match(cid):
+    if not id_re.fullmatch(cid):
         fail(f"slot {sid}: case[{ci}].case_id has invalid format (fail-closed)")
     # case_id must be a non-sensitive public case label, not an arbitrary private identifier
-    if not re.match(r'^(?:case|slot|bb|obs|syn|dev)-[A-Za-z0-9][A-Za-z0-9._-]{0,120}$', cid):
+    if not re.fullmatch(r'(?:case|slot|bb|obs|syn|dev)-[A-Za-z0-9][A-Za-z0-9._-]{0,120}', cid):
         fail(f"slot {sid}: case[{ci}].case_id must use approved public case prefix (fail-closed)")
     verdict = case.get("verdict")
     if not isinstance(verdict, str):
@@ -213,7 +232,11 @@ def validate_case(sid, ci, case):
     _reject_private_strings(sid, ci, "evidence_refs", refs)
     _, ref_re = _get_allowed_res()
     for ri, rv in enumerate(refs):
-        if "://" in rv or ":" in rv or not ref_re.match(rv) or rv.startswith("/") or ".." in rv:
+        if not isinstance(rv, str) or len(rv) > 255:
+            fail(f"slot {sid}: case[{ci}].evidence_refs[{ri}] has invalid format (fail-closed)")
+        if "://" in rv or ":" in rv or rv.startswith("/") or ".." in rv or "//" in rv or rv.endswith("/") or rv.endswith("."):
+            fail(f"slot {sid}: case[{ci}].evidence_refs[{ri}] has invalid format (fail-closed)")
+        if not ref_re.fullmatch(rv):
             fail(f"slot {sid}: case[{ci}].evidence_refs[{ri}] has invalid format (fail-closed)")
     prov = case.get("provenance")
     if not isinstance(prov, list) or not prov or not all(isinstance(x, str) and x for x in prov):
@@ -221,7 +244,11 @@ def validate_case(sid, ci, case):
     _reject_private_strings(sid, ci, "provenance", prov)
     _, ref_re = _get_allowed_res()
     for pi, pv in enumerate(prov):
-        if "://" in pv or ":" in pv or not ref_re.match(pv) or pv.startswith("/") or ".." in pv:
+        if not isinstance(pv, str) or len(pv) > 255:
+            fail(f"slot {sid}: case[{ci}].provenance[{pi}] has invalid format (fail-closed)")
+        if "://" in pv or ":" in pv or pv.startswith("/") or ".." in pv or "//" in pv or pv.endswith("/") or pv.endswith("."):
+            fail(f"slot {sid}: case[{ci}].provenance[{pi}] has invalid format (fail-closed)")
+        if not ref_re.fullmatch(pv):
             fail(f"slot {sid}: case[{ci}].provenance[{pi}] has invalid format (fail-closed)")
     note = case.get("note")
     if not isinstance(note, str):

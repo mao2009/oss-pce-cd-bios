@@ -20,9 +20,16 @@
             "maxLength": 255,
             "minLength": 1,
             "not": {
-              "pattern": "\\.\\."
+              "anyOf": [
+                {
+                  "pattern": "\\.\\."
+                },
+                {
+                  "pattern": "//"
+                }
+              ]
             },
-            "pattern": "^(?:#\\d{1,10}|(?:spec|docs|tests|tools|src|include|scripts|\\.github)/[A-Za-z0-9](?:[A-Za-z0-9._/-]*[A-Za-z0-9])?(?:#[A-Za-z0-9._-]{1,64})?)$",
+            "pattern": "^(?:#\\d{1,10}|(?:spec|docs|tests|tools|src|include|scripts|\\.github)/[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*(?:#[A-Za-z0-9][A-Za-z0-9._-]{0,63})?)$",
             "type": "string"
           },
           "maxItems": 32,
@@ -74,9 +81,16 @@
             "maxLength": 255,
             "minLength": 1,
             "not": {
-              "pattern": "\\.\\."
+              "anyOf": [
+                {
+                  "pattern": "\\.\\."
+                },
+                {
+                  "pattern": "//"
+                }
+              ]
             },
-            "pattern": "^(?:#\\d{1,10}|(?:spec|docs|tests|tools|src|include|scripts|\\.github)/[A-Za-z0-9](?:[A-Za-z0-9._/-]*[A-Za-z0-9])?(?:#[A-Za-z0-9._-]{1,64})?)$",
+            "pattern": "^(?:#\\d{1,10}|(?:spec|docs|tests|tools|src|include|scripts|\\.github)/[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*(?:#[A-Za-z0-9][A-Za-z0-9._-]{0,63})?)$",
             "type": "string"
           },
           "maxItems": 32,
