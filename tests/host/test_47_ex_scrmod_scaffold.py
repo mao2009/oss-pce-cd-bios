@@ -7,41 +7,45 @@ SRC = ROOT / "src" / "ex_scrmod.s"
 DOC = ROOT / "docs" / "47-ex-scrmod-contract.md"
 B1_DOC = ROOT / "docs" / "47-ex-scrmod-b1.md"
 
-# Minimal ordered allowlist for this preservation-only scaffold (R13-01/R13-02).
-# Any executable instruction not matching this exact sequence is rejected.
-EXPECTED_SEQUENCE = ["php", "pha", "phx", "phy", "ply", "plx", "pla", "plp", "rts"]
-ALLOWED_DIRECTIVES = {".setcpu", ".segment", ".export"}
+# Complete ordered allowlist for the fixed B1 preservation-only scaffold.
+# Includes directives, export, entry label position, and executable sequence.
+EXPECTED_LINES = [
+    '.setcpu "huc6280"',
+    '.segment "BOOT"',
+    ".export ex_scrmod_entry",
+    "ex_scrmod_entry:",
+    "php",
+    "pha",
+    "phx",
+    "phy",
+    "ply",
+    "plx",
+    "pla",
+    "plp",
+    "rts",
+]
 
 
-def extract_executable_instructions(text: str):
-    """Return ordered executable instruction mnemonics (lowercased).
+def normalize_scaffold_lines(text: str):
+    """Return normalized non-empty, non-comment scaffold lines.
 
-    Fail-closed: only known directives/labels/empty/comment lines are ignored.
-    Any other line is treated as an executable instruction and must be a bare
-    mnemonic with no operand (as required by this scaffold).
+    Normalization is intentionally minimal (comment strip + trim + collapse
+    whitespace). It must not accept semantically different assembler input.
     """
-    instructions = []
-    for lineno, raw in enumerate(text.splitlines(), start=1):
+    out = []
+    for raw in text.splitlines():
         line = raw.split(";", 1)[0].strip()
         if not line:
             continue
-        if line.endswith(":"):
-            # label
-            continue
-        lower = line.lower()
-        if any(lower == d or lower.startswith(d + " ") or lower.startswith(d + "\t") for d in ALLOWED_DIRECTIVES):
-            continue
-        # Executable instruction candidate: must be a bare mnemonic, no operands.
-        parts = line.split(None, 1)
-        mnemonic = parts[0].lower()
-        if len(parts) != 1:
-            raise AssertionError(
-                f"unexpected operand/non-bare instruction at line {lineno}: {raw!r}"
-            )
-        if not re.fullmatch(r"[a-z][a-z0-9]*", mnemonic):
-            raise AssertionError(f"unparseable instruction token at line {lineno}: {raw!r}")
-        instructions.append(mnemonic)
-    return instructions
+        line = re.sub(r"\s+", " ", line)
+        out.append(line)
+    return out
+
+
+def validate_scaffold_text(text: str):
+    got = normalize_scaffold_lines(text)
+    if got != EXPECTED_LINES:
+        raise AssertionError(f"scaffold mismatch: {got}")
 
 
 class ExScrmodScaffoldGuardTests(unittest.TestCase):
@@ -65,8 +69,7 @@ class ExScrmodScaffoldGuardTests(unittest.TestCase):
 
     def test_scaffold_exact_ordered_allowlist_sequence(self):
         text = SRC.read_text(encoding="utf-8")
-        got = extract_executable_instructions(text)
-        self.assertEqual(got, EXPECTED_SEQUENCE)
+        validate_scaffold_text(text)
 
     def test_contract_docs_present(self):
         self.assertTrue(DOC.exists(), "docs/47-ex-scrmod-contract.md missing")
@@ -76,6 +79,60 @@ class ExScrmodScaffoldGuardTests(unittest.TestCase):
         # Must not claim verification/promotion.
         self.assertNotIn("genuine abi verified: true", doc)
         self.assertNotIn("release_eligible=true", doc)
+
+    def test_mutations_rejected_and_normalized_comments_whitespace_accepted(self):
+        base = SRC.read_text(encoding="utf-8")
+        # sanity
+        validate_scaffold_text(base)
+
+        accepted = [
+            base.replace("    php", "    php   "),  # whitespace
+            base.replace("    php", "    php ; comment"),  # comment
+            base.replace(".export ex_scrmod_entry", ".export   ex_scrmod_entry"),
+        ]
+        for i, text in enumerate(accepted):
+            with self.subTest(accepted=i):
+                validate_scaffold_text(text)
+
+        mutations = {
+            "entry_moved_after_php": base.replace(
+                "ex_scrmod_entry:\n    php", "    php\nex_scrmod_entry:", 1
+            ),
+            "entry_missing": base.replace("ex_scrmod_entry:\n", "", 1),
+            "entry_duplicated": base.replace(
+                "ex_scrmod_entry:\n", "ex_scrmod_entry:\nex_scrmod_entry:\n", 1
+            ),
+            "entry_renamed": base.replace("ex_scrmod_entry:", "other_entry:", 1),
+            "segment_changed": base.replace('.segment "BOOT"', '.segment "CODE"', 1),
+            "segment_inserted_mid_body": re.sub(r"(?m)^(    pla\b.*\n)", r'\1.segment "BOOT"\n', base, count=1),
+            "export_target_changed": base.replace(".export ex_scrmod_entry", ".export other_entry", 1),
+            "cpu_changed": base.replace('.setcpu "huc6280"', '.setcpu "6502"', 1),
+            "directive_missing_export": base.replace(".export ex_scrmod_entry\n", "", 1),
+            "directive_duplicated_setcpu": base.replace(
+                '.setcpu "huc6280"\n', '.setcpu "huc6280"\n.setcpu "huc6280"\n', 1
+            ),
+            "unknown_directive_added": base.replace(
+                ".export ex_scrmod_entry\n", ".export ex_scrmod_entry\n.import foo\n", 1
+            ),
+            "ply_plx_swapped": re.sub(
+                r"(?m)^(    ply\b.*\n)(    plx\b.*\n)", r"\2\1", base, count=1
+            ),
+            "save_missing_phx": re.sub(r"(?m)^    phx\b.*\n", "", base, count=1),
+            "restore_missing_pla": re.sub(r"(?m)^    pla\b.*\n", "", base, count=1),
+            "duplicate_instruction_phy": re.sub(r"(?m)^(    phy\b.*\n)", r"\1\1", base, count=1),
+            "rts_missing": base.replace("    rts\n", "", 1),
+            "stx_mixed_in": base.replace("    rts\n", "    stx $0000\n    rts\n", 1),
+            "stz_mixed_in": base.replace("    rts\n", "    stz $0000\n    rts\n", 1),
+            "tam_mixed_in": base.replace("    rts\n", "    tam #$01\n    rts\n", 1),
+            "tma_mixed_in": base.replace("    rts\n", "    tma #$01\n    rts\n", 1),
+            "branch_mixed_in": base.replace("    rts\n", "    bne ex_scrmod_entry\n    rts\n", 1),
+            "jsr_mixed_in": base.replace("    rts\n", "    jsr $1234\n    rts\n", 1),
+            "comment_disguise_rts": base.replace("    rts\n", "    ; rts\n", 1),
+        }
+        for name, text in mutations.items():
+            with self.subTest(mutation=name):
+                with self.assertRaises(AssertionError):
+                    validate_scaffold_text(text)
 
 
 if __name__ == "__main__":
