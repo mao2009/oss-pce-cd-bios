@@ -34,6 +34,8 @@ WIRING_ALLOWLIST = {
                                 '"name": "CD_CONTNTS",', '"entry": "0xE024",'},
     # Generated non-callable BB contract ledger (Issue #1055); derived layout-rule entries only, no wiring/callable.
     "spec/blackbox_contracts.json": {'"candidate_name": "CD_CONTNTS",', '"candidate_entry": "0xE024",'},
+    # Derived Wave 0 inventory snapshot (Issue #1065/#1064); non-callable/non-wiring metadata.
+    "spec/blackbox_wave0_inventory.json": {'"candidate_entry": "0xE024",', '"candidate_name": "CD_CONTNTS",'},
 }
 WIRING_PATTERN = re.compile(r"E024|CD_CONTNTS|cdcontnts-track-cases")
 FORBIDDEN = ("VERIFIED", "DEV_CALLABLE", "PASS", "OBSERVED")
