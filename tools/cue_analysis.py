@@ -134,9 +134,14 @@ def parse_cue_text(text: str) -> dict:
     return {"catalog": catalog, "files": files}
 
 
+def _read_cue_text_file(path: Path) -> str:
+    """Read CUE text as UTF-8 (BOM accepted). Invalid UTF-8 is rejected (fail-closed)."""
+    return path.read_bytes().decode("utf-8-sig")
+
+
 def parse_cue(path: Path) -> dict:
     """Parse CUE keywords into {'catalog', 'files': [...]}, raising CueError on malformed input."""
-    return parse_cue_text(path.read_text(encoding="ascii", errors="replace"))
+    return parse_cue_text(_read_cue_text_file(path))
 
 
 def _bcd(value: int) -> int:
