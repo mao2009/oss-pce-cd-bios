@@ -559,8 +559,9 @@ def run_shard(shard_id, evidence_out):
     for test, formatted in (collector.failures + collector.errors):
         # Never swallow the failing identity: the summary count alone
         # ("errors=1") is not actionable in CI logs (Issue #909 / R8 R7-01).
+        # Print only the structured test ID (no traceback/body text) to avoid
+        # leaking local paths, credentials, or proprietary bytes into logs.
         print(f"SHARD-FAILURE: shard={shard_id} test={test.id()}", flush=True)
-        print(formatted, flush=True)
     evidence = _base_evidence("integration-unittest", shard_id)
     evidence.update({
         "planned_ids": sorted(planned),
@@ -631,10 +632,11 @@ def _run_make_unit(unit, mode="debug"):
     duration = time.monotonic() - started
     note = ""
     if proc.returncode != 0:
-        tail = (proc.stdout + proc.stderr)[-4000:]
+        tail = (proc.stdout + proc.stderr)[-2000:]
         note = tail[-500:]
-        print(f"DIRECT-UNIT-FAIL: {unit} exit_code={proc.returncode}", flush=True)
-        print(tail[-2000:], flush=True)
+        # Structured identity only; do not emit raw stdout/stderr (may contain
+        # local paths or sensitive markers in non-CI invocation contexts).
+        print(f"DIRECT-UNIT-FAIL: unit={unit} exit_code={proc.returncode}", flush=True)
     return proc.returncode, round(duration, 3), note
 
 
@@ -707,9 +709,9 @@ def _run_static_unit(unit):
         proc = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True,
                               timeout=1800)
         if proc.returncode != 0:
-            tail = (proc.stdout + proc.stderr)[-4000:]
-            print(f"STATIC-UNIT-FAIL: {unit} exit_code={proc.returncode} argv={' '.join(argv)}", flush=True)
-            print(tail[-2000:], flush=True)
+            tail = (proc.stdout + proc.stderr)[-2000:]
+            # Structured identity only; do not emit raw stdout/stderr/argv.
+            print(f"STATIC-UNIT-FAIL: unit={unit} exit_code={proc.returncode}", flush=True)
             return proc.returncode, round(time.monotonic() - started, 3), tail[-500:]
         last_note = (proc.stdout + proc.stderr)[-200:]
     return 0, round(time.monotonic() - started, 3), last_note[-500:]
@@ -1288,18 +1290,16 @@ def main(argv=None):
         records = run_direct(args.only, args.evidence_out)
         bad = [r for r in records if r["exit_code"] != 0]
         for r in bad:
+            # Structured identity only; raw note/tail is not emitted to logs.
             print(f"DIRECT-FAILURE: unit={r['unit']} exit_code={r['exit_code']}", flush=True)
-            if r.get("note"):
-                print(r["note"], flush=True)
         print(f"direct: {len(records)} units, failures={len(bad)}")
         return 1 if bad else 0
     if args.command == "run-static":
         records = run_static(args.only, args.evidence_out)
         bad = [r for r in records if r["exit_code"] != 0]
         for r in bad:
+            # Structured identity only; raw note/tail is not emitted to logs.
             print(f"STATIC-FAILURE: unit={r['unit']} exit_code={r['exit_code']}", flush=True)
-            if r.get("note"):
-                print(r["note"], flush=True)
         print(f"static: {len(records)} units, failures={len(bad)}")
         return 1 if bad else 0
     if args.command == "aggregate":

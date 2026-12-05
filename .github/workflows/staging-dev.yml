@@ -148,12 +148,11 @@ jobs:
       - name: Run the Required direct real-core group (staging-scoped)
         run: python3 tools/ci_sharding.py run-direct --evidence-out intermediate/staging-rc/shard-direct/evidence.json
       - name: Upload staging direct real-core evidence
-        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: intermediate-staging-rc-direct-${{ github.sha }}
           path: intermediate/staging-rc/shard-direct/evidence.json
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 1
   staging-rc-0:
     needs: [guard, plan]
@@ -174,12 +173,11 @@ jobs:
       - name: Run Required real-core shard rc-0 (staging-scoped)
         run: python3 tools/ci_sharding.py run-shard --shard rc-0 --evidence-out intermediate/staging-rc/shard-rc-0/evidence.json
       - name: Upload staging real-core rc-0 evidence
-        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: intermediate-staging-rc-rc-0-${{ github.sha }}
           path: intermediate/staging-rc/shard-rc-0/evidence.json
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 1
   staging-rc-1:
     needs: [guard, plan]
@@ -200,12 +198,11 @@ jobs:
       - name: Run Required real-core shard rc-1 (staging-scoped)
         run: python3 tools/ci_sharding.py run-shard --shard rc-1 --evidence-out intermediate/staging-rc/shard-rc-1/evidence.json
       - name: Upload staging real-core rc-1 evidence
-        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: intermediate-staging-rc-rc-1-${{ github.sha }}
           path: intermediate/staging-rc/shard-rc-1/evidence.json
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 1
   staging-rc-2:
     needs: [guard, plan]
@@ -226,12 +223,11 @@ jobs:
       - name: Run Required real-core shard rc-2 (staging-scoped)
         run: python3 tools/ci_sharding.py run-shard --shard rc-2 --evidence-out intermediate/staging-rc/shard-rc-2/evidence.json
       - name: Upload staging real-core rc-2 evidence
-        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: intermediate-staging-rc-rc-2-${{ github.sha }}
           path: intermediate/staging-rc/shard-rc-2/evidence.json
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 1
   staging-rc-3:
     needs: [guard, plan]
@@ -252,12 +248,11 @@ jobs:
       - name: Run Required real-core shard rc-3 (staging-scoped)
         run: python3 tools/ci_sharding.py run-shard --shard rc-3 --evidence-out intermediate/staging-rc/shard-rc-3/evidence.json
       - name: Upload staging real-core rc-3 evidence
-        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: intermediate-staging-rc-rc-3-${{ github.sha }}
           path: intermediate/staging-rc/shard-rc-3/evidence.json
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 1
   staging-rc-aggregate:
     needs: [guard, plan, staging-rc-direct, staging-rc-0, staging-rc-1, staging-rc-2, staging-rc-3]
