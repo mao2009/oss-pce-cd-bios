@@ -29,11 +29,11 @@ api_slot_42:
     cld
     pha                  ; dividend low  (becomes quotient low)
     phx                  ; dividend high (becomes quotient high)
-    lda #$00
+    cla
     pha                  ; flags: $01 C (div0), $02 quotient negative, $04 dividend negative, $40 V
     lda #16
     pha                  ; restoring-division loop counter
-    lda #$00
+    cla
     pha                  ; remainder high
     pha                  ; remainder low
     tsx                  ; $2101 R lo, $2102 R hi, $2103 count, $2104 flags, $2105 N hi,

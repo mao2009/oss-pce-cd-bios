@@ -20,7 +20,7 @@
 ;   AREG     (default $11) - A at JSR entry
 ;   XREG     (default $22) - X at JSR entry
 ;   YREG     (default $33) - Y at JSR entry
-;   PSEED    (default $20) - P seed at JSR entry (T=0; bit5 always set in PHP image)
+;   PSEED    (default $24) - P seed at JSR entry (T=1, I=1; bit5 always set in PHP image)
 ;
 ; Source of truth for the loader staging path: tests/integration/ipl_loader_rom.s
 ; read_sector fills BUF $2200-$29FF ($5A) then READ(6) transfers sector data into
@@ -209,7 +209,7 @@ sumnc:
 .endif
 
     ; ---- call $2B (EX_RCROFF) through real table entry ----
-    ; Entry regs: A=AREG, X=XREG, Y=YREG, P from PSEED (T=0).
+    ; Entry regs: A=AREG, X=XREG, Y=YREG, P from PSEED (T=1, I=1).
     ; $2B saves/restores MPR0, A, P, C; returns with CLC on ok, SEC on reject.
     ldy #YREG
     ldx #XREG

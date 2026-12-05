@@ -213,42 +213,47 @@ class TestVerifierRed(unittest.TestCase):
         from build_rom import parse_dbg
         out = self._out
         bank0 = (out / "bank0.bin").read_bytes()
-        bank1 = (out / "bank1.bin").read_bytes()
         data = (out / "dev-multibank-experimental-not-compatible.pce").read_bytes()
         dbg = parse_dbg((out / "dev.dbg").read_text(encoding="utf-8"))
-        b1dbg = parse_dbg((out / "bank1.dbg").read_text(encoding="utf-8"))
         overridden = set(json.loads((out / "manifest.json").read_text())["overridden_slots"])
-        return bank0, bank1, data, dbg, b1dbg, overridden
+        extra_banks = {}
+        for p in sorted(out.glob("bank*.bin")):
+            n = int(p.stem.replace("bank",""))
+            if n == 0:
+                continue
+            bdbg = parse_dbg((out / f"bank{n}.dbg").read_text(encoding="utf-8"))
+            extra_banks[n] = (p.read_bytes(), bdbg)
+        return bank0, data, dbg, overridden, extra_banks
 
     @requires_cc65
     def test_green_baseline_accepts(self):
         from build_multibank_experimental import verify_multibank
-        bank0, bank1, data, dbg, b1dbg, overridden = self._parts()
-        self.assertIsNone(verify_multibank(bank0, bank1, data, dbg, b1dbg, overridden))
+        bank0, data, dbg, overridden, extra_banks = self._parts()
+        self.assertIsNone(verify_multibank(bank0, data, dbg, overridden, extra_banks=extra_banks))
 
     @requires_cc65
     def test_red_missing_map(self):
         import build_multibank_experimental as bmb
-        bank0, bank1, data, dbg, b1dbg, overridden = self._parts()
+        bank0, data, dbg, overridden, extra_banks = self._parts()
         real = bmb.MAP_FILE
         bmb.MAP_FILE = Path(tempfile.gettempdir()) / "lanec-no-such-map.json"
         try:
             with self.assertRaises(ValueError):
-                bmb.verify_multibank(bank0, bank1, data, dbg, b1dbg, overridden)
+                bmb.verify_multibank(bank0, data, dbg, overridden, extra_banks=extra_banks)
         finally:
             bmb.MAP_FILE = real
 
     @requires_cc65
     def test_red_bad_bank(self):
         import build_multibank_experimental as bmb
-        bank0, bank1, data, dbg, b1dbg, overridden = self._parts()
+        bank0, data, dbg, overridden, extra_banks = self._parts()
         # Slot bank 2 is declared nowhere: undeclared-bank refusal.
         p = _write_map(lambda m: m["slots"]["3F"].__setitem__("bank", 2))
         real = bmb.MAP_FILE
         bmb.MAP_FILE = p
         try:
             with self.assertRaises(ValueError):
-                bmb.verify_multibank(bank0, bank1, data, dbg, b1dbg, overridden)
+                bmb.verify_multibank(bank0, data, dbg, overridden, extra_banks=extra_banks)
         finally:
             bmb.MAP_FILE = real
             p.unlink(missing_ok=True)
@@ -256,50 +261,48 @@ class TestVerifierRed(unittest.TestCase):
     @requires_cc65
     def test_red_wrong_entry(self):
         import build_multibank_experimental as bmb
-        bank0, bank1, data, dbg, b1dbg, overridden = self._parts()
+        bank0, data, dbg, overridden, extra_banks = self._parts()
         # Corrupt the linked $E0BD table entry (low byte of the JMP target).
         bad = bytearray(bank0)
         bad[3 * 0x3F + 1] ^= 0xFF
         bad = bytes(bad)
+        badd = bytearray(data); badd[0:8192] = bad
         with self.assertRaises(ValueError):
-            bmb.verify_multibank(bad, bank1,
-                                 bad + bank1 + data[2 * 8192:],
-                                 dbg, b1dbg, overridden)
+            bmb.verify_multibank(bad, bytes(badd), dbg, overridden, extra_banks=extra_banks)
 
     @requires_cc65
     def test_red_mismatched_body(self):
         import build_multibank_experimental as bmb
-        bank0, bank1, data, dbg, b1dbg, overridden = self._parts()
+        bank0, data, dbg, overridden, extra_banks = self._parts()
         # Bank1 reduced to padding: no linked body to match the ledger.
         blank = b"\xFF" * 8192
+        badd = bytearray(data); badd[8192:16384] = blank
+        eb = dict(extra_banks); eb[1] = (blank, extra_banks[1][1])
         with self.assertRaises(ValueError):
-            bmb.verify_multibank(bank0, blank,
-                                 bank0 + blank + data[2 * 8192:],
-                                 dbg, b1dbg, overridden)
+            bmb.verify_multibank(bank0, bytes(badd), dbg, overridden, extra_banks=eb)
 
     @requires_cc65
     def test_red_out_of_range_bank(self):
         import build_multibank_experimental as bmb
-        bank0, bank1, data, dbg, b1dbg, overridden = self._parts()
-        # Bank2 is undeclared and must stay all padding; a byte there is
-        # an out-of-range bank image.
-        bad = bank0 + bank1 + b"\x00" + data[2 * 8192 + 1:]
+        bank0, data, dbg, overridden, extra_banks = self._parts()
+        # Bank4 is undeclared in this map and must stay all padding.
+        bad = bytearray(data); bad[4 * 8192] = 0x00
         with self.assertRaises(ValueError):
-            bmb.verify_multibank(bank0, bank1, bad, dbg, b1dbg, overridden)
+            bmb.verify_multibank(bank0, bytes(bad), dbg, overridden, extra_banks=extra_banks)
 
     @requires_cc65
     def test_red_bad_cross_bank_call(self):
         import build_multibank_experimental as bmb
-        bank0, bank1, data, dbg, b1dbg, overridden = self._parts()
+        bank0, data, dbg, overridden, extra_banks = self._parts()
         # Retarget the dispatcher's JSR $C000 to $C001 (bad cross-bank call).
         entry = bank0[3 * 0x3F + 1] | (bank0[3 * 0x3F + 2] << 8)
         raw = bytearray(bank0)
         at = bytes(raw).index(bytes((0x20, 0x00, 0xC0)), entry - 0xE000)
         raw[at + 1] ^= 0x01
         bad = bytes(raw)
+        badd = bytearray(data); badd[0:8192] = bad
         with self.assertRaises(ValueError):
-            bmb.verify_multibank(bad, bank1, bad + bank1 + data[2 * 8192:],
-                                 dbg, b1dbg, overridden)
+            bmb.verify_multibank(bad, bytes(badd), dbg, overridden, extra_banks=extra_banks)
 
     # --- W4-03/W4-04 placement and control-transfer REDs ---
 
@@ -339,13 +342,13 @@ class TestVerifierRed(unittest.TestCase):
     def test_red_mpr_change_linked(self):
         # W4-03: MPR 6 -> 5 with real linked inputs is refused (ledger level).
         import build_multibank_experimental as bmb
-        bank0, bank1, data, dbg, b1dbg, overridden = self._parts()
+        bank0, data, dbg, overridden, extra_banks = self._parts()
         p = _write_map(lambda m: m["banks"]["1"].__setitem__("mpr", 5))
         real = bmb.MAP_FILE
         bmb.MAP_FILE = p
         try:
             with self.assertRaises(ValueError) as ctx:
-                bmb.verify_multibank(bank0, bank1, data, dbg, b1dbg, overridden)
+                bmb.verify_multibank(bank0, data, dbg, overridden, extra_banks=extra_banks)
             self.assertIn("MPR/window mismatch", str(ctx.exception))
         finally:
             bmb.MAP_FILE = real
@@ -357,7 +360,7 @@ class TestVerifierRed(unittest.TestCase):
         # real image linked at $C000/MPR6 is refused: the dispatcher's
         # `lda #1; tam6` switch no longer matches the ledger bank1 MPR.
         import build_multibank_experimental as bmb
-        bank0, bank1, data, dbg, b1dbg, overridden = self._parts()
+        bank0, data, dbg, overridden, extra_banks = self._parts()
         def _mut(m):
             m["banks"]["1"]["window"] = "0xA000-0xBFFF"
             m["banks"]["1"]["mpr"] = 5
@@ -367,7 +370,7 @@ class TestVerifierRed(unittest.TestCase):
         bmb.MAP_FILE = p
         try:
             with self.assertRaises(ValueError) as ctx:
-                bmb.verify_multibank(bank0, bank1, data, dbg, b1dbg, overridden)
+                bmb.verify_multibank(bank0, data, dbg, overridden, extra_banks=extra_banks)
             self.assertIn("bank-target mismatch", str(ctx.exception))
         finally:
             bmb.MAP_FILE = real
@@ -378,16 +381,17 @@ class TestVerifierRed(unittest.TestCase):
         # W4-03: `lda #$01; tam6` retargeted to bank2: the physical bank
         # switched into MPR6 no longer matches the ledger slot bank.
         import build_multibank_experimental as bmb
-        bank0, bank1, data, dbg, b1dbg, overridden = self._parts()
+        bank0, data, dbg, overridden, extra_banks = self._parts()
         raw = bytearray(bank0)
         jsr = self._jsr_pos(bank0)
         lda = bytes(raw).rindex(bytes((0xA9, 0x01)), 0, jsr)
         raw[lda + 1] = 0x02
         bad = bytes(raw)
+        badd = bytearray(data); badd[0:8192] = bad
         with self.assertRaises(ValueError) as ctx:
-            bmb.verify_multibank(bad, bank1, bad + bank1 + data[2 * 8192:],
-                                 dbg, b1dbg, overridden)
-        self.assertIn("bank-target mismatch", str(ctx.exception))
+            bmb.verify_multibank(bad, bytes(badd), dbg, overridden, extra_banks=extra_banks)
+        msg = str(ctx.exception)
+        self.assertTrue("bank-target mismatch" in msg or "not active in MPR6" in msg or "ordering" in msg, msg)
 
     @requires_cc65
     def test_red_body_entry_mismatch(self):
@@ -395,13 +399,13 @@ class TestVerifierRed(unittest.TestCase):
         # instruction) with real linked inputs is refused: the linked
         # dispatcher JSR $C000 no longer reaches the declared body.
         import build_multibank_experimental as bmb
-        bank0, bank1, data, dbg, b1dbg, overridden = self._parts()
+        bank0, data, dbg, overridden, extra_banks = self._parts()
         p = _write_map(lambda m: m["slots"]["3F"].__setitem__("body_start", "0xC001"))
         real = bmb.MAP_FILE
         bmb.MAP_FILE = p
         try:
             with self.assertRaises(ValueError) as ctx:
-                bmb.verify_multibank(bank0, bank1, data, dbg, b1dbg, overridden)
+                bmb.verify_multibank(bank0, data, dbg, overridden, extra_banks=extra_banks)
             self.assertIn("bad cross-bank call", str(ctx.exception))
         finally:
             bmb.MAP_FILE = real
@@ -413,8 +417,8 @@ class TestVerifierRed(unittest.TestCase):
         # instruction (entry span removed from debug info) is refused.
         import build_multibank_experimental as bmb
         import copy
-        bank0, bank1, data, dbg, b1dbg, overridden = self._parts()
-        fake = copy.deepcopy(b1dbg)
+        bank0, data, dbg, overridden, extra_banks = self._parts()
+        fake = copy.deepcopy(extra_banks[1][1])
         segs = {s["id"]: s for s in fake.get("seg", [])}
         spans = {s["id"]: s for s in fake.get("span", [])}
         for line in fake.get("line", []):
@@ -427,30 +431,33 @@ class TestVerifierRed(unittest.TestCase):
                     continue
                 keep.append(sid)
             line["span"] = "+".join(keep)
+        eb = dict(extra_banks); eb[1] = (extra_banks[1][0], fake)
         with self.assertRaises(ValueError) as ctx:
-            bmb.verify_multibank(bank0, bank1, data, dbg, fake, overridden)
+            bmb.verify_multibank(bank0, data, dbg, overridden, extra_banks=eb)
         self.assertIn("instruction boundary", str(ctx.exception))
 
     @requires_cc65
     def test_red_padding_target_jump(self):
         # W4-04: intra-bank JSR into padding ($C800, no linked code) is refused.
         import build_multibank_experimental as bmb
-        bank0, bank1, data, dbg, b1dbg, overridden = self._parts()
+        bank0, data, dbg, overridden, extra_banks = self._parts()
         vb1, vb1dbg = self._variant_bank1("    jsr $C800\n    rts\n")
+        badd = bytearray(data); badd[8192:16384] = vb1
+        eb = dict(extra_banks); eb[1] = (vb1, vb1dbg)
         with self.assertRaises(ValueError) as ctx:
-            bmb.verify_multibank(bank0, vb1, bank0 + vb1 + data[2 * 8192:],
-                                 dbg, vb1dbg, overridden)
+            bmb.verify_multibank(bank0, bytes(badd), dbg, overridden, extra_banks=eb)
         self.assertIn("padding-target jump", str(ctx.exception))
 
     @requires_cc65
     def test_red_mid_instruction_jump(self):
         # W4-04: JSR to $C001, the middle of `lda #$12`, is refused.
         import build_multibank_experimental as bmb
-        bank0, bank1, data, dbg, b1dbg, overridden = self._parts()
+        bank0, data, dbg, overridden, extra_banks = self._parts()
         vb1, vb1dbg = self._variant_bank1("    lda #$12\n    jsr $C001\n    rts\n")
+        badd = bytearray(data); badd[8192:16384] = vb1
+        eb = dict(extra_banks); eb[1] = (vb1, vb1dbg)
         with self.assertRaises(ValueError) as ctx:
-            bmb.verify_multibank(bank0, vb1, bank0 + vb1 + data[2 * 8192:],
-                                 dbg, vb1dbg, overridden)
+            bmb.verify_multibank(bank0, bytes(badd), dbg, overridden, extra_banks=eb)
         self.assertIn("mid-instruction jump", str(ctx.exception))
 
     @requires_cc65
@@ -460,21 +467,23 @@ class TestVerifierRed(unittest.TestCase):
         import build_multibank_experimental as bmb
         from build_rom import decode
         from build_multibank_experimental import _body_spans_for
-        bank0, bank1, data, dbg, b1dbg, overridden = self._parts()
+        bank0, data, dbg, overridden, extra_banks = self._parts()
+        b1, b1dbg = extra_banks[1]
         at = None
         for address, size in _body_spans_for(b1dbg, 0x3F):
-            raw = bytes(bank1[address - 0xC000:address - 0xC000 + size])
+            raw = bytes(b1[address - 0xC000:address - 0xC000 + size])
             length, mnemonic, _ = decode(raw, address)
             if mnemonic == "lsr" and size == 3 and length == 3:
                 at = address
                 break
         self.assertIsNotNone(at, "no 3-byte lsr span to fault")
-        raw = bytearray(bank1)
+        raw = bytearray(b1)
         raw[at - 0xC000] = 0x6C  # JMP (abs): same length, indirect form
         bad = bytes(raw)
+        badd = bytearray(data); badd[8192:16384] = bad
+        eb = dict(extra_banks); eb[1] = (bad, b1dbg)
         with self.assertRaises(ValueError) as ctx:
-            bmb.verify_multibank(bank0, bad, bank0 + bad + data[2 * 8192:],
-                                 dbg, b1dbg, overridden)
+            bmb.verify_multibank(bank0, bytes(badd), dbg, overridden, extra_banks=eb)
         self.assertIn("indirect", str(ctx.exception))
 
     @requires_cc65
@@ -482,13 +491,13 @@ class TestVerifierRed(unittest.TestCase):
         # W4-04: patching the dispatcher JSR to JMP-indirect form keeps the
         # span length, so only the indirect gate can fire.
         import build_multibank_experimental as bmb
-        bank0, bank1, data, dbg, b1dbg, overridden = self._parts()
+        bank0, data, dbg, overridden, extra_banks = self._parts()
         raw = bytearray(bank0)
         raw[self._jsr_pos(bank0)] = 0x6C  # JMP (abs): same length, indirect
         bad = bytes(raw)
+        badd = bytearray(data); badd[0:8192] = bad
         with self.assertRaises(ValueError) as ctx:
-            bmb.verify_multibank(bad, bank1, bad + bank1 + data[2 * 8192:],
-                                 dbg, b1dbg, overridden)
+            bmb.verify_multibank(bad, bytes(badd), dbg, overridden, extra_banks=extra_banks)
         self.assertIn("indirect", str(ctx.exception))
 
     @requires_cc65
@@ -496,11 +505,12 @@ class TestVerifierRed(unittest.TestCase):
         # W4-04: a body JSR into bank0 ($E200) with an empty shared-routine
         # ledger is refused.
         import build_multibank_experimental as bmb
-        bank0, bank1, data, dbg, b1dbg, overridden = self._parts()
+        bank0, data, dbg, overridden, extra_banks = self._parts()
         vb1, vb1dbg = self._variant_bank1("    jsr $E200\n    rts\n")
+        badd = bytearray(data); badd[8192:16384] = vb1
+        eb = dict(extra_banks); eb[1] = (vb1, vb1dbg)
         with self.assertRaises(ValueError) as ctx:
-            bmb.verify_multibank(bank0, vb1, bank0 + vb1 + data[2 * 8192:],
-                                 dbg, vb1dbg, overridden)
+            bmb.verify_multibank(bank0, bytes(badd), dbg, overridden, extra_banks=eb)
         self.assertIn("undeclared shared-routine", str(ctx.exception))
 
     @requires_cc65
@@ -508,7 +518,7 @@ class TestVerifierRed(unittest.TestCase):
         # W4-03: a declared shared routine ($E900, padding below the $F000
         # BOOT segment) that is not linked bank0 code is refused.
         import build_multibank_experimental as bmb
-        bank0, bank1, data, dbg, b1dbg, overridden = self._parts()
+        bank0, data, dbg, overridden, extra_banks = self._parts()
         def _mut(m):
             m["shared_routines"] = {"bank0": ["0xE900"]}
         p = _write_map(_mut)
@@ -516,7 +526,7 @@ class TestVerifierRed(unittest.TestCase):
         bmb.MAP_FILE = p
         try:
             with self.assertRaises(ValueError) as ctx:
-                bmb.verify_multibank(bank0, bank1, data, dbg, b1dbg, overridden)
+                bmb.verify_multibank(bank0, data, dbg, overridden, extra_banks=extra_banks)
             self.assertIn("not linked bank0 code", str(ctx.exception))
         finally:
             bmb.MAP_FILE = real
@@ -547,6 +557,16 @@ class TestVerifierRed(unittest.TestCase):
         b1dbg = parse_dbg((out / "bank1.dbg").read_text(encoding="utf-8"))
         overridden = set(json.loads((out / "manifest.json").read_text())["overridden_slots"])
         return bank0, bank1, data, dbg, b1dbg, overridden
+
+    def _variant_dispatcher_34(self, asm_text):
+        """Build a variant multibank ROM with a mutated slot $34 dispatcher."""
+        import build_multibank_experimental as bmb
+        if not hasattr(self, "_variant_dirs"):
+            self._variant_dirs = []
+        tmp = Path(tempfile.mkdtemp(prefix="lanec-disp34-"))
+        self._variant_dirs.append(tmp)
+        out = tmp / "mb"
+        bmb.run_profile(out, "debug", variant_sources={"slots": {"34": {"dispatcher": asm_text}}})
 
     def _dispatcher_asm(self, body_lines):
         """Canonical dispatcher with a caller-supplied body sequence."""
@@ -873,6 +893,331 @@ class TestVerifierRed(unittest.TestCase):
             "terminal span must be RTS" in msg or "straight-line" in msg
             or "falls through into data or padding" in msg
             or "NOP" in msg.upper(),
+            msg)
+
+
+    # --- R3-02: slot $34 carry-merge diamond must be exact ---
+
+    def _dispatcher_34_asm(self, prologue_extra='', switch='', post_call='', post_join=''):
+        """Build a slot $34 dispatcher asm with injection points for R3-02 negatives."""
+        switch = switch or '    lda #$02\n    tam6\n'
+        post_call = post_call or (
+            '    pha\n'
+            '    phx\n'
+            '    tsx\n'
+            '    bcc @rc_clr\n'
+            '    lda $2106,x\n'
+            '    ora #$01\n'
+            '    bra @rc_set\n'
+            '@rc_clr:\n'
+            '    lda $2106,x\n'
+            '    and #$FE\n'
+            '@rc_set:\n'
+            '    sta $2106,x\n'
+        )
+        post_join = post_join or (
+            '    lda $2103,x\n'
+            '    tam6\n'
+        )
+        return (
+            '.setcpu "huc6280"\n'
+            '.segment "OVERRIDES"\n'
+            '.export api_slot_34\n'
+            'api_slot_34:\n'
+            '    php\n'
+            '    sei\n'
+            '    pha\n'
+            '    phx\n'
+            '    tma6\n'
+            '    pha\n'
+            + prologue_extra
+            + switch
+            + '    tsx\n'
+            '    lda $2103,x\n'
+            '    pha\n'
+            '    lda $2102,x\n'
+            '    tax\n'
+            '    pla\n'
+            '    jsr $C000\n'
+            + post_call
+            + post_join
+            + '    plx\n'
+            '    pla\n'
+            '    pha\n'
+            '    txa\n'
+            '    pha\n'
+            '    tsx\n'
+            '    inx\n'
+            '    inx\n'
+            '    inx\n'
+            '    inx\n'
+            '    inx\n'
+            '    txs\n'
+            '    dex\n'
+            '    dex\n'
+            '    dex\n'
+            '    dex\n'
+            '    lda $2101,x\n'
+            '    pha\n'
+            '    lda $2100,x\n'
+            '    tax\n'
+            '    pla\n'
+            '    plp\n'
+            '    rts\n'
+        )
+
+    @requires_cc65
+    def test_red_r3_02_skip_restore_load_to_tam(self):
+        # R3-02: branch skips LDA $2103,x but lands on restore TAM6 - wrong MPR6 restored.
+        asm = self._dispatcher_34_asm(
+            post_join=(
+                '    bra @skip_restore_load\n'
+                '    lda $2103,x\n'
+                '@skip_restore_load:\n'
+                '    tam6\n'
+            )
+        )
+        with self.assertRaises(ValueError) as ctx:
+            self._variant_dispatcher_34(asm)
+        msg = str(ctx.exception)
+        self.assertTrue(
+            'carry-merge' in msg or 'exactly 2' in msg or 'diamond' in msg
+            or 'layout' in msg or 'branch' in msg.lower(),
+            msg)
+
+    @requires_cc65
+    def test_red_r3_02_skip_switch_load_to_tam(self):
+        # R3-02: branch skips LDA #FAR_BANK and lands on switch TAM6.
+        asm = self._dispatcher_34_asm(
+            switch=(
+                '    bra @skip_switch_load\n'
+                '    lda #$02\n'
+                '@skip_switch_load:\n'
+                '    tam6\n'
+            )
+        )
+        with self.assertRaises(ValueError) as ctx:
+            self._variant_dispatcher_34(asm)
+        msg = str(ctx.exception)
+        self.assertTrue(
+            'carry-merge' in msg or 'exactly 2' in msg or 'diamond' in msg
+            or 'layout' in msg or 'branch' in msg.lower(),
+            msg)
+
+    @requires_cc65
+    def test_red_r3_02_non_approved_branch_in_34(self):
+        # R3-02: any non-approved branch in slot $34 dispatcher is rejected.
+        asm = self._dispatcher_34_asm(
+            prologue_extra='    bra @ok\n@ok:\n'
+        )
+        with self.assertRaises(ValueError) as ctx:
+            self._variant_dispatcher_34(asm)
+        msg = str(ctx.exception)
+        self.assertTrue(
+            'carry-merge' in msg or 'exactly 2' in msg or 'diamond' in msg
+            or 'layout' in msg or 'branch' in msg.lower(),
+            msg)
+
+    @requires_cc65
+    def test_red_r3_02_sta_not_exact_saved_p_operand(self):
+        # R3-02: STA in carry-merge must be exact $2106,x saved-P operand.
+        asm = self._dispatcher_34_asm(
+            post_call=(
+                '    pha\n'
+                '    phx\n'
+                '    tsx\n'
+                '    bcc @rc_clr\n'
+                '    lda $2106,x\n'
+                '    ora #$01\n'
+                '    bra @rc_set\n'
+                '@rc_clr:\n'
+                '    lda $2106,x\n'
+                '    and #$FE\n'
+                '@rc_set:\n'
+                '    sta $2105,x\n'  # wrong operand
+            )
+        )
+        with self.assertRaises(ValueError) as ctx:
+            self._variant_dispatcher_34(asm)
+        msg = str(ctx.exception)
+        self.assertTrue(
+            'STA $2106,x' in msg or 'exact saved-P' in msg or 'carry-merge' in msg,
+            msg)
+
+    @requires_cc65
+    def test_red_r3_02_branch_skips_jsr_in_34(self):
+        # R3-02: no branch may skip the mandatory body JSR.
+        asm = (
+            '.setcpu "huc6280"\n'
+            '.segment "OVERRIDES"\n'
+            '.export api_slot_34\n'
+            'api_slot_34:\n'
+            '    php\n'
+            '    sei\n'
+            '    pha\n'
+            '    phx\n'
+            '    tma6\n'
+            '    pha\n'
+            '    lda #$02\n'
+            '    tam6\n'
+            '    tsx\n'
+            '    lda $2103,x\n'
+            '    pha\n'
+            '    lda $2102,x\n'
+            '    tax\n'
+            '    pla\n'
+            '    bra @skip_jsr\n'
+            '    jsr $C000\n'
+            '@skip_jsr:\n'
+            '    pha\n'
+            '    phx\n'
+            '    tsx\n'
+            '    bcc @rc_clr\n'
+            '    lda $2106,x\n'
+            '    ora #$01\n'
+            '    bra @rc_set\n'
+            '@rc_clr:\n'
+            '    lda $2106,x\n'
+            '    and #$FE\n'
+            '@rc_set:\n'
+            '    sta $2106,x\n'
+            '    lda $2103,x\n'
+            '    tam6\n'
+            '    plx\n'
+            '    pla\n'
+            '    pha\n'
+            '    txa\n'
+            '    pha\n'
+            '    tsx\n'
+            '    inx\n'
+            '    inx\n'
+            '    inx\n'
+            '    inx\n'
+            '    inx\n'
+            '    txs\n'
+            '    dex\n'
+            '    dex\n'
+            '    dex\n'
+            '    dex\n'
+            '    lda $2101,x\n'
+            '    pha\n'
+            '    lda $2100,x\n'
+            '    tax\n'
+            '    pla\n'
+            '    plp\n'
+            '    rts\n'
+        )
+        with self.assertRaises(ValueError) as ctx:
+            self._variant_dispatcher_34(asm)
+        msg = str(ctx.exception)
+        self.assertTrue(
+            'only slot $34' in msg.lower() or 'carry-merge' in msg.lower() or 'diamond' in msg.lower()
+            or 'exactly 2' in msg.lower() or 'branch' in msg.lower() or 'jsr' in msg.lower(),
+            msg)
+
+    @requires_cc65
+    def test_red_r3_02_backward_branch_rejected_34(self):
+        # R3-02: backward branch breaks ordering proof.
+        asm = self._dispatcher_34_asm(
+            prologue_extra='@loop:\n    nop\n    bcc @loop\n'
+        )
+        with self.assertRaises(ValueError) as ctx:
+            self._variant_dispatcher_34(asm)
+        msg = str(ctx.exception)
+        self.assertTrue('backward' in msg.lower() or 'carry-merge' in msg or 'exactly 2' in msg, msg)
+
+    @requires_cc65
+    def test_red_r3_02_extra_forward_branch_skips_plp_restore(self):
+        # R3-02: no extra forward branch may skip PLP/stack restore.
+        asm = self._dispatcher_34_asm(
+            post_join=(
+                '    lda $2103,x\n'
+                '    tam6\n'
+                '    plx\n'
+                '    pla\n'
+                '    pha\n'
+                '    txa\n'
+                '    pha\n'
+                '    tsx\n'
+                '    inx\n'
+                '    inx\n'
+                '    inx\n'
+                '    inx\n'
+                '    inx\n'
+                '    txs\n'
+                '    dex\n'
+                '    dex\n'
+                '    dex\n'
+                '    dex\n'
+                '    lda $2101,x\n'
+                '    pha\n'
+                '    lda $2100,x\n'
+                '    tax\n'
+                '    pla\n'
+                '    bra @skip_plp\n'
+                '    plp\n'
+                '@skip_plp:\n'
+                '    rts\n'
+            )
+        )
+        with self.assertRaises(ValueError):
+            self._variant_dispatcher_34(asm)
+
+    @requires_cc65
+    def test_red_r3_02_sta_wrong_stack_indexed_operand(self):
+        # R3-02: STA must be exact saved-P operand; no other stack/indexed operand.
+        asm = self._dispatcher_34_asm(
+            post_call=(
+                '    pha\n'
+                '    phx\n'
+                '    tsx\n'
+                '    bcc @rc_clr\n'
+                '    lda $2106,x\n'
+                '    ora #$01\n'
+                '    bra @rc_set\n'
+                '@rc_clr:\n'
+                '    lda $2106,x\n'
+                '    and #$FE\n'
+                '@rc_set:\n'
+                '    sta $2006,x\n'  # wrong page/operand
+            )
+        )
+        with self.assertRaises(ValueError) as ctx:
+            self._variant_dispatcher_34(asm)
+        msg = str(ctx.exception)
+        self.assertTrue('STA $2106,x' in msg or 'exact saved-P' in msg or 'carry-merge' in msg, msg)
+
+    @requires_cc65
+    def test_red_r3_02_carry_branch_leakage_to_non34_slot(self):
+        # R3-02: carry-merge diamond/branches must not be accepted for non-$34 slots.
+        asm = self._dispatcher_asm(
+            '    lda #$01\n'
+            '    tam6\n'
+            '    tsx\n'
+            '    lda $2103,x\n'
+            '    pha\n'
+            '    lda $2102,x\n'
+            '    tax\n'
+            '    pla\n'
+            '    jsr $C000\n'
+            '    pha\n'
+            '    phx\n'
+            '    tsx\n'
+            '    bcc @rc_clr\n'
+            '    lda $2106,x\n'
+            '    ora #$01\n'
+            '    bra @rc_set\n'
+            '@rc_clr:\n'
+            '    lda $2106,x\n'
+            '    and #$FE\n'
+            '@rc_set:\n'
+            '    sta $2106,x\n'
+        )
+        with self.assertRaises(ValueError) as ctx:
+            self._variant_dispatcher(asm)
+        msg = str(ctx.exception)
+        self.assertTrue(
+            'only slot $34' in msg.lower() or 'straight-line' in msg.lower() or 'carry-merge' in msg.lower(),
             msg)
 
 

@@ -80,6 +80,20 @@
     pha              ; [6] save result A (TAM6 needs A next)
     phx              ; [7] save result X
     tsx              ; top=result X: $2101=X, $2102=A, $2103=MPR6
+.ifdef FAR_RESULT_CARRY
+    ; Preserve body result carry (C) in caller P0 bit 0 while keeping
+    ; caller I/D/T/N/V/Z restored at PLP. Body C is still in P here
+    ; (PHA/PHX/TSX do not affect C).
+    bcc @rc_clr
+    lda $2106,x      ; P0
+    ora #$01
+    bra @rc_set
+@rc_clr:
+    lda $2106,x      ; P0
+    and #$FE
+@rc_set:
+    sta $2106,x
+.endif
     lda $2103,x      ; A = saved MPR6
     tam6             ; MPR6 restore (single return path; no early exit above)
     plx              ; X = result X (kept)
