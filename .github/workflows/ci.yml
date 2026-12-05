@@ -154,11 +154,12 @@ jobs:
         # same test IDs, exit 1 on failure, manifest-checked by aggregate.
         run: python3 tools/ci_sharding.py run-host --evidence-out intermediate/shard-host/evidence.json
       - name: Upload host shard evidence (intermediate)
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: intermediate-shard-host-${{ github.sha }}
           path: intermediate/shard-host/
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 1
   integration-direct:
     needs: provenance
@@ -193,11 +194,12 @@ jobs:
       - name: Direct integration units with evidence (fail-closed)
         run: python3 tools/ci_sharding.py run-direct --evidence-out intermediate/shard-direct/evidence.json
       - name: Upload direct-units shard evidence (intermediate)
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: intermediate-shard-direct-${{ github.sha }}
           path: intermediate/shard-direct/
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 1
   real-core-shard-0:
     needs: provenance
@@ -232,11 +234,12 @@ jobs:
       - name: Real-core shard 0 with evidence (fail-closed)
         run: python3 tools/ci_sharding.py run-shard --shard rc-0 --evidence-out intermediate/shard-rc-0/evidence.json
       - name: Upload real-core shard 0 evidence (intermediate)
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: intermediate-shard-rc-0-${{ github.sha }}
           path: intermediate/shard-rc-0/
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 1
   real-core-shard-1:
     needs: provenance
@@ -271,11 +274,12 @@ jobs:
       - name: Real-core shard 1 with evidence (fail-closed)
         run: python3 tools/ci_sharding.py run-shard --shard rc-1 --evidence-out intermediate/shard-rc-1/evidence.json
       - name: Upload real-core shard 1 evidence (intermediate)
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: intermediate-shard-rc-1-${{ github.sha }}
           path: intermediate/shard-rc-1/
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 1
   real-core-shard-2:
     needs: provenance
@@ -310,11 +314,12 @@ jobs:
       - name: Real-core shard 2 with evidence (fail-closed)
         run: python3 tools/ci_sharding.py run-shard --shard rc-2 --evidence-out intermediate/shard-rc-2/evidence.json
       - name: Upload real-core shard 2 evidence (intermediate)
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: intermediate-shard-rc-2-${{ github.sha }}
           path: intermediate/shard-rc-2/
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 1
   real-core-shard-3:
     needs: provenance
@@ -349,11 +354,12 @@ jobs:
       - name: Real-core shard 3 with evidence (fail-closed)
         run: python3 tools/ci_sharding.py run-shard --shard rc-3 --evidence-out intermediate/shard-rc-3/evidence.json
       - name: Upload real-core shard 3 evidence (intermediate)
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: intermediate-shard-rc-3-${{ github.sha }}
           path: intermediate/shard-rc-3/
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 1
   static-release:
     needs: provenance
@@ -388,11 +394,12 @@ jobs:
       - name: Static, release and reproducibility units with evidence (fail-closed)
         run: python3 tools/ci_sharding.py run-static --evidence-out intermediate/shard-static/evidence.json
       - name: Upload static shard evidence (intermediate)
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: intermediate-shard-static-${{ github.sha }}
           path: intermediate/shard-static/
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 1
   verify-full:
     needs: [scope, provenance, host-tests, integration-direct, static-release, real-core-shard-0, real-core-shard-1, real-core-shard-2, real-core-shard-3]
