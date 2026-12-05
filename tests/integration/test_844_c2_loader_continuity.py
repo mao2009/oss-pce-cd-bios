@@ -73,7 +73,7 @@ AR_OK = 5
 
 def build_c2_payload(out: Path, origin: int, tag: int, *,
                      real_lo=0, real_hi=0, rcr_lo=0, entry_ar=5,
-                     areg=0x11, xreg=0x22, yreg=0x33, pseed=0x20):
+                     areg=0x11, xreg=0x22, yreg=0x33, pseed=0x24):
     """Assemble the C2 continuity payload (TEST-ONLY)."""
     ca65, ld65 = executable("ca65"), executable("ld65")
     name = (f"ipl_payload_844_c2_{origin:04x}_{tag:02x}"
@@ -185,7 +185,7 @@ class C2LoaderContinuityTests(unittest.TestCase):
         cls._tmp.cleanup()
 
     def _run_case(self, name, triple_last, *, real_lo, real_hi=0, rcr_lo=0,
-                  entry_ar=5, areg=0x11, xreg=0x22, yreg=0x33, pseed=0x20,
+                  entry_ar=5, areg=0x11, xreg=0x22, yreg=0x33, pseed=0x24,
                   n=2, iplblk=2, sta=0x3000, entry=0x3000,
                   mprs=(0, 1, 2, 3, 4)):
         """Build disc, run cold/warm, return (case, records, body_written, rpt_by_cycle)."""
