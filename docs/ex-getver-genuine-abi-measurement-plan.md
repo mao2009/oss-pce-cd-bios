@@ -90,17 +90,29 @@ clearance.
 
 ## 5. What is needed before any genuine targeted call (minimum)
 
-1. **Owner approval (explicit, scoped)** for this exact measurement.
-2. **Separate legal/provenance confirmation** for local read-only BIOS use under the approved scope
+The following are independent decisions/conditions. No single item authorizes execution by itself.
+
+1. **Document/plan merged (optional, non-authorizing).** Merging this document records planning
+   only; it does **not** approve or authorize genuine BIOS measurement/execution.
+2. **Owner approval (explicit, scoped, necessary but not sufficient)** for the exact target BIOS,
+   access scope, host/tool revisions, and operations. Owner scope approval alone does **not**
+   authorize execution while the current gate returns BLOCKED.
+3. **Separate legal/provenance confirmation** for local read-only BIOS use under the approved scope
    (no publication/copying of bytes).
-3. **Track B gate design accepted** (or equivalent owner-approved mechanism) that does not bypass
-   `reference_jsr_gate.py` fail-closed invariants. Current gate cannot produce ALLOWED.
-4. **Hazard packet (H1-H7)** for slot 30 with CONTROLLED evidence or explicit stop; any UNCONTROLLED
+4. **Separately reviewed authenticated safety-execution authorization design** (Track B or
+   equivalent). This is not satisfied by PR comments, issue text, `resolve(approval=...)` input,
+   or ad-hoc Owner chat text. It must not be an alternate bypass of `tools/reference_jsr_gate.py`
+   fail-closed invariants. **While the current gate returns BLOCKED, genuine BIOS targeted call
+   execution remains forbidden.**
+5. **Hazard packet (H1-H7)** for slot 30 with CONTROLLED evidence or explicit stop; any UNCONTROLLED
    / UNKNOWN => no execution.
-5. **Synthetic dry-run** proving the harness records required observations and fails closed on
+6. **Synthetic dry-run** proving the harness records required observations and fails closed on
    timeout/illegal access/state drift, without using genuine BIOS bytes.
-6. **Authenticated audit record plan** (not PR comment text; not `resolve(approval=...)` input).
-7. **Sanitized evidence schema** ready (no BIOS bytes/hashes/paths/private dumps).
+7. **Authenticated audit record plan** (not PR comment text; not `resolve(approval=...)` input).
+8. **Sanitized evidence schema** ready (no BIOS bytes/hashes/paths/private dumps).
+9. **Independent review of measurement result** before any ABI status change discussion.
+10. **Separate ABI-verification-state promotion decision** (Owner/maintainer process). No automatic
+    promotion from measurement.
 
 ## 6. Proposed minimal measurement plan (Owner approval required)
 
@@ -111,13 +123,14 @@ This is a request template, not an approval and not an execution instruction.
 | Target API | EX_GETVER, slot `$1E` (30), candidate entry `$E05A` (HYPOTHESIS mapping) |
 | Target BIOS | System Card 3.x candidate image, local read-only, Owner-approved only; exact file identity recorded locally only as non-published metadata unless separately approved for publication. No bytes copied to repo/artifacts. |
 | Required access scope | Read-only local file access to the approved BIOS image only; Geargrafx real-core execution in isolated local job dir; no network upload; no writes to source tree; no `./rom/` access unless Owner explicitly names that path in approval. |
-| Operations to perform (after approval) | (1) Verify local file presence/identity in approved scope. (2) Run synthetic dry-run first. (3) Run one minimal targeted call sequence: initialize pinned Geargrafx+approved BIOS, set minimal deterministic CPU state, execute candidate entry with hard budget, capture return registers/state. (4) Cold run only for first attempt; warm only as separate approved follow-up. (5) Stop immediately on anomaly. |
+| Operations to perform (only after all required approvals/controls are satisfied) | (1) Verify local file presence/identity in approved scope. (2) Run synthetic dry-run first. (3) Run one minimal targeted call sequence: initialize pinned Geargrafx+approved BIOS, set minimal deterministic CPU state, execute candidate entry with hard budget, capture return registers/state. (4) Cold run only for first attempt; warm only as a separate explicitly approved follow-up. (5) Stop immediately on anomaly. |
 | Initial state | Deterministic: pinned core rev, fixed MPR/bank mapping documented before run, fixed A/X/Y/P/SP, known stack region, no unrelated BIOS calls, no CD media required for first probe unless evidence requires and Owner approves. Initial state hash/values recorded in sanitized manifest (no BIOS bytes). |
 | Observations | A,X,Y,P,SP,PC at return/stop; MPR0-7 before/after; cycle/step count; halt/timeout reason; allowlisted RAM/zero-page window diff (small, documented); MMIO access log summary (counts/ranges, no proprietary payloads); whether return occurred within budget. No BIOS ROM/RAM full dumps published. |
-| Success condition (measurement completed, not ABI verified) | Run completes within budget with deterministic captured record: returned-or-bounded-stop is classified, required observations captured, evidence package validated, no safety-gate violation, no private data in public outputs. |
-| ABI claim on success | **None automatic.** Result is at most local observation record; promotion to any VERIFIED-equivalent state requires separate independent review, schema/trusted-path support, and Owner decision. DEV value match/mismatch is recorded as observation only. |
-| Stop conditions | Any H1-H7 control uncertainty; MPR change outside allowed profile; out-of-budget steps/cycles/time; unexpected MMIO access; stack corruption; non-return without expected halt; illegal memory access; tool/core mismatch; evidence sanitizer failure; any attempt to access non-approved path/media. |
-| Evidence storage | Local-only raw run artifacts in isolated temp dir; public/sanitized summary committed only if it contains no BIOS bytes, no private paths, no private hashes/labels, no disassembly-adjacent raw traces. Manifest includes commit SHA, tool/core rev, synthetic fixture IDs (if any), case ID, verdict, non-promotion flags. |
+| Outcome classification (required, independent) | Each run is classified as exactly one of: **EXPECTED_NORMAL_RETURN** (candidate entry returned under the declared budget/constraints with required observations captured); **SAFE_CONTROLLED_STOP** (safety/control boundary stopped execution as designed; not a normal return); **TIMEOUT_BUDGET_EXHAUSTION** (step/cycle/wall-clock budget exceeded; not a normal return); **INDETERMINATE** (required observations missing/conflicting, or outcome cannot be classified); **SAFETY_GATE_VIOLATION** (gate/policy/hazard constraint violated; run invalid); **EVIDENCE_CAPTURE_FAILURE** (sanitizer/manifest/recording failure; run not usable as evidence). These classifications are not ABI-verification verdicts. |
+| Measurement success condition (narrow) | A run counts as a **successful observation record** only when outcome is EXPECTED_NORMAL_RETURN **or** a predeclared SAFE_CONTROLLED_STOP, **and** required observations/evidence are complete and sanitized, **and** no safety-gate violation occurred. A SAFE_CONTROLLED_STOP is **not** a normal return, **not** ABI measurement success for return-value claims, and **not** ABI verification. TIMEOUT_BUDGET_EXHAUSTION / INDETERMINATE / SAFETY_GATE_VIOLATION / EVIDENCE_CAPTURE_FAILURE are not successful observation records. |
+| ABI claim on success | **None automatic.** Even an EXPECTED_NORMAL_RETURN observation is at most a local observation record; promotion to any VERIFIED-equivalent state requires separate independent review, schema/trusted-path support, and Owner decision. DEV value match/mismatch is recorded as observation only. |
+| Stop conditions | Any H1-H7 control uncertainty; MPR change outside allowed profile; out-of-budget steps/cycles/time; unexpected MMIO access; stack corruption; unexpected non-return; illegal memory access; tool/core mismatch; evidence sanitizer failure; any attempt to access non-approved path/media. On stop: classify outcome, preserve local evidence, do not retry outside approved scope. |
+| Evidence storage | Local-only raw run artifacts in isolated temp dir; public/sanitized summary committed only if it contains no BIOS bytes, no private paths, no private hashes/labels, no disassembly-adjacent raw traces. Manifest includes commit SHA, tool/core rev, synthetic fixture IDs (if any), case ID, outcome classification, non-promotion flags. |
 | Commercial/proprietary non-disclosure | No BIOS bytes, no ROM hashes/fingerprints derived from private bytes in public artifacts (default fail-closed), no file paths from `./rom/` or user-private locations, no screenshots/dumps containing proprietary content. |
 | Safety-gate impact | No change to `tools/reference_jsr_gate.py` behavior, no ALLOWED state, no release gate change, no JSR policy bypass. Gate remains BLOCKED before/after measurement attempt. |
 | Operations NOT approved by this document | Any genuine BIOS execution; any `./rom/` access; any JSR gate bypass; any ABI/release promotion; any commercial media use; any disassembly/decompilation; any network upload of artifacts; any write to main. |
@@ -132,12 +145,21 @@ This is a request template, not an approval and not an execution instruction.
 
 ## 8. Owner approval request (to be decided by Owner)
 
-Requested decision (single scope): "May the Supervisor run the minimal EX_GETVER genuine-BIOS
-measurement described in §6, under the listed stop conditions, with local-only raw evidence and
-sanitized public summary only?"
+Requested decisions (separate; none is implied by this document):
+
+1. **Doc/plan acceptance (optional):** may this planning document be merged as a non-authorizing record?
+2. **Scope approval (necessary, not sufficient):** may the Supervisor prepare/run the minimal EX_GETVER
+   measurement described in §6 **only if** all required controls below are satisfied?
+3. **Execution authorization path:** a separately reviewed authenticated safety-execution authorization
+   design is required before any genuine BIOS targeted call. PR comment/issue text/`resolve(approval=...)`
+   input is not sufficient.
+
+Execution remains forbidden unless/until all are true: explicit Owner scope approval, separate legal/provenance
+confirmation, hazard packet H1-H7 satisfied, synthetic dry-run pass, sanitized evidence plan ready,
+authenticated audit record plan, and a separately reviewed authorization design exists. **While the current
+reference JSR gate returns BLOCKED, genuine BIOS targeted call execution remains forbidden** regardless of
+Owner scope approval. This is not an alternate bypass.
 
 - If **not approved / no response**: remain BLOCKED; continue synthetic/docs/infra work only.
-- If **approved**: require an approval record that is explicit and scope-bound (exact API, exact
-  BIOS scope, exact host/tool rev, exact operations). PR comment text alone is not an
-  authenticated gate mechanism; execution still requires the approved safe path and fail-closed
-  controls.
+- If **approved in scope only**: still BLOCKED for execution until the authorization design/control
+  conditions above are satisfied; no targeted call is performed.
