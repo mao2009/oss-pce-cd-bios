@@ -1108,3 +1108,143 @@ class RunIdentityNegativeTests(unittest.TestCase):
         evs[1]["run_attempt"] = "2"
         problems = self._aggregate_here(evs)
         self.assertTrue(any("attempt" in p for p in problems), problems)
+
+
+class DiagnosticOutputBoundaryTests(unittest.TestCase):
+    """R8/R1-03: failure diagnostics expose safe IDs/exit codes only.
+    Raw traceback/stdout/stderr/argv must not be emitted to logs (synthetic
+    sensitive markers). Evidence schema/run identity must remain unchanged."""
+
+    SENSITIVE = "SENSITIVE_MARKER_DO_NOT_LEAK_9f3a"
+    SENSITIVE_PATH = "/home/private/.ssh/id_rsa"
+
+    def test_run_make_unit_failure_prints_id_only(self):
+        import io
+        from contextlib import redirect_stdout
+        from unittest import mock
+
+        fake = mock.Mock()
+        fake.returncode = 7
+        fake.stdout = f"ok\nTOKEN={self.SENSITIVE}\n"
+        fake.stderr = f"err path={self.SENSITIVE_PATH}\n"
+        buf = io.StringIO()
+        with mock.patch("ci_sharding.subprocess.run", return_value=fake):
+            with redirect_stdout(buf):
+                code, duration, note = shard._run_make_unit("direct:smoke")
+        out = buf.getvalue()
+        self.assertEqual(code, 7)
+        self.assertIn("DIRECT-UNIT-FAIL: unit=direct:smoke exit_code=7", out)
+        self.assertNotIn(self.SENSITIVE, out)
+        self.assertNotIn(self.SENSITIVE_PATH, out)
+        # pre-existing evidence note capture remains (bounded tail) but is not printed
+        self.assertIsInstance(note, str)
+        self.assertLessEqual(len(note), 500)
+
+    def test_run_static_unit_failure_prints_id_only(self):
+        import io
+        from contextlib import redirect_stdout
+        from unittest import mock
+
+        fake = mock.Mock()
+        fake.returncode = 2
+        fake.stdout = f"SECRET={self.SENSITIVE}\n"
+        fake.stderr = f"PRIVATE={self.SENSITIVE_PATH}\n"
+        buf = io.StringIO()
+        with mock.patch("ci_sharding.subprocess.run", return_value=fake):
+            with redirect_stdout(buf):
+                code, duration, note = shard._run_static_unit("static:check")
+        out = buf.getvalue()
+        self.assertEqual(code, 2)
+        self.assertIn("STATIC-UNIT-FAIL: unit=static:check exit_code=2", out)
+        self.assertNotIn(self.SENSITIVE, out)
+        self.assertNotIn(self.SENSITIVE_PATH, out)
+        self.assertNotIn("argv=", out)
+        self.assertNotIn("SECRET=", out)
+
+    def test_run_shard_failure_prints_id_only_no_traceback(self):
+        import io
+        from contextlib import redirect_stdout
+        from unittest import mock
+        import tempfile
+
+        class _Boom(unittest.TestCase):
+            def test_fail(self):
+                self.fail("boom " + DiagnosticOutputBoundaryTests.SENSITIVE)
+
+            def test_error(self):
+                raise RuntimeError("err " + DiagnosticOutputBoundaryTests.SENSITIVE_PATH)
+
+        loader = unittest.TestLoader()
+        suite = unittest.TestSuite()
+        suite.addTest(_Boom("test_fail"))
+        suite.addTest(_Boom("test_error"))
+
+        buf = io.StringIO()
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "ev.json")
+            with mock.patch("ci_sharding._require_cc65"), \
+                 mock.patch("ci_sharding._gate_states", return_value={}), \
+                 mock.patch("ci_sharding._live_shard_ids", return_value=["rc-0"], create=True), \
+                 mock.patch.object(unittest.TestLoader, "loadTestsFromName", return_value=suite):
+                # ensure the shard id is accepted
+                with mock.patch.dict("ci_sharding.INTEGRATION_SHARDS", {"rc-0": ["fake_mod"]}, clear=False):
+                    with redirect_stdout(buf):
+                        collector = shard.run_shard("rc-0", out)
+            evidence = __import__("json").load(open(out))
+        text = buf.getvalue()
+        # IDs are printed
+        self.assertIn("SHARD-FAILURE: shard=rc-0 test=", text)
+        self.assertIn("_Boom.test_fail", text)
+        self.assertIn("_Boom.test_error", text)
+        # raw traceback / sensitive markers are NOT printed
+        self.assertNotIn(self.SENSITIVE, text)
+        self.assertNotIn(self.SENSITIVE_PATH, text)
+        self.assertNotIn("Traceback (most recent call last)", text)
+        self.assertNotIn("AssertionError: boom", text)
+        # exit/failure/error counts preserved
+        self.assertEqual(len(collector.failures), 1)
+        self.assertEqual(len(collector.errors), 1)
+        self.assertEqual(collector.testsRun, 2)
+        # evidence schema/run identity preserved
+        self.assertEqual(evidence["schema"], shard.EVIDENCE_SCHEMA)
+        self.assertEqual(evidence["kind"], "integration-unittest")
+        self.assertEqual(evidence["shard_id"], "rc-0")
+        self.assertEqual(evidence["failures"], 1)
+        self.assertEqual(evidence["errors"], 1)
+        self.assertIn("run_id", evidence)
+        self.assertIn("run_attempt", evidence)
+        self.assertIn("sha", evidence)
+        # no new leakage fields/content in evidence
+        self.assertNotIn(self.SENSITIVE, str(evidence))
+        self.assertNotIn(self.SENSITIVE_PATH, str(evidence))
+        # evidence should not gain a traceback field
+        self.assertNotIn("traceback", evidence)
+        for rec in evidence.get("executed", []):
+            self.assertNotIn("traceback", rec)
+            self.assertNotIn("formatted", rec)
+
+    def test_main_run_shard_reports_failed_ids_and_exit_code(self):
+        import io
+        from contextlib import redirect_stdout
+        from unittest import mock
+        import tempfile
+
+        class _Fail(unittest.TestCase):
+            def test_x(self):
+                self.fail("SECRET=" + DiagnosticOutputBoundaryTests.SENSITIVE)
+
+        suite = unittest.TestSuite([_Fail("test_x")])
+        buf = io.StringIO()
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "ev.json")
+            with mock.patch("ci_sharding._require_cc65"), \
+                 mock.patch("ci_sharding._gate_states", return_value={}), \
+                 mock.patch.object(unittest.TestLoader, "loadTestsFromName", return_value=suite), \
+                 mock.patch.dict("ci_sharding.INTEGRATION_SHARDS", {"rc-0": ["fake_mod"]}, clear=False):
+                with redirect_stdout(buf):
+                    rc = shard.main(["run-shard", "--shard", "rc-0", "--evidence-out", out])
+        text = buf.getvalue()
+        self.assertEqual(rc, 1)
+        self.assertIn("SHARD-FAILED-ID: shard=rc-0 test=", text)
+        self.assertNotIn(self.SENSITIVE, text)
+        self.assertNotIn("Traceback", text)

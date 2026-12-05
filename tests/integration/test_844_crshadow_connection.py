@@ -449,12 +449,13 @@ class SourcePinTests(unittest.TestCase):
         self.assertNotIn("Load" + "Media(", self.own)
 
     def test_shard_listing_same_pr(self):
-        # New module listed in the existing shard rc-3 (same-PR listing keeps
-        # check-manifest green; no rebalance, no existing entry moved).
+        # 844 modules listed in rc-3 (same-PR listing keeps check-manifest
+        # green; no rebalance, no existing entry moved).
         self.assertIn("test_844_crshadow_connection", self.manifest)
         rc3 = self.manifest[self.manifest.index('"rc-3"'):
-                            self.manifest.index('"rc-3"') + 600]
+                            self.manifest.index('"rc-3"') + 800]
         self.assertIn("test_844_crshadow_connection", rc3)
+        self.assertIn("test_844_c2_loader_continuity", rc3)
         self.assertIn("test_862_loader_l5", rc3)
         self.assertIn("test_g5_rcroff_2b", rc3)
 
