@@ -141,30 +141,39 @@ class BootPathDifferentialTest(unittest.TestCase):
         self.assertNotIn("$2502", loader)
         self.assertNotIn("$2504", loader)
         # $2503 may appear only as the single C4 guarded invalidation store in
-        # positive IPL_C4_MARKER_INVALIDATE, in launch before jmp(R_ENTRY),
-        # immediately preceded by lda #$00. Flag presence alone is not enough.
+        # an active .ifdef IPL_C4_MARKER_INVALIDATE (not .ifndef, not .else),
+        # in launch before jmp(R_ENTRY), immediately preceded by lda #$00.
+        # Flag presence alone is not enough (R2-02/R5-01).
         lines = loader.splitlines()
-        stack = []  # [(name, in_else)]
+        stack = []  # [(name, kind, in_else)]
         c4_stores = []
         for i, l in enumerate(lines):
             st = l.strip()
             if st.startswith(".ifdef ") or st.startswith(".ifndef "):
-                stack.append((st.split()[1] if len(st.split()) > 1 else "", False))
+                parts = st.split()
+                kind = parts[0][1:]
+                name = parts[1] if len(parts) > 1 else ""
+                stack.append((name, kind, False))
+                continue
+            if st.startswith(".if") and not st.startswith(".ifdef ") and not st.startswith(".ifndef "):
+                stack.append(("<if>", "if", False))
                 continue
             if st.startswith(".else"):
                 if stack:
-                    n, ie = stack[-1]; stack[-1] = (n, not ie)
+                    n, k, ie = stack[-1]; stack[-1] = (n, k, not ie)
                 continue
             if st.startswith(".endif"):
                 if stack:
                     stack.pop()
                 continue
             if re.search(r"\bsta\s+\$2503\b", l):
-                in_c4_pos = any(n == "IPL_C4_MARKER_INVALIDATE" and not ie for n, ie in stack)
+                in_c4_pos = any(n == "IPL_C4_MARKER_INVALIDATE" and k == "ifdef" and not ie
+                                for n, k, ie in stack)
                 c4_stores.append((i, in_c4_pos))
+        self.assertEqual(stack, [], f"unbalanced conditional stack: {stack}")
         self.assertEqual(len(c4_stores), 1, c4_stores)
         idx, in_c4_pos = c4_stores[0]
-        self.assertTrue(in_c4_pos, "sta $2503 must be in positive C4 ifdef")
+        self.assertTrue(in_c4_pos, "sta $2503 must be in active .ifdef IPL_C4_MARKER_INVALIDATE")
         launch_i = next(i for i, l in enumerate(lines) if l.strip() == "launch:")
         jmp_i = next(i for i, l in enumerate(lines) if "jmp (R_ENTRY)" in l)
         self.assertGreater(idx, launch_i)
@@ -184,6 +193,101 @@ class BootPathDifferentialTest(unittest.TestCase):
                     self.fail(f"$A5 seed to $2503 at {i+1}")
         # $2400 appears in loader only as zero-page temps, not proto state.
         self.assertNotIn("ST_LAST", loader)
+
+    @staticmethod
+    def _loader_shadow_store_violations(loader_text):
+        """R5-01: polarity-aware C4 shadow-store guard (mirrors 844_crshadow_connection)."""
+        violations = []
+        lines = loader_text.splitlines()
+        for i, l in enumerate(lines):
+            if re.search(r"\bsta\s+\$2502\b", l):
+                violations.append(f"$2502 direct store at {i+1}: {l.strip()}")
+            if re.search(r"\bsta\s+\$2504\b", l):
+                violations.append(f"$2504 direct store at {i+1}: {l.strip()}")
+        stack = []  # [(name, kind, in_else)]
+        c4_stores = []
+        for i, l in enumerate(lines):
+            st = l.strip()
+            if st.startswith(".ifdef ") or st.startswith(".ifndef "):
+                parts = st.split()
+                kind = parts[0][1:]
+                name = parts[1] if len(parts) > 1 else ""
+                stack.append((name, kind, False))
+                continue
+            if st.startswith(".if") and not st.startswith(".ifdef ") and not st.startswith(".ifndef "):
+                stack.append(("<if>", "if", False))
+                continue
+            if st.startswith(".else"):
+                if not stack:
+                    violations.append(f".else without conditional at {i+1}")
+                else:
+                    name, kind, in_else = stack[-1]
+                    stack[-1] = (name, kind, not in_else)
+                continue
+            if st.startswith(".endif"):
+                if not stack:
+                    violations.append(f".endif without conditional at {i+1}")
+                else:
+                    stack.pop()
+                continue
+            if re.search(r"\bsta\s+\$2503\b", l):
+                in_c4_active = any(n == "IPL_C4_MARKER_INVALIDATE" and k == "ifdef" and not ie
+                                   for n, k, ie in stack)
+                c4_stores.append((i, in_c4_active, l))
+        if stack:
+            violations.append(f"unbalanced conditional stack at EOF: {stack}")
+        if len(c4_stores) != 1:
+            violations.append(f"expected exactly 1 sta $2503, got {len(c4_stores)}")
+        else:
+            idx, in_c4_active, _line = c4_stores[0]
+            if not in_c4_active:
+                violations.append(f"sta $2503 not in active .ifdef IPL_C4_MARKER_INVALIDATE: line {idx+1}")
+            launch_i = next((i for i, l in enumerate(lines) if l.strip() == "launch:"), -1)
+            jmp_i = next((i for i, l in enumerate(lines) if "jmp (R_ENTRY)" in l), -1)
+            if not (launch_i < idx < jmp_i):
+                violations.append(f"sta $2503 not in launch..jmp(R_ENTRY): line {idx+1}")
+            prev = idx - 1
+            while prev >= 0 and (lines[prev].strip() == "" or lines[prev].strip().startswith(";")):
+                prev -= 1
+            if prev < 0 or lines[prev].strip().lower() != "lda #$00":
+                prev_text = lines[prev].strip() if prev >= 0 else "<BOF>"
+                violations.append(f"sta $2503 not immediately preceded by lda #$00: {prev_text}")
+            window = "\n".join(lines[max(0, idx - 4):idx + 1]).lower()
+            if "lda #$a5" in window:
+                violations.append("A5 seed near C4 marker store")
+        for i, l in enumerate(lines):
+            if re.search(r"\blda\s+#\$A5\b", l, re.I):
+                j = i + 1
+                while j < len(lines) and (lines[j].strip() == "" or lines[j].strip().startswith(";")):
+                    j += 1
+                if j < len(lines) and re.search(r"\bsta\s+\$2503\b", lines[j], re.I):
+                    violations.append(f"$A5 seed to $2503 at {i+1}")
+        return violations
+
+    def test_loader_c4_shadow_store_guard_rejects_anomalies(self):
+        # R5-01: both guards must reject ifndef/else/out-of-scope mutations.
+        loader = (ROOT / "tests" / "integration" / "ipl_loader_rom.s").read_text(encoding="utf-8")
+        self.assertEqual(self._loader_shadow_store_violations(loader), [])
+        def mutate(old, new, label):
+            self.assertIn(old, loader, f"mutation anchor missing: {label}")
+            bad = loader.replace(old, new)
+            v = self._loader_shadow_store_violations(bad)
+            self.assertTrue(v, f"guard must reject: {label}")
+        mutate(".ifdef IPL_C4_MARKER_INVALIDATE", ".ifndef IPL_C4_MARKER_INVALIDATE",
+               "ifndef C4 inverts default-off (R5-01)")
+        mutate(".ifdef IPL_C4_MARKER_INVALIDATE",
+               ".ifdef IPL_C4_MARKER_INVALIDATE\n.else\n    lda #$00\n    sta $2503",
+               "store in C4 else branch")
+        mutate("    sta $2503\n.endif", "    sta $2503\n.endif\n    lda #$00\n    sta $2503",
+               "store outside C4 conditional")
+        mutate("sta $2503", "sta $2503\n    sta $2503", "extra marker store")
+        mutate("sta $2503", "sta $2502", "$2502 direct store")
+        mutate("sta $2503", "sta $2504", "$2504 direct store")
+        mutate("lda #$00\n    sta $2503", "lda #$A5\n    sta $2503", "$A5 seed")
+        mutate("lda #$00\n    sta $2503", "lda #$00\n    nop\n    sta $2503", "A changed before store")
+        mutate(".ifdef IPL_C4_MARKER_INVALIDATE",
+               ".ifndef IPL_C4_MARKER_INVALIDATE\n    nop\n.else",
+               "ifndef C4 else-branch store non-canonical (R5-01)")
 
     def test_4a_stays_stub_in_public_loader(self):
         # $4A (KEY_BIOS/EX_MEMOPEN) has no override; its table entry must stay

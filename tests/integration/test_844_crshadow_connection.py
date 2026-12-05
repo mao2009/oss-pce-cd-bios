@@ -397,7 +397,7 @@ class SourcePinTests(unittest.TestCase):
 
     @staticmethod
     def _loader_shadow_store_violations(loader_text):
-        """Return list of violations for C4 shadow-store contract (R2-02)."""
+        """Return list of violations for C4 shadow-store contract (R2-02/R5-01)."""
         violations = []
         lines = loader_text.splitlines()
         # $2502/$2504 never directly stored.
@@ -406,36 +406,53 @@ class SourcePinTests(unittest.TestCase):
                 violations.append(f"$2502 direct store at {i+1}: {l.strip()}")
             if re.search(r"\bsta\s+\$2504\b", l):
                 violations.append(f"$2504 direct store at {i+1}: {l.strip()}")
-        # Track ifdef stack: (name, in_else). in_c4_positive = inside
-        # .ifdef IPL_C4_MARKER_INVALIDATE and not in its .else branch.
-        stack = []  # [(name, in_else)]
+        # Track conditional stack: (name, kind, in_else).
+        # C4-active means: .ifdef IPL_C4_MARKER_INVALIDATE and not in its .else.
+        # .ifndef is tracked distinctly (R5-01): ifndef+C4 must NOT be accepted
+        # as C4-active; ifndef polarity is inverted by .else. Unknown/malformed
+        # structure is rejected by the structural checks below.
+        stack = []  # [(name, kind, in_else)] kind in {"ifdef","ifndef"}
         c4_stores = []
         for i, l in enumerate(lines):
             s = l.strip()
             if s.startswith(".ifdef ") or s.startswith(".ifndef "):
-                name = s.split()[1] if len(s.split()) > 1 else ""
-                stack.append((name, False))
+                parts = s.split()
+                kind = parts[0][1:]  # "ifdef" or "ifndef"
+                name = parts[1] if len(parts) > 1 else ""
+                stack.append((name, kind, False))
+                continue
+            if s.startswith(".if") and not s.startswith(".ifdef ") and not s.startswith(".ifndef "):
+                # Unknown conditional form (.if/.ifconst etc): fail-safe, treat as
+                # opaque frame so nesting stays balanced.
+                stack.append(("<if>", "if", False))
                 continue
             if s.startswith(".else"):
-                if stack:
-                    name, in_else = stack[-1]
-                    stack[-1] = (name, not in_else)
+                if not stack:
+                    violations.append(f".else without conditional at {i+1}")
+                else:
+                    name, kind, in_else = stack[-1]
+                    stack[-1] = (name, kind, not in_else)
                 continue
             if s.startswith(".endif"):
-                if stack:
+                if not stack:
+                    violations.append(f".endif without conditional at {i+1}")
+                else:
                     stack.pop()
                 continue
             if re.search(r"\bsta\s+\$2503\b", l):
-                in_c4_positive = any(
-                    n == "IPL_C4_MARKER_INVALIDATE" and not ie for n, ie in stack
+                in_c4_active = any(
+                    n == "IPL_C4_MARKER_INVALIDATE" and k == "ifdef" and not ie
+                    for n, k, ie in stack
                 )
-                c4_stores.append((i, in_c4_positive, l))
+                c4_stores.append((i, in_c4_active, l))
+        if stack:
+            violations.append(f"unbalanced conditional stack at EOF: {stack}")
         if len(c4_stores) != 1:
             violations.append(f"expected exactly 1 sta $2503, got {len(c4_stores)}")
         else:
-            idx, in_c4_positive, _line = c4_stores[0]
-            if not in_c4_positive:
-                violations.append(f"sta $2503 not in positive IPL_C4_MARKER_INVALIDATE: line {idx+1}")
+            idx, in_c4_active, _line = c4_stores[0]
+            if not in_c4_active:
+                violations.append(f"sta $2503 not in active .ifdef IPL_C4_MARKER_INVALIDATE: line {idx+1}")
             # Must be in launch, before jmp (R_ENTRY).
             launch_i = next((i for i, l in enumerate(lines) if l.strip() == "launch:"), -1)
             jmp_i = next((i for i, l in enumerate(lines) if "jmp (R_ENTRY)" in l), -1)
@@ -494,6 +511,15 @@ class SourcePinTests(unittest.TestCase):
             "    sta $2503\n.endif",
             ".ifdef IPL_PUBLIC\n.endif\n    sta $2503\n.endif",
             "store after nested C4 frame close under outer conditional")
+        # R5-01 mandatory: .ifndef inverts default-off semantics.
+        mutate(
+            ".ifdef IPL_C4_MARKER_INVALIDATE",
+            ".ifndef IPL_C4_MARKER_INVALIDATE",
+            "ifndef C4 inverts default-off (R5-01)")
+        mutate(
+            ".ifdef IPL_C4_MARKER_INVALIDATE",
+            ".ifndef IPL_C4_MARKER_INVALIDATE\n    nop\n.else",
+            "ifndef C4 else-branch store is non-canonical/rejected (R5-01)")
 
     def test_l5_snapshot_code_ifdef_contained(self):
         depth = 0
