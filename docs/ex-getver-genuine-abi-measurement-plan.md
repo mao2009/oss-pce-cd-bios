@@ -76,7 +76,7 @@ clearance.
 
 ### 4.2 Slot-30 gate/fulfillment state
 
-- `spec/reference_jsr_gate.json` contains no slot-30 reviewed gate record (only slot 1).  
+- `spec/reference_jsr_gate.json` contains no slot-30 reviewed gate record (only slot 1).
   => `resolve()` would report `NO_REVIEWED_GATE_RECORD` and `BLOCKED` for slot 30.
 - Per-hazard slot-30 controls are therefore **UNREVIEWED/UNRECORDED** (not claimed CONTROLLED).
 - Existing safety mechanism is insufficient as a genuine execution authorization for slot 30:
@@ -123,7 +123,7 @@ This is a request template, not an approval and not an execution instruction.
 | Target API | EX_GETVER, slot `$1E` (30), candidate entry `$E05A` (HYPOTHESIS mapping) |
 | Target BIOS | System Card 3.x candidate image, local read-only, Owner-approved only; exact file identity recorded locally only as non-published metadata unless separately approved for publication. No bytes copied to repo/artifacts. |
 | Required access scope | Read-only local file access to the approved BIOS image only; Geargrafx real-core execution in isolated local job dir; no network upload; no writes to source tree; no `./rom/` access unless Owner explicitly names that path in approval. |
-| Operations to perform (only after all required approvals/controls are satisfied) | (1) Verify local file presence/identity in approved scope. (2) Run synthetic dry-run first. (3) Run one minimal targeted call sequence: initialize pinned Geargrafx+approved BIOS, set minimal deterministic CPU state, execute candidate entry with hard budget, capture return registers/state. (4) Cold run only for first attempt; warm only as a separate explicitly approved follow-up. (5) Stop immediately on anomaly. |
+| Operations to perform (only after all required approvals/controls are satisfied) | (1) Verify local file presence/identity in approved scope. (2) Run synthetic dry-run first. (3) Run one minimal targeted call sequence: initialize pinned Geargrafx+approved BIOS, set minimal deterministic CPU state, execute candidate entry with hard budget, capture return registers/state. (4) Cold run only for first attempt; warm only as a separate explicitly approved follow-up. (5) Stop immediately on anomaly. **No operation is performed while the current reference JSR gate returns BLOCKED.** Any future execution also requires a separately implemented and reviewed authenticated gate/authorization mechanism in effect (not a bypass) plus all required approvals; Owner scope approval alone is not sufficient. |
 | Initial state | Deterministic: pinned core rev, fixed MPR/bank mapping documented before run, fixed A/X/Y/P/SP, known stack region, no unrelated BIOS calls, no CD media required for first probe unless evidence requires and Owner approves. Initial state hash/values recorded in sanitized manifest (no BIOS bytes). |
 | Observations | A,X,Y,P,SP,PC at return/stop; MPR0-7 before/after; cycle/step count; halt/timeout reason; allowlisted RAM/zero-page window diff (small, documented); MMIO access log summary (counts/ranges, no proprietary payloads); whether return occurred within budget. No BIOS ROM/RAM full dumps published. |
 | Outcome classification (required, independent) | Each run is classified as exactly one of: **EXPECTED_NORMAL_RETURN** (candidate entry returned under the declared budget/constraints with required observations captured); **SAFE_CONTROLLED_STOP** (safety/control boundary stopped execution as designed; not a normal return); **TIMEOUT_BUDGET_EXHAUSTION** (step/cycle/wall-clock budget exceeded; not a normal return); **INDETERMINATE** (required observations missing/conflicting, or outcome cannot be classified); **SAFETY_GATE_VIOLATION** (gate/policy/hazard constraint violated; run invalid); **EVIDENCE_CAPTURE_FAILURE** (sanitizer/manifest/recording failure; run not usable as evidence). These classifications are not ABI-verification verdicts. |
@@ -132,7 +132,7 @@ This is a request template, not an approval and not an execution instruction.
 | Stop conditions | Any H1-H7 control uncertainty; MPR change outside allowed profile; out-of-budget steps/cycles/time; unexpected MMIO access; stack corruption; unexpected non-return; illegal memory access; tool/core mismatch; evidence sanitizer failure; any attempt to access non-approved path/media. On stop: classify outcome, preserve local evidence, do not retry outside approved scope. |
 | Evidence storage | Local-only raw run artifacts in isolated temp dir; public/sanitized summary committed only if it contains no BIOS bytes, no private paths, no private hashes/labels, no disassembly-adjacent raw traces. Manifest includes commit SHA, tool/core rev, synthetic fixture IDs (if any), case ID, outcome classification, non-promotion flags. |
 | Commercial/proprietary non-disclosure | No BIOS bytes, no ROM hashes/fingerprints derived from private bytes in public artifacts (default fail-closed), no file paths from `./rom/` or user-private locations, no screenshots/dumps containing proprietary content. |
-| Safety-gate impact | No change to `tools/reference_jsr_gate.py` behavior, no ALLOWED state, no release gate change, no JSR policy bypass. Gate remains BLOCKED before/after measurement attempt. |
+| Safety-gate impact | No change to `tools/reference_jsr_gate.py` behavior by this PR; no ALLOWED state, no release gate change, no JSR policy bypass. **Current gate implementation returns BLOCKED and genuine BIOS targeted call execution is forbidden now.** This plan document does not implement or authorize execution. Any future execution would require a separately implemented and reviewed authenticated gate/authorization mechanism in effect (not a bypass) and all required approvals/controls; until then the gate remains BLOCKED for this case. |
 | Operations NOT approved by this document | Any genuine BIOS execution; any `./rom/` access; any JSR gate bypass; any ABI/release promotion; any commercial media use; any disassembly/decompilation; any network upload of artifacts; any write to main. |
 
 ## 7. Smallest executable next steps (no Owner approval required)
@@ -149,16 +149,18 @@ Requested decisions (separate; none is implied by this document):
 
 1. **Doc/plan acceptance (optional):** may this planning document be merged as a non-authorizing record?
 2. **Scope approval (necessary, not sufficient):** may the Supervisor prepare/run the minimal EX_GETVER
-   measurement described in §6 **only if** all required controls below are satisfied?
-3. **Execution authorization path:** a separately reviewed authenticated safety-execution authorization
-   design is required before any genuine BIOS targeted call. PR comment/issue text/`resolve(approval=...)`
-   input is not sufficient.
+   measurement described in §6 **only if** all required controls below are satisfied? Scope approval alone
+   does **not** authorize execution.
+3. **Execution authorization path:** a separately reviewed, formally implemented authenticated
+   safety-execution gate/authorization mechanism is required before any genuine BIOS targeted call.
+   PR comment/issue text/`resolve(approval=...)` input is not sufficient, and it must not be a bypass.
 
 Execution remains forbidden unless/until all are true: explicit Owner scope approval, separate legal/provenance
 confirmation, hazard packet H1-H7 satisfied, synthetic dry-run pass, sanitized evidence plan ready,
-authenticated audit record plan, and a separately reviewed authorization design exists. **While the current
-reference JSR gate returns BLOCKED, genuine BIOS targeted call execution remains forbidden** regardless of
-Owner scope approval. This is not an alternate bypass.
+authenticated audit record plan, and a separately reviewed, formally implemented authenticated
+gate/authorization mechanism is in effect (not a bypass). **While the current reference JSR gate returns
+BLOCKED, genuine BIOS targeted call execution remains forbidden** regardless of Owner scope approval.
+This document is a planning record only and does not authorize execution.
 
 - If **not approved / no response**: remain BLOCKED; continue synthetic/docs/infra work only.
 - If **approved in scope only**: still BLOCKED for execution until the authorization design/control
