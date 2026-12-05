@@ -1,44 +1,253 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/mao2009/oss-pce-cd-bios/spec/blackbox-contract-overlay/v1",
-  "title": "Blackbox contract overlay (BB-specific, manually maintained)",
-  "type": "object",
-  "additionalProperties": false,
-  "required": ["schema_version", "schema", "slots"],
-  "properties": {
-    "schema_version": {"const": 1},
-    "schema": {"const": "oss-pce-cd-bios/blackbox-contract-overlay/v1"},
-    "slots": {
-      "type": "object",
-      "propertyNames": {"pattern": "^(?:[0-9]|[1-7][0-9]|80)$"},
-      "additionalProperties": {"$ref": "#/$defs/slot"}
-    }
-  },
   "$defs": {
-    "state": {
+    "case": {
+      "additionalProperties": false,
+      "properties": {
+        "case_id": {
+          "maxLength": 128,
+          "minLength": 3,
+          "pattern": "^(?:case|slot|bb|obs|syn|dev)-[A-Za-z0-9][A-Za-z0-9._-]{0,120}$",
+          "type": "string"
+        },
+        "case_schema_version": {
+          "const": 1
+        },
+        "evidence_kind": {
+          "$ref": "#/$defs/evidenceKind"
+        },
+        "evidence_refs": {
+          "items": {
+            "maxLength": 255,
+            "minLength": 1,
+            "not": {
+              "anyOf": [
+                {
+                  "pattern": "\\.\\."
+                },
+                {
+                  "pattern": "//"
+                }
+              ]
+            },
+            "pattern": "^(?:#\\d{1,10}|(?:spec|docs|tests|tools|src|include|scripts|\\.github)/[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*(?:#[A-Za-z0-9][A-Za-z0-9._-]{0,63})?)$",
+            "type": "string"
+          },
+          "maxItems": 32,
+          "type": "array"
+        },
+        "note": {
+          "enum": [
+            "",
+            "not-run",
+            "not-applicable",
+            "blocked-abi",
+            "blocked-implementation",
+            "blocked-environment",
+            "repo-static-evidence-only",
+            "synthetic-evidence-only",
+            "pending-evidence-schema"
+          ]
+        },
+        "promotion": {
+          "additionalProperties": false,
+          "properties": {
+            "compatibility_claim": {
+              "const": false
+            },
+            "genuine_abi_verified": {
+              "const": false
+            },
+            "reference_jsr_execution": {
+              "const": false
+            },
+            "reference_jsr_release_eligible": {
+              "const": false
+            },
+            "release_eligible": {
+              "const": false
+            }
+          },
+          "required": [
+            "genuine_abi_verified",
+            "reference_jsr_execution",
+            "reference_jsr_release_eligible",
+            "release_eligible",
+            "compatibility_claim"
+          ],
+          "type": "object"
+        },
+        "provenance": {
+          "items": {
+            "maxLength": 255,
+            "minLength": 1,
+            "not": {
+              "anyOf": [
+                {
+                  "pattern": "\\.\\."
+                },
+                {
+                  "pattern": "//"
+                }
+              ]
+            },
+            "pattern": "^(?:#\\d{1,10}|(?:spec|docs|tests|tools|src|include|scripts|\\.github)/[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*(?:#[A-Za-z0-9][A-Za-z0-9._-]{0,63})?)$",
+            "type": "string"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "type": "array"
+        },
+        "sanitization": {
+          "additionalProperties": false,
+          "properties": {
+            "no_disassembly": {
+              "const": true
+            },
+            "no_nonpublic_media": {
+              "const": true
+            },
+            "no_private_paths": {
+              "const": true
+            },
+            "no_rom_bytes": {
+              "const": true
+            }
+          },
+          "required": [
+            "no_rom_bytes",
+            "no_private_paths",
+            "no_disassembly",
+            "no_nonpublic_media"
+          ],
+          "type": "object"
+        },
+        "verdict": {
+          "$ref": "#/$defs/caseVerdict"
+        }
+      },
+      "required": [
+        "case_id",
+        "case_schema_version",
+        "verdict",
+        "evidence_kind",
+        "evidence_refs",
+        "sanitization",
+        "promotion",
+        "provenance",
+        "note"
+      ],
+      "type": "object"
+    },
+    "caseVerdict": {
       "enum": [
-        "BB_UNTESTED",
-        "BB_CONTRACT_DEFINED",
-        "BB_DEV_BEHAVIOR_VERIFIED",
-        "BB_SYNTHETIC_VERIFIED",
-        "BB_STUB_STOP_VERIFIED",
-        "BB_BLOCKED_ABI",
-        "BB_BLOCKED_DEPENDENCY"
+        "NOT_RUN",
+        "NOT_APPLICABLE",
+        "BLOCKED_ABI",
+        "BLOCKED_IMPLEMENTATION",
+        "BLOCKED_ENVIRONMENT"
       ]
     },
-    "statusField": {
-      "type": "object",
-      "required": ["status"],
-      "properties": {
-        "status": {"enum": ["UNKNOWN", "KNOWN", "PARTIAL", "NOT_APPLICABLE"]},
-        "value": {},
-        "note": {"type": "string"}
-      },
-      "additionalProperties": true
+    "evidenceKind": {
+      "enum": [
+        "REPO_STATIC",
+        "DEV_HOST",
+        "DEV_REAL_CORE",
+        "SYNTHETIC_OBSERVED",
+        "PURE_BIOS_OBSERVED",
+        "TRACK_A_NATURAL",
+        "TRACK_B_GATED_INVESTIGATION"
+      ]
     },
     "slot": {
-      "type": "object",
       "additionalProperties": false,
+      "properties": {
+        "allowed_side_effects": {
+          "$ref": "#/$defs/statusField"
+        },
+        "bb_verification_state": {
+          "$ref": "#/$defs/state"
+        },
+        "blocked_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cases": {
+          "items": {
+            "$ref": "#/$defs/case"
+          },
+          "type": "array"
+        },
+        "contract_under_test": {
+          "type": "string"
+        },
+        "execution_cost": {
+          "type": "string"
+        },
+        "execution_environment": {
+          "type": "string"
+        },
+        "fixture_kind": {
+          "type": "string"
+        },
+        "forbidden_side_effects": {
+          "$ref": "#/$defs/statusField"
+        },
+        "initial_state": {
+          "$ref": "#/$defs/statusField"
+        },
+        "input_registers": {
+          "$ref": "#/$defs/statusField"
+        },
+        "memory_io": {
+          "$ref": "#/$defs/statusField"
+        },
+        "output_registers": {
+          "$ref": "#/$defs/statusField"
+        },
+        "provenance": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "termination": {
+          "$ref": "#/$defs/statusField"
+        },
+        "test_selection_tags": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "timeout_ms": {
+          "additionalProperties": true,
+          "properties": {
+            "note": {
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "UNKNOWN",
+                "KNOWN",
+                "NOT_APPLICABLE"
+              ]
+            },
+            "value": {
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        }
+      },
       "required": [
         "bb_verification_state",
         "input_registers",
@@ -58,25 +267,67 @@
         "blocked_reason",
         "cases"
       ],
+      "type": "object"
+    },
+    "state": {
+      "enum": [
+        "BB_UNTESTED",
+        "BB_CONTRACT_DEFINED",
+        "BB_DEV_BEHAVIOR_VERIFIED",
+        "BB_SYNTHETIC_VERIFIED",
+        "BB_STUB_STOP_VERIFIED",
+        "BB_BLOCKED_ABI",
+        "BB_BLOCKED_DEPENDENCY"
+      ]
+    },
+    "statusField": {
+      "additionalProperties": true,
       "properties": {
-        "bb_verification_state": {"$ref": "#/$defs/state"},
-        "input_registers": {"$ref": "#/$defs/statusField"},
-        "output_registers": {"$ref": "#/$defs/statusField"},
-        "memory_io": {"$ref": "#/$defs/statusField"},
-        "allowed_side_effects": {"$ref": "#/$defs/statusField"},
-        "forbidden_side_effects": {"$ref": "#/$defs/statusField"},
-        "initial_state": {"$ref": "#/$defs/statusField"},
-        "termination": {"$ref": "#/$defs/statusField"},
-        "timeout_ms": {"type": "object", "required": ["status"], "properties": {"status": {"enum": ["UNKNOWN", "KNOWN", "NOT_APPLICABLE"]}, "value": {"type": ["integer", "null"], "minimum": 0}, "note": {"type": "string"}}, "additionalProperties": true},
-        "fixture_kind": {"type": "string"},
-        "execution_environment": {"type": "string"},
-        "contract_under_test": {"type": "string"},
-        "provenance": {"type": "array", "items": {"type": "string"}},
-        "test_selection_tags": {"type": "array", "items": {"type": "string"}},
-        "execution_cost": {"type": "string"},
-        "blocked_reason": {"type": ["string", "null"]},
-        "cases": {"type": "array", "items": {"type": "object"}}
-      }
+        "note": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "UNKNOWN",
+            "KNOWN",
+            "PARTIAL",
+            "NOT_APPLICABLE"
+          ]
+        },
+        "value": {}
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
     }
-  }
+  },
+  "$id": "https://github.com/mao2009/oss-pce-cd-bios/spec/blackbox-contract-overlay/v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Blackbox contract overlay Schema expresses structural constraints; mandatory semantic validation (approved public locator namespace, private path components, hash/fingerprint tokens, non-echo) is enforced by tools/generate_blackbox_contracts.py and MUST NOT be treated as schema-only publication authority.",
+  "properties": {
+    "schema": {
+      "const": "oss-pce-cd-bios/blackbox-contract-overlay/v1"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "slots": {
+      "additionalProperties": {
+        "$ref": "#/$defs/slot"
+      },
+      "propertyNames": {
+        "pattern": "^(?:[0-9]|[1-7][0-9]|80)$"
+      },
+      "type": "object"
+    }
+  },
+  "required": [
+    "schema_version",
+    "schema",
+    "slots"
+  ],
+  "title": "Blackbox contract overlay (BB-specific, manually maintained)",
+  "type": "object"
 }
