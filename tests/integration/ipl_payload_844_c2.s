@@ -54,7 +54,10 @@ XREG = $22
 YREG = $33
 .endif
 .ifndef PSEED
-PSEED = $20
+; Default $24: T=1 (preserved from original) + I=1. I=1 matches loader
+; entry state (SEI at reset; loader never CLI before IPLJMP) and prevents
+; intermittent VDC IRQ -> cd_unexpected_interrupt when $2B restores caller P.
+PSEED = $24
 .endif
 ; Optional explicit re-seed (for C4 case 2): if RESEED_LO is defined, payload
 ; writes RESEED_LO to $2502 and RESEED_MARKER (default $A5) to $2503 before

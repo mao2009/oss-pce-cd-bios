@@ -39,7 +39,7 @@ C2RPT = 0x2F40 - 0x2800
 
 def build_c2_payload(out: Path, origin: int, tag: int, *,
                      real_lo=0, real_hi=0, rcr_lo=0, entry_ar=5,
-                     areg=0x11, xreg=0x22, yreg=0x33, pseed=0x20,
+                     areg=0x11, xreg=0x22, yreg=0x33, pseed=0x24,
                      reseed_lo=None, reseed_marker=0xA5, call_entry=0xE081):
     ca65, ld65 = executable("ca65"), executable("ld65")
     rs = f"_rs{reseed_lo:02x}" if reseed_lo is not None else ""
