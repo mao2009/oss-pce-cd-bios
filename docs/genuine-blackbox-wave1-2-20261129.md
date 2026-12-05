@@ -34,7 +34,7 @@ Geargrafx観測は実機動作の証明ではない。`release_eligible=false`�
   （20M: 702/cycle＝64＋638、80M: 2758/cycle＝64＋2694）
 - RUN: 全24 cycles `reason=budget`、`halt_confirmed=false`、HIT 0、PHASE 0（PHASE記録0件＋終了時RUNのscsi/load値の観測範囲に限定。CD進展の不存在の証明ではない）、commercial クリーン
   （`_hex`・スタック値なし）。`git status` クリーン、媒体 unchanged、孤児プロセスなし
-- 最大並列度: 3（Wave 1・Wave 2とも3媒体を同時起動。独立実行dir・独立ログ・独立エミュレータ。
+- 実行条件: Wave 1・Wave 2とも3媒体を同時起動。独立実行dir・独立ログ・独立エミュレータ。
   Wave 1壁時間約28秒、Wave 2は rep約28秒×2＋ext約119秒を3並列）
 - P0〜P5: 本 watch では全て BUDGET/TRUNCATED。COMPLETE なし。タイトル・ゲーム開始は本プローブで未観測
   （NOT_OBSERVED）。入力操作は未実施（タイトル到達の前提が本 watch で成立せず）
@@ -118,6 +118,6 @@ Geargrafx観測は実機動作の証明ではない。`release_eligible=false`�
 - 正確性・再現性・証拠と結論の整合・非公開混入の確認は本書の範囲で実施（数値PC・名称・ハッシュなし）
 - host比較器テスト: `test_api_path_compare` 97件・`test_probe_to_path` 24件 PASS（SHA `12431d2`）
 - Required CI・安全ゲート: 変更なし（本worktreeクリーン、本ファイル未追跡。ALLOW/DENY緩和なし、根拠なき昇格なし）
-- 独立 Beam Free レビュー: 本セッションで利用可能な Beam 手段がなく BLOCKED（Muse レビューは起動せず）
+- 独立レビュー: この実行では利用可能な独立レビュアー手段がなく BLOCKED（独立レビュー未実施）
 - MERGE_BLOCKER: なし（マージ自体が Owner 明示承認まで禁止）。FOLLOW_UP は #635・#802・#894 および
   #11・#39・#84 の既存 Issue へ移管し、重複起票しない

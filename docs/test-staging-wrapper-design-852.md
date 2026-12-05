@@ -16,7 +16,7 @@
 > to L3 fail-closed.
 >
 > **Evidence boundary:** prototype + synthetic-fixture unit-test evidence
-> only. No `./rom` access (`rom/` is absent in this worktree), no commercial
+> only. No `./rom` access (`rom/` is absent in an isolated local worktree), no commercial
 > media, no real-core runs, no Required-CI run. L0-L2 outputs below are
 > PARTIAL by construction and never MERGE_READY evidence.
 

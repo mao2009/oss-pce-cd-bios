@@ -72,7 +72,7 @@ host 408件＋合成real-core 12/12 PASSは機構契約の検証であり、旧r
 - 記録率: cap64の設計通り per-cycle 64/total（20M 64/702、80M 64/2758、160M 64/5499、320M 64/10982、640M 64/21947）。Gen2のTABLE/非TABLE全区間内訳は集計範囲（terminal除外）のCONDITIONAL_ZERO（§1参照）。drain-fix測定として扱わない
 - 実行budget単位: エミュレーション step 数（命令単発 stepping）。80M約112秒・
   320M約456秒・640M約922秒。総転送数は実行予算に概ね比例（平均約34.3件/Mstep）。転送率の一致は定常スピン・同一経路の証明ではなく、window外の経路・周期変化は未確定（定常スピンは仮説として残し、確定事実としない）
-- 最大並列度: 3（媒体並列。独立実行dir・独立ログ・独立エミュレータ。負荷約4.3/12Tで安定）
+- 実行条件: 媒体並列。独立実行dir・独立ログ・独立エミュレータ。
 - 予算上限拡張の検証（上限のみが対象）: 旧上限（200M）で320M要求を拒否（exit 2即時）→新上限（2G。Gen2相当）で実行可能（exit 0・budget）。証明対象は予算上限拡張のみであり、終端集計の正しさは証明しない。上限は依然有界（2G、timeout が operative bound）
 - 最終命令edgeの検証（上限検証とは独立）: 旧loop-top producerはbudget最終着地を集計しない。#905のexactly-once drainによる修正は、実producer境界テスト（tests/integration/test_producer_boundary_realcore.py の BudgetFinalTableTests: test_single_jsr_final_counted・test_slot80_final_counted_post_cap・test_budget1_final_counted_flow_model、および BudgetFinalNonTableTests）で RED（旧producer: 最終転送未計数）→GREEN（修正producer: exactly-once計数）を実証。旧ゼロ件数の遡及確定は禁ずる（R2-1）。Gen1/Gen2の旧観測をGen3の検証によって遡及確定してはならない
 - 640M超は未実行。20M→640M（32倍）でPHASE/HIT/TABLE検出の範囲に進展イベントなしのため、
@@ -189,7 +189,7 @@ host 408件＋合成real-core 12/12 PASSは機構契約の検証であり、旧r
 - host比較器テスト: `test_api_path_compare` 97件・`test_probe_to_path` 24件 PASS
 - focused回帰: 267件 PASS（entry 109＋table 37＋path 97＋probe2path 24）。
   合成 real-core 12/12 PASS。対象base `12431d2`。観測producerは `12431d2` ＋Gen2相当の未追跡差分であり、純正 `12431d2` ソースとの同一性はunconfirmed（producerのfile SHAs・build条件詳細はローカル限定・非公開。#905はマージ済みだが、本書runはGen3で再観測されていないため旧値の昇格なし）
-- Beam Free: 本セッションで利用可能な Beam 手段がなく BLOCKED（Muse レビューは最小化方針のため、
+- 独立レビュー: この実行では利用可能な独立レビュアー手段がなく BLOCKED（
   代替として独立 evidence-auditor による read-only 単発レビューを実施・結果はPR側に記録）
 - MERGE_BLOCKER: なし（マージ自体が Owner 明示承認まで禁止）。
   FOLLOW_UP は #635・#802・#894 および #11・#39・#40・#12・#43・#45・#84 の既存 Issue へ移管
