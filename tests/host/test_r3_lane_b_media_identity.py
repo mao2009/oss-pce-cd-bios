@@ -170,6 +170,43 @@ class R3LaneBMediaIdentityTests(unittest.TestCase):
             executed = {"lba": sel["lba"], "track": sel["track"], "identity": media_identity(cue)}
             check_embedded_selection_vs_executed(manifest, executed)
 
+    def test_non_ascii_cue_filename_identity_measurable(self):
+        """UTF-8 non-ASCII FILE name: identity must decode CUE as UTF-8 (not ASCII
+        replacement) so the referenced BIN resolves. Structural class for #1019
+        D-gate 'unmeasurable' (commercial normal arm uses UTF-8 CUE parsing)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_case(root, "NONE", "V1")
+            cue = root / CUE_NAME
+            bin_name = "ゲームディスク.bin"
+            (root / BIN_NAME).rename(root / bin_name)
+            cue.write_text(cue.read_text().replace(BIN_NAME, bin_name), encoding="utf-8")
+            ident = media_identity(cue)
+            self.assertEqual(ident["files"][0]["path"], bin_name)
+            self.assertEqual(len(ident["layout"]), 2)
+            verify_media_identity(ident, cue)
+            sel = selection_from_cue(cue, cue)
+            manifest = {"selection_contract": {"lba": sel["lba"], "track": sel["track"],
+                                               "media_identity": sel["media_identity"]}}
+            check_embedded_selection_vs_executed(
+                manifest, {"lba": sel["lba"], "identity": media_identity(cue)})
+
+    def test_non_ascii_cue_filename_mismatch_still_rejected(self):
+        """Non-ASCII identity is measurable but a different medium is still rejected."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_case(root, "NONE", "V1")
+            cue = root / CUE_NAME
+            bin_name = "ゲームディスク.bin"
+            (root / BIN_NAME).rename(root / bin_name)
+            cue.write_text(cue.read_text().replace(BIN_NAME, bin_name), encoding="utf-8")
+            ident = media_identity(cue)
+            data = bytearray((root / bin_name).read_bytes())
+            data[100] ^= 1
+            (root / bin_name).write_bytes(data)
+            with self.assertRaises(SelectionError):
+                verify_media_identity(ident, cue)
+
 
 if __name__ == "__main__":
     unittest.main()
