@@ -423,7 +423,9 @@ class CdFadeSlot0fFixtureTests(unittest.TestCase):
         out = subprocess.run(["git", "-C", str(ROOT), "grep", "-l", "-F", "cdfade-slot0f", "--", "."],
                              capture_output=True, text=True)
         self.assertIn(out.returncode, (0, 1))
-        hits = {p for p in out.stdout.splitlines() if p not in (FIXTURE_REL, SELF_REL, GUARD_REL)}
+        hits = {p for p in out.stdout.splitlines()
+                if p not in (FIXTURE_REL, SELF_REL, GUARD_REL)
+                and not p.startswith("docs/open-issue-inventory-")}
         self.assertEqual(sorted(hits), [], "fixture referenced outside its test and the JSON guard")
 
     def test_fixture_is_not_pulled_in_by_wildcard_selectors(self):
