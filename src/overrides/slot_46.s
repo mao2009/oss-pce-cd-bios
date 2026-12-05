@@ -9,9 +9,12 @@
 ;   kept: Y and P (P is restored here before the jump; MA_SIN saves and restores Y and P itself).
 ;   clobbered: A and X (the result).
 ;   uses: nothing beyond what api_slot_45 uses (zero page $F7, $F9, $FA; stack: php only, then the jump).
-;   precondition: caller SP (before JSR) >= $06, same as api_slot_45. This wrapper pushes one byte
-;                 transiently (php) and pops it before the jump, so the stack seen by api_slot_45 is
-;                 identical to a direct call.
+;   precondition (normal single-bank DEV): caller SP (before JSR) >= $06, same as api_slot_45. This wrapper
+;                 pushes one byte transiently (php) and pops it before the jump, so the stack seen by
+;                 api_slot_45 is identical to a direct call.
+;   precondition (multibank-experimental public entry): api_slot_45 is a dispatcher (S>=0x08 at dispatcher
+;                 entry, body S>=2 + 6); $46 tail-jumps to it, so caller SP before JSR to $46 must be
+;                 >= $0A (R2-03 transitive bound). Normal single-bank contract unchanged.
 ;   ABI remains UNVERIFIED and this ROM stays DEV ONLY (release_eligible: false).
 ;
 ; Depends on api_slot_45 (src/overrides/slot_45.s). Building this slot without slot $45 fails at link.

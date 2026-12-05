@@ -1,0 +1,4162 @@
+{
+  "meta": {
+    "schema_version": "r3-2026-12-03",
+    "generated_at": "2026-12-03T10:42:47.455482+00:00",
+    "source": [
+      "spec/dev_implementations.json",
+      "spec/api_contracts.json",
+      "spec/reference_jsr_gate.json"
+    ],
+    "release_eligible": false,
+    "total": 81,
+    "dev_impl_present": 22,
+    "stub_only": 59,
+    "abi_verified": 0,
+    "jsr_allow": 0,
+    "dev_callable": 0,
+    "provenance_status_counts": {
+      "PENDING": 81
+    },
+    "verification_status_counts": {
+      "NOT_RUN": 81
+    },
+    "policy": "No ABI VERIFIED/JSR ALLOW/DEV_CALLABLE/release_eligible promotion without evidence. Missing evidence=UNKNOWN/NOT_RUN. Unregistered reference JSR slots are fail-closed DENY.",
+    "abi_contract_status_counts": {
+      "UNKNOWN": 62,
+      "PROJECT_SPEC_ONLY": 19
+    }
+  },
+  "rows": [
+    {
+      "slot_id": 0,
+      "slot_hex": "0x00",
+      "candidate_name": "CD_BOOT",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        9,
+        291,
+        654
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=0]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=0]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 1,
+      "slot_hex": "0x01",
+      "candidate_name": "CD_RESET",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY",
+      "reference_jsr_evidence": {
+        "registered": true,
+        "execution": "BLOCKED",
+        "release_eligible": false,
+        "hazard_controls": {
+          "H1": "CONTROLLED",
+          "H2": "CONTROLLED",
+          "H3": "PARTIAL",
+          "H4": "UNCONTROLLED",
+          "H5": "UNCONTROLLED",
+          "H6": "CONTROLLED",
+          "H7": "CONTROLLED"
+        }
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        10,
+        183,
+        184,
+        185
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=1]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=1]",
+        "reference_jsr_gate": "spec/reference_jsr_gate.json#slots[1]"
+      }
+    },
+    {
+      "slot_id": 2,
+      "slot_hex": "0x02",
+      "candidate_name": "CD_BASE",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        11,
+        147,
+        186,
+        187,
+        735,
+        802
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=2]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=2]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 3,
+      "slot_hex": "0x03",
+      "candidate_name": "CD_READ",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        12,
+        124,
+        149,
+        188,
+        189,
+        190,
+        339,
+        802
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=3]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=3]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 4,
+      "slot_hex": "0x04",
+      "candidate_name": "CD_SEEK",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        13,
+        218,
+        219
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=4]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=4]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 5,
+      "slot_hex": "0x05",
+      "candidate_name": "CD_EXEC",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        14,
+        240,
+        241,
+        243
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=5]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=5]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 6,
+      "slot_hex": "0x06",
+      "candidate_name": "CD_PLAY",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        15,
+        140,
+        150,
+        151
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=6]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=6]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 7,
+      "slot_hex": "0x07",
+      "candidate_name": "CD_SEARCH",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        16,
+        251,
+        252,
+        253
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=7]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=7]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 8,
+      "slot_hex": "0x08",
+      "candidate_name": "CD_PAUSE",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        17,
+        256,
+        257,
+        258
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=8]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=8]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 9,
+      "slot_hex": "0x09",
+      "candidate_name": "CD_STAT",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        18,
+        230,
+        231,
+        232,
+        233
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=9]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=9]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 10,
+      "slot_hex": "0x0A",
+      "candidate_name": "CD_SUBQ",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        19,
+        261,
+        262,
+        263
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=10]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=10]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 11,
+      "slot_hex": "0x0B",
+      "candidate_name": "CD_DINFO",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        20,
+        236,
+        237,
+        238
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=11]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=11]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 12,
+      "slot_hex": "0x0C",
+      "candidate_name": "CD_CONTNTS",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        21,
+        265,
+        266,
+        267,
+        268
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=12]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=12]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 13,
+      "slot_hex": "0x0D",
+      "candidate_name": "CD_SUBRQ / CD_SUBRD",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        22
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=13]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=13]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 14,
+      "slot_hex": "0x0E",
+      "candidate_name": "CD_PCMRD",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        23,
+        278,
+        280,
+        281
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=14]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=14]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 15,
+      "slot_hex": "0x0F",
+      "candidate_name": "CD_FADE",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        24,
+        283,
+        284,
+        285,
+        287
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=15]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=15]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 16,
+      "slot_hex": "0x10",
+      "candidate_name": "AD_RESET",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        25,
+        295,
+        296
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=16]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=16]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 17,
+      "slot_hex": "0x11",
+      "candidate_name": "AD_TRANS",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        26,
+        299,
+        300,
+        301
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=17]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=17]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 18,
+      "slot_hex": "0x12",
+      "candidate_name": "AD_READ",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        28
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=18]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=18]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 19,
+      "slot_hex": "0x13",
+      "candidate_name": "AD_WRITE",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        29
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=19]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=19]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 20,
+      "slot_hex": "0x14",
+      "candidate_name": "AD_PLAY",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        30
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=20]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=20]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 21,
+      "slot_hex": "0x15",
+      "candidate_name": "AD_CPLAY",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        31
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=21]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=21]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 22,
+      "slot_hex": "0x16",
+      "candidate_name": "AD_STOP",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        32
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=22]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=22]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 23,
+      "slot_hex": "0x17",
+      "candidate_name": "AD_STAT",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        33
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=23]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=23]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 24,
+      "slot_hex": "0x18",
+      "candidate_name": "BM_FORMAT",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        34,
+        303,
+        304
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=24]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=24]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 25,
+      "slot_hex": "0x19",
+      "candidate_name": "BM_FREE",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        35,
+        307
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=25]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=25]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 26,
+      "slot_hex": "0x1A",
+      "candidate_name": "BM_READ",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        36
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=26]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=26]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 27,
+      "slot_hex": "0x1B",
+      "candidate_name": "BM_WRITE",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        37
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=27]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=27]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 28,
+      "slot_hex": "0x1C",
+      "candidate_name": "BM_DELETE",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        38,
+        866,
+        1019
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=28]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=28]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 29,
+      "slot_hex": "0x1D",
+      "candidate_name": "BM_FILES",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        39,
+        1019
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=29]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=29]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 30,
+      "slot_hex": "0x1E",
+      "candidate_name": "EX_GETVER",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": "src/overrides/slot_1E.s",
+      "dev_impl_provenance": "project-own contract defined for this DEV ROM (Issue #40); no reference contract is asserted",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 1,
+      "host_evidence": [
+        "tests/host/test_api_build.py"
+      ],
+      "real_core_evidence_count": 1,
+      "real_core_evidence": [
+        "tests/integration/geargrafx_api.py"
+      ],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        40
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=30]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=30]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 31,
+      "slot_hex": "0x1F",
+      "candidate_name": "EX_SETVEC",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        41
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=31]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=31]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 32,
+      "slot_hex": "0x20",
+      "candidate_name": "EX_GETFNT",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        42,
+        708
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=32]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=32]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 33,
+      "slot_hex": "0x21",
+      "candidate_name": "EX_JOYSNS",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": "src/overrides/slot_21.s",
+      "dev_impl_provenance": "project-own DEV_EXPERIMENTAL contract, Issue #43 (real joypad I/O read; no reference code, no ABI claim)",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 1,
+      "host_evidence": [
+        "tests/host/test_api_joysns_dev.py"
+      ],
+      "real_core_evidence_count": 1,
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_joysns.py"
+      ],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        43
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=33]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=33]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 34,
+      "slot_hex": "0x22",
+      "candidate_name": "EX_JOYREP",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": "src/overrides/slot_22.s",
+      "dev_impl_provenance": "project-own contract, Issue #44 (plain-RTS description from the published literature; no reference code used)",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 1,
+      "host_evidence": [
+        "tests/host/test_api_joyrep_dev.py"
+      ],
+      "real_core_evidence_count": 1,
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_joyrep.py"
+      ],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        44
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=34]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=34]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 35,
+      "slot_hex": "0x23",
+      "candidate_name": "EX_SCRSIZ",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": "src/overrides/slot_23.s",
+      "dev_impl_provenance": "project-own DEV_EXPERIMENTAL contract, Issue #45 (real VDC MWR I/O write; no reference code, no ABI claim)",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 1,
+      "host_evidence": [
+        "tests/host/test_api_scrsiz_dev.py"
+      ],
+      "real_core_evidence_count": 1,
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_scrsiz.py"
+      ],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        45
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=35]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=35]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 36,
+      "slot_hex": "0x24",
+      "candidate_name": "EX_DOTMOD",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        46
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=36]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=36]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 37,
+      "slot_hex": "0x25",
+      "candidate_name": "EX_SCRMOD",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        47,
+        1019
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=37]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=37]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 38,
+      "slot_hex": "0x26",
+      "candidate_name": "EX_IMODE",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        48
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=38]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=38]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 39,
+      "slot_hex": "0x27",
+      "candidate_name": "EX_VMODE",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        49
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=39]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=39]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 40,
+      "slot_hex": "0x28",
+      "candidate_name": "EX_HMODE",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        50
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=40]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=40]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 41,
+      "slot_hex": "0x29",
+      "candidate_name": "EX_VSYNC",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        51
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=41]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=41]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 42,
+      "slot_hex": "0x2A",
+      "candidate_name": "EX_RCRON",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        52
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=42]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=42]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 43,
+      "slot_hex": "0x2B",
+      "candidate_name": "EX_RCROFF",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        53
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=43]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=43]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 44,
+      "slot_hex": "0x2C",
+      "candidate_name": "EX_IRQON",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        54,
+        926
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=44]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=44]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 45,
+      "slot_hex": "0x2D",
+      "candidate_name": "EX_IRQOFF",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": "src/overrides/slot_2D.s",
+      "dev_impl_provenance": "project-own contract, Issue #55 (SEI mask-only; no reference code used)",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 1,
+      "host_evidence": [
+        "tests/host/test_055_ex_irqoff_dev.py"
+      ],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        55
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=45]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=45]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 46,
+      "slot_hex": "0x2E",
+      "candidate_name": "EX_BGON",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": "src/overrides/slot_2E.s",
+      "dev_impl_provenance": "project-own contract, Issue #56 (VDC CR R05 bit 7 BB set; public HuC6270 manual + pinned Geargrafx notes; no reference code used)",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 1,
+      "host_evidence": [
+        "tests/host/test_api_cr_dev.py"
+      ],
+      "real_core_evidence_count": 1,
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_bgon.py"
+      ],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        56
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=46]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=46]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 47,
+      "slot_hex": "0x2F",
+      "candidate_name": "EX_BGOFF",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        57
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=47]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=47]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 48,
+      "slot_hex": "0x30",
+      "candidate_name": "EX_SPRON",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        58
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=48]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=48]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 49,
+      "slot_hex": "0x31",
+      "candidate_name": "EX_SPROFF",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        59
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=49]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=49]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 50,
+      "slot_hex": "0x32",
+      "candidate_name": "EX_DSPON",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        60
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=50]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=50]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 51,
+      "slot_hex": "0x33",
+      "candidate_name": "EX_DSPOFF",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        61,
+        802
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=51]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=51]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 52,
+      "slot_hex": "0x34",
+      "candidate_name": "EX_DMAMOD",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        62
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=52]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=52]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 53,
+      "slot_hex": "0x35",
+      "candidate_name": "EX_SPRDMA",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        63,
+        835
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=53]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=53]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 54,
+      "slot_hex": "0x36",
+      "candidate_name": "EX_SATCLR",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        64
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=54]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=54]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 55,
+      "slot_hex": "0x37",
+      "candidate_name": "EX_SPRPUT",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        65
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=55]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=55]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 56,
+      "slot_hex": "0x38",
+      "candidate_name": "EX_SETRCR",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": "src/overrides/slot_38.s",
+      "dev_impl_provenance": "project-own contract in docs/66-ex-setrcr-contract.md (Issue #66)",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 1,
+      "host_evidence": [
+        "tests/host/test_066_ex_setrcr_dev.py"
+      ],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        66
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=56]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=56]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 57,
+      "slot_hex": "0x39",
+      "candidate_name": "EX_SETRED",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": "src/overrides/slot_39.s",
+      "dev_impl_provenance": "project-own contract in docs/67-ex-setred-contract.md (Issue #67)",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 1,
+      "host_evidence": [
+        "tests/host/test_067_ex_setred_dev.py"
+      ],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        67
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=57]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=57]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 58,
+      "slot_hex": "0x3A",
+      "candidate_name": "EX_SETWRT",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": "src/overrides/slot_3A.s",
+      "dev_impl_provenance": "project-own contract in slot_3A.s header (Issue #68)",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 1,
+      "host_evidence": [
+        "tests/host/test_ex_setwrt.py"
+      ],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        68
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=58]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=58]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 59,
+      "slot_hex": "0x3B",
+      "candidate_name": "EX_SETDMA",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": "src/overrides/slot_3B.s",
+      "dev_impl_provenance": "project-own contract in docs/69-ex-setdma-contract.md (Issue #69)",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 1,
+      "host_evidence": [
+        "tests/host/test_069_ex_setdma_dev.py"
+      ],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        69
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=59]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=59]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 60,
+      "slot_hex": "0x3C",
+      "candidate_name": "EX_BINBCD",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": "src/overrides/slot_3C.s",
+      "dev_impl_provenance": "project-own spec docs/ex-binbcd-internal.md (Issue #70)",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 1,
+      "host_evidence": [
+        "tests/host/test_ex_binbcd.py"
+      ],
+      "real_core_evidence_count": 2,
+      "real_core_evidence": [
+        "tests/integration/geargrafx_ex_binbcd.py",
+        "tests/integration/geargrafx_dev_bcd.py"
+      ],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        70
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=60]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=60]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 61,
+      "slot_hex": "0x3D",
+      "candidate_name": "EX_BCDBIN",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": "src/overrides/slot_3D.s",
+      "dev_impl_provenance": "project-own spec docs/ex-bcdbin.md (Issue #71)",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 1,
+      "host_evidence": [
+        "tests/host/test_ex_bcdbin.py"
+      ],
+      "real_core_evidence_count": 2,
+      "real_core_evidence": [
+        "tests/integration/geargrafx_bcdbin.py",
+        "tests/integration/geargrafx_dev_bcd.py"
+      ],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        71
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=61]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=61]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 62,
+      "slot_hex": "0x3E",
+      "candidate_name": "EX_RND",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": "src/overrides/slot_3E.s",
+      "dev_impl_provenance": "project-own spec, Issue #72 (16-bit Galois LFSR, taps $B400; not the System Card EX_RND)",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 1,
+      "host_evidence": [
+        "tests/host/test_ex_rnd_dev.py"
+      ],
+      "real_core_evidence_count": 1,
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_ex_rnd.py"
+      ],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        72
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=62]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=62]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 63,
+      "slot_hex": "0x3F",
+      "candidate_name": "MA_MUL8U",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": "src/overrides/slot_3F.s",
+      "dev_impl_provenance": "project-own spec, Issue #436 (same shift-add as src/math/ma_mul8u.s, state on stack)",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 1,
+      "host_evidence": [
+        "tests/host/test_ma_mul8u_dev.py"
+      ],
+      "real_core_evidence_count": 1,
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_mul8u.py"
+      ],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        73,
+        1021
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=63]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=63]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 64,
+      "slot_hex": "0x40",
+      "candidate_name": "MA_MUL8S",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": "src/overrides/slot_40.s",
+      "dev_impl_provenance": "project-own spec, Issue #461 (same shift-add as src/math/ma_mul8s.s, MATHLIB segment replaced by OVERRIDES, contract in docs/ma-mul8s.md)",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 1,
+      "host_evidence": [
+        "tests/host/test_ma_mul8s.py"
+      ],
+      "real_core_evidence_count": 1,
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_mul8s.py"
+      ],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        74
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=64]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=64]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 65,
+      "slot_hex": "0x41",
+      "candidate_name": "MA_MUL16U",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": "src/overrides/slot_41.s",
+      "dev_impl_provenance": "project-own spec, Issue #448 (shift-add on the 32-bit register, operands and product on the stack)",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 1,
+      "host_evidence": [
+        "tests/host/test_ma_mul16u_dev.py"
+      ],
+      "real_core_evidence_count": 1,
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_mul16u.py"
+      ],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        75
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=65]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=65]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 66,
+      "slot_hex": "0x42",
+      "candidate_name": "MA_DIV16S",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": "src/overrides/slot_42.s",
+      "dev_impl_provenance": "project-own spec, Issue #447 (same restoring division as src/math/ma_div16s.s, MATHLIB segment replaced by OVERRIDES)",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 1,
+      "host_evidence": [
+        "tests/host/test_ma_div16s.py"
+      ],
+      "real_core_evidence_count": 1,
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_div16s.py"
+      ],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        76
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=66]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=66]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 67,
+      "slot_hex": "0x43",
+      "candidate_name": "MA_DIV16U",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": "src/overrides/slot_43.s",
+      "dev_impl_provenance": "project-own spec, Issue #478 (same restoring division layout as src/overrides/slot_42.s, unsigned, with the 17th-bit forced subtraction of src/math/ma_div16u.s)",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 1,
+      "host_evidence": [
+        "tests/host/test_ma_div16u_dev.py"
+      ],
+      "real_core_evidence_count": 1,
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_div16u.py"
+      ],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        77
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=67]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=67]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 68,
+      "slot_hex": "0x44",
+      "candidate_name": "MA_SQRT",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": "src/overrides/slot_44.s",
+      "dev_impl_provenance": "project-own bit-by-bit restoring algorithm (Issue #78)",
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 1,
+      "host_evidence": [
+        "tests/host/test_ma_sqrt_dev.py"
+      ],
+      "real_core_evidence_count": 1,
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_sqrt.py"
+      ],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        78
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=68]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=68]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 69,
+      "slot_hex": "0x45",
+      "candidate_name": "MA_SIN",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": "src/overrides/slot_45.s",
+      "dev_impl_provenance": "project-own quarter-wave Q15 table with quadrant folding (Issue #79); DEV contract: binary angle in A, signed 16-bit Q15 sine in X:A (X high, A low), round half up, same rule as MA_COS",
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 1,
+      "host_evidence": [
+        "tests/host/test_ma_sin_dev.py"
+      ],
+      "real_core_evidence_count": 1,
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_sin.py"
+      ],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        79
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=69]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=69]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 70,
+      "slot_hex": "0x46",
+      "candidate_name": "MA_COS",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": "src/overrides/slot_46.s",
+      "dev_impl_provenance": "project-own wrapper: cos(a) = sin((a+64)&0xFF) as a tail jump into the MA_SIN (slot $45) quarter-wave table, angle index in A, X:A result (Issue #80)",
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 1,
+      "host_evidence": [
+        "tests/host/test_ma_cos_dev.py"
+      ],
+      "real_core_evidence_count": 1,
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_cos.py"
+      ],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        80
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=70]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=70]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 71,
+      "slot_hex": "0x47",
+      "candidate_name": "MA_ATNI",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        81
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=71]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=71]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 72,
+      "slot_hex": "0x48",
+      "candidate_name": "PSG_BIOS",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        82
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=72]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=72]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 73,
+      "slot_hex": "0x49",
+      "candidate_name": "GRP_BIOS",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        83
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=73]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=73]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 74,
+      "slot_hex": "0x4A",
+      "candidate_name": "KEY_BIOS / EX_MEMOPEN",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        84,
+        1016
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=74]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=74]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 75,
+      "slot_hex": "0x4B",
+      "candidate_name": "PSG_DRIVE / PSG_DRIVER",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        85
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=75]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=75]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 76,
+      "slot_hex": "0x4C",
+      "candidate_name": "EX_COLORC / EX_COLORCMD",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        86
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=76]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=76]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 77,
+      "slot_hex": "0x4D",
+      "candidate_name": "AD_STREAM_START",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        87
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=77]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=77]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 78,
+      "slot_hex": "0x4E",
+      "candidate_name": "AD_STREAM_POLL",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        88
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=78]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=78]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 79,
+      "slot_hex": "0x4F",
+      "candidate_name": "MA_MUL16S",
+      "dev_impl_state": "DEV_IMPL_PRESENT",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": "src/overrides/slot_4F.s",
+      "dev_impl_provenance": "project-own spec, Issue #494 (unsigned shift-add as MA_MUL16U, then a mod 2^16 sign correction of the high word; operands and product on the stack)",
+      "abi_contract_status": "PROJECT_SPEC_ONLY",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 2,
+      "host_evidence": [
+        "tests/host/test_ma_mul16s_model.py",
+        "tests/host/test_ma_mul16s_dev.py"
+      ],
+      "real_core_evidence_count": 1,
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_mul16s.py"
+      ],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "PRESENT",
+      "real_core_test": "PRESENT",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        89,
+        885
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=79]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=79]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    },
+    {
+      "slot_id": 80,
+      "slot_hex": "0x50",
+      "candidate_name": "MA_DIV8U / MA_CBASIS",
+      "dev_impl_state": "STUB_ONLY",
+      "dev_state": "NOT_READY",
+      "dev_impl_source": null,
+      "dev_impl_provenance": null,
+      "abi_contract_status": "UNKNOWN",
+      "provenance_status": "PENDING",
+      "mapping_status": "HYPOTHESIS",
+      "implementation_status": "NOT_STARTED",
+      "verification_status": "NOT_RUN",
+      "verification_executed_callee": false,
+      "host_evidence_count": 0,
+      "host_evidence": [],
+      "real_core_evidence_count": 0,
+      "real_core_evidence": [],
+      "synthetic_fixture": "UNKNOWN",
+      "host_model_test": "NOT_RECORDED",
+      "real_core_test": "NOT_RECORDED",
+      "compat_bios_blackbox": "NOT_RUN",
+      "pure_bios_blackbox": "NOT_RUN",
+      "true_abi_verified": "NO",
+      "reference_jsr": "DENY_UNREGISTERED_FAIL_CLOSED",
+      "reference_jsr_evidence": {
+        "registered": false,
+        "rule": "unregistered slot => fail-closed DENY"
+      },
+      "dev_callable": "NO",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "unmet_for_promotion": [
+        "reference ABI contract not VERIFIED",
+        "reference JSR gate not ALLOW (fail-closed)",
+        "independent review/Owner approval not recorded",
+        "release_eligible remains false"
+      ],
+      "related_issues": [
+        90
+      ],
+      "evidence_refs": {
+        "dev_implementations": "spec/dev_implementations.json#slots[id=80]",
+        "api_contracts": "spec/api_contracts.json#apis[slot=80]",
+        "reference_jsr_gate": "unregistered=>fail-closed"
+      }
+    }
+  ]
+}

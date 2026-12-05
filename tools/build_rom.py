@@ -209,7 +209,12 @@ def decode(raw: bytes, address: int, deadline=None) -> tuple[int, str, str]:
 def override_code(dbg: dict, slot: int) -> list[tuple[int, int]]:
     """(address, size) of every instruction span assembled from slot_XX.s, per ld65 debug info."""
     mods = {m['id'] for m in dbg.get('mod', []) if Path(m['name']).name == f'slot_{slot:02X}.o'}
-    files = {f['id'] for f in dbg.get('file', []) if f.get('mod') in mods}
+    def _mod_match(f, mods):
+        m = f.get('mod')
+        if m is None:
+            return False
+        return any(x in mods for x in str(m).split('+'))
+    files = {f['id'] for f in dbg.get('file', []) if _mod_match(f, mods)}
     segs = {s['id']: s for s in dbg.get('seg', [])}
     spans = {s['id']: s for s in dbg.get('span', [])}
     found = set()
