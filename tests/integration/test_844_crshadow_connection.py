@@ -395,12 +395,131 @@ class SourcePinTests(unittest.TestCase):
                            self.family.index("cr_tail_publish:")]
         self.assertNotIn("sta ", tail)
 
+    @staticmethod
+    def _loader_shadow_store_violations(loader_text):
+        """Return list of violations for C4 shadow-store contract (R2-02/R5-01)."""
+        violations = []
+        lines = loader_text.splitlines()
+        # $2502/$2504 never directly stored.
+        for i, l in enumerate(lines):
+            if re.search(r"\bsta\s+\$2502\b", l):
+                violations.append(f"$2502 direct store at {i+1}: {l.strip()}")
+            if re.search(r"\bsta\s+\$2504\b", l):
+                violations.append(f"$2504 direct store at {i+1}: {l.strip()}")
+        # Track conditional stack: (name, kind, in_else).
+        # C4-active means: .ifdef IPL_C4_MARKER_INVALIDATE and not in its .else.
+        # .ifndef is tracked distinctly (R5-01): ifndef+C4 must NOT be accepted
+        # as C4-active; ifndef polarity is inverted by .else. Unknown/malformed
+        # structure is rejected by the structural checks below.
+        stack = []  # [(name, kind, in_else)] kind in {"ifdef","ifndef"}
+        c4_stores = []
+        for i, l in enumerate(lines):
+            s = l.strip()
+            if s.startswith(".ifdef ") or s.startswith(".ifndef "):
+                parts = s.split()
+                kind = parts[0][1:]  # "ifdef" or "ifndef"
+                name = parts[1] if len(parts) > 1 else ""
+                stack.append((name, kind, False))
+                continue
+            if s.startswith(".if") and not s.startswith(".ifdef ") and not s.startswith(".ifndef "):
+                # Unknown conditional form (.if/.ifconst etc): fail-safe, treat as
+                # opaque frame so nesting stays balanced.
+                stack.append(("<if>", "if", False))
+                continue
+            if s.startswith(".else"):
+                if not stack:
+                    violations.append(f".else without conditional at {i+1}")
+                else:
+                    name, kind, in_else = stack[-1]
+                    stack[-1] = (name, kind, not in_else)
+                continue
+            if s.startswith(".endif"):
+                if not stack:
+                    violations.append(f".endif without conditional at {i+1}")
+                else:
+                    stack.pop()
+                continue
+            if re.search(r"\bsta\s+\$2503\b", l):
+                in_c4_active = any(
+                    n == "IPL_C4_MARKER_INVALIDATE" and k == "ifdef" and not ie
+                    for n, k, ie in stack
+                )
+                c4_stores.append((i, in_c4_active, l))
+        if stack:
+            violations.append(f"unbalanced conditional stack at EOF: {stack}")
+        if len(c4_stores) != 1:
+            violations.append(f"expected exactly 1 sta $2503, got {len(c4_stores)}")
+        else:
+            idx, in_c4_active, _line = c4_stores[0]
+            if not in_c4_active:
+                violations.append(f"sta $2503 not in active .ifdef IPL_C4_MARKER_INVALIDATE: line {idx+1}")
+            # Must be in launch, before jmp (R_ENTRY).
+            launch_i = next((i for i, l in enumerate(lines) if l.strip() == "launch:"), -1)
+            jmp_i = next((i for i, l in enumerate(lines) if "jmp (R_ENTRY)" in l), -1)
+            if not (launch_i < idx < jmp_i):
+                violations.append(f"sta $2503 not in launch..jmp(R_ENTRY): line {idx+1}")
+            # Effective write must be $00: immediately preceding non-empty
+            # non-comment line must be lda #$00.
+            prev = idx - 1
+            while prev >= 0 and (lines[prev].strip() == "" or lines[prev].strip().startswith(";")):
+                prev -= 1
+            if prev < 0 or lines[prev].strip().lower() != "lda #$00":
+                prev_text = lines[prev].strip() if prev >= 0 else "<BOF>"
+                violations.append(f"sta $2503 not immediately preceded by lda #$00: {prev_text}")
+            # No $A5 seed anywhere in the nearby window.
+            window = "\n".join(lines[max(0, idx - 4):idx + 1]).lower()
+            if "lda #$a5" in window:
+                violations.append("A5 seed near C4 marker store")
+        # Any $A5 seed to $2503 anywhere.
+        for i, l in enumerate(lines):
+            if re.search(r"\blda\s+#\$A5\b", l, re.I):
+                j = i + 1
+                while j < len(lines) and (lines[j].strip() == "" or lines[j].strip().startswith(";")):
+                    j += 1
+                if j < len(lines) and re.search(r"\bsta\s+\$2503\b", lines[j], re.I):
+                    violations.append(f"$A5 seed to $2503 at {i+1}")
+        return violations
+
     def test_loader_never_stores_shadow_cells_directly(self):
-        # The loader range-writes BUF indirectly; it must never address the
-        # shadow cells directly (direct-address audits would miss the range
-        # writer, and a direct store here would be a lineage break).
-        for cell in ("$2502", "$2503", "$2504"):
-            self.assertNotIn(f"sta {cell}", self.loader, cell)
+        # R2-02: exact conditional scope guard.
+        violations = self._loader_shadow_store_violations(self.loader)
+        self.assertEqual(violations, [], "shadow-store guard violations:\n" + "\n".join(violations))
+
+    def test_loader_shadow_store_guard_rejects_anomalies(self):
+        # R2-02 negative tests: guard must reject anomalous patterns.
+        base = self.loader
+        def mutate(old, new, label):
+            self.assertIn(old, base, f"mutation anchor missing: {label}")
+            bad = base.replace(old, new)
+            v = self._loader_shadow_store_violations(bad)
+            self.assertTrue(v, f"guard must reject: {label}")
+
+        mutate("sta $2503", "sta $2503\n    sta $2503", "extra marker store")
+        mutate("sta $2503", "sta $2502", "$2502 direct store")
+        mutate("sta $2503", "sta $2504", "$2504 direct store")
+        mutate("lda #$00\n    sta $2503", "lda #$A5\n    sta $2503", "$A5 seed")
+        mutate("lda #$00\n    sta $2503", "lda #$00\n    nop\n    sta $2503", "A changed before store")
+        mutate(
+            ".ifdef IPL_C4_MARKER_INVALIDATE",
+            ".ifdef IPL_C4_MARKER_INVALIDATE\n.else\n    lda #$00\n    sta $2503",
+            "store in C4 else branch")
+        mutate(
+            "    sta $2503\n.endif",
+            "    sta $2503\n.endif\n    lda #$00\n    sta $2503",
+            "store outside C4 conditional")
+        mutate(
+            "    sta $2503\n.endif",
+            ".ifdef IPL_PUBLIC\n.endif\n    sta $2503\n.endif",
+            "store after nested C4 frame close under outer conditional")
+        # R5-01 mandatory: .ifndef inverts default-off semantics.
+        mutate(
+            ".ifdef IPL_C4_MARKER_INVALIDATE",
+            ".ifndef IPL_C4_MARKER_INVALIDATE",
+            "ifndef C4 inverts default-off (R5-01)")
+        mutate(
+            ".ifdef IPL_C4_MARKER_INVALIDATE",
+            ".ifndef IPL_C4_MARKER_INVALIDATE\n    nop\n.else",
+            "ifndef C4 else-branch store is non-canonical/rejected (R5-01)")
 
     def test_l5_snapshot_code_ifdef_contained(self):
         depth = 0

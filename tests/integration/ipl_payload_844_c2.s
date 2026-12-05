@@ -20,7 +20,7 @@
 ;   AREG     (default $11) - A at JSR entry
 ;   XREG     (default $22) - X at JSR entry
 ;   YREG     (default $33) - Y at JSR entry
-;   PSEED    (default $20) - P seed at JSR entry (T=0; bit5 always set in PHP image)
+;   PSEED    (default $24) - P seed at JSR entry (T=1, I=1; bit5 always set in PHP image)
 ;
 ; Source of truth for the loader staging path: tests/integration/ipl_loader_rom.s
 ; read_sector fills BUF $2200-$29FF ($5A) then READ(6) transfers sector data into
@@ -54,10 +54,19 @@ XREG = $22
 YREG = $33
 .endif
 .ifndef PSEED
-; Default $24: T=1 (preserved) + I=1. I=1 matches loader entry state
-; (SEI at reset; loader never CLI before IPLJMP) and prevents intermittent
-; VDC IRQ -> cd_unexpected_interrupt when $2B restores caller P.
+; Default $24: T=1 (preserved from original) + I=1. I=1 matches loader
+; entry state (SEI at reset; loader never CLI before IPLJMP) and prevents
+; intermittent VDC IRQ -> cd_unexpected_interrupt when $2B restores caller P.
 PSEED = $24
+.endif
+; Optional explicit re-seed (for C4 case 2): if RESEED_LO is defined, payload
+; writes RESEED_LO to $2502 and RESEED_MARKER (default $A5) to $2503 before
+; calling $2B. This models a caller that explicitly seeds after loader.
+.ifndef RESEED_MARKER
+RESEED_MARKER = $A5
+.endif
+.ifndef CALL_ENTRY
+CALL_ENTRY = $E081
 .endif
 
 PRES = $2F80
@@ -191,8 +200,16 @@ sumnc:
     lda #RCR_LO
     sta C2RPT+5
 
+    ; ---- optional explicit re-seed (C4 case 2) ----
+.ifdef RESEED_LO
+    lda #RESEED_LO
+    sta $2502
+    lda #RESEED_MARKER
+    sta $2503
+.endif
+
     ; ---- call $2B (EX_RCROFF) through real table entry ----
-    ; Entry regs: A=AREG, X=XREG, Y=YREG, P from PSEED (T=0).
+    ; Entry regs: A=AREG, X=XREG, Y=YREG, P from PSEED (T=1, I=1).
     ; $2B saves/restores MPR0, A, P, C; returns with CLC on ok, SEC on reject.
     ldy #YREG
     ldx #XREG
@@ -200,7 +217,7 @@ sumnc:
     pha
     lda #AREG
     plp                       ; P = PSEED image; A stays AREG
-    jsr $E081                 ; real table entry for $2B
+    jsr CALL_ENTRY            ; real table entry (default $2B/$E081)
 
     ; ---- capture post-call state ----
     sta C2RPT+6               ; post-call A

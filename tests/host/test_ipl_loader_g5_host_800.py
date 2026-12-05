@@ -23,6 +23,7 @@ Part B (new builder, RED before tools/build_ipl_loader_g5.py exists):
 """
 import hashlib
 import json
+import re
 import os
 import sys
 import tempfile
@@ -127,6 +128,8 @@ class BootPathDifferentialTest(unittest.TestCase):
         # cd_read_link needs $2400 proto state + $20F2-$20F7 window/block;
         # ex_dspoff needs $2502/$2503 shadow seeded ($A5 marker). The PUBLIC
         # loader does not seed them (loader owns $2200/$2F00/$3000+ only).
+        # Exception: TEST-ONLY IPL_C4_MARKER_INVALIDATE may invalidate $2503
+        # marker in launch (no $A5 seed, no $2502/$2504 write).
         link = (ROOT / "src" / "cd_read_link.s").read_text(encoding="utf-8")
         self.assertIn("$2400", link)
         self.assertIn("INVALID_STATE", link)
@@ -136,8 +139,155 @@ class BootPathDifferentialTest(unittest.TestCase):
         loader = (ROOT / "tests" / "integration" / "ipl_loader_rom.s").read_text(
             encoding="utf-8")
         self.assertNotIn("$2502", loader)
+        self.assertNotIn("$2504", loader)
+        # $2503 may appear only as the single C4 guarded invalidation store in
+        # an active .ifdef IPL_C4_MARKER_INVALIDATE (not .ifndef, not .else),
+        # in launch before jmp(R_ENTRY), immediately preceded by lda #$00.
+        # Flag presence alone is not enough (R2-02/R5-01).
+        lines = loader.splitlines()
+        stack = []  # [(name, kind, in_else)]
+        c4_stores = []
+        for i, l in enumerate(lines):
+            st = l.strip()
+            if st.startswith(".ifdef ") or st.startswith(".ifndef "):
+                parts = st.split()
+                kind = parts[0][1:]
+                name = parts[1] if len(parts) > 1 else ""
+                stack.append((name, kind, False))
+                continue
+            if st.startswith(".if") and not st.startswith(".ifdef ") and not st.startswith(".ifndef "):
+                stack.append(("<if>", "if", False))
+                continue
+            if st.startswith(".else"):
+                if stack:
+                    n, k, ie = stack[-1]; stack[-1] = (n, k, not ie)
+                continue
+            if st.startswith(".endif"):
+                if stack:
+                    stack.pop()
+                continue
+            if re.search(r"\bsta\s+\$2503\b", l):
+                in_c4_pos = any(n == "IPL_C4_MARKER_INVALIDATE" and k == "ifdef" and not ie
+                                for n, k, ie in stack)
+                c4_stores.append((i, in_c4_pos))
+        self.assertEqual(stack, [], f"unbalanced conditional stack: {stack}")
+        self.assertEqual(len(c4_stores), 1, c4_stores)
+        idx, in_c4_pos = c4_stores[0]
+        self.assertTrue(in_c4_pos, "sta $2503 must be in active .ifdef IPL_C4_MARKER_INVALIDATE")
+        launch_i = next(i for i, l in enumerate(lines) if l.strip() == "launch:")
+        jmp_i = next(i for i, l in enumerate(lines) if "jmp (R_ENTRY)" in l)
+        self.assertGreater(idx, launch_i)
+        self.assertLess(idx, jmp_i)
+        prev = idx - 1
+        while prev >= 0 and (lines[prev].strip() == "" or lines[prev].strip().startswith(";")):
+            prev -= 1
+        self.assertEqual(lines[prev].strip().lower(), "lda #$00")
+        window = "\n".join(lines[max(0, idx - 4):idx + 1]).lower()
+        self.assertNotIn("lda #$a5", window)
+        for i, l in enumerate(lines):
+            if re.search(r"\blda\s+#\$A5\b", l, re.I):
+                j = i + 1
+                while j < len(lines) and (lines[j].strip() == "" or lines[j].strip().startswith(";")):
+                    j += 1
+                if j < len(lines) and re.search(r"\bsta\s+\$2503\b", lines[j], re.I):
+                    self.fail(f"$A5 seed to $2503 at {i+1}")
         # $2400 appears in loader only as zero-page temps, not proto state.
         self.assertNotIn("ST_LAST", loader)
+
+    @staticmethod
+    def _loader_shadow_store_violations(loader_text):
+        """R5-01: polarity-aware C4 shadow-store guard (mirrors 844_crshadow_connection)."""
+        violations = []
+        lines = loader_text.splitlines()
+        for i, l in enumerate(lines):
+            if re.search(r"\bsta\s+\$2502\b", l):
+                violations.append(f"$2502 direct store at {i+1}: {l.strip()}")
+            if re.search(r"\bsta\s+\$2504\b", l):
+                violations.append(f"$2504 direct store at {i+1}: {l.strip()}")
+        stack = []  # [(name, kind, in_else)]
+        c4_stores = []
+        for i, l in enumerate(lines):
+            st = l.strip()
+            if st.startswith(".ifdef ") or st.startswith(".ifndef "):
+                parts = st.split()
+                kind = parts[0][1:]
+                name = parts[1] if len(parts) > 1 else ""
+                stack.append((name, kind, False))
+                continue
+            if st.startswith(".if") and not st.startswith(".ifdef ") and not st.startswith(".ifndef "):
+                stack.append(("<if>", "if", False))
+                continue
+            if st.startswith(".else"):
+                if not stack:
+                    violations.append(f".else without conditional at {i+1}")
+                else:
+                    name, kind, in_else = stack[-1]
+                    stack[-1] = (name, kind, not in_else)
+                continue
+            if st.startswith(".endif"):
+                if not stack:
+                    violations.append(f".endif without conditional at {i+1}")
+                else:
+                    stack.pop()
+                continue
+            if re.search(r"\bsta\s+\$2503\b", l):
+                in_c4_active = any(n == "IPL_C4_MARKER_INVALIDATE" and k == "ifdef" and not ie
+                                   for n, k, ie in stack)
+                c4_stores.append((i, in_c4_active, l))
+        if stack:
+            violations.append(f"unbalanced conditional stack at EOF: {stack}")
+        if len(c4_stores) != 1:
+            violations.append(f"expected exactly 1 sta $2503, got {len(c4_stores)}")
+        else:
+            idx, in_c4_active, _line = c4_stores[0]
+            if not in_c4_active:
+                violations.append(f"sta $2503 not in active .ifdef IPL_C4_MARKER_INVALIDATE: line {idx+1}")
+            launch_i = next((i for i, l in enumerate(lines) if l.strip() == "launch:"), -1)
+            jmp_i = next((i for i, l in enumerate(lines) if "jmp (R_ENTRY)" in l), -1)
+            if not (launch_i < idx < jmp_i):
+                violations.append(f"sta $2503 not in launch..jmp(R_ENTRY): line {idx+1}")
+            prev = idx - 1
+            while prev >= 0 and (lines[prev].strip() == "" or lines[prev].strip().startswith(";")):
+                prev -= 1
+            if prev < 0 or lines[prev].strip().lower() != "lda #$00":
+                prev_text = lines[prev].strip() if prev >= 0 else "<BOF>"
+                violations.append(f"sta $2503 not immediately preceded by lda #$00: {prev_text}")
+            window = "\n".join(lines[max(0, idx - 4):idx + 1]).lower()
+            if "lda #$a5" in window:
+                violations.append("A5 seed near C4 marker store")
+        for i, l in enumerate(lines):
+            if re.search(r"\blda\s+#\$A5\b", l, re.I):
+                j = i + 1
+                while j < len(lines) and (lines[j].strip() == "" or lines[j].strip().startswith(";")):
+                    j += 1
+                if j < len(lines) and re.search(r"\bsta\s+\$2503\b", lines[j], re.I):
+                    violations.append(f"$A5 seed to $2503 at {i+1}")
+        return violations
+
+    def test_loader_c4_shadow_store_guard_rejects_anomalies(self):
+        # R5-01: both guards must reject ifndef/else/out-of-scope mutations.
+        loader = (ROOT / "tests" / "integration" / "ipl_loader_rom.s").read_text(encoding="utf-8")
+        self.assertEqual(self._loader_shadow_store_violations(loader), [])
+        def mutate(old, new, label):
+            self.assertIn(old, loader, f"mutation anchor missing: {label}")
+            bad = loader.replace(old, new)
+            v = self._loader_shadow_store_violations(bad)
+            self.assertTrue(v, f"guard must reject: {label}")
+        mutate(".ifdef IPL_C4_MARKER_INVALIDATE", ".ifndef IPL_C4_MARKER_INVALIDATE",
+               "ifndef C4 inverts default-off (R5-01)")
+        mutate(".ifdef IPL_C4_MARKER_INVALIDATE",
+               ".ifdef IPL_C4_MARKER_INVALIDATE\n.else\n    lda #$00\n    sta $2503",
+               "store in C4 else branch")
+        mutate("    sta $2503\n.endif", "    sta $2503\n.endif\n    lda #$00\n    sta $2503",
+               "store outside C4 conditional")
+        mutate("sta $2503", "sta $2503\n    sta $2503", "extra marker store")
+        mutate("sta $2503", "sta $2502", "$2502 direct store")
+        mutate("sta $2503", "sta $2504", "$2504 direct store")
+        mutate("lda #$00\n    sta $2503", "lda #$A5\n    sta $2503", "$A5 seed")
+        mutate("lda #$00\n    sta $2503", "lda #$00\n    nop\n    sta $2503", "A changed before store")
+        mutate(".ifdef IPL_C4_MARKER_INVALIDATE",
+               ".ifndef IPL_C4_MARKER_INVALIDATE\n    nop\n.else",
+               "ifndef C4 else-branch store non-canonical (R5-01)")
 
     def test_4a_stays_stub_in_public_loader(self):
         # $4A (KEY_BIOS/EX_MEMOPEN) has no override; its table entry must stay
@@ -365,6 +515,119 @@ class IplLoaderG5BuilderTest(unittest.TestCase):
             else json.dumps({"rom_sha256": hashlib.sha256(self.normal).hexdigest()}))
         with self.assertRaises(ValueError):
             build_g5(bad, self.out / "bad2", SEL, "debug", "bad2")
+
+
+@requires_cc65
+class IplLoaderG52BaseWhitelistTest(unittest.TestCase):
+    """R2-03: 2base builder whitelist boundary regression coverage."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not ORIGINAL.is_file():
+            raise unittest.SkipTest("needs make dev-rom output (CI build step)")
+        cls._tmp = tempfile.TemporaryDirectory(prefix="pce-800-2bwl-")
+        cls.out = Path(cls._tmp.name)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def test_normalize_defines_2base_contract(self):
+        from build_ipl_loader_g5_2base import _normalize_defines  # noqa: E402
+        # Existing PUBLIC canonical forms
+        self.assertEqual(_normalize_defines(None), (["-D", "IPL_PUBLIC"], True))
+        self.assertEqual(_normalize_defines([]), ([], False))
+        self.assertEqual(_normalize_defines(["-D", "IPL_PUBLIC"]),
+                         (["-D", "IPL_PUBLIC"], True))
+        self.assertEqual(_normalize_defines(["-D", "IPL_PUBLIC=1"]),
+                         (["-D", "IPL_PUBLIC"], True))
+        self.assertEqual(_normalize_defines(("-D", "IPL_PUBLIC")),
+                         (["-D", "IPL_PUBLIC"], True))
+        # Allowed DEV-only test-only L5_SNAPSHOT
+        self.assertEqual(_normalize_defines(["-D", "IPL_L5_SNAPSHOT"]),
+                         (["-D", "IPL_L5_SNAPSHOT"], False))
+        # Rejected: PUBLIC+L5_SNAPSHOT (R2-03 restrict to DEV)
+        with self.assertRaises(ValueError):
+            _normalize_defines(["-D", "IPL_PUBLIC", "-D", "IPL_L5_SNAPSHOT"])
+        with self.assertRaises(ValueError):
+            _normalize_defines(["-D", "IPL_PUBLIC=1", "-D", "IPL_L5_SNAPSHOT"])
+        # Rejected: direct C4 injection, duplicates, reorder, unknown, injection
+        for bad in (
+            ["-D", "IPL_C4_MARKER_INVALIDATE"],
+            ["-D", "IPL_PUBLIC", "-D", "IPL_C4_MARKER_INVALIDATE"],
+            ["-D", "IPL_L5_SNAPSHOT", "-D", "IPL_L5_SNAPSHOT"],
+            ["-D", "IPL_PUBLIC", "-D", "IPL_PUBLIC"],
+            ["-D", "IPL_L5_SNAPSHOT", "-D", "IPL_PUBLIC"],
+            ["-D", "IPL_PUBLIC", "-D", "IPL_L5_SNAPSHOT", "-D", "IPL_L5_SNAPSHOT"],
+            ["-D", "UNKNOWN"], ["-I", "IPL_PUBLIC"],
+            ["-D", "IPL_PUBLIC", "-l", "/tmp/x.lst"],
+            ["-o", "/tmp/evil.o"], ["--create-dep", "/tmp/x.d"],
+            ["-D", "IPL_SEL=1234"], ["-D", "EXP_SELECTED_TRACK=02"],
+            "IPL_PUBLIC", 0, True, [b"-D"], [["-D"]],
+        ):
+            with self.subTest(defines=repr(bad)):
+                with self.assertRaises(ValueError):
+                    _normalize_defines(bad)
+
+    def test_2base_rejected_defines_no_output_writes(self):
+        import shutil as _shutil
+        from build_ipl_loader_g5_2base import build_ipl_loader_g5_rom as build_g5  # noqa: E402
+        bad_list = [
+            ["-D", "IPL_C4_MARKER_INVALIDATE"],
+            ["-D", "IPL_PUBLIC", "-D", "IPL_C4_MARKER_INVALIDATE"],
+            ["-D", "IPL_PUBLIC", "-D", "IPL_L5_SNAPSHOT"],
+            ["-D", "IPL_L5_SNAPSHOT", "-D", "IPL_L5_SNAPSHOT"],
+            ["-D", "UNKNOWN"],
+            ["-D", "IPL_PUBLIC", "-l", "/tmp/x.lst"],
+            ["-o", "/tmp/evil.o"],
+        ]
+        for i, bad in enumerate(bad_list):
+            with self.subTest(defines=repr(bad)):
+                scratch = Path(tempfile.mkdtemp(prefix="pce-800-2bdef-"))
+                self.addCleanup(_shutil.rmtree, str(scratch), ignore_errors=True)
+                out = scratch / "out"
+                sentinel = scratch / "sentinel.bin"
+                sentinel.write_bytes(b"SENTINEL-800-2bdefines")
+                with self.assertRaises(ValueError):
+                    build_g5(ORIGINAL, out, SEL, "debug", f"bad2b{i:02d}", bad)
+                self.assertFalse(out.exists(), f"refused {bad!r} must not create output")
+                self.assertEqual(sentinel.read_bytes(), b"SENTINEL-800-2bdefines")
+        # Bad c4_marker_invalidate must also refuse before output.
+        scratch = Path(tempfile.mkdtemp(prefix="pce-800-2bc4-"))
+        self.addCleanup(_shutil.rmtree, str(scratch), ignore_errors=True)
+        out = scratch / "out"
+        with self.assertRaises(ValueError):
+            build_g5(ORIGINAL, out, SEL, "debug", "badc4", ["-D", "IPL_PUBLIC"],
+                     c4_marker_invalidate="bogus")
+        self.assertFalse(out.exists())
+
+    def test_2base_manifest_defines_and_c4_consistency(self):
+        from build_ipl_loader_g5_2base import build_ipl_loader_g5_rom as build_g5  # noqa: E402
+        # default off
+        out1 = self.out / "2bdef"
+        build_g5(ORIGINAL, out1, SEL, "debug", "2bdef", ["-D", "IPL_PUBLIC"],
+                 track=1, private_input=False, cd_2b="experimental")
+        m1 = json.loads((out1 / "manifest-2bdef-g5.json").read_text())
+        self.assertEqual(m1["defines"], ["-D", "IPL_PUBLIC"])
+        self.assertEqual(m1["c4_marker_invalidate"], "off")
+        self.assertNotIn("IPL_C4_MARKER_INVALIDATE", str(m1.get("loader_defines")))
+        self.assertEqual(m1["release_eligible"], False)
+        # explicit on
+        out2 = self.out / "2bc4on"
+        build_g5(ORIGINAL, out2, SEL, "debug", "2bc4on", ["-D", "IPL_PUBLIC"],
+                 track=1, private_input=False, cd_2b="experimental",
+                 c4_marker_invalidate="experimental")
+        m2 = json.loads((out2 / "manifest-2bc4on-g5.json").read_text())
+        self.assertEqual(m2["defines"], ["-D", "IPL_PUBLIC"])
+        self.assertEqual(m2["c4_marker_invalidate"], "experimental")
+        self.assertIn("IPL_C4_MARKER_INVALIDATE", str(m2.get("loader_defines")))
+        self.assertEqual(m2["release_eligible"], False)
+        # mismatched effective defines rejected by manifest builder
+        from build_ipl_loader_g5_2base import g5_manifest  # noqa: E402
+        with self.assertRaises(ValueError):
+            g5_manifest(SEL, 1, "debug", "v", ["-D", "IPL_PUBLIC"], b"\x00" * 0x40000,
+                        {}, {}, "rom.pce", c4_marker_invalidate="off",
+                        loader_defines=["-D", "IPL_PUBLIC", "-D", "IPL_C4_MARKER_INVALIDATE"])
 
 
 @requires_cc65
