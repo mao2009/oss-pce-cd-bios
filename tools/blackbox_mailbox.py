@@ -4,9 +4,11 @@
 Implements #1072 candidate layout v1 (128 bytes, MBX1). This is a structural/manifest-bound
 validator for synthetic records; it does not prove genuine BIOS execution.
 
-Fail-closed: malformed/unknown/stale/forged records are rejected.
+Fail-closed: malformed/unknown/stale/structurally-invalid records are rejected.
 STATUS=OK is a structural/manifest field value, not a test PASS verdict.
-Checksum detects corruption; it does not authenticate or prevent forgery.
+Checksum detects corruption but does not authenticate and does not prevent a well-formed forgery.
+Manifest-bound checks bind identity/call-policy fields to explicit expectations; they are not
+authenticity or execution proof.
 """
 from __future__ import annotations
 
@@ -149,10 +151,10 @@ def _require_int(name: str, value, *, lo: int, hi: int) -> int:
 
 
 def validate_manifest_bound(payload: bytes, *, expected_run_id: int, expected_case_id: int,
-                            expected_seq: int, call_policy: str = "no_call") -> dict:
+                            expected_seq: int, call_policy: str) -> dict:
     """Manifest-bound validation. Requires structural pass and explicit external expectations.
 
-    F1 scope: only call_policy='no_call' is supported. Unsupported/unspecified policies are rejected.
+    F1 scope: only call_policy='no_call' is supported. Missing/unsupported policies are rejected.
     Does NOT prove genuine BIOS execution or prevent a well-formed forgery by itself.
     STATUS=OK is not a PASS verdict.
     """

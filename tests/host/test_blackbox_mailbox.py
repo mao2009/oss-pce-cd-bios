@@ -130,6 +130,11 @@ class BlackboxMailboxValidationTests(unittest.TestCase):
         with self.assertRaises(MailboxError):
             validate(_fixed_record(), expected_run_id=0x12345678)
 
+    def test_manifest_bound_requires_explicit_call_policy(self):
+        # R-01: missing call_policy must not default to no_call.
+        with self.assertRaises(TypeError):
+            validate_manifest_bound(_fixed_record(), expected_run_id=0x12345678, expected_case_id=7, expected_seq=3)
+
     def test_structural_ok_does_not_mean_execution_proof(self):
         rec = _fixed_record()
         out = validate_structure(rec)
