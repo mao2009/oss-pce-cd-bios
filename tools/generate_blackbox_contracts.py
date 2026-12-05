@@ -126,7 +126,9 @@ def _get_allowed_res():
     import re
     if _ALLOWED_ID_RE is None:
         _ALLOWED_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z')
-        # refs: approved public repo-relative locators or #issue refs only (canonical)
+        # refs: approved public repo-relative locators or #issue refs only (canonical).
+        # Lexical shape is necessary but NOT sufficient as a confidentiality proof;
+        # repo-relative file refs must also resolve to an existing repo file (below).
         _ALLOWED_REF_RE = re.compile(
             r'^(?:#\d{1,10}|'
             r'(?:spec|docs|tests|tools|src|include|scripts|\.github)/'
@@ -134,6 +136,28 @@ def _get_allowed_res():
             r'(?:#[A-Za-z0-9][A-Za-z0-9._-]{0,63})?)\Z'
         )
     return _ALLOWED_ID_RE, _ALLOWED_REF_RE
+
+
+def _reject_nonexistent_repo_ref(sid, ci, field, ref, repo_root):
+    """Trust boundary: repo-relative file refs must exist in the reviewed repo.
+
+    This prevents arbitrary/confidential-looking locator strings from being
+    accepted by lexical screening alone. It is not a confidentiality proof and
+    does not replace PR review of committed overlay data.
+    """
+    if not isinstance(ref, str) or ref.startswith("#"):
+        return
+    path_part = ref.split("#", 1)[0]
+    if not path_part:
+        return
+    target = (repo_root / path_part).resolve()
+    root = repo_root.resolve()
+    try:
+        target.relative_to(root)
+    except ValueError:
+        fail(f"slot {sid}: case[{ci}].{field} rejected: ref resolves outside repo root (fail-closed)")
+    if not target.exists():
+        fail(f"slot {sid}: case[{ci}].{field} rejected: repo-relative ref does not exist (fail-closed)")
 
 
 def _reject_private_strings(sid, ci, field, value):
@@ -189,7 +213,7 @@ def _reject_private_strings(sid, ci, field, value):
         return
     fail(f"slot {sid}: case[{ci}].{field} has unsupported type {type(value).__name__}")
 
-def validate_case(sid, ci, case):
+def validate_case(sid, ci, case, repo_root=ROOT):
     if not isinstance(case, dict):
         fail(f"slot {sid}: case[{ci}] must be object")
     keys = set(case.keys())
@@ -238,6 +262,7 @@ def validate_case(sid, ci, case):
             fail(f"slot {sid}: case[{ci}].evidence_refs[{ri}] has invalid format (fail-closed)")
         if not ref_re.fullmatch(rv):
             fail(f"slot {sid}: case[{ci}].evidence_refs[{ri}] has invalid format (fail-closed)")
+        _reject_nonexistent_repo_ref(sid, ci, f"evidence_refs[{ri}]", rv, repo_root)
     prov = case.get("provenance")
     if not isinstance(prov, list) or not prov or not all(isinstance(x, str) and x for x in prov):
         fail(f"slot {sid}: case[{ci}].provenance must be non-empty list of strings")
@@ -250,6 +275,7 @@ def validate_case(sid, ci, case):
             fail(f"slot {sid}: case[{ci}].provenance[{pi}] has invalid format (fail-closed)")
         if not ref_re.fullmatch(pv):
             fail(f"slot {sid}: case[{ci}].provenance[{pi}] has invalid format (fail-closed)")
+        _reject_nonexistent_repo_ref(sid, ci, f"provenance[{pi}]", pv, repo_root)
     note = case.get("note")
     if not isinstance(note, str):
         fail(f"slot {sid}: case[{ci}].note must be string (fail-closed)")

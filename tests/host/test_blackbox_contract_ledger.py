@@ -398,6 +398,24 @@ class TestBlackboxLedgerOverlay(unittest.TestCase):
                 r = self._run_gen(lambda ov, c=case: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [c]}))
                 self.assertNotEqual(r.returncode, 0)
 
+    def test_r10_04_nonexistent_repo_ref_rejected_fail_closed(self):
+        # Synthetic negative control (no real non-public data): lexical shape is
+        # not enough; repo-relative refs must resolve to an existing repo file.
+        for ref in ["docs/customer-confidential-label.txt", "spec/does-not-exist.json"]:
+            with self.subTest(ref=ref):
+                case = self._valid_case(evidence_refs=[ref])
+                r = self._run_gen(lambda ov, c=case: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [c]}))
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("does not exist", r.stderr + r.stdout)
+                self.assertNotIn("customer-confidential-label", r.stderr + r.stdout)
+
+    def test_r10_04_nonexistent_repo_provenance_rejected_fail_closed(self):
+        ref = "docs/customer-confidential-label.txt"
+        case = self._valid_case(provenance=[ref])
+        r = self._run_gen(lambda ov, c=case: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [c]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("does not exist", r.stderr + r.stdout)
+
     def test_evidence_ref_rejects_traversal(self):
         case = self._valid_case(evidence_refs=["docs/../example.md"])
         r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
