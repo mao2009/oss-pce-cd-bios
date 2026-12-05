@@ -359,8 +359,9 @@ class TestLaneBDispatcherSafety(unittest.TestCase):
                         if mnemonic in ("tma", "tam"):
                             self.assertEqual(operand, "#$40", f"${address:04X}")
                         if mnemonic == "sta":
-                            self.assertTrue(operand.lower().startswith("$21"),
-                                            f"${address:04X} sta must be stack-page: {operand}")
+                            # R3-02: carry-merge STA must target exact saved-P stack operand.
+                            self.assertEqual(operand.lower(), "$2106,x",
+                                             f"${address:04X} sta must be exact saved-P operand: {operand}")
                         counts[mnemonic] = counts.get(mnemonic, 0) + 1
                     self.assertEqual(counts.get("jsr"), 1)
                     self.assertEqual(counts.get("tma"), 1)

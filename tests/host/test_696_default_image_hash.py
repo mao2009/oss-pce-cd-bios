@@ -73,6 +73,14 @@ Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
   temporary directories; cross-checked vs test-reported actuals.
 - observed value (Issue #55 branch): 80486e52de0723c95492d66f3e81d1b57ca92dc87078426a0921896639900b3c.
 
+- re-based on PR #1011 / Issue #62 (agent/62-dmamod-dev, R2-03 stack contract comment
+  update in src/overrides/slot_46.s + far_call.inc FAR_RESULT_CARRY path for $34
+  multibank dispatcher; normal DEV ROM OVERRIDES shifted, no release/ABI claim change).
+  Procedure: `python3 tools/build_rom.py --mode debug` then
+  build_ipl_loader_bios(original, out, sel=0x0109, mode='debug', variant='main',
+  defines=()) with pinned cc65 71746c8. Deterministic rebuild confirmed.
+- observed value (PR #1011 R3 rebase): 4a7d04a85cc77bac7a2b54e411aa0f1cf041f16d07470d032f2396d2b665663d.
+
 - re-based on PR branch agent/69-setdma-dev (parent origin/main e8b55880,
   Issue #69): +19B net slot_3B SETDMA body (24B body minus 5B FALLBACK
   reclaim); OVERRIDES $E238-$E7C4 size 0x592, $E800 floor intact (headroom
@@ -146,7 +154,7 @@ MODE = "debug"
 VARIANT = "main"
 
 EXPECTED_DEFAULT_SHA256 = (
-    "f59dccec1153ba00454a16c263507e338e54c15eee2b97e356bdf0f5f2c05b18"
+    "4a7d04a85cc77bac7a2b54e411aa0f1cf041f16d07470d032f2396d2b665663d"
 )
 
 REBASELINE_HINT = (

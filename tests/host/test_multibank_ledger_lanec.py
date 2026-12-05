@@ -558,6 +558,16 @@ class TestVerifierRed(unittest.TestCase):
         overridden = set(json.loads((out / "manifest.json").read_text())["overridden_slots"])
         return bank0, bank1, data, dbg, b1dbg, overridden
 
+    def _variant_dispatcher_34(self, asm_text):
+        """Build a variant multibank ROM with a mutated slot $34 dispatcher."""
+        import build_multibank_experimental as bmb
+        if not hasattr(self, "_variant_dirs"):
+            self._variant_dirs = []
+        tmp = Path(tempfile.mkdtemp(prefix="lanec-disp34-"))
+        self._variant_dirs.append(tmp)
+        out = tmp / "mb"
+        bmb.run_profile(out, "debug", variant_sources={"slots": {"34": {"dispatcher": asm_text}}})
+
     def _dispatcher_asm(self, body_lines):
         """Canonical dispatcher with a caller-supplied body sequence."""
         head = (
@@ -883,6 +893,331 @@ class TestVerifierRed(unittest.TestCase):
             "terminal span must be RTS" in msg or "straight-line" in msg
             or "falls through into data or padding" in msg
             or "NOP" in msg.upper(),
+            msg)
+
+
+    # --- R3-02: slot $34 carry-merge diamond must be exact ---
+
+    def _dispatcher_34_asm(self, prologue_extra='', switch='', post_call='', post_join=''):
+        """Build a slot $34 dispatcher asm with injection points for R3-02 negatives."""
+        switch = switch or '    lda #$02\n    tam6\n'
+        post_call = post_call or (
+            '    pha\n'
+            '    phx\n'
+            '    tsx\n'
+            '    bcc @rc_clr\n'
+            '    lda $2106,x\n'
+            '    ora #$01\n'
+            '    bra @rc_set\n'
+            '@rc_clr:\n'
+            '    lda $2106,x\n'
+            '    and #$FE\n'
+            '@rc_set:\n'
+            '    sta $2106,x\n'
+        )
+        post_join = post_join or (
+            '    lda $2103,x\n'
+            '    tam6\n'
+        )
+        return (
+            '.setcpu "huc6280"\n'
+            '.segment "OVERRIDES"\n'
+            '.export api_slot_34\n'
+            'api_slot_34:\n'
+            '    php\n'
+            '    sei\n'
+            '    pha\n'
+            '    phx\n'
+            '    tma6\n'
+            '    pha\n'
+            + prologue_extra
+            + switch
+            + '    tsx\n'
+            '    lda $2103,x\n'
+            '    pha\n'
+            '    lda $2102,x\n'
+            '    tax\n'
+            '    pla\n'
+            '    jsr $C000\n'
+            + post_call
+            + post_join
+            + '    plx\n'
+            '    pla\n'
+            '    pha\n'
+            '    txa\n'
+            '    pha\n'
+            '    tsx\n'
+            '    inx\n'
+            '    inx\n'
+            '    inx\n'
+            '    inx\n'
+            '    inx\n'
+            '    txs\n'
+            '    dex\n'
+            '    dex\n'
+            '    dex\n'
+            '    dex\n'
+            '    lda $2101,x\n'
+            '    pha\n'
+            '    lda $2100,x\n'
+            '    tax\n'
+            '    pla\n'
+            '    plp\n'
+            '    rts\n'
+        )
+
+    @requires_cc65
+    def test_red_r3_02_skip_restore_load_to_tam(self):
+        # R3-02: branch skips LDA $2103,x but lands on restore TAM6 - wrong MPR6 restored.
+        asm = self._dispatcher_34_asm(
+            post_join=(
+                '    bra @skip_restore_load\n'
+                '    lda $2103,x\n'
+                '@skip_restore_load:\n'
+                '    tam6\n'
+            )
+        )
+        with self.assertRaises(ValueError) as ctx:
+            self._variant_dispatcher_34(asm)
+        msg = str(ctx.exception)
+        self.assertTrue(
+            'carry-merge' in msg or 'exactly 2' in msg or 'diamond' in msg
+            or 'layout' in msg or 'branch' in msg.lower(),
+            msg)
+
+    @requires_cc65
+    def test_red_r3_02_skip_switch_load_to_tam(self):
+        # R3-02: branch skips LDA #FAR_BANK and lands on switch TAM6.
+        asm = self._dispatcher_34_asm(
+            switch=(
+                '    bra @skip_switch_load\n'
+                '    lda #$02\n'
+                '@skip_switch_load:\n'
+                '    tam6\n'
+            )
+        )
+        with self.assertRaises(ValueError) as ctx:
+            self._variant_dispatcher_34(asm)
+        msg = str(ctx.exception)
+        self.assertTrue(
+            'carry-merge' in msg or 'exactly 2' in msg or 'diamond' in msg
+            or 'layout' in msg or 'branch' in msg.lower(),
+            msg)
+
+    @requires_cc65
+    def test_red_r3_02_non_approved_branch_in_34(self):
+        # R3-02: any non-approved branch in slot $34 dispatcher is rejected.
+        asm = self._dispatcher_34_asm(
+            prologue_extra='    bra @ok\n@ok:\n'
+        )
+        with self.assertRaises(ValueError) as ctx:
+            self._variant_dispatcher_34(asm)
+        msg = str(ctx.exception)
+        self.assertTrue(
+            'carry-merge' in msg or 'exactly 2' in msg or 'diamond' in msg
+            or 'layout' in msg or 'branch' in msg.lower(),
+            msg)
+
+    @requires_cc65
+    def test_red_r3_02_sta_not_exact_saved_p_operand(self):
+        # R3-02: STA in carry-merge must be exact $2106,x saved-P operand.
+        asm = self._dispatcher_34_asm(
+            post_call=(
+                '    pha\n'
+                '    phx\n'
+                '    tsx\n'
+                '    bcc @rc_clr\n'
+                '    lda $2106,x\n'
+                '    ora #$01\n'
+                '    bra @rc_set\n'
+                '@rc_clr:\n'
+                '    lda $2106,x\n'
+                '    and #$FE\n'
+                '@rc_set:\n'
+                '    sta $2105,x\n'  # wrong operand
+            )
+        )
+        with self.assertRaises(ValueError) as ctx:
+            self._variant_dispatcher_34(asm)
+        msg = str(ctx.exception)
+        self.assertTrue(
+            'STA $2106,x' in msg or 'exact saved-P' in msg or 'carry-merge' in msg,
+            msg)
+
+    @requires_cc65
+    def test_red_r3_02_branch_skips_jsr_in_34(self):
+        # R3-02: no branch may skip the mandatory body JSR.
+        asm = (
+            '.setcpu "huc6280"\n'
+            '.segment "OVERRIDES"\n'
+            '.export api_slot_34\n'
+            'api_slot_34:\n'
+            '    php\n'
+            '    sei\n'
+            '    pha\n'
+            '    phx\n'
+            '    tma6\n'
+            '    pha\n'
+            '    lda #$02\n'
+            '    tam6\n'
+            '    tsx\n'
+            '    lda $2103,x\n'
+            '    pha\n'
+            '    lda $2102,x\n'
+            '    tax\n'
+            '    pla\n'
+            '    bra @skip_jsr\n'
+            '    jsr $C000\n'
+            '@skip_jsr:\n'
+            '    pha\n'
+            '    phx\n'
+            '    tsx\n'
+            '    bcc @rc_clr\n'
+            '    lda $2106,x\n'
+            '    ora #$01\n'
+            '    bra @rc_set\n'
+            '@rc_clr:\n'
+            '    lda $2106,x\n'
+            '    and #$FE\n'
+            '@rc_set:\n'
+            '    sta $2106,x\n'
+            '    lda $2103,x\n'
+            '    tam6\n'
+            '    plx\n'
+            '    pla\n'
+            '    pha\n'
+            '    txa\n'
+            '    pha\n'
+            '    tsx\n'
+            '    inx\n'
+            '    inx\n'
+            '    inx\n'
+            '    inx\n'
+            '    inx\n'
+            '    txs\n'
+            '    dex\n'
+            '    dex\n'
+            '    dex\n'
+            '    dex\n'
+            '    lda $2101,x\n'
+            '    pha\n'
+            '    lda $2100,x\n'
+            '    tax\n'
+            '    pla\n'
+            '    plp\n'
+            '    rts\n'
+        )
+        with self.assertRaises(ValueError) as ctx:
+            self._variant_dispatcher_34(asm)
+        msg = str(ctx.exception)
+        self.assertTrue(
+            'only slot $34' in msg.lower() or 'carry-merge' in msg.lower() or 'diamond' in msg.lower()
+            or 'exactly 2' in msg.lower() or 'branch' in msg.lower() or 'jsr' in msg.lower(),
+            msg)
+
+    @requires_cc65
+    def test_red_r3_02_backward_branch_rejected_34(self):
+        # R3-02: backward branch breaks ordering proof.
+        asm = self._dispatcher_34_asm(
+            prologue_extra='@loop:\n    nop\n    bcc @loop\n'
+        )
+        with self.assertRaises(ValueError) as ctx:
+            self._variant_dispatcher_34(asm)
+        msg = str(ctx.exception)
+        self.assertTrue('backward' in msg.lower() or 'carry-merge' in msg or 'exactly 2' in msg, msg)
+
+    @requires_cc65
+    def test_red_r3_02_extra_forward_branch_skips_plp_restore(self):
+        # R3-02: no extra forward branch may skip PLP/stack restore.
+        asm = self._dispatcher_34_asm(
+            post_join=(
+                '    lda $2103,x\n'
+                '    tam6\n'
+                '    plx\n'
+                '    pla\n'
+                '    pha\n'
+                '    txa\n'
+                '    pha\n'
+                '    tsx\n'
+                '    inx\n'
+                '    inx\n'
+                '    inx\n'
+                '    inx\n'
+                '    inx\n'
+                '    txs\n'
+                '    dex\n'
+                '    dex\n'
+                '    dex\n'
+                '    dex\n'
+                '    lda $2101,x\n'
+                '    pha\n'
+                '    lda $2100,x\n'
+                '    tax\n'
+                '    pla\n'
+                '    bra @skip_plp\n'
+                '    plp\n'
+                '@skip_plp:\n'
+                '    rts\n'
+            )
+        )
+        with self.assertRaises(ValueError):
+            self._variant_dispatcher_34(asm)
+
+    @requires_cc65
+    def test_red_r3_02_sta_wrong_stack_indexed_operand(self):
+        # R3-02: STA must be exact saved-P operand; no other stack/indexed operand.
+        asm = self._dispatcher_34_asm(
+            post_call=(
+                '    pha\n'
+                '    phx\n'
+                '    tsx\n'
+                '    bcc @rc_clr\n'
+                '    lda $2106,x\n'
+                '    ora #$01\n'
+                '    bra @rc_set\n'
+                '@rc_clr:\n'
+                '    lda $2106,x\n'
+                '    and #$FE\n'
+                '@rc_set:\n'
+                '    sta $2006,x\n'  # wrong page/operand
+            )
+        )
+        with self.assertRaises(ValueError) as ctx:
+            self._variant_dispatcher_34(asm)
+        msg = str(ctx.exception)
+        self.assertTrue('STA $2106,x' in msg or 'exact saved-P' in msg or 'carry-merge' in msg, msg)
+
+    @requires_cc65
+    def test_red_r3_02_carry_branch_leakage_to_non34_slot(self):
+        # R3-02: carry-merge diamond/branches must not be accepted for non-$34 slots.
+        asm = self._dispatcher_asm(
+            '    lda #$01\n'
+            '    tam6\n'
+            '    tsx\n'
+            '    lda $2103,x\n'
+            '    pha\n'
+            '    lda $2102,x\n'
+            '    tax\n'
+            '    pla\n'
+            '    jsr $C000\n'
+            '    pha\n'
+            '    phx\n'
+            '    tsx\n'
+            '    bcc @rc_clr\n'
+            '    lda $2106,x\n'
+            '    ora #$01\n'
+            '    bra @rc_set\n'
+            '@rc_clr:\n'
+            '    lda $2106,x\n'
+            '    and #$FE\n'
+            '@rc_set:\n'
+            '    sta $2106,x\n'
+        )
+        with self.assertRaises(ValueError) as ctx:
+            self._variant_dispatcher(asm)
+        msg = str(ctx.exception)
+        self.assertTrue(
+            'only slot $34' in msg.lower() or 'straight-line' in msg.lower() or 'carry-merge' in msg.lower(),
             msg)
 
 

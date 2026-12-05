@@ -48,7 +48,12 @@ class R1MprSafety(unittest.TestCase):
             eb = dict(extra); eb[bank] = (bad_body, bad_dbg)
             with self.assertRaises(ValueError) as ctx:
                 verify_multibank(bank0, bytes(badd), dbg, ov, extra_banks=eb)
-            self.assertIn(expected_substr, str(ctx.exception))
+            msg = str(ctx.exception)
+            if isinstance(expected_substr, (tuple, list)):
+                self.assertTrue(any(s in msg for s in expected_substr),
+                                f'none of {expected_substr!r} in {msg!r}')
+            else:
+                self.assertIn(expected_substr, msg)
 
     def test_reject_mpr1_tam(self):
         self._run_case('    lda #$ff\n    tam #$02\n    rts\n', 0x34, 2, 'not in slot allow contract')
@@ -75,7 +80,7 @@ class R1MprSafety(unittest.TestCase):
         self._run_case(
             '    tma #$01\n    pha\n    lda #$ff\n    tam #$01\n    bra out\n'
             '    pla\n    tam #$01\nout:\n    rts\n',
-            0x34, 2, 'escapes MPR0 window')
+            0x34, 2, ('escapes MPR0 window', 'breaks MPR0 window control-flow contract', 'exact approved shape required'))
 
     def test_reject_brk_in_mpr_window(self):
         self._run_case(
@@ -89,7 +94,7 @@ class R1MprSafety(unittest.TestCase):
         self._run_case(
             '    sei\n    tma #$01\n    pha\n    lda #$ff\n    tam #$01\n'
             '    pla\n    lda #$ff\n    tam #$01\n    rts\n',
-            0x34, 2, 'restore not preceded by TYA')
+            0x34, 2, ('restore not preceded by TYA', 'exact approved shape required'))
 
     def test_reject_missing_sei(self):
         self._run_case(
@@ -109,6 +114,95 @@ class R1MprSafety(unittest.TestCase):
             '    sei\n    bra skip\n    tma #$01\n    pha\n    lda #$ff\n    tam #$01\n'
             'skip:\n    pla\n    tay\n    tya\n    tam #$01\n    rts\n',
             0x34, 2, 'enters MPR0 window')
+
+    # R3-01 required negative cases (linked verifier)
+    def test_r3_01_branch_after_switch_skips_pla_tay(self):
+        # Case 1: BRA immediately after TAM switch to TYA before restore TAM.
+        self._run_case(
+            '    cmp #$02\n    bcs reject\n    php\n    sei\n    phy\n    pha\n'
+            '    tma #$01\n    pha\n    lda #$ff\n    tam #$01\n'
+            '    bra skip\n    lda #$0f\n    sta a:$0000\n    pla\n    tay\n    pla\n'
+            '    sta $2243\n    sta a:$0002\n    pha\n'
+            'skip:\n    tya\n    tam #$01\n    pla\n    ply\n    plp\n    clc\n    rts\n'
+            'reject:\n    sec\n    rts\n',
+            0x34, 2, ('breaks MPR0 window control-flow contract', 'exact approved shape required'))
+
+    def test_r3_01_cli_after_sei_before_switch(self):
+        # Case 2: CLI immediately after SEI, before MPR0 switch.
+        self._run_case(
+            '    cmp #$02\n    bcs reject\n    php\n    sei\n    cli\n    phy\n    pha\n'
+            '    tma #$01\n    pha\n    lda #$ff\n    tam #$01\n'
+            '    lda #$0f\n    sta a:$0000\n    pla\n    tay\n    pla\n'
+            '    sta $2243\n    sta a:$0002\n    pha\n    tya\n    tam #$01\n'
+            '    pla\n    ply\n    plp\n    clc\n    rts\n'
+            'reject:\n    sec\n    rts\n',
+            0x34, 2, ('without prior SEI', 'exact approved shape required'))
+
+    def test_r3_01_plp_before_switch_destroys_irq_mask(self):
+        # Case 3a: PLP before switch destroys IRQ mask.
+        self._run_case(
+            '    cmp #$02\n    bcs reject\n    php\n    sei\n    plp\n    sei\n    phy\n    pha\n'
+            '    tma #$01\n    pha\n    lda #$ff\n    tam #$01\n'
+            '    lda #$0f\n    sta a:$0000\n    pla\n    tay\n    pla\n'
+            '    sta $2243\n    sta a:$0002\n    pha\n    tya\n    tam #$01\n'
+            '    pla\n    ply\n    plp\n    clc\n    rts\n'
+            'reject:\n    sec\n    rts\n',
+            0x34, 2, ('without prior SEI', 'exact approved shape required'))
+
+    def test_r3_01_plp_in_window_destroys_irq_mask(self):
+        # Case 3b: PLP inside window destroys IRQ mask.
+        self._run_case(
+            '    cmp #$02\n    bcs reject\n    php\n    sei\n    phy\n    pha\n'
+            '    tma #$01\n    pha\n    lda #$ff\n    tam #$01\n'
+            '    plp\n    lda #$0f\n    sta a:$0000\n    pla\n    tay\n    pla\n'
+            '    sta $2243\n    sta a:$0002\n    pha\n    tya\n    tam #$01\n'
+            '    pla\n    ply\n    plp\n    clc\n    rts\n'
+            'reject:\n    sec\n    rts\n',
+            0x34, 2, ('re-enables IRQ inside MPR0 window', 'exact approved shape required'))
+
+    def test_r3_01_skip_save_before_switch(self):
+        # Case 4: skip MPR0 save before switch.
+        self._run_case(
+            '    cmp #$02\n    bcs reject\n    php\n    sei\n    phy\n    pha\n'
+            '    lda #$ff\n    tam #$01\n'
+            '    lda #$0f\n    sta a:$0000\n    pla\n    tay\n    pla\n'
+            '    sta $2243\n    sta a:$0002\n    pha\n    tya\n    tam #$01\n'
+            '    pla\n    ply\n    plp\n    clc\n    rts\n'
+            'reject:\n    sec\n    rts\n',
+            0x34, 2, ('TAM before TMA save', 'MPR0 switch not at approved sequence position', 'exact approved shape required'))
+
+    def test_r3_01_overwrite_saved_mpr0(self):
+        # Case 5: saved MPR0 overwritten with different value before restore.
+        self._run_case(
+            '    cmp #$02\n    bcs reject\n    php\n    sei\n    phy\n    pha\n'
+            '    tma #$01\n    pha\n    lda #$ff\n    tam #$01\n'
+            '    lda #$0f\n    sta a:$0000\n    pla\n    tay\n    pla\n'
+            '    sta $2243\n    sta a:$0002\n    pha\n    lda #$00\n    tay\n'
+            '    tya\n    tam #$01\n    pla\n    ply\n    plp\n    clc\n    rts\n'
+            'reject:\n    sec\n    rts\n',
+            0x34, 2, 'exact approved shape required')
+
+    def test_r3_01_corrupt_saved_stack_slot(self):
+        # Case 6: corrupt saved stack slot (extra PHA before PLA;TAY).
+        self._run_case(
+            '    cmp #$02\n    bcs reject\n    php\n    sei\n    phy\n    pha\n'
+            '    tma #$01\n    pha\n    lda #$ff\n    tam #$01\n'
+            '    pha\n    lda #$0f\n    sta a:$0000\n    pla\n    pla\n    tay\n    pla\n'
+            '    sta $2243\n    sta a:$0002\n    pha\n    tya\n    tam #$01\n'
+            '    pla\n    ply\n    plp\n    clc\n    rts\n'
+            'reject:\n    sec\n    rts\n',
+            0x34, 2, 'exact approved shape required')
+
+    def test_r3_01_branch_directly_to_restore_skips_prep(self):
+        # Case 7: direct branch to restore TAM skipping required prep.
+        self._run_case(
+            '    cmp #$02\n    bcs reject\n    php\n    sei\n    phy\n    pha\n'
+            '    tma #$01\n    pha\n    lda #$ff\n    tam #$01\n'
+            '    bra do_restore\n    lda #$0f\n    sta a:$0000\n    pla\n    tay\n    pla\n'
+            '    sta $2243\n    sta a:$0002\n    pha\n    tya\n'
+            'do_restore:\n    tam #$01\n    pla\n    ply\n    plp\n    clc\n    rts\n'
+            'reject:\n    sec\n    rts\n',
+            0x34, 2, ('breaks MPR0 window control-flow contract', 'exact approved shape required'))
 
 if __name__ == '__main__':
     unittest.main()

@@ -1004,9 +1004,12 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
     branch_edges = []  # (addr, target)
     tam_mpr_addrs = []  # addresses of TAM to contract_mpr
     jsr_body_addr = None
+    insns = []
+    sta_count = 0
     for address, size in spans:
         raw = bytes(bank0[address - FIRST_ENTRY:address - FIRST_ENTRY + size])
         length, mnemonic, operand = decode(raw, address, deadline=deadline)
+        insns.append((address, size, raw, mnemonic, operand))
         if mnemonic == '.byte' or length != size:
             raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X}: '
                              'instruction boundary mismatch')
@@ -1039,6 +1042,18 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
                 target_bank_active = False
             prev = (mnemonic, operand)
             continue
+        if mnemonic == 'sta':
+            if slot != 0x34:
+                raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                                 'STA not allowed in straight-line dispatcher')
+            sta_count += 1
+            if sta_count > 1:
+                raise ValueError(f'slot $34 dispatcher ${address:04X}: only one carry-merge STA allowed')
+            if operand.strip().lower() != '$2106,x':
+                raise ValueError(f'slot $34 dispatcher ${address:04X}: STA must be exact saved-P operand $2106,x, got {operand}')
+        if mnemonic in ('stx', 'sty', 'stz', 'tsb', 'trb'):
+            raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                             f'{mnemonic.upper()} not allowed in dispatcher')
         if mnemonic in ('jmp', 'jsr') and operand.startswith('('):
             raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
                              f'unresolved indirect {mnemonic.upper()} (unjustified)')
@@ -1077,8 +1092,11 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
                     raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
                                      f'JMP to body ${target:04X} (must be JSR)')
             elif mnemonic in REL2 or mnemonic.startswith(('bbr', 'bbs')):
-                # R2-01: allow forward in-dispatcher branches for result-carry merge.
-                # Must stay within dispatcher spans and on instruction boundary.
+                # R3-02: only slot $34 may have forward branches, and only the exact
+                # carry-merge diamond. 3F/45 remain straight-line.
+                if slot != 0x34:
+                    raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                                     f'{mnemonic.upper()} breaks straight-line ordering proof')
                 if target < address + size:
                     raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
                                      f'backward {mnemonic.upper()} breaks ordering proof')
@@ -1101,16 +1119,12 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
                                  f'{mnemonic.upper()} ${target:04X} outside bank0 body '
                                  '(bad cross-bank call)')
         prev = (mnemonic, operand)
-    # R2-01 carry-merge allows forward in-dispatcher branches, but they must not
-    # skip required TAM-to-contract-MPR or the body JSR.
-    for ba, bt in branch_edges:
-        for ta in tam_mpr_addrs:
-            if ba < ta < bt:
-                raise ValueError(f'slot ${slot:02X} dispatcher ${ba:04X} branch skips '
-                                 f'TAM at ${ta:04X} (breaks ordering proof)')
-        if jsr_body_addr is not None and ba < jsr_body_addr < bt:
-            raise ValueError(f'slot ${slot:02X} dispatcher ${ba:04X} branch skips '
-                             f'body JSR at ${jsr_body_addr:04X} (breaks ordering proof)')
+    # R3-02: only the exact slot-$34 carry-merge diamond is allowed.
+    if branch_edges:
+        if slot != 0x34:
+            raise ValueError(f'slot ${slot:02X} dispatcher has branches but only slot $34 '
+                             'carry-merge diamond is allowed')
+        _verify_slot34_carry_diamond(insns, branch_edges, tam_mpr_addrs, jsr_body_addr)
     # Terminal span must be RTS; a terminal JSR/body call or any other
     # non-RTS span would fall off after the body returns (F1-RESIDUAL).
     last_addr, last_size = last_span
@@ -1126,6 +1140,119 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
     if tam_switches < 1:
         raise ValueError(f'slot ${slot:02X} dispatcher never switches to its '
                          f'ledger bank{bank} (dispatcher bank-target mismatch)')
+
+
+def _verify_slot34_carry_diamond(insns, branch_edges, tam_mpr_addrs, jsr_body_addr):
+    """R3-02: slot $34 only - exact carry-merge diamond in dispatcher.
+
+    Allowed shape (after PHA/PHX/TSX, before restore load/TAM6):
+      BCC rc_clr
+      LDA $2106,x
+      ORA #$01
+      BRA rc_set
+    rc_clr:
+      LDA $2106,x
+      AND #$FE
+    rc_set:
+      STA $2106,x          (exact saved-P stack operand)
+      LDA $2103,x          (mandatory restore load - must not be skipped)
+      TAM #$40             (mandatory restore)
+    Both paths join at rc_set before the mandatory restore load.
+    """
+    if len(branch_edges) != 2:
+        raise ValueError(f'slot $34 dispatcher: expected exactly 2 carry-merge branches, got {len(branch_edges)}')
+    # Build address->insn map
+    by_addr = {a: (a, sz, raw, m, op) for a, sz, raw, m, op in insns}
+    order = [a for a, *_ in insns]
+    pos = {a: i for i, a in enumerate(order)}
+
+    bcc_addr, bcc_tgt = branch_edges[0]
+    bra_addr, bra_tgt = branch_edges[1]
+    bcc_ins = by_addr.get(bcc_addr)
+    bra_ins = by_addr.get(bra_addr)
+    if bcc_ins is None or bra_ins is None:
+        raise ValueError('slot $34 dispatcher: carry-merge branch address not in decoded spans')
+    if bcc_ins[3] != 'bcc':
+        raise ValueError(f'slot $34 dispatcher ${bcc_addr:04X}: first carry-merge branch must be BCC')
+    if bra_ins[3] != 'bra':
+        raise ValueError(f'slot $34 dispatcher ${bra_addr:04X}: second carry-merge branch must be BRA')
+    if bcc_tgt not in pos or bra_tgt not in pos:
+        raise ValueError('slot $34 dispatcher: carry-merge branch target not on instruction boundary')
+    if bra_tgt <= bcc_tgt:
+        raise ValueError('slot $34 dispatcher: carry-merge diamond join must be after clear path start')
+    # rc_clr starts at bcc_tgt, rc_set starts at bra_tgt
+    rc_clr = bcc_tgt
+    rc_set = bra_tgt
+    # Verify bcc falls through to lda $2106,x; ora #$01; bra rc_set
+    bcc_i = pos[bcc_addr]
+    rc_clr_i = pos[rc_clr]
+    rc_set_i = pos[rc_set]
+    # Expected sequence between bcc (exclusive) and rc_clr (exclusive): LDA $2106,x; ORA #$01; BRA rc_set
+    # i.e. bcc_i+1 = LDA, bcc_i+2 = ORA, bcc_i+3 = BRA == bra_addr
+    expected_set_path = [
+        ('lda', '$2106,x'),
+        ('ora', '#$01'),
+        ('bra', None),  # target checked separately
+    ]
+    if bra_addr not in pos:
+        raise ValueError('slot $34 dispatcher: BRA not in decoded spans')
+    bra_i = pos[bra_addr]
+    # Check set path: bcc+1, bcc+2, bcc+3==bra
+    set_path_indices = [bcc_i + 1, bcc_i + 2, bcc_i + 3]
+    if set_path_indices[-1] != bra_i or bra_i + 1 != rc_clr_i:
+        # allow layout where bra is just before rc_clr
+        pass
+    # Strict layout check
+    want = [bcc_i + 1, bcc_i + 2, bcc_i + 3]
+    if want != [bcc_i + 1, bcc_i + 2, bra_i] or bra_i != bcc_i + 3 or rc_clr_i != bcc_i + 4:
+        raise ValueError('slot $34 dispatcher: carry-merge set path layout does not match approved diamond')
+    for idx, (em, eop) in zip(want, expected_set_path):
+        a, sz, raw, m, op = insns[idx]
+        if m != em:
+            raise ValueError(f'slot $34 dispatcher ${a:04X}: expected {em.upper()} in carry-merge set path')
+        if eop is not None and op.strip().lower() != eop:
+            raise ValueError(f'slot $34 dispatcher ${a:04X}: expected {em.upper()} {eop}, got {m.upper()} {op}')
+    # Verify bra targets rc_set
+    if bra_tgt != rc_set:
+        raise ValueError('slot $34 dispatcher: BRA must target carry-merge join (rc_set)')
+    # Clear path at rc_clr: LDA $2106,x; AND #$FE
+    if rc_set_i != rc_clr_i + 2:
+        raise ValueError('slot $34 dispatcher: carry-merge clear path layout does not match approved diamond')
+    for idx, (em, eop) in [(rc_clr_i, ('lda', '$2106,x')), (rc_clr_i + 1, ('and', '#$fe'))]:
+        a, sz, raw, m, op = insns[idx]
+        if m != em:
+            raise ValueError(f'slot $34 dispatcher ${a:04X}: expected {em.upper()} in carry-merge clear path')
+        if op.strip().lower() != eop:
+            raise ValueError(f'slot $34 dispatcher ${a:04X}: expected {em.upper()} {eop}, got {m.upper()} {op}')
+    # Join: STA $2106,x (exact saved-P operand)
+    join_a, join_sz, join_raw, join_m, join_op = insns[rc_set_i]
+    if join_m != 'sta' or join_op.strip().lower() != '$2106,x':
+        raise ValueError(f'slot $34 dispatcher ${join_a:04X}: carry-merge join must be STA $2106,x (exact saved-P operand)')
+    # After join: mandatory restore load and TAM must follow immediately.
+    if rc_set_i + 2 >= len(insns):
+        raise ValueError('slot $34 dispatcher: carry-merge join not followed by restore load/TAM')
+    rest_a, rest_sz, rest_raw, rest_m, rest_op = insns[rc_set_i + 1]
+    tam_a, tam_sz, tam_raw, tam_m, tam_op = insns[rc_set_i + 2]
+    if rest_m != 'lda' or rest_op.strip().lower() != '$2103,x':
+        raise ValueError(f'slot $34 dispatcher ${rest_a:04X}: expected LDA $2103,x (mandatory MPR6 restore load) after carry-merge join')
+    if tam_m != 'tam' or tam_op.strip().lower() != '#$40':
+        raise ValueError(f'slot $34 dispatcher ${tam_a:04X}: expected TAM #$40 (mandatory MPR6 restore) after restore load')
+    # Ensure no branch skips the restore load/TAM/JSR - already structurally impossible given exact layout,
+    # but be explicit: only the two diamond branches exist.
+    for ba, bt in branch_edges:
+        # branch targets must be rc_clr or rc_set only
+        if bt not in (rc_clr, rc_set):
+            raise ValueError(f'slot $34 dispatcher ${ba:04X}: branch target ${bt:04X} not in approved carry-merge diamond')
+    # Ensure restore TAM is the one in tam_mpr_addrs and is the restore (after JSR)
+    if jsr_body_addr is not None and not (jsr_body_addr < tam_a):
+        raise ValueError('slot $34 dispatcher: carry-merge restore TAM must be after body JSR')
+    # The diamond must not skip any required TAM or JSR (R3-02).
+    for ba, bt in branch_edges:
+        for ta in tam_mpr_addrs:
+            if ba < ta < bt:
+                raise ValueError(f'slot $34 dispatcher ${ba:04X}: branch skips TAM at ${ta:04X}')
+        if jsr_body_addr is not None and ba < jsr_body_addr < bt:
+            raise ValueError(f'slot $34 dispatcher ${ba:04X}: branch skips body JSR at ${jsr_body_addr:04X}')
 
 
 def _verify_body_slot(bank_bytes: bytes, bank_dbg: dict, slot: int, bank: int,
@@ -1274,9 +1401,9 @@ def _verify_body_mpr_window(bank_bytes, spans, slot: int, img_base: int, mpr_ops
         if address < switch_addr:
             if mnemonic == 'sei':
                 sei_seen = True
-            if mnemonic == 'cli' or (mnemonic == 'plp'):
-                # PLP before window is allowed only if SEI re-established? keep conservative
-                pass
+            if mnemonic in ('cli', 'plp'):
+                # R3-01: CLI/PLP before switch invalidates IRQ mask; do not allow.
+                sei_seen = False
             continue
         if address > restore_addr:
             continue
@@ -1294,9 +1421,9 @@ def _verify_body_mpr_window(bank_bytes, spans, slot: int, img_base: int, mpr_ops
         elif mnemonic in REL2 or mnemonic.startswith(('bbr', 'bbs')):
             target = address + size + (raw[-1] - 256 if raw[-1] & 0x80 else raw[-1])
         if target is not None:
-            if not (switch_addr <= target <= restore_addr):
-                raise ValueError(f'slot ${slot:02X} body ${address:04X}: {mnemonic.upper()} '
-                                 f'${target:04X} escapes MPR0 window before restore')
+            # R3-01: no control-flow bypass in MPR0 window (internal or escaping).
+            raise ValueError(f'slot ${slot:02X} body ${address:04X}: {mnemonic.upper()} '
+                             f'${target:04X} breaks MPR0 window control-flow contract')
     if not sei_seen:
         raise ValueError(f'slot ${slot:02X} body: MPR0 window without prior SEI')
     # Also reject branches outside window that jump into window (mid-entry)
@@ -1318,83 +1445,79 @@ def _verify_body_mpr_window(bank_bytes, spans, slot: int, img_base: int, mpr_ops
 
 
 def _verify_slot34_mpr0_shape(insns, switch_addr, restore_addr):
-    """R2-02: slot 34 approved MPR0 window shape.
+    """R3-01: slot $34 approved exact conservative body shape.
 
-    Requires: TMA #$01; PHA (save) immediately before LDA #$FF; TAM #$01 (switch).
-    Requires restore as TYA; TAM #$01 where Y was loaded from saved MPR0 via PLA;TAY
-    in the window, and no instruction overwrites Y between that TAY and restore TYA.
+    The slot $34 MPR0 window is small and security-sensitive; accept only the
+    approved sequence/operands with a single validation BCS to the reject tail.
+    This prevents control-flow bypass, IRQ unmask, and stack/save/restore tricks
+    that lexical anchor checks cannot prove safe.
     """
-    PUSHES = {'pha', 'phx', 'phy', 'php'}
-    POPS = {'pla', 'plx', 'ply', 'plp'}
-    # Find indices
-    idx_by_addr = {a: i for i, (a, *_rest) in enumerate(insns)}
-    if switch_addr not in idx_by_addr or restore_addr not in idx_by_addr:
-        raise ValueError('slot $34 body: MPR0 switch/restore addresses not in decoded spans')
-    si = idx_by_addr[switch_addr]
-    ri = idx_by_addr[restore_addr]
-    # switch must be lda #$ff; tam #$01
-    sw = insns[si]
-    if not (sw[3] == 'tam' and sw[4].lower() == '#$01'):
-        raise ValueError('slot $34 body: switch is not TAM #$01')
-    if si < 2:
-        raise ValueError('slot $34 body: MPR0 save sequence too short')
-    lda_ff = insns[si - 1]
-    pha_save = insns[si - 2]
-    tma_save = insns[si - 3] if si >= 3 else None
-    if not (lda_ff[3] == 'lda' and lda_ff[4].lower() == '#$ff'):
-        raise ValueError('slot $34 body: MPR0 switch not preceded by LDA #$FF')
-    if not (pha_save[3] == 'pha'):
-        raise ValueError('slot $34 body: MPR0 save not followed by PHA')
-    if tma_save is None or not (tma_save[3] == 'tma' and tma_save[4].lower() == '#$01'):
-        raise ValueError('slot $34 body: MPR0 save not preceded by TMA #$01')
-    # restore must be tya; tam #$01
-    rt = insns[ri]
-    if not (rt[3] == 'tam' and rt[4].lower() == '#$01'):
-        raise ValueError('slot $34 body: restore is not TAM #$01')
-    if ri < 1:
-        raise ValueError('slot $34 body: restore sequence too short')
-    tya = insns[ri - 1]
-    if tya[3] != 'tya':
-        raise ValueError('slot $34 body: MPR0 restore not preceded by TYA (saved value not proven)')
-    # Find PLA;TAY that loads saved MPR0 into Y within window, after switch.
-    # Conservative: require the last Y-defining instruction before TYA in window to be TAY
-    # and it must be immediately preceded by PLA that reads the saved MPR0 slot.
-    # We also ensure Y is not clobbered between that TAY and restore TYA.
-    tay_idx = None
-    for j in range(ri - 2, si, -1):
-        m = insns[j][3]
-        if m == 'tay':
-            # check preceded by pla
-            if j > 0 and insns[j - 1][3] == 'pla':
-                tay_idx = j
-                break
-            raise ValueError('slot $34 body: TAY in MPR0 window not preceded by PLA (saved value not proven)')
-        if m in ('ldy', 'ply', 'iny', 'dey', 'say'):  # Y-clobbering
-            raise ValueError(f'slot $34 body: Y clobbered by {m.upper()} before MPR0 restore')
-    if tay_idx is None:
-        raise ValueError('slot $34 body: no PLA;TAY restoring saved MPR0 before TAM restore')
-    # Ensure Y not clobbered between tay_idx and restore tya
-    for j in range(tay_idx + 1, ri - 1):
-        m = insns[j][3]
-        if m in ('tay', 'ldy', 'ply', 'iny', 'dey', 'say'):
-            raise ValueError(f'slot $34 body: Y clobbered by {m.upper()} between saved-MPR0 load and restore')
-    # Ensure the PLA at tay_idx-1 is the MPR0 save (not some other PLA) by checking
-    # stack balance in a simple way: count pushes/pops between switch and that PLA.
-    # At switch, stack has saved MPR0 on top (from tma;pha). The first PLA after switch
-    # that reaches that depth should be it. We conservatively require no other PHA/PLA
-    # imbalance tricks: just ensure no PHA happens before this PLA except none.
-    pushes = 0
-    for j in range(si + 1, tay_idx - 1):
-        m = insns[j][3]
-        if m in PUSHES:
-            pushes += 1
-        elif m in POPS:
-            pushes -= 1
-        if pushes < 0:
-            raise ValueError('slot $34 body: stack underflow before saved MPR0 PLA')
-    if pushes != 0:
-        # allow the specific known pattern? No - be conservative
-        raise ValueError('slot $34 body: unexpected stack depth at saved MPR0 PLA (restore not proven)')
+    if not insns:
+        raise ValueError('slot $34 body: empty')
+    # Expected full body sequence: (mnemonic, operand_lower_or_None, kind)
+    # kind: 'exact' | 'bcs_reject'
+    expected = [
+        ('cmp', '#$02', 'exact'),            # 0 validate
+        ('bcs', None, 'bcs_reject'),          # 1 reject branch (only allowed branch)
+        ('php', '', 'exact'),                 # 2
+        ('sei', '', 'exact'),                 # 3
+        ('phy', '', 'exact'),                 # 4
+        ('pha', '', 'exact'),                 # 5 save A
+        ('tma', '#$01', 'exact'),             # 6 save MPR0
+        ('pha', '', 'exact'),                 # 7
+        ('lda', '#$ff', 'exact'),             # 8
+        ('tam', '#$01', 'exact'),             # 9 switch (switch_addr)
+        ('lda', '#$0f', 'exact'),             # 10
+        ('sta', 'a:$00', 'exact'),            # 11 VDC AR
+        ('pla', '', 'exact'),                 # 12 restore saved MPR0
+        ('tay', '', 'exact'),                 # 13
+        ('pla', '', 'exact'),                 # 14 restore A
+        ('sta', '$2243', 'exact'),            # 15 mirror
+        ('sta', 'a:$02', 'exact'),            # 16 VDC DCR low
+        ('pha', '', 'exact'),                 # 17 preserve A
+        ('tya', '', 'exact'),                 # 18
+        ('tam', '#$01', 'exact'),             # 19 restore (restore_addr)
+        ('pla', '', 'exact'),                 # 20 restore A
+        ('ply', '', 'exact'),                 # 21
+        ('plp', '', 'exact'),                 # 22
+        ('clc', '', 'exact'),                 # 23
+        ('rts', '', 'exact'),                 # 24 ok return
+        ('sec', '', 'exact'),                 # 25 reject
+        ('rts', '', 'exact'),                 # 26 reject return
+    ]
+    if len(insns) != len(expected):
+        raise ValueError(f'slot $34 body: expected {len(expected)} instructions, got {len(insns)} '
+                         '(exact approved shape required)')
+    # Verify addresses/switch/restore anchors match expected positions
+    if insns[9][0] != switch_addr:
+        raise ValueError('slot $34 body: MPR0 switch not at approved sequence position')
+    if insns[19][0] != restore_addr:
+        raise ValueError('slot $34 body: MPR0 restore not at approved sequence position')
+    reject_addr = insns[25][0]
+    for i, (address, size, raw, mnemonic, operand) in enumerate(insns):
+        em, eop, kind = expected[i]
+        if mnemonic != em:
+            raise ValueError(f'slot $34 body ${address:04X}: expected {em.upper()}, got {mnemonic.upper()} '
+                             '(exact approved shape required)')
+        op_norm = operand.strip().lower()
+        if kind == 'bcs_reject':
+            target = address + size + (raw[-1] - 256 if raw[-1] & 0x80 else raw[-1])
+            if target != reject_addr:
+                raise ValueError(f'slot $34 body ${address:04X}: BCS target ${target:04X} != '
+                                 f'reject ${reject_addr:04X} (only approved validation branch allowed)')
+        elif kind == 'exact':
+            ok = op_norm == eop
+            if not ok:
+                # da65 formatting tolerance for absolute forced operands
+                aliases = {eop}
+                if eop == 'a:$00':
+                    aliases.add('a:$0000')
+                if eop == 'a:$02':
+                    aliases.add('a:$0002')
+                ok = op_norm in aliases
+            if not ok:
+                raise ValueError(f'slot $34 body ${address:04X}: expected {em.upper()} {eop}, '
+                                 f'got {mnemonic.upper()} {operand} (exact approved shape required)')
 
 
 def _run_ld65_for_bank(args: list, bank: int, deadline=None) -> None:
