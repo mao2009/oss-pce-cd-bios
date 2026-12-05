@@ -169,7 +169,7 @@ All items below remain OPEN. **No issue was closed.** Each requires independent 
 | #1034 | PARTIALLY_IMPLEMENTED | N |  | #1060 | Core resplit/shard equalization work (integration-direct split, rc-1/rc-2 split, host split evaluation) not evidenced as merged.; Measured comparison table, ano |
 | #1055 | PARTIALLY_IMPLEMENTED | N | #1064 | #1057 | PR #1064 is OPEN/BLOCKED and not merged; issue remains OPEN.; Full acceptance including inventory artifact/correction closure needs PR #1064 review/merge/owner  |
 | #1056 | PARTIALLY_IMPLEMENTED | N |  | #1058 | Issue remains OPEN; acceptance includes broader PoC criteria (all listed capabilities, batch/single consistency, guard destruction detection, etc.) needing cons |
-| #1016 | PARTIALLY_IMPLEMENTED | N |  | #1027 | Issue acceptance requires gate change as separate PR and Beam Free independent review before genuine execution; full acceptance not evidenced as satisfied.; No  |
+| #1016 | PARTIALLY_IMPLEMENTED | N |  | #1027 | Issue acceptance requires gate change as separate PR and independent review before genuine execution; full acceptance not evidenced as satisfied.; No  |
 | #1018 | PARTIALLY_IMPLEMENTED | N |  | #1032 | Issue remains OPEN; acceptance includes full affected-module/CI verification and independent review/owner approval before close.; Spot checks show named guard s |
 | #1019 | PARTIALLY_IMPLEMENTED | N |  | #1026, #1030 | Item 2 observation-permit requests explicitly require Owner approval; not granted.; Issue comment records remaining MPR0 pre-call/entry-state doc inconsistency  |
 

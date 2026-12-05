@@ -68,7 +68,7 @@ G5 DEVプロファイル（合成PCEX IPLで動作確認済み）を、市販CD�
 
 - Host: `make test` 5569 tests OK（c3分類追加後、3 failures解消）。
 - Real-core: `test_ipl_loader_g5_800` 6/6 PASS（pinned Linux、TOOLS_DIR `/tmp/oss-pce-cd-bios-tools-1000`）。
-- `make check`: `contracts.py` PASS、`check.py`はshallow historyでBLOCKED（worktree環境既知制限、CI full historyではPASS見込み）、`c3_static_check`は分類追加でPASS、`verify_build_diff` PASS。
+- `make check`: `contracts.py` PASS、`check.py`はshallow historyでBLOCKED（当時のローカル検証環境の制限。CI full historyではPASS見込み）、`c3_static_check`は分類追加でPASS、`verify_build_diff` PASS。
 - 既存G5 ROM SHA不変: `build_dev_g5`のtriple-linkビルダー・正常DEV ROMは本PRで変更なし（`verify_dev_rom` + byte-identical + API-area 3窓検査で保証）。既存`test_dev_g5_profile`/`test_unified_*`は本PRで変更なし（`make test`に含めてGREEN）。
 
 ## 商用媒体

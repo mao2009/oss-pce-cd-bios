@@ -15,8 +15,8 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-OPENCODE_TEMP_ROOT = Path("/tmp/opencode")
-JOB_PARENT = OPENCODE_TEMP_ROOT / "frame-tracer-jobs"
+PRIVATE_TEMP_ROOT = Path("/tmp/oss-pce-cd-bios-private")
+JOB_PARENT = PRIVATE_TEMP_ROOT / "frame-tracer-jobs"
 sys.path.insert(0, str(ROOT / "tests/integration"))
 from geargrafx_api import compile_probe  # noqa: E402
 from geargrafx_harness import doctor, run_job, stage_disc  # noqa: E402
@@ -264,7 +264,7 @@ def is_within(path, parent):
 
 def existing_opencode_worktrees():
     """All existing direct children except this diagnostic's dedicated parent."""
-    root = normalized_absolute(OPENCODE_TEMP_ROOT)
+    root = normalized_absolute(PRIVATE_TEMP_ROOT)
     parent = normalized_absolute(JOB_PARENT)
     try:
         return [child for child in root.iterdir() if child != parent and child.is_dir() and not child.is_symlink()]
@@ -279,8 +279,8 @@ def validate_tracked_job_dir(path, identity=None):
         return False, "not_absolute"
     job = normalized_absolute(supplied)
     parent = normalized_absolute(JOB_PARENT)
-    opencode_root = normalized_absolute(OPENCODE_TEMP_ROOT)
-    prohibited = (Path("/"), Path.home(), normalized_absolute(ROOT), normalized_absolute(OPENCODE_TEMP_ROOT))
+    opencode_root = normalized_absolute(PRIVATE_TEMP_ROOT)
+    prohibited = (Path("/"), Path.home(), normalized_absolute(ROOT), normalized_absolute(PRIVATE_TEMP_ROOT))
     if job in prohibited:
         return False, "prohibited_path"
     try:
@@ -324,7 +324,7 @@ def ensure_private_root():
     owned by the current user, and not accessible to group or others.  Any other
     state fails closed.  Nothing is removed here.
     """
-    root = normalized_absolute(OPENCODE_TEMP_ROOT)
+    root = normalized_absolute(PRIVATE_TEMP_ROOT)
     try:
         os.mkdir(root, 0o700)
     except FileExistsError:

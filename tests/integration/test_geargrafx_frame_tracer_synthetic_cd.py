@@ -41,11 +41,11 @@ class FrameTracerSyntheticCdRealCoreTests(unittest.TestCase):
             approved_root = Path(temporary) / "frame-tracer-root"
             approved_root.mkdir(mode=0o700)
             build_image(media)
-            # CI does not provide the local /tmp/opencode root used by the
+            # CI does not provide the local /tmp/oss-pce-cd-bios-private root used by the
             # standalone diagnostic.  Give this test a freshly-created,
             # private root instead; tracer validation and identity-checked
             # cleanup remain enabled for its job beneath this root.
-            with mock.patch.object(tracer, "OPENCODE_TEMP_ROOT", approved_root), \
+            with mock.patch.object(tracer, "PRIVATE_TEMP_ROOT", approved_root), \
                     mock.patch.object(tracer, "JOB_PARENT", approved_root / "frame-tracer-jobs"):
                 result = tracer.trace(SimpleNamespace(
                     frames=frames, events=events, timeout=120.0, rom=self.rom, cue=media / CUE_NAME,

@@ -175,7 +175,7 @@ verification: `2ef4eb6baa16236c46a4d7b664c18e721c585776` (merge-base
   CWD-independently. Forbidden components are still checked first on raw
   + canonical paths. Then `_is_ancestor_of_root(canonical)` excuses only
   exact ancestor directories of `ROOT` hit by `pathlib.resolve`/`realpath`
-  via `os.stat`/`os.lstat` (e.g. `/tmp` when `ROOT` is `/tmp/<worktree>`;
+  via `os.stat`/`os.lstat` (e.g. a temporary directory containing the repository root;
   `/` handled explicitly; directory-boundary prefix match). Every other
   external existence check — sibling temp files, stdlib paths, explicit
   `/tmp` probes that are not ancestors — is refused with the fixed message

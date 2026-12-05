@@ -13621,13 +13621,13 @@
       "merged_pr_refs": [
         1027
       ],
-      "acceptance_summary": "Temporary $4A-only limited observation gate expressed in code, fail-closed, no permanent ALLOW/release-gate spillover; separate gate PR; Beam Free independent review before genuine execution; no genuine execution until integrated.",
+      "acceptance_summary": "Temporary $4A-only limited observation gate expressed in code, fail-closed, no permanent ALLOW/release-gate spillover; separate gate PR; independent review before genuine execution; no genuine execution until integrated.",
       "achieved": [
         "PR #1027 merged (fbf3741b, 2026-12-03) adding 4A limited-observation adapter path (tests/host/test_4a_run_state_red_green.py, tools/geargrafx_reference_adapter.py).",
         "Permanent gate spec still slots={1} BLOCKED only (spec/reference_jsr_gate.json)."
       ],
       "unmet": [
-        "Issue acceptance requires gate change as separate PR and Beam Free independent review before genuine execution; full acceptance not evidenced as satisfied.",
+        "Issue acceptance requires gate change as separate PR and independent review before genuine execution; full acceptance not evidenced as satisfied.",
         "No evidence of genuine execution authorization/integration completion; issue remains OPEN."
       ],
       "evidence_refs": [

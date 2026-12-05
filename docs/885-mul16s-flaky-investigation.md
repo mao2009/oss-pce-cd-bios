@@ -72,7 +72,7 @@ On the reviewed oracle paths, no other mutant shows the same value-sensitivity: 
 
 ## 5. Bounded repeats (same fixture/condition)
 
-Environment: local worktree at `672be798`, `TOOLS_DIR` with pinned cc65/Geargrafx builds, ROM SHA `2589facb…f1750f81` (matches CI). No `./rom/` used at any point.
+Environment: isolated local checkout at `672be798`, pinned cc65/Geargrafx toolchain builds, ROM SHA `2589facb…f1750f81` (matches CI). No `./rom/` used at any point.
 
 - Full `geargrafx_dev_mul16s.py` (18 default runs + control + 20 mutants), 7 iterations: **7/7 PASS** (`20/20` mutants each time).
 - T5-only driver (same reduced 366-entry table, `c=$40`, same patches/window): 3 iterations: **3/3** `errs == ['halt','mpr']`. Loaded (power-on) MPRs varied every run, confirming nondeterminism, e.g. MPR2 ∈ `{13, 238, 43}` with MPR7 always `0`; normal T5 record: `mpr_changes: 1` at `pc $E0F6 (mpr 2)`, `steps: 371000`, `records: 0`, hang `pc $14ED`.
@@ -109,4 +109,4 @@ The regenerated message is character-identical to the CI failure. (Hang PC diffe
 
 - Pinned revs honored (cc65 `71746c829`, Geargrafx `b49ae82a`); `./rom/` never accessed; no proprietary bytes in logs/artifacts (only SHA-256, PCs, MPR values, step counts).
 - Banned actions avoided: `halt` is not accepted for `mpr`; rejection strictness untouched; no mutant deleted/skipped; no reruns-as-success claimed (10 bounded iterations reported with outcomes); no budget bump; no production-code guess-fix; no release/ABI statement change.
-- Single writer: new branch from `origin/main`, new worktree; only this new file is added.
+- Single writer: new branch from `origin/main`, isolated local checkout; only this new file is added.
