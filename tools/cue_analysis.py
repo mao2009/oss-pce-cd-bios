@@ -135,14 +135,8 @@ def parse_cue_text(text: str) -> dict:
 
 
 def _read_cue_text_file(path: Path) -> str:
-    """Read CUE text: UTF-8 preferred, then cp932, then latin-1 (lossless)."""
-    data = path.read_bytes()
-    for enc in ("utf-8-sig", "utf-8", "cp932"):
-        try:
-            return data.decode(enc)
-        except UnicodeDecodeError:
-            continue
-    return data.decode("latin-1")
+    """Read CUE text as UTF-8 (BOM accepted). Invalid UTF-8 is rejected (fail-closed)."""
+    return path.read_bytes().decode("utf-8-sig")
 
 
 def parse_cue(path: Path) -> dict:

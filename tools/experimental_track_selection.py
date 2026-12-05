@@ -56,19 +56,6 @@ _SECTOR_BYTES = {
 }
 
 
-def _read_cue_text_for_identity(cue_path: Path) -> str:
-    """Read CUE text for identity/layout. Prefer UTF-8 (matches commercial
-    tools); fall back to cp932 then latin-1 so non-ASCII FILE names remain
-    decodable. The raw CUE bytes are still hashed separately for identity."""
-    data = cue_path.read_bytes()
-    for enc in ("utf-8-sig", "utf-8", "cp932"):
-        try:
-            return data.decode(enc)
-        except UnicodeDecodeError:
-            continue
-    return data.decode("latin-1")
-
-
 def media_identity(cue_path: Path) -> dict:
     """Return the deterministic content identity for the exact mountable CUE/BIN set.
 
@@ -80,11 +67,7 @@ def media_identity(cue_path: Path) -> dict:
     """
     cue_path = Path(cue_path)
     try:
-        try:
-            from .cue_analysis import parse_cue_text
-        except ImportError:
-            from cue_analysis import parse_cue_text
-        sheet = parse_cue_text(_read_cue_text_for_identity(cue_path))
+        sheet = parse_cue(cue_path)
         files = sheet["files"]
         references = []
         layout = []

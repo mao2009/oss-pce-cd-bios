@@ -207,6 +207,40 @@ class R3LaneBMediaIdentityTests(unittest.TestCase):
             with self.assertRaises(SelectionError):
                 verify_media_identity(ident, cue)
 
+    def test_utf8_bom_cue_identity_measurable(self):
+        """UTF-8 BOM CUE is accepted (utf-8-sig)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_case(root, "NONE", "V1")
+            cue = root / CUE_NAME
+            cue.write_bytes(b"\xef\xbb\xbf" + cue.read_bytes())
+            ident = media_identity(cue)
+            self.assertEqual(len(ident["layout"]), 2)
+            verify_media_identity(ident, cue)
+
+    def test_invalid_utf8_cue_rejected_fail_closed(self):
+        """Invalid UTF-8 CUE is rejected (fail-closed), not guessed."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "a.bin").write_bytes(b"\x00" * (2352 * 16))
+            cue = root / "test.cue"
+            cue.write_bytes(b'FILE "a.bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n\xff\xfe\n')
+            with self.assertRaises(SelectionError):
+                media_identity(cue)
+
+    def test_cp932_cue_rejected_fail_closed(self):
+        """Non-UTF-8 encoding (cp932) is rejected (fail-closed), not guessed."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bin_name = "ゲーム.bin"
+            (root / bin_name).write_bytes(b"\x00" * (2352 * 300))
+            cue = root / "test.cue"
+            cue.write_text(
+                f'FILE "{bin_name}" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n',
+                encoding="cp932")
+            with self.assertRaises(SelectionError):
+                media_identity(cue)
+
 
 if __name__ == "__main__":
     unittest.main()
