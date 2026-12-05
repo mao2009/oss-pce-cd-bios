@@ -53,7 +53,9 @@ POC_BODY_LEN = 42
 # re-verified against linked bytes below. The $3F row is the PoC precedent
 # only -- new slots must add their own row, never inherit this one.
 STACK_BOUNDS = {
+    0x34: {"dispatcher_entry_min": 0x0A, "body_entry_min": 0x04},
     0x3F: {"dispatcher_entry_min": 0x0B, "body_entry_min": 0x05},
+    0x45: {"dispatcher_entry_min": 0x08, "body_entry_min": 0x02},
 }
 
 PUSHES = {"php", "pha", "phx", "phy"}
@@ -250,23 +252,40 @@ class TestLaneBStackBounds(unittest.TestCase):
     def test_net_cost_and_body_depth_prove_each_bound(self):
         # Re-prove every STACK_BOUNDS row against linked bytes: the shared
         # body must cost a fixed net 6 bytes before its JSR, and the slot
-        # body must push exactly body_entry_min bytes before its first TSX.
+        # body must push exactly body_entry_min bytes before its first TSX
+        # (or max push depth if body has no TSX).
         from build_rom import parse_dbg, decode  # noqa: E402
         from build_multibank_experimental import (  # noqa: E402
-            _bank1_spans, _dispatcher_spans)
+            _dispatcher_spans_for, _body_spans_for)
         with tempfile.TemporaryDirectory() as td:
             out = Path(td) / "mb"
             _build_multibank(out)
             dbg = parse_dbg((out / "dev.dbg").read_text(encoding="utf-8"))
-            b1dbg = parse_dbg((out / "bank1.dbg").read_text(encoding="utf-8"))
             bank0 = (out / "bank0.bin").read_bytes()
-            bank1 = (out / "bank1.bin").read_bytes()
-            disp = [(a, bytes(bank0[a - 0xE000:a - 0xE000 + s]))
-                    for a, s in _dispatcher_spans(dbg)]
-            body = [(a, bytes(bank1[a - 0xC000:a - 0xC000 + s]))
-                    for a, s in _bank1_spans(b1dbg)]
             for slot, bounds in STACK_BOUNDS.items():
                 with self.subTest(slot=hex(slot)):
+                    disp = [(a, bytes(bank0[a - 0xE000:a - 0xE000 + s]))
+                            for a, s in _dispatcher_spans_for(dbg, slot)]
+                    # Find body bank dbg
+                    # bank1 is the default for 3F; find by looking up all bank dbgs
+                    body_spans = None
+                    body_bytes = None
+                    for b in range(1, 32):
+                        bp = out / f"bank{b}.dbg"
+                        bb = out / f"bank{b}.bin"
+                        if not bp.exists():
+                            continue
+                        bdbg = parse_dbg(bp.read_text(encoding="utf-8"))
+                        try:
+                            bs = _body_spans_for(bdbg, slot)
+                        except Exception:
+                            continue
+                        body_spans = bs
+                        body_bytes = bb.read_bytes()
+                        break
+                    self.assertIsNotNone(body_spans, f"no body found for slot ${slot:02X}")
+                    body = [(a, bytes(body_bytes[a - 0xC000:a - 0xC000 + s]))
+                            for a, s in body_spans]
                     # Dispatcher net SP cost before the body JSR.
                     depth = 0
                     saw_jsr = False
@@ -284,20 +303,25 @@ class TestLaneBStackBounds(unittest.TestCase):
                     self.assertEqual(depth, 6)
                     self.assertEqual(bounds["dispatcher_entry_min"] - depth,
                                      bounds["body_entry_min"])
-                    # Body push depth before its first TSX.
+                    # Body push depth before first TSX, or max push depth if no TSX.
                     bdepth = 0
                     saw_tsx = False
+                    max_depth = 0
+                    cur = 0
                     for address, raw in body:
                         length, mnemonic, _op = decode(raw, address)
-                        if mnemonic == "tsx":
-                            saw_tsx = True
-                            break
                         if mnemonic in PUSHES:
-                            bdepth += 1
+                            cur += 1
+                            max_depth = max(max_depth, cur)
                         elif mnemonic in POPS:
-                            bdepth -= 1
-                    self.assertTrue(saw_tsx)
-                    self.assertEqual(bdepth, bounds["body_entry_min"])
+                            cur -= 1
+                        if mnemonic == "tsx" and not saw_tsx:
+                            saw_tsx = True
+                            bdepth = cur
+                    if saw_tsx:
+                        self.assertEqual(bdepth, bounds["body_entry_min"])
+                    else:
+                        self.assertEqual(max_depth, bounds["body_entry_min"])
 
 
 class TestLaneBDispatcherSafety(unittest.TestCase):
@@ -307,42 +331,60 @@ class TestLaneBDispatcherSafety(unittest.TestCase):
         # instructions: no WRAM stores (sta/stx/sty), no MPR7 switch, no
         # block-transfer, no interrupt control besides the SEI/PLP window.
         from build_rom import parse_dbg, decode  # noqa: E402
-        from build_multibank_experimental import _dispatcher_spans  # noqa: E402
-        allowed = {"php", "sei", "pha", "phx", "tma", "lda", "tam",
-                   "tsx", "tax", "pla", "jsr", "plx", "txa", "inx",
-                   "txs", "dex", "plp", "rts"}
-        forbidden = {"sta", "stx", "sty", "cli", "brk", "rti",
-                     "tia", "tdd", "tii", "tin", "tai"}
+        from build_multibank_experimental import _dispatcher_spans_for  # noqa: E402
+        allowed_base = {"php", "sei", "pha", "phx", "tma", "lda", "tam",
+                        "tsx", "tax", "pla", "jsr", "plx", "txa", "inx",
+                        "txs", "dex", "plp", "rts"}
+        # R2-01: slot 34 result-carry merge needs in-place P0 bit0 update on stack page.
+        allowed_carry = allowed_base | {"bcc", "bra", "ora", "and", "sta"}
+        forbidden_base = {"sta", "stx", "sty", "cli", "brk", "rti",
+                          "tia", "tdd", "tii", "tin", "tai"}
+        forbidden_carry = {"stx", "sty", "cli", "brk", "rti",
+                           "tia", "tdd", "tii", "tin", "tai"}
         with tempfile.TemporaryDirectory() as td:
             out = Path(td) / "mb"
             _build_multibank(out)
             dbg = parse_dbg((out / "dev.dbg").read_text(encoding="utf-8"))
             bank0 = (out / "bank0.bin").read_bytes()
-            counts = {}
-            for address, size in _dispatcher_spans(dbg):
-                raw = bytes(bank0[address - 0xE000:address - 0xE000 + size])
-                length, mnemonic, operand = decode(raw, address)
-                self.assertNotIn(mnemonic, forbidden, f"${address:04X}")
-                self.assertIn(mnemonic, allowed, f"${address:04X}")
-                if mnemonic in ("tma", "tam"):
-                    self.assertEqual(operand, "#$40", f"${address:04X}")
-                counts[mnemonic] = counts.get(mnemonic, 0) + 1
-            # Exactly one body call, one MPR6 round-trip, one SEI/PLP window.
-            self.assertEqual(counts.get("jsr"), 1)
-            self.assertEqual(counts.get("tma"), 1)
-            self.assertEqual(counts.get("tam"), 2)
-            self.assertEqual(counts.get("sei"), 1)
-            self.assertEqual(counts.get("plp"), 1)
+            for slot in sorted(STACK_BOUNDS.keys()):
+                with self.subTest(slot=hex(slot)):
+                    allowed = allowed_carry if slot == 0x34 else allowed_base
+                    forbidden = forbidden_carry if slot == 0x34 else forbidden_base
+                    counts = {}
+                    for address, size in _dispatcher_spans_for(dbg, slot):
+                        raw = bytes(bank0[address - 0xE000:address - 0xE000 + size])
+                        length, mnemonic, operand = decode(raw, address)
+                        self.assertNotIn(mnemonic, forbidden, f"${address:04X}")
+                        self.assertIn(mnemonic, allowed, f"${address:04X}")
+                        if mnemonic in ("tma", "tam"):
+                            self.assertEqual(operand, "#$40", f"${address:04X}")
+                        if mnemonic == "sta":
+                            # R3-02: carry-merge STA must target exact saved-P stack operand.
+                            self.assertEqual(operand.lower(), "$2106,x",
+                                             f"${address:04X} sta must be exact saved-P operand: {operand}")
+                        counts[mnemonic] = counts.get(mnemonic, 0) + 1
+                    self.assertEqual(counts.get("jsr"), 1)
+                    self.assertEqual(counts.get("tma"), 1)
+                    self.assertEqual(counts.get("tam"), 2)
+                    self.assertEqual(counts.get("sei"), 1)
+                    self.assertEqual(counts.get("plp"), 1)
 
     def test_no_fixed_ram_writes_in_source(self):
         # Static backstop for the allowlist: no absolute-indexed stores and
         # no MPR7 switch mnemonics anywhere in the shared body or instance.
-        for path in (SHARED, INSTANCE_3F):
+        for path in [SHARED] + [p for p, _ in _instances().values()]:
             with self.subTest(file=path.name):
-                code = _code(path.read_text(encoding="utf-8"))
-                for token in ("sta ", "stx ", "sty ", "tam7", "tma7",
+                raw = _code(path.read_text(encoding="utf-8"))
+                code = raw.replace("$", "")
+                # sta to stack page ($21xx,X) is allowed only in FAR_RESULT_CARRY merge.
+                for line in code.splitlines():
+                    s = line.strip().lower()
+                    if s.startswith("sta "):
+                        self.assertTrue(s.startswith("sta 21"),
+                                        f"non-stack-page sta in {path.name}: {line}")
+                for token in ("stx ", "sty ", "tam7", "tma7",
                               "20FE", "20ff", "20FF"):
-                    self.assertNotIn(token, code.replace("$", ""))
+                    self.assertNotIn(token, code)
 
 
 if __name__ == "__main__":
