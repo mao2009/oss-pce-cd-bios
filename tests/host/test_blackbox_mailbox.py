@@ -80,8 +80,10 @@ class BlackboxMailboxValidationTests(unittest.TestCase):
             validate_structure(bytes(b))
 
     def test_bad_checksum_rejected(self):
-        b = bytearray(_fixed_record()); b[0x20] ^= 1
-        with self.assertRaises(MailboxError):
+        b = bytearray(_fixed_record())
+        # Corrupt result field (checksum-covered, canaries untouched); keep checksum stale.
+        b[0x24] ^= 0x01
+        with self.assertRaisesRegex(MailboxError, "checksum mismatch"):
             validate_structure(bytes(b))
 
     def test_canary_mismatch_rejected(self):
