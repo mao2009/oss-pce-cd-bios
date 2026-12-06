@@ -694,6 +694,23 @@ launch:
     ; the CR-family gate. Production adoption requires Owner judgment.
     lda #$00
     sta $2503
+.else
+.ifdef IPL_CRSHADOW_RESEED
+    ; DEV-ONLY / EXPERIMENTAL (Issue #844 follow-up): re-seed VDC CR shadow
+    ; after sector reads complete. The 2048-byte staging buffer (BUF
+    ; $2200-$29FF) overlaps $2502-$2504, so every sector read overwrites the
+    ; shadow; reseed here (post-read, pre-jump). $2502=0 matches VDC CR-low
+    ; reset default (pinned Geargrafx HuC6270::Reset clears all registers;
+    ; CR remains 0). $2503=$A5 is the family marker (seeded marker only;
+    ; does not itself prove sync if VDC CR was later changed outside the
+    ; family). Loader does not touch VDC CR, so reset-default shadow is
+    ; consistent at this point. $2504 left untouched (reserved CR-high).
+    ; DEV-only; no genuine BIOS ABI claim. Mutually exclusive with
+    ; IPL_C4_MARKER_INVALIDATE by this ifdef structure.
+    stz $2502
+    lda #$A5
+    sta $2503
+.endif
 .endif
     ldx #$FF
     txs
