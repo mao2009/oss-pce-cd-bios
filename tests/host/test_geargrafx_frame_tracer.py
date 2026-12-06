@@ -347,7 +347,7 @@ class FrameTracerProtocolTests(unittest.TestCase):
 class PrivateTempRootTests(unittest.TestCase):
     def test_missing_root_is_created_private_and_reused(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "opencode"
+            root = Path(tmp) / "private-root"
             with mock.patch.object(tracer, "PRIVATE_TEMP_ROOT", root):
                 self.assertEqual(tracer.ensure_private_root(), root)
                 status = os.lstat(root)
@@ -359,7 +359,7 @@ class PrivateTempRootTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "target"
             target.mkdir(mode=0o700)
-            root = Path(tmp) / "opencode"
+            root = Path(tmp) / "private-root"
             root.symlink_to(target, target_is_directory=True)
             with mock.patch.object(tracer, "PRIVATE_TEMP_ROOT", root):
                 with self.assertRaises(RuntimeError):
@@ -367,7 +367,7 @@ class PrivateTempRootTests(unittest.TestCase):
 
     def test_group_or_other_accessible_root_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "opencode"
+            root = Path(tmp) / "private-root"
             root.mkdir(mode=0o700)
             os.chmod(root, 0o755)
             with mock.patch.object(tracer, "PRIVATE_TEMP_ROOT", root):
@@ -376,7 +376,7 @@ class PrivateTempRootTests(unittest.TestCase):
 
     def test_regular_file_at_root_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "opencode"
+            root = Path(tmp) / "private-root"
             root.write_text("not a directory", encoding="utf-8")
             with mock.patch.object(tracer, "PRIVATE_TEMP_ROOT", root):
                 with self.assertRaises(RuntimeError):
@@ -384,7 +384,7 @@ class PrivateTempRootTests(unittest.TestCase):
 
     def test_job_is_created_without_a_preexisting_root_and_cleanup_is_identity_checked(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "opencode"
+            root = Path(tmp) / "private-root"
             parent = root / "frame-tracer-jobs"
             with mock.patch.object(tracer, "PRIVATE_TEMP_ROOT", root), \
                     mock.patch.object(tracer, "JOB_PARENT", parent):
