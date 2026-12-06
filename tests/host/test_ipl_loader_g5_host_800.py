@@ -148,7 +148,7 @@ class BootPathDifferentialTest(unittest.TestCase):
         self.assertNotRegex(loader, r"\bstz\s+\$2504\b")
         lines = loader.splitlines()
         stack = []  # [(name, kind, in_else)]
-        shadow_stores = []  # (idx, addr, in_c4_active, in_reseed_active)
+        shadow_stores = []  # (idx, addr, in_c4_active, in_c4_else, in_reseed_active, stack_snapshot)
         for i, l in enumerate(lines):
             st = l.strip()
             if st.startswith(".ifdef ") or st.startswith(".ifndef "):
@@ -172,26 +172,39 @@ class BootPathDifferentialTest(unittest.TestCase):
             if m:
                 in_c4_active = any(n == "IPL_C4_MARKER_INVALIDATE" and k == "ifdef" and not ie
                                    for n, k, ie in stack)
+                in_c4_else = any(n == "IPL_C4_MARKER_INVALIDATE" and k == "ifdef" and ie
+                                 for n, k, ie in stack)
                 in_reseed_active = any(n == "IPL_CRSHADOW_RESEED" and k == "ifdef" and not ie
                                        for n, k, ie in stack)
-                shadow_stores.append((i, m.group(2), in_c4_active, in_reseed_active))
+                shadow_stores.append((i, m.group(2), in_c4_active, in_c4_else, in_reseed_active, list(stack)))
         self.assertEqual(stack, [], f"unbalanced conditional stack: {stack}")
         # Exactly 3 stores total: C4 sta $2503, reseed stz $2502, reseed sta $2503.
         self.assertEqual(len(shadow_stores), 3, shadow_stores)
-        by_addr = [(a, c4, rs) for _, a, c4, rs in shadow_stores]
-        self.assertIn(("2503", True, False), by_addr)   # C4 invalidate
-        self.assertIn(("2502", False, True), by_addr)   # reseed shadow-lo
-        self.assertIn(("2503", False, True), by_addr)   # reseed marker
+        by_addr = [(a, c4, c4e, rs) for _, a, c4, c4e, rs, _stk in shadow_stores]
+        self.assertIn(("2503", True, False, False), by_addr)   # C4 invalidate
+        self.assertIn(("2502", False, True, True), by_addr)    # reseed shadow-lo (inside C4 else)
+        self.assertIn(("2503", False, True, True), by_addr)    # reseed marker (inside C4 else)
         # No $2504 stores.
-        self.assertFalse(any(a == "2504" for a, _, _ in by_addr))
+        self.assertFalse(any(a == "2504" for a, _, _, _ in by_addr))
         launch_i = next(i for i, l in enumerate(lines) if l.strip() == "launch:")
         jmp_i = next(i for i, l in enumerate(lines) if "jmp (R_ENTRY)" in l)
-        for idx, addr, c4, rs in shadow_stores:
+        for idx, addr, c4, c4e, rs, stk in shadow_stores:
             self.assertGreater(idx, launch_i)
             self.assertLess(idx, jmp_i)
             self.assertTrue(c4 or rs, f"shadow store outside allowed blocks: {lines[idx]}")
+            # R21-C02: reseed must be nested inside C4's else branch (not sibling ifdef).
+            if rs:
+                self.assertTrue(c4e, f"reseed store not nested inside C4 else branch: {lines[idx]}")
+                self.assertFalse(c4, f"reseed store must not be in active C4 ifdef: {lines[idx]}")
+            if c4:
+                self.assertFalse(c4e, f"C4 store unexpectedly in C4 else branch: {lines[idx]}")
+        # R21-C02: both reseed stores must share the same conditional context.
+        rs_stores = [(idx, stk) for idx, _a, c4, c4e, rs, stk in shadow_stores if rs]
+        self.assertEqual(len(rs_stores), 2)
+        self.assertEqual(rs_stores[0][1], rs_stores[1][1],
+                         "reseed stores must be in the same conditional context")
         # C4 store: preceded by lda #$00, no A5 nearby.
-        c4_idx = [i for i, a, c4, rs in shadow_stores if a == "2503" and c4][0]
+        c4_idx = [i for i, a, c4, c4e, rs, stk in shadow_stores if a == "2503" and c4][0]
         prev = c4_idx - 1
         while prev >= 0 and (lines[prev].strip() == "" or lines[prev].strip().startswith(";")):
             prev -= 1
@@ -199,8 +212,8 @@ class BootPathDifferentialTest(unittest.TestCase):
         window = "\n".join(lines[max(0, c4_idx - 4):c4_idx + 1]).lower()
         self.assertNotIn("lda #$a5", window)
         # Reseed stores: stz $2502 then lda #$A5 then sta $2503.
-        rs_2502 = [i for i, a, c4, rs in shadow_stores if a == "2502" and rs][0]
-        rs_2503 = [i for i, a, c4, rs in shadow_stores if a == "2503" and rs][0]
+        rs_2502 = [i for i, a, c4, c4e, rs, stk in shadow_stores if a == "2502" and rs][0]
+        rs_2503 = [i for i, a, c4, c4e, rs, stk in shadow_stores if a == "2503" and rs][0]
         self.assertLess(rs_2502, rs_2503)
         self.assertEqual(lines[rs_2502].strip().lower(), "stz $2502")
         prev = rs_2503 - 1
@@ -215,20 +228,21 @@ class BootPathDifferentialTest(unittest.TestCase):
                     j += 1
                 if j < len(lines) and re.search(r"\bsta\s+\$2503\b", lines[j], re.I):
                     # must be the reseed store
-                    self.assertTrue(any(k == j and a == "2503" and rs for k,a,c4,rs in shadow_stores),
+                    self.assertTrue(any(k == j and a == "2503" and rs for k, a, c4, c4e, rs, stk in shadow_stores),
                                     f"$A5 seed to $2503 outside reseed block at {i+1}")
         # $2400 appears in loader only as zero-page temps, not proto state.
         self.assertNotIn("ST_LAST", loader)
 
     @staticmethod
     def _loader_shadow_store_violations(loader_text):
-        """R5-01/R20-C05: polarity-aware shadow-store guard.
+        """R5-01/R20-C05/R21-C02: polarity-aware shadow-store guard.
 
         Allows only two explicit opt-in shapes in launch, before jmp(R_ENTRY):
           - C4 invalidate (IPL_C4_MARKER_INVALIDATE, active ifdef, not else):
               lda #$00 ; sta $2503   (marker only)
           - CR shadow reseed (IPL_CRSHADOW_RESEED, active ifdef, not else;
-            nested in else of C4 so mutually exclusive by structure):
+            nested inside the else branch of IPL_C4_MARKER_INVALIDATE so the
+            two options are mutually exclusive by structure):
               stz $2502 ; lda #$A5 ; sta $2503
         No $2504 store. No other $2502/$2503 store. No other A5->sta $2503.
         """
@@ -239,7 +253,7 @@ class BootPathDifferentialTest(unittest.TestCase):
             if re.search(r"\b(sta|stz)\s+\$2504\b", l, re.I):
                 violations.append(f"$2504 store at {i+1}: {l.strip()}")
         stack = []  # [(name, kind, in_else)]
-        stores = []  # (idx, addr, op, in_c4, in_reseed)
+        stores = []  # (idx, addr, op, in_c4, in_c4_else, in_reseed, stack_snapshot)
         for i, l in enumerate(lines):
             st = l.strip()
             if st.startswith(".ifdef ") or st.startswith(".ifndef "):
@@ -268,16 +282,18 @@ class BootPathDifferentialTest(unittest.TestCase):
             if m:
                 in_c4 = any(n == "IPL_C4_MARKER_INVALIDATE" and k == "ifdef" and not ie
                             for n, k, ie in stack)
+                in_c4_else = any(n == "IPL_C4_MARKER_INVALIDATE" and k == "ifdef" and ie
+                                 for n, k, ie in stack)
                 in_rs = any(n == "IPL_CRSHADOW_RESEED" and k == "ifdef" and not ie
                             for n, k, ie in stack)
-                stores.append((i, m.group(2).lower(), m.group(1).lower(), in_c4, in_rs))
+                stores.append((i, m.group(2).lower(), m.group(1).lower(), in_c4, in_c4_else, in_rs, list(stack)))
         if stack:
             violations.append(f"unbalanced conditional stack at EOF: {stack}")
         # Exactly 3 stores: C4 sta $2503, reseed stz $2502, reseed sta $2503.
         if len(stores) != 3:
             violations.append(f"expected exactly 3 shadow stores (1 C4 + 2 reseed), got {len(stores)}")
             return violations
-        by = [(a, op, c4, rs) for _, a, op, c4, rs in stores]
+        by = [(a, op, c4, rs) for _, a, op, c4, _c4e, rs, _stk in stores]
         if ("2503", "sta", True, False) not in by:
             violations.append("missing C4 invalidate store (sta $2503 in active IPL_C4_MARKER_INVALIDATE)")
         if ("2502", "stz", False, True) not in by:
@@ -286,15 +302,31 @@ class BootPathDifferentialTest(unittest.TestCase):
             violations.append("missing reseed marker store (sta $2503 in active IPL_CRSHADOW_RESEED)")
         launch_i = next((i for i, l in enumerate(lines) if l.strip() == "launch:"), -1)
         jmp_i = next((i for i, l in enumerate(lines) if "jmp (R_ENTRY)" in l), -1)
-        for idx, a, op, c4, rs in stores:
+        for idx, a, op, c4, c4e, rs, _stk in stores:
             if not (launch_i < idx < jmp_i):
                 violations.append(f"shadow store not in launch..jmp(R_ENTRY): line {idx+1}")
             if not (c4 or rs):
                 violations.append(f"shadow store outside allowed blocks: line {idx+1}")
             if c4 and rs:
                 violations.append(f"shadow store in both C4 and reseed blocks: line {idx+1}")
+            # R21-C02: reseed must be nested inside C4's else branch, not a
+            # sibling/independent ifdef. Require the C4 ifdef frame to be on
+            # the stack in else mode at the point of the reseed store.
+            if rs and not c4e:
+                violations.append(
+                    f"reseed store not nested inside C4 else branch (independent/sibling conditional?): line {idx+1}")
+            if c4 and c4e:
+                violations.append(f"C4 store unexpectedly in C4 else branch: line {idx+1}")
+        # R21-C02: both reseed stores must share the same conditional context
+        # (same stack snapshot) so they cannot be split across different blocks.
+        rs_stores = [(idx, a, op, stk) for idx, a, op, c4, c4e, rs, stk in stores if rs]
+        if len(rs_stores) == 2:
+            if rs_stores[0][3] != rs_stores[1][3]:
+                violations.append(
+                    f"reseed stores in different conditional contexts: "
+                    f"{rs_stores[0][3]!r} vs {rs_stores[1][3]!r}")
         # C4 store shape.
-        c4 = [(i, a, op) for i, a, op, c4f, rs in stores if c4f]
+        c4 = [(i, a, op) for i, a, op, c4f, _c4e, rs, _stk in stores if c4f]
         if len(c4) == 1 and c4[0][1] == "2503":
             idx = c4[0][0]
             prev = idx - 1
@@ -307,7 +339,7 @@ class BootPathDifferentialTest(unittest.TestCase):
             if "lda #$a5" in window:
                 violations.append("A5 seed near C4 marker store")
         # Reseed shape.
-        rs = [(i, a, op) for i, a, op, c4f, rsf in stores if rsf]
+        rs = [(i, a, op) for i, a, op, c4f, _c4e, rsf, _stk in stores if rsf]
         rs_2502 = [i for i, a, op in rs if a == "2502"]
         rs_2503 = [i for i, a, op in rs if a == "2503"]
         if len(rs_2502) == 1 and len(rs_2503) == 1:
@@ -323,7 +355,7 @@ class BootPathDifferentialTest(unittest.TestCase):
                 prev_text = lines[prev].strip() if prev >= 0 else "<BOF>"
                 violations.append(f"reseed sta $2503 not immediately preceded by lda #$a5: {prev_text}")
         # No other A5->sta $2503 pair outside allowed reseed store.
-        allowed_2503 = {i for i, a, op, c4f, rsf in stores if a == "2503" and rsf}
+        allowed_2503 = {i for i, a, op, c4f, _c4e, rsf, _stk in stores if a == "2503" and rsf}
         for i, l in enumerate(lines):
             if re.search(r"\blda\s+#\$A5\b", l, re.I):
                 j = i + 1
@@ -332,13 +364,10 @@ class BootPathDifferentialTest(unittest.TestCase):
                 if j < len(lines) and re.search(r"\bsta\s+\$2503\b", lines[j], re.I):
                     if j not in allowed_2503:
                         violations.append(f"$A5 seed to $2503 outside reseed block at {i+1}")
-        # Reseed must be in C4 else branch (mutual exclusion by structure).
-        rs_indices = [i for i, a, op, c4f, rsf in stores if rsf]
-        if rs_indices:
-            # reseed stores must not be in active C4 ifdef
-            for i, a, op, c4f, rsf in stores:
-                if rsf and c4f:
-                    violations.append("reseed store must not be inside active C4 ifdef")
+        # Reseed must not be in active C4 ifdef (mutual exclusion).
+        for idx, a, op, c4f, _c4e, rsf, _stk in stores:
+            if rsf and c4f:
+                violations.append("reseed store must not be inside active C4 ifdef")
         return violations
 
     def test_loader_c4_shadow_store_guard_rejects_anomalies(self):
@@ -367,6 +396,31 @@ class BootPathDifferentialTest(unittest.TestCase):
         mutate("    sta $2503\n.endif\n.endif", "    sta $2503\n.endif\n.endif\n    lda #$00\n    sta $2503",
                "store outside C4/reseed conditionals")
         mutate("stz $2502", "stz $2502\n    stz $2502", "extra $2502 store")
+        # R21-C02: C4 and reseed must not be independent sibling ifdefs.
+        # Counterexample: replace C4's .else with .endif and drop the trailing
+        # .endif so the structure is well-formed but both blocks execute when
+        # both defines are set (C4 invalidate then reseed re-seeds $A5).
+        sibling = loader.replace(
+            "    sta $2503\n.else\n.ifdef IPL_CRSHADOW_RESEED",
+            "    sta $2503\n.endif\n\n.ifdef IPL_CRSHADOW_RESEED",
+            1)
+        self.assertNotEqual(sibling, loader, "sibling mutation anchor missing")
+        sibling = sibling.replace("    sta $2503\n.endif\n.endif", "    sta $2503\n.endif", 1)
+        # well-formed (balanced) but semantically wrong: both blocks execute.
+        v = self._loader_shadow_store_violations(sibling)
+        self.assertTrue(v, "guard must reject: R21-C02 C4/reseed independent sibling ifdefs")
+        # R21-C02: reseed nested inside C4 active branch (not else) must be rejected.
+        inside_c4 = loader.replace(
+            "    sta $2503\n.else\n.ifdef IPL_CRSHADOW_RESEED",
+            "    sta $2503\n.ifdef IPL_CRSHADOW_RESEED",
+            1)
+        self.assertNotEqual(inside_c4, loader, "C4-active mutation anchor missing")
+        inside_c4 = inside_c4.replace(
+            "    sta $2503\n.endif\n.endif",
+            "    sta $2503\n.endif\n.else\n.endif",
+            1)
+        v = self._loader_shadow_store_violations(inside_c4)
+        self.assertTrue(v, "guard must reject: reseed inside C4 active branch")
 
     def test_4a_stays_stub_in_public_loader(self):
         # $4A (KEY_BIOS/EX_MEMOPEN) has no override; its table entry must stay
