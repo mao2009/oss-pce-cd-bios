@@ -1,7 +1,7 @@
 # Review-finding taxonomy → reusable regression kinds (Issue #865, Task D Round 1)
 
 > **Round scope: survey + root-cause classification + design ONLY. No implementation.**
-> Authority: this worktree only (`/tmp/pce-staging-d-generalize`,
+> Authority: isolated local worktree only (path omitted,
 > branch `agent/test-generalize-regression-20261128`, base HEAD `83cf842c`).
 > PR branches `#856` / `#857` / `#858` were **read-only** (gh API + local
 > fetched refs, `--stat` only); nothing was pushed there, merged, closed, or

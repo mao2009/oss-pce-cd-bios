@@ -26,6 +26,39 @@ See [provenance and reuse policy](docs/provenance.md) and [initial candidate inv
 - Never claim a software ROM is working solely because a CI docs check passes.
 - Keep proprietary paths, copyrighted sectors, private firmware, saves and local user data out of submitted logs.
 
+## Public information hygiene
+
+Follow [AGENTS.md](AGENTS.md#public-information-hygiene). Public GitHub posts (Issues, PRs, reviews, comments, commit messages, CI logs, generated docs) must contain only technical information needed for OSS development.
+
+- Do not post personal absolute paths, host names, internal network details, AI model/service/plan names, rate-limit/quota events, internal execution/session IDs, agent parallelism counts, or local worktree-management details.
+- Keep owner-internal operational reporting separate from GitHub technical reporting. Do not copy internal reports into GitHub.
+- Before posting, check for secrets, personal data, and internal operational information.
+- When an environment constraint blocks verification, record the technical constraint (what was not run and why) without exposing internal circumstances.
+- Do not hide failures, unverified items, or residual risk while sanitizing text. Preserve commit SHAs, CI results, reproduction conditions, review findings, and technical conclusions.
+- Do not relax safety criteria, ABI verification criteria, ALLOW/DENY gates, or release gates when sanitizing public information.
+
+### GitHub technical report (public)
+
+Use only fields needed for the specific post. Keep it concise and understandable to third parties.
+
+- Summary
+- Scope
+- Implementation
+- Acceptance criteria
+- Tests and verification
+- Review findings
+- Merge blockers
+- Follow-up issues
+- Known limitations
+- Relevant commit SHA
+- Final status
+
+Do not include internal round identifiers, supervisor management details, or AI operational details.
+
+### Owner-internal report (non-public)
+
+Owner-internal reports may include operational details needed by the owner (execution host/load, parallelism, model/service limits, internal session/worktree management, operational blockers). Keep these reports out of GitHub.
+
 ## Optional private ROM/CD inputs for local diagnostics
 
 Contributors may place their own lawfully obtained **local reference** inputs in the repository-root `./rom/` directory:

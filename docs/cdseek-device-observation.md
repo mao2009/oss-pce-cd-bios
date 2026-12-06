@@ -22,16 +22,15 @@ System Card API の意味とは別物である。
 
 ## 実行不能の原因（過去の再試行記録、2026-10-19、BLOCKED）
 
-1. **WSL 経由の実行が拒否された。** この worktree 専用エージェントから `wsl.exe` を呼ぶコマンドは実行ガードで拒否された
-   （worktree 外の git 操作の可能性を理由とする）。固定版コアと cc65 のセットアップは WSL 側 (ユーザーのホーム配下) の手順
-   (`tools/setup.py geargrafx`, `tools/setup.py cc65`) が前提であり、このエージェントから起動できなかった。
+1. **WSL/Linux 実行環境を利用できなかった。** 固定版コアと cc65 のセットアップは Linux/WSL 側の手順
+   (`tools/setup.py geargrafx`, `tools/setup.py cc65`) が前提であり、当時の作業環境では実行できなかった。
 2. **Windows ホストに ROM ビルド用ツールがない。** `make` / `ca65` / `ld65` が PATH に無く、`tools/setup.py` は `fcntl` を
    使うため Windows では動かない（既存メモリの記録と一致）。自作 ROM (`make dev-cdda`) をビルドできない。
 3. **固定版コアのバイナリが無い。** `<repo>/rom/Geargrafx/Geargrafx.exe` は存在するが、版と SHA が固定版と照合できず、
    リリース版の GUI バイナリであるため、証拠としては使わない（`tools/dependencies.json` の固定版ではない）。
 
-探索したパス（名称のみ）: worktree 直下（`Makefile`, `tools/`, `tests/`, `docs/` を確認）、リポジトリ外の既定 tools ディレクトリ
-（存在せず）、`<repo>/rom/`（`Geargrafx/`, 市販ゲームのフォルダ, 非公開の参照画像は対象外。中身は読んでいない）、PATH 上の
+探索したパス（名称のみ）: リポジトリ直下（`Makefile`, `tools/`, `tests/`, `docs/` を確認）、リポジトリ外の既定 tools ディレクトリ
+（存在せず）、`<repo>/rom/`（`Geargrafx/` と非公開の私的入力が存在し得るが、対象外。中身は読んでいない）、PATH 上の
 `make` / `ca65` / `ld65`（無し）、`python`（3.14 あり、`gcc` は WinLibs の mingw のみ）。
 
 ## 再試行記録 (2026-10-19)
@@ -39,20 +38,17 @@ System Card API の意味とは別物である。
 この節は時点 `50d3e4c` の再試行記録（結果は NOT_RUN）である。下記「実測記録」の提示結果（対象 `655244f`）とは、時点と対象が異なる。
 
 - 対象: 前回の再試行時点の PR #220 ヘッドは `50d3e4c`（履歴として残す。以後の文書コミットで PR ヘッドは進むため、
-  現在の対象 SHA は下記の手順で実行開始時に取得して固定する）。`feat/215-cdseek-device-observation` は別 worktree（locked）で
-  チェックアウト中のため、本 worktree は detached HEAD で同一コミットを使用し、`HEAD:feat/215-cdseek-device-observation` へ
-  fast-forward で push した（PR #220 の Draft は維持）。
-- WSL: `wsl.exe` の呼出しは再度、実行ガードで拒否された（「worktree 隔離エージェントの plain command で wsl を実行するため、
-  git 操作の可否を示せない」）。ガードは迂回していない。WSL のディストリ一覧・固定版の有無は未確認（NOT_RUN）。
+  現在の対象 SHA は下記の手順で実行開始時に取得して固定する）。同一コミットを対象として再試行したが、PR #220 の Draft 状態は維持した。
+- WSL/Linux: 当時の作業環境では実行できなかったため未確認（NOT_RUN）。
 - Windows 側: `make` / `ca65` / `ld65` は PATH に無し（従来どおり）。`<repo>/rom/Geargrafx/Geargrafx.exe` は
   5,742,080 バイト、SHA-256 `742B2D8D21060368134324E1CE6C32A9751E7A9776549ED78448ECA93E6E8563`、更新日時 2026-10-16。
   固定版 (`b49ae82`) のビルド証跡がなく、`tools/dependencies.json` の SHA とも照合できないため、**証拠として使わない**。
 - 既存 CD-DA 統合テスト (`make dev-cdda-integration`): 固定版コアで実行できないため **NOT_RUN**（0 件 PASS / 0 件 FAIL）。
 - 正例・負例・timeout・IRQ の実測: **なし**（すべて NOT_RUN / NOT_TESTED のまま）。
 
-### ユーザーが実行する手順（`!` 経由、エージェントは実行しない）
+### ユーザーがローカルで実行する手順（手動実行）
 
-WSL のホーム配下に clean clone を作り、固定版を取得して既存 CD-DA 診断を実行する。対象は PR #220 の HEAD。
+WSL/Linux の作業領域に clean clone を作り、固定版を取得して既存 CD-DA 診断を実行する。対象は PR #220 の HEAD。
 文書内に SHA を直書きしない（文書更新のたびに古くなるため）。代わりに、実行開始時に `git ls-remote` で
 `feat/215-cdseek-device-observation` の先頭 SHA を取得し、`TARGET_SHA` として固定する（PR の `headRefOid` と同じ値）。
 実行中に PR ヘッドが進んでも、証拠として使うのは開始時に固定した `TARGET_SHA` のみとする。
@@ -60,7 +56,7 @@ WSL のホーム配下に clean clone を作り、固定版を取得して既存
 共通の方針:
 
 - `GIT_DIR` / `GIT_WORK_TREE` は**設定しないこと**（既存の作業ツリーを参照すると検証にならない）。手順は、これらが設定されていれば停止する。
-- 作業ディレクトリは `mktemp -d` で毎回新規作成する。既存のディレクトリ・ファイル（ほかの作業ツリー、ツールキャッシュ、ログ）は削除・上書きしない。
+- 作業ディレクトリは `mktemp -d` で毎回新規作成する。既存のディレクトリ・ファイル（他の作業ディレクトリ、ツールキャッシュ、ログ）は削除・上書きしない。
 - ログは `$HOME/cdseek215-logs/` に `mktemp` で一意なファイル名として保存する（既存ログは上書きしない）。リポジトリ外。
 - `TOOLS_DIR` はリポジトリ外の `$HOME` 配下に固定する（既定の `/tmp` は使わない）。
 - SHA の取得手段: `git ls-remote`（`git` があれば WSL でも Git Bash でも可）を正とする。WSL に `gh` がある場合のみ、

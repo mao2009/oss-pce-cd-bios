@@ -18,8 +18,8 @@ Geargrafx観測は実機動作の証明ではない。
 - 構築条件: `debug`、PUBLIC loader形式、商用SELは既存opt-in経路のstat-only導出＋使用前後media unchanged検証
 - 実行予算: 既定20,000,000 steps。cold/warm両実行
 - CUE選択: 既存安全index機構（複数CUE時はindex必須）。媒体-index対応はローカル限定管理
-- 並列条件: 3 worktree（同一SHAのdetached）＋独立build出力＋独立private log。実際の最大並列度3
-- 計測時間: 約7分（ベースライン取得時の壁時間。ツールチェーン構築を含む。商用3件の並列実測のみでは約2分）。§9の実処理観測は別途並列実施し、時刻詳細はprivate logに限定する
+- 並列条件: 同一SHAの独立した作業ディレクトリ＋独立build出力＋独立private log（同一入力の衝突を避けるため分離）
+- 計測時間: 約7分（ベースライン取得時の壁時間。ツールチェーン構築を含む）。§9の実処理観測は別途実施し、時刻詳細はprivate logに限定する
 - 合成検証: host G5モデル試験103/103 PASS、合成real-core A/B/C差分PASS（A=1/`$02`、B=2/`$33`、C=3/`$03`）
 
 ## 3. 到達ベースライン（取得済み・不変節）
@@ -60,7 +60,7 @@ slot番号・呼出し順・verdict・停止分類のみが公開可能な構造
 
 ### 4.4 証拠の厳密化
 
-- OBSERVED: API呼出し順（slot・JSR/JMP・stub halt）、cold/warm一致、ROM 256KiB、host・合成試験合否、CUE検証OK、並列度・時刻
+- OBSERVED: API呼出し順（slot・JSR/JMP・stub halt）、cold/warm一致、ROM 256KiB、host・合成試験合否、CUE検証OK
 - INFERRED: IPLJMP到達（API呼出しの存在からの推論。loader転送自体の独立tracer証拠は公開出力になし）、`$1E`復帰（fakeなしvariantで2呼出し目が観測されたことからの推論。復帰命令実行の直接tracerは公開出力になし）
 - UNKNOWN: レジスタ・SP・MPR・IRQ・VDC内部状態（サニタイズ済み要約に含まれない）、タイトル因果、世代差の有無、per-API necessity
 - 予算超過を無限ループと断定しない。API入口到達をAPI正常動作とみなさない
@@ -85,7 +85,7 @@ slot番号・呼出し順・verdict・停止分類のみが公開可能な構造
 - `./rom/`読取り専用・stat-only SEL・使用前後unchanged検証。CUE/BINの変更・複製・登録なし
 - 商用内容・ハッシュ・生ログ・命令列・ダンプ・作品名・絶対パスを公開物に含めない
 - 参照BIOS実行なし。診断専用B/C variantではfake RTSを使用したことを明示し（結果はSIMULATED／SIMULATED_NEXT_APIとして扱う）、通常PUBLIC baselineおよび2base実処理経路では仮RTS・偽成功・無条件スキップによる突破を行っていない。診断による進展を実装完了・真正ABI・互換性向上の証拠としない。安全ゲート緩和なし
-- 作業worktreeは無変更（`git status` clean）。他セッションのworktree・PRに干渉なし
+- 記録作成時の作業ディレクトリに意図しない変更はない（`git status` clean）。他の作業・PRに干渉なし
 
 ## 8. 未解決事項・次の対応方針
 
@@ -98,8 +98,8 @@ slot番号・呼出し順・verdict・停止分類のみが公開可能な構造
 
 - 目的：baselineのstub停止が実処理で解消するかを確認する。診断fake RTS（§4.1）とは別物である
 - 選択：`tools/build_ipl_loader_g5_2base.py`既定組合せ（PUBLIC／`$02` 2-base／`$03` commercial FIRST／`$33` EX_DSPOFF、`$4A` stub）。2026-11-18の商用再観測と同一手順・同規律。ExpG fullは商用観測が独立文書でBLOCKEDのため対象外。`$4A/$25/$24/$36` opt-inは商用媒体への適用条件・組合せが未確認のため不使用（合成検証の不存在を意味しない。既定組合せ自体は§9合成ゲートで検証済み）
-- 合成ゲート：`tests.integration.test_g5_2base` 27 tests OK（3 worktreeで各々PASS）を確認してから商用観測へ進んだ
-- 商用手順：媒体ごとに商用SELをstat-only導出→2base既定ROM構築（256KiB、manifest redacted）→直接観測プローブで商用実行。3媒体を同時起動（実際の最大並列度3）。予算・cold/warmは§2と同一
+- 合成ゲート：`tests.integration.test_g5_2base` 27 tests OK（独立した作業ディレクトリで確認）を確認してから商用観測へ進んだ
+- 商用手順：媒体ごとに商用SELをstat-only導出→2base既定ROM構築（256KiB、manifest redacted）→直接観測プローブで商用実行。各媒体は独立した作業ディレクトリで実行した。予算・cold/warmは§2と同一
 - 結果（サニタイズ済み構造のみ。caller PC・レジスタ・step・SP値は公開しない）：
 
 | 媒体 | 2base到達順序（cold/warm一致） | 復帰の内訳 | 残存ブロッカー | verdict |

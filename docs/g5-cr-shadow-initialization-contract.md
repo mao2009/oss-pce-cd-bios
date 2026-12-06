@@ -422,12 +422,12 @@ every item below is grounded (otherwise it stays research):
   WRAM/VRAM/SATB/framebuffer acquisition.
 - Host (actual execution on THIS worktree): `git diff --check` clean +
   `make check` EXIT 0 (doc-only; no code/ROM/ledger change). `make test` NOT
-  re-run on this worktree (no code change to regress; the earlier "clean"
+  re-run in an isolated local checkout (no code change to regress; the earlier "clean"
   claim is corrected — E5). Regression cover: P0 #841 host 13 GREEN on
   `145b182e` (same merged base `c30146e1`); prior `$2C` host suites GREEN on
-  their HEADs. Old-HEAD successes are cited per-HEAD, never as this worktree's
+  their HEADs. Old-HEAD successes are cited per-HEAD, never as this checkout's
   runs.
-- Real-core: no new runs on this worktree (docs-only; E5 — no new probe/new
+- Real-core: no new runs in this checkout (docs-only; E5 — no new probe/new
   fixture/full real-core added). Cited evidence is per-HEAD: `$2C` 44-test +
   P0 `$2B` 47-test suites (review HEAD `51b7cd55`, fix HEAD `145b182e`, merge
   `c30146e1`; CI per GitHub Actions on those HEADs). P1 claims no real-core

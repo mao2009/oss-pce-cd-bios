@@ -10,7 +10,7 @@
 > log `output-0.log` plus that run's transcript `argsPayload` exact commands),
 > reused verbatim — not re-measured, not extrapolated.
 > **Base:** `2399a50b`. **Branch:** `agent/test-staging-perf-20261128`.
-> **Worktree:** `/tmp/pce-staging-c-perf` (this worktree only).
+> **Worktree:** isolated local worktree (path omitted).
 > The project is not yet a compatible System Card BIOS; nothing in this
 > baseline implies otherwise.
 
@@ -166,7 +166,7 @@ this session; percentages are **estimated**; billing/CI-CPU are
 
 | Run | Wall (reused as reported) | SHA / run / attempt binding (measured this session) |
 | --- | --- | --- |
-| old serial baseline | **≈29 m 09 s** run-wall (reused as reported; dispersion noted: 23 m 30 s variant reported elsewhere — **unconfirmed**, no run id/SHA in this worktree). Reused breakdown: setup ≈1 m 20 s; host ≈3 m 51 s (5935 tests); real-core ≈23 m 50 s (715 unittest = 982.107 s + direct-script group) | **measured** via Runs API: run `45941187061` (run_number 2528), `run_attempt: 2`, HEAD SHA `145b182e808e49dc50ee922062186618ce8bd249`, branch `agent/g5-rcroff-2b-20261127`, event `pull_request`, workflow `.github/workflows/ci.yml`, conclusion `success`. Command/conditions: CI workflow dispatch (not a single shell command); pre-#848 serial `verify-full` body; measured job timestamps: `verify-full` 05:14:53→05:44:05Z (1752 s), scope/verify/guard-verify ≈6/5/12 s; Σ job-wall ≈1775 s (method §3) |
+| old serial baseline | **≈29 m 09 s** run-wall (reused as reported; dispersion noted: 23 m 30 s variant reported elsewhere — **unconfirmed**, no run id/SHA in an isolated local worktree). Reused breakdown: setup ≈1 m 20 s; host ≈3 m 51 s (5935 tests); real-core ≈23 m 50 s (715 unittest = 982.107 s + direct-script group) | **measured** via Runs API: run `45941187061` (run_number 2528), `run_attempt: 2`, HEAD SHA `145b182e808e49dc50ee922062186618ce8bd249`, branch `agent/g5-rcroff-2b-20261127`, event `pull_request`, workflow `.github/workflows/ci.yml`, conclusion `success`. Command/conditions: CI workflow dispatch (not a single shell command); pre-#848 serial `verify-full` body; measured job timestamps: `verify-full` 05:14:53→05:44:05Z (1752 s), scope/verify/guard-verify ≈6/5/12 s; Σ job-wall ≈1775 s (method §3) |
 | parallel-init (#848) | **≈12 m 33 s** run-wall (reused as reported: host 9 m 59 s / integration-direct 8 m 18 s / shards 4–7 m / static-release 1 m 44 s / verify-full aggregation 1 m 47 s). ≈57 % wall reduction (**estimated**), identical test set and Required names | **measured** via Runs API: run `45990514643` (run_number 2547), `run_attempt: 1`, HEAD SHA `fb1699c36e9995dbf27540ebab1cf44e209498cd`, branch `agent/846-ci-parallel-sharding`, event `pull_request`, workflow `.github/workflows/ci.yml`, conclusion `success`. Command/conditions: CI workflow dispatch; #848 sharded body; measured job timestamps 11:26:39→11:39:09Z (see §3 per-job list); Σ job-wall ≈2785 s (method §3) |
 | safety-fixed | **≈14 m 32 s** run-wall (reused as reported) | **measured** via Runs API: run `46011185730` (run_number 2550), `run_attempt: 1`, HEAD SHA `2392014f9cac9d00da449633a139470f168fd288`, branch `agent/846-ci-parallel-sharding`, event `pull_request`, workflow `.github/workflows/ci.yml`, conclusion `success`. Command/conditions: CI workflow dispatch; safety-fixed sharded body + `provenance` job. Per-job breakdown **measured** this session (Jobs API, previously recorded as unavailable): scope 11 s; provenance 12 s; host-tests 505 s (13:58:16→14:06:41Z); integration-direct 517 s (13:58:36→14:07:13Z); real-core-shards 387/238/332/238 s; static-release 102 s; verify-full 106 s; guard-verify 10 s; verify 3 s; Σ job-wall ≈2461 s (method §3) |
 
@@ -182,7 +182,7 @@ savings, not compute savings and not a test-set reduction.
 ## 5. Repro steps (each < 60 s; heavy units intentionally excluded)
 
 ```sh
-cd /tmp/pce-staging-c-perf            # this worktree only; base 2399a50b
+cd <isolated-local-worktree>         # isolated local worktree; base 2399a50b
 git branch --show-current             # expect agent/test-staging-perf-20261128
 export TOOLS_DIR=/tmp/oss-pce-cd-bios-tools-1000   # warm cache assumed; see §1
 python3 tools/contracts.py            # expect PASS 81 contracts, ~0.05–0.11 s

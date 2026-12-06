@@ -69,7 +69,7 @@
 | `python tools/cdseek_safety_gate.py --check` | 未実装オプションの扱い（引数エラー） | 終了コード 2（argparse のエラー。判定ではない） |
 
 ## NOT_RUN と理由
-- **実コア再測定（`make integration` の ST/`$1804` 統合テスト）**: このセッションでは WSL 上の Geargrafx ビルド環境（WSL 側のホーム配下）を実行できなかった。worktree 隔離の制限により `wsl.exe` の呼出しが拒否されたため。よって本 Issue 内での実コア再実行は NOT_RUN。既存の記録を引用し、再実行は別途可能。
+- **実コア再測定（`make integration` の ST/`$1804` 統合テスト）**: 当時の作業環境では Linux/WSL 上の Geargrafx ビルド環境を実行できなかったため、本 Issue 内での実コア再実行は NOT_RUN。既存の記録を引用し、再実行は別途可能。
 - **純正 `$04` callee の JSR**: 実行しない（BLOCKED）。
 - **非公開の参照画像の検査**: 本書の範囲外である。この文書は、画像の存在について述べない。
 

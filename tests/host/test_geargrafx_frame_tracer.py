@@ -205,10 +205,10 @@ class FrameTracerProtocolTests(unittest.TestCase):
             worktree = root / "worktree"
             worktree.mkdir()
             outside = Path("/tmp/frame-tracer-outside")
-            with mock.patch.object(tracer, "OPENCODE_TEMP_ROOT", root), mock.patch.object(tracer, "JOB_PARENT", parent):
+            with mock.patch.object(tracer, "PRIVATE_TEMP_ROOT", root), mock.patch.object(tracer, "JOB_PARENT", parent):
                 cases = [(outside, "not_direct_child"), (Path("/"), "prohibited_path"),
                          (Path.home(), "prohibited_path"), (tracer.ROOT, "prohibited_path"),
-                         (worktree / "job", "opencode_worktree")]
+                         (worktree / "job", "private_worktree")]
                 for path, reason in cases:
                     with self.subTest(path=path):
                         self.assertEqual(tracer.validate_tracked_job_dir(path), (False, reason))
@@ -221,14 +221,14 @@ class FrameTracerProtocolTests(unittest.TestCase):
             target.mkdir()
             parent_link = root / "frame-tracer-jobs"
             parent_link.symlink_to(target, target_is_directory=True)
-            with mock.patch.object(tracer, "OPENCODE_TEMP_ROOT", root), mock.patch.object(tracer, "JOB_PARENT", parent_link):
+            with mock.patch.object(tracer, "PRIVATE_TEMP_ROOT", root), mock.patch.object(tracer, "JOB_PARENT", parent_link):
                 self.assertEqual(tracer.validate_tracked_job_dir(parent_link / "job"), (False, "unsafe_parent"))
 
             parent_link.unlink()
             parent_link.mkdir()
             symlink_job = parent_link / "job"
             symlink_job.symlink_to(target, target_is_directory=True)
-            with mock.patch.object(tracer, "OPENCODE_TEMP_ROOT", root), mock.patch.object(tracer, "JOB_PARENT", parent_link):
+            with mock.patch.object(tracer, "PRIVATE_TEMP_ROOT", root), mock.patch.object(tracer, "JOB_PARENT", parent_link):
                 self.assertEqual(tracer.validate_tracked_job_dir(symlink_job), (False, "unsafe_job"))
                 self.assertEqual(tracer.validate_tracked_job_dir(parent_link / "missing"), (False, "missing"))
                 owned = parent_link / "owned"
@@ -250,7 +250,7 @@ class FrameTracerProtocolTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             parent = root / "frame-tracer-jobs"
-            with mock.patch.object(tracer, "OPENCODE_TEMP_ROOT", root), mock.patch.object(tracer, "JOB_PARENT", parent):
+            with mock.patch.object(tracer, "PRIVATE_TEMP_ROOT", root), mock.patch.object(tracer, "JOB_PARENT", parent):
                 job, identity = tracer.make_tracked_job_dir()
                 self.assertEqual(tracer.validate_tracked_job_dir(job, identity), (True, "ok"))
                 self.assertEqual(tracer.cleanup_tracked_job_dir(job, identity), (True, "removed"))
@@ -260,7 +260,7 @@ class FrameTracerProtocolTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             parent = root / "frame-tracer-jobs"
-            with mock.patch.object(tracer, "OPENCODE_TEMP_ROOT", root), mock.patch.object(tracer, "JOB_PARENT", parent):
+            with mock.patch.object(tracer, "PRIVATE_TEMP_ROOT", root), mock.patch.object(tracer, "JOB_PARENT", parent):
                 job, identity = tracer.make_tracked_job_dir()
                 (job / "original").write_text("remove")
                 real_rename = tracer.os.rename
@@ -347,8 +347,8 @@ class FrameTracerProtocolTests(unittest.TestCase):
 class PrivateTempRootTests(unittest.TestCase):
     def test_missing_root_is_created_private_and_reused(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "opencode"
-            with mock.patch.object(tracer, "OPENCODE_TEMP_ROOT", root):
+            root = Path(tmp) / "private-root"
+            with mock.patch.object(tracer, "PRIVATE_TEMP_ROOT", root):
                 self.assertEqual(tracer.ensure_private_root(), root)
                 status = os.lstat(root)
                 self.assertTrue(stat.S_ISDIR(status.st_mode))
@@ -359,34 +359,34 @@ class PrivateTempRootTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "target"
             target.mkdir(mode=0o700)
-            root = Path(tmp) / "opencode"
+            root = Path(tmp) / "private-root"
             root.symlink_to(target, target_is_directory=True)
-            with mock.patch.object(tracer, "OPENCODE_TEMP_ROOT", root):
+            with mock.patch.object(tracer, "PRIVATE_TEMP_ROOT", root):
                 with self.assertRaises(RuntimeError):
                     tracer.ensure_private_root()
 
     def test_group_or_other_accessible_root_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "opencode"
+            root = Path(tmp) / "private-root"
             root.mkdir(mode=0o700)
             os.chmod(root, 0o755)
-            with mock.patch.object(tracer, "OPENCODE_TEMP_ROOT", root):
+            with mock.patch.object(tracer, "PRIVATE_TEMP_ROOT", root):
                 with self.assertRaises(RuntimeError):
                     tracer.ensure_private_root()
 
     def test_regular_file_at_root_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "opencode"
+            root = Path(tmp) / "private-root"
             root.write_text("not a directory", encoding="utf-8")
-            with mock.patch.object(tracer, "OPENCODE_TEMP_ROOT", root):
+            with mock.patch.object(tracer, "PRIVATE_TEMP_ROOT", root):
                 with self.assertRaises(RuntimeError):
                     tracer.ensure_private_root()
 
     def test_job_is_created_without_a_preexisting_root_and_cleanup_is_identity_checked(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "opencode"
+            root = Path(tmp) / "private-root"
             parent = root / "frame-tracer-jobs"
-            with mock.patch.object(tracer, "OPENCODE_TEMP_ROOT", root), \
+            with mock.patch.object(tracer, "PRIVATE_TEMP_ROOT", root), \
                     mock.patch.object(tracer, "JOB_PARENT", parent):
                 path, identity = tracer.make_tracked_job_dir()
                 self.assertTrue(path.is_dir())
@@ -398,7 +398,7 @@ class PrivateTempRootTests(unittest.TestCase):
     def test_cd_diagnostic_no_longer_hardcodes_the_shared_root(self):
         source = (Path(__file__).resolve().parents[2] / "tests/integration/geargrafx_frame_tracer_cd.py").read_text(
             encoding="utf-8")
-        self.assertNotIn('dir="/tmp/opencode"', source)
+        self.assertNotIn('dir="/tmp/oss-pce-cd-bios-private"', source)
         self.assertIn("tracer.ensure_private_root()", source)
 
 

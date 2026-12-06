@@ -11,9 +11,9 @@ here implies otherwise.
 - Issue: #844 (follow-up of #842 independent review `6083530888` MAJOR; P1 Phase F2).
 - Target SHA: `d3908245` (origin/main at survey time; branch fast-forwarded to it —
   normal merge, HEAD was an ancestor so no merge commit was needed).
-- Branch/worktree: `agent/844-crshadow-invest-20261127` @ `/tmp/g5-b-844-crshadow`.
+- Branch/worktree: `agent/844-crshadow-invest-20261127` @ isolated local worktree (path omitted).
 - Companion fixture: `tests/host/test_844_crshadow_survey.py` (18 host tests, pure
-  model, synthetic only). Ephemeral draft `/tmp/g5-b-844-falseok-demo.py` (not
+  model, synthetic only). An ephemeral local draft script (not
   tracked) was reused as the model's starting point and superseded by the fixture.
 - Agent A impl files (`src/ex_rcroff.s`, `src/ex_dspoff.s`, `src/ex_irqon.s`,
   `src/overrides/slot_2E.s`, loader, boot/reset sources): **not edited** — survey
@@ -241,8 +241,7 @@ survey's relation to it:
 ## 12. Repro steps (all host-only, no setup beyond a checkout)
 
 ```sh
-git -C /tmp/g5-b-844-crshadow rev-parse HEAD          # expect d3908245
-python3 /tmp/g5-b-844-falseok-demo.py                 # ephemeral narrative demo (untracked)
+git rev-parse HEAD          # expect d3908245
 python3 -m unittest tests.host.test_844_crshadow_survey -v   # 18 tests, tracked fixture
 grep -n 'lda $2503' src/ex_rcroff.s src/ex_dspoff.s src/ex_irqon.s src/overrides/slot_2E.s
 grep -n 'lda #$5A\|sta (ptr),y' tests/integration/ipl_loader_rom.s
@@ -250,7 +249,7 @@ python3 -c "print(hex(0x2502-0x2200))"                # 0x302: inside BUF $2200-
 git diff --check && python3 tools/check.py 2>/dev/null || true  # light checks (see §13)
 ```
 
-## 13. Light-check record (Phase 1, this worktree)
+## 13. Light-check record (Phase 1, an isolated local worktree)
 
 - `python3 -m unittest tests.host.test_844_crshadow_survey -v`: 18/18 pass
   (pre-existing ephemeral demo also passes; superseded, not tracked).
