@@ -20,7 +20,7 @@ from pathlib import Path
 PATTERNS = [
     ("ABS_HOME_PATH", re.compile(r"(?<![A-Za-z0-9_])/home/[A-Za-z0-9_.-]+/")),
     ("ABS_USERS_PATH", re.compile(r"(?<![A-Za-z0-9_])/Users/[A-Za-z0-9_.-]+/")),
-    ("WIN_USERS_PATH", re.compile(r"[A-Za-z]:\\\\Users\\\\[A-Za-z0-9_.-]+\\\\")),
+    ("WIN_USERS_PATH", re.compile(r"[A-Za-z]:\\+Users\\+[A-Za-z0-9_.-]+\\+")),
     ("TMP_INTERNAL_WS", re.compile(r"(?<![A-Za-z0-9_])/tmp/(?:opencode|claude|agent|pce|g5)-[A-Za-z0-9_.-]+")),
     ("INTERNAL_SESSION_ARTIFACT", re.compile(r"/\.pi/agent/sessions/")),
     ("MODEL_OR_SERVICE_ID", re.compile(r"\b(?:opencode-go/|beam-free|iceman-contributor)\b", re.IGNORECASE)),

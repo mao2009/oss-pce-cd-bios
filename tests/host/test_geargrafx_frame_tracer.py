@@ -208,7 +208,7 @@ class FrameTracerProtocolTests(unittest.TestCase):
             with mock.patch.object(tracer, "PRIVATE_TEMP_ROOT", root), mock.patch.object(tracer, "JOB_PARENT", parent):
                 cases = [(outside, "not_direct_child"), (Path("/"), "prohibited_path"),
                          (Path.home(), "prohibited_path"), (tracer.ROOT, "prohibited_path"),
-                         (worktree / "job", "opencode_worktree")]
+                         (worktree / "job", "private_worktree")]
                 for path, reason in cases:
                     with self.subTest(path=path):
                         self.assertEqual(tracer.validate_tracked_job_dir(path), (False, reason))

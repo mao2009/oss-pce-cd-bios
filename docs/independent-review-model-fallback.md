@@ -20,9 +20,14 @@ not weaken read-only, independence, or evidence requirements.
 
 ## Evidence
 
-Record the reviewer identity/model ID used (or that it was unavailable),
-review SHA, base SHA, scope checked, and verdict/result in the PR review
-record.
+Record review SHA, base SHA, scope checked, verdict/result, and that an
+independent read-only review was performed in the public PR/review record.
+Do not post AI model/service names, internal session IDs, or internal
+runtime identifiers in public GitHub records.
+
+Record reviewer identity/model information (or that it was unavailable) in
+the owner-internal report when needed for operations; keep that record
+outside public GitHub posts.
 
 ## Scope
 
