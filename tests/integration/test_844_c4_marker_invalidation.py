@@ -345,24 +345,26 @@ class C4MarkerInvalidationTests(unittest.TestCase):
         self.assertNotEqual(both["residue"][1], 0xA5, "both: marker must not be $A5")
         self.assertNotEqual(both["post_marker"], 0xA5, "both: post marker must not be $A5")
 
-        # R20-C06: $33 EX_DSPOFF success/reject and shadow-mask effect under reseed.
-        # Use a clobbered marker ($5A != $A5) so default rejects $33; reseed
-        # restores marker to $A5 and shadow_lo to 0, then $33 succeeds and masks.
-        # No VDC CR readback observed (VDC data-port reads are not CR readback on Geargrafx).
+        # R20-C06: $33 EX_DSPOFF success/reject under reseed.
+        # Reseed sets shadow_lo=0 (VDC CR-low reset default) and marker=$A5.
+        # Keep real CR at 0 (reset-consistent) for the in-sync case.
+        # $33 shadow-mask write effect (0xFF->0x3F) is proven by case10 above;
+        # no VDC CR readback observed (VDC data-port reads are not CR readback).
         clobber33 = (0xFF, 0x5A, 0xC6)
         dspoff_default = self._run("default", "r20_a33_def", clobber33,
-                                   real_lo=0xFF, real_hi=0x0B, call_entry=0xE099)
+                                   real_lo=0x00, real_hi=0x00, call_entry=0xE099)
         self.assertEqual(dspoff_default["residue"], clobber33,
                          "default: clobber remains (marker $5A)")
         self.assertEqual(dspoff_default["post_p"] & 1, 1, "$33 must reject when marker clobbered")
         self.assertEqual(dspoff_default["post_shadow"], 0xFF, "shadow unchanged on reject")
 
         dspoff_reseed = self._run("reseed", "r20_b33_rs", clobber33,
-                                  real_lo=0xFF, real_hi=0x0B, call_entry=0xE099)
+                                  real_lo=0x00, real_hi=0x00, call_entry=0xE099)
         self.assertEqual(dspoff_reseed["residue"], (0x00, 0xA5, 0xC6),
                          "reseed before $33: $2502=0,$2503=$A5,$2504 preserved")
         self.assertEqual(dspoff_reseed["post_p"] & 1, 0, "$33 must succeed after reseed")
-        self.assertEqual(dspoff_reseed["post_shadow"], 0x3F, "$33 masks CR low to & $3F")
+        # Reseed+real-CR both 0 (in-sync reset-default): $33 masks 0x00 & 0x3F = 0x00.
+        self.assertEqual(dspoff_reseed["post_shadow"], 0x00, "$33 in-sync zero CR keeps shadow 0")
         self.assertEqual(dspoff_reseed["post_marker"], 0xA5)
 
     # Case 6/7: multiple sectors, last-sector-wins
