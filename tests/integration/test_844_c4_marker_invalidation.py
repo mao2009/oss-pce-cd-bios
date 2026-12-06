@@ -345,9 +345,10 @@ class C4MarkerInvalidationTests(unittest.TestCase):
         self.assertNotEqual(both["residue"][1], 0xA5, "both: marker must not be $A5")
         self.assertNotEqual(both["post_marker"], 0xA5, "both: post marker must not be $A5")
 
-        # R20-C06: $33 EX_DSPOFF success/reject and VDC write effect under reseed.
+        # R20-C06: $33 EX_DSPOFF success/reject and shadow-mask effect under reseed.
         # Use a clobbered marker ($5A != $A5) so default rejects $33; reseed
         # restores marker to $A5 and shadow_lo to 0, then $33 succeeds and masks.
+        # No VDC CR readback observed (VDC data-port reads are not CR readback on Geargrafx).
         clobber33 = (0xFF, 0x5A, 0xC6)
         dspoff_default = self._run("default", "r20_a33_def", clobber33,
                                    real_lo=0xFF, real_hi=0x0B, call_entry=0xE099)

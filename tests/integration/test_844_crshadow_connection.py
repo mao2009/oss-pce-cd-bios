@@ -611,10 +611,11 @@ class SourcePinTests(unittest.TestCase):
         self.assertIn("argc != 14", self.probe)
 
     def test_loader_has_no_vdc_mmio_access(self):
-        # R20-C06: loader must not write/read VDC MMIO ($0000-$0003).
-        # Reset CR=0 (pinned Geargrafx HuC6270::Reset) + no loader VDC writes
-        # means CR remains 0 at IPLJMP on the reset path. Static source proof;
-        # VDC data-port reads are not CR readback on Geargrafx (VRAM read buffer).
+        # R20-C06: static source proof (narrow): no direct absolute VDC MMIO
+        # ($0000-$0003) opcode forms in ipl_loader_rom.s. Reset CR=0 (pinned
+        # Geargrafx HuC6270::Reset) + no loader VDC writes => CR remains 0 at
+        # IPLJMP on the reset path (inference; VDC data-port reads are not CR
+        # readback on Geargrafx / VRAM read buffer). No side-effect MMIO read.
         for i, l in enumerate(self.loader.splitlines(), 1):
             s = l.strip()
             if s.startswith(";"):
