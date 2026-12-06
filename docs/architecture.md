@@ -56,7 +56,7 @@ compatibility remain unimplemented/unverified. [Status](status.md).
 
 ## Current status pointer (2026-12-01, main `233bd189`)
 
-Current DEV ledger: 22/81 implementations, 59 stubs, owner-approved
+Current DEV ledger: 23/81 implementations, 58 stubs, owner-approved
 DEV_CALLABLE 0, reference ABI VERIFIED 0/81, reference JSR permitted 0/81,
 `release_eligible=false`. See [status](status.md) for the dated current
 snapshot. The section below is a historical 14/81 snapshot at main
