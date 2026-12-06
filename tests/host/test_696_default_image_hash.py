@@ -121,6 +121,16 @@ Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
   vs test-reported actuals.
 - observed value (slot_44 ROL diet): f59dccec1153ba00454a16c263507e338e54c15eee2b97e356bdf0f5f2c05b18.
 
+- re-based on EX_DSPON ($32, Issue #60) DEV override:
+  add src/overrides/slot_32.s (project-own, BB+SB set via $2502 shadow, same
+  discipline as EX_BGON/EX_DSPOFF; DEV ONLY, ABI UNVERIFIED). FALLBACK stubs
+  reduced by 1, OVERRIDES shifted; ROM size unchanged (262144). Rebuilt
+  deterministically with pinned cc65 71746c8. Procedure:
+  `python3 tools/build_rom.py --mode debug` then
+  build_ipl_loader_bios(original, out, sel=0x0109, mode='debug',
+  variant='main', defines=()).
+- observed value (EX_DSPON $32): 72f46e3d15e22d7878cbe03d1661aeb1175f335413a5fc8fc5d564feb096952a.
+
 Scope notes:
 - The pinned value covers the full 256 KiB image, i.e. the DEV API table plus
   the loader. An unrelated API-slot change therefore also moves this hash; that
@@ -154,7 +164,7 @@ MODE = "debug"
 VARIANT = "main"
 
 EXPECTED_DEFAULT_SHA256 = (
-    "4a7d04a85cc77bac7a2b54e411aa0f1cf041f16d07470d032f2396d2b665663d"
+    "72f46e3d15e22d7878cbe03d1661aeb1175f335413a5fc8fc5d564feb096952a"
 )
 
 REBASELINE_HINT = (

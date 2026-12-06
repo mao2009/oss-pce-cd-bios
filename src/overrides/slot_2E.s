@@ -96,6 +96,8 @@ api_slot_2E:
     sta a:$0000               ; ST0: select VDC register 5 (CR); a: forces absolute form
     lda $2502                 ; CR-low image
     ora #$80                  ; set BB (background display)
+.export cr_shadow_publish
+cr_shadow_publish:
     sta $2502                 ; publish the new image first
     sta a:$0002               ; CR low = image (ST1; high byte never touched)
     pla                       ; A = caller MPR0
