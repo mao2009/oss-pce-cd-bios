@@ -315,6 +315,7 @@ def _synthetic_manifest() -> dict:
     m = {
         "profile": PROFILE_ID,
         "mode": "debug",
+        "map_path": "spec/multibank_map.json",
         "status": "development-diagnostic-not-compatible-bios",
         "release_eligible": False,
         "abi": "UNVERIFIED",

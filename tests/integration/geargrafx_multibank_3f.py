@@ -477,10 +477,13 @@ def collect_run_provenance(manifest: dict, trusted_sha256: str, supplied_sha256:
     # inputs from disk via the minimal multibank unit; also enforces T1/T2/T3,
     # per-bank SHAs, variant refusal, and multi-API map completeness).
     try:
-        from build_multibank_experimental import verify_multibank_manifest  # noqa
+        from build_multibank_experimental import (  # noqa
+            verify_multibank_manifest, ROOT as _MB_ROOT, MAP_FILE as _MB_MAP_FILE,
+            PROFILE_ID as _MB_PROFILE_ID)
     except Exception as e:
         raise ValueError(f'cannot load multibank provenance verifier: {e}')
-    verify_multibank_manifest(manifest)
+    verify_multibank_manifest(manifest, expected_profile=_MB_PROFILE_ID,
+                              root=_MB_ROOT, map_path=_MB_MAP_FILE)
     # Generalized evidence-to-commit/tree linkage (T2 cross-checked inside).
     manifest_link = link_execution_evidence(
         manifest, git, trusted_sha256, supplied_sha256, probe_sha256, mode)

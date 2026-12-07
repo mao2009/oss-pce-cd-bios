@@ -63,16 +63,10 @@ def _make_temp_root(tmp: str) -> Path:
     # Real build inputs required by the formal path.
     for rel in ("src/boot.s", "src/bank0.cfg", "src/bank1.cfg", "src/trampoline/far_call.inc"):
         shutil.copy2(ROOT / rel, root / rel)
-    # Legacy provenance inputs currently required by multibank_inputs() bookkeeping.
-    # These are NOT used by the slot-$10 non-empty dev-multibank map build; they are
-    # copied only to satisfy the existing provenance-key contract.
-    for rel in (
-        "src/trampoline/multibank_dispatcher.s",
-        "src/bank1/slot_3F_bank1.s",
-        "spec/multibank_map.json",
-    ):
-        shutil.copy2(ROOT / rel, root / rel)
     # Minimal spec: only the dev-multibank map is required for this root.
+    # Legacy experimental $3F inputs / spec/multibank_map.json are intentionally
+    # NOT copied: this proof map does not reference them and provenance must be
+    # derived from the actual selected profile/map/root.
     # (api_slots.json is read from the tool's global SLOTS_FILE by build_rom.)
 
     # Synthetic override file required by build_rom.build() gate
