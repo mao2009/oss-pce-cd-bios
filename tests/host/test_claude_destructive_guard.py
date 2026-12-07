@@ -5214,6 +5214,7 @@ class StdinProgramTests(unittest.TestCase):
                     "exec < /tmp/x.py; { exec <&-; } 2> ./_nonexist_dir_836_test_/x; node",
                     "exec < /tmp/x.py; { exec <&-; } 3< ./_nonexist_dir_836_test_/x; node",
                     "exec < /tmp/x.py; { exec <&-; } &> ./_nonexist_dir_836_test_/x; node",
+                    "exec < /tmp/x.py; { exec <&-; } > \"\\/dev\\/null\"; node",
                     "exec < /tmp/x.py; { exec <&-; } > $f; node",
                     # inner supply, pre-group unfed: merge keeps inner supply
                     "bash -c '{ exec < /tmp/x.py; } > ./_nonexist_dir_836_test_/x; node'",

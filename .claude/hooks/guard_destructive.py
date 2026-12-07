@@ -4717,7 +4717,7 @@ def _redirect_target_provably_openable(target, raw):
         if in_d:
             if c == '"':
                 in_d = False
-            elif c == "\\" and i + 1 < n:
+            elif c == "\\" and i + 1 < n and raw[i + 1] in '$`"\\\n':
                 toks.append(raw[i + 1])
                 i += 2
                 continue
