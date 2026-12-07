@@ -256,3 +256,220 @@ class TestBlackboxLedgerOverlay(unittest.TestCase):
                              "timeout_ms": {**ov["slots"]["0"]["timeout_ms"], "note": []}}))
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("note", r.stderr + r.stdout)
+
+    def _valid_case(self, **kw):
+        c = {
+            "case_id": "case-1",
+            "case_schema_version": 1,
+            "verdict": "NOT_RUN",
+            "evidence_kind": "REPO_STATIC",
+            "evidence_refs": ["spec/api_contracts.json"],
+            "sanitization": {
+                "no_rom_bytes": True, "no_private_paths": True,
+                "no_disassembly": True, "no_nonpublic_media": True,
+            },
+            "promotion": {
+                "genuine_abi_verified": False, "reference_jsr_execution": False,
+                "reference_jsr_release_eligible": False, "release_eligible": False,
+                "compatibility_claim": False,
+            },
+            "provenance": ["spec/api_contracts.json"],
+            "note": "repo-static-evidence-only",
+        }
+        c.update(kw)
+        return c
+
+    def test_valid_case_accepted(self):
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [self._valid_case()]}))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_case_invalid_verdict_rejected(self):
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [self._valid_case(verdict="MAYBE")]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("invalid verdict", r.stderr + r.stdout)
+
+    def test_execution_result_verdict_rejected(self):
+        for v in ("PASS", "FAIL", "INCONCLUSIVE"):
+            with self.subTest(verdict=v):
+                case = self._valid_case(verdict=v, evidence_kind="PURE_BIOS_OBSERVED")
+                r = self._run_gen(lambda ov, c=case: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [c]}))
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("execution-result verdicts", r.stderr + r.stdout)
+
+    def test_case_promotion_true_rejected(self):
+        case = self._valid_case()
+        case["promotion"]["genuine_abi_verified"] = True
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("must be false", r.stderr + r.stdout)
+
+    def test_case_private_path_rejected(self):
+        case = self._valid_case(evidence_refs=["/home/loach/secret.json"])
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("rejected", r.stderr + r.stdout)
+
+    def test_case_id_private_path_rejected(self):
+        case = self._valid_case(case_id="/home/loach/case")
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("rejected", r.stderr + r.stdout)
+
+    def test_case_hash_like_token_rejected(self):
+        case = self._valid_case(note="id " + "a" * 64)
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("a" * 64, r.stderr + r.stdout)
+
+    def test_case_sanitization_false_rejected(self):
+        case = self._valid_case()
+        case["sanitization"]["no_rom_bytes"] = False
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("must be true", r.stderr + r.stdout)
+
+    def test_case_unknown_key_rejected(self):
+        case = self._valid_case()
+        case["extra"] = "bad"
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("unexpected keys", r.stderr + r.stdout)
+        self.assertNotIn("extra", r.stderr + r.stdout)
+
+    def test_pure_bios_observed_case_cannot_claim_pass(self):
+        case = self._valid_case(verdict="PASS", evidence_kind="PURE_BIOS_OBSERVED", note="obs")
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("execution-result verdicts", r.stderr + r.stdout)
+
+    def test_invalid_case_error_does_not_echo_raw_value(self):
+        case = self._valid_case(verdict="PASS")
+        case["verdict"] = "BAD\x00SECRET"  # not in enum; should not be echoed verbatim in a dangerous way
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("BAD\x00SECRET", r.stderr + r.stdout)
+
+    def test_duplicate_case_id_rejected(self):
+        c1 = self._valid_case(case_id="case-dup-1")
+        c2 = self._valid_case(case_id="case-dup-1")
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [c1, c2]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("duplicate case_id", r.stderr + r.stdout)
+
+    def test_unhashable_verdict_rejected_controlled(self):
+        case = self._valid_case()
+        case["verdict"] = ["NOT_RUN"]
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("must be string", r.stderr + r.stdout)
+
+    def test_unknown_key_does_not_echo_secret(self):
+        case = self._valid_case()
+        case["SYNTH_SECRET_KEY"] = "bad"
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("SYNTH_SECRET_KEY", r.stderr + r.stdout)
+        self.assertIn("unexpected keys", r.stderr + r.stdout)
+
+    def test_note_rejects_embedded_absolute_path(self):
+        case = self._valid_case(note="input at /opt/example/private.bin")
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("/opt/example/private.bin", r.stderr + r.stdout)
+
+    def test_note_rejects_secret_like_string(self):
+        case = self._valid_case(note="SECRET_TEST_VALUE")
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+        # rejected by safe-char/format policy (underscore/caps allowed? underscore not in allowlist) - must be rejected
+        out = (r.stderr + r.stdout).lower()
+        self.assertTrue("rejected" in out or "fail-closed" in out or "invalid format" in out)
+
+    def test_evidence_ref_rejects_url(self):
+        case = self._valid_case(evidence_refs=["https://example.invalid/private"])
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("example.invalid", r.stderr + r.stdout)
+
+    def test_evidence_ref_rejects_private_path_components(self):
+        for ref in ["rom/example.bin", "home/example/private.bin"]:
+            with self.subTest(ref=ref):
+                case = self._valid_case(evidence_refs=[ref])
+                r = self._run_gen(lambda ov, c=case: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [c]}))
+                self.assertNotEqual(r.returncode, 0)
+
+    def test_r10_04_nonexistent_repo_ref_rejected_fail_closed(self):
+        # Synthetic negative control (no real non-public data): lexical shape is
+        # not enough; repo-relative refs must resolve to an existing repo file.
+        for ref in ["docs/customer-confidential-label.txt", "spec/does-not-exist.json"]:
+            with self.subTest(ref=ref):
+                case = self._valid_case(evidence_refs=[ref])
+                r = self._run_gen(lambda ov, c=case: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [c]}))
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("does not exist", r.stderr + r.stdout)
+                self.assertNotIn("customer-confidential-label", r.stderr + r.stdout)
+
+    def test_r10_04_nonexistent_repo_provenance_rejected_fail_closed(self):
+        ref = "docs/customer-confidential-label.txt"
+        case = self._valid_case(provenance=[ref])
+        r = self._run_gen(lambda ov, c=case: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [c]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("does not exist", r.stderr + r.stdout)
+
+    def test_evidence_ref_rejects_traversal(self):
+        case = self._valid_case(evidence_refs=["docs/../example.md"])
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+
+    def test_case_id_requires_approved_prefix(self):
+        case = self._valid_case(case_id="privateid-1")
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("approved public case prefix", r.stderr + r.stdout)
+
+    def test_hex_token_adjoining_alnum_rejected(self):
+        case = self._valid_case(note="repo-static-evidence-only")
+        case["evidence_refs"] = ["spec/" + "a" * 32 + ".json"]
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+
+    def test_r4_01_nested_private_components_rejected(self):
+        for ref in ["docs/rom/example.bin", "docs/example/private.bin"]:
+            for field in ("evidence_refs", "provenance"):
+                with self.subTest(ref=ref, field=field):
+                    case = self._valid_case()
+                    case[field] = [ref] if field == "evidence_refs" else [ref]
+                    r = self._run_gen(lambda ov, c=case: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [c]}))
+                    self.assertNotEqual(r.returncode, 0)
+                    self.assertNotIn(ref.split("/")[-1], r.stderr + r.stdout)
+
+    def test_r4_01_adjoining_hex_ref_rejected(self):
+        ref = "docs/z" + "a" * 32 + "z.md"
+        for field in ("evidence_refs", "provenance"):
+            with self.subTest(field=field):
+                case = self._valid_case()
+                case[field] = [ref]
+                r = self._run_gen(lambda ov, c=case: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [c]}))
+                self.assertNotEqual(r.returncode, 0)
+                self.assertNotIn("a" * 32, r.stderr + r.stdout)
+
+    def test_r4_01_adjoining_hex_case_id_rejected(self):
+        cid = "case-" + "b" * 32
+        case = self._valid_case(case_id=cid)
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("b" * 32, r.stderr + r.stdout)
+
+    def test_r4_02_trailing_newline_rejected(self):
+        for ref in ["docs/example.md\n", "docs/example.md\r\n"]:
+            with self.subTest(ref=repr(ref)):
+                case = self._valid_case(evidence_refs=[ref])
+                r = self._run_gen(lambda ov, c=case: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [c]}))
+                self.assertNotEqual(r.returncode, 0)
+
+    def test_r4_02_trailing_slash_dot_consecutive_slash_rejected(self):
+        for ref in ["docs/example.md/", "docs/example.md.", "docs//example.md"]:
+            with self.subTest(ref=ref):
+                case = self._valid_case(evidence_refs=[ref])
+                r = self._run_gen(lambda ov, c=case: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [c]}))
+                self.assertNotEqual(r.returncode, 0)

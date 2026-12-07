@@ -414,17 +414,13 @@ def _normalize_defines(defines) -> tuple:
     """Validate caller defines against an explicit whitelist; return (canonical_argv, is_public). Pure.
 
     ca65 splices unknown argv items straight into its command line, so an
-    open-ended defines list is an option-injection vector (`-l`/`-o`/
-    `--create-dep`/`-I` would write outside the verified output tree, and a
-    caller `-D IPL_SEL=...` could shadow the builder's own symbols). Only
-    these exact inputs are accepted; everything else is refused before any
-    mkdir/assemble/write:
-      None                       -> (["-D", "IPL_PUBLIC"], True)   PUBLIC default
-      []                         -> ([], False)                      DEV (existing contract)
-      ["-D", "IPL_PUBLIC"]     -> (["-D", "IPL_PUBLIC"], True)   PUBLIC
-      ["-D", "IPL_PUBLIC=1"]   -> (["-D", "IPL_PUBLIC"], True)   PUBLIC (value form normalized;
-                                                                     the source only tests .ifdef,
-                                                                     so the ROM bytes are unchanged)
+    open-ended defines list is an option-injection vector. Only these exact
+    inputs are accepted; everything else is refused before any mkdir/assemble/write:
+      None                                      -> (["-D", "IPL_PUBLIC"], True)
+      []                                        -> ([], False)
+      ["-D", "IPL_PUBLIC"]                    -> (["-D", "IPL_PUBLIC"], True)
+      ["-D", "IPL_PUBLIC=1"]                  -> (["-D", "IPL_PUBLIC"], True)
+      ... plus optional test-only ["-D", "IPL_L5_SNAPSHOT"] appended.
     Tuples are accepted as lists; non-string items and any other shape or
     value (including `-D IPL_SEL=`/`EXP_SELECTED_*=` shadows) are refused.
     The returned canonical argv is the only thing ever passed to ca65, and
@@ -436,22 +432,49 @@ def _normalize_defines(defines) -> tuple:
         defines = list(defines)
     if type(defines) is not list or any(type(item) is not str for item in defines):
         raise ValueError(f"defines must be None or a list of strings, got {defines!r}")
-    if defines == []:
-        return [], False
-    if defines == ["-D", "IPL_PUBLIC"] or defines == ["-D", "IPL_PUBLIC=1"]:
-        return ["-D", "IPL_PUBLIC"], True
-    raise ValueError("defines must be None, [], [\"-D\", \"IPL_PUBLIC\"] or "
-                     f"[\"-D\", \"IPL_PUBLIC=1\"]: {defines!r}")
+    base, rest = [], list(defines)
+    # Accept exactly one PUBLIC define in the base position.
+    if rest[:2] == ["-D", "IPL_PUBLIC"] or rest[:2] == ["-D", "IPL_PUBLIC=1"]:
+        base = ["-D", "IPL_PUBLIC"]
+        rest = rest[2:]
+    # Accept optional test-only IPL_L5_SNAPSHOT only for DEV builds (R2-03:
+    # no observed PUBLIC+L5_SNAPSHOT path; restrict to needed combination).
+    if rest == ["-D", "IPL_L5_SNAPSHOT"]:
+        if base == ["-D", "IPL_PUBLIC"]:
+            raise ValueError("IPL_L5_SNAPSHOT is test-only and not allowed with IPL_PUBLIC")
+        base = base + ["-D", "IPL_L5_SNAPSHOT"]
+        rest = []
+    if rest:
+        raise ValueError("defines must be None, [], [\"-D\", \"IPL_PUBLIC\"], "
+                         "[\"-D\", \"IPL_PUBLIC=1\"], or [\"-D\", \"IPL_L5_SNAPSHOT\"] (DEV only): "
+                         f"{defines!r}")
+    is_public = base[:2] == ["-D", "IPL_PUBLIC"]
+    return base, is_public
 
 
 def g5_manifest(sel: int, track: int, mode: str, variant: str, defines: list,
                 data: bytes, symbols: dict, link_labels: dict, rom_name: str,
                 private_input: bool = False, cd_read: str = "commercial",
-                cd_4a: str = "stub", cd_25: str = "stub", cd_24: str = "stub", cd_36: str = "stub", cd_35: str = "stub", cd_2c: str = "stub", cd_2b: str = "stub") -> dict:
-    # `defines` must be the canonical argv from _normalize_defines, so this
-    # strict equality classifies exactly the build ca65 performed (MEDIUM-1:
-    # no guessing from substrings like ["-I", "IPL_PUBLIC"]).
-    is_public = list(defines) == ["-D", "IPL_PUBLIC"]
+                cd_4a: str = "stub", cd_25: str = "stub", cd_24: str = "stub", cd_36: str = "stub", cd_35: str = "stub", cd_2c: str = "stub", cd_2b: str = "stub",
+                c4_marker_invalidate: str = "off",
+                crshadow_reseed: str = "off",
+                loader_defines: list | None = None) -> dict:
+    # `defines` must be the canonical argv from _normalize_defines.
+    # Classification is based on IPL_PUBLIC presence only; optional test-only
+    # defines (e.g. IPL_L5_SNAPSHOT) do not make a build PUBLIC/DEV.
+    canon = list(defines)
+    is_public = canon[:2] == ["-D", "IPL_PUBLIC"]
+    canon_ld = list(defines)
+    eff_ld = list(canon_ld if loader_defines is None else loader_defines)
+    # Exact effective loader defines must be the canonical caller defines plus
+    # only the explicitly allowed experimental C4/reseed flags.
+    allowed_extra = []
+    if c4_marker_invalidate == "experimental":
+        allowed_extra += ["-D", "IPL_C4_MARKER_INVALIDATE"]
+    if crshadow_reseed == "experimental":
+        allowed_extra += ["-D", "IPL_CRSHADOW_RESEED"]
+    if eff_ld != canon_ld + allowed_extra:
+        raise ValueError(f"loader_defines mismatch: effective={eff_ld!r} expected={(canon_ld + allowed_extra)!r}")
     manifest = {
         "status": ("PUBLIC-IPL-FORMAT-LOADER-G5-EXPERIMENTAL-synthetic-"
                    "not-compatible-not-a-bios-abi"
@@ -461,7 +484,12 @@ def g5_manifest(sel: int, track: int, mode: str, variant: str, defines: list,
         "ipl_format": "public" if is_public else "dev",
         "mode": mode, "variant": variant, "rom_name": rom_name,
         "rom_sha256": hashlib.sha256(data).hexdigest(), "rom_bytes": IMAGE_BYTES,
-        "loader_source": "tests/integration/ipl_loader_rom.s (unchanged, Issue #670)",
+        "loader_source": ("tests/integration/ipl_loader_rom.s (Issue #670; "
+                          + ("+".join(x for x in [
+                              "IPL_C4_MARKER_INVALIDATE experimental" if c4_marker_invalidate == "experimental" else "",
+                              "IPL_CRSHADOW_RESEED experimental" if crshadow_reseed == "experimental" else "",
+                          ] if x) or "unchanged")
+                          + ")"),
         "glue_source": "src/ipl_loader_g5_glue.s (Issue #800, XSEL record)",
         "experimental_sources": ((["src/cd_base_2base.s", "src/cd_read_commercial.s",
                                   "src/ex_cr_family.s (CR-family single source, NEED_CR33" +
@@ -477,7 +505,8 @@ def g5_manifest(sel: int, track: int, mode: str, variant: str, defines: list,
                                 + (["src/ex_dotmod.s"] if cd_24 == "experimental" else [])
                                 + (["src/ex_satclr.s"] if cd_36 == "experimental" else [])
                                 + (["src/ex_sprdma.s"] if cd_35 == "experimental" else [])),
-        "defines": list(defines), "symbols": dict(symbols), "labels": dict(link_labels),
+        "defines": canon_ld, "loader_defines": eff_ld,
+        "symbols": dict(symbols), "labels": dict(link_labels),
         "pinned_cc65": DEPENDENCIES["cc65"]["revision"],
         "pinned_geargrafx": DEPENDENCIES["geargrafx"]["revision"],
         "assumption": ("IPL_SEL (16-bit INDEX 01 for INFO/BODY) and the XSEL "
@@ -501,6 +530,8 @@ def g5_manifest(sel: int, track: int, mode: str, variant: str, defines: list,
         "cd_35": cd_35,
         "cd_2c": cd_2c,
         "cd_2b": cd_2b,
+        "c4_marker_invalidate": c4_marker_invalidate,
+        "crshadow_reseed": crshadow_reseed,
         "reference_jsr": "0/81", "abi_verified": "0/81",
         "private_media_used": bool(private_input),
     }
@@ -526,7 +557,9 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
                             cd_36: str = "stub",
                             cd_35: str = "stub",
                             cd_2c: str = "stub",
-                            cd_2b: str = "stub"):
+                            cd_2b: str = "stub",
+                            c4_marker_invalidate: str = "off",
+                            crshadow_reseed: str = "off"):
     """Return (rom_path, symbols). `sel` is the 16-bit INDEX 01 LBA.
 
     `defines` selects the loader format through an explicit whitelist
@@ -595,6 +628,10 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
         raise ValueError("cd_2c must be 'stub' or 'experimental'")
     if cd_2b not in ("stub", "experimental"):
         raise ValueError("cd_2b must be 'stub' or 'experimental'")
+    if c4_marker_invalidate not in ("off", "experimental"):
+        raise ValueError("c4_marker_invalidate must be 'off' or 'experimental'")
+    if crshadow_reseed not in ("off", "experimental"):
+        raise ValueError("crshadow_reseed must be 'off' or 'experimental'")
     if cd_2c == "experimental" and cd_2b == "stub" and not (
             (cd_4a == "stub" and cd_25 == "stub" and cd_24 == "stub"
              and cd_36 == "stub" and cd_35 == "stub")
@@ -746,8 +783,13 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
                        check=True)
         objects.append(obj)
     loader_obj = output / f"ipl_loader_{variant}.o"
+    loader_defines = [*canon_defines]
+    if c4_marker_invalidate == "experimental":
+        loader_defines += ["-D", "IPL_C4_MARKER_INVALIDATE"]
+    if crshadow_reseed == "experimental":
+        loader_defines += ["-D", "IPL_CRSHADOW_RESEED"]
     subprocess.run([ca65, str(LOADER_SOURCE), "-D", f"IPL_SEL=${sel:04X}",
-                    *canon_defines, "-o", str(loader_obj), *g5_debug_flags], check=True)
+                    *loader_defines, "-o", str(loader_obj), *g5_debug_flags], check=True)
     objects.append(loader_obj)
     bank, labels = output / f"bank0-{variant}-g5.bin", output / f"ipl-loader-g5-{variant}.lbl"
     cfg = bank0_cfg_text_g5(output)
@@ -1064,7 +1106,10 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
     manifest = g5_manifest(sel, track, mode, variant, canon_defines, data, symbols,
                            link_labels, rom.name, private_input=private_input,
                            cd_read=cd_read, cd_4a=cd_4a, cd_25=cd_25, cd_24=cd_24, cd_36=cd_36, cd_35=cd_35,
-                           cd_2c=cd_2c, cd_2b=cd_2b)
+                           cd_2c=cd_2c, cd_2b=cd_2b,
+                           c4_marker_invalidate=c4_marker_invalidate,
+                           crshadow_reseed=crshadow_reseed,
+                           loader_defines=loader_defines)
     _atomic_write(output / manifest_name,
                   json.dumps(manifest, indent=2, sort_keys=True).encode("utf-8") + b"\n")
     lines = "".join(f"{name} {value:04x}\n" for name, value in symbols.items())

@@ -38,8 +38,8 @@ NUM_BANKS = 32
 # Minimal provenance unit for the multibank profile (Issue #1025, F-3).
 # source_provenance() in build_rom.py only knows the single-bank inputs
 # (boot.s, bank0.cfg, api_slots.json, overrides, includes). The multibank
-# profile additionally links the bank1 body, the bank0 dispatcher, its own
-# linker script and the slot->bank map, so those files must be tracked here.
+# profile additionally links the extra-bank bodies, dispatchers, linker
+# scripts and the slot->bank map, so those files must be tracked here.
 # This helper is the single unit usable by multibank verification first;
 # normal DEV provenance is unchanged (see build_rom.source_provenance).
 REQUIRED_MULTIBANK_INPUTS = (
@@ -52,6 +52,32 @@ REQUIRED_MULTIBANK_INPUTS = (
 )
 _HEX64 = frozenset('0123456789abcdef')
 _OVERRIDE_KEY_RE = re.compile(r'^src/overrides/slot_[0-9A-Fa-f]{2}\.s$')
+_BANK_CFG_KEY_RE = re.compile(r'^src/bank(\d+)\.cfg$')
+_BANK_BODY_KEY_RE = re.compile(r'^src/bank(\d+)/slot_[0-9A-Fa-f]{2}_bank\d+\.s$')
+_DISPATCHER_KEY_RE = re.compile(r'^src/trampoline/multibank_dispatcher(?:_[0-9A-Fa-f]{2})?\.s$')
+
+# R1-01: per-slot explicit MPR operation allow contract. Default DENY.
+# Value: frozenset of allowed MPR bitmasks (immediate to TAM/TMA).
+_BODY_MPR_ALLOW = {
+    0x34: frozenset({0x01}),  # EX_DMAMOD: MPR0 window only (VDC I/O)
+}
+
+
+def _slot_dispatcher_src(slot: int) -> Path:
+    """Dispatcher source for a map slot. Legacy $3F keeps its original filename."""
+    if slot == SLOT_POC:
+        return DISPATCHER_SRC
+    return ROOT / "src" / "trampoline" / f"multibank_dispatcher_{slot:02X}.s"
+
+
+def _slot_body_src(slot: int, bank: int) -> Path:
+    return ROOT / "src" / f"bank{bank}" / f"slot_{slot:02X}_bank{bank}.s"
+
+
+def _bank_cfg_src(bank: int) -> Path:
+    if bank == 1:
+        return BANK1_CFG
+    return ROOT / "src" / f"bank{bank}.cfg"
 
 
 def _is_hex64(value) -> bool:
@@ -64,13 +90,45 @@ def _is_hex64(value) -> bool:
     return True
 
 
-def multibank_inputs(overrides_dict: dict, includes: frozenset = frozenset()):
-    """Tracked source files for the multibank profile: overrides + bank1/dispatcher inputs.
+def map_required_multibank_input_keys(map_dict: dict) -> tuple:
+    """R1-07: required multibank provenance keys derived from map (fail-closed).
 
-    Returns {manifest_key: Path}. Covers the F-3 gap: bank1 body, bank1 cfg,
-    dispatcher, bank0 cfg, the slot->bank map, plus every --create-dep include
-    (as `include:...` keys, mirroring source_provenance). Callers hash the
-    returned paths; verification re-hashes them fail-closed.
+    Every bank cfg, dispatcher, and body declared in the map is required.
+    """
+    if not isinstance(map_dict, dict):
+        return tuple(REQUIRED_MULTIBANK_INPUTS)
+    keys = set(REQUIRED_MULTIBANK_INPUTS)
+    keys.add('src/bank0.cfg')
+    keys.add('src/trampoline/far_call.inc')
+    keys.add('spec/multibank_map.json')
+    slots = map_dict.get('slots', {}) if isinstance(map_dict.get('slots'), dict) else {}
+    banks = map_dict.get('banks', {}) if isinstance(map_dict.get('banks'), dict) else {}
+    for bkey in banks.keys():
+        try:
+            b = int(bkey)
+        except Exception:
+            continue
+        if b == 0:
+            continue
+        keys.add(f'src/bank{b}.cfg')
+    for sk, spec in slots.items():
+        try:
+            slot = int(sk, 16) if isinstance(sk, str) else int(sk)
+            bank = int(spec.get('bank'))
+        except Exception:
+            continue
+        keys.add(f'src/trampoline/{_slot_dispatcher_src(slot).name}')
+        keys.add(f'src/bank{bank}/slot_{slot:02X}_bank{bank}.s')
+    return tuple(sorted(keys))
+
+
+def multibank_inputs(overrides_dict: dict, includes: frozenset = frozenset()):
+    """Tracked source files for the multibank profile: overrides + map-derived inputs.
+
+    Returns {manifest_key: Path}. Covers the F-3 gap: map-declared bank
+    bodies/cfgs/dispatchers, bank0 cfg, the slot->bank map, plus every
+    --create-dep include (as `include:...` keys, mirroring source_provenance).
+    Callers hash the returned paths; verification re-hashes them fail-closed.
 
     Fail-closed input scope (T3): every include must resolve inside ROOT.
     Absolute host paths, `..` traversal, and out-of-scope files are refused
@@ -79,11 +137,32 @@ def multibank_inputs(overrides_dict: dict, includes: frozenset = frozenset()):
     tracked = {f'src/overrides/{overrides_dict[i].name}': overrides_dict[i]
                for i in sorted(overrides_dict)}
     tracked['src/bank0.cfg'] = BANK0_CFG
-    tracked['src/bank1.cfg'] = BANK1_CFG
-    tracked['src/trampoline/multibank_dispatcher.s'] = DISPATCHER_SRC
     tracked['src/trampoline/far_call.inc'] = FAR_CALL_INC
-    tracked['src/bank1/slot_3F_bank1.s'] = BANK1_SRC
     tracked['spec/multibank_map.json'] = MAP_FILE
+    # Map-driven: include every bank cfg, dispatcher, and body declared.
+    try:
+        map_dict = json.loads(MAP_FILE.read_text(encoding='utf-8'))
+        slots = map_dict.get('slots', {}) if isinstance(map_dict, dict) else {}
+        banks = map_dict.get('banks', {}) if isinstance(map_dict, dict) else {}
+    except Exception:
+        slots, banks = {}, {}
+    for b in sorted(int(k) for k in banks.keys() if str(k).isdigit()):
+        if b == 0:
+            continue
+        cfg = _bank_cfg_src(b)
+        tracked[f'src/bank{b}.cfg'] = cfg
+    for sk, spec in sorted(slots.items()):
+        try:
+            slot = int(sk, 16) if isinstance(sk, str) else int(sk)
+            bank = int(spec.get('bank'))
+        except Exception:
+            continue
+        tracked[f'src/trampoline/{_slot_dispatcher_src(slot).name}'] = _slot_dispatcher_src(slot)
+        tracked[f'src/bank{bank}/slot_{slot:02X}_bank{bank}.s'] = _slot_body_src(slot, bank)
+    # Backward-compat: ensure legacy 3F keys are present.
+    tracked.setdefault('src/bank1.cfg', BANK1_CFG)
+    tracked.setdefault('src/trampoline/multibank_dispatcher.s', DISPATCHER_SRC)
+    tracked.setdefault('src/bank1/slot_3F_bank1.s', BANK1_SRC)
     for path in sorted(includes):
         resolved = Path(path).resolve() if not Path(path).is_absolute() else Path(path).resolve()
         try:
@@ -103,20 +182,21 @@ def _validate_multibank_key(key: str) -> str | None:
     """Classify a multibank_inputs_sha256 key, or return None when refused.
 
     Closed alphabet (T3, explicit branches only so `python -O` is safe):
-    - REQUIRED_MULTIBANK_INPUTS (exact set, e.g. src/bank1.cfg);
-    - `src/overrides/slot_XX.s` (2-hex slot, the normal override set minus $3F
-      is the usual case, but any well-formed slot name is in-alphabet; the
-      manifest-vs-disk hash check still applies);
+    - REQUIRED_MULTIBANK_INPUTS (exact baseline set);
+    - map-derived multibank source keys: bankN.cfg, bankN/slot_XX_bankN.s,
+      trampoline/multibank_dispatcher[_XX].s;
+    - `src/overrides/slot_XX.s` (2-hex slot);
     - `include:<rel>` where <rel> is a relative POSIX path inside the repo
       (no absolute path, no `..`, no backslash, no empty segment).
-    Returns 'required' / 'override' / 'include', or None when the key is
-    absolute, traversal, or otherwise out of scope.
+    Returns a kind string, or None when the key is out of scope.
     """
     if not isinstance(key, str) or not key:
         return None
     if '\\' in key:
         return None
     if key in REQUIRED_MULTIBANK_INPUTS:
+        return 'required'
+    if _BANK_CFG_KEY_RE.match(key) or _BANK_BODY_KEY_RE.match(key) or _DISPATCHER_KEY_RE.match(key):
         return 'required'
     if _OVERRIDE_KEY_RE.match(key):
         return 'override'
@@ -388,6 +468,20 @@ def verify_multibank_manifest(manifest: dict, deadline=None) -> dict:
     except ValueError as e:
         raise ValueError(f'multibank map is not valid JSON: {e}')
     verify_multibank_map(map_dict)
+    # R1-07: map-derived required inputs must be present in provenance.
+    for key in map_required_multibank_input_keys(map_dict):
+        if key not in recorded:
+            raise ValueError(f'multibank provenance missing required input {key}')
+    # R1-07: every map-declared bank must have a per-bank sha256.
+    map_banks = map_dict.get('banks', {})
+    for bkey in sorted(map_banks.keys(), key=lambda x: int(x)):
+        try:
+            b = int(bkey)
+        except Exception:
+            continue
+        bank_field = f'bank{b}_sha256'
+        if not _is_hex64(manifest.get(bank_field)):
+            raise ValueError(f'multibank manifest {bank_field} is missing or not 64-hex')
     overridden = manifest.get('overridden_slots')
     if not isinstance(overridden, list) or not all(isinstance(s, int) for s in overridden):
         raise ValueError('multibank manifest overridden_slots is missing or malformed')
@@ -551,8 +645,16 @@ def load_multibank_map(map_path=None) -> dict:
             raise ValueError(f"multibank map bank {bank} window "
                              f"${spec['window_start']:04X} != MPR{spec['mpr']} window "
                              f"${want_start:04X} (MPR/window mismatch)")
-    if len({spec['mpr'] for spec in banks.values()}) != len(banks):
-        raise ValueError('multibank map assigns the same MPR to two banks')
+    # Same MPR is allowed for different physical banks that share the same
+    # CPU window (switched in time by dispatchers). Reject only inconsistent
+    # MPR/window pairings for the same MPR value.
+    mpr_windows = {}
+    for bank, spec in sorted(banks.items()):
+        mpr = spec['mpr']
+        win = (spec['window_start'], spec['window_end'])
+        if mpr in mpr_windows and mpr_windows[mpr] != win:
+            raise ValueError(f'multibank map MPR{mpr} has inconsistent windows')
+        mpr_windows[mpr] = win
     if banks[0]['window_start'] != FIRST_ENTRY:
         raise ValueError('multibank map bank0 window must start at the API table '
                          f'${FIRST_ENTRY:04X} (logical-physical mismatch)')
@@ -635,15 +737,33 @@ def load_multibank_map(map_path=None) -> dict:
 
 
 def _dispatcher_spans_for(dbg, slot: int) -> list[tuple[int, int]]:
-    """(address, size) of dispatcher instructions for slot `slot` (module `slot_XX.o`)."""
+    """(address, size) of dispatcher instructions for slot `slot` (module `slot_XX.o`).
+
+    Uses the module's scope span to disambiguate shared .inc files (e.g. far_call.inc)
+    that are included by multiple dispatcher modules.
+    """
     want = f'slot_{slot:02X}.o'.lower()
     mods = {m['id'] for m in dbg.get('mod', []) if Path(m['name']).name.lower() == want}
     if not mods:
         raise ValueError(f'dispatcher for slot ${slot:02X} missing from bank0 debug info '
                          f'(undeclared slot object {want})')
-    files = {f['id'] for f in dbg.get('file', []) if f.get('mod') in mods}
     segs = {s['id']: s for s in dbg.get('seg', [])}
     spans = {s['id']: s for s in dbg.get('span', [])}
+    # Determine module scope address range(s) in OVERRIDES.
+    scope_ranges = []
+    for sc in dbg.get('scope', []):
+        if sc.get('mod') not in mods:
+            continue
+        sid = sc.get('span')
+        if not sid:
+            continue
+        sp = spans[sid]
+        seg = segs[sp['seg']]
+        if seg['name'] != 'OVERRIDES':
+            continue
+        addr = int(seg['start'], 0) + int(sp['start'])
+        scope_ranges.append((addr, addr + int(sp['size'])))
+    files = {f['id'] for f in dbg.get('file', []) if any(x in mods for x in str(f.get('mod','')).split('+'))}
     found = set()
     for line in dbg.get('line', []):
         if line.get('file') not in files:
@@ -655,7 +775,11 @@ def _dispatcher_spans_for(dbg, slot: int) -> list[tuple[int, int]]:
             seg = segs[span['seg']]
             if seg['name'] != 'OVERRIDES':
                 raise ValueError('dispatcher emits code outside OVERRIDES')
-            found.add((int(seg['start'], 0) + int(span['start']), int(span['size'])))
+            addr = int(seg['start'], 0) + int(span['start'])
+            size = int(span['size'])
+            if scope_ranges and not any(lo <= addr and addr + size <= hi for lo, hi in scope_ranges):
+                continue
+            found.add((addr, size))
     return sorted(found)
 
 
@@ -675,7 +799,7 @@ def _body_spans_for(bank_dbg, slot: int) -> list[tuple[int, int]]:
             if frag in Path(m['name']).name.lower()}
     if not mods:
         raise ValueError(f'body for slot ${slot:02X} missing from bank debug info (mismatched body)')
-    files = {f['id'] for f in bank_dbg.get('file', []) if f.get('mod') in mods}
+    files = {f['id'] for f in bank_dbg.get('file', []) if any(x in mods for x in str(f.get('mod','')).split('+'))}
     segs = {s['id']: s for s in bank_dbg.get('seg', [])}
     spans = {s['id']: s for s in bank_dbg.get('span', [])}
     found = set()
@@ -877,9 +1001,15 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
     contract_mpr = banks[bank]['mpr']
     prev = (None, None)
     last_span = spans[-1]
+    branch_edges = []  # (addr, target)
+    tam_mpr_addrs = []  # addresses of TAM to contract_mpr
+    jsr_body_addr = None
+    insns = []
+    sta_count = 0
     for address, size in spans:
         raw = bytes(bank0[address - FIRST_ENTRY:address - FIRST_ENTRY + size])
         length, mnemonic, operand = decode(raw, address, deadline=deadline)
+        insns.append((address, size, raw, mnemonic, operand))
         if mnemonic == '.byte' or length != size:
             raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X}: '
                              'instruction boundary mismatch')
@@ -889,6 +1019,7 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
                 raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
                                  f'TAM targets MPR{reg}, contract MPR{contract_mpr} '
                                  '(invalid MPR op, dispatcher bank-target mismatch)')
+            tam_mpr_addrs.append(address)
             imm = _parse_lda_imm(prev[1]) if prev[0] == 'lda' else None
             if imm is not None:
                 if imm not in banks:
@@ -911,6 +1042,18 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
                 target_bank_active = False
             prev = (mnemonic, operand)
             continue
+        if mnemonic == 'sta':
+            if slot != 0x34:
+                raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                                 'STA not allowed in straight-line dispatcher')
+            sta_count += 1
+            if sta_count > 1:
+                raise ValueError(f'slot $34 dispatcher ${address:04X}: only one carry-merge STA allowed')
+            if operand.strip().lower() != '$2106,x':
+                raise ValueError(f'slot $34 dispatcher ${address:04X}: STA must be exact saved-P operand $2106,x, got {operand}')
+        if mnemonic in ('stx', 'sty', 'stz', 'tsb', 'trb'):
+            raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                             f'{mnemonic.upper()} not allowed in dispatcher')
         if mnemonic in ('jmp', 'jsr') and operand.startswith('('):
             raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
                              f'unresolved indirect {mnemonic.upper()} (unjustified)')
@@ -930,9 +1073,6 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
         if mnemonic == 'jmp':
             raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
                              'JMP breaks straight-line ordering proof')
-        if mnemonic in REL2 or mnemonic.startswith(('bbr', 'bbs')):
-            raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
-                             f'{mnemonic.upper()} breaks straight-line ordering proof')
         target = None
         if mnemonic in ('jmp', 'jsr'):
             target = raw[1] | (raw[2] << 8)
@@ -947,9 +1087,24 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
                                          f'not active in MPR{contract_mpr} '
                                          '(bank-switch/JSR ordering)')
                     jsr_body += 1
+                    jsr_body_addr = address
                 else:
                     raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
                                      f'JMP to body ${target:04X} (must be JSR)')
+            elif mnemonic in REL2 or mnemonic.startswith(('bbr', 'bbs')):
+                # R3-02: only slot $34 may have forward branches, and only the exact
+                # carry-merge diamond. 3F/45 remain straight-line.
+                if slot != 0x34:
+                    raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                                     f'{mnemonic.upper()} breaks straight-line ordering proof')
+                if target < address + size:
+                    raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                                     f'backward {mnemonic.upper()} breaks ordering proof')
+                disp_addrs = {a for a, _s in spans}
+                if target not in disp_addrs:
+                    raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                                     f'{mnemonic.upper()} ${target:04X} outside dispatcher spans')
+                branch_edges.append((address, target))
             elif FIRST_ENTRY <= target < 0xFFF6:
                 if mnemonic == 'jsr':
                     raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
@@ -964,6 +1119,12 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
                                  f'{mnemonic.upper()} ${target:04X} outside bank0 body '
                                  '(bad cross-bank call)')
         prev = (mnemonic, operand)
+    # R3-02: only the exact slot-$34 carry-merge diamond is allowed.
+    if branch_edges:
+        if slot != 0x34:
+            raise ValueError(f'slot ${slot:02X} dispatcher has branches but only slot $34 '
+                             'carry-merge diamond is allowed')
+        _verify_slot34_carry_diamond(insns, branch_edges, tam_mpr_addrs, jsr_body_addr)
     # Terminal span must be RTS; a terminal JSR/body call or any other
     # non-RTS span would fall off after the body returns (F1-RESIDUAL).
     last_addr, last_size = last_span
@@ -979,6 +1140,119 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
     if tam_switches < 1:
         raise ValueError(f'slot ${slot:02X} dispatcher never switches to its '
                          f'ledger bank{bank} (dispatcher bank-target mismatch)')
+
+
+def _verify_slot34_carry_diamond(insns, branch_edges, tam_mpr_addrs, jsr_body_addr):
+    """R3-02: slot $34 only - exact carry-merge diamond in dispatcher.
+
+    Allowed shape (after PHA/PHX/TSX, before restore load/TAM6):
+      BCC rc_clr
+      LDA $2106,x
+      ORA #$01
+      BRA rc_set
+    rc_clr:
+      LDA $2106,x
+      AND #$FE
+    rc_set:
+      STA $2106,x          (exact saved-P stack operand)
+      LDA $2103,x          (mandatory restore load - must not be skipped)
+      TAM #$40             (mandatory restore)
+    Both paths join at rc_set before the mandatory restore load.
+    """
+    if len(branch_edges) != 2:
+        raise ValueError(f'slot $34 dispatcher: expected exactly 2 carry-merge branches, got {len(branch_edges)}')
+    # Build address->insn map
+    by_addr = {a: (a, sz, raw, m, op) for a, sz, raw, m, op in insns}
+    order = [a for a, *_ in insns]
+    pos = {a: i for i, a in enumerate(order)}
+
+    bcc_addr, bcc_tgt = branch_edges[0]
+    bra_addr, bra_tgt = branch_edges[1]
+    bcc_ins = by_addr.get(bcc_addr)
+    bra_ins = by_addr.get(bra_addr)
+    if bcc_ins is None or bra_ins is None:
+        raise ValueError('slot $34 dispatcher: carry-merge branch address not in decoded spans')
+    if bcc_ins[3] != 'bcc':
+        raise ValueError(f'slot $34 dispatcher ${bcc_addr:04X}: first carry-merge branch must be BCC')
+    if bra_ins[3] != 'bra':
+        raise ValueError(f'slot $34 dispatcher ${bra_addr:04X}: second carry-merge branch must be BRA')
+    if bcc_tgt not in pos or bra_tgt not in pos:
+        raise ValueError('slot $34 dispatcher: carry-merge branch target not on instruction boundary')
+    if bra_tgt <= bcc_tgt:
+        raise ValueError('slot $34 dispatcher: carry-merge diamond join must be after clear path start')
+    # rc_clr starts at bcc_tgt, rc_set starts at bra_tgt
+    rc_clr = bcc_tgt
+    rc_set = bra_tgt
+    # Verify bcc falls through to lda $2106,x; ora #$01; bra rc_set
+    bcc_i = pos[bcc_addr]
+    rc_clr_i = pos[rc_clr]
+    rc_set_i = pos[rc_set]
+    # Expected sequence between bcc (exclusive) and rc_clr (exclusive): LDA $2106,x; ORA #$01; BRA rc_set
+    # i.e. bcc_i+1 = LDA, bcc_i+2 = ORA, bcc_i+3 = BRA == bra_addr
+    expected_set_path = [
+        ('lda', '$2106,x'),
+        ('ora', '#$01'),
+        ('bra', None),  # target checked separately
+    ]
+    if bra_addr not in pos:
+        raise ValueError('slot $34 dispatcher: BRA not in decoded spans')
+    bra_i = pos[bra_addr]
+    # Check set path: bcc+1, bcc+2, bcc+3==bra
+    set_path_indices = [bcc_i + 1, bcc_i + 2, bcc_i + 3]
+    if set_path_indices[-1] != bra_i or bra_i + 1 != rc_clr_i:
+        # allow layout where bra is just before rc_clr
+        pass
+    # Strict layout check
+    want = [bcc_i + 1, bcc_i + 2, bcc_i + 3]
+    if want != [bcc_i + 1, bcc_i + 2, bra_i] or bra_i != bcc_i + 3 or rc_clr_i != bcc_i + 4:
+        raise ValueError('slot $34 dispatcher: carry-merge set path layout does not match approved diamond')
+    for idx, (em, eop) in zip(want, expected_set_path):
+        a, sz, raw, m, op = insns[idx]
+        if m != em:
+            raise ValueError(f'slot $34 dispatcher ${a:04X}: expected {em.upper()} in carry-merge set path')
+        if eop is not None and op.strip().lower() != eop:
+            raise ValueError(f'slot $34 dispatcher ${a:04X}: expected {em.upper()} {eop}, got {m.upper()} {op}')
+    # Verify bra targets rc_set
+    if bra_tgt != rc_set:
+        raise ValueError('slot $34 dispatcher: BRA must target carry-merge join (rc_set)')
+    # Clear path at rc_clr: LDA $2106,x; AND #$FE
+    if rc_set_i != rc_clr_i + 2:
+        raise ValueError('slot $34 dispatcher: carry-merge clear path layout does not match approved diamond')
+    for idx, (em, eop) in [(rc_clr_i, ('lda', '$2106,x')), (rc_clr_i + 1, ('and', '#$fe'))]:
+        a, sz, raw, m, op = insns[idx]
+        if m != em:
+            raise ValueError(f'slot $34 dispatcher ${a:04X}: expected {em.upper()} in carry-merge clear path')
+        if op.strip().lower() != eop:
+            raise ValueError(f'slot $34 dispatcher ${a:04X}: expected {em.upper()} {eop}, got {m.upper()} {op}')
+    # Join: STA $2106,x (exact saved-P operand)
+    join_a, join_sz, join_raw, join_m, join_op = insns[rc_set_i]
+    if join_m != 'sta' or join_op.strip().lower() != '$2106,x':
+        raise ValueError(f'slot $34 dispatcher ${join_a:04X}: carry-merge join must be STA $2106,x (exact saved-P operand)')
+    # After join: mandatory restore load and TAM must follow immediately.
+    if rc_set_i + 2 >= len(insns):
+        raise ValueError('slot $34 dispatcher: carry-merge join not followed by restore load/TAM')
+    rest_a, rest_sz, rest_raw, rest_m, rest_op = insns[rc_set_i + 1]
+    tam_a, tam_sz, tam_raw, tam_m, tam_op = insns[rc_set_i + 2]
+    if rest_m != 'lda' or rest_op.strip().lower() != '$2103,x':
+        raise ValueError(f'slot $34 dispatcher ${rest_a:04X}: expected LDA $2103,x (mandatory MPR6 restore load) after carry-merge join')
+    if tam_m != 'tam' or tam_op.strip().lower() != '#$40':
+        raise ValueError(f'slot $34 dispatcher ${tam_a:04X}: expected TAM #$40 (mandatory MPR6 restore) after restore load')
+    # Ensure no branch skips the restore load/TAM/JSR - already structurally impossible given exact layout,
+    # but be explicit: only the two diamond branches exist.
+    for ba, bt in branch_edges:
+        # branch targets must be rc_clr or rc_set only
+        if bt not in (rc_clr, rc_set):
+            raise ValueError(f'slot $34 dispatcher ${ba:04X}: branch target ${bt:04X} not in approved carry-merge diamond')
+    # Ensure restore TAM is the one in tam_mpr_addrs and is the restore (after JSR)
+    if jsr_body_addr is not None and not (jsr_body_addr < tam_a):
+        raise ValueError('slot $34 dispatcher: carry-merge restore TAM must be after body JSR')
+    # The diamond must not skip any required TAM or JSR (R3-02).
+    for ba, bt in branch_edges:
+        for ta in tam_mpr_addrs:
+            if ba < ta < bt:
+                raise ValueError(f'slot $34 dispatcher ${ba:04X}: branch skips TAM at ${ta:04X}')
+        if jsr_body_addr is not None and ba < jsr_body_addr < bt:
+            raise ValueError(f'slot $34 dispatcher ${ba:04X}: branch skips body JSR at ${jsr_body_addr:04X}')
 
 
 def _verify_body_slot(bank_bytes: bytes, bank_dbg: dict, slot: int, bank: int,
@@ -1034,6 +1308,7 @@ def _verify_body_slot(bank_bytes: bytes, bank_dbg: dict, slot: int, bank: int,
         raise ValueError(f'slot ${slot:02X} body_start ${body_start:04X} is not '
                          'a linked instruction boundary (mismatched body)')
     bank0_starts = _instruction_starts(bank0_dbg)
+    mpr_ops = []  # (address, mnemonic, imm)
     for address, size in spans:
         if not (img_base <= address < img_base + BANK_BYTES):
             raise ValueError(f'slot ${slot:02X} body ${address:04X} outside '
@@ -1047,9 +1322,18 @@ def _verify_body_slot(bank_bytes: bytes, bank_dbg: dict, slot: int, bank: int,
             raise ValueError(f'slot ${slot:02X} body ${address:04X}: T-consuming '
                              f'{mnemonic} (T=1 out of contract)')
         if mnemonic in ('tam', 'tma'):
-            raise ValueError(f'slot ${slot:02X} body ${address:04X}: MPR switch '
-                             f'{mnemonic.upper()} in body (only the dispatcher '
-                             'switches banks)')
+            imm = raw[1] if len(raw) > 1 else 0
+            allowed_masks = _BODY_MPR_ALLOW.get(slot, frozenset())
+            if not allowed_masks:
+                raise ValueError(f'slot ${slot:02X} body ${address:04X}: MPR op '
+                                 f'{mnemonic.upper()} #${imm:02X} not allowed for this slot')
+            if imm not in allowed_masks:
+                raise ValueError(f'slot ${slot:02X} body ${address:04X}: MPR op '
+                                 f'{mnemonic.upper()} #${imm:02X} mask not in slot allow contract')
+            if imm & 0xC0:
+                raise ValueError(f'slot ${slot:02X} body ${address:04X}: MPR op '
+                                 f'{mnemonic.upper()} #${imm:02X} touches MPR6/MPR7')
+            mpr_ops.append((address, mnemonic, imm))
         if mnemonic in ('jmp', 'jsr') and operand.startswith('('):
             raise ValueError(f'slot ${slot:02X} body ${address:04X} '
                              f'unresolved indirect {mnemonic.upper()} (unjustified)')
@@ -1082,6 +1366,159 @@ def _verify_body_slot(bank_bytes: bytes, bank_dbg: dict, slot: int, bank: int,
         raise ValueError(f'slot ${slot:02X} body ${address:04X} {mnemonic.upper()} '
                          f'${target:04X} outside bank windows (bad cross-bank call)')
 
+    # R1-01: for slots with MPR ops, verify save/switch/restore and no bypass.
+    if mpr_ops:
+        _verify_body_mpr_window(bank_bytes, spans, slot, img_base, mpr_ops, deadline=deadline)
+
+
+def _verify_body_mpr_window(bank_bytes, spans, slot: int, img_base: int, mpr_ops, deadline=None):
+    """R1-01/R2-02: verify MPR0 save/switch/restore window for allowed slots.
+
+    Conservative slot-specific structural contract: do not accept TMA/TAM count/order alone.
+    For slot $34, require the approved linked shape: SEI before switch, TMA#1;PHA save,
+    LDA#$FF;TAM#1 switch, restore via TYA;TAM#1 with Y loaded from saved MPR0 (PLA;TAY),
+    no CLI/PLP/RTI/BRK/RTS inside window, no branch/jump entering or escaping window,
+    and final TAM restores saved value (not constant FF).
+    """
+    insns = []
+    for address, size in spans:
+        raw = bytes(bank_bytes[address - img_base:address - img_base + size])
+        length, mnemonic, operand = decode(raw, address, deadline=deadline)
+        insns.append((address, size, raw, mnemonic, operand))
+    tma_ops = [(a, m, imm) for a, m, imm in mpr_ops if m == 'tma']
+    tam_ops = [(a, m, imm) for a, m, imm in mpr_ops if m == 'tam']
+    if not tam_ops:
+        return
+    if not tma_ops or min(a for a, _, _ in tma_ops) > min(a for a, _, _ in tam_ops):
+        raise ValueError(f'slot ${slot:02X} body: TAM before TMA save (MPR0 save/restore violated)')
+    switch_addr = min(a for a, _, _ in tam_ops)
+    restore_addr = max(a for a, _, _ in tam_ops)
+    if switch_addr == restore_addr:
+        raise ValueError(f'slot ${slot:02X} body ${switch_addr:04X}: MPR0 switched but never restored')
+    # General window invariants
+    sei_seen = False
+    for address, size, raw, mnemonic, operand in insns:
+        if address < switch_addr:
+            if mnemonic == 'sei':
+                sei_seen = True
+            if mnemonic in ('cli', 'plp'):
+                # R3-01: CLI/PLP before switch invalidates IRQ mask; do not allow.
+                sei_seen = False
+            continue
+        if address > restore_addr:
+            continue
+        if address == restore_addr:
+            continue
+        if mnemonic == 'rts':
+            raise ValueError(f'slot ${slot:02X} body ${address:04X}: RTS inside MPR0 window before restore')
+        if mnemonic in ('brk', 'rti'):
+            raise ValueError(f'slot ${slot:02X} body ${address:04X}: {mnemonic.upper()} inside MPR0 window before restore')
+        if mnemonic in ('cli', 'plp'):
+            raise ValueError(f'slot ${slot:02X} body ${address:04X}: {mnemonic.upper()} re-enables IRQ inside MPR0 window')
+        target = None
+        if mnemonic in ('jmp', 'jsr'):
+            target = raw[1] | (raw[2] << 8)
+        elif mnemonic in REL2 or mnemonic.startswith(('bbr', 'bbs')):
+            target = address + size + (raw[-1] - 256 if raw[-1] & 0x80 else raw[-1])
+        if target is not None:
+            # R3-01: no control-flow bypass in MPR0 window (internal or escaping).
+            raise ValueError(f'slot ${slot:02X} body ${address:04X}: {mnemonic.upper()} '
+                             f'${target:04X} breaks MPR0 window control-flow contract')
+    if not sei_seen:
+        raise ValueError(f'slot ${slot:02X} body: MPR0 window without prior SEI')
+    # Also reject branches outside window that jump into window (mid-entry)
+    for address, size, raw, mnemonic, operand in insns:
+        if switch_addr <= address <= restore_addr:
+            continue
+        target = None
+        if mnemonic in ('jmp', 'jsr'):
+            target = raw[1] | (raw[2] << 8)
+        elif mnemonic in REL2 or mnemonic.startswith(('bbr', 'bbs')):
+            target = address + size + (raw[-1] - 256 if raw[-1] & 0x80 else raw[-1])
+        if target is not None and switch_addr < target <= restore_addr:
+            raise ValueError(f'slot ${slot:02X} body ${address:04X}: {mnemonic.upper()} '
+                             f'${target:04X} enters MPR0 window mid-sequence')
+
+    # Slot-specific strict shape for $34: prove saved MPR0 value is restored.
+    if slot == 0x34:
+        _verify_slot34_mpr0_shape(insns, switch_addr, restore_addr)
+
+
+def _verify_slot34_mpr0_shape(insns, switch_addr, restore_addr):
+    """R3-01: slot $34 approved exact conservative body shape.
+
+    The slot $34 MPR0 window is small and security-sensitive; accept only the
+    approved sequence/operands with a single validation BCS to the reject tail.
+    This prevents control-flow bypass, IRQ unmask, and stack/save/restore tricks
+    that lexical anchor checks cannot prove safe.
+    """
+    if not insns:
+        raise ValueError('slot $34 body: empty')
+    # Expected full body sequence: (mnemonic, operand_lower_or_None, kind)
+    # kind: 'exact' | 'bcs_reject'
+    expected = [
+        ('cmp', '#$02', 'exact'),            # 0 validate
+        ('bcs', None, 'bcs_reject'),          # 1 reject branch (only allowed branch)
+        ('php', '', 'exact'),                 # 2
+        ('sei', '', 'exact'),                 # 3
+        ('phy', '', 'exact'),                 # 4
+        ('pha', '', 'exact'),                 # 5 save A
+        ('tma', '#$01', 'exact'),             # 6 save MPR0
+        ('pha', '', 'exact'),                 # 7
+        ('lda', '#$ff', 'exact'),             # 8
+        ('tam', '#$01', 'exact'),             # 9 switch (switch_addr)
+        ('lda', '#$0f', 'exact'),             # 10
+        ('sta', 'a:$00', 'exact'),            # 11 VDC AR
+        ('pla', '', 'exact'),                 # 12 restore saved MPR0
+        ('tay', '', 'exact'),                 # 13
+        ('pla', '', 'exact'),                 # 14 restore A
+        ('sta', '$2243', 'exact'),            # 15 mirror
+        ('sta', 'a:$02', 'exact'),            # 16 VDC DCR low
+        ('pha', '', 'exact'),                 # 17 preserve A
+        ('tya', '', 'exact'),                 # 18
+        ('tam', '#$01', 'exact'),             # 19 restore (restore_addr)
+        ('pla', '', 'exact'),                 # 20 restore A
+        ('ply', '', 'exact'),                 # 21
+        ('plp', '', 'exact'),                 # 22
+        ('clc', '', 'exact'),                 # 23
+        ('rts', '', 'exact'),                 # 24 ok return
+        ('sec', '', 'exact'),                 # 25 reject
+        ('rts', '', 'exact'),                 # 26 reject return
+    ]
+    if len(insns) != len(expected):
+        raise ValueError(f'slot $34 body: expected {len(expected)} instructions, got {len(insns)} '
+                         '(exact approved shape required)')
+    # Verify addresses/switch/restore anchors match expected positions
+    if insns[9][0] != switch_addr:
+        raise ValueError('slot $34 body: MPR0 switch not at approved sequence position')
+    if insns[19][0] != restore_addr:
+        raise ValueError('slot $34 body: MPR0 restore not at approved sequence position')
+    reject_addr = insns[25][0]
+    for i, (address, size, raw, mnemonic, operand) in enumerate(insns):
+        em, eop, kind = expected[i]
+        if mnemonic != em:
+            raise ValueError(f'slot $34 body ${address:04X}: expected {em.upper()}, got {mnemonic.upper()} '
+                             '(exact approved shape required)')
+        op_norm = operand.strip().lower()
+        if kind == 'bcs_reject':
+            target = address + size + (raw[-1] - 256 if raw[-1] & 0x80 else raw[-1])
+            if target != reject_addr:
+                raise ValueError(f'slot $34 body ${address:04X}: BCS target ${target:04X} != '
+                                 f'reject ${reject_addr:04X} (only approved validation branch allowed)')
+        elif kind == 'exact':
+            ok = op_norm == eop
+            if not ok:
+                # da65 formatting tolerance for absolute forced operands
+                aliases = {eop}
+                if eop == 'a:$00':
+                    aliases.add('a:$0000')
+                if eop == 'a:$02':
+                    aliases.add('a:$0002')
+                ok = op_norm in aliases
+            if not ok:
+                raise ValueError(f'slot $34 body ${address:04X}: expected {em.upper()} {eop}, '
+                                 f'got {mnemonic.upper()} {operand} (exact approved shape required)')
+
 
 def _run_ld65_for_bank(args: list, bank: int, deadline=None) -> None:
     """Run ld65 for one bank; map memory-area overflow to a hard ValueError."""
@@ -1097,38 +1534,48 @@ def _run_ld65_for_bank(args: list, bank: int, deadline=None) -> None:
         raise
 
 
-def verify_multibank(bank0: bytes, bank1: bytes, data: bytes, dbg: dict,
-                     bank1_dbg: dict, overridden_set: set[int], deadline=None,
-                     map_path=None) -> None:
+def verify_multibank(bank0, bank1_or_data, data_or_dbg=None, dbg_or_overridden=None,
+                     bank1_dbg_or_extra=None, overridden_set=None, deadline=None,
+                     map_path=None, extra_banks=None):
     """Map-driven structural verification (multi-slot ledger; not a generic linker).
 
-    Experimental-profile guarantees (see docs/1021-multibank-poc.md): the
-    ledger MPR of each bank equals its linked CPU window (MPRn <-> n*$2000);
-    the linked CODE segment of each body bank equals its ledger window. Each
-    dispatcher is straight-line by construction (W5-03 precondition): only the
-    single JSR to the ledger body_start and a terminal RTS are allowed; any
-    branch/jmp/bsr/bbr/bbs/rti/brk or non-terminal RTS is rejected fail-closed.
-    The linear MPR-state scan proves the body JSR executes while the contract
-    target bank is active in the contract MPR via an adjacent `lda #bank; tam`
-    switch; any `tam` must target the contract MPR, and a dynamic `tam` restore
-    (no immediately preceding `lda #imm`) is accepted only for that contract MPR
-    with its restored value remaining runtime-proven. Every direct JMP/JSR/branch
-    target in bodies lands on a linked instruction (intra-bank) or on a declared
-    shared routine that is itself linked bank0 code; bodies never touch MPRs and
-    indirect JMP/JSR is rejected. Reuses verify_bank for the bank0
-    table/markers/vectors; rejects undeclared banks/slots, out-of-range/oversize
-    records, bad cross-bank calls, and undeclared shared-routine refs; covers all
-    32 ROM banks. Raises ValueError on any violation. Never relaxes normal DEV
-    checks. Physical placement and bank content binding are also verified via the
-    generic linker (verify_physical_positions, 1053).
+    Backward-compatible signature:
+      old: (bank0, bank1, data, dbg, bank1_dbg, overridden_set, deadline=None, map_path=None)
+      new: (bank0, data, dbg, overridden_set, extra_banks={n:(bytes,dbg),...}, deadline=None, map_path=None)
     """
+    # Detect old vs new calling convention.
+    if isinstance(bank1_or_data, (bytes, bytearray)) and isinstance(data_or_dbg, (bytes, bytearray)):
+        # Old: (bank0, bank1, data, dbg, bank1_dbg, overridden_set, ...)
+        bank1 = bytes(bank1_or_data)
+        data = bytes(data_or_dbg)
+        dbg = dbg_or_overridden
+        bank1_dbg = bank1_dbg_or_extra
+        extra = {1: (bank1, bank1_dbg)}
+    else:
+        # New: (bank0, data, dbg, overridden_set, extra_banks=..., ...)
+        data = bytes(bank1_or_data)
+        dbg = data_or_dbg
+        overridden_set = dbg_or_overridden
+        extra = bank1_dbg_or_extra if isinstance(bank1_dbg_or_extra, dict) else extra_banks
+        if extra is None:
+            extra = {}
+        # normalize
+        extra = {int(k): (bytes(v[0]), v[1]) for k, v in extra.items()}
+
+    if not isinstance(overridden_set, set):
+        try:
+            overridden_set = set(overridden_set)
+        except TypeError:
+            raise ValueError('overridden_set is not a set of slots')
 
     if len(data) != IMAGE_BYTES:
         raise ValueError(f'multibank image size {len(data)} != {IMAGE_BYTES}')
     if len(bank0) != BANK_BYTES:
         raise ValueError(f'bank0 size {len(bank0)} != {BANK_BYTES}')
-    if len(bank1) != BANK_BYTES:
-        raise ValueError(f'bank1 size {len(bank1)} != {BANK_BYTES}')
+    for b, (bb, _bd) in extra.items():
+        if len(bb) != BANK_BYTES:
+            raise ValueError(f'bank{b} size {len(bb)} != {BANK_BYTES}')
+
     # Bank0 table/markers/vectors via the existing single-bank verifier.
     verify_bank(bank0, overridden_set, dbg, deadline=deadline)
     # OVERRIDES linked extent must stay below the $E800 diagnostic overlay floor.
@@ -1141,39 +1588,39 @@ def verify_multibank(bank0: bytes, bank1: bytes, data: bytes, dbg: dict,
     banks = ledger['banks']
     shared_bank0 = ledger['shared_bank0']
     # Declared-slot coverage: every mapped slot must be a built override.
-    if not isinstance(overridden_set, set):
-        try:
-            overridden_set = set(overridden_set)
-        except TypeError:
-            raise ValueError('overridden_set is not a set of slots')
     for slot in sorted(slots):
         if slot not in overridden_set:
             raise ValueError(f'map slot ${slot:02X} is not a built override (undeclared slot)')
-    # Image coverage: the two built banks must match the image prefix; every
-    # declared bank beyond the built {0, 1} is refused (no silent unbuilt bank);
-    # every undeclared physical bank must remain all padding.
+    # Image coverage: bank0 and every declared extra bank must match; undeclared padding.
     if bytes(data[:BANK_BYTES]) != bytes(bank0):
         raise ValueError('image bank0 does not match linked bank0 (logical-physical mismatch)')
-    if bytes(data[BANK_BYTES:2 * BANK_BYTES]) != bytes(bank1):
-        raise ValueError('image bank1 does not match linked bank1 (logical-physical mismatch)')
     for bank in sorted(banks):
-        if bank not in (0, 1):
+        if bank == 0:
+            continue
+        if bank not in extra:
             raise ValueError(f'map declares bank{bank} with no built image '
                              '(undeclared/unbuilt bank)')
+        bb, _bd = extra[bank]
+        seg = bytes(data[bank * BANK_BYTES:(bank + 1) * BANK_BYTES])
+        if seg != bytes(bb):
+            raise ValueError(f'image bank{bank} does not match linked bank{bank} (logical-physical mismatch)')
     for i in range(NUM_BANKS):
         if i in banks:
             continue
         seg = data[i * BANK_BYTES:(i + 1) * BANK_BYTES]
         if seg != b'\xFF' * BANK_BYTES:
             raise ValueError(f'bank{i} not all padding')
-    # Bank1 must carry real linked code (not padding) when any slot maps to it.
-    if any(spec['bank'] == 1 for spec in slots.values()):
-        if bank1 == b'\xFF' * BANK_BYTES:
-            raise ValueError('bank1 is all padding (no code linked)')
-        if bank1[0] == 0xFF:
-            raise ValueError('bank1 entry is padding, not linked code')
-    # Shared-routine actual placement: every declared bank0 address must be a
-    # linked bank0 instruction, not just a ledger entry in the window.
+    # Each mapped extra bank must carry real linked code.
+    for slot, spec in slots.items():
+        bank = spec['bank']
+        if bank == 0:
+            continue
+        bb = extra[bank][0]
+        if bb == b'\xFF' * BANK_BYTES:
+            raise ValueError(f'bank{bank} is all padding (no code linked)')
+        if bb[0] == 0xFF:
+            raise ValueError(f'bank{bank} entry is padding, not linked code')
+    # Shared-routine actual placement.
     bank0_starts = _instruction_starts(dbg)
     for addr in shared_bank0:
         if addr not in bank0_starts:
@@ -1183,60 +1630,106 @@ def verify_multibank(bank0: bytes, bank1: bytes, data: bytes, dbg: dict,
     for slot in sorted(slots):
         spec = slots[slot]
         bank = spec['bank']
-        if bank == 1:
-            bank_bytes, bank_dbg = bank1, bank1_dbg
-        else:
+        if bank == 0:
+            raise ValueError(f'map slot ${slot:02X} bank0 unsupported as extra body bank')
+        if bank not in extra:
             raise ValueError(f'map slot ${slot:02X} bank{bank} has no built image '
                              '(undeclared/unbuilt bank)')
+        bank_bytes, bank_dbg = extra[bank]
         _verify_dispatcher_slot(bank0, dbg, slot, spec['entry'], spec['body_start'],
                                 bank, banks, deadline=deadline)
         _verify_body_slot(bank_bytes, bank_dbg, slot, bank, spec['body_start'],
                           shared_bank0, banks, dbg, deadline=deadline)
-    # Generic linker: content-bound physical position verify (1053, W4-01).
-    # Pins bank placement and contents to the linked binaries that passed
-    # the per-bank checks above. Keeps ROM-total vs per-bank consistent.
-    verify_physical_positions(data, {0: bank0, 1: bank1})
-
+    # Generic linker: content-bound physical position verify.
+    expected = {0: bank0}
+    for b, (bb, _bd) in extra.items():
+        expected[b] = bb
+    verify_physical_positions(data, expected)
 
 
 
 def run_profile(output, mode="debug", deadline=None, variant_sources=None):
-    """Build the experimental ROM. `variant_sources` optionally replaces the
-    dispatcher/body assembly with instrumented text for witness builds:
-    {'dispatcher': asm_text, 'body': asm_text}. Variants are recorded in the
-    manifest and still pass the full structural verification."""
-    if variant_sources is not None and set(variant_sources) - {"dispatcher", "body"}:
-        raise ValueError("variant_sources keys must be a subset of {'dispatcher', 'body'}")
+    """Build the experimental multibank ROM.
+
+    `variant_sources` optionally replaces dispatcher/body assembly with
+    instrumented text for witness builds. Accepted forms (backward compat):
+      {'dispatcher': asm_text, 'body': asm_text}  # applies to SLOT_POC
+      {'slots': {slot: {'dispatcher':..., 'body':...}, ...}}
+    Variants are recorded in the manifest and still pass structural verification.
+    """
+    if variant_sources is not None:
+        if not isinstance(variant_sources, dict):
+            raise ValueError('variant_sources must be an object')
+        if 'slots' in variant_sources:
+            bad = set(variant_sources) - {'slots'}
+            if bad:
+                raise ValueError("variant_sources keys must be {'slots'} or {'dispatcher','body'}")
+        elif set(variant_sources) - {"dispatcher", "body"}:
+            raise ValueError("variant_sources keys must be a subset of {'dispatcher', 'body'}")
     if mode not in ("debug", "release"):
         raise ValueError("MODE must be debug or release")
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
+    map_dict = load_multibank_map()
+    slots_info = map_dict['slots']  # int slot -> spec
+    map_slots = sorted(slots_info.keys())
+
     slots = load_slots()
     folder = ROOT / "src" / "overrides"
     ov = {}
     for p in folder.glob("slot_*.s"):
         num = int(p.stem.removeprefix("slot_"), 16)
-        if num != SLOT_POC:
+        if num not in slots_info:
             ov[num] = p
-    overridden_set = set(ov) | {SLOT_POC}
+    overridden_set = set(ov) | set(map_slots)
 
-    disp_src: Path = DISPATCHER_SRC
-    body_src: Path = BANK1_SRC
-    variant_hashes = None
-    ca65, ld65 = executable("ca65"), executable("ld65")
+    # Normalize variant_sources to per-slot form (R1-05 fail-closed).
+    per_slot_variants = {}
     if variant_sources:
-        variant_hashes = {}
-        if "dispatcher" in variant_sources:
-            disp_src = output / "variant_dispatcher.s"
-            disp_src.write_text(variant_sources["dispatcher"], encoding="utf-8")
-            variant_hashes["dispatcher"] = hashlib.sha256(
-                variant_sources["dispatcher"].encode()).hexdigest()
-        if "body" in variant_sources:
-            body_src = output / "variant_body.s"
-            body_src.write_text(variant_sources["body"], encoding="utf-8")
-            variant_hashes["body"] = hashlib.sha256(
-                variant_sources["body"].encode()).hexdigest()
+        if 'slots' in variant_sources:
+            slots_val = variant_sources['slots']
+            if not isinstance(slots_val, dict):
+                raise ValueError('variant_sources.slots must be an object')
+            for k, v in slots_val.items():
+                if isinstance(k, str):
+                    try:
+                        s = int(k, 16)
+                    except ValueError as e:
+                        raise ValueError(f'variant_sources slot key {k!r} is not valid hex') from e
+                elif isinstance(k, int) and not isinstance(k, bool):
+                    s = k
+                else:
+                    raise ValueError(f'variant_sources slot key {k!r} has unexpected type')
+                if not (0 <= s <= 0xFF):
+                    raise ValueError(f'variant_sources slot ${s:X} out of range')
+                if s not in map_slots:
+                    raise ValueError(f'variant_sources references undefined slot ${s:02X}')
+                if not isinstance(v, dict):
+                    raise ValueError(f'variant_sources for slot ${s:02X} must be an object')
+                bad_keys = set(v) - {'dispatcher', 'body'}
+                if bad_keys:
+                    raise ValueError(f'variant_sources for slot ${s:02X} has unexpected keys: {sorted(bad_keys)}')
+                for vk in ('dispatcher', 'body'):
+                    if vk in v and not isinstance(v[vk], str):
+                        raise ValueError(f'variant_sources slot ${s:02X} {vk} must be a string')
+                per_slot_variants[s] = v
+        else:
+            for vk in ('dispatcher', 'body'):
+                if vk in variant_sources and not isinstance(variant_sources[vk], str):
+                    raise ValueError(f'variant_sources {vk} must be a string')
+            per_slot_variants[SLOT_POC] = variant_sources
 
+    variant_hashes = None
+    if per_slot_variants:
+        variant_hashes = {}
+        for s, v in per_slot_variants.items():
+            h = {}
+            for k in ('dispatcher', 'body'):
+                if k in v:
+                    h[k] = hashlib.sha256(v[k].encode()).hexdigest()
+            variant_hashes[f'{s:02X}'] = h
+
+    ca65, ld65 = executable("ca65"), executable("ld65")
     for tool in (ca65, ld65):
         v = _bounded_run([tool, "--version"], deadline=deadline, capture_output=True,
                          text=True, check=True)
@@ -1251,17 +1744,27 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None):
         dep = obj.with_suffix('.d')
         _bounded_run([ca65, str(src), '-o', str(obj), '--create-dep', str(dep),
                       *(['-g'] if debug else [])], deadline=deadline, check=True)
-        includes.update(
-            Path(d).resolve()
-            for d in dep.read_text(encoding='utf-8').splitlines()[0].partition(':')[2].split()[1:]
-        )
+        dep_lines = dep.read_text(encoding='utf-8').splitlines()
+        if dep_lines:
+            includes.update(
+                Path(d).resolve()
+                for d in dep_lines[0].partition(':')[2].split()[1:]
+            )
         objs.append(obj)
 
     _asm(gen, output / "api_table.o")
     _asm(ROOT / "src" / "boot.s", output / "boot.o")
     for i in sorted(ov):
         _asm(ov[i], output / (ov[i].stem + ".o"))
-    _asm(disp_src, output / "slot_3F.o")
+
+    # Dispatchers for map slots (assembled into bank0).
+    for slot in map_slots:
+        sv = per_slot_variants.get(slot, {})
+        disp_src = _slot_dispatcher_src(slot)
+        if 'dispatcher' in sv:
+            disp_src = output / f"variant_dispatcher_{slot:02X}.s"
+            disp_src.write_text(sv['dispatcher'], encoding="utf-8")
+        _asm(disp_src, output / f"slot_{slot:02X}.o")
 
     first_bank = output / "bank0.bin"
     _run_ld65_for_bank([ld65, "-C", str(BANK0_CFG), "-o", str(first_bank),
@@ -1271,39 +1774,58 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None):
     bank0 = first_bank.read_bytes()
     dbg = parse_dbg((output / "dev.dbg").read_text(encoding="utf-8"))
 
-    o1 = output / "slot_3F_bank1.o"
-    dep1 = o1.with_suffix('.d')
-    _bounded_run([ca65, str(body_src), '-o', str(o1), '--create-dep', str(dep1), '-g'],
-                 deadline=deadline, check=True)
-    includes.update(
-        Path(d).resolve()
-        for d in dep1.read_text(encoding='utf-8').splitlines()[0].partition(':')[2].split()[1:]
-    )
-    bank1_out = output / "bank1.bin"
-    _run_ld65_for_bank([ld65, "-C", str(BANK1_CFG), "-o", str(bank1_out),
-                        "-m", str(output / "bank1.map"),
-                        "--dbgfile", str(output / "bank1.dbg"), str(o1)],
-                       1, deadline=deadline)
-    bank1 = bank1_out.read_bytes()
-    bank1_dbg = parse_dbg((output / "bank1.dbg").read_text(encoding="utf-8"))
+    # Build extra banks (one per map bank != 0).
+    extra_banks = {}  # bank_num -> (bytes, dbg)
+    for bank_num in sorted(int(k) for k in map_dict['banks'].keys() if str(k).isdigit() and int(k) != 0):
+        bank_slots = [s for s in map_slots if slots_info[s]['bank'] == bank_num]
+        if not bank_slots:
+            continue
+        cfg = _bank_cfg_src(bank_num)
+        bank_objs = []
+        for slot in bank_slots:
+            sv = per_slot_variants.get(slot, {})
+            body_src = _slot_body_src(slot, bank_num)
+            if 'body' in sv:
+                body_src = output / f"variant_body_{slot:02X}.s"
+                body_src.write_text(sv['body'], encoding="utf-8")
+            o = output / f"slot_{slot:02X}_bank{bank_num}.o"
+            dep = o.with_suffix('.d')
+            _bounded_run([ca65, str(body_src), '-o', str(o), '--create-dep', str(dep), '-g'],
+                         deadline=deadline, check=True)
+            dep_lines = dep.read_text(encoding='utf-8').splitlines()
+            if dep_lines:
+                includes.update(
+                    Path(d).resolve()
+                    for d in dep_lines[0].partition(':')[2].split()[1:]
+                )
+            bank_objs.append(o)
+        bank_bin = output / f"bank{bank_num}.bin"
+        _run_ld65_for_bank([ld65, "-C", str(cfg), "-o", str(bank_bin),
+                            "-m", str(output / f"bank{bank_num}.map"),
+                            "--dbgfile", str(output / f"bank{bank_num}.dbg"),
+                            *map(str, bank_objs)],
+                           bank_num, deadline=deadline)
+        bbytes = bank_bin.read_bytes()
+        bdbg = parse_dbg((output / f"bank{bank_num}.dbg").read_text(encoding="utf-8"))
+        extra_banks[bank_num] = (bbytes, bdbg)
 
-    # Generic linker: assemble the fixed 256 KiB image with physical position
-    # verify (bank N at file offset N*8KiB, undeclared banks $FF padding).
-    # Byte-identical to the former bank0+bank1+$FF concatenation.
+    # Generic linker: assemble the fixed 256 KiB image.
+    bank_bins = {0: bank0}
+    for b, (bb, _bd) in extra_banks.items():
+        bank_bins[b] = bb
     target = output / ROM_NAME
-    data = link_multibank_image({0: bank0, 1: bank1})
-    verify_multibank(bank0, bank1, data, dbg, bank1_dbg, overridden_set, deadline=deadline)
+    data = link_multibank_image(bank_bins)
+    verify_multibank(bank0, data, dbg, overridden_set, extra_banks=extra_banks, deadline=deadline)
     target.write_bytes(data)
 
-    # Generic linker: per-bank placement + usage reporting (hard reject on
-    # overflow; never wraps). Bank0 headroom is measured against the $E800
-    # diagnostic overlay floor via the linked OVERRIDES extent.
     _ov_start, _ov_end = _overrides_extent(dbg)
     _bank_usage = [
         summarize_bank(0, dbg, "0xE000-0xFFFF", bank_image_offset(0),
                        extra_headroom=OVERLAY_FLOOR - _ov_end),
-        summarize_bank(1, bank1_dbg, "0xC000-0xDFFF", bank_image_offset(1)),
     ]
+    for b in sorted(extra_banks):
+        bb, bdbg = extra_banks[b]
+        _bank_usage.append(summarize_bank(b, bdbg, "0xC000-0xDFFF", bank_image_offset(b)))
     print(format_usage_report(_bank_usage))
 
     prov_inputs = multibank_inputs(ov, frozenset(includes))
@@ -1319,13 +1841,16 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None):
                                    "platform": sys.platform},
                 "rom_bytes": IMAGE_BYTES, "rom_sha256": hashlib.sha256(data).hexdigest(),
                 "bank0_sha256": hashlib.sha256(bytes(bank0)).hexdigest(),
-                "bank1_sha256": hashlib.sha256(bytes(bank1)).hexdigest(),
                 "cc65_revision": DEPENDENCIES["cc65"]["revision"],
                 "bank_usage": _bank_usage,
-                "linker": {"module": "tools/multibank_link.py", "banks": [0, 1]},
+                "linker": {"module": "tools/multibank_link.py", "banks": sorted(bank_bins.keys())},
                 "overridden_slots": sorted(overridden_set),
                 "variant_sources_sha256": variant_hashes,
                 "abi": "UNVERIFIED", "release_eligible": False}
+    for b in sorted(extra_banks):
+        bb, _ = extra_banks[b]
+        manifest[f'bank{b}_sha256'] = hashlib.sha256(bytes(bb)).hexdigest()
+    # Backward compat: keep bank1_sha256 key if bank1 present.
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(f"DEV ONLY: multibank ROM generated at {target}")
     return target

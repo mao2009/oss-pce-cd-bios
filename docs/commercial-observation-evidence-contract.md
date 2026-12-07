@@ -164,7 +164,7 @@ green. Until then the field stays private.
 
 Commercial detail, when the opt-in read-only diagnostic runs locally, lives
 only under the dedicated private parent (default
-`/tmp/opencode/issue635-private`, `0700`, caller-owned), never in the repo:
+`/tmp/oss-pce-cd-bios-private/issue635-private`, `0700`, caller-owned), never in the repo:
 
 - `validate_commercial_output`: absolute path required; must be a new file
   directly under the private parent; must be outside the repository, outside

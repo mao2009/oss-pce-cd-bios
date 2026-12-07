@@ -131,7 +131,7 @@ single-run L3 measurement. Command-level parallelism therefore yields
 recommended before citing). The 60% staging goal is not achieved;
 reaching it would need `test-real-core` decomposition (follow-up
 #1038). No 5-minute/10-minute bound is claimed. F3/F7/F8 review minors are tracked in #1039.
-Independent Beam Free reviews: BLOCKED on 1 MERGE_BLOCKER (fixed),
+Independent reviews: BLOCKED on 1 MERGE_BLOCKER (fixed),
 then MERGE_READY with 0 MERGE_BLOCKERs.
 
 ## Part 3: staging test-real-core decomposition (Issue #1038)
