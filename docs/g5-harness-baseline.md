@@ -23,7 +23,7 @@ Geargrafx observations are not hardware proof.
   `cc65 unavailable (missing tool ca65; run make setup)` on this Windows
   worker host; pinned Geargrafx sources and DEV ROM build inputs also absent.
   No real-core evidence exists from this run; nothing is reported as PASS.
-- Commercial media — **NOT_RUN**: `./rom/` absent in this worktree and no
+- Commercial media — **NOT_RUN**: `./rom/` absent in the local environment used for this run and no
   CUE candidates resolvable here; read-only discipline respected; no private
   bytes/paths/hashes touched, logged, or published.
 - Related existing suite spot-check: `tests/host/test_api_commercial_media`

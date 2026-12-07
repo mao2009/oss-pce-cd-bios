@@ -34,14 +34,14 @@
 
 入力方式（Owner方針）: 商用媒体はリポジトリ直下の `./rom/` のみ（ローカル限定、gitignore 済み）。商用計測は明示的な `--commercial` を指定した場合のみ実行する。CUE 絶対パスの毎回指定は不要。`./rom/` 内の `*.cue` のみを検出対象とし（純正 BIOS・`*.pce` 等は媒体として扱わない）、1 件なら自動選択、複数件なら `--commercial-index` による利用者選択を要求し先頭を自動選択しない、0 件なら NOT_RUN とする。ディレクトリ外へのシンボリックリンク、パストラバーサル（`..` 等）、絶対参照、存在しない BIN、ディレクトリ参照を含む CUE は fail-closed で BLOCKED とする。媒体は読み取り専用に扱い、`./rom/` のファイルを変更・削除・移動しない。通常の `make check` / `make test` / CI は商用媒体なしで成立し、合成テストが維持される。
 
-`geargrafx_api_entry.py --commercial --commercial-rom <DEV/PUBLIC loader> --commercial-output /tmp/opencode/issue635-private/<file>.json`（直接子のみ。専用親0700を事前に作成。上書き不可。`--commercial-labels` 省略時は loader の `.lbl` から自動生成し、明示時はその値を使用。複数 CUE 時は `--commercial-index <N>`）
+`geargrafx_api_entry.py --commercial --commercial-rom <DEV/PUBLIC loader> --commercial-output /tmp/oss-pce-cd-bios-private/issue635-private/<file>.json`（直接子のみ。専用親0700を事前に作成。上書き不可。`--commercial-labels` 省略時は loader の `.lbl` から自動生成し、明示時はその値を使用。複数 CUE 時は `--commercial-index <N>`）
 
 または、ローダーを手動で用意せず `--commercial-auto-loader` で自動構築する（推奨）。選択した CUE からデータトラック INDEX 01 の絶対 LBA を **stat-only** で導出し（`commercial_media.data_track_index01_lba`: CUE テキストのみ読み、BIN は lstat のサイズのみ使用し内容を読まない。MODE1/2352 トラックが正確に 1 件でない場合は BLOCKED。導出値はログ・証拠 JSON に出さない）、`build_ipl_loader_bios` で PUBLIC（既定）または DEV ローダーを `build/`（gitignore）に構築してから probe する。`--commercial-auto-loader` と `--commercial-rom` は相互排他である:
 
 ```sh
 make dev-rom
-python3 tests/integration/geargrafx_api_entry.py --commercial --commercial-auto-loader --commercial-loader-format public --commercial-output /tmp/opencode/issue635-private/commercial-public.json
-python3 tests/integration/geargrafx_api_entry.py --commercial --commercial-auto-loader --commercial-loader-format dev --commercial-output /tmp/opencode/issue635-private/commercial-dev.json
+python3 tests/integration/geargrafx_api_entry.py --commercial --commercial-auto-loader --commercial-loader-format public --commercial-output /tmp/oss-pce-cd-bios-private/issue635-private/commercial-public.json
+python3 tests/integration/geargrafx_api_entry.py --commercial --commercial-auto-loader --commercial-loader-format dev --commercial-output /tmp/oss-pce-cd-bios-private/issue635-private/commercial-dev.json
 ```
 
 合成 SEL（265）で構築したローダーを商用 CUE に使うと、情報セクタの位置が合わず IPL 検証で止まる（`PRE_API_BLOCKER_OBSERVED`）。これはローダーの SEL 不一致であり、商用 IPL 形式の証拠ではない。自動構築はこの不一致を解消する。

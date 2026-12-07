@@ -98,7 +98,7 @@ python3 tools/g5_harness.py --mode debug --variants A B C \n  --title-observed -
 # evidence to an outside-repo private path; sanitized in-repo output)
 python3 tools/g5_harness.py --mode debug --variants A B C --commercial \
   --commercial-auto-loader \
-  --commercial-output /tmp/opencode/issue635-private/g5-commercial.json
+  --commercial-output /tmp/oss-pce-cd-bios-private/issue635-private/g5-commercial.json
 ```
 
 Manifest schema (D): `tools/g5_progress_model.py::validate_experimental_manifest` accepts legacy G5 and native A/B manifests (see code; A/B sources never edited). Legacy shape still requires `schema`, `rom_name` (*.pce), `branch`, `head` (40-hex),

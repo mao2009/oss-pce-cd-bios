@@ -5,7 +5,7 @@
 > lane. No `./rom` access, enumeration, or re-check (prohibited).
 > **Base:** origin/main `8647444`. **Branch:**
 > `agent/rec-a12-909-advisory-dedup`. **Worktree:**
-> `../rec-a12-909-loach` (this worktree only).
+> an isolated local worktree (path omitted).
 > The project is not yet a compatible System Card BIOS; nothing in this
 > ledger implies otherwise.
 
@@ -87,7 +87,7 @@ command-level evidence; until then the canonical-only gate stays.
 ## 3. What this ledger does NOT claim (pending, needs real CI runs)
 
 - **Wall time / runner-minutes savings: UNMEASURED in this lane.** No
-  CI runs were launched from this worktree; no before/after numbers are
+  CI runs were launched from an isolated local worktree; no before/after numbers are
   claimed and no estimate is presented as a result. A future measurement
   needs same-SHA pairs (a skipped advisory run plus its Required run,
   with SHA/run ID/run attempt recorded per step, e.g. against the prior
@@ -117,7 +117,7 @@ command-level evidence; until then the canonical-only gate stays.
 ## 5. Validation in this lane (docs-only)
 
 - `python3 -m unittest tests.host.test_ci_staging_dev` — 203 tests,
-  PASS at this base (re-ran from this worktree; no code touched).
+  PASS at this base (re-ran locally on the same base; no code touched).
 - `git diff --check` — clean (this lane adds one untracked doc; no
   tracked file modified).
 - actionlint: not applicable (no workflow file touched).

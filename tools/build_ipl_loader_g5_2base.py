@@ -457,6 +457,7 @@ def g5_manifest(sel: int, track: int, mode: str, variant: str, defines: list,
                 private_input: bool = False, cd_read: str = "commercial",
                 cd_4a: str = "stub", cd_25: str = "stub", cd_24: str = "stub", cd_36: str = "stub", cd_35: str = "stub", cd_2c: str = "stub", cd_2b: str = "stub",
                 c4_marker_invalidate: str = "off",
+                crshadow_reseed: str = "off",
                 loader_defines: list | None = None) -> dict:
     # `defines` must be the canonical argv from _normalize_defines.
     # Classification is based on IPL_PUBLIC presence only; optional test-only
@@ -466,10 +467,12 @@ def g5_manifest(sel: int, track: int, mode: str, variant: str, defines: list,
     canon_ld = list(defines)
     eff_ld = list(canon_ld if loader_defines is None else loader_defines)
     # Exact effective loader defines must be the canonical caller defines plus
-    # only the explicitly allowed experimental C4 marker flag.
+    # only the explicitly allowed experimental C4/reseed flags.
     allowed_extra = []
     if c4_marker_invalidate == "experimental":
-        allowed_extra = ["-D", "IPL_C4_MARKER_INVALIDATE"]
+        allowed_extra += ["-D", "IPL_C4_MARKER_INVALIDATE"]
+    if crshadow_reseed == "experimental":
+        allowed_extra += ["-D", "IPL_CRSHADOW_RESEED"]
     if eff_ld != canon_ld + allowed_extra:
         raise ValueError(f"loader_defines mismatch: effective={eff_ld!r} expected={(canon_ld + allowed_extra)!r}")
     manifest = {
@@ -482,7 +485,10 @@ def g5_manifest(sel: int, track: int, mode: str, variant: str, defines: list,
         "mode": mode, "variant": variant, "rom_name": rom_name,
         "rom_sha256": hashlib.sha256(data).hexdigest(), "rom_bytes": IMAGE_BYTES,
         "loader_source": ("tests/integration/ipl_loader_rom.s (Issue #670; "
-                          + ("IPL_C4_MARKER_INVALIDATE experimental" if c4_marker_invalidate == "experimental" else "unchanged")
+                          + ("+".join(x for x in [
+                              "IPL_C4_MARKER_INVALIDATE experimental" if c4_marker_invalidate == "experimental" else "",
+                              "IPL_CRSHADOW_RESEED experimental" if crshadow_reseed == "experimental" else "",
+                          ] if x) or "unchanged")
                           + ")"),
         "glue_source": "src/ipl_loader_g5_glue.s (Issue #800, XSEL record)",
         "experimental_sources": ((["src/cd_base_2base.s", "src/cd_read_commercial.s",
@@ -525,6 +531,7 @@ def g5_manifest(sel: int, track: int, mode: str, variant: str, defines: list,
         "cd_2c": cd_2c,
         "cd_2b": cd_2b,
         "c4_marker_invalidate": c4_marker_invalidate,
+        "crshadow_reseed": crshadow_reseed,
         "reference_jsr": "0/81", "abi_verified": "0/81",
         "private_media_used": bool(private_input),
     }
@@ -551,7 +558,8 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
                             cd_35: str = "stub",
                             cd_2c: str = "stub",
                             cd_2b: str = "stub",
-                            c4_marker_invalidate: str = "off"):
+                            c4_marker_invalidate: str = "off",
+                            crshadow_reseed: str = "off"):
     """Return (rom_path, symbols). `sel` is the 16-bit INDEX 01 LBA.
 
     `defines` selects the loader format through an explicit whitelist
@@ -622,6 +630,8 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
         raise ValueError("cd_2b must be 'stub' or 'experimental'")
     if c4_marker_invalidate not in ("off", "experimental"):
         raise ValueError("c4_marker_invalidate must be 'off' or 'experimental'")
+    if crshadow_reseed not in ("off", "experimental"):
+        raise ValueError("crshadow_reseed must be 'off' or 'experimental'")
     if cd_2c == "experimental" and cd_2b == "stub" and not (
             (cd_4a == "stub" and cd_25 == "stub" and cd_24 == "stub"
              and cd_36 == "stub" and cd_35 == "stub")
@@ -776,6 +786,8 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
     loader_defines = [*canon_defines]
     if c4_marker_invalidate == "experimental":
         loader_defines += ["-D", "IPL_C4_MARKER_INVALIDATE"]
+    if crshadow_reseed == "experimental":
+        loader_defines += ["-D", "IPL_CRSHADOW_RESEED"]
     subprocess.run([ca65, str(LOADER_SOURCE), "-D", f"IPL_SEL=${sel:04X}",
                     *loader_defines, "-o", str(loader_obj), *g5_debug_flags], check=True)
     objects.append(loader_obj)
@@ -1096,6 +1108,7 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
                            cd_read=cd_read, cd_4a=cd_4a, cd_25=cd_25, cd_24=cd_24, cd_36=cd_36, cd_35=cd_35,
                            cd_2c=cd_2c, cd_2b=cd_2b,
                            c4_marker_invalidate=c4_marker_invalidate,
+                           crshadow_reseed=crshadow_reseed,
                            loader_defines=loader_defines)
     _atomic_write(output / manifest_name,
                   json.dumps(manifest, indent=2, sort_keys=True).encode("utf-8") + b"\n")

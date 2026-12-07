@@ -121,7 +121,7 @@ def assert_commercial_clean(records):
                 raise ValueError("commercial output contains raw stack values")
 
 
-DEFAULT_PRIVATE_PARENT = Path("/tmp/opencode/issue635-private")
+DEFAULT_PRIVATE_PARENT = Path("/tmp/oss-pce-cd-bios-private/issue635-private")
 
 
 def list_registered_worktrees(root):
@@ -171,7 +171,7 @@ def validate_commercial_output(path, root=ROOT, private_parent=None):
     """Fail-closed validation for the local-only commercial evidence path.
 
     Output must be a NEW file directly under a dedicated private parent
-    (default /tmp/opencode/issue635-private, 0700 owned), outside the repo
+    (default /tmp/oss-pce-cd-bios-private/issue635-private, 0700 owned), outside the repo
     and every registered worktree, with no Git ancestor. See save function
     for the authoritative fd-pinned write.
     """

@@ -15,3 +15,18 @@ These instructions apply to the entire repository. Follow [CONTRIBUTING.md](CONT
 ## Evidence reporting
 
 Keep these categories distinct: host-model tests, synthetic-disc real-core diagnostics, local commercial-disc structural observations, callable System Card BIOS API execution, original homebrew-disc boot, and commercial-game compatibility. Specify which steps actually ran, their results and limitations, and the emulator/tool version when relevant. Geargrafx observations are not proof of physical hardware behavior.
+
+## Public information hygiene
+
+Apply these rules to AGENTS.md, Issues, PRs, reviews, commit messages, CI logs, and generated documents.
+
+1. Post only technical information required for OSS development on GitHub.
+2. Do not post personal absolute paths, host names, or internal network information.
+3. Do not post AI model names, subscription/plan details, rate-limit/quota events, internal execution IDs, or agent parallelism counts.
+4. Separate owner-internal operational reports from GitHub technical reports.
+5. Before posting to GitHub, check for secrets, personal data, and internal operational information.
+6. Preserve reproducibility, verification evidence, safety, and review traceability.
+7. Record environment-caused unverified items as technical constraints without exposing internal circumstances.
+8. Do not relax safety criteria when sanitizing public information.
+9. Do not break existing operations by removing internal operational settings without a confirmed non-public replacement; when no non-public location is confirmed, report it as an owner decision item instead of moving it into this public repository.
+10. Keep internal operational rules that depend on a specific AI service or personal development machine out of this public repository.

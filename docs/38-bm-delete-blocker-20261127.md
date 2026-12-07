@@ -1,8 +1,7 @@
 # Agent C: $1C BM_DELETE boot-blocker re-confirmation (Issue #38, independent commercial-CD path)
 
 - Task: G5 Agent C, Issue #38 `$1C` BM_DELETE boot blocker (independent commercial-CD path).
-- Base: `origin/main` `2399a50b`. Branch: `agent/38-1c-blocker-20261127`.
-  Worktree: `/tmp/g5-c-38-1c-blocker` (no shared-wiring edits; A/B worktrees untouched).
+- Base: `origin/main` `2399a50b`. Branch: `agent/38-1c-blocker-20261127` (isolated work branch).
 - Verdict: **`BLOCKED_ABI` — no function implemented.** Genuine `$E054` contract remains UNKNOWN.
   Gates unchanged: reference JSR 0/81, genuine ABI VERIFIED 0/81, `release_eligible=false`,
   `G5_OBSERVED=false`.
@@ -111,7 +110,7 @@ Method: normal DEV ROM (`build_rom.py`, debug) → PUBLIC IPL loader BIOS
 then writes marker `$AB` at `$2F80` and spins. Probe: `geargrafx_cdread_probe.cpp`, budget 20M,
 cold+warm. Classification: `api_halt_classify.classify` (stub address from the built image labels).
 
-Result (2026-11-27 run, this worktree): **10/10 GREEN (cold+warm each)** —
+Result (2026-11-27 run, isolated local verification): **10/10 GREEN (cold+warm each)** —
 
 - `$E054` JSR traps at `api_unimplemented` with `halt_confirmed`, X=`$1C`, PC == stub address.
 - Post-call marker NOT written (`$2F80 != $AB`): the call did not return — a bare RTS would have

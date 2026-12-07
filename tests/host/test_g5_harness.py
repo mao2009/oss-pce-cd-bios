@@ -538,7 +538,7 @@ class SanitizeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             M.sanitize_for_public({"schema": M.SCHEMA, "note": "see ./rom/game.cue"})
         with self.assertRaises(ValueError):
-            M.sanitize_for_public({"schema": M.SCHEMA, "note": "wrote /tmp/opencode/x.json"})
+            M.sanitize_for_public({"schema": M.SCHEMA, "note": "wrote /tmp/private-output/x.json"})
 
     def test_media_filename_variants_refused(self):
         # PR #778 sanitize gap: bare/case-variant media filenames (no

@@ -6,7 +6,7 @@ bytes, titles, paths, hashes, sector contents, audio, saves, or `./rom/` access 
 any form. Normal DEV ROM bytes unchanged (`release_eligible=false`, ABI UNVERIFIED,
 0/81). Source comments aligned with `docs/1020-multibank-formal.md` (PR #1042 review).
 
-Base: `682ac8cb` (Wave4 lane worktree). Branch: `agent/wave4-laneB-dispatcher`.
+Base: `682ac8cb`. Branch: `agent/wave4-laneB-dispatcher`.
 
 ## 1. PoC dispatcher measurement (task step 1)
 
