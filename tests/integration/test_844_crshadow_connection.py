@@ -397,33 +397,25 @@ class SourcePinTests(unittest.TestCase):
 
     @staticmethod
     def _loader_shadow_store_violations(loader_text):
-        """Return list of violations for C4 shadow-store contract (R2-02/R5-01)."""
+        """Return list of violations for C4/reseed shadow-store contract (R2-02/R5-01/R21-C02)."""
         violations = []
         lines = loader_text.splitlines()
-        # $2502/$2504 never directly stored.
+        # $2504 store is never allowed.
         for i, l in enumerate(lines):
-            if re.search(r"\bsta\s+\$2502\b", l):
-                violations.append(f"$2502 direct store at {i+1}: {l.strip()}")
-            if re.search(r"\bsta\s+\$2504\b", l):
-                violations.append(f"$2504 direct store at {i+1}: {l.strip()}")
+            if re.search(r"\b(sta|stz)\s+\$2504\b", l, re.I):
+                violations.append(f"$2504 store at {i+1}: {l.strip()}")
         # Track conditional stack: (name, kind, in_else).
-        # C4-active means: .ifdef IPL_C4_MARKER_INVALIDATE and not in its .else.
-        # .ifndef is tracked distinctly (R5-01): ifndef+C4 must NOT be accepted
-        # as C4-active; ifndef polarity is inverted by .else. Unknown/malformed
-        # structure is rejected by the structural checks below.
-        stack = []  # [(name, kind, in_else)] kind in {"ifdef","ifndef"}
-        c4_stores = []
+        stack = []  # [(name, kind, in_else)] kind in {"ifdef","ifndef","if"}
+        stores = []  # (idx, addr, op, in_c4, in_c4_else, in_reseed, stack_snapshot)
         for i, l in enumerate(lines):
             s = l.strip()
             if s.startswith(".ifdef ") or s.startswith(".ifndef "):
                 parts = s.split()
-                kind = parts[0][1:]  # "ifdef" or "ifndef"
+                kind = parts[0][1:]
                 name = parts[1] if len(parts) > 1 else ""
                 stack.append((name, kind, False))
                 continue
             if s.startswith(".if") and not s.startswith(".ifdef ") and not s.startswith(".ifndef "):
-                # Unknown conditional form (.if/.ifconst etc): fail-safe, treat as
-                # opaque frame so nesting stays balanced.
                 stack.append(("<if>", "if", False))
                 continue
             if s.startswith(".else"):
@@ -439,45 +431,86 @@ class SourcePinTests(unittest.TestCase):
                 else:
                     stack.pop()
                 continue
-            if re.search(r"\bsta\s+\$2503\b", l):
-                in_c4_active = any(
-                    n == "IPL_C4_MARKER_INVALIDATE" and k == "ifdef" and not ie
-                    for n, k, ie in stack
-                )
-                c4_stores.append((i, in_c4_active, l))
+            m = re.search(r"\b(sta|stz)\s+\$(2502|2503)\b", l, re.I)
+            if m:
+                in_c4 = any(n == "IPL_C4_MARKER_INVALIDATE" and k == "ifdef" and not ie
+                            for n, k, ie in stack)
+                in_c4_else = any(n == "IPL_C4_MARKER_INVALIDATE" and k == "ifdef" and ie
+                                 for n, k, ie in stack)
+                in_rs = any(n == "IPL_CRSHADOW_RESEED" and k == "ifdef" and not ie
+                            for n, k, ie in stack)
+                stores.append((i, m.group(2).lower(), m.group(1).lower(), in_c4, in_c4_else, in_rs, list(stack)))
         if stack:
             violations.append(f"unbalanced conditional stack at EOF: {stack}")
-        if len(c4_stores) != 1:
-            violations.append(f"expected exactly 1 sta $2503, got {len(c4_stores)}")
-        else:
-            idx, in_c4_active, _line = c4_stores[0]
-            if not in_c4_active:
-                violations.append(f"sta $2503 not in active .ifdef IPL_C4_MARKER_INVALIDATE: line {idx+1}")
-            # Must be in launch, before jmp (R_ENTRY).
-            launch_i = next((i for i, l in enumerate(lines) if l.strip() == "launch:"), -1)
-            jmp_i = next((i for i, l in enumerate(lines) if "jmp (R_ENTRY)" in l), -1)
+        # Exactly 3 stores: C4 sta $2503, reseed stz $2502, reseed sta $2503.
+        if len(stores) != 3:
+            violations.append(f"expected exactly 3 shadow stores (1 C4 + 2 reseed), got {len(stores)}")
+            return violations
+        by = [(a, op, c4, rs) for _, a, op, c4, _c4e, rs, _stk in stores]
+        if ("2503", "sta", True, False) not in by:
+            violations.append("missing C4 invalidate store (sta $2503 in active IPL_C4_MARKER_INVALIDATE)")
+        if ("2502", "stz", False, True) not in by:
+            violations.append("missing reseed store (stz $2502 in active IPL_CRSHADOW_RESEED)")
+        if ("2503", "sta", False, True) not in by:
+            violations.append("missing reseed marker store (sta $2503 in active IPL_CRSHADOW_RESEED)")
+        launch_i = next((i for i, l in enumerate(lines) if l.strip() == "launch:"), -1)
+        jmp_i = next((i for i, l in enumerate(lines) if "jmp (R_ENTRY)" in l), -1)
+        for idx, a, op, c4, c4e, rs, _stk in stores:
             if not (launch_i < idx < jmp_i):
-                violations.append(f"sta $2503 not in launch..jmp(R_ENTRY): line {idx+1}")
-            # Effective write must be $00: immediately preceding non-empty
-            # non-comment line must be lda #$00.
+                violations.append(f"shadow store not in launch..jmp(R_ENTRY): line {idx+1}")
+            if not (c4 or rs):
+                violations.append(f"shadow store outside allowed blocks: line {idx+1}")
+            if c4 and rs:
+                violations.append(f"shadow store in both C4 and reseed blocks: line {idx+1}")
+            # R21-C02: reseed must be nested inside C4's else branch (not sibling ifdef).
+            if rs and not c4e:
+                violations.append(
+                    f"reseed store not nested inside C4 else branch (independent/sibling conditional?): line {idx+1}")
+            if c4 and c4e:
+                violations.append(f"C4 store unexpectedly in C4 else branch: line {idx+1}")
+        # R21-C02: both reseed stores must share the same conditional context.
+        rs_stores = [(idx, stk) for idx, _a, _op, _c4, _c4e, rs, stk in stores if rs]
+        if len(rs_stores) == 2 and rs_stores[0][1] != rs_stores[1][1]:
+            violations.append("reseed stores in different conditional contexts")
+        # C4 store shape.
+        c4 = [(i, a, op) for i, a, op, c4f, _c4e, rs, _stk in stores if c4f]
+        if len(c4) == 1 and c4[0][1] == "2503":
+            idx = c4[0][0]
             prev = idx - 1
             while prev >= 0 and (lines[prev].strip() == "" or lines[prev].strip().startswith(";")):
                 prev -= 1
             if prev < 0 or lines[prev].strip().lower() != "lda #$00":
                 prev_text = lines[prev].strip() if prev >= 0 else "<BOF>"
-                violations.append(f"sta $2503 not immediately preceded by lda #$00: {prev_text}")
-            # No $A5 seed anywhere in the nearby window.
+                violations.append(f"C4 sta $2503 not immediately preceded by lda #$00: {prev_text}")
             window = "\n".join(lines[max(0, idx - 4):idx + 1]).lower()
             if "lda #$a5" in window:
                 violations.append("A5 seed near C4 marker store")
-        # Any $A5 seed to $2503 anywhere.
+        # Reseed shape.
+        rs = [(i, a, op) for i, a, op, c4f, _c4e, rsf, _stk in stores if rsf]
+        rs_2502 = [i for i, a, op in rs if a == "2502"]
+        rs_2503 = [i for i, a, op in rs if a == "2503"]
+        if len(rs_2502) == 1 and len(rs_2503) == 1:
+            i2, i3 = rs_2502[0], rs_2503[0]
+            if i2 >= i3:
+                violations.append("reseed stz $2502 must precede sta $2503")
+            if lines[i2].strip().lower() != "stz $2502":
+                violations.append(f"reseed $2502 store must be stz $2502: {lines[i2].strip()}")
+            prev = i3 - 1
+            while prev >= 0 and (lines[prev].strip() == "" or lines[prev].strip().startswith(";")):
+                prev -= 1
+            if prev < 0 or lines[prev].strip().lower() != "lda #$a5":
+                prev_text = lines[prev].strip() if prev >= 0 else "<BOF>"
+                violations.append(f"reseed sta $2503 not immediately preceded by lda #$a5: {prev_text}")
+        # No other A5->sta $2503 pair outside allowed reseed store.
+        allowed_2503 = {i for i, a, op, c4f, _c4e, rsf, _stk in stores if a == "2503" and rsf}
         for i, l in enumerate(lines):
             if re.search(r"\blda\s+#\$A5\b", l, re.I):
                 j = i + 1
                 while j < len(lines) and (lines[j].strip() == "" or lines[j].strip().startswith(";")):
                     j += 1
                 if j < len(lines) and re.search(r"\bsta\s+\$2503\b", lines[j], re.I):
-                    violations.append(f"$A5 seed to $2503 at {i+1}")
+                    if j not in allowed_2503:
+                        violations.append(f"$A5 seed to $2503 at {i+1}")
         return violations
 
     def test_loader_never_stores_shadow_cells_directly(self):
@@ -520,6 +553,27 @@ class SourcePinTests(unittest.TestCase):
             ".ifdef IPL_C4_MARKER_INVALIDATE",
             ".ifndef IPL_C4_MARKER_INVALIDATE\n    nop\n.else",
             "ifndef C4 else-branch store is non-canonical/rejected (R5-01)")
+        # R21-C02: C4 and reseed must not be independent sibling ifdefs.
+        sibling = base.replace(
+            "    sta $2503\n.else\n.ifdef IPL_CRSHADOW_RESEED",
+            "    sta $2503\n.endif\n\n.ifdef IPL_CRSHADOW_RESEED",
+            1)
+        self.assertNotEqual(sibling, base, "sibling mutation anchor missing")
+        sibling = sibling.replace("    sta $2503\n.endif\n.endif", "    sta $2503\n.endif", 1)
+        v = self._loader_shadow_store_violations(sibling)
+        self.assertTrue(v, "guard must reject: R21-C02 C4/reseed independent sibling ifdefs")
+        # R21-C02: reseed nested inside C4 active branch (not else) must be rejected.
+        inside_c4 = base.replace(
+            "    sta $2503\n.else\n.ifdef IPL_CRSHADOW_RESEED",
+            "    sta $2503\n.ifdef IPL_CRSHADOW_RESEED",
+            1)
+        self.assertNotEqual(inside_c4, base, "C4-active mutation anchor missing")
+        inside_c4 = inside_c4.replace(
+            "    sta $2503\n.endif\n.endif",
+            "    sta $2503\n.endif\n.else\n.endif",
+            1)
+        v = self._loader_shadow_store_violations(inside_c4)
+        self.assertTrue(v, "guard must reject: reseed inside C4 active branch")
 
     def test_l5_snapshot_code_ifdef_contained(self):
         depth = 0
@@ -555,6 +609,20 @@ class SourcePinTests(unittest.TestCase):
         self.assertIn("0xFFF6", self.probe)
         self.assertIn("0xE000", self.probe)
         self.assertIn("argc != 14", self.probe)
+
+    def test_loader_has_no_vdc_mmio_access(self):
+        # R20-C06: static source proof (narrow): no direct absolute VDC MMIO
+        # ($0000-$0003) opcode forms in ipl_loader_rom.s. Reset CR=0 (pinned
+        # Geargrafx HuC6270::Reset) + no loader VDC writes => CR remains 0 at
+        # IPLJMP on the reset path (inference; VDC data-port reads are not CR
+        # readback on Geargrafx / VRAM read buffer). No side-effect MMIO read.
+        for i, l in enumerate(self.loader.splitlines(), 1):
+            s = l.strip()
+            if s.startswith(";"):
+                continue
+            self.assertNotRegex(
+                l, r"\b(sta|stx|sty|stz|lda|ldx|ldy|bit|tsb|trb|inc|dec|asl|lsr|rol|ror|cmp|adc|sbc|and|ora|eor)\s+(?:a:)?\$000[0-3]\b",
+                f"VDC MMIO access in loader at line {i}: {l.strip()}")
 
     def test_no_mirror_use_in_new_module(self):
         # The connection tests never touch the VDC mirror pair (explicitly

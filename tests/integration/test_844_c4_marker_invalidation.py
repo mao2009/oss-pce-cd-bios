@@ -124,6 +124,12 @@ class C4MarkerInvalidationTests(unittest.TestCase):
             raise AssertionError("off loader_defines must not include IPL_C4_MARKER_INVALIDATE")
         if "IPL_C4_MARKER_INVALIDATE" in str(man_def.get("loader_defines")):
             raise AssertionError("default loader_defines must not include IPL_C4_MARKER_INVALIDATE")
+        if man_off.get("crshadow_reseed") != "off":
+            raise AssertionError("off manifest must record crshadow_reseed=off")
+        if man_def.get("crshadow_reseed") != "off":
+            raise AssertionError("default manifest must record crshadow_reseed=off")
+        if "IPL_CRSHADOW_RESEED" in str(man_off.get("loader_defines")):
+            raise AssertionError("off loader_defines must not include IPL_CRSHADOW_RESEED")
         # C4 experimental
         cls.rom_on, cls.syms_on = build_ipl_loader_g5_rom(
             cls.dev_rom, cls.out, SEL, MODE, "844c4on", ["-D", "IPL_PUBLIC"],
@@ -142,6 +148,45 @@ class C4MarkerInvalidationTests(unittest.TestCase):
             raise AssertionError("on loader_defines must include IPL_C4_MARKER_INVALIDATE")
         if man_on.get("defines") != ["-D", "IPL_PUBLIC"]:
             raise AssertionError("caller defines must remain canonical")
+        # Reseed-only (R20-C05 config B)
+        cls.rom_reseed, cls.syms_reseed = build_ipl_loader_g5_rom(
+            cls.dev_rom, cls.out, SEL, MODE, "844c4rs", ["-D", "IPL_PUBLIC"],
+            track=TRACK_SEL, private_input=False, cd_2b="experimental",
+            c4_marker_invalidate="off", crshadow_reseed="experimental")
+        cls.labels_reseed = parse_labels(cls.out / "ipl-loader-g5-844c4rs.lbl",
+                                         ("api_unimplemented", "cd_halt_fail", "cd_unexpected_interrupt"))
+        cls.sha_reseed = hashlib.sha256(cls.rom_reseed.read_bytes()).hexdigest()
+        if cls.sha_reseed == cls.sha_off:
+            raise AssertionError("reseed-only ROM must differ from default")
+        man_rs = json.loads((cls.out / "manifest-844c4rs-g5.json").read_text())
+        if man_rs.get("crshadow_reseed") != "experimental":
+            raise AssertionError("reseed manifest must record crshadow_reseed=experimental")
+        if man_rs.get("c4_marker_invalidate") != "off":
+            raise AssertionError("reseed-only manifest must record c4_marker_invalidate=off")
+        if "IPL_CRSHADOW_RESEED" not in str(man_rs.get("loader_defines")):
+            raise AssertionError("reseed loader_defines must include IPL_CRSHADOW_RESEED")
+        if "IPL_C4_MARKER_INVALIDATE" in str(man_rs.get("loader_defines")):
+            raise AssertionError("reseed-only loader_defines must not include IPL_C4_MARKER_INVALIDATE")
+        # Both (R20-C05 config D): C4 + reseed requested; source structure makes
+        # them mutually exclusive (reseed in C4 else branch) so C4 must win.
+        cls.rom_both, cls.syms_both = build_ipl_loader_g5_rom(
+            cls.dev_rom, cls.out, SEL, MODE, "844c4both", ["-D", "IPL_PUBLIC"],
+            track=TRACK_SEL, private_input=False, cd_2b="experimental",
+            c4_marker_invalidate="experimental", crshadow_reseed="experimental")
+        cls.labels_both = parse_labels(cls.out / "ipl-loader-g5-844c4both.lbl",
+                                       ("api_unimplemented", "cd_halt_fail", "cd_unexpected_interrupt"))
+        cls.sha_both = hashlib.sha256(cls.rom_both.read_bytes()).hexdigest()
+        if cls.sha_both != cls.sha_on:
+            raise AssertionError("both-defines ROM must be byte-identical to C4-only (C4 wins by structure)")
+        man_both = json.loads((cls.out / "manifest-844c4both-g5.json").read_text())
+        if man_both.get("c4_marker_invalidate") != "experimental":
+            raise AssertionError("both manifest must record c4_marker_invalidate=experimental")
+        if man_both.get("crshadow_reseed") != "experimental":
+            raise AssertionError("both manifest must record crshadow_reseed=experimental")
+        if "IPL_C4_MARKER_INVALIDATE" not in str(man_both.get("loader_defines")):
+            raise AssertionError("both loader_defines must include IPL_C4_MARKER_INVALIDATE")
+        if "IPL_CRSHADOW_RESEED" not in str(man_both.get("loader_defines")):
+            raise AssertionError("both loader_defines must include IPL_CRSHADOW_RESEED")
 
     @classmethod
     def tearDownClass(cls):
@@ -151,8 +196,16 @@ class C4MarkerInvalidationTests(unittest.TestCase):
              n=2, iplblk=2, sta=0x3000, entry=0x3000, mprs=(0,1,2,3,4),
              reseed_lo=None, reseed_marker=0xA5, call_entry=0xE081,
              triple_early=None):
-        rom = self.rom_on if which == "on" else self.rom_off
-        labels = self.labels_on if which == "on" else self.labels_off
+        if which == "on":
+            rom, labels = self.rom_on, self.labels_on
+        elif which in ("off", "default"):
+            rom, labels = self.rom_off, self.labels_off
+        elif which == "reseed":
+            rom, labels = self.rom_reseed, self.labels_reseed
+        elif which == "both":
+            rom, labels = self.rom_both, self.labels_both
+        else:
+            raise ValueError(f"unknown which={which!r}")
         origin, tag = PAY_ORIGINS["A"]
         pay_code, pay_halt = build_c2_payload(
             self.out, origin, tag, real_lo=real_lo, real_hi=real_hi, rcr_lo=rcr_lo,
@@ -237,6 +290,82 @@ class C4MarkerInvalidationTests(unittest.TestCase):
         self.assertEqual(off["post_p"] & 1, 1)
         self.assertEqual(on["post_p"] & 1, 1)
         self.assertEqual(on["post_shadow"], 0x5A)
+
+    def test_r20_c05_reseed_four_configs_clobber_recovery(self):
+        """R20-C05/R20-C06: 4-config real-core proof (default/reseed/C4/both).
+
+        The loader staging buffer overlaps $2502-$2504 (BUF offset $0302), so the
+        final sector read clobbers the CR shadow. This test uses the actual loader
+        path (real sector reads) and observes payload residue at IPLJMP.
+        """
+        # Clobber triple carried by the last body sector at BUF+0x302.
+        # $2504 is 0xC6 (distinct, non-zero) so we can prove reseed leaves it
+        # untouched. $2502/$2503 are 0xFF/0xA5 (stale-marker false-ok shape).
+        clobber = (0xFF, 0xA5, 0xC6)
+
+        # A. default (explicit off == default, byte-identical per setUpClass):
+        # loader clobber remains; no reseed.
+        default = self._run("default", "r20_a_def", clobber, real_lo=0x00, real_hi=0x0B)
+        self.assertEqual(default["residue"], clobber,
+                         "default must preserve loader-clobbered shadow (no reseed)")
+        self.assertEqual(default["post_p"] & 1, 0,
+                         "default: stale $A5+clobbered shadow gives false-ok (known baseline)")
+        self.assertEqual(default["post_shadow"], 0xFB)
+        self.assertEqual(default["post_marker"], 0xA5)
+
+        # B. reseed only: clobber then reseed before IPLJMP.
+        # $2502 reset to 0 (VDC CR-low reset default), $2503 reseeded to $A5,
+        # $2504 untouched (remains clobbered 0xC6).
+        reseed = self._run("reseed", "r20_b_rs", clobber, real_lo=0x00, real_hi=0x0B)
+        self.assertEqual(reseed["residue"], (0x00, 0xA5, 0xC6),
+                         "reseed must restore $2502=0,$2503=$A5 and leave $2504 clobbered")
+        # With real CR lo=0x00 and shadow reseeded to 0x00, $2B sees a synced
+        # state (marker valid, shadow==real) and applies its normal operation.
+        self.assertEqual(reseed["post_p"] & 1, 0, "reseed+real-CR-lo=0: $2B should accept")
+        self.assertEqual(reseed["post_shadow"], 0x00, "shadow stays 0 after $2B clear-bit2 on 0")
+        self.assertEqual(reseed["post_marker"], 0xA5)
+
+        # C. C4 only: marker invalidated, $2502/$2504 preserved (clobbered).
+        c4 = self._run("on", "r20_c_c4", clobber, real_lo=0x00, real_hi=0x0B)
+        self.assertEqual(c4["residue"], (0xFF, 0x00, 0xC6),
+                         "C4 must invalidate marker only; $2502/$2504 remain clobbered")
+        self.assertEqual(c4["post_p"] & 1, 1, "C4 must reject loader-staged $A5")
+        self.assertEqual(c4["post_shadow"], 0xFF)
+        self.assertEqual(c4["post_marker"], 0x00)
+
+        # D. both defines: C4 wins by source structure (reseed in C4 else).
+        # Same as C4-only; reseed must NOT have re-set marker to $A5.
+        both = self._run("both", "r20_d_both", clobber, real_lo=0x00, real_hi=0x0B)
+        self.assertEqual(both["residue"], (0xFF, 0x00, 0xC6),
+                         "both: C4 must win; marker must not be reseeded to $A5")
+        self.assertEqual(both["post_p"] & 1, 1, "both: C4 must reject")
+        self.assertEqual(both["post_shadow"], 0xFF)
+        self.assertEqual(both["post_marker"], 0x00)
+        # Explicitly prove not reseeded.
+        self.assertNotEqual(both["residue"][1], 0xA5, "both: marker must not be $A5")
+        self.assertNotEqual(both["post_marker"], 0xA5, "both: post marker must not be $A5")
+
+        # R20-C06: $33 EX_DSPOFF success/reject under reseed.
+        # Reseed sets shadow_lo=0 (VDC CR-low reset default) and marker=$A5.
+        # Keep real CR at 0 (reset-consistent) for the in-sync case.
+        # $33 shadow-mask write effect (0xFF->0x3F) is proven by case10 above;
+        # no VDC CR readback observed (VDC data-port reads are not CR readback).
+        clobber33 = (0xFF, 0x5A, 0xC6)
+        dspoff_default = self._run("default", "r20_a33_def", clobber33,
+                                   real_lo=0x00, real_hi=0x00, call_entry=0xE099)
+        self.assertEqual(dspoff_default["residue"], clobber33,
+                         "default: clobber remains (marker $5A)")
+        self.assertEqual(dspoff_default["post_p"] & 1, 1, "$33 must reject when marker clobbered")
+        self.assertEqual(dspoff_default["post_shadow"], 0xFF, "shadow unchanged on reject")
+
+        dspoff_reseed = self._run("reseed", "r20_b33_rs", clobber33,
+                                  real_lo=0x00, real_hi=0x00, call_entry=0xE099)
+        self.assertEqual(dspoff_reseed["residue"], (0x00, 0xA5, 0xC6),
+                         "reseed before $33: $2502=0,$2503=$A5,$2504 preserved")
+        self.assertEqual(dspoff_reseed["post_p"] & 1, 0, "$33 must succeed after reseed")
+        # Reseed+real-CR both 0 (in-sync reset-default): $33 masks 0x00 & 0x3F = 0x00.
+        self.assertEqual(dspoff_reseed["post_shadow"], 0x00, "$33 in-sync zero CR keeps shadow 0")
+        self.assertEqual(dspoff_reseed["post_marker"], 0xA5)
 
     # Case 6/7: multiple sectors, last-sector-wins
     def test_case6_7_multisector_last_wins_under_c4(self):
