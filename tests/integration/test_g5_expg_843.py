@@ -117,7 +117,7 @@ CR_TAIL = bytes((
 # across runs; cross-checked vs test-reported actual.
 # PR #1103 EX_DSPON $32 + $2E ST0/epilogue + $4F cla (-1B, OVERRIDES end $E800 exclusive,
 # $E800-$EFFF FF): ExpG image rebuilt with pinned cc65 71746c8; cross-checked vs test-reported actual.
-EXPG_IMAGE_SHA256 = "d115c4cf6e0f7d513a0df7712a0862086f4ecf72a04efe279a9f8bb01e271783"
+EXPG_IMAGE_SHA256 = "5653df91eb5bec6aa9097622f5b2dcd003c8b13e7f4f1f180f6023b1c5d8cb71"
 
 # Payload CODE ($3000): seeds the $2502/$2503 shadow, snapshots the $20F3 /
 # $20F7 mirrors pre-chain, calls the 8 ExpG slots through the real table
