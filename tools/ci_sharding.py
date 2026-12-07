@@ -94,6 +94,7 @@ INTEGRATION_SHARDS = {
         "test_844_crshadow_connection",
         "test_844_c2_loader_continuity",
         "test_844_c4_marker_invalidation",
+        "test_844_route_a_g5_realcore",
         "test_862_loader_l5",
         "test_ex_bcdbin_real_core",
         "test_g5_chain_7api_24_36",
