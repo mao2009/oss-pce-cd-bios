@@ -64,8 +64,6 @@
 .setcpu "huc6280"
 .segment "OVERRIDES"
 .export api_slot_32
-.import cr_shadow_ok_return
-.import cr_shadow_reject
 api_slot_32:
     php
     pha                       ; caller A (scratch below; restored on exit)
@@ -84,6 +82,12 @@ api_slot_32:
     sta a:$0002               ; CR low = image (ST1; high byte never touched)
     pla                       ; A = caller MPR0
     tam #$01                  ; restore MPR0
-    jmp cr_shadow_ok_return
+    pla                       ; A = caller A
+    plp                       ; restores caller flags incl. C
+    clc                       ; ok: C=0 (same result convention as EX_SETWRT)
+    rts
 @reject:
-    jmp cr_shadow_reject
+    pla                       ; reject: A = caller A (nothing written anywhere)
+    plp                       ; restores caller flags
+    sec                       ; uninitialized shadow: C=1 (no other flag changed here)
+    rts
