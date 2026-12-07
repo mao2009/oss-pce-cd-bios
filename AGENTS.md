@@ -30,3 +30,18 @@ Apply these rules to AGENTS.md, Issues, PRs, reviews, commit messages, CI logs, 
 8. Do not relax safety criteria when sanitizing public information.
 9. Do not break existing operations by removing internal operational settings without a confirmed non-public replacement; when no non-public location is confirmed, report it as an owner decision item instead of moving it into this public repository.
 10. Keep internal operational rules that depend on a specific AI service or personal development machine out of this public repository.
+
+## Multi-bank first / No unnecessary ROM size optimization (Owner decision)
+
+- Normal DEV ROM uses a multi-bank layout as the default development premise.
+- Do not shrink API implementations unnecessarily to fit legacy single-bank free space.
+- Resolve capacity pressure primarily by bank placement, not by byte shaving.
+- Do not make existing-API changes whose only purpose is capacity recovery.
+- Do not trade readability, maintainability, or safety for instruction-count reduction.
+- Do not introduce unnecessary factoring or control-flow changes only to save a few bytes.
+- Do not repeat convergence work whose main purpose is shaving a few bytes.
+- Preserve bank-placement contracts, ROM size, reserved regions, and safety gates.
+- When bank switching is involved, verify MPR save/restore, IRQ/NMI-related contracts, stack behavior, and return paths.
+- Treat size optimization as a separate task only when an objective technical need is confirmed.
+- When multi-bank migration is incomplete, manage it as a dependency and wait for safe integration; do not lower implementation quality to fit old-bank limits.
+- Code review must not request unnecessary size-reduction changes when a safe multi-bank placement is the appropriate solution.
