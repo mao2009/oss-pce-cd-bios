@@ -1648,8 +1648,7 @@ def verify_multibank(bank0, bank1_or_data, data_or_dbg=None, dbg_or_overridden=N
 
 
 
-def run_profile(output, mode="debug", deadline=None, variant_sources=None,
-                profile_id=PROFILE_ID, rom_name=ROM_NAME):
+def run_profile(output, mode="debug", deadline=None, variant_sources=None):
     """Build the experimental multibank ROM.
 
     `variant_sources` optionally replaces dispatcher/body assembly with
@@ -1657,9 +1656,6 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
       {'dispatcher': asm_text, 'body': asm_text}  # applies to SLOT_POC
       {'slots': {slot: {'dispatcher':..., 'body':...}, ...}}
     Variants are recorded in the manifest and still pass structural verification.
-
-    `profile_id`/`rom_name` can be overridden by the normal DEV build to
-    apply the same multibank layout under the standard profile/filename.
     """
     if variant_sources is not None:
         if not isinstance(variant_sources, dict):
@@ -1817,7 +1813,7 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
     bank_bins = {0: bank0}
     for b, (bb, _bd) in extra_banks.items():
         bank_bins[b] = bb
-    target = output / rom_name
+    target = output / ROM_NAME
     data = link_multibank_image(bank_bins)
     verify_multibank(bank0, data, dbg, overridden_set, extra_banks=extra_banks, deadline=deadline)
     target.write_bytes(data)
@@ -1835,12 +1831,12 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
     prov_inputs = multibank_inputs(ov, frozenset(includes))
     manifest = {**source_provenance(ROOT, ov, frozenset(includes), deadline=deadline),
                 "status": "development-diagnostic-not-compatible-bios",
-                "mode": mode, "profile": profile_id,
+                "mode": mode, "profile": PROFILE_ID,
                 "multibank_inputs_sha256": {n: hashlib.sha256(Path(p).read_bytes()).hexdigest()
                                             for n, p in sorted(prov_inputs.items())},
                 "source_tree": _source_tree(deadline=deadline),
                 "tool_versions": _actual_tool_versions(deadline=deadline),
-                "run_conditions": {"mode": mode, "profile": profile_id,
+                "run_conditions": {"mode": mode, "profile": PROFILE_ID,
                                    "python": sys.version.split()[0],
                                    "platform": sys.platform},
                 "rom_bytes": IMAGE_BYTES, "rom_sha256": hashlib.sha256(data).hexdigest(),
