@@ -76,12 +76,14 @@ CPU `$2680-$26FF` in WRAM (MPR1/F8 window), 128 bytes:
 | +3C | 4 | `RUN_ID` | payload init | case+cycle+non-sensitive random nonce; prevents stale reuse. MUST NOT be derived from BIOS/file content, hashes, or fragments. |
 | +40 | 64 | `SCRATCH` | payload | case-specific; zero/canary outside used area |
 
-### Anti-self-report bias
-- Runner owns external case manifest (expected inputs/outputs/halt/metadata).
-- `STATUS=OK` alone is never sufficient for PASS.
-- Runner validates magic/version/RUN_ID/case/cycle/canaries/checksum/seq/monotonicity.
-- Runner corroborates with confirmed halt label/PC, step/budget, cold/warm consistency, optional APICALL trace metadata.
-- Negative controls: forged STATUS, bad checksum, wrong RUN_ID, no-call, budget timeout.
+### Anti-self-report bias / claim separation
+- **Structural mailbox PASS** (layout/magic/version/RUN_ID/case/cycle/canaries/checksum/seq/monotonicity valid) is separate from and insufficient for **API observation PASS** or **functional PASS**.
+- Guest-written mailbox fields (`STATUS`, observed registers, RESULT bytes) are untrusted self-report. `STATUS=OK` alone is never sufficient for any API-level claim.
+- **API entry observation claim** requires independent core-side entry evidence (not guest mailbox): e.g. confirmed PC/step-trace entry at the expected observation point recorded by runner/core instrumentation, bound to the same run/case/cycle.
+- **API exit observation claim** requires independent core-side return evidence: e.g. confirmed return/halt PC or step-trace return bound to the same run/case/cycle. A mailbox STATUS/SEQ update is not return evidence.
+- **Functional PASS** requires (a) structural mailbox PASS, (b) required independent entry/exit evidence when the case claims call/return observation, and (c) the case-required external side effects observed (RAM/MPR/register/device metadata as declared by the case contract). Missing required side-effect evidence => non-PASS.
+- Runner owns external case manifest (expected inputs/outputs/halt/metadata/required evidence). Runner corroborates with confirmed halt label/PC, step/budget, cold/warm consistency, and core-side evidence.
+- Negative controls (must be rejected/fail-closed): forged STATUS, bad checksum, wrong RUN_ID, no-call, stale mailbox, mailbox-only claim without core-side entry/return evidence, missing required side-effect evidence, budget timeout.
 
 ## 6. Cold/warm, timeout, isolation
 
@@ -96,7 +98,7 @@ CPU `$2680-$26FF` in WRAM (MPR1/F8 window), 128 bytes:
 
 | Needed | Current | Gap | Smallest extension |
 |---|---|---|---|
-| Natural RunToVBlank execution | frame tracer yes | no mailbox protocol | add allowlisted MAILBOX event |
+| Natural RunToVBlank execution | frame tracer yes | no mailbox protocol | add allowlisted MAILBOX event; API-level claims still require independent core-side entry/exit evidence |
 | CPU A/X/Y/P/SP/PC/MPR | frame tracer/API probe yes | frame tracer lacks full P/SP semantics in some views | emit scalar snapshot in MAILBOX/event |
 | ZP/stack/RAM windows | partial (API probe hex windows; frame tracer metadata only) | no allowlisted small public window schema | allowlisted fixed mailbox window only, no raw dump |
 | VDC/VRAM/PSG/ADPCM/BRAM/pad/timer/IRQ | partial/specialized probes | no unified Track A metadata snapshot | add optional metadata-only device snapshot fields/capability bits |
@@ -116,10 +118,10 @@ CPU `$2680-$26FF` in WRAM (MPR1/F8 window), 128 bytes:
 1. Host-only schema/validator for mailbox layout, checksum, RUN_ID, stale-record rejection.
 2. Synthetic guest payload that writes mailbox with no BIOS call (negative control).
 3. Negative control: payload attempts/encodes a targeted slot call pattern => runner rejects/fail-closed (no execution authorization).
-4. Natural-execution probe extension: frame tracer skeleton + allowlisted mailbox read + MAILBOX event.
-5. One Track A synthetic case exercising an already-authorized natural boot/public-path observation; cold/warm; metadata-only manifest.
+4. Natural-execution probe extension: frame tracer skeleton + allowlisted mailbox read + MAILBOX event; core-side entry/exit evidence capture required for API observation claims (mailbox alone is structural only).
+5. One Track A synthetic case exercising an already-authorized natural boot/public-path observation; cold/warm; metadata-only manifest; structural mailbox PASS and API observation/functional PASS recorded separately with required core-side evidence.
 6. Independent review before claiming any case as observed.
 
 ## 10. Non-promotion statement
 
-Track A observations are diagnostic/structural only. They do **not** establish genuine ABI verification, reference JSR execution permission, release eligibility, or physical hardware compatibility.
+Track A observations are diagnostic/structural only. They do **not** establish genuine ABI verification, reference JSR execution permission, release eligibility, or physical hardware compatibility. Natural boot observation and forced reference JSR execution are distinct paths; this design does not authorize or implement forced reference JSR.
