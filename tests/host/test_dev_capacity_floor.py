@@ -30,6 +30,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -140,6 +141,41 @@ class DevCapacityFloorTests(unittest.TestCase):
         self.assertEqual(self.rom[OVERLAY_FILE_START:0x1000], b"\xff" * 0x800)
         build_probe_images(self.rom, self.folder / "real-probe", root=ROOT)
 
+    def _assert_probe_builder_acceptance_path(self, label):
+        """Probe-builder acceptance path (R36-F1): good ROM accepted, tampered rejected.
+
+        (3) Good ROM accepted by probe-builder (real acceptance path).
+        (2) Bad external/tampered ROM rejected by probe-builder acceptance path.
+        The tampered ROM mutates the reserved overlay window ($E800-$EFFF, file
+        $0800-$1000). Identity verification inside build_probe_images rejects the
+        tampered external ROM first (rejection point = identity verification,
+        distinguished explicitly). The probe-builder-specific overlay-window
+        check is then isolated via a test-only seam (no production gate weakened).
+        """
+        # (3) Good ROM accepted by probe-builder.
+        build_probe_images(self.rom, self.folder / f"{label}-good-probe", root=ROOT)
+
+        # (2a) Bad external/tampered ROM rejected by probe-builder acceptance path.
+        # Identity verification blocks before the overlay-window check.
+        tampered = bytearray(self.rom)
+        tampered[OVERLAY_FILE_START] = 0xEA
+        with self.assertRaisesRegex(
+                ValueError,
+                r"not byte-identical to an independent rebuild.*tampered or foreign input rejected"):
+            build_probe_images(bytes(tampered), self.folder / f"{label}-tampered-id", root=ROOT)
+
+        # (2b) Probe-builder-specific overlay rejection (isolated seam).
+        probe_mod = sys.modules[build_probe_images.__module__]
+        with patch.object(probe_mod, "verify_dev_rom", return_value=None):
+            with self.assertRaisesRegex(
+                    ValueError,
+                    r"trusted base has linked bytes in the probe overlay window.*\$E800-\$EFFF"):
+                build_probe_images(bytes(tampered), self.folder / f"{label}-tampered-overlay", root=ROOT)
+
+    def test_probe_builder_accepts_good_rom_rejects_tampered_external_rom(self):
+        """(2)/(3) Probe-builder acceptance path on a real good ROM and a tampered external ROM."""
+        self._assert_probe_builder_acceptance_path("standalone")
+
     def _assert_floor_checker_rejects_overfloor(self):
         """Independent verifier-side floor assertions (no ROM build needed).
 
@@ -227,18 +263,22 @@ class DevCapacityFloorTests(unittest.TestCase):
             try:
                 rom = build(out, root=root).read_bytes()
             except ValueError as e:
-                # Builder enforces the $E800 overlay floor before producing a
-                # ROM (stricter than the old blind spot where build() +
-                # verify_dev_rom() accepted an intruding image). The verifier-
-                # side ROM-acceptance path no longer exists because the builder
-                # refuses to produce the intruding ROM; assert the specific
-                # builder rejection reason and preserve verifier-side floor
-                # meaning via an independent synthetic floor-checker assertion.
+                # (1) Builder rejects bad over-floor source (specific reason).
+                # Builder enforces the $E800 overlay floor before producing a ROM
+                # (stricter than the old blind spot where build() + verify_dev_rom()
+                # accepted an intruding image). The intruding-ROM acceptance path no
+                # longer exists because the builder refuses to produce the ROM.
                 self.assertRegex(
                     str(e),
                     r"OVERRIDES extent \$[0-9A-F]+-\$[0-9A-F]+ erodes \$E800 overlay floor",
                 )
+                # Verifier-side floor meaning preserved independently.
                 self._assert_floor_checker_rejects_overfloor()
+                # (2)/(3) Probe-builder acceptance path: good ROM accepted, bad
+                # external/tampered ROM rejected (identity rejection point
+                # distinguished; overlay-specific check isolated via test-only seam).
+                # Restores the acceptance-path regression skipped by this early return.
+                self._assert_probe_builder_acceptance_path("growth")
                 return
             verify_dev_rom(rom, root=root)  # old gates stay green: the documented blind spot
             fixture_map = (out / "dev.map").read_text()
@@ -278,18 +318,22 @@ class DevCapacityFloorTests(unittest.TestCase):
         try:
             rom = build(out, root=root).read_bytes()
         except ValueError as e:
+            # (1) Builder rejects bad over-floor source (specific reason).
             # Builder enforces the $E800 overlay floor before producing a ROM
             # (stricter than the old blind spot where build() + verify_dev_rom()
-            # accepted an intruding image). The verifier-side ROM-acceptance
-            # path no longer exists because the builder refuses to produce the
-            # intruding ROM; assert the specific builder rejection reason and
-            # preserve verifier-side floor meaning via an independent synthetic
-            # floor-checker assertion.
+            # accepted an intruding image). The intruding-ROM acceptance path no
+            # longer exists because the builder refuses to produce the ROM.
             self.assertRegex(
                 str(e),
                 r"OVERRIDES extent \$[0-9A-F]+-\$[0-9A-F]+ erodes \$E800 overlay floor",
             )
+            # Verifier-side floor meaning preserved independently.
             self._assert_floor_checker_rejects_overfloor()
+            # (2)/(3) Probe-builder acceptance path: good ROM accepted, bad
+            # external/tampered ROM rejected (identity rejection point
+            # distinguished; overlay-specific check isolated via test-only seam).
+            # Restores the acceptance-path regression skipped by this early return.
+            self._assert_probe_builder_acceptance_path("align")
             return
         verify_dev_rom(rom, root=root)  # old gates stay green: the documented blind spot
         segments = parse_dev_map_segments((out / "dev.map").read_text())
