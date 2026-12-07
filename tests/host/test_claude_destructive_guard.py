@@ -5218,6 +5218,12 @@ class StdinProgramTests(unittest.TestCase):
                     "exec < /tmp/x.py; { exec <&-; } > \"\\/dev\\/null\"; node",
                     "exec < /tmp/x.py; { exec <&-; } >& ./_nonexist_dir_836_test_/x; node",
                     "exec < /tmp/x.py; { exec <&-; } 2>& ./_nonexist_dir_836_test_/x; node",
+                    "exec < /tmp/x.py; { exec <&-; } >&$f; node",
+                    "exec < /tmp/x.py; { exec <&-; } >&\"0-\"; node",
+                    "exec < /tmp/x.py; { exec <&-; } >&foo-; node",
+                    "exec < /tmp/x.py; { exec <&-; } >&\\foo; node",
+                    "exec < /tmp/x.py; { exec <&-; } 2>&foo-; node",
+                    "exec < /tmp/x.py; { exec <&-; } 2>&\"0-\"; node",
                     "bash -c '{ exec < /tmp/x.py; } >&\"0-\"; node'",
                     "bash -c '{ exec < /tmp/x.py; } 2>&foo; node'",
                     "exec < /tmp/x.py; { exec <&-; } > $f; node",
@@ -5437,10 +5443,10 @@ class StdinProgramMutationTests(unittest.TestCase):
             "    if stripped != \"\" and all(c.isdigit() for c in stripped):\n        return None  # plain dup (`0`, `\"0\"`): fd 0 passes through",
             "    if stripped != \"\" and all(c.isdigit() for c in stripped):\n        return \"restore\"  # mutant: plain dups restore"),
         "uncertain move treated as determined": (
-            "    if _raw_is_dynamic(raw):\n        # Bare dynamic word: `<&` may dup (inner persists) or skip\n        # (pre-group) -> merge; `>&` is a filename (parse-time).\n        return \"merge\" if base == \"<&\" else None",
+            "    if _raw_is_dynamic(raw):\n        # Bare dynamic word: `<&` may dup (inner persists) or skip\n        # (pre-group) -> merge; `>&` may be dup/close/move/filename/\n        # ambiguous (parse-time unknown) and a file open can fail and\n        # skip the group (Issue #836/F2). Fail-closed merge for >&.\n        return \"merge\"",
             "    if _raw_is_dynamic(raw):\n        return None  # mutant: uncertain words never restore"),
         "uncertain merge treated as restore": (
-            "    if _raw_is_dynamic(raw):\n        # Bare dynamic word: `<&` may dup (inner persists) or skip\n        # (pre-group) -> merge; `>&` is a filename (parse-time).\n        return \"merge\" if base == \"<&\" else None",
+            "    if _raw_is_dynamic(raw):\n        # Bare dynamic word: `<&` may dup (inner persists) or skip\n        # (pre-group) -> merge; `>&` may be dup/close/move/filename/\n        # ambiguous (parse-time unknown) and a file open can fail and\n        # skip the group (Issue #836/F2). Fail-closed merge for >&.\n        return \"merge\"",
             "    if _raw_is_dynamic(raw):\n        return \"restore\"  # mutant: uncertain merge treated as restore"),
         "dest-openness ignored (merge treated as restore)": (
             "            if stripped.strip(\"0\") == \"\":\n                # Certain move from fd 0: restore iff the destination is\n                # known-open, else merge (openness statically unknown).\n                return \"restore\" if _dest_small else \"merge\"",

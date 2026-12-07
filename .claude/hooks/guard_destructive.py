@@ -4626,10 +4626,15 @@ def _move_scope_kind(op, raw):
             # A quoted dash moves nothing. A lone quoted dash still closes
             # the op's own fd (`"-"` verified on Bash); a quoted dash with
             # a prefix is rejected by `<&` (skip -> restore) and reads a
-            # filename for `>&` (no fd-0 change).
+            # filename for `>&` (no fd-0 change) — but a filename can fail
+            # to open and skip the group (Issue #836/F2).
             if not prefix:
                 return None
-            return "restore" if base == "<&" else None
+            if base == "<&":
+                return "restore"
+            if _redirect_target_provably_openable(None, raw):
+                return None
+            return "merge"
         if not prefix:
             # Bare `-` closes the op's own fd (no fd-0 change); a lone
             # escaped dash is rejected by Bash (skip -> restore).
@@ -4640,7 +4645,12 @@ def _move_scope_kind(op, raw):
         if any(k == "lit" and not c.isdigit() for k, c in prefix):
             # Non-digit prefix (`foo-`, literal `$` already handled below):
             # `<&` rejects (skip -> restore), `>&` opens a file.
-            return "restore" if base == "<&" else None
+            # A >& file open can fail and skip the group (Issue #836/F2).
+            if base == "<&":
+                return "restore"
+            if _redirect_target_provably_openable(None, raw):
+                return None
+            return "merge"
         if stripped != "" and all(c.isdigit() for c in stripped):
             if stripped.strip("0") == "":
                 # Certain move from fd 0: restore iff the destination is
@@ -4655,18 +4665,30 @@ def _move_scope_kind(op, raw):
             # skip); merge only when the destination openness is unknown.
             return "restore" if _dest_small else "merge"
         # Non-digit remainder: reject-vs-file as above.
-        return "restore" if base == "<&" else None
+        # A >& file open can fail and skip the group (Issue #836/F2).
+        if base == "<&":
+            return "restore"
+        if _redirect_target_provably_openable(None, raw):
+            return None
+        return "merge"
     if _raw_is_dynamic(raw):
         # Bare dynamic word: `<&` may dup (inner persists) or skip
-        # (pre-group) -> merge; `>&` is a filename (parse-time).
-        return "merge" if base == "<&" else None
+        # (pre-group) -> merge; `>&` may be dup/close/move/filename/
+        # ambiguous (parse-time unknown) and a file open can fail and
+        # skip the group (Issue #836/F2). Fail-closed merge for >&.
+        return "merge"
     # No trailing dash: strip quotes for the shape test.
     stripped = "".join(c for k, c in toks if k in ("lit", "q"))
     if any(k == "e" for k, _ in toks):
         # Backslash words: `<&` rejects them (skip -> restore); `>&` reads
         # them as filenames (`\foo`, `\0` verified) except move-shaped
         # `\M-`, which is rejected (handled in the dash branch above).
-        return "restore" if base == "<&" else None
+        # A >& file open can fail and skip the group (Issue #836/F2).
+        if base == "<&":
+            return "restore"
+        if _redirect_target_provably_openable(None, raw):
+            return None
+        return "merge"
     if stripped != "" and all(c.isdigit() for c in stripped):
         return None  # plain dup (`0`, `"0"`): fd 0 passes through
     if stripped == "-":
