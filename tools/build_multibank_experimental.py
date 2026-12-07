@@ -63,21 +63,21 @@ _BODY_MPR_ALLOW = {
 }
 
 
-def _slot_dispatcher_src(slot: int) -> Path:
+def _slot_dispatcher_src(slot: int, root: Path = ROOT) -> Path:
     """Dispatcher source for a map slot. Legacy $3F keeps its original filename."""
     if slot == SLOT_POC:
-        return DISPATCHER_SRC
-    return ROOT / "src" / "trampoline" / f"multibank_dispatcher_{slot:02X}.s"
+        return root / "src" / "trampoline" / "multibank_dispatcher.s"
+    return root / "src" / "trampoline" / f"multibank_dispatcher_{slot:02X}.s"
 
 
-def _slot_body_src(slot: int, bank: int) -> Path:
-    return ROOT / "src" / f"bank{bank}" / f"slot_{slot:02X}_bank{bank}.s"
+def _slot_body_src(slot: int, bank: int, root: Path = ROOT) -> Path:
+    return root / "src" / f"bank{bank}" / f"slot_{slot:02X}_bank{bank}.s"
 
 
-def _bank_cfg_src(bank: int) -> Path:
+def _bank_cfg_src(bank: int, root: Path = ROOT) -> Path:
     if bank == 1:
-        return BANK1_CFG
-    return ROOT / "src" / f"bank{bank}.cfg"
+        return root / "src" / "bank1.cfg"
+    return root / "src" / f"bank{bank}.cfg"
 
 
 def _is_hex64(value) -> bool:
@@ -122,7 +122,7 @@ def map_required_multibank_input_keys(map_dict: dict) -> tuple:
     return tuple(sorted(keys))
 
 
-def multibank_inputs(overrides_dict: dict, includes: frozenset = frozenset()):
+def multibank_inputs(overrides_dict: dict, includes: frozenset = frozenset(), root: Path = ROOT, map_path: Path = None):
     """Tracked source files for the multibank profile: overrides + map-derived inputs.
 
     Returns {manifest_key: Path}. Covers the F-3 gap: map-declared bank
@@ -130,18 +130,20 @@ def multibank_inputs(overrides_dict: dict, includes: frozenset = frozenset()):
     --create-dep include (as `include:...` keys, mirroring source_provenance).
     Callers hash the returned paths; verification re-hashes them fail-closed.
 
-    Fail-closed input scope (T3): every include must resolve inside ROOT.
+    Fail-closed input scope (T3): every include must resolve inside root.
     Absolute host paths, `..` traversal, and out-of-scope files are refused
     here (build time) and again by verify_multibank_manifest (evidence time).
     """
+    root = Path(root)
+    map_file = Path(map_path) if map_path is not None else (root / "spec" / "multibank_map.json")
     tracked = {f'src/overrides/{overrides_dict[i].name}': overrides_dict[i]
                for i in sorted(overrides_dict)}
-    tracked['src/bank0.cfg'] = BANK0_CFG
-    tracked['src/trampoline/far_call.inc'] = FAR_CALL_INC
-    tracked['spec/multibank_map.json'] = MAP_FILE
+    tracked['src/bank0.cfg'] = root / 'src/bank0.cfg'
+    tracked['src/trampoline/far_call.inc'] = root / 'src/trampoline/far_call.inc'
+    tracked['spec/multibank_map.json'] = map_file
     # Map-driven: include every bank cfg, dispatcher, and body declared.
     try:
-        map_dict = json.loads(MAP_FILE.read_text(encoding='utf-8'))
+        map_dict = json.loads(map_file.read_text(encoding='utf-8'))
         slots = map_dict.get('slots', {}) if isinstance(map_dict, dict) else {}
         banks = map_dict.get('banks', {}) if isinstance(map_dict, dict) else {}
     except Exception:
@@ -149,7 +151,7 @@ def multibank_inputs(overrides_dict: dict, includes: frozenset = frozenset()):
     for b in sorted(int(k) for k in banks.keys() if str(k).isdigit()):
         if b == 0:
             continue
-        cfg = _bank_cfg_src(b)
+        cfg = _bank_cfg_src(b, root)
         tracked[f'src/bank{b}.cfg'] = cfg
     for sk, spec in sorted(slots.items()):
         try:
@@ -157,16 +159,16 @@ def multibank_inputs(overrides_dict: dict, includes: frozenset = frozenset()):
             bank = int(spec.get('bank'))
         except Exception:
             continue
-        tracked[f'src/trampoline/{_slot_dispatcher_src(slot).name}'] = _slot_dispatcher_src(slot)
-        tracked[f'src/bank{bank}/slot_{slot:02X}_bank{bank}.s'] = _slot_body_src(slot, bank)
+        tracked[f'src/trampoline/{_slot_dispatcher_src(slot, root).name}'] = _slot_dispatcher_src(slot, root)
+        tracked[f'src/bank{bank}/slot_{slot:02X}_bank{bank}.s'] = _slot_body_src(slot, bank, root)
     # Backward-compat: ensure legacy 3F keys are present.
-    tracked.setdefault('src/bank1.cfg', BANK1_CFG)
-    tracked.setdefault('src/trampoline/multibank_dispatcher.s', DISPATCHER_SRC)
-    tracked.setdefault('src/bank1/slot_3F_bank1.s', BANK1_SRC)
+    tracked.setdefault('src/bank1.cfg', root / 'src/bank1.cfg')
+    tracked.setdefault('src/trampoline/multibank_dispatcher.s', root / 'src/trampoline/multibank_dispatcher.s')
+    tracked.setdefault('src/bank1/slot_3F_bank1.s', root / 'src/bank1/slot_3F_bank1.s')
     for path in sorted(includes):
         resolved = Path(path).resolve() if not Path(path).is_absolute() else Path(path).resolve()
         try:
-            rel = resolved.relative_to(ROOT.resolve())
+            rel = resolved.relative_to(root.resolve())
         except ValueError:
             raise ValueError(f'multibank include out of scope (must resolve inside repo): {path!r}')
         if '..' in rel.parts:
@@ -325,19 +327,22 @@ def _actual_tool_versions(deadline=None) -> dict:
     return versions
 
 
-def _source_tree(deadline=None):
-    """Git tree object for ROOT, or None when ROOT is not a repo top level."""
-    from build_rom import _git as _git_fn  # local import: private helper, normal DEV unchanged
-    top = _git_fn(ROOT, 'rev-parse', '--show-toplevel', deadline=deadline)
+def _source_tree(deadline=None, root=ROOT):
+    """Git tree object for root, or None when root is not a repo top level."""
+    if __package__:
+        from .build_rom import _git as _git_fn
+    else:
+        from build_rom import _git as _git_fn
+    top = _git_fn(root, 'rev-parse', '--show-toplevel', deadline=deadline)
     if top is None:
         return None
     try:
-        tracked = Path(top).resolve() == ROOT.resolve()
+        tracked = Path(top).resolve() == Path(root).resolve()
     except OSError:
         return None
     if not tracked:
         return None
-    return _git_fn(ROOT, 'write-tree', deadline=deadline)
+    return _git_fn(root, 'write-tree', deadline=deadline)
 
 
 def verify_multibank_manifest(manifest: dict, deadline=None) -> dict:
@@ -581,7 +586,7 @@ def _parse_slot_key(key) -> int:
     return slot
 
 
-def load_multibank_map(map_path=None) -> dict:
+def load_multibank_map(map_path=None, expected_profile=None) -> dict:
     """Fail-closed ledger load: slot-physical bank, table-dispatcher, dispatcher-body,
     logical-physical consistency, and shared-routine refs.
 
@@ -603,8 +608,9 @@ def load_multibank_map(map_path=None) -> dict:
         raise ValueError('multibank map root is not an object')
     if m.get('schema_version') != 1:
         raise ValueError('multibank map schema_version != 1')
-    if m.get('profile') != PROFILE_ID:
-        raise ValueError(f"multibank map profile {m.get('profile')!r} != {PROFILE_ID!r}")
+    allowed = {PROFILE_ID, 'dev-multibank'} if expected_profile is None else {expected_profile}
+    if m.get('profile') not in allowed:
+        raise ValueError(f"multibank map profile {m.get('profile')!r} not in {sorted(allowed)!r}")
     raw_banks = m.get('banks')
     if not isinstance(raw_banks, dict) or not raw_banks:
         raise ValueError('multibank map banks missing or empty')
@@ -1648,7 +1654,8 @@ def verify_multibank(bank0, bank1_or_data, data_or_dbg=None, dbg_or_overridden=N
 
 
 
-def run_profile(output, mode="debug", deadline=None, variant_sources=None):
+def run_profile(output, mode="debug", deadline=None, variant_sources=None,
+                profile_id=PROFILE_ID, rom_name=ROM_NAME, root=None, map_path=None):
     """Build the experimental multibank ROM.
 
     `variant_sources` optionally replaces dispatcher/body assembly with
@@ -1656,6 +1663,10 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None):
       {'dispatcher': asm_text, 'body': asm_text}  # applies to SLOT_POC
       {'slots': {slot: {'dispatcher':..., 'body':...}, ...}}
     Variants are recorded in the manifest and still pass structural verification.
+
+    `profile_id`/`rom_name` can be overridden by the normal DEV build to
+    apply the same multibank layout under the standard profile/filename.
+    `root`/`map_path` allow building from a caller-specified source tree.
     """
     if variant_sources is not None:
         if not isinstance(variant_sources, dict):
@@ -1670,12 +1681,14 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None):
         raise ValueError("MODE must be debug or release")
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
-    map_dict = load_multibank_map()
+    src_root = Path(root) if root is not None else ROOT
+    map_file = Path(map_path) if map_path is not None else (src_root / "spec" / "multibank_map.json")
+    map_dict = load_multibank_map(map_file, expected_profile=profile_id)
     slots_info = map_dict['slots']  # int slot -> spec
     map_slots = sorted(slots_info.keys())
 
     slots = load_slots()
-    folder = ROOT / "src" / "overrides"
+    folder = src_root / "src" / "overrides"
     ov = {}
     for p in folder.glob("slot_*.s"):
         num = int(p.stem.removeprefix("slot_"), 16)
@@ -1753,21 +1766,21 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None):
         objs.append(obj)
 
     _asm(gen, output / "api_table.o")
-    _asm(ROOT / "src" / "boot.s", output / "boot.o")
+    _asm(src_root / "src" / "boot.s", output / "boot.o")
     for i in sorted(ov):
         _asm(ov[i], output / (ov[i].stem + ".o"))
 
     # Dispatchers for map slots (assembled into bank0).
     for slot in map_slots:
         sv = per_slot_variants.get(slot, {})
-        disp_src = _slot_dispatcher_src(slot)
+        disp_src = _slot_dispatcher_src(slot, src_root)
         if 'dispatcher' in sv:
             disp_src = output / f"variant_dispatcher_{slot:02X}.s"
             disp_src.write_text(sv['dispatcher'], encoding="utf-8")
         _asm(disp_src, output / f"slot_{slot:02X}.o")
 
     first_bank = output / "bank0.bin"
-    _run_ld65_for_bank([ld65, "-C", str(BANK0_CFG), "-o", str(first_bank),
+    _run_ld65_for_bank([ld65, "-C", str(src_root / "src" / "bank0.cfg"), "-o", str(first_bank),
                         "-m", str(output / "dev.map"), "-Ln", str(output / "dev.lbl"),
                         "--dbgfile", str(output / "dev.dbg"), *map(str, objs)],
                        0, deadline=deadline)
@@ -1780,11 +1793,11 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None):
         bank_slots = [s for s in map_slots if slots_info[s]['bank'] == bank_num]
         if not bank_slots:
             continue
-        cfg = _bank_cfg_src(bank_num)
+        cfg = _bank_cfg_src(bank_num, src_root)
         bank_objs = []
         for slot in bank_slots:
             sv = per_slot_variants.get(slot, {})
-            body_src = _slot_body_src(slot, bank_num)
+            body_src = _slot_body_src(slot, bank_num, src_root)
             if 'body' in sv:
                 body_src = output / f"variant_body_{slot:02X}.s"
                 body_src.write_text(sv['body'], encoding="utf-8")
@@ -1813,9 +1826,9 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None):
     bank_bins = {0: bank0}
     for b, (bb, _bd) in extra_banks.items():
         bank_bins[b] = bb
-    target = output / ROM_NAME
+    target = output / rom_name
     data = link_multibank_image(bank_bins)
-    verify_multibank(bank0, data, dbg, overridden_set, extra_banks=extra_banks, deadline=deadline)
+    verify_multibank(bank0, data, dbg, overridden_set, extra_banks=extra_banks, deadline=deadline, map_path=map_file)
     target.write_bytes(data)
 
     _ov_start, _ov_end = _overrides_extent(dbg)
@@ -1828,15 +1841,15 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None):
         _bank_usage.append(summarize_bank(b, bdbg, "0xC000-0xDFFF", bank_image_offset(b)))
     print(format_usage_report(_bank_usage))
 
-    prov_inputs = multibank_inputs(ov, frozenset(includes))
-    manifest = {**source_provenance(ROOT, ov, frozenset(includes), deadline=deadline),
+    prov_inputs = multibank_inputs(ov, frozenset(includes), root=src_root, map_path=map_file)
+    manifest = {**source_provenance(src_root, ov, frozenset(includes), deadline=deadline),
                 "status": "development-diagnostic-not-compatible-bios",
-                "mode": mode, "profile": PROFILE_ID,
+                "mode": mode, "profile": profile_id,
                 "multibank_inputs_sha256": {n: hashlib.sha256(Path(p).read_bytes()).hexdigest()
                                             for n, p in sorted(prov_inputs.items())},
-                "source_tree": _source_tree(deadline=deadline),
+                "source_tree": _source_tree(deadline=deadline, root=src_root),
                 "tool_versions": _actual_tool_versions(deadline=deadline),
-                "run_conditions": {"mode": mode, "profile": PROFILE_ID,
+                "run_conditions": {"mode": mode, "profile": profile_id,
                                    "python": sys.version.split()[0],
                                    "platform": sys.platform},
                 "rom_bytes": IMAGE_BYTES, "rom_sha256": hashlib.sha256(data).hexdigest(),

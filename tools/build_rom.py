@@ -516,6 +516,33 @@ def build(output: Path, mode="debug", root: Path = ROOT, deadline=None) -> Path:
         if DEPENDENCIES["cc65"]["revision"][:9] not in v.stdout + v.stderr:
             raise ValueError("assembler/linker does not report pinned cc65 build ID")
     output.mkdir(parents=True, exist_ok=True)
+    # Normal DEV build uses the formal multibank layout.
+    # The normal-dev map is required (fail-closed); experimental map is not used here.
+    map_path = root / "spec" / "multibank_map_dev.json"
+    if not map_path.is_file():
+        raise ValueError(f"normal DEV multibank map missing: {map_path}")
+    try:
+        map_dict = json.loads(map_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise ValueError(f"normal DEV multibank map unreadable: {e}")
+    if not isinstance(map_dict, dict) or not map_dict.get("slots"):
+        raise ValueError("normal DEV multibank map is missing/empty slots")
+    if map_dict.get("profile") != "dev-multibank":
+        raise ValueError(f"normal DEV multibank map profile mismatch: {map_dict.get('profile')!r}")
+    # Only slots that are actual normal-DEV overrides may be multibank-mapped.
+    for sk in map_dict.get("slots", {}):
+        slot_num = int(sk, 16)
+        if slot_num not in overridden:
+            raise ValueError(f"normal DEV multibank map references non-override slot ${sk}")
+    if __package__:
+        from .build_multibank_experimental import run_profile as _mb_run
+    else:
+        from build_multibank_experimental import run_profile as _mb_run
+    return _mb_run(output, mode, deadline=deadline,
+                   profile_id="dev-multibank",
+                   rom_name="dev-only-not-compatible-syscard3.pce",
+                   root=root,
+                   map_path=map_path)
     generated = output / 'api_table.s'
     generated.write_text(render_table(slots, set(overridden)), encoding='utf-8')
     objects, includes = [], set()
