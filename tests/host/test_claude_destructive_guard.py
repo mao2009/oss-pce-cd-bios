@@ -5201,6 +5201,39 @@ class StdinProgramTests(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 verdict, reason = self._d(cmd)
                 self.assertEqual(verdict, "ALLOW", reason)
+    def test_brace_group_file_redirect_trailer_merges_stdin(self):
+        # Issue #836 item 2 (confirmed fail-open): a non-fd0 file redirect whose
+        # open fails causes bash to skip the entire brace group, so an inner
+        # close/supply never runs and pre-group stdin survives. The guard cannot
+        # prove an ordinary path opens, so it must merge (fail-closed union).
+        # /dev/null is provably openable and keeps the existing no-scope effect.
+        for cmd in ["exec < /tmp/x.py; { exec <&-; } > ./_nonexist_dir_836_test_/x; node",
+                    "exec < /tmp/x.py; { exec <&-; } >> ./_nonexist_dir_836_test_/x; node",
+                    "exec < /tmp/x.py; { exec <&-; } > /no/such/path/xyz; node",
+                    "printf x | bash -c '{ exec 0<&-; } > ./_nonexist_dir_836_test_/x; node'",
+                    "exec < /tmp/x.py; { exec <&-; } 2> ./_nonexist_dir_836_test_/x; node",
+                    "exec < /tmp/x.py; { exec <&-; } 3< ./_nonexist_dir_836_test_/x; node",
+                    "exec < /tmp/x.py; { exec <&-; } &> ./_nonexist_dir_836_test_/x; node",
+                    "exec < /tmp/x.py; { exec <&-; } > $f; node",
+                    # inner supply, pre-group unfed: merge keeps inner supply
+                    "bash -c '{ exec < /tmp/x.py; } > ./_nonexist_dir_836_test_/x; node'",
+                    # inner close, pre-group unfed but inner supply via redirect in group
+                    "bash -c '{ exec < /tmp/x.py; } 2> ./_nonexist_dir_836_test_/x; node'"]:
+            with self.subTest(cmd=cmd):
+                verdict, reason = self._d(cmd)
+                self.assertEqual(verdict, "DENY")
+                self.assertIn("stdin-program", reason)
+        # Controls: /dev/null is provably openable (existing behavior preserved).
+        for cmd in ["exec < /tmp/x.py; { exec <&-; } > /dev/null; node",
+                    "exec < /tmp/x.py; { exec <&-; } >> /dev/null; node",
+                    "exec < /tmp/x.py; { exec <&-; } > '/dev/null'; node",
+                    "printf x | bash -c '{ exec 0<&-; } > /dev/null; node'",
+                    "bash -c '{ exec <&-; } > ./_nonexist_dir_836_test_/x; node'",
+                    "bash -c '{ exec <&-; } > /dev/null; node'"]:
+            with self.subTest(cmd=cmd):
+                verdict, reason = self._d(cmd)
+                self.assertEqual(verdict, "ALLOW", reason)
+
     def test_brace_group_uncertain_trailer_merges_provenance(self):
         # MAJOR (independent review 6057987484): an uncertain trailer
         # (destination/source openness unknown, or a dynamic word) must not
@@ -5363,6 +5396,9 @@ class StdinProgramMutationTests(unittest.TestCase):
             "    else:\n        # Optional empty signature parens: `function f ()`. A non-empty\n        # parenthesised group is not a signature but the subshell body\n        # itself (`function f ( true )` installs f; verified on Bash).\n        if segs[j] == SUBSHELL_OPEN:\n            k = _match(SUBSHELL_OPEN, SUBSHELL_CLOSE, j, empty_only=True)\n            if k is not None and k >= 0:\n                j = _skip(k + 1)\n                if j < 0 or j >= n:\n                    return None\n            # else: fall through and match this group as the body below.",
             "    else:\n        # Optional empty signature parens: `function f ()`.\n        if segs[j] == SUBSHELL_OPEN:\n            j = _match(SUBSHELL_OPEN, SUBSHELL_CLOSE, j, empty_only=True)\n            if j is None or j < 0:\n                return None\n            j = _skip(j + 1)\n            if j < 0 or j >= n:\n                return None  # mutant: paren body missed"
         ),
+        "file-open redirect trailer ignored (group-skip fail-open, #836 item 2)": (
+            "        # File-open redirect (not dup/close/move, not fd0 supply/close).\n        # Bash opens redirections before running a compound command; a\n        # failed open skips the whole group, so pre-group fd 0 survives.\n        # The success/failure outcome is statically unknown for ordinary\n        # paths => merge (fail-closed union). Provably-openable targets\n        # (/dev/null) keep the existing no-scope-effect behavior.\n        if _is_file_open_redirect(op):\n            if not _redirect_target_provably_openable(target, raw):\n                found_merge = True",
+            "        pass  # mutant: file-open redirect trailer ignored"),
         "uncertain close clears provenance": (
             "        if all(not _redirect_op_may_fail(o, t) for o, t, _r in ops):\n            return \"close\"\n        return None",
             "        return \"close\"  # mutant: uncertain close clears"),
@@ -5370,7 +5406,7 @@ class StdinProgramMutationTests(unittest.TestCase):
             "    if base in (\"<&\", \">&\"):\n        return (target or \"\") != \"-\"",
             "    return True  # mutant: closes may fail"),
         "close-only trailer not restored (supply-only regression)": (
-            "    found_merge = False\n    for op, target, raw in _scan_stdin_ops(seg):\n        eff = _stdin_op_effect(op, target)\n        if eff is not None:\n            if raw is not None and _raw_is_dynamic(raw):\n                found_merge = True  # uncertain supply/close: union\n                continue\n            return \"restore\"\n        m = _move_scope_kind(op, raw)\n        if m == \"restore\":\n            return \"restore\"\n        if m == \"merge\":\n            found_merge = True\n    return \"merge\" if found_merge else None",
+            "    found_merge = False\n    for op, target, raw in _scan_stdin_ops(seg):\n        eff = _stdin_op_effect(op, target)\n        if eff is not None:\n            if raw is not None and _raw_is_dynamic(raw):\n                found_merge = True  # uncertain supply/close: union\n                continue\n            return \"restore\"\n        m = _move_scope_kind(op, raw)\n        if m == \"restore\":\n            return \"restore\"\n        if m == \"merge\":\n            found_merge = True\n            continue\n        # File-open redirect (not dup/close/move, not fd0 supply/close).\n        # Bash opens redirections before running a compound command; a\n        # failed open skips the whole group, so pre-group fd 0 survives.\n        # The success/failure outcome is statically unknown for ordinary\n        # paths => merge (fail-closed union). Provably-openable targets\n        # (/dev/null) keep the existing no-scope-effect behavior.\n        if _is_file_open_redirect(op):\n            if not _redirect_target_provably_openable(target, raw):\n                found_merge = True\n    return \"merge\" if found_merge else None",
             "    for op, target, raw in _scan_stdin_ops(seg):\n        if _stdin_op_effect(op, target) == \"supply\":\n            return \"restore\"\n    return None"),
         "prepass brace restore removed": (
             "                        _b_kind = _trailing_fd0_redirect(segs, i, ps)\n                        if _b_kind == \"restore\":",
@@ -5382,7 +5418,7 @@ class StdinProgramMutationTests(unittest.TestCase):
             "            if bbrace_live_save:\n                _b_live = bbrace_live_save.pop()\n                _b_kind = _trailing_fd0_redirect(segs, idx, ps)\n                if _b_kind == \"restore\":",
             "            if bbrace_live_save:\n                _b_live = bbrace_live_save.pop()\n                _b_kind = _trailing_fd0_redirect(segs, idx, ps)\n                if False:  # mutant: live brace not restored"),
         "non-stdin fd trailer wrongly restores": (
-            "    found_merge = False\n    for op, target, raw in _scan_stdin_ops(seg):\n        eff = _stdin_op_effect(op, target)\n        if eff is not None:\n            if raw is not None and _raw_is_dynamic(raw):\n                found_merge = True  # uncertain supply/close: union\n                continue\n            return \"restore\"\n        m = _move_scope_kind(op, raw)\n        if m == \"restore\":\n            return \"restore\"\n        if m == \"merge\":\n            found_merge = True\n    return \"merge\" if found_merge else None",
+            "    found_merge = False\n    for op, target, raw in _scan_stdin_ops(seg):\n        eff = _stdin_op_effect(op, target)\n        if eff is not None:\n            if raw is not None and _raw_is_dynamic(raw):\n                found_merge = True  # uncertain supply/close: union\n                continue\n            return \"restore\"\n        m = _move_scope_kind(op, raw)\n        if m == \"restore\":\n            return \"restore\"\n        if m == \"merge\":\n            found_merge = True\n            continue\n        # File-open redirect (not dup/close/move, not fd0 supply/close).\n        # Bash opens redirections before running a compound command; a\n        # failed open skips the whole group, so pre-group fd 0 survives.\n        # The success/failure outcome is statically unknown for ordinary\n        # paths => merge (fail-closed union). Provably-openable targets\n        # (/dev/null) keep the existing no-scope-effect behavior.\n        if _is_file_open_redirect(op):\n            if not _redirect_target_provably_openable(target, raw):\n                found_merge = True\n    return \"merge\" if found_merge else None",
             "    for op, target, raw in _scan_stdin_ops(seg):\n        if True:\n            return \"restore\"\n    return None"),
         "prepass brace save removed (scope mismatch)": (
             "                        bbrace_exec_save.append(exec_flag)\n                        bbrace_inh_save.append(inh)",
@@ -5587,7 +5623,8 @@ class StdinProgramMutationTests(unittest.TestCase):
                  "test_list_conditional_close_keeps_taint", "test_awk_later_dash_selects_stdin_program", "test_awk_named_program_with_dash_data_operand",
                  "test_brace_group_trailing_redirect_restores_stdin", "test_brace_group_close_only_trailer_restores_stdin",
                  "test_brace_group_uncertain_trailer_merges_provenance",
-                 "test_brace_group_move_trailer_restores_stdin"]
+                 "test_brace_group_move_trailer_restores_stdin",
+                 "test_brace_group_file_redirect_trailer_merges_stdin"]
 
     def _run(self, hook_text):
         with tempfile.TemporaryDirectory() as td:

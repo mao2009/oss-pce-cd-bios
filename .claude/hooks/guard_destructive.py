@@ -4676,6 +4676,72 @@ def _move_scope_kind(op, raw):
     # Plain words: `<&` rejects them (skip -> restore), `>&` opens a file.
     return "restore" if base == "<&" else None
 
+
+def _is_file_open_redirect(op):
+    """True for a redirect that opens a filesystem path (not a dup/close/move).
+
+    File opens can fail before a compound command runs, which skips the whole
+    group and leaves pre-group stdin intact (Issue #836 item 2). Dup/close/move
+    operators (`<&`, `>&`) are handled separately by _stdin_op_effect / _move_scope_kind.
+    """
+    if op.startswith("&>"):
+        return True
+    m = re.match(r"^(\d*)(.*)$", op, re.S)
+    base = m.group(2)
+    return base not in ("<&", ">&")
+
+
+def _redirect_target_provably_openable(target, raw):
+    """True only for targets bash can be relied on to open successfully.
+
+    /dev/null is always openable. Any other path may fail to open (missing
+    directory, permissions, etc.), which causes bash to skip the compound
+    command and preserve pre-group stdin (Issue #836 item 2). Unknown/dynamic/
+    opaque targets are treated as not provably openable (fail-closed).
+    """
+    if raw is None:
+        return False
+    if _raw_is_dynamic(raw):
+        return False
+    toks = []
+    i, n, in_s, in_d = 0, len(raw), False, False
+    while i < n:
+        c = raw[i]
+        if in_s:
+            if c == "'":
+                in_s = False
+            else:
+                toks.append(c)
+            i += 1
+            continue
+        if in_d:
+            if c == '"':
+                in_d = False
+            elif c == "\\" and i + 1 < n:
+                toks.append(raw[i + 1])
+                i += 2
+                continue
+            else:
+                toks.append(c)
+            i += 1
+            continue
+        if c == "'":
+            in_s = True
+            i += 1
+            continue
+        if c == '"':
+            in_d = True
+            i += 1
+            continue
+        if c == "\\" and i + 1 < n:
+            toks.append(raw[i + 1])
+            i += 2
+            continue
+        toks.append(c)
+        i += 1
+    return "".join(toks) == "/dev/null"
+
+
 def _fd0_scope_change(seg):
     """'restore' | 'merge' | None: scoped-fd0 effect of one trailer segment.
 
@@ -4704,6 +4770,16 @@ def _fd0_scope_change(seg):
             return "restore"
         if m == "merge":
             found_merge = True
+            continue
+        # File-open redirect (not dup/close/move, not fd0 supply/close).
+        # Bash opens redirections before running a compound command; a
+        # failed open skips the whole group, so pre-group fd 0 survives.
+        # The success/failure outcome is statically unknown for ordinary
+        # paths => merge (fail-closed union). Provably-openable targets
+        # (/dev/null) keep the existing no-scope-effect behavior.
+        if _is_file_open_redirect(op):
+            if not _redirect_target_provably_openable(target, raw):
+                found_merge = True
     return "merge" if found_merge else None
 
 
