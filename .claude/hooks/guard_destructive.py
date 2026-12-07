@@ -4632,7 +4632,7 @@ def _move_scope_kind(op, raw):
                 return None
             if base == "<&":
                 return "restore"
-            if _redirect_target_provably_openable(None, raw):
+            if (fd == "" or fd.lstrip("0") == "1") and _redirect_target_provably_openable(None, raw):
                 return None
             return "merge"
         if not prefix:
@@ -4648,7 +4648,7 @@ def _move_scope_kind(op, raw):
             # A >& file open can fail and skip the group (Issue #836/F2).
             if base == "<&":
                 return "restore"
-            if _redirect_target_provably_openable(None, raw):
+            if (fd == "" or fd.lstrip("0") == "1") and _redirect_target_provably_openable(None, raw):
                 return None
             return "merge"
         if stripped != "" and all(c.isdigit() for c in stripped):
@@ -4668,7 +4668,7 @@ def _move_scope_kind(op, raw):
         # A >& file open can fail and skip the group (Issue #836/F2).
         if base == "<&":
             return "restore"
-        if _redirect_target_provably_openable(None, raw):
+        if (fd == "" or fd.lstrip("0") == "1") and _redirect_target_provably_openable(None, raw):
             return None
         return "merge"
     if _raw_is_dynamic(raw):
@@ -4686,7 +4686,7 @@ def _move_scope_kind(op, raw):
         # A >& file open can fail and skip the group (Issue #836/F2).
         if base == "<&":
             return "restore"
-        if _redirect_target_provably_openable(None, raw):
+        if (fd == "" or fd.lstrip("0") == "1") and _redirect_target_provably_openable(None, raw):
             return None
         return "merge"
     if stripped != "" and all(c.isdigit() for c in stripped):
@@ -4697,10 +4697,13 @@ def _move_scope_kind(op, raw):
         return "restore"  # empty word (`""`): rejected -> skip -> restore
     # Plain words: `<&` rejects them (skip -> restore), `>&` opens a file.
     # A >& file open (or ambiguous redirect) can fail and skip the group
-    # (Issue #836 item 2/F2) => merge unless target is provably openable.
+    # (Issue #836 item 2/F2) => merge unless target is provably /dev/null and
+    # the >& form is unambiguous. Only default-fd / fd 1 >& filename is the
+    # bash stdout+stderr shorthand; explicit non-default fds (2>& /dev/null,
+    # 0>& /dev/null) are ambiguous redirects and skip the group (review F1).
     if base == "<&":
         return "restore"
-    if _redirect_target_provably_openable(None, raw):
+    if (fd == "" or fd.lstrip("0") == "1") and _redirect_target_provably_openable(None, raw):
         return None
     return "merge"
 
@@ -4720,9 +4723,10 @@ def _is_file_open_redirect(op):
 
 
 def _redirect_target_provably_openable(target, raw):
-    """True only for targets bash can be relied on to open successfully.
+    """True only for targets bash can be relied on to open as /dev/null.
 
-    /dev/null is always openable. Any other path may fail to open (missing
+    /dev/null is the only path treated as provably openable here. Any other
+    path may fail to open (missing
     directory, permissions, etc.), which causes bash to skip the compound
     command and preserve pre-group stdin (Issue #836 item 2). Unknown/dynamic/
     opaque targets are treated as not provably openable (fail-closed).

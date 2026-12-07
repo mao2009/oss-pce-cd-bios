@@ -5218,6 +5218,11 @@ class StdinProgramTests(unittest.TestCase):
                     "exec < /tmp/x.py; { exec <&-; } > \"\\/dev\\/null\"; node",
                     "exec < /tmp/x.py; { exec <&-; } >& ./_nonexist_dir_836_test_/x; node",
                     "exec < /tmp/x.py; { exec <&-; } 2>& ./_nonexist_dir_836_test_/x; node",
+                    # explicit non-default fd + >& /dev/null is an ambiguous redirect in
+                    # Bash (skips group, pre-group stdin survives) — review F1/#836.
+                    "exec < /tmp/x.py; { exec <&-; } 2>& /dev/null; node",
+                    "exec < /tmp/x.py; { exec <&-; } 0>& /dev/null; node",
+                    "exec < /tmp/x.py; { exec <&-; } 3>& /dev/null; node",
                     "exec < /tmp/x.py; { exec <&-; } >&$f; node",
                     "exec < /tmp/x.py; { exec <&-; } >&\"0-\"; node",
                     "exec < /tmp/x.py; { exec <&-; } >&foo-; node",
@@ -5244,6 +5249,7 @@ class StdinProgramTests(unittest.TestCase):
                     "exec < /tmp/x.py; { exec <&-; } > '/dev/null'; node",
                     "printf x | bash -c '{ exec 0<&-; } > /dev/null; node'",
                     "exec < /tmp/x.py; { exec <&-; } >& /dev/null; node",
+                    "exec < /tmp/x.py; { exec <&-; } 1>& /dev/null; node",  # explicit fd 1, unambiguous
                     "bash -c '{ exec <&-; } > ./_nonexist_dir_836_test_/x; node'",
                     "bash -c '{ exec <&-; } > /dev/null; node'"]:
             with self.subTest(cmd=cmd):
