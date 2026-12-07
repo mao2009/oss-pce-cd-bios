@@ -467,8 +467,14 @@ class ApiBuildTests(unittest.TestCase):
         try:
             rom = build(self.folder / 'overlay-out', root=root).read_bytes()
         except ValueError as e:
-            # Fail-closed at build/verify time is also acceptable (and stricter).
-            self.assertRegex(str(e), r'overlay|E800|OVERRIDES')
+            # Builder enforces the $E800 overlay floor before producing a ROM
+            # (stricter). The probe-builder ROM-acceptance path no longer exists
+            # because the builder refuses to produce the intruding ROM; assert the
+            # specific builder rejection reason (not any exception).
+            self.assertRegex(
+                str(e),
+                r"OVERRIDES extent \$[0-9A-F]+-\$[0-9A-F]+ erodes \$E800 overlay floor",
+            )
             return
         self.assertEqual(int.from_bytes(rom[0x1E*3+1:0x1E*3+3], 'little'), 0xE900)
         verify_dev_rom(rom, root)  # genuinely built, so identity accepts it
@@ -497,7 +503,14 @@ class ApiBuildTests(unittest.TestCase):
         try:
             mutant_rom = build(self.folder / 'overlay-mutant', root=mutant).read_bytes()
         except ValueError as e:
-            self.assertRegex(str(e), r'overlay|E800|OVERRIDES')
+            # Builder enforces the $E800 overlay floor before producing a ROM
+            # (stricter). The probe-builder ROM-acceptance path no longer exists
+            # because the builder refuses to produce the intruding ROM; assert the
+            # specific builder rejection reason (not any exception).
+            self.assertRegex(
+                str(e),
+                r"OVERRIDES extent \$[0-9A-F]+-\$[0-9A-F]+ erodes \$E800 overlay floor",
+            )
             return
         with self.assertRaisesRegex(ValueError, 'probe overlay'):
             build_probe_images(mutant_rom, self.folder / 'overlay-mutant-probe', root=mutant)

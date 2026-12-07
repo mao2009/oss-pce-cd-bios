@@ -150,6 +150,36 @@ class LaneEBlockedCapacityTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
+    def _assert_floor_checker_rejects_overfloor(self):
+        """Independent verifier-side floor assertions (no ROM build needed).
+
+        build_multibank_experimental.verify_multibank() now refuses an
+        OVERRIDES extent that erodes $E800 before producing a ROM, so the
+        old ROM-acceptance path (build an intruding image, then catch it
+        with check_capacity_floor / build_probe_images) no longer exists.
+        These synthetic checks preserve verifier-side meaning independently:
+        the floor checker rejects both a map-declared over-floor extent and
+        linked bytes inside the reserved overlay window.
+        """
+        overlay_file_start = FLOOR - 0xE000
+        # Map-declared over-floor extent (verifier-side segment/layout check).
+        intruding = dict(self.segments)
+        intruding["OVERRIDES"] = {
+            "start": intruding["FALLBACK"]["end"] + 1,
+            "end": FLOOR,
+            "size": FLOOR - (intruding["FALLBACK"]["end"] + 1) + 1,
+        }
+        rom = bytearray(b"\xff" * IMAGE_BYTES)
+        with self.assertRaisesRegex(ValueError, r"reserved \$E800-\$EFFF probe overlay|intrudes into the reserved"):
+            check_capacity_floor(bytes(rom), intruding)
+
+        # Linked bytes inside the reserved overlay window (verifier-side ROM check).
+        byte_intruding = dict(self.segments)  # real, under-floor layout
+        rom2 = bytearray(b"\xff" * IMAGE_BYTES)
+        rom2[overlay_file_start] = 0xEA  # one byte inside the overlay window
+        with self.assertRaisesRegex(ValueError, r"linked bytes in the \$E800-\$EFFF probe overlay window|probe overlay"):
+            check_capacity_floor(bytes(rom2), byte_intruding)
+
     def test_structural_gates_hold_on_merged_tree(self):
         """Floor, size, and layout consistency: diets move these AWAY from red."""
         end = check_capacity_floor(self.rom, self.segments)
@@ -190,7 +220,30 @@ class LaneEBlockedCapacityTests(unittest.TestCase):
         headroom = _measure_headroom(self.segments)
         root = _synthetic_root(self.folder, "slot-2C-e2-root", "2C", E2_SLOT_2C_NET + 5)
         out = self.folder / "e2-out"
-        rom = build(out, root=root).read_bytes()
+        try:
+            rom = build(out, root=root).read_bytes()
+        except ValueError as e:
+            # Builder enforces the $E800 overlay floor before producing a ROM
+            # (stricter than the old blind spot where build() + verify_dev_rom()
+            # accepted an intruding image). This is only acceptable when the
+            # E2 body is actually over budget at the current headroom. The
+            # verifier-side ROM-acceptance path no longer exists because the
+            # builder refuses to produce the intruding ROM; preserve verifier-
+            # side floor meaning via an independent synthetic floor-checker
+            # assertion. Net-growth-from-map cannot be measured without the
+            # built fixture map, but the builder's specific floor-erosion
+            # rejection confirms the over-floor outcome.
+            self.assertRegex(
+                str(e),
+                r"OVERRIDES extent \$[0-9A-F]+-\$[0-9A-F]+ erodes \$E800 overlay floor",
+            )
+            self.assertGreater(
+                shortfall(E2_SLOT_2C_NET, headroom), 0,
+                "builder rejected an over-floor fixture but current headroom "
+                "says E2 should fit; build rejection is unexpected here",
+            )
+            self._assert_floor_checker_rejects_overfloor()
+            return
         verify_dev_rom(rom, root=root)  # old gates stay green: the blind spot
         segments = parse_dev_map_segments((out / "dev.map").read_text())
         net = segments["OVERRIDES"]["end"] - self.segments["OVERRIDES"]["end"]
@@ -224,11 +277,28 @@ class LaneEBlockedCapacityTests(unittest.TestCase):
         if body_size < 2:
             body_size = 2  # keep the NOP* + RTS body shape valid
         segments = None
+        rom = None
+        root = None
         for attempt in range(3):
             label = "growth-root" if attempt == 0 else f"growth-root-topup{attempt}"
             root = _synthetic_root(self.folder, label, "01", body_size)
             out = self.folder / f"{label}-out"
-            rom = build(out, root=root).read_bytes()
+            try:
+                rom = build(out, root=root).read_bytes()
+            except ValueError as e:
+                # Builder enforces the $E800 overlay floor before producing a
+                # ROM (stricter than the old blind spot where build() +
+                # verify_dev_rom() accepted an intruding image). The verifier-
+                # side ROM-acceptance path no longer exists because the builder
+                # refuses to produce the intruding ROM; assert the specific
+                # builder rejection reason and preserve verifier-side floor
+                # meaning via an independent synthetic floor-checker assertion.
+                self.assertRegex(
+                    str(e),
+                    r"OVERRIDES extent \$[0-9A-F]+-\$[0-9A-F]+ erodes \$E800 overlay floor",
+                )
+                self._assert_floor_checker_rejects_overfloor()
+                return
             verify_dev_rom(rom, root=root)  # old gates stay green: the blind spot
             fixture_map = (out / "dev.map").read_text()
             segments = parse_dev_map_segments(fixture_map)
