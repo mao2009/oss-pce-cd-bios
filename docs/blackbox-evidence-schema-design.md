@@ -43,6 +43,7 @@ Fail-closed: unknown/missing verdict or missing required fields is validation er
   "case_schema_version": 1,
   "case_id": "S3F.MUL8U.SMOKE.001",
   "slot": 63,
+  "execution_target": "GENUINE_BIOS|OSS_DEV_ROM|OSS_SYNTHETIC_ROM|HOST_MODEL",
   "kind": "CONTRACT|SMOKE|NEGATIVE|BOUNDARY|REGRESSION|BLOCKED_PROBE|OTHER",
   "verdict": "PASS|FAIL|NOT_RUN|NOT_APPLICABLE|INCONCLUSIVE|BLOCKED_ABI|BLOCKED_IMPLEMENTATION|BLOCKED_ENVIRONMENT",
   "contract_under_test": "NONE|DEV_OBSERVED|SYNTHETIC_CONTRACT|STUB_STOP_CONTRACT|BLOCKED",
@@ -66,6 +67,9 @@ Fail-closed: unknown/missing verdict or missing required fields is validation er
 ```
 
 Notes:
+- `execution_target` is **mandatory** and identifies what was actually executed/observed: `GENUINE_BIOS` (genuine System Card BIOS), `OSS_DEV_ROM` (project DEV ROM), `OSS_SYNTHETIC_ROM` (project synthetic/non-BIOS ROM fixture), `HOST_MODEL` (host/model-only, no ROM/core execution claim). Missing/unknown target is fail-closed validation error.
+- `contract_under_test` describes the contract/evidence class; it does **not** identify the executed ROM/target. Validators must reject records where `execution_target` and `contract_under_test`/evidence are contradictory (e.g. HOST_MODEL claiming real-core ROM execution, or GENUINE_BIOS without genuine-BIOS evidence identity policy).
+- Cross-target aggregation is forbidden: DEV/host/synthetic PASS must never be counted as genuine BIOS observation/PASS/ABI verification. Aggregations must be partitioned by `execution_target`.
 - `bios_identity`: public/committed artifacts MUST NOT contain private BIOS/ROM/media hashes, fingerprints, or paths by default. Hash/fingerprint is not permission to publish. If identity is needed, use an owner-approved non-sensitive label scheme (not derived from private bytes) or a specific hash only when an explicit owner-approved publication policy records that exact hash as publishable. Default: excluded.
 - `observed/input/expected` may include small numeric register/MPR/RAM-window values and metadata-only summaries; no raw dumps of proprietary regions.
 - `evidence_refs` point to sanitized manifests/records; private raw artifacts remain local-only.
@@ -78,6 +82,7 @@ Minimum fields for a publishable/committed observation record:
 |---|---:|---|
 | `schema` | yes | versioned, e.g. `oss-pce-cd-bios/blackbox-observation/v1` |
 | `case_id`, `slot` | yes | binds record to case |
+| `execution_target` | yes | mandatory discriminator bound to runner evidence; `GENUINE_BIOS|OSS_DEV_ROM|OSS_SYNTHETIC_ROM|HOST_MODEL`; missing/contradictory => fail-closed reject |
 | `verdict` | yes | fail-closed enum |
 | `commit_sha` | yes | repo HEAD or observation basis SHA |
 | `geargrafx_rev` | yes | pinned core revision |
@@ -96,6 +101,7 @@ Minimum fields for a publishable/committed observation record:
 - **ALLOW (conditional/sanitized)**: Geargrafx version/rev, commit SHA, synthetic fixture hashes, small allowlisted RAM mailbox values, register/MPR snapshots, metadata-only frame traces, structural labels/hashes for public-approved artifacts.
 - **Hash policy**: hash/fingerprint is not permission to publish private input. Private BIOS/ROM/media hashes/fingerprints are **excluded by default** from public/committed artifacts. They may appear only when an explicit owner-approved publication policy records that exact hash as publishable; otherwise validators must reject them (fail-closed).
 - **Fail-closed validator**: unknown private key/path/hash/blob patterns rejected; sanitizer must not echo private values.
+- **Execution-target binding**: manifest/case `execution_target` must match runner evidence target. Missing, unknown, or contradictory target evidence is a validation error (never PASS, never aggregated into another target).
 
 ## 7. Overlay/generator changes (minimal additive plan)
 
@@ -110,6 +116,7 @@ Minimum fields for a publishable/committed observation record:
 - Existing overlays with `cases: []` remain valid.
 - No slot `bb_verification_state` auto-migration to verified-equivalent states.
 - Case objects added incrementally; generator `--check` enforces validity.
+- `execution_target` is mandatory for new case/manifest records; existing empty-case overlays remain valid but any added case record without a valid target is rejected.
 - #1059 mapping remains: case verdicts are per-case; slot BB state remains conservative/explicit.
 
 ## 9. Risks / UNKNOWN
