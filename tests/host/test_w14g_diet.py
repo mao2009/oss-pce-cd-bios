@@ -59,10 +59,10 @@ from environment import requires_cc65  # noqa: E402
 FLOOR = 0xE800  # first reserved probe-overlay address (tools/diagnostics.py)
 
 # W14-G diet: linked OVERRIDES bytes per owned module (ld65 dev.map Modules list).
-# slot_4F is 0x89 after PR #1103 R20-C03 margin fix (lda #0 -> cla, -1B); W14-G itself did not change slot_4F.
-DIET_MODULE_SIZES = {"slot_41.o": 0x4D, "slot_3E.o": 0x32, "slot_4F.o": 0x89}
+# slot_4F is 0x88 after PR #1103 R20-C03 margin fixes (cla -1B, tsx -1B); W14-G itself did not change slot_4F.
+DIET_MODULE_SIZES = {"slot_41.o": 0x4D, "slot_3E.o": 0x32, "slot_4F.o": 0x88}
 # Pre-diet linked sizes of the same modules (inline tail / LDA+STA still in).
-PRE_DIET_MODULE_SIZES = {"slot_41.o": 0x4F, "slot_3E.o": 0x34, "slot_4F.o": 0x89}
+PRE_DIET_MODULE_SIZES = {"slot_41.o": 0x4F, "slot_3E.o": 0x34, "slot_4F.o": 0x88}
 # Linked-byte savings per module: JMP(3) replaces pla,pla,ply,plp,rts (5); INC(3) replaces LDA# + STA (5).
 EXPECTED_SAVINGS = {"slot_41.o": 2, "slot_3E.o": 2, "slot_4F.o": 0}
 

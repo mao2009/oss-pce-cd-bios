@@ -8,7 +8,7 @@
 ;          8-15 in the second, 16-23 in the third, 24-31 in the fourth. The caller pops them (4 x PLA).
 ;          A and X are clobbered. No error return.
 ;   precondition: SP at entry (after the JSR push) in $08..$F9. The routine pushes 6 bytes (P, Y, multiplier copy x2,
-;          high word x2; design budget 8), and the highest indexed access is $210C+X with X = entry SP - 6.
+;          high word x2; design budget 8), and the highest indexed access is $2108+X with X = entry SP - 6.
 ;   precondition: caller T (P bit 5) must be 0 at entry; T=1 is OUT OF CONTRACT (T selects the memory-to-memory mode
 ;          of ADC/AND/EOR/ORA and the shift-add uses ADC; reasoning as in slot_41.s). No CLT is added and no T=1
 ;          support is claimed. On the pinned core a SET before the JSR is consumed by the JSR.
@@ -34,61 +34,60 @@ api_slot_4F:
     cld                  ; ADC/SBC must be binary
     phy                  ; Y preserved
     tsx
-    lda $2105,x          ; multiplier hi
+    lda $2101,x          ; multiplier hi
     pha                  ; copy for the sign correction (the shift destroys the original)
-    lda $2106,x          ; multiplier lo
+    lda $2102,x          ; multiplier lo
     pha
     cla
     pha                  ; high word, low byte
     pha                  ; high word, high byte
-    tsx                  ; X = S
-    ldy #16              ; round counter (Y was saved above and is restored below)
+    ldy #16              ; round counter (X stays at SP after php,phy; offsets adjusted by -4)
 @round:
-    lda $210A,x          ; C = multiplier bit 0
+    lda $2106,x          ; C = multiplier bit 0
     lsr a
     bcc @skip
     clc
-    lda $2102,x          ; high lo
-    adc $210C,x          ; + multiplicand lo
-    sta $2102,x
-    lda $2101,x          ; high hi
-    adc $210B,x          ; + multiplicand hi + carry
-    sta $2101,x
+    lda $20FE,x          ; high lo
+    adc $2108,x          ; + multiplicand lo
+    sta $20FE,x
+    lda $20FD,x          ; high hi
+    adc $2107,x          ; + multiplicand hi + carry
+    sta $20FD,x
 @skip:
-    ror $2101,x          ; C enters high hi bit 15
-    ror $2102,x
-    ror $2109,x
-    ror $210A,x          ; multiplier lo bit 0 is the next C
+    ror $20FD,x          ; C enters high hi bit 15
+    ror $20FE,x
+    ror $2105,x
+    ror $2106,x          ; multiplier lo bit 0 is the next C
     dey                  ; N/Z only, C is kept
     bne @round
-    lda $210B,x          ; multiplicand hi: negative -> high -= multiplier
+    lda $2107,x          ; multiplicand hi: negative -> high -= multiplier
     bpl @multiplicand_done
     sec
-    lda $2102,x
-    sbc $2103,x          ; - multiplier lo
-    sta $2102,x
-    lda $2101,x
-    sbc $2104,x          ; - multiplier hi - borrow
-    sta $2101,x
+    lda $20FE,x
+    sbc $20FF,x          ; - multiplier lo
+    sta $20FE,x
+    lda $20FD,x
+    sbc $2100,x          ; - multiplier hi - borrow
+    sta $20FD,x
 @multiplicand_done:
-    lda $2104,x          ; multiplier hi: negative -> high -= multiplicand
+    lda $2100,x          ; multiplier hi: negative -> high -= multiplicand
     bpl @multiplier_done
     sec
-    lda $2102,x
-    sbc $210C,x          ; - multiplicand lo
-    sta $2102,x
-    lda $2101,x
-    sbc $210B,x          ; - multiplicand hi - borrow
-    sta $2101,x
+    lda $20FE,x
+    sbc $2108,x          ; - multiplicand lo
+    sta $20FE,x
+    lda $20FD,x
+    sbc $2107,x          ; - multiplicand hi - borrow
+    sta $20FD,x
 @multiplier_done:
-    lda $210A,x          ; product bits 0-7   -> first pushed byte
-    sta $210C,x
-    lda $2109,x          ; product bits 8-15  -> second pushed byte
-    sta $210B,x
-    lda $2102,x          ; product bits 16-23 -> third pushed byte
-    sta $210A,x
-    lda $2101,x          ; product bits 24-31 -> fourth pushed byte
-    sta $2109,x
+    lda $2106,x          ; product bits 0-7   -> first pushed byte
+    sta $2108,x
+    lda $2105,x          ; product bits 8-15  -> second pushed byte
+    sta $2107,x
+    lda $20FE,x          ; product bits 16-23 -> third pushed byte
+    sta $2106,x
+    lda $20FD,x          ; product bits 24-31 -> fourth pushed byte
+    sta $2105,x
     pla                  ; discard high word high byte (shared tail below drops the rest)
     pla                  ; discard high word low byte
 mul16s_epilogue:
