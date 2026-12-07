@@ -13,6 +13,8 @@ Mutants that must each be rejected on the real core: bits not set
 (ORA #$C0 -> ORA #$40), other bits destroyed (ORA #$C0 -> ORA #$FF),
 CR high byte rewritten (STA $0002 -> STA $0003), stack smash
 (STA $2502 -> STA $2100), and reject-bypass (CMP #$A5 -> CMP #$00).
+All mutants target instructions inside the slot $32 body (resolved from dev.dbg
+override spans and verified as unique instruction boundaries before patching).
 Run: python3 tests/integration/geargrafx_dev_dspon.py --rom build/<mode>/bios-dev/dev-only-not-compatible-syscard3.pce
 Needs the pinned cc65 and Geargrafx core (TOOLS_DIR). Missing tools exit 3 (BLOCKED).
 """
@@ -27,7 +29,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from build_rom import verify_dev_rom  # noqa: E402
+from build_rom import verify_dev_rom, parse_dbg, override_code  # noqa: E402
 import geargrafx_api as api  # noqa: E402
 import geargrafx_dev_bcd as dev  # noqa: E402
 import geargrafx_dev_cr as cr  # noqa: E402
@@ -36,13 +38,16 @@ BLOCKED_EXIT = 3
 SLOT = 0x32
 SET_MASK = 0xC0
 CLEAR_MASK = 0x00
-MUTANTS = [
+# Mutants targeting instructions inside the slot $32 body. Addresses are
+# resolved from dev.dbg (not by blind byte scan) and verified as unique
+# instruction boundaries before patching.
+SLOT32_MUTANTS = [
     ("bits_not_set", bytes([0x09, 0xC0]), bytes([0x09, 0x00])),   # ORA #$C0 -> ORA #$00
     ("only_bb", bytes([0x09, 0xC0]), bytes([0x09, 0x80])),        # ORA #$C0 -> ORA #$80
     ("only_sb", bytes([0x09, 0xC0]), bytes([0x09, 0x40])),        # ORA #$C0 -> ORA #$40
     ("other_bits", bytes([0x09, 0xC0]), bytes([0x09, 0xFF])),      # ORA #$C0 -> ORA #$FF
     ("high_rewritten", bytes([0x8D, 0x02, 0x00]), bytes([0x8D, 0x03, 0x00])),  # STA $0002 -> STA $0003
-    ("stack_smash", bytes([0x8D, 0x02, 0x25]), bytes([0x8D, 0x00, 0x21])),
+    ("stack_smash", bytes([0x8D, 0x02, 0x25]), bytes([0x8D, 0x00, 0x21])),     # STA $2502 -> STA $2100
 ]
 MUTANT_CASE = (("ex-kept", 0x30, 0x00), (0x12, 0x34, 0x56, 0x34, 0xFF))
 REJECT_MUTANTS = [
@@ -71,6 +76,95 @@ def run(probe, rom_bytes, folder, cue, reset, entry, label, pattern, regs, seed_
                     seed_shadow=seed_shadow)
 
 
+def resolve_regions(rom_path):
+    """Resolve slot-$32 body instruction spans from dev.dbg."""
+    dbg_path = rom_path.parent / "dev.dbg"
+    if not dbg_path.is_file():
+        raise ValueError(f"BLOCKED: missing debug info {dbg_path} (needed to resolve mutant targets)")
+    dbg = parse_dbg(dbg_path.read_text(encoding="utf-8"))
+    labels = {s["name"]: int(s["val"], 0) for s in dbg.get("sym", [])
+              if s.get("type") == "lab" and "val" in s}
+
+    slot32_spans = override_code(dbg, SLOT)
+    if not slot32_spans:
+        raise ValueError(f"mutant setup: no override code spans for slot ${SLOT:02X}")
+    slot32_name = f"api_slot_{SLOT:02X}"
+    slot32_entry = labels.get(slot32_name)
+    if slot32_entry not in {a for a, _ in slot32_spans}:
+        raise ValueError(f"mutant setup: {slot32_name} ${0 if slot32_entry is None else slot32_entry:04X} "
+                         f"not at an instruction boundary in slot ${SLOT:02X}")
+
+    return {
+        "slot32": {
+            "name": f"slot ${SLOT:02X} body ({slot32_name} @ ${slot32_entry:04X})",
+            "spans": slot32_spans,
+            "symbol": slot32_name,
+            "symbol_addr": slot32_entry,
+        },
+    }
+
+
+def find_unique_instruction(data, find, region):
+    """Locate `find` as a unique whole instruction inside region spans.
+
+    Returns (rom_offset, addr). Rejects non-unique matches, matches outside the
+    region, and matches not at an instruction boundary. This proves the mutant
+    patches the intended instruction, not unrelated ROM bytes.
+    """
+    spans = region["spans"]
+    starts = {a: s for a, s in spans}
+    region_start = min(a for a, _ in spans)
+    region_end = max(a + s for a, s in spans)
+    raw_hits = []
+    pos = region_start - 0xE000
+    end = region_end - 0xE000
+    while pos <= end - len(find):
+        if data[pos:pos + len(find)] == find:
+            raw_hits.append(pos + 0xE000)
+        pos += 1
+    if len(raw_hits) != 1:
+        raise ValueError(f"mutant setup: {region['name']}: pattern {find.hex()} found {len(raw_hits)} times "
+                         f"(expected 1) at {[f'${a:04X}' for a in raw_hits]}")
+    addr = raw_hits[0]
+    if addr not in starts:
+        raise ValueError(f"mutant setup: {region['name']}: pattern {find.hex()} at ${addr:04X} "
+                         f"is not at an instruction boundary")
+    if starts[addr] != len(find):
+        raise ValueError(f"mutant setup: {region['name']}: instruction at ${addr:04X} is {starts[addr]} bytes, "
+                         f"but mutant pattern is {len(find)} bytes")
+    off = addr - 0xE000
+    if data[off:off + len(find)] != find:
+        raise ValueError(f"mutant setup: {region['name']}: bytes at ${addr:04X} do not match expected original")
+    return off, addr
+
+
+def apply_mutant(data, name, find, replace, region):
+    """Patch one uniquely identified instruction and prove the patch landed."""
+    off, addr = find_unique_instruction(data, find, region)
+    mutant = bytearray(data)
+    mutant[off:off + len(replace)] = replace
+    if bytes(mutant[off:off + len(replace)]) != replace:
+        raise ValueError(f"mutant {name}: patched bytes at ${addr:04X} do not match replacement")
+    if bytes(mutant[off:off + len(find)]) == find:
+        raise ValueError(f"mutant {name}: original bytes still present at ${addr:04X} after patch")
+    # The only changed bytes must be within the intended instruction.
+    changed = [i for i, (b0, b1) in enumerate(zip(data, mutant)) if b0 != b1]
+    allowed = set(range(off, off + len(find)))
+    if not changed:
+        raise ValueError(f"mutant {name}: patch produced no byte change at ${addr:04X}")
+    outside = [i for i in changed if i not in allowed]
+    if outside:
+        raise ValueError(f"mutant {name}: patch touched unexpected ROM offsets {outside[:8]} (allowed {sorted(allowed)})")
+    return bytes(mutant), {
+        "case": name,
+        "region": region["name"],
+        "addr": f"${addr:04X}",
+        "rom_offset": f"${off:04X}",
+        "original": find.hex(),
+        "replacement": replace.hex(),
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rom", type=Path, required=True)
@@ -83,6 +177,7 @@ def main():
     body = data[table + 1] | data[table + 2] << 8
     if data[table] != 0x4C or not 0xE000 <= body < 0xFFF6:
         raise ValueError(f"slot ${SLOT:02X} table entry is not a JMP into the DEV ROM body")
+    regions = resolve_regions(args.rom)
     probe = api.compile_probe(args.rom.parent)
     from environment import DEPENDENCIES  # noqa: E402
     evidence = {"scope": "DEV ROM real-core run of project-own EX_DSPON, NOT System Card ABI compatibility",
@@ -104,16 +199,12 @@ def main():
                 print(f"RED-RECORD {name}: {error}", flush=True)
                 failures.append({"case": name, "error": str(error)})
         evidence["positive_failures"] = failures
-        code_at = body - 0xE000
         (mname, mlo, mhi), mregs = MUTANT_CASE
-        for name, find, replace in MUTANTS:
-            at = data.find(find, code_at, code_at + 0x60)
-            if at < 0:
-                raise ValueError(f"mutant {name}: pattern {find.hex()} not found in slot $32 body")
-            mutant = bytearray(data)
-            mutant[at:at + len(replace)] = replace
+        for name, find, replace in SLOT32_MUTANTS:
+            mutant, meta = apply_mutant(data, name, find, replace, regions["slot32"])
+            print(f"MUTANT-TARGET {name}: {meta['region']} addr={meta['addr']} orig={meta['original']} repl={meta['replacement']}", flush=True)
             try:
-                run(probe, bytes(mutant), folder, cue, reset, entry, f"mut-{name}",
+                run(probe, mutant, folder, cue, reset, entry, f"mut-{name}",
                     (mlo, mhi), mregs)
             except ValueError as error:
                 if not any(key in str(error) for key in ("A/P/X/Y observed", "stack not balanced",
@@ -124,18 +215,16 @@ def main():
                                                          "reserved shadow")):
                     raise
                 print(f"MUTANT-REJECTED {name}: {error}", flush=True)
-                evidence["negative_cases"].append({"case": name, "rejected_by": str(error)})
+                meta["rejected_by"] = str(error)
+                evidence["negative_cases"].append(meta)
             else:
                 raise ValueError(f"mutant {name} passed all checks (not detected)")
         (rname, rlo, rhi), rregs = REJECT_MUTANT_CASE
         for name, find, replace in REJECT_MUTANTS:
-            at = data.find(find, code_at, code_at + 0x60)
-            if at < 0:
-                raise ValueError(f"mutant {name}: pattern {find.hex()} not found in slot $32 body")
-            mutant = bytearray(data)
-            mutant[at:at + len(replace)] = replace
+            mutant, meta = apply_mutant(data, name, find, replace, regions["slot32"])
+            print(f"MUTANT-TARGET {name}: {meta['region']} addr={meta['addr']} orig={meta['original']} repl={meta['replacement']}", flush=True)
             try:
-                run(probe, bytes(mutant), folder, cue, reset, entry, f"mut-{name}",
+                run(probe, mutant, folder, cue, reset, entry, f"mut-{name}",
                     (rlo, rhi), rregs, seed_shadow=False)
             except ValueError as error:
                 if not any(key in str(error) for key in ("A/P/X/Y observed", "stack not balanced",
@@ -146,10 +235,11 @@ def main():
                                                          "reserved shadow")):
                     raise
                 print(f"MUTANT-REJECTED {name}: {error}", flush=True)
-                evidence["negative_cases"].append({"case": name, "rejected_by": str(error)})
+                meta["rejected_by"] = str(error)
+                evidence["negative_cases"].append(meta)
             else:
                 raise ValueError(f"mutant {name} passed all checks (not detected)")
-        total_mutants = len(MUTANTS) + len(REJECT_MUTANTS)
+        total_mutants = len(SLOT32_MUTANTS) + len(REJECT_MUTANTS)
     (args.rom.parent / "geargrafx-dev-dspon-evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
     if failures:
         print(f"RED real Geargrafx DEV ROM: EX_DSPON slot $32: {len(failures)}/{len(CASES)} positive cases "

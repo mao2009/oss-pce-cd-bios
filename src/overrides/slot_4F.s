@@ -38,7 +38,7 @@ api_slot_4F:
     pha                  ; copy for the sign correction (the shift destroys the original)
     lda $2106,x          ; multiplier lo
     pha
-    lda #0
+    cla
     pha                  ; high word, low byte
     pha                  ; high word, high byte
     tsx                  ; X = S

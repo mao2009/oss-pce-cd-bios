@@ -152,7 +152,7 @@ class BuildMemopen4AHostTests(unittest.TestCase):
 # (slot_44.o 0x80->0x7D, OVERRIDES 0x5C2->0x5BF end $E7E7, headroom 0x18 below $E800);
 # all seven stub-default builders still converge to the same image; cross-checked
 # vs test-reported actuals.
-            pinned = "422f9dbc7aeca06fe93b334efe097505229e20b0fb2e659dd762271a340c9fe8"
+            pinned = "2a768ebc5dc78baf436959d77ec23cf489b1dcb590e30eca1c015f4cb74fb667"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline fa694281")
 

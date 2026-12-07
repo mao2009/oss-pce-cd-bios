@@ -20,7 +20,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-365b94.svg)](LICENSE)
 
 ![Experimental](https://img.shields.io/badge/status-EXPERIMENTAL-805ad5.svg)
-![DEV services](https://img.shields.io/badge/DEV%20routines-22%2F81-17a2b8.svg)
+![DEV services](https://img.shields.io/badge/DEV%20routines-23%2F81-17a2b8.svg)
 ![Reference ABI](https://img.shields.io/badge/verified%20ABI-0%2F81-e55364.svg)
 ![Release](https://img.shields.io/badge/release-BLOCKED-c0392b.svg)
 ![G5](https://img.shields.io/badge/G5__OBSERVED-false-6b7280.svg)
@@ -40,7 +40,7 @@
 | What works today | What is not established |
 | :-- | :-- |
 | Reproducible DEV ROM and pinned Geargrafx diagnostics | A distributable, compatible System Card BIOS |
-| **22 of 81** project-defined DEV routines; **59** nonreturning stubs | Reference-BIOS ABI verification: **0 of 81** |
+| **23 of 81** project-defined DEV routines; **58** nonreturning stubs | Reference-BIOS ABI verification: **0 of 81** |
 | PUBLIC IPL and experimental CD-service integration on synthetic media | Retail title-screen success (**G5_OBSERVED=false**) |
 | Read-only commercial-CD tracing to the first blocking API | Approval of experimental routines as genuine BIOS services |
 

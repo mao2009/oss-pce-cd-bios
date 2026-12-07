@@ -139,12 +139,16 @@ class AssemblyStaticTests(unittest.TestCase):
         self.assertIn("sei", code)
         self.assertIn("tam #$01", code)
         self.assertIn("tma #$01", code)
-        # CR select + low write must use absolute (a:) form, never zero page.
-        self.assertIn("sta a:$0000", code)
-        self.assertIn("lda #$05", code)
+        # CR select + low write: st0 #$05 selects VDC R05 (dedicated I/O instruction),
+        # or legacy absolute-form lda #$05 / sta a:$0000. Never zero page.
+        has_st0 = "st0 #$05" in code
+        has_legacy_select = ("lda #$05" in code and "sta a:$0000" in code)
+        self.assertTrue(has_st0 or has_legacy_select,
+                        "CR select must use st0 #$05 or lda #$05 + sta a:$0000")
         self.assertIn("sta a:$0002", code)
         # MEDIUM-1: AR is selected once (R05) and left there; no restore select.
-        self.assertEqual(sum(1 for line in code if "sta a:$0000" in line), 1)
+        select_count = sum(1 for line in code if "st0 #$05" in line or "sta a:$0000" in line)
+        self.assertEqual(select_count, 1)
         self.assertFalse(any(re.match(r"(lda|sta|stx|ldx)\s+\$000[023]\b", line) for line in code),
                          "VDC access must use the a: absolute form (zero page would hit $20xx)")
         # MAJOR-1: the port is never READ (pinned core returns stale data); the
@@ -168,7 +172,8 @@ class AssemblyStaticTests(unittest.TestCase):
         pushes = [line.split()[0] for line in code if line.split()[0] in ("php", "phy", "phx", "pha")]
         self.assertEqual(pushes, ["php", "pha", "pha"])
         pulls = [line.split()[0] for line in code if line.split()[0] in ("plp", "ply", "plx", "pla")]
-        self.assertEqual(pulls, ["pla", "plp", "pla", "pla", "plp"])
+        # ok path: pla (MPR0) then shared ok return (pla A, plp); reject: pla, plp
+        self.assertEqual(pulls, ["pla", "pla", "plp", "pla", "plp"])
 
     def test_sync_discipline_is_documented(self):
         src = SRC.read_text(encoding="utf-8")
@@ -185,11 +190,13 @@ class AssemblyStaticTests(unittest.TestCase):
         code = "\n".join(self._code()).lower()
         self.assertNotRegex(code, r"\$20[0-9a-f]{2}")
         self.assertNotRegex(code, r"\$21[0-9a-f]{2}")
-        for mnemonic in ("bra", "bne", "bcc", "bcs", "jmp", "jsr", "rti",
+        for mnemonic in ("bra", "bcc", "bcs", "jmp", "jsr", "rti",
                          "brk", "inc", "dec", "asl", "lsr", "rol", "ror"):
             self.assertNotIn(mnemonic, code.split())
-        # Exactly one branch: the shadow-validity beq before the MPR0 window.
-        self.assertEqual(sum(1 for tok in code.split() if tok == "beq"), 1)
+        # Exactly one conditional branch: shadow-validity check before the MPR0 window.
+        cond_branches = [tok for tok in code.split() if tok in ("beq", "bne")]
+        self.assertEqual(len(cond_branches), 1)
+        self.assertIn(cond_branches[0], ("beq", "bne"))
 
 
 class SpecContractConsistencyTests(unittest.TestCase):

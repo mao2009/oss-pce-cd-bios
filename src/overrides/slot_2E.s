@@ -81,28 +81,28 @@ api_slot_2E:
     pha                       ; caller A (scratch below; restored on exit)
     lda $2503                 ; shadow valid? (MPR1=$F8 work RAM; absolute form)
     cmp #$A5
-    beq @have
-    pla                       ; reject: A = caller A (nothing written anywhere)
-    plp                       ; restores caller flags
-    sec                       ; uninitialized shadow: C=1 (no other flag changed here)
-    rts
-@have:
+    bne cr_shadow_reject
     sei                       ; no IRQ while MPR0 points at the I/O page
     tma #$01                  ; A = caller MPR0
     pha                       ; save MPR0 (3 pushes max: flags, A, MPR0)
     lda #$FF
     tam #$01                  ; MPR0 = $FF: VDC ports at $0000/$0002 (stack unaffected)
-    lda #$05
-    sta a:$0000               ; ST0: select VDC register 5 (CR); a: forces absolute form
+    st0 #$05                  ; select VDC register 5 (CR)
     lda $2502                 ; CR-low image
     ora #$80                  ; set BB (background display)
-.export cr_shadow_publish
-cr_shadow_publish:
     sta $2502                 ; publish the new image first
     sta a:$0002               ; CR low = image (ST1; high byte never touched)
     pla                       ; A = caller MPR0
     tam #$01                  ; restore MPR0
+.export cr_shadow_ok_return
+cr_shadow_ok_return:
     pla                       ; A = caller A
     plp                       ; restores caller flags incl. C
     clc                       ; ok: C=0 (same result convention as EX_SETWRT)
+    rts
+.export cr_shadow_reject
+cr_shadow_reject:
+    pla                       ; reject: A = caller A (nothing written anywhere)
+    plp                       ; restores caller flags
+    sec                       ; uninitialized shadow: C=1 (no other flag changed here)
     rts

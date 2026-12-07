@@ -64,7 +64,8 @@
 .setcpu "huc6280"
 .segment "OVERRIDES"
 .export api_slot_32
-.import cr_shadow_publish
+.import cr_shadow_ok_return
+.import cr_shadow_reject
 api_slot_32:
     php
     pha                       ; caller A (scratch below; restored on exit)
@@ -76,13 +77,13 @@ api_slot_32:
     pha                       ; save MPR0 (3 pushes max: flags, A, MPR0)
     lda #$FF
     tam #$01                  ; MPR0 = $FF: VDC ports at $0000/$0002 (stack unaffected)
-    lda #$05
-    sta a:$0000               ; ST0: select VDC register 5 (CR); a: forces absolute form
+    st0 #$05                  ; select VDC register 5 (CR)
     lda $2502                 ; CR-low image
     ora #$C0                  ; set BB+SB (background + sprite display on)
-    jmp cr_shadow_publish     ; publish + restore (shared with EX_BGON slot_2E)
+    sta $2502                 ; publish the new image first
+    sta a:$0002               ; CR low = image (ST1; high byte never touched)
+    pla                       ; A = caller MPR0
+    tam #$01                  ; restore MPR0
+    jmp cr_shadow_ok_return
 @reject:
-    pla                       ; reject: A = caller A (nothing written anywhere)
-    plp                       ; restores caller flags
-    sec                       ; uninitialized shadow: C=1 (no other flag changed here)
-    rts
+    jmp cr_shadow_reject

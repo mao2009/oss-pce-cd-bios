@@ -31,6 +31,7 @@ Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
   (1400B = base 0x5C1 - 73), $E800 floor intact (headroom 0x4B);
   MA_COS (slot $46) still a 9-byte CLC/ADC/JMP tail-call into
   api_slot_45 (operand-only move).
+- PR #1103 (EX_DSPON $32 DEV) + slot_2E ST0/epilogue restructure: slot_32.s added (self-contained CR shadow BB+SB), slot_2E.s CR-select uses st0 #$05 and shared ok/reject epilogue labels, slot_4F.s cla (lda #0 -> cla, -1B) to restore $E800 probe-overlay clearance after OVERRIDES growth. Pinned cc65 71746c8.
 - procedure: `make setup`, then `python3 tools/build_rom.py --mode debug`,
   then `build_ipl_loader_bios(original, out, sel=0x0109, mode="debug",
   variant="main", defines=())` with no extra defines (the default DEV build).
@@ -129,7 +130,7 @@ Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
   `python3 tools/build_rom.py --mode debug` then
   build_ipl_loader_bios(original, out, sel=0x0109, mode='debug',
   variant='main', defines=()).
-- observed value (EX_DSPON $32): 72f46e3d15e22d7878cbe03d1661aeb1175f335413a5fc8fc5d564feb096952a.
+- observed value (EX_DSPON $32): 2318843b528c2af6ad1b7484dce0e946a3a43dfd0ae74244a8b709f593784c7a.
 
 Scope notes:
 - The pinned value covers the full 256 KiB image, i.e. the DEV API table plus
@@ -164,7 +165,7 @@ MODE = "debug"
 VARIANT = "main"
 
 EXPECTED_DEFAULT_SHA256 = (
-    "72f46e3d15e22d7878cbe03d1661aeb1175f335413a5fc8fc5d564feb096952a"
+    "2318843b528c2af6ad1b7484dce0e946a3a43dfd0ae74244a8b709f593784c7a"
 )
 
 REBASELINE_HINT = (

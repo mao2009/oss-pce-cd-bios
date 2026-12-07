@@ -70,12 +70,10 @@ class G5FourASimHostTests(unittest.TestCase):
         diffs = [i for i, (a, b) in enumerate(zip(std, diag)) if a != b]
         self.assertEqual(len(diffs), 5)
         # Fallback offset derived from label, table entry $E0DE intact.
-        # `before` tracks api_unimplemented ($E229 here; was $E22E at 60 stubs
-        # before slot $38 removed one more FALLBACK stub, shifting it -5;
-        # was $E231 at 61 stubs before $39; was $E236 at 62 stubs before $3B;
-        # was $E23B at 63 stubs before $2D).
+        # `before` tracks api_unimplemented (shifted by OVERRIDES layout changes;
+        # now $E222 after PR #1103 slot_32/slot_2E/slot_4F edits).
         self.assertEqual(info["table_entry"], "$E0DE")
-        self.assertEqual(info["before"], "a24a4c27e2")
+        self.assertEqual(info["before"], "a24a4c22e2")
         self.assertEqual(info["after"], "60eaeaeaea")
         self.assertEqual(info["classification"][:9], "SIMULATED")
         self.assertFalse(info["dev_callable"])
