@@ -337,6 +337,11 @@ def verify_bank(bank: bytes, overridden: set[int] | None = None, dbg: dict | Non
     at = reset - FIRST_ENTRY
     if bank[at:at+5] != bytes.fromhex('78 a2 ff 80 fe'):
         raise ValueError('Reset diagnostic must SEI, LDX FF, BRA self')
+    # Reserved overlay region $E800-$EFFF must remain FF (no hidden payload).
+    reserved = bank[0x800:0x1000]  # offsets $0800-$0FFF within the $E000-based bank
+    if reserved != b'\xFF' * len(reserved):
+        off = next(i for i, b in enumerate(reserved) if b != 0xFF)
+        raise ValueError(f'reserved $E800-$EFFF region not all padding at ${0xE800 + off:04X}')
     if overridden:  # stubs and table are sound; now the override bodies (structure only)
         if dbg is not None:
             verify_overrides(bank, overridden, dbg, deadline=deadline)
