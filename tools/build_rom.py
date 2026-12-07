@@ -374,18 +374,22 @@ def _trusted_sources(root: Path) -> tuple:
     """Cache key describing the trusted inputs a DEV ROM rebuild reads.
 
     Covers this tool's spec file (build() always reads SLOTS_FILE = ROOT/spec/api_slots.json,
-    never root/spec/) and every .s/.cfg under root/src. This is a caching fingerprint, not a
-    security boundary: the source tree is inside the trust boundary. If a stat-visible change
-    were missed, the worst case is comparing against a previously trusted build - it can never
-    make an untrusted image pass.
+    never root/spec/), every .s/.cfg/.inc under root/src, and the formal DEV multibank map
+    plus the legacy multibank map path when present. This is a caching fingerprint, not a
+    security boundary: the source tree is inside the trust boundary. The fingerprint hashes
+    file contents so a same-size/same-mtime mutation cannot reuse a stale trusted rebuild; if
+    a change were somehow missed, the worst case is comparing against a previously trusted
+    build - it can never make an untrusted image pass.
     """
     inputs = [SLOTS_FILE,
               *(root / 'src').rglob('*.s'), *(root / 'src').rglob('*.cfg'),
               *(root / 'src').rglob('*.inc'),
               root / 'spec' / 'multibank_map_dev.json',
               root / 'spec' / 'multibank_map.json']
-    return tuple(sorted((str(path), path.stat().st_size, path.stat().st_mtime_ns)
-                        for path in inputs if path.exists()))
+    def _fp(path: Path) -> tuple[str, str]:
+        data = path.read_bytes()
+        return (str(path), hashlib.sha256(data).hexdigest())
+    return tuple(sorted(_fp(path) for path in inputs if path.exists()))
 
 
 _TRUSTED_DEV_ROM_CACHE: dict[tuple, bytes] = {}
