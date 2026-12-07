@@ -81,6 +81,20 @@ def _build_route_a_payload(out: Path, origin: int, tag: int):
     return code, syms["payload_halt"]
 
 
+def _parse_probe_stdout(stdout: str):
+    records = {"CAP": [], "HIT": [], "PHASE": [], "RUN": [], "APICALL": []}
+    for lineno, line in enumerate(stdout.splitlines(), start=1):
+        tag, _, body = line.partition(" ")
+        if tag in records:
+            try:
+                records[tag].append(json.loads(body))
+            except Exception as exc:
+                raise AssertionError(
+                    f"malformed JSON for recognized probe tag {tag!r} at line {lineno}: {line[:200]!r}"
+                ) from exc
+    return records
+
+
 def _run_probe(probe, rom, cue, labels, budget, mode="synthetic", max_apicalls=16, vdc_snapshot=1):
     cmd = [str(probe), str(rom), str(cue), str(labels), str(budget), mode,
            str(max_apicalls), str(vdc_snapshot)]
@@ -88,30 +102,49 @@ def _run_probe(probe, rom, cue, labels, budget, mode="synthetic", max_apicalls=1
     if proc.returncode != 0:
         tail = (proc.stdout + "\n" + proc.stderr)[-4000:]
         raise AssertionError(f"api_entry_probe failed rc={proc.returncode}\n{tail}")
-    records = {"CAP": [], "HIT": [], "PHASE": [], "RUN": [], "APICALL": []}
-    for line in proc.stdout.splitlines():
-        tag, _, body = line.partition(" ")
-        if tag in records:
-            try:
-                records[tag].append(json.loads(body))
-            except Exception:
-                pass
-    return records
+    return _parse_probe_stdout(proc.stdout)
 
 
-def _ensure_dev_rom(root: Path) -> Path:
-    original = root / "build" / "debug" / "bios-dev" / "dev-only-not-compatible-syscard3.pce"
-    if original.exists():
-        return original
+def _ensure_dev_rom(out_dir: Path) -> Path:
+    """Build DEV ROM into an isolated output dir; never reuse by path existence."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    target = out_dir / "bios-dev" / "dev-only-not-compatible-syscard3.pce"
+    if target.exists():
+        raise RuntimeError(f"stale pre-existing DEV ROM in isolated output dir: {target}")
     old = sys.argv[:]
-    sys.argv = ["build_rom.py", "--mode", MODE, "--output", str(original.parent)]
+    sys.argv = ["build_rom.py", "--mode", MODE, "--output", str(out_dir / "bios-dev")]
     try:
         rc = build_rom_main()
     finally:
         sys.argv = old
-    if rc != 0 or not original.exists():
+    if rc != 0 or not target.exists():
         raise RuntimeError(f"build_rom failed rc={rc}")
-    return original
+    return target
+
+
+class RouteAHelpersNegativeTests(unittest.TestCase):
+    def test_parse_probe_stdout_rejects_malformed_json_for_known_tag(self):
+        # BB-R21: recognized tag with invalid JSON must fail closed.
+        with self.assertRaises(AssertionError) as ctx:
+            _parse_probe_stdout('RUN {"cycle":"cold"}\nAPICALL {not-json}\n')
+        self.assertIn("malformed JSON", str(ctx.exception))
+        self.assertIn("APICALL", str(ctx.exception))
+
+    def test_parse_probe_stdout_accepts_valid_records(self):
+        rec = _parse_probe_stdout('RUN {"cycle":"cold"}\nAPICALL {"slot":2}\nIGNORED nope\n')
+        self.assertEqual(rec["RUN"], [{"cycle": "cold"}])
+        self.assertEqual(rec["APICALL"], [{"slot": 2}])
+
+    def test_ensure_dev_rom_rejects_stale_preexisting_file(self):
+        # BB-R20: isolated output dir must not silently reuse a pre-existing ROM.
+        with tempfile.TemporaryDirectory(prefix="pce-844-routea-stale-") as td:
+            out = Path(td) / "devrom"
+            target = out / "bios-dev" / "dev-only-not-compatible-syscard3.pce"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"stale")
+            with self.assertRaises(RuntimeError) as ctx:
+                _ensure_dev_rom(out)
+            self.assertIn("stale pre-existing DEV ROM", str(ctx.exception))
 
 
 @requires_cc65
@@ -120,7 +153,7 @@ class RouteAG5RealCoreTests(unittest.TestCase):
     def setUpClass(cls):
         cls._tmp = tempfile.TemporaryDirectory(prefix="pce-844-routea-")
         cls.out = Path(cls._tmp.name)
-        cls.dev_rom = _ensure_dev_rom(ROOT)
+        cls.dev_rom = _ensure_dev_rom(cls.out / "devrom")
         cls.probe = compile_probe(cls.out, "geargrafx_api_entry_probe.cpp", "geargrafx-routea-api-entry")
         # C4-off baseline. Full ExpG combo required by builder when cd_2b is
         # experimental together with 4a/25.
