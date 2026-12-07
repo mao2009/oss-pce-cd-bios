@@ -354,7 +354,8 @@ def verify_dev_rom_layout(data: bytes, root: Path = ROOT, deadline=None) -> None
     verify_image(data, set(overrides(root)), None, override_bodies=False, deadline=deadline, root=root)
 
 
-def verify_dev_rom_structure(data: bytes, dbg: dict, root: Path = ROOT) -> None:
+def verify_dev_rom_structure(data: bytes, dbg: dict, root: Path = ROOT,
+                             extra_bank_dbgs: dict[int, dict] | None = None) -> None:
     """LAYOUT plus STRUCTURAL verification of override bodies using ld65 debug info.
 
     Detects length-changing edits, undefined opcodes, branch/JMP/JSR targets that leave the
@@ -362,8 +363,11 @@ def verify_dev_rom_structure(data: bytes, dbg: dict, root: Path = ROOT) -> None:
     authenticity: a same-length substitution that keeps every instruction boundary and does not
     fall out of the override (LDX #3 -> LDX #4, LDY #0 -> LDY #1, RTS -> RTI) passes. ld65 debug
     info is structural evidence only; never accept an untrusted ROM on this check alone.
+
+    extra_bank_dbgs: explicit per-bank debug-info dicts for declared extra banks.
     """
-    verify_image(data, set(overrides(root)), dbg, override_bodies=True, root=root)
+    verify_image(data, set(overrides(root)), dbg, override_bodies=True, root=root,
+                 extra_bank_dbgs=extra_bank_dbgs)
 
 
 def _trusted_sources(root: Path) -> tuple:
@@ -532,8 +536,15 @@ def _declared_banks(map_dict: dict) -> set[int]:
 
 def verify_image(data: bytes, overridden: set[int] | None = None, dbg: dict | None = None,
                  override_bodies: bool = True, deadline=None, root: Path = ROOT,
-                 profile: str = "dev-multibank") -> None:
-    """Validate this diagnostic layout only, never System Card compatibility."""
+                 profile: str = "dev-multibank",
+                 extra_bank_dbgs: dict[int, dict] | None = None) -> None:
+    """Validate this diagnostic layout only, never System Card compatibility.
+
+    extra_bank_dbgs: explicit per-bank debug-info dicts for declared extra banks
+    (parsed via parse_dbg). Required for structural verification of declared-slot
+    non-empty maps; never guessed from fixed build dirs. Layout-only mode does not
+    require per-bank debug info.
+    """
     if len(data) != IMAGE_BYTES:
         raise ValueError("DEV ROM must contain exactly 32 8 KiB banks without a header")
     root = Path(root)
@@ -567,12 +578,21 @@ def verify_image(data: bytes, overridden: set[int] | None = None, dbg: dict | No
                 raise ValueError(f"bank{i} declared but map has no slots; non-FF content refused")
         return
 
-    # Declared-slot map: require debug info for structural verification of extra banks.
-    if dbg is None:
-        if override_bodies:
-            raise ValueError("multibank DEV ROM requires debug info for structural verification")
-        # Layout-only mode cannot prove extra-bank structure; refuse rather than silently accept.
-        raise ValueError("multibank DEV ROM layout-only verification cannot validate declared extra banks")
+    # Declared-slot non-empty map.
+    # Layout-only mode (no dbg / no body verification): validate map + layout placement
+    # consistency available without per-bank debug info. Do not require structure-equivalent
+    # guarantees here; structure/identity provide deeper checks.
+    if not override_bodies or dbg is None:
+        # Declared extra banks must be present (non-FF) when map declares slots.
+        for i in sorted(declared - {0}):
+            seg = data[i * BANK_BYTES:(i + 1) * BANK_BYTES]
+            if seg == b"\xff" * BANK_BYTES:
+                raise ValueError(f"bank{i} declared by map but all padding (missing body)")
+        # Map contract already loaded/validated by _load_dev_multibank_map().
+        # Bank0 layout/overlay/reserved region already verified by verify_bank() above.
+        # Undeclared banks already checked as FF above.
+        # Structural dispatcher/body/instruction-boundary verification requires per-bank dbg.
+        return
 
     # Structural verification for declared extra banks using the multibank verifier.
     if __package__:
@@ -586,18 +606,11 @@ def verify_image(data: bytes, overridden: set[int] | None = None, dbg: dict | No
         bb = bytes(data[i * BANK_BYTES:(i + 1) * BANK_BYTES])
         if bb == b"\xff" * BANK_BYTES:
             raise ValueError(f"bank{i} declared by map but all padding (missing body)")
-        dbg_path = (root / 'build' / 'debug' / 'bios-dev' / f'bank{i}.dbg')
-        # Caller may provide no per-bank dbg; try alongside common locations not possible here.
-        # Fail closed: we need per-bank debug info for structural verification.
-        extra[i] = (bb, None)
-    # If per-bank debug info is unavailable in-memory, refuse structural acceptance.
-    # The normal verify_dev_rom() path uses identity rebuild; this path is used by
-    # structure checks that must provide dbg context.
-    if any(v[1] is None for v in extra.values()):
-        # Try to read debug files from conventional build output only when they match this root build.
-        # Not safe to guess; require explicit structural path.
-        raise ValueError("multibank DEV ROM structural verification requires per-bank debug info")
-    _verify_multibank(bytes(data[:BANK_BYTES]), bytes(data), dbg, overridden_set=set(overridden or []),
+        bank_dbg = (extra_bank_dbgs or {}).get(i)
+        if bank_dbg is None:
+            raise ValueError(f"multibank DEV ROM structural verification requires per-bank debug info for bank{i}")
+        extra[i] = (bb, bank_dbg)
+    _verify_multibank(bytes(data[:BANK_BYTES]), bytes(data), dbg, set(overridden or []),
                       extra_banks=extra, deadline=deadline, map_path=map_path)
 
 

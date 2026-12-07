@@ -225,5 +225,33 @@ class TestR35DNonEmptyBankProof(unittest.TestCase):
             self.assertIn(SLOT, manifest["overridden_slots"])
 
 
+
+    def test_independent_verifiers_accept_nonempty_dev_multibank_rom(self):
+        """R36-B1: independent verifiers accept a valid non-empty dev-multibank ROM.
+
+        Layout verifies map/placement consistency without per-bank dbg.
+        Structure verifies with explicit per-bank dbg.
+        Identity rebuilds from trusted source and compares full ROM bytes.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _make_temp_root(tmp)
+            out = Path(tmp) / "out"
+            target = build_rom.build(out, "debug", root=root)
+            data = target.read_bytes()
+            self.assertEqual(len(data), 256 * 1024)
+
+            # Layout (no per-bank dbg): must accept valid non-empty ROM.
+            build_rom.verify_dev_rom_layout(data, root)
+
+            # Identity: independent rebuild + full byte compare.
+            build_rom.verify_dev_rom(data, root)
+
+            # Structure: explicit per-bank debug info required/provided.
+            dbg = parse_dbg((out / "dev.dbg").read_text())
+            bank1_dbg = parse_dbg((out / "bank1.dbg").read_text())
+            build_rom.verify_dev_rom_structure(
+                data, dbg, root, extra_bank_dbgs={1: bank1_dbg})
+
+
 if __name__ == "__main__":
     unittest.main()
