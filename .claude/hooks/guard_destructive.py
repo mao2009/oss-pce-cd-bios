@@ -4674,7 +4674,13 @@ def _move_scope_kind(op, raw):
     if stripped == "":
         return "restore"  # empty word (`""`): rejected -> skip -> restore
     # Plain words: `<&` rejects them (skip -> restore), `>&` opens a file.
-    return "restore" if base == "<&" else None
+    # A >& file open (or ambiguous redirect) can fail and skip the group
+    # (Issue #836 item 2/F2) => merge unless target is provably openable.
+    if base == "<&":
+        return "restore"
+    if _redirect_target_provably_openable(None, raw):
+        return None
+    return "merge"
 
 
 def _is_file_open_redirect(op):

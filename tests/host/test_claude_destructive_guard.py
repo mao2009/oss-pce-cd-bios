@@ -5190,14 +5190,15 @@ class StdinProgramTests(unittest.TestCase):
                 verdict, reason = self._d(cmd)
                 self.assertEqual(verdict, "DENY")
                 self.assertIn("stdin-program", reason)
-        # Controls: dups/quoted dups/closes/filenames stay out.
+        # Controls: dups/quoted dups/closes stay out.
+        # Note: filename/ambiguous >& redirects (2>&foo, >&"0-") are now
+        # fail-closed merge under #836 item 2 (open may fail / ambiguous
+        # redirect skips group) — covered by test_brace_group_file_redirect_trailer_merges_stdin.
         for cmd in ["printf x | bash -c '{ exec 0<&-; }; node'",
             "printf x | bash -c '{ exec 0<&-; } 3<&-; node'",
             "printf x | bash -c '{ exec 0<&-; } 1<&0; node'",
             "printf x | bash -c '{ exec 0<&-; } 1<&\"0\"; node'",
-            "printf x | bash -c '{ exec 0<&-; } 1<&-; node'",
-            "printf x | bash -c '{ exec 0<&-; } 2>&foo; node'",
-            "printf x | bash -c '{ exec 0<&-; } >&\"0-\"; node'"]:
+            "printf x | bash -c '{ exec 0<&-; } 1<&-; node'"]:
             with self.subTest(cmd=cmd):
                 verdict, reason = self._d(cmd)
                 self.assertEqual(verdict, "ALLOW", reason)
@@ -5215,6 +5216,10 @@ class StdinProgramTests(unittest.TestCase):
                     "exec < /tmp/x.py; { exec <&-; } 3< ./_nonexist_dir_836_test_/x; node",
                     "exec < /tmp/x.py; { exec <&-; } &> ./_nonexist_dir_836_test_/x; node",
                     "exec < /tmp/x.py; { exec <&-; } > \"\\/dev\\/null\"; node",
+                    "exec < /tmp/x.py; { exec <&-; } >& ./_nonexist_dir_836_test_/x; node",
+                    "exec < /tmp/x.py; { exec <&-; } 2>& ./_nonexist_dir_836_test_/x; node",
+                    "bash -c '{ exec < /tmp/x.py; } >&\"0-\"; node'",
+                    "bash -c '{ exec < /tmp/x.py; } 2>&foo; node'",
                     "exec < /tmp/x.py; { exec <&-; } > $f; node",
                     # inner supply, pre-group unfed: merge keeps inner supply
                     "bash -c '{ exec < /tmp/x.py; } > ./_nonexist_dir_836_test_/x; node'",
@@ -5229,6 +5234,7 @@ class StdinProgramTests(unittest.TestCase):
                     "exec < /tmp/x.py; { exec <&-; } >> /dev/null; node",
                     "exec < /tmp/x.py; { exec <&-; } > '/dev/null'; node",
                     "printf x | bash -c '{ exec 0<&-; } > /dev/null; node'",
+                    "exec < /tmp/x.py; { exec <&-; } >& /dev/null; node",
                     "bash -c '{ exec <&-; } > ./_nonexist_dir_836_test_/x; node'",
                     "bash -c '{ exec <&-; } > /dev/null; node'"]:
             with self.subTest(cmd=cmd):
