@@ -2,7 +2,8 @@
 
 This is a SYNTHETIC FIXTURE proof only.
 It does NOT claim formal DEV API migration completion.
-It does NOT change the real spec/multibank_map_dev.json.
+It does NOT modify the shipping spec/multibank_map_dev.json; the synthetic
+fixture is built in a temp root and is independent of shipping-map state.
 It does NOT relax any existing public API contract.
 
 What this proves:
@@ -144,11 +145,30 @@ def _make_temp_root(tmp: str) -> Path:
 
 
 class TestR35DNonEmptyBankProof(unittest.TestCase):
-    def test_real_map_is_still_empty(self):
-        # Guard: this proof must not silently turn the shipping formal map non-empty.
-        m = json.loads((ROOT / "spec" / "multibank_map_dev.json").read_text(encoding="utf-8"))
-        self.assertEqual(m.get("profile"), "dev-multibank")
-        self.assertEqual(m.get("slots"), {})
+    def test_synthetic_fixture_is_isolated_from_shipping_map(self):
+        # This proof is SYNTHETIC/TEMP-ROOT ONLY. It must not mutate the shipping
+        # formal dev-multibank map, and it must not depend on the shipping map
+        # being empty. The shipping map may legitimately become non-empty when a
+        # real-API migration lands; this synthetic proof remains valid either way.
+        shipping_path = ROOT / "spec" / "multibank_map_dev.json"
+        before = shipping_path.read_bytes()
+        shipping = json.loads(before.decode("utf-8"))
+        self.assertEqual(shipping.get("profile"), "dev-multibank")
+        self.assertEqual(shipping.get("schema_version"), 1)
+        self.assertIsInstance(shipping.get("slots"), dict)
+        self.assertIsInstance(shipping.get("banks"), dict)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _make_temp_root(tmp)
+            fixture_map_path = root / "spec" / "multibank_map_dev.json"
+            # Fixture is a different file (temp root), not the shipping map.
+            self.assertNotEqual(fixture_map_path.resolve(), shipping_path.resolve())
+            fixture = json.loads(fixture_map_path.read_text(encoding="utf-8"))
+            # Fixture is intentionally non-empty (synthetic proof mapping).
+            self.assertIn(SLOT_HEX, fixture["slots"])
+            self.assertEqual(fixture["slots"][SLOT_HEX]["bank"], BANK)
+            # Shipping map content was not mutated by creating/reading fixture.
+            self.assertEqual(shipping_path.read_bytes(), before)
 
     def test_formal_build_path_accepts_nonempty_map_and_verifies(self):
         with tempfile.TemporaryDirectory() as tmp:
