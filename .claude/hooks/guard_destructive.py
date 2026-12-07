@@ -4809,7 +4809,13 @@ def _fd0_scope_change(seg):
         # The success/failure outcome is statically unknown for ordinary
         # paths => merge (fail-closed union). Provably-openable targets
         # (/dev/null) keep the existing no-scope-effect behavior.
+        # An explicit fd-0 redirect also scopes/restores pre-group fd 0 for
+        # the whole group (both on success and on open-failure skip).
         if _is_file_open_redirect(op):
+            _mfd = re.match(r"^(\d*)(.*)$", op, re.S)
+            _fd = _mfd.group(1) if _mfd else ""
+            if _fd != "" and _fd.lstrip("0") == "":
+                return "restore"
             if not _redirect_target_provably_openable(target, raw):
                 found_merge = True
     return "merge" if found_merge else None
