@@ -4562,13 +4562,13 @@ def _move_scope_kind(op, raw):
     descriptor 3+ merge (openness statically unknown).
     """
     if raw is None:
-        # No word at all: a dangling `1<&`/`2>&` (including an empty quoted
-        # word dropped by the lexer, e.g. `1<&""`) never runs its command in
-        # Bash (syntax error / skipped group), so the pre-group stdin
-        # persists (fail-closed restore). Anything else keeps prior handling.
+        # No word at all: a dangling `<&`/`>&` (any fd, including default-fd
+        # and empty quoted word dropped by the lexer, e.g. `>&""`) is a
+        # syntax error in Bash (group skipped), so pre-group stdin persists
+        # (fail-closed restore). Anything else keeps prior handling.
         _m2 = re.match(r"^(\d*)(.*)$", op, re.S)
-        _fd2, _base2 = _m2.group(1), _m2.group(2)
-        if _base2 in ("<&", ">&") and _fd2 != "" and _fd2.strip("0") != "":
+        _base2 = _m2.group(2)
+        if _base2 in ("<&", ">&"):
             return "restore"
         return None
     m = re.match(r"^(\d*)(.*)$", op, re.S)

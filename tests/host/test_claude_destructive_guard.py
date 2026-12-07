@@ -5224,6 +5224,9 @@ class StdinProgramTests(unittest.TestCase):
                     "exec < /tmp/x.py; { exec <&-; } >&\\foo; node",
                     "exec < /tmp/x.py; { exec <&-; } 2>&foo-; node",
                     "exec < /tmp/x.py; { exec <&-; } 2>&\"0-\"; node",
+                    "exec < /tmp/x.py; { exec <&-; } >&; node",
+                    "exec < /tmp/x.py; { exec <&-; } >&\"\"; node",
+                    "bash -c 'exec < /tmp/x.py; { exec <&-; } >&; node'",
                     "bash -c '{ exec < /tmp/x.py; } >&\"0-\"; node'",
                     "bash -c '{ exec < /tmp/x.py; } 2>&foo; node'",
                     "exec < /tmp/x.py; { exec <&-; } > $f; node",
@@ -5470,7 +5473,7 @@ class StdinProgramMutationTests(unittest.TestCase):
             "        if c == \"\\\\\" and i + 1 < n:\n            toks.append((\"e\", raw[i + 1]))\n            i += 2\n            continue",
             "        if c == \"\\\\\" and i + 1 < n:\n            i += 2  # mutant: escaped char dropped\n            continue"),
         "dangling redirect treated as determined": (
-            "    if raw is None:\n        # No word at all: a dangling `1<&`/`2>&` (including an empty quoted\n        # word dropped by the lexer, e.g. `1<&\"\"`) never runs its command in\n        # Bash (syntax error / skipped group), so the pre-group stdin\n        # persists (fail-closed restore). Anything else keeps prior handling.\n        _m2 = re.match(r\"^(\\d*)(.*)$\", op, re.S)\n        _fd2, _base2 = _m2.group(1), _m2.group(2)\n        if _base2 in (\"<&\", \">&\") and _fd2 != \"\" and _fd2.strip(\"0\") != \"\":\n            return \"restore\"\n        return None",
+            "    if raw is None:\n        # No word at all: a dangling `<&`/`>&` (any fd, including default-fd\n        # and empty quoted word dropped by the lexer, e.g. `>&\"\"`) is a\n        # syntax error in Bash (group skipped), so pre-group stdin persists\n        # (fail-closed restore). Anything else keeps prior handling.\n        _m2 = re.match(r\"^(\\d*)(.*)$\", op, re.S)\n        _base2 = _m2.group(2)\n        if _base2 in (\"<&\", \">&\"):\n            return \"restore\"\n        return None",
             "    if raw is None:\n        return None  # mutant: dangling words never restore"),
         "awk bare dash with seen program or file": (
             "            if seen_program_text or seen_file:\n                i += 1\n                continue\n            return 'stdin'",
