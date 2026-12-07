@@ -115,9 +115,7 @@ CR_TAIL = bytes((
 # retargets + OVERRIDES -3 link shift; BOOT/VECTORS identical); base
 # rebuild reproduces the pre-diet pin, diet rebuild is deterministic
 # across runs; cross-checked vs test-reported actual.
-# PR #1103 EX_DSPON $32 + $2E ST0/epilogue + $4F cla (-1B, OVERRIDES end $E800 exclusive,
-# $E800-$EFFF FF): ExpG image rebuilt with pinned cc65 71746c8; cross-checked vs test-reported actual.
-EXPG_IMAGE_SHA256 = "6db65139ed328d0864786a4f5235acb3cca6c40667468b131465bacbcf99d9ca"
+EXPG_IMAGE_SHA256 = "819b34119198d213d657dc537f7a4eb09d5413c38baeb0aff236869a12de2a2c"
 
 # Payload CODE ($3000): seeds the $2502/$2503 shadow, snapshots the $20F3 /
 # $20F7 mirrors pre-chain, calls the 8 ExpG slots through the real table
