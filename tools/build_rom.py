@@ -351,7 +351,7 @@ def verify_dev_rom_layout(data: bytes, root: Path = ROOT, deadline=None) -> None
     override passes. Never use alone to accept an untrusted ROM - call verify_dev_rom(),
     which adds an independent rebuild comparison.
     """
-    verify_image(data, set(overrides(root)), None, override_bodies=False, deadline=deadline)
+    verify_image(data, set(overrides(root)), None, override_bodies=False, deadline=deadline, root=root)
 
 
 def verify_dev_rom_structure(data: bytes, dbg: dict, root: Path = ROOT) -> None:
@@ -461,39 +461,144 @@ def verify_dev_rom(data: bytes, root: Path = ROOT, manifest: Path | None = None,
                              'inconsistent manifest rejected (a manifest never makes a ROM trusted)')
 
 
+def _load_dev_multibank_map(root: Path = ROOT, *, profile: str = "dev-multibank",
+                          required: bool = False) -> tuple[Path | None, dict | None]:
+    """Load the normal DEV multibank map only. No experimental fallback."""
+    map_path = root / "spec" / "multibank_map_dev.json"
+    if not map_path.is_file():
+        if required:
+            raise ValueError(f"normal DEV multibank map missing: {map_path}")
+        return None, None
+    try:
+        map_dict = json.loads(map_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise ValueError(f"normal DEV multibank map unreadable: {map_path}: {e}") from e
+    if not isinstance(map_dict, dict):
+        raise ValueError(f"normal DEV multibank map is not a JSON object: {map_path}")
+    if map_dict.get("profile") != profile:
+        raise ValueError(
+            f"normal DEV multibank map profile mismatch: expected {profile!r}, got {map_dict.get('profile')!r}")
+    if map_dict.get("schema_version") != 1:
+        raise ValueError("normal DEV multibank map schema_version != 1")
+    slots = map_dict.get("slots")
+    banks = map_dict.get("banks")
+    if not isinstance(slots, dict):
+        raise ValueError("normal DEV multibank map slots is missing/invalid")
+    if not isinstance(banks, dict) or not banks:
+        raise ValueError("normal DEV multibank map banks is missing/invalid")
+    for bkey, spec in banks.items():
+        try:
+            b = int(bkey)
+        except Exception as e:
+            raise ValueError(f"normal DEV multibank map bank key invalid: {bkey!r}") from e
+        if not (0 <= b < 32):
+            raise ValueError(f"normal DEV multibank map bank out of range: {bkey!r}")
+        if not isinstance(spec, dict):
+            raise ValueError(f"normal DEV multibank map bank {bkey} is not an object")
+        for field in ("role", "window", "mpr"):
+            if field not in spec:
+                raise ValueError(f"normal DEV multibank map bank {bkey} missing {field}")
+        if not isinstance(spec.get("mpr"), int) or not (0 <= spec["mpr"] <= 7):
+            raise ValueError(f"normal DEV multibank map bank {bkey} mpr invalid")
+    # Validate slot entries minimally; full structural checks happen in multibank verifier.
+    for sk, spec in slots.items():
+        if not isinstance(sk, str) or len(sk) != 2:
+            raise ValueError(f"normal DEV multibank map slot key invalid: {sk!r}")
+        try:
+            slot = int(sk, 16)
+        except ValueError as e:
+            raise ValueError(f"normal DEV multibank map slot key not hex: {sk!r}") from e
+        if not (0 <= slot <= LAST_SLOT):
+            raise ValueError(f"normal DEV multibank map slot out of range: {sk!r}")
+        if not isinstance(spec, dict):
+            raise ValueError(f"normal DEV multibank map slot {sk} is not an object")
+        for field in ("bank", "dispatcher", "body", "entry"):
+            if field not in spec:
+                raise ValueError(f"normal DEV multibank map slot {sk} missing {field}")
+        b = spec.get("bank")
+        if not isinstance(b, int) or not (0 <= b < 32):
+            raise ValueError(f"normal DEV multibank map slot {sk} bank invalid")
+        if str(b) not in banks:
+            raise ValueError(f"normal DEV multibank map slot {sk} references undeclared bank {b}")
+    return map_path, map_dict
+
+
+def _declared_banks(map_dict: dict) -> set[int]:
+    declared = {0}
+    for bkey in (map_dict.get("banks") or {}).keys():
+        declared.add(int(bkey))
+    return declared
+
+
 def verify_image(data: bytes, overridden: set[int] | None = None, dbg: dict | None = None,
-                 override_bodies: bool = True, deadline=None, root: Path = ROOT) -> None:
+                 override_bodies: bool = True, deadline=None, root: Path = ROOT,
+                 profile: str = "dev-multibank") -> None:
     """Validate this diagnostic layout only, never System Card compatibility."""
     if len(data) != IMAGE_BYTES:
         raise ValueError("DEV ROM must contain exactly 32 8 KiB banks without a header")
-    if data[BANK_BYTES:] != b"\xff" * (IMAGE_BYTES - BANK_BYTES):
-        # Multibank-aware: verify bank0 structure and ensure only map-declared banks are non-FF.
-        verify_bank(data[:BANK_BYTES], overridden, dbg, override_bodies, deadline=deadline)
-        map_path = None
-        map_dict = None
-        for candidate in (root / "spec" / "multibank_map_dev.json", root / "spec" / "multibank_map.json"):
-            if candidate.is_file():
-                try:
-                    m = json.loads(candidate.read_text(encoding="utf-8"))
-                except Exception:
-                    continue
-                if isinstance(m, dict) and isinstance(m.get("slots"), dict):
-                    map_path = candidate
-                    map_dict = m
-                    break
-        if map_dict is None:
-            raise ValueError("DEV ROM has non-FF extra banks but no multibank map")
-        declared = {0}
-        for bkey in (map_dict.get('banks') or {}).keys():
-            declared.add(int(bkey))
-        for i in range(1, IMAGE_BYTES // BANK_BYTES):
-            seg = data[i * BANK_BYTES:(i + 1) * BANK_BYTES]
-            if i in declared:
-                continue
-            if seg != b"\xff" * BANK_BYTES:
-                raise ValueError(f"bank{i} not all padding (undeclared non-FF bank)")
-        return
+    root = Path(root)
+    has_extra = data[BANK_BYTES:] != b"\xff" * (IMAGE_BYTES - BANK_BYTES)
+    # Normal DEV verification uses the formal dev map only (no experimental fallback).
+    map_path, map_dict = _load_dev_multibank_map(root, profile=profile, required=has_extra)
+    if map_dict is None:
+        # No formal map and no extra banks: legacy single-bank layout is allowed only when
+        # the caller is not asserting multibank profile; normal DEV build now requires map.
+        # Keep strict behavior by requiring the map for normal DEV verification.
+        _load_dev_multibank_map(root, profile=profile, required=True)
+        map_dict = {"slots": {}, "banks": {"0": {"role": "common", "window": "0xE000-0xFFFF", "mpr": 7}}}
+
+    declared = _declared_banks(map_dict)
+    # Always verify bank0.
     verify_bank(data[:BANK_BYTES], overridden, dbg, override_bodies, deadline=deadline)
+    # Undeclared extra banks must be all FF.
+    for i in range(1, IMAGE_BYTES // BANK_BYTES):
+        seg = data[i * BANK_BYTES:(i + 1) * BANK_BYTES]
+        if i in declared:
+            continue
+        if seg != b"\xff" * BANK_BYTES:
+            raise ValueError(f"bank{i} not all padding (undeclared non-FF bank)")
+    # Declared extra banks: if empty-slot formal map, they must remain FF (no hidden payload).
+    # If slots are declared, structural verification is required and cannot be skipped.
+    slots = map_dict.get("slots", {})
+    if not slots:
+        for i in sorted(declared - {0}):
+            seg = data[i * BANK_BYTES:(i + 1) * BANK_BYTES]
+            if seg != b"\xff" * BANK_BYTES:
+                raise ValueError(f"bank{i} declared but map has no slots; non-FF content refused")
+        return
+
+    # Declared-slot map: require debug info for structural verification of extra banks.
+    if dbg is None:
+        if override_bodies:
+            raise ValueError("multibank DEV ROM requires debug info for structural verification")
+        # Layout-only mode cannot prove extra-bank structure; refuse rather than silently accept.
+        raise ValueError("multibank DEV ROM layout-only verification cannot validate declared extra banks")
+
+    # Structural verification for declared extra banks using the multibank verifier.
+    if __package__:
+        from .build_multibank_experimental import verify_multibank as _verify_multibank, load_multibank_map as _load_mb_map
+    else:
+        from build_multibank_experimental import verify_multibank as _verify_multibank, load_multibank_map as _load_mb_map
+    # Load map with expected profile for fail-closed check.
+    _load_mb_map(map_path, expected_profile=profile)
+    extra = {}
+    for i in sorted(declared - {0}):
+        bb = bytes(data[i * BANK_BYTES:(i + 1) * BANK_BYTES])
+        if bb == b"\xff" * BANK_BYTES:
+            raise ValueError(f"bank{i} declared by map but all padding (missing body)")
+        dbg_path = (root / 'build' / 'debug' / 'bios-dev' / f'bank{i}.dbg')
+        # Caller may provide no per-bank dbg; try alongside common locations not possible here.
+        # Fail closed: we need per-bank debug info for structural verification.
+        extra[i] = (bb, None)
+    # If per-bank debug info is unavailable in-memory, refuse structural acceptance.
+    # The normal verify_dev_rom() path uses identity rebuild; this path is used by
+    # structure checks that must provide dbg context.
+    if any(v[1] is None for v in extra.values()):
+        # Try to read debug files from conventional build output only when they match this root build.
+        # Not safe to guess; require explicit structural path.
+        raise ValueError("multibank DEV ROM structural verification requires per-bank debug info")
+    _verify_multibank(bytes(data[:BANK_BYTES]), bytes(data), dbg, overridden_set=set(overridden or []),
+                      extra_banks=extra, deadline=deadline, map_path=map_path)
 
 
 def release_gate(overridden: set[int]) -> None:
@@ -546,19 +651,8 @@ def build(output: Path, mode="debug", root: Path = ROOT, deadline=None) -> Path:
             raise ValueError("assembler/linker does not report pinned cc65 build ID")
     output.mkdir(parents=True, exist_ok=True)
     # Normal DEV build uses the formal multibank layout.
-    # The normal-dev map is required (fail-closed); experimental map is not used here.
-    map_path = root / "spec" / "multibank_map_dev.json"
-    if not map_path.is_file():
-        raise ValueError(f"normal DEV multibank map missing: {map_path}")
-    try:
-        map_dict = json.loads(map_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
-        raise ValueError(f"normal DEV multibank map unreadable: {e}")
-    if not isinstance(map_dict, dict) or not isinstance(map_dict.get("slots"), dict):
-        raise ValueError("normal DEV multibank map is missing/invalid slots")
-    # Empty slots is allowed for dev-multibank (no slot yet promoted without contract proof).
-    if map_dict.get("profile") != "dev-multibank":
-        raise ValueError(f"normal DEV multibank map profile mismatch: {map_dict.get('profile')!r}")
+    # The normal-dev map is required (fail-closed); experimental map is never used here.
+    map_path, map_dict = _load_dev_multibank_map(root, profile="dev-multibank", required=True)
     # Only slots that are actual normal-DEV overrides may be multibank-mapped.
     for sk in map_dict.get("slots", {}):
         slot_num = int(sk, 16)

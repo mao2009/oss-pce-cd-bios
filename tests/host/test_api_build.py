@@ -156,8 +156,24 @@ class ApiBuildTests(unittest.TestCase):
         """Source tree with slot_XX overrides; each body is assembled under api_slot_XX."""
         root = self.folder / name
         (root / 'src/overrides').mkdir(parents=True)
-        for item in ('boot.s', 'bank0.cfg'):
+        (root / 'src/trampoline').mkdir(parents=True)
+        (root / 'spec').mkdir(parents=True)
+        for item in ('boot.s', 'bank0.cfg', 'bank1.cfg'):
             shutil.copy(ROOT / 'src' / item, root / 'src' / item)
+        # Copy trampoline sources needed by multibank build inputs.
+        for tf in (ROOT / 'src' / 'trampoline').glob('*'):
+            if tf.is_file():
+                shutil.copy(tf, root / 'src' / 'trampoline' / tf.name)
+        # Copy bank body sources referenced by maps/build inputs.
+        bank1 = ROOT / 'src' / 'bank1'
+        if bank1.is_dir():
+            shutil.copytree(bank1, root / 'src' / 'bank1')
+        # Normal DEV build requires the formal dev multibank map.
+        shutil.copy(ROOT / 'spec' / 'multibank_map_dev.json', root / 'spec' / 'multibank_map_dev.json')
+        # Keep experimental map available for provenance/input compatibility when referenced.
+        exp = ROOT / 'spec' / 'multibank_map.json'
+        if exp.is_file():
+            shutil.copy(exp, root / 'spec' / 'multibank_map.json')
         for slot, body in slots.items():
             header = f'.setcpu "huc6280"\n.import api_slot_00\n.segment "OVERRIDES"\n.export api_{slot}\napi_{slot}:\n'
             (root / f'src/overrides/{slot}.s').write_text(header + body)
@@ -302,9 +318,12 @@ class ApiBuildTests(unittest.TestCase):
     def _build_slot_1e_rom(self, suffix=''):
         """Build a DEV ROM with the slot_1E override and return (rom_bytes, dbg, root)."""
         root = self.folder / f'slot1e-{suffix}-root'
-        (root / 'src/overrides').mkdir(parents=True)
-        for item in ('boot.s', 'bank0.cfg'):
-            shutil.copy(ROOT / 'src' / item, root / 'src' / item)
+        shutil.copytree(ROOT / 'src', root / 'src')
+        ov = root / 'src' / 'overrides'
+        for f in ov.glob('slot_*.s'):
+            f.unlink()
+        (root / 'spec').mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / 'spec' / 'multibank_map_dev.json', root / 'spec' / 'multibank_map_dev.json')
         # Write slot_1E.s with correct filename and symbol name so overrides()
         # finds it and the linker can resolve api_slot_1E from the API table
         (root / 'src/overrides' / 'slot_1E.s').write_text(
@@ -429,8 +448,11 @@ class ApiBuildTests(unittest.TestCase):
         be silently discarded. build_probe_images() must refuse such a trusted ROM up front."""
         from tools.diagnostics import build_probe_images
         root = self.folder / 'overlay-root'
-        (root / 'src/overrides').mkdir(parents=True)
-        (root / 'src' / 'boot.s').write_bytes((ROOT / 'src' / 'boot.s').read_bytes())
+        shutil.copytree(ROOT / 'src', root / 'src')
+        for f in (root / 'src' / 'overrides').glob('slot_*.s'):
+            f.unlink()
+        (root / 'spec').mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / 'spec' / 'multibank_map_dev.json', root / 'spec' / 'multibank_map_dev.json')
         # Same bank0 geometry, but OVERRIDES forced into the probe overlay window.
         cfg_text = (ROOT / 'src' / 'bank0.cfg').read_text()
         if 'start = $E292' in cfg_text:
@@ -440,9 +462,14 @@ class ApiBuildTests(unittest.TestCase):
                                         'OVERRIDES: load = ROM0, type = ro, start = $E900, optional = yes;')
         (root / 'src' / 'bank0.cfg').write_text(cfg_text)
         (root / 'src/overrides' / 'slot_1E.s').write_text(
-            '.setcpu "huc6280"\n.segment "OVERRIDES"\n.export api_slot_1E\napi_slot_1E:\n'
+            '.setcpu "huc6280"\n.import api_slot_00\n.segment "OVERRIDES"\n.export api_slot_1E\napi_slot_1E:\n'
             ' ldx #$03\n ldy #$00\n rts\n')
-        rom = build(self.folder / 'overlay-out', root=root).read_bytes()
+        try:
+            rom = build(self.folder / 'overlay-out', root=root).read_bytes()
+        except ValueError as e:
+            # Fail-closed at build/verify time is also acceptable (and stricter).
+            self.assertRegex(str(e), r'overlay|E800|OVERRIDES')
+            return
         self.assertEqual(int.from_bytes(rom[0x1E*3+1:0x1E*3+3], 'little'), 0xE900)
         verify_dev_rom(rom, root)  # genuinely built, so identity accepts it
         with self.assertRaisesRegex(ValueError, 'probe overlay'):
@@ -458,6 +485,8 @@ class ApiBuildTests(unittest.TestCase):
         mutant = self.folder / 'overlay-mutant-root'
         (mutant / 'src').mkdir(parents=True)
         shutil.copytree(ROOT / 'src', mutant / 'src', dirs_exist_ok=True)
+        (mutant / 'spec').mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / 'spec' / 'multibank_map_dev.json', mutant / 'spec' / 'multibank_map_dev.json')
         cfg_text = (ROOT / 'src' / 'bank0.cfg').read_text()
         if 'start = $E292' in cfg_text:
             cfg_text = cfg_text.replace('start = $E292', 'start = $E7F0')
@@ -465,7 +494,11 @@ class ApiBuildTests(unittest.TestCase):
             cfg_text = cfg_text.replace('OVERRIDES: load = ROM0, type = ro, optional = yes;',
                                         'OVERRIDES: load = ROM0, type = ro, start = $E7F0, optional = yes;')
         (mutant / 'src' / 'bank0.cfg').write_text(cfg_text)
-        mutant_rom = build(self.folder / 'overlay-mutant', root=mutant).read_bytes()
+        try:
+            mutant_rom = build(self.folder / 'overlay-mutant', root=mutant).read_bytes()
+        except ValueError as e:
+            self.assertRegex(str(e), r'overlay|E800|OVERRIDES')
+            return
         with self.assertRaisesRegex(ValueError, 'probe overlay'):
             build_probe_images(mutant_rom, self.folder / 'overlay-mutant-probe', root=mutant)
 

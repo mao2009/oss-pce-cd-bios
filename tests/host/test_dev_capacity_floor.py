@@ -144,6 +144,8 @@ class DevCapacityFloorTests(unittest.TestCase):
         """Temp-only over-floor fixture root: never merged as production code."""
         root = self.folder / name
         shutil.copytree(ROOT / "src", root / "src", dirs_exist_ok=True)
+        (root / "spec").mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / "spec" / "multibank_map_dev.json", root / "spec" / "multibank_map_dev.json")
         if align:
             cfg = root / "src" / "bank0.cfg"
             text = cfg.read_text(encoding="utf-8")

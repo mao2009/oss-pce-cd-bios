@@ -90,7 +90,7 @@ def _is_hex64(value) -> bool:
     return True
 
 
-def map_required_multibank_input_keys(map_dict: dict) -> tuple:
+def map_required_multibank_input_keys(map_dict: dict, *, map_key: str = 'spec/multibank_map.json') -> tuple:
     """R1-07: required multibank provenance keys derived from map (fail-closed).
 
     Every bank cfg, dispatcher, and body declared in the map is required.
@@ -100,7 +100,7 @@ def map_required_multibank_input_keys(map_dict: dict) -> tuple:
     keys = set(REQUIRED_MULTIBANK_INPUTS)
     keys.add('src/bank0.cfg')
     keys.add('src/trampoline/far_call.inc')
-    keys.add('spec/multibank_map.json')
+    keys.add(map_key)
     slots = map_dict.get('slots', {}) if isinstance(map_dict.get('slots'), dict) else {}
     banks = map_dict.get('banks', {}) if isinstance(map_dict.get('banks'), dict) else {}
     for bkey in banks.keys():
@@ -140,7 +140,19 @@ def multibank_inputs(overrides_dict: dict, includes: frozenset = frozenset(), ro
                for i in sorted(overrides_dict)}
     tracked['src/bank0.cfg'] = root / 'src/bank0.cfg'
     tracked['src/trampoline/far_call.inc'] = root / 'src/trampoline/far_call.inc'
-    tracked['spec/multibank_map.json'] = map_file
+    try:
+        map_key = str(map_file.resolve().relative_to(root.resolve())).replace('\\','/')
+    except Exception:
+        map_key = map_file.name
+    tracked[map_key] = map_file
+    # Backward compat key only when the experimental map is the selected map.
+    if map_key == 'spec/multibank_map.json':
+        pass
+    else:
+        # Do not require experimental map for dev-multibank builds.
+        exp = root / 'spec' / 'multibank_map.json'
+        if exp.is_file():
+            tracked.setdefault('spec/multibank_map.json', exp)
     # Map-driven: include every bank cfg, dispatcher, and body declared.
     try:
         map_dict = json.loads(map_file.read_text(encoding='utf-8'))
@@ -345,35 +357,22 @@ def _source_tree(deadline=None, root=ROOT):
     return _git_fn(root, 'write-tree', deadline=deadline)
 
 
-def verify_multibank_manifest(manifest: dict, deadline=None) -> dict:
+def verify_multibank_manifest(manifest: dict, deadline=None, *, expected_profile=None,
+                              root: Path = ROOT, map_path: Path | None = None) -> dict:
     """Fail-closed provenance check for a multibank manifest. Returns the manifest.
 
-    Rejects forged/missing/mismatched provenance with ValueError (never assert,
-    so `python -O` cannot disable the gate). Checks:
-    - manifest is a dict with the multibank profile/mode/status shape;
-    - canonical git evidence required (T1): source_root_is_git_repo must be
-      True, source_sha/source_tree 40-hex, working_tree_dirty False. Non-git
-      manifests are refused as canonical evidence; non-git builds remain
-      diagnostics-only and can never satisfy run provenance;
-    - mode consistency (T2): manifest.mode == run_conditions.mode;
-    - pinned cc65_revision plus real toolchain mapping (actual ca65/ld65
-      strings report the pinned build ID; python/platform present);
-    - variant_sources_sha256 must be None for canonical evidence
-      (instrumented witness builds are never trusted; when present, values
-      must still be well-formed 64-hex so diagnostics stay auditable, then
-      the manifest is still refused);
-    - per-bank SHA-256 (bank0_sha256/bank1_sha256) present and 64-hex;
-    - multi-API completeness: spec/multibank_map.json on disk parses via
-      verify_multibank_map and every map slot is listed in overridden_slots;
-    - multibank_inputs_sha256 holds every REQUIRED_MULTIBANK_INPUTS key,
-      every key is in the closed alphabet (T3: absolute/traversal/
-      out-of-scope refused), every value is 64-hex, and every value matches
-      the file on disk inside ROOT.
+    expected_profile/root/map_path bind the verification contract to the intended
+    profile and source tree; callers must pass them explicitly. Manifest-declared
+    profile alone is not sufficient to select a weaker/other contract.
     """
     if not isinstance(manifest, dict):
         raise ValueError('multibank manifest is not a JSON object')
-    if manifest.get('profile') != PROFILE_ID:
-        raise ValueError(f"multibank manifest profile {manifest.get('profile')!r} != {PROFILE_ID!r}")
+    allowed_profiles = {PROFILE_ID, 'dev-multibank'}
+    profile = manifest.get('profile')
+    if profile not in allowed_profiles:
+        raise ValueError(f"multibank manifest profile {profile!r} not allowed")
+    if expected_profile is not None and profile != expected_profile:
+        raise ValueError(f"multibank manifest profile {profile!r} != expected {expected_profile!r}")
     if manifest.get('mode') not in ('debug', 'release'):
         raise ValueError(f"multibank manifest mode {manifest.get('mode')!r} invalid")
     if manifest.get('status') != 'development-diagnostic-not-compatible-bios':
@@ -397,7 +396,7 @@ def verify_multibank_manifest(manifest: dict, deadline=None) -> dict:
     rom_sha = manifest.get('rom_sha256')
     if not _is_hex64(rom_sha):
         raise ValueError('multibank manifest rom_sha256 is missing or not 64-hex')
-    for bank_field in ('bank0_sha256', 'bank1_sha256'):
+    for bank_field in ('bank0_sha256',):
         if not _is_hex64(manifest.get(bank_field)):
             raise ValueError(f'multibank manifest {bank_field} is missing or not 64-hex')
     # T1 canonical git evidence: non-git inputs are diagnostics-only, never evidence.
@@ -433,7 +432,7 @@ def verify_multibank_manifest(manifest: dict, deadline=None) -> dict:
         raise ValueError('multibank manifest run_conditions is missing or not an object')
     if run.get('mode') not in ('debug', 'release'):
         raise ValueError('multibank manifest run_conditions.mode invalid')
-    if run.get('profile') != PROFILE_ID:
+    if run.get('profile') != profile:
         raise ValueError('multibank manifest run_conditions.profile mismatch')
     if not isinstance(run.get('python'), str) or not run.get('python'):
         raise ValueError('multibank manifest run_conditions.python is missing')
@@ -466,18 +465,27 @@ def verify_multibank_manifest(manifest: dict, deadline=None) -> dict:
             raise ValueError(f'multibank provenance mismatch for {key}: manifest {recorded[key][:12]}.. != disk {actual[:12]}..')
     # Multi-API completeness: the on-disk map must parse and every mapped
     # slot must be listed in overridden_slots.
+    map_file = Path(map_path) if map_path is not None else (Path(root) / ('spec/multibank_map_dev.json' if profile == 'dev-multibank' else 'spec/multibank_map.json'))
     try:
-        map_dict = json.loads(MAP_FILE.read_text(encoding='utf-8'))
+        map_dict = json.loads(map_file.read_text(encoding='utf-8'))
     except OSError as e:
         raise ValueError(f'multibank map unreadable: {e}')
     except ValueError as e:
         raise ValueError(f'multibank map is not valid JSON: {e}')
-    verify_multibank_map(map_dict)
+    # Profile-bound validation (dev-multibank allows empty slots).
+    load_multibank_map(map_file, expected_profile=profile)
     # R1-07: map-derived required inputs must be present in provenance.
-    for key in map_required_multibank_input_keys(map_dict):
+    try:
+        map_key = str(Path(map_file).resolve().relative_to(Path(root).resolve())).replace('\\','/')
+    except Exception:
+        map_key = Path(map_file).name
+    for key in map_required_multibank_input_keys(map_dict, map_key=map_key):
         if key not in recorded:
+            # Backward compat for old manifests that recorded experimental key.
+            if key == map_key and 'spec/multibank_map.json' in recorded:
+                continue
             raise ValueError(f'multibank provenance missing required input {key}')
-    # R1-07: every map-declared bank must have a per-bank sha256.
+    # Every map-declared bank must have a per-bank sha256.
     map_banks = map_dict.get('banks', {})
     for bkey in sorted(map_banks.keys(), key=lambda x: int(x)):
         try:
@@ -1847,6 +1855,7 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
     manifest = {**source_provenance(src_root, ov, frozenset(includes), deadline=deadline),
                 "status": "development-diagnostic-not-compatible-bios",
                 "mode": mode, "profile": profile_id,
+                "map_path": str(Path(map_file).relative_to(src_root)) if Path(map_file).is_relative_to(src_root) else str(map_file),
                 "multibank_inputs_sha256": {n: hashlib.sha256(Path(p).read_bytes()).hexdigest()
                                             for n, p in sorted(prov_inputs.items())},
                 "source_tree": _source_tree(deadline=deadline, root=src_root),
@@ -1860,8 +1869,11 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
                 "bank_usage": _bank_usage,
                 "linker": {"module": "tools/multibank_link.py", "banks": sorted(bank_bins.keys())},
                 "overridden_slots": sorted(overridden_set),
+                "unimplemented_slots": sorted(set(range(81)) - set(overridden_set)),
                 "variant_sources_sha256": variant_hashes,
-                "abi": "UNVERIFIED", "release_eligible": False}
+                "abi": "UNVERIFIED",
+                "override_checks": "structural-only; behaviour and ABI not verified",
+                "release_eligible": False}
     for b in sorted(extra_banks):
         bb, _ = extra_banks[b]
         manifest[f'bank{b}_sha256'] = hashlib.sha256(bytes(bb)).hexdigest()
