@@ -673,7 +673,9 @@ def load_multibank_map(map_path=None, expected_profile=None) -> dict:
         if not (spec['window_end'] <= FIRST_ENTRY):
             raise ValueError(f'multibank map bank {bank} window overlaps bank0 table window')
     raw_slots = m.get('slots')
-    if not isinstance(raw_slots, dict) or not raw_slots:
+    if not isinstance(raw_slots, dict):
+        raise ValueError('multibank map slots missing or not an object')
+    if not raw_slots and m.get('profile') != 'dev-multibank':
         raise ValueError('multibank map slots missing or empty')
     slots: dict[int, dict] = {}
     for key, spec in raw_slots.items():

@@ -363,7 +363,7 @@ def verify_dev_rom_structure(data: bytes, dbg: dict, root: Path = ROOT) -> None:
     fall out of the override (LDX #3 -> LDX #4, LDY #0 -> LDY #1, RTS -> RTI) passes. ld65 debug
     info is structural evidence only; never accept an untrusted ROM on this check alone.
     """
-    verify_image(data, set(overrides(root)), dbg, override_bodies=True)
+    verify_image(data, set(overrides(root)), dbg, override_bodies=True, root=root)
 
 
 def _trusted_sources(root: Path) -> tuple:
@@ -375,7 +375,11 @@ def _trusted_sources(root: Path) -> tuple:
     were missed, the worst case is comparing against a previously trusted build - it can never
     make an untrusted image pass.
     """
-    inputs = [SLOTS_FILE, *(root / 'src').rglob('*.s'), *(root / 'src').rglob('*.cfg')]
+    inputs = [SLOTS_FILE,
+              *(root / 'src').rglob('*.s'), *(root / 'src').rglob('*.cfg'),
+              *(root / 'src').rglob('*.inc'),
+              root / 'spec' / 'multibank_map_dev.json',
+              root / 'spec' / 'multibank_map.json']
     return tuple(sorted((str(path), path.stat().st_size, path.stat().st_mtime_ns)
                         for path in inputs if path.exists()))
 
@@ -458,13 +462,38 @@ def verify_dev_rom(data: bytes, root: Path = ROOT, manifest: Path | None = None,
 
 
 def verify_image(data: bytes, overridden: set[int] | None = None, dbg: dict | None = None,
-                 override_bodies: bool = True, deadline=None) -> None:
+                 override_bodies: bool = True, deadline=None, root: Path = ROOT) -> None:
     """Validate this diagnostic layout only, never System Card compatibility."""
     if len(data) != IMAGE_BYTES:
         raise ValueError("DEV ROM must contain exactly 32 8 KiB banks without a header")
-    verify_bank(data[:BANK_BYTES], overridden, dbg, override_bodies, deadline=deadline)
     if data[BANK_BYTES:] != b"\xff" * (IMAGE_BYTES - BANK_BYTES):
-        raise ValueError("DEV ROM unused banks must be FF; bank ordering/padding mismatch")
+        # Multibank-aware: verify bank0 structure and ensure only map-declared banks are non-FF.
+        verify_bank(data[:BANK_BYTES], overridden, dbg, override_bodies, deadline=deadline)
+        map_path = None
+        map_dict = None
+        for candidate in (root / "spec" / "multibank_map_dev.json", root / "spec" / "multibank_map.json"):
+            if candidate.is_file():
+                try:
+                    m = json.loads(candidate.read_text(encoding="utf-8"))
+                except Exception:
+                    continue
+                if isinstance(m, dict) and isinstance(m.get("slots"), dict):
+                    map_path = candidate
+                    map_dict = m
+                    break
+        if map_dict is None:
+            raise ValueError("DEV ROM has non-FF extra banks but no multibank map")
+        declared = {0}
+        for bkey in (map_dict.get('banks') or {}).keys():
+            declared.add(int(bkey))
+        for i in range(1, IMAGE_BYTES // BANK_BYTES):
+            seg = data[i * BANK_BYTES:(i + 1) * BANK_BYTES]
+            if i in declared:
+                continue
+            if seg != b"\xff" * BANK_BYTES:
+                raise ValueError(f"bank{i} not all padding (undeclared non-FF bank)")
+        return
+    verify_bank(data[:BANK_BYTES], overridden, dbg, override_bodies, deadline=deadline)
 
 
 def release_gate(overridden: set[int]) -> None:
@@ -525,8 +554,9 @@ def build(output: Path, mode="debug", root: Path = ROOT, deadline=None) -> Path:
         map_dict = json.loads(map_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         raise ValueError(f"normal DEV multibank map unreadable: {e}")
-    if not isinstance(map_dict, dict) or not map_dict.get("slots"):
-        raise ValueError("normal DEV multibank map is missing/empty slots")
+    if not isinstance(map_dict, dict) or not isinstance(map_dict.get("slots"), dict):
+        raise ValueError("normal DEV multibank map is missing/invalid slots")
+    # Empty slots is allowed for dev-multibank (no slot yet promoted without contract proof).
     if map_dict.get("profile") != "dev-multibank":
         raise ValueError(f"normal DEV multibank map profile mismatch: {map_dict.get('profile')!r}")
     # Only slots that are actual normal-DEV overrides may be multibank-mapped.
