@@ -516,6 +516,22 @@ def build(output: Path, mode="debug", root: Path = ROOT, deadline=None) -> Path:
         if DEPENDENCIES["cc65"]["revision"][:9] not in v.stdout + v.stderr:
             raise ValueError("assembler/linker does not report pinned cc65 build ID")
     output.mkdir(parents=True, exist_ok=True)
+    # Normal DEV build uses the multibank layout when a multibank map exists.
+    # This is the formal multibank path (not the experimental profile name).
+    map_path = root / "spec" / "multibank_map.json"
+    if map_path.is_file():
+        try:
+            map_dict = json.loads(map_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            raise ValueError(f"multibank map unreadable: {e}")
+        if isinstance(map_dict, dict) and map_dict.get("slots"):
+            if __package__:
+                from .build_multibank_experimental import run_profile as _mb_run
+            else:
+                from build_multibank_experimental import run_profile as _mb_run
+            return _mb_run(output, mode, deadline=deadline,
+                           profile_id="dev-multibank",
+                           rom_name="dev-only-not-compatible-syscard3.pce")
     generated = output / 'api_table.s'
     generated.write_text(render_table(slots, set(overridden)), encoding='utf-8')
     objects, includes = [], set()
