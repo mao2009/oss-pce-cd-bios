@@ -225,8 +225,13 @@ def judge(records, case, stub):
     for run in runs:
         cycle = run["cycle"]
         calls = by_tag(records, "APICALL", cycle)
+        trunc = run.get("apicall_truncated")
+        drop = run.get("apicall_dropped")
+        bad_trunc_drop = trunc is not False or type(drop) is not int or drop != 0
         if len(calls) != 1:
             failures.append(f"{cycle}: expected exactly one payload->BIOS transfer")
+            if bad_trunc_drop:
+                failures.append(f"{cycle}: apicall trace truncated/dropped ({trunc!r},{drop!r})")
             continue
         call = calls[0]
         method = classify_apicall(call, stub)
@@ -235,9 +240,7 @@ def judge(records, case, stub):
         slot = call.get("slot")
         if type(slot) is not int or slot != case["slot"]:
             failures.append(f"{cycle}: APICALL slot mismatch")
-        trunc = run.get("apicall_truncated")
-        drop = run.get("apicall_dropped")
-        if trunc is not False or type(drop) is not int or drop != 0:
+        if bad_trunc_drop:
             failures.append(f"{cycle}: apicall trace truncated/dropped ({trunc!r},{drop!r})")
         if not jsr_confirmed(call):
             failures.append(f"{cycle}: JSR return/MPR1 contract not confirmed")

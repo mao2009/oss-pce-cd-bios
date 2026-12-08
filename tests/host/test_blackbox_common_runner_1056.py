@@ -390,6 +390,55 @@ class TestJudgeFailClosed(unittest.TestCase):
             self.assertEqual(verdict, "FAIL", bad)
             self.assertTrue(any("APICALL slot mismatch" in f for f in failures), (bad, failures))
 
+    def test_zero_apicalls_truncated_reports_diagnostics(self):
+        m = load_runner()
+        case = m.CASES["math_3f"]
+        recs = [r for r in _make_pass_records(m, case) if r.get("tag") != "APICALL"]
+        for r in recs:
+            if r.get("tag") == "RUN":
+                r["apicall_truncated"] = True
+                r["apicall_dropped"] = 1
+        verdict, _, failures, _ = m.judge(recs, case, 0xE000)
+        self.assertEqual(verdict, "FAIL")
+        self.assertTrue(any("expected exactly one payload->BIOS transfer" in f for f in failures))
+        self.assertTrue(any("apicall trace truncated/dropped" in f for f in failures))
+
+    def test_zero_apicalls_dropped_reports_diagnostics(self):
+        m = load_runner()
+        case = m.CASES["math_3f"]
+        recs = [r for r in _make_pass_records(m, case) if r.get("tag") != "APICALL"]
+        for r in recs:
+            if r.get("tag") == "RUN":
+                r["apicall_dropped"] = 2
+        verdict, _, failures, _ = m.judge(recs, case, 0xE000)
+        self.assertEqual(verdict, "FAIL")
+        self.assertTrue(any("expected exactly one payload->BIOS transfer" in f for f in failures))
+        self.assertTrue(any("apicall trace truncated/dropped" in f for f in failures))
+
+    def test_multiple_apicalls_truncated_reports_diagnostics(self):
+        m = load_runner()
+        case = m.CASES["math_3f"]
+        recs = _make_pass_records(m, case)
+        extras = [dict(r) for r in recs if r.get("tag") == "APICALL"]
+        recs = recs + extras
+        for r in recs:
+            if r.get("tag") == "RUN":
+                r["apicall_truncated"] = True
+                r["apicall_dropped"] = 1
+        verdict, _, failures, _ = m.judge(recs, case, 0xE000)
+        self.assertEqual(verdict, "FAIL")
+        self.assertTrue(any("expected exactly one payload->BIOS transfer" in f for f in failures))
+        self.assertTrue(any("apicall trace truncated/dropped" in f for f in failures))
+
+    def test_zero_apicalls_clean_trace_still_fails_without_trunc_diag(self):
+        m = load_runner()
+        case = m.CASES["math_3f"]
+        recs = [r for r in _make_pass_records(m, case) if r.get("tag") != "APICALL"]
+        verdict, _, failures, _ = m.judge(recs, case, 0xE000)
+        self.assertEqual(verdict, "FAIL")
+        self.assertTrue(any("expected exactly one payload->BIOS transfer" in f for f in failures))
+        self.assertFalse(any("apicall trace truncated/dropped" in f for f in failures))
+
 
 class TestMainExitCodes(unittest.TestCase):
     def _run_main(self, m, results):
