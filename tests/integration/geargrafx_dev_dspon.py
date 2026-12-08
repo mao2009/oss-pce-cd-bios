@@ -44,14 +44,14 @@ MUTANTS = [
     ("bb_only", bytes([0x09, 0xC0]), bytes([0x09, 0x80])),          # ORA #$C0 -> ORA #$80
     ("sb_only", bytes([0x09, 0xC0]), bytes([0x09, 0x40])),          # ORA #$C0 -> ORA #$40
     ("other_bits", bytes([0x09, 0xC0]), bytes([0x09, 0xFF])),       # ORA #$C0 -> ORA #$FF
-    ("high_rewritten", bytes([0x8D, 0x02, 0x00]), bytes([0x8D, 0x03, 0x00])),  # STA $0002 -> STA $0003
+    ("high_rewritten", bytes([0x8D, 0x02, 0x25, 0x8D, 0x02, 0x00]), bytes([0x8D, 0x02, 0x25, 0x8D, 0x03, 0x00])),  # success-path STA $2502;STA $0002 -> STA $2502;STA $0003 (unique)
     ("stack_smash", bytes([0x8D, 0x02, 0x25]), bytes([0x8D, 0x00, 0x21])),    # STA $2502 -> STA $2100
 ]
-MUTANT_CASE = (("ex-kept", 0x30, 0x00), (0x12, 0x34, 0x56, 0x34, 0xFF))
+MUTANT_CASE = (("ex-kept", 0x30, 0x00), (0x12, 0x34, 0x56, 0x34, 0xFF), True)
 REJECT_MUTANTS = [
     ("reject_bypass", bytes([0xC9, 0xA5]), bytes([0xC9, 0x00])),     # CMP #$A5 -> CMP #$00
 ]
-REJECT_MUTANT_CASE = (("uninit", 0x00, 0x00), (0x12, 0x34, 0x56, 0x34, 0xFF))
+REJECT_MUTANT_CASE = (("uninit", 0x00, 0x00), (0x12, 0x34, 0x56, 0x34, 0xFF), False)
 CASES = [(("lo-clear", 0x00, 0x00), (0x12, 0x34, 0x56, 0x34, 0xFF), True),
          (("sb-kept", 0x40, 0xA5), (0x12, 0x34, 0x56, 0x34, 0xFF), True),
          (("bb-kept", 0x80, 0xA5), (0x12, 0x34, 0x56, 0x34, 0xFF), True),
@@ -236,10 +236,10 @@ def main():
 
         for name, old, new_bytes in MUTANTS:
             (nlabel, cr_low, cr_high), regs, seeded = MUTANT_CASE
-            run_mutant(name, old, new_bytes, ((nlabel, cr_low, cr_high), regs, seeded), seeded)
+            run_mutant(name, old, new_bytes, MUTANT_CASE, seeded)
         for name, old, new_bytes in REJECT_MUTANTS:
             (nlabel, cr_low, cr_high), regs, seeded = REJECT_MUTANT_CASE
-            run_mutant(name, old, new_bytes, ((nlabel, cr_low, cr_high), regs, seeded), seeded)
+            run_mutant(name, old, new_bytes, REJECT_MUTANT_CASE, seeded)
         if failures:
             print(json.dumps({"status": "RED", "failures": failures}, indent=2), flush=True)
             return 1
