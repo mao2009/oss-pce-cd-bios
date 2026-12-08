@@ -44,9 +44,9 @@
 | PUBLIC IPL and experimental CD-service integration on synthetic media | Retail title-screen success (**G5_OBSERVED=false**) |
 | Read-only commercial-CD tracing to the first blocking API | Approval of experimental routines as genuine BIOS services |
 
-<sub>DEV counts and the overview graphic reflect main `233bd189` (2026-12-01). The commercial observation diagrams retain the dated **2026-11-18** evidence tied to experimental commit `fa694281`; these are not live compatibility statistics. CI workflow badges reflect current GitHub Actions status. Historical reference: `f90c16b` (2026-10-22).</sub>
+<sub>Main `233bd189` (2026-12-01) snapshot: 22/81 DEV, 59 stubs. This PR candidate (unmerged, not on main) adds EX_DSPON ($32): 23/81 DEV, 58 stubs. The commercial observation diagrams retain the dated **2026-11-18** evidence tied to experimental commit `fa694281`; these are not live compatibility statistics. CI workflow badges reflect current GitHub Actions status. Historical reference: `f90c16b` (2026-10-22).</sub>
 
-Current DEV implementation count: **23/81**; current stubs: **58/81**; owner-approved **DEV_CALLABLE: 0**; reference **ABI VERIFIED: 0/81**; reference **JSR permitted: 0/81**. These are distinct metrics; see [implementation status](docs/status.md).
+Current PR candidate DEV implementation count: **23/81**; current stubs: **58/81**; owner-approved **DEV_CALLABLE: 0**; reference **ABI VERIFIED: 0/81**; reference **JSR permitted: 0/81**. (Main `233bd189` snapshot: 22/81 DEV, 59 stubs.) These are distinct metrics; see [implementation status](docs/status.md).
 
 ## Commercial CD observations
 
