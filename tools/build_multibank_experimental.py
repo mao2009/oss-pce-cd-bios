@@ -57,7 +57,6 @@ _DISPATCHER_KEY_RE = re.compile(r'^src/trampoline/multibank_dispatcher(?:_[0-9A-
 # R1-01: per-slot explicit MPR operation allow contract. Default DENY.
 # Value: frozenset of allowed MPR bitmasks (immediate to TAM/TMA).
 _BODY_MPR_ALLOW = {
-    0x32: frozenset({0x01}),  # EX_DSPON: MPR0 window only (VDC I/O)
     0x34: frozenset({0x01}),  # EX_DMAMOD: MPR0 window only (VDC I/O)
 }
 

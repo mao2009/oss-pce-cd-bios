@@ -32,7 +32,7 @@ Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
   MA_COS (slot $46) still a 9-byte CLC/ADC/JMP tail-call into
   api_slot_45 (operand-only move).
 - PR #1103 (EX_DSPON $32 DEV) + slot_2E ST0/epilogue restructure: slot_32.s added (self-contained CR shadow BB+SB), slot_2E.s CR-select uses st0 #$05 and shared ok/reject epilogue labels, slot_4F.s cla (lda #0 -> cla, -1B) to restore $E800 probe-overlay clearance after OVERRIDES growth. Pinned cc65 71746c8.
-- R40 integration (#1106 multibank + #1103 EX_DSPON): $32 EX_DSPON mapped to bank2 in formal normal-dev multibank map (alongside $3F bank1, $45 bank3) to satisfy multibank-first capacity policy; hash rebaselined for intended layout change. Pinned cc65 71746c8.
+- R40 integration (#1106 multibank + #1103 EX_DSPON): $32 EX_DSPON stays as bank0 override; $3F/$45 multibank mapping (bank1/bank3) frees bank0 headroom so EX_DSPON fits (multibank-first capacity path). Hash rebaselined for intended layout change. Pinned cc65 71746c8.
 - procedure: `make setup`, then `python3 tools/build_rom.py --mode debug`,
   then `build_ipl_loader_bios(original, out, sel=0x0109, mode="debug",
   variant="main", defines=())` with no extra defines (the default DEV build).
@@ -182,7 +182,7 @@ MODE = "debug"
 VARIANT = "main"
 
 EXPECTED_DEFAULT_SHA256 = (
-    "d69cfc7210efa5ce70958d224052b1f2a361a2cee29b4fc2d3cb936469a3a2bf"
+    "81f20a576f14f580c000a7ac43da5c73f8b92c3fce9fd8b6dd4333b056cf4ae5"
 )
 
 REBASELINE_HINT = (
