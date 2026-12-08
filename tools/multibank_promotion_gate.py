@@ -258,8 +258,11 @@ def assess_promotion(manifest: dict, map_dict: dict, evidence: dict | None = Non
         blockers.append(f"canonical map unavailable: {e}")
     # 5. Structural verification must have passed: recompute via verifier.
     try:
-        from build_multibank_experimental import verify_multibank_manifest
-        verify_multibank_manifest(manifest)
+        from build_multibank_experimental import (verify_multibank_manifest,
+                                                  ROOT as _MB_ROOT,
+                                                  PROFILE_ID as _MB_PROFILE_ID)
+        verify_multibank_manifest(manifest, expected_profile=_MB_PROFILE_ID,
+                                  root=_MB_ROOT, map_path=_CANON_MAP_FILE)
     except ValueError as e:
         blockers.append(f"structural provenance refused: {e}")
     except Exception as e:  # pragma: no cover

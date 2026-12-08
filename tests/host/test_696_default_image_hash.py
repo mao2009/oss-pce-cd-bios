@@ -32,6 +32,7 @@ Baseline provenance (how EXPECTED_DEFAULT_SHA256 was obtained):
   MA_COS (slot $46) still a 9-byte CLC/ADC/JMP tail-call into
   api_slot_45 (operand-only move).
 - PR #1103 (EX_DSPON $32 DEV) + slot_2E ST0/epilogue restructure: slot_32.s added (self-contained CR shadow BB+SB), slot_2E.s CR-select uses st0 #$05 and shared ok/reject epilogue labels, slot_4F.s cla (lda #0 -> cla, -1B) to restore $E800 probe-overlay clearance after OVERRIDES growth. Pinned cc65 71746c8.
+- R40 integration (#1106 multibank + #1103 EX_DSPON): $32 EX_DSPON mapped to bank2 in formal normal-dev multibank map (alongside $3F bank1, $45 bank3) to satisfy multibank-first capacity policy; hash rebaselined for intended layout change. Pinned cc65 71746c8.
 - procedure: `make setup`, then `python3 tools/build_rom.py --mode debug`,
   then `build_ipl_loader_bios(original, out, sel=0x0109, mode="debug",
   variant="main", defines=())` with no extra defines (the default DEV build).
@@ -146,6 +147,22 @@ full-image hash because the DEV API table and the loader both evolved since
 (e.g. Issue #744); only the format-split commit itself kept the default build
 byte-identical, as recorded in the PR. This test pins the current baseline and
 guards all future default builds.
+
+- re-based for R37-D1 formal normal-dev multibank migration (shipping
+  spec/multibank_map_dev.json places real DEV slot $3F / MA_MUL8U in bank1 with
+  bank0 dispatcher; bank0 OVERRIDES now includes dispatcher, bank1 contains body).
+  Procedure: `python3 tools/build_rom.py --mode debug` then
+  build_ipl_loader_bios(original, out, sel=0x0109, mode='debug', variant='main',
+  defines=()) with pinned cc65 71746c8. Loader builder preserves extra-bank
+  content.
+- observed value (R37-D1): 7f07b0fea9e8cd9136469aee152650a6c0f79d4d42d1123c4adda954bf91e793.
+
+- re-based for R39 formal normal-dev multibank migration extension (slot $45
+  MA_SIN moved to bank3 alongside $3F in bank1; frees bank0 headroom for
+  subsequent normal-dev API integration). Procedure: `python3 tools/build_rom.py
+  --mode debug` then build_ipl_loader_bios(original, out, sel=0x0109,
+  mode='debug', variant='main', defines=()) with pinned cc65 71746c8.
+- observed value (R39 $3F+$45): 9284fbd31f8dde72c144ede0baf8585bb631275e67bd40fb77352ccc289bb9e7.
 """
 import hashlib
 import sys
@@ -165,7 +182,7 @@ MODE = "debug"
 VARIANT = "main"
 
 EXPECTED_DEFAULT_SHA256 = (
-    "0eedddfb04e89547e58727ff0562fd1cbb119dc3a563094c6af2fdfe62391442"
+    "d69cfc7210efa5ce70958d224052b1f2a361a2cee29b4fc2d3cb936469a3a2bf"
 )
 
 REBASELINE_HINT = (
