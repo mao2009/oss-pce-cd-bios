@@ -22,6 +22,7 @@ Needs the pinned cc65 and Geargrafx core. Missing tools exit 3 (BLOCKED).
 import argparse
 import hashlib
 import json
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -56,7 +57,102 @@ CASES = [(("lo-clear", 0x00, 0x00), (0x12, 0x34, 0x56, 0x34, 0xFF), True),
          (("bb-kept", 0x80, 0xA5), (0x12, 0x34, 0x56, 0x34, 0xFF), True),
          (("ex-kept", 0x30, 0x00), (0x12, 0x34, 0x56, 0x34, 0xFF), True),
          (("uninit", 0x00, 0x00), (0x12, 0x34, 0x56, 0x34, 0xFF), False),
-         (("sp07", 0x40, 0xA5), (0xA5, 0x5A, 0x3C, 0xB4, 0x07), True)]
+         (("sp07", 0x40, 0xA5), (0xA5, 0x5A, 0x3C, 0xB4, 0x07), True),
+         (("sp05", 0x30, 0x00), (0x12, 0x34, 0x56, 0x34, 0x05), True),
+         (("sp05-uninit", 0x00, 0x00), (0x12, 0x34, 0x56, 0x34, 0x05), False)]
+
+
+class MutantConstructionError(ValueError):
+    """Mutant could not be constructed (missing/duplicate anchor, unchanged ROM, bad window)."""
+
+
+OBSERVATION_INFRA_MESSAGES = (
+    "instruction debugger/System Card capability missing",
+    "missing real core observations",
+)
+
+
+def is_observation_infrastructure_error(err):
+    """True for malformed/insufficient probe observations, not a contract violation."""
+    if isinstance(err, json.JSONDecodeError):
+        return True
+    if not isinstance(err, ValueError):
+        return False
+    msg = str(err)
+    if msg in OBSERVATION_INFRA_MESSAGES:
+        return True
+    if msg.startswith("probe observation lacks "):
+        return True
+    if "full work-RAM dump too short" in msg:
+        return True
+    return False
+
+
+def classify_mutant_outcome(err):
+    """Classify a mutant-run exception.
+
+    Returns one of:
+      - "construction_failure"
+      - "infrastructure_failure"
+      - "contract_rejected"  (actually executed mutant with a specific contract violation)
+    """
+    if isinstance(err, MutantConstructionError):
+        return "construction_failure"
+    if isinstance(err, (OSError, subprocess.SubprocessError)):
+        return "infrastructure_failure"
+    if isinstance(err, json.JSONDecodeError):
+        return "infrastructure_failure"
+    if isinstance(err, (KeyError, TypeError)):
+        # Malformed observation shape surfaced as a lookup/type error.
+        return "infrastructure_failure"
+    if isinstance(err, ValueError):
+        if type(err).__name__ == "InvalidObservation":
+            return "infrastructure_failure"
+        if is_observation_infrastructure_error(err):
+            return "infrastructure_failure"
+        msg = str(err)
+        if msg.startswith("BLOCKED"):
+            return "infrastructure_failure"
+        # A well-formed observation reached contract checking and failed a
+        # specific contract assertion: this is an actual mutant rejection.
+        return "contract_rejected"
+    return "infrastructure_failure"
+
+
+def find_unique_anchor(data, old, start, end, name):
+    """Return the unique offset of old within data[start:end], else raise construction error."""
+    pos = data.find(old, start, end)
+    if pos == -1:
+        raise MutantConstructionError(f"mutant anchor not found for {name} in [{start:#x}, {end:#x})")
+    second = data.find(old, pos + 1, end)
+    if second != -1:
+        raise MutantConstructionError(
+            f"mutant anchor is not unique for {name}: found at {pos:#x} and {second:#x} in [{start:#x}, {end:#x})")
+    return pos
+
+
+def build_mutant(data, old, new, start, end, name):
+    """Build a mutant ROM, proving the anchor is unique and the change is the only one."""
+    if old == new:
+        raise MutantConstructionError(f"mutant {name} replacement is identical to original anchor")
+    pos = find_unique_anchor(data, old, start, end, name)
+    mutant = bytearray(data)
+    mutant[pos:pos + len(old)] = new
+    changed = [i for i, (a, b) in enumerate(zip(data, mutant)) if a != b]
+    if not changed:
+        raise MutantConstructionError(f"mutant {name} did not change ROM bytes")
+    expected_range = set(range(pos, pos + len(old)))
+    if any(i not in expected_range for i in changed):
+        raise MutantConstructionError(
+            f"mutant {name} changed bytes outside intended anchor: changed {changed[:10]}, "
+            f"allowed [{pos:#x}, {pos + len(old):#x})")
+    return bytes(mutant), {
+        "name": name,
+        "anchor_offset": f"{pos:#x}",
+        "old": old.hex(),
+        "new": new.hex(),
+        "mutant_rom_sha256": hashlib.sha256(mutant).hexdigest(),
+    }
 
 
 def run(probe, rom_bytes, folder, cue, reset, entry, label, pattern, regs, seed_shadow=True):
@@ -107,34 +203,41 @@ def main():
                 failures.append({"case": name, "error": str(error)})
         evidence["positive_failures"] = failures
         code_at = body - 0xE000
-        for name, old, new in MUTANTS:
+        body_window_end = code_at + 0x60  # intended slot body window (same bound as before)
+        def run_mutant(name, old, new_bytes, case, seeded):
+            (nlabel, cr_low, cr_high), regs, _ = case
             try:
-                mutant = bytearray(data)
-                pos = data.find(old, code_at, code_at + 0x60)
-                if pos == -1:
-                    raise ValueError(f"mutant anchor not found for {name}")
-                mutant[pos:pos + len(old)] = new
-                (nlabel, cr_low, cr_high), regs, seeded = MUTANT_CASE
-                run(probe, bytes(mutant), folder, cue, reset, entry,
-                    f"mut-{name}", (cr_low, cr_high), regs, seed_shadow=seeded)
-                print(f"MUTANT NOT REJECTED: {name}", flush=True)
-                failures.append({"mutant": name, "error": "NOT REJECTED"})
-            except ValueError:
-                evidence["negative_cases"].append({"name": name, "status": "REJECTED"})
-        for name, old, new in REJECT_MUTANTS:
+                mutant, meta = build_mutant(data, old, new_bytes, code_at, body_window_end, name)
+            except MutantConstructionError as error:
+                print(f"MUTANT CONSTRUCTION FAILURE: {name}: {error}", flush=True)
+                failures.append({"mutant": name, "status": "CONSTRUCTION_FAILURE", "error": str(error)})
+                return
             try:
-                mutant = bytearray(data)
-                pos = data.find(old, code_at, code_at + 0x60)
-                if pos == -1:
-                    raise ValueError(f"mutant anchor not found for {name}")
-                mutant[pos:pos + len(old)] = new
-                (nlabel, cr_low, cr_high), regs, seeded = REJECT_MUTANT_CASE
-                run(probe, bytes(mutant), folder, cue, reset, entry,
+                run(probe, mutant, folder, cue, reset, entry,
                     f"mut-{name}", (cr_low, cr_high), regs, seed_shadow=seeded)
-                print(f"MUTANT NOT REJECTED: {name}", flush=True)
-                failures.append({"mutant": name, "error": "NOT REJECTED"})
-            except ValueError:
-                evidence["negative_cases"].append({"name": name, "status": "REJECTED"})
+            except Exception as error:  # noqa: BLE001 - classify; do not miscount infra as REJECTED
+                outcome = classify_mutant_outcome(error)
+                if outcome == "contract_rejected":
+                    evidence["negative_cases"].append({
+                        "name": name,
+                        "status": "MUTANT_REJECTED",
+                        "reason": str(error),
+                        **meta,
+                    })
+                    return
+                kind = "CONSTRUCTION_FAILURE" if outcome == "construction_failure" else "INFRASTRUCTURE_FAILURE"
+                print(f"MUTANT {kind}: {name}: {error}", flush=True)
+                failures.append({"mutant": name, "status": kind, "error": str(error), **meta})
+                return
+            print(f"MUTANT NOT REJECTED: {name}", flush=True)
+            failures.append({"mutant": name, "status": "NOT_REJECTED", "error": "NOT REJECTED", **meta})
+
+        for name, old, new_bytes in MUTANTS:
+            (nlabel, cr_low, cr_high), regs, seeded = MUTANT_CASE
+            run_mutant(name, old, new_bytes, ((nlabel, cr_low, cr_high), regs, seeded), seeded)
+        for name, old, new_bytes in REJECT_MUTANTS:
+            (nlabel, cr_low, cr_high), regs, seeded = REJECT_MUTANT_CASE
+            run_mutant(name, old, new_bytes, ((nlabel, cr_low, cr_high), regs, seeded), seeded)
         if failures:
             print(json.dumps({"status": "RED", "failures": failures}, indent=2), flush=True)
             return 1

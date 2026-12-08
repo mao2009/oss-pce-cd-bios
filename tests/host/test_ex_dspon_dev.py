@@ -19,8 +19,10 @@ R37-E2: boundary/contract tests (normal/reject, SP boundary, bit/CR-high
 preservation, register/stack/MPR/IRQ/AR/RAM side effects where host-side
 testable, mutation/negative) plus EX_BGON regression guard.
 """
+import hashlib
 import json
 import re
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -32,6 +34,7 @@ SPEC = ROOT / "spec" / "dev_implementations.json"
 
 sys.path.insert(0, str(ROOT / "tests" / "integration"))
 import geargrafx_dev_cr as dev_cr  # noqa: E402
+import geargrafx_dev_dspon as dev_dspon  # noqa: E402
 
 SET_MASK = 0xC0   # BB+SB
 CLEAR_MASK = 0x00
@@ -493,3 +496,88 @@ class CrHighAndBitPreservationTests(unittest.TestCase):
         result = dev_cr.check("bb-sb-from-zero", rows, self.HALT, self.A, self.X, self.Y,
                               self.P, sp, cr_lo, cr_hi, SET_MASK, CLEAR_MASK, seed_shadow=True)
         self.assertEqual(result["cr"], "00C0")
+
+
+class MutantConstructionClassificationTests(unittest.TestCase):
+    """R41-E01: construction/infrastructure failures must not be counted as REJECTED."""
+
+    def test_missing_anchor_is_construction_failure(self):
+        with self.assertRaises(dev_dspon.MutantConstructionError):
+            dev_dspon.build_mutant(b"ABCDEFGH", b"ZZ", b"YY", 0, 8, "missing")
+        self.assertEqual(
+            dev_dspon.classify_mutant_outcome(dev_dspon.MutantConstructionError("x")),
+            "construction_failure")
+
+    def test_duplicate_anchor_is_construction_failure(self):
+        # "AB" appears twice in the window.
+        with self.assertRaises(dev_dspon.MutantConstructionError):
+            dev_dspon.build_mutant(b"AB--AB--", b"AB", b"CD", 0, 8, "dup")
+
+    def test_unchanged_rom_is_construction_failure(self):
+        # old == new is rejected explicitly.
+        with self.assertRaises(dev_dspon.MutantConstructionError):
+            dev_dspon.build_mutant(b"ABCDEF", b"AB", b"AB", 0, 6, "same")
+
+    def test_build_mutant_records_sha_and_only_intended_change(self):
+        data = b"\x00\x01\x09\xC0\x02\x03"
+        mutant, meta = dev_dspon.build_mutant(data, b"\x09\xC0", b"\x09\x00", 0, len(data), "bb_sb_not_set")
+        self.assertNotEqual(mutant, data)
+        changed = [i for i, (a, b) in enumerate(zip(data, mutant)) if a != b]
+        self.assertEqual(changed, [3])
+        self.assertEqual(meta["name"], "bb_sb_not_set")
+        self.assertEqual(meta["anchor_offset"], hex(2))
+        self.assertEqual(meta["old"], "09c0")
+        self.assertEqual(meta["new"], "0900")
+        self.assertEqual(meta["mutant_rom_sha256"], hashlib.sha256(mutant).hexdigest())
+
+    def test_unique_anchor_outside_window_is_construction_failure(self):
+        data = b"\x00\x09\xC0\x00"
+        # anchor exists but outside the intended window
+        with self.assertRaises(dev_dspon.MutantConstructionError):
+            dev_dspon.build_mutant(data, b"\x09\xC0", b"\x09\x00", 0, 1, "outside")
+
+    def test_probe_startup_failure_is_infrastructure_failure(self):
+        self.assertEqual(dev_dspon.classify_mutant_outcome(OSError("exec failed")),
+                         "infrastructure_failure")
+        self.assertEqual(dev_dspon.classify_mutant_outcome(subprocess.CalledProcessError(1, ["probe"])),
+                         "infrastructure_failure")
+        self.assertEqual(dev_dspon.classify_mutant_outcome(subprocess.TimeoutExpired(["probe"], 30)),
+                         "infrastructure_failure")
+
+    def test_malformed_observation_is_infrastructure_failure(self):
+        # JSON decode / malformed shape
+        try:
+            json.loads("{")
+        except json.JSONDecodeError as e:
+            self.assertEqual(dev_dspon.classify_mutant_outcome(e), "infrastructure_failure")
+        self.assertEqual(dev_dspon.classify_mutant_outcome(KeyError("pc")), "infrastructure_failure")
+        self.assertEqual(dev_dspon.classify_mutant_outcome(TypeError("bad")), "infrastructure_failure")
+        # probe/observation shape errors
+        self.assertEqual(dev_dspon.classify_mutant_outcome(ValueError("missing real core observations")),
+                         "infrastructure_failure")
+        self.assertEqual(dev_dspon.classify_mutant_outcome(
+            ValueError("instruction debugger/System Card capability missing")),
+                         "infrastructure_failure")
+        self.assertEqual(dev_dspon.classify_mutant_outcome(
+            ValueError("probe observation lacks vdc_cr/vdc_ar (probe too old?)")),
+                         "infrastructure_failure")
+        self.assertEqual(dev_dspon.classify_mutant_outcome(
+            ValueError("full work-RAM dump too short (12 bytes)")),
+                         "infrastructure_failure")
+
+    def test_contract_violation_is_rejected_not_infrastructure(self):
+        # Actual contract mismatch from a well-formed observation.
+        self.assertEqual(dev_dspon.classify_mutant_outcome(
+            ValueError("dspon-ex-kept: VDC CR $0030, want $00F0 (independent hardware oracle)")),
+                         "contract_rejected")
+        self.assertEqual(dev_dspon.classify_mutant_outcome(
+            ValueError("x: guest did not reach its halt loop (pc $F123, want $F000)")),
+                         "contract_rejected")
+        self.assertEqual(dev_dspon.classify_mutant_outcome(
+            ValueError("x: stack not balanced (SP after $FE, halt $FF, want $FF)")),
+                         "contract_rejected")
+
+    def test_blocked_value_error_is_infrastructure_failure(self):
+        self.assertEqual(dev_dspon.classify_mutant_outcome(
+            ValueError("BLOCKED: guest code does not fit before the vectors")),
+                         "infrastructure_failure")
