@@ -255,7 +255,7 @@ def build_slot02_return_bios(original_path: Path, output: Path, sel: int, mode: 
         raise ValueError("experiment ROM already exists (no overwrite)")
     exp_rom.write_bytes(patched)
     data = exp_rom.read_bytes()
-    if len(data) != IMAGE_BYTES or data[BANK_BYTES:] != b"\xff" * (IMAGE_BYTES - BANK_BYTES):
+    if len(data) != IMAGE_BYTES or data[BANK_BYTES:] != base[BANK_BYTES:]:
         raise ValueError("experiment image changed outside bank 0")
     vector_words = [int.from_bytes(data[off_:off_ + 2], "little") for off_ in range(0x1FF6, 0x2000, 2)]
     base_words = [int.from_bytes(base[off_:off_ + 2], "little") for off_ in range(0x1FF6, 0x2000, 2)]
