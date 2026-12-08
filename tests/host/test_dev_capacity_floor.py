@@ -14,7 +14,9 @@ existing tools/integration map machinery, cross-checked against ROM bytes):
                 (src/bank0.cfg; a moved fixed area must update this test);
   dynamic rule  OVERRIDES starts immediately after FALLBACK (no hidden
                 alignment gap) and ends strictly below $E800;
-  total size    image is exactly 256 KiB, banks 1..31 are padding;
+  total size    image is exactly 256 KiB; banks not declared by the active
+                normal-dev multibank map are padding (declared extra banks may
+                contain mapped slot bodies);
   consumer      the probe builder accepts the real ROM and refuses intruders.
 
 Blind spot this closes: build() + verify_dev_rom() accept an $E800-intruding
@@ -24,6 +26,7 @@ synthetic fixtures below prove the floor trips on growth the old gates accept;
 they are generated in a temporary directory and never merged as production code.
 """
 import importlib.util
+import json
 import re
 import shutil
 import sys
@@ -79,7 +82,21 @@ def _module_overrides_size(map_text, object_name):
     return size
 
 
-def check_capacity_floor(rom, segments):
+def declared_extra_banks(root=ROOT):
+    """Extra banks declared by the active normal-dev multibank map (may be non-padding)."""
+    map_path = root / "spec" / "multibank_map_dev.json"
+    if not map_path.exists():
+        return frozenset()
+    data = json.loads(map_path.read_text())
+    banks = set()
+    for spec in (data.get("slots") or {}).values():
+        bank = spec.get("bank")
+        if isinstance(bank, int) and bank != 0:
+            banks.add(bank)
+    return frozenset(banks)
+
+
+def check_capacity_floor(rom, segments, populated_extra_banks=()):
     """Raise ValueError when the linked bank0 layout violates the capacity floor."""
     for name in ("APITABLE", "FALLBACK", "OVERRIDES", "BOOT", "VECTORS"):
         if name not in segments:
@@ -106,8 +123,14 @@ def check_capacity_floor(rom, segments):
             raise ValueError(f"{first} ${ends[first]:04X} overlaps {second} ${starts[second]:04X}")
     if len(rom) != IMAGE_BYTES:
         raise ValueError(f"DEV ROM must contain exactly 32 8 KiB banks, got {len(rom)} bytes")
-    if rom[BANK_BYTES:] != b"\xff" * (IMAGE_BYTES - BANK_BYTES):
-        raise ValueError("DEV ROM banks 1..31 must be padding")
+    populated = {int(bank) for bank in populated_extra_banks}
+    for bank in range(1, IMAGE_BYTES // BANK_BYTES):
+        if bank in populated:
+            continue
+        start = bank * BANK_BYTES
+        bank_end = start + BANK_BYTES
+        if rom[start:bank_end] != b"\xff" * BANK_BYTES:
+            raise ValueError(f"DEV ROM bank {bank} must be padding")
     if rom[OVERLAY_FILE_START:0x1000] != b"\xff" * (0x1000 - OVERLAY_FILE_START):
         raise ValueError(f"linked bytes in the ${FLOOR:04X}-$EFFF probe overlay window")
     return ends["OVERRIDES"]
@@ -123,6 +146,7 @@ class DevCapacityFloorTests(unittest.TestCase):
         cls.rom = build(out, root=ROOT).read_bytes()
         cls.map_text = (out / "dev.map").read_text()
         cls.segments = parse_dev_map_segments(cls.map_text)
+        cls.populated_extra_banks = declared_extra_banks(ROOT)
 
     @classmethod
     def tearDownClass(cls):
@@ -130,10 +154,16 @@ class DevCapacityFloorTests(unittest.TestCase):
 
     def test_total_rom_size_and_padding(self):
         self.assertEqual(len(self.rom), IMAGE_BYTES)
-        self.assertEqual(self.rom[BANK_BYTES:], b"\xff" * (IMAGE_BYTES - BANK_BYTES))
+        for bank in range(1, IMAGE_BYTES // BANK_BYTES):
+            start = bank * BANK_BYTES
+            bank_end = start + BANK_BYTES
+            if bank in self.populated_extra_banks:
+                continue
+            self.assertEqual(self.rom[start:bank_end], b"\xff" * BANK_BYTES,
+                             f"undeclared bank {bank} must be padding")
 
     def test_fixed_areas_and_overrides_floor_from_dev_map(self):
-        end = check_capacity_floor(self.rom, self.segments)
+        end = check_capacity_floor(self.rom, self.segments, self.populated_extra_banks)
         self.assertLess(end, FLOOR)
         verify_dev_rom(self.rom, root=ROOT)
 
@@ -291,7 +321,7 @@ class DevCapacityFloorTests(unittest.TestCase):
             body_size = shortfall + reclaimed + 1
         self.assertGreaterEqual(segments["OVERRIDES"]["end"], FLOOR)
         with self.assertRaisesRegex(ValueError, "probe overlay"):
-            check_capacity_floor(rom, segments)
+            check_capacity_floor(rom, segments, declared_extra_banks(root))
         with self.assertRaisesRegex(ValueError, "probe overlay"):
             build_probe_images(rom, self.folder / "growth-probe", root=root)
 
@@ -340,7 +370,7 @@ class DevCapacityFloorTests(unittest.TestCase):
         segments = parse_dev_map_segments((out / "dev.map").read_text())
         self.assertNotEqual(segments["OVERRIDES"]["start"], segments["FALLBACK"]["end"] + 1)
         with self.assertRaisesRegex(ValueError, "probe overlay|immediately after"):
-            check_capacity_floor(rom, segments)
+            check_capacity_floor(rom, segments, declared_extra_banks(root))
         with self.assertRaisesRegex(ValueError, "probe overlay"):
             build_probe_images(rom, self.folder / "align-probe", root=root)
 

@@ -208,7 +208,7 @@ class BuildIrqon2cHostTests(unittest.TestCase):
 # (slot_44.o 0x80->0x7D, OVERRIDES 0x5C2->0x5BF end $E7E7, headroom 0x18 below $E800);
 # all seven stub-default builders still converge to the same image; cross-checked
 # vs test-reported actuals.
-            pinned = "1c3f097f0b808ea7c9433a32acf458aeb861418df12a02456d7987e00ae5033e"
+            pinned = "cbe0050b695a3f800a00944614ceed464cebbab309329ee9a4f00388662f0f92"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from pinned baseline")
 
