@@ -124,27 +124,24 @@ def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, d
     area match the DEV ROM byte for byte. Returns objects in link order (generated
     table first, then overrides). Does not link or verify; the caller does that.
 
-    Multibank-aware: when the normal-dev multibank map declares mapped slots,
-    those slots are excluded from direct override assembly and their bank0
-    dispatchers are assembled instead (matching the normal dev-multibank build).
+    Multibank-aware: mapped slots declared in the formal normal-dev multibank map
+    are excluded from direct override assembly and their bank0 dispatchers are
+    assembled instead (matching the normal dev-multibank build). The map is loaded
+    via the strict normal-dev loader (fail-closed; no silent fallback).
     """
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     ca65 = executable('ca65')
     chosen = overrides(root)
-    # Respect normal-dev multibank map: mapped slots use dispatchers in bank0.
+    # Strict normal-dev map load (R38-B01): no independent parse, no fallback.
+    _map_path, map_dict = _load_dev_multibank_map(root, profile="dev-multibank", required=True)
+    raw_slots = (map_dict or {}).get("slots", {})
     map_slots: dict[int, dict] = {}
-    map_path = root / "spec" / "multibank_map_dev.json"
-    if map_path.is_file():
-        try:
-            m = json.loads(map_path.read_text(encoding="utf-8"))
-            if isinstance(m, dict) and m.get("profile") == "dev-multibank":
-                raw_slots = m.get("slots", {})
-                if isinstance(raw_slots, dict):
-                    for k, v in raw_slots.items():
-                        map_slots[int(k, 16)] = v
-        except Exception:
-            map_slots = {}
+    for k, v in (raw_slots.items() if isinstance(raw_slots, dict) else []):
+        slot_num = int(k, 16)
+        if slot_num not in chosen:
+            raise ValueError(f"normal DEV multibank map references non-override slot ${k}")
+        map_slots[slot_num] = v
     overridden_set = set(chosen) | set(map_slots)
     generated = output / 'api_table.s'
     generated.write_text(render_table(load_slots(), overridden_set), encoding='utf-8')
@@ -682,35 +679,6 @@ def build(output: Path, mode="debug", root: Path = ROOT, deadline=None) -> Path:
                    rom_name="dev-only-not-compatible-syscard3.pce",
                    root=root,
                    map_path=map_path)
-    generated = output / 'api_table.s'
-    generated.write_text(render_table(slots, set(overridden)), encoding='utf-8')
-    objects, includes = [], set()
-    for src in [generated, root / 'src' / 'boot.s', *[overridden[i] for i in sorted(overridden)]]:
-        obj = output / (src.stem + '.o')
-        # -g never changes ROM bytes; overrides always get it because verification reads ld65 debug info.
-        debug = mode == 'debug' or src in overridden.values()
-        dep = obj.with_suffix('.d')  # ca65 lists every .include/.incbin it actually read
-        _bounded_run([ca65, str(src), '-o', str(obj), '--create-dep', str(dep), *(['-g'] if debug else [])], deadline=deadline, check=True)
-        if src != generated:
-            includes |= {Path(d).resolve() for d in dep.read_text(encoding='utf-8').splitlines()[0].partition(':')[2].split()[1:]}
-        objects.append(obj)
-    first_bank = output / 'bank0.bin'
-    _bounded_run([ld65, '-C', str(root / 'src' / 'bank0.cfg'), '-o', str(first_bank), '-m', str(output / 'dev.map'), '-Ln', str(output / 'dev.lbl'), '--dbgfile', str(output / 'dev.dbg'), *map(str, objects)], deadline=deadline, check=True)
-    bank = first_bank.read_bytes()
-    dbg = parse_dbg((output / 'dev.dbg').read_text(encoding='utf-8'))
-    verify_bank(bank, set(overridden), dbg, deadline=deadline)
-    target = output / 'dev-only-not-compatible-syscard3.pce'
-    target.write_bytes(bank + b'\xFF' * (IMAGE_BYTES - BANK_BYTES))
-    verify_image(target.read_bytes(), set(overridden), dbg, deadline=deadline)
-    manifest = {**source_provenance(root, overridden, frozenset(includes), deadline=deadline), "status": "development-diagnostic-not-compatible-bios", "mode": mode,
-                "rom_bytes": IMAGE_BYTES, "rom_sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
-                "cc65_revision": DEPENDENCIES["cc65"]["revision"],
-                "overridden_slots": sorted(overridden), "unimplemented_slots": sorted(set(range(81)) - set(overridden)),
-                "abi": "UNVERIFIED", "override_checks": "structural-only; behaviour and ABI not verified",
-                "release_eligible": False}
-    (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    print(f'DEV ONLY: ROM generated at {target}; not boot/retail verified')
-    return target
 
 
 def main() -> int:
