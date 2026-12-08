@@ -1,13 +1,19 @@
 """Real Geargrafx run of the multibank $3F dispatcher (Issue #1021, PR #1023).
 
-Exercises the experimental ROM through the DEV API entry $E0BD (Bank0
+Exercises a multibank ROM through the DEV API entry $E0BD (Bank0
 dispatcher -> MPR6 switch -> Bank1 body -> restore -> caller). Expectations
 are this project's own slot-$3F contract (src/overrides/slot_3F.s), NOT the
 reference System Card ABI, which stays UNVERIFIED.
 
-Trust boundary (R3-1): the harness builds the trusted experimental ROM
-in-harness from project sources. A supplied --rom is executed only after it
-passes structural pre-checks AND byte-identity with the trusted build.
+Profiles (clearly distinct):
+  - normal-dev (formal, shipping map): spec/multibank_map_dev.json,
+    profile dev-multibank, ROM dev-only-not-compatible-syscard3.pce.
+  - experimental: spec/multibank_map.json, profile multibank-experimental,
+    ROM dev-multibank-experimental-not-compatible.pce.
+
+Trust boundary (R3-1): the harness builds the trusted ROM in-harness from
+project sources for the selected profile. A supplied --rom is executed only
+after it passes structural pre-checks AND byte-identity with the trusted build.
 RED/fault variants are generated inside the harness from trusted bytes;
 no --force/--skip-verify bypass exists.
 
@@ -20,7 +26,7 @@ Witness mode (R3-2): instrumented trusted copy proves same-run Bank1 entry
 guest stores ($2200/01) in the same run; the restore path is covered by the
 trusted build verification plus the MPR/X-entry fault injections.
 
-Run: python3 tests/integration/geargrafx_multibank_3f.py --all
+Run: python3 tests/integration/geargrafx_multibank_3f.py --all --profile normal-dev
 Needs the pinned cc65 and Geargrafx core (make setup). Missing tools exit 3.
 """
 import argparse
@@ -52,6 +58,31 @@ MPR_SENTINELS = {2: 0xF2, 3: 0xF3, 4: 0xF4, 5: 0xF5, 6: 0xF8}
 HISTORICAL_RED = {"base": "d8fee1f3",
                   "rom_sha256": "6228b3deaeb24fde7b800a74957e6b4379bc81e0d582a549834afcb92a1189ce",
                   "observed": {"a": 0xF8, "x": 0x00, "y": 0xF8}}
+
+PROFILE_CONFIGS = {
+    "experimental": {
+        "profile_id": "multibank-experimental",
+        "rom_name": "dev-multibank-experimental-not-compatible.pce",
+        "map_path": ROOT / "spec" / "multibank_map.json",
+    },
+    "normal-dev": {
+        "profile_id": "dev-multibank",
+        "rom_name": "dev-only-not-compatible-syscard3.pce",
+        "map_path": ROOT / "spec" / "multibank_map_dev.json",
+    },
+}
+
+
+def profile_build_kwargs(profile: str) -> dict:
+    if profile not in PROFILE_CONFIGS:
+        raise ValueError(f"unknown profile {profile!r}")
+    cfg = PROFILE_CONFIGS[profile]
+    return {
+        "profile_id": cfg["profile_id"],
+        "rom_name": cfg["rom_name"],
+        "root": ROOT,
+        "map_path": cfg["map_path"],
+    }
 
 
 def guest(reset, entry, a, x, y=Y_PRESET, sp=0xFF):
@@ -433,7 +464,9 @@ def link_execution_evidence(manifest: dict, git: dict, trusted_sha256: str,
 
 
 def collect_run_provenance(manifest: dict, trusted_sha256: str, supplied_sha256: str,
-                           probe_sha256, mode: str, argv, runner_sha256=None) -> dict:
+                           probe_sha256, mode: str, argv, runner_sha256=None,
+                           expected_profile=None, manifest_root=None,
+                           manifest_map_path=None) -> dict:
     """Unified run provenance with evidence-to-commit linkage (fail-closed).
 
     Bundles git commit/tree/clean, the trusted manifest linkage, ROM /
@@ -447,6 +480,10 @@ def collect_run_provenance(manifest: dict, trusted_sha256: str, supplied_sha256:
     both equal the run mode (T2). Raises ValueError on any forged, missing
     or mismatched field (explicit branches only, so `python -O` cannot
     disable the gate). Callers store the returned dict as evidence["provenance"].
+
+    expected_profile/manifest_root/manifest_map_path default to the experimental
+    multibank profile for backward compatibility; pass explicit values for
+    normal-dev (dev-multibank, shipping map) verification.
     """
     if not isinstance(manifest, dict):
         raise ValueError('provenance manifest is not an object')
@@ -482,8 +519,11 @@ def collect_run_provenance(manifest: dict, trusted_sha256: str, supplied_sha256:
             PROFILE_ID as _MB_PROFILE_ID)
     except Exception as e:
         raise ValueError(f'cannot load multibank provenance verifier: {e}')
-    verify_multibank_manifest(manifest, expected_profile=_MB_PROFILE_ID,
-                              root=_MB_ROOT, map_path=_MB_MAP_FILE)
+    _profile = expected_profile if expected_profile is not None else _MB_PROFILE_ID
+    _root = manifest_root if manifest_root is not None else _MB_ROOT
+    _map = manifest_map_path if manifest_map_path is not None else _MB_MAP_FILE
+    verify_multibank_manifest(manifest, expected_profile=_profile,
+                              root=_root, map_path=_map)
     # Generalized evidence-to-commit/tree linkage (T2 cross-checked inside).
     manifest_link = link_execution_evidence(
         manifest, git, trusted_sha256, supplied_sha256, probe_sha256, mode)
@@ -540,6 +580,10 @@ def main():
     parser.add_argument("--rom", type=Path, default=None,
                         help="optional supplied ROM; verified against trusted build")
     parser.add_argument("--mode", default="debug", choices=("debug", "release"))
+    parser.add_argument("--profile", default="experimental",
+                        choices=("experimental", "normal-dev"),
+                        help="multibank profile: experimental (default, PoC map) or "
+                             "normal-dev (formal dev-multibank shipping map)")
     parser.add_argument("--witness", action="store_true")
     parser.add_argument("--red", action="store_true")
     parser.add_argument("--faults", action="store_true")
@@ -550,15 +594,20 @@ def main():
         args.witness = args.red = args.faults = True
     import datetime as _dt
     from build_multibank_experimental import run_profile
+    cfg = PROFILE_CONFIGS[args.profile]
+    build_kwargs = profile_build_kwargs(args.profile)
     evidence = {"argv": sys.argv, "git": git_state(),
                 "run_utc": _dt.datetime.now(_dt.timezone.utc).isoformat(),
                 "tools": tool_revisions(),
-                "mode": args.mode, "cases": [], "witness": [], "red": [],
+                "mode": args.mode, "profile": args.profile,
+                "profile_id": cfg["profile_id"],
+                "map_path": str(cfg["map_path"].relative_to(ROOT)),
+                "cases": [], "witness": [], "red": [],
                 "faults": [], "failures": []}
     try:
         with tempfile.TemporaryDirectory(prefix="pce-mb3f-") as tmp:
             build_dir = Path(tmp) / "trusted"
-            trusted_rom = run_profile(build_dir, args.mode)
+            trusted_rom = run_profile(build_dir, args.mode, **build_kwargs)
             trusted = trusted_rom.read_bytes()
             evidence["trusted_sha256"] = hashlib.sha256(trusted).hexdigest()
             evidence["historical_red"] = HISTORICAL_RED
@@ -592,7 +641,10 @@ def main():
             evidence["provenance"] = collect_run_provenance(
                 trusted_manifest, evidence["trusted_sha256"],
                 evidence["supplied_sha256"], evidence.get("probe_sha256"),
-                args.mode, sys.argv, evidence.get("runner_sha256"))
+                args.mode, sys.argv, evidence.get("runner_sha256"),
+                expected_profile=cfg["profile_id"],
+                manifest_root=ROOT,
+                manifest_map_path=cfg["map_path"])
             # Per-bank evidence (after the probe gate, before any core run):
             # supplied banks must equal trusted banks and both must match
             # the manifest bank SHAs.
@@ -616,7 +668,8 @@ def main():
             if args.witness:
                 wdir = Path(tmp) / "witness"
                 wrom = run_profile(wdir, args.mode,
-                                   variant_sources=witness_variants())
+                                   variant_sources=witness_variants(),
+                                   **build_kwargs)
                 wbytes = wrom.read_bytes()
                 evidence["witness_build_sha256"] = hashlib.sha256(wbytes).hexdigest()
                 for a, x in ((0x12, 0x34), (0xFF, 0xFF)):
