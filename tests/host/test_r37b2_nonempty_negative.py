@@ -403,7 +403,7 @@ class TestR37B2NonEmptyNegative(unittest.TestCase):
                 build_rom.verify_dev_rom_structure(bytes(data), dbg, bad_root, extra_bank_dbgs={1: bank1_dbg})
 
     def test_rom_and_manifest_tampered_together_rejected_by_identity(self):
-        # Catches at: IDENTITY (independent rebuild byte compare). 
+        # Catches at: IDENTITY (independent rebuild byte compare).
         # Even if manifest rom_sha256 is updated to match the tampered ROM, the ROM must
         # still match the trusted rebuild. A manifest never makes bytes trusted.
         with tempfile.TemporaryDirectory() as tmp:

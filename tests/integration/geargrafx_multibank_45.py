@@ -162,13 +162,30 @@ def check(label, rows, halt, angle, y=Y_PRESET, sp=0xFF, x_sentinel=0x5A):
     want = {"a": exp_a, "x": exp_x, "p": expected_p(angle), "y": y, "sp": sp, "s20fe": 0xA5}
     if {k: observed[k] for k in want} != want:
         raise Mismatch(f"{label}: observed {observed} want {want} (angle={angle:#04x} sin={oracle_sin(angle)})")
-    # cold/warm feasibility: warm row must also be at halt (probe already asserts phase sequence).
-    warm_rows = [r for r in rows if r["phase"] == "warm"]
+    # cold/warm feasibility: both phases must be present and match the same contract.
+    cold_rows = [r for r in rows if r.get("phase") == "cold"]
+    if len(cold_rows) != 1:
+        raise ValueError(f"{label}: expected 1 cold row, got {len(cold_rows)} phases={[r.get('phase') for r in rows]}")
+    warm_rows = [r for r in rows if r.get("phase") == "warm"]
     if len(warm_rows) != 1:
-        raise ValueError(f"{label}: expected 1 warm row, got {len(warm_rows)}")
+        raise ValueError(f"{label}: expected 1 warm row, got {len(warm_rows)} phases={[r.get('phase') for r in rows]}")
     warm = warm_rows[0]
-    if warm["pc"] != halt:
-        raise ValueError(f"{label}: warm not at halt (pc ${warm['pc']:04X} want ${halt:04X})")
+    if warm.get("pc") != halt:
+        raise ValueError(f"{label}: warm not at halt (pc ${warm.get('pc', -1):04X} want ${halt:04X})")
+    if warm.get("sp") != sp:
+        raise ValueError(f"{label}: warm SP ${warm.get('sp', -1):02X} want ${sp:02X}")
+    wmpr = warm.get("mpr")
+    for i, want_m in MPR_SENTINELS.items():
+        if wmpr is None or wmpr[i] != want_m:
+            raise ValueError(f"{label}: warm MPR{i} ${(wmpr[i] if wmpr else -1):02X} want ${want_m:02X}")
+    if wmpr[1] != 0xF8 or wmpr[7] != 0:
+        raise ValueError(f"{label}: warm MPR1/7 changed {wmpr}")
+    ws = bytes.fromhex(warm["work_ram_0200_hex"])
+    warm_observed = {"a": ws[0], "x": ws[1], "p": ws[2] & 0xCF, "y": ws[3],
+                     "sp": ws[5], "s20fe": ws[7],
+                     "pc": warm["pc"], "mpr": list(warm["mpr"])}
+    if {k: warm_observed[k] for k in want} != want:
+        raise Mismatch(f"{label}: warm observed {warm_observed} want {want} (angle={angle:#04x} sin={oracle_sin(angle)})")
     return observed
 
 
@@ -252,9 +269,34 @@ def check_continuous(label, rows, halt, a1, a2, y=Y_PRESET, sp=0xFF):
         raise ValueError(f"{label}: SP store ${s[5]:02X} want ${sp:02X}")
     if s[7] != 0xA5:
         raise ValueError(f"{label}: sentinel $20FE changed to ${s[7]:02X}")
-    warm_rows = [r for r in rows if r["phase"] == "warm"]
-    if len(warm_rows) != 1 or warm_rows[0]["pc"] != halt:
-        raise ValueError(f"{label}: warm not at halt")
+    cold_rows = [r for r in rows if r.get("phase") == "cold"]
+    if len(cold_rows) != 1:
+        raise ValueError(f"{label}: expected 1 cold row, got {len(cold_rows)} phases={[r.get('phase') for r in rows]}")
+    warm_rows = [r for r in rows if r.get("phase") == "warm"]
+    if len(warm_rows) != 1:
+        raise ValueError(f"{label}: expected 1 warm row, got {len(warm_rows)} phases={[r.get('phase') for r in rows]}")
+    warm = warm_rows[0]
+    if warm.get("pc") != halt:
+        raise ValueError(f"{label}: warm not at halt (pc ${warm.get('pc', -1):04X} want ${halt:04X})")
+    if warm.get("sp") != sp:
+        raise ValueError(f"{label}: warm SP ${warm.get('sp', -1):02X} want ${sp:02X}")
+    wmpr = warm.get("mpr")
+    for i, want_m in MPR_SENTINELS.items():
+        if wmpr is None or wmpr[i] != want_m:
+            raise ValueError(f"{label}: warm MPR{i} ${(wmpr[i] if wmpr else -1):02X} want ${want_m:02X}")
+    if wmpr[1] != 0xF8 or wmpr[7] != 0:
+        raise ValueError(f"{label}: warm MPR1/7 changed {wmpr}")
+    ws = bytes.fromhex(warm["work_ram_0200_hex"])
+    wobs1 = {"a": ws[0], "x": ws[1], "p": ws[2] & 0xCF, "y": ws[3]}
+    wobs2 = {"a": ws[0x10], "x": ws[0x11], "p": ws[0x12] & 0xCF, "y": ws[0x13]}
+    if wobs1 != want1:
+        raise Mismatch(f"{label} warm call1: observed {wobs1} want {want1} (a1={a1:#04x})")
+    if wobs2 != want2:
+        raise Mismatch(f"{label} warm call2: observed {wobs2} want {want2} (a2={a2:#04x})")
+    if ws[5] != sp:
+        raise ValueError(f"{label}: warm SP store ${ws[5]:02X} want ${sp:02X}")
+    if ws[7] != 0xA5:
+        raise ValueError(f"{label}: warm sentinel $20FE changed to ${ws[7]:02X}")
     return {"call1": obs1, "call2": obs2, "mpr": list(mpr), "sp": cold["sp"]}
 
 
