@@ -144,6 +144,13 @@ guards all future default builds.
   defines=()) with pinned cc65 71746c8. Loader builder preserves extra-bank
   content.
 - observed value (R37-D1): 7f07b0fea9e8cd9136469aee152650a6c0f79d4d42d1123c4adda954bf91e793.
+
+- re-based for R39 formal normal-dev multibank migration extension (slot $45
+  MA_SIN moved to bank3 alongside $3F in bank1; frees bank0 headroom for
+  subsequent normal-dev API integration). Procedure: `python3 tools/build_rom.py
+  --mode debug` then build_ipl_loader_bios(original, out, sel=0x0109,
+  mode='debug', variant='main', defines=()) with pinned cc65 71746c8.
+- observed value (R39 $3F+$45): 9284fbd31f8dde72c144ede0baf8585bb631275e67bd40fb77352ccc289bb9e7.
 """
 import hashlib
 import sys
@@ -163,7 +170,7 @@ MODE = "debug"
 VARIANT = "main"
 
 EXPECTED_DEFAULT_SHA256 = (
-    "7f07b0fea9e8cd9136469aee152650a6c0f79d4d42d1123c4adda954bf91e793"
+    "9284fbd31f8dde72c144ede0baf8585bb631275e67bd40fb77352ccc289bb9e7"
 )
 
 REBASELINE_HINT = (
