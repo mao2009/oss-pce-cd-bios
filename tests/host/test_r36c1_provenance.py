@@ -110,14 +110,22 @@ def _clean_for_positive(manifest: dict) -> dict:
 
 
 class R36C1ProvenanceBindingTests(unittest.TestCase):
-    def test_map_required_keys_do_not_include_unused_legacy_3f_for_dev_map(self):
+    def test_map_required_keys_derived_from_actual_dev_map(self):
         dev_map = json.loads((ROOT / "spec" / "multibank_map_dev.json").read_text(encoding="utf-8"))
         keys = set(map_required_multibank_input_keys(dev_map, map_key="spec/multibank_map_dev.json", profile="dev-multibank"))
         self.assertIn("spec/multibank_map_dev.json", keys)
         self.assertNotIn("spec/multibank_map.json", keys)
-        self.assertNotIn("src/bank1/slot_3F_bank1.s", keys)
-        self.assertNotIn("src/trampoline/multibank_dispatcher.s", keys)
-        self.assertNotIn("src/bank1.cfg", keys)
+        # Keys are derived from the actual dev map content (not hardcoded legacy).
+        if "3F" in (dev_map.get("slots") or {}):
+            self.assertIn("src/bank1/slot_3F_bank1.s", keys)
+            self.assertIn("src/trampoline/multibank_dispatcher.s", keys)
+            self.assertIn("src/bank1.cfg", keys)
+        if "34" not in (dev_map.get("slots") or {}):
+            self.assertNotIn("src/bank2/slot_34_bank2.s", keys)
+            self.assertNotIn("src/trampoline/multibank_dispatcher_34.s", keys)
+        if "45" not in (dev_map.get("slots") or {}):
+            self.assertNotIn("src/bank3/slot_45_bank3.s", keys)
+            self.assertNotIn("src/trampoline/multibank_dispatcher_45.s", keys)
 
     def test_map_required_keys_include_experimental_map_inputs(self):
         exp_map = json.loads((ROOT / "spec" / "multibank_map.json").read_text(encoding="utf-8"))

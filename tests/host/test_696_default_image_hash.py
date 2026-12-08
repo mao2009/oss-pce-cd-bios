@@ -135,6 +135,15 @@ full-image hash because the DEV API table and the loader both evolved since
 (e.g. Issue #744); only the format-split commit itself kept the default build
 byte-identical, as recorded in the PR. This test pins the current baseline and
 guards all future default builds.
+
+- re-based for R37-D1 formal normal-dev multibank migration (shipping
+  spec/multibank_map_dev.json places real DEV slot $3F / MA_MUL8U in bank1 with
+  bank0 dispatcher; bank0 OVERRIDES now includes dispatcher, bank1 contains body).
+  Procedure: `python3 tools/build_rom.py --mode debug` then
+  build_ipl_loader_bios(original, out, sel=0x0109, mode='debug', variant='main',
+  defines=()) with pinned cc65 71746c8. Loader builder preserves extra-bank
+  content.
+- observed value (R37-D1): 7f07b0fea9e8cd9136469aee152650a6c0f79d4d42d1123c4adda954bf91e793.
 """
 import hashlib
 import sys
@@ -154,7 +163,7 @@ MODE = "debug"
 VARIANT = "main"
 
 EXPECTED_DEFAULT_SHA256 = (
-    "4a7d04a85cc77bac7a2b54e411aa0f1cf041f16d07470d032f2396d2b665663d"
+    "7f07b0fea9e8cd9136469aee152650a6c0f79d4d42d1123c4adda954bf91e793"
 )
 
 REBASELINE_HINT = (

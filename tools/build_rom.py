@@ -123,18 +123,44 @@ def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, d
     Shared by the diagnostics that re-link bank0, so their API table and override
     area match the DEV ROM byte for byte. Returns objects in link order (generated
     table first, then overrides). Does not link or verify; the caller does that.
+
+    Multibank-aware: when the normal-dev multibank map declares mapped slots,
+    those slots are excluded from direct override assembly and their bank0
+    dispatchers are assembled instead (matching the normal dev-multibank build).
     """
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     ca65 = executable('ca65')
     chosen = overrides(root)
+    # Respect normal-dev multibank map: mapped slots use dispatchers in bank0.
+    map_slots: dict[int, dict] = {}
+    map_path = root / "spec" / "multibank_map_dev.json"
+    if map_path.is_file():
+        try:
+            m = json.loads(map_path.read_text(encoding="utf-8"))
+            if isinstance(m, dict) and m.get("profile") == "dev-multibank":
+                raw_slots = m.get("slots", {})
+                if isinstance(raw_slots, dict):
+                    for k, v in raw_slots.items():
+                        map_slots[int(k, 16)] = v
+        except Exception:
+            map_slots = {}
+    overridden_set = set(chosen) | set(map_slots)
     generated = output / 'api_table.s'
-    generated.write_text(render_table(load_slots(), set(chosen)), encoding='utf-8')
+    generated.write_text(render_table(load_slots(), overridden_set), encoding='utf-8')
     objects = []
-    for src in [generated, *[chosen[i] for i in sorted(chosen)]]:
+    for src in [generated, *[chosen[i] for i in sorted(chosen) if i not in map_slots]]:
         obj = output / (src.stem + '.o')
-        debug = mode == 'debug' or src in chosen.values()
+        debug = mode == 'debug' or (src != generated and src in chosen.values())
         _bounded_run([ca65, str(src), '-o', str(obj), *(['-g'] if debug else [])], deadline=deadline, check=True)
+        objects.append(obj)
+    # Assemble dispatchers for mapped slots (bank0).
+    for slot in sorted(map_slots):
+        disp = (root / "src" / "trampoline" / "multibank_dispatcher.s") if slot == 0x3F else (root / "src" / "trampoline" / f"multibank_dispatcher_{slot:02X}.s")
+        if not disp.is_file():
+            raise ValueError(f"multibank dispatcher source missing for mapped slot ${slot:02X}: {disp}")
+        obj = output / (f"slot_{slot:02X}.o")
+        _bounded_run([ca65, str(disp), '-o', str(obj), '-g'], deadline=deadline, check=True)
         objects.append(obj)
     return objects
 

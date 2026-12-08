@@ -130,14 +130,16 @@ def build_ipl_loader_bios(original_path: Path, output: Path, sel: int, mode="deb
     if len(bank_bytes) != BANK_BYTES:
         raise ValueError("loader BIOS bank 0 is not 8 KiB")
     rom = output / ROM_NAME.replace(".pce", f"-{variant}.pce")
-    rom.write_bytes(bank_bytes + b"\xff" * (IMAGE_BYTES - BANK_BYTES))
+    # Preserve original extra-bank content (multibank normal-dev may place real
+    # API bodies in extra banks). The loader only replaces bank0 boot/reset path.
+    rom.write_bytes(bank_bytes + original[BANK_BYTES:])
     data = rom.read_bytes()
     if len(data) != IMAGE_BYTES:
         raise ValueError("loader BIOS image is not 256 KiB")
     if data[:0x1000] != original[:0x1000]:
         raise ValueError("loader BIOS changed the API table/override area ($E000-$EFFF)")
-    if data[BANK_BYTES:] != b"\xff" * (IMAGE_BYTES - BANK_BYTES):
-        raise ValueError("loader BIOS changed the unused banks")
+    if data[BANK_BYTES:] != original[BANK_BYTES:]:
+        raise ValueError("loader BIOS changed extra-bank content ($02000-$3FFFF)")
     for name in REQUIRED:
         if name != "sig" and not 0xF000 <= symbols[name] < 0xFFF6:
             raise ValueError(f"loader symbol {name} at {symbols[name]:04x} is outside the code window $F000-$FFF5")
