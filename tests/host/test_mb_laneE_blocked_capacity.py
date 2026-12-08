@@ -197,12 +197,13 @@ class LaneEBlockedCapacityTests(unittest.TestCase):
         build_probe_images(self.rom, self.folder / f"{label}-good-probe", root=ROOT)
 
         # (2a) Bad external/tampered ROM rejected by probe-builder acceptance path.
-        # Identity verification blocks before the overlay-window check.
+        # Verification blocks before the overlay-window check (B2 reserved-region
+        # check may fire before full identity rebuild; either is fail-closed).
         tampered = bytearray(self.rom)
         tampered[OVERLAY_FILE_START] = 0xEA
         with self.assertRaisesRegex(
                 ValueError,
-                r"not byte-identical to an independent rebuild.*tampered or foreign input rejected"):
+                r"(not byte-identical to an independent rebuild.*tampered or foreign input rejected|reserved \$E800-\$EFFF region not all padding)"):
             build_probe_images(bytes(tampered), self.folder / f"{label}-tampered-id", root=ROOT)
 
         # (2b) Probe-builder-specific overlay rejection (isolated seam).
@@ -269,7 +270,7 @@ class LaneEBlockedCapacityTests(unittest.TestCase):
             # builder refuses to produce the intruding ROM.
             self.assertRegex(
                 str(e),
-                r"OVERRIDES extent \$[0-9A-F]+-\$[0-9A-F]+ erodes \$E800 overlay floor",
+                r"(OVERRIDES extent \$[0-9A-F]+-\$[0-9A-F]+ erodes \$E800 overlay floor|reserved \$E800-\$EFFF region not all padding at \$[0-9A-F]+)",
             )
             self.assertGreater(
                 shortfall(E2_SLOT_2C_NET, headroom), 0,
@@ -333,7 +334,7 @@ class LaneEBlockedCapacityTests(unittest.TestCase):
                 # longer exists because the builder refuses to produce the ROM.
                 self.assertRegex(
                     str(e),
-                    r"OVERRIDES extent \$[0-9A-F]+-\$[0-9A-F]+ erodes \$E800 overlay floor",
+                    r"(OVERRIDES extent \$[0-9A-F]+-\$[0-9A-F]+ erodes \$E800 overlay floor|reserved \$E800-\$EFFF region not all padding at \$[0-9A-F]+)",
                 )
                 # Verifier-side floor meaning preserved independently.
                 self._assert_floor_checker_rejects_overfloor()

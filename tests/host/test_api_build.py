@@ -468,13 +468,21 @@ class ApiBuildTests(unittest.TestCase):
             rom = build(self.folder / 'overlay-out', root=root).read_bytes()
         except ValueError as e:
             # Builder enforces the $E800 overlay floor before producing a ROM
-            # (stricter). The probe-builder ROM-acceptance path no longer exists
-            # because the builder refuses to produce the intruding ROM; assert the
-            # specific builder rejection reason (not any exception).
+            # (stricter). Assert the specific builder rejection reason.
             self.assertRegex(
                 str(e),
-                r"OVERRIDES extent \$[0-9A-F]+-\$[0-9A-F]+ erodes \$E800 overlay floor",
+                r"(OVERRIDES extent \$[0-9A-F]+-\$[0-9A-F]+ erodes \$E800 overlay floor|reserved \$E800-\$EFFF region not all padding at \$[0-9A-F]+)",
             )
+            # R36-04: still exercise an independent rejection path with a
+            # synthetic intruding ROM. B2 makes verify_dev_rom() reject the
+            # overlay intrusion before probe-builder's own check; either
+            # rejection is acceptable (both are independent fail-closed gates).
+            base = build(self.folder / 'overlay-base', root=ROOT).read_bytes()
+            bad = bytearray(base)
+            bad[0x800] = 0xEA  # non-padding in probe overlay window
+            with self.assertRaisesRegex(ValueError,
+                    r'(probe overlay|reserved \$E800-\$EFFF region not all padding)'):
+                build_probe_images(bytes(bad), self.folder / 'overlay-probe-synth', root=ROOT)
             return
         self.assertEqual(int.from_bytes(rom[0x1E*3+1:0x1E*3+3], 'little'), 0xE900)
         verify_dev_rom(rom, root)  # genuinely built, so identity accepts it
@@ -504,13 +512,21 @@ class ApiBuildTests(unittest.TestCase):
             mutant_rom = build(self.folder / 'overlay-mutant', root=mutant).read_bytes()
         except ValueError as e:
             # Builder enforces the $E800 overlay floor before producing a ROM
-            # (stricter). The probe-builder ROM-acceptance path no longer exists
-            # because the builder refuses to produce the intruding ROM; assert the
-            # specific builder rejection reason (not any exception).
+            # (stricter). Assert the specific builder rejection reason.
             self.assertRegex(
                 str(e),
-                r"OVERRIDES extent \$[0-9A-F]+-\$[0-9A-F]+ erodes \$E800 overlay floor",
+                r"(OVERRIDES extent \$[0-9A-F]+-\$[0-9A-F]+ erodes \$E800 overlay floor|reserved \$E800-\$EFFF region not all padding at \$[0-9A-F]+)",
             )
+            # R36-04: still exercise an independent rejection path with a
+            # synthetic intruding ROM. B2 makes verify_dev_rom() reject the
+            # overlay intrusion before probe-builder's own check; either
+            # rejection is acceptable (both are independent fail-closed gates).
+            base = build(self.folder / 'overlay-base2', root=ROOT).read_bytes()
+            bad = bytearray(base)
+            bad[0x900] = 0xEA  # non-padding in probe overlay window
+            with self.assertRaisesRegex(ValueError,
+                    r'(probe overlay|reserved \$E800-\$EFFF region not all padding)'):
+                build_probe_images(bytes(bad), self.folder / 'overlay-probe-synth2', root=ROOT)
             return
         with self.assertRaisesRegex(ValueError, 'probe overlay'):
             build_probe_images(mutant_rom, self.folder / 'overlay-mutant-probe', root=mutant)

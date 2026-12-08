@@ -377,7 +377,8 @@ class TestR37B2NonEmptyNegative(unittest.TestCase):
                 build_rom.verify_dev_rom(bytes(tampered), root)
 
     def test_map_disagrees_with_rom_layout_wrong_entry_rejected_by_structure(self):
-        # Catches at: STRUCTURE (map entry disagrees with slot table address).
+        # Catches at: LAYOUT+STRUCTURE (R36-03 strict loader rejects malformed map;
+        # entry disagrees with slot table address).
         with tempfile.TemporaryDirectory() as tmp:
             root, out, data, dbg, bank1_dbg, _manifest = _build_fixture(tmp)
             bad_root = Path(tmp) / "bad_root2"
@@ -387,8 +388,12 @@ class TestR37B2NonEmptyNegative(unittest.TestCase):
             m["slots"][SLOT_HEX]["entry"] = "0xE033"  # wrong slot entry
             map_path.write_text(json.dumps(m, indent=2) + "\n", encoding="utf-8")
 
-            # Layout does not bind table entry to map entry (no dispatcher/body structural check).
-            build_rom.verify_dev_rom_layout(bytes(data), bad_root)
+            # Strict map validation now rejects at layout/load time too.
+            with self.assertRaisesRegex(
+                ValueError,
+                r"(map entry \$E033 != table address \$E030|wrong entry|\$10 map entry \$E033 != table address \$E030)",
+            ):
+                build_rom.verify_dev_rom_layout(bytes(data), bad_root)
 
             # Structure catches: dispatcher/entry contract mismatch.
             with self.assertRaisesRegex(

@@ -476,63 +476,30 @@ def verify_dev_rom(data: bytes, root: Path = ROOT, manifest: Path | None = None,
 
 def _load_dev_multibank_map(root: Path = ROOT, *, profile: str = "dev-multibank",
                           required: bool = False) -> tuple[Path | None, dict | None]:
-    """Load the normal DEV multibank map only. No experimental fallback."""
+    """Load the normal DEV multibank map only. No experimental fallback.
+
+    Full schema/window/MPR/slot/shared-routine validation is delegated to the
+    strict multibank loader (fail-closed) for both empty and non-empty maps.
+    """
     map_path = root / "spec" / "multibank_map_dev.json"
     if not map_path.is_file():
         if required:
             raise ValueError(f"normal DEV multibank map missing: {map_path}")
         return None, None
+    # Strict full validation (R36-03): reuse load_multibank_map() so malformed
+    # bank0/window/role, duplicate normalized keys, invalid shared_routines, etc.
+    # are rejected even for empty-slot maps.
+    if __package__:
+        from .build_multibank_experimental import load_multibank_map as _load_mb_map
+    else:
+        from build_multibank_experimental import load_multibank_map as _load_mb_map
+    _load_mb_map(map_path, expected_profile=profile)
     try:
         map_dict = json.loads(map_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         raise ValueError(f"normal DEV multibank map unreadable: {map_path}: {e}") from e
     if not isinstance(map_dict, dict):
         raise ValueError(f"normal DEV multibank map is not a JSON object: {map_path}")
-    if map_dict.get("profile") != profile:
-        raise ValueError(
-            f"normal DEV multibank map profile mismatch: expected {profile!r}, got {map_dict.get('profile')!r}")
-    if map_dict.get("schema_version") != 1:
-        raise ValueError("normal DEV multibank map schema_version != 1")
-    slots = map_dict.get("slots")
-    banks = map_dict.get("banks")
-    if not isinstance(slots, dict):
-        raise ValueError("normal DEV multibank map slots is missing/invalid")
-    if not isinstance(banks, dict) or not banks:
-        raise ValueError("normal DEV multibank map banks is missing/invalid")
-    for bkey, spec in banks.items():
-        try:
-            b = int(bkey)
-        except Exception as e:
-            raise ValueError(f"normal DEV multibank map bank key invalid: {bkey!r}") from e
-        if not (0 <= b < 32):
-            raise ValueError(f"normal DEV multibank map bank out of range: {bkey!r}")
-        if not isinstance(spec, dict):
-            raise ValueError(f"normal DEV multibank map bank {bkey} is not an object")
-        for field in ("role", "window", "mpr"):
-            if field not in spec:
-                raise ValueError(f"normal DEV multibank map bank {bkey} missing {field}")
-        if not isinstance(spec.get("mpr"), int) or not (0 <= spec["mpr"] <= 7):
-            raise ValueError(f"normal DEV multibank map bank {bkey} mpr invalid")
-    # Validate slot entries minimally; full structural checks happen in multibank verifier.
-    for sk, spec in slots.items():
-        if not isinstance(sk, str) or len(sk) != 2:
-            raise ValueError(f"normal DEV multibank map slot key invalid: {sk!r}")
-        try:
-            slot = int(sk, 16)
-        except ValueError as e:
-            raise ValueError(f"normal DEV multibank map slot key not hex: {sk!r}") from e
-        if not (0 <= slot <= LAST_SLOT):
-            raise ValueError(f"normal DEV multibank map slot out of range: {sk!r}")
-        if not isinstance(spec, dict):
-            raise ValueError(f"normal DEV multibank map slot {sk} is not an object")
-        for field in ("bank", "dispatcher", "body", "entry"):
-            if field not in spec:
-                raise ValueError(f"normal DEV multibank map slot {sk} missing {field}")
-        b = spec.get("bank")
-        if not isinstance(b, int) or not (0 <= b < 32):
-            raise ValueError(f"normal DEV multibank map slot {sk} bank invalid")
-        if str(b) not in banks:
-            raise ValueError(f"normal DEV multibank map slot {sk} references undeclared bank {b}")
     return map_path, map_dict
 
 
