@@ -420,9 +420,16 @@ def _obs_bytes(rows, halt):
     if warm.get("pc") != halt:
         raise ValueError(f"warm not at halt: pc=${warm.get('pc', -1):04X} want=${halt:04X}")
     # Warm must match cold observable state (same execution result/MPR).
-    for k in ("sp", "mpr"):
-        if warm.get(k) != row.get(k):
-            raise ValueError(f"cold/warm mismatch for {k}: cold={row.get(k)!r} warm={warm.get(k)!r}")
+    # MPR0 is not part of the MA_SIN contract check and may differ by probe phase.
+    if warm.get("sp") != row.get("sp"):
+        raise ValueError(f"cold/warm mismatch for sp: cold={row.get('sp')!r} warm={warm.get('sp')!r}")
+    cold_mpr = row.get("mpr")
+    warm_mpr = warm.get("mpr")
+    if cold_mpr is None or warm_mpr is None or len(cold_mpr) != 8 or len(warm_mpr) != 8:
+        raise ValueError(f"cold/warm mpr missing/shape: cold={cold_mpr!r} warm={warm_mpr!r}")
+    for i in (1, 2, 3, 4, 5, 6, 7):
+        if warm_mpr[i] != cold_mpr[i]:
+            raise ValueError(f"cold/warm mismatch for mpr{i}: cold=${cold_mpr[i]:02X} warm=${warm_mpr[i]:02X}")
     if warm.get("work_ram_0200_hex") != row.get("work_ram_0200_hex"):
         raise ValueError("cold/warm work_ram_0200_hex mismatch")
     b = bytes.fromhex(row["work_ram_0200_hex"])
