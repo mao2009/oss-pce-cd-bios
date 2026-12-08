@@ -60,12 +60,13 @@ from tools.environment import requires_cc65
 OVERRIDES = ROOT / "src" / "overrides"
 FLOOR = 0xE800  # first reserved probe-overlay address (tools/diagnostics.py)
 
-# H diet: linked OVERRIDES bytes per owned module (ld65 dev.map Modules list).
-DIET_MODULE_SIZES = {"slot_3C.o": 0x20, "slot_3D.o": 0x25, "slot_3F.o": 0x2A}
+# H diet: linked bytes per owned module.
+# slot_3C/3D remain bank0 OVERRIDES; slot_3F body is mapped to bank1 in normal-dev multibank.
+DIET_MODULE_SIZES = {"slot_3C.o": 0x20, "slot_3D.o": 0x25, "slot_3F_bank1.o": 0x2A}
 # Pre-diet linked sizes of the same modules (removed JMP / dead triples still in).
-PRE_DIET_MODULE_SIZES = {"slot_3C.o": 0x23, "slot_3D.o": 0x28, "slot_3F.o": 0x36}
+PRE_DIET_MODULE_SIZES = {"slot_3C.o": 0x23, "slot_3D.o": 0x28, "slot_3F_bank1.o": 0x36}
 # Linked-byte savings per module: JMP abs (3) x2 entries; 4B x3 RMW sites in slot_3F.
-EXPECTED_SAVINGS = {"slot_3C.o": 3, "slot_3D.o": 3, "slot_3F.o": 12}
+EXPECTED_SAVINGS = {"slot_3C.o": 3, "slot_3D.o": 3, "slot_3F_bank1.o": 12}
 
 # The pre-R1 exact global pins this file used to assert (kept only as a
 # predicate for the RED demonstration, never asserted against the live ROM).
@@ -103,6 +104,30 @@ def _module_overrides_sizes(map_text):
             match = re.search(r"Size=([0-9A-Fa-f]+)", line)
             if match:
                 sizes[current] = sizes.get(current, 0) + int(match.group(1), 16)
+    return sizes
+
+
+def _module_code_sizes(map_text):
+    """CODE-segment bytes per linked object module (for multibank extra-bank maps)."""
+    sizes = {}
+    current = None
+    for line in map_text.splitlines():
+        if not line[:1].isspace():
+            stripped = line.strip()
+            current = stripped[:-1] if stripped.endswith(":") else None
+            continue
+        if current is not None and line.split()[:1] == ["CODE"]:
+            match = re.search(r"Size=([0-9A-Fa-f]+)", line)
+            if match:
+                sizes[current] = sizes.get(current, 0) + int(match.group(1), 16)
+    return sizes
+
+
+def _module_sizes_from_maps(out_dir):
+    """Collect owned-module sizes from bank0 dev.map and extra-bank maps."""
+    sizes = _module_overrides_sizes((out_dir / "dev.map").read_text(encoding="utf-8"))
+    for p in sorted(Path(out_dir).glob("bank*.map")):
+        sizes.update(_module_code_sizes(p.read_text(encoding="utf-8")))
     return sizes
 
 
@@ -155,7 +180,11 @@ class NonarithDietStaticTests(unittest.TestCase):
                           "slot_3D.s carries no branch: the -3B diet removed the only JMP")
 
     def test_3f_uses_single_memory_lsr(self):
-        source = (OVERRIDES / "slot_3F.s").read_text(encoding="utf-8")
+        # Normal-dev multibank maps slot $3F body to bank1; the diet applies to that body.
+        body_src = ROOT / "src" / "bank1" / "slot_3F_bank1.s"
+        if not body_src.exists():
+            body_src = OVERRIDES / "slot_3F.s"
+        source = body_src.read_text(encoding="utf-8")
         body = source.split("api_slot_3F:", 1)[1]
         code = [line.split(";", 1)[0].strip() for line in body.splitlines()
                 if line.split(";", 1)[0].strip()]
@@ -243,7 +272,7 @@ class NonarithDietBuildTests(unittest.TestCase):
         cls.map_text = (cls.out / "dev.map").read_text(encoding="utf-8")
         cls.mul16s = _load_mul16s_helpers()
         cls.segments = cls.mul16s.parse_dev_map_segments(cls.map_text)
-        cls.modules = _module_overrides_sizes(cls.map_text)
+        cls.modules = _module_sizes_from_maps(cls.out)
 
     @classmethod
     def tearDownClass(cls):
@@ -328,7 +357,7 @@ class NonarithDietBuildTests(unittest.TestCase):
         rom = rom_path.read_bytes()
         map_text = (out / "dev.map").read_text(encoding="utf-8")
         segments = self.mul16s.parse_dev_map_segments(map_text)
-        modules = _module_overrides_sizes(map_text)
+        modules = _module_sizes_from_maps(out)
         shifted = segments["OVERRIDES"]
         # The fixture is pure growth: start pinned, size/end +1 on any tree.
         self.assertEqual(shifted["start"], live["start"])

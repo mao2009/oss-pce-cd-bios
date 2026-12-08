@@ -97,10 +97,10 @@ def _load_floor_helpers():
     map_mod = importlib.util.module_from_spec(map_spec)
     sys.modules[map_spec.name] = map_mod
     map_spec.loader.exec_module(map_mod)
-    return mod.check_capacity_floor, mod.FLOOR, map_mod.parse_dev_map_segments
+    return mod.check_capacity_floor, mod.FLOOR, map_mod.parse_dev_map_segments, mod.declared_extra_banks
 
 
-check_capacity_floor, FLOOR, parse_dev_map_segments = _load_floor_helpers()
+check_capacity_floor, FLOOR, parse_dev_map_segments, declared_extra_banks = _load_floor_helpers()
 
 
 def _module_overrides_size(map_text, object_name):
@@ -220,7 +220,7 @@ class LaneEBlockedCapacityTests(unittest.TestCase):
 
     def test_structural_gates_hold_on_merged_tree(self):
         """Floor, size, and layout consistency: diets move these AWAY from red."""
-        end = check_capacity_floor(self.rom, self.segments)
+        end = check_capacity_floor(self.rom, self.segments, declared_extra_banks(ROOT))
         self.assertLess(end, FLOOR)
         # dev.map size agrees with its own start/end (layout consistency).
         for name, seg in self.segments.items():
@@ -292,9 +292,9 @@ class LaneEBlockedCapacityTests(unittest.TestCase):
                          f"E2 fixture net growth is {net}B, expected {E2_SLOT_2C_NET}B")
         if shortfall(E2_SLOT_2C_NET, headroom) > 0:
             with self.assertRaisesRegex(ValueError, "probe overlay"):
-                check_capacity_floor(rom, segments)
+                check_capacity_floor(rom, segments, declared_extra_banks(root))
         else:
-            check_capacity_floor(rom, segments)  # freed: fits below the floor
+            check_capacity_floor(rom, segments, declared_extra_banks(root))  # freed: fits below the floor
 
     def test_dynamic_overflow_fixture_trips_the_floor(self):
         """Diet-proof RED: net headroom+1 lands on/above $E800 on ANY tree.
@@ -354,7 +354,7 @@ class LaneEBlockedCapacityTests(unittest.TestCase):
             body_size = want_net + reclaimed + 1
         self.assertGreaterEqual(segments["OVERRIDES"]["end"], FLOOR)
         with self.assertRaisesRegex(ValueError, "probe overlay"):
-            check_capacity_floor(rom, segments)
+            check_capacity_floor(rom, segments, declared_extra_banks(root))
 
     def test_capacity_improvement_never_fails(self):
         """Pure decision check: bigger headroom blocks a subset, never errors.

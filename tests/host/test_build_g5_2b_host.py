@@ -213,7 +213,7 @@ class BuildRcroff2bHostTests(unittest.TestCase):
 # later overrides shift -3 more; OVERRIDES end $E7FE, $E800 floor intact
 # (headroom 0x01); all seven stub-default builders converge. Cross-checked
 # vs test-reported actual.
-            pinned = "5c42625a99f1ad1162b2e716a68f6dc2a0643b750d927bbfe0e946ae31e44ea5"
+            pinned = "d8fdfd5fe83a4a12453d7e3eaa27aa5d881c1eff78e518dcf6e278c3999f9bff"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from pinned baseline")
 

@@ -380,7 +380,9 @@ class SourcePinTests(unittest.TestCase):
             self.assertEqual(len(re.findall(r"cmp #\$A5", text)), want, name)
         self.assertIn("bne cr_reject", self.family)
         self.assertTrue(
-            "bne cr_shadow_reject" in self.slot2e or "beq @have" in self.slot2e,
+            "bne cr_shadow_reject" in self.slot2e
+            or "bne @reject" in self.slot2e
+            or "beq @have" in self.slot2e,
             "slot_2E must reject uninitialized shadow via direct branch")
         self.assertIn("sec", self.slot2e)
 

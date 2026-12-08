@@ -66,26 +66,8 @@ class MutantConstructionError(ValueError):
     """Mutant could not be constructed (missing/duplicate anchor, unchanged ROM, bad window)."""
 
 
-OBSERVATION_INFRA_MESSAGES = (
-    "instruction debugger/System Card capability missing",
-    "missing real core observations",
-)
-
-
-def is_observation_infrastructure_error(err):
-    """True for malformed/insufficient probe observations, not a contract violation."""
-    if isinstance(err, json.JSONDecodeError):
-        return True
-    if not isinstance(err, ValueError):
-        return False
-    msg = str(err)
-    if msg in OBSERVATION_INFRA_MESSAGES:
-        return True
-    if msg.startswith("probe observation lacks "):
-        return True
-    if "full work-RAM dump too short" in msg:
-        return True
-    return False
+class MutantGuestBuildError(ValueError):
+    """Mutant guest image could not be built (stage: guest build)."""
 
 
 def classify_mutant_outcome(err):
@@ -94,28 +76,16 @@ def classify_mutant_outcome(err):
     Returns one of:
       - "construction_failure"
       - "infrastructure_failure"
-      - "contract_rejected"  (actually executed mutant with a specific contract violation)
+      - "contract_rejected"  (explicit typed contract violation from contract-check stage)
+
+    Unknown exceptions, including unknown ValueError, are infrastructure_failure.
+    Only cr.ContractViolation is counted as MUTANT_REJECTED.
     """
-    if isinstance(err, MutantConstructionError):
+    if isinstance(err, (MutantConstructionError, MutantGuestBuildError)):
         return "construction_failure"
-    if isinstance(err, (OSError, subprocess.SubprocessError)):
-        return "infrastructure_failure"
-    if isinstance(err, json.JSONDecodeError):
-        return "infrastructure_failure"
-    if isinstance(err, (KeyError, TypeError)):
-        # Malformed observation shape surfaced as a lookup/type error.
-        return "infrastructure_failure"
-    if isinstance(err, ValueError):
-        if type(err).__name__ == "InvalidObservation":
-            return "infrastructure_failure"
-        if is_observation_infrastructure_error(err):
-            return "infrastructure_failure"
-        msg = str(err)
-        if msg.startswith("BLOCKED"):
-            return "infrastructure_failure"
-        # A well-formed observation reached contract checking and failed a
-        # specific contract assertion: this is an actual mutant rejection.
+    if isinstance(err, cr.ContractViolation):
         return "contract_rejected"
+    # Probe execution / observation parse-shape / unknown errors are not rejections.
     return "infrastructure_failure"
 
 
@@ -155,8 +125,8 @@ def build_mutant(data, old, new, start, end, name):
     }
 
 
-def run(probe, rom_bytes, folder, cue, reset, entry, label, pattern, regs, seed_shadow=True):
-    """One real-core run for a (CR pattern, register preset) pair."""
+def build_guest(rom_bytes, folder, reset, entry, label, pattern, regs, seed_shadow=True):
+    """Stage: guest build. Returns (rom_path, halt_pc, a, x, y, p, sp, cr_low, cr_high)."""
     cr_low, cr_high = pattern
     a, x, y, p, sp = regs
     code, halt = cr.guest(reset, entry, cr_low, cr_high, a, x, y, p, sp, seed_shadow=seed_shadow)
@@ -164,9 +134,26 @@ def run(probe, rom_bytes, folder, cue, reset, entry, label, pattern, regs, seed_
     variant[reset - 0xE000:reset - 0xE000 + len(code)] = code
     rom = folder / f"{label}.pce"
     rom.write_bytes(variant)
-    rows = dev.run_probe(probe, rom.resolve(), cue, count=cr.RUN_STEPS)
+    return rom, halt, a, x, y, p, sp, cr_low, cr_high
+
+
+def execute_probe(probe, rom, cue):
+    """Stage: probe execution + observation parse/shape (owned by dev.run_probe)."""
+    return dev.run_probe(probe, rom.resolve(), cue, count=cr.RUN_STEPS)
+
+
+def check_contract(label, rows, halt, a, x, y, p, sp, cr_low, cr_high, seed_shadow=True):
+    """Stage: contract check. Only cr.ContractViolation means MUTANT_REJECTED."""
     return cr.check(label, rows, halt, a, x, y, p, sp, cr_low, cr_high, SET_MASK, CLEAR_MASK,
                     seed_shadow=seed_shadow)
+
+
+def run(probe, rom_bytes, folder, cue, reset, entry, label, pattern, regs, seed_shadow=True):
+    """One real-core run for a (CR pattern, register preset) pair (staged)."""
+    rom, halt, a, x, y, p, sp, cr_low, cr_high = build_guest(
+        rom_bytes, folder, reset, entry, label, pattern, regs, seed_shadow=seed_shadow)
+    rows = execute_probe(probe, rom, cue)
+    return check_contract(label, rows, halt, a, x, y, p, sp, cr_low, cr_high, seed_shadow=seed_shadow)
 
 
 def main():
@@ -206,28 +193,43 @@ def main():
         body_window_end = code_at + 0x60  # intended slot body window (same bound as before)
         def run_mutant(name, old, new_bytes, case, seeded):
             (nlabel, cr_low, cr_high), regs, _ = case
+            # Stage: mutant build
             try:
                 mutant, meta = build_mutant(data, old, new_bytes, code_at, body_window_end, name)
             except MutantConstructionError as error:
                 print(f"MUTANT CONSTRUCTION FAILURE: {name}: {error}", flush=True)
-                failures.append({"mutant": name, "status": "CONSTRUCTION_FAILURE", "error": str(error)})
+                failures.append({"mutant": name, "status": "CONSTRUCTION_FAILURE", "stage": "mutant_build", "error": str(error)})
                 return
+            # Stage: guest build
             try:
-                run(probe, mutant, folder, cue, reset, entry,
-                    f"mut-{name}", (cr_low, cr_high), regs, seed_shadow=seeded)
-            except Exception as error:  # noqa: BLE001 - classify; do not miscount infra as REJECTED
-                outcome = classify_mutant_outcome(error)
-                if outcome == "contract_rejected":
-                    evidence["negative_cases"].append({
-                        "name": name,
-                        "status": "MUTANT_REJECTED",
-                        "reason": str(error),
-                        **meta,
-                    })
-                    return
-                kind = "CONSTRUCTION_FAILURE" if outcome == "construction_failure" else "INFRASTRUCTURE_FAILURE"
-                print(f"MUTANT {kind}: {name}: {error}", flush=True)
-                failures.append({"mutant": name, "status": kind, "error": str(error), **meta})
+                rom, halt, a, x, y, p, sp, cr_low, cr_high = build_guest(
+                    mutant, folder, reset, entry, f"mut-{name}", (cr_low, cr_high), regs, seed_shadow=seeded)
+            except Exception as error:  # noqa: BLE001 - guest build failure is not a contract rejection
+                print(f"MUTANT GUEST_BUILD_FAILURE: {name}: {error}", flush=True)
+                failures.append({"mutant": name, "status": "GUEST_BUILD_FAILURE", "stage": "guest_build", "error": str(error), **meta})
+                return
+            # Stage: probe execution / observation parse+shape
+            try:
+                rows = execute_probe(probe, rom, cue)
+            except Exception as error:  # noqa: BLE001 - infra/parse failure is not a contract rejection
+                print(f"MUTANT INFRASTRUCTURE_FAILURE: {name}: {error}", flush=True)
+                failures.append({"mutant": name, "status": "INFRASTRUCTURE_FAILURE", "stage": "probe_execution", "error": str(error), **meta})
+                return
+            # Stage: contract check (only explicit typed contract violation => REJECTED)
+            try:
+                check_contract(f"mut-{name}", rows, halt, a, x, y, p, sp, cr_low, cr_high, seed_shadow=seeded)
+            except cr.ContractViolation as error:
+                evidence["negative_cases"].append({
+                    "name": name,
+                    "status": "MUTANT_REJECTED",
+                    "stage": "contract_check",
+                    "reason": str(error),
+                    **meta,
+                })
+                return
+            except Exception as error:  # noqa: BLE001 - observation-shape/unknown errors are not rejections
+                print(f"MUTANT INFRASTRUCTURE_FAILURE: {name}: {error}", flush=True)
+                failures.append({"mutant": name, "status": "INFRASTRUCTURE_FAILURE", "stage": "observation_or_check", "error": str(error), **meta})
                 return
             print(f"MUTANT NOT REJECTED: {name}", flush=True)
             failures.append({"mutant": name, "status": "NOT_REJECTED", "error": "NOT REJECTED", **meta})

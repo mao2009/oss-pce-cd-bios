@@ -559,23 +559,35 @@ class MutantConstructionClassificationTests(unittest.TestCase):
             ValueError("instruction debugger/System Card capability missing")),
                          "infrastructure_failure")
         self.assertEqual(dev_dspon.classify_mutant_outcome(
-            ValueError("probe observation lacks vdc_cr/vdc_ar (probe too old?)")),
+            dev_cr.InvalidObservation("probe observation lacks vdc_cr/vdc_ar (probe too old?)")),
                          "infrastructure_failure")
         self.assertEqual(dev_dspon.classify_mutant_outcome(
-            ValueError("full work-RAM dump too short (12 bytes)")),
+            dev_cr.InvalidObservation("full work-RAM dump too short (12 bytes)")),
                          "infrastructure_failure")
 
     def test_contract_violation_is_rejected_not_infrastructure(self):
-        # Actual contract mismatch from a well-formed observation.
+        # Only an explicit typed contract violation from the contract-check stage is REJECTED.
+        self.assertEqual(dev_dspon.classify_mutant_outcome(
+            dev_cr.ContractViolation("dspon-ex-kept: VDC CR $0030, want $00F0 (independent hardware oracle)")),
+                         "contract_rejected")
+        self.assertEqual(dev_dspon.classify_mutant_outcome(
+            dev_cr.ContractViolation("x: guest did not reach its halt loop (pc $F123, want $F000)")),
+                         "contract_rejected")
+        self.assertEqual(dev_dspon.classify_mutant_outcome(
+            dev_cr.ContractViolation("x: stack not balanced (SP after $FE, halt $FF, want $FF)")),
+                         "contract_rejected")
+
+    def test_unknown_value_error_is_not_rejected(self):
+        # R43-E01: unknown ValueError must not be counted as MUTANT_REJECTED.
+        self.assertEqual(dev_dspon.classify_mutant_outcome(
+            ValueError("unexpected probe output")),
+                         "infrastructure_failure")
         self.assertEqual(dev_dspon.classify_mutant_outcome(
             ValueError("dspon-ex-kept: VDC CR $0030, want $00F0 (independent hardware oracle)")),
-                         "contract_rejected")
+                         "infrastructure_failure")
         self.assertEqual(dev_dspon.classify_mutant_outcome(
             ValueError("x: guest did not reach its halt loop (pc $F123, want $F000)")),
-                         "contract_rejected")
-        self.assertEqual(dev_dspon.classify_mutant_outcome(
-            ValueError("x: stack not balanced (SP after $FE, halt $FF, want $FF)")),
-                         "contract_rejected")
+                         "infrastructure_failure")
 
     def test_blocked_value_error_is_infrastructure_failure(self):
         self.assertEqual(dev_dspon.classify_mutant_outcome(
