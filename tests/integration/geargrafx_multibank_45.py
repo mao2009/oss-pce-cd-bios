@@ -365,11 +365,31 @@ def guest_interleaved_45_3f_45(reset, angle1, a_mul, x_mul, angle2, y=Y_PRESET, 
 
 
 def _obs_bytes(rows, halt):
-    row = next((r for r in rows if r["phase"] == "cold" and r["pc"] == halt), None)
-    if row is None:
-        row = next(r for r in rows if r["pc"] == halt)
+    cold_rows = [r for r in rows if r.get("phase") == "cold"]
+    if len(cold_rows) != 1:
+        raise ValueError(f"expected exactly 1 cold row, got {len(cold_rows)} phases={[r.get('phase') for r in rows]}")
+    row = cold_rows[0]
+    if row.get("pc") != halt:
+        raise ValueError(f"cold not at halt: pc=${row.get('pc', -1):04X} want=${halt:04X}")
+    warm_rows = [r for r in rows if r.get("phase") == "warm"]
+    if len(warm_rows) != 1:
+        raise ValueError(f"expected exactly 1 warm row, got {len(warm_rows)} phases={[r.get('phase') for r in rows]}")
+    warm = warm_rows[0]
+    if warm.get("pc") != halt:
+        raise ValueError(f"warm not at halt: pc=${warm.get('pc', -1):04X} want=${halt:04X}")
+    # Warm must match cold observable state (same execution result/MPR).
+    for k in ("sp", "mpr"):
+        if warm.get(k) != row.get(k):
+            raise ValueError(f"cold/warm mismatch for {k}: cold={row.get(k)!r} warm={warm.get(k)!r}")
+    if warm.get("work_ram_0200_hex") != row.get("work_ram_0200_hex"):
+        raise ValueError("cold/warm work_ram_0200_hex mismatch")
     b = bytes.fromhex(row["work_ram_0200_hex"])
     return row, b
+
+
+def _require(cond, label, field, observed, expected):
+    if not cond:
+        raise Mismatch(f"{label}: {field} observed={observed!r} expected={expected!r}")
 
 
 def check_interleaved_3f_45_3f(label, rows, halt, a1, x1, angle, a2, x2, y=Y_PRESET, sp=0xFF):
@@ -378,20 +398,20 @@ def check_interleaved_3f_45_3f(label, rows, halt, a1, x1, angle, a2, x2, y=Y_PRE
     lo2, hi2 = expected_mul(a2, x2)
     sa, sx = expected_sin(angle)
     # mul1
-    assert b[0x00] == lo1 and b[0x01] == hi1, (label, "mul1", hex(b[0x00]), hex(b[0x01]), hex(lo1), hex(hi1))
-    assert b[0x03] == y, (label, "mul1 y")
+    _require(b[0x00] == lo1 and b[0x01] == hi1, label, "mul1_a_x", (hex(b[0x00]), hex(b[0x01])), (hex(lo1), hex(hi1)))
+    _require(b[0x03] == y, label, "mul1_y", hex(b[0x03]), hex(y))
     # sin
-    assert b[0x10] == sa and b[0x11] == sx, (label, "sin", hex(b[0x10]), hex(b[0x11]), hex(sa), hex(sx))
-    assert b[0x13] == y, (label, "sin y")
+    _require(b[0x10] == sa and b[0x11] == sx, label, "sin_a_x", (hex(b[0x10]), hex(b[0x11])), (hex(sa), hex(sx)))
+    _require(b[0x13] == y, label, "sin_y", hex(b[0x13]), hex(y))
     # mul2
-    assert b[0x20] == lo2 and b[0x21] == hi2, (label, "mul2", hex(b[0x20]), hex(b[0x21]), hex(lo2), hex(hi2))
-    assert b[0x23] == y, (label, "mul2 y")
+    _require(b[0x20] == lo2 and b[0x21] == hi2, label, "mul2_a_x", (hex(b[0x20]), hex(b[0x21])), (hex(lo2), hex(hi2)))
+    _require(b[0x23] == y, label, "mul2_y", hex(b[0x23]), hex(y))
     # sp/sentinel/mpr
-    assert b[0x05] == sp, (label, "sp", hex(b[0x05]), hex(sp))
-    assert b[0x07] == 0xA5, (label, "sentinel")
+    _require(b[0x05] == sp, label, "sp", hex(b[0x05]), hex(sp))
+    _require(b[0x07] == 0xA5, label, "sentinel", hex(b[0x07]), hex(0xA5))
     mpr = row["mpr"]
     for i, v in {1: 0xF8, 2: 0xF2, 3: 0xF3, 4: 0xF4, 5: 0xF5, 6: 0xF8, 7: 0x00}.items():
-        assert mpr[i] == v, (label, "mpr", i, hex(mpr[i]), hex(v))
+        _require(mpr[i] == v, label, f"mpr{i}", hex(mpr[i]), hex(v))
     return {"a1": a1, "x1": x1, "angle": angle, "a2": a2, "x2": x2, "ok": True}
 
 
@@ -400,17 +420,17 @@ def check_interleaved_45_3f_45(label, rows, halt, angle1, a_mul, x_mul, angle2, 
     sa1, sx1 = expected_sin(angle1)
     sa2, sx2 = expected_sin(angle2)
     lo, hi = expected_mul(a_mul, x_mul)
-    assert b[0x00] == sa1 and b[0x01] == sx1, (label, "sin1")
-    assert b[0x03] == y, (label, "sin1 y")
-    assert b[0x10] == lo and b[0x11] == hi, (label, "mul")
-    assert b[0x13] == y, (label, "mul y")
-    assert b[0x20] == sa2 and b[0x21] == sx2, (label, "sin2")
-    assert b[0x23] == y, (label, "sin2 y")
-    assert b[0x05] == sp, (label, "sp")
-    assert b[0x07] == 0xA5, (label, "sentinel")
+    _require(b[0x00] == sa1 and b[0x01] == sx1, label, "sin1_a_x", (hex(b[0x00]), hex(b[0x01])), (hex(sa1), hex(sx1)))
+    _require(b[0x03] == y, label, "sin1_y", hex(b[0x03]), hex(y))
+    _require(b[0x10] == lo and b[0x11] == hi, label, "mul_a_x", (hex(b[0x10]), hex(b[0x11])), (hex(lo), hex(hi)))
+    _require(b[0x13] == y, label, "mul_y", hex(b[0x13]), hex(y))
+    _require(b[0x20] == sa2 and b[0x21] == sx2, label, "sin2_a_x", (hex(b[0x20]), hex(b[0x21])), (hex(sa2), hex(sx2)))
+    _require(b[0x23] == y, label, "sin2_y", hex(b[0x23]), hex(y))
+    _require(b[0x05] == sp, label, "sp", hex(b[0x05]), hex(sp))
+    _require(b[0x07] == 0xA5, label, "sentinel", hex(b[0x07]), hex(0xA5))
     mpr = row["mpr"]
     for i, v in {1: 0xF8, 2: 0xF2, 3: 0xF3, 4: 0xF4, 5: 0xF5, 6: 0xF8, 7: 0x00}.items():
-        assert mpr[i] == v, (label, "mpr", i, hex(mpr[i]), hex(v))
+        _require(mpr[i] == v, label, f"mpr{i}", hex(mpr[i]), hex(v))
     return {"angle1": angle1, "a_mul": a_mul, "x_mul": x_mul, "angle2": angle2, "ok": True}
 
 
