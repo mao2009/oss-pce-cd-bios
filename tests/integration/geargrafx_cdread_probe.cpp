@@ -19,6 +19,7 @@
 #include <string>
 #include <cstdio>
 #include <cstdlib>
+#include <cerrno>
 
 #ifdef CDRA_VFS_MARK
 extern "C" void cdra_mark(const char* name);  // defined in cdra_vfs_shim.cpp
@@ -28,6 +29,20 @@ static const unsigned kBufferOffset = 0x800;   // CPU $2800
 static const unsigned kBufferBytes = 6144;
 static const long kHaltConfirmSteps = 64;      // keep equal to tools/build_cdread.py HALT_CONFIRM_STEPS (the judge cross-checks)
 static const int kPhaseDataIn = 4;             // ScsiController::SCSI_PHASE_DATA_IN
+
+// Strict positive decimal integer: every character must be a digit, the value must be > 0 and
+// fit in long. Rejects empty, 0, negative, non-digit, trailing characters and overflow.
+static bool parse_positive_long(const char* text, long* value) {
+    if (*text == '\0') return false;
+    for (const char* p = text; *p; p++)
+        if (*p < '0' || *p > '9') return false;
+    errno = 0;
+    char* end = nullptr;
+    long parsed = std::strtol(text, &end, 10);
+    if (errno == ERANGE || *end != '\0' || parsed <= 0) return false;
+    *value = parsed;
+    return true;
+}
 
 int main(int argc, char** argv) {
     // usage: probe rom [card:]cue|- labels max_steps [eject-in-data] [eject-after-data=N] [cut-after-arrival=N]
@@ -44,12 +59,13 @@ int main(int argc, char** argv) {
     for (int i = 5; i < argc; i++) {
         std::string option = argv[i];
         if (option == "eject-in-data") eject_in_data = true;
-        else if (option.rfind("eject-after-data=", 0) == 0) eject_after_data = std::atol(option.c_str() + 17);
+        else if (option.rfind("eject-after-data=", 0) == 0) {
+            if (!parse_positive_long(option.c_str() + 17, &eject_after_data)) return 2;
+        }
         else if (option.rfind("cut-after-arrival=", 0) == 0) cut_after_arrival = std::atol(option.c_str() + 18);
         else return 2;
     }
     if (eject_in_data && eject_after_data >= 0) return 2;  // one abort point per run
-    if (eject_after_data == 0) return 2;
     std::ifstream input(argv[1], std::ios::binary);
     if (!input) return 2;
     std::vector<u8> rom((std::istreambuf_iterator<char>(input)), {});

@@ -360,6 +360,35 @@ def mutation_tests(suite, records):
     suite.results["judge_observation_mutations"] = {"status": "PASS_EXPECTED_FAILURE", "mutants": sorted(mutants)}
 
 
+def parser_cases(probe, rom, cue, labels):
+    """Strict eject-after-data=N parsing: every malformed form exits 2 before loading media.
+
+    A valid-looking ROM/CUE/labels set is passed so a parser that accepted the option would run
+    and print CAP/RUN (and could inject); the rejection must instead be silent (no INJECT).
+    """
+    cases = {
+        "empty": ("eject-after-data=",),
+        "zero": ("eject-after-data=0",),
+        "negative": ("eject-after-data=-5",),
+        "non_digit": ("eject-after-data=abc",),
+        "trailing_characters": ("eject-after-data=512x",),
+        "overflow": ("eject-after-data=99999999999999999999999999",),
+        "mutually_exclusive_with_eject_in_data": ("eject-in-data", "eject-after-data=512"),
+    }
+    results = {}
+    for name, options in cases.items():
+        result = subprocess.run([str(probe), str(rom), str(cue), str(labels), "1", *options],
+                                capture_output=True, text=True, timeout=60)
+        if result.returncode != 2:
+            raise ValueError(f"parser case {name}: probe exited {result.returncode}, expected 2")
+        if "INJECT" in result.stdout:
+            raise ValueError(f"parser case {name}: probe injected despite an invalid option")
+        if result.stdout.strip():
+            raise ValueError(f"parser case {name}: probe ran instead of rejecting the option: {result.stdout[:80]!r}")
+        results[name] = {"status": "PASS", "probe_exit": result.returncode, "injected": False}
+    return results
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("debug", "release"), default="debug")
@@ -379,6 +408,9 @@ def main():
     probe = compile_probe(output, "geargrafx_cdread_probe.cpp", "geargrafx-cdload-exec-probe")
     with tempfile.TemporaryDirectory(prefix="pce-cdload-exec-") as tmp:
         suite = Suite(probe, labels, symbols, code, Path(tmp), rom_bytes)
+        parser_results = parser_cases(probe, output / "cdload-exec-probe-not-bios.pce",
+                                      suite.disc("parser", DEFAULT_LBA), labels)
+        print(f"PASS strict eject-after-data parser: {len(parser_results)} invalid forms rejected with exit 2, no injection")
 
         # ---- positive: load, verify, copy to RAM, execute, return (cold AND warm) ----
         primary = suite.positive("payload_from_lba5", 5)
@@ -461,6 +493,7 @@ def main():
         "rom_sha256": manifest["rom_sha256"], "payload_sha256": manifest["payload_sha256"],
         "payload_bytes": len(code), "exec_address": EXEC_ADDRESS,
         "geargrafx_revision": DEPENDENCIES["geargrafx"]["revision"],
+        "parser_cases": parser_results,
         "tests": suite.results, "primary_observations": {"RUN": primary["RUN"], "HIT": primary["HIT"]},
         "payload_variant": {"baseline_marker_trailer": 0x3C,
                              "observed_marker_trailer": bytes.fromhex(variant_records["RUN"][0]["buffer_hex"])[MARK_OFF + 6],
