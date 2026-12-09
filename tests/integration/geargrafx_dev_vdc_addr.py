@@ -165,6 +165,22 @@ def run_probe(probe, rom, cue):
     return observations
 
 
+def mutant_rejection(label, error, probe_field, calls, target, mask, increment):
+    """Classify an implementation-mutant rejection by the check that raised it.
+
+    Only the target VDC register (MARR) mismatch, or a VDC AR mismatch whose expected value is
+    the contract's own expected AR, proves the mutant. Halt, SP, MPR, A/X/Y and P failures are
+    unrelated observations and return None, so they cannot satisfy the mutant's negative.
+    """
+    message = str(error)
+    want_reg, want_ar = expected_vdc(calls, target, mask, increment)
+    if message.startswith(f"{label}: VDC {probe_field}=") and message.endswith(f"want {want_reg:#06x}"):
+        return "target-register"
+    if message.startswith(f"{label}: VDC AR=") and message.endswith(f"want {want_ar}"):
+        return "ar"
+    return None
+
+
 def mutation_control(label, rows, halt, target, probe_field, earlier, later, mask, increment):
     """Forge the earlier-prefix observation with a later prefix's VDC/AR values.
 
@@ -267,13 +283,30 @@ def main():
         rom = folder / "EX_SETRED-mutant-marr-to-mawr.pce"
         rom.write_bytes(variant)
         rows = run_probe(probe, rom.resolve(), cue)
+        label = "EX_SETRED-mutant-marr-to-mawr"
         try:
-            check("EX_SETRED-mutant-marr-to-mawr", rows, halt, 0x01, "vdc_r1", calls, 0xFFFF, 1)
+            check(label, rows, halt, 0x01, "vdc_r1", calls, 0xFFFF, 1)
         except ValueError as error:
+            reason = mutant_rejection(label, error, "vdc_r1", calls, 0x01, 0xFFFF, 1)
+            if reason is None:
+                raise ValueError(f"{label}: rejected by an unrelated check, not the MARR/AR mismatch: {error}")
             evidence["apis"]["EX_SETRED"]["implementation_mutant"] = {
-                "mutation": "ST0 select $01 (MARR) -> $00 (MAWR)", "rejected_by": str(error)}
+                "mutation": "ST0 select $01 (MARR) -> $00 (MAWR)",
+                "rejected_field": reason, "rejected_by": str(error)}
         else:
             raise ValueError("EX_SETRED mutant (MARR->MAWR) was accepted (not detected)")
+        # Control: an unrelated observation error must NOT count as the expected mutant rejection.
+        forged = [dict(r) for r in rows]
+        next(r for r in forged if r["phase"] == "cold")["sp"] = 0x00
+        try:
+            check(label, forged, halt, 0x01, "vdc_r1", calls, 0xFFFF, 1)
+        except ValueError as error:
+            if mutant_rejection(label, error, "vdc_r1", calls, 0x01, 0xFFFF, 1) is not None:
+                raise ValueError(f"{label}: unrelated SP error counted as the expected rejection: {error}")
+            evidence["apis"]["EX_SETRED"]["implementation_mutant"]["unrelated_error_control"] = {
+                "injected": "cold sp $FF -> $00", "rejected_by": str(error), "counted_as_expected": False}
+        else:
+            raise ValueError(f"{label}: unrelated SP error was not rejected at all")
     (args.rom.parent / "geargrafx-dev-vdc-addr-evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
     total = sum(len(v["cases"]) for v in evidence["apis"].values())
     mutants = sum(len(c["intermediate_mutants_rejected"]) for v in evidence["apis"].values()
