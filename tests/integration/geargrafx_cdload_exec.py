@@ -199,13 +199,15 @@ def judge_success(records, code, symbols, lba, count):
     check_scsi_sequence(records, lba, count)
 
 
-def judge_failure(records, code, stage, transferred):
+def judge_failure(records, code, stage, transferred, sector=None):
     """Raise ValueError unless every run halted in cd_halt_fail with the given error and never ran the payload.
 
     In addition to the execution block (no payload hints), the copy must be blocked before
     it starts: the EXEC sentinel window must be untouched.  The two are checked
     independently so a guest that blocks execution but still copies, or copies nothing
-    but jumps, is rejected for the right reason.
+    but jumps, is rejected for the right reason.  The staging buffer is also checked for
+    consistency: everything past the `transferred` bytes must still be the $5A sentinel,
+    and (when `sector` is given) the transferred prefix must equal that sector's prefix.
     """
     if [run["cycle"] for run in records["RUN"]] != ["cold", "warm"]:
         raise ValueError("missing cold/warm runs")
@@ -222,6 +224,13 @@ def judge_failure(records, code, stage, transferred):
                              f"expected {(code, stage, transferred)}")
         if any(h["name"] in ORDER[2:] for h in records["HIT"] if h["cycle"] == cycle):
             raise ValueError(f"{cycle}: payload or return label reached after a failed check")
+        buffer = bytes.fromhex(run["buffer_hex"])
+        if len(buffer) != 6144:
+            raise ValueError(f"{cycle}: RAM dump has {len(buffer)} bytes")
+        if any(byte != SENTINEL for byte in buffer[transferred:SECTOR_BYTES]):
+            raise ValueError(f"{cycle}: staging buffer past the {transferred} transferred bytes was modified")
+        if sector is not None and buffer[:transferred] != sector[:transferred]:
+            raise ValueError(f"{cycle}: transferred staging prefix differs from the requested sector")
 
 
 class Suite:
@@ -239,9 +248,9 @@ class Suite:
     def rom_for(self, lba):
         return self.rom if lba == DEFAULT_LBA else with_request(self.rom, self.symbols, lba, 1)
 
-    def disc(self, name, lba, code=None, entry=0, tamper=()):
+    def disc(self, name, lba, code=None, entry=0, tamper=(), sectors=DISC_SECTORS):
         directory = self.folder / name
-        build_exec_disc(directory, lba, self.code if code is None else code, entry)
+        build_exec_disc(directory, lba, self.code if code is None else code, entry, sectors)
         for offset, delta in tamper:  # XOR the user-data byte at `offset` (a delta of len(code) zeroes a length byte)
             bin_path = directory / BIN_NAME
             raw = bytearray(bin_path.read_bytes())
@@ -249,9 +258,9 @@ class Suite:
             bin_path.write_bytes(raw)
         return directory / CUE_NAME
 
-    def positive(self, name, lba):
+    def positive(self, name, lba, sectors=DISC_SECTORS):
         sector = encode_sector(lba, self.code)
-        records = self.run(self.rom_for(lba), self.disc(f"disc-lba{lba}", lba))
+        records = self.run(self.rom_for(lba), self.disc(f"disc-lba{lba}-s{sectors}", lba, sectors=sectors))
         judge_success(records, self.code, self.symbols, lba, 1)
         self.results[name] = {"status": "PASS", "lba": lba, "payload_bytes": len(self.code),
                               "sector_sha256": hashlib.sha256(sector).hexdigest(),
@@ -267,10 +276,10 @@ class Suite:
         else:
             raise ValueError(f"{name}: success judge ACCEPTED a failing observation")
 
-    def failure(self, name, rom, cue, code, stage, transferred, inject=None, **info):
+    def failure(self, name, rom, cue, code, stage, transferred, inject=None, sector=None, **info):
         """Exact expected guest failure (error, stage, bytes), then the success judge must reject it."""
         records = self.run(rom, cue, inject=inject)
-        judge_failure(records, code, stage, transferred)
+        judge_failure(records, code, stage, transferred, sector=sector)
         self.reject(name, records, guest_error=ERROR_NAMES.get(code, code), **info)
         return records
 
@@ -351,6 +360,35 @@ def mutation_tests(suite, records):
     suite.results["judge_observation_mutations"] = {"status": "PASS_EXPECTED_FAILURE", "mutants": sorted(mutants)}
 
 
+def parser_cases(probe, rom, cue, labels):
+    """Strict eject-after-data=N parsing: every malformed form exits 2 before loading media.
+
+    A valid-looking ROM/CUE/labels set is passed so a parser that accepted the option would run
+    and print CAP/RUN (and could inject); the rejection must instead be silent (no INJECT).
+    """
+    cases = {
+        "empty": ("eject-after-data=",),
+        "zero": ("eject-after-data=0",),
+        "negative": ("eject-after-data=-5",),
+        "non_digit": ("eject-after-data=abc",),
+        "trailing_characters": ("eject-after-data=512x",),
+        "overflow": ("eject-after-data=99999999999999999999999999",),
+        "mutually_exclusive_with_eject_in_data": ("eject-in-data", "eject-after-data=512"),
+    }
+    results = {}
+    for name, options in cases.items():
+        result = subprocess.run([str(probe), str(rom), str(cue), str(labels), "1", *options],
+                                capture_output=True, text=True, timeout=60)
+        if result.returncode != 2:
+            raise ValueError(f"parser case {name}: probe exited {result.returncode}, expected 2")
+        if "INJECT" in result.stdout:
+            raise ValueError(f"parser case {name}: probe injected despite an invalid option")
+        if result.stdout.strip():
+            raise ValueError(f"parser case {name}: probe ran instead of rejecting the option: {result.stdout[:80]!r}")
+        results[name] = {"status": "PASS", "probe_exit": result.returncode, "injected": False}
+    return results
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("debug", "release"), default="debug")
@@ -370,11 +408,16 @@ def main():
     probe = compile_probe(output, "geargrafx_cdread_probe.cpp", "geargrafx-cdload-exec-probe")
     with tempfile.TemporaryDirectory(prefix="pce-cdload-exec-") as tmp:
         suite = Suite(probe, labels, symbols, code, Path(tmp), rom_bytes)
+        parser_results = parser_cases(probe, output / "cdload-exec-probe-not-bios.pce",
+                                      suite.disc("parser", DEFAULT_LBA), labels)
+        print(f"PASS strict eject-after-data parser: {len(parser_results)} invalid forms rejected with exit 2, no injection")
 
         # ---- positive: load, verify, copy to RAM, execute, return (cold AND warm) ----
         primary = suite.positive("payload_from_lba5", 5)
         suite.positive("payload_from_lba0", 0)
         suite.positive("payload_from_last_sector_lba15", DISC_SECTORS - 1)
+        # Synthetic media boundary: a one-sector disc, so LBA 0 is both the first and the last sector.
+        suite.positive("payload_from_single_sector_disc", 0, sectors=1)
 
         # ---- same ROM, different disc payload: the observed result must follow the disc ----
         variant_code = payload_variant(code, VARIANT_TRAILER)
@@ -416,6 +459,28 @@ def main():
                       suite.disc("lba-max", DEFAULT_LBA), 5, 5, 0, lba=0x1FFFFF)
         suite.failure("drive_abort_at_data_in", suite.rom, suite.disc("abort", DEFAULT_LBA), 4, 5, 0,
                       inject="eject-in-data", note="incomplete read: 0 of 2048 bytes before the abort")
+        # Contract-defined error response: this experiment requests exactly one sector (cd_buffer_ready).
+        suite.failure("multi_sector_request_rejected", with_request(suite.rom, symbols, DEFAULT_LBA, 2),
+                      suite.disc("multi-sector", DEFAULT_LBA), 9, 1, 0,
+                      note="count=2 rejected at stage 1 before any selection or transfer")
+        # Partial read: the drive aborts after a deterministic number of DATA_IN bytes reached the guest.
+        partial = 512
+        partial_records = suite.failure("partial_read_then_drive_abort", suite.rom, suite.disc("partial", DEFAULT_LBA),
+                                        4, 5, partial, inject=f"eject-after-data={partial}",
+                                        sector=encode_sector(DEFAULT_LBA, code))
+        if [r["data_bytes"] for r in partial_records["INJECT"]] != [partial, partial]:
+            raise ValueError("partial-read injection was not applied exactly once per cycle at the requested byte")
+        tampered = copy.deepcopy(partial_records)
+        data = bytearray(bytes.fromhex(tampered["RUN"][0]["buffer_hex"]))
+        data[partial] ^= 0x01
+        tampered["RUN"][0]["buffer_hex"] = data.hex()
+        try:
+            judge_failure(tampered, 4, 5, partial, sector=encode_sector(DEFAULT_LBA, code))
+        except ValueError:
+            suite.results["partial_read_buffer_tail_mutation"] = {
+                "status": "PASS_EXPECTED_FAILURE", "mutant": "one non-sentinel byte at BUF+512"}
+        else:
+            raise ValueError("partial-read judge accepted a modified byte past the transferred prefix")
         budget = suite.run(suite.rom, suite.disc("budget", DEFAULT_LBA), budget=1000)
         if any(run["reason"] != "budget" for run in budget["RUN"]) or any(h["name"] in ORDER[2:] for h in budget["HIT"]):
             raise ValueError("step budget run did not stop as budget before the payload")
@@ -428,12 +493,14 @@ def main():
         "rom_sha256": manifest["rom_sha256"], "payload_sha256": manifest["payload_sha256"],
         "payload_bytes": len(code), "exec_address": EXEC_ADDRESS,
         "geargrafx_revision": DEPENDENCIES["geargrafx"]["revision"],
+        "parser_cases": parser_results,
         "tests": suite.results, "primary_observations": {"RUN": primary["RUN"], "HIT": primary["HIT"]},
         "payload_variant": {"baseline_marker_trailer": 0x3C,
                              "observed_marker_trailer": bytes.fromhex(variant_records["RUN"][0]["buffer_hex"])[MARK_OFF + 6],
                              "rom_sha256": variant_records["rom_sha256"],
                              "variant_payload_sha256": hashlib.sha256(variant_code).hexdigest()},
-        "not_tested": ["partial sector read with bytes transferred > 0 (only the abort at data-in was injected)",
+        "not_tested": ["state preservation across sequential READ operations (this guest issues one READ(6) and halts)",
+                       "an abort at a SCSI phase other than DATA_IN",
                        "copy-verify failure in RAM (no RAM fault injection)", "real hardware", "a second emulator"],
         "status": "PASS",
     }
