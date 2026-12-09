@@ -216,20 +216,49 @@ class Test1021MultibankPoc(unittest.TestCase):
         import sys as _sys
         _sys.path.insert(0, str(ROOT / "tests" / "integration"))
         from geargrafx_multibank_3f import (
-            validate_witness_markers, _apply_witness_body)
+            validate_witness_markers, _apply_witness_body,
+            BANK1_WITNESS_OPCODE, BANK1_WITNESS_MARKER, BANK_BYTES)
+        off = 0x3C
+        marker = {"offset": off, "opcode": BANK1_WITNESS_OPCODE,
+                  "operand": BANK1_WITNESS_MARKER}
+        pair = bytes([BANK1_WITNESS_OPCODE, BANK1_WITNESS_MARKER])
+        bank1 = bytearray(b"\xFF" * BANK_BYTES)
+        bank1[off:off + 2] = pair
+        bins = {0: b"\xFF" * BANK_BYTES, 1: bytes(bank1),
+                2: b"\xFF" * BANK_BYTES}
         good = {"entry_a": 0x12, "entry_x": 0x34,
-                "entry_y": 0x56, "entry_bank1_marker": 0x5A}
-        self.assertEqual(validate_witness_markers(dict(good), 0x12, 0x34), good)
+                "entry_y": 0x56, "entry_bank1_opcode": BANK1_WITNESS_OPCODE,
+                "entry_bank1_marker": BANK1_WITNESS_MARKER}
+        self.assertEqual(
+            validate_witness_markers(dict(good), 0x12, 0x34, marker, bins), good)
         for bad in [dict(good, entry_a=0x00), dict(good, entry_x=0x00),
                     dict(good, entry_y=0x00), dict(good, entry_bank1_marker=0),
+                    dict(good, entry_bank1_opcode=0),
                     {}, {"entry_a": 1}, dict(good, entry_a="x"),
                     dict(good, entry_y=86.0), dict(good, entry_bank1_marker=True),
                     dict(good, entry_a=None), dict(good, entry_x=256),
-                    dict(good, entry_y=-1), dict(good, entry_bank1_marker="1")]:
+                    dict(good, entry_y=-1), dict(good, entry_bank1_marker="1"),
+                    dict(good, entry_bank1_opcode=None)]:
             with self.assertRaises(ValueError):
-                validate_witness_markers(bad, 0x12, 0x34)
+                validate_witness_markers(bad, 0x12, 0x34, marker, bins)
+        # R36-01 counterexample: a bank with `00 5A` at the same offset shares
+        # the operand but not the opcode. Even if the linked marker metadata
+        # claimed `00`, the observed pair must uniquely identify bank1.
+        shadow = dict(bins)
+        bank2 = bytearray(bins[2])
+        bank2[off:off + 2] = bytes([0x00, BANK1_WITNESS_MARKER])
+        shadow[2] = bytes(bank2)
+        forged = dict(marker, opcode=0x00)
+        with self.assertRaises(ValueError):
+            validate_witness_markers(
+                dict(good, entry_bank1_opcode=0x00), 0x12, 0x34, forged, shadow)
+        # Missing linked marker metadata is refused, never assumed.
+        with self.assertRaises(ValueError):
+            validate_witness_markers(dict(good), 0x12, 0x34, {}, bins)
         out = _apply_witness_body(".export api_slot_3F\napi_slot_3F:\n    rts\n")
         self.assertIn("sta $2212", out)
+        self.assertIn("sta $2215", out)
+        self.assertIn("sta $2216", out)
         self.assertNotIn("tma6", _code(out))
         with self.assertRaises(ValueError):
             _apply_witness_body("; moved anchor\n    rts\n")
@@ -263,14 +292,16 @@ class Test1021MultibankPoc(unittest.TestCase):
             info = locate_bank1_witness_marker(
                 parse_dbg((out / "bank1.dbg").read_text(encoding="utf-8")),
                 bank_bins, rom)
-            # The operand is the one the witness reads through MPR6: linked
-            # address + 1, not whichever A9 5A appears first in the image.
+            # Both bytes the witness reads through MPR6 come from the linked
+            # symbol (opcode at +0, operand at +1), not a byte-pattern search.
             self.assertEqual(info["bank"], 1)
+            self.assertEqual((info["opcode"], info["operand"]), (0xA9, 0x5A))
             self.assertEqual(
                 bank_bins[1][info["offset"]:info["offset"] + 2],
                 bytes([0xA9, 0x5A]))
             self.assertEqual(
-                rom[8192 + info["offset"] + 1], 0x5A)
+                rom[8192 + info["offset"]:8192 + info["offset"] + 2],
+                bytes([0xA9, 0x5A]))
 
     def test_witness_marker_linked_evidence_fail_closed(self):
         # R35-D: missing / duplicated / wrong-bank markers must be refused.
@@ -279,8 +310,8 @@ class Test1021MultibankPoc(unittest.TestCase):
         import sys as _sys
         _sys.path.insert(0, str(ROOT / "tests" / "integration"))
         from geargrafx_multibank_3f import (
-            locate_bank1_witness_marker, WitnessFailure,
-            BANK1_WITNESS_MARKER, BANK_BYTES, IMAGE_BYTES)
+            locate_bank1_witness_marker, identify_bank_by_observed_marker,
+            WitnessFailure, BANK1_WITNESS_MARKER, BANK_BYTES, IMAGE_BYTES)
         pair = bytes([0xA9, BANK1_WITNESS_MARKER])
         off = 0x3C
         dbg = {"sym": [{"name": "witness_bank1_marker", "type": "lab",
@@ -319,6 +350,25 @@ class Test1021MultibankPoc(unittest.TestCase):
         dup[2] = bytes(bank2)
         with self.assertRaises(WitnessFailure):
             locate_bank1_witness_marker(dbg, dup)
+        # R36-01: equal operand behind a different opcode (`00 5A`) passes
+        # pair-uniqueness and ROM consistency, so the operand alone cannot
+        # identify bank1. Identifying from the observed PAIR must reject it.
+        shadow = dict(bins)
+        bank2 = bytearray(bins[2])
+        bank2[off:off + 2] = bytes([0x00, BANK1_WITNESS_MARKER])
+        shadow[2] = bytes(bank2)
+        self.assertEqual(locate_bank1_witness_marker(dbg, shadow)['offset'], off)
+        with self.assertRaises(WitnessFailure):
+            identify_bank_by_observed_marker(
+                bytes([0x00, BANK1_WITNESS_MARKER]), off, shadow)
+        self.assertEqual(identify_bank_by_observed_marker(pair, off, shadow), 1)
+        # The same pair at the same offset in two banks is ambiguous.
+        both = dict(shadow)
+        bank2 = bytearray(both[2])
+        bank2[off:off + 2] = pair
+        both[2] = bytes(bank2)
+        with self.assertRaises(WitnessFailure):
+            identify_bank_by_observed_marker(pair, off, both)
         # Wrong bank: bank1 no longer holds the marker at the linked address.
         wrong = dict(bins)
         wrong[1] = bytes(bank1[:off] + b"\xEA\xEA" + bank1[off + 2:])
