@@ -30,7 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from build_rom import verify_dev_rom, parse_dbg  # noqa: E402
+from build_rom import build as build_dev_rom, verify_dev_rom, parse_dbg  # noqa: E402
 import geargrafx_api as api  # noqa: E402
 import geargrafx_dev_bcd as dev  # noqa: E402
 import geargrafx_dev_cr as cr  # noqa: E402
@@ -256,14 +256,71 @@ def _bank_window(manifest, map_dict, bank):
     raise ValueError(f"BLOCKED: no window metadata for bank {bank}")
 
 
-def _load_dbg(rom_dir, name):
+def _normalize_dbg(records):
+    """Normalize ld65 debug records so two trusted builds of the same sources compare equal.
+
+    Only build-directory-dependent fields are dropped/rewritten: file mtimes,
+    the directory prefix of file paths (source root vs build output directory)
+    and the linker output names in seg records. Every code-bearing record (seg
+    start/size, span start/size/seg, line/span/module linkage, symbols) is kept
+    verbatim, so a dbg from different code can never normalize equal.
+    """
+    normalized = {}
+    for kind, rows in records.items():
+        out = []
+        for fields in rows:
+            f = dict(fields)
+            if kind == "file":
+                f.pop("mtime", None)
+                name = f.get("name")
+                if name:
+                    f["name"] = Path(name).name
+            elif kind == "seg":
+                oname = f.get("oname")
+                if oname:
+                    f["oname"] = Path(oname).name
+            out.append(f)
+        normalized[kind] = out
+    return normalized
+
+
+def _trusted_dbg_texts(rom_data, root=ROOT):
+    """Debug info from the same trusted source rebuild verify_dev_rom() accepts.
+
+    The rebuild is the existing trust anchor (byte-identical ROM comparison);
+    reusing its ld65 output binds the locator to debug info that provably
+    describes the checked ROM instead of trusting sibling .dbg files.
+    """
+    with tempfile.TemporaryDirectory(prefix="pce-dev-dspon-trusted-") as tmp:
+        out = Path(tmp)
+        rebuilt = build_dev_rom(out, root=root)
+        if rebuilt.read_bytes() != bytes(rom_data):
+            raise ValueError("BLOCKED: ROM is not byte-identical to the trusted rebuild; dbg identity unprovable")
+        return {p.name: p.read_text(encoding="utf-8") for p in sorted(out.glob("*.dbg"))}
+
+
+def _load_dbg(rom_dir, name, trusted_texts):
+    """Load a sibling .dbg only if it is the trusted rebuild's debug info.
+
+    ROM/bank hashes alone do not prove a sibling .dbg came from that build, so a
+    stale, substituted or foreign dbg is rejected here, before any mutant is
+    constructed. There is no fallback to an untrusted dbg.
+    """
     p = rom_dir / name
     if not p.is_file():
         raise ValueError(f"BLOCKED: debug info missing: {p}")
+    if name not in trusted_texts:
+        raise ValueError(f"BLOCKED: trusted rebuild produced no {name}; cannot prove dbg identity for {p}")
     try:
-        return parse_dbg(p.read_text(encoding="utf-8")), p
+        sibling = parse_dbg(p.read_text(encoding="utf-8"))
     except Exception as err:
         raise ValueError(f"BLOCKED: debug info unreadable: {p}: {err}") from err
+    trusted = parse_dbg(trusted_texts[name])
+    if _normalize_dbg(sibling) != _normalize_dbg(trusted):
+        raise ValueError(
+            f"BLOCKED: debug info {p} is not the trusted build's {name} "
+            "(stale/substituted/foreign dbg rejected)")
+    return trusted, p
 
 
 def _slot_code_spans(dbg, slot, *, module_names, segment_name):
@@ -367,7 +424,7 @@ def locate_slot_body(rom_data, rom_path, slot, manifest=None, *, root=ROOT):
         raise ValueError(
             f"BLOCKED: ROM/debug mismatch: {bank_sha_key} {actual_bank_sha} != manifest {want_bank_sha}")
 
-    dbg, dbg_path = _load_dbg(rom_path.parent, dbg_name)
+    dbg, dbg_path = _load_dbg(rom_path.parent, dbg_name, _trusted_dbg_texts(rom_data, root=root))
     spans_cpu = _slot_code_spans(dbg, slot, module_names=module_names, segment_name=segment_name)
     body_cpu_start = min(addr for addr, _ in spans_cpu)
     body_cpu_end = max(addr + size for addr, size in spans_cpu)
