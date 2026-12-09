@@ -620,6 +620,7 @@ def main():
     # printed count alone would not notice a silently removed call; pinning the PASS set (not
     # the total) keeps new negative cases from requiring an edit here.
     required_pass = {"payload_from_lba5", "payload_from_lba0", "payload_from_last_sector_lba15",
+                     "payload_from_single_sector_disc",
                      "two_sequential_reads_second_payload", "two_sequential_reads_second_read_fails"}
     missing = required_pass - {name for name, result in suite.results.items() if result["status"] == "PASS"}
     if missing:
@@ -636,7 +637,8 @@ def main():
                              "observed_marker_trailer": bytes.fromhex(variant_records["RUN"][0]["buffer_hex"])[MARK_OFF + 6],
                              "rom_sha256": variant_records["rom_sha256"],
                              "variant_payload_sha256": hashlib.sha256(variant_code).hexdigest()},
-        "not_tested": ["state preservation across sequential READ operations (this guest issues one READ(6) and halts)",
+        "not_tested": ["state preservation across sequential READ operations beyond the 32-byte BUF head"
+                       " between READs (SP/MPR are asserted only at the successful second-READ halt)",
                        "an abort at a SCSI phase other than DATA_IN",
                        "copy-verify failure in RAM (no RAM fault injection)", "real hardware", "a second emulator"],
         "status": "PASS",

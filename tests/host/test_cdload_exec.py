@@ -211,7 +211,6 @@ def second_read_failure_observation(lba=SEQ_LBA):
     return records
 
 
-
 class CdLoadExecJudgeTests(unittest.TestCase):
     def assertRejected(self, records, lba=5, count=1):
         with self.assertRaises(ValueError):
