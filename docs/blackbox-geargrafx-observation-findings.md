@@ -141,13 +141,13 @@ System Card genuine ABI verification and not physical hardware proof.
 | EX_SETWRT $3A | project-own DEV | Real-core 9 valid/rejected MAWR cases; 7 mutants rejected (R32 C recovery) | Contract-scope only. |
 | EX_MEMOPEN $4A | project-own DEV | Host build/wiring tests + integration 56 tests (preservation/wiring/mutant-oracle) (R32 C recovery) | Includes preservation/wiring/oracle checks; not full genuine ABI behavior proof. |
 | EX_SCRMOD $25 | project-own DEV | Host scaffold/build tests + integration 61 tests (B1 preservation scaffold + VDC/work-RAM/SP/chain) (R32 C recovery) | Includes scaffold/preservation checks; not full genuine ABI behavior proof. |
-| EX_SETRCR $38 / EX_SETDMA $3B | project-own DEV | Real-core functional contract 16 cases (R36, PR #1113 pending): normal/boundary/reject, A/X/Y/SP/MPR preservation, VDC target writes + AR side effect observed per call boundary, repeated calls | RCR upper bits not observable (core stores 10 bits); mid-call state unobservable; no ABI claim. |
-| EX_DOTMOD $24 / EX_SATCLR $36 / EX_SPRDMA $35 | project-own DEV | Host build/wiring/contract tests executed in R32 C recovery batch (part of 83 host tests); D=1/V=1 entry preservation + load-bearing mutant for $35 merged via #1117 (`fd7c2e7d`); same for $24/$36 in PR #1121 (pending) | **Host-only in R32**; real-core integration exists but was not run in R32 recovery. No CLV mutant exists for $35/$24/$36 in merged evidence; V=1 is asserted but not mutation-proven. |
+| EX_SETRCR $38 / EX_SETDMA $3B | project-own DEV | Real-core functional contract 16 cases (R36, PR #1113 merged): normal/boundary/reject, A/X/Y/SP/MPR preservation, VDC target writes + AR side effect observed per call boundary, repeated calls | RCR upper bits not observable (core stores 10 bits); mid-call state unobservable; no ABI claim. |
+| EX_DOTMOD $24 / EX_SATCLR $36 / EX_SPRDMA $35 | project-own DEV | Host build/wiring/contract tests executed in R32 C recovery batch (part of 83 host tests); D=1/V=1 entry preservation + load-bearing mutant for $35 merged via #1117 (`fd7c2e7d`); same for $24/$36 in PR #1121 (merged) | **Host-only in R32**; real-core integration exists but was not run in R32 recovery. No CLV mutant exists for $35/$24/$36 in merged evidence; V=1 is asserted but not mutation-proven. |
 | EX_DMAMOD $34 (multibank) | project-own DEV | test_multibank_ex_dmamod_carry 3 PASS (R32 E, real-core, latest main) | Multibank experimental profile on latest main. |
-| MA_MUL8U $3F (multibank) | project-own DEV | geargrafx_multibank_3f basic 10 cases PASS (R32 E, real-core) | `--all` witness mode mismatch was repaired in R35 without relaxing the MPR validator (PR #1115 pending); basic/RED/fault/witness paths pass. |
+| MA_MUL8U $3F (multibank) | project-own DEV | geargrafx_multibank_3f basic 10 cases PASS (R32 E, real-core) | `--all` witness mode mismatch was repaired in R35-R36 without relaxing the MPR validator (PR #1115 merged); basic/RED/fault/witness paths pass. |
 | CD media-state observation path | project-own DEV observation path (not BIOS API) | geargrafx_cd_media_state PASS (5 records) (R32 B) | No CD_STAT $E01B call; synthetic disc only. |
 | CD stat-observation path | project-own DEV observation path (not BIOS API) | geargrafx_cd_stat_observation PASS (12 records) (R32 B) | No CD_STAT $E01B call; synthetic disc only. |
-| CDLOAD_EXEC payload path | project-own DEV payload path | geargrafx_cdload_exec PASS (14 scenarios, cold+warm) (R32 D); R36 adds strict argument parsing + 4 boundary/error conditions, 18 scenarios total (PR #1116 pending) | RAM copy/execute/return/result-block checks; not genuine BIOS boot. |
+| CDLOAD_EXEC payload path | project-own DEV payload path | geargrafx_cdload_exec PASS (14 scenarios, cold+warm) (R32 D); R36 adds strict argument parsing + 4 boundary/error conditions, 18 scenarios total (PR #1116 merged) | RAM copy/execute/return/result-block checks; not genuine BIOS boot. |
 
 ## 5. Open items / non-claims
 
@@ -158,8 +158,8 @@ System Card genuine ABI verification and not physical hardware proof.
   BLOCKED_CONTRACT/INCONCLUSIVE where applicable).
 - R23 raw per-case traces and some R25/R26 narrative summaries: UNREVIEWED where
   unavailable.
-- Multibank `--all` witness mode mismatch (R32 E): repaired in R35 (PR #1115
-  pending) without relaxing `_BODY_MPR_ALLOW`; not a release claim.
+- Multibank `--all` witness mode mismatch (R32 E): repaired in R35-R36 (PR #1115
+  merged) without relaxing `_BODY_MPR_ALLOW`; not a release claim.
 
 ## 6. R35-R36 verification additions
 
@@ -176,7 +176,7 @@ a separate agent re-ran it in a fresh worktree and matched the reported counts.
   real-core calls with P=`$4E`/`$4F`, exact A/X/Y/MPR/SP canary and cold/warm checks;
   balanced `B1+CLD+RTS` mutant goes RED only on the D=1 class.
 
-### Pending PRs (open at the time of writing)
+### PRs recorded in R36 (all merged by R38)
 - **EX_SETRCR $38 / EX_SETDMA $3B** (PR #1113): real-core functional contract with
   per-call VDC target-register and AR observation via call-prefix runs (16 cases,
   22 prefix runs, 6 forged-intermediate mutants rejected); host 24+24 OK;
