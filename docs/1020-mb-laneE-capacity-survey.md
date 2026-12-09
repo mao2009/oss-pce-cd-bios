@@ -79,7 +79,8 @@ For the record, on the superseded `9bed9805` row (21 B headroom) the same nets e
 ## 3. Candidate placement banks
 
 - **bank0** (`$E000`–`$FFFF` window, MPR7=0): 96 B headroom at `c7ca643b`. A body with
-  net <= 102 B fits without a diet or layout change; larger bodies need bank placement.
+  net <= 96 B (body N <= 101 B, since net = N - 5) fits without a diet or layout change;
+  larger bodies need bank placement.
   `$E800` relaxation is out of scope (floor test pins it).
 - **bank1** (`$C000`–`$DFFF` via MPR6, `src/bank1.cfg`): PoC-only today. Holds the slot
   `$3F` MA_MUL8U body for the `multibank-experimental` profile; the normal DEV ROM is
