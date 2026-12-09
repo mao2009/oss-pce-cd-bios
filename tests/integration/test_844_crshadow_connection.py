@@ -372,13 +372,18 @@ class SourcePinTests(unittest.TestCase):
         # Every CR-family body gates ONLY on marker==$A5 (necessary, not
         # sufficient: the ok path then trusts the shadow blindly). The
         # single-source family branches `bne cr_reject`; slot $2E uses the
-        # inverted `beq @have` with a fall-through SEC reject — same gate.
+        # equivalent direct `bne cr_shadow_reject` (or legacy `beq @have`
+        # with fall-through SEC reject) — same gate.
         for text, name, want in ((self.family, "ex_cr_family.s", 3),
                                  (self.slot2e, "slot_2E.s", 1)):
             self.assertEqual(len(re.findall(r"lda \$2503", text)), want, name)
             self.assertEqual(len(re.findall(r"cmp #\$A5", text)), want, name)
         self.assertIn("bne cr_reject", self.family)
-        self.assertIn("beq @have", self.slot2e)
+        self.assertTrue(
+            "bne cr_shadow_reject" in self.slot2e
+            or "bne @reject" in self.slot2e
+            or "beq @have" in self.slot2e,
+            "slot_2E must reject uninitialized shadow via direct branch")
         self.assertIn("sec", self.slot2e)
 
     def test_masks_and_publish_order(self):

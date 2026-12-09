@@ -73,13 +73,11 @@ class InputsDictTests(unittest.TestCase):
         self.assertEqual(tracked['spec/multibank_map.json'], MAP_FILE)
 
     def test_required_keys_exact_set(self):
+        # Universal baseline only; map/profile-specific inputs are derived from the
+        # selected map (see map_required_multibank_input_keys / multibank_inputs).
         self.assertEqual(
             set(REQUIRED_MULTIBANK_INPUTS),
-            {'src/bank0.cfg', 'src/bank1.cfg',
-             'src/trampoline/multibank_dispatcher.s',
-             'src/trampoline/far_call.inc',
-             'src/bank1/slot_3F_bank1.s',
-             'spec/multibank_map.json'})
+            {'src/bank0.cfg', 'src/trampoline/far_call.inc'})
 
     def test_hashes_match_disk(self):
         ov = {k: v for k, v in overrides().items() if k != 0x3F}

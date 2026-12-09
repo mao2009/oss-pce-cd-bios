@@ -34,6 +34,11 @@ OTHER = "b" * 40
 ROM = bytes(range(256)) * 4
 
 FULL_ORIGIN_BUILDERS = ("build.py", "build_rom.py")
+# build_rom.py delegates normal DEV build/manifest to build_multibank_experimental.py
+# (multibank normal-dev profile); the full origin record is written there.
+FULL_ORIGIN_DELEGATES = {
+    "build_rom.py": ("build_multibank_experimental.py",),
+}
 PROBE_BUILDERS = (
     "build_startup.py",
     "build_reset_entry.py",
@@ -131,7 +136,12 @@ class OriginSchemaTests(unittest.TestCase):
             with self.subTest(builder=name):
                 text = _builder_text(name)
                 for key in FULL_ORIGIN_KEYS:
-                    self.assertIn(key, text)
+                    if key in text:
+                        continue
+                    delegates = FULL_ORIGIN_DELEGATES.get(name, ())
+                    self.assertTrue(
+                        any(key in _builder_text(delegate) for delegate in delegates),
+                        f"{name} missing {key} and no declared delegate records it")
 
     def test_probe_builders_record_only_pinned_toolchain(self):
         # If a probe builder later gains source_sha/cc65_revision, this

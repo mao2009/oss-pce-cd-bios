@@ -55,7 +55,16 @@ class ApiBuildTests(unittest.TestCase):
     def test_actual_image_structure(self):
         verify_dev_rom(self.rom)
         self.assertEqual(len(self.rom), IMAGE_BYTES)
-        self.assertEqual(self.rom[BANK_BYTES:], b'\xff' * (31 * BANK_BYTES))
+        mb_map = json.loads((ROOT / 'spec' / 'multibank_map_dev.json').read_text())
+        declared = {0}
+        for spec in mb_map.get("slots", {}).values():
+            declared.add(int(spec.get("bank", 0)))
+        for i in range(1, IMAGE_BYTES // BANK_BYTES):
+            seg = self.rom[i * BANK_BYTES:(i + 1) * BANK_BYTES]
+            if i in declared:
+                self.assertNotEqual(seg, b'\xff' * BANK_BYTES, f"declared bank{i} unexpectedly all padding")
+            else:
+                self.assertEqual(seg, b'\xff' * BANK_BYTES, f"undeclared bank{i} not all padding")
 
     def test_actual_all_81_jmps_and_ids(self):
         overridden = set(overrides())
@@ -79,7 +88,7 @@ class ApiBuildTests(unittest.TestCase):
         Z=1/N=0/I=1 with carry preserved) is verified on the real Geargrafx core in
         tests/integration/geargrafx_contracts.py; the absolute P byte is not fixed.
         """
-        self.assertEqual(set(overrides()), {0x1E, 0x21, 0x22, 0x23, 0x2D, 0x2E, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x4F})  # 1E measured; 21/22/23/2D/2E/38/39/3A/3B/3C/3D/3E/3F/40/41/42/43/44/45/46/4F project-own DEV routines
+        self.assertEqual(set(overrides()), {0x1E, 0x21, 0x22, 0x23, 0x2D, 0x2E, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x4F})  # 1E measured; 21/22/23/2D/2E/32/38/39/3A/3B/3C/3D/3E/3F/40/41/42/43/44/45/46/4F project-own DEV routines
         at = 0x1E * 3
         entry = int.from_bytes(self.rom[at+1:at+3], 'little')
         self.assertEqual(self.rom[entry-0xe000:entry-0xe000+5], bytes.fromhex('a2 03 a0 00 60'))
@@ -156,27 +165,76 @@ class ApiBuildTests(unittest.TestCase):
         """Source tree with slot_XX overrides; each body is assembled under api_slot_XX."""
         root = self.folder / name
         (root / 'src/overrides').mkdir(parents=True)
-        for item in ('boot.s', 'bank0.cfg'):
-            shutil.copy(ROOT / 'src' / item, root / 'src' / item)
+        (root / 'src/trampoline').mkdir(parents=True)
+        (root / 'spec').mkdir(parents=True)
+        for item in ('boot.s', 'bank0.cfg', 'bank1.cfg', 'bank3.cfg'):
+            src = ROOT / 'src' / item
+            if src.exists():
+                shutil.copy(src, root / 'src' / item)
+        # Copy trampoline sources needed by multibank build inputs.
+        for tf in (ROOT / 'src' / 'trampoline').glob('*'):
+            if tf.is_file():
+                shutil.copy(tf, root / 'src' / 'trampoline' / tf.name)
+        # Copy bank body sources referenced by maps/build inputs.
+        for bank_dir in ('bank1', 'bank3'):
+            bdir = ROOT / 'src' / bank_dir
+            if bdir.is_dir():
+                shutil.copytree(bdir, root / 'src' / bank_dir)
+        # Normal DEV build requires the formal dev multibank map.
+        shutil.copy(ROOT / 'spec' / 'multibank_map_dev.json', root / 'spec' / 'multibank_map_dev.json')
+        # Keep experimental map available for provenance/input compatibility when referenced.
+        exp = ROOT / 'spec' / 'multibank_map.json'
+        if exp.is_file():
+            shutil.copy(exp, root / 'spec' / 'multibank_map.json')
+        # The dev-multibank map requires its mapped slots to exist as overrides.
+        mapped = json.loads((ROOT / 'spec' / 'multibank_map_dev.json').read_text()).get('slots', {})
+        provided = {k.lower() for k in slots}
+        for slot_hex in mapped:
+            key = f'slot_{slot_hex.lower()}'
+            if key in provided:
+                continue
+            src = ROOT / 'src' / 'overrides' / f'slot_{slot_hex.upper()}.s'
+            if not src.exists():
+                src = ROOT / 'src' / 'overrides' / f'slot_{slot_hex.lower()}.s'
+            if src.exists():
+                shutil.copy(src, root / 'src' / 'overrides' / src.name)
         for slot, body in slots.items():
             header = f'.setcpu "huc6280"\n.import api_slot_00\n.segment "OVERRIDES"\n.export api_{slot}\napi_{slot}:\n'
             (root / f'src/overrides/{slot}.s').write_text(header + body)
         return root
 
+    def _dev_mapped_slots(self):
+        mapped = json.loads((ROOT / 'spec' / 'multibank_map_dev.json').read_text()).get('slots', {})
+        return {int(k, 16) for k in mapped}
+
+    def _extra_bank_dbgs(self, out_dir):
+        dbgs = {}
+        for p in sorted(Path(out_dir).glob('bank*.dbg')):
+            m = re.match(r'bank(\d+)\.dbg$', p.name)
+            if m:
+                dbgs[int(m.group(1))] = parse_dbg(p.read_text())
+        return dbgs
+
+    def _mapped_override_names(self):
+        return {f"SLOT_{k.upper()}" for k in json.loads((ROOT / 'spec' / 'multibank_map_dev.json').read_text()).get('slots', {})}
+
     GOOD = ' ldx #$03\n bra @skip\n nop\n@skip: jsr helper\n jmp api_slot_00\n.byte $12,$34\nhelper: rts\n'
 
     def test_override_assembles_without_disabling_other_stubs(self):
         root = self.make_root('override-root', slot_03=self.GOOD)
-        data = build(self.folder/'override-output', root=root).read_bytes()
-        dbg = parse_dbg((self.folder/'override-output/dev.dbg').read_text())
-        verify_image(data, {3}, dbg)
+        out = self.folder/'override-output'
+        data = build(out, root=root).read_bytes()
+        dbg = parse_dbg((out/'dev.dbg').read_text())
+        extra = self._extra_bank_dbgs(out)
+        ov = {3} | self._dev_mapped_slots()
+        verify_image(data, ov, dbg, extra_bank_dbgs=extra)
         self.assertEqual(int.from_bytes(data[10:12], 'little'), _overrides_file_offset(root, data) + 0xe000)
         # Valid structure is a mechanism test, not an implemented API or approval.
         with self.assertRaises(ValueError): release_gate({3})
-        manifest = json.loads((self.folder/'override-output/manifest.json').read_text())
+        manifest = json.loads((out/'manifest.json').read_text())
         self.assertIn('structural-only', manifest['override_checks'])
         self.assertEqual(manifest['abi'], 'UNVERIFIED')
-        self.assertEqual(manifest['overridden_slots'], [3])
+        self.assertEqual(manifest['overridden_slots'], sorted(ov))
 
     def test_override_debug_and_release_bytes_match(self):
         root = self.make_root('override-modes', slot_03=self.GOOD)
@@ -185,7 +243,8 @@ class ApiBuildTests(unittest.TestCase):
 
     def test_override_without_link_info_is_rejected(self):
         data = build(self.folder/'override-nodbg', root=self.make_root('nodbg-root', slot_03=self.GOOD)).read_bytes()
-        with self.assertRaisesRegex(ValueError, 'without ld65 debug info'): verify_image(data, {3})
+        with self.assertRaisesRegex(ValueError, 'without ld65 debug info'):
+            verify_image(data, {3} | self._dev_mapped_slots())
 
     def test_bad_overrides_are_rejected(self):
         cases = {
@@ -207,55 +266,70 @@ class ApiBuildTests(unittest.TestCase):
         root = self.make_root('two-root', slot_03=' ldx #$03\n jmp api_slot_04\n', slot_04=' rts\n')
         text = (root/'src/overrides/slot_03.s').read_text().replace('.import api_slot_00', '.import api_slot_00, api_slot_04')
         (root/'src/overrides/slot_03.s').write_text(text)
-        data = build(self.folder/'two-out', root=root).read_bytes()
-        verify_image(data, {3, 4}, parse_dbg((self.folder/'two-out/dev.dbg').read_text()))
+        out = self.folder/'two-out'
+        data = build(out, root=root).read_bytes()
+        verify_image(data, {3, 4} | self._dev_mapped_slots(), parse_dbg((out/'dev.dbg').read_text()),
+                     extra_bank_dbgs=self._extra_bank_dbgs(out))
 
     def test_conditional_branches_and_loops_are_accepted(self):
         body = ' ldx #$03\nagain: dex\n bne again\n beq done\n nop\ndone: bbr0 $10, done2\ndone2: rts\n'
-        data = build(self.folder/'cond-out', root=self.make_root('cond-root', slot_03=body)).read_bytes()
-        verify_image(data, {3}, parse_dbg((self.folder/'cond-out/dev.dbg').read_text()))
+        out = self.folder/'cond-out'
+        data = build(out, root=self.make_root('cond-root', slot_03=body)).read_bytes()
+        verify_image(data, {3} | self._dev_mapped_slots(), parse_dbg((out/'dev.dbg').read_text()),
+                     extra_bank_dbgs=self._extra_bank_dbgs(out))
 
     def tampered(self, name, offset, value, body=None):
         """Valid build, then ROM bytes altered while the ORIGINAL debug info is kept."""
         root = self.make_root(name + '-root', slot_03=body or self.GOOD)
-        data = bytearray(build(self.folder/name, root=root).read_bytes())
-        dbg = parse_dbg((self.folder/name/'dev.dbg').read_text())
-        verify_image(bytes(data), {3}, dbg)  # untampered baseline must pass
+        out = self.folder/name
+        data = bytearray(build(out, root=root).read_bytes())
+        dbg = parse_dbg((out/'dev.dbg').read_text())
+        extra = self._extra_bank_dbgs(out)
+        ov = {3} | self._dev_mapped_slots()
+        verify_image(bytes(data), ov, dbg, extra_bank_dbgs=extra)  # untampered baseline must pass
         data[_overrides_file_offset(root, bytes(data)) + offset] = value
-        return bytes(data), dbg
+        return bytes(data), dbg, extra, ov
 
     def test_opcode_length_mismatch_is_rejected(self):
         # GOOD starts with LDX #$03 (2 bytes). $0F is BBR0 (3 bytes) -> debug-info size no longer matches.
-        data, dbg = self.tampered('tamper-bbr0', 0, 0x0F)
+        data, dbg, extra, ov = self.tampered('tamper-bbr0', 0, 0x0F)
         with self.assertRaisesRegex(ValueError, 'instruction length|undefined opcode'):
-            verify_image(data, {3}, dbg)
+            verify_image(data, ov, dbg, extra_bank_dbgs=extra)
 
     def test_three_byte_instruction_turned_into_shorter_one_is_rejected(self):
         body = ' ldx #$03\n jsr api_slot_00\n rts\n'
-        data, dbg = self.tampered('tamper-short', 2, 0xA2, body)  # JSR abs ($20, 3 bytes) -> LDX # (2 bytes)
+        data, dbg, extra, ov = self.tampered('tamper-short', 2, 0xA2, body)  # JSR abs ($20, 3 bytes) -> LDX # (2 bytes)
         with self.assertRaisesRegex(ValueError, 'instruction length'):
-            verify_image(data, {3}, dbg)
+            verify_image(data, ov, dbg, extra_bank_dbgs=extra)
 
     def test_tampered_branch_displacement_is_rejected(self):
         body = ' ldx #$03\n bra done\n nop\ndone: rts\n'
-        data, dbg = self.tampered('tamper-rel', 3, 0x7F, body)  # BRA +127 -> beyond the override, into padding
+        data, dbg, extra, ov = self.tampered('tamper-rel', 3, 0x7F, body)  # BRA +127 -> beyond the override, into padding
         with self.assertRaisesRegex(ValueError, 'jumps to'):
-            verify_image(data, {3}, dbg)
-        data, dbg = self.tampered('tamper-rel2', 3, 0xFF, body)  # BRA -1 -> into its own operand byte
+            verify_image(data, ov, dbg, extra_bank_dbgs=extra)
+        data, dbg, extra, ov = self.tampered('tamper-rel2', 3, 0xFF, body)  # BRA -1 -> into its own operand byte
         with self.assertRaisesRegex(ValueError, 'its own operand'):
-            verify_image(data, {3}, dbg)
+            verify_image(data, ov, dbg, extra_bank_dbgs=extra)
 
     def test_tampered_override_binary_is_rejected(self):
         root = self.make_root('tamper-root', slot_03=self.GOOD)
-        data = bytearray(build(self.folder/'tamper', root=root).read_bytes())
-        dbg = parse_dbg((self.folder/'tamper/dev.dbg').read_text())
+        out = self.folder/'tamper'
+        data = bytearray(build(out, root=root).read_bytes())
+        dbg = parse_dbg((out/'dev.dbg').read_text())
+        extra = self._extra_bank_dbgs(out)
+        ov = {3} | self._dev_mapped_slots()
         base = _overrides_file_offset(root, bytes(data))
         at = base + data[base:base + 0x20].index(0x4C)       # the override's JMP api_slot_00
         data[at+1:at+3] = bytes((0x00, 0xE9))               # ...retargeted into padding
-        with self.assertRaisesRegex(ValueError, r'jumps to \$E900'): verify_image(bytes(data), {3}, dbg)
-        data = bytearray(build(self.folder/'tamper2', root=root).read_bytes())
+        with self.assertRaisesRegex(ValueError, r'jumps to \$E900'):
+            verify_image(bytes(data), ov, dbg, extra_bank_dbgs=extra)
+        out2 = self.folder/'tamper2'
+        data = bytearray(build(out2, root=root).read_bytes())
+        extra2 = self._extra_bank_dbgs(out2)
+        dbg2 = parse_dbg((out2/'dev.dbg').read_text())
         data[1:3] = bytes((0x00, 0xE9))                     # table JMP no longer reaches the override
-        with self.assertRaises(ValueError): verify_image(bytes(data), {3}, dbg)
+        with self.assertRaises(ValueError):
+            verify_image(bytes(data), ov, dbg2, extra_bank_dbgs=extra2)
 
     def test_manifest_describes_the_actual_source_root(self):
         root = self.make_root('provenance-root', slot_03=self.GOOD)
@@ -300,11 +374,16 @@ class ApiBuildTests(unittest.TestCase):
         return idx
 
     def _build_slot_1e_rom(self, suffix=''):
-        """Build a DEV ROM with the slot_1E override and return (rom_bytes, dbg, root)."""
+        """Build a DEV ROM with the slot_1E override and return (rom_bytes, dbg, root, extra_bank_dbgs)."""
         root = self.folder / f'slot1e-{suffix}-root'
-        (root / 'src/overrides').mkdir(parents=True)
-        for item in ('boot.s', 'bank0.cfg'):
-            shutil.copy(ROOT / 'src' / item, root / 'src' / item)
+        shutil.copytree(ROOT / 'src', root / 'src')
+        ov = root / 'src' / 'overrides'
+        mapped = self._mapped_override_names()
+        for f in ov.glob('slot_*.s'):
+            if f.stem.upper() not in mapped:
+                f.unlink()
+        (root / 'spec').mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / 'spec' / 'multibank_map_dev.json', root / 'spec' / 'multibank_map_dev.json')
         # Write slot_1E.s with correct filename and symbol name so overrides()
         # finds it and the linker can resolve api_slot_1E from the API table
         (root / 'src/overrides' / 'slot_1E.s').write_text(
@@ -317,26 +396,28 @@ class ApiBuildTests(unittest.TestCase):
             ' ldy #$00\n'
             ' rts\n'
         )
-        rom = build(self.folder/f'slot1e-{suffix}', root=root).read_bytes()
-        dbg = parse_dbg((self.folder/f'slot1e-{suffix}'/'dev.dbg').read_text())
-        return rom, dbg, root
+        out = self.folder/f'slot1e-{suffix}'
+        rom = build(out, root=root).read_bytes()
+        dbg = parse_dbg((out/'dev.dbg').read_text())
+        extra = self._extra_bank_dbgs(out)
+        return rom, dbg, root, extra
 
     def _tamper(self, suffix, offset, value):
         """Build the slot_1E ROM, change one byte inside the override body, keep its dbg."""
-        rom, dbg, root = self._build_slot_1e_rom(suffix)
+        rom, dbg, root, extra = self._build_slot_1e_rom(suffix)
         data = bytearray(rom)
         at = self._find_override_body(data)
         self.assertEqual(data[at:at+5], self.SLOT_1E_BODY_BYTES)
         data[at+offset] = value
         tampered = bytes(data)
         self.assertNotEqual(tampered, rom)
-        return rom, tampered, dbg, root
+        return rom, tampered, dbg, root, extra
 
     def test_identity_accepts_untampered_slot_1e(self):
         """The normal ROM passes every layer; no false positive from identity."""
-        rom, dbg, root = self._build_slot_1e_rom('accept')
+        rom, dbg, root, extra = self._build_slot_1e_rom('accept')
         verify_dev_rom_layout(rom, root)
-        verify_dev_rom_structure(rom, dbg, root)
+        verify_dev_rom_structure(rom, dbg, root, extra_bank_dbgs=extra)
         verify_dev_rom(rom, root)
         verify_dev_rom(rom, root, manifest=self.folder / 'slot1e-accept' / 'manifest.json')
 
@@ -352,8 +433,8 @@ class ApiBuildTests(unittest.TestCase):
         mutations = {'ldx3-ldx4': (1, 0x04), 'ldy0-ldy1': (3, 0x01), 'rts-rti': (4, 0x40)}
         for name, (offset, value) in mutations.items():
             with self.subTest(mutation=name):
-                rom, tampered, dbg, root = self._tamper('same-' + name, offset, value)
-                verify_dev_rom_structure(tampered, dbg, root)  # documented structural blind spot
+                rom, tampered, dbg, root, extra = self._tamper('same-' + name, offset, value)
+                verify_dev_rom_structure(tampered, dbg, root, extra_bank_dbgs=extra)  # documented structural blind spot
                 with self.assertRaisesRegex(ValueError, 'not byte-identical'):
                     verify_dev_rom(tampered, root)
 
@@ -365,9 +446,9 @@ class ApiBuildTests(unittest.TestCase):
                                              ('ldy-nop', 2, 0xEA, 'instruction length'),
                                              ('rts-nop', 4, 0xEA, 'falls through')]:
             with self.subTest(mutation=name):
-                rom, tampered, dbg, root = self._tamper(name, offset, value)
+                rom, tampered, dbg, root, extra = self._tamper(name, offset, value)
                 with self.assertRaisesRegex(ValueError, message):
-                    verify_dev_rom_structure(tampered, dbg, root)
+                    verify_dev_rom_structure(tampered, dbg, root, extra_bank_dbgs=extra)
                 with self.assertRaisesRegex(ValueError, 'not byte-identical'):
                     verify_dev_rom(tampered, root)
 
@@ -375,7 +456,7 @@ class ApiBuildTests(unittest.TestCase):
         """A same-length retarget of the slot_1E table JMP stays in range, so the
         layout-only check accepts it; structure and identity reject it because the
         rebuild's table still points at the linked override."""
-        rom, _, root = self._build_slot_1e_rom('table-change')
+        rom, dbg, root, extra = self._build_slot_1e_rom('table-change')
         data = bytearray(rom)
         at = 0x1E * 3
         self.assertEqual(data[at], 0x4C)
@@ -385,23 +466,24 @@ class ApiBuildTests(unittest.TestCase):
         data[at+1:at+3] = (0xE700).to_bytes(2, 'little')  # within $E100-$FFF6, so layout passes
         tampered = bytes(data)
         dbg = parse_dbg((self.folder / 'slot1e-table-change' / 'dev.dbg').read_text())
+        extra = self._extra_bank_dbgs(self.folder / 'slot1e-table-change')
         verify_dev_rom_layout(tampered, root)               # layout alone cannot see this
         with self.assertRaises(ValueError):
-            verify_dev_rom_structure(tampered, dbg, root)
+            verify_dev_rom_structure(tampered, dbg, root, extra_bank_dbgs=extra)
         with self.assertRaisesRegex(ValueError, 'not byte-identical'):
             verify_dev_rom(tampered, root)
 
     def test_identity_needs_no_debug_info(self):
         """Byte identity is decided by the rebuild, so it rejects tampering even when
         no ld65 debug info is available."""
-        rom, tampered, _, root = self._tamper('no-dbg', 1, 0x04)
+        rom, tampered, _, root, _extra = self._tamper('no-dbg', 1, 0x04)
         with self.assertRaisesRegex(ValueError, 'not byte-identical'):
             verify_dev_rom(tampered, root)
         verify_dev_rom(rom, root)
 
     def test_manifest_alone_cannot_make_a_rom_trusted(self):
         """Manifest cross-check: the manifest is only compared against the rebuild."""
-        rom, _, root = self._build_slot_1e_rom('manifest-only')
+        rom, _, root, _extra = self._build_slot_1e_rom('manifest-only')
         out = self.folder / 'slot1e-manifest-only'
         manifest = out / 'manifest.json'
         trusted_manifest = json.loads(manifest.read_text())
@@ -429,8 +511,13 @@ class ApiBuildTests(unittest.TestCase):
         be silently discarded. build_probe_images() must refuse such a trusted ROM up front."""
         from tools.diagnostics import build_probe_images
         root = self.folder / 'overlay-root'
-        (root / 'src/overrides').mkdir(parents=True)
-        (root / 'src' / 'boot.s').write_bytes((ROOT / 'src' / 'boot.s').read_bytes())
+        shutil.copytree(ROOT / 'src', root / 'src')
+        mapped = self._mapped_override_names()
+        for f in (root / 'src' / 'overrides').glob('slot_*.s'):
+            if f.stem.upper() not in mapped:
+                f.unlink()
+        (root / 'spec').mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / 'spec' / 'multibank_map_dev.json', root / 'spec' / 'multibank_map_dev.json')
         # Same bank0 geometry, but OVERRIDES forced into the probe overlay window.
         cfg_text = (ROOT / 'src' / 'bank0.cfg').read_text()
         if 'start = $E292' in cfg_text:
@@ -440,9 +527,28 @@ class ApiBuildTests(unittest.TestCase):
                                         'OVERRIDES: load = ROM0, type = ro, start = $E900, optional = yes;')
         (root / 'src' / 'bank0.cfg').write_text(cfg_text)
         (root / 'src/overrides' / 'slot_1E.s').write_text(
-            '.setcpu "huc6280"\n.segment "OVERRIDES"\n.export api_slot_1E\napi_slot_1E:\n'
+            '.setcpu "huc6280"\n.import api_slot_00\n.segment "OVERRIDES"\n.export api_slot_1E\napi_slot_1E:\n'
             ' ldx #$03\n ldy #$00\n rts\n')
-        rom = build(self.folder / 'overlay-out', root=root).read_bytes()
+        try:
+            rom = build(self.folder / 'overlay-out', root=root).read_bytes()
+        except ValueError as e:
+            # Builder enforces the $E800 overlay floor before producing a ROM
+            # (stricter). Assert the specific builder rejection reason.
+            self.assertRegex(
+                str(e),
+                r"(OVERRIDES extent \$[0-9A-F]+-\$[0-9A-F]+ erodes \$E800 overlay floor|reserved \$E800-\$EFFF region not all padding at \$[0-9A-F]+)",
+            )
+            # R36-04: still exercise an independent rejection path with a
+            # synthetic intruding ROM. B2 makes verify_dev_rom() reject the
+            # overlay intrusion before probe-builder's own check; either
+            # rejection is acceptable (both are independent fail-closed gates).
+            base = build(self.folder / 'overlay-base', root=ROOT).read_bytes()
+            bad = bytearray(base)
+            bad[0x800] = 0xEA  # non-padding in probe overlay window
+            with self.assertRaisesRegex(ValueError,
+                    r'(probe overlay|reserved \$E800-\$EFFF region not all padding)'):
+                build_probe_images(bytes(bad), self.folder / 'overlay-probe-synth', root=ROOT)
+            return
         self.assertEqual(int.from_bytes(rom[0x1E*3+1:0x1E*3+3], 'little'), 0xE900)
         verify_dev_rom(rom, root)  # genuinely built, so identity accepts it
         with self.assertRaisesRegex(ValueError, 'probe overlay'):
@@ -458,6 +564,8 @@ class ApiBuildTests(unittest.TestCase):
         mutant = self.folder / 'overlay-mutant-root'
         (mutant / 'src').mkdir(parents=True)
         shutil.copytree(ROOT / 'src', mutant / 'src', dirs_exist_ok=True)
+        (mutant / 'spec').mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / 'spec' / 'multibank_map_dev.json', mutant / 'spec' / 'multibank_map_dev.json')
         cfg_text = (ROOT / 'src' / 'bank0.cfg').read_text()
         if 'start = $E292' in cfg_text:
             cfg_text = cfg_text.replace('start = $E292', 'start = $E7F0')
@@ -465,7 +573,26 @@ class ApiBuildTests(unittest.TestCase):
             cfg_text = cfg_text.replace('OVERRIDES: load = ROM0, type = ro, optional = yes;',
                                         'OVERRIDES: load = ROM0, type = ro, start = $E7F0, optional = yes;')
         (mutant / 'src' / 'bank0.cfg').write_text(cfg_text)
-        mutant_rom = build(self.folder / 'overlay-mutant', root=mutant).read_bytes()
+        try:
+            mutant_rom = build(self.folder / 'overlay-mutant', root=mutant).read_bytes()
+        except ValueError as e:
+            # Builder enforces the $E800 overlay floor before producing a ROM
+            # (stricter). Assert the specific builder rejection reason.
+            self.assertRegex(
+                str(e),
+                r"(OVERRIDES extent \$[0-9A-F]+-\$[0-9A-F]+ erodes \$E800 overlay floor|reserved \$E800-\$EFFF region not all padding at \$[0-9A-F]+)",
+            )
+            # R36-04: still exercise an independent rejection path with a
+            # synthetic intruding ROM. B2 makes verify_dev_rom() reject the
+            # overlay intrusion before probe-builder's own check; either
+            # rejection is acceptable (both are independent fail-closed gates).
+            base = build(self.folder / 'overlay-base2', root=ROOT).read_bytes()
+            bad = bytearray(base)
+            bad[0x900] = 0xEA  # non-padding in probe overlay window
+            with self.assertRaisesRegex(ValueError,
+                    r'(probe overlay|reserved \$E800-\$EFFF region not all padding)'):
+                build_probe_images(bytes(bad), self.folder / 'overlay-probe-synth2', root=ROOT)
+            return
         with self.assertRaisesRegex(ValueError, 'probe overlay'):
             build_probe_images(mutant_rom, self.folder / 'overlay-mutant-probe', root=mutant)
 

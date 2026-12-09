@@ -33,16 +33,18 @@ from environment import requires_cc65  # noqa: E402
 SHARED = ROOT / "src" / "trampoline" / "far_call.inc"
 INSTANCE_3F = ROOT / "src" / "trampoline" / "multibank_dispatcher.s"
 
-# Measured PoC dispatcher bytes (2026-12-02, multibank-experimental debug
-# build, entry $E7BE): 59 bytes / 43 instructions. The Lane B refactor must
-# keep this sequence byte-identical; any edit that changes linked bytes fails
-# closed here before it can reach the structural verifier.
+# Measured PoC dispatcher bytes (multibank-experimental debug build, entry
+# $E7BE): 62 bytes / 46 instructions. Any edit that changes linked bytes fails
+# closed here before it can reach the structural verifier. The low-S fix
+# replaced every nonzero $21xx,X base with $2100,X plus an exact in-page X
+# offset ($2103+$FE used to read $2201 outside the stack page at caller SP
+# $06/$07); growth is +3 bytes for 3F/45 (three INX) and +9 for the $34 carry path (six INX + three DEX).
 POC_DISPATCHER_BLOB = bytes.fromhex(
     "08 78 48 DA 43 40 48 A9 01 53 40 BA BD 03 21 48 BD 02 21 AA 68 "
-    "20 00 C0 48 DA BA BD 03 21 53 40 FA 68 48 8A 48 BA E8 E8 E8 E8 "
-    "E8 9A CA CA CA CA BD 01 21 48 BD 00 21 AA 68 28 60")
-POC_DISPATCHER_LEN = 59
-POC_DISPATCHER_INSTRUCTIONS = 43
+    "20 00 C0 48 DA BA E8 E8 E8 BD 00 21 53 40 FA 68 48 8A 48 BA E8 "
+    "E8 E8 E8 E8 9A CA CA CA CA BD 00 21 48 E8 BD 00 21 FA 28 60")
+POC_DISPATCHER_LEN = 62
+POC_DISPATCHER_INSTRUCTIONS = 46
 POC_BODY_LEN = 42
 
 # Per-API stack bounds. Each far_call.inc instance MUST be listed here with
@@ -360,7 +362,7 @@ class TestLaneBDispatcherSafety(unittest.TestCase):
                             self.assertEqual(operand, "#$40", f"${address:04X}")
                         if mnemonic == "sta":
                             # R3-02: carry-merge STA must target exact saved-P stack operand.
-                            self.assertEqual(operand.lower(), "$2106,x",
+                            self.assertEqual(operand.lower(), "$2100,x",
                                              f"${address:04X} sta must be exact saved-P operand: {operand}")
                         counts[mnemonic] = counts.get(mnemonic, 0) + 1
                     self.assertEqual(counts.get("jsr"), 1)

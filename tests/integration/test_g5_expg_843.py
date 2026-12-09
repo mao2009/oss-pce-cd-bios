@@ -115,7 +115,15 @@ CR_TAIL = bytes((
 # retargets + OVERRIDES -3 link shift; BOOT/VECTORS identical); base
 # rebuild reproduces the pre-diet pin, diet rebuild is deterministic
 # across runs; cross-checked vs test-reported actual.
-EXPG_IMAGE_SHA256 = "819b34119198d213d657dc537f7a4eb09d5413c38baeb0aff236869a12de2a2c"
+# R45 multibank normal-dev base re-pin (formal dev-multibank layout): normal-dev
+# slot $3F/$45 bodies moved to bank1/bank3 with bank0 dispatchers, changing the
+# underlying base ROM the full-ExpG image is built on. ExpG image rebuilt with
+# pinned cc65 71746c829 (debug); deterministic.
+# R50 far-call trampoline re-pin: bank0 dispatchers grew by 3B (3F/45) / 9B ($34)
+# for the in-page $2100,X stack access fix; the same intended base-ROM change
+# re-pinned test_696 and the G5 host pins. ExpG image rebuilt with pinned cc65
+# 71746c829 (debug); deterministic.
+EXPG_IMAGE_SHA256 = "cb9ce04d48fa71646e0e228b05db67ae44bbc311ac309de8e42c2c6f0be3d49c"
 
 # Payload CODE ($3000): seeds the $2502/$2503 shadow, snapshots the $20F3 /
 # $20F7 mirrors pre-chain, calls the 8 ExpG slots through the real table

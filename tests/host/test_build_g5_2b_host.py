@@ -208,7 +208,12 @@ class BuildRcroff2bHostTests(unittest.TestCase):
 # (slot_44.o 0x80->0x7D, OVERRIDES 0x5C2->0x5BF end $E7E7, headroom 0x18 below $E800);
 # all seven stub-default builders still converge to the same image; cross-checked
 # vs test-reported actuals.
-            pinned = "1c3f097f0b808ea7c9433a32acf458aeb861418df12a02456d7987e00ae5033e"
+# $32 EX_DSPON re-pin (Issue #60): +35B slot_32 body (shared publish tail with
+# slot_2E); FALLBACK 59->58 stubs so api_unimplemented $E229->$E226 and all
+# later overrides shift -3 more; OVERRIDES end $E7FE, $E800 floor intact
+# (headroom 0x01); all seven stub-default builders converge. Cross-checked
+# vs test-reported actual.
+            pinned = "c6c67bb440209bce37728e3a731e5a3a139999b494a3ef2e6aafd392e29c8168"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from pinned baseline")
 

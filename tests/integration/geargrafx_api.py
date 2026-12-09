@@ -172,8 +172,9 @@ def main():
             raise ValueError('reset diagnostic instruction contract mismatch')
         rows, bank = run_probe(probe, args.rom.resolve(), cue)
         assert_execution(rows, reset + 3, 255)
-        if rows[0]['pc'] != reset or bank != {'mpr7': 1, 'physical_e000': 8192, 'byte_e000': 255}:
-            raise ValueError('reset vector or padded bank mapping mismatch')
+        expected_bank1_byte = data[1 * 0x2000]
+        if rows[0]['pc'] != reset or bank != {'mpr7': 1, 'physical_e000': 8192, 'byte_e000': expected_bank1_byte}:
+            raise ValueError('reset vector or bank1 mapping mismatch')
         evidence['observations']['reset'] = rows
         evidence['bank1'] = bank
         for slot in (0, 0x48, 0x50):

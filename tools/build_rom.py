@@ -123,18 +123,41 @@ def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, d
     Shared by the diagnostics that re-link bank0, so their API table and override
     area match the DEV ROM byte for byte. Returns objects in link order (generated
     table first, then overrides). Does not link or verify; the caller does that.
+
+    Multibank-aware: mapped slots declared in the formal normal-dev multibank map
+    are excluded from direct override assembly and their bank0 dispatchers are
+    assembled instead (matching the normal dev-multibank build). The map is loaded
+    via the strict normal-dev loader (fail-closed; no silent fallback).
     """
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     ca65 = executable('ca65')
     chosen = overrides(root)
+    # Strict normal-dev map load (R38-B01): no independent parse, no fallback.
+    _map_path, map_dict = _load_dev_multibank_map(root, profile="dev-multibank", required=True)
+    raw_slots = (map_dict or {}).get("slots", {})
+    map_slots: dict[int, dict] = {}
+    for k, v in (raw_slots.items() if isinstance(raw_slots, dict) else []):
+        slot_num = int(k, 16)
+        if slot_num not in chosen:
+            raise ValueError(f"normal DEV multibank map references non-override slot ${k}")
+        map_slots[slot_num] = v
+    overridden_set = set(chosen) | set(map_slots)
     generated = output / 'api_table.s'
-    generated.write_text(render_table(load_slots(), set(chosen)), encoding='utf-8')
+    generated.write_text(render_table(load_slots(), overridden_set), encoding='utf-8')
     objects = []
-    for src in [generated, *[chosen[i] for i in sorted(chosen)]]:
+    for src in [generated, *[chosen[i] for i in sorted(chosen) if i not in map_slots]]:
         obj = output / (src.stem + '.o')
-        debug = mode == 'debug' or src in chosen.values()
+        debug = mode == 'debug' or (src != generated and src in chosen.values())
         _bounded_run([ca65, str(src), '-o', str(obj), *(['-g'] if debug else [])], deadline=deadline, check=True)
+        objects.append(obj)
+    # Assemble dispatchers for mapped slots (bank0).
+    for slot in sorted(map_slots):
+        disp = (root / "src" / "trampoline" / "multibank_dispatcher.s") if slot == 0x3F else (root / "src" / "trampoline" / f"multibank_dispatcher_{slot:02X}.s")
+        if not disp.is_file():
+            raise ValueError(f"multibank dispatcher source missing for mapped slot ${slot:02X}: {disp}")
+        obj = output / (f"slot_{slot:02X}.o")
+        _bounded_run([ca65, str(disp), '-o', str(obj), '-g'], deadline=deadline, check=True)
         objects.append(obj)
     return objects
 
@@ -337,6 +360,11 @@ def verify_bank(bank: bytes, overridden: set[int] | None = None, dbg: dict | Non
     at = reset - FIRST_ENTRY
     if bank[at:at+5] != bytes.fromhex('78 a2 ff 80 fe'):
         raise ValueError('Reset diagnostic must SEI, LDX FF, BRA self')
+    # Reserved overlay region $E800-$EFFF must remain FF (no hidden payload).
+    reserved = bank[0x800:0x1000]  # offsets $0800-$0FFF within the $E000-based bank
+    if reserved != b'\xFF' * len(reserved):
+        off = next(i for i, b in enumerate(reserved) if b != 0xFF)
+        raise ValueError(f'reserved $E800-$EFFF region not all padding at ${0xE800 + off:04X}')
     if overridden:  # stubs and table are sound; now the override bodies (structure only)
         if dbg is not None:
             verify_overrides(bank, overridden, dbg, deadline=deadline)
@@ -351,10 +379,11 @@ def verify_dev_rom_layout(data: bytes, root: Path = ROOT, deadline=None) -> None
     override passes. Never use alone to accept an untrusted ROM - call verify_dev_rom(),
     which adds an independent rebuild comparison.
     """
-    verify_image(data, set(overrides(root)), None, override_bodies=False, deadline=deadline)
+    verify_image(data, set(overrides(root)), None, override_bodies=False, deadline=deadline, root=root)
 
 
-def verify_dev_rom_structure(data: bytes, dbg: dict, root: Path = ROOT) -> None:
+def verify_dev_rom_structure(data: bytes, dbg: dict, root: Path = ROOT,
+                             extra_bank_dbgs: dict[int, dict] | None = None) -> None:
     """LAYOUT plus STRUCTURAL verification of override bodies using ld65 debug info.
 
     Detects length-changing edits, undefined opcodes, branch/JMP/JSR targets that leave the
@@ -362,22 +391,33 @@ def verify_dev_rom_structure(data: bytes, dbg: dict, root: Path = ROOT) -> None:
     authenticity: a same-length substitution that keeps every instruction boundary and does not
     fall out of the override (LDX #3 -> LDX #4, LDY #0 -> LDY #1, RTS -> RTI) passes. ld65 debug
     info is structural evidence only; never accept an untrusted ROM on this check alone.
+
+    extra_bank_dbgs: explicit per-bank debug-info dicts for declared extra banks.
     """
-    verify_image(data, set(overrides(root)), dbg, override_bodies=True)
+    verify_image(data, set(overrides(root)), dbg, override_bodies=True, root=root,
+                 extra_bank_dbgs=extra_bank_dbgs)
 
 
 def _trusted_sources(root: Path) -> tuple:
     """Cache key describing the trusted inputs a DEV ROM rebuild reads.
 
     Covers this tool's spec file (build() always reads SLOTS_FILE = ROOT/spec/api_slots.json,
-    never root/spec/) and every .s/.cfg under root/src. This is a caching fingerprint, not a
-    security boundary: the source tree is inside the trust boundary. If a stat-visible change
-    were missed, the worst case is comparing against a previously trusted build - it can never
-    make an untrusted image pass.
+    never root/spec/), every .s/.cfg/.inc under root/src, and the formal DEV multibank map
+    plus the legacy multibank map path when present. This is a caching fingerprint, not a
+    security boundary: the source tree is inside the trust boundary. The fingerprint hashes
+    file contents so a same-size/same-mtime mutation cannot reuse a stale trusted rebuild; if
+    a change were somehow missed, the worst case is comparing against a previously trusted
+    build - it can never make an untrusted image pass.
     """
-    inputs = [SLOTS_FILE, *(root / 'src').rglob('*.s'), *(root / 'src').rglob('*.cfg')]
-    return tuple(sorted((str(path), path.stat().st_size, path.stat().st_mtime_ns)
-                        for path in inputs if path.exists()))
+    inputs = [SLOTS_FILE,
+              *(root / 'src').rglob('*.s'), *(root / 'src').rglob('*.cfg'),
+              *(root / 'src').rglob('*.inc'),
+              root / 'spec' / 'multibank_map_dev.json',
+              root / 'spec' / 'multibank_map.json']
+    def _fp(path: Path) -> tuple[str, str]:
+        data = path.read_bytes()
+        return (str(path), hashlib.sha256(data).hexdigest())
+    return tuple(sorted(_fp(path) for path in inputs if path.exists()))
 
 
 _TRUSTED_DEV_ROM_CACHE: dict[tuple, bytes] = {}
@@ -457,14 +497,120 @@ def verify_dev_rom(data: bytes, root: Path = ROOT, manifest: Path | None = None,
                              'inconsistent manifest rejected (a manifest never makes a ROM trusted)')
 
 
+def _load_dev_multibank_map(root: Path = ROOT, *, profile: str = "dev-multibank",
+                          required: bool = False) -> tuple[Path | None, dict | None]:
+    """Load the normal DEV multibank map only. No experimental fallback.
+
+    Full schema/window/MPR/slot/shared-routine validation is delegated to the
+    strict multibank loader (fail-closed) for both empty and non-empty maps.
+    """
+    map_path = root / "spec" / "multibank_map_dev.json"
+    if not map_path.is_file():
+        if required:
+            raise ValueError(f"normal DEV multibank map missing: {map_path}")
+        return None, None
+    # Strict full validation (R36-03): reuse load_multibank_map() so malformed
+    # bank0/window/role, duplicate normalized keys, invalid shared_routines, etc.
+    # are rejected even for empty-slot maps.
+    if __package__:
+        from .build_multibank_experimental import load_multibank_map as _load_mb_map
+    else:
+        from build_multibank_experimental import load_multibank_map as _load_mb_map
+    _load_mb_map(map_path, expected_profile=profile)
+    try:
+        map_dict = json.loads(map_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise ValueError(f"normal DEV multibank map unreadable: {map_path}: {e}") from e
+    if not isinstance(map_dict, dict):
+        raise ValueError(f"normal DEV multibank map is not a JSON object: {map_path}")
+    return map_path, map_dict
+
+
+def _declared_banks(map_dict: dict) -> set[int]:
+    declared = {0}
+    for bkey in (map_dict.get("banks") or {}).keys():
+        declared.add(int(bkey))
+    return declared
+
+
 def verify_image(data: bytes, overridden: set[int] | None = None, dbg: dict | None = None,
-                 override_bodies: bool = True, deadline=None) -> None:
-    """Validate this diagnostic layout only, never System Card compatibility."""
+                 override_bodies: bool = True, deadline=None, root: Path = ROOT,
+                 profile: str = "dev-multibank",
+                 extra_bank_dbgs: dict[int, dict] | None = None) -> None:
+    """Validate this diagnostic layout only, never System Card compatibility.
+
+    extra_bank_dbgs: explicit per-bank debug-info dicts for declared extra banks
+    (parsed via parse_dbg). Required for structural verification of declared-slot
+    non-empty maps; never guessed from fixed build dirs. Layout-only mode does not
+    require per-bank debug info.
+    """
     if len(data) != IMAGE_BYTES:
         raise ValueError("DEV ROM must contain exactly 32 8 KiB banks without a header")
+    root = Path(root)
+    has_extra = data[BANK_BYTES:] != b"\xff" * (IMAGE_BYTES - BANK_BYTES)
+    # Normal DEV verification uses the formal dev map only (no experimental fallback).
+    map_path, map_dict = _load_dev_multibank_map(root, profile=profile, required=has_extra)
+    if map_dict is None:
+        # No formal map and no extra banks: legacy single-bank layout is allowed only when
+        # the caller is not asserting multibank profile; normal DEV build now requires map.
+        # Keep strict behavior by requiring the map for normal DEV verification.
+        _load_dev_multibank_map(root, profile=profile, required=True)
+        map_dict = {"slots": {}, "banks": {"0": {"role": "common", "window": "0xE000-0xFFFF", "mpr": 7}}}
+
+    declared = _declared_banks(map_dict)
+    # Always verify bank0.
     verify_bank(data[:BANK_BYTES], overridden, dbg, override_bodies, deadline=deadline)
-    if data[BANK_BYTES:] != b"\xff" * (IMAGE_BYTES - BANK_BYTES):
-        raise ValueError("DEV ROM unused banks must be FF; bank ordering/padding mismatch")
+    # Undeclared extra banks must be all FF.
+    for i in range(1, IMAGE_BYTES // BANK_BYTES):
+        seg = data[i * BANK_BYTES:(i + 1) * BANK_BYTES]
+        if i in declared:
+            continue
+        if seg != b"\xff" * BANK_BYTES:
+            raise ValueError(f"bank{i} not all padding (undeclared non-FF bank)")
+    # Declared extra banks: if empty-slot formal map, they must remain FF (no hidden payload).
+    # If slots are declared, structural verification is required and cannot be skipped.
+    slots = map_dict.get("slots", {})
+    if not slots:
+        for i in sorted(declared - {0}):
+            seg = data[i * BANK_BYTES:(i + 1) * BANK_BYTES]
+            if seg != b"\xff" * BANK_BYTES:
+                raise ValueError(f"bank{i} declared but map has no slots; non-FF content refused")
+        return
+
+    # Declared-slot non-empty map.
+    # Layout-only mode (no dbg / no body verification): validate map + layout placement
+    # consistency available without per-bank debug info. Do not require structure-equivalent
+    # guarantees here; structure/identity provide deeper checks.
+    if not override_bodies or dbg is None:
+        # Declared extra banks must be present (non-FF) when map declares slots.
+        for i in sorted(declared - {0}):
+            seg = data[i * BANK_BYTES:(i + 1) * BANK_BYTES]
+            if seg == b"\xff" * BANK_BYTES:
+                raise ValueError(f"bank{i} declared by map but all padding (missing body)")
+        # Map contract already loaded/validated by _load_dev_multibank_map().
+        # Bank0 layout/overlay/reserved region already verified by verify_bank() above.
+        # Undeclared banks already checked as FF above.
+        # Structural dispatcher/body/instruction-boundary verification requires per-bank dbg.
+        return
+
+    # Structural verification for declared extra banks using the multibank verifier.
+    if __package__:
+        from .build_multibank_experimental import verify_multibank as _verify_multibank, load_multibank_map as _load_mb_map
+    else:
+        from build_multibank_experimental import verify_multibank as _verify_multibank, load_multibank_map as _load_mb_map
+    # Load map with expected profile for fail-closed check.
+    _load_mb_map(map_path, expected_profile=profile)
+    extra = {}
+    for i in sorted(declared - {0}):
+        bb = bytes(data[i * BANK_BYTES:(i + 1) * BANK_BYTES])
+        if bb == b"\xff" * BANK_BYTES:
+            raise ValueError(f"bank{i} declared by map but all padding (missing body)")
+        bank_dbg = (extra_bank_dbgs or {}).get(i)
+        if bank_dbg is None:
+            raise ValueError(f"multibank DEV ROM structural verification requires per-bank debug info for bank{i}")
+        extra[i] = (bb, bank_dbg)
+    _verify_multibank(bytes(data[:BANK_BYTES]), bytes(data), dbg, set(overridden or []),
+                      extra_banks=extra, deadline=deadline, map_path=map_path)
 
 
 def release_gate(overridden: set[int]) -> None:
@@ -516,35 +662,23 @@ def build(output: Path, mode="debug", root: Path = ROOT, deadline=None) -> Path:
         if DEPENDENCIES["cc65"]["revision"][:9] not in v.stdout + v.stderr:
             raise ValueError("assembler/linker does not report pinned cc65 build ID")
     output.mkdir(parents=True, exist_ok=True)
-    generated = output / 'api_table.s'
-    generated.write_text(render_table(slots, set(overridden)), encoding='utf-8')
-    objects, includes = [], set()
-    for src in [generated, root / 'src' / 'boot.s', *[overridden[i] for i in sorted(overridden)]]:
-        obj = output / (src.stem + '.o')
-        # -g never changes ROM bytes; overrides always get it because verification reads ld65 debug info.
-        debug = mode == 'debug' or src in overridden.values()
-        dep = obj.with_suffix('.d')  # ca65 lists every .include/.incbin it actually read
-        _bounded_run([ca65, str(src), '-o', str(obj), '--create-dep', str(dep), *(['-g'] if debug else [])], deadline=deadline, check=True)
-        if src != generated:
-            includes |= {Path(d).resolve() for d in dep.read_text(encoding='utf-8').splitlines()[0].partition(':')[2].split()[1:]}
-        objects.append(obj)
-    first_bank = output / 'bank0.bin'
-    _bounded_run([ld65, '-C', str(root / 'src' / 'bank0.cfg'), '-o', str(first_bank), '-m', str(output / 'dev.map'), '-Ln', str(output / 'dev.lbl'), '--dbgfile', str(output / 'dev.dbg'), *map(str, objects)], deadline=deadline, check=True)
-    bank = first_bank.read_bytes()
-    dbg = parse_dbg((output / 'dev.dbg').read_text(encoding='utf-8'))
-    verify_bank(bank, set(overridden), dbg, deadline=deadline)
-    target = output / 'dev-only-not-compatible-syscard3.pce'
-    target.write_bytes(bank + b'\xFF' * (IMAGE_BYTES - BANK_BYTES))
-    verify_image(target.read_bytes(), set(overridden), dbg, deadline=deadline)
-    manifest = {**source_provenance(root, overridden, frozenset(includes), deadline=deadline), "status": "development-diagnostic-not-compatible-bios", "mode": mode,
-                "rom_bytes": IMAGE_BYTES, "rom_sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
-                "cc65_revision": DEPENDENCIES["cc65"]["revision"],
-                "overridden_slots": sorted(overridden), "unimplemented_slots": sorted(set(range(81)) - set(overridden)),
-                "abi": "UNVERIFIED", "override_checks": "structural-only; behaviour and ABI not verified",
-                "release_eligible": False}
-    (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    print(f'DEV ONLY: ROM generated at {target}; not boot/retail verified')
-    return target
+    # Normal DEV build uses the formal multibank layout.
+    # The normal-dev map is required (fail-closed); experimental map is never used here.
+    map_path, map_dict = _load_dev_multibank_map(root, profile="dev-multibank", required=True)
+    # Only slots that are actual normal-DEV overrides may be multibank-mapped.
+    for sk in map_dict.get("slots", {}):
+        slot_num = int(sk, 16)
+        if slot_num not in overridden:
+            raise ValueError(f"normal DEV multibank map references non-override slot ${sk}")
+    if __package__:
+        from .build_multibank_experimental import run_profile as _mb_run
+    else:
+        from build_multibank_experimental import run_profile as _mb_run
+    return _mb_run(output, mode, deadline=deadline,
+                   profile_id="dev-multibank",
+                   rom_name="dev-only-not-compatible-syscard3.pce",
+                   root=root,
+                   map_path=map_path)
 
 
 def main() -> int:

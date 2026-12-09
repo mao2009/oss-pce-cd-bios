@@ -35,21 +35,19 @@ OVERLAY_FLOOR = 0xE800
 SLOT_POC = 0x3F
 NUM_BANKS = 32
 
-# Minimal provenance unit for the multibank profile (Issue #1025, F-3).
+# Minimal universal provenance unit for the multibank profile (Issue #1025, F-3).
 # source_provenance() in build_rom.py only knows the single-bank inputs
 # (boot.s, bank0.cfg, api_slots.json, overrides, includes). The multibank
 # profile additionally links the extra-bank bodies, dispatchers, linker
 # scripts and the slot->bank map, so those files must be tracked here.
-# This helper is the single unit usable by multibank verification first;
-# normal DEV provenance is unchanged (see build_rom.source_provenance).
+# Map/profile-specific inputs (selected map, bank cfgs, dispatchers, bodies,
+# and dev-multibank mapped-slot placeholder overrides) are derived from the
+# actual map/profile by map_required_multibank_input_keys()/multibank_inputs().
 REQUIRED_MULTIBANK_INPUTS = (
     'src/bank0.cfg',
-    'src/bank1.cfg',
-    'src/trampoline/multibank_dispatcher.s',
     'src/trampoline/far_call.inc',
-    'src/bank1/slot_3F_bank1.s',
-    'spec/multibank_map.json',
 )
+_KNOWN_MAP_KEYS = ('spec/multibank_map.json', 'spec/multibank_map_dev.json')
 _HEX64 = frozenset('0123456789abcdef')
 _OVERRIDE_KEY_RE = re.compile(r'^src/overrides/slot_[0-9A-Fa-f]{2}\.s$')
 _BANK_CFG_KEY_RE = re.compile(r'^src/bank(\d+)\.cfg$')
@@ -63,21 +61,21 @@ _BODY_MPR_ALLOW = {
 }
 
 
-def _slot_dispatcher_src(slot: int) -> Path:
+def _slot_dispatcher_src(slot: int, root: Path = ROOT) -> Path:
     """Dispatcher source for a map slot. Legacy $3F keeps its original filename."""
     if slot == SLOT_POC:
-        return DISPATCHER_SRC
-    return ROOT / "src" / "trampoline" / f"multibank_dispatcher_{slot:02X}.s"
+        return root / "src" / "trampoline" / "multibank_dispatcher.s"
+    return root / "src" / "trampoline" / f"multibank_dispatcher_{slot:02X}.s"
 
 
-def _slot_body_src(slot: int, bank: int) -> Path:
-    return ROOT / "src" / f"bank{bank}" / f"slot_{slot:02X}_bank{bank}.s"
+def _slot_body_src(slot: int, bank: int, root: Path = ROOT) -> Path:
+    return root / "src" / f"bank{bank}" / f"slot_{slot:02X}_bank{bank}.s"
 
 
-def _bank_cfg_src(bank: int) -> Path:
+def _bank_cfg_src(bank: int, root: Path = ROOT) -> Path:
     if bank == 1:
-        return BANK1_CFG
-    return ROOT / "src" / f"bank{bank}.cfg"
+        return root / "src" / "bank1.cfg"
+    return root / "src" / f"bank{bank}.cfg"
 
 
 def _is_hex64(value) -> bool:
@@ -90,17 +88,18 @@ def _is_hex64(value) -> bool:
     return True
 
 
-def map_required_multibank_input_keys(map_dict: dict) -> tuple:
-    """R1-07: required multibank provenance keys derived from map (fail-closed).
+def map_required_multibank_input_keys(map_dict: dict, *, map_key: str = 'spec/multibank_map.json', profile: str | None = None) -> tuple:
+    """Required multibank provenance keys derived from the actual map/profile.
 
-    Every bank cfg, dispatcher, and body declared in the map is required.
+    Universal baseline inputs + the selected map key + every bank cfg, dispatcher,
+    and body declared in the map are required. For dev-multibank, mapped-slot
+    placeholder override sources are required because the normal-dev build gate
+    requires them.
     """
     if not isinstance(map_dict, dict):
         return tuple(REQUIRED_MULTIBANK_INPUTS)
     keys = set(REQUIRED_MULTIBANK_INPUTS)
-    keys.add('src/bank0.cfg')
-    keys.add('src/trampoline/far_call.inc')
-    keys.add('spec/multibank_map.json')
+    keys.add(map_key)
     slots = map_dict.get('slots', {}) if isinstance(map_dict.get('slots'), dict) else {}
     banks = map_dict.get('banks', {}) if isinstance(map_dict.get('banks'), dict) else {}
     for bkey in banks.keys():
@@ -119,37 +118,48 @@ def map_required_multibank_input_keys(map_dict: dict) -> tuple:
             continue
         keys.add(f'src/trampoline/{_slot_dispatcher_src(slot).name}')
         keys.add(f'src/bank{bank}/slot_{slot:02X}_bank{bank}.s')
+        if profile == 'dev-multibank':
+            keys.add(f'src/overrides/slot_{slot:02X}.s')
     return tuple(sorted(keys))
 
 
-def multibank_inputs(overrides_dict: dict, includes: frozenset = frozenset()):
+def multibank_inputs(overrides_dict: dict, includes: frozenset = frozenset(), root: Path = ROOT, map_path: Path = None):
     """Tracked source files for the multibank profile: overrides + map-derived inputs.
 
     Returns {manifest_key: Path}. Covers the F-3 gap: map-declared bank
-    bodies/cfgs/dispatchers, bank0 cfg, the slot->bank map, plus every
+    bodies/cfgs/dispatchers, bank0 cfg, the selected slot->bank map, plus every
     --create-dep include (as `include:...` keys, mirroring source_provenance).
     Callers hash the returned paths; verification re-hashes them fail-closed.
 
-    Fail-closed input scope (T3): every include must resolve inside ROOT.
-    Absolute host paths, `..` traversal, and out-of-scope files are refused
-    here (build time) and again by verify_multibank_manifest (evidence time).
+    Fail-closed input scope (T3): every include and the selected map must
+    resolve inside root. Absolute host paths, `..` traversal, and out-of-scope
+    files are refused here (build time) and again by verify_multibank_manifest.
     """
+    root = Path(root)
+    map_file = Path(map_path) if map_path is not None else (root / "spec" / "multibank_map.json")
     tracked = {f'src/overrides/{overrides_dict[i].name}': overrides_dict[i]
                for i in sorted(overrides_dict)}
-    tracked['src/bank0.cfg'] = BANK0_CFG
-    tracked['src/trampoline/far_call.inc'] = FAR_CALL_INC
-    tracked['spec/multibank_map.json'] = MAP_FILE
+    tracked['src/bank0.cfg'] = root / 'src/bank0.cfg'
+    tracked['src/trampoline/far_call.inc'] = root / 'src/trampoline/far_call.inc'
+    try:
+        map_key = str(map_file.resolve().relative_to(root.resolve())).replace('\\', '/')
+    except Exception:
+        raise ValueError(f'multibank map path must resolve inside root: {map_file!r}')
+    if map_key not in _KNOWN_MAP_KEYS:
+        raise ValueError(f'multibank map key not allowed: {map_key!r}')
+    tracked[map_key] = map_file
     # Map-driven: include every bank cfg, dispatcher, and body declared.
     try:
-        map_dict = json.loads(MAP_FILE.read_text(encoding='utf-8'))
-        slots = map_dict.get('slots', {}) if isinstance(map_dict, dict) else {}
-        banks = map_dict.get('banks', {}) if isinstance(map_dict, dict) else {}
+        map_dict = json.loads(map_file.read_text(encoding='utf-8'))
+        slots = map_dict.get('slots', {}) if isinstance(map_dict.get('slots'), dict) else {}
+        banks = map_dict.get('banks', {}) if isinstance(map_dict.get('banks'), dict) else {}
+        profile = map_dict.get('profile')
     except Exception:
-        slots, banks = {}, {}
+        slots, banks, profile = {}, {}, None
     for b in sorted(int(k) for k in banks.keys() if str(k).isdigit()):
         if b == 0:
             continue
-        cfg = _bank_cfg_src(b)
+        cfg = _bank_cfg_src(b, root)
         tracked[f'src/bank{b}.cfg'] = cfg
     for sk, spec in sorted(slots.items()):
         try:
@@ -157,16 +167,18 @@ def multibank_inputs(overrides_dict: dict, includes: frozenset = frozenset()):
             bank = int(spec.get('bank'))
         except Exception:
             continue
-        tracked[f'src/trampoline/{_slot_dispatcher_src(slot).name}'] = _slot_dispatcher_src(slot)
-        tracked[f'src/bank{bank}/slot_{slot:02X}_bank{bank}.s'] = _slot_body_src(slot, bank)
-    # Backward-compat: ensure legacy 3F keys are present.
-    tracked.setdefault('src/bank1.cfg', BANK1_CFG)
-    tracked.setdefault('src/trampoline/multibank_dispatcher.s', DISPATCHER_SRC)
-    tracked.setdefault('src/bank1/slot_3F_bank1.s', BANK1_SRC)
+        tracked[f'src/trampoline/{_slot_dispatcher_src(slot, root).name}'] = _slot_dispatcher_src(slot, root)
+        tracked[f'src/bank{bank}/slot_{slot:02X}_bank{bank}.s'] = _slot_body_src(slot, bank, root)
+        # Mapped-slot placeholder override source: required by build_rom.build()
+        # gate for dev-multibank. Track when present; for dev-multibank record
+        # the expected path even if missing so hashing fails closed.
+        ovr = root / 'src' / 'overrides' / f'slot_{slot:02X}.s'
+        if ovr.is_file() or profile == 'dev-multibank':
+            tracked.setdefault(f'src/overrides/slot_{slot:02X}.s', ovr)
     for path in sorted(includes):
         resolved = Path(path).resolve() if not Path(path).is_absolute() else Path(path).resolve()
         try:
-            rel = resolved.relative_to(ROOT.resolve())
+            rel = resolved.relative_to(root.resolve())
         except ValueError:
             raise ValueError(f'multibank include out of scope (must resolve inside repo): {path!r}')
         if '..' in rel.parts:
@@ -183,6 +195,7 @@ def _validate_multibank_key(key: str) -> str | None:
 
     Closed alphabet (T3, explicit branches only so `python -O` is safe):
     - REQUIRED_MULTIBANK_INPUTS (exact baseline set);
+    - known multibank map keys (spec/multibank_map.json, spec/multibank_map_dev.json);
     - map-derived multibank source keys: bankN.cfg, bankN/slot_XX_bankN.s,
       trampoline/multibank_dispatcher[_XX].s;
     - `src/overrides/slot_XX.s` (2-hex slot);
@@ -195,6 +208,8 @@ def _validate_multibank_key(key: str) -> str | None:
     if '\\' in key:
         return None
     if key in REQUIRED_MULTIBANK_INPUTS:
+        return 'required'
+    if key in _KNOWN_MAP_KEYS:
         return 'required'
     if _BANK_CFG_KEY_RE.match(key) or _BANK_BODY_KEY_RE.match(key) or _DISPATCHER_KEY_RE.match(key):
         return 'required'
@@ -219,22 +234,23 @@ def _validate_multibank_key(key: str) -> str | None:
     return None
 
 
-def _resolve_multibank_input(key: str) -> Path:
-    """Resolve an already-validated key to a disk path inside ROOT.
+def _resolve_multibank_input(key: str, root: Path = ROOT) -> Path:
+    """Resolve an already-validated key to a disk path inside root.
 
     Call only after _validate_multibank_key(key) is not None. Include keys
-    resolve as ROOT/<rel>; all other keys resolve as ROOT/<key>. Any path
-    escaping ROOT (including via symlink-free lexical `..`, already rejected
-    above, plus a resolve()-time containment check) raises ValueError.
+    resolve as root/<rel>; all other keys resolve as root/<key>. Any path
+    escaping root (including via lexical `..`, already rejected above, plus a
+    resolve()-time containment check) raises ValueError.
     """
+    root = Path(root)
     if key.startswith('include:'):
         raw = key[len('include:'):]
-        disk = ROOT / raw
+        disk = root / raw
     else:
-        disk = ROOT / key
+        disk = root / key
     try:
         resolved = disk.resolve()
-        root_resolved = ROOT.resolve()
+        root_resolved = root.resolve()
     except OSError as e:
         raise ValueError(f'multibank provenance input {key} unresolvable: {e}')
     try:
@@ -325,50 +341,48 @@ def _actual_tool_versions(deadline=None) -> dict:
     return versions
 
 
-def _source_tree(deadline=None):
-    """Git tree object for ROOT, or None when ROOT is not a repo top level."""
-    from build_rom import _git as _git_fn  # local import: private helper, normal DEV unchanged
-    top = _git_fn(ROOT, 'rev-parse', '--show-toplevel', deadline=deadline)
+def _source_tree(deadline=None, root=ROOT):
+    """Git tree object for root, or None when root is not a repo top level."""
+    if __package__:
+        from .build_rom import _git as _git_fn
+    else:
+        from build_rom import _git as _git_fn
+    top = _git_fn(root, 'rev-parse', '--show-toplevel', deadline=deadline)
     if top is None:
         return None
     try:
-        tracked = Path(top).resolve() == ROOT.resolve()
+        tracked = Path(top).resolve() == Path(root).resolve()
     except OSError:
         return None
     if not tracked:
         return None
-    return _git_fn(ROOT, 'write-tree', deadline=deadline)
+    return _git_fn(root, 'write-tree', deadline=deadline)
 
 
-def verify_multibank_manifest(manifest: dict, deadline=None) -> dict:
+def verify_multibank_manifest(manifest: dict, deadline=None, *, expected_profile=None,
+                              root: Path = ROOT, map_path: Path | None = None) -> dict:
     """Fail-closed provenance check for a multibank manifest. Returns the manifest.
 
-    Rejects forged/missing/mismatched provenance with ValueError (never assert,
-    so `python -O` cannot disable the gate). Checks:
-    - manifest is a dict with the multibank profile/mode/status shape;
-    - canonical git evidence required (T1): source_root_is_git_repo must be
-      True, source_sha/source_tree 40-hex, working_tree_dirty False. Non-git
-      manifests are refused as canonical evidence; non-git builds remain
-      diagnostics-only and can never satisfy run provenance;
-    - mode consistency (T2): manifest.mode == run_conditions.mode;
-    - pinned cc65_revision plus real toolchain mapping (actual ca65/ld65
-      strings report the pinned build ID; python/platform present);
-    - variant_sources_sha256 must be None for canonical evidence
-      (instrumented witness builds are never trusted; when present, values
-      must still be well-formed 64-hex so diagnostics stay auditable, then
-      the manifest is still refused);
-    - per-bank SHA-256 (bank0_sha256/bank1_sha256) present and 64-hex;
-    - multi-API completeness: spec/multibank_map.json on disk parses via
-      verify_multibank_map and every map slot is listed in overridden_slots;
-    - multibank_inputs_sha256 holds every REQUIRED_MULTIBANK_INPUTS key,
-      every key is in the closed alphabet (T3: absolute/traversal/
-      out-of-scope refused), every value is 64-hex, and every value matches
-      the file on disk inside ROOT.
+    Binds verification to the intended profile, source root, selected map, and
+    map-derived required inputs. dev-multibank callers must pass
+    expected_profile='dev-multibank' and an explicit map_path/root.
     """
     if not isinstance(manifest, dict):
         raise ValueError('multibank manifest is not a JSON object')
-    if manifest.get('profile') != PROFILE_ID:
-        raise ValueError(f"multibank manifest profile {manifest.get('profile')!r} != {PROFILE_ID!r}")
+    allowed_profiles = {PROFILE_ID, 'dev-multibank'}
+    profile = manifest.get('profile')
+    if profile not in allowed_profiles:
+        raise ValueError(f"multibank manifest profile {profile!r} not allowed")
+    if expected_profile is None:
+        if profile == 'dev-multibank':
+            raise ValueError("dev-multibank manifest verification requires expected_profile='dev-multibank'")
+        bound_profile = profile
+    else:
+        if expected_profile not in allowed_profiles:
+            raise ValueError(f"multibank manifest expected_profile {expected_profile!r} not allowed")
+        if profile != expected_profile:
+            raise ValueError(f"multibank manifest profile {profile!r} != expected {expected_profile!r}")
+        bound_profile = expected_profile
     if manifest.get('mode') not in ('debug', 'release'):
         raise ValueError(f"multibank manifest mode {manifest.get('mode')!r} invalid")
     if manifest.get('status') != 'development-diagnostic-not-compatible-bios':
@@ -392,7 +406,7 @@ def verify_multibank_manifest(manifest: dict, deadline=None) -> dict:
     rom_sha = manifest.get('rom_sha256')
     if not _is_hex64(rom_sha):
         raise ValueError('multibank manifest rom_sha256 is missing or not 64-hex')
-    for bank_field in ('bank0_sha256', 'bank1_sha256'):
+    for bank_field in ('bank0_sha256',):
         if not _is_hex64(manifest.get(bank_field)):
             raise ValueError(f'multibank manifest {bank_field} is missing or not 64-hex')
     # T1 canonical git evidence: non-git inputs are diagnostics-only, never evidence.
@@ -428,7 +442,7 @@ def verify_multibank_manifest(manifest: dict, deadline=None) -> dict:
         raise ValueError('multibank manifest run_conditions is missing or not an object')
     if run.get('mode') not in ('debug', 'release'):
         raise ValueError('multibank manifest run_conditions.mode invalid')
-    if run.get('profile') != PROFILE_ID:
+    if run.get('profile') != profile:
         raise ValueError('multibank manifest run_conditions.profile mismatch')
     if not isinstance(run.get('python'), str) or not run.get('python'):
         raise ValueError('multibank manifest run_conditions.python is missing')
@@ -437,6 +451,33 @@ def verify_multibank_manifest(manifest: dict, deadline=None) -> dict:
     # T2 mode consistency: top-level mode and run_conditions.mode must agree.
     if manifest.get('mode') != run.get('mode'):
         raise ValueError('multibank manifest mode != run_conditions.mode (inconsistent)')
+
+    # Bind selected map to profile/root/manifest.map_path (no basename fallback).
+    default_map_rel = 'spec/multibank_map_dev.json' if bound_profile == 'dev-multibank' else 'spec/multibank_map.json'
+    if map_path is not None:
+        map_file = Path(map_path)
+    else:
+        if bound_profile == 'dev-multibank':
+            raise ValueError('dev-multibank manifest verification requires explicit map_path')
+        map_file = Path(root) / default_map_rel
+    try:
+        map_rel = str(map_file.resolve().relative_to(Path(root).resolve())).replace('\\', '/')
+    except Exception:
+        raise ValueError(f'multibank map path must resolve inside root: {map_file!r}')
+    if map_rel not in _KNOWN_MAP_KEYS:
+        raise ValueError(f'multibank map_path {map_rel!r} not a known multibank map')
+    manifest_map_path = manifest.get('map_path')
+    if not isinstance(manifest_map_path, str) or not manifest_map_path.strip():
+        raise ValueError('multibank manifest map_path is missing or not a string')
+    manifest_map_rel = manifest_map_path.replace('\\', '/')
+    if manifest_map_rel != map_rel:
+        raise ValueError(f'multibank manifest map_path {manifest_map_path!r} != expected {map_rel!r}')
+    # Profile/map binding: dev-multibank uses dev map; experimental uses experimental map.
+    if bound_profile == 'dev-multibank' and map_rel != 'spec/multibank_map_dev.json':
+        raise ValueError('dev-multibank manifest must bind spec/multibank_map_dev.json')
+    if bound_profile == PROFILE_ID and map_rel != 'spec/multibank_map.json':
+        raise ValueError('multibank-experimental manifest must bind spec/multibank_map.json')
+
     recorded = manifest.get('multibank_inputs_sha256')
     if not isinstance(recorded, dict) or not recorded:
         raise ValueError('multibank manifest multibank_inputs_sha256 is missing or not an object')
@@ -452,27 +493,29 @@ def verify_multibank_manifest(manifest: dict, deadline=None) -> dict:
             raise ValueError(f'multibank provenance {key} is not 64-hex (forged/malformed)')
     # Re-hash every recorded input from disk; any mismatch/missing file is refused.
     for key in sorted(recorded):
-        disk = _resolve_multibank_input(key)
+        disk = _resolve_multibank_input(key, root=Path(root))
         try:
             actual = hashlib.sha256(disk.read_bytes()).hexdigest()
         except OSError as e:
             raise ValueError(f'multibank provenance input {key} unreadable: {e}')
         if actual != recorded[key]:
             raise ValueError(f'multibank provenance mismatch for {key}: manifest {recorded[key][:12]}.. != disk {actual[:12]}..')
+
     # Multi-API completeness: the on-disk map must parse and every mapped
     # slot must be listed in overridden_slots.
     try:
-        map_dict = json.loads(MAP_FILE.read_text(encoding='utf-8'))
+        map_dict = json.loads(map_file.read_text(encoding='utf-8'))
     except OSError as e:
         raise ValueError(f'multibank map unreadable: {e}')
     except ValueError as e:
         raise ValueError(f'multibank map is not valid JSON: {e}')
-    verify_multibank_map(map_dict)
+    # Profile-bound validation (dev-multibank allows empty slots).
+    load_multibank_map(map_file, expected_profile=bound_profile)
     # R1-07: map-derived required inputs must be present in provenance.
-    for key in map_required_multibank_input_keys(map_dict):
+    for key in map_required_multibank_input_keys(map_dict, map_key=map_rel, profile=bound_profile):
         if key not in recorded:
             raise ValueError(f'multibank provenance missing required input {key}')
-    # R1-07: every map-declared bank must have a per-bank sha256.
+    # Every map-declared bank must have a per-bank sha256.
     map_banks = map_dict.get('banks', {})
     for bkey in sorted(map_banks.keys(), key=lambda x: int(x)):
         try:
@@ -581,7 +624,7 @@ def _parse_slot_key(key) -> int:
     return slot
 
 
-def load_multibank_map(map_path=None) -> dict:
+def load_multibank_map(map_path=None, expected_profile=None) -> dict:
     """Fail-closed ledger load: slot-physical bank, table-dispatcher, dispatcher-body,
     logical-physical consistency, and shared-routine refs.
 
@@ -603,8 +646,9 @@ def load_multibank_map(map_path=None) -> dict:
         raise ValueError('multibank map root is not an object')
     if m.get('schema_version') != 1:
         raise ValueError('multibank map schema_version != 1')
-    if m.get('profile') != PROFILE_ID:
-        raise ValueError(f"multibank map profile {m.get('profile')!r} != {PROFILE_ID!r}")
+    allowed = {PROFILE_ID, 'dev-multibank'} if expected_profile is None else {expected_profile}
+    if m.get('profile') not in allowed:
+        raise ValueError(f"multibank map profile {m.get('profile')!r} not in {sorted(allowed)!r}")
     raw_banks = m.get('banks')
     if not isinstance(raw_banks, dict) or not raw_banks:
         raise ValueError('multibank map banks missing or empty')
@@ -667,7 +711,9 @@ def load_multibank_map(map_path=None) -> dict:
         if not (spec['window_end'] <= FIRST_ENTRY):
             raise ValueError(f'multibank map bank {bank} window overlaps bank0 table window')
     raw_slots = m.get('slots')
-    if not isinstance(raw_slots, dict) or not raw_slots:
+    if not isinstance(raw_slots, dict):
+        raise ValueError('multibank map slots missing or not an object')
+    if not raw_slots and m.get('profile') != 'dev-multibank':
         raise ValueError('multibank map slots missing or empty')
     slots: dict[int, dict] = {}
     for key, spec in raw_slots.items():
@@ -1049,8 +1095,8 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
             sta_count += 1
             if sta_count > 1:
                 raise ValueError(f'slot $34 dispatcher ${address:04X}: only one carry-merge STA allowed')
-            if operand.strip().lower() != '$2106,x':
-                raise ValueError(f'slot $34 dispatcher ${address:04X}: STA must be exact saved-P operand $2106,x, got {operand}')
+            if operand.strip().lower() != '$2100,x':
+                raise ValueError(f'slot $34 dispatcher ${address:04X}: STA must be exact saved-P operand $2100,x, got {operand}')
         if mnemonic in ('stx', 'sty', 'stz', 'tsb', 'trb'):
             raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
                              f'{mnemonic.upper()} not allowed in dispatcher')
@@ -1145,17 +1191,21 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
 def _verify_slot34_carry_diamond(insns, branch_edges, tam_mpr_addrs, jsr_body_addr):
     """R3-02: slot $34 only - exact carry-merge diamond in dispatcher.
 
-    Allowed shape (after PHA/PHX/TSX, before restore load/TAM6):
+    Allowed shape (after PHA/PHX/TSX, before restore load/TAM6). X is the
+    exact in-page stack offset and every access uses base $2100 (a nonzero
+    $21xx base plus a wrapped X would leave the stack page at low S):
+      INX x6               (X = P0)
       BCC rc_clr
-      LDA $2106,x
+      LDA $2100,x
       ORA #$01
       BRA rc_set
     rc_clr:
-      LDA $2106,x
+      LDA $2100,x
       AND #$FE
     rc_set:
-      STA $2106,x          (exact saved-P stack operand)
-      LDA $2103,x          (mandatory restore load - must not be skipped)
+      STA $2100,x          (exact saved-P stack operand)
+      DEX; DEX; DEX        (X = MPR6)
+      LDA $2100,x          (mandatory restore load - must not be skipped)
       TAM #$40             (mandatory restore)
     Both paths join at rc_set before the mandatory restore load.
     """
@@ -1183,14 +1233,25 @@ def _verify_slot34_carry_diamond(insns, branch_edges, tam_mpr_addrs, jsr_body_ad
     # rc_clr starts at bcc_tgt, rc_set starts at bra_tgt
     rc_clr = bcc_tgt
     rc_set = bra_tgt
-    # Verify bcc falls through to lda $2106,x; ora #$01; bra rc_set
+    # Verify bcc falls through to lda $2100,x; ora #$01; bra rc_set
     bcc_i = pos[bcc_addr]
     rc_clr_i = pos[rc_clr]
     rc_set_i = pos[rc_set]
-    # Expected sequence between bcc (exclusive) and rc_clr (exclusive): LDA $2106,x; ORA #$01; BRA rc_set
+    # X is rebased to P0 by exactly six INX immediately before BCC.
+    if bcc_i < 6:
+        raise ValueError('slot $34 dispatcher: carry-merge BCC has no room for the six-INX P0 rebase')
+    for back in (6, 5, 4, 3, 2, 1):
+        a, _sz, _raw, m, _op = insns[bcc_i - back]
+        if m != 'inx':
+            raise ValueError(f'slot $34 dispatcher ${a:04X}: expected INX before carry-merge BCC, got {m.upper()}')
+    if bcc_i >= 7:
+        a, _sz, _raw, m, _op = insns[bcc_i - 7]
+        if m == 'inx':
+            raise ValueError(f'slot $34 dispatcher ${a:04X}: at most six INX may rebase X to P0 before BCC')
+    # Expected sequence between bcc (exclusive) and rc_clr (exclusive): LDA $2100,x; ORA #$01; BRA rc_set
     # i.e. bcc_i+1 = LDA, bcc_i+2 = ORA, bcc_i+3 = BRA == bra_addr
     expected_set_path = [
-        ('lda', '$2106,x'),
+        ('lda', '$2100,x'),
         ('ora', '#$01'),
         ('bra', None),  # target checked separately
     ]
@@ -1215,26 +1276,30 @@ def _verify_slot34_carry_diamond(insns, branch_edges, tam_mpr_addrs, jsr_body_ad
     # Verify bra targets rc_set
     if bra_tgt != rc_set:
         raise ValueError('slot $34 dispatcher: BRA must target carry-merge join (rc_set)')
-    # Clear path at rc_clr: LDA $2106,x; AND #$FE
+    # Clear path at rc_clr: LDA $2100,x; AND #$FE
     if rc_set_i != rc_clr_i + 2:
         raise ValueError('slot $34 dispatcher: carry-merge clear path layout does not match approved diamond')
-    for idx, (em, eop) in [(rc_clr_i, ('lda', '$2106,x')), (rc_clr_i + 1, ('and', '#$fe'))]:
+    for idx, (em, eop) in [(rc_clr_i, ('lda', '$2100,x')), (rc_clr_i + 1, ('and', '#$fe'))]:
         a, sz, raw, m, op = insns[idx]
         if m != em:
             raise ValueError(f'slot $34 dispatcher ${a:04X}: expected {em.upper()} in carry-merge clear path')
         if op.strip().lower() != eop:
             raise ValueError(f'slot $34 dispatcher ${a:04X}: expected {em.upper()} {eop}, got {m.upper()} {op}')
-    # Join: STA $2106,x (exact saved-P operand)
+    # Join: STA $2100,x (exact saved-P operand)
     join_a, join_sz, join_raw, join_m, join_op = insns[rc_set_i]
-    if join_m != 'sta' or join_op.strip().lower() != '$2106,x':
-        raise ValueError(f'slot $34 dispatcher ${join_a:04X}: carry-merge join must be STA $2106,x (exact saved-P operand)')
-    # After join: mandatory restore load and TAM must follow immediately.
-    if rc_set_i + 2 >= len(insns):
-        raise ValueError('slot $34 dispatcher: carry-merge join not followed by restore load/TAM')
-    rest_a, rest_sz, rest_raw, rest_m, rest_op = insns[rc_set_i + 1]
-    tam_a, tam_sz, tam_raw, tam_m, tam_op = insns[rc_set_i + 2]
-    if rest_m != 'lda' or rest_op.strip().lower() != '$2103,x':
-        raise ValueError(f'slot $34 dispatcher ${rest_a:04X}: expected LDA $2103,x (mandatory MPR6 restore load) after carry-merge join')
+    if join_m != 'sta' or join_op.strip().lower() != '$2100,x':
+        raise ValueError(f'slot $34 dispatcher ${join_a:04X}: carry-merge join must be STA $2100,x (exact saved-P operand)')
+    # After join: DEX x3 rebases X to MPR6, then the mandatory restore load and TAM.
+    if rc_set_i + 5 >= len(insns):
+        raise ValueError('slot $34 dispatcher: carry-merge join not followed by rebase/restore load/TAM')
+    for step in (1, 2, 3):
+        a, _sz, _raw, m, _op = insns[rc_set_i + step]
+        if m != 'dex':
+            raise ValueError(f'slot $34 dispatcher ${a:04X}: expected DEX after carry-merge join, got {m.upper()}')
+    rest_a, rest_sz, rest_raw, rest_m, rest_op = insns[rc_set_i + 4]
+    tam_a, tam_sz, tam_raw, tam_m, tam_op = insns[rc_set_i + 5]
+    if rest_m != 'lda' or rest_op.strip().lower() != '$2100,x':
+        raise ValueError(f'slot $34 dispatcher ${rest_a:04X}: expected LDA $2100,x (mandatory MPR6 restore load) after carry-merge join')
     if tam_m != 'tam' or tam_op.strip().lower() != '#$40':
         raise ValueError(f'slot $34 dispatcher ${tam_a:04X}: expected TAM #$40 (mandatory MPR6 restore) after restore load')
     # Ensure no branch skips the restore load/TAM/JSR - already structurally impossible given exact layout,
@@ -1650,7 +1715,8 @@ def verify_multibank(bank0, bank1_or_data, data_or_dbg=None, dbg_or_overridden=N
 
 
 
-def run_profile(output, mode="debug", deadline=None, variant_sources=None):
+def run_profile(output, mode="debug", deadline=None, variant_sources=None,
+                profile_id=PROFILE_ID, rom_name=ROM_NAME, root=None, map_path=None):
     """Build the experimental multibank ROM.
 
     `variant_sources` optionally replaces dispatcher/body assembly with
@@ -1658,6 +1724,10 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None):
       {'dispatcher': asm_text, 'body': asm_text}  # applies to SLOT_POC
       {'slots': {slot: {'dispatcher':..., 'body':...}, ...}}
     Variants are recorded in the manifest and still pass structural verification.
+
+    `profile_id`/`rom_name` can be overridden by the normal DEV build to
+    apply the same multibank layout under the standard profile/filename.
+    `root`/`map_path` allow building from a caller-specified source tree.
     """
     if variant_sources is not None:
         if not isinstance(variant_sources, dict):
@@ -1672,12 +1742,14 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None):
         raise ValueError("MODE must be debug or release")
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
-    map_dict = load_multibank_map()
+    src_root = Path(root) if root is not None else ROOT
+    map_file = Path(map_path) if map_path is not None else (src_root / "spec" / "multibank_map.json")
+    map_dict = load_multibank_map(map_file, expected_profile=profile_id)
     slots_info = map_dict['slots']  # int slot -> spec
     map_slots = sorted(slots_info.keys())
 
     slots = load_slots()
-    folder = ROOT / "src" / "overrides"
+    folder = src_root / "src" / "overrides"
     ov = {}
     for p in folder.glob("slot_*.s"):
         num = int(p.stem.removeprefix("slot_"), 16)
@@ -1755,21 +1827,21 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None):
         objs.append(obj)
 
     _asm(gen, output / "api_table.o")
-    _asm(ROOT / "src" / "boot.s", output / "boot.o")
+    _asm(src_root / "src" / "boot.s", output / "boot.o")
     for i in sorted(ov):
         _asm(ov[i], output / (ov[i].stem + ".o"))
 
     # Dispatchers for map slots (assembled into bank0).
     for slot in map_slots:
         sv = per_slot_variants.get(slot, {})
-        disp_src = _slot_dispatcher_src(slot)
+        disp_src = _slot_dispatcher_src(slot, src_root)
         if 'dispatcher' in sv:
             disp_src = output / f"variant_dispatcher_{slot:02X}.s"
             disp_src.write_text(sv['dispatcher'], encoding="utf-8")
         _asm(disp_src, output / f"slot_{slot:02X}.o")
 
     first_bank = output / "bank0.bin"
-    _run_ld65_for_bank([ld65, "-C", str(BANK0_CFG), "-o", str(first_bank),
+    _run_ld65_for_bank([ld65, "-C", str(src_root / "src" / "bank0.cfg"), "-o", str(first_bank),
                         "-m", str(output / "dev.map"), "-Ln", str(output / "dev.lbl"),
                         "--dbgfile", str(output / "dev.dbg"), *map(str, objs)],
                        0, deadline=deadline)
@@ -1782,11 +1854,11 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None):
         bank_slots = [s for s in map_slots if slots_info[s]['bank'] == bank_num]
         if not bank_slots:
             continue
-        cfg = _bank_cfg_src(bank_num)
+        cfg = _bank_cfg_src(bank_num, src_root)
         bank_objs = []
         for slot in bank_slots:
             sv = per_slot_variants.get(slot, {})
-            body_src = _slot_body_src(slot, bank_num)
+            body_src = _slot_body_src(slot, bank_num, src_root)
             if 'body' in sv:
                 body_src = output / f"variant_body_{slot:02X}.s"
                 body_src.write_text(sv['body'], encoding="utf-8")
@@ -1815,9 +1887,9 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None):
     bank_bins = {0: bank0}
     for b, (bb, _bd) in extra_banks.items():
         bank_bins[b] = bb
-    target = output / ROM_NAME
+    target = output / rom_name
     data = link_multibank_image(bank_bins)
-    verify_multibank(bank0, data, dbg, overridden_set, extra_banks=extra_banks, deadline=deadline)
+    verify_multibank(bank0, data, dbg, overridden_set, extra_banks=extra_banks, deadline=deadline, map_path=map_file)
     target.write_bytes(data)
 
     _ov_start, _ov_end = _overrides_extent(dbg)
@@ -1830,15 +1902,20 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None):
         _bank_usage.append(summarize_bank(b, bdbg, "0xC000-0xDFFF", bank_image_offset(b)))
     print(format_usage_report(_bank_usage))
 
-    prov_inputs = multibank_inputs(ov, frozenset(includes))
-    manifest = {**source_provenance(ROOT, ov, frozenset(includes), deadline=deadline),
+    prov_inputs = multibank_inputs(ov, frozenset(includes), root=src_root, map_path=map_file)
+    try:
+        map_rel = str(Path(map_file).resolve().relative_to(src_root.resolve())).replace('\\', '/')
+    except Exception:
+        raise ValueError(f'multibank map path must resolve inside root: {map_file!r}')
+    manifest = {**source_provenance(src_root, ov, frozenset(includes), deadline=deadline),
                 "status": "development-diagnostic-not-compatible-bios",
-                "mode": mode, "profile": PROFILE_ID,
+                "mode": mode, "profile": profile_id,
+                "map_path": map_rel,
                 "multibank_inputs_sha256": {n: hashlib.sha256(Path(p).read_bytes()).hexdigest()
                                             for n, p in sorted(prov_inputs.items())},
-                "source_tree": _source_tree(deadline=deadline),
+                "source_tree": _source_tree(deadline=deadline, root=src_root),
                 "tool_versions": _actual_tool_versions(deadline=deadline),
-                "run_conditions": {"mode": mode, "profile": PROFILE_ID,
+                "run_conditions": {"mode": mode, "profile": profile_id,
                                    "python": sys.version.split()[0],
                                    "platform": sys.platform},
                 "rom_bytes": IMAGE_BYTES, "rom_sha256": hashlib.sha256(data).hexdigest(),
@@ -1847,8 +1924,11 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None):
                 "bank_usage": _bank_usage,
                 "linker": {"module": "tools/multibank_link.py", "banks": sorted(bank_bins.keys())},
                 "overridden_slots": sorted(overridden_set),
+                "unimplemented_slots": sorted(set(range(81)) - set(overridden_set)),
                 "variant_sources_sha256": variant_hashes,
-                "abi": "UNVERIFIED", "release_eligible": False}
+                "abi": "UNVERIFIED",
+                "override_checks": "structural-only; behaviour and ABI not verified",
+                "release_eligible": False}
     for b in sorted(extra_banks):
         bb, _ = extra_banks[b]
         manifest[f'bank{b}_sha256'] = hashlib.sha256(bytes(bb)).hexdigest()

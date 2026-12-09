@@ -281,6 +281,8 @@ class W14GDietBuildTests(unittest.TestCase):
         live = self.segments["OVERRIDES"]
         root = self.folder / "shifted-root"
         shutil.copytree(ROOT / "src", root / "src")
+        (root / "spec").mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / "spec" / "multibank_map_dev.json", root / "spec" / "multibank_map_dev.json")
         pad_target = root / "src" / "overrides" / "slot_40.s"
         text = pad_target.read_text(encoding="utf-8")
         anchor = text.rfind("    rts")
