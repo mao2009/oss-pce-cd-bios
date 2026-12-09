@@ -1,8 +1,8 @@
-# Geargrafx blackbox observation findings (R23-R32, confirmed subset)
+# Geargrafx blackbox observation findings (R23-R37, confirmed subset)
 
 > **Status**: Living evidence summary for confirmed/limited blackbox observations.
 > Blackbox testing continues (Issue #1068 remains open). This document records only
-> findings that are supported by cited R23-R32 evidence; it does not claim complete
+> findings that are supported by cited R23-R37 evidence; it does not claim complete
 > BIOS compatibility, genuine ABI verification, or physical hardware behavior.
 > Geargrafx observations are emulator evidence only.
 
@@ -17,7 +17,7 @@
   bytes, commercial field values, absolute private paths, or raw dumps are recorded.
 - Safety gates unchanged: reference JSR ALLOWED 0/81, genuine ABI VERIFIED 0/81,
   `release_eligible=false`. No PC-force/JSR-force/gate bypass.
-- Measurement heads are recorded per run batch (R23-R32 reports on Issue #1068).
+- Measurement heads are recorded per run batch (R23-R37 reports on Issue #1068).
   R32 DEV verification used latest-main detached worktree at `3c561773...`; pure-BIOS
   observations used the recorded R32 measurement head.
 
@@ -142,7 +142,7 @@ System Card genuine ABI verification and not physical hardware proof.
 | EX_MEMOPEN $4A | project-own DEV | Host build/wiring tests + integration 56 tests (preservation/wiring/mutant-oracle) (R32 C recovery) | Includes preservation/wiring/oracle checks; not full genuine ABI behavior proof. |
 | EX_SCRMOD $25 | project-own DEV | Host scaffold/build tests + integration 61 tests (B1 preservation scaffold + VDC/work-RAM/SP/chain) (R32 C recovery) | Includes scaffold/preservation checks; not full genuine ABI behavior proof. |
 | EX_SETRCR $38 / EX_SETDMA $3B | project-own DEV | Real-core functional contract 16 cases (R36, PR #1113 pending): normal/boundary/reject, A/X/Y/SP/MPR preservation, VDC target writes + AR side effect observed per call boundary, repeated calls | RCR upper bits not observable (core stores 10 bits); mid-call state unobservable; no ABI claim. |
-| EX_DOTMOD $24 / EX_SATCLR $36 / EX_SPRDMA $35 | project-own DEV | Host build/wiring/contract tests executed in R32 C recovery batch (part of 83 host tests); D=1/V=1 entry preservation + load-bearing mutant for $35 merged via #1117 (`fd7c2e7d`); same for $24/$36 in PR #1121 (pending) | **Host-only in R32**; real-core integration exists but was not run in R32 recovery. V=1 is not mutation-proven for $24/$36. |
+| EX_DOTMOD $24 / EX_SATCLR $36 / EX_SPRDMA $35 | project-own DEV | Host build/wiring/contract tests executed in R32 C recovery batch (part of 83 host tests); D=1/V=1 entry preservation + load-bearing mutant for $35 merged via #1117 (`fd7c2e7d`); same for $24/$36 in PR #1121 (pending) | **Host-only in R32**; real-core integration exists but was not run in R32 recovery. No CLV mutant exists for $35/$24/$36 in merged evidence; V=1 is asserted but not mutation-proven. |
 | EX_DMAMOD $34 (multibank) | project-own DEV | test_multibank_ex_dmamod_carry 3 PASS (R32 E, real-core, latest main) | Multibank experimental profile on latest main. |
 | MA_MUL8U $3F (multibank) | project-own DEV | geargrafx_multibank_3f basic 10 cases PASS (R32 E, real-core) | `--all` witness mode mismatch was repaired in R35 without relaxing the MPR validator (PR #1115 pending); basic/RED/fault/witness paths pass. |
 | CD media-state observation path | project-own DEV observation path (not BIOS API) | geargrafx_cd_media_state PASS (5 records) (R32 B) | No CD_STAT $E01B call; synthetic disc only. |
@@ -192,11 +192,14 @@ a separate agent re-ran it in a fresh worktree and matched the reported counts.
   detection. `$88` is observation-only (sampled offsets, writes not retained).
   No CD-DMA write coverage.
 - **Multibank witness** (PR #1115): the witness marker is bound to the linked
-  `witness_bank1_marker` symbol (not the first `A9 5A` occurrence), required to be
-  unique across the supplied bank images and cross-checked against the executed
-  ROM; fail-closed negatives cover missing/ambiguous/wrong-bank/duplicate/
-  mismatch/short inputs. `--all`: `GREEN: 10 cases, witness=2 red=2 faults=4`;
-  `_BODY_MPR_ALLOW` unchanged. Claim is limited to the supplied linked banks.
+  `witness_bank1_marker` symbol (not the first `A9 5A` occurrence), and the witness
+  observes **both** linked bytes (opcode `A9` + operand `5A`) through MPR6. The
+  observed pair must match only bank1 across every supplied bank image at the
+  linked offset, so a supplied bank holding `00 5A` is rejected; the executed ROM
+  is cross-checked against the linked bank images. Fail-closed negatives cover
+  missing/ambiguous/wrong-bank/duplicate/mismatch/short inputs. `--all`:
+  `GREEN: 10 cases, witness=2 red=2 faults=4`; `_BODY_MPR_ALLOW` unchanged. Claim is
+  limited to the supplied linked bank images, not general bank identity.
 - **CD load-exec boundaries** (PR #1116): strict `eject-after-data=N` parser
   (7 invalid forms rejected with exit 2), one-sector disc boundary PASS, READ(6)
   count=2 expected `INVALID_REQUEST`, partial read after 512 DATA_IN bytes expected
@@ -222,6 +225,6 @@ validation). The substantive claims were unchanged.
 
 ## Evidence index (Issue/PR comments)
 
-Primary evidence is recorded as sanitized comments on Issue #1068 (R23-R35 reports
+Primary evidence is recorded as sanitized comments on Issue #1068 (R23-R37 reports
 and independent reviews). This document is a scoped summary; unresolved claims must
 be traced back to the cited report/review before reuse.
