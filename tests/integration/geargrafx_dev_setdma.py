@@ -5,20 +5,30 @@ assembly shape only; it never executes slot $3B.  This test executes the real DE
 ROM API table entry (the 3-byte JMP at $E000 + 3*$3B) on the pinned Geargrafx core
 and observes the CPU/VDC/work-RAM state at the guest halt.
 
-Class: FUNCTIONAL DEV contract (DESR program + range reject) with PRESERVATION
-assertions.
-  * functional: X < $80 leaves VDC DESR (R$11) = X:A and AR = $11; X >= $80 is
-    rejected (C=1) without any VDC access.
-  * preservation: A/X/Y, SP, MPR0/MPR1/MPR2-7, the other exposed VDC registers
-    (R0/MAWR, R5/CR, R6/RCR, R15/DCR) and work RAM outside the transient stack
-    and the output store are unchanged.
+Class: FUNCTIONAL DEV contract (DESR program + range reject) judged from final
+endpoint state with PRESERVATION assertions.
+  * observed endpoints: VDC AR (selected register), DESR (R$11), R0/MAWR,
+    R5/CR, R6/RCR and R15/DCR at the guest halt.  ok path expects DESR = X:A
+    and AR = $11; reject path expects AR = 0 (MAWR left selected) and DESR
+    unchanged, with C=1.
+  * MARR (R$1) is not compared: the shared probe on this branch does not
+    expose it.
+  * SOUR (R$10), LENR (R$12) and DVSSR (R$13) are unobserved: the probe does
+    not expose them.
+  * endpoint invariance is NOT proof of no I/O access: it cannot see a
+    transient VDC write that is later overwritten or restored, and it says
+    nothing about a DMA transfer (the contract starts none, but the judge
+    cannot observe that).
+  * preservation: A/X/Y, SP, MPR0/MPR1/MPR2-7 and work RAM are checked at the
+    halt, excluding exactly $2100-$21FF (stack), $2200-$2203 (output store)
+    and $2300-$2301 (MPR mark).
   * wiring: the call target is the table JMP, not api_slot_3B directly, so the
     table entry is exercised too.
   * scaffold: the guest, the probe invocation and the dump are test-only.
 
-SOUR/LENR/DVSSR are not exposed by the pinned probe, so no claim is made about
-them (the host test covers the assembly shape; this run covers what is
-observable).  This is real-core evidence for this project's DEV contract only,
+MARR/R1, SOUR/LENR/DVSSR are not exposed by the pinned probe, so no claim is
+made about them (the host test covers the assembly shape; this run covers what
+is observable).  This is real-core evidence for this project's DEV contract only,
 NOT for the proprietary System Card EX_SETDMA ABI, which stays UNKNOWN/VERIFIED
 neither way.  No ./rom or commercial media is used: synthetic zero-filled
 MODE1/2352 disc.
@@ -54,6 +64,13 @@ Y_INPUT = 0x5A
 VDC_RCR_INIT = 0x0155   # sentinel in R6/RCR: $3B must never select or write it (10-bit register).
 VDC_MAWR_INIT = 0x1357  # sentinel in R0/MAWR: $3B must never select or write it.
 WORK_RAM_BYTES = 0x2000
+RAM_EXCLUSIONS = ("$2100-$21FF stack", "$2200-$2203 output store", "$2300-$2301 MPR mark")
+SCOPE = (
+    "DEV ROM real-core EX_SETDMA $3B DESR endpoint contract, not System Card ABI compatibility; "
+    "observed endpoints only: AR/DESR expected, R0/R5/R6/R15 and AR unchanged on reject; "
+    "MARR/R1, SOUR/LENR/DVSSR unobserved; endpoint invariance is NOT proof of no I/O access and "
+    "says nothing about transient writes or DMA transfer; work RAM compared outside "
+    "$2100-$21FF stack, $2200-$2203 output store, $2300-$2301 MPR mark")
 
 
 class ProbeRejected(ValueError):
@@ -62,6 +79,23 @@ class ProbeRejected(ValueError):
     def __init__(self, reason, detail):
         self.reason = reason
         super().__init__(detail)
+
+
+def patched_variant(base, reset, code):
+    """Return `base` with `code` patched over the trusted image at reset."""
+    variant = bytearray(base)
+    variant[reset - 0xE000:reset - 0xE000 + len(code)] = code
+    return bytes(variant)
+
+
+def executed_identity(label, base, reset, code):
+    """Return (mutant/base SHA, executed SHA) for the guest-patched image actually run."""
+    base_sha = hashlib.sha256(base).hexdigest()
+    executed_sha = hashlib.sha256(patched_variant(base, reset, code)).hexdigest()
+    if executed_sha == base_sha:
+        raise ValueError(f"{label}: guest patch did not change the image; "
+                         f"executed identity equals the mutant base {base_sha}")
+    return base_sha, executed_sha
 
 
 def entry_address(slot):
@@ -178,7 +212,7 @@ def check_work_ram(label, ram):
         if value != 0x00:
             raise ProbeRejected("RAM_CHANGED",
                                 f"{label}: work RAM ${0x2000 + offset:04X}=${value:02X}, want $00 "
-                                f"outside the transient stack/output store/MPR mark")
+                                f"outside {', '.join(RAM_EXCLUSIONS)}")
 
 
 def check(label, rows, halt, low, high, desr_init, p_in=P_INPUT, sp=0xFF):
@@ -227,7 +261,9 @@ def check(label, rows, halt, low, high, desr_init, p_in=P_INPUT, sp=0xFF):
                                 f"{label}: P=${p:02X}, want V/D/I preserved, N=1/Z=0 from CPX and C=0 "
                                 f"(${want_p:02X}, B/T excluded)")
     else:
-        # reject path: no VDC access and nothing modified; N/Z are post-CPX values.
+        # reject path: the observed endpoints (AR=0 from the last ST0=MAWR select, DESR
+        # and R0/R5/R6/R15) stay unchanged; N/Z are post-CPX values.  Endpoint
+        # invariance is not proof of no I/O access (see module scope).
         if cold["vdc_ar"] != 0:
             raise ProbeRejected("VDC_CHANGED",
                                 f"{label}: rejected address changed VDC AR to {cold['vdc_ar']:#x}, want 0")
@@ -297,13 +333,17 @@ def expect_rejected(probe, data, folder, cue, reset, entry, label, low, high, de
 
     The reason is generated by the check that fired, never passed in, so a
     mutant caught by a different check is a failure, not a pass.  BLOCKED and
-    timeouts are not valid rejections.
+    timeouts are not valid rejections.  Returns (detail, executed SHA, mutant
+    base SHA): the artifact identity always names the image that was executed
+    (mutant body + guest patch), never the pre-guest mutant base alone.
     """
     code, halt = guest(reset, entry, low, high, desr_init, p_in, sp)
-    variant = bytearray(data)
-    variant[reset - 0xE000:reset - 0xE000 + len(code)] = code
+    base_sha, executed_sha = executed_identity(label, data, reset, code)
+    variant = patched_variant(data, reset, code)
     rom = folder / f"{label}.pce"
     rom.write_bytes(variant)
+    if hashlib.sha256(rom.read_bytes()).hexdigest() != executed_sha:
+        raise ValueError(f"{label}: written artifact does not match the executed identity")
     try:
         check(label, run_probe(probe, rom, cue), halt, low, high, desr_init, p_in, sp)
     except ProbeRejected as error:
@@ -312,7 +352,7 @@ def expect_rejected(probe, data, folder, cue, reset, entry, label, low, high, de
         if error.reason != expected_reason:
             raise ValueError(f"mutant {label} rejected for the wrong reason: got {error.reason!r}, "
                              f"want {expected_reason!r} (detail: {error})")
-        return str(error)
+        return str(error), executed_sha, base_sha
     raise ValueError(f"mutant {label} unexpectedly passed")
 
 
@@ -330,10 +370,11 @@ def main():
     if not 0xE000 <= body < 0xFFF6:
         raise ValueError(f"slot ${SLOT:02X} table entry is not a JMP into the DEV ROM body")
     probe = api.compile_probe(args.rom.parent)
-    evidence = {"scope": "DEV ROM real-core EX_SETDMA $3B DESR contract, not System Card ABI compatibility",
+    evidence = {"scope": SCOPE,
                 "rom_sha256": hashlib.sha256(data).hexdigest(),
                 "slot": SLOT, "entry": entry, "body": body,
-                "unobserved": ["VDC SOUR R$10", "VDC LENR R$12", "VDC DVSSR R$13"],
+                "unobserved": ["VDC MARR R$01", "VDC SOUR R$10", "VDC LENR R$12", "VDC DVSSR R$13"],
+                "ram_exclusions": list(RAM_EXCLUSIONS),
                 "cases": [], "negative_cases": []}
     with tempfile.TemporaryDirectory(prefix="pce-dev-setdma-") as tmp:
         folder = Path(tmp)
@@ -343,8 +384,7 @@ def main():
         for low, high, desr_init, p_in, sp in CASES:
             label = f"setdma-{high:02x}{low:02x}-init{desr_init:04x}-p{p_in:02x}-sp{sp:02x}"
             code, halt = guest(reset, entry, low, high, desr_init, p_in, sp)
-            variant = bytearray(data)
-            variant[reset - 0xE000:reset - 0xE000 + len(code)] = code
+            variant = patched_variant(data, reset, code)
             rom = folder / f"{label}.pce"
             rom.write_bytes(variant)
             record = check(label, run_probe(probe, rom, cue), halt, low, high, desr_init, p_in, sp)
@@ -368,17 +408,21 @@ def main():
                 raise ValueError(f"mutant {name}: pattern {find.hex()} not unique in the slot ${SLOT:02X} body")
             mutant = bytearray(data)
             mutant[at:at + len(replace)] = replace
-            rejected_by = expect_rejected(probe, bytes(mutant), folder, cue, reset, entry,
-                                          f"mut-{name}", low, high, desr_init, expected, p_in, sp)
+            rejected_by, executed_sha, base_sha = expect_rejected(
+                probe, bytes(mutant), folder, cue, reset, entry,
+                f"mut-{name}", low, high, desr_init, expected, p_in, sp)
             evidence["negative_cases"].append({
                 "case": name,
-                "artifact_sha256": hashlib.sha256(mutant).hexdigest(),
+                "artifact_sha256": executed_sha,
+                "mutant_base_sha256": base_sha,
                 "patch": {"offset": at, "from": find.hex(), "to": replace.hex()},
                 "rejected_by": rejected_by})
     (args.rom.parent / "geargrafx-dev-setdma-evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
     print(f"PASS real Geargrafx DEV ROM: EX_SETDMA $3B {len(evidence['cases'])} cases "
-          f"(DESR programmed and AR left at $11; boundary/out-of-range rejected with C=1 and no VDC access; "
-          f"A/X/Y/SP/MPRs preserved; R0/R5/R6/R15 and 8 KiB work RAM outside stack/store unchanged); "
+          f"(observed endpoints: DESR/AR as expected, R0/R5/R6/R15 unchanged; boundary/out-of-range "
+          f"rejected with C=1; A/X/Y/SP/MPRs preserved; 8 KiB work RAM unchanged outside "
+          f"$2100-$21FF stack, $2200-$2203 output store, $2300-$2301 MPR mark; "
+          f"endpoint invariance is NOT proof of no I/O access; MARR/R1 and SOUR/LENR/DVSSR unobserved); "
           f"{len(evidence['negative_cases'])} mutants rejected for their intended reason")
 
 
