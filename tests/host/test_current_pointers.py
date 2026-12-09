@@ -160,6 +160,7 @@ def _claim_key(section, match_start, match_end):
 # the PR-candidate ledger count.
 KNOWN_SNAPSHOT_COUNTS = {
     '233bd189': {'dev': 22, 'stub': 59},
+    '532dcfc1': {'dev': 23, 'stub': 58},
 }
 
 

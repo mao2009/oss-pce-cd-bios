@@ -9,10 +9,12 @@
 | Document | Purpose |
 | --- | --- |
 | [Project guide](project-guide.md) · [日本語版](project-guide.jp.md) | Goals, capabilities, and distinctions between DEV, experimental, and compatible firmware |
-| [Status](status.md) | Main 233bd189 (2026-12-01): 22/81 DEV, 59 stubs. PR candidate (unmerged): 23/81 DEV, 58 stubs; ABI VERIFIED 0/81 |
+| [Status](status.md) | Current main `532dcfc1`: 23/81 DEV, 58 stubs. Historical main `233bd189` (2026-12-01): 22/81, 59 stubs. PR candidate (unmerged): 24/81 DEV, 57 stubs; ABI VERIFIED 0/81 |
 | [Roadmap](roadmap.md) | Evidence-based milestones and remaining blockers |
 | [Project review (2026-11-18)](project-review-2026-11-18.md) | Strengths, gaps, and recommended next actions |
 | [Compatibility](compatibility.md) | Requirements for demonstrating actual game compatibility |
+
+PR candidate (unmerged, not on main): DEV implementation count 24/81, 57 stubs.
 
 ## Build, run, and architecture
 

@@ -6,10 +6,12 @@ Sources:
 - [Zeograd System Card notes](https://www.zeograd.com/download/pce_bios.html) — incomplete and partly informed by reverse engineering; claims are not automatically provenance-approved.
 - [Stum 2025 System Card method offsets](https://www.stum.de/2025/pcenginebiosoffsets/) — jump table and revision-specific addresses; four additional named slots are the author's **unofficial labels**, not verified official API names.
 
-Calls are conventionally located at candidate CPU-visible `$E000 + 3*slot`, with MPR requirements; **verify memory mapping** in #1. The entry is not a fixed implementation address. For PSG child services, `48/NN` denotes candidate selector NN in the `PSG_BIOS` dispatcher, **not** a separate jump-table location. The **reference-ABI research** status remains hypothesis / provenance pending / independently unverified. Separately, current main `233bd189` (2026-12-01) has **22/81 project-defined DEV implementations** and **59 stubs** per `spec/dev_implementations.json` (JSR axis per `spec/reference_jsr_gate.json`), owner-approved DEV_CALLABLE **0**, reference ABI VERIFIED **0/81**, reference JSR permitted **0/81**; all 81 ledger rows keep `state: NOT_READY` pending owner approval.
-This PR candidate (unmerged, not on main; baseline main `233bd189`) adds EX_DSPON ($32) for **23/81 project-defined DEV implementations** and **58 stubs** in its branch ledger.
+Calls are conventionally located at candidate CPU-visible `$E000 + 3*slot`, with MPR requirements; **verify memory mapping** in #1. The entry is not a fixed implementation address. For PSG child services, `48/NN` denotes candidate selector NN in the `PSG_BIOS` dispatcher, **not** a separate jump-table location. The **reference-ABI research** status remains hypothesis / provenance pending / independently unverified. Separately, current main `532dcfc1` has **23/81 project-defined DEV implementations** and **58 stubs** per `spec/dev_implementations.json` (JSR axis per `spec/reference_jsr_gate.json`), owner-approved DEV_CALLABLE **0**, reference ABI VERIFIED **0/81**, reference JSR permitted **0/81**; all 81 ledger rows keep `state: NOT_READY` pending owner approval.
+This PR candidate (unmerged, not on main) adds EX_BGOFF ($2F) and EX_DSPON ($32) for **24/81 project-defined DEV implementations** and **57 stubs** in its branch ledger. Historical main `233bd189` (2026-12-01) had 22/81 and 59 stubs.
 Historical main `5a8dc5a` (2026-11-06) had 14 DEV implementations and 67 stubs. Historical main `f90c16b` had 9 DEV implementations and 72 stubs.
 The candidate inventory does not replace the actual `spec/dev_implementations.json` ledger; see [status](status.md).
+
+PR candidate (unmerged, not on main): DEV implementation count 24/81, 57 stubs.
 
 ### Known conflicts
 
@@ -131,3 +133,5 @@ These entries must only be exposed as individual PSG dispatcher work after the `
 4. Record evidence with ROM hash, emulator version, relevant guest state and PASS/FAIL/SKIP/BLOCKED, avoiding proprietary media in repository.
 
 Tracker: #3 API inventory · #1 ROM map · #6 Geargrafx harness · #8 provenance policy.
+
+This 

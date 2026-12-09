@@ -19,7 +19,9 @@ the parent work owns further real-core observations and CPU experiments.
 
 ## Current-status pointer
 
-Main `233bd189` (2026-12-01) DEV ledger: 22/81 implementations, 59 stubs (DEV_CALLABLE 0, reference ABI VERIFIED 0/81). This PR candidate (unmerged): DEV implementation count 23/81, 58 stubs. See [status](status.md) for the dated snapshot/PR-candidate distinction. The research date, baseline commit and diagnostic observations below are scoped historical/OBSERVED records, not current firmware claims; historical capacity properties remain UNKNOWN.
+Current main `532dcfc1` DEV ledger: 23/81 implementations, 58 stubs (DEV_CALLABLE 0, reference ABI VERIFIED 0/81). Historical main `233bd189` (2026-12-01): 22/81, 59 stubs. This PR candidate (unmerged): DEV implementation count 24/81, 57 stubs. See [status](status.md) for the dated snapshot/PR-candidate distinction. The research date, baseline commit and diagnostic observations below are scoped historical/OBSERVED records, not current firmware claims; historical capacity properties remain UNKNOWN.
+
+PR candidate (unmerged, not on main): DEV implementation count 24/81, 57 stubs.
 
 ## CPU addressing and reset
 
@@ -184,3 +186,5 @@ actual loader lengths (including header stripping and all-FF acceptance),
 explicit guest bank/RAM boundaries and IRQ/stack transitions in System Card
 context. These are scoped emulator experiments, not an upgrade of every source
 claim or historical capacity to universal hardware verification.
+
+This 

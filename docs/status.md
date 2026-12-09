@@ -1,6 +1,6 @@
 # Implementation status — current notes and dated historical snapshots
 
-## Ledger snapshots — historical main `233bd189` (2026-12-01), current main `532dcfc1`, PR candidate
+## Current ledger snapshot (`532dcfc1`) — historical main `233bd189`; PR candidate
 
 - The normal DEV ledger at historical main `233bd189` (2026-12-01) has **22/81** implemented slots and **59 stubs**; current main `532dcfc1` has **23/81** implemented slots and **58 stubs**. Owner-approved DEV_CALLABLE remains **0**, reference ABI VERIFIED **0/81**, reference JSR permitted **0/81**, and `release_eligible=false`.
 - Merged DEV overrides: [#1009](https://github.com/mao2009/oss-pce-cd-bios/pull/1009) EX_IRQOFF ($2D), [#1013](https://github.com/mao2009/oss-pce-cd-bios/pull/1013) EX_SETDMA ($3B), [#1015](https://github.com/mao2009/oss-pce-cd-bios/pull/1015) EX_SETRED ($39), and [#1014](https://github.com/mao2009/oss-pce-cd-bios/pull/1014) EX_SETRCR ($38). [#1017](https://github.com/mao2009/oss-pce-cd-bios/pull/1017) adds a synthetic-only $4A observation gate; it grants no genuine execution permission and adds no DEV implementation slot. `G5_OBSERVED=false` remains unchanged.
