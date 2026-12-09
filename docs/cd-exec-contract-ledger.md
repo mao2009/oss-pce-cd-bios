@@ -87,6 +87,11 @@ CD_EXEC が受け取り得る入力の候補は、固定版の SDK が `cd_read`
 
 これらは SDK のローダの入力であり、CD_EXEC の入力とは限らない。実行による確認まで、どれも確定扱いしない。
 
+分類（CONFIRMED / UNCONFIRMED / DEV-ONLY）と各項目の出典は、本表の確度を変更せずに
+`tests/host/cdexec_payload_fixture.py` の `CONTRACT_CLASSIFICATION` へ記録する。
+CONFIRMED は本表の `SOURCE_FACT` の行だけに対応し、callee の行は CONFIRMED にしない
+（`tests/host/test_cdexec_contract_ledger.py` が検査する）。
+
 ## 7. 検証
 
 Host テストは台帳の形式と昇格禁止、および slot `$05` の未配線だけを確認する。BIOS の振る舞いは検証しない。

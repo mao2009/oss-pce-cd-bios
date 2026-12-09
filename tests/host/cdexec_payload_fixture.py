@@ -14,6 +14,10 @@ BIOS でも CD_EXEC 実装でもなく、System Card や商用データに由来
 マーカー: 実行後 $3F00 = $A5, $3F01 = $5A。
 
 負例の reason: NO_MEDIA / BAD_SECTOR_SIZE / BAD_MAGIC / BAD_LENGTH / BAD_ENTRY / BAD_DEST / BAD_SHA256。
+
+本書は CD_EXEC の契約を CONFIRMED / UNCONFIRMED / DEV-ONLY に分類する（CONTRACT_CLASSIFICATION）。
+分類は既存の台帳（docs/cd-exec-contract-ledger.md）の確度を昇格させない。callee の項目は CONFIRMED にしない。
+非実行参照ケース（REFERENCE_CASE）は全項目 UNKNOWN(None) を保持し、判定は常に BLOCKED。
 """
 import hashlib
 
@@ -61,10 +65,93 @@ SEGMENTS {
 }
 """
 
+# 負例 reason -> ケース種別。plan_load / load_payload が返し得る reason をすべて分類する。
+# host テストが各種別に最低 1 例あることと、全 reason が実行されることを確認する。
+CASE_KINDS = ("normal", "out-of-range", "corrupt-or-wrong-length", "destination-escape", "no-media")
+REASON_KINDS = {
+    "NO_MEDIA": "no-media",
+    "BAD_SECTOR_SIZE": "corrupt-or-wrong-length",
+    "BAD_MAGIC": "corrupt-or-wrong-length",
+    "BAD_LENGTH": "out-of-range",
+    "BAD_ENTRY": "out-of-range",
+    "BAD_DEST": "destination-escape",
+    "BAD_SHA256": "corrupt-or-wrong-length",
+}
+
+# 契約項目の分類語彙。
+# CONFIRMED: 出典（呼出側ソースまたは本リポジトリの状態）が直接支える項目。
+# UNCONFIRMED: 出典が無い・矛盾する、または実行でしか決まらない callee の振る舞い。
+# DEV-ONLY: 本リポジトリの合成 fixture / 非実行参照ケースだけの契約。BIOS の契約ではない。
+CONTRACT_CLASSES = ("CONFIRMED", "UNCONFIRMED", "DEV-ONLY")
+CONTRACT_ASPECTS = ("input", "output", "side-effect", "control-transfer")
+LEDGER_DOC = "docs/cd-exec-contract-ledger.md"
+# (id, aspect, classification, item, source)。id が台帳の行 ID なら出典はその行。
+# DEV-ONLY の id は "DEV-" で始まり、出典は本リポジトリの fixture・テストだけを指す。
+CONTRACT_CLASSIFICATION = (
+    {"id": "A1", "aspect": "input", "classification": "CONFIRMED",
+     "item": "固定版 HuCC に CD_EXEC の呼出しは無く、呼出側の引数期待も無い",
+     "source": f"{LEDGER_DOC} A1"},
+    {"id": "A2", "aspect": "control-transfer", "classification": "CONFIRMED",
+     "item": "SDK のオーバーレイ実行は $E00F を経由しない",
+     "source": f"{LEDGER_DOC} A2"},
+    {"id": "A3", "aspect": "input", "classification": "CONFIRMED",
+     "item": "SDK が cd_read へ渡す値は CD_EXEC 入力の候補に過ぎない",
+     "source": f"{LEDGER_DOC} A3"},
+    {"id": "C3", "aspect": "side-effect", "classification": "CONFIRMED",
+     "item": "呼出側は読込み後に MPR2-6 を設定して $4000 へ入る（元値へ戻す記述は無い）",
+     "source": f"{LEDGER_DOC} C3"},
+    {"id": "B1", "aspect": "control-transfer", "classification": "UNCONFIRMED",
+     "item": "成功時に CD_EXEC は呼出側へ戻らない（HYPOTHESIS のみ）",
+     "source": f"{LEDGER_DOC} B1"},
+    {"id": "B2", "aspect": "output", "classification": "UNCONFIRMED",
+     "item": "失敗時の戻りの有無と戻り値",
+     "source": f"{LEDGER_DOC} B2"},
+    {"id": "C1", "aspect": "input", "classification": "UNCONFIRMED",
+     "item": "入口時の引数・MPR・SP・IRQ 状態",
+     "source": f"{LEDGER_DOC} C1"},
+    {"id": "C2", "aspect": "output", "classification": "UNCONFIRMED",
+     "item": "戻り時の保存・破壊レジスタ",
+     "source": f"{LEDGER_DOC} C2"},
+    {"id": "C4", "aspect": "side-effect", "classification": "UNCONFIRMED",
+     "item": "読込みエラー時に MPRn が壊れるか",
+     "source": f"{LEDGER_DOC} C4"},
+    {"id": "D1", "aspect": "control-transfer", "classification": "UNCONFIRMED",
+     "item": "成功時の PC と読込み先アドレスの関係",
+     "source": f"{LEDGER_DOC} D1"},
+    {"id": "D2", "aspect": "input", "classification": "UNCONFIRMED",
+     "item": "引数の意味（トラック/セクタ、転送先、個数、$20F8-$20FF）",
+     "source": f"{LEDGER_DOC} D2"},
+    {"id": "E1", "aspect": "control-transfer", "classification": "UNCONFIRMED",
+     "item": "callee を実行して上記を確認することは BLOCKED",
+     "source": f"{LEDGER_DOC} E1"},
+    {"id": "F1", "aspect": "control-transfer", "classification": "CONFIRMED",
+     "item": "slot $05 は本リポジトリの ROM・API テーブルで呼出し可能になっていない",
+     "source": f"{LEDGER_DOC} F1"},
+    {"id": "DEV-SECTOR", "aspect": "input", "classification": "DEV-ONLY",
+     "item": "合成セクタの CDLP ヘッダと 2048 バイト長",
+     "source": "tests/host/cdexec_payload_fixture.py (build_sector)"},
+    {"id": "DEV-PAYLOAD", "aspect": "side-effect", "classification": "DEV-ONLY",
+     "item": "合成 payload は $3F00/$3F01 のマーカーだけを書き、RTS で戻る",
+     "source": "tests/host/cdexec_payload_fixture.py (PAYLOAD_CODE, MARKER_ADDR)"},
+    {"id": "DEV-ENTRY", "aspect": "control-transfer", "classification": "DEV-ONLY",
+     "item": "PLACE_BASE=$3000 と EXPECTED_ENTRY=$3000 の配置契約",
+     "source": "tests/host/cdexec_payload_fixture.py (PLACE_BASE, EXPECTED_ENTRY)"},
+    {"id": "DEV-HASHES", "aspect": "output", "classification": "DEV-ONLY",
+     "item": "EXPECTED_CODE_SHA256 / EXPECTED_SECTOR_SHA256 は合成設計値",
+     "source": "tests/host/cdexec_payload_fixture.py (EXPECTED_CODE_SHA256, EXPECTED_SECTOR_SHA256)"},
+    {"id": "DEV-REASONS", "aspect": "input", "classification": "DEV-ONLY",
+     "item": "負例 reason の集合（REASON_KINDS）",
+     "source": "tests/host/cdexec_payload_fixture.py (REASON_KINDS)"},
+    {"id": "DEV-REFERENCE", "aspect": "input", "classification": "DEV-ONLY",
+     "item": "非実行参照ケースは全項目 None、純正 JSR は 0 回",
+     "source": "tests/host/cdexec_payload_fixture.py (REFERENCE_CASE)"},
+)
+
 # 安全な非実行参照ケース（純正参照入力を模すが、命令・アドレスは持たない）。未確定値は None（UNKNOWN）。
 # 純正 slot 05 の JSR 実行は 0 回。危険な純正 JSR は #173 の実行時遮断が証明されるまで許可しない。
 REFERENCE_JSR_ALLOWED = 0
-REFERENCE_CASE = {"entry": None, "mpr": None, "stack": None}
+REFERENCE_CONTRACT_FIELDS = ("entry", "mpr", "stack", "irq", "args", "return", "side_effects", "pc")
+REFERENCE_CASE = {name: None for name in REFERENCE_CONTRACT_FIELDS}
 
 
 class PayloadError(ValueError):
@@ -130,17 +217,32 @@ def marker_present(marker_bytes):
     return bytes(marker_bytes) == MARKER_BYTES
 
 
+def _blocked_reasons(unknown, authorized, monitored):
+    reasons = [f"UNKNOWN_{name.upper()}" for name in unknown]
+    if not authorized:
+        reasons.append("NOT_AUTHORIZED")
+    if not monitored:
+        reasons.append("NOT_MONITORED")
+    reasons.append("GUARD_173_UNPROVEN")
+    return reasons
+
+
 def decide_reference_jsr(entry=None, mpr=None, stack=None, authorized=False, monitored=False):
     """純正参照入力の JSR 判定。実行は一切せず、常に BLOCKED を返す（許可数は REFERENCE_JSR_ALLOWED = 0）。
 
     未確定の entry/MPR/stack、未承認、監視不足、および #173 の遮断未証明を理由として列挙する。
     方針スタブであり、許可領域外（RAM・I/O・MPR）の検査は行わない（ゲートではない）。
     """
-    reasons = [name for name, value in (("UNKNOWN_ENTRY", entry), ("UNKNOWN_MPR", mpr), ("UNKNOWN_STACK", stack))
-               if value is None]
-    if not authorized:
-        reasons.append("NOT_AUTHORIZED")
-    if not monitored:
-        reasons.append("NOT_MONITORED")
-    reasons.append("GUARD_173_UNPROVEN")
-    return "BLOCKED", reasons
+    unknown = [name for name, value in (("entry", entry), ("mpr", mpr), ("stack", stack)) if value is None]
+    return "BLOCKED", _blocked_reasons(unknown, authorized, monitored)
+
+
+def decide_reference_contract(case=None, authorized=False, monitored=False):
+    """契約の全項目（入力・出力・副作用・制御移譲）の参照ケース判定。実行はせず常に BLOCKED。
+
+    REFERENCE_CONTRACT_FIELDS のうち None(UNKNOWN) の項目を列挙する。既知の合成値を与えても
+    #173 の遮断未証明が残るため、許可にはならない。
+    """
+    case = REFERENCE_CASE if case is None else case
+    unknown = [name for name in REFERENCE_CONTRACT_FIELDS if case.get(name) is None]
+    return "BLOCKED", _blocked_reasons(unknown, authorized, monitored)
