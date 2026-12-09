@@ -168,6 +168,66 @@ class NoHalt(ValueError):
     """Guest did not reach its halt (documented return-path fault)."""
 
 
+_REQUIRED_ROW_FIELDS = ("pc", "sp", "mpr", "work_ram_0200_hex")
+
+
+def _require_int(value, label, name, bits):
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{label}: {name} {value!r} is not an integer")
+    if not 0 <= value < (1 << bits):
+        raise ValueError(f"{label}: {name} {value!r} is outside 0..{(1 << bits) - 1}")
+
+
+def _require_row(label, phase, row, ram_min_bytes):
+    """Check one observation row's required fields, then their types/lengths."""
+    if not isinstance(row, dict):
+        raise ValueError(f"{label}: {phase} row is {type(row).__name__}, want a mapping")
+    missing = [k for k in _REQUIRED_ROW_FIELDS if k not in row]
+    if missing:
+        raise ValueError(f"{label}: {phase} row missing required field(s) {missing}: keys={sorted(row)}")
+    _require_int(row["pc"], label, f"{phase} pc", 16)
+    _require_int(row["sp"], label, f"{phase} sp", 8)
+    mpr = row["mpr"]
+    if not isinstance(mpr, (list, tuple)):
+        raise ValueError(f"{label}: {phase} mpr {mpr!r} is not a sequence")
+    if len(mpr) != 8:
+        raise ValueError(f"{label}: {phase} mpr has {len(mpr)} entries, want 8: {mpr!r}")
+    for i, value in enumerate(mpr):
+        _require_int(value, label, f"{phase} mpr[{i}]", 8)
+    ram = row["work_ram_0200_hex"]
+    if not isinstance(ram, str):
+        raise ValueError(f"{label}: {phase} work_ram_0200_hex {ram!r} is not a hex string")
+    try:
+        raw = bytes.fromhex(ram)
+    except ValueError as e:
+        raise ValueError(f"{label}: {phase} work_ram_0200_hex is not valid hex: {e}") from e
+    if len(raw) < ram_min_bytes:
+        raise ValueError(f"{label}: {phase} work_ram_0200_hex has {len(raw)} bytes, want at least {ram_min_bytes}")
+
+
+def _phase_rows(rows, label, ram_min_bytes=8):
+    """Return the unique cold/warm rows after completeness and shape validation.
+
+    R41-01 ordering, before any contract judgement: (1) cold/warm existence and
+    uniqueness, (2) required fields for judgement, (3) field types and lengths.
+    Incomplete or malformed observations raise ValueError, which classify_fault
+    reports as invalid-observation -- never as an expected fault.
+    """
+    if not isinstance(rows, (list, tuple)):
+        raise ValueError(f"{label}: observations are {type(rows).__name__}, want a sequence")
+    cold_rows = [r for r in rows if isinstance(r, dict) and r.get("phase") == "cold"]
+    warm_rows = [r for r in rows if isinstance(r, dict) and r.get("phase") == "warm"]
+    phases = [r.get("phase") if isinstance(r, dict) else type(r).__name__ for r in rows]
+    if len(cold_rows) != 1:
+        raise ValueError(f"{label}: expected 1 cold row, got {len(cold_rows)} phases={phases}")
+    if len(warm_rows) != 1:
+        raise ValueError(f"{label}: expected 1 warm row, got {len(warm_rows)} phases={phases}")
+    cold, warm = cold_rows[0], warm_rows[0]
+    _require_row(label, "cold", cold, ram_min_bytes)
+    _require_row(label, "warm", warm, ram_min_bytes)
+    return cold, warm
+
+
 def classify_fault(checker, rows, halt):
     """Classify a checker rejection by documented cause; never treat it as generic.
 
@@ -190,7 +250,9 @@ def classify_fault(checker, rows, halt):
 
 def check(label, rows, halt, angle, y=Y_PRESET, sp=0xFF, x_sentinel=0x5A,
           mpr6=0xF8):
-    cold = next(r for r in rows if r["phase"] == "cold")
+    # Completeness/shape first (R41-01): a malformed record must never be
+    # reported as an MPR6 restore leak, a no-halt, or a value mismatch.
+    cold, warm = _phase_rows(rows, label)
     if cold["pc"] != halt:
         raise NoHalt(f"{label}: no halt (pc ${cold['pc']:04X} want ${halt:04X})")
     if cold["sp"] != sp:
@@ -211,22 +273,16 @@ def check(label, rows, halt, angle, y=Y_PRESET, sp=0xFF, x_sentinel=0x5A,
     want = {"a": exp_a, "x": exp_x, "p": expected_p(angle), "y": y, "sp": sp, "s20fe": 0xA5}
     if {k: observed[k] for k in want} != want:
         raise Mismatch(f"{label}: observed {observed} want {want} (angle={angle:#04x} sin={oracle_sin(angle)})")
-    # cold/warm feasibility: both phases must be present and match the same contract.
-    cold_rows = [r for r in rows if r.get("phase") == "cold"]
-    if len(cold_rows) != 1:
-        raise ValueError(f"{label}: expected 1 cold row, got {len(cold_rows)} phases={[r.get('phase') for r in rows]}")
-    warm_rows = [r for r in rows if r.get("phase") == "warm"]
-    if len(warm_rows) != 1:
-        raise ValueError(f"{label}: expected 1 warm row, got {len(warm_rows)} phases={[r.get('phase') for r in rows]}")
-    warm = warm_rows[0]
-    if warm.get("pc") != halt:
-        raise NoHalt(f"{label}: warm not at halt (pc ${warm.get('pc', -1):04X} want ${halt:04X})")
-    if warm.get("sp") != sp:
-        raise ValueError(f"{label}: warm SP ${warm.get('sp', -1):02X} want ${sp:02X}")
-    wmpr = warm.get("mpr")
+    # Warm phase: already proven present and well-formed above, so any
+    # rejection here is a real contract fault, not a missing record.
+    if warm["pc"] != halt:
+        raise NoHalt(f"{label}: warm not at halt (pc ${warm['pc']:04X} want ${halt:04X})")
+    if warm["sp"] != sp:
+        raise ValueError(f"{label}: warm SP ${warm['sp']:02X} want ${sp:02X}")
+    wmpr = warm["mpr"]
     for i, want_m in MPR_SENTINELS.items():
-        if wmpr is None or wmpr[i] != want_m:
-            raise ValueError(f"{label}: warm MPR{i} ${(wmpr[i] if wmpr else -1):02X} want ${want_m:02X}")
+        if wmpr[i] != want_m:
+            raise ValueError(f"{label}: warm MPR{i} ${wmpr[i]:02X} want ${want_m:02X}")
     if wmpr[1] != 0xF8 or wmpr[7] != 0:
         raise ValueError(f"{label}: warm MPR1/7 changed {wmpr}")
     if wmpr[6] != mpr6:

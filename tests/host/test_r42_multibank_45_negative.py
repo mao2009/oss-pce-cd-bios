@@ -200,6 +200,119 @@ class R42Multibank45Negative(unittest.TestCase):
         self.assertEqual(kind, "invalid-observation")
         self.assertNotEqual(kind, "mpr6-restore-leak")
 
+    # --- R41-01: completeness/type validation must precede contract judgement ---
+
+    def _fault_rows(self, mpr6=None, pc=None):
+        """Single-call rows with independent MPR lists, optionally faulted."""
+        rows = good_single_rows()
+        rows[0]["mpr"] = list(rows[0]["mpr"])
+        rows[1]["mpr"] = list(rows[1]["mpr"])
+        if mpr6 is not None:
+            rows[0]["mpr"][6] = mpr6
+            rows[1]["mpr"][6] = mpr6
+        if pc is not None:
+            rows[0]["pc"] = pc
+            rows[1]["pc"] = pc
+        return rows
+
+    def test_normal_observation_not_rejected(self):
+        kind, detail = self._single_checker(good_single_rows(), HALT)
+        self.assertEqual(kind, "no-rejection", detail)
+
+    def test_complete_mpr6_fault_classified(self):
+        kind, detail = self._single_checker(self._fault_rows(mpr6=0x03), HALT)
+        self.assertEqual(kind, "mpr6-restore-leak", detail)
+
+    def test_complete_return_path_fault_classified(self):
+        kind, detail = self._single_checker(self._fault_rows(pc=HALT + 1), HALT)
+        self.assertEqual(kind, "return-path-no-halt", detail)
+
+    def test_expected_mpr6_fault_with_missing_warm_row_is_invalid_observation(self):
+        rows = self._fault_rows(mpr6=0x03)
+        rows[1]["phase"] = "cold2"
+        kind, detail = self._single_checker(rows, HALT)
+        self.assertEqual(kind, "invalid-observation", detail)
+        self.assertNotEqual(kind, "mpr6-restore-leak")
+
+    def test_expected_mpr6_fault_with_missing_warm_pc_is_invalid_observation(self):
+        rows = self._fault_rows(mpr6=0x03)
+        del rows[1]["pc"]
+        kind, detail = self._single_checker(rows, HALT)
+        self.assertEqual(kind, "invalid-observation", detail)
+        self.assertNotEqual(kind, "mpr6-restore-leak")
+        self.assertNotEqual(kind, "return-path-no-halt")
+
+    def test_expected_mpr6_fault_with_missing_warm_required_field_is_invalid_observation(self):
+        rows = self._fault_rows(mpr6=0x03)
+        del rows[1]["work_ram_0200_hex"]
+        kind, detail = self._single_checker(rows, HALT)
+        self.assertEqual(kind, "invalid-observation", detail)
+        self.assertNotEqual(kind, "mpr6-restore-leak")
+
+    def test_expected_return_fault_with_missing_warm_pc_is_invalid_observation(self):
+        rows = self._fault_rows(pc=HALT + 1)
+        del rows[1]["pc"]
+        kind, detail = self._single_checker(rows, HALT)
+        self.assertEqual(kind, "invalid-observation", detail)
+        self.assertNotEqual(kind, "return-path-no-halt")
+
+    def test_normal_observation_with_missing_warm_pc_is_invalid_observation(self):
+        rows = good_single_rows()
+        del rows[1]["pc"]
+        kind, detail = self._single_checker(rows, HALT)
+        self.assertEqual(kind, "invalid-observation", detail)
+        self.assertNotEqual(kind, "no-rejection")
+
+    def test_missing_cold_row_is_invalid_observation(self):
+        rows = good_single_rows()
+        rows[0]["phase"] = "warm2"
+        kind, detail = self._single_checker(rows, HALT)
+        self.assertEqual(kind, "invalid-observation", detail)
+
+    def test_duplicate_cold_row_is_invalid_observation(self):
+        rows = good_single_rows()
+        rows[1]["phase"] = "cold"
+        kind, detail = self._single_checker(rows, HALT)
+        self.assertEqual(kind, "invalid-observation", detail)
+
+    def test_warm_pc_type_mismatch_is_invalid_observation(self):
+        rows = good_single_rows()
+        rows[1]["pc"] = str(HALT)
+        kind, detail = self._single_checker(rows, HALT)
+        self.assertEqual(kind, "invalid-observation", detail)
+        self.assertNotEqual(kind, "return-path-no-halt")
+
+    def test_short_mpr_array_is_invalid_observation(self):
+        rows = good_single_rows()
+        rows[0]["mpr"] = rows[0]["mpr"][:6]
+        rows[1]["mpr"] = rows[1]["mpr"][:6]
+        kind, detail = self._single_checker(rows, HALT)
+        self.assertEqual(kind, "invalid-observation", detail)
+
+    def test_short_work_ram_is_invalid_observation(self):
+        rows = good_single_rows()
+        rows[1]["work_ram_0200_hex"] = "0000"
+        kind, detail = self._single_checker(rows, HALT)
+        self.assertEqual(kind, "invalid-observation", detail)
+
+    def test_unrelated_sentinel_mismatch_not_accepted_as_restore_fault(self):
+        rows = self._fault_rows()
+        rows[0]["mpr"][2] ^= 1
+        rows[1]["mpr"][2] ^= 1
+        kind, detail = self._single_checker(rows, HALT)
+        self.assertNotEqual(kind, "mpr6-restore-leak", detail)
+        self.assertNotEqual(kind, "no-rejection", detail)
+
+    def test_malformed_record_does_not_satisfy_expected_fault_negative(self):
+        # An expected-fault negative must require the fault kind: any rejection
+        # caused by a malformed record is not a successful fault detection.
+        rows = self._fault_rows(mpr6=0x03)
+        del rows[1]["sp"]
+        kind, detail = self._single_checker(rows, HALT)
+        self.assertIsNotNone(kind)
+        self.assertNotEqual(kind, "no-rejection")
+        self.assertNotEqual(kind, "mpr6-restore-leak", detail)
+
     def test_under_python_O_contract_rejection(self):
         # Contract violation must still be rejected under -O with the expected type.
         code = r'''
