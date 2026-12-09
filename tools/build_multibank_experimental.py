@@ -1500,7 +1500,9 @@ def _verify_body_mpr_window(bank_bytes, spans, slot: int, img_base: int, mpr_ops
             target = raw[1] | (raw[2] << 8)
         elif mnemonic in REL2 or mnemonic.startswith(('bbr', 'bbs')):
             target = address + size + (raw[-1] - 256 if raw[-1] & 0x80 else raw[-1])
-        if target is not None and switch_addr < target <= restore_addr:
+        # R3-01/#1082: no outside entry into switch/restore window (including
+        # exact switch_addr boundary; pre-save TMA is before switch_addr).
+        if target is not None and switch_addr <= target <= restore_addr:
             raise ValueError(f'slot ${slot:02X} body ${address:04X}: {mnemonic.upper()} '
                              f'${target:04X} enters MPR0 window mid-sequence')
 

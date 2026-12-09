@@ -1305,8 +1305,15 @@ def run_session(binary, rom, schedule=None, per_step=5.0, overall=60.0,
         return min(per_step, remaining)
 
     steps = [dict(s) for s in DEFAULT_SCHEDULE] if schedule is None else list(schedule)
-    if len(steps) > MAX_SCHEDULE_STEPS or any(not isinstance(s, dict) for s in steps):
+    if (not steps or len(steps) > MAX_SCHEDULE_STEPS
+            or any(not isinstance(s, dict) for s in steps)):
         return "FAIL", "invalid_schedule", {}
+    try:
+        cycles = list(cycles)
+    except TypeError:
+        return "FAIL", "invalid_cycles", {}
+    if not cycles:
+        return "FAIL", "invalid_cycles", {}
     shot_dir = None
     if out_dir is not None:
         try:

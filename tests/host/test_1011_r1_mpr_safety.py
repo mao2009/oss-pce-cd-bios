@@ -115,6 +115,13 @@ class R1MprSafety(unittest.TestCase):
             'skip:\n    pla\n    tay\n    tya\n    tam #$01\n    rts\n',
             0x34, 2, 'enters MPR0 window')
 
+    def test_reject_branch_into_window_at_switch_addr(self):
+        # #1082: branch from outside lands exactly on switch_addr (TAM switch).
+        self._run_case(
+            '    sei\n    bra at_switch\n    tma #$01\n    pha\n    lda #$ff\n'
+            'at_switch:\n    tam #$01\n    pla\n    tay\n    tya\n    tam #$01\n    rts\n',
+            0x34, 2, 'enters MPR0 window')
+
     # R3-01 required negative cases (linked verifier)
     def test_r3_01_branch_after_switch_skips_pla_tay(self):
         # Case 1: BRA immediately after TAM switch to TYA before restore TAM.
