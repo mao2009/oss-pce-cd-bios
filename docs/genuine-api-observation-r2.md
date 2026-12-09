@@ -88,12 +88,14 @@ many other slots.
 2. The shipped stack check compares the stacked return address with
    `caller_pc + 2`, while the observed resumption was at `caller_pc + 3`.
 
-   R3 correction (the R2 wording "the return PC convention is wrong" is too
-   strong): the stacked address R is what the caller's JSR pushed and the
-   shipped MATCH check is internally consistent with R. The genuine services
-   advance R by one before RTS, so the resumption is R+1. R3 measured
-   `ret_delta=1` for all four recorded calls. A return record must therefore
-   report the actual delta instead of assuming either +2 or +3.
+   R3 correction: the stacked address R is what the caller's JSR pushed
+   (`caller_pc + 2`), and `RTS` itself adds 1, so the resumption is
+   `R + 1 = caller_pc + 3`. The shipped MATCH check (`ret == caller_pc + 2`) is
+   therefore correct, and `caller_pc + 3` is not a probe defect. R3 measured
+   `ret_delta=1` for all four recorded calls: that is the normal, unmodified
+   `RTS` case and is not evidence that a service rewrote the stacked value. A
+   return record reports the actual delta and classifies any delta other
+   than 1 as an anomaly instead of assuming a convention.
 3. The shipped probe records no return registers. The return states above come
    from the local-only extension.
 4. The APICALL record window is capped at 64 per cycle; a per-slot filter is
@@ -141,5 +143,7 @@ PARTIALLY_OBSERVED: one input class (two for `$1D`), no input-sensitivity data,
 no measured memory/MMIO effects, and no backup-memory subsystem for `$1D`.
 No implementation was attempted: the reference-JSR gate stays 81/81
 fail-closed, `$4A`'s limited observation permit (#1016) is not integrated, and
-`$1D` is BLOCKED_ABI in `spec/dev_implementations.json`. Genuine ABI
+`$1D` has no implementation contract: `spec/dev_implementations.json` records
+slot 29 as `NOT_READY` with `abi_contract.status: UNKNOWN` (the `BLOCKED_ABI`
+term is a schema enum in `spec/blackbox_contracts.json`, not this file's state). Genuine ABI
 VERIFIED stays 0/81; `release_eligible` stays false.

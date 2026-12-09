@@ -4,9 +4,10 @@
 // region ($E000-$FFFF).
 // It never writes guest RAM, never edits registers, never injects interrupts and
 // never reads MMIO: state is read via pinned-core state pointers only. Stack
-// return validation is done internally: the probe emits only a boolean match
-// (return_matches_caller) plus a status (MATCH/MISMATCH/UNKNOWN), never stack
-// bytes or the return address value.
+// return validation is done internally: the APICALL record emits only a boolean
+// match (return_matches_caller) plus a status (MATCH/MISMATCH/UNKNOWN). The
+// opt-in RETURN record additionally reports the observed return PC and delta;
+// stack bytes are never emitted.
 // Optional non-invasive VDC snapshot (vdc=1, default 0): at each APICALL entry
 // the probe also records VDC AR/CR(R05)/RCR(R06)/SR via
 // HuC6270::GetState() pointers only. This performs no MMIO status reads
@@ -25,10 +26,14 @@
 //   guest RAM, CPU register or interrupt is written.
 // - OSS_PCE_PROBE_WATCH_SLOT = 0..80: record APICALL entries for one TABLE slot
 //   only (the full-range aggregates and the 81-slot histogram are unaffected)
-//   and emit a RETURN record with the post-return A/X/Y/P/SP/MPR. RETURN is
-//   emitted when SP is restored and PC is within [R, R+3] of the stacked return
-//   address R (a BIOS service may advance R before RTS); ret_delta records the
-//   actual offset so a modified return address is visible, never assumed.
+//   and emit a RETURN record with the post-return A/X/Y/P/SP/MPR. Only JSR
+//   entries (stack delta 2) are watched; the stacked word R is the address the
+//   caller's JSR pushed, and RTS resumes at R+1. RETURN is emitted when SP is
+//   restored and PC is within [R, R+3]; ret_kind is "normal" only for delta 1
+//   and "anomaly" otherwise, so a modified return address is visible, never
+//   assumed. Under the filter the persisted seq window is not contiguous:
+//   apicall_valid_start/end are -1 and apicall_coverage is "filtered"; the
+//   accounting invariant is apicall_total == recorded + dropped + filtered.
 // Unknown values are refused (exit 2); nothing is guessed.
 //
 // Event-loss contract (Issue #635 follow-up: cap-64 cause/scope + bounded fix).
@@ -295,9 +300,11 @@ int main(int argc, char** argv) {
         bool api_truncated = false;     // legacy: true iff api_dropped > 0
         long api_dropped = 0;           // legacy: over-cap transfers dropped (never buffered)
         // Bounded full-range aggregation (fixed memory, independent of the cap):
-        long api_filtered = 0;          // TABLE transfers outside the opt-in watch slot
+        long api_filtered = 0;          // ALL transfers outside the opt-in watch slot (TABLE and non-TABLE)
         long watch_dropped = 0;         // watch frames lost to the bounded depth
         long watch_unmatched = 0;       // watch frames never paired with a return
+        long watch_matched = 0;         // watch frames paired at the normal delta (+1)
+        long watch_anomaly = 0;         // watch frames paired at an anomalous delta
         unsigned wret[8] = {};          // per-watch stacked return addresses (bounded stack)
         unsigned wsp[8] = {};           // per-watch caller SP at entry
         unsigned wseq[8] = {};          // per-watch APICALL seq for correlation
@@ -341,12 +348,18 @@ int main(int argc, char** argv) {
                 if (!wanted) { api_filtered++; }
                 else if ((unsigned)api_calls >= max_apicalls) { api_truncated = true; api_dropped++; }
                 else { int record_index = api_calls; api_calls++;
-                if (watch_slot >= 0 && memory->GetMpr(1) == 0xF8) {
+                unsigned slot = evt_slot; bool in_table = in_table_evt;
+                unsigned sdelta = (from_sp + 256 - to_sp) & 0xFF;
+                // Only a JSR entry (stack delta 2) has a meaningful stacked
+                // return address; on a JMP or a payload<->BIOS return the
+                // stack word is arbitrary content and must never be watched.
+                if (watch_slot >= 0 && sdelta == 2 && memory->GetMpr(1) == 0xF8) {
                     if (wdepth == 8) { watch_dropped++; }
                     else {
-                    // Bounded return watch: R is the stacked return address. A
-                    // service may advance R before RTS, so the RETURN matcher
-                    // accepts [R, R+3] once SP is restored and reports the delta.
+                    // Bounded return watch: R is the address the caller's JSR
+                    // pushed. RTS adds 1, so a normal return resumes at R+1;
+                    // [R, R+3] is accepted only to classify an anomalous
+                    // delta visibly, never as a normal return.
                     const u8* watch_ram = memory->GetWorkingRAM();
                     unsigned rb0 = watch_ram[0x100 + ((to_sp + 1) & 0xFF)];
                     unsigned rb1 = watch_ram[0x100 + ((to_sp + 2) & 0xFF)];
@@ -356,8 +369,6 @@ int main(int argc, char** argv) {
                     wdepth++;
                     }
                 }
-                unsigned slot = evt_slot; bool in_table = in_table_evt;
-                unsigned sdelta = (from_sp + 256 - to_sp) & 0xFF;
                 // Return validation internally (no stack bytes / addresses emitted).
                 // Stack page is logical $2100 via MPR1; MPR1 must be WRAM bank $F8.
                 const char* stack_check = "UNKNOWN";
@@ -433,9 +444,12 @@ int main(int argc, char** argv) {
                 unsigned rsp = cpu->S->GetValue() & 0xFF;
                 unsigned want = wret[wdepth - 1];
                 if (rsp == wsp[wdepth - 1] && rpc >= want && rpc <= want + 3) {
-                    std::printf("RETURN {\"cycle\":\"%s\",\"step\":%ld,\"seq\":%u,\"ret_pc\":%u,\"ret_delta\":%u,"
+                    unsigned delta = rpc - want;
+                    if (delta == 1) { watch_matched++; } else { watch_anomaly++; }
+                    std::printf("RETURN {\"cycle\":\"%s\",\"step\":%ld,\"seq\":%u,\"ret_pc\":%u,\"ret_delta\":%u,\"ret_kind\":\"%s\","
                                 "\"a\":%u,\"x\":%u,\"y\":%u,\"p\":%u,\"sp\":%u,\"mpr\":[",
-                                cycle, step, wseq[wdepth - 1], rpc, rpc - want,
+                                cycle, step, wseq[wdepth - 1], rpc, delta,
+                                delta == 1 ? "normal" : "anomaly",
                                 cpu->A->GetValue(), cpu->X->GetValue(), cpu->Y->GetValue(),
                                 cpu->P->GetValue(), cpu->S->GetValue());
                     for (int i = 0; i < 8; i++) std::printf("%s%u", i ? "," : "", memory->GetMpr(i));
@@ -479,14 +493,15 @@ int main(int argc, char** argv) {
         watch_unmatched += wdepth;
         wdepth = 0;
         std::printf(",\"reason\":\"%s\",\"halt_confirmed\":%s,\"halted_after_step\":%ld,\"halt_confirmation_steps\":%ld,\"halt_confirmation_required\":%ld,\"apicall_truncated\":%s,\"apicall_dropped\":%ld,"
-                    "\"apicall_total\":%ld,\"apicall_recorded\":%d,\"apicall_capacity\":%u,\"apicall_table_total\":%ld,\"apicall_nontable_total\":%ld,\"apicall_filtered\":%ld,\"watch_slot\":%d,\"watch_dropped\":%ld,\"watch_unmatched\":%ld,\"apicall_coverage_scope\":\"%s\","
-                    "\"apicall_valid_start\":0,\"apicall_valid_end\":%d,\"apicall_coverage\":\"%s\","
+                    "\"apicall_total\":%ld,\"apicall_recorded\":%d,\"apicall_capacity\":%u,\"apicall_table_total\":%ld,\"apicall_nontable_total\":%ld,\"apicall_filtered\":%ld,\"watch_slot\":%d,\"watch_dropped\":%ld,\"watch_unmatched\":%ld,\"watch_matched\":%ld,\"watch_anomaly\":%ld,\"apicall_coverage_scope\":\"%s\","
+                    "\"apicall_valid_start\":%d,\"apicall_valid_end\":%d,\"apicall_coverage\":\"%s\","
                     "\"detector_valid_over_full_range\":%s,\"table_complete\":%s",
                     reason.c_str(), halt_confirmed ? "true" : "false", arrival, confirmed_steps, kHaltConfirmSteps, api_truncated ? "true" : "false", api_dropped,
                     api_total, api_calls, max_apicalls, api_table_total, api_nontable_total,
-                    api_filtered, watch_slot, watch_dropped, watch_unmatched,
+                    api_filtered, watch_slot, watch_dropped, watch_unmatched, watch_matched, watch_anomaly,
                     watch_slot >= 0 ? "watched-slot" : "all",
-                    api_calls, api_truncated ? "dropped-capacity" : "complete",
+                    watch_slot >= 0 ? -1 : 0, watch_slot >= 0 ? -1 : api_calls,
+                    watch_slot >= 0 ? "filtered" : (api_truncated ? "dropped-capacity" : "complete"),
                     observation_valid ? "true" : "false", observation_valid ? "true" : "false");
         // Fixed 81-slot TABLE histogram (bounded, structural ints only).
         std::printf(",\"apicall_table_hist\":[");
