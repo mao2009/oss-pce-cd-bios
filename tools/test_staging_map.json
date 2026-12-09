@@ -282,6 +282,7 @@
         "tests/integration/geargrafx_api.py",
         "tests/integration/dev_getver_multi_input.py",
         "tests/integration/geargrafx_dev_bcd.py",
+        "tests/integration/geargrafx_dev_scrsiz.py",
         "tests/integration/geargrafx_dev_ex_setwrt.py",
         "tests/integration/geargrafx_dev_vdc_addr.py",
         "tests/integration/geargrafx_dev_joysns.py",
@@ -1961,6 +1962,7 @@
         "tests/integration/geargrafx_cdread.py",
         "tests/integration/geargrafx_cdreset.py",
         "tests/integration/geargrafx_dev_bcd.py",
+        "tests/integration/geargrafx_dev_scrsiz.py",
         "tests/integration/geargrafx_dev_bgon.py",
         "tests/integration/geargrafx_dev_cos.py",
         "tests/integration/geargrafx_dev_div16s.py",
@@ -1998,6 +2000,7 @@
           "tests/integration/geargrafx_cdread.py",
           "tests/integration/geargrafx_cdreset.py",
           "tests/integration/geargrafx_dev_bcd.py",
+          "tests/integration/geargrafx_dev_scrsiz.py",
           "tests/integration/geargrafx_dev_bgon.py",
           "tests/integration/geargrafx_dev_cos.py",
           "tests/integration/geargrafx_dev_div16s.py",
@@ -3240,7 +3243,8 @@
           "tests.host.test_api_scrsiz_dev"
         ],
         "integration_scripts": [
-          "tests/integration/geargrafx_api.py"
+          "tests/integration/geargrafx_api.py",
+          "tests/integration/geargrafx_dev_scrsiz.py"
         ],
         "dev_targets": [
           "dev-rom",
