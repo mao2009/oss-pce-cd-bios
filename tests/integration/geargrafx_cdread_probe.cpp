@@ -3,8 +3,8 @@
 // Runs the guest HuC6280 until it reaches a halt label (or the step budget), then
 // dumps CPU/MPR/CD/SCSI state and the guest RAM that the guest wrote. It never
 // writes guest RAM, never services the CD for the guest and never edits registers.
-// The only environment injection is the optional, clearly logged "eject-in-data"
-// drive-side abort (media-eject notification) used by a negative test.
+// The only environment injections are the optional, clearly logged drive-side aborts
+// ("eject-in-data" at DATA-IN start, "eject-after-data=N" after N transferred bytes) used by negative tests.
 #include "geargrafx_core.h"
 #include "huc6280.h"
 #include "memory.h"
@@ -30,19 +30,26 @@ static const long kHaltConfirmSteps = 64;      // keep equal to tools/build_cdre
 static const int kPhaseDataIn = 4;             // ScsiController::SCSI_PHASE_DATA_IN
 
 int main(int argc, char** argv) {
-    // usage: probe rom [card:]cue|- labels max_steps [eject-in-data] [cut-after-arrival=N]   ("-" = no media)
+    // usage: probe rom [card:]cue|- labels max_steps [eject-in-data] [eject-after-data=N] [cut-after-arrival=N]
+    // ("-" = no media)
     // "card:" (Issue #144 paired control) uses ONE loader with or without a disc; see below.
+    // eject-after-data=N aborts the drive after the guest has taken N DATA_IN bytes (partial read);
+    // eject-in-data aborts as soon as DATA_IN starts (0 bytes). They are mutually exclusive.
     // cut-after-arrival=N stops the run exactly N instructions after the PC first lands on a halt label
     // (arrival times differ between processes because Geargrafx randomises the initial read phase).
-    if (argc < 5 || argc > 7) return 2;
+    if (argc < 5 || argc > 8) return 2;
     bool eject_in_data = false;
+    long eject_after_data = -1;
     long cut_after_arrival = -1;
     for (int i = 5; i < argc; i++) {
         std::string option = argv[i];
         if (option == "eject-in-data") eject_in_data = true;
+        else if (option.rfind("eject-after-data=", 0) == 0) eject_after_data = std::atol(option.c_str() + 17);
         else if (option.rfind("cut-after-arrival=", 0) == 0) cut_after_arrival = std::atol(option.c_str() + 18);
         else return 2;
     }
+    if (eject_in_data && eject_after_data >= 0) return 2;  // one abort point per run
+    if (eject_after_data == 0) return 2;
     std::ifstream input(argv[1], std::ios::binary);
     if (!input) return 2;
     std::vector<u8> rom((std::istreambuf_iterator<char>(input)), {});
@@ -145,6 +152,8 @@ int main(int argc, char** argv) {
         int last_phase = (int)*scsi->PHASE;
         int events = 0;
         bool ejected = false;
+        bool previous_ack = false;
+        long data_acks = 0;         // DATA_IN bytes acknowledged by the guest (one ACK pulse per byte)
         // A halt only counts after kHaltConfirmSteps consecutive instructions were executed with the PC
         // still on the SAME halt label (BRA self-loop). Leaving the label or running out of budget
         // resets/abandons the confirmation: the result is then "budget", never a success reason.
@@ -197,6 +206,17 @@ int main(int argc, char** argv) {
                     std::printf("INJECT {\"cycle\":\"%s\",\"step\":%ld,\"event\":\"media_ejected_notification\"}\n", cycle, step);
                 }
             }
+            const bool ack = (*scsi->SIGNALS & ScsiController::SCSI_SIGNAL_ACK) != 0;
+            if (eject_after_data > 0 && !ejected && ack && !previous_ack && (int)*scsi->PHASE == kPhaseDataIn) {
+                data_acks++;
+                if (data_acks >= eject_after_data) {
+                    ejected = true;  // drive-side abort after a deterministic number of transferred bytes
+                    core.GetCDROM()->NotifyMediaEjected();
+                    std::printf("INJECT {\"cycle\":\"%s\",\"step\":%ld,\"event\":\"media_ejected_notification\","
+                                "\"data_bytes\":%ld}\n", cycle, step, data_acks);
+                }
+            }
+            previous_ack = ack;
         }
         regs("RUN", reason.c_str(), step);
         std::printf(",\"reason\":\"%s\",\"halt_confirmed\":%s,\"halted_after_step\":%ld,\"halt_confirmation_steps\":%ld,\"halt_confirmation_required\":%ld",
