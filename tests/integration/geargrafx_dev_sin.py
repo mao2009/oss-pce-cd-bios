@@ -28,19 +28,24 @@ SLOT_MA_SIN = 0x45
 BATCH = 8
 OUT_LO, OUT_HI = 0x2200, 0x2300
 P_PRE_OUT, P_POST_OUT, Y_OUT, SP_OUT, ANGLE, X_RESULT = 0x2400, 0x2410, 0x2420, 0x2430, 0x2440, 0x2450
+MPR6_OUT = 0x2460
 STEPS = 2048
 TABLE_PROBE = bytes([0x00, 0x24, 0x48, 0x6A])
 MUTANT_ANGLE = 10
 P_MASK = 0xCF  # C/Z/I/D/V/N; T and B are deliberately unverified.
 P_VECTORS = (0x00, 0x01, 0x02, 0x04, 0x08, 0x40, 0x80, 0xCF)
-CALLER_SPS = (0xFF, 0x06)
+# Caller SP boundary sweep: $FF (normal), $08 (dispatcher entry S=$06), $07
+# (S=$05) and $06 (S=$04, the existing public boundary). MPR6 is seeded with
+# each allowed value before every call so save/switch/restore is observable.
+CALLER_SPS = (0xFF, 0x08, 0x07, 0x06)
+MPR6_VALUES = (0x00, 0x05)
 
 
 def oracle(a):
     return math.floor(32767 * math.sin(2 * math.pi * a / 256) + 0.5)
 
 
-def guest(reset, entry, base, caller_sp):
+def guest(reset, entry, base, caller_sp, mpr6):
     """Return reset replacement and halt address for angles base..base+7.
 
     The PHP/TSX/LDA sequence obtains the actual pre/post P byte from the RAM-mapped stack.
@@ -52,6 +57,7 @@ def guest(reset, entry, base, caller_sp):
         0xA9, 0xF8, 0x53, 0x02,                          # MPR1 = work RAM
         0xA2, caller_sp, 0x9A,                           # caller SP
         0xA0, 0x00,                                      # Y = batch index
+        0xA9, mpr6, 0x53, 0x40,                          # MPR6 = seeded caller value
     ])
     loop = reset + len(code)
     code += bytes([
@@ -72,6 +78,9 @@ def guest(reset, entry, base, caller_sp):
         0xAD, X_RESULT & 0xFF, X_RESULT >> 8,            # recover result X after TSX
         0x99, OUT_HI & 0xFF, OUT_HI >> 8,
         0x98, 0x99, Y_OUT & 0xFF, Y_OUT >> 8,            # returned Y
+        0x43, 0x40,                                      # TMA #6 = return-path MPR6
+        0x99, MPR6_OUT & 0xFF, MPR6_OUT >> 8,            # observed MPR6[Y]
+        0xA9, mpr6, 0x53, 0x40,                          # reseed MPR6: each call independent
         0xC8, 0xC0, BATCH,                               # INY; CPY #BATCH
     ])
     # The table is appended after the halt loop; fill the LDA absolute,Y operand now.
@@ -87,7 +96,7 @@ def guest(reset, entry, base, caller_sp):
     return bytes(code), halt
 
 
-def check(label, observation, halt, work_ram, base, caller_sp):
+def check(label, observation, halt, work_ram, base, caller_sp, mpr6):
     if observation["pc"] != halt:
         raise ValueError(f"{label}: guest did not reach halt (pc ${observation['pc']:04X}, want ${halt:04X})")
     if observation["mpr"][1] != 0xF8 or observation["mpr"][7] != 0:
@@ -102,6 +111,10 @@ def check(label, observation, halt, work_ram, base, caller_sp):
             raise ValueError(f"{label}: angle ${angle:02X} X:A ${got:04X}, want ${oracle(angle) & 0xFFFF:04X}")
         if work_ram[Y_OUT - 0x2000 + i] != i:
             raise ValueError(f"{label}: Y not preserved at angle ${angle:02X}")
+        got_mpr6 = work_ram[MPR6_OUT - 0x2000 + i]
+        if got_mpr6 != mpr6:
+            raise ValueError(f"{label}: MPR6 not restored at angle ${angle:02X} "
+                             f"(got ${got_mpr6:02X}, want ${mpr6:02X})")
         pre = work_ram[P_PRE_OUT - 0x2000 + i]
         post = work_ram[P_POST_OUT - 0x2000 + i]
         requested = P_VECTORS[(base + i) % len(P_VECTORS)]
@@ -113,8 +126,8 @@ def check(label, observation, halt, work_ram, base, caller_sp):
     return rows
 
 
-def run_batch(probe, rom_bytes, folder, cue, reset, entry, base, caller_sp, label):
-    code, halt = guest(reset, entry, base, caller_sp)
+def run_batch(probe, rom_bytes, folder, cue, reset, entry, base, caller_sp, mpr6, label):
+    code, halt = guest(reset, entry, base, caller_sp, mpr6)
     variant = bytearray(rom_bytes)
     variant[reset - 0xE000:reset - 0xE000 + len(code)] = code
     rom = folder / f"{label}.pce"
@@ -166,23 +179,25 @@ def main():
         observed = set()
         for caller_sp in CALLER_SPS:
             for base in range(0, 256, BATCH):
-                label = f"sin-sp{caller_sp:02x}-{base:02x}"
-                cold, halt, ram = run_batch(probe, data, folder, cue, reset, entry, base, caller_sp, label)
-                rows = check(label, cold, halt, ram, base, caller_sp)
+                mpr6 = MPR6_VALUES[(base // BATCH) % len(MPR6_VALUES)]
+                label = f"sin-sp{caller_sp:02x}-mpr{mpr6:02x}-{base:02x}"
+                cold, halt, ram = run_batch(probe, data, folder, cue, reset, entry, base, caller_sp, mpr6, label)
+                rows = check(label, cold, halt, ram, base, caller_sp, mpr6)
                 observed.update(pre & P_MASK for pre, _post in rows)
                 evidence["batches"].append({"base": base, "angles": BATCH, "caller_sp": caller_sp,
+                                            "caller_mpr6": mpr6,
                                             "p_pre": [pre for pre, _post in rows], "p_post": [post for _pre, post in rows]})
                 evidence["angles_checked"] += BATCH
-        if evidence["angles_checked"] != 512 or observed != {x & P_MASK for x in P_VECTORS}:
+        if evidence["angles_checked"] != 256 * len(CALLER_SPS) or observed != {x & P_MASK for x in P_VECTORS}:
             raise ValueError("incomplete angle/stack/P-vector coverage")
 
         pos = data.find(TABLE_PROBE)
         if pos < 0 or data.find(TABLE_PROBE, pos + 1) >= 0:
             raise ValueError("sin_lo table probe is not unique in the ROM")
         mutant = bytearray(data); mutant[pos + MUTANT_ANGLE] ^= 0x01
-        cold, halt, ram = run_batch(probe, bytes(mutant), folder, cue, reset, entry, 8, 0xFF, "sin-table-mutant")
+        cold, halt, ram = run_batch(probe, bytes(mutant), folder, cue, reset, entry, 8, 0xFF, 0x00, "sin-table-mutant")
         try:
-            check("sin-table-mutant", cold, halt, ram, 8, 0xFF)
+            check("sin-table-mutant", cold, halt, ram, 8, 0xFF, 0x00)
         except ValueError as error:
             if "X:A" not in str(error):
                 raise ValueError(f"table mutant failed for unrelated reason: {error}") from error
@@ -195,9 +210,9 @@ def main():
         if plp_rts is None:
             raise ValueError("slot $45 PLP;RTS not found")
         mutant = bytearray(data); mutant[plp_rts] = 0xEA
-        cold, halt, ram = run_batch(probe, bytes(mutant), folder, cue, reset, entry, 0, 0xFF, "sin-plp-mutant")
+        cold, halt, ram = run_batch(probe, bytes(mutant), folder, cue, reset, entry, 0, 0xFF, 0x00, "sin-plp-mutant")
         try:
-            check("sin-plp-mutant", cold, halt, ram, 0, 0xFF)
+            check("sin-plp-mutant", cold, halt, ram, 0, 0xFF, 0x00)
         except ValueError as error:
             if "P not preserved" not in str(error) and "halt" not in str(error):
                 raise ValueError(f"PLP mutant failed for unrelated reason: {error}") from error
@@ -205,7 +220,7 @@ def main():
         else:
             raise ValueError("PLP mutant passed")
     (args.rom.parent / "geargrafx-dev-sin-evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
-    print(f"PASS real Geargrafx DEV ROM: MA_SIN all 256 angles at SP=$FF/$06; X:A/Y, MPR, stack and P mask $CF checked; table and PLP mutants rejected")
+    print(f"PASS real Geargrafx DEV ROM: MA_SIN all 256 angles at SP=" + "/".join(f"${sp:02X}" for sp in CALLER_SPS) + "; X:A/Y, MPR6 restore, stack and P mask $CF checked; table and PLP mutants rejected")
 
 
 if __name__ == "__main__":

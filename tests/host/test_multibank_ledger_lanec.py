@@ -905,18 +905,27 @@ class TestVerifierRed(unittest.TestCase):
             '    pha\n'
             '    phx\n'
             '    tsx\n'
+            '    inx\n'
+            '    inx\n'
+            '    inx\n'
+            '    inx\n'
+            '    inx\n'
+            '    inx\n'
             '    bcc @rc_clr\n'
-            '    lda $2106,x\n'
+            '    lda $2100,x\n'
             '    ora #$01\n'
             '    bra @rc_set\n'
             '@rc_clr:\n'
-            '    lda $2106,x\n'
+            '    lda $2100,x\n'
             '    and #$FE\n'
             '@rc_set:\n'
-            '    sta $2106,x\n'
+            '    sta $2100,x\n'
+            '    dex\n'
+            '    dex\n'
+            '    dex\n'
         )
         post_join = post_join or (
-            '    lda $2103,x\n'
+            '    lda $2100,x\n'
             '    tam6\n'
         )
         return (
@@ -968,11 +977,11 @@ class TestVerifierRed(unittest.TestCase):
 
     @requires_cc65
     def test_red_r3_02_skip_restore_load_to_tam(self):
-        # R3-02: branch skips LDA $2103,x but lands on restore TAM6 - wrong MPR6 restored.
+        # R3-02: branch skips LDA $2100,x but lands on restore TAM6 - wrong MPR6 restored.
         asm = self._dispatcher_34_asm(
             post_join=(
                 '    bra @skip_restore_load\n'
-                '    lda $2103,x\n'
+                '    lda $2100,x\n'
                 '@skip_restore_load:\n'
                 '    tam6\n'
             )
@@ -1020,18 +1029,24 @@ class TestVerifierRed(unittest.TestCase):
 
     @requires_cc65
     def test_red_r3_02_sta_not_exact_saved_p_operand(self):
-        # R3-02: STA in carry-merge must be exact $2106,x saved-P operand.
+        # R3-02: STA in carry-merge must be exact $2100,x saved-P operand.
         asm = self._dispatcher_34_asm(
             post_call=(
                 '    pha\n'
                 '    phx\n'
                 '    tsx\n'
+                '    inx\n'
+                '    inx\n'
+                '    inx\n'
+                '    inx\n'
+                '    inx\n'
+                '    inx\n'
                 '    bcc @rc_clr\n'
-                '    lda $2106,x\n'
+                '    lda $2100,x\n'
                 '    ora #$01\n'
                 '    bra @rc_set\n'
                 '@rc_clr:\n'
-                '    lda $2106,x\n'
+                '    lda $2100,x\n'
                 '    and #$FE\n'
                 '@rc_set:\n'
                 '    sta $2105,x\n'  # wrong operand
@@ -1041,7 +1056,7 @@ class TestVerifierRed(unittest.TestCase):
             self._variant_dispatcher_34(asm)
         msg = str(ctx.exception)
         self.assertTrue(
-            'STA $2106,x' in msg or 'exact saved-P' in msg or 'carry-merge' in msg,
+            'STA $2100,x' in msg or 'exact saved-P' in msg or 'carry-merge' in msg,
             msg)
 
     @requires_cc65
@@ -1072,16 +1087,25 @@ class TestVerifierRed(unittest.TestCase):
             '    pha\n'
             '    phx\n'
             '    tsx\n'
+            '    inx\n'
+            '    inx\n'
+            '    inx\n'
+            '    inx\n'
+            '    inx\n'
+            '    inx\n'
             '    bcc @rc_clr\n'
-            '    lda $2106,x\n'
+            '    lda $2100,x\n'
             '    ora #$01\n'
             '    bra @rc_set\n'
             '@rc_clr:\n'
-            '    lda $2106,x\n'
+            '    lda $2100,x\n'
             '    and #$FE\n'
             '@rc_set:\n'
-            '    sta $2106,x\n'
-            '    lda $2103,x\n'
+            '    sta $2100,x\n'
+            '    dex\n'
+            '    dex\n'
+            '    dex\n'
+            '    lda $2100,x\n'
             '    tam6\n'
             '    plx\n'
             '    pla\n'
@@ -1131,7 +1155,7 @@ class TestVerifierRed(unittest.TestCase):
         # R3-02: no extra forward branch may skip PLP/stack restore.
         asm = self._dispatcher_34_asm(
             post_join=(
-                '    lda $2103,x\n'
+                '    lda $2100,x\n'
                 '    tam6\n'
                 '    plx\n'
                 '    pla\n'
@@ -1171,12 +1195,18 @@ class TestVerifierRed(unittest.TestCase):
                 '    pha\n'
                 '    phx\n'
                 '    tsx\n'
+                '    inx\n'
+                '    inx\n'
+                '    inx\n'
+                '    inx\n'
+                '    inx\n'
+                '    inx\n'
                 '    bcc @rc_clr\n'
-                '    lda $2106,x\n'
+                '    lda $2100,x\n'
                 '    ora #$01\n'
                 '    bra @rc_set\n'
                 '@rc_clr:\n'
-                '    lda $2106,x\n'
+                '    lda $2100,x\n'
                 '    and #$FE\n'
                 '@rc_set:\n'
                 '    sta $2006,x\n'  # wrong page/operand
@@ -1185,7 +1215,7 @@ class TestVerifierRed(unittest.TestCase):
         with self.assertRaises(ValueError) as ctx:
             self._variant_dispatcher_34(asm)
         msg = str(ctx.exception)
-        self.assertTrue('STA $2106,x' in msg or 'exact saved-P' in msg or 'carry-merge' in msg, msg)
+        self.assertTrue('STA $2100,x' in msg or 'exact saved-P' in msg or 'carry-merge' in msg, msg)
 
     @requires_cc65
     def test_red_r3_02_carry_branch_leakage_to_non34_slot(self):
@@ -1203,15 +1233,24 @@ class TestVerifierRed(unittest.TestCase):
             '    pha\n'
             '    phx\n'
             '    tsx\n'
+            '    inx\n'
+            '    inx\n'
+            '    inx\n'
+            '    inx\n'
+            '    inx\n'
+            '    inx\n'
             '    bcc @rc_clr\n'
-            '    lda $2106,x\n'
+            '    lda $2100,x\n'
             '    ora #$01\n'
             '    bra @rc_set\n'
             '@rc_clr:\n'
-            '    lda $2106,x\n'
+            '    lda $2100,x\n'
             '    and #$FE\n'
             '@rc_set:\n'
-            '    sta $2106,x\n'
+            '    sta $2100,x\n'
+            '    dex\n'
+            '    dex\n'
+            '    dex\n'
         )
         with self.assertRaises(ValueError) as ctx:
             self._variant_dispatcher(asm)
