@@ -45,12 +45,14 @@ Two caller scopes were run in separate invocations:
 | Scope | Watched caller | Meaning |
 |---|---|---|
 | `wram_payload` (default, historical) | logical `$3000-$DFFF` | code executed from WRAM (the genuine IPL loader runs there) calls into BIOS |
-| `bios_internal` (new optional 9th argument `internal`) | BIOS region `$E000+` **excluding** the TABLE window itself | genuine BIOS code calls into the TABLE |
+| `bios_internal` (new optional 9th argument `internal`) | BIOS region `$E000+` **excluding** the TABLE window itself, EXCLUSIVE (no WRAM payload caller) | genuine BIOS code calls into the TABLE |
 
 Both scopes share the same receiver predicate: a landed transition whose
 destination is `$E000+`. TABLE membership is `$E000-$E0F2` and 3-byte aligned;
 counts are aggregated in fixed memory independently of the 64-record detail cap,
-so the per-slot histogram is full-range for the executed steps.
+so the per-slot histogram is full-range for the executed steps. The CAP line
+reports the active scope as `caller_scope` (`wram_payload` or
+`bios_internal_excl_table`).
 
 Cold is the first cycle from reset. "Warm" is the probe's existing second cycle
 after `ResetMedia(true)`: a **CD-media reset**, not a CPU reset, so it is a warm
@@ -66,11 +68,43 @@ once.
 |---|---|---:|---:|---:|---|---|
 | `wram_payload` | cold | 10,000,000 | **0** | 359 | true | true |
 | `wram_payload` | warm | 10,000,000 | **0** | 359 | true | true |
-| `bios_internal` | cold | 10,000,000 | **0** | 103,493 | true | true |
-| `bios_internal` | warm | 10,000,000 | **0** | 103,494 | true | true |
+| `bios_internal` (pre-fix union, see below) | cold | 10,000,000 | **0** | 103,493 | true | true |
+| `bios_internal` (pre-fix union, see below) | warm | 10,000,000 | **0** | 103,494 | true | true |
 
 Every one of the 81 slot counters is zero in all four cycles. Cold and warm are
 identical in TABLE-entry count.
+
+**Scope correction.** The two `bios_internal` rows were recorded at commit
+`d3b3c779` with the then-implemented caller predicate `payload_caller ||
+bios_caller` (a union), while the scope was already described as BIOS-internal
+only. That union is a defect and has been fixed to the exclusive scope above.
+The exclusive scope is a strict subset of the union, so its TABLE-entry count
+is zero a fortiori (0 in the union implies 0 in any subset). The non-TABLE
+counts (103,493 / 103,494) are union-scope numbers: they include WRAM payload
+transitions (359 per cycle in the default scope) and MUST NOT be quoted as
+exclusive-scope counts. No new real-core run was made for this correction; the
+zero-entry result stands, the non-TABLE figures are attributed, not reused.
+
+### 4.1 Instrument checks
+
+- **TABLE entry vs return attribution**: the receiver predicate keys on the
+destination only, so any arrival in the TABLE window (call, jump, return or
+IRQ/RTI) counts as a TABLE arrival. In this run all TABLE counts are 0, so no
+return was attributed. Residual risk for future runs: a return from BIOS code
+into the TABLE window would be counted as an entry; the per-record
+`stack_check` would show MISMATCH. Documented in the probe source.
+- **Double counting**: B1 attribution is exactly once (loop-top arrival plus a
+single exit drain with a freshness check on `arrival_step`). No transition is
+aggregated twice.
+- **Detail cap independence**: aggregation and the 81-slot histogram precede
+the 64-record cap, so totals and the histogram cover the full executed range.
+- **Detector validity**: `detector_valid_over_full_range` reflects the cold
+single-step pre-check (SEI + PC advance). For the warm cycle it is a
+post-`ResetMedia(true)` state re-read, not a fresh single-step confirmation;
+this is a pre-existing limitation, unchanged here.
+- **Cold/warm**: warm means a CD-media reset (`ResetMedia(true)`), not a CPU
+reset. It says nothing about power-cycle behavior.
+- **Units**: see section 5 (slot-cycle case, TABLE transition, normal return).
 
 Corroborating boot-level check (separate probe, no slot information):
 `genuine_boot_marker_probe` at 1/10/60/300 frames and at 300 frames with
@@ -91,10 +125,15 @@ Strict case classification for this record:
 | `$32` | EX_DSPON | INCONCLUSIVE | INCONCLUSIVE | same |
 | `$2E` | EX_BGON | INCONCLUSIVE | INCONCLUSIVE | same |
 
-Counts: **MATCH 0, MISMATCH 0, INCONCLUSIVE 4 (each cold and warm),
-BLOCKED 0 by the runner**. Deliberate targeted exercise of any of these slots
-remains **BLOCKED** by the Track A targeted-call exclusion and the reference-JSR
-gate; that is a permission boundary, not a run result.
+Counts, with units stated: in **slot-cycle case** units (4 slots x 2 cycles =
+8 cases) MATCH 0, MISMATCH 0, INCONCLUSIVE 8 (all four slots, each cold and
+warm); BLOCKED 0 cases adjudicated by the runner. Separately, in **TABLE
+transition** units, each of the four probe cycles recorded 0 aligned TABLE
+entries. In **normal-return** units, 0 APICALL records were kept, hence 0
+`stack_check` MATCH and 0 MISMATCH. The slot-case counts are not transition
+counts and must not be summed with them. Deliberate targeted exercise of any
+of these slots remains **BLOCKED** by the Track A targeted-call exclusion and
+the reference-JSR gate; that is a permission boundary, not a run result.
 
 INCONCLUSIVE, not MATCH/MISMATCH: no entry or return was observed, so there are
 no callee outputs to compare. The zero is budget-bounded; it is **not** proof
@@ -109,23 +148,40 @@ or from a BIOS caller outside the TABLE window in 10,000,000 single-stepped
 instructions per cycle, cold or warm-media. The genuine BIOS is executing
 continuously (non-TABLE transitions grow), so this is not a halt.
 
-## 7. Blocker statement
+## 7. Bounded conclusion (not a blocker statement)
 
-The existing runner permits natural execution, but natural execution does not
-reach the four target slots. The only remaining way to enter a chosen slot is a
-targeted call, which Track A prohibits and which this lane did not perform. A
-bootable original homebrew disc (or a fused genuine probe) would be required to
-reach game-facing BIOS APIs naturally; that path is not implemented in this
-runner. No further observation of these four slots is possible in this lane
-without a new, separately reviewed mechanism or Track B authorization.
+Within this record's stated bounds -- genuine System Card boot, non-bootable
+synthetic data disc, the two watched caller scopes, 10,000,000 single-stepped
+instructions per cycle, cold and warm-media -- no aligned public TABLE entry
+was reached, so none of the four target slots can be attributed to a natural
+call in this run. The genuine BIOS is executing continuously (non-TABLE
+transitions grow), so this is not a halt.
+
+This is a **bounded zero, not proof of absence**. It does not establish that
+natural execution never reaches the slots: longer budgets, bootable media,
+callers outside the watched scopes (`$2000-$2FFF`, or the TABLE window itself,
+which is deliberately never a caller), and interrupt-driven arrivals were not
+observed. The runner does permit natural execution, but this run did not reach
+the slots; a targeted call remains prohibited by Track A and was not performed.
+Whether any further observation is possible in this lane without a new,
+separately reviewed mechanism (or Track B authorization) is not decided here.
+Reaching game-facing BIOS APIs naturally would require a bootable original
+homebrew disc or a fused genuine probe, which this runner does not implement.
 
 ## 8. Runner improvement in this lane
 
 `geargrafx_api_entry_probe.cpp` accepts an optional 9th argument `internal`
-(`... <mode> <max_apicalls> <vdc_flag> internal`). It widens the watched caller
-to BIOS code outside the TABLE window. Default behavior for 6/7/8 arguments is
-unchanged, the CAP line gains a `caller_scope` field, and
-`tests/host/test_api_entry_observer.py` covers the opt-in scope.
+(`... <mode> <max_apicalls> <vdc_flag> internal`). It **replaces** the watched
+caller with the EXCLUSIVE BIOS-internal scope: BIOS code `$E000-$FFFF` outside
+the TABLE window, with no WRAM payload callers. Default behavior for 6/7/8
+arguments is unchanged; the VDC flag at `argv[7]` is parsed and validated
+whenever it is present (including in the 9-argument form, which previously
+ignored it). The CAP line gains `caller_scope` (`wram_payload` /
+`bios_internal_excl_table`), `run_probe(..., internal_scope=True)` forwards it,
+and `tests/host/test_api_entry_observer.py` covers the opt-in scope both in the
+probe wiring and behaviorally (the pure classification is compiled and executed
+with positive and negative cases, including payload callers excluded from the
+internal scope).
 
 ## 9. Non-promotion
 

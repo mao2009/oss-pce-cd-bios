@@ -52,7 +52,8 @@ def build_payload(out: Path, name: str, defines: list, origin: int = 0x3000) -> 
     return code
 
 
-def run_probe(probe, rom, cue, labels, budget, mode="synthetic", max_apicalls=None, vdc_snapshot=None):
+def run_probe(probe, rom, cue, labels, budget, mode="synthetic", max_apicalls=None, vdc_snapshot=None,
+              internal_scope=False):
     # Paths stay local-only: errors are sanitized to fixed codes below (no paths logged).
     # max_apicalls is an optional bounded APICALL capacity (default 8, allowed
     # 1..64); None keeps the historical 6-argument probe invocation unchanged.
@@ -61,6 +62,11 @@ def run_probe(probe, rom, cue, labels, budget, mode="synthetic", max_apicalls=No
     # enabled, each APICALL record carries vdc_ar/vdc_cr/vdc_rcr/vdc_sr read via
     # GetState() pointers only (no MMIO, no SR-clear, no extra steps). The
     # commercial output stays structural (integer fields only).
+    # internal_scope is an optional Python-only opt-in (no CLI flag, like
+    # vdc_snapshot) forwarded as the 9th probe argument "internal": the caller
+    # scope becomes the EXCLUSIVE BIOS-internal range ($E000-$FFFF outside the
+    # TABLE window) instead of the default WRAM payload range. False keeps the
+    # historical 6/7/8-argument invocation unchanged.
     if max_apicalls is not None:
         if (isinstance(max_apicalls, bool) or not isinstance(max_apicalls, int)
                 or not 1 <= max_apicalls <= 64):
@@ -74,6 +80,8 @@ def run_probe(probe, rom, cue, labels, budget, mode="synthetic", max_apicalls=No
             raise ValueError("vdc_snapshot must be a bool or 0/1")
     else:
         vdc_flag = None
+    if not isinstance(internal_scope, bool):
+        raise ValueError("internal_scope must be a bool")
     try:
         cmd = [str(probe), str(rom), str(cue), str(labels), str(budget), mode]
         if max_apicalls is not None:
@@ -86,6 +94,13 @@ def run_probe(probe, rom, cue, labels, budget, mode="synthetic", max_apicalls=No
             if max_apicalls is None:
                 cmd.append("8")
             cmd.append(str(vdc_flag))
+        if internal_scope:
+            # 9th arg: materialize the defaults so argv[7] stays the VDC flag.
+            if max_apicalls is None:
+                cmd.append("8")
+            if vdc_flag is None:
+                cmd.append("0")
+            cmd.append("internal")
         result = subprocess.run(cmd,
                                 check=True, capture_output=True, text=True, timeout=900)
     except subprocess.CalledProcessError:

@@ -1,5 +1,9 @@
 """Host tests for the Issue #635 API-entry observer (synthetic only, no commercial data)."""
+import json
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -113,11 +117,12 @@ class ProbeObservationOnlyTests(unittest.TestCase):
     def test_internal_caller_scope_is_opt_in(self):
         # Default caller scope stays the WRAM payload range; "internal" is an
         # explicit 9th argument used for natural BIOS-internal observation.
+        # The classification itself is exercised behaviorally below.
         src = (ROOT / "tests" / "integration" / "geargrafx_api_entry_probe.cpp").read_text()
         self.assertIn('caller_scope', src)
         self.assertIn('std::strcmp(scope, "internal")', src)
-        self.assertIn('internal_caller ? "bios_internal" : "wram_payload"', src)
-        self.assertIn('const bool payload_caller = from_pc >= kPayloadLo && from_pc < kPayloadHi;', src)
+        self.assertIn('internal_caller ? "bios_internal_excl_table" : "wram_payload"', src)
+        self.assertIn('if (argc >= 8) {', src)
         self.assertIn('if (!(to_pc >= kTableBase)) return;', src)
 
     def test_commercial_mode_gates_ram_dumps(self):
@@ -1231,6 +1236,111 @@ class ConsumerAdditiveTests(unittest.TestCase):
         apis2, runs2 = self._with_new_fields(rec["APICALL"], rec["RUN"])
         verdict, _ = classify_commercial({"APICALL": apis2, "RUN": runs2}, 0xE245)
         self.assertEqual(verdict, "INCOMPLETE")
+
+
+class CallerScopeBehaviorTests(unittest.TestCase):
+    """Behavioral positive/negative coverage of the caller-scope classification.
+
+    The probe's scope decision lives in the dependency-free
+    api_entry_caller_scope.h, so it is compiled and executed here without the
+    pinned core. These cases fail if the internal scope ever becomes a union
+    with the WRAM payload range, if the TABLE window becomes a caller, or if
+    the default scope silently widens.
+    """
+
+    CASES = (
+        (0x3000, "CALLER_WRAM_PAYLOAD", True, "payload low bound"),
+        (0xDFFF, "CALLER_WRAM_PAYLOAD", True, "payload high bound - 1"),
+        (0x2FFF, "CALLER_WRAM_PAYLOAD", False, "below payload"),
+        (0xE000, "CALLER_WRAM_PAYLOAD", False, "TABLE base is not a payload caller"),
+        (0x3000, "CALLER_BIOS_INTERNAL", False, "payload caller EXCLUDED from internal"),
+        (0xDFFF, "CALLER_BIOS_INTERNAL", False, "payload top EXCLUDED from internal"),
+        (0xE000, "CALLER_BIOS_INTERNAL", False, "TABLE base is not an internal caller"),
+        (0xE0F2, "CALLER_BIOS_INTERNAL", False, "last TABLE byte is not a caller"),
+        (0xE0F3, "CALLER_BIOS_INTERNAL", True, "just past TABLE"),
+        (0xE100, "CALLER_BIOS_INTERNAL", True, "BIOS code"),
+        (0xF000, "CALLER_BIOS_INTERNAL", True, "IPL loader"),
+        (0xFFFF, "CALLER_BIOS_INTERNAL", True, "BIOS top"),
+        (0x2000, "CALLER_BIOS_INTERNAL", False, "below BIOS region"),
+    )
+
+    @unittest.skipUnless(shutil.which("g++"), "g++ unavailable")
+    def test_scope_classification(self):
+        rows = "\n".join(
+            f'        {{{pc:#06x}, {scope}, {str(want).lower()}, "{name}"}},'
+            for pc, scope, want, name in self.CASES)
+        driver = f"""#include "api_entry_caller_scope.h"
+#include <cstdio>
+int main() {{
+    struct Case {{ unsigned pc; CallerScope scope; bool want; const char* name; }};
+    const Case cases[] = {{
+{rows}
+    }};
+    int failures = 0;
+    for (const Case& c : cases) {{
+        const bool got = caller_in_scope(c.pc, c.scope);
+        if (got != c.want) {{
+            std::printf("FAIL %s: pc=%04X scope=%d got=%d want=%d\\n",
+                        c.name, c.pc, (int)c.scope, got, c.want);
+            failures++;
+        }}
+    }}
+    std::printf("%d cases, %d failures\\n",
+                (int)(sizeof(cases) / sizeof(cases[0])), failures);
+    return failures == 0 ? 0 : 1;
+}}
+"""
+        include = ROOT / "tests" / "integration"
+        with tempfile.TemporaryDirectory(prefix="pce-scope-") as tmp:
+            src = Path(tmp) / "scope_test.cpp"
+            exe = Path(tmp) / "scope_test"
+            src.write_text(driver, encoding="ascii")
+            subprocess.run(["g++", "-std=c++11", "-Wall", "-Wextra",
+                            "-I" + str(include), str(src), "-o", str(exe)],
+                           check=True, capture_output=True, text=True)
+            result = subprocess.run([str(exe)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"{len(self.CASES)} cases, 0 failures", result.stdout)
+
+
+class RunProbeInternalScopeForwardingTests(unittest.TestCase):
+    """The Python harness must forward the scope without changing 6/7/8-arg history."""
+
+    def _cmd(self, **kwargs):
+        import unittest.mock
+        from geargrafx_api_entry import run_probe
+        runs = "\n".join('RUN ' + json.dumps({"cycle": cycle, "reason": "budget"})
+                         for cycle in ("cold", "warm"))
+        fake = unittest.mock.MagicMock(stdout=runs + "\n")
+        with unittest.mock.patch("subprocess.run", return_value=fake) as patched:
+            run_probe("P", "R", "C", "L", "1000", "synthetic", **kwargs)
+        return list(patched.call_args.args[0])
+
+    def test_default_stays_six_args(self):
+        self.assertEqual(self._cmd(), ["P", "R", "C", "L", "1000", "synthetic"])
+
+    def test_cap_only_is_seventh(self):
+        self.assertEqual(self._cmd(max_apicalls=16),
+                         ["P", "R", "C", "L", "1000", "synthetic", "16"])
+
+    def test_vdc_only_materializes_cap(self):
+        self.assertEqual(self._cmd(vdc_snapshot=True),
+                         ["P", "R", "C", "L", "1000", "synthetic", "8", "1"])
+
+    def test_internal_only_materializes_cap_and_vdc(self):
+        self.assertEqual(self._cmd(internal_scope=True),
+                         ["P", "R", "C", "L", "1000", "synthetic", "8", "0", "internal"])
+
+    def test_all_three(self):
+        self.assertEqual(self._cmd(max_apicalls=16, vdc_snapshot=True, internal_scope=True),
+                         ["P", "R", "C", "L", "1000", "synthetic", "16", "1", "internal"])
+
+    def test_non_bool_internal_scope_refused(self):
+        from geargrafx_api_entry import run_probe
+        for bad in (1, 0, "internal", None):
+            with self.subTest(value=bad):
+                with self.assertRaises(ValueError):
+                    run_probe("P", "R", "C", "L", "1000", "synthetic", internal_scope=bad)
 
 
 if __name__ == "__main__":
