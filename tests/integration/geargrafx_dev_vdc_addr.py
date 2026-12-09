@@ -1,4 +1,4 @@
-"""Real Geargrafx run of the DEV EX_SETRCR (slot $38) and EX_SETDMA (slot $3B) VDC-address entries.
+"""Real Geargrafx run of the DEV EX_SETRCR (slot $38), EX_SETRED (slot $39) and EX_SETDMA (slot $3B) VDC entries.
 
 Each API is exercised through its real DEV table entry (a 3-byte JMP at $E000 + 3*slot), never by
 calling the override body directly. A guest program replaces the reset code of the built DEV ROM:
@@ -10,10 +10,11 @@ calling the override body directly. A guest program replaces the reset code of t
   * store A/P/X/Y, and repeat for the requested number of calls,
   * halt.
 
-The probe reports the full CPU register/MPR state and the actual VDC R6 (RCR), R17 (DESR) and AR.
+The probe reports the full CPU register/MPR state and the actual VDC R1 (MARR), R6 (RCR), R17 (DESR) and AR.
 Checks per call: A/X/Y preserved, N/Z from CPX #$80, C=0 on the normal path and C=1 on the reject
 path, V/D/I/T preserved from the caller. Per run: SP balanced, MPR0/MPR1/MPR7 preserved, the target
-register equals the last accepted X:A (or the sentinel when every call was rejected), and AR equals
+register equals the last accepted X:A (or the sentinel when every call was rejected; +1 for MARR,
+whose MSB write queues a VRAM read that the core auto-increments the address for), and AR equals
 the target after an accepted call but stays at the unrelated register after rejects only.
 
 VDC registers are write-only from the guest, so the target register and AR can only be observed at
@@ -24,8 +25,9 @@ repaired it, the forged prefix (carrying the later call's register/AR value) mus
 the prefix judge. Without that control a final-halt-only check could not tell a correct final write
 from a repaired intermediate one.
 
-Expectations come from this project's own contract (src/overrides/slot_38.s, slot_3B.s and
-docs/66-ex-setrcr-contract.md, docs/69-ex-setdma-contract.md), NOT the reference System Card ABI,
+Expectations come from this project's own contract (src/overrides/slot_38.s, slot_39.s, slot_3B.s and
+docs/66-ex-setrcr-contract.md, docs/67-ex-setred-contract.md, docs/69-ex-setdma-contract.md), NOT the
+reference System Card ABI,
 which stays UNVERIFIED. This is real-core evidence for the DEV contract only.
 Run: python3 tests/integration/geargrafx_dev_vdc_addr.py --rom build/<mode>/bios-dev/dev-only-not-compatible-syscard3.pce
 Needs the pinned cc65 and Geargrafx core (make setup, TOOLS_DIR on Linux). Missing tools exit 3 (BLOCKED).
@@ -51,12 +53,15 @@ P_MASK = 0xEF           # B is not a stored CPU status flag
 AR_AWAY = 0x05         # AR after the sentinel preload: the CR register (unrelated to both targets)
 SENTINEL = 0x2A5C      # initial target-register value, distinct from every expected X:A below
 
-# (slot, VDC register, probe field, project API name, observable width)
+# (slot, VDC register, probe field, project API name, observable width, post-write auto-increment)
 # RCR (R6) is a 10-bit register on the pinned core: the routine still latches X:A into the
-# low/high ports, but the stored value is (X:A) & $03FF. DESR (R17) is a full 16-bit address.
+# low/high ports, but the stored value is (X:A) & $03FF. MARR (R1) and DESR (R17) are full
+# 16-bit addresses. MARR is the only one auto-incremented: its MSB write queues a VRAM read
+# and the core adds 1 to MARR when it is processed (CR=0), so the halted value is X:A + 1.
 APIS = (
-    (0x38, 0x06, "vdc_r6", "EX_SETRCR", 0x03FF),
-    (0x3B, 0x11, "vdc_r17", "EX_SETDMA", 0xFFFF),
+    (0x38, 0x06, "vdc_r6", "EX_SETRCR", 0x03FF, 0),
+    (0x39, 0x01, "vdc_r1", "EX_SETRED", 0xFFFF, 1),
+    (0x3B, 0x11, "vdc_r17", "EX_SETDMA", 0xFFFF, 0),
 )
 
 P_INPUT = 0xCD         # N,V,D,I,C set
@@ -105,17 +110,23 @@ def guest(reset, entry, target, calls):
     return bytes(code) + bytes([0x80, 0xFE]), halt  # BRA -2
 
 
-def expected_vdc(calls, target, mask):
-    """(target-register value, AR) after `calls`: last accepted X:A, else the preload state."""
+def expected_vdc(calls, target, mask, increment):
+    """(target-register value, AR) after `calls`: last accepted X:A, else the preload state.
+
+    `increment` is the core's post-write MARR auto-increment (0 except for MARR): writing the MSB of
+    MARR queues a VRAM read and the pinned core adds k_huc6270_read_write_increment[CR>>11 & 3]
+    (here 1, CR=0) when it processes it, so the halted observation is the written address + 1.
+    The sentinel preload goes through the same MSB write, hence the same +1 when nothing is accepted.
+    """
     last_accepted = None
     for a, x, _, _ in calls:
         if x < 0x80:
             last_accepted = (x << 8) | a
-    return ((SENTINEL if last_accepted is None else last_accepted) & mask,
-            target if last_accepted is not None else AR_AWAY)
+    value = ((SENTINEL if last_accepted is None else last_accepted) + increment) & mask
+    return value, target if last_accepted is not None else AR_AWAY
 
 
-def check(label, rows, halt, target, probe_field, calls, mask):
+def check(label, rows, halt, target, probe_field, calls, mask, increment):
     cold = next(r for r in rows if r["phase"] == "cold")
     if cold["pc"] != halt:
         raise ValueError(f"{label}: guest did not reach its halt loop (pc ${cold['pc']:04X}, want ${halt:04X})")
@@ -134,7 +145,7 @@ def check(label, rows, halt, target, probe_field, calls, mask):
         if (got[1] & P_MASK) != (want_p & P_MASK):
             raise ValueError(f"{label}[{index}]: P ${got[1]:02X}, want ${want_p:02X} "
                              f"(N/Z from CPX, C={carry}, V/D/I/T preserved)")
-    want_reg, want_ar = expected_vdc(calls, target, mask)
+    want_reg, want_ar = expected_vdc(calls, target, mask, increment)
     if cold[probe_field] != want_reg:
         raise ValueError(f"{label}: VDC {probe_field}={cold[probe_field]:#06x}, want {want_reg:#06x}")
     if cold["vdc_ar"] != want_ar:
@@ -154,15 +165,15 @@ def run_probe(probe, rom, cue):
     return observations
 
 
-def mutation_control(label, rows, halt, target, probe_field, earlier, later, mask):
+def mutation_control(label, rows, halt, target, probe_field, earlier, later, mask, increment):
     """Forge the earlier-prefix observation with a later prefix's VDC/AR values.
 
     This is the transient/intermediate error a final-halt-only check cannot see: a wrong value
     after an early call repaired by a later call. The earlier-prefix judge must reject each forged
     field, otherwise the repeated-call case does not prove per-call VDC/AR behavior.
     """
-    earlier_reg, earlier_ar = expected_vdc(earlier, target, mask)
-    later_reg, later_ar = expected_vdc(later, target, mask)
+    earlier_reg, earlier_ar = expected_vdc(earlier, target, mask, increment)
+    later_reg, later_ar = expected_vdc(later, target, mask, increment)
     rejected = []
     for field, value, want in ((probe_field, later_reg, earlier_reg), ("vdc_ar", later_ar, earlier_ar)):
         if value == want:
@@ -170,7 +181,7 @@ def mutation_control(label, rows, halt, target, probe_field, earlier, later, mas
         forged = [dict(r) for r in rows]
         next(r for r in forged if r["phase"] == "cold")[field] = value
         try:
-            check(label, forged, halt, target, probe_field, earlier, mask)
+            check(label, forged, halt, target, probe_field, earlier, mask, increment)
         except ValueError as error:
             print(f"mutation rejected: {label} {field}={value:#06x} (later call's value): {error}")
             rejected.append(f"{field}={value:#06x}")
@@ -179,7 +190,7 @@ def mutation_control(label, rows, halt, target, probe_field, earlier, later, mas
     return rejected
 
 
-def one_case(probe, data, folder, cue, reset, label, slot, target, probe_field, calls, mask):
+def one_case(probe, data, folder, cue, reset, label, slot, target, probe_field, calls, mask, increment):
     summary, previous, rejected = None, None, []
     for count in range(1, len(calls) + 1):
         prefix = calls[:count]
@@ -189,10 +200,10 @@ def one_case(probe, data, folder, cue, reset, label, slot, target, probe_field, 
         rom = folder / f"{label}-after-{count}.pce"
         rom.write_bytes(variant)
         rows = run_probe(probe, rom.resolve(), cue)
-        summary = check(f"{label}/after-{count}", rows, halt, target, probe_field, prefix, mask)
+        summary = check(f"{label}/after-{count}", rows, halt, target, probe_field, prefix, mask, increment)
         if previous is not None:
             rejected += mutation_control(f"{label}/after-{count - 1}", previous[0], previous[1], target,
-                                         probe_field, previous[2], prefix, mask)
+                                         probe_field, previous[2], prefix, mask, increment)
         previous = (rows, halt, prefix)
     return {**summary, "prefix_runs": len(calls), "intermediate_mutants_rejected": rejected}
 
@@ -205,14 +216,14 @@ def main():
     verify_dev_rom(data, manifest=args.rom.parent / "manifest.json")
     reset = int.from_bytes(data[0x1FFE:0x2000], "little")
     probe = api.compile_probe(args.rom.parent)
-    evidence = {"scope": "DEV ROM real-core EX_SETRCR/EX_SETDMA VDC-address writes, not System Card ABI",
+    evidence = {"scope": "DEV ROM real-core EX_SETRCR/EX_SETRED/EX_SETDMA VDC writes, not System Card ABI",
                 "rom_sha256": hashlib.sha256(data).hexdigest(), "apis": {}}
     with tempfile.TemporaryDirectory(prefix="pce-dev-vdc-addr-") as tmp:
         folder = Path(tmp)
         (folder / "original.bin").write_bytes(bytes(2352 * 32))
         cue = folder / "original.cue"
         cue.write_text('FILE "original.bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n')
-        for slot, target, probe_field, name, mask in APIS:
+        for slot, target, probe_field, name, mask, increment in APIS:
             if data[3 * slot] != 0x4C:
                 raise ValueError(f"slot ${slot:02X} is not a JMP table entry")
             cases = (
@@ -237,15 +248,41 @@ def main():
                     if x < 0x80 and (((x << 8) | a) & mask) == (SENTINEL & mask):
                         raise ValueError(f"{name}/{case}: expected value equals the sentinel")
                 results.append({"case": case, **one_case(probe, data, folder, cue, reset,
-                                                         f"{name}-{case}", slot, target, probe_field, calls, mask)})
+                                                         f"{name}-{case}", slot, target, probe_field, calls, mask,
+                                                         increment)})
             evidence["apis"][name] = {"slot": f"{slot:02X}", "vdc_register": target, "cases": results}
+        # Load-bearing implementation mutant for EX_SETRED: its ST0 select byte $01 (MARR) -> $00
+        # (MAWR). The same judge must reject it (MARR stays at the preload value, AR moves to 0).
+        slot = 0x39
+        body = int.from_bytes(data[3 * slot + 1:3 * slot + 3], "little") - 0xE000
+        at = data.find(bytes([0xA9, 0x01, 0x8D, 0x00, 0x00]), body, body + 0x30)
+        if at < 0:
+            raise ValueError("EX_SETRED mutant: MARR select sequence not found")
+        mutant = bytearray(data)
+        mutant[at + 1] = 0x00
+        calls = [(0x34, 0x12, P_INPUT, 0xA5)]
+        code, halt = guest(reset, entry_address(slot), 0x01, calls)
+        variant = bytearray(mutant)
+        variant[reset - 0xE000:reset - 0xE000 + len(code)] = code
+        rom = folder / "EX_SETRED-mutant-marr-to-mawr.pce"
+        rom.write_bytes(variant)
+        rows = run_probe(probe, rom.resolve(), cue)
+        try:
+            check("EX_SETRED-mutant-marr-to-mawr", rows, halt, 0x01, "vdc_r1", calls, 0xFFFF, 1)
+        except ValueError as error:
+            evidence["apis"]["EX_SETRED"]["implementation_mutant"] = {
+                "mutation": "ST0 select $01 (MARR) -> $00 (MAWR)", "rejected_by": str(error)}
+        else:
+            raise ValueError("EX_SETRED mutant (MARR->MAWR) was accepted (not detected)")
     (args.rom.parent / "geargrafx-dev-vdc-addr-evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
     total = sum(len(v["cases"]) for v in evidence["apis"].values())
     mutants = sum(len(c["intermediate_mutants_rejected"]) for v in evidence["apis"].values()
                   for c in v["cases"])
-    print(f"PASS real Geargrafx DEV ROM: EX_SETRCR $38 and EX_SETDMA $3B, {total} cases; "
-          f"VDC RCR/DESR + AR observed after every call prefix, A/X/Y/P (N/Z from CPX, C result, "
-          f"V/D/I/T preserved), SP and MPR; {mutants} repaired-intermediate mutants rejected")
+    impl_mutants = sum(1 for v in evidence["apis"].values() if "implementation_mutant" in v)
+    print(f"PASS real Geargrafx DEV ROM: EX_SETRCR $38, EX_SETRED $39 and EX_SETDMA $3B, {total} cases; "
+          f"VDC MARR/RCR/DESR + AR observed after every call prefix, A/X/Y/P (N/Z from CPX, C result, "
+          f"V/D/I/T preserved), SP and MPR; {mutants} repaired-intermediate mutants and "
+          f"{impl_mutants} implementation mutant rejected")
 
 
 if __name__ == "__main__":
