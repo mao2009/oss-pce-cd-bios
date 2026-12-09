@@ -29,24 +29,32 @@
   `src/scsi_controller.cpp` (`Read()` uses `CommandBuffer[4]`, zero => 256) and
   `src/cdrom_media.cpp` (`LoadSectorToBuffer()` increments sector pointer and
   decrements `m_sectors_remaining` per loaded sector).
-- Interpretation (confirmed): `count=2` means **2 sectors requested/transferred**,
-  with **3 state snapshots** (`2 -> 1 -> 0`) as the remaining-count state is observed
-  after load/decrement steps. Use wording **"2セクタ要求 / 3状態スナップショット
-  (2->1->0)"**. Do not write "3-sector transfer" or "3 sectors read" without the
-  snapshot qualifier.
+- Interpretation (confirmed for this pinned source/observation): `count=2` means
+  **2セクタ要求** (2 sectors requested; 2 sectors loaded/transferred by this
+  implementation path), with **3状態スナップショット** (`2 -> 1 -> 0`) as the
+  remaining-count state is observed after load/decrement steps. Use wording
+  **"2セクタ要求 / 3状態スナップショット (2->1->0)"**. Do not write
+  "3-sector transfer" or "3 sectors read" without the snapshot qualifier.
 
 ### 1.2 CUE/BIN/PREGAP/LBA mapping (pinned Geargrafx)
+Provenance: R24/R26 source inspection on pinned Geargrafx (R24 lane A raw note was
+not available in the inspected temp location; R32 G marked it UNREVIEWED). Treat
+function-name details below as source-inspection notes tied to pinned rev
+`b49ae82a012eade566d72e9d61c9d95a5caa4da3`.
+
 - PREGAP is logical placement (not file bytes) for CUEBIN; INDEX00 consumes file
   bytes. `track.start_lba = index1_lba + total_pregap_length + start_sector`
-  (`CdRomMedia::InitCUETracks`).
+  (`CdRomMedia::InitCUETracks`, source inspection).
 - `MsfToLba` is frame conversion without the 150-frame subtraction in the
-  `Media::MsfToLba` implementation used by CUE parsing; track/PREGAP values are the
-  parsed MSF frame positions as represented by that implementation.
+  `Media::MsfToLba` implementation used by CUE parsing (source inspection);
+  track/PREGAP values are the parsed MSF frame positions as represented by that
+  implementation.
 - MODE1/2352 read returns 2048 user-data bytes after the 16-byte sync/header;
   MODE1/2048 reads 2048 bytes directly. CUEBIN read path does not validate EDC/ECC,
-  sector header bytes, or mode byte during data read (`CdRomMedia::ReadSector`).
+  sector header bytes, or mode byte during data read (`CdRomMedia::ReadSector`,
+  source inspection).
 - TOC and subcode Q are synthesized for CUEBIN; lead-out is derived from file size
-  (no minimum-leadout enforcement). (Source-confirmed in pinned Geargrafx.)
+  (no minimum-leadout enforcement) (source inspection).
 
 ### 1.3 Frame-tracer observation contract (tooling)
 - `overflow=true` may indicate **output-ring saturation only** (fixed 256-event
@@ -89,18 +97,22 @@
 
 ## 3. Pure BIOS external observations (limited)
 
-- Observed (emulator, pinned Geargrafx): BIOS boot, CD read activity after RUN input,
-  initial READ(6), 2セクタ要求/3状態スナップショット progression, and RAM staging copy
-  of loaded sector bytes to fixed WRAM window (project observation tooling).
+- Observed (emulator, pinned Geargrafx; R23-R24 evidence, see Issue #1068): BIOS
+  boot, CD read activity after RUN input, initial READ(6), and 2セクタ要求 /
+  3状態スナップショット progression. R24 also observed RAM staging copy of loaded
+  sector bytes to a fixed WRAM window (project observation tooling; marker/execution
+  not observed).
 - R32 A (new, 300f, no-observe-ram, same synthetic disc/settings except input):
   no-RUN window showed no retained CD events; RUN@60 hold10 showed READ-related CD
   events with 2->1->0 load_count progression. Both had no region transitions and one
   retained MPR snapshot; output ring overflowed but core-trace accounting had no
   gap/loss. This is an input-conditioned observation, not a boot-completion claim.
-- Commercial-disc control observations (R23-R29, owner-approved local private media):
-  showed boot progression / MPR-change evidence in those bounded runs. These are not
-  payload-execution proof, not compatibility PASS, and not publishable as private
-  media evidence.
+- Commercial-disc control observations (owner-approved local private media, bounded
+  runs; see Issue #1068 R23-R31 reports): showed bounded boot/read-activity
+  progression in cited control runs. R31 Obs3 (90f, no-observe-ram) showed the same
+  sanitized structural shape as a synthetic case in that window (not evidence of
+  identical internal behavior). These are not payload-execution proof, not
+  compatibility PASS, and not publishable as private media evidence.
 - Not achieved/claimed: synthetic IPL natural boot acceptance/execution on genuine
   BIOS, genuine API entry/return observation (0), genuine ABI verification.
 
