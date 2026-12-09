@@ -106,9 +106,28 @@ def main():
     reset = int.from_bytes(data[0x1FFE:0x2000], "little")
     entry = dev.entry_address(SLOT_MA_MUL8U)
     table = 3 * SLOT_MA_MUL8U  # the DEV API table is 3-byte JMPs from $E000; $E0BD is this JMP
-    body = data[table + 1] | data[table + 2] << 8  # its target is the override body (api_slot_3F)
+    body = data[table + 1] | data[table + 2] << 8  # bank0 JMP target (body, or dispatcher when multibanked)
     if data[table] != 0x4C or not 0xE000 <= body < 0xFFF6:
         raise ValueError("slot $3F table entry is not a JMP into the DEV ROM body")
+    # Normal-dev may be multibank: slot $3F body lives in its mapped extra bank while
+    # bank0 holds the dispatcher. Resolve the actual body file offset for the mutation.
+    code_at = body - 0xE000  # default: single-bank body in bank0
+    body_bank = "bank0"
+    manifest_path = args.rom.parent / "manifest.json"
+    if manifest_path.exists():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if manifest.get("profile") == "dev-multibank":
+            map_path = ROOT / manifest.get("map_path", "spec/multibank_map_dev.json")
+            map_dict = json.loads(map_path.read_text(encoding="utf-8"))
+            slot_rec = (map_dict.get("slots") or {}).get(f"{SLOT_MA_MUL8U:02X}")
+            if isinstance(slot_rec, dict):
+                bank = int(str(slot_rec["bank"]), 0)
+                body_start = int(str(slot_rec.get("body_start", "0xC000")), 0)
+                bank_window = ((map_dict.get("banks") or {}).get(str(bank)) or {}).get(
+                    "window", "0xC000-0xDFFF")
+                window_start = int(str(bank_window).split("-")[0], 0)
+                code_at = bank * 8192 + (body_start - window_start)
+                body_bank = f"bank{bank}"
     probe = api.compile_probe(args.rom.parent)
     evidence = {"scope": "DEV ROM real-core run of project-own MA_MUL8U, NOT System Card ABI compatibility",
                 "sp_meaning": "caller SP before JSR; entry SP = caller SP - 2",
@@ -130,9 +149,8 @@ def main():
             evidence["cases"].append({"a": a, "x": x, "sp": 0x07, "expected_a": lo, "expected_x": hi})
         # Negative: the routine's CLD (second byte of the entry) replaced by NOP. With D=1 the ADCs then run in
         # BCD, so every one of the 3 mutant cases must differ from the binary product (a mismatch is a rejection).
-        code_at = body - 0xE000
         if data[code_at] != 0x08 or data[code_at + 1] != 0xD8:
-            raise ValueError("slot $3F body does not start with PHP; CLD")
+            raise ValueError(f"slot $3F body does not start with PHP; CLD ({body_bank} offset ${code_at:04X})")
         mutant = bytearray(data)
         mutant[code_at + 1] = 0xEA
         rejected = []

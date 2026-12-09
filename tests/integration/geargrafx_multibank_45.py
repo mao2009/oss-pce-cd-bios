@@ -430,10 +430,13 @@ def _obs_bytes(rows, halt):
     for i in (1, 2, 3, 4, 5, 6, 7):
         if warm_mpr[i] != cold_mpr[i]:
             raise ValueError(f"cold/warm mismatch for mpr{i}: cold=${cold_mpr[i]:02X} warm=${warm_mpr[i]:02X}")
+    # MPR0 is excluded from cold/warm equality: outside MA_MUL8U/MA_SIN contract
+    # and observed to differ by probe phase on real Geargrafx (cold!=warm) while
+    # MPR1-7 match the contract. RAM/result/MPR1-7/SP are validated below.
     if warm.get("work_ram_0200_hex") != row.get("work_ram_0200_hex"):
         raise ValueError("cold/warm work_ram_0200_hex mismatch")
     b = bytes.fromhex(row["work_ram_0200_hex"])
-    return row, b
+    return row, warm, b
 
 
 def _require(cond, label, field, observed, expected):
@@ -442,21 +445,26 @@ def _require(cond, label, field, observed, expected):
 
 
 def check_interleaved_3f_45_3f(label, rows, halt, a1, x1, angle, a2, x2, y=Y_PRESET, sp=0xFF):
-    row, b = _obs_bytes(rows, halt)
+    row, warm, b = _obs_bytes(rows, halt)
     lo1, hi1 = expected_mul(a1, x1)
     lo2, hi2 = expected_mul(a2, x2)
     sa, sx = expected_sin(angle)
     # mul1
     _require(b[0x00] == lo1 and b[0x01] == hi1, label, "mul1_a_x", (hex(b[0x00]), hex(b[0x01])), (hex(lo1), hex(hi1)))
+    _require((b[0x02] & 0xCF) == (expected_p(a1) & 0xCF), label, "mul1_p", hex(b[0x02] & 0xCF), hex(expected_p(a1) & 0xCF))
     _require(b[0x03] == y, label, "mul1_y", hex(b[0x03]), hex(y))
     # sin
     _require(b[0x10] == sa and b[0x11] == sx, label, "sin_a_x", (hex(b[0x10]), hex(b[0x11])), (hex(sa), hex(sx)))
+    _require((b[0x12] & 0xCF) == (expected_p(angle) & 0xCF), label, "sin_p", hex(b[0x12] & 0xCF), hex(expected_p(angle) & 0xCF))
     _require(b[0x13] == y, label, "sin_y", hex(b[0x13]), hex(y))
     # mul2
     _require(b[0x20] == lo2 and b[0x21] == hi2, label, "mul2_a_x", (hex(b[0x20]), hex(b[0x21])), (hex(lo2), hex(hi2)))
+    _require((b[0x22] & 0xCF) == (expected_p(a2) & 0xCF), label, "mul2_p", hex(b[0x22] & 0xCF), hex(expected_p(a2) & 0xCF))
     _require(b[0x23] == y, label, "mul2_y", hex(b[0x23]), hex(y))
     # sp/sentinel/mpr
-    _require(b[0x05] == sp, label, "sp", hex(b[0x05]), hex(sp))
+    _require(b[0x05] == sp, label, "sp_ram", hex(b[0x05]), hex(sp))
+    _require(row.get("sp") == sp, label, "cpu_sp_cold", row.get("sp"), sp)
+    _require(warm.get("sp") == sp, label, "cpu_sp_warm", warm.get("sp"), sp)
     _require(b[0x07] == 0xA5, label, "sentinel", hex(b[0x07]), hex(0xA5))
     mpr = row["mpr"]
     for i, v in {1: 0xF8, 2: 0xF2, 3: 0xF3, 4: 0xF4, 5: 0xF5, 6: 0xF8, 7: 0x00}.items():
@@ -465,17 +473,22 @@ def check_interleaved_3f_45_3f(label, rows, halt, a1, x1, angle, a2, x2, y=Y_PRE
 
 
 def check_interleaved_45_3f_45(label, rows, halt, angle1, a_mul, x_mul, angle2, y=Y_PRESET, sp=0xFF):
-    row, b = _obs_bytes(rows, halt)
+    row, warm, b = _obs_bytes(rows, halt)
     sa1, sx1 = expected_sin(angle1)
     sa2, sx2 = expected_sin(angle2)
     lo, hi = expected_mul(a_mul, x_mul)
     _require(b[0x00] == sa1 and b[0x01] == sx1, label, "sin1_a_x", (hex(b[0x00]), hex(b[0x01])), (hex(sa1), hex(sx1)))
+    _require((b[0x02] & 0xCF) == (expected_p(angle1) & 0xCF), label, "sin1_p", hex(b[0x02] & 0xCF), hex(expected_p(angle1) & 0xCF))
     _require(b[0x03] == y, label, "sin1_y", hex(b[0x03]), hex(y))
     _require(b[0x10] == lo and b[0x11] == hi, label, "mul_a_x", (hex(b[0x10]), hex(b[0x11])), (hex(lo), hex(hi)))
+    _require((b[0x12] & 0xCF) == (expected_p(a_mul) & 0xCF), label, "mul_p", hex(b[0x12] & 0xCF), hex(expected_p(a_mul) & 0xCF))
     _require(b[0x13] == y, label, "mul_y", hex(b[0x13]), hex(y))
     _require(b[0x20] == sa2 and b[0x21] == sx2, label, "sin2_a_x", (hex(b[0x20]), hex(b[0x21])), (hex(sa2), hex(sx2)))
+    _require((b[0x22] & 0xCF) == (expected_p(angle2) & 0xCF), label, "sin2_p", hex(b[0x22] & 0xCF), hex(expected_p(angle2) & 0xCF))
     _require(b[0x23] == y, label, "sin2_y", hex(b[0x23]), hex(y))
-    _require(b[0x05] == sp, label, "sp", hex(b[0x05]), hex(sp))
+    _require(b[0x05] == sp, label, "sp_ram", hex(b[0x05]), hex(sp))
+    _require(row.get("sp") == sp, label, "cpu_sp_cold", row.get("sp"), sp)
+    _require(warm.get("sp") == sp, label, "cpu_sp_warm", warm.get("sp"), sp)
     _require(b[0x07] == 0xA5, label, "sentinel", hex(b[0x07]), hex(0xA5))
     mpr = row["mpr"]
     for i, v in {1: 0xF8, 2: 0xF2, 3: 0xF3, 4: 0xF4, 5: 0xF5, 6: 0xF8, 7: 0x00}.items():

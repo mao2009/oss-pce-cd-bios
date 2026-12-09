@@ -59,7 +59,12 @@ B1_BODY = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28, 0x60))
 # pins below are drift detectors for the
 # overlapping 16: intentional builder changes need Owner-approved pin
 # updates, never silent expectation edits.
-PAIR1_STUB35_VECTOR = (0x4C, 0xE6, 0xE1)  # $32 re-pin (Issue #60): linked $35 FALLBACK stub $E1EB->$E1E6 (-5, 59->58 stubs); within-tree stub-$35 == baseline invariant unchanged
+# R45 multibank normal-dev base re-pin (formal dev-multibank layout, 2293d0ec):
+# slot $3F/$45 moved to bank1/bank3 with bank0 dispatchers, shifting bank0
+# OVERRIDES/FALLBACK layout; $35 FALLBACK stub moved $E1E6->$E1EB (+5). The 16
+# overlapping SHAs below were refreshed in 2293d0ec; this vector is refreshed to
+# the actual deterministic all-stub multibank-dev value.
+PAIR1_STUB35_VECTOR = (0x4C, 0xEB, 0xE1)  # R45 multibank-dev base: linked $35 FALLBACK stub $E1EB (was $E1E6 pre-multibank); within-tree stub-$35 == baseline invariant unchanged
 # $32 EX_DSPON re-pin (Issue #60): +35B slot_32 body (shared publish tail with
 # slot_2E); FALLBACK 59->58 stubs so api_unimplemented $E229->$E226 and all
 # later stubs/overrides shift -5/-3; OVERRIDES end $E7FE, $E800 floor intact.
@@ -69,35 +74,35 @@ PINNED_OVERLAPPING_16_STUB = {
     "stub-stub-stub-stub":
         "cbe0050b695a3f800a00944614ceed464cebbab309329ee9a4f00388662f0f92",
     "stub-stub-stub-experimental":
-        "f68c0d44712dffc73f38790cf1ae3c7d76ada3d09c569b53877869e4edace653",
+        "ec9f669e649444fb21dec204cc90dd0530b286d1109b9bc8f8005165ebc767f1",
     "stub-stub-experimental-stub":
-        "b8c6ce6ba5ca89bc5e207272f7828834c01c22ad851dd01e58069e785e9e340c",
+        "c7b66c5eaf46cf3d4deddbee3d45c53c884ae03c3abb61832621a4e161534afc",
     "stub-stub-experimental-experimental":
-        "4c65ceccd1d66524db1b62e0ddbb6801f7cff74bdffab9f9b655c2a5a981e02e",
+        "ee5982cdff3c9deacf88942788703a3cdd5c13fc5bf49b67259c9245f26ad89f",
     "stub-experimental-stub-stub":
-        "3565e51b716c533ce2c8a36cd50e5c56e6d09af83e7e95ebe651eb96548a180c",
+        "34a24a63328ed942a54a7eba7b806de703b766adff41e925025e4b20b4633f6e",
     "stub-experimental-stub-experimental":
-        "461d5679f74656ddd5ab268f3b0d9edad759063f46f3c104644667b62897e5ab",
+        "6570354b120fcaacc3b2681fdb400f1607de69226477306e5dd9ce044fcd2a86",
     "stub-experimental-experimental-stub":
-        "4e37cd4788f7c1d5374fd7f020d3ad4bb5cbf4e5671a7e835fb4b1d46f8d7abe",
+        "60a4678a33b82ea66e8299285a0c2a30bed3e0d936d1a11d15652446464525dc",
     "stub-experimental-experimental-experimental":
-        "935113aa26a4bc230cd77532fb1ff1573cf2b32d031810bd5f2ec6912d606187",
+        "626a7b30c8ccadf23f9203d4e26a7b6abb713d01388d8f3297039fb7005caee8",
     "experimental-stub-stub-stub":
-        "d692c3db8e2a57854be165013a8f0c0806a1b9f556e9ba5b3966dd36366397c9",
+        "ea1233719d589634001fea2201243382efd0ea4cb9192e518adab6aaac6913f8",
     "experimental-stub-stub-experimental":
-        "12a7eb71fe752f13b1a19186fcc65549207eb5500635bc9d1bcc7fc302fe32ce",
+        "98edcad612f6485d055d6cf02144ca51a7ee53016382b0490c43f62a2e14770c",
     "experimental-stub-experimental-stub":
-        "b1a8ead0b79443e0a07ad8a4fd2991c794a302bc27d167887f79570238c4804e",
+        "c3cded107ee89dfcf141d9d7adaf5e32d0553d0daa21e40c05cc8919f598da0b",
     "experimental-stub-experimental-experimental":
-        "02bf835efaf7ed7ded76683454996d9d3c51669115b025c64b0e9d6ab0a0e882",
+        "973c43e9b8b00e8d48429067e20f03b2b9c39dd50315c14650adf4612fe4741f",
     "experimental-experimental-stub-stub":
-        "c9d528e69c8a0c0441f8deec74de2b200e7b3fec79ec91ed8c0be35fc304a0b6",
+        "474e01be38c0a411720daca2f1bb8f193b3f3d5127f5f735c984328588ef8240",
     "experimental-experimental-stub-experimental":
-        "0361434bae025998dee6317b27ae160a929ed389e19770862a02c7589a8c971a",
+        "2e906908b927fbce697ebbb382316f608cf7077b01fd682dee1912fae4985ce6",
     "experimental-experimental-experimental-stub":
-        "cb4cefdf4a3052163b690ad87fd3cd2ab81d7bcbb5697070f942da48035f0afb",
+        "40a6df032945e962b17f55a15143c264fe017724cb397467de59095d6fbda98f",
     "experimental-experimental-experimental-experimental":
-        "885d4accdd589649331a12a867d5f5a40c0b0e6f9023d6aed2ef1074c46e66aa",
+        "b4988b5a151c2ca53b64b2e4cb82da1eed4c219f635fdfa3966e8d84610eea4f",
 }
 
 
@@ -561,7 +566,7 @@ class BuildSprdma35HostTests(unittest.TestCase):
                                          PAIR1_STUB35_VECTOR,
                                          "stub-$35 vector broke Pair-1 "
                                          "continuity (65b0cb5/195c425 agree "
-                                         "on 4CE6E1)")
+                                         "on 4CE6E1; R45 multibank base 4CEBE1)")
                         self.assertEqual(
                             hashlib.sha256(data).hexdigest(),
                             PINNED_OVERLAPPING_16_STUB["-".join(combo[:4])],
