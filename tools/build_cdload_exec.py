@@ -31,7 +31,7 @@ USER_OFFSET = 16             # user data starts 16 bytes into a MODE1/2352 frame
 DEFAULT_LBA = 5
 DISC_SECTORS = 16            # make_cd_image.DEFAULT_SECTORS
 EXPECTED_MPR = [0xff, 0xf8, 1, 2, 31, 3, 4, 0]
-ROM_LABELS = ("cd_entry", "cd_buffer_ready", "cd_data_done", "cd_halt_ok", "cd_halt_fail",
+ROM_LABELS = ("cd_entry", "cd_buffer_ready", "cd_data_done", "cd_second_read", "cd_halt_ok", "cd_halt_fail",
               "cd_unexpected_interrupt", "cd_cdb", "cd_payload_return")
 PAYLOAD_LABELS = ("payload_entry", "payload_done")
 ERROR_NAMES = {

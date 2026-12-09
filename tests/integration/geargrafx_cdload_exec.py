@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_cdload_exec import (DEFAULT_LBA, DISC_SECTORS, ERROR_NAMES, EXEC_ADDRESS, EXPECTED_MPR, HDR_BYTES,
                                SECTOR_BYTES, USER_OFFSET, build_exec_disc, encode_sector, parse_labels)
 from build_cdread import with_request
-from cdread_verify import check_halt_confirmation, check_scsi_sequence, result_block
+from cdread_verify import PHASE_DATA_IN, check_halt_confirmation, check_scsi_sequence, result_block
 from environment import DEPENDENCIES
 from geargrafx_api import compile_probe
 from geargrafx_cdread import execute
@@ -84,6 +84,93 @@ def judge_marker_mismatch(records, code, symbols, lba, observed_trailer):
         if names != ["cd_buffer_ready", "cd_data_done", "payload_entry", "payload_done", "cd_payload_return"]:
             raise ValueError(f"{cycle}: label order {names} is not the mismatch path")
     check_scsi_sequence(records, lba, 1)
+
+
+def first_sector_with_repeat(lba, code):
+    """The first READ's sector: the normal PCEX sector with only the reserved byte set to 1."""
+    sector = bytearray(encode_sector(lba, code))
+    sector[7] = 1           # diagnostic input, not a PCEX header field (see cd_load_exec_probe.s)
+    return bytes(sector)
+
+
+def _check_two_read_hits(records, first_sector):
+    """Between the READs the staging buffer must still hold the first sector, in order."""
+    for run in records["RUN"]:
+        cycle = run["cycle"]
+        hits = {h["name"]: h for h in records["HIT"] if h["cycle"] == cycle}
+        for name in ("cd_data_done", "cd_second_read"):
+            if name not in hits:
+                raise ValueError(f"{cycle}: {name} was not reached")
+            if bytes.fromhex(hits[name]["buffer_head_hex"]) != first_sector[:32]:
+                raise ValueError(f"{cycle}: staging buffer head at {name} is not the first READ's sector")
+        if hits["cd_data_done"]["step"] >= hits["cd_second_read"]["step"]:
+            raise ValueError(f"{cycle}: cd_second_read did not follow cd_data_done")
+
+
+def _check_read_requests(records, expected):
+    """The emulator's own DATA_IN trace must show exactly these (lba, count) READ(6) requests, in order."""
+    for run in records["RUN"]:
+        cycle = run["cycle"]
+        rows = [row for row in records["PHASE"]
+                if row["cycle"] == cycle and row["scsi_phase"] == PHASE_DATA_IN]
+        got = [(row["load_sector"], row["load_count"]) for row in rows]
+        if got != expected:
+            raise ValueError(f"{cycle}: READ(6) trace is {got}, expected {expected}")
+
+
+def judge_two_reads(records, first_code, second_code, lba):
+    """Two sequential READ(6) commands: the second sector fully replaces the first in BUF.
+
+    The second sector carries a payload variant, so its execution is visible as the
+    project-own PAYLOAD_MARKER_MISMATCH (30) at stage 15 rather than a second identical success.
+    """
+    first = first_sector_with_repeat(lba, first_code)
+    second = encode_sector(lba + 1, second_code)
+    _check_two_read_hits(records, first)
+    _check_read_requests(records, [(lba, 1), (lba + 1, 1)])
+    for run in records["RUN"]:
+        cycle = run["cycle"]
+        if run["reason"] != "cd_halt_fail" or run["sp"] != 0xFF or run["mpr"] != EXPECTED_MPR:
+            raise ValueError(f"{cycle}: unexpected halt state {run['reason']}, sp={run['sp']:#x}, mpr={run['mpr']}")
+        check_halt_confirmation(run)
+        block = result_block(run)
+        if (block["code"], block["stage"], block["bytes"], block["scsi_status"], block["scsi_message"]) \
+                != (30, 15, SECTOR_BYTES, 0, 0):
+            raise ValueError(f"{cycle}: result block is not the second payload's mismatch: {block}")
+        buffer = bytes.fromhex(run["buffer_hex"])
+        if buffer[:SECTOR_BYTES] != second:
+            raise ValueError(f"{cycle}: staging buffer is not exactly the second sector (stale prefix?) at byte "
+                             f"{next(i for i, (a, b) in enumerate(zip(buffer[:SECTOR_BYTES], second)) if a != b)}")
+        if buffer[EXEC_OFF:EXEC_OFF + len(second_code)] != second_code:
+            raise ValueError(f"{cycle}: EXEC holds the first payload, not the second sector's")
+        if buffer[MARK_OFF + 6] != VARIANT_TRAILER:
+            raise ValueError(f"{cycle}: marker trailer is not the second payload's")
+
+
+def judge_two_reads_second_fail(records, first_code, lba):
+    """A failed second READ: project-own result block (code 5, stage 5, 0 bytes) and no buffer change.
+
+    The result-block contract is this guest's own (docs not a System Card ABI). The second
+    request is one sector past the disc end, the same failure the single-READ case observes.
+    """
+    first = first_sector_with_repeat(lba, first_code)
+    _check_two_read_hits(records, first)
+    _check_read_requests(records, [(lba, 1)])
+    for run in records["RUN"]:
+        cycle = run["cycle"]
+        if run["reason"] != "cd_halt_fail":
+            raise ValueError(f"{cycle}: expected cd_halt_fail, got {run['reason']}")
+        check_halt_confirmation(run)
+        block = result_block(run)
+        if (block["code"], block["stage"], block["bytes"]) != (5, 5, 0):
+            raise ValueError(f"{cycle}: failed second READ reported {(block['code'], block['stage'], block['bytes'])}, "
+                             f"expected (5, 5, 0)")
+        buffer = bytes.fromhex(run["buffer_hex"])
+        if buffer[:SECTOR_BYTES] != first:
+            raise ValueError(f"{cycle}: failed second READ changed the staging buffer")
+        for index, byte in enumerate(_exec_slice(buffer, cycle)):
+            if byte != SENTINEL:
+                raise ValueError(f"{cycle}: EXEC changed at ${EXEC_ADDRESS + index:04x} after a failed second READ")
 
 
 def _exec_slice(buffer, cycle):
@@ -258,6 +345,18 @@ class Suite:
             bin_path.write_bytes(raw)
         return directory / CUE_NAME
 
+    def disc_two_reads(self, name, lba, second_code):
+        """First sector asks for one more READ (reserved byte 1); the next LBA is a second payload."""
+        directory = self.folder / name
+        build_exec_disc(directory, lba, self.code)
+        bin_path = directory / BIN_NAME
+        raw = bytearray(bin_path.read_bytes())
+        raw[lba * RAW_BYTES + USER_OFFSET + 7] = 1
+        at = (lba + 1) * RAW_BYTES + USER_OFFSET
+        raw[at:at + SECTOR_BYTES] = encode_sector(lba + 1, second_code)
+        bin_path.write_bytes(raw)
+        return directory / CUE_NAME
+
     def positive(self, name, lba, sectors=DISC_SECTORS):
         sector = encode_sector(lba, self.code)
         records = self.run(self.rom_for(lba), self.disc(f"disc-lba{lba}-s{sectors}", lba, sectors=sectors))
@@ -418,6 +517,24 @@ def main():
         suite.positive("payload_from_last_sector_lba15", DISC_SECTORS - 1)
         # Synthetic media boundary: a one-sector disc, so LBA 0 is both the first and the last sector.
         suite.positive("payload_from_single_sector_disc", 0, sectors=1)
+
+        # ---- sequential READ: a second READ(6) of the next LBA, staging buffer observed between/after ----
+        second_code = payload_variant(code, VARIANT_TRAILER)
+        two = suite.run(suite.rom_for(DEFAULT_LBA),
+                        suite.disc_two_reads("disc-two-reads", DEFAULT_LBA, second_code))
+        judge_two_reads(two, code, second_code, DEFAULT_LBA)
+        suite.results["two_sequential_reads_second_payload"] = {
+            "status": "PASS", "first_lba": DEFAULT_LBA, "second_lba": DEFAULT_LBA + 1,
+            "first_sector_sha256": hashlib.sha256(first_sector_with_repeat(DEFAULT_LBA, code)).hexdigest(),
+            "second_sector_sha256": hashlib.sha256(encode_sector(DEFAULT_LBA + 1, second_code)).hexdigest(),
+            "note": "BUF equals the second sector exactly after the second READ; second payload ran"}
+        fail_lba = DISC_SECTORS - 1
+        two_fail = suite.run(suite.rom_for(fail_lba),
+                             suite.disc("disc-two-reads-past-end", fail_lba, tamper=[(7, 1)]))
+        judge_two_reads_second_fail(two_fail, code, fail_lba)
+        suite.results["two_sequential_reads_second_read_fails"] = {
+            "status": "PASS", "first_lba": fail_lba, "second_lba": fail_lba + 1,
+            "note": "second READ past the disc end: project-own result block (5, 5, 0); BUF unchanged; EXEC untouched"}
 
         # ---- same ROM, different disc payload: the observed result must follow the disc ----
         variant_code = payload_variant(code, VARIANT_TRAILER)

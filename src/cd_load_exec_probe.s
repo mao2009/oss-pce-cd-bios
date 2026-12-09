@@ -2,12 +2,15 @@
 ; NOT a production BIOS, NOT CD_READ ($03) and NOT an approved System Card ABI.
 ; Stage 0 (this ROM) reads ONE 2048-byte sector with READ(6) using the same polled CD-ROM2 protocol as
 ; src/cd_read_probe.s (copied, not linked: that file halts on success and cannot hand control onward),
-; validates a small header, copies the code to RAM at EXEC and jumps there. The payload returns through
+; validates a small header, copies the code to RAM at EXEC and jumps there. A diagnostic input
+; (BUF+7 = 1) makes it issue one more READ(6) of the next LBA before validating, for the
+; sequential-READ staging-buffer scenario; 0 is the normal single-READ path. The payload returns through
 ; a mailbox vector. Failures halt in cd_halt_fail with the result block set and never reach EXEC.
 .setcpu "huc6280"
 .segment "BOOT"
 .export cd_entry, cd_stack_ready, cd_buffer_ready, cd_command_sent, cd_data_done
 .export cd_halt_ok, cd_halt_fail, cd_unexpected_interrupt, cd_cdb, cd_select, cd_payload_return, cd_set_read_lba
+.export cd_second_read
 .export cd_entry_selected
 
 ; --- CD-ROM2 I/O (MPR0 = $FF maps hardware at $0000-$1FFF) ---
@@ -35,6 +38,7 @@ wmask  = $08
 want   = $09
 last   = $0A
 alt    = $0B
+reads  = $0C             ; diagnostic READ counter (0 = first READ, 1 = the optional second)
 cdb    = $27E0           ; writable six-byte READ(6) CDB in work RAM
 cdb_selected = $27E6     ; nonzero only between cd_set_read_lba and cd_entry_selected; cd_entry clears it
 RES    = $2300           ; result block: [0] code, [1] stage, [2:3] bytes, [4] SCSI status, [5] msg, [6] last bus
@@ -81,6 +85,7 @@ cd_map_banks:
     tam #$80                 ; MPR7: bank 0 (this ROM, vectors)
     ldx #$FF
     txs                      ; stack $21FF, below nothing we use
+    stz reads
 cd_stack_ready:
     lda #$00
     ldx #$20
@@ -283,6 +288,31 @@ cd_data_done:
     ora RES+5
     bne tail_bad_status
     jsr store_counts
+; Sequential-READ diagnostic input: the PCEX reserved byte (BUF+7) is not part of
+; the header contract. 0 = stop after this READ (every existing case); 1 = one more
+; READ(6) of the next LBA. The staging buffer is deliberately NOT re-seeded, so the
+; second transfer must overwrite all 2048 bytes and a stale first-READ prefix is
+; observable. `reads` bounds the repeat to one even if the next sector also has 1.
+    lda BUF+7
+    cmp #1
+    bne cd_no_second_read
+    inc reads
+    lda reads
+    cmp #1
+    bne cd_no_second_read
+    lda #<BUF
+    sta ptr
+    lda #>BUF
+    sta ptr+1
+    inc cdb+3
+    bne @lba_ready
+    inc cdb+2
+    bne @lba_ready
+    inc cdb+1
+@lba_ready:
+cd_second_read:
+    jmp cd_buffer_ready
+cd_no_second_read:
     jmp load_check
 tail_timeout:
     lda #7
