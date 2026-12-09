@@ -158,7 +158,7 @@ Survey completeness here is independent of any API release: a slot fitting after
 is recorded, not celebrated as unblocking, and making an implementation land is not a
 condition of this lane.
 
-## 6. $2F EX_BGOFF addition and experimental-profile capacity RED (Refs #57, #1020)
+## 8. $2F EX_BGOFF addition and experimental-profile capacity RED (Refs #57, #1020)
 
 Adding `src/overrides/slot_2F.s` (EX_BGOFF, 36-byte body / 41-byte `slot_2F.o`) on the
 Issue #57 branch keeps the **normal DEV ROM** below the floor: `OVERRIDES` ends at
