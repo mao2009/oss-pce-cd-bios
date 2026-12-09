@@ -16,9 +16,12 @@ D=1/C=1 on purpose, Y preset, $20FE sentinel, LDA #a, JSR $E0BD, stores
 A/X/P/Y/SP/sentinel, halts. MPR state is read from the probe cold row.
 
 Witness mode (R3-2): instrumented trusted copy proves same-run Bank1 entry
-(A/X/Y at $2212-14, live MPR6=1 at $2215). Exit values come from the caller
-guest stores ($2200/01) in the same run; the restore path is covered by the
-trusted build verification plus the MPR/X-entry fault injections.
+(A/X/Y at $2212-14, a bank1-unique marker byte read back through MPR6 at
+$2215). The marker proves the live MPR6 selects bank1 WITHOUT executing a body
+MPR op (TAM/TMA are default-denied in API bodies by _BODY_MPR_ALLOW). Exit
+values come from the caller guest stores ($2200/01) in the same run; the
+restore path is covered by the trusted build verification plus the MPR/X-entry
+fault injections.
 
 Run: python3 tests/integration/geargrafx_multibank_3f.py --all
 Needs the pinned cc65 and Geargrafx core (make setup). Missing tools exit 3.
@@ -47,6 +50,9 @@ CASES = [(0x00, 0x00), (0x00, 0xFF), (0x01, 0xFF), (0x12, 0x34),
          (0x80, 0x80), (0xFF, 0xFF), (0x10, 0x10)]
 Y_PRESET = 0x56
 MPR_SENTINELS = {2: 0xF2, 3: 0xF3, 4: 0xF4, 5: 0xF5, 6: 0xF8}
+# Operand byte of an instruction that exists only in the instrumented bank1
+# witness body. Reading it from $C000-$DFFF proves MPR6 currently maps bank1.
+BANK1_WITNESS_MARKER = 0x5A
 # Historical RED reference (R2 session): old dispatcher (d8fee1f3) built ROM
 # executed A=$12 X=$34 as A=$F8 X=$00 Y=$F8 (MPR6 coincidentally restored).
 HISTORICAL_RED = {"base": "d8fee1f3",
@@ -161,36 +167,49 @@ def run_case(probe, base, folder, cue, reset, label, a, x, y=Y_PRESET, sp=0xFF):
 
 
 def _apply_witness_body(body_text: str) -> str:
-    """Insert entry/mpr6 marker stores at the bank1 body entry point.
+    """Insert entry A/X/Y stores and a bank1-identity marker at body entry.
+
+    MPR6 identity is observed through the memory it maps, not by executing a
+    body MPR op: the marker operand below exists only in the instrumented
+    bank1 body, so reading it from $C000-$DFFF proves the live MPR6 selects
+    bank1. TAM/TMA in an API body are default-denied by _BODY_MPR_ALLOW.
 
     Raises WitnessFailure (never assert: this gate must survive `python -O`)
-    when the anchor is missing, so a silently uninstrumented body can never
-    pass as witnessed."""
+    when an anchor is missing, so a silently uninstrumented or truncated body
+    can never pass as witnessed."""
     body_anchor = ".export api_slot_3F\napi_slot_3F:\n"
     if body_anchor not in body_text:
         raise WitnessFailure("witness anchor missing: body source moved")
-    return body_text.replace(
+    if not body_text.rstrip().endswith("rts"):
+        raise WitnessFailure("witness anchor missing: body no longer ends in rts")
+    instrumented = body_text.replace(
         body_anchor,
         body_anchor + "    sta $2212          ; WITNESS: body-entry A\n"
                       "    stx $2213          ; WITNESS: body-entry X\n"
                       "    sty $2214          ; WITNESS: body-entry Y\n"
-                      "    tma6               ; WITNESS: live MPR6 (A clobbered)\n"
-                      "    sta $2215          ; WITNESS: MPR6==1 expected\n"
+                      "    lda witness_bank1_marker+1 ; WITNESS: bank1-unique operand\n"
+                      "    sta $2215          ; WITNESS: MPR6==bank1 expected\n"
                       "    lda $2212          ; WITNESS: restore entry A\n")
+    return (instrumented.rstrip("\n") + "\n"
+            "witness_bank1_marker:      ; WITNESS: unreachable bank1 signature\n"
+            f"    lda #${BANK1_WITNESS_MARKER:02X}\n")
 
 
 def validate_witness_markers(markers: dict, a: int, x: int) -> dict:
     """Fail-closed witness check. Raises WitnessFailure on any mismatch, missing
-    key or malformed observation (explicit branches: immune to `python -O`)."""
+    key or malformed observation (explicit branches: immune to `python -O`).
+
+    `entry_bank1_marker` is the bank1-unique operand byte read through MPR6:
+    matching BANK1_WITNESS_MARKER proves MPR6 selected bank1 on this run."""
     try:
         got = (markers["entry_a"], markers["entry_x"],
-               markers["entry_y"], markers["entry_mpr6"])
+               markers["entry_y"], markers["entry_bank1_marker"])
     except (KeyError, TypeError) as e:
         raise WitnessFailure(f"witness markers missing/malformed: {e}")
-    want = (a, x, Y_PRESET, 1)
+    want = (a, x, Y_PRESET, BANK1_WITNESS_MARKER)
     if tuple(got) != tuple(want):
         raise WitnessFailure(f"witness mismatch: observed {tuple(got)} want {want}")
-    for k in ("entry_a", "entry_x", "entry_y", "entry_mpr6"):
+    for k in ("entry_a", "entry_x", "entry_y", "entry_bank1_marker"):
         v = markers[k]
         if not isinstance(v, int) or isinstance(v, bool) or not (0 <= v <= 0xFF):
             raise WitnessFailure(f"witness {k} not a byte: {v!r}")
@@ -627,7 +646,7 @@ def main():
                     s = bytes.fromhex(next(
                         r for r in rows if r["phase"] == "cold")["work_ram_0200_hex"])
                     markers = {"entry_a": s[0x12], "entry_x": s[0x13],
-                               "entry_y": s[0x14], "entry_mpr6": s[0x15]}
+                               "entry_y": s[0x14], "entry_bank1_marker": s[0x15]}
                     validate_witness_markers(markers, a, x)
                     evidence["witness"].append(
                         {"a": a, "x": x, "markers": markers, "observed": obs,

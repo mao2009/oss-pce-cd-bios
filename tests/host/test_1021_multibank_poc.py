@@ -218,20 +218,48 @@ class Test1021MultibankPoc(unittest.TestCase):
         from geargrafx_multibank_3f import (
             validate_witness_markers, _apply_witness_body)
         good = {"entry_a": 0x12, "entry_x": 0x34,
-                "entry_y": 0x56, "entry_mpr6": 1}
+                "entry_y": 0x56, "entry_bank1_marker": 0x5A}
         self.assertEqual(validate_witness_markers(dict(good), 0x12, 0x34), good)
         for bad in [dict(good, entry_a=0x00), dict(good, entry_x=0x00),
-                    dict(good, entry_y=0x00), dict(good, entry_mpr6=0),
+                    dict(good, entry_y=0x00), dict(good, entry_bank1_marker=0),
                     {}, {"entry_a": 1}, dict(good, entry_a="x"),
-                    dict(good, entry_y=86.0), dict(good, entry_mpr6=True),
+                    dict(good, entry_y=86.0), dict(good, entry_bank1_marker=True),
                     dict(good, entry_a=None), dict(good, entry_x=256),
-                    dict(good, entry_y=-1), dict(good, entry_mpr6="1")]:
+                    dict(good, entry_y=-1), dict(good, entry_bank1_marker="1")]:
             with self.assertRaises(ValueError):
                 validate_witness_markers(bad, 0x12, 0x34)
         out = _apply_witness_body(".export api_slot_3F\napi_slot_3F:\n    rts\n")
         self.assertIn("sta $2212", out)
+        self.assertNotIn("tma6", _code(out))
         with self.assertRaises(ValueError):
             _apply_witness_body("; moved anchor\n    rts\n")
+        with self.assertRaises(ValueError):
+            _apply_witness_body(".export api_slot_3F\napi_slot_3F:\n    nop\n")
+
+    @requires_cc65
+    def test_witness_variant_builds_through_run_profile(self):
+        # R35-D regression: witness instrumentation must pass the real body
+        # validator. `tma6` was rejected by _BODY_MPR_ALLOW (slot $3F has no
+        # allow entry), so `--all` exited BLOCKED before RED/fault evidence.
+        import sys as _sys
+        _sys.path.insert(0, str(ROOT / "tests" / "integration"))
+        from geargrafx_multibank_3f import witness_variants, BANK1_WITNESS_MARKER
+        from build_multibank_experimental import run_profile, _BODY_MPR_ALLOW
+        # The validator contract stays default-deny for $3F: never "fix" this
+        # by adding an allow entry.
+        self.assertNotIn(0x3F, _BODY_MPR_ALLOW)
+        variants = witness_variants()
+        tokens = set(_code(variants["body"]).split())
+        self.assertFalse(tokens & {"tma", "tam", "tma6", "tam6"})
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "witness"
+            rom = run_profile(out, "debug", variant_sources=variants)
+            self.assertTrue(rom.exists())
+            bank0 = (out / "bank0.bin").read_bytes()
+            bank1 = (out / "bank1.bin").read_bytes()
+            idx = bank1.find(bytes([0xA9, BANK1_WITNESS_MARKER]))
+            self.assertGreaterEqual(idx, 0)
+            self.assertNotEqual(bank0[idx + 1], BANK1_WITNESS_MARKER)
 
     def test_green_variant_hashes_recorded(self):
         # R5-1: every GREEN case records the executed variant ROM sha256.
