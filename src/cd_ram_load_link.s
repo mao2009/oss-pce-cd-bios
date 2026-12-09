@@ -120,7 +120,10 @@ cd_ram_load_entry:
 
     ; --- no-media: nothing below this point may run ---
     lda MEDIA
-    beq @err_media
+    bne @media_ok
+    lda #ERR_NO_MEDIA
+    bra @fail
+@media_ok:
     ; --- length must be exactly one sector ---
     lda LEN_LO
     cmp #<SECTOR_BYTES
@@ -137,6 +140,22 @@ cd_ram_load_entry:
     bne @err_dest            ; high byte above $38
     lda DEST_LO
     bne @err_dest            ; $38xx is allowed only at exactly $3800
+    bra @dest_ok
+@err_len:
+    lda #ERR_LEN
+    bra @fail
+@err_dest:
+    lda #ERR_DEST
+@fail:
+    sta RL_CODE
+    ply
+    plx
+    pla
+    plp
+    lda RL_CODE
+    sec
+    rts
+
 @dest_ok:
     lda #$02
     sta RL_STAGE
@@ -154,7 +173,13 @@ cd_ram_load_entry:
     sta RL_MSG
     lda LR_LAST
     sta RL_LAST
-    bra @return_error
+    ply
+    plx
+    pla
+    plp
+    lda RL_CODE
+    sec
+    rts
 
 @link_ok:
     ; --- copy exactly one sector from the staging buffer to the destination ---
@@ -191,27 +216,6 @@ cd_ram_load_entry:
     sta RL_STAGE
     lda #$00
     sta RL_CODE
-    bra @return_ok
-
-@err_media:
-    lda #ERR_NO_MEDIA
-    bra @fail
-@err_dest:
-    lda #ERR_DEST
-    bra @fail
-@err_len:
-    lda #ERR_LEN
-@fail:
-    sta RL_CODE
-@return_error:
-    ply
-    plx
-    pla
-    plp
-    lda RL_CODE
-    sec
-    rts
-@return_ok:
     ply
     plx
     pla

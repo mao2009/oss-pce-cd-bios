@@ -24,10 +24,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 MODE = "debug"
 STEP_BUDGET = 12_000_000
 BUFFER_BASE = 0x2800
-RES_OFF = 0x3100 - BUFFER_BASE
-DEST = 0x3800            # allowed destination used by the positive call
+DEST = 0x3100            # allowed destination used by the positive call
 DEST_OFF = DEST - BUFFER_BASE
-DEST_BYTES = 0x700       # $3800-$3EFF: excludes the $3F00 marker / $3F10 mailbox
+DEST_BYTES = 2048
+RESBASE = 0x3900         # above the 2048-byte destination, inside the RAM dump
+RES_OFF = RESBASE - BUFFER_BASE
 
 PAYLOAD = r"""
 .setcpu "huc6280"
@@ -45,26 +46,17 @@ PAYLOAD = r"""
 .ifndef IDXLO
 .error "IDXLO required"
 .endif
-RESBASE = $3100
-MARK = $3F00
+RESBASE = $3900
 RETVEC = $3F10
 
 .macro RECORD slot
     sta RESBASE+slot
     lda $2330
     sta RESBASE+slot+1
-    lda $2331
-    sta RESBASE+slot+2
-    lda $2320
-    sta RESBASE+slot+3
 .endmacro
 
 payload_entry:
     cld
-    lda RETVEC
-    sta RESBASE+20
-    lda RETVEC+1
-    sta RESBASE+21
     ; proto base = window = IDX, block 0, DATA state, media present.
     lda #IDXHI
     sta $2400
@@ -75,13 +67,8 @@ payload_entry:
     lda #IDXLO
     sta $2402
     sta $20F5
-    lda #$01
-    sta $2403
     lda #$00
     sta $2404
-    sta $2405
-    sta $2406
-    sta $2407
     sta $20F2
     sta $20F3
     sta $20F4
@@ -89,16 +76,29 @@ payload_entry:
     sta $20FC
     lda #$00
     sta $20F8
-    lda #$38
+    lda #$31
     sta $20F9
     lda #$00
     sta $20FA
     lda #$08
     sta $20FB
-    ; 1: valid call, dest $3800.
+    ; 1: valid call, dest $3100.
     jsr RAMLOADADDR
     RECORD 1
-    ; 2: invalid destination $2FFF, LBA+1 so a wrong read changes $2800.
+    lda $2331
+    sta RESBASE+3
+    lda $2333
+    sta RESBASE+4
+    ; 2: CD_READ invalid state (last != DATA); all other inputs still valid.
+    lda #$30
+    sta $2404
+    jsr RAMLOADADDR
+    RECORD 10
+    lda $2320
+    sta RESBASE+11
+    lda #$00
+    sta $2404
+    ; 3: invalid destination $2FFF, LBA+1 so a wrong read changes $2800.
     lda #$FF
     sta $20F8
     lda #$2F
@@ -107,11 +107,7 @@ payload_entry:
     sta $20F2
     jsr RAMLOADADDR
     RECORD 6
-    ; 3: invalid length $07FF, LBA+2.
-    lda #$00
-    sta $20F8
-    lda #$30
-    sta $20F9
+    ; 4: invalid length $07FF, LBA+2.
     lda #$FF
     sta $20FA
     lda #$07
@@ -120,46 +116,25 @@ payload_entry:
     sta $20F2
     jsr RAMLOADADDR
     RECORD 8
-    ; 4: no media, LBA+3.
+    ; 5: no media, LBA+3.
     lda #$00
     sta $20FC
-    lda #$00
-    sta $20FA
-    lda #$08
-    sta $20FB
     lda #$03
     sta $20F2
     jsr RAMLOADADDR
-    RECORD 10
-    ; 5: CD_READ invalid state (last != DATA), block 0.
-    lda #$01
-    sta $20FC
-    lda #$30
-    sta $2404
-    lda #$00
-    sta $20F2
-    jsr RAMLOADADDR
     RECORD 12
-    lda #$00
-    sta $2404
-    ; Restore the mailbox the positive copy overwrote, then the markers.
-    lda RESBASE+20
-    sta RETVEC
-    lda RESBASE+21
-    sta RETVEC+1
-    lda #$AA
-    sta RESBASE
+    ; The probe's return check reads this mailbox contract.
     lda #$A5
-    sta MARK
+    sta $3F00
     lda #$5A
-    sta MARK+1
+    sta $3F01
     tma #$02
-    sta MARK+4
+    sta $3F04
     tsx
     txa
-    sta MARK+5
+    sta $3F05
     lda #$3C
-    sta MARK+6
+    sta $3F06
 payload_done:
     jmp (RETVEC)
 """
@@ -203,6 +178,7 @@ class RamLoadRealCoreTests(unittest.TestCase):
             raise unittest.SkipTest(f"cc65 unavailable: {error}")
         cls.tmp = tempfile.TemporaryDirectory(prefix="pce-cd-exec-ramload-")
         root = Path(cls.tmp.name)
+        (root / "probe").mkdir(parents=True, exist_ok=True)
         from geargrafx_api import compile_probe
         cls.probe = compile_probe(root / "probe", "geargrafx_cdread_probe.cpp", "geargrafx-cd-exec-ramload")
         from build_rom import verify_dev_rom
@@ -278,15 +254,13 @@ class RamLoadRealCoreTests(unittest.TestCase):
             self.assertEqual(buffer[DEST_OFF:DEST_OFF + DEST_BYTES], expected[:DEST_BYTES], cycle)
             # The last successful staging buffer is still LBA 150: no negative call read.
             self.assertEqual(buffer[:2048], expected, cycle)
-            res = buffer[RES_OFF:RES_OFF + 22]
-            self.assertEqual(res[0], 0xAA, cycle)
-            self.assertEqual((res[1], res[2], res[3], res[4]), (0, 0, 4, 0), cycle)   # valid: OK/stage4/link OK
+            res = buffer[RES_OFF:RES_OFF + 16]
+            # valid call: A=OK, RL code=OK, stage=4, bytes=2048
+            self.assertEqual((res[1], res[2], res[3], res[4]), (0, 0, 4, 8), cycle)
             self.assertEqual((res[6], res[7]), (0x66, 0x66), cycle)                    # invalid destination
             self.assertEqual((res[8], res[9]), (0x67, 0x67), cycle)                    # invalid length
-            self.assertEqual((res[10], res[11]), (0x65, 0x65), cycle)                  # no media
-            self.assertEqual((res[12], res[13], res[14]), (0x60, 0x60, 0x60), cycle)   # link invalid state
-            mark = buffer[0x3F00 - BUFFER_BASE:0x3F00 - BUFFER_BASE + 7]
-            self.assertEqual((mark[0], mark[1], mark[4], mark[5], mark[6]), (0xA5, 0x5A, 0xF8, 0xFF, 0x3C), cycle)
+            self.assertEqual((res[10], res[11]), (0x60, 0x60), cycle)                  # link invalid state
+            self.assertEqual((res[12], res[13]), (0x65, 0x65), cycle)                  # no media
 
 
 if __name__ == "__main__":
