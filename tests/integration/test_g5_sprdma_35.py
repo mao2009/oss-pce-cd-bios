@@ -329,6 +329,9 @@ B1_BODY = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28, 0x60))
 # clean RTS, only the Carry bit differs from B1):
 MUT_CLC10 = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28, 0x18, 0x60))
 MUT_SEC10 = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28, 0x38, 0x60))
+# Balanced decimal-flag mutant for the D=1 preservation case (4 pushes / 4
+# pops, clean RTS, only Decimal differs from B1):
+MUT_CLD10 = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28, 0xD8, 0x60))
 # Balanced out-of-scope write mutant for the T05 write tracer (B1 + STA
 # $2200 + RTS; $2200 is outside the canary $2900-$29FF and zp $10):
 MUT_STA2200_12 = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28,
@@ -717,6 +720,13 @@ class Sprdma35Synthetic(unittest.TestCase):
         self._check_expected(cold, base, 0x07, aone, 0x11, 0x22,
                              0x07, atwo, 0x66, 0x77)
 
+    def _check_dv(self, cold, base):
+        # Entry P=$4E (V=1,D=1,I=1,Z=1,C=0) then $4F (V=1,D=1,I=1,Z=1,C=1):
+        # the previously-NOT_RUN D=1/V=1 states. A balanced +CLD mutant
+        # must RED here; the C-only vectors cannot see it (D=0 there).
+        self._check_expected(cold, base, 0x4E, 0x4E, 0x11, 0x22,
+                             0x4F, 0x4F, 0x66, 0x77)
+
     def _check_mixed(self, cold, base):
         # A!=P vector (synthetic example, not genuine ABI): first call
         # P=$07(C=1)/A=$B0/X=$11/Y=$22, second P=$06(C=0)/A=$35/X=$66/Y=$77.
@@ -771,6 +781,40 @@ class Sprdma35Synthetic(unittest.TestCase):
             self.assertNotEqual(buf[base + 17], buf[base + 20] & ~0x10)  # A2 != P2
         self._check_canary(cold, base)
         self._check_canary(warm, base)
+
+    def test_sprdma_preserves_decimal_and_overflow(self):
+        # T03 previously-NOT_RUN states: every supplied return vector entered
+        # with D=0/V=0 (docs/63-ex-sprdma-b1.md). The 9-byte body contains no
+        # decimal-mode arithmetic and no flag-setting instruction, so PHP/PLP
+        # must round-trip D (decimal) and V (overflow) exactly like N/Z/C.
+        # First call P=$4E (V=1,D=1,I=1,Z=1,C=0), second P=$4F
+        # (V=1,D=1,I=1,Z=1,C=1): both Carry classes, IRQs masked at entry.
+        rec, base = self._run("dv", self._defines(0x4E, 0x11, 0x22,
+                                                  0x4F, 0x66, 0x77))
+        cold, warm = self._buf(rec)
+        self.assertEqual(cold, warm)
+        for buf in (cold, warm):
+            self._check_dv(buf, base)
+            self.assertEqual(buf[base + 4] & 0x48, 0x48)   # V=1,D=1 kept, call 1
+            self.assertEqual(buf[base + 20] & 0x48, 0x48)  # V=1,D=1 kept, call 2
+            self.assertEqual(buf[base + 4] & 0x01, 0x00)   # C=0 kept, call 1
+            self.assertEqual(buf[base + 20] & 0x01, 0x01)  # C=1 kept, call 2
+        self._check_sp(cold, base, 0xFF)
+        self._check_sp(warm, base, 0xFF)
+        self._check_canary(cold, base)
+        self._check_canary(warm, base)
+
+    def test_sprdma_mutant_force_cld_balanced_red(self):
+        # The D=1 vector above is load-bearing: balanced cavity body
+        # B1 + CLD before RTS (clean return, only Decimal differs). Entry
+        # D=1 must RED on the direct D mismatch; the pre-existing C-only
+        # vectors enter D=0, where CLD is a no-op and the mutant survives.
+        rec, base = self._run_balanced("m-cld-bal", MUT_CLD10,
+                                        self._defines(0x4E, 0x11, 0x22,
+                                                      0x4F, 0x66, 0x77))
+        self._assert_mutant_red(rec, base, check=self._check_dv,
+                                allowed_abnormal=set(),
+                                mutant_tag="M-D1-preservation (balanced)")
 
     def test_checker_distinguishes_a_from_p(self):
         # The preservation checker itself must fire. Every asserted field

@@ -4562,13 +4562,13 @@ def _move_scope_kind(op, raw):
     descriptor 3+ merge (openness statically unknown).
     """
     if raw is None:
-        # No word at all: a dangling `1<&`/`2>&` (including an empty quoted
-        # word dropped by the lexer, e.g. `1<&""`) never runs its command in
-        # Bash (syntax error / skipped group), so the pre-group stdin
-        # persists (fail-closed restore). Anything else keeps prior handling.
+        # No word at all: a dangling `<&`/`>&` (any fd, including default-fd
+        # and empty quoted word dropped by the lexer, e.g. `>&""`) is a
+        # syntax error in Bash (group skipped), so pre-group stdin persists
+        # (fail-closed restore). Anything else keeps prior handling.
         _m2 = re.match(r"^(\d*)(.*)$", op, re.S)
-        _fd2, _base2 = _m2.group(1), _m2.group(2)
-        if _base2 in ("<&", ">&") and _fd2 != "" and _fd2.strip("0") != "":
+        _base2 = _m2.group(2)
+        if _base2 in ("<&", ">&"):
             return "restore"
         return None
     m = re.match(r"^(\d*)(.*)$", op, re.S)
@@ -4626,10 +4626,15 @@ def _move_scope_kind(op, raw):
             # A quoted dash moves nothing. A lone quoted dash still closes
             # the op's own fd (`"-"` verified on Bash); a quoted dash with
             # a prefix is rejected by `<&` (skip -> restore) and reads a
-            # filename for `>&` (no fd-0 change).
+            # filename for `>&` (no fd-0 change) — but a filename can fail
+            # to open and skip the group (Issue #836/F2).
             if not prefix:
                 return None
-            return "restore" if base == "<&" else None
+            if base == "<&":
+                return "restore"
+            if (fd == "" or fd.lstrip("0") == "1") and _redirect_target_provably_openable(None, raw):
+                return None
+            return "merge"
         if not prefix:
             # Bare `-` closes the op's own fd (no fd-0 change); a lone
             # escaped dash is rejected by Bash (skip -> restore).
@@ -4640,7 +4645,12 @@ def _move_scope_kind(op, raw):
         if any(k == "lit" and not c.isdigit() for k, c in prefix):
             # Non-digit prefix (`foo-`, literal `$` already handled below):
             # `<&` rejects (skip -> restore), `>&` opens a file.
-            return "restore" if base == "<&" else None
+            # A >& file open can fail and skip the group (Issue #836/F2).
+            if base == "<&":
+                return "restore"
+            if (fd == "" or fd.lstrip("0") == "1") and _redirect_target_provably_openable(None, raw):
+                return None
+            return "merge"
         if stripped != "" and all(c.isdigit() for c in stripped):
             if stripped.strip("0") == "":
                 # Certain move from fd 0: restore iff the destination is
@@ -4655,18 +4665,30 @@ def _move_scope_kind(op, raw):
             # skip); merge only when the destination openness is unknown.
             return "restore" if _dest_small else "merge"
         # Non-digit remainder: reject-vs-file as above.
-        return "restore" if base == "<&" else None
+        # A >& file open can fail and skip the group (Issue #836/F2).
+        if base == "<&":
+            return "restore"
+        if (fd == "" or fd.lstrip("0") == "1") and _redirect_target_provably_openable(None, raw):
+            return None
+        return "merge"
     if _raw_is_dynamic(raw):
         # Bare dynamic word: `<&` may dup (inner persists) or skip
-        # (pre-group) -> merge; `>&` is a filename (parse-time).
-        return "merge" if base == "<&" else None
+        # (pre-group) -> merge; `>&` may be dup/close/move/filename/
+        # ambiguous (parse-time unknown) and a file open can fail and
+        # skip the group (Issue #836/F2). Fail-closed merge for >&.
+        return "merge"
     # No trailing dash: strip quotes for the shape test.
     stripped = "".join(c for k, c in toks if k in ("lit", "q"))
     if any(k == "e" for k, _ in toks):
         # Backslash words: `<&` rejects them (skip -> restore); `>&` reads
         # them as filenames (`\foo`, `\0` verified) except move-shaped
         # `\M-`, which is rejected (handled in the dash branch above).
-        return "restore" if base == "<&" else None
+        # A >& file open can fail and skip the group (Issue #836/F2).
+        if base == "<&":
+            return "restore"
+        if (fd == "" or fd.lstrip("0") == "1") and _redirect_target_provably_openable(None, raw):
+            return None
+        return "merge"
     if stripped != "" and all(c.isdigit() for c in stripped):
         return None  # plain dup (`0`, `"0"`): fd 0 passes through
     if stripped == "-":
@@ -4674,7 +4696,83 @@ def _move_scope_kind(op, raw):
     if stripped == "":
         return "restore"  # empty word (`""`): rejected -> skip -> restore
     # Plain words: `<&` rejects them (skip -> restore), `>&` opens a file.
-    return "restore" if base == "<&" else None
+    # A >& file open (or ambiguous redirect) can fail and skip the group
+    # (Issue #836 item 2/F2) => merge unless target is provably /dev/null and
+    # the >& form is unambiguous. Only default-fd / fd 1 >& filename is the
+    # bash stdout+stderr shorthand; explicit non-default fds (2>& /dev/null,
+    # 0>& /dev/null) are ambiguous redirects and skip the group (review F1).
+    if base == "<&":
+        return "restore"
+    if (fd == "" or fd.lstrip("0") == "1") and _redirect_target_provably_openable(None, raw):
+        return None
+    return "merge"
+
+
+def _is_file_open_redirect(op):
+    """True for a redirect that opens a filesystem path (not a dup/close/move).
+
+    File opens can fail before a compound command runs, which skips the whole
+    group and leaves pre-group stdin intact (Issue #836 item 2). Dup/close/move
+    operators (`<&`, `>&`) are handled separately by _stdin_op_effect / _move_scope_kind.
+    """
+    if op.startswith("&>"):
+        return True
+    m = re.match(r"^(\d*)(.*)$", op, re.S)
+    base = m.group(2)
+    return base not in ("<&", ">&")
+
+
+def _redirect_target_provably_openable(target, raw):
+    """True only for targets bash can be relied on to open as /dev/null.
+
+    /dev/null is the only path treated as provably openable here. Any other
+    path may fail to open (missing
+    directory, permissions, etc.), which causes bash to skip the compound
+    command and preserve pre-group stdin (Issue #836 item 2). Unknown/dynamic/
+    opaque targets are treated as not provably openable (fail-closed).
+    """
+    if raw is None:
+        return False
+    if _raw_is_dynamic(raw):
+        return False
+    toks = []
+    i, n, in_s, in_d = 0, len(raw), False, False
+    while i < n:
+        c = raw[i]
+        if in_s:
+            if c == "'":
+                in_s = False
+            else:
+                toks.append(c)
+            i += 1
+            continue
+        if in_d:
+            if c == '"':
+                in_d = False
+            elif c == "\\" and i + 1 < n and raw[i + 1] in '$`"\\\n':
+                toks.append(raw[i + 1])
+                i += 2
+                continue
+            else:
+                toks.append(c)
+            i += 1
+            continue
+        if c == "'":
+            in_s = True
+            i += 1
+            continue
+        if c == '"':
+            in_d = True
+            i += 1
+            continue
+        if c == "\\" and i + 1 < n:
+            toks.append(raw[i + 1])
+            i += 2
+            continue
+        toks.append(c)
+        i += 1
+    return "".join(toks) == "/dev/null"
+
 
 def _fd0_scope_change(seg):
     """'restore' | 'merge' | None: scoped-fd0 effect of one trailer segment.
@@ -4704,6 +4802,22 @@ def _fd0_scope_change(seg):
             return "restore"
         if m == "merge":
             found_merge = True
+            continue
+        # File-open redirect (not dup/close/move, not fd0 supply/close).
+        # Bash opens redirections before running a compound command; a
+        # failed open skips the whole group, so pre-group fd 0 survives.
+        # The success/failure outcome is statically unknown for ordinary
+        # paths => merge (fail-closed union). Provably-openable targets
+        # (/dev/null) keep the existing no-scope-effect behavior.
+        # An explicit fd-0 redirect also scopes/restores pre-group fd 0 for
+        # the whole group (both on success and on open-failure skip).
+        if _is_file_open_redirect(op):
+            _mfd = re.match(r"^(\d*)(.*)$", op, re.S)
+            _fd = _mfd.group(1) if _mfd else ""
+            if _fd != "" and _fd.lstrip("0") == "":
+                return "restore"
+            if not _redirect_target_provably_openable(target, raw):
+                found_merge = True
     return "merge" if found_merge else None
 
 

@@ -29,7 +29,8 @@
 ;   business; I masks only the MPR switch window via SEI/PLP pairing).
 ;   Leftover save slots are DROPPED with TSX/INX/TXS (never popped into
 ;   A/X/Y, which would clobber results); TSX destroys X, so results are
-;   stashed first and reloaded with LDA abs,X + TAX (no LDX abs,X on HuC6280).
+;   stashed first and reloaded with LDA $2100,X (no LDX abs,X on HuC6280)
+;   using X as the exact in-page stack offset, never a nonzero $21xx base.
 ; - No WRAM scratch: stack page only. `$20FE` and every other fixed RAM cell
 ;   are untouched, so call-irrelevant cells (e.g. CD-read inputs) are
 ;   unchanged across the call.
@@ -79,22 +80,41 @@
     jsr $C000        ; body bank entry: Y/P per body contract, results per body contract
     pha              ; [6] save result A (TAM6 needs A next)
     phx              ; [7] save result X
-    tsx              ; top=result X: $2101=X, $2102=A, $2103=MPR6
+    ; Frame from the current SP (X=SP after TSX): SP+1=result X,
+    ; SP+2=result A, SP+3=MPR6, SP+4=Xin, SP+5=Ain, SP+6=P.
+    ; All accesses below use base $2100 with X as the exact in-page offset:
+    ; $21xx,X is a 16-bit add, so a nonzero base plus X>page-remainder would
+    ; leave the stack page at low S (e.g. $2103+$FE=$2201). $2100,X never
+    ; crosses the page for any 8-bit X, so the offset is computed by INX.
+    tsx
 .ifdef FAR_RESULT_CARRY
     ; Preserve body result carry (C) in caller P0 bit 0 while keeping
     ; caller I/D/T/N/V/Z restored at PLP. Body C is still in P here
-    ; (PHA/PHX/TSX do not affect C).
+    ; (PHA/PHX/TSX/INX/LDA do not affect C). P0 is at SP+6.
+    inx              ; X = SP+1
+    inx              ; X = SP+2
+    inx              ; X = SP+3
+    inx              ; X = SP+4
+    inx              ; X = SP+5
+    inx              ; X = SP+6 = P0
     bcc @rc_clr
-    lda $2106,x      ; P0
+    lda $2100,x      ; P0
     ora #$01
     bra @rc_set
 @rc_clr:
-    lda $2106,x      ; P0
+    lda $2100,x      ; P0
     and #$FE
 @rc_set:
-    sta $2106,x
+    sta $2100,x
+    dex              ; X = SP+5
+    dex              ; X = SP+4
+    dex              ; X = SP+3 = MPR6
+.else
+    inx              ; X = SP+1
+    inx              ; X = SP+2
+    inx              ; X = SP+3 = MPR6
 .endif
-    lda $2103,x      ; A = saved MPR6
+    lda $2100,x      ; A = saved MPR6
     tam6             ; MPR6 restore (single return path; no early exit above)
     plx              ; X = result X (kept)
     pla              ; A = result A (kept)
@@ -112,11 +132,11 @@
     dex              ; rebase X to the stash frame (4 bytes down)
     dex
     dex
-    dex
-    lda $2101,x      ; A = stashed result A
-    pha              ; park A in the garbage zone (above P0)
-    lda $2100,x      ; A = stashed result X (X base unchanged by PHA)
-    tax              ; X = result X
-    pla              ; A = result A
+    dex              ; X = stash X; X+1 = stash A
+    lda $2100,x      ; A = stashed result X
+    pha              ; park Xres in the dead Ain slot (above the P byte)
+    inx              ; X = stash A
+    lda $2100,x      ; A = stashed result A
+    plx              ; X = parked result X
     plp              ; restore caller P (incl. I from SEI window)
     rts

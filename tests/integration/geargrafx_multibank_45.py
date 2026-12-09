@@ -162,13 +162,30 @@ def check(label, rows, halt, angle, y=Y_PRESET, sp=0xFF, x_sentinel=0x5A):
     want = {"a": exp_a, "x": exp_x, "p": expected_p(angle), "y": y, "sp": sp, "s20fe": 0xA5}
     if {k: observed[k] for k in want} != want:
         raise Mismatch(f"{label}: observed {observed} want {want} (angle={angle:#04x} sin={oracle_sin(angle)})")
-    # cold/warm feasibility: warm row must also be at halt (probe already asserts phase sequence).
-    warm_rows = [r for r in rows if r["phase"] == "warm"]
+    # cold/warm feasibility: both phases must be present and match the same contract.
+    cold_rows = [r for r in rows if r.get("phase") == "cold"]
+    if len(cold_rows) != 1:
+        raise ValueError(f"{label}: expected 1 cold row, got {len(cold_rows)} phases={[r.get('phase') for r in rows]}")
+    warm_rows = [r for r in rows if r.get("phase") == "warm"]
     if len(warm_rows) != 1:
-        raise ValueError(f"{label}: expected 1 warm row, got {len(warm_rows)}")
+        raise ValueError(f"{label}: expected 1 warm row, got {len(warm_rows)} phases={[r.get('phase') for r in rows]}")
     warm = warm_rows[0]
-    if warm["pc"] != halt:
-        raise ValueError(f"{label}: warm not at halt (pc ${warm['pc']:04X} want ${halt:04X})")
+    if warm.get("pc") != halt:
+        raise ValueError(f"{label}: warm not at halt (pc ${warm.get('pc', -1):04X} want ${halt:04X})")
+    if warm.get("sp") != sp:
+        raise ValueError(f"{label}: warm SP ${warm.get('sp', -1):02X} want ${sp:02X}")
+    wmpr = warm.get("mpr")
+    for i, want_m in MPR_SENTINELS.items():
+        if wmpr is None or wmpr[i] != want_m:
+            raise ValueError(f"{label}: warm MPR{i} ${(wmpr[i] if wmpr else -1):02X} want ${want_m:02X}")
+    if wmpr[1] != 0xF8 or wmpr[7] != 0:
+        raise ValueError(f"{label}: warm MPR1/7 changed {wmpr}")
+    ws = bytes.fromhex(warm["work_ram_0200_hex"])
+    warm_observed = {"a": ws[0], "x": ws[1], "p": ws[2] & 0xCF, "y": ws[3],
+                     "sp": ws[5], "s20fe": ws[7],
+                     "pc": warm["pc"], "mpr": list(warm["mpr"])}
+    if {k: warm_observed[k] for k in want} != want:
+        raise Mismatch(f"{label}: warm observed {warm_observed} want {want} (angle={angle:#04x} sin={oracle_sin(angle)})")
     return observed
 
 
@@ -252,9 +269,34 @@ def check_continuous(label, rows, halt, a1, a2, y=Y_PRESET, sp=0xFF):
         raise ValueError(f"{label}: SP store ${s[5]:02X} want ${sp:02X}")
     if s[7] != 0xA5:
         raise ValueError(f"{label}: sentinel $20FE changed to ${s[7]:02X}")
-    warm_rows = [r for r in rows if r["phase"] == "warm"]
-    if len(warm_rows) != 1 or warm_rows[0]["pc"] != halt:
-        raise ValueError(f"{label}: warm not at halt")
+    cold_rows = [r for r in rows if r.get("phase") == "cold"]
+    if len(cold_rows) != 1:
+        raise ValueError(f"{label}: expected 1 cold row, got {len(cold_rows)} phases={[r.get('phase') for r in rows]}")
+    warm_rows = [r for r in rows if r.get("phase") == "warm"]
+    if len(warm_rows) != 1:
+        raise ValueError(f"{label}: expected 1 warm row, got {len(warm_rows)} phases={[r.get('phase') for r in rows]}")
+    warm = warm_rows[0]
+    if warm.get("pc") != halt:
+        raise ValueError(f"{label}: warm not at halt (pc ${warm.get('pc', -1):04X} want ${halt:04X})")
+    if warm.get("sp") != sp:
+        raise ValueError(f"{label}: warm SP ${warm.get('sp', -1):02X} want ${sp:02X}")
+    wmpr = warm.get("mpr")
+    for i, want_m in MPR_SENTINELS.items():
+        if wmpr is None or wmpr[i] != want_m:
+            raise ValueError(f"{label}: warm MPR{i} ${(wmpr[i] if wmpr else -1):02X} want ${want_m:02X}")
+    if wmpr[1] != 0xF8 or wmpr[7] != 0:
+        raise ValueError(f"{label}: warm MPR1/7 changed {wmpr}")
+    ws = bytes.fromhex(warm["work_ram_0200_hex"])
+    wobs1 = {"a": ws[0], "x": ws[1], "p": ws[2] & 0xCF, "y": ws[3]}
+    wobs2 = {"a": ws[0x10], "x": ws[0x11], "p": ws[0x12] & 0xCF, "y": ws[0x13]}
+    if wobs1 != want1:
+        raise Mismatch(f"{label} warm call1: observed {wobs1} want {want1} (a1={a1:#04x})")
+    if wobs2 != want2:
+        raise Mismatch(f"{label} warm call2: observed {wobs2} want {want2} (a2={a2:#04x})")
+    if ws[5] != sp:
+        raise ValueError(f"{label}: warm SP store ${ws[5]:02X} want ${sp:02X}")
+    if ws[7] != 0xA5:
+        raise ValueError(f"{label}: warm sentinel $20FE changed to ${ws[7]:02X}")
     return {"call1": obs1, "call2": obs2, "mpr": list(mpr), "sp": cold["sp"]}
 
 
@@ -365,52 +407,92 @@ def guest_interleaved_45_3f_45(reset, angle1, a_mul, x_mul, angle2, y=Y_PRESET, 
 
 
 def _obs_bytes(rows, halt):
-    row = next((r for r in rows if r["phase"] == "cold" and r["pc"] == halt), None)
-    if row is None:
-        row = next(r for r in rows if r["pc"] == halt)
+    cold_rows = [r for r in rows if r.get("phase") == "cold"]
+    if len(cold_rows) != 1:
+        raise ValueError(f"expected exactly 1 cold row, got {len(cold_rows)} phases={[r.get('phase') for r in rows]}")
+    row = cold_rows[0]
+    if row.get("pc") != halt:
+        raise ValueError(f"cold not at halt: pc=${row.get('pc', -1):04X} want=${halt:04X}")
+    warm_rows = [r for r in rows if r.get("phase") == "warm"]
+    if len(warm_rows) != 1:
+        raise ValueError(f"expected exactly 1 warm row, got {len(warm_rows)} phases={[r.get('phase') for r in rows]}")
+    warm = warm_rows[0]
+    if warm.get("pc") != halt:
+        raise ValueError(f"warm not at halt: pc=${warm.get('pc', -1):04X} want=${halt:04X}")
+    # Warm must match cold observable state (same execution result/MPR).
+    # MPR0 is not part of the MA_SIN contract check and may differ by probe phase.
+    if warm.get("sp") != row.get("sp"):
+        raise ValueError(f"cold/warm mismatch for sp: cold={row.get('sp')!r} warm={warm.get('sp')!r}")
+    cold_mpr = row.get("mpr")
+    warm_mpr = warm.get("mpr")
+    if cold_mpr is None or warm_mpr is None or len(cold_mpr) != 8 or len(warm_mpr) != 8:
+        raise ValueError(f"cold/warm mpr missing/shape: cold={cold_mpr!r} warm={warm_mpr!r}")
+    for i in (1, 2, 3, 4, 5, 6, 7):
+        if warm_mpr[i] != cold_mpr[i]:
+            raise ValueError(f"cold/warm mismatch for mpr{i}: cold=${cold_mpr[i]:02X} warm=${warm_mpr[i]:02X}")
+    # MPR0 is excluded from cold/warm equality: outside MA_MUL8U/MA_SIN contract
+    # and observed to differ by probe phase on real Geargrafx (cold!=warm) while
+    # MPR1-7 match the contract. RAM/result/MPR1-7/SP are validated below.
+    if warm.get("work_ram_0200_hex") != row.get("work_ram_0200_hex"):
+        raise ValueError("cold/warm work_ram_0200_hex mismatch")
     b = bytes.fromhex(row["work_ram_0200_hex"])
-    return row, b
+    return row, warm, b
+
+
+def _require(cond, label, field, observed, expected):
+    if not cond:
+        raise Mismatch(f"{label}: {field} observed={observed!r} expected={expected!r}")
 
 
 def check_interleaved_3f_45_3f(label, rows, halt, a1, x1, angle, a2, x2, y=Y_PRESET, sp=0xFF):
-    row, b = _obs_bytes(rows, halt)
+    row, warm, b = _obs_bytes(rows, halt)
     lo1, hi1 = expected_mul(a1, x1)
     lo2, hi2 = expected_mul(a2, x2)
     sa, sx = expected_sin(angle)
     # mul1
-    assert b[0x00] == lo1 and b[0x01] == hi1, (label, "mul1", hex(b[0x00]), hex(b[0x01]), hex(lo1), hex(hi1))
-    assert b[0x03] == y, (label, "mul1 y")
+    _require(b[0x00] == lo1 and b[0x01] == hi1, label, "mul1_a_x", (hex(b[0x00]), hex(b[0x01])), (hex(lo1), hex(hi1)))
+    _require((b[0x02] & 0xCF) == (expected_p(a1) & 0xCF), label, "mul1_p", hex(b[0x02] & 0xCF), hex(expected_p(a1) & 0xCF))
+    _require(b[0x03] == y, label, "mul1_y", hex(b[0x03]), hex(y))
     # sin
-    assert b[0x10] == sa and b[0x11] == sx, (label, "sin", hex(b[0x10]), hex(b[0x11]), hex(sa), hex(sx))
-    assert b[0x13] == y, (label, "sin y")
+    _require(b[0x10] == sa and b[0x11] == sx, label, "sin_a_x", (hex(b[0x10]), hex(b[0x11])), (hex(sa), hex(sx)))
+    _require((b[0x12] & 0xCF) == (expected_p(angle) & 0xCF), label, "sin_p", hex(b[0x12] & 0xCF), hex(expected_p(angle) & 0xCF))
+    _require(b[0x13] == y, label, "sin_y", hex(b[0x13]), hex(y))
     # mul2
-    assert b[0x20] == lo2 and b[0x21] == hi2, (label, "mul2", hex(b[0x20]), hex(b[0x21]), hex(lo2), hex(hi2))
-    assert b[0x23] == y, (label, "mul2 y")
+    _require(b[0x20] == lo2 and b[0x21] == hi2, label, "mul2_a_x", (hex(b[0x20]), hex(b[0x21])), (hex(lo2), hex(hi2)))
+    _require((b[0x22] & 0xCF) == (expected_p(a2) & 0xCF), label, "mul2_p", hex(b[0x22] & 0xCF), hex(expected_p(a2) & 0xCF))
+    _require(b[0x23] == y, label, "mul2_y", hex(b[0x23]), hex(y))
     # sp/sentinel/mpr
-    assert b[0x05] == sp, (label, "sp", hex(b[0x05]), hex(sp))
-    assert b[0x07] == 0xA5, (label, "sentinel")
+    _require(b[0x05] == sp, label, "sp_ram", hex(b[0x05]), hex(sp))
+    _require(row.get("sp") == sp, label, "cpu_sp_cold", row.get("sp"), sp)
+    _require(warm.get("sp") == sp, label, "cpu_sp_warm", warm.get("sp"), sp)
+    _require(b[0x07] == 0xA5, label, "sentinel", hex(b[0x07]), hex(0xA5))
     mpr = row["mpr"]
     for i, v in {1: 0xF8, 2: 0xF2, 3: 0xF3, 4: 0xF4, 5: 0xF5, 6: 0xF8, 7: 0x00}.items():
-        assert mpr[i] == v, (label, "mpr", i, hex(mpr[i]), hex(v))
+        _require(mpr[i] == v, label, f"mpr{i}", hex(mpr[i]), hex(v))
     return {"a1": a1, "x1": x1, "angle": angle, "a2": a2, "x2": x2, "ok": True}
 
 
 def check_interleaved_45_3f_45(label, rows, halt, angle1, a_mul, x_mul, angle2, y=Y_PRESET, sp=0xFF):
-    row, b = _obs_bytes(rows, halt)
+    row, warm, b = _obs_bytes(rows, halt)
     sa1, sx1 = expected_sin(angle1)
     sa2, sx2 = expected_sin(angle2)
     lo, hi = expected_mul(a_mul, x_mul)
-    assert b[0x00] == sa1 and b[0x01] == sx1, (label, "sin1")
-    assert b[0x03] == y, (label, "sin1 y")
-    assert b[0x10] == lo and b[0x11] == hi, (label, "mul")
-    assert b[0x13] == y, (label, "mul y")
-    assert b[0x20] == sa2 and b[0x21] == sx2, (label, "sin2")
-    assert b[0x23] == y, (label, "sin2 y")
-    assert b[0x05] == sp, (label, "sp")
-    assert b[0x07] == 0xA5, (label, "sentinel")
+    _require(b[0x00] == sa1 and b[0x01] == sx1, label, "sin1_a_x", (hex(b[0x00]), hex(b[0x01])), (hex(sa1), hex(sx1)))
+    _require((b[0x02] & 0xCF) == (expected_p(angle1) & 0xCF), label, "sin1_p", hex(b[0x02] & 0xCF), hex(expected_p(angle1) & 0xCF))
+    _require(b[0x03] == y, label, "sin1_y", hex(b[0x03]), hex(y))
+    _require(b[0x10] == lo and b[0x11] == hi, label, "mul_a_x", (hex(b[0x10]), hex(b[0x11])), (hex(lo), hex(hi)))
+    _require((b[0x12] & 0xCF) == (expected_p(a_mul) & 0xCF), label, "mul_p", hex(b[0x12] & 0xCF), hex(expected_p(a_mul) & 0xCF))
+    _require(b[0x13] == y, label, "mul_y", hex(b[0x13]), hex(y))
+    _require(b[0x20] == sa2 and b[0x21] == sx2, label, "sin2_a_x", (hex(b[0x20]), hex(b[0x21])), (hex(sa2), hex(sx2)))
+    _require((b[0x22] & 0xCF) == (expected_p(angle2) & 0xCF), label, "sin2_p", hex(b[0x22] & 0xCF), hex(expected_p(angle2) & 0xCF))
+    _require(b[0x23] == y, label, "sin2_y", hex(b[0x23]), hex(y))
+    _require(b[0x05] == sp, label, "sp_ram", hex(b[0x05]), hex(sp))
+    _require(row.get("sp") == sp, label, "cpu_sp_cold", row.get("sp"), sp)
+    _require(warm.get("sp") == sp, label, "cpu_sp_warm", warm.get("sp"), sp)
+    _require(b[0x07] == 0xA5, label, "sentinel", hex(b[0x07]), hex(0xA5))
     mpr = row["mpr"]
     for i, v in {1: 0xF8, 2: 0xF2, 3: 0xF3, 4: 0xF4, 5: 0xF5, 6: 0xF8, 7: 0x00}.items():
-        assert mpr[i] == v, (label, "mpr", i, hex(mpr[i]), hex(v))
+        _require(mpr[i] == v, label, f"mpr{i}", hex(mpr[i]), hex(v))
     return {"angle1": angle1, "a_mul": a_mul, "x_mul": x_mul, "angle2": angle2, "ok": True}
 
 

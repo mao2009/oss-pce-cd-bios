@@ -1095,8 +1095,8 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
             sta_count += 1
             if sta_count > 1:
                 raise ValueError(f'slot $34 dispatcher ${address:04X}: only one carry-merge STA allowed')
-            if operand.strip().lower() != '$2106,x':
-                raise ValueError(f'slot $34 dispatcher ${address:04X}: STA must be exact saved-P operand $2106,x, got {operand}')
+            if operand.strip().lower() != '$2100,x':
+                raise ValueError(f'slot $34 dispatcher ${address:04X}: STA must be exact saved-P operand $2100,x, got {operand}')
         if mnemonic in ('stx', 'sty', 'stz', 'tsb', 'trb'):
             raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
                              f'{mnemonic.upper()} not allowed in dispatcher')
@@ -1191,17 +1191,21 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
 def _verify_slot34_carry_diamond(insns, branch_edges, tam_mpr_addrs, jsr_body_addr):
     """R3-02: slot $34 only - exact carry-merge diamond in dispatcher.
 
-    Allowed shape (after PHA/PHX/TSX, before restore load/TAM6):
+    Allowed shape (after PHA/PHX/TSX, before restore load/TAM6). X is the
+    exact in-page stack offset and every access uses base $2100 (a nonzero
+    $21xx base plus a wrapped X would leave the stack page at low S):
+      INX x6               (X = P0)
       BCC rc_clr
-      LDA $2106,x
+      LDA $2100,x
       ORA #$01
       BRA rc_set
     rc_clr:
-      LDA $2106,x
+      LDA $2100,x
       AND #$FE
     rc_set:
-      STA $2106,x          (exact saved-P stack operand)
-      LDA $2103,x          (mandatory restore load - must not be skipped)
+      STA $2100,x          (exact saved-P stack operand)
+      DEX; DEX; DEX        (X = MPR6)
+      LDA $2100,x          (mandatory restore load - must not be skipped)
       TAM #$40             (mandatory restore)
     Both paths join at rc_set before the mandatory restore load.
     """
@@ -1229,14 +1233,25 @@ def _verify_slot34_carry_diamond(insns, branch_edges, tam_mpr_addrs, jsr_body_ad
     # rc_clr starts at bcc_tgt, rc_set starts at bra_tgt
     rc_clr = bcc_tgt
     rc_set = bra_tgt
-    # Verify bcc falls through to lda $2106,x; ora #$01; bra rc_set
+    # Verify bcc falls through to lda $2100,x; ora #$01; bra rc_set
     bcc_i = pos[bcc_addr]
     rc_clr_i = pos[rc_clr]
     rc_set_i = pos[rc_set]
-    # Expected sequence between bcc (exclusive) and rc_clr (exclusive): LDA $2106,x; ORA #$01; BRA rc_set
+    # X is rebased to P0 by exactly six INX immediately before BCC.
+    if bcc_i < 6:
+        raise ValueError('slot $34 dispatcher: carry-merge BCC has no room for the six-INX P0 rebase')
+    for back in (6, 5, 4, 3, 2, 1):
+        a, _sz, _raw, m, _op = insns[bcc_i - back]
+        if m != 'inx':
+            raise ValueError(f'slot $34 dispatcher ${a:04X}: expected INX before carry-merge BCC, got {m.upper()}')
+    if bcc_i >= 7:
+        a, _sz, _raw, m, _op = insns[bcc_i - 7]
+        if m == 'inx':
+            raise ValueError(f'slot $34 dispatcher ${a:04X}: at most six INX may rebase X to P0 before BCC')
+    # Expected sequence between bcc (exclusive) and rc_clr (exclusive): LDA $2100,x; ORA #$01; BRA rc_set
     # i.e. bcc_i+1 = LDA, bcc_i+2 = ORA, bcc_i+3 = BRA == bra_addr
     expected_set_path = [
-        ('lda', '$2106,x'),
+        ('lda', '$2100,x'),
         ('ora', '#$01'),
         ('bra', None),  # target checked separately
     ]
@@ -1261,26 +1276,30 @@ def _verify_slot34_carry_diamond(insns, branch_edges, tam_mpr_addrs, jsr_body_ad
     # Verify bra targets rc_set
     if bra_tgt != rc_set:
         raise ValueError('slot $34 dispatcher: BRA must target carry-merge join (rc_set)')
-    # Clear path at rc_clr: LDA $2106,x; AND #$FE
+    # Clear path at rc_clr: LDA $2100,x; AND #$FE
     if rc_set_i != rc_clr_i + 2:
         raise ValueError('slot $34 dispatcher: carry-merge clear path layout does not match approved diamond')
-    for idx, (em, eop) in [(rc_clr_i, ('lda', '$2106,x')), (rc_clr_i + 1, ('and', '#$fe'))]:
+    for idx, (em, eop) in [(rc_clr_i, ('lda', '$2100,x')), (rc_clr_i + 1, ('and', '#$fe'))]:
         a, sz, raw, m, op = insns[idx]
         if m != em:
             raise ValueError(f'slot $34 dispatcher ${a:04X}: expected {em.upper()} in carry-merge clear path')
         if op.strip().lower() != eop:
             raise ValueError(f'slot $34 dispatcher ${a:04X}: expected {em.upper()} {eop}, got {m.upper()} {op}')
-    # Join: STA $2106,x (exact saved-P operand)
+    # Join: STA $2100,x (exact saved-P operand)
     join_a, join_sz, join_raw, join_m, join_op = insns[rc_set_i]
-    if join_m != 'sta' or join_op.strip().lower() != '$2106,x':
-        raise ValueError(f'slot $34 dispatcher ${join_a:04X}: carry-merge join must be STA $2106,x (exact saved-P operand)')
-    # After join: mandatory restore load and TAM must follow immediately.
-    if rc_set_i + 2 >= len(insns):
-        raise ValueError('slot $34 dispatcher: carry-merge join not followed by restore load/TAM')
-    rest_a, rest_sz, rest_raw, rest_m, rest_op = insns[rc_set_i + 1]
-    tam_a, tam_sz, tam_raw, tam_m, tam_op = insns[rc_set_i + 2]
-    if rest_m != 'lda' or rest_op.strip().lower() != '$2103,x':
-        raise ValueError(f'slot $34 dispatcher ${rest_a:04X}: expected LDA $2103,x (mandatory MPR6 restore load) after carry-merge join')
+    if join_m != 'sta' or join_op.strip().lower() != '$2100,x':
+        raise ValueError(f'slot $34 dispatcher ${join_a:04X}: carry-merge join must be STA $2100,x (exact saved-P operand)')
+    # After join: DEX x3 rebases X to MPR6, then the mandatory restore load and TAM.
+    if rc_set_i + 5 >= len(insns):
+        raise ValueError('slot $34 dispatcher: carry-merge join not followed by rebase/restore load/TAM')
+    for step in (1, 2, 3):
+        a, _sz, _raw, m, _op = insns[rc_set_i + step]
+        if m != 'dex':
+            raise ValueError(f'slot $34 dispatcher ${a:04X}: expected DEX after carry-merge join, got {m.upper()}')
+    rest_a, rest_sz, rest_raw, rest_m, rest_op = insns[rc_set_i + 4]
+    tam_a, tam_sz, tam_raw, tam_m, tam_op = insns[rc_set_i + 5]
+    if rest_m != 'lda' or rest_op.strip().lower() != '$2100,x':
+        raise ValueError(f'slot $34 dispatcher ${rest_a:04X}: expected LDA $2100,x (mandatory MPR6 restore load) after carry-merge join')
     if tam_m != 'tam' or tam_op.strip().lower() != '#$40':
         raise ValueError(f'slot $34 dispatcher ${tam_a:04X}: expected TAM #$40 (mandatory MPR6 restore) after restore load')
     # Ensure no branch skips the restore load/TAM/JSR - already structurally impossible given exact layout,
@@ -1481,7 +1500,9 @@ def _verify_body_mpr_window(bank_bytes, spans, slot: int, img_base: int, mpr_ops
             target = raw[1] | (raw[2] << 8)
         elif mnemonic in REL2 or mnemonic.startswith(('bbr', 'bbs')):
             target = address + size + (raw[-1] - 256 if raw[-1] & 0x80 else raw[-1])
-        if target is not None and switch_addr < target <= restore_addr:
+        # R3-01/#1082: no outside entry into switch/restore window (including
+        # exact switch_addr boundary; pre-save TMA is before switch_addr).
+        if target is not None and switch_addr <= target <= restore_addr:
             raise ValueError(f'slot ${slot:02X} body ${address:04X}: {mnemonic.upper()} '
                              f'${target:04X} enters MPR0 window mid-sequence')
 

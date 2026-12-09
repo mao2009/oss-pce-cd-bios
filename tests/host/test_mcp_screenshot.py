@@ -767,6 +767,30 @@ class McpScreenshot(unittest.TestCase):
                                        slot_dir=str(self.slots))[:2],
                          ("FAIL", "invalid_schedule"))
 
+    def test_empty_schedule_rejected_fail_closed(self):
+        # #980: empty schedule must not produce a zero-screenshot PASS.
+        for empty in ([], ()):
+            with self.subTest(schedule=empty):
+                with mock.patch.object(s.base, "Client",
+                                       side_effect=AssertionError("must not spawn")):
+                    status, reason, ev = s.run_session(
+                        self.bin, self.rom, schedule=empty,
+                        fixture_root=str(self.dir), slot_dir=str(self.slots))
+                self.assertEqual((status, reason), ("FAIL", "invalid_schedule"))
+                self.assertEqual(ev, {})
+
+    def test_empty_cycles_rejected_fail_closed(self):
+        # #980: empty cycles must not produce a zero-screenshot PASS.
+        for empty in ((), [], iter(())):
+            with self.subTest(cycles=empty):
+                with mock.patch.object(s.base, "Client",
+                                       side_effect=AssertionError("must not spawn")):
+                    status, reason, ev = s.run_session(
+                        self.bin, self.rom, cycles=empty,
+                        fixture_root=str(self.dir), slot_dir=str(self.slots))
+                self.assertEqual((status, reason), ("FAIL", "invalid_cycles"))
+                self.assertEqual(ev, {})
+
     # R3-3: trusted-fixture provenance (name-based registry, tmpdir only).
     def test_rom_outside_allowlist_rejected_without_read(self):
         outside = self.dir / "outside.pce"
