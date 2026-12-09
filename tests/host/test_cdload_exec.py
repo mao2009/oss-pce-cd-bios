@@ -182,9 +182,12 @@ def two_read_observation(lba=SEQ_LBA):
         records["RUN"].append({"cycle": cycle, "reason": "cd_halt_fail", **halt_fields(),
                                "sp": 0xFF, "mpr": list(EXPECTED_MPR),
                                "result_hex": result.hex(), "buffer_hex": buffer.hex()})
-        for step, name in ((10, "cd_data_done"), (20, "cd_second_read")):
-            records["HIT"].append({"cycle": cycle, "name": name, "step": step,
-                                   "buffer_head_hex": first_head})
+        for step, name in ((0, "cd_buffer_ready"), (10, "cd_data_done"), (20, "cd_second_read"),
+                           (30, "payload_entry"), (40, "payload_done"), (50, "cd_payload_return")):
+            row = {"cycle": cycle, "name": name, "step": step}
+            if name in ("cd_data_done", "cd_second_read"):
+                row["buffer_head_hex"] = first_head
+            records["HIT"].append(row)
         for sector in (lba, lba + 1):
             records["PHASE"].append({"cycle": cycle, "scsi_phase": PHASE_DATA_IN,
                                      "load_sector": sector, "load_count": 1})
@@ -370,6 +373,31 @@ class CdLoadExecSequentialJudgeTests(unittest.TestCase):
             buffer[judge.EXEC_OFF:judge.EXEC_OFF + len(SEQ_FIRST_CODE)] = SEQ_FIRST_CODE
             run["buffer_hex"] = buffer.hex()
         self.assertTwoReadsRejected(records)
+
+    def test_two_reads_rejects_missing_execution_hit(self):
+        for missing in ("payload_entry", "payload_done", "cd_payload_return"):
+            with self.subTest(missing=missing):
+                records = two_read_observation()
+                records["HIT"] = [hit for hit in records["HIT"] if hit["name"] != missing]
+                self.assertTwoReadsRejected(records)
+
+    def test_two_reads_rejects_out_of_order_execution(self):
+        records = two_read_observation()
+        hits = records["HIT"]
+        entry = next(i for i, hit in enumerate(hits) if hit["name"] == "payload_entry")
+        done = next(i for i, hit in enumerate(hits) if hit["name"] == "payload_done")
+        hits[entry], hits[done] = hits[done], hits[entry]
+        self.assertTwoReadsRejected(records)
+
+    def test_two_reads_rejects_wrong_marker_tuple(self):
+        for index, value in ((4, 0xF7), (6, 0x3C)):
+            with self.subTest(index=index):
+                records = two_read_observation()
+                for run in records["RUN"]:
+                    buffer = bytearray(bytes.fromhex(run["buffer_hex"]))
+                    buffer[judge.MARK_OFF + index] = value
+                    run["buffer_hex"] = buffer.hex()
+                self.assertTwoReadsRejected(records)
 
     def test_two_reads_rejects_truncated_ram_dump(self):
         records = two_read_observation()

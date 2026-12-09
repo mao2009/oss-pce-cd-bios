@@ -37,6 +37,10 @@ EXEC_WINDOW_BYTES = 0x100   # $3000-$30FF sentinel window (255 code bytes + $30F
 EXEC_WINDOW_END_OFF = EXEC_OFF + EXEC_WINDOW_BYTES  # $3100 in the RAM dump
 MAX_PCEX_LENGTH = 255     # PCEX length is one byte (1..255); see build_cdload_exec.encode_sector
 ORDER = ("cd_buffer_ready", "cd_data_done", "payload_entry", "payload_done", "cd_payload_return", "cd_halt_ok")
+# The sequential-READ path reaches cd_second_read between the first transfer and the second
+# payload's execution; the payload still runs from EXEC and returns through cd_payload_return.
+TWO_READ_ORDER = ("cd_buffer_ready", "cd_data_done", "cd_second_read",
+                  "payload_entry", "payload_done", "cd_payload_return")
 HEADER_FAILURES = {20, 21, 22, 23}  # rejected at stage 11, after the full sector was transferred
 
 
@@ -128,6 +132,9 @@ def judge_two_reads(records, first_code, second_code, lba):
 
     The second sector carries a payload variant, so its execution is visible as the
     project-own PAYLOAD_MARKER_MISMATCH (30) at stage 15 rather than a second identical success.
+    The second payload must actually run after the second READ: the HIT order includes
+    cd_second_read before payload_entry/payload_done/cd_payload_return, and the marker tuple
+    (A5 5A, MPR1, SP, trailer) is the variant payload's, not only its final trailer byte.
     """
     if [run["cycle"] for run in records["RUN"]] != ["cold", "warm"]:
         raise ValueError("missing cold/warm runs")
@@ -152,8 +159,16 @@ def judge_two_reads(records, first_code, second_code, lba):
                              f"{next(i for i, (a, b) in enumerate(zip(buffer[:SECTOR_BYTES], second)) if a != b)}")
         if buffer[EXEC_OFF:EXEC_OFF + len(second_code)] != second_code:
             raise ValueError(f"{cycle}: EXEC holds the first payload, not the second sector's")
-        if buffer[MARK_OFF + 6] != VARIANT_TRAILER:
-            raise ValueError(f"{cycle}: marker trailer is not the second payload's")
+        hits = [h for h in records["HIT"] if h["cycle"] == cycle and h["name"] in TWO_READ_ORDER]
+        names = [h["name"] for h in hits]
+        if names != list(TWO_READ_ORDER):
+            raise ValueError(f"{cycle}: label order {names} is not the second READ followed by the payload path")
+        steps = [h["step"] for h in hits]
+        if steps != sorted(steps) or len(set(steps)) != len(steps):
+            raise ValueError(f"{cycle}: label arrival steps not increasing: {steps}")
+        mark = buffer[MARK_OFF:MARK_OFF + 7]
+        if (mark[0], mark[1], mark[4], mark[5], mark[6]) != (0xA5, 0x5A, 0xF8, 0xFF, VARIANT_TRAILER):
+            raise ValueError(f"{cycle}: observed marker {mark.hex()} is not the second payload's")
 
 
 def judge_two_reads_second_fail(records, first_code, lba):
