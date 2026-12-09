@@ -62,9 +62,9 @@ def encode_sector(lba: int, code: bytes, entry: int = 0) -> bytes:
     return body + sector_payload(lba)[len(body):]
 
 
-def build_exec_disc(directory: Path, lba: int, code: bytes, entry: int = 0) -> Path:
-    """Write a synthetic CUE/BIN (16 reference sectors) with the encoded payload sector at `lba`."""
-    build_image(directory, DISC_SECTORS)
+def build_exec_disc(directory: Path, lba: int, code: bytes, entry: int = 0, sectors: int = DISC_SECTORS) -> Path:
+    """Write a synthetic CUE/BIN (`sectors` reference sectors) with the encoded payload sector at `lba`."""
+    build_image(directory, sectors)
     sector = encode_sector(lba, code, entry)
     bin_path = directory / BIN_NAME
     raw = bytearray(bin_path.read_bytes())

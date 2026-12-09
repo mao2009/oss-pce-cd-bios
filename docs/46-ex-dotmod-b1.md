@@ -134,7 +134,9 @@ write history, cold+warm).
   balanced, cold/warm identical.
 - T03 preservation: C=1 (`$07`) and C=0 (`$06`) classes GREEN with exact
   A/X/Y/P/MPRs/SP; A!=P mixed vector GREEN with independent A-vs-P
-  checks; boundary values GREEN.
+  checks; boundary values GREEN. D=1/V=1 entry (`$4E`/`$4F`, both Carry
+  classes, IRQs masked) GREEN with exact A/X/Y/P/MPRs/SP and canary -- the
+  previously-unverified decimal/overflow states.
 - T05 RAM scope: canary intact + zp pre/post intact + full-buffer
   cold/warm equality on every GREEN run, PLUS per-instruction WRAM
   value-change history: scaffold writes exactly the 6 transient stack bytes
@@ -151,9 +153,12 @@ write history, cold+warm).
 - T06 bad table: `$E06C` reroute to fallback RED.
 - T07 Carry-preservation oracle (balanced, channel b): cavity bodies
   +CLC/+SEC before RTS; forced-CLC GREEN on C=0 / RED on C=1 as
-  preservation mismatch; forced-SEC converse. Abnormal halts forbidden
-  for these mutants; arrival, clean RTS, SP balance (checked via `_check_sp`
-  on cold+warm in both RED and GREEN), cold/warm identity
+  preservation mismatch; forced-SEC converse. The D=1/V=1 vector adds a
+  balanced +CLD mutant: RED on the D=1 entry (D cleared, V kept, no other
+  deviation) and GREEN on the D=0 C-only vector (class-specific, so the
+  RED is caused by the entry state, not the cavity body). Abnormal halts
+  forbidden for these mutants; arrival, clean RTS, SP balance (checked via
+  `_check_sp` on cold+warm in both RED and GREEN), cold/warm identity
   required.
 - T10 stack smash (balanced zp shape): RED via guest-observed mismatch.
 - T11 boundaries: preservation probe (no reject code); T=1 excluded (verified

@@ -13,6 +13,9 @@ preservation -> RTS resumption -> payload halt. Companion coverage:
   class as M7b-C0-preservation; no fabricated flag, no ok/reject values);
   nonzero entry A/X/Y preservation incl. A!=P vectors (a clobber mutant goes
   RED: no fixed success value);
+  D=1/V=1 entry preservation (P=$4E/$4F, both Carry classes) with a balanced
+  +CLD cavity mutant that must RED on the D=1 vector and stay GREEN on the
+  D=0 C-only vector (class-specific, load-bearing);
   VDC invariance on the real core (dedicated probe: AR unchanged for several
   entry AR values, all 20 VDC regs unchanged, MPRs/IDR/IRR unchanged);
   work-RAM scope (256-byte canary + full-buffer cold/warm equality);
@@ -331,6 +334,9 @@ B1_BODY = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28, 0x60))
 # clean RTS, only the Carry bit differs from B1):
 MUT_CLC10 = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28, 0x18, 0x60))
 MUT_SEC10 = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28, 0x38, 0x60))
+# Balanced decimal-flag mutant for the D=1/V=1 preservation case (4 pushes /
+# 4 pops, clean RTS, only Decimal differs from B1):
+MUT_CLD10 = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28, 0xD8, 0x60))
 # Balanced out-of-scope write mutant for the T05 write tracer (B1 + STA
 # $2200 + RTS; $2200 is outside the canary $2900-$29FF and zp $10):
 MUT_STA2200_12 = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28,
@@ -696,6 +702,13 @@ class Dotmod24Synthetic(unittest.TestCase):
         self._check_expected(cold, base, 0x07, aone, 0x11, 0x22,
                              0x07, atwo, 0x66, 0x77)
 
+    def _check_dv(self, cold, base):
+        # Entry P=$4E (V=1,D=1,I=1,Z=1,C=0) then $4F (V=1,D=1,I=1,Z=1,C=1):
+        # the previously-unverified D=1/V=1 states. A balanced +CLD mutant
+        # must RED here; the C-only vectors cannot see it (D=0 there).
+        self._check_expected(cold, base, 0x4E, 0x4E, 0x11, 0x22,
+                             0x4F, 0x4F, 0x66, 0x77)
+
     def _check_mixed(self, cold, base):
         # A!=P vector (synthetic example, not genuine ABI): first call
         # P=$07(C=1)/A=$B0/X=$11/Y=$22, second P=$06(C=0)/A=$35/X=$66/Y=$77.
@@ -748,6 +761,28 @@ class Dotmod24Synthetic(unittest.TestCase):
             self.assertEqual(buf[base + 20] & 0x01, 0x00)  # C=0 kept, call 2
             self.assertNotEqual(buf[base + 1], buf[base + 4] & ~0x10)  # A1 != P1
             self.assertNotEqual(buf[base + 17], buf[base + 20] & ~0x10)  # A2 != P2
+        self._check_sp(cold, base, 0xFF)
+        self._check_sp(warm, base, 0xFF)
+        self._check_canary(cold, base)
+        self._check_canary(warm, base)
+
+    def test_dotmod_preserves_decimal_and_overflow(self):
+        # T03 previously-unverified states: every supplied return vector
+        # entered with D=0/V=0. The 9-byte body contains no decimal-mode
+        # arithmetic and no flag-setting instruction, so PHP/PLP must
+        # round-trip D (decimal) and V (overflow) exactly like N/Z/C.
+        # First call P=$4E (V=1,D=1,I=1,Z=1,C=0), second P=$4F
+        # (V=1,D=1,I=1,Z=1,C=1): both Carry classes, IRQs masked at entry.
+        rec, base = self._run("dv", self._defines(0x4E, 0x11, 0x22,
+                                                  0x4F, 0x66, 0x77))
+        cold, warm = self._buf(rec)
+        self.assertEqual(cold, warm)
+        for buf in (cold, warm):
+            self._check_dv(buf, base)
+            self.assertEqual(buf[base + 4] & 0x48, 0x48)   # V=1,D=1 kept, call 1
+            self.assertEqual(buf[base + 20] & 0x48, 0x48)  # V=1,D=1 kept, call 2
+            self.assertEqual(buf[base + 4] & 0x01, 0x00)   # C=0 kept, call 1
+            self.assertEqual(buf[base + 20] & 0x01, 0x01)  # C=1 kept, call 2
         self._check_sp(cold, base, 0xFF)
         self._check_sp(warm, base, 0xFF)
         self._check_canary(cold, base)
@@ -2922,6 +2957,43 @@ class Dotmod24Synthetic(unittest.TestCase):
                                                      0x07, 0x66, 0x77))
         self._assert_green(rec, base, self._check_c1,
                            mutant_tag="M7b-C1-green (balanced SEC)")
+
+    def test_dotmod_mutant_force_cld_balanced_red(self):
+        # The D=1/V=1 vector above is load-bearing: balanced cavity body
+        # B1 + CLD before RTS (clean return, only Decimal differs). Entry
+        # D=1 must RED on the direct D mismatch; the pre-existing C-only
+        # vectors enter D=0, where CLD is a no-op (green control below).
+        rec, base = self._run_balanced("m-cld-bal", MUT_CLD10,
+                                        self._defines(0x4E, 0x11, 0x22,
+                                                      0x4F, 0x66, 0x77))
+        self._assert_mutant_red(rec, base, check=self._check_dv,
+                                allowed_abnormal=set(),
+                                mutant_tag="M-D1-preservation (balanced)")
+        # Decimal-specificity: the forced clear is observed DIRECTLY at
+        # both return offsets, V stays set, and D-clear is the ONLY
+        # deviation -- every other field matches the entry vector with D
+        # forced clear ($4E->$46, $4F->$47; B is masked by the checker).
+        # SP balance is verified on both cycles for the balanced RED too.
+        cold, warm = self._buf(rec)
+        self._check_sp(cold, base, 0xFF)
+        self._check_sp(warm, base, 0xFF)
+        for buf in (cold, warm):
+            self.assertEqual(buf[base + 4] & 0x08, 0x00)
+            self.assertEqual(buf[base + 20] & 0x08, 0x00)
+            self.assertEqual(buf[base + 4] & 0x40, 0x40)   # V untouched
+            self.assertEqual(buf[base + 20] & 0x40, 0x40)  # V untouched
+            self._check_expected(buf, base, 0x46, 0x4E, 0x11, 0x22,
+                                 0x47, 0x4F, 0x66, 0x77)
+
+    def test_dotmod_mutant_force_cld_balanced_green_c0(self):
+        # Class-specificity of the CLD mutant: at C=0/D=0 the forced clear
+        # is a no-op, so the same cavity body must stay GREEN -- the RED
+        # above is caused by the D=1 entry, not by the cavity body itself.
+        rec, base = self._run_balanced("m-cld-bal0", MUT_CLD10,
+                                        self._defines(0x06, 0x11, 0x22,
+                                                      0x06, 0x66, 0x77))
+        self._assert_green(rec, base, self._check_c0,
+                           mutant_tag="M-D1-C0-green (balanced CLD)")
 
     def test_dotmod_mutant_save_pha_to_php_red(self):
         # Stack-balanced A corruption (save-path PHA->PHP at body offset 1).

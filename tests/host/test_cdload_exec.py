@@ -62,6 +62,13 @@ class CdLoadExecBuildTests(unittest.TestCase):
         self.assertEqual(raw[at - 16:at - 16 + 12], b"\x00" + b"\xff" * 10 + b"\x00")  # sync pattern intact
         self.assertTrue(cue.exists())
 
+    def test_disc_sector_count_is_configurable(self):
+        cue = build_exec_disc(self.root / "single", 0, self.code, sectors=1)
+        raw = (self.root / "single" / BIN_NAME).read_bytes()
+        self.assertEqual(len(raw), RAW_BYTES)  # one sector: LBA 0 is both first and last
+        self.assertEqual(raw[USER_OFFSET:USER_OFFSET + SECTOR_BYTES], encode_sector(0, self.code))
+        self.assertTrue(cue.exists())
+
     def test_tampered_sector_byte_changes_only_its_bytes(self):
         clean = encode_sector(5, self.code)
         damaged = bytearray(clean)
@@ -136,6 +143,19 @@ def failure_observation():
     buffer[:SECTOR_BYTES] = b"\x5a" * SECTOR_BYTES
     buffer[judge.EXEC_OFF:judge.EXEC_WINDOW_END_OFF] = b"\x5a" * 256
     buffer[:SECTOR_BYTES] = encode_sector(5, PAYLOAD)
+    return {"CAP": [], "HIT": [], "PHASE": [],
+            "RUN": [{"cycle": c, "reason": "cd_halt_fail", **halt_fields(), "result_hex": result.hex(),
+                     "buffer_hex": buffer.hex()}
+                    for c in ("cold", "warm")]}
+
+
+def partial_failure(transferred=512, lba=5):
+    """Synthetic partial read: `transferred` bytes reached BUF, the rest is still the $5A sentinel."""
+    result = bytes([4, 5]) + transferred.to_bytes(2, "little") + bytes([0, 0, 0])
+    buffer = bytearray(6144)
+    buffer[:SECTOR_BYTES] = b"\x5a" * SECTOR_BYTES
+    buffer[judge.EXEC_OFF:judge.EXEC_WINDOW_END_OFF] = b"\x5a" * 256
+    buffer[:transferred] = encode_sector(lba, PAYLOAD)[:transferred]
     return {"CAP": [], "HIT": [], "PHASE": [],
             "RUN": [{"cycle": c, "reason": "cd_halt_fail", **halt_fields(), "result_hex": result.hex(),
                      "buffer_hex": buffer.hex()}
@@ -228,6 +248,22 @@ class CdLoadExecJudgeTests(unittest.TestCase):
                 edit(records["RUN"][0])
                 with self.assertRaises(ValueError):
                     judge.judge_failure(records, 20, 11, SECTOR_BYTES)
+
+    def test_judge_failure_checks_staging_buffer_consistency(self):
+        sector = encode_sector(5, PAYLOAD)
+        judge.judge_failure(partial_failure(), 4, 5, 512, sector=sector)
+        tail = partial_failure()
+        data = bytearray(bytes.fromhex(tail["RUN"][0]["buffer_hex"]))
+        data[512] ^= 0x01  # first byte past the transferred prefix must stay sentinel
+        tail["RUN"][0]["buffer_hex"] = data.hex()
+        with self.assertRaises(ValueError):
+            judge.judge_failure(tail, 4, 5, 512, sector=sector)
+        prefix = partial_failure()
+        data = bytearray(bytes.fromhex(prefix["RUN"][1]["buffer_hex"]))
+        data[100] ^= 0x01  # inside the transferred prefix: must equal the requested sector
+        prefix["RUN"][1]["buffer_hex"] = data.hex()
+        with self.assertRaises(ValueError):
+            judge.judge_failure(prefix, 4, 5, 512, sector=sector)
 
 
 if __name__ == "__main__":

@@ -20,7 +20,8 @@ System Card compatibility claim, and **not** a successful System Card or commerc
 | 8. return | stage 0 `cd_payload_return` checks the marker, then halts at `cd_halt_ok` | `cd_halt_ok` confirmed for 64 instructions, cold AND warm |
 
 PC order must be exactly `cd_buffer_ready`, `cd_data_done`, `payload_entry`, `payload_done`, `cd_payload_return`,
-`cd_halt_ok`. The judge rejects any other order.
+`cd_halt_ok`. The judge rejects any other order. The positive LBA cases also include a one-sector disc (LBA 0 is
+both the first and the last sector).
 
 ## Negative cases (same judge; each must be rejected)
 
@@ -34,8 +35,10 @@ PC order must be exactly `cd_buffer_ready`, `cd_data_done`, `payload_entry`, `pa
 | READ(6) for LBA 16 on a 16-sector disc | SCSI `PREMATURE_STATUS_PHASE` (5), 0 bytes |
 | READ(6) for LBA `0x1FFFFF` | `PREMATURE_STATUS_PHASE` (5), 0 bytes |
 | Drive abort at DATA-IN (`eject-in-data`) | `DATA_TIMEOUT` (4), 0 bytes (incomplete read) |
+| Drive abort after 512 DATA_IN bytes (`eject-after-data=512`) | `DATA_TIMEOUT` (4), 512 bytes; staging buffer is the sector prefix, the rest is still the `$5A` sentinel |
+| READ(6) with count = 2 (this experiment reads exactly one sector) | `INVALID_REQUEST` (9) at stage 1, 0 bytes |
 | Step budget 1000 | `budget`, header never reached |
-| Mutated observations (RAM code byte, marker MPR, MPR at halt, payload entry PC, missing return, unconfirmed halt, sector byte, result block, copy overshoot bytes) | rejected by the success judge |
+| Mutated observations (RAM code byte, marker MPR, MPR at halt, payload entry PC, missing return, unconfirmed halt, sector byte, result block, copy overshoot bytes, staging-buffer byte past a partial read) | rejected by the success/failure judge |
 | Partial EXEC copy before a header failure (synthetic records, `tests.host.test_pcex_boundary`) | rejected by the failure judge (`EXEC sentinel overwritten`) |
 
 ## Commands
@@ -53,7 +56,9 @@ cmp build/debug/cdload-exec/cdload-exec-probe-not-bios.pce build/release/cdload-
 
 - `CD_READ` ABI, System Card layout, interrupt-driven transfer, retries, TOC or track-type handling.
 - Real PC Engine hardware or a second emulator (NOT_TESTED).
-- A partial sector read with bytes transferred strictly between 0 and 2048 (only the abort at DATA-IN was injected).
+- A partial sector read with bytes transferred strictly between 0 and 2048 is covered only by the deterministic
+  `eject-after-data=N` abort; an abort at another SCSI phase, and state preservation across sequential READ
+  operations (this guest issues one READ(6) and halts), are NOT_TESTED.
 - A RAM copy fault (no RAM fault injection), an exec address other than `$3000`, and a payload larger than one sector.
   Length 256+, sector overflow and load-address excess are unrepresentable in one-byte PCEX (see `tests.host.test_pcex_boundary` and #668 evidence); the 255-byte maximum is proven on the real core, but a real-core negative for the unencodable values is NOT_RUN.
 - Any compatibility, boot, or game-loading result. The default DEV ROM, the #4 startup ROM and the 81-entry API table
