@@ -110,8 +110,21 @@ def run_probe(probe, rom, cue):
     return rows
 
 
+WORK_RAM_BYTES = 0x2000                   # the whole 8 KiB work RAM is the preservation contract
+
+
 def check_work_ram(label, ram):
-    """Full 8 KiB work-RAM check outside the transient stack and the output store."""
+    """Full 8 KiB work-RAM check outside the transient stack and the output store.
+
+    The observation must be exactly 8 KiB: a short (truncated) or oversized dump is
+    rejected, because unobserved bytes must never be reported as unchanged. This is
+    a check of the FINAL state (at the halt loop), not a trace of write events: a
+    write that stores the value already present, or one undone before the halt, is
+    not visible here. It is evidence of the end state only.
+    """
+    if len(ram) != WORK_RAM_BYTES:
+        raise ProbeRejected("RAM_INCOMPLETE",
+                            f"{label}: work RAM observation is {len(ram)} bytes, want exactly {WORK_RAM_BYTES}")
     stack = (0x100, 0x200)                 # $2100-$21FF: JSR/PHA/PLP/RTI transients only
     store = (STORE - 0x2000, STORE - 0x1FFC)   # $2200-$2203: the recorded A/P/X/Y
     for offset, value in enumerate(ram):
