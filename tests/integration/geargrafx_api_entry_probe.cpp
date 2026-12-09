@@ -140,9 +140,13 @@ int main(int argc, char** argv) {
     // vdc_ar/vdc_cr/vdc_rcr/vdc_sr read via GetState() pointers only (no MMIO,
     // no SR-clear side effect, no extra steps). Default 0 preserves the
     // historical 6/7-argument behavior byte-for-byte.
-    if (argc != 6 && argc != 7 && argc != 8) return 2;
+    if (argc != 6 && argc != 7 && argc != 8 && argc != 9) return 2;
     unsigned max_apicalls = 8;
     bool vdc_snapshot = false;
+    // Optional 9th argument: "internal" widens the watched caller to genuine BIOS
+    // code (never an authored call into a specific slot). Default stays the WRAM
+    // payload range so every historical invocation is unchanged.
+    bool internal_caller = false;
     if (argc >= 7) {
         const char* caparg = argv[6];
         if (caparg == nullptr || *caparg == '\0') return 2;
@@ -158,6 +162,11 @@ int main(int argc, char** argv) {
         long vdcval = std::strtol(vdcarg, &vdcend, 10);
         if (vdcend == vdcarg || *vdcend != '\0' || (vdcval != 0 && vdcval != 1)) return 2;
         vdc_snapshot = (vdcval == 1);
+    }
+    if (argc == 9) {
+        const char* scope = argv[8];
+        if (scope == nullptr || std::strcmp(scope, "internal") != 0) return 2;
+        internal_caller = true;
     }
     std::string mode = argv[5];
     bool commercial = false;
@@ -216,8 +225,9 @@ int main(int argc, char** argv) {
     // B2: CAP validity follows stepping success -- detector_valid is true
     // only when single-step execution is confirmed; a stepping failure
     // returns 6 below with detector false and runs no observation cycle.
-    std::printf("CAP {\"instruction_step\":%s,\"bios_loaded\":%s,\"loader\":\"%s\",\"cdrom_hardware\":%s,\"cdrom_media\":%s,\"disc_given\":%s,\"drive_ready\":%s,\"detector_valid_over_full_range\":%s}\n",
+    std::printf("CAP {\"instruction_step\":%s,\"bios_loaded\":%s,\"caller_scope\":\"%s\",\"loader\":\"%s\",\"cdrom_hardware\":%s,\"cdrom_media\":%s,\"disc_given\":%s,\"drive_ready\":%s,\"detector_valid_over_full_range\":%s}\n",
                 stepping ? "true" : "false", have_disc ? "true" : "false",
+                internal_caller ? "bios_internal" : "wram_payload",
                 have_disc ? "LoadBiosFromBuffer(syscard)+LoadMedia(cue)" : "SetCDROMType(STANDARD)+LoadHuCardFromBuffer",
                 core.GetMedia()->IsCDROMHardwareEnabled() ? "true" : "false",
                 core.GetMedia()->IsCDROM() ? "true" : "false", have_disc ? "true" : "false",
@@ -287,7 +297,13 @@ int main(int argc, char** argv) {
         auto observe_transition = [&](long arrival_step, unsigned from_pc, unsigned to_pc,
                                       unsigned from_sp, unsigned to_sp) {
             if (arrival_step <= 0) return;
-            if (!(from_pc >= kPayloadLo && from_pc < kPayloadHi)) return;
+            const bool payload_caller = from_pc >= kPayloadLo && from_pc < kPayloadHi;
+            // Internal scope: a genuine BIOS caller is observed only when it is
+            // outside the TABLE window itself, so table-internal recursion or a
+            // return landing in the table never counts as an entry.
+            const bool bios_caller = internal_caller && from_pc >= kTableBase &&
+                                     !(from_pc >= kTableBase && from_pc < kTableEnd);
+            if (!payload_caller && !bios_caller) return;
             if (!(to_pc >= kTableBase)) return;
             {
                 // Aggregate first: covers the full range even when recording drops.

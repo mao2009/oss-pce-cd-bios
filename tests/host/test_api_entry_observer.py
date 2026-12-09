@@ -110,6 +110,16 @@ class ProbeObservationOnlyTests(unittest.TestCase):
         self.assertIn("return_matches_caller", apicall_printf)
         self.assertIn("stack_check", apicall_printf)
 
+    def test_internal_caller_scope_is_opt_in(self):
+        # Default caller scope stays the WRAM payload range; "internal" is an
+        # explicit 9th argument used for natural BIOS-internal observation.
+        src = (ROOT / "tests" / "integration" / "geargrafx_api_entry_probe.cpp").read_text()
+        self.assertIn('caller_scope', src)
+        self.assertIn('std::strcmp(scope, "internal")', src)
+        self.assertIn('internal_caller ? "bios_internal" : "wram_payload"', src)
+        self.assertIn('const bool payload_caller = from_pc >= kPayloadLo && from_pc < kPayloadHi;', src)
+        self.assertIn('if (!(to_pc >= kTableBase)) return;', src)
+
     def test_commercial_mode_gates_ram_dumps(self):
         src = (ROOT / "tests" / "integration" / "geargrafx_api_entry_probe.cpp").read_text()
         self.assertIn('"commercial"', src)
