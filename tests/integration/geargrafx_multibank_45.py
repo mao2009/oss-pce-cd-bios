@@ -25,7 +25,7 @@ MPR6 restore / return-path contract added by R40 lane E (normal-dev target):
     after the call only runs if MPR6 is restored BEFORE the dispatcher RTS;
     a restore leak returns into bank3 at the same logical address instead.
   - Fault sensitivity: a 1-byte restore-leak mutant (post-body TAM #$40 ->
-    TAM #$20, $45 dispatcher only) must be DETECTED for both a mapped caller
+    TAM #$00, $45 dispatcher only) must be DETECTED for both a mapped caller
     MPR6 and the caller-in-window case (RED->GREEN).
   - Note: for caller MPR6=$03 (equal to the body bank) the final MPR value
     cannot distinguish "restored" from "never switched"; that case proves
@@ -168,13 +168,13 @@ def check(label, rows, halt, angle, y=Y_PRESET, sp=0xFF, x_sentinel=0x5A,
     if cold["sp"] != sp:
         raise ValueError(f"{label}: SP ${cold['sp']:02X} want ${sp:02X}")
     mpr = cold["mpr"]
+    if mpr[6] != mpr6:
+        raise ValueError(f"{label}: MPR6 ${mpr[6]:02X} want ${mpr6:02X} (restore leak)")
     for i, want in MPR_SENTINELS.items():
         if mpr[i] != want:
             raise ValueError(f"{label}: MPR{i} ${mpr[i]:02X} want ${want:02X}")
     if mpr[1] != 0xF8 or mpr[7] != 0:
         raise ValueError(f"{label}: MPR1/7 changed {mpr}")
-    if mpr[6] != mpr6:
-        raise ValueError(f"{label}: MPR6 ${mpr[6]:02X} want ${mpr6:02X} (restore leak)")
     s = bytes.fromhex(cold["work_ram_0200_hex"])
     exp_a, exp_x = expected_sin(angle)
     observed = {"a": s[0], "x": s[1], "p": s[2] & 0xCF, "y": s[3],
@@ -282,10 +282,11 @@ def run_callerbank(probe, base, folder, cue, reset, label, angle, sp=0xFF):
 
 
 def mpr_restore_leak(trusted):
-    """1-byte mutant: post-body TAM #$40 -> TAM #$20 (MPR6 restore leak).
+    """1-byte mutant: post-body TAM #$40 -> TAM #$00 (MPR6 restore leak).
 
     Targets the $45 dispatcher only (located via the $E0CF table entry), so
-    the $3F dispatcher's restore stays intact.
+    the $3F dispatcher's restore stays intact. TAM #$00 changes no MPR, so
+    MPR6 keeps the body bank ($03) after return.
     """
     b0 = trusted[:BANK_BYTES]
     e = b0[3 * SLOT + 1] | (b0[3 * SLOT + 2] << 8)
@@ -295,7 +296,7 @@ def mpr_restore_leak(trusted):
     jsr = bytes(b0).index(bytes([0x20, 0x00, 0xC0]), base)
     j = bytes(b0).index(bytes([0x53, 0x40]), jsr)
     v = bytearray(trusted)
-    v[j + 1] = 0x20
+    v[j + 1] = 0x00  # TAM #$00: no-op, MPR6 keeps the body bank (restore leak)
     return bytes(v)
 
 
@@ -706,7 +707,7 @@ def main():
                     raise AssertionError(f"{name}: NOT detected")
                 except (Mismatch, ValueError) as e:
                     evidence["faults"].append({
-                        "name": name, "note": "MPR6 restore leak (TAM #$40->#$20)",
+                        "name": name, "note": "MPR6 restore leak (TAM #$40->#$00)",
                         "detected": str(e),
                         "variant_sha256": hashlib.sha256(leak).hexdigest()})
 
