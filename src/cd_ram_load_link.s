@@ -23,9 +23,12 @@
 ;     length != $0800                         -> INVALID_LEN $67
 ;     destination outside [$3000, $3800]      -> INVALID_DEST $66
 ;         (allowed start range: the 2048-byte sector must fit in $3000-$3FFF)
+;   RL_STAGE is this wrapper's OWN progress stage, never the CD_READ link stage:
+;     1 = entered/validating, 2 = CD_READ transport called, 3 = copying, 4 = done.
 ;   Valid input: JSR cd_read_link_entry (CD_READ_LINK_V1 transport/error contract).
-;     link error -> RL_CODE = link code; the link's stage/bytes/SCSI/msg/last are copied
-;                   into RL_RES; nothing is copied to the destination.
+;     link error -> RL_CODE = A (the link code); RL_BYTES/RL_BYTES_HI/RL_SCSI/RL_MSG/
+;                   RL_LAST are copied from LINK_RES; RL_STAGE stays 2 (it is not
+;                   copied from the link); nothing is copied to the destination.
 ;     link success -> copy exactly 2048 bytes $2800-$2FFF to [dest, dest+2048).
 ;                   dest >= $3000, so source and destination never overlap.
 ;   Returns: A=code, C=0/Z=1 on success, C=1/Z=0 on error (N=bit7 of A).
@@ -36,6 +39,12 @@
 ;     writes $2800-$2FFF and LINK_RES $2320-$2329; on full success [dest, dest+2048)
 ;     is written. No $1800 access, no CDB write and no destination write on a
 ;     NO_MEDIA / INVALID_LEN / INVALID_DEST / CD_READ refusal path.
+;   ZP scratch: this linkage owns exactly ZP $12-$16 (physical work RAM $2012-$2016):
+;     cp_src $12-$13, cp_dst $14-$15, cp_pages $16. It writes them only on the copy
+;     path (link success); the values are NOT preserved. CD_READ_LINK_V1 owns $00-$11,
+;     the stack page is $2100-$21FF, the probe mailbox is $3F00, and the result blocks
+;     are $2320-$233A, so none of those overlap $12-$16; no other BOOT source or IPL
+;     loader uses $12-$16. CD exec ABI reservations are UNKNOWN and not claimed.
 ;   Unconfirmed CD exec aspects (Lane B contract is not merged here): slot $05 entry
 ;     address, caller argument/return ABI, PC transfer on success, and entry MPR/IRQ/SP
 ;     state are UNKNOWN. This helper assumes none of them and claims none of them.
@@ -87,7 +96,14 @@ ERR_NO_MEDIA = $65
 ERR_DEST     = $66
 ERR_LEN      = $67
 
+; --- RL_STAGE values: this wrapper's own progress stage (never the CD_READ stage) ---
+STAGE_ENTERED   = $01
+STAGE_TRANSPORT = $02
+STAGE_COPY      = $03
+STAGE_DONE      = $04
+
 ; --- ZP temps ($00-$11 are used by the probe/link; these are linkage-owned) ---
+; cp_src $12-$13, cp_dst $14-$15, cp_pages $16 = work RAM $2012-$2016.
 cp_src = $12
 cp_dst = $14
 cp_pages = $16
@@ -101,7 +117,7 @@ cd_ram_load_entry:
     ; Result block in-progress marker; stage 1 = entered.
     lda #$FF
     sta RL_CODE
-    lda #$01
+    lda #STAGE_ENTERED
     sta RL_STAGE
     lda #$00
     sta RL_BYTES
@@ -157,7 +173,7 @@ cd_ram_load_entry:
     rts
 
 @dest_ok:
-    lda #$02
+    lda #STAGE_TRANSPORT
     sta RL_STAGE
     jsr cd_read_link_entry
     bcc @link_ok
@@ -183,7 +199,7 @@ cd_ram_load_entry:
 
 @link_ok:
     ; --- copy exactly one sector from the staging buffer to the destination ---
-    lda #$03
+    lda #STAGE_COPY
     sta RL_STAGE
     lda #<STAGING
     sta cp_src
@@ -210,7 +226,7 @@ cd_ram_load_entry:
     sta RL_BYTES
     lda #>SECTOR_BYTES
     sta RL_BYTES_HI
-    lda #$04
+    lda #STAGE_DONE
     sta RL_STAGE
     lda #$00
     sta RL_CODE

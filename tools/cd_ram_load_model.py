@@ -25,6 +25,17 @@ RL_RES = 0x2330
 RL_FIELDS = ("code", "stage", "bytes_lo", "bytes_hi", "scsi", "msg", "last",
              "dest_lo", "dest_hi", "len_lo", "len_hi")
 
+# RL_STAGE is the wrapper's own progress stage, never the CD_READ link stage.
+STAGE_ENTERED = 1
+STAGE_TRANSPORT = 2
+STAGE_COPY = 3
+STAGE_DONE = 4
+
+# Linkage-owned ZP scratch (physical work RAM $2012-$2016):
+# cp_src $12-$13, cp_dst $14-$15, cp_pages $16.
+ZP_SCRATCH_LO = 0x12
+ZP_SCRATCH_HI = 0x16
+
 
 def _u16(value, name):
     if type(value) is not int or not 0 <= value <= 0xFFFF:
@@ -58,7 +69,7 @@ def ram_load(media=1, dest=0x3000, length=SECTOR_BYTES, **link_kwargs):
     err = validate(media, dest, length)
     result = {
         "a": None, "c": None, "z": None, "issued": False, "copied": None,
-        "rl": {"code": 0xFF, "stage": 1, "bytes_lo": 0, "bytes_hi": 0,
+        "rl": {"code": 0xFF, "stage": STAGE_ENTERED, "bytes_lo": 0, "bytes_hi": 0,
                "scsi": 0, "msg": 0, "last": 0,
                "dest_lo": dest & 0xFF, "dest_hi": (dest >> 8) & 0xFF,
                "len_lo": length & 0xFF, "len_hi": (length >> 8) & 0xFF},
@@ -73,12 +84,12 @@ def ram_load(media=1, dest=0x3000, length=SECTOR_BYTES, **link_kwargs):
     result["link"] = outcome
     lr = outcome["link_res"]
     if outcome["a"] != 0 or outcome["c"] != 0:
-        result["rl"].update(code=outcome["a"], stage=2, bytes_lo=lr["bytes"] & 0xFF,
+        result["rl"].update(code=outcome["a"], stage=STAGE_TRANSPORT, bytes_lo=lr["bytes"] & 0xFF,
                             bytes_hi=(lr["bytes"] >> 8) & 0xFF,
                             scsi=lr["scsi_status"], msg=lr["msg"], last=lr["last_bus"])
         result.update(a=outcome["a"], c=1, z=0)
         return result
-    result["rl"].update(code=0, stage=4, bytes_lo=SECTOR_BYTES & 0xFF,
+    result["rl"].update(code=0, stage=STAGE_DONE, bytes_lo=SECTOR_BYTES & 0xFF,
                         bytes_hi=(SECTOR_BYTES >> 8) & 0xFF)
     result.update(a=0, c=0, z=1, copied=SECTOR_BYTES)
     return result

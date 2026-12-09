@@ -112,6 +112,31 @@ class RamLoadTests(unittest.TestCase):
         self.assertEqual(result["rl"]["code"], ERR_READ_TIMEOUT)
         self.assertEqual(result["rl"]["bytes_lo"], 100)
 
+    def test_transport_error_keeps_the_wrapper_stage(self):
+        # RL_STAGE is the wrapper's own stage (2 = transport called), never the link stage.
+        cases = ((dict(scsi="premature", partial=512), 5),
+                 (dict(scsi="tail_bad", scsi_status=2), 8),
+                 (dict(scsi="timeout", timeout_stage=8, timeout_bytes=SECTOR_BYTES), 8))
+        for kwargs, link_stage in cases:
+            result = model.ram_load(**VALID_LINK, **kwargs)
+            self.assertEqual(result["link"]["stage"], link_stage, kwargs)
+            self.assertNotEqual(link_stage, model.STAGE_TRANSPORT, kwargs)
+            self.assertEqual(result["rl"]["stage"], model.STAGE_TRANSPORT, kwargs)
+            lr = result["link"]["link_res"]
+            self.assertEqual(result["rl"]["code"], result["a"], kwargs)
+            self.assertEqual(result["rl"]["bytes_lo"], lr["bytes"] & 0xFF, kwargs)
+            self.assertEqual(result["rl"]["bytes_hi"], (lr["bytes"] >> 8) & 0xFF, kwargs)
+            self.assertEqual(result["rl"]["scsi"], lr["scsi_status"], kwargs)
+            self.assertEqual(result["rl"]["msg"], lr["msg"], kwargs)
+            self.assertEqual(result["rl"]["last"], lr["last_bus"], kwargs)
+            self.assertIsNone(result["copied"], kwargs)
+
+    def test_validation_priority_is_media_then_length_then_destination(self):
+        # Documented order: a case invalid in several ways reports the first check.
+        self.assertEqual(model.validate(0, 0x0000, 0)[0], model.ERR_NO_MEDIA)
+        self.assertEqual(model.validate(1, 0x0000, 0)[0], model.ERR_LEN)
+        self.assertEqual(model.validate(1, 0x2FFF, SECTOR_BYTES)[0], model.ERR_DEST)
+
 
 class SourceContractTests(unittest.TestCase):
     def setUp(self):
@@ -146,6 +171,39 @@ class SourceContractTests(unittest.TestCase):
         self.assertEqual(equate("ERR_NO_MEDIA"), model.ERR_NO_MEDIA)
         self.assertEqual(equate("ERR_DEST"), model.ERR_DEST)
         self.assertEqual(equate("ERR_LEN"), model.ERR_LEN)
+        for name in ("STAGE_ENTERED", "STAGE_TRANSPORT", "STAGE_COPY", "STAGE_DONE"):
+            self.assertEqual(equate(name), getattr(model, name), name)
+
+    def test_zp_scratch_is_isolated_to_12_16(self):
+        def equate(name):
+            match = re.search(rf"(?m)^{name}\s*=\s*(\$[0-9A-Fa-f]+)\s*$", self.text)
+            self.assertIsNotNone(match, name)
+            return int(match.group(1)[1:], 16)
+
+        self.assertEqual(equate("cp_src"), model.ZP_SCRATCH_LO)
+        self.assertEqual(equate("cp_dst"), model.ZP_SCRATCH_LO + 2)
+        self.assertEqual(equate("cp_pages"), model.ZP_SCRATCH_HI)
+        equates = {name: int(value[1:], 16) for name, value in
+                   re.findall(r"(?m)^(\w+)\s*=\s*(\$[0-9A-Fa-f]+)\s*$", self.text)}
+        writes = set()
+        for match in re.finditer(
+                r"(?m)^\s*(?:sta|stx|sty|inc|dec|asl|lsr|rol|ror)\s+(\w+)(?:\+(\d+))?\s*$",
+                self.text):
+            name, offset = match.group(1), match.group(2)
+            if name in equates:
+                writes.add(equates[name] + (int(offset) if offset else 0))
+        zp_writes = {address for address in writes if address <= 0xFF}
+        self.assertEqual(zp_writes, set(range(model.ZP_SCRATCH_LO, model.ZP_SCRATCH_HI + 1)))
+        # CD_READ_LINK_V1 owns $00-$11: no overlap with this linkage's $12-$16.
+        link_text = (ROOT / "src" / "cd_read_link.s").read_text(encoding="ascii")
+        link_zp = {int(value[1:], 16) for value in
+                   re.findall(r"(?m)^\w+\s*=\s*(\$[0-9A-Fa-f]{1,2})\s*(?:;.*)?$", link_text)}
+        link_zp = {address for address in link_zp if address <= 0x11}
+        self.assertLessEqual(max(link_zp), model.ZP_SCRATCH_LO - 1)
+        # Other WRAM users (stack, result blocks, staging, mailbox) are disjoint.
+        for lo, hi in ((0x2100, 0x21FF), (model.RL_RES, model.RL_RES + 10),
+                       (model.STAGING, 0x3000), (0x3F00, 0x3F10)):
+            self.assertTrue(hi < model.ZP_SCRATCH_LO or lo > model.ZP_SCRATCH_HI, hex(lo))
 
     def test_result_block_does_not_overlap_link_result_or_staging(self):
         def equate(name):

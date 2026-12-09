@@ -11,6 +11,7 @@ transfer happened (Issue #243 is out of scope).
 
 Genuine CD_EXEC ABI stays UNKNOWN/BLOCKED; release_eligible=False.
 """
+import hashlib
 import json
 import subprocess
 import sys
@@ -99,7 +100,8 @@ payload_entry:
     sta RESBASE+11
     lda #$00
     sta $2404
-    ; 3: invalid destination $2FFF, LBA+1 so a wrong read changes $2800.
+    ; 3: invalid destination $2FFF only (length/media valid), LBA+1 so a wrong
+    ; read changes $2800.
     lda #$FF
     sta $20F8
     lda #$2F
@@ -108,7 +110,12 @@ payload_entry:
     sta $20F2
     jsr RAMLOADADDR
     RECORD 6
-    ; 4: invalid length $07FF, LBA+2.
+    ; restore a valid destination so case 4 isolates the length.
+    lda #$00
+    sta $20F8
+    lda #$31
+    sta $20F9
+    ; 4: invalid length $07FF only (destination/media valid), LBA+2.
     lda #$FF
     sta $20FA
     lda #$07
@@ -117,7 +124,12 @@ payload_entry:
     sta $20F2
     jsr RAMLOADADDR
     RECORD 8
-    ; 5: no media, LBA+3.
+    ; restore a valid length so case 5 isolates the media flag.
+    lda #$00
+    sta $20FA
+    lda #$08
+    sta $20FB
+    ; 5: no media only (destination/length valid), LBA+3.
     lda #$00
     sta $20FC
     lda #$03
@@ -246,15 +258,21 @@ class RamLoadRealCoreTests(unittest.TestCase):
         from build_cdload_exec import encode_sector
         from cdread_verify import check_halt_confirmation, result_block
         expected = encode_sector(self.selected["lba"], self.code)
-        for cycle, buffer in self.buffers():
+        sector = expected[:DEST_BYTES]
+        self.assertEqual(len(sector), DEST_BYTES)
+        sector_sha = hashlib.sha256(sector).hexdigest()
+        for cycle, buffer in self.buffers():  # asserts cold then warm
             run = next(r for r in self.records["RUN"] if r["cycle"] == cycle)
             check_halt_confirmation(run)
             block = result_block(run)
             self.assertEqual((block["code"], block["stage"]), (0, 16))
-            # Byte-for-byte loaded contents at the requested destination.
-            self.assertEqual(buffer[DEST_OFF:DEST_OFF + DEST_BYTES], expected[:DEST_BYTES], cycle)
+            # Byte-for-byte loaded contents (length 2048) at destination $3100.
+            self.assertEqual(buffer[DEST_OFF:DEST_OFF + DEST_BYTES], sector, cycle)
+            self.assertEqual(hashlib.sha256(buffer[DEST_OFF:DEST_OFF + DEST_BYTES]).hexdigest(),
+                             sector_sha, cycle)
             # The last successful staging buffer is still LBA 150: no negative call read.
             self.assertEqual(buffer[:2048], expected, cycle)
+            self.assertEqual(hashlib.sha256(buffer[:2048]).hexdigest(), sector_sha, cycle)
             res = buffer[RES_OFF:RES_OFF + 16]
             # valid call: A=OK, RL code=OK, stage=4, bytes=2048
             self.assertEqual((res[1], res[2], res[3], res[4]), (0, 0, 4, 8), cycle)
