@@ -19,11 +19,7 @@ the parent work owns further real-core observations and CPU experiments.
 
 ## Current-status pointer
 
-Current DEV ledger (22/81 implementations, 59 stubs at 2026-12-01 main
-`233bd189`, DEV_CALLABLE 0, reference ABI VERIFIED 0/81) is tracked in
-[status](status.md). The research date, baseline commit and diagnostic
-observations below are scoped historical/OBSERVED records, not current
-firmware claims; historical capacity properties remain UNKNOWN.
+Main `233bd189` (2026-12-01) DEV ledger: 22/81 implementations, 59 stubs (DEV_CALLABLE 0, reference ABI VERIFIED 0/81). This PR candidate (unmerged): DEV implementation count 23/81, 58 stubs. See [status](status.md) for the dated snapshot/PR-candidate distinction. The research date, baseline commit and diagnostic observations below are scoped historical/OBSERVED records, not current firmware claims; historical capacity properties remain UNKNOWN.
 
 ## CPU addressing and reset
 

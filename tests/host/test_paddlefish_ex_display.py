@@ -599,9 +599,12 @@ class DisplayFamilyGuardTest(unittest.TestCase):
     def test_bgon_source_uses_shadow_and_bb_mask(self):
         text = (ROOT / EXPECTED_SOURCES[46]).read_text(encoding="utf-8")
         for token in ("lda $2502", "lda $2503", "cmp #$A5", "sta $2502",
-                      "ora #$80", "sta a:$0000", "sta a:$0002", 'tam #$01'):
+                      "ora #$80", "sta a:$0002", 'tam #$01'):
             with self.subTest(token=token):
                 self.assertIn(token, text)
+        # CR select: st0 #$05 (dedicated I/O) or legacy lda #$05 + sta a:$0000.
+        self.assertTrue("st0 #$05" in text or "sta a:$0000" in text,
+                        "BGON must select VDC R05 via st0 #$05 or sta a:$0000")
 
     def test_display_family_is_state_consistent_with_override_filesystem(self):
         # State-dependent, never stub-forever: each $2E-$33 row must satisfy

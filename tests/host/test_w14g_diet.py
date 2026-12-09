@@ -59,6 +59,7 @@ from environment import requires_cc65  # noqa: E402
 FLOOR = 0xE800  # first reserved probe-overlay address (tools/diagnostics.py)
 
 # W14-G diet: linked OVERRIDES bytes per owned module (ld65 dev.map Modules list).
+# slot_4F is 0x8A after R28 revert of capacity-driven cla (lda #0 restored; multibank-first policy).
 DIET_MODULE_SIZES = {"slot_41.o": 0x4D, "slot_3E.o": 0x32, "slot_4F.o": 0x8A}
 # Pre-diet linked sizes of the same modules (inline tail / LDA+STA still in).
 PRE_DIET_MODULE_SIZES = {"slot_41.o": 0x4F, "slot_3E.o": 0x34, "slot_4F.o": 0x8A}
@@ -287,7 +288,10 @@ class W14GDietBuildTests(unittest.TestCase):
         text = pad_target.read_text(encoding="utf-8")
         anchor = text.rfind("    rts")
         self.assertNotEqual(anchor, -1, "slot_40.s must end with an RTS to pad before")
-        pad_target.write_text(text[:anchor] + "    nop\n" * 7 + text[anchor:],
+        # +1B (was +7B): OVERRIDES headroom is now 2B after slot_32 (Issue #60)
+        # addition; +1 still proves shift-sensitivity and parity flip while
+        # staying below $E800.
+        pad_target.write_text(text[:anchor] + "    nop\n" * 1 + text[anchor:],
                               encoding="utf-8")
         out = self.folder / "shifted-out"
         rom_path = build(out, mode="debug", root=root)
@@ -296,10 +300,10 @@ class W14GDietBuildTests(unittest.TestCase):
         segments = self.mul16s.parse_dev_map_segments(map_text)
         modules = _module_overrides_sizes(map_text)
         shifted = segments["OVERRIDES"]
-        # The fixture is pure growth: start pinned, size/end +7 on any tree.
+        # The fixture is pure growth: start pinned, size/end +1 on any tree.
         self.assertEqual(shifted["start"], live["start"])
-        self.assertEqual(shifted["size"] - live["size"], 7)
-        self.assertEqual(shifted["end"] - live["end"], 7)
+        self.assertEqual(shifted["size"] - live["size"], 1)
+        self.assertEqual(shifted["end"] - live["end"], 1)
         # RED: the removed exact pins cannot survive another diet's shift.
         self.assertFalse(old_global_pins_hold(shifted["start"], shifted["end"], shifted["size"]))
         self.assertNotEqual((shifted["start"], shifted["size"]), (OLD_PIN_START, OLD_PIN_SIZE))

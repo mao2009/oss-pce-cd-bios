@@ -139,12 +139,16 @@ class AssemblyStaticTests(unittest.TestCase):
         self.assertIn("sei", code)
         self.assertIn("tam #$01", code)
         self.assertIn("tma #$01", code)
-        # CR select + low write must use absolute (a:) form, never zero page.
-        self.assertIn("sta a:$0000", code)
-        self.assertIn("lda #$05", code)
+        # CR select + low write: st0 #$05 selects VDC R05 (dedicated I/O instruction),
+        # or legacy absolute-form lda #$05 / sta a:$0000. Never zero page.
+        has_st0 = "st0 #$05" in code
+        has_legacy_select = ("lda #$05" in code and "sta a:$0000" in code)
+        self.assertTrue(has_st0 or has_legacy_select,
+                        "CR select must use st0 #$05 or lda #$05 + sta a:$0000")
         self.assertIn("sta a:$0002", code)
         # MEDIUM-1: AR is selected once (R05) and left there; no restore select.
-        self.assertEqual(sum(1 for line in code if "sta a:$0000" in line), 1)
+        select_count = sum(1 for line in code if "st0 #$05" in line or "sta a:$0000" in line)
+        self.assertEqual(select_count, 1)
         self.assertFalse(any(re.match(r"(lda|sta|stx|ldx)\s+\$000[023]\b", line) for line in code),
                          "VDC access must use the a: absolute form (zero page would hit $20xx)")
         # MAJOR-1: the port is never READ (pinned core returns stale data); the
@@ -168,7 +172,8 @@ class AssemblyStaticTests(unittest.TestCase):
         pushes = [line.split()[0] for line in code if line.split()[0] in ("php", "phy", "phx", "pha")]
         self.assertEqual(pushes, ["php", "pha", "pha"])
         pulls = [line.split()[0] for line in code if line.split()[0] in ("plp", "ply", "plx", "pla")]
-        self.assertEqual(pulls, ["pla", "plp", "pla", "pla", "plp"])
+        # ok path: pla (MPR0) then shared ok return (pla A, plp); reject: pla, plp
+        self.assertEqual(pulls, ["pla", "pla", "plp", "pla", "plp"])
 
     def test_sync_discipline_is_documented(self):
         src = SRC.read_text(encoding="utf-8")
@@ -185,11 +190,13 @@ class AssemblyStaticTests(unittest.TestCase):
         code = "\n".join(self._code()).lower()
         self.assertNotRegex(code, r"\$20[0-9a-f]{2}")
         self.assertNotRegex(code, r"\$21[0-9a-f]{2}")
-        for mnemonic in ("bra", "bne", "bcc", "bcs", "jmp", "jsr", "rti",
+        for mnemonic in ("bra", "bcc", "bcs", "jmp", "jsr", "rti",
                          "brk", "inc", "dec", "asl", "lsr", "rol", "ror"):
             self.assertNotIn(mnemonic, code.split())
-        # Exactly one branch: the shadow-validity beq before the MPR0 window.
-        self.assertEqual(sum(1 for tok in code.split() if tok == "beq"), 1)
+        # Exactly one conditional branch: shadow-validity check before the MPR0 window.
+        cond_branches = [tok for tok in code.split() if tok in ("beq", "bne")]
+        self.assertEqual(len(cond_branches), 1)
+        self.assertIn(cond_branches[0], ("beq", "bne"))
 
 
 class SpecContractConsistencyTests(unittest.TestCase):
@@ -210,11 +217,109 @@ class SpecContractConsistencyTests(unittest.TestCase):
     def test_sibling_display_slots_remain_stubs(self):
         data = json.loads(SPEC.read_text(encoding="utf-8"))
         by_name = {s["candidate_name"]: s for s in data["slots"]}
-        for name in ("EX_BGOFF", "EX_SPRON", "EX_SPROFF", "EX_DSPON", "EX_DSPOFF"):
+        for name in ("EX_BGOFF", "EX_SPRON", "EX_SPROFF", "EX_DSPOFF"):
             with self.subTest(name=name):
                 self.assertIsNone(by_name[name]["implementation"])
                 self.assertEqual(by_name[name]["abi_contract"]["status"], "UNKNOWN")
 
+
+
+class MalformedObservationPrecedenceTests(unittest.TestCase):
+    """R45-E03: malformed observation must be InvalidObservation even when
+    contract fields would also fail. Observation validity is checked before
+    contract verdicts (PC/MPR/stack/register/CR)."""
+
+    HALT = 0xF000
+    A, X, Y, P, SP = 0x12, 0x34, 0x56, 0x34, 0xFF
+
+    def _rows(self):
+        cold = bytearray(0x2000)
+        base = dev_cr.STORE - dev_cr.WRAM_BASE
+        cold[base:base + 5] = bytes([self.A, self.P, self.X, self.Y, self.SP])
+        cold[base + 7] = 0x00
+        cold[dev_cr.SHADOW_LO - dev_cr.WRAM_BASE] = 0xB0
+        cold[dev_cr.SHADOW_MAGIC - dev_cr.WRAM_BASE] = dev_cr.SHADOW_VALID
+        for i in range(dev_cr.SENTINEL_LEN):
+            cold[dev_cr.SENTINEL - dev_cr.WRAM_BASE + i] = dev_cr.sentinel_byte(i)
+        for i in range(self.SP - 4, self.SP + 1):
+            cold[0x100 + i] = 0xAA
+        loaded = bytearray(cold)
+        for i in range(8):
+            loaded[base + i] = 0x00
+        loaded[dev_cr.SHADOW_LO - dev_cr.WRAM_BASE] = 0x00
+        loaded[dev_cr.SHADOW_MAGIC - dev_cr.WRAM_BASE] = 0x00
+        for i in range(dev_cr.SENTINEL_LEN):
+            loaded[dev_cr.SENTINEL - dev_cr.WRAM_BASE + i] = 0x00
+        for i in range(self.SP - 4, self.SP + 1):
+            loaded[0x100 + i] = 0x00
+        cold_row = {"phase": "cold", "pc": self.HALT, "sp": self.SP,
+                    "mpr": [0x00, 0xF8, 0, 0, 0, 0, 0, 0],
+                    "vdc_ar": 5, "vdc_cr": 0x00B0,
+                    "work_ram_hex": bytes(cold).hex()}
+        loaded_row = {"phase": "loaded", "work_ram_hex": bytes(loaded).hex()}
+        return [loaded_row, cold_row]
+
+    def _check(self, rows):
+        return dev_cr.check("synthetic", rows, self.HALT, self.A, self.X,
+                            self.Y, self.P, self.SP, 0x30, 0x00, 0x80, 0x00,
+                            seed_shadow=True)
+
+    def _assert_invalid_not_contract(self, rows):
+        with self.assertRaises(dev_cr.InvalidObservation):
+            self._check(rows)
+        try:
+            self._check(rows)
+        except dev_cr.ContractViolation as err:
+            self.fail(f"must not be ContractViolation: {err}")
+        except dev_cr.InvalidObservation:
+            pass
+
+    def test_wrong_pc_and_bad_ram_hex(self):
+        rows = self._rows()
+        rows[1]["pc"] = 0xDEAD  # contract-violating
+        rows[1]["work_ram_hex"] = "ZZ-not-hex"  # malformed
+        self._assert_invalid_not_contract(rows)
+
+    def test_wrong_pc_and_missing_field(self):
+        rows = self._rows()
+        rows[1]["pc"] = 0xDEAD
+        del rows[1]["vdc_cr"]
+        self._assert_invalid_not_contract(rows)
+
+    def test_wrong_mpr_and_short_ram(self):
+        rows = self._rows()
+        rows[1]["mpr"] = [0x00, 0x00, 0, 0, 0, 0, 0, 0]  # contract-violating
+        rows[1]["work_ram_hex"] = "00" * 12  # malformed/short
+        self._assert_invalid_not_contract(rows)
+
+    def test_wrong_sp_and_missing_vdc_observation(self):
+        rows = self._rows()
+        rows[1]["sp"] = 0x00  # contract-violating
+        del rows[1]["vdc_ar"]
+        self._assert_invalid_not_contract(rows)
+
+    def test_contract_violating_value_and_bad_field_type(self):
+        rows = self._rows()
+        rows[1]["pc"] = "not-an-int"  # bad type and would be contract-violating
+        rows[1]["mpr"] = "bad"          # bad type
+        self._assert_invalid_not_contract(rows)
+
+    def test_phase_missing(self):
+        rows = self._rows()
+        del rows[1]["phase"]
+        self._assert_invalid_not_contract(rows)
+
+    def test_bad_observation_array_length(self):
+        self._assert_invalid_not_contract([])
+
+    def test_wrong_pc_and_bad_loaded_ram_hex(self):
+        rows = self._rows()
+        rows[1]["pc"] = 0xDEAD
+        rows[0]["work_ram_hex"] = "not-hex"
+        self._assert_invalid_not_contract(rows)
+
+    def test_bad_rows_type(self):
+        self._assert_invalid_not_contract({"phase": "cold"})
 
 if __name__ == "__main__":
     unittest.main()

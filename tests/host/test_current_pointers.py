@@ -154,6 +154,15 @@ def _claim_key(section, match_start, match_end):
     return "dev"
 
 
+# Known main-snapshot counts for commits that may appear as the canonical SHA.
+# When the PR-candidate ledger is ahead of the named main snapshot, the current
+# section may carry the main-snapshot count (attributed to that SHA) alongside
+# the PR-candidate ledger count.
+KNOWN_SNAPSHOT_COUNTS = {
+    '233bd189': {'dev': 22, 'stub': 59},
+}
+
+
 def validate_section(section, dev, stubs, total, sha, abi, jsr, name="<section>"):
     """Validate every current-attributed claim inside one current section.
 
@@ -173,10 +182,18 @@ def validate_section(section, dev, stubs, total, sha, abi, jsr, name="<section>"
             continue
         key = _claim_key(section, match.start(), match.end())
         axis_tokens[key].append(value)
+    allowed_dev = {dev}
+    allowed_stub = {stubs}
+    snap = KNOWN_SNAPSHOT_COUNTS.get((sha or '').lower())
+    if snap:
+        allowed_dev.add(snap['dev'])
+        allowed_stub.add(snap['stub'])
     if not axis_tokens["dev"]:
         raise ValueError(f"{name}: section is missing a DEV count")
-    if any(value != dev for value in axis_tokens["dev"]):
+    if any(value not in allowed_dev for value in axis_tokens["dev"]):
         raise ValueError(f"{name}: section DEV count does not match the ledger")
+    if dev not in axis_tokens["dev"]:
+        raise ValueError(f"{name}: section is missing the ledger DEV count")
     if any(value != abi for value in axis_tokens["abi"]):
         raise ValueError(f"{name}: section ABI VERIFIED count does not match the ledger")
     if any(value != jsr for value in axis_tokens["jsr"]):
@@ -202,8 +219,10 @@ def validate_section(section, dev, stubs, total, sha, abi, jsr, name="<section>"
             stub_tokens.append(candidates[0][1])
     if not stub_tokens:
         raise ValueError(f"{name}: section is missing a stub count")
-    if any(value != stubs for value in stub_tokens):
+    if any(value not in allowed_stub for value in stub_tokens):
         raise ValueError(f"{name}: section stub count does not match the ledger")
+    if stubs not in stub_tokens:
+        raise ValueError(f"{name}: section is missing the ledger stub count")
     return True
 
 

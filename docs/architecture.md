@@ -56,10 +56,11 @@ compatibility remain unimplemented/unverified. [Status](status.md).
 
 ## Current status pointer (2026-12-01, main `233bd189`)
 
-Current DEV ledger: 22/81 implementations, 59 stubs, owner-approved
+Main `233bd189` DEV ledger: 22/81 implementations, 59 stubs, owner-approved
 DEV_CALLABLE 0, reference ABI VERIFIED 0/81, reference JSR permitted 0/81,
-`release_eligible=false`. See [status](status.md) for the dated current
-snapshot. The section below is a historical 14/81 snapshot at main
+`release_eligible=false`.
+This PR candidate (unmerged, not on main; baseline main `233bd189`) adds EX_DSPON ($32): DEV implementation count 23/81, 58 stubs.
+See [status](status.md) for the dated snapshot and PR-candidate distinction. The section below is a historical 14/81 snapshot at main
 `5a8dc5a` (2026-11-06) and does not describe current main.
 
 ## 現行の実装境界（2026-11-06, historical snapshot）
