@@ -283,6 +283,7 @@
         "tests/integration/dev_getver_multi_input.py",
         "tests/integration/geargrafx_dev_bcd.py",
         "tests/integration/geargrafx_dev_ex_setwrt.py",
+        "tests/integration/geargrafx_dev_vdc_addr.py",
         "tests/integration/geargrafx_dev_joysns.py",
         "tests/integration/geargrafx_dev_joyrep.py",
         "tests/integration/geargrafx_dev_bgon.py",
