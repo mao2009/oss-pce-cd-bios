@@ -1,6 +1,8 @@
-# Lane E capacity survey: BLOCKED_CAPACITY basis for $2C (E2) and queued DEV bodies (Refs #926, #1011, #54, #1020)
+# Lane E capacity survey: $2C (E2) and queued DEV bodies (Refs #926, #1011, #54, #1020)
 
-Status: **BLOCKED_CAPACITY. DEV ONLY. No System Card compatibility implied.**
+Status: **RE-MEASURED on `c7ca643b`: bank0 capacity no longer blocks any body in §2
+individually. The #1020 formal multibank foundation and per-slot review gates remain.
+DEV ONLY. No System Card compatibility implied.**
 No reference BIOS code was read, disassembled, executed, or copied. No game-disc
 bytes, titles, paths, hashes, sector contents, audio, or saves appear here.
 `./rom/` was never accessed in any form. No open-PR branch content is copied or
@@ -8,11 +10,11 @@ linked in this lane; PR body sizes below are cited as **measurements of unmerged
 branches** (base `00b497db`-era builds), never as merged spec. Nothing here
 implements slots `$2C`, `$34`, `$47`, or `$50`, and nothing here closes any issue.
 
-Base: `origin/main fda163c0` (#1043 diet merged; Wave2 PoC #1023 merged; runtime proof #1024 open).
-This lane touches no `src/`/`spec/`/`tools/`, so link measurements on this branch equal
-`fda163c0` exactly.
+Base: `origin/main c7ca643b` for the re-measurement row below; the original survey was
+written on `origin/main fda163c0` (#1043 diet merged; Wave2 PoC #1023 merged; runtime proof
+#1024 open). Rows are SHA-tagged: earlier rows are history, not current spec.
 
-## 1. Re-confirmed BLOCKED_CAPACITY basis (measured on fda163c0, `debug` profile)
+## 1. Original BLOCKED_CAPACITY basis (measured on fda163c0, `debug` profile)
 
 `python3 tools/build_rom.py --mode debug` exit 0. From `build/debug/bios-dev/dev.map`:
 
@@ -30,11 +32,17 @@ This lane touches no `src/`/`spec/`/`tools/`, so link measurements on this branc
 - First free byte below the floor: `$E7E8`.
 - Headroom: `$E800 - $E7E8 = 0x18 = 24 bytes`.
 - Rule: adding an override converts one 5 B FALLBACK stub (`LDX #slot + JMP`) into an
-  N-byte OVERRIDES body, so **net bank0 growth = N − 5**. Any N ≥ 30 overflows.
+  N-byte OVERRIDES body, so **net bank0 growth = N − 5**. On that 24 B row any
+  N ≥ 30 overflowed.
 
 ### Measurement history (SHA-tagged; superseded rows are history, not spec)
 
-- `fda163c0` (this survey): OVERRIDES end `$E7E7`, size `0x5BF`, headroom **24 B**.
+- `c7ca643b` (re-measurement, `make dev-rom`): OVERRIDES `$E224`-`$E79F`, size `0x57C`
+  (1404 B), headroom **96 B**, first free byte `$E7A0`, overflow rule N >= 102. 23 DEV
+  slots. Every body in §2 now fits individually at this headroom (largest net +64 B);
+  the §2 shortfall column describes the historical 24 B row only. `$E800`-`$EFFF`
+  remains reserved for the probe overlay.
+- `fda163c0` (original survey): OVERRIDES end `$E7E7`, size `0x5BF`, headroom **24 B**.
   The #1043 diet (`slot_44` trial_hi ROL, −3 B) moved the end from `$E7EA` to `$E7E7`.
 - `9bed9805` (Wave2 PoC #1023 merge; this lane's original base): OVERRIDES end `$E7EA`,
   size `0x5C2` (1474 B), headroom **21 B**, first free byte `$E7EB`, overflow rule N ≥ 27.
@@ -47,7 +55,7 @@ these rows: it measures the end/headroom from the linked `dev.map` at runtime an
 asserts structural gates, so the next diet narrows shortfalls without failing the suite
 (PR #1046 R1 review).
 
-## 2. Needed capacity vs headroom (all BLOCKED on bank0 at the current 24 B headroom)
+## 2. Needed capacity vs headroom (historical: measured at the 24 B row)
 
 | Slot | Item | Body (measured) | Net (body−5) | End on this HEAD | Short at 24 B headroom |
 |------|------|-----------------|--------------|------------------|------------------------|
@@ -60,7 +68,9 @@ Net arithmetic is base-independent (one stub ↔ one body): nets do not change a
 diets, only the shortfalls shrink. Branch `.o` sizes were read from each PR lane's own
 `dev.map` (00b497db-era bases, measured there under that lane's conditions), not rebuilt
 or copied here, and are cited as unmerged-lane measurements -- never merged spec.
-**None of the four fits in the current 24 B headroom** (shortfalls 15/11/31/40 B).
+**None of the four fits in the historical 24 B headroom** (shortfalls 15/11/31/40 B).
+They all fit in the `c7ca643b` 96 B headroom; that is a capacity measurement, not a
+migration or review approval.
 For the record, on the superseded `9bed9805` row (21 B headroom) the same nets ended at
 `$E811`/`$E80D`/`$E821`/`$E82A` with overflows 18/14/34/43 B. PR #1011's own base had
 43 B headroom (net +33 B at R0, +35 B at R1); rebased onto this HEAD it overflows too
@@ -68,9 +78,9 @@ For the record, on the superseded `9bed9805` row (21 B headroom) the same nets e
 
 ## 3. Candidate placement banks
 
-- **bank0** (`$E000`–`$FFFF` window, MPR7=0): full. No further ≥30 B body fits without a
-  diet or a layout change (≥27 B on the superseded `9bed9805` row). `$E800` relaxation
-  is out of scope (floor test pins it).
+- **bank0** (`$E000`–`$FFFF` window, MPR7=0): 96 B headroom at `c7ca643b`. A body with
+  net <= 102 B fits without a diet or layout change; larger bodies need bank placement.
+  `$E800` relaxation is out of scope (floor test pins it).
 - **bank1** (`$C000`–`$DFFF` via MPR6, `src/bank1.cfg`): PoC-only today. Holds the slot
   `$3F` MA_MUL8U body for the `multibank-experimental` profile; the normal DEV ROM is
   unchanged (`release_eligible=false`, API entry `$E0BD` intact). First candidate for
@@ -136,8 +146,8 @@ merges; one issue / one branch / one PR per slot, no assigned-issue stealing.
   red; (b) **per-slot BLOCKED only where actually short** at the current headroom
   (net vs shortfall kept distinct: net = body−5 is base-independent, shortfall =
   net−headroom is headroom-dependent); (c) the E2 claim with a **synthetic** 44 B
-  NOP-sled `slot_2C.s` fixture in a temp root — RED-proof while short (15 B on this
-  HEAD), fits-now GREEN once a diet frees ≥ 39 B; and (d) a **dynamic** overflow
+  NOP-sled `slot_2C.s` fixture in a temp root — RED-proof while short (it was 15 B
+  short on the 24 B row) and GREEN at the `c7ca643b` 96 B headroom; and (d) a **dynamic** overflow
   fixture with net = headroom+1 that lands on/above `$E800` on *any* tree, plus a
   pure larger-headroom decision check proving improvement never fails the suite.
   Old gates (`build` + `verify_dev_rom`) stay green on every fixture while the floor
@@ -147,8 +157,10 @@ merges; one issue / one branch / one PR per slot, no assigned-issue stealing.
 
 ## 7. Status and release condition
 
-**Status: BLOCKED_CAPACITY** (E2 `$2C` short 15 B, and incidentally `$34` short 11 B /
-`$47` short 31 B / `$50` short 40 B at the current 24 B headroom).
+**Status at `c7ca643b`: bank0 capacity is sufficient** for each of E2 `$2C` (+39 B),
+`$34` (+35 B), `$47` (+55 B) and `$50` (+64 B) individually (96 B headroom). The earlier
+**BLOCKED_CAPACITY** status (E2 short 15 B; `$34`/`$47`/`$50` short 11/31/40 B) applies
+only to the historical 24 B row. Capacity availability is not a migration approval.
 Release condition (either):
 - (a) Wave4 foundation merges **and** the slot's own migration PR passes all gates; or
 - (b) an approved diet frees ≥ the slot's §2 net bytes with the floor test green and
