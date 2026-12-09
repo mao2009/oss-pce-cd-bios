@@ -30,7 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from build_rom import verify_dev_rom  # noqa: E402
+from build_rom import verify_dev_rom, parse_dbg  # noqa: E402
 import geargrafx_api as api  # noqa: E402
 import geargrafx_dev_bcd as dev  # noqa: E402
 import geargrafx_dev_cr as cr  # noqa: E402
@@ -91,9 +91,24 @@ def classify_mutant_outcome(err):
 
 def find_unique_anchor(data, old, start, end, name):
     """Return the unique offset of old within data[start:end], else raise construction error."""
+    if not isinstance(data, (bytes, bytearray)):
+        raise MutantConstructionError(f"mutant {name}: ROM data must be bytes")
+    if not isinstance(old, (bytes, bytearray)) or len(old) == 0:
+        raise MutantConstructionError(f"mutant {name}: anchor must be non-empty bytes")
+    if not isinstance(start, int) or not isinstance(end, int) or start < 0 or end < start or end > len(data):
+        raise MutantConstructionError(
+            f"mutant {name}: invalid body window [{start:#x}, {end:#x}) for ROM size {len(data)}")
     pos = data.find(old, start, end)
     if pos == -1:
+        # Distinguish "anchor crosses body end" from "not found" for diagnostics.
+        cross = data.find(old, start, min(len(data), end + len(old) - 1))
+        if cross != -1 and cross < end and cross + len(old) > end:
+            raise MutantConstructionError(
+                f"mutant anchor crosses body boundary for {name}: [{cross:#x}, {cross + len(old):#x}) not within [{start:#x}, {end:#x})")
         raise MutantConstructionError(f"mutant anchor not found for {name} in [{start:#x}, {end:#x})")
+    if pos + len(old) > end:
+        raise MutantConstructionError(
+            f"mutant anchor crosses body boundary for {name}: [{pos:#x}, {pos + len(old):#x}) not within [{start:#x}, {end:#x})")
     second = data.find(old, pos + 1, end)
     if second != -1:
         raise MutantConstructionError(
@@ -101,13 +116,73 @@ def find_unique_anchor(data, old, start, end, name):
     return pos
 
 
-def build_mutant(data, old, new, start, end, name):
+def _instruction_boundaries(spans):
+    """Return sorted instruction-start file offsets from located span records."""
+    bounds = []
+    for sp in spans:
+        off = sp["file_offset"]
+        size = sp["size"]
+        if not isinstance(off, int) or not isinstance(size, int) or size <= 0:
+            raise MutantConstructionError("invalid span record in body range")
+        bounds.append(off)
+    return sorted(set(bounds))
+
+
+def validate_anchor_position(pos, old, spans, body_start, body_end, name):
+    """Fail closed unless anchor is inside body and starts on an instruction boundary."""
+    if pos < body_start or pos + len(old) > body_end:
+        raise MutantConstructionError(
+            f"mutant anchor outside linked body for {name}: [{pos:#x}, {pos + len(old):#x}) not within [{body_start:#x}, {body_end:#x})")
+    boundaries = _instruction_boundaries(spans)
+    if pos not in boundaries:
+        raise MutantConstructionError(
+            f"mutant anchor is not on an instruction boundary for {name}: offset {pos:#x} not in linked span starts")
+    covering = [sp for sp in spans if sp["file_offset"] == pos]
+    if not covering:
+        raise MutantConstructionError(f"mutant anchor has no covering instruction span for {name} at {pos:#x}")
+    span_ends = {sp["file_offset"] + sp["size"] for sp in spans}
+    anchor_end = pos + len(old)
+    if anchor_end not in span_ends and anchor_end != body_end:
+        raise MutantConstructionError(
+            f"mutant anchor does not end on an instruction boundary for {name}: end {anchor_end:#x}")
+    # ensure no gap / no mid-instruction coverage
+    cursor = pos
+    covered = 0
+    for sp in sorted(spans, key=lambda s: s["file_offset"]):
+        if sp["file_offset"] + sp["size"] <= pos:
+            continue
+        if sp["file_offset"] >= anchor_end:
+            break
+        if sp["file_offset"] != cursor:
+            raise MutantConstructionError(
+                f"mutant anchor crosses instruction/span boundary gap for {name} at {cursor:#x}")
+        take = min(sp["file_offset"] + sp["size"], anchor_end) - cursor
+        if take <= 0:
+            raise MutantConstructionError(
+                f"mutant anchor crosses instruction boundary for {name} at {cursor:#x}")
+        covered += take
+        cursor += take
+    if covered != len(old):
+        raise MutantConstructionError(
+            f"mutant anchor is not whole-instruction-bounded for {name}: covered {covered} of {len(old)} bytes")
+
+
+def build_mutant(data, old, new, start, end, name, *, spans=None):
     """Build a mutant ROM, proving the anchor is unique and the change is the only one."""
     if old == new:
         raise MutantConstructionError(f"mutant {name} replacement is identical to original anchor")
+    if not isinstance(new, (bytes, bytearray)):
+        raise MutantConstructionError(f"mutant {name}: replacement must be bytes")
+    if len(new) != len(old):
+        raise MutantConstructionError(
+            f"mutant {name} replacement length mismatch: old {len(old)}B new {len(new)}B")
     pos = find_unique_anchor(data, old, start, end, name)
+    if spans is not None:
+        validate_anchor_position(pos, old, spans, start, end, name)
     mutant = bytearray(data)
     mutant[pos:pos + len(old)] = new
+    if len(mutant) != len(data):
+        raise MutantConstructionError(f"mutant {name} changed ROM size: {len(data)} -> {len(mutant)}")
     changed = [i for i, (a, b) in enumerate(zip(data, mutant)) if a != b]
     if not changed:
         raise MutantConstructionError(f"mutant {name} did not change ROM bytes")
@@ -122,6 +197,252 @@ def build_mutant(data, old, new, start, end, name):
         "old": old.hex(),
         "new": new.hex(),
         "mutant_rom_sha256": hashlib.sha256(mutant).hexdigest(),
+    }
+
+
+def _manifest_for_rom(rom_path):
+    mpath = rom_path.parent / "manifest.json"
+    if not mpath.is_file():
+        raise ValueError(f"BLOCKED: manifest missing next to ROM: {mpath}")
+    try:
+        return json.loads(mpath.read_text(encoding="utf-8"))
+    except Exception as err:
+        raise ValueError(f"BLOCKED: manifest unreadable: {mpath}: {err}") from err
+
+
+def _slot_map_entry(manifest, slot, root=ROOT):
+    map_path = manifest.get("map_path")
+    if not map_path:
+        return None, None
+    p = root / map_path
+    if not p.is_file():
+        raise ValueError(f"BLOCKED: multibank map missing: {p}")
+    try:
+        m = json.loads(p.read_text(encoding="utf-8"))
+    except Exception as err:
+        raise ValueError(f"BLOCKED: multibank map unreadable: {p}: {err}") from err
+    slots = m.get("slots", {})
+    if not isinstance(slots, dict):
+        return None, m
+    key = f"{slot:02X}"
+    if key in slots and isinstance(slots[key], dict):
+        return slots[key], m
+    for k, v in slots.items():
+        try:
+            if int(str(k), 16) == slot and isinstance(v, dict):
+                return v, m
+        except Exception:
+            continue
+    return None, m
+
+
+def _bank_window(manifest, map_dict, bank):
+    # Prefer map banks metadata.
+    if isinstance(map_dict, dict):
+        banks = map_dict.get("banks", {})
+        if isinstance(banks, dict):
+            info = banks.get(str(bank))
+            if isinstance(info, dict):
+                w = info.get("window")
+                if isinstance(w, str) and "-" in w:
+                    lo_s, hi_s = w.split("-", 1)
+                    lo = int(lo_s, 16)
+                    hi = int(hi_s, 16)
+                    if lo < 0 or hi < lo or hi > 0xFFFF:
+                        raise ValueError(f"BLOCKED: invalid bank window for bank {bank}: {w}")
+                    return lo, hi + 1
+    if bank == 0:
+        return 0xE000, 0x10000
+    raise ValueError(f"BLOCKED: no window metadata for bank {bank}")
+
+
+def _load_dbg(rom_dir, name):
+    p = rom_dir / name
+    if not p.is_file():
+        raise ValueError(f"BLOCKED: debug info missing: {p}")
+    try:
+        return parse_dbg(p.read_text(encoding="utf-8")), p
+    except Exception as err:
+        raise ValueError(f"BLOCKED: debug info unreadable: {p}: {err}") from err
+
+
+def _slot_code_spans(dbg, slot, *, module_names, segment_name):
+    mod_ids = {m['id'] for m in dbg.get('mod', []) if Path(m.get('name', '')).name in module_names}
+    def _mod_match(f, mod_ids):
+        mod = f.get('mod')
+        if mod is None:
+            return False
+        return any(x in mod_ids for x in str(mod).split('+'))
+    file_ids = {f['id'] for f in dbg.get('file', []) if _mod_match(f, mod_ids)}
+    if not mod_ids or not file_ids:
+        raise ValueError(f"BLOCKED: debug info missing module/file for slot ${slot:02X} ({sorted(module_names)})")
+    segs = {s['id']: s for s in dbg.get('seg', []) if 'id' in s}
+    spans = {s['id']: s for s in dbg.get('span', []) if 'id' in s}
+    found = set()
+    for line in dbg.get('line', []):
+        if line.get('file') not in file_ids:
+            continue
+        for sid in filter(None, line.get('span', '').split('+')):
+            span = spans.get(sid)
+            if span is None:
+                raise ValueError(f"BLOCKED: dbg references missing span {sid} for slot ${slot:02X}")
+            if 'type' in span:
+                continue
+            seg = segs.get(span.get('seg'))
+            if seg is None:
+                raise ValueError(f"BLOCKED: dbg references missing seg for span {sid} (slot ${slot:02X})")
+            try:
+                addr = int(seg['start'], 0) + int(span['start'])
+                size = int(span['size'])
+            except Exception as err:
+                raise ValueError(f"BLOCKED: malformed dbg span/seg for slot ${slot:02X}: {err}") from err
+            if size <= 0:
+                raise ValueError(f"BLOCKED: non-positive span size for slot ${slot:02X}")
+            found.add((seg['name'], addr, size))
+    if not found:
+        raise ValueError(f"BLOCKED: no linked code spans found for slot ${slot:02X} in {segment_name}")
+    if any(name != segment_name for name, _, _ in found):
+        names = sorted({name for name, _, _ in found})
+        raise ValueError(f'BLOCKED: slot ${slot:02X} emits code outside {segment_name}: {names}')
+    return sorted((address, size) for _, address, size in found)
+
+
+def _symbol_addr(dbg, name):
+    for s in dbg.get('sym', []):
+        if s.get('name') == name and s.get('type') == 'lab' and 'val' in s:
+            try:
+                return int(s['val'], 0)
+            except Exception as err:
+                raise ValueError(f"BLOCKED: malformed symbol {name}: {err}") from err
+    return None
+
+
+def locate_slot_body(rom_data, rom_path, slot, manifest=None, *, root=ROOT):
+    """Locate the actual linked slot body range from trusted linker debug info.
+
+    Returns dict with body_file_start/end, body_cpu_start/end, bank, spans, dbg_path.
+    Raises ValueError (BLOCKED) if the range/correspondence cannot be proven.
+    """
+    if not isinstance(rom_data, (bytes, bytearray)):
+        raise ValueError("BLOCKED: ROM data must be bytes")
+    if manifest is None:
+        manifest = _manifest_for_rom(rom_path)
+    want_sha = manifest.get("rom_sha256")
+    actual_sha = hashlib.sha256(rom_data).hexdigest()
+    if not want_sha or want_sha != actual_sha:
+        raise ValueError(f"BLOCKED: ROM/debug mismatch: ROM sha256 {actual_sha} != manifest {want_sha}")
+
+    slot_entry, map_dict = _slot_map_entry(manifest, slot, root=root)
+    if slot_entry is None:
+        bank = 0
+        dbg_name = "dev.dbg"
+        module_names = {f"slot_{slot:02X}.o"}
+        segment_name = "OVERRIDES"
+        window_start, window_end = 0xE000, 0x10000
+    else:
+        try:
+            bank = int(slot_entry["bank"])
+        except Exception as err:
+            raise ValueError(f"BLOCKED: slot ${slot:02X} map entry has invalid bank: {err}") from err
+        if bank == 0:
+            dbg_name = "dev.dbg"
+            module_names = {f"slot_{slot:02X}.o"}
+            segment_name = "OVERRIDES"
+            window_start, window_end = _bank_window(manifest, map_dict, bank)
+        else:
+            dbg_name = f"bank{bank}.dbg"
+            module_names = {f"slot_{slot:02X}_bank{bank}.o", f"slot_{slot:02X}.o"}
+            segment_name = "CODE"
+            window_start, window_end = _bank_window(manifest, map_dict, bank)
+
+    # Bank/ROM correspondence.
+    bank_sha_key = "bank0_sha256" if bank == 0 else f"bank{bank}_sha256"
+    want_bank_sha = manifest.get(bank_sha_key)
+    bank_file_off = bank * 0x2000
+    bank_slice = rom_data[bank_file_off:bank_file_off + 0x2000]
+    if len(bank_slice) != 0x2000:
+        raise ValueError(f"BLOCKED: ROM too small for bank {bank} slice")
+    actual_bank_sha = hashlib.sha256(bank_slice).hexdigest()
+    if not want_bank_sha or actual_bank_sha != want_bank_sha:
+        raise ValueError(
+            f"BLOCKED: ROM/debug mismatch: {bank_sha_key} {actual_bank_sha} != manifest {want_bank_sha}")
+
+    dbg, dbg_path = _load_dbg(rom_path.parent, dbg_name)
+    spans_cpu = _slot_code_spans(dbg, slot, module_names=module_names, segment_name=segment_name)
+    body_cpu_start = min(addr for addr, _ in spans_cpu)
+    body_cpu_end = max(addr + size for addr, size in spans_cpu)
+    if body_cpu_start < window_start or body_cpu_end > window_end:
+        raise ValueError(
+            f"BLOCKED: slot ${slot:02X} body ${body_cpu_start:04X}-${body_cpu_end:04X} outside bank {bank} window "
+            f"${window_start:04X}-${window_end:04X}")
+
+    # Symbol/body consistency.
+    sym = _symbol_addr(dbg, f"api_slot_{slot:02X}")
+    if sym is None:
+        raise ValueError(f"BLOCKED: debug info missing symbol api_slot_{slot:02X}")
+    if sym != body_cpu_start:
+        raise ValueError(
+            f"BLOCKED: slot ${slot:02X} symbol ${sym:04X} != linked body start ${body_cpu_start:04X}")
+
+    # Table/entry consistency.
+    table_off = 3 * slot
+    if table_off + 2 >= len(rom_data):
+        raise ValueError("BLOCKED: ROM too small for API table")
+    table_opcode = rom_data[table_off]
+    table_target = rom_data[table_off + 1] | (rom_data[table_off + 2] << 8)
+    if table_opcode != 0x4C:
+        raise ValueError(f"BLOCKED: slot ${slot:02X} table entry is not a JMP")
+
+    if bank == 0:
+        if table_target != body_cpu_start:
+            raise ValueError(
+                f"BLOCKED: slot ${slot:02X} table target ${table_target:04X} != dbg body start ${body_cpu_start:04X}")
+        if not (0xE000 <= table_target < 0xFFF6):
+            raise ValueError(f"BLOCKED: slot ${slot:02X} table target ${table_target:04X} outside DEV ROM body range")
+    else:
+        # Multibank-mapped slot: bank0 table points to dispatcher; body is in bankN.
+        if not (0xE000 <= table_target < 0xFFF6):
+            raise ValueError(f"BLOCKED: slot ${slot:02X} dispatcher target ${table_target:04X} outside bank0 range")
+
+    # Build span records with file offsets and verify ROM bytes match the linked addresses.
+    spans = []
+    for cpu_addr, size in spans_cpu:
+        file_off = bank_file_off + (cpu_addr - window_start)
+        if file_off < 0 or file_off + size > len(rom_data):
+            raise ValueError(f"BLOCKED: slot ${slot:02X} span ${cpu_addr:04X}+{size} outside ROM")
+        raw = bytes(rom_data[file_off:file_off + size])
+        if len(raw) != size:
+            raise ValueError(f"BLOCKED: ROM truncated for slot ${slot:02X} span ${cpu_addr:04X}")
+        spans.append({"cpu_addr": cpu_addr, "file_offset": file_off, "size": size, "bytes": raw})
+
+    # Verify contiguity / no overlaps and instruction-boundary coverage.
+    spans_sorted = sorted(spans, key=lambda s: s["file_offset"])
+    cursor = spans_sorted[0]["file_offset"]
+    cpu_cursor = spans_sorted[0]["cpu_addr"]
+    for sp in spans_sorted:
+        if sp["file_offset"] != cursor or sp["cpu_addr"] != cpu_cursor:
+            raise ValueError(
+                f"BLOCKED: slot ${slot:02X} linked spans are not contiguous at file {cursor:#x}/cpu ${cpu_cursor:04X}")
+        cursor += sp["size"]
+        cpu_cursor += sp["size"]
+    body_file_start = spans_sorted[0]["file_offset"]
+    body_file_end = cursor
+    if body_file_start != bank_file_off + (body_cpu_start - window_start):
+        raise ValueError("BLOCKED: slot body start file offset mismatch")
+    if body_file_end != bank_file_off + (body_cpu_end - window_start):
+        raise ValueError("BLOCKED: slot body end file offset mismatch")
+
+    return {
+        "slot": slot,
+        "bank": bank,
+        "dbg_path": str(dbg_path),
+        "body_cpu_start": body_cpu_start,
+        "body_cpu_end": body_cpu_end,
+        "body_file_start": body_file_start,
+        "body_file_end": body_file_end,
+        "table_target": table_target,
+        "spans": spans_sorted,
+        "rom_sha256": actual_sha,
     }
 
 
@@ -162,17 +483,24 @@ def main():
     args = parser.parse_args()
     data = args.rom.read_bytes()
     verify_dev_rom(data, manifest=args.rom.parent / "manifest.json")
+    manifest = _manifest_for_rom(args.rom)
     reset = int.from_bytes(data[0x1FFE:0x2000], "little")
     entry = dev.entry_address(SLOT)
-    table = 3 * SLOT
-    body = data[table + 1] | data[table + 2] << 8
-    if data[table] != 0x4C or not 0xE000 <= body < 0xFFF6:
-        raise ValueError(f"slot ${SLOT:02X} table entry is not a JMP into the DEV ROM body")
+    body_loc = locate_slot_body(data, args.rom, SLOT, manifest=manifest, root=ROOT)
     probe = api.compile_probe(args.rom.parent)
     from environment import DEPENDENCIES  # noqa: E402
     evidence = {"scope": "DEV ROM real-core run of project-own EX_DSPON, NOT System Card ABI compatibility",
                 "rom_sha256": hashlib.sha256(data).hexdigest(),
                 "geargrafx_revision": DEPENDENCIES["geargrafx"]["revision"],
+                "body": {
+                    "bank": body_loc["bank"],
+                    "cpu_start": f"${body_loc['body_cpu_start']:04X}",
+                    "cpu_end": f"${body_loc['body_cpu_end']:04X}",
+                    "file_start": hex(body_loc["body_file_start"]),
+                    "file_end": hex(body_loc["body_file_end"]),
+                    "dbg": str(Path(body_loc["dbg_path"]).name),
+                    "span_count": len(body_loc["spans"]),
+                },
                 "runs": [], "negative_cases": []}
     with tempfile.TemporaryDirectory(prefix="pce-dev-dspon-") as tmp:
         folder = Path(tmp)
@@ -189,13 +517,16 @@ def main():
                 print(f"RED-RECORD {name}: {error}", flush=True)
                 failures.append({"case": name, "error": str(error)})
         evidence["positive_failures"] = failures
-        code_at = body - 0xE000
-        body_window_end = code_at + 0x60  # intended slot body window (same bound as before)
+
+        body_file_start = body_loc["body_file_start"]
+        body_file_end = body_loc["body_file_end"]
+        spans = body_loc["spans"]
+
         def run_mutant(name, old, new_bytes, case, seeded):
             (nlabel, cr_low, cr_high), regs, _ = case
             # Stage: mutant build
             try:
-                mutant, meta = build_mutant(data, old, new_bytes, code_at, body_window_end, name)
+                mutant, meta = build_mutant(data, old, new_bytes, body_file_start, body_file_end, name, spans=spans)
             except MutantConstructionError as error:
                 print(f"MUTANT CONSTRUCTION FAILURE: {name}: {error}", flush=True)
                 failures.append({"mutant": name, "status": "CONSTRUCTION_FAILURE", "stage": "mutant_build", "error": str(error)})

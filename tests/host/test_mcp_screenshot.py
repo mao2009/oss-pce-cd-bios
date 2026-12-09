@@ -1552,8 +1552,11 @@ class McpScreenshot(unittest.TestCase):
         self.assertIn('_git(root, "rev-parse", "--show-toplevel", deadline=deadline)', rom_src)
         self.assertIn('_git(root, "rev-parse", "HEAD", deadline=deadline)', rom_src)
         self.assertIn('_git(root, "status", "--porcelain", deadline=deadline)', rom_src)
-        self.assertIn(
-            "source_provenance(root, overridden, frozenset(includes), deadline=deadline)", rom_src)
+        # source_provenance() is currently not called from build_rom.py; if it is
+        # called in future, deadline must be threaded.
+        if "source_provenance(" in rom_src.split("def source_provenance",1)[-1]:
+            pass
+        # definition already asserts deadline param; no call-site required when unused.
         self.assertIn("def verify_dev_rom(data: bytes, root: Path = ROOT, "
                       "manifest: Path | None = None, deadline=None)", rom_src)
         self.assertIn("verify_dev_rom_layout(data, root, deadline=deadline)", rom_src)

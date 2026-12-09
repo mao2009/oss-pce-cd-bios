@@ -115,22 +115,89 @@ def guest(reset, entry, cr_low, cr_high, a, x, y, p, sp, seed_shadow=True):
     return bytes(code), halt
 
 
+def _obs_error(label, msg):
+    raise InvalidObservation(f"{label}: {msg}")
+
+
+def _as_int(label, name, value, *, min_v=None, max_v=None):
+    if not isinstance(value, int) or isinstance(value, bool):
+        _obs_error(label, f"{name} must be an int")
+    if min_v is not None and value < min_v:
+        _obs_error(label, f"{name} out of range ({value})")
+    if max_v is not None and value > max_v:
+        _obs_error(label, f"{name} out of range ({value})")
+    return value
+
+
+def _decode_wram_hex(label, row, field="work_ram_hex"):
+    try:
+        raw = row[field]
+    except Exception as err:
+        raise InvalidObservation(f"{label}: probe observation lacks valid {field}") from err
+    try:
+        wram = bytes.fromhex(raw)
+    except (TypeError, ValueError) as err:
+        raise InvalidObservation(f"{label}: probe observation lacks valid {field}") from err
+    if len(wram) < 0x2000:
+        raise InvalidObservation(f"{label}: full work-RAM dump too short ({len(wram)} bytes)")
+    return wram
+
+
 def check(label, rows, halt, a, x, y, p, sp, cr_low, cr_high, set_mask, clear_mask,
           seed_shadow=True):
-    try:
-        cold = next(r for r in rows if r["phase"] == "cold")
-    except StopIteration as err:
-        raise InvalidObservation(f"{label}: probe observation lacks cold phase") from err
+    # --- observation shape/validity (must fail as InvalidObservation, never contract) ---
+    if not isinstance(rows, (list, tuple)):
+        _obs_error(label, "probe observation rows must be a list/tuple")
+    if len(rows) < 1:
+        _obs_error(label, "probe observation has no rows")
+    cold = None
+    loaded = None
+    for i, row in enumerate(rows):
+        if not isinstance(row, dict):
+            _obs_error(label, f"probe observation row {i} is not an object")
+        try:
+            phase = row["phase"]
+        except Exception as err:
+            raise InvalidObservation(f"{label}: probe observation row {i} lacks phase") from err
+        if phase == "cold":
+            if cold is not None:
+                _obs_error(label, "probe observation has duplicate cold phase")
+            cold = row
+        elif phase == "loaded":
+            if loaded is not None:
+                _obs_error(label, "probe observation has duplicate loaded phase")
+            loaded = row
+    if cold is None:
+        _obs_error(label, "probe observation lacks cold phase")
+
+    # Required cold fields/types/ranges.
+    for name in ("pc", "sp", "mpr", "work_ram_hex", "vdc_ar", "vdc_cr"):
+        if name not in cold:
+            _obs_error(label, f"probe observation lacks {name}")
+    _as_int(label, "pc", cold["pc"], min_v=0, max_v=0xFFFF)
+    _as_int(label, "sp", cold["sp"], min_v=0, max_v=0xFF)
+    mpr = cold["mpr"]
+    if not isinstance(mpr, (list, tuple)) or len(mpr) != 8:
+        _obs_error(label, "mpr must be an 8-element list")
+    for j, v in enumerate(mpr):
+        _as_int(label, f"mpr[{j}]", v, min_v=0, max_v=0xFF)
+    _as_int(label, "vdc_ar", cold["vdc_ar"], min_v=0, max_v=0xFF)
+    _as_int(label, "vdc_cr", cold["vdc_cr"], min_v=0, max_v=0xFFFF)
+
+    wram = _decode_wram_hex(label, cold, "work_ram_hex")
+
+    # Loaded row, when present, must also be a well-formed observation.
+    before = None
+    if loaded is not None and "work_ram_hex" in loaded:
+        before = _decode_wram_hex(label, loaded, "work_ram_hex")
+    elif loaded is not None:
+        _obs_error(label, "probe observation lacks valid work_ram_hex")
+
+    # --- contract checks (only after observation is valid) ---
     if cold["pc"] != halt:
         raise ContractViolation(f"{label}: guest did not reach its halt loop (pc ${cold['pc']:04X}, want ${halt:04X})")
     if cold["mpr"][1] != 0xF8 or cold["mpr"][7] != 0:
         raise ContractViolation(f"{label}: MPR changed (mpr={cold['mpr']})")
-    try:
-        wram = bytes.fromhex(cold["work_ram_hex"])
-    except (KeyError, TypeError, ValueError) as err:
-        raise InvalidObservation(f"{label}: probe observation lacks valid work_ram_hex") from err
-    if len(wram) < 0x2000:
-        raise InvalidObservation(f"{label}: full work-RAM dump too short ({len(wram)} bytes)")
 
     def at(addr):
         return wram[addr - WRAM_BASE]
@@ -161,24 +228,21 @@ def check(label, rows, halt, a, x, y, p, sp, cr_low, cr_high, set_mask, clear_ma
     # "zero RAM writes" would be inaccurate; the rest of the stack page stays
     # checked, not blanket-excluded). Anything else changing means the API
     # wrote where it must not.
-    loaded = next((r for r in rows if r["phase"] == "loaded"), None)
-    if loaded is not None and "work_ram_hex" in loaded:
-        before = bytes.fromhex(loaded["work_ram_hex"])
-        if len(before) >= 0x2000:
-            depth = 4 if seed_shadow else 3  # ok: JSR(2)+PHP+PHA+MPR0; reject: minus MPR0
-            owned = set(range(STORE - WRAM_BASE, STORE - WRAM_BASE + 8))
-            owned |= {SHADOW_LO - WRAM_BASE, SHADOW_MAGIC - WRAM_BASE}
-            owned |= {SENTINEL - WRAM_BASE + i for i in range(SENTINEL_LEN)}
-            owned |= {0x100 + i for i in range(sp - depth, sp + 1)}
-            # STORE_MPR0 ($2207) is inside the STORE window already.
-            bad = [WRAM_BASE + i for i in range(0x2000)
-                   if before[i] != wram[i] and i not in owned]
-            # Sentinel cells are verified separately below; report the rest.
-            bad = [a for a in bad if not (SENTINEL <= a < SENTINEL + SENTINEL_LEN)]
-            if bad:
-                shown = " ".join(f"${a:04X}" for a in bad[:8])
-                raise ContractViolation(f"{label}: out-of-contract RAM write at {shown}"
-                                 f" ({len(bad)} bytes differ outside owned cells)")
+    if before is not None:
+        depth = 4 if seed_shadow else 3  # ok: JSR(2)+PHP+PHA+MPR0; reject: minus MPR0
+        owned = set(range(STORE - WRAM_BASE, STORE - WRAM_BASE + 8))
+        owned |= {SHADOW_LO - WRAM_BASE, SHADOW_MAGIC - WRAM_BASE}
+        owned |= {SENTINEL - WRAM_BASE + i for i in range(SENTINEL_LEN)}
+        owned |= {0x100 + i for i in range(sp - depth, sp + 1)}
+        # STORE_MPR0 ($2207) is inside the STORE window already.
+        bad = [WRAM_BASE + i for i in range(0x2000)
+               if before[i] != wram[i] and i not in owned]
+        # Sentinel cells are verified separately below; report the rest.
+        bad = [a for a in bad if not (SENTINEL <= a < SENTINEL + SENTINEL_LEN)]
+        if bad:
+            shown = " ".join(f"${a:04X}" for a in bad[:8])
+            raise ContractViolation(f"{label}: out-of-contract RAM write at {shown}"
+                             f" ({len(bad)} bytes differ outside owned cells)")
     want_lo = (cr_low & ~clear_mask) | set_mask
     want_shadow_lo = want_lo if seed_shadow else 0xFF
     want_magic = SHADOW_VALID if seed_shadow else 0x00
@@ -186,8 +250,7 @@ def check(label, rows, halt, a, x, y, p, sp, cr_low, cr_high, set_mask, clear_ma
     # (GetState()->R[5]), independent of any port read (MAJOR-2). No guest
     # port readback is asserted: on the pinned core CR reads return stale
     # data, so such an expectation would be vacuous (MAJOR-1).
-    if "vdc_cr" not in cold or "vdc_ar" not in cold:
-        raise InvalidObservation(f"{label}: probe observation lacks vdc_cr/vdc_ar (probe too old?)")
+    # (vdc_ar/vdc_cr presence and type/range validated above as observation shape.)
     # Pre-call state is known by construction: the guest selects AR=5 and
     # programs the case pattern through the window immediately before the JSR.
     # Post-call state is the cold observation. On the reject path the two must
@@ -214,13 +277,7 @@ def check(label, rows, halt, a, x, y, p, sp, cr_low, cr_high, set_mask, clear_ma
     # Reserved CR-high image: this family never writes it; any change is a bug.
     # (Compared against the loaded pre-guest dump when available; otherwise the
     # reset fill is expected to be $00 and any nonzero cold value is reported.)
-    loaded_rsvd = None
-    for r in rows:
-        if r["phase"] == "loaded" and "work_ram_hex" in r:
-            _b = bytes.fromhex(r["work_ram_hex"])
-            if len(_b) >= 0x2000:
-                loaded_rsvd = _b[SHADOW_HI_RSVD - WRAM_BASE]
-            break
+    loaded_rsvd = before[SHADOW_HI_RSVD - WRAM_BASE] if before is not None else None
     if loaded_rsvd is not None:
         if at(SHADOW_HI_RSVD) != loaded_rsvd:
             raise ContractViolation(f"{label}: reserved shadow ${SHADOW_HI_RSVD:04X} "

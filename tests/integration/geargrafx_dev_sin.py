@@ -135,6 +135,23 @@ def main():
     body = data[table + 1] | data[table + 2] << 8
     if data[table] != 0x4C or not 0xE000 <= body < 0xFFF6:
         raise ValueError("slot $45 table entry is not a JMP into the DEV ROM body")
+    # Normal-dev may be multibank: slot $45 body lives in its mapped extra bank while
+    # bank0 holds the dispatcher. Resolve the actual body file offset for mutations.
+    code_at = body - 0xE000  # default: single-bank body in bank0
+    manifest_path = args.rom.parent / "manifest.json"
+    if manifest_path.exists():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if manifest.get("profile") == "dev-multibank":
+            map_path = ROOT / manifest.get("map_path", "spec/multibank_map_dev.json")
+            map_dict = json.loads(map_path.read_text(encoding="utf-8"))
+            slot_rec = (map_dict.get("slots") or {}).get(f"{SLOT_MA_SIN:02X}")
+            if isinstance(slot_rec, dict):
+                bank = int(str(slot_rec["bank"]), 0)
+                body_start = int(str(slot_rec.get("body_start", "0xC000")), 0)
+                bank_window = ((map_dict.get("banks") or {}).get(str(bank)) or {}).get(
+                    "window", "0xC000-0xDFFF")
+                window_start = int(str(bank_window).split("-")[0], 0)
+                code_at = bank * 8192 + (body_start - window_start)
     probe = api.compile_probe(args.rom.parent)
     from environment import DEPENDENCIES  # noqa: E402
     evidence = {"scope": "DEV ROM real-core run of project-own MA_SIN, NOT System Card ABI compatibility",
@@ -173,7 +190,7 @@ def main():
         else:
             raise ValueError("table mutant passed")
 
-        plp_rts = next((i for i in range(body - 0xE000, min(body - 0xE000 + 0x80, len(data) - 1))
+        plp_rts = next((i for i in range(code_at, min(code_at + 0x80, len(data) - 1))
                         if data[i:i + 2] == b"\x28\x60"), None)
         if plp_rts is None:
             raise ValueError("slot $45 PLP;RTS not found")
