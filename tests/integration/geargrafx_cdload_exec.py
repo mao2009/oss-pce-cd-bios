@@ -94,7 +94,12 @@ def first_sector_with_repeat(lba, code):
 
 
 def _check_two_read_hits(records, first_sector):
-    """Between the READs the staging buffer must still hold the first sector, in order."""
+    """At both checkpoints the staging buffer head is still the first READ's sector.
+
+    The probe's HIT records expose only the first 32 bytes of the staging buffer
+    (geargrafx_cdread_probe.cpp), so this is a 32-byte head check, not a whole-sector
+    check; the full 2048-byte replacement is checked after the second READ.
+    """
     for run in records["RUN"]:
         cycle = run["cycle"]
         hits = {h["name"]: h for h in records["HIT"] if h["cycle"] == cycle}
@@ -124,6 +129,8 @@ def judge_two_reads(records, first_code, second_code, lba):
     The second sector carries a payload variant, so its execution is visible as the
     project-own PAYLOAD_MARKER_MISMATCH (30) at stage 15 rather than a second identical success.
     """
+    if [run["cycle"] for run in records["RUN"]] != ["cold", "warm"]:
+        raise ValueError("missing cold/warm runs")
     first = first_sector_with_repeat(lba, first_code)
     second = encode_sector(lba + 1, second_code)
     _check_two_read_hits(records, first)
@@ -138,6 +145,8 @@ def judge_two_reads(records, first_code, second_code, lba):
                 != (30, 15, SECTOR_BYTES, 0, 0):
             raise ValueError(f"{cycle}: result block is not the second payload's mismatch: {block}")
         buffer = bytes.fromhex(run["buffer_hex"])
+        if len(buffer) != 6144:
+            raise ValueError(f"{cycle}: RAM dump has {len(buffer)} bytes")
         if buffer[:SECTOR_BYTES] != second:
             raise ValueError(f"{cycle}: staging buffer is not exactly the second sector (stale prefix?) at byte "
                              f"{next(i for i, (a, b) in enumerate(zip(buffer[:SECTOR_BYTES], second)) if a != b)}")
@@ -153,6 +162,8 @@ def judge_two_reads_second_fail(records, first_code, lba):
     The result-block contract is this guest's own (docs not a System Card ABI). The second
     request is one sector past the disc end, the same failure the single-READ case observes.
     """
+    if [run["cycle"] for run in records["RUN"]] != ["cold", "warm"]:
+        raise ValueError("missing cold/warm runs")
     first = first_sector_with_repeat(lba, first_code)
     _check_two_read_hits(records, first)
     _check_read_requests(records, [(lba, 1)])
@@ -604,6 +615,15 @@ def main():
         suite.reject("step_budget_exhausted", budget, note="budget 1000 steps, the header was never reached")
 
         mutation_tests(suite, primary)
+
+    # Scenario guard: every positive scenario must actually have run and passed. A derived
+    # printed count alone would not notice a silently removed call; pinning the PASS set (not
+    # the total) keeps new negative cases from requiring an edit here.
+    required_pass = {"payload_from_lba5", "payload_from_lba0", "payload_from_last_sector_lba15",
+                     "two_sequential_reads_second_payload", "two_sequential_reads_second_read_fails"}
+    missing = required_pass - {name for name, result in suite.results.items() if result["status"] == "PASS"}
+    if missing:
+        raise ValueError(f"positive scenarios did not run: {sorted(missing)}")
 
     evidence = {
         "scope": "load-and-execute experiment ONLY; CD_READ ($03) and every BIOS API NOT_IMPLEMENTED",

@@ -23,6 +23,19 @@ PC order must be exactly `cd_buffer_ready`, `cd_data_done`, `payload_entry`, `pa
 `cd_halt_ok`. The judge rejects any other order. The positive LBA cases also include a one-sector disc (LBA 0 is
 both the first and the last sector).
 
+## Sequential READ diagnostic (`BUF+7 = 1`)
+
+The PCEX reserved byte is not a header field: `BUF+7 = 1` makes stage 0 issue one more READ(6) of the
+next LBA before the header check, and `0` keeps the normal single-READ path. The repeat is bounded to
+one even if the next sector also carries `1`. The staging buffer is deliberately not re-seeded before
+the second transfer, so the post-READ 2048-byte compare proves the whole buffer was replaced rather
+than a stale prefix surviving. A second READ past the disc end must report the project-own result
+block `(5, 5, 0)` and leave both the staging buffer and the `$3000` EXEC sentinel unchanged.
+
+The probe's HIT records expose only the first 32 bytes of the staging buffer, so the between-READ
+check is a 32-byte head check at `cd_data_done` and `cd_second_read`; it is not a whole-sector check.
+The judges are also covered by synthetic-record host tests (`tests.host.test_cdload_exec`).
+
 ## Negative cases (same judge; each must be rejected)
 
 | Case | Expected guest result |
@@ -57,8 +70,10 @@ cmp build/debug/cdload-exec/cdload-exec-probe-not-bios.pce build/release/cdload-
 - `CD_READ` ABI, System Card layout, interrupt-driven transfer, retries, TOC or track-type handling.
 - Real PC Engine hardware or a second emulator (NOT_TESTED).
 - A partial sector read with bytes transferred strictly between 0 and 2048 is covered only by the deterministic
-  `eject-after-data=N` abort; an abort at another SCSI phase, and state preservation across sequential READ
-  operations (this guest issues one READ(6) and halts), are NOT_TESTED.
+  `eject-after-data=N` abort; an abort at another SCSI phase is NOT_TESTED.
+- Sequential-READ SP/MPR at the failed-second-READ halt (not asserted there), and the second READ's SCSI
+  phase sequence (only its DATA_IN request and the final result block are checked; `check_scsi_sequence`
+  covers the single-READ path). The between-READ buffer observation is the 32-byte head only.
 - A RAM copy fault (no RAM fault injection), an exec address other than `$3000`, and a payload larger than one sector.
   Length 256+, sector overflow and load-address excess are unrepresentable in one-byte PCEX (see `tests.host.test_pcex_boundary` and #668 evidence); the 255-byte maximum is proven on the real core, but a real-core negative for the unencodable values is NOT_RUN.
 - Any compatibility, boot, or game-loading result. The default DEV ROM, the #4 startup ROM and the 81-entry API table
