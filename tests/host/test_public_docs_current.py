@@ -36,7 +36,7 @@ MERGED_PRS = (475, 477, 494, 495, 502, 506, 508, 516, 522, 527)
 # Commit-named main snapshots whose DEV/stub counts are fixed facts (main f90c16b: 9/72; main 2954e90: 13/68).
 MAIN_SNAPSHOTS = {'f90c16b': {'dev': 9, 'stub': 72}, '2954e90': {'dev': 13, 'stub': 68},
                   '5a8dc5a': {'dev': 14, 'stub': 67}, 'fa694281': {'dev': 18, 'stub': 63},
-                  '233bd189': {'dev': 22, 'stub': 59}}  # verified via git show 233bd189 (main, 2026-12-01) ledger
+                  '233bd189': {'dev': 22, 'stub': 59}, '532dcfc1': {'dev': 23, 'stub': 58}}  # verified via git show (main 233bd189 2026-12-01; current main 532dcfc1)
 
 
 HISTORICAL_CLAIMS = {"#174": {"stub": 80}, "86172e2": {"dev": 8}, "8a136ad": {"dev": 8}}
@@ -179,7 +179,7 @@ def segment_bounds(current, pos):
     return start, len(current)
 
 
-MAIN_SHA_RE = re.compile(r"\b(f90c16b|2954e90|5a8dc5a|fa694281|233bd189)\b", re.IGNORECASE)  # a commit named with or without the word "main"
+MAIN_SHA_RE = re.compile(r"\b(f90c16b|2954e90|5a8dc5a|fa694281|233bd189|532dcfc1)\b", re.IGNORECASE)  # a commit named with or without the word "main"
 
 
 def snapshot_status(line, pos, key, value):
