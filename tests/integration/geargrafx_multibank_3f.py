@@ -17,11 +17,14 @@ A/X/P/Y/SP/sentinel, halts. MPR state is read from the probe cold row.
 
 Witness mode (R3-2): instrumented trusted copy proves same-run Bank1 entry
 (A/X/Y at $2212-14, a bank1-unique marker byte read back through MPR6 at
-$2215). The marker proves the live MPR6 selects bank1 WITHOUT executing a body
-MPR op (TAM/TMA are default-denied in API bodies by _BODY_MPR_ALLOW). Exit
-values come from the caller guest stores ($2200/01) in the same run; the
-restore path is covered by the trusted build verification plus the MPR/X-entry
-fault injections.
+$2215). The marker operand is located from the LINKED symbol
+`witness_bank1_marker` in the trusted bank1 debug artifact, not from the
+first byte-pattern occurrence, and is required to be unique across every
+linked bank image. The marker proves the live MPR6 selects bank1 WITHOUT
+executing a body MPR op (TAM/TMA are default-denied in API bodies by
+_BODY_MPR_ALLOW). Exit values come from the caller guest stores ($2200/01) in
+the same run; the restore path is covered by the trusted build verification
+plus the MPR/X-entry fault injections.
 
 Run: python3 tests/integration/geargrafx_multibank_3f.py --all
 Needs the pinned cc65 and Geargrafx core (make setup). Missing tools exit 3.
@@ -46,6 +49,8 @@ ENTRY = 0xE000 + 3 * SLOT
 STORE = 0x2200  # $2200 A, $2201 X, $2202 P, $2203 Y, $2205 SP, $2207 $20FE
 IMAGE_BYTES = 256 * 1024
 BANK_BYTES = 8192
+BANK1_WINDOW_START = 0xC000
+BANK1_WINDOW_END = 0xE000
 CASES = [(0x00, 0x00), (0x00, 0xFF), (0x01, 0xFF), (0x12, 0x34),
          (0x80, 0x80), (0xFF, 0xFF), (0x10, 0x10)]
 Y_PRESET = 0x56
@@ -193,6 +198,94 @@ def _apply_witness_body(body_text: str) -> str:
     return (instrumented.rstrip("\n") + "\n"
             "witness_bank1_marker:      ; WITNESS: unreachable bank1 signature\n"
             f"    lda #${BANK1_WITNESS_MARKER:02X}\n")
+
+
+def locate_bank1_witness_marker(bank1_dbg: dict, bank_bins: dict,
+                                rom: bytes | None = None) -> dict:
+    """Bind the witness marker to LINKED evidence, not a byte-pattern search.
+
+    `bank1_dbg` is the parsed ld65 debug artifact for bank1; the marker is the
+    symbol `witness_bank1_marker` (the unreachable `lda #$5A` after the body).
+    The operand the witness reads is at symbol address + 1, so both the address
+    and the byte come from the linker, and the marker must be the ONLY
+    `A9 5A` occurrence across every supplied bank image (MPR6 can map any of
+    them into $C000-$DFFF). When `rom` is given, every bank image must appear
+    at its physical position in that executed image and the marker bytes must
+    be present there.
+
+    Raises WitnessFailure (explicit branches; survives `python -O`) on a
+    missing/ambiguous symbol, a non-bank1 address, a mismatched instruction, a
+    duplicate marker in another bank, or a ROM that disagrees with the linked
+    bank images."""
+    if not isinstance(bank1_dbg, dict):
+        raise WitnessFailure(f"witness debug artifact malformed: {type(bank1_dbg)!r}")
+    syms = [s for s in bank1_dbg.get("sym", [])
+            if isinstance(s, dict) and s.get("name") == "witness_bank1_marker"]
+    if len(syms) != 1:
+        raise WitnessFailure(
+            f"witness marker symbol witness_bank1_marker found {len(syms)} times "
+            "in bank1 debug info (want exactly 1)")
+    sym = syms[0]
+    if sym.get("type") != "lab":
+        raise WitnessFailure(f"witness marker symbol is not a label: {sym!r}")
+    try:
+        addr = int(sym["val"], 0)
+    except (KeyError, TypeError, ValueError) as e:
+        raise WitnessFailure(f"witness marker symbol has no usable address: {e}")
+    if not (BANK1_WINDOW_START <= addr < BANK1_WINDOW_END):
+        raise WitnessFailure(
+            f"witness marker ${addr:04X} outside bank1 window "
+            f"${BANK1_WINDOW_START:04X}-${BANK1_WINDOW_END - 1:04X}")
+    offset = addr - BANK1_WINDOW_START
+
+    if not isinstance(bank_bins, dict) or 1 not in bank_bins:
+        raise WitnessFailure("witness bank images missing bank1")
+    for bank, blob in bank_bins.items():
+        if not isinstance(bank, int) or isinstance(bank, bool) or bank < 0:
+            raise WitnessFailure(f"witness bank id malformed: {bank!r}")
+        if not isinstance(blob, (bytes, bytearray)) or len(blob) != BANK_BYTES:
+            raise WitnessFailure(
+                f"witness bank {bank} is not a {BANK_BYTES}-byte image")
+
+    pair = bytes([0xA9, BANK1_WITNESS_MARKER])
+    bank1 = bytes(bank_bins[1])
+    if bank1[offset:offset + 2] != pair:
+        raise WitnessFailure(
+            f"linked witness marker ${addr:04X} is not "
+            f"lda #${BANK1_WITNESS_MARKER:02X}: bank1 bytes "
+            f"{bank1[offset:offset + 2].hex() or '<past end>'}")
+
+    hits = []
+    for bank in sorted(bank_bins):
+        blob = bytes(bank_bins[bank])
+        start = 0
+        while True:
+            i = blob.find(pair, start)
+            if i < 0:
+                break
+            hits.append((bank, i))
+            start = i + 1
+    if hits != [(1, offset)]:
+        raise WitnessFailure(
+            f"witness marker not unique across bank images: {hits} "
+            f"want [(1, {offset})]")
+
+    if rom is not None:
+        if not isinstance(rom, (bytes, bytearray)) or len(rom) != IMAGE_BYTES:
+            raise WitnessFailure(
+                f"witness ROM is not a {IMAGE_BYTES}-byte multibank image")
+        for bank in sorted(bank_bins):
+            start = bank * BANK_BYTES
+            if bytes(rom[start:start + BANK_BYTES]) != bytes(bank_bins[bank]):
+                raise WitnessFailure(
+                    f"witness ROM bank {bank} differs from its linked image")
+        if bytes(rom[BANK_BYTES + offset:BANK_BYTES + offset + 2]) != pair:
+            raise WitnessFailure(
+                "witness ROM does not contain the linked marker at its "
+                f"physical offset ${BANK_BYTES + offset:05X}")
+
+    return {"bank": 1, "address": addr, "offset": offset,
+            "operand": BANK1_WITNESS_MARKER}
 
 
 def validate_witness_markers(markers: dict, a: int, x: int) -> dict:
@@ -635,6 +728,13 @@ def main():
                                    variant_sources=witness_variants())
                 wbytes = wrom.read_bytes()
                 evidence["witness_build_sha256"] = hashlib.sha256(wbytes).hexdigest()
+                from build_rom import parse_dbg
+                witness_banks = {}
+                for p in sorted(wdir.glob("bank*.bin")):
+                    witness_banks[int(p.stem.removeprefix("bank"))] = p.read_bytes()
+                evidence["witness_marker"] = locate_bank1_witness_marker(
+                    parse_dbg((wdir / "bank1.dbg").read_text(encoding="utf-8")),
+                    witness_banks, wbytes)
                 for a, x in ((0x12, 0x34), (0xFF, 0xFF)):
                     code, halt = guest(reset, ENTRY, a, x)
                     variant = bytearray(wbytes)

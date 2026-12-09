@@ -243,8 +243,10 @@ class Test1021MultibankPoc(unittest.TestCase):
         # allow entry), so `--all` exited BLOCKED before RED/fault evidence.
         import sys as _sys
         _sys.path.insert(0, str(ROOT / "tests" / "integration"))
-        from geargrafx_multibank_3f import witness_variants, BANK1_WITNESS_MARKER
+        from geargrafx_multibank_3f import (
+            witness_variants, locate_bank1_witness_marker)
         from build_multibank_experimental import run_profile, _BODY_MPR_ALLOW
+        from build_rom import parse_dbg
         # The validator contract stays default-deny for $3F: never "fix" this
         # by adding an allow entry.
         self.assertNotIn(0x3F, _BODY_MPR_ALLOW)
@@ -253,13 +255,85 @@ class Test1021MultibankPoc(unittest.TestCase):
         self.assertFalse(tokens & {"tma", "tam", "tma6", "tam6"})
         with tempfile.TemporaryDirectory() as td:
             out = Path(td) / "witness"
-            rom = run_profile(out, "debug", variant_sources=variants)
-            self.assertTrue(rom.exists())
-            bank0 = (out / "bank0.bin").read_bytes()
-            bank1 = (out / "bank1.bin").read_bytes()
-            idx = bank1.find(bytes([0xA9, BANK1_WITNESS_MARKER]))
-            self.assertGreaterEqual(idx, 0)
-            self.assertNotEqual(bank0[idx + 1], BANK1_WITNESS_MARKER)
+            rom_path = run_profile(out, "debug", variant_sources=variants)
+            self.assertTrue(rom_path.exists())
+            rom = rom_path.read_bytes()
+            bank_bins = {int(p.stem.removeprefix("bank")): p.read_bytes()
+                         for p in sorted(out.glob("bank*.bin"))}
+            info = locate_bank1_witness_marker(
+                parse_dbg((out / "bank1.dbg").read_text(encoding="utf-8")),
+                bank_bins, rom)
+            # The operand is the one the witness reads through MPR6: linked
+            # address + 1, not whichever A9 5A appears first in the image.
+            self.assertEqual(info["bank"], 1)
+            self.assertEqual(
+                bank_bins[1][info["offset"]:info["offset"] + 2],
+                bytes([0xA9, 0x5A]))
+            self.assertEqual(
+                rom[8192 + info["offset"] + 1], 0x5A)
+
+    def test_witness_marker_linked_evidence_fail_closed(self):
+        # R35-D: missing / duplicated / wrong-bank markers must be refused.
+        # The old regression searched the first A9 5A and compared only bank0,
+        # so a duplicate in another MPR6-mappable bank still passed.
+        import sys as _sys
+        _sys.path.insert(0, str(ROOT / "tests" / "integration"))
+        from geargrafx_multibank_3f import (
+            locate_bank1_witness_marker, WitnessFailure,
+            BANK1_WITNESS_MARKER, BANK_BYTES, IMAGE_BYTES)
+        pair = bytes([0xA9, BANK1_WITNESS_MARKER])
+        off = 0x3C
+        dbg = {"sym": [{"name": "witness_bank1_marker", "type": "lab",
+                        "val": hex(0xC000 + off)}]}
+        bank1 = bytearray(b"\xFF" * BANK_BYTES)
+        bank1[off:off + 2] = pair
+        bins = {0: b"\xFF" * BANK_BYTES, 1: bytes(bank1),
+                2: b"\xFF" * BANK_BYTES, 3: b"\xFF" * BANK_BYTES}
+        info = locate_bank1_witness_marker(dbg, bins)
+        self.assertEqual((info["bank"], info["offset"]), (1, off))
+
+        def _image(banks):
+            img = bytearray(b"\xFF" * IMAGE_BYTES)
+            for b, blob in banks.items():
+                img[b * BANK_BYTES:(b + 1) * BANK_BYTES] = blob
+            return bytes(img)
+
+        self.assertEqual(
+            locate_bank1_witness_marker(dbg, bins, _image(bins))["offset"], off)
+
+        # Missing marker symbol.
+        with self.assertRaises(WitnessFailure):
+            locate_bank1_witness_marker({"sym": []}, bins)
+        # Ambiguous symbol (two linked definitions).
+        with self.assertRaises(WitnessFailure):
+            locate_bank1_witness_marker(
+                {"sym": dbg["sym"] * 2}, bins)
+        # Symbol points outside the bank1 window (wrong bank).
+        with self.assertRaises(WitnessFailure):
+            locate_bank1_witness_marker(
+                {"sym": [dict(dbg["sym"][0], val=hex(0xE000 + off))]}, bins)
+        # Duplicate marker in another MPR6-mappable bank.
+        dup = dict(bins)
+        bank2 = bytearray(bins[2])
+        bank2[off:off + 2] = pair
+        dup[2] = bytes(bank2)
+        with self.assertRaises(WitnessFailure):
+            locate_bank1_witness_marker(dbg, dup)
+        # Wrong bank: bank1 no longer holds the marker at the linked address.
+        wrong = dict(bins)
+        wrong[1] = bytes(bank1[:off] + b"\xEA\xEA" + bank1[off + 2:])
+        with self.assertRaises(WitnessFailure):
+            locate_bank1_witness_marker(dbg, wrong)
+        # Executed ROM disagrees with the linked bank image.
+        bad_rom = bytearray(_image(bins))
+        bad_rom[BANK_BYTES + off + 1] ^= 0xFF
+        with self.assertRaises(WitnessFailure):
+            locate_bank1_witness_marker(dbg, bins, bytes(bad_rom))
+        # Non-byte / short bank image is refused, never sliced silently.
+        short = dict(bins)
+        short[1] = b"\x00"
+        with self.assertRaises(WitnessFailure):
+            locate_bank1_witness_marker(dbg, short)
 
     def test_green_variant_hashes_recorded(self):
         # R5-1: every GREEN case records the executed variant ROM sha256.
