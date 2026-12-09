@@ -14,6 +14,24 @@ Profiles (clearly distinct):
 
 The formal normal-dev run is the R40 acceptance target for $45.
 
+MPR6 restore / return-path contract added by R40 lane E (normal-dev target):
+  - The dispatcher must restore the EXACT caller MPR6, not only the unmapped
+    $F8 sentinel: boundary caller values $00 (bank0 mirrored in the window),
+    $01 (the other mapped API bank), $03 (this API's own body bank) and $1F
+    (top 8 KiB bank) are each checked by value after return.
+  - Caller in the MPR6-switched window: the caller code is aliased at $Dxxx
+    (MPR6=0 maps bank0 there), so the JSR to $E0CF stacks a return address in
+    $C000-$DFFF (return path 2, docs/1020-multibank-formal.md §4). The suffix
+    after the call only runs if MPR6 is restored BEFORE the dispatcher RTS;
+    a restore leak returns into bank3 at the same logical address instead.
+  - Fault sensitivity: a 1-byte restore-leak mutant (post-body TAM #$40 ->
+    TAM #$00, $45 dispatcher only) must be DETECTED for both a mapped caller
+    MPR6 and the caller-in-window case (RED->GREEN).
+  - Note: for caller MPR6=$03 (equal to the body bank) the final MPR value
+    cannot distinguish "restored" from "never switched"; that case proves
+    only that the call is correct for that caller state, and is recorded as
+    a boundary, not as restore proof.
+
 Trust boundary: builds the trusted ROM in-harness from project sources for
 the selected profile. A supplied --rom is executed only after it passes
 structural pre-checks AND byte-identity with the trusted build.
@@ -59,7 +77,7 @@ STORE = 0x2200
 IMAGE_BYTES = 256 * 1024
 BANK_BYTES = 8192
 Y_PRESET = 0x56
-MPR_SENTINELS = {2: 0xF2, 3: 0xF3, 4: 0xF4, 5: 0xF5, 6: 0xF8}
+MPR_SENTINELS = {2: 0xF2, 3: 0xF3, 4: 0xF4, 5: 0xF5}
 
 # MA_SIN DEV contract (project-own, NOT reference System Card ABI):
 #   in : A = angle (unsigned 8-bit binary angle, 256 steps = one full turn)
@@ -105,7 +123,7 @@ def expected_p(a: int) -> int:
     return 0x04 | 0x08 | 0x01 | (0x80 if a & 0x80 else 0) | (0x02 if a == 0 else 0)
 
 
-def guest(reset, entry, angle, x_sentinel=0x5A, y=Y_PRESET, sp=0xFF):
+def guest(reset, entry, angle, x_sentinel=0x5A, y=Y_PRESET, sp=0xFF, mpr6=0xF8):
     code = bytes([0x78,                    # SEI
                   0xA9, 0xF8, 0x53, 0x02,  # LDA #$F8; TAM #$02 -> MPR1 work RAM
                   0xA2, sp, 0x9A,          # LDX #sp; TXS
@@ -113,7 +131,7 @@ def guest(reset, entry, angle, x_sentinel=0x5A, y=Y_PRESET, sp=0xFF):
                   0xA9, 0xF3, 0x53, 0x08,  # MPR3
                   0xA9, 0xF4, 0x53, 0x10,  # MPR4
                   0xA9, 0xF5, 0x53, 0x20,  # MPR5
-                  0xA9, 0xF8, 0x53, 0x40,  # MPR6 = $F8 (dispatcher must restore)
+                  0xA9, mpr6, 0x53, 0x40,  # MPR6 = caller value (dispatcher must restore it)
                   0xF8, 0x38, 0xB8,        # SED, SEC, CLV
                   0xA2, x_sentinel,        # LDX sentinel (result clobbers X)
                   0xA0, y,                 # LDY #y
@@ -142,13 +160,106 @@ class Mismatch(ValueError):
     pass
 
 
-def check(label, rows, halt, angle, y=Y_PRESET, sp=0xFF, x_sentinel=0x5A):
-    cold = next(r for r in rows if r["phase"] == "cold")
+class RestoreLeak(ValueError):
+    """MPR6 was not restored to the caller value (documented restore-leak fault)."""
+
+
+class NoHalt(ValueError):
+    """Guest did not reach its halt (documented return-path fault)."""
+
+
+_REQUIRED_ROW_FIELDS = ("pc", "sp", "mpr", "work_ram_0200_hex")
+
+
+def _require_int(value, label, name, bits):
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{label}: {name} {value!r} is not an integer")
+    if not 0 <= value < (1 << bits):
+        raise ValueError(f"{label}: {name} {value!r} is outside 0..{(1 << bits) - 1}")
+
+
+def _require_row(label, phase, row, ram_min_bytes):
+    """Check one observation row's required fields, then their types/lengths."""
+    if not isinstance(row, dict):
+        raise ValueError(f"{label}: {phase} row is {type(row).__name__}, want a mapping")
+    missing = [k for k in _REQUIRED_ROW_FIELDS if k not in row]
+    if missing:
+        raise ValueError(f"{label}: {phase} row missing required field(s) {missing}: keys={sorted(row)}")
+    _require_int(row["pc"], label, f"{phase} pc", 16)
+    _require_int(row["sp"], label, f"{phase} sp", 8)
+    mpr = row["mpr"]
+    if not isinstance(mpr, (list, tuple)):
+        raise ValueError(f"{label}: {phase} mpr {mpr!r} is not a sequence")
+    if len(mpr) != 8:
+        raise ValueError(f"{label}: {phase} mpr has {len(mpr)} entries, want 8: {mpr!r}")
+    for i, value in enumerate(mpr):
+        _require_int(value, label, f"{phase} mpr[{i}]", 8)
+    ram = row["work_ram_0200_hex"]
+    if not isinstance(ram, str):
+        raise ValueError(f"{label}: {phase} work_ram_0200_hex {ram!r} is not a hex string")
+    try:
+        raw = bytes.fromhex(ram)
+    except ValueError as e:
+        raise ValueError(f"{label}: {phase} work_ram_0200_hex is not valid hex: {e}") from e
+    if len(raw) < ram_min_bytes:
+        raise ValueError(f"{label}: {phase} work_ram_0200_hex has {len(raw)} bytes, want at least {ram_min_bytes}")
+
+
+def _phase_rows(rows, label, ram_min_bytes=8):
+    """Return the unique cold/warm rows after completeness and shape validation.
+
+    R41-01 ordering, before any contract judgement: (1) cold/warm existence and
+    uniqueness, (2) required fields for judgement, (3) field types and lengths.
+    Incomplete or malformed observations raise ValueError, which classify_fault
+    reports as invalid-observation -- never as an expected fault.
+    """
+    if not isinstance(rows, (list, tuple)):
+        raise ValueError(f"{label}: observations are {type(rows).__name__}, want a sequence")
+    cold_rows = [r for r in rows if isinstance(r, dict) and r.get("phase") == "cold"]
+    warm_rows = [r for r in rows if isinstance(r, dict) and r.get("phase") == "warm"]
+    phases = [r.get("phase") if isinstance(r, dict) else type(r).__name__ for r in rows]
+    if len(cold_rows) != 1:
+        raise ValueError(f"{label}: expected 1 cold row, got {len(cold_rows)} phases={phases}")
+    if len(warm_rows) != 1:
+        raise ValueError(f"{label}: expected 1 warm row, got {len(warm_rows)} phases={phases}")
+    cold, warm = cold_rows[0], warm_rows[0]
+    _require_row(label, "cold", cold, ram_min_bytes)
+    _require_row(label, "warm", warm, ram_min_bytes)
+    return cold, warm
+
+
+def classify_fault(checker, rows, halt):
+    """Classify a checker rejection by documented cause; never treat it as generic.
+
+    Returns (kind, detail). Kinds: mpr6-restore-leak, return-path-no-halt,
+    value-mismatch (unrelated register/result), invalid-observation
+    (malformed/missing record), or no-rejection.
+    """
+    try:
+        checker(rows, halt)
+    except RestoreLeak as e:
+        return "mpr6-restore-leak", str(e)
+    except NoHalt as e:
+        return "return-path-no-halt", str(e)
+    except Mismatch as e:
+        return "value-mismatch", str(e)
+    except ValueError as e:
+        return "invalid-observation", str(e)
+    return "no-rejection", None
+
+
+def check(label, rows, halt, angle, y=Y_PRESET, sp=0xFF, x_sentinel=0x5A,
+          mpr6=0xF8):
+    # Completeness/shape first (R41-01): a malformed record must never be
+    # reported as an MPR6 restore leak, a no-halt, or a value mismatch.
+    cold, warm = _phase_rows(rows, label)
     if cold["pc"] != halt:
-        raise ValueError(f"{label}: no halt (pc ${cold['pc']:04X} want ${halt:04X})")
+        raise NoHalt(f"{label}: no halt (pc ${cold['pc']:04X} want ${halt:04X})")
     if cold["sp"] != sp:
         raise ValueError(f"{label}: SP ${cold['sp']:02X} want ${sp:02X}")
     mpr = cold["mpr"]
+    if mpr[6] != mpr6:
+        raise RestoreLeak(f"{label}: MPR6 ${mpr[6]:02X} want ${mpr6:02X} (restore leak)")
     for i, want in MPR_SENTINELS.items():
         if mpr[i] != want:
             raise ValueError(f"{label}: MPR{i} ${mpr[i]:02X} want ${want:02X}")
@@ -162,24 +273,20 @@ def check(label, rows, halt, angle, y=Y_PRESET, sp=0xFF, x_sentinel=0x5A):
     want = {"a": exp_a, "x": exp_x, "p": expected_p(angle), "y": y, "sp": sp, "s20fe": 0xA5}
     if {k: observed[k] for k in want} != want:
         raise Mismatch(f"{label}: observed {observed} want {want} (angle={angle:#04x} sin={oracle_sin(angle)})")
-    # cold/warm feasibility: both phases must be present and match the same contract.
-    cold_rows = [r for r in rows if r.get("phase") == "cold"]
-    if len(cold_rows) != 1:
-        raise ValueError(f"{label}: expected 1 cold row, got {len(cold_rows)} phases={[r.get('phase') for r in rows]}")
-    warm_rows = [r for r in rows if r.get("phase") == "warm"]
-    if len(warm_rows) != 1:
-        raise ValueError(f"{label}: expected 1 warm row, got {len(warm_rows)} phases={[r.get('phase') for r in rows]}")
-    warm = warm_rows[0]
-    if warm.get("pc") != halt:
-        raise ValueError(f"{label}: warm not at halt (pc ${warm.get('pc', -1):04X} want ${halt:04X})")
-    if warm.get("sp") != sp:
-        raise ValueError(f"{label}: warm SP ${warm.get('sp', -1):02X} want ${sp:02X}")
-    wmpr = warm.get("mpr")
+    # Warm phase: already proven present and well-formed above, so any
+    # rejection here is a real contract fault, not a missing record.
+    if warm["pc"] != halt:
+        raise NoHalt(f"{label}: warm not at halt (pc ${warm['pc']:04X} want ${halt:04X})")
+    if warm["sp"] != sp:
+        raise ValueError(f"{label}: warm SP ${warm['sp']:02X} want ${sp:02X}")
+    wmpr = warm["mpr"]
     for i, want_m in MPR_SENTINELS.items():
-        if wmpr is None or wmpr[i] != want_m:
-            raise ValueError(f"{label}: warm MPR{i} ${(wmpr[i] if wmpr else -1):02X} want ${want_m:02X}")
+        if wmpr[i] != want_m:
+            raise ValueError(f"{label}: warm MPR{i} ${wmpr[i]:02X} want ${want_m:02X}")
     if wmpr[1] != 0xF8 or wmpr[7] != 0:
         raise ValueError(f"{label}: warm MPR1/7 changed {wmpr}")
+    if wmpr[6] != mpr6:
+        raise RestoreLeak(f"{label}: warm MPR6 ${wmpr[6]:02X} want ${mpr6:02X} (restore leak)")
     ws = bytes.fromhex(warm["work_ram_0200_hex"])
     warm_observed = {"a": ws[0], "x": ws[1], "p": ws[2] & 0xCF, "y": ws[3],
                      "sp": ws[5], "s20fe": ws[7],
@@ -189,17 +296,102 @@ def check(label, rows, halt, angle, y=Y_PRESET, sp=0xFF, x_sentinel=0x5A):
     return observed
 
 
-def run_case(probe, base, folder, cue, reset, label, angle, y=Y_PRESET, sp=0xFF, x_sentinel=0x5A):
-    code, halt = guest(reset, ENTRY, angle, x_sentinel, y, sp)
+def _patched_variant(base, reset, code):
+    """Return `base` with `code` patched over the trusted image at reset."""
     guest_bounds(reset, len(code))
     variant = bytearray(base)
     variant[reset - 0xE000:reset - 0xE000 + len(code)] = code
+    return bytes(variant)
+
+
+def _run(probe, base, folder, cue, reset, label, code):
+    """Patch `code` over the trusted image at reset and execute it once.
+
+    Returns (rows, sha256 of the EXECUTED image), so callers can bind evidence
+    to the variant actually run rather than to the pre-guest base image.
+    """
+    variant = _patched_variant(base, reset, code)
     rom = folder / f"{label}.pce"
     rom.write_bytes(variant)
-    vsha = hashlib.sha256(bytes(variant)).hexdigest()
     rows = dev.run_probe(probe, rom.resolve(), cue)
-    observed = check(label, rows, halt, angle, y, sp, x_sentinel)
+    return rows, hashlib.sha256(variant).hexdigest()
+
+
+def run_case(probe, base, folder, cue, reset, label, angle, y=Y_PRESET, sp=0xFF,
+             x_sentinel=0x5A, mpr6=0xF8):
+    code, halt = guest(reset, ENTRY, angle, x_sentinel, y, sp, mpr6)
+    rows, vsha = _run(probe, base, folder, cue, reset, label, code)
+    observed = check(label, rows, halt, angle, y, sp, x_sentinel, mpr6)
     return rows, observed, vsha
+
+
+def guest_callerbank(reset, entry, angle, y=Y_PRESET, sp=0xFF):
+    """JSR $E0CF issued from the $C000-window alias (MPR6=0 maps bank0).
+
+    Physical bank0 offset $1000 ($F000) aliases to $D000 when MPR6=0, so a JMP
+    to (reset-0x2000)+off transfers PC into the MPR6-switched window before the
+    JSR: the dispatcher then stacks a return address in $C000-$DFFF (return
+    path 2, docs/1020-multibank-formal.md §4), not a bank0 address. MPR6=0
+    must be restored BEFORE the dispatcher RTS for the return to land back in
+    $Dxxx; a restore leak returns into bank3 at the same logical address.
+    """
+    prefix = bytearray(bytes([
+        0x78,                    # SEI
+        0xA9, 0xF8, 0x53, 0x02,  # MPR1 work RAM
+        0xA2, sp, 0x9A,          # SP
+        0xA9, 0xF2, 0x53, 0x04, 0xA9, 0xF3, 0x53, 0x08,
+        0xA9, 0xF4, 0x53, 0x10, 0xA9, 0xF5, 0x53, 0x20,
+        0xA9, 0x00, 0x53, 0x40,  # MPR6 = 0 (bank0 alias at $C000)
+        0xF8, 0x38, 0xB8,
+        0xA2, 0x5A, 0xA0, y,
+        0xA9, 0xA5, 0x8D, 0xFE, 0x20,
+    ]))
+    jmp_at = reset + len(prefix)
+    alias_next = (jmp_at + 3) - 0x2000
+    if not (0xC000 <= alias_next < 0xE000):
+        raise ValueError(f"callerbank alias ${alias_next:04X} outside $C000 window")
+    code = bytearray(prefix)
+    code += bytes([0x4C, alias_next & 0xFF, alias_next >> 8])  # JMP alias
+    suffix = bytearray(bytes([
+        0xA9, angle & 0xFF,          # LDA #angle
+        0x20, entry & 0xFF, entry >> 8,  # JSR $E0CF (issued from $Dxxx)
+        0x8D, 0x00, 0x22, 0x8E, 0x01, 0x22,
+        0x08, 0x68, 0x8D, 0x02, 0x22,
+        0x8C, 0x03, 0x22, 0xBA, 0x8E, 0x05, 0x22,
+        0xAD, 0xFE, 0x20, 0x8D, 0x07, 0x22,
+        0x80, 0xFE,
+    ]))
+    if alias_next + len(suffix) > 0xE000:
+        raise ValueError("callerbank suffix would leave the $C000-$DFFF window")
+    code += suffix
+    halt_alias = alias_next + len(suffix) - 2
+    return bytes(code), halt_alias
+
+
+def run_callerbank(probe, base, folder, cue, reset, label, angle, sp=0xFF):
+    code, halt = guest_callerbank(reset, ENTRY, angle, sp=sp)
+    rows, vsha = _run(probe, base, folder, cue, reset, label, code)
+    observed = check(label, rows, halt, angle, sp=sp, mpr6=0x00)
+    return rows, observed, vsha
+
+
+def mpr_restore_leak(trusted):
+    """1-byte mutant: post-body TAM #$40 -> TAM #$00 (MPR6 restore leak).
+
+    Targets the $45 dispatcher only (located via the $E0CF table entry), so
+    the $3F dispatcher's restore stays intact. TAM #$00 changes no MPR, so
+    MPR6 keeps the body bank ($03) after return.
+    """
+    b0 = trusted[:BANK_BYTES]
+    e = b0[3 * SLOT + 1] | (b0[3 * SLOT + 2] << 8)
+    if b0[3 * SLOT] != 0x4C or not (0xE100 <= e < 0xE800):
+        raise ValueError(f"$E0CF entry invalid (${e:04X})")
+    base = e - 0xE000
+    jsr = bytes(b0).index(bytes([0x20, 0x00, 0xC0]), base)
+    j = bytes(b0).index(bytes([0x53, 0x40]), jsr)
+    v = bytearray(trusted)
+    v[j + 1] = 0x00  # TAM #$00: no-op, MPR6 keeps the body bank (restore leak)
+    return bytes(v)
 
 
 def guest_continuous(reset, entry, a1, a2, x1=0x5A, x2=0x33, y=Y_PRESET, sp=0xFF):
@@ -254,6 +446,8 @@ def check_continuous(label, rows, halt, a1, a2, y=Y_PRESET, sp=0xFF):
             raise ValueError(f"{label}: MPR{i} ${mpr[i]:02X} want ${want:02X}")
     if mpr[1] != 0xF8 or mpr[7] != 0:
         raise ValueError(f"{label}: MPR1/7 changed {mpr}")
+    if mpr[6] != 0xF8:
+        raise ValueError(f"{label}: MPR6 ${mpr[6]:02X} want $F8 (restore leak)")
     s = bytes.fromhex(cold["work_ram_0200_hex"])
     exp1_a, exp1_x = expected_sin(a1)
     exp2_a, exp2_x = expected_sin(a2)
@@ -286,6 +480,8 @@ def check_continuous(label, rows, halt, a1, a2, y=Y_PRESET, sp=0xFF):
             raise ValueError(f"{label}: warm MPR{i} ${(wmpr[i] if wmpr else -1):02X} want ${want_m:02X}")
     if wmpr[1] != 0xF8 or wmpr[7] != 0:
         raise ValueError(f"{label}: warm MPR1/7 changed {wmpr}")
+    if wmpr[6] != 0xF8:
+        raise ValueError(f"{label}: warm MPR6 ${wmpr[6]:02X} want $F8 (restore leak)")
     ws = bytes.fromhex(warm["work_ram_0200_hex"])
     wobs1 = {"a": ws[0], "x": ws[1], "p": ws[2] & 0xCF, "y": ws[3]}
     wobs2 = {"a": ws[0x10], "x": ws[0x11], "p": ws[0x12] & 0xCF, "y": ws[0x13]}
@@ -513,7 +709,8 @@ def main():
                 "mode": args.mode, "profile": args.profile,
                 "profile_id": cfg["profile_id"],
                 "map_path": str(cfg["map_path"].relative_to(ROOT)),
-                "cases": [], "continuous": [], "interleaved": [], "failures": []}
+                "cases": [], "continuous": [], "interleaved": [],
+                "mpr6": [], "callerbank": [], "faults": [], "failures": []}
     try:
         with tempfile.TemporaryDirectory(prefix="pce-mb45-") as tmp:
             build_dir = Path(tmp) / "trusted"
@@ -567,6 +764,64 @@ def main():
                                           "expected": {"a": lo, "x": hi}, "observed": obs,
                                           "variant_sha256": vsha})
 
+            # MPR6 caller-value boundary: the dispatcher must restore the exact
+            # caller value, not only the unmapped $F8 sentinel. $00 = bank0
+            # mirrored in the window, $01 = the other mapped API bank, $03 =
+            # this API's own body bank, $1F = top 8 KiB bank.
+            for mpr6 in (0x00, 0x01, 0x03, 0x1F):
+                _, obs, vsha = run_case(probe, base, folder, cue, reset,
+                                        f"mb45-mpr{mpr6:02x}", 0x40, mpr6=mpr6)
+                lo, hi = expected_sin(0x40)
+                evidence["mpr6"].append({"mpr6": mpr6, "angle": 0x40,
+                                          "expected": {"a": lo, "x": hi}, "observed": obs,
+                                          "variant_sha256": vsha})
+
+            # Caller in the MPR6-switched window ($Dxxx alias of bank0): the
+            # dispatcher stacks a return address in $C000-$DFFF (return path 2)
+            # and must restore MPR6=0 BEFORE its RTS.
+            for angle in (0x40, 0xC0):
+                _, obs, vsha = run_callerbank(probe, base, folder, cue, reset,
+                                             f"mb45-cb-{angle:02x}", angle)
+                evidence["callerbank"].append({"angle": angle, "observed": obs,
+                                               "variant_sha256": vsha})
+
+            # RED/fault: the MPR6 restore leak must be detected for a mapped
+            # caller MPR6 and for the caller-in-window return.
+            leak = mpr_restore_leak(trusted)
+            leak_sha = hashlib.sha256(leak).hexdigest()
+            fault_bindings = [
+                # Mapped caller MPR6: the documented failure is the MPR6
+                # restore mismatch (MPR6 keeps the body bank $03).
+                ("R45-RESTORE-MPR01", guest(reset, ENTRY, 0x40, mpr6=0x01),
+                 lambda rows, halt: check("R45-RESTORE-MPR01", rows, halt, 0x40, mpr6=0x01),
+                 "mpr6-restore-leak"),
+                # Caller in the MPR6=0 window: the leaked MPR6 sends the RTS
+                # into bank3 at the same logical address, so the suffix never
+                # reaches the halt (return path 2).
+                ("R45-RESTORE-CALLERBANK", guest_callerbank(reset, ENTRY, 0x40),
+                 lambda rows, halt: check("R45-RESTORE-CALLERBANK", rows, halt, 0x40, mpr6=0x00),
+                 "return-path-no-halt"),
+            ]
+            for name, (code, halt), checker, expected_kind in fault_bindings:
+                rows, vsha = _run(probe, leak, folder, cue, reset, name, code)
+                # Evidence identity: the recorded SHA must name the executed
+                # (guest-patched) image, not the mutant base it was built from.
+                want_vsha = hashlib.sha256(_patched_variant(leak, reset, code)).hexdigest()
+                if vsha != want_vsha or vsha == leak_sha:
+                    raise AssertionError(
+                        f"{name}: variant identity mismatch executed={vsha} "
+                        f"want={want_vsha} mutant_base={leak_sha}")
+                kind, detail = classify_fault(checker, rows, halt)
+                if kind != expected_kind:
+                    raise AssertionError(
+                        f"{name}: expected {expected_kind} fault, got {kind}: {detail}")
+                evidence["faults"].append({
+                    "name": name, "note": "MPR6 restore leak (TAM #$40->#$00)",
+                    "expected_rejection": expected_kind,
+                    "rejection_kind": kind, "detected": detail,
+                    "mutant_base_sha256": leak_sha,
+                    "variant_sha256": vsha})
+
             # continuous: two $45 calls
             code, halt = guest_continuous(reset, ENTRY, 0x10, 0xC0)
             variant = bytearray(base)
@@ -605,7 +860,8 @@ def main():
     except Exception as e:
         print(f"BLOCKED: {e}", file=sys.stderr)
         return BLOCKED_EXIT
-    print(f"GREEN: {len(evidence['cases'])} cases, continuous={len(evidence['continuous'])} interleaved={len(evidence['interleaved'])}")
+    print(f"GREEN: {len(evidence['cases'])} cases, continuous={len(evidence['continuous'])} interleaved={len(evidence['interleaved'])} "
+          f"mpr6={len(evidence['mpr6'])} callerbank={len(evidence['callerbank'])} faults={len(evidence['faults'])}")
     if args.out:
         args.out.write_text(json.dumps(evidence, indent=1) + "\n")
     else:
