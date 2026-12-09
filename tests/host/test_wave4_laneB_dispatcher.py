@@ -38,7 +38,7 @@ INSTANCE_3F = ROOT / "src" / "trampoline" / "multibank_dispatcher.s"
 # closed here before it can reach the structural verifier. The low-S fix
 # replaced every nonzero $21xx,X base with $2100,X plus an exact in-page X
 # offset ($2103+$FE used to read $2201 outside the stack page at caller SP
-# $06/$07); the three extra INX and the MPR6 restore are the only growth.
+# $06/$07); growth is +3 bytes for 3F/45 (three INX) and +9 for the $34 carry path (six INX + three DEX).
 POC_DISPATCHER_BLOB = bytes.fromhex(
     "08 78 48 DA 43 40 48 A9 01 53 40 BA BD 03 21 48 BD 02 21 AA 68 "
     "20 00 C0 48 DA BA E8 E8 E8 BD 00 21 53 40 FA 68 48 8A 48 BA E8 "

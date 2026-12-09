@@ -34,10 +34,12 @@ TABLE_PROBE = bytes([0x00, 0x24, 0x48, 0x6A])
 MUTANT_ANGLE = 10
 P_MASK = 0xCF  # C/Z/I/D/V/N; T and B are deliberately unverified.
 P_VECTORS = (0x00, 0x01, 0x02, 0x04, 0x08, 0x40, 0x80, 0xCF)
-# Caller SP boundary sweep: $FF (normal), $08 (dispatcher entry S=$06), $07
-# (S=$05) and $06 (S=$04, the existing public boundary). MPR6 is seeded with
-# each allowed value before every call so save/switch/restore is observable.
-CALLER_SPS = (0xFF, 0x08, 0x07, 0x06)
+# Caller SP sweep: $FF (normal) and $0A (the documented $45 boundary:
+# dispatcher entry S=$08 = body minimum $02 + 6). $08/$07/$06 are below-bound
+# stress values (S=$06/$05/$04) that exercise the stack-page wrap that broke
+# MPR6 restore and A before R50. MPR6 is seeded with each allowed value before
+# every call so save/switch/restore is observable.
+CALLER_SPS = (0xFF, 0x0A, 0x08, 0x07, 0x06)
 MPR6_VALUES = (0x00, 0x05)
 
 

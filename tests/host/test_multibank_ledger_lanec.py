@@ -995,6 +995,41 @@ class TestVerifierRed(unittest.TestCase):
             msg)
 
     @requires_cc65
+    def test_red_r3_02_extra_inx_before_diamond(self):
+        # R3-02: exactly six INX may rebase X to P0; a seventh INX would move
+        # the saved-P STA onto the dead Xin slot and silently restore the
+        # wrong MPR6/P. The structural verifier must reject it.
+        asm = self._dispatcher_34_asm(
+            post_call=(
+                '    pha\n'
+                '    phx\n'
+                '    tsx\n'
+                '    inx\n'
+                '    inx\n'
+                '    inx\n'
+                '    inx\n'
+                '    inx\n'
+                '    inx\n'
+                '    inx\n'
+                '    bcc @rc_clr\n'
+                '    lda $2100,x\n'
+                '    ora #$01\n'
+                '    bra @rc_set\n'
+                '@rc_clr:\n'
+                '    lda $2100,x\n'
+                '    and #$FE\n'
+                '@rc_set:\n'
+                '    sta $2100,x\n'
+                '    dex\n'
+                '    dex\n'
+                '    dex\n'
+            )
+        )
+        with self.assertRaises(ValueError) as ctx:
+            self._variant_dispatcher_34(asm)
+        self.assertIn('INX', str(ctx.exception))
+
+    @requires_cc65
     def test_red_r3_02_skip_switch_load_to_tam(self):
         # R3-02: branch skips LDA #FAR_BANK and lands on switch TAM6.
         asm = self._dispatcher_34_asm(

@@ -1238,10 +1238,16 @@ def _verify_slot34_carry_diamond(insns, branch_edges, tam_mpr_addrs, jsr_body_ad
     rc_clr_i = pos[rc_clr]
     rc_set_i = pos[rc_set]
     # X is rebased to P0 by exactly six INX immediately before BCC.
+    if bcc_i < 6:
+        raise ValueError('slot $34 dispatcher: carry-merge BCC has no room for the six-INX P0 rebase')
     for back in (6, 5, 4, 3, 2, 1):
         a, _sz, _raw, m, _op = insns[bcc_i - back]
         if m != 'inx':
             raise ValueError(f'slot $34 dispatcher ${a:04X}: expected INX before carry-merge BCC, got {m.upper()}')
+    if bcc_i >= 7:
+        a, _sz, _raw, m, _op = insns[bcc_i - 7]
+        if m == 'inx':
+            raise ValueError(f'slot $34 dispatcher ${a:04X}: at most six INX may rebase X to P0 before BCC')
     # Expected sequence between bcc (exclusive) and rc_clr (exclusive): LDA $2100,x; ORA #$01; BRA rc_set
     # i.e. bcc_i+1 = LDA, bcc_i+2 = ORA, bcc_i+3 = BRA == bra_addr
     expected_set_path = [

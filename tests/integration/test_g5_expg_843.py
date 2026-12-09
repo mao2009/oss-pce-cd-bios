@@ -119,7 +119,11 @@ CR_TAIL = bytes((
 # slot $3F/$45 bodies moved to bank1/bank3 with bank0 dispatchers, changing the
 # underlying base ROM the full-ExpG image is built on. ExpG image rebuilt with
 # pinned cc65 71746c829 (debug); deterministic.
-EXPG_IMAGE_SHA256 = "1a03d418eaf9266095fc659ab3b7880d6e4e455eaaa5c5a1401359621c338f68"
+# R50 far-call trampoline re-pin: bank0 dispatchers grew by 3B (3F/45) / 9B ($34)
+# for the in-page $2100,X stack access fix; the same intended base-ROM change
+# re-pinned test_696 and the G5 host pins. ExpG image rebuilt with pinned cc65
+# 71746c829 (debug); deterministic.
+EXPG_IMAGE_SHA256 = "cb9ce04d48fa71646e0e228b05db67ae44bbc311ac309de8e42c2c6f0be3d49c"
 
 # Payload CODE ($3000): seeds the $2502/$2503 shadow, snapshots the $20F3 /
 # $20F7 mirrors pre-chain, calls the 8 ExpG slots through the real table
