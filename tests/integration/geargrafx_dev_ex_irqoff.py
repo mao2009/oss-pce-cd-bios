@@ -7,8 +7,9 @@ observes the CPU/VDC/work-RAM state at the guest halt.
 
 Class: FUNCTIONAL DEV contract (mask-only) with PRESERVATION assertions.
   * functional: after the call the CPU I flag is 1, whatever the caller I was.
-  * preservation: every other P bit, A/X/Y, SP, all MPRs, the VDC target register
-    and AR, IDR/IRR, and work RAM outside the transient stack are unchanged.
+  * preservation: A/X/Y, SP, all MPRs, the exposed VDC registers (R0/AR/R5/R15),
+    IDR/IRR, and work RAM outside the transient stack are unchanged.  P bits B
+    and T/bit5 are not observable as flags on the pinned core and are excluded.
 
 This is real-core evidence for this project's DEV contract only, NOT for the
 proprietary System Card EX_IRQOFF ABI, which remains UNKNOWN/UNVERIFIED.
@@ -35,7 +36,7 @@ BLOCKED_EXIT = 3
 SLOT = 0x2D
 STORE = 0x2200
 CANARY_BASE = 0x2800
-P_MASK = 0xCF          # B is not a flag; bit 5 is not a settable flag on the pinned core (PLP leaves it 0).
+P_MASK = 0xCF          # B and T/bit5 are not observable as flags on the pinned core; both are excluded.
 I_BIT = 0x04
 MPR0_CALL = 0x03       # non-default value: proves $2D preserves MPR0.
 VDC_R0_INIT = 0x1357    # sentinel in MAWR (R0); $2D must not touch the VDC.
@@ -58,8 +59,10 @@ def guest(reset, entry, a, x, y, p_in, sp):
 
     Stack mechanics: push writes at $2100+SP then SP := SP-1; pop SP := SP+1 then
     reads at $2100+SP.  $2D is SEI/RTS only, so the JSR return address (2 bytes) is
-    the only transient stack use.  SP=$02 is the contract lower bound: the JSR
-    lands at $2101/$2102 without wrapping.  SP=$01 would wrap and is out of contract.
+    the only transient stack use.  SP=$02 is the contract's conservative lower
+    bound (documented in src/overrides/slot_2D.s); it is exercised as the
+    documented boundary, not derived from this run.  SP=$01 is outside the
+    contract.
     """
     code = bytearray([
         0x78, 0xD8,                               # SEI; CLD
@@ -107,10 +110,26 @@ def run_probe(probe, rom, cue):
     return rows
 
 
+def check_work_ram(label, ram):
+    """Full 8 KiB work-RAM check outside the transient stack and the output store."""
+    stack = (0x100, 0x200)                 # $2100-$21FF: JSR/PHA/PLP/RTI transients only
+    store = (STORE - 0x2000, STORE - 0x1FFC)   # $2200-$2203: the recorded A/P/X/Y
+    for offset, value in enumerate(ram):
+        if stack[0] <= offset < stack[1] or store[0] <= offset < store[1]:
+            continue
+        canary = offset < 0x100 or CANARY_BASE - 0x2000 <= offset < CANARY_BASE - 0x1F00
+        want = 0x5A if canary else 0x00
+        if value != want:
+            raise ProbeRejected("RAM_CHANGED",
+                                f"{label}: work RAM ${0x2000 + offset:04X}=${value:02X}, want ${want:02X} "
+                                f"outside the transient stack/output store")
+
+
 def check(label, rows, halt, a, x, y, p_in, sp):
     cold = next(row for row in rows if row["phase"] == "cold")
     loaded = next(row for row in rows if row["phase"] == "loaded")
-    required = ("a", "x", "y", "p", "sp", "mpr", "work_ram_hex", "vdc_ar", "vdc_r0", "idr", "irr")
+    required = ("a", "x", "y", "p", "sp", "mpr", "work_ram_hex",
+                "vdc_ar", "vdc_r0", "vdc_cr", "vdc_dcr", "idr", "irr")
     if any(key not in cold for key in required):
         raise ProbeRejected("BLOCKED", f"{label}: probe does not expose CPU/RAM/MPR/VDC/IRQ state")
     if cold["pc"] != halt:
@@ -127,11 +146,12 @@ def check(label, rows, halt, a, x, y, p_in, sp):
         raise ProbeRejected("VDC_CHANGED",
                             f"{label}: VDC AR={cold['vdc_ar']:#x} R0={cold['vdc_r0']:#06x}, "
                             f"want AR=0 R0={VDC_R0_INIT:#06x}")
+    if (cold["vdc_cr"], cold["vdc_dcr"]) != (loaded["vdc_cr"], loaded["vdc_dcr"]):
+        raise ProbeRejected("VDC_CHANGED",
+                            f"{label}: VDC R5/R15 {(cold['vdc_cr'], cold['vdc_dcr'])} != "
+                            f"loaded {(loaded['vdc_cr'], loaded['vdc_dcr'])}")
     ram = bytes.fromhex(cold["work_ram_hex"])
-    if ram[0x000:0x100] != bytes([0x5A]) * 0x100:
-        raise ProbeRejected("RAM_CHANGED", f"{label}: zero-page canary $2000-$20FF changed")
-    if ram[CANARY_BASE - 0x2000:CANARY_BASE - 0x1F00] != bytes([0x5A]) * 0x100:
-        raise ProbeRejected("RAM_CHANGED", f"{label}: canary ${CANARY_BASE:04X}-${CANARY_BASE + 0xFF:04X} changed")
+    check_work_ram(label, ram)
     got = ram[STORE - 0x2000:STORE - 0x1FFC]
     if (got[0], got[2], got[3]) != (a, x, y):
         raise ProbeRejected("REGISTER_MISMATCH",
@@ -139,11 +159,13 @@ def check(label, rows, halt, a, x, y, p_in, sp):
     want_p = (p_in | I_BIT) & P_MASK
     if (got[1] & P_MASK) != want_p:
         raise ProbeRejected("I_NOT_SET" if not got[1] & I_BIT else "REGISTER_MISMATCH",
-                            f"{label}: P=${got[1]:02X}, want I=1 and every other bit preserved (${want_p:02X})")
+                            f"{label}: P=${got[1]:02X}, want I=1 and every observable bit preserved "
+                            f"(B/T excluded, ${want_p:02X})")
     return {"input": {"a": a, "x": x, "y": y, "p": p_in, "sp": sp},
             "observed": {"a": got[0], "p": got[1], "x": got[2], "y": got[3],
                          "sp": cold["sp"], "mpr": cold["mpr"],
                          "vdc_ar": cold["vdc_ar"], "vdc_r0": cold["vdc_r0"],
+                         "vdc_cr": cold["vdc_cr"], "vdc_dcr": cold["vdc_dcr"],
                          "idr": cold["idr"], "irr": cold["irr"]}}
 
 
@@ -215,7 +237,8 @@ def main():
             raise ValueError("mutant CLI unexpectedly passed")
     (args.rom.parent / "geargrafx-dev-ex-irqoff-evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
     print(f"PASS real Geargrafx DEV ROM: EX_IRQOFF $2D {len(evidence['cases'])} cases "
-          f"(I set, other P bits/A/X/Y/SP/MPRs/VDC/IDR/IRR/RAM preserved); "
+          f"(I set; A/X/Y/SP/MPRs preserved; exposed VDC R0/AR/R5/R15, IDR/IRR and work RAM "
+          f"outside the stack unchanged; P bits B/T not observable); "
           f"{len(evidence['negative_cases'])} mutant rejected")
 
 
@@ -223,9 +246,12 @@ if __name__ == "__main__":
     try:
         main()
     except ProbeRejected as error:
-        print(f"DEV EX_IRQOFF integration BLOCKED: {error.reason}: {error}", file=sys.stderr)
-        raise SystemExit(BLOCKED_EXIT) from error
+        if error.reason == "BLOCKED":
+            print(f"DEV EX_IRQOFF integration BLOCKED: {error}", file=sys.stderr)
+            raise SystemExit(BLOCKED_EXIT) from error
+        print(f"DEV EX_IRQOFF integration FAIL: {error.reason}: {error}", file=sys.stderr)
+        raise SystemExit(1) from error
     except (ValueError, OSError, subprocess.SubprocessError) as error:
-        status = "BLOCKED" if getattr(error, "reason", None) == "BLOCKED" else "FAIL"
-        print(f"DEV EX_IRQOFF integration {status}: {error}", file=sys.stderr)
-        raise SystemExit(BLOCKED_EXIT if status == "BLOCKED" else 1) from error
+        blocked = getattr(error, "reason", None) == "BLOCKED" or str(error).startswith("BLOCKED:")
+        print(f"DEV EX_IRQOFF integration {'BLOCKED' if blocked else 'FAIL'}: {error}", file=sys.stderr)
+        raise SystemExit(BLOCKED_EXIT if blocked else 1) from error
