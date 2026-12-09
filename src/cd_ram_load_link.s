@@ -90,7 +90,7 @@ ERR_LEN      = $67
 ; --- ZP temps ($00-$11 are used by the probe/link; these are linkage-owned) ---
 cp_src = $12
 cp_dst = $14
-cp_cnt = $16
+cp_pages = $16
 
 cd_ram_load_entry:
     php
@@ -193,10 +193,8 @@ cd_ram_load_entry:
     sta cp_dst
     lda DEST_HI
     sta cp_dst+1
-    lda #$00
-    sta cp_cnt
     lda #>SECTOR_BYTES
-    sta cp_cnt+1
+    sta cp_pages
 @copy:
     ldy #$00
 @page:
@@ -206,7 +204,7 @@ cd_ram_load_entry:
     bne @page
     inc cp_src+1
     inc cp_dst+1
-    dec cp_cnt+1
+    dec cp_pages
     bne @copy
     lda #<SECTOR_BYTES
     sta RL_BYTES

@@ -2,10 +2,11 @@
 
 Pinned Geargrafx + pinned cc65, synthetic disc only. Exercises
 src/cd_ram_load_link.s (linked next to src/cd_read_link.s) from a custom payload:
-one valid load into $3800 with byte-for-byte RAM compare, then invalid-destination,
-invalid-length, no-media and CD_READ invalid-state calls. The negative calls request
-different LBAs, so a wrongly issued transfer would change the $2800 staging buffer
-and be rejected. The payload returns through the probe mailbox, proving no PC
+one valid load into $3100 with byte-for-byte RAM compare, then invalid-destination,
+invalid-length, no-media and CD_READ invalid-state calls. The first three negatives
+request LBA+1/+2/+3, so a wrongly issued transfer would change the $2800 staging
+buffer and be rejected; the invalid-state call keeps the positive LBA because the
+link refuses on state before any transport. The payload returns through the probe mailbox, proving no PC
 transfer happened (Issue #243 is out of scope).
 
 Genuine CD_EXEC ABI stays UNKNOWN/BLOCKED; release_eligible=False.

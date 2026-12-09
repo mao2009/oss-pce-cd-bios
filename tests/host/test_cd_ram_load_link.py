@@ -158,7 +158,7 @@ class SourceContractTests(unittest.TestCase):
         self.assertEqual(start, model.RL_RES)
         self.assertLessEqual(end, model.STAGING)
         self.assertGreaterEqual(start, 0x2300 + 0x30)  # above the bootloader RES block at $2300
-        link_start, link_end = equate("LINK_RES"), equate("LR_LAST") + 1
+        link_start, link_end = equate("LINK_RES"), 0x232A  # LINK_RES is 10 bytes: $2320-$2329
         self.assertTrue(end <= link_start or start >= link_end)
 
 

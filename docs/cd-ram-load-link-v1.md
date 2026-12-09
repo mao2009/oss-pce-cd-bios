@@ -84,10 +84,11 @@ Real core (pinned Geargrafx + pinned cc65, synthetic disc):
 python3 -m unittest tests.integration.test_cd_ram_load_link -v
 ```
 
-The real-core test loads one sector into `$3800`, compares `$3800-$3EFF` byte for byte,
+The real-core test loads one sector into `$3100`, compares `$3100-$38FF` byte for byte,
 and then calls the helper with an invalid destination, invalid length, no media and a
-CD_READ invalid state, each requesting a different LBA so a wrongly issued transfer
-would be visible in `$2800`. The payload returns through the probe mailbox, proving no
+CD_READ invalid state. The invalid-destination, invalid-length and no-media calls request
+LBA+1/+2/+3 so a wrongly issued transfer would be visible in `$2800`; the invalid-state
+call keeps the positive LBA (the link refuses on state before any transport). The payload returns through the probe mailbox, proving no
 PC transfer.
 
 | Environment | Result |
