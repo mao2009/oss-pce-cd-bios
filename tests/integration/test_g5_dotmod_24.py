@@ -337,6 +337,9 @@ MUT_SEC10 = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28, 0x38, 0x60))
 # Balanced decimal-flag mutant for the D=1/V=1 preservation case (4 pushes /
 # 4 pops, clean RTS, only Decimal differs from B1):
 MUT_CLD10 = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28, 0xD8, 0x60))
+# Balanced overflow-flag mutant for the V=1 preservation case (4 pushes /
+# 4 pops, clean RTS, only Overflow differs from B1):
+MUT_CLV10 = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28, 0xB8, 0x60))
 # Balanced out-of-scope write mutant for the T05 write tracer (B1 + STA
 # $2200 + RTS; $2200 is outside the canary $2900-$29FF and zp $10):
 MUT_STA2200_12 = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28,
@@ -708,6 +711,14 @@ class Dotmod24Synthetic(unittest.TestCase):
         # must RED here; the C-only vectors cannot see it (D=0 there).
         self._check_expected(cold, base, 0x4E, 0x4E, 0x11, 0x22,
                              0x4F, 0x4F, 0x66, 0x77)
+
+    def _check_dv_v0(self, cold, base):
+        # Entry P=$0E/$0F (V=0, D=1 held): P differs from _check_dv only in
+        # V, and A is pinned to the same $4E/$4F, so the full entry state
+        # differs only in V (the CLV cavity body never reads A anyway). The
+        # CLV mutant must stay GREEN here, proving its RED is V-caused.
+        self._check_expected(cold, base, 0x0E, 0x4E, 0x11, 0x22,
+                             0x0F, 0x4F, 0x66, 0x77)
 
     def _check_mixed(self, cold, base):
         # A!=P vector (synthetic example, not genuine ABI): first call
@@ -2926,6 +2937,44 @@ class Dotmod24Synthetic(unittest.TestCase):
                                                      0x06, 0x66, 0x77))
         self._assert_green(rec, base, self._check_c0,
                            mutant_tag="M7a-C0-green (balanced CLC)")
+
+    def test_dotmod_mutant_force_clv_balanced_red(self):
+        # V=1 preservation is load-bearing, not merely asserted: balanced
+        # cavity body B1 + CLV before RTS (clean return, only Overflow
+        # differs). Entry V=1 must RED on the direct V mismatch; D stays
+        # set, so the detection is V-specific and not a D side effect.
+        rec, base = self._run_balanced("m-clv-bal", MUT_CLV10,
+                                        self._defines(0x4E, 0x11, 0x22,
+                                                      0x4F, 0x66, 0x77))
+        self._assert_mutant_red(rec, base, check=self._check_dv,
+                                allowed_abnormal=set(),
+                                mutant_tag="M-V1-preservation (balanced)")
+        # Overflow-specificity: V cleared at both return offsets, D
+        # untouched, and every other field matches the entry vector with V
+        # forced clear ($4E->$0E, $4F->$0F; B is masked by the checker).
+        cold, warm = self._buf(rec)
+        self._check_sp(cold, base, 0xFF)
+        self._check_sp(warm, base, 0xFF)
+        self._check_canary(cold, base)
+        self._check_canary(warm, base)
+        for buf in (cold, warm):
+            self.assertEqual(buf[base + 4] & 0x40, 0x00)
+            self.assertEqual(buf[base + 20] & 0x40, 0x00)
+            self.assertEqual(buf[base + 4] & 0x08, 0x08)
+            self.assertEqual(buf[base + 20] & 0x08, 0x08)
+            self._check_expected(buf, base, 0x0E, 0x4E, 0x11, 0x22,
+                                 0x0F, 0x4F, 0x66, 0x77)
+
+    def test_dotmod_mutant_force_clv_balanced_green_v0(self):
+        # V-specificity: at V=0 (D=1 held) the forced clear is a no-op, so
+        # the same cavity body must stay GREEN -- the RED above is caused by
+        # the V=1 entry, not by the cavity body or by Decimal.
+        rec, base = self._run_balanced("m-clv-bal0", MUT_CLV10,
+                                        self._defines(0x0E, 0x11, 0x22,
+                                                      0x0F, 0x66, 0x77,
+                                                      aone=0x4E, atwo=0x4F))
+        self._assert_green(rec, base, self._check_dv_v0,
+                           mutant_tag="M-V0-green (balanced CLV)")
 
     def test_dotmod_mutant_force_sec_balanced_red(self):
         # T07/M7b-C0-preservation (balanced, channel (b)): B1 + SEC before

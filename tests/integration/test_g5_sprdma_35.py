@@ -13,6 +13,9 @@ preservation -> RTS resumption -> payload halt. Companion coverage:
   class as M7b-C0-preservation; no fabricated flag, no ok/reject values);
   nonzero entry A/X/Y preservation incl. A!=P vectors (a clobber mutant goes
   RED: no fixed success value);
+  V=1 entry preservation with a balanced +CLV cavity mutant that must RED
+  on the V=1 vector while D stays set, and stay GREEN on a V=0/D=1 vector
+  (V-specific and load-bearing, not just asserted);
   VDC invariance on the real core (dedicated probe: AR unchanged for several
   entry AR values, all 20 VDC regs unchanged, MPRs/IDR/IRR unchanged);
   work-RAM scope (256-byte canary + full-buffer cold/warm equality);
@@ -332,6 +335,9 @@ MUT_SEC10 = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28, 0x38, 0x60))
 # Balanced decimal-flag mutant for the D=1 preservation case (4 pushes / 4
 # pops, clean RTS, only Decimal differs from B1):
 MUT_CLD10 = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28, 0xD8, 0x60))
+# Balanced overflow-flag mutant for the V=1 preservation case (4 pushes /
+# 4 pops, clean RTS, only Overflow differs from B1):
+MUT_CLV10 = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28, 0xB8, 0x60))
 # Balanced out-of-scope write mutant for the T05 write tracer (B1 + STA
 # $2200 + RTS; $2200 is outside the canary $2900-$29FF and zp $10):
 MUT_STA2200_12 = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28,
@@ -727,6 +733,15 @@ class Sprdma35Synthetic(unittest.TestCase):
         self._check_expected(cold, base, 0x4E, 0x4E, 0x11, 0x22,
                              0x4F, 0x4F, 0x66, 0x77)
 
+    def _check_dv_v0(self, cold, base):
+        # Entry P=$0E (V=0,D=1,I=1,Z=1,C=0) then $0F: the V=0/D=1 control
+        # for the CLV mutant. P differs from the _check_dv vector only in
+        # V, and A is pinned to the same $4E/$4F, so the full entry state
+        # differs only in V (the CLV cavity body never reads A anyway). A
+        # GREEN here proves the RED there is V-caused (CLV a no-op at V=0).
+        self._check_expected(cold, base, 0x0E, 0x4E, 0x11, 0x22,
+                             0x0F, 0x4F, 0x66, 0x77)
+
     def _check_mixed(self, cold, base):
         # A!=P vector (synthetic example, not genuine ABI): first call
         # P=$07(C=1)/A=$B0/X=$11/Y=$22, second P=$06(C=0)/A=$35/X=$66/Y=$77.
@@ -815,6 +830,56 @@ class Sprdma35Synthetic(unittest.TestCase):
         self._assert_mutant_red(rec, base, check=self._check_dv,
                                 allowed_abnormal=set(),
                                 mutant_tag="M-D1-preservation (balanced)")
+
+    def test_sprdma_mutant_force_clv_balanced_red(self):
+        # The V=1 half of the D=1/V=1 vector above is load-bearing, not just
+        # asserted: balanced cavity body B1 + CLV before RTS (clean return,
+        # only Overflow differs). Entry V=1 must RED on the direct V
+        # mismatch; the pre-existing C-only vectors enter V=0, where CLV is
+        # a no-op and the mutant survives (green control below). Decimal
+        # stays set, so the detection is V-specific and not a D side effect.
+        rec, base = self._run_balanced("m-clv-bal", MUT_CLV10,
+                                        self._defines(0x4E, 0x11, 0x22,
+                                                      0x4F, 0x66, 0x77))
+        self._assert_mutant_red(rec, base, check=self._check_dv,
+                                allowed_abnormal=set(),
+                                mutant_tag="M-V1-preservation (balanced)")
+        # Overflow-specificity: the forced clear is observed DIRECTLY at
+        # both return offsets, D is untouched, and it is the ONLY deviation
+        # -- every other field matches the entry vector with V forced clear
+        # ($4E->$0E, $4F->$0F; B is masked by the checker). The balanced
+        # body keeps SP at $FF on both cycles, and the canary is intact.
+        cold, warm = self._buf(rec)
+        self._check_sp(cold, base, 0xFF)
+        self._check_sp(warm, base, 0xFF)
+        self._check_canary(cold, base)
+        self._check_canary(warm, base)
+        for buf in (cold, warm):
+            self.assertEqual(buf[base + 4] & 0x40, 0x00)   # V cleared, call 1
+            self.assertEqual(buf[base + 20] & 0x40, 0x00)  # V cleared, call 2
+            self.assertEqual(buf[base + 4] & 0x08, 0x08)   # D untouched, call 1
+            self.assertEqual(buf[base + 20] & 0x08, 0x08)  # D untouched, call 2
+            self._check_expected(buf, base, 0x0E, 0x4E, 0x11, 0x22,
+                                 0x0F, 0x4F, 0x66, 0x77)
+
+    def test_sprdma_mutant_force_clv_balanced_green_v0(self):
+        # V-specificity of the CLV mutant: at V=0 the forced clear is a
+        # no-op, so the same cavity body must stay GREEN. The entry keeps
+        # D=1 ($0E/$0F), so the only bit differing from the RED vector is
+        # V -- the RED above is caused by the V=1 entry, not by the cavity
+        # body or by Decimal.
+        rec, base = self._run_balanced("m-clv-bal0", MUT_CLV10,
+                                        self._defines(0x0E, 0x11, 0x22,
+                                                      0x0F, 0x66, 0x77,
+                                                      aone=0x4E, atwo=0x4F))
+        self._assert_green(rec, base, self._check_dv_v0,
+                           mutant_tag="M-V0-green (balanced CLV)")
+        cold, warm = self._buf(rec)
+        for buf in (cold, warm):
+            self.assertEqual(buf[base + 4] & 0x40, 0x00)
+            self.assertEqual(buf[base + 20] & 0x40, 0x00)
+            self.assertEqual(buf[base + 4] & 0x08, 0x08)
+            self.assertEqual(buf[base + 20] & 0x08, 0x08)
 
     def test_checker_distinguishes_a_from_p(self):
         # The preservation checker itself must fire. Every asserted field
