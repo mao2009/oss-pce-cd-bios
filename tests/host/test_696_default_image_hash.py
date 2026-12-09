@@ -157,6 +157,12 @@ guards all future default builds.
   build_ipl_loader_bios(original, out, sel=0x0109, mode='debug',
   variant='main', defines=()) with pinned cc65 71746c8.
 - observed value (R50): 6750d6292e6f3eba84fa6f37cc22fd6b3df963488a5d606446457752c2cec84c.
+- re-based for R52: EX_DSPON ($32, bank0 override, 93 B linked) merged onto the
+  #1106 normal-dev multibank base (main 89a66e95). Procedure unchanged
+  (`python3 tools/build_rom.py --mode debug` then build_ipl_loader_bios(...,
+  sel=0x0109, mode='debug', variant='main', defines=()) with pinned cc65
+  71746c8).
+- observed value (R52): efe564c93621fe498d4130e45999fb4404239ebb90f1d2fe46dcc1da98795b05.
 """
 import hashlib
 import sys
@@ -176,7 +182,7 @@ MODE = "debug"
 VARIANT = "main"
 
 EXPECTED_DEFAULT_SHA256 = (
-    "6750d6292e6f3eba84fa6f37cc22fd6b3df963488a5d606446457752c2cec84c"
+    "efe564c93621fe498d4130e45999fb4404239ebb90f1d2fe46dcc1da98795b05"
 )
 
 REBASELINE_HINT = (

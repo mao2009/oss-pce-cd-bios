@@ -123,7 +123,10 @@ CR_TAIL = bytes((
 # for the in-page $2100,X stack access fix; the same intended base-ROM change
 # re-pinned test_696 and the G5 host pins. ExpG image rebuilt with pinned cc65
 # 71746c829 (debug); deterministic.
-EXPG_IMAGE_SHA256 = "cb9ce04d48fa71646e0e228b05db67ae44bbc311ac309de8e42c2c6f0be3d49c"
+# R52 EX_DSPON re-pin: slot $32 DEV override (+93 B linked in bank0) on the
+# #1106 normal-dev multibank base (main 89a66e95); deterministic with pinned
+# cc65 71746c829 (debug).
+EXPG_IMAGE_SHA256 = "34d9ef6ba07154c2b5969621cf0d35bf32c30f6d51ed43c901b2f65180bb45d6"
 
 # Payload CODE ($3000): seeds the $2502/$2503 shadow, snapshots the $20F3 /
 # $20F7 mirrors pre-chain, calls the 8 ExpG slots through the real table

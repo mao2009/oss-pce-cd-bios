@@ -1255,37 +1255,16 @@ class TestVerifierRed(unittest.TestCase):
     @requires_cc65
     def test_red_r3_02_carry_branch_leakage_to_non34_slot(self):
         # R3-02: carry-merge diamond/branches must not be accepted for non-$34 slots.
+        # Minimal synthetic dispatcher: a valid MPR6 switch and body call
+        # followed by one branch is enough to prove non-$34 branches are
+        # rejected, and keeps the experimental-profile variant within the
+        # bank0 headroom left by the $32 EX_DSPON override.
         asm = self._dispatcher_asm(
             '    lda #$01\n'
             '    tam6\n'
-            '    tsx\n'
-            '    lda $2103,x\n'
-            '    pha\n'
-            '    lda $2102,x\n'
-            '    tax\n'
-            '    pla\n'
             '    jsr $C000\n'
-            '    pha\n'
-            '    phx\n'
-            '    tsx\n'
-            '    inx\n'
-            '    inx\n'
-            '    inx\n'
-            '    inx\n'
-            '    inx\n'
-            '    inx\n'
-            '    bcc @rc_clr\n'
-            '    lda $2100,x\n'
-            '    ora #$01\n'
-            '    bra @rc_set\n'
-            '@rc_clr:\n'
-            '    lda $2100,x\n'
-            '    and #$FE\n'
-            '@rc_set:\n'
-            '    sta $2100,x\n'
-            '    dex\n'
-            '    dex\n'
-            '    dex\n'
+            '    bcc @rc\n'
+            '@rc:\n'
         )
         with self.assertRaises(ValueError) as ctx:
             self._variant_dispatcher(asm)
