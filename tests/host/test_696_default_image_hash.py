@@ -163,6 +163,7 @@ guards all future default builds.
   sel=0x0109, mode='debug', variant='main', defines=()) with pinned cc65
   71746c8).
 - observed value (R52): efe564c93621fe498d4130e45999fb4404239ebb90f1d2fe46dcc1da98795b05.
+- observed value (#57 EX_BGOFF re-pin at 10cffa60, 2026-12-09): b5097c906fff0a7e2163a4d54211b5e1dabe2180815462f6d6c19fa356cbd03b.
 """
 import hashlib
 import sys
@@ -182,7 +183,7 @@ MODE = "debug"
 VARIANT = "main"
 
 EXPECTED_DEFAULT_SHA256 = (
-    "efe564c93621fe498d4130e45999fb4404239ebb90f1d2fe46dcc1da98795b05"
+    "b5097c906fff0a7e2163a4d54211b5e1dabe2180815462f6d6c19fa356cbd03b"
 )
 
 REBASELINE_HINT = (
