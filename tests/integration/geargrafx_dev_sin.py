@@ -1,7 +1,8 @@
 """Real Geargrafx run of DEV MA_SIN (slot $45, candidate $E0CF; Issue #79).
 
 This is a project-own DEV contract, not System Card ABI evidence.  All 256 angles run in
-batches of eight at caller SP=$FF and the documented boundary SP=$06.  For every call the
+batches of eight at caller SP=$FF, the documented $45 boundary SP=$0A, and the
+below-bound stress values SP=$08/$07/$06.  For every call the
 guest records pre/post P bytes in RAM, varies C/D/I/N/Z/V vectors, and checks P under mask
 $CF; HuC6280 T/B behavior is intentionally unverified.  It also checks X:A, Y, MPRs and
 stack balance.  The table-byte and PLP-removal mutants must be rejected.

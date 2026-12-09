@@ -150,7 +150,13 @@ guards all future default builds.
   subsequent normal-dev API integration). Procedure: `python3 tools/build_rom.py
   --mode debug` then build_ipl_loader_bios(original, out, sel=0x0109,
   mode='debug', variant='main', defines=()) with pinned cc65 71746c8.
-- observed value (R39 $3F+$45): 6750d6292e6f3eba84fa6f37cc22fd6b3df963488a5d606446457752c2cec84c.
+- observed value (R39 $3F+$45): 9284fbd31f8dde72c144ede0baf8585bb631275e67bd40fb77352ccc289bb9e7.
+- re-based for R50 far-call trampoline in-page $2100,X stack fix (shared
+  dispatcher +3 bytes in bank0; see src/trampoline/far_call.inc). Procedure
+  unchanged: `python3 tools/build_rom.py --mode debug` then
+  build_ipl_loader_bios(original, out, sel=0x0109, mode='debug',
+  variant='main', defines=()) with pinned cc65 71746c8.
+- observed value (R50): 6750d6292e6f3eba84fa6f37cc22fd6b3df963488a5d606446457752c2cec84c.
 """
 import hashlib
 import sys
