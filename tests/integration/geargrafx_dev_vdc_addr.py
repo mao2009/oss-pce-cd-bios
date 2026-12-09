@@ -12,9 +12,17 @@ calling the override body directly. A guest program replaces the reset code of t
 
 The probe reports the full CPU register/MPR state and the actual VDC R6 (RCR), R17 (DESR) and AR.
 Checks per call: A/X/Y preserved, N/Z from CPX #$80, C=0 on the normal path and C=1 on the reject
-path, V/D/I/T preserved from the caller. Per case: SP balanced, MPR0/MPR1/MPR7 preserved, the target
+path, V/D/I/T preserved from the caller. Per run: SP balanced, MPR0/MPR1/MPR7 preserved, the target
 register equals the last accepted X:A (or the sentinel when every call was rejected), and AR equals
 the target after an accepted call but stays at the unrelated register after rejects only.
+
+VDC registers are write-only from the guest, so the target register and AR can only be observed at
+a halt. A multi-call case therefore runs once per call prefix (after 1 call, after 2, ...), which
+observes both after EACH call instead of only at the final halt. Each prefix also falsifies the
+next prefix's values on its own observation: if an intermediate write failed and a later call
+repaired it, the forged prefix (carrying the later call's register/AR value) must be rejected by
+the prefix judge. Without that control a final-halt-only check could not tell a correct final write
+from a repaired intermediate one.
 
 Expectations come from this project's own contract (src/overrides/slot_38.s, slot_3B.s and
 docs/66-ex-setrcr-contract.md, docs/69-ex-setdma-contract.md), NOT the reference System Card ABI,
@@ -97,6 +105,16 @@ def guest(reset, entry, target, calls):
     return bytes(code) + bytes([0x80, 0xFE]), halt  # BRA -2
 
 
+def expected_vdc(calls, target, mask):
+    """(target-register value, AR) after `calls`: last accepted X:A, else the preload state."""
+    last_accepted = None
+    for a, x, _, _ in calls:
+        if x < 0x80:
+            last_accepted = (x << 8) | a
+    return ((SENTINEL if last_accepted is None else last_accepted) & mask,
+            target if last_accepted is not None else AR_AWAY)
+
+
 def check(label, rows, halt, target, probe_field, calls, mask):
     cold = next(r for r in rows if r["phase"] == "cold")
     if cold["pc"] != halt:
@@ -106,7 +124,6 @@ def check(label, rows, halt, target, probe_field, calls, mask):
     if cold["mpr"][0] != 0xFF or cold["mpr"][1] != 0xF8 or cold["mpr"][7] != 0:
         raise ValueError(f"{label}: MPR changed (mpr={cold['mpr']})")
     stored = bytes.fromhex(cold["work_ram_0200_hex"])
-    last_accepted = None
     for index, (a, x, p_in, y) in enumerate(calls):
         got = stored[4 * index:4 * index + 4]
         if (got[0], got[2], got[3]) != (a, x, y):
@@ -117,12 +134,9 @@ def check(label, rows, halt, target, probe_field, calls, mask):
         if (got[1] & P_MASK) != (want_p & P_MASK):
             raise ValueError(f"{label}[{index}]: P ${got[1]:02X}, want ${want_p:02X} "
                              f"(N/Z from CPX, C={carry}, V/D/I/T preserved)")
-        if x < 0x80:
-            last_accepted = (x << 8) | a
-    want_reg = (SENTINEL if last_accepted is None else last_accepted) & mask
+    want_reg, want_ar = expected_vdc(calls, target, mask)
     if cold[probe_field] != want_reg:
         raise ValueError(f"{label}: VDC {probe_field}={cold[probe_field]:#06x}, want {want_reg:#06x}")
-    want_ar = target if last_accepted is not None else AR_AWAY
     if cold["vdc_ar"] != want_ar:
         raise ValueError(f"{label}: VDC AR={cold['vdc_ar']}, want {want_ar}")
     return {"calls": len(calls), "vdc": cold[probe_field], "ar": cold["vdc_ar"], "p": stored[1]}
@@ -140,13 +154,47 @@ def run_probe(probe, rom, cue):
     return observations
 
 
+def mutation_control(label, rows, halt, target, probe_field, earlier, later, mask):
+    """Forge the earlier-prefix observation with a later prefix's VDC/AR values.
+
+    This is the transient/intermediate error a final-halt-only check cannot see: a wrong value
+    after an early call repaired by a later call. The earlier-prefix judge must reject each forged
+    field, otherwise the repeated-call case does not prove per-call VDC/AR behavior.
+    """
+    earlier_reg, earlier_ar = expected_vdc(earlier, target, mask)
+    later_reg, later_ar = expected_vdc(later, target, mask)
+    rejected = []
+    for field, value, want in ((probe_field, later_reg, earlier_reg), ("vdc_ar", later_ar, earlier_ar)):
+        if value == want:
+            continue  # this later call does not change the field, nothing to repair
+        forged = [dict(r) for r in rows]
+        next(r for r in forged if r["phase"] == "cold")[field] = value
+        try:
+            check(label, forged, halt, target, probe_field, earlier, mask)
+        except ValueError as error:
+            print(f"mutation rejected: {label} {field}={value:#06x} (later call's value): {error}")
+            rejected.append(f"{field}={value:#06x}")
+        else:
+            raise ValueError(f"{label}: forged {field}={value:#06x} from a later call was accepted")
+    return rejected
+
+
 def one_case(probe, data, folder, cue, reset, label, slot, target, probe_field, calls, mask):
-    code, halt = guest(reset, entry_address(slot), target, calls)
-    variant = bytearray(data)
-    variant[reset - 0xE000:reset - 0xE000 + len(code)] = code
-    rom = folder / f"{label}.pce"
-    rom.write_bytes(variant)
-    return check(label, run_probe(probe, rom.resolve(), cue), halt, target, probe_field, calls, mask)
+    summary, previous, rejected = None, None, []
+    for count in range(1, len(calls) + 1):
+        prefix = calls[:count]
+        code, halt = guest(reset, entry_address(slot), target, prefix)
+        variant = bytearray(data)
+        variant[reset - 0xE000:reset - 0xE000 + len(code)] = code
+        rom = folder / f"{label}-after-{count}.pce"
+        rom.write_bytes(variant)
+        rows = run_probe(probe, rom.resolve(), cue)
+        summary = check(f"{label}/after-{count}", rows, halt, target, probe_field, prefix, mask)
+        if previous is not None:
+            rejected += mutation_control(f"{label}/after-{count - 1}", previous[0], previous[1], target,
+                                         probe_field, previous[2], prefix, mask)
+        previous = (rows, halt, prefix)
+    return {**summary, "prefix_runs": len(calls), "intermediate_mutants_rejected": rejected}
 
 
 def main():
@@ -174,6 +222,10 @@ def main():
                 ("reject-min", [(0x00, 0x80, P_INPUT, 0x11)]),
                 ("reject-max", [(0xAB, 0xFF, P_INPUT, 0x22)]),
                 ("pzv", [(0x34, 0x12, P_INPUT_ZV, 0x33)]),
+                # rejected then accepted: AR must stay away after the reject (a final-only check
+                # would accept a wrong intermediate AR repaired by the accepted call)
+                ("repeat-reject-first", [(0x00, 0x80, P_INPUT, 0x11),
+                                          (0x11, 0x22, P_INPUT, 0x22)]),
                 # repeated calls: accepted, accepted, rejected -> the second accepted value survives
                 ("repeat", [(0x11, 0x22, P_INPUT, 0x01),
                             (0x33, 0x44, P_INPUT_ZV, 0x02),
@@ -189,8 +241,11 @@ def main():
             evidence["apis"][name] = {"slot": f"{slot:02X}", "vdc_register": target, "cases": results}
     (args.rom.parent / "geargrafx-dev-vdc-addr-evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
     total = sum(len(v["cases"]) for v in evidence["apis"].values())
+    mutants = sum(len(c["intermediate_mutants_rejected"]) for v in evidence["apis"].values()
+                  for c in v["cases"])
     print(f"PASS real Geargrafx DEV ROM: EX_SETRCR $38 and EX_SETDMA $3B, {total} cases; "
-          f"VDC RCR/DESR + AR, A/X/Y/P (N/Z from CPX, C result, V/D/I/T preserved), SP and MPR observed")
+          f"VDC RCR/DESR + AR observed after every call prefix, A/X/Y/P (N/Z from CPX, C result, "
+          f"V/D/I/T preserved), SP and MPR; {mutants} repaired-intermediate mutants rejected")
 
 
 if __name__ == "__main__":
