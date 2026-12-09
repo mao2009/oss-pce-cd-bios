@@ -62,6 +62,25 @@ def encode_sector(lba: int, code: bytes, entry: int = 0) -> bytes:
     return body + sector_payload(lba)[len(body):]
 
 
+def write_exec_disc_manifest(directory: Path, lba: int) -> None:
+    """Rewrite exec-disc-manifest.json from the sector actually in the BIN.
+
+    Callers mutate the BIN after build_exec_disc (tampered payloads, the sequential-READ
+    disc), so the auxiliary manifest must be refreshed from the on-disc bytes instead of
+    keeping the pre-mutation hash.
+    """
+    raw = (directory / BIN_NAME).read_bytes()
+    at = lba * RAW_BYTES + USER_OFFSET
+    sector = raw[at:at + SECTOR_BYTES]
+    code = sector[HDR_BYTES:HDR_BYTES + sector[5]]
+    (directory / "exec-disc-manifest.json").write_text(json.dumps({
+        "lba": lba, "sector_sha256": hashlib.sha256(sector).hexdigest(),
+        "payload_sha256": hashlib.sha256(code).hexdigest(), "entry_offset": sector[4],
+        "note": "disc-manifest.json from make_cd_image is NOT updated after this patch",
+        "third_party_content": "NONE",
+    }, indent=2, sort_keys=True) + "\n")
+
+
 def build_exec_disc(directory: Path, lba: int, code: bytes, entry: int = 0, sectors: int = DISC_SECTORS) -> Path:
     """Write a synthetic CUE/BIN (`sectors` reference sectors) with the encoded payload sector at `lba`."""
     build_image(directory, sectors)
@@ -71,11 +90,7 @@ def build_exec_disc(directory: Path, lba: int, code: bytes, entry: int = 0, sect
     at = lba * RAW_BYTES + USER_OFFSET
     raw[at:at + SECTOR_BYTES] = sector
     bin_path.write_bytes(raw)
-    (directory / "exec-disc-manifest.json").write_text(json.dumps({
-        "lba": lba, "sector_sha256": hashlib.sha256(sector).hexdigest(),
-        "payload_sha256": hashlib.sha256(code).hexdigest(), "entry_offset": entry,
-        "note": "disc-manifest.json from make_cd_image is NOT updated after this patch", "third_party_content": "NONE",
-    }, indent=2, sort_keys=True) + "\n")
+    write_exec_disc_manifest(directory, lba)
     return directory / CUE_NAME
 
 
