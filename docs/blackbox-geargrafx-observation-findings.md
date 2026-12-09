@@ -24,17 +24,27 @@
 ## 1. Confirmed emulator/trace contracts (Geargrafx pinned build)
 
 ### 1.1 READ(6) request/count semantics (pinned Geargrafx)
-- READ(6) CDB byte 4 is the sector-count field (0 means 256 by SCSI convention as
-  observed in source). Source-level confirmation: pinned Geargrafx
-  `src/scsi_controller.cpp` (`Read()` uses `CommandBuffer[4]`, zero => 256) and
-  `src/cdrom_media.cpp` (`LoadSectorToBuffer()` increments sector pointer and
-  decrements `m_sectors_remaining` per loaded sector).
+- READ(6) CDB byte 4 is the sector-count field; `0` is treated as 256 (SCSI
+  convention) by the pinned implementation. Source-level confirmation at pinned
+  Geargrafx `src/scsi_controller.cpp`: `ScsiController::CommandRead()` reads
+  `m_command_buffer[4]` into `count`, normalizes `0` to 256, then sets
+  `m_load_sector = lba` and `m_load_sector_count = count`.
+- `ScsiController::LoadSector()` (`src/scsi_controller.cpp`) reads the current
+  sector via `CdRomMedia::ReadSector()` into the controller data buffer, then
+  increments `m_load_sector` (masked to 21 bits) and decrements
+  `m_load_sector_count`; loading stops when the count reaches 0. The
+  `src/cdrom_media.cpp` path only forwards `ReadSector(lba, buffer)` to the image.
 - Interpretation (confirmed for this pinned source/observation): `count=2` means
-  **2セクタ要求** (2 sectors requested; 2 sectors loaded/transferred by this
-  implementation path), with **3状態スナップショット** (`2 -> 1 -> 0`) as the
-  remaining-count state is observed after load/decrement steps. Use wording
-  **"2セクタ要求 / 3状態スナップショット (2->1->0)"**. Do not write
-  "3-sector transfer" or "3 sectors read" without the snapshot qualifier.
+  **2セクタ要求** (2 sectors requested and loaded into the controller buffer),
+  with **3状態スナップショット** (`2 -> 1 -> 0`) of `m_load_sector_count` after
+  successive load/decrement steps. Use wording **"2セクタ要求 / 3状態スナップショット
+  (2->1->0)"**. Do not write "3-sector transfer" or "3 sectors read" without the
+  snapshot qualifier.
+- Scope of this evidence: **コントローラ側観測** (controller-side sector loading
+  and count). Guest-side data-in transfer is a separate byte-by-byte REQ/ACK path
+  (`ScsiController::UpdateDataInPhase()`); **ゲスト側受信完了は当該証拠のみでは
+  未確認** (guest reception/completion is not established by load-count events
+  alone).
 
 ### 1.2 CUE/BIN/PREGAP/LBA mapping (pinned Geargrafx)
 Provenance: R24/R26 source inspection on pinned Geargrafx (R24 lane A raw note was
@@ -104,9 +114,12 @@ function-name details below as source-inspection notes tied to pinned rev
   not observed).
 - R32 A (new, 300f, no-observe-ram, same synthetic disc/settings except input):
   no-RUN window showed no retained CD events; RUN@60 hold10 showed READ-related CD
-  events with 2->1->0 load_count progression. Both had no region transitions and one
-  retained MPR snapshot; output ring overflowed but core-trace accounting had no
-  gap/loss. This is an input-conditioned observation, not a boot-completion claim.
+  events with 2->1->0 load_count progression. **No region-transition events were
+  observed in the retained output**; both runs experienced output-ring overflow, so
+  this is not an absence claim outside the retained events. One MPR snapshot was
+  retained per run; a retained-snapshot count does not establish absence of MPR
+  changes. Core-trace accounting had no gap/loss. This is an input-conditioned
+  observation, not a boot-completion claim.
 - Commercial-disc control observations (owner-approved local private media, bounded
   runs; see Issue #1068 R23-R31 reports): showed bounded boot/read-activity
   progression in cited control runs. R31 Obs3 (90f, no-observe-ram) showed the same
