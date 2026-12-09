@@ -325,7 +325,7 @@ def stale_hits(text, expected=EXPECTED):
 def missing_claims(text, expected=EXPECTED):
     """Return the labelled claims a public doc fails to state with the ledger-derived value.
 
-    The expected values are always the current PR-branch values (DEV 23/81, stubs 58/81).
+    The expected values are always the current PR-branch values (DEV 24/81, stubs 57/81).
     A historical main f90c16b heading does NOT switch the whole document to 9/81 and 72 stubs:
     each claim is judged individually by stale_hits().
     """
@@ -345,8 +345,8 @@ class PublicDocsTest(unittest.TestCase):
         implemented = {slot["id"] for slot in slots if slot.get("implementation")}
         source = {int(path.stem.split("_", 1)[1], 16) for path in (ROOT / "src" / "overrides").glob("slot_*.s")}
         self.assertEqual(len(slots), 81)
-        self.assertEqual(len(implemented), 23)
-        self.assertEqual(len(slots) - len(implemented), 58)
+        self.assertEqual(len(implemented), 24)
+        self.assertEqual(len(slots) - len(implemented), 57)
         self.assertEqual(source, implemented, "src/overrides must match the implemented ledger slots")
         self.assertEqual(sum(1 for slot in slots if slot["approval"]["approved_by"]), 0)
         self.assertIs(self.ledger["release_eligible"], False)
@@ -384,7 +384,7 @@ class PublicDocsTest(unittest.TestCase):
         self.assertTrue(stale_hits("- 2026-10-22 historical note: DEV count is 8/81. (9/81 now)\n## History"))
 
     def test_dated_bullet_under_history_heading_is_exempt(self):
-        text = "## Status\n\n- Current: 23/81.\n\n## History\n\n- 2026-10-22 snapshot: 9/81 DEV (historical).\n"
+        text = "## Status\n\n- Current: 24/81.\n\n## History\n\n- 2026-10-22 snapshot: 9/81 DEV (historical).\n"
         self.assertEqual(stale_hits(text), [])
         self.assertTrue(stale_hits("## Status\n\n- 2026-10-22 snapshot: 9/81 DEV (historical).\n"))
 
@@ -396,11 +396,11 @@ class PublicDocsTest(unittest.TestCase):
         self.assertTrue(stale_hits(roadmap.replace("(historical [#174]", "(as merged [#174]")))
 
     def test_historical_note_exempts_only_its_own_count(self):
-        self.assertEqual(stale_hits("Current stubs: 58 (historical #174: 80 stubs)"), [])
-        self.assertEqual(stale_hits("Current DEV implementations: 23/81 (historical 8a136ad: 8 DEV implementations)"), [])
+        self.assertEqual(stale_hits("Current stubs: 57 (historical #174: 80 stubs)"), [])
+        self.assertEqual(stale_hits("Current DEV implementations: 24/81 (historical 8a136ad: 8 DEV implementations)"), [])
         self.assertTrue(stale_hits("Current stubs: 80 (historical #174)"))
         self.assertTrue(stale_hits("Current stubs: 80 (historical #174: 80 stubs)"))
-        self.assertTrue(stale_hits("Current stubs: 58 (historical #174: 73 stubs)"))
+        self.assertTrue(stale_hits("Current stubs: 57 (historical #174: 73 stubs)"))
         self.assertTrue(stale_hits("Current DEV implementations: 9/81 (historical #174: 80 stubs)"))
         self.assertTrue(stale_hits("Current stubs: 67; historical #174: 80 stubs"))
 
@@ -408,7 +408,7 @@ class PublicDocsTest(unittest.TestCase):
         # #1740 is not #174: a note citing #1740 must not borrow #174's historical value.
         self.assertTrue(stale_hits("Current stubs: 70 (historical #1740: 80 stubs)"))
         self.assertTrue(stale_hits("Current stubs: 70 (historical #17: 80 stubs)"))
-        self.assertEqual(stale_hits("Current stubs: 58 (historical #174: 80 stubs)"), [])
+        self.assertEqual(stale_hits("Current stubs: 57 (historical #174: 80 stubs)"), [])
 
     def test_history_commit_cite_must_be_the_whole_id(self):
         # 8a136ad0 is not 8a136ad (and 86172e25 is not 86172e2): a longer SHA must not borrow the prefix's value.
@@ -418,7 +418,7 @@ class PublicDocsTest(unittest.TestCase):
     def test_history_commit_id_is_exempt_as_a_full_token(self):
         # The hex digits of a cited commit ID are not a count of the note.
         self.assertEqual(
-            stale_hits("Current DEV implementations: 23/81 (historical 86172e2: 8 DEV implementations)"), [])
+            stale_hits("Current DEV implementations: 24/81 (historical 86172e2: 8 DEV implementations)"), [])
         self.assertTrue(stale_hits("Current DEV implementations: 9/81 (historical 86172e2: 8 DEV implementations)"))
 
     def test_seven_digit_count_is_not_a_commit_cite(self):
@@ -476,9 +476,9 @@ class PublicDocsMutationTest(unittest.TestCase):
     """Mutations of a passing claim block. Each must be caught, or the check is too weak."""
 
     CLEAN = (
-        "Status: DEV implementation count: 23/81, 58 stubs.\n"
+        "Status: DEV implementation count: 24/81, 57 stubs.\n"
         "owner-approved DEV_CALLABLE: 0; reference ABI VERIFIED: 0/81; reference JSR permitted: 0/81.\n"
-        "Measured on PR branch (EX_JOYSNS $21, EX_SCRSIZ $23, EX_IRQOFF $2D, EX_SETRCR $38, EX_SETRED $39 and EX_SETDMA $3B, Issues #55 #69 #67 #66).\n"
+        "Measured on PR branch (EX_JOYSNS $21, EX_SCRSIZ $23, EX_IRQOFF $2D, EX_BGOFF $2F, EX_SETRCR $38, EX_SETRED $39 and EX_SETDMA $3B, Issues #55 #69 #67 #66).\n"
     )
 
     def test_clean_block_passes(self):
@@ -486,7 +486,7 @@ class PublicDocsMutationTest(unittest.TestCase):
         self.assertEqual(missing_claims(self.CLEAN), [])
 
     def test_wrong_current_dev_count_is_flagged(self):
-        mutant = self.CLEAN.replace("23/81", "11/81")
+        mutant = self.CLEAN.replace("24/81", "11/81")
         self.assertTrue(stale_hits(mutant))
         self.assertIn("DEV implementations", missing_claims(mutant))
 
@@ -515,7 +515,7 @@ class PublicDocsMutationTest(unittest.TestCase):
         self.assertTrue(stale_hits("Stubs: 72 remain"))
 
     def test_bare_9_81_does_not_satisfy_claims(self):
-        self.assertEqual(stale_hits("23/81"), [])
+        self.assertEqual(stale_hits("24/81"), [])
         self.assertEqual(
             set(missing_claims("14/81")),
             {"DEV implementations", "stubs", "DEV_CALLABLE approval", "reference ABI VERIFIED",
@@ -543,7 +543,7 @@ class PublicDocsMutationTest(unittest.TestCase):
         self.assertTrue(stale_hits(self.CLEAN, expected))
 
     def test_html_wrapped_count_is_read(self):
-        html = "<div><span>23</span> / 81</div> DEV implemented slots <span>0</span>/81 ABI VERIFIED"
+        html = "<div><span>24</span> / 81</div> DEV implemented slots <span>0</span>/81 ABI VERIFIED"
         self.assertNotIn("DEV implementations", missing_claims(html))
         self.assertTrue(stale_hits("<span>11</span> / 81 DEV implemented"))
 
@@ -551,8 +551,8 @@ class PublicDocsMutationTest(unittest.TestCase):
         slots = json.loads(json.dumps(LEDGER["slots"]))
         slots[1]["implementation"] = {"source": "src/overrides/slot_XX.s"}
         expected = expected_counts(slots, JSR_GATE["slots"])
-        self.assertEqual(expected["dev"], 24)
-        self.assertEqual(expected["stub"], 57)
+        self.assertEqual(expected["dev"], 25)
+        self.assertEqual(expected["stub"], 56)
         self.assertTrue(stale_hits(self.CLEAN, expected))
 
     def test_approval_and_abi_status_are_read_from_ledger(self):
@@ -578,22 +578,22 @@ class PublicDocsMutationTest(unittest.TestCase):
     def test_legitimate_main_historical_claims_are_not_false_positive(self):
         # 正当な main f90c16b 履歴記述は誤検出しない。
         self.assertEqual(stale_hits("main f90c16b: 9/81 DEV implementations and 72 stubs."), [])
-        self.assertEqual(stale_hits("Main f90c16b has 9 DEV implementations and 72 stubs; PR branch has 23/81 and 58 stubs."), [])
+        self.assertEqual(stale_hits("Main f90c16b has 9 DEV implementations and 72 stubs; PR branch has 24/81 and 57 stubs."), [])
 
     def test_history_heading_and_current_values_same_doc(self):
         # 履歴見出しと現在値が同じ文書に存在するケース：現在値は ledger と一致しなければならず、
         # 歴史値(9/81 dev, 72/81 stubs)のみが履歴文脈で免除される。
         text = ("## History\n- 2026-10-22 snapshot: 9/81 DEV (main f90c16b).\n\n"
-                "Current DEV implementations: 23/81, 58 stubs.\n"
+                "Current DEV implementations: 24/81, 57 stubs.\n"
                 "owner-approved DEV_CALLABLE: 0; reference ABI VERIFIED: 0/81; reference JSR permitted: 0/81.")
         self.assertEqual(stale_hits(text), [])
-        self.assertTrue(stale_hits(text.replace("23/81, 58 stubs", "11/81, 58 stubs")))
+        self.assertTrue(stale_hits(text.replace("24/81, 57 stubs", "11/81, 57 stubs")))
 
     def test_multiple_current_values_same_line(self):
         # 複数の現在値が同じ行に存在するケース：それぞれ個別に判定する。
         self.assertTrue(stale_hits("Current DEV implementations: 11/81; stubs: 70."))
         self.assertTrue(stale_hits("Current DEV implementations: 11/81; current stubs: 70; main f90c16b: 9/81."))
-        self.assertEqual(stale_hits("Current DEV implementations: 23/81; current stubs: 58; main f90c16b: 9/81 and 72 stubs."), [])
+        self.assertEqual(stale_hits("Current DEV implementations: 24/81; current stubs: 57; main f90c16b: 9/81 and 72 stubs."), [])
 
 
 
@@ -630,8 +630,8 @@ class SnapshotShaBindingTests(unittest.TestCase):
         # (c)
         self.assertEqual(stale_hits("Main 2954e90 has 13 DEV implementations."), [])
         json_ld = ('      "description": "Development-only open-source replacement for the PC Engine. '
-                   'Twenty-three DEV-only implemented slots in this revision (EX_GETVER, EX_JOYSNS, EX_JOYREP, EX_SCRSIZ, EX_IRQOFF, EX_BGON, EX_DSPON, EX_SETRCR, EX_SETRED, EX_SETWRT, EX_SETDMA; '
-                   'none approved or ABI-verified). 58 nonreturning stub slots in this revision. '
+                   'Twenty-four DEV-only implemented slots in this revision (EX_GETVER, EX_JOYSNS, EX_JOYREP, EX_SCRSIZ, EX_IRQOFF, EX_BGON, EX_BGOFF, EX_DSPON, EX_SETRCR, EX_SETRED, EX_SETWRT, EX_SETDMA; '
+                   'none approved or ABI-verified). 57 nonreturning stub slots in this revision. '
                    'On main 5a8dc5a, 14 DEV-only slots and 67 nonreturning stubs (no EX_BGON); full ABI.",')
         self.assertEqual(stale_hits(json_ld), [])
 

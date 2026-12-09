@@ -157,3 +157,18 @@ Until then: no bank0 bodies, no stub conversions, no count/hash pins for unmerge
 Survey completeness here is independent of any API release: a slot fitting after a diet
 is recorded, not celebrated as unblocking, and making an implementation land is not a
 condition of this lane.
+
+## 6. $2F EX_BGOFF addition and experimental-profile capacity RED (Refs #57, #1020)
+
+Adding `src/overrides/slot_2F.s` (EX_BGOFF, 36-byte body / 41-byte `slot_2F.o`) on the
+Issue #57 branch keeps the **normal DEV ROM** below the floor: `OVERRIDES` ends at
+`$E7C3` with **60 bytes (0x3C) of headroom** below `$E800` (`make dev-rom`).
+
+The **multibank-experimental** profile links all normal overrides into bank0 as well.
+There `OVERRIDES` now ends at `$E813`, i.e. **20 bytes past the reserved `$E800`
+probe overlay**, so `verify_bank` rejects the profile (`reserved $E800-$EFFF region
+not all padding at $E800`). This is a capacity RED in a non-target profile, not a
+contract failure of the normal DEV EX_BGOFF implementation: the normal DEV build and
+the targeted EX_BGOFF host/real-core tests pass. Resolving it needs a bank-placement
+decision under the formal multibank foundation (#1020); this PR deliberately makes no
+multibank-map or placement change and does not weaken the `$E800` floor.
