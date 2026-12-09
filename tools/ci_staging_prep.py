@@ -64,6 +64,7 @@ RECIPE_COVERAGE = {
         "tests/integration/geargrafx_dev_div16u.py",
         "tests/integration/geargrafx_dev_ex_rnd.py",
         "tests/integration/geargrafx_dev_ex_setwrt.py",
+        "tests/integration/geargrafx_dev_vdc_addr.py",
         "tests/integration/geargrafx_dev_joyrep.py",
         "tests/integration/geargrafx_dev_joysns.py",
         "tests/integration/geargrafx_dev_mul16s.py",
