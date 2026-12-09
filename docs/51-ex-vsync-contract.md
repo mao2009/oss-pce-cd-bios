@@ -3,7 +3,8 @@
 Status: **BLOCKED_ABI. Reference contract UNKNOWN; no DEV body added; no verification.**
 **NOT a compatible System Card BIOS. NOT genuine ABI. NOT DEV_CALLABLE.
 `release_eligible=false`.**
-Reference JSR 0/81, genuine ABI VERIFIED 0/81 (unchanged by this document).
+Reference JSR permitted 0 of 81 entries; genuine ABI VERIFIED 0 of 81 entries
+(entry counts, unchanged by this document).
 No System Card image was executed, disassembled, or copied.
 No game-disc bytes, titles, paths, hashes, sector contents, audio, or saves
 appear here. `./rom/` was not accessed (this tree has no such directory).
@@ -50,7 +51,7 @@ file or fragment from them enters the firmware. Only fact citations are kept.
 
 | # | Item | Status | Basis |
 |---|------|--------|-------|
-| 1 | Name `EX_VSYNC`, slot `$29`, candidate entry `$E07B` | CONFIRMED as **caller-side label/entry only** (HYPOTHESIS as callee contract) | S1, S5 |
+| 1 | Name `EX_VSYNC`, slot `$29`, candidate entry `$E07B` | **CALLER-ONLY**: caller-side label/entry confirmed; HYPOTHESIS as callee contract | S1, S5 |
 | 2 | Purpose category is vertical synchronization | HYPOTHESIS (name only) | S1. `VSYNC` is a name, not a specification |
 | 3 | Inputs A/X/Y, stack arguments, work-RAM inputs | UNKNOWN | No public contract. S1 gives none |
 | 4 | Outputs A/X/Y/flags/zero-page | UNKNOWN | No public contract |
@@ -61,9 +62,11 @@ file or fragment from them enters the firmware. Only fact citations are kept.
 | 9 | Errors / refusal values | UNKNOWN | No public error codes |
 | 10 | Timing and side effects | UNKNOWN | No public contract |
 
-Verdict: the only confirmed facts are the label, the slot/entry mapping and
-that the name points at vertical synchronization. Every callable field is
-UNKNOWN.
+Verdict: the only caller-side confirmed facts are the label, the slot/entry
+mapping and that the name points at vertical synchronization. Every callable
+field is UNKNOWN. Evidence labels are scopes: `CALLER-ONLY` (or `CONFIRMED`
+for a project record) never means a callee ABI field, and no count in this
+document is a verification result.
 
 ## 4. Why no DEV body is added
 

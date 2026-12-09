@@ -47,6 +47,9 @@ class ContractRecordTests(unittest.TestCase):
 
     def test_every_contract_field_stays_unknown(self):
         entry = contract_map()[SLOT]
+        # キー集合はテスト側の literal で独立にピンする（追加・削除のどちらも検出する）。
+        self.assertEqual(len(CONTRACT_FIELDS), len(set(CONTRACT_FIELDS)))
+        self.assertEqual(set(entry["contract"]), set(CONTRACT_FIELDS))
         for field in CONTRACT_FIELDS:
             with self.subTest(field=field):
                 claim = entry["contract"][field]
@@ -56,7 +59,7 @@ class ContractRecordTests(unittest.TestCase):
                 self.assertEqual(claim["confidence"], "UNKNOWN")
         self.assertEqual(entry["verification"],
                          {"status": "NOT_RUN", "executed_callee": False, "evidence": []})
-        self.assertIs(entry["contract"]["arguments"]["status"] != "VERIFIED", True)
+        self.assertFalse(any(claim["status"] == "VERIFIED" for claim in entry["contract"].values()))
 
     def test_dev_ledger_has_no_implementation(self):
         ledger = dev.load_ledger()
@@ -100,6 +103,12 @@ class ContractDocumentTests(unittest.TestCase):
         self.assertNotIn("ABI VERIFIED: PASS", self.text)
         # A positive promotion marker must never appear in this record.
         self.assertNotIn("genuine_abi_verified\": true", self.text)
+
+    def test_document_labels_evidence_as_caller_only(self):
+        self.assertIn("CALLER-ONLY", self.text)
+        self.assertIn("HYPOTHESIS as callee contract", self.text)
+        # 件数の表示は検証結果ではないことを明記する。
+        self.assertIn("entry counts, unchanged by this document", self.text)
 
     def test_document_matches_the_ledgers(self):
         data = json.loads((ROOT / "spec" / "api_slots.json").read_text(encoding="utf-8"))
