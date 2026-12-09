@@ -86,9 +86,14 @@ many other slots.
    at `$C000-$DFFF` is recorded as a caller. Open PR #1132 addresses an opt-in
    BIOS-internal TABLE caller scope.
 2. The shipped stack check compares the stacked return address with
-   `caller_pc + 2`, while the observed resumption was at `caller_pc + 3`; the
-   check can therefore report MATCH while the recorded return PC convention is
-   wrong.
+   `caller_pc + 2`, while the observed resumption was at `caller_pc + 3`.
+
+   R3 correction (the R2 wording "the return PC convention is wrong" is too
+   strong): the stacked address R is what the caller's JSR pushed and the
+   shipped MATCH check is internally consistent with R. The genuine services
+   advance R by one before RTS, so the resumption is R+1. R3 measured
+   `ret_delta=1` for all four recorded calls. A return record must therefore
+   report the actual delta instead of assuming either +2 or +3.
 3. The shipped probe records no return registers. The return states above come
    from the local-only extension.
 4. The APICALL record window is capped at 64 per cycle; a per-slot filter is
@@ -105,3 +110,36 @@ many other slots.
   states are too narrow for a full ABI contract, and the genuine BIOS does not
   preserve P on return (e.g. `$1D` returns with I=0), which an implementation
   would have to handle explicitly.
+
+## 8. R3 re-verification with the permanent probe
+
+R3 made the two local extensions permanent as opt-in environment controls of
+the existing probe (default unset = historical behavior): `RUN_PULSE`
+(`none`/`once`/`periodic`) and `WATCH_SLOT` (0..80, enables the per-slot filter
+and the RETURN record). Aggregates stay full-range and independent of both.
+Unknown values are refused with exit 2.
+
+Same inputs, same pinned core, cold and warm, 4M-20M instruction budget:
+
+| API | entry A/X/Y/P/SP | return A/X/Y/P/SP | ret_delta | R vs R2 |
+| --- | --- | --- | --- | --- |
+| `$02` | `2/FF/FF/01/255` | `BD/FF/FF/81/255` | 1 | identical |
+| `$1D` (call 1) | `FF/3/0/81/249` | `1/FF/1/01/249` | 1 | identical |
+| `$1D` (call 2) | `48/FF/0/00/248` | `1/FF/1/01/248` | 1 | identical |
+| `$4A` | `0/3/0/03/251` | `68/83/0/00/251` | 1 | identical |
+
+- MPR unchanged at every entry and return (MPR1=`$F8`).
+- Negative control: `RUN_PULSE=none` gives 0 TABLE calls and no `$1D` record;
+  the CPU stays in the BIOS wait area (`pc` around `$C9xx`).
+- Counting units in this section: 3 media observations x 2 cycles = 6 probe
+  runs; 8 target API call records (4 cold + 4 warm); 4 unique input classes
+  (`$1D` has 2); every class reproduced in both cycles; APIs with a fully
+  confirmed contract: 0.
+
+Contract surveys (read-only, no emulator) classify all three as
+PARTIALLY_OBSERVED: one input class (two for `$1D`), no input-sensitivity data,
+no measured memory/MMIO effects, and no backup-memory subsystem for `$1D`.
+No implementation was attempted: the reference-JSR gate stays 81/81
+fail-closed, `$4A`'s limited observation permit (#1016) is not integrated, and
+`$1D` is BLOCKED_ABI in `spec/dev_implementations.json`. Genuine ABI
+VERIFIED stays 0/81; `release_eligible` stays false.

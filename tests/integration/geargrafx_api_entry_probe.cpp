@@ -15,6 +15,22 @@
 // register edits, no IRQ inject, no extra steps and no event-time change.
 // Commercial output stays structural (integer fields only, no RAM dumps).
 //
+// Opt-in observation controls (environment only, default off; unset means the
+// historical behavior is unchanged):
+// - OSS_PCE_PROBE_RUN_PULSE = none | once | periodic: press RUN on controller 1 for
+//   100k steps (once at step 100k; periodic every 1M) and release it 100k
+//   steps later, through the core Input API. A genuine System Card BIOS waits
+//   for RUN before it starts the disc; without the pulse it never reaches the
+//   game API path. The key is injected into the emulated input port only; no
+//   guest RAM, CPU register or interrupt is written.
+// - OSS_PCE_PROBE_WATCH_SLOT = 0..80: record APICALL entries for one TABLE slot
+//   only (the full-range aggregates and the 81-slot histogram are unaffected)
+//   and emit a RETURN record with the post-return A/X/Y/P/SP/MPR. RETURN is
+//   emitted when SP is restored and PC is within [R, R+3] of the stacked return
+//   address R (a BIOS service may advance R before RTS); ret_delta records the
+//   actual offset so a modified return address is visible, never assumed.
+// Unknown values are refused (exit 2); nothing is guessed.
+//
 // Event-loss contract (Issue #635 follow-up: cap-64 cause/scope + bounded fix).
 // Cause/scope (confirmed): max_apicalls (argv[6], 1..64, default 8) bounds how
 // many WRAM->BIOS transfers are *recorded* per cold/warm cycle. The probe keeps
@@ -201,6 +217,22 @@ int main(int argc, char** argv) {
     auto memory = core.GetMemory();
     auto scsi = core.GetScsiController()->GetState();
     auto cdrom = core.GetCDROM()->GetState();
+    // Opt-in observation controls (environment; default off).
+    int run_pulse = 0;
+    if (const char* pulse_env = std::getenv("OSS_PCE_PROBE_RUN_PULSE")) {
+        std::string value(pulse_env);
+        if (value == "none") run_pulse = 0;
+        else if (value == "once") run_pulse = 1;
+        else if (value == "periodic") run_pulse = 2;
+        else return 2;
+    }
+    int watch_slot = -1;
+    if (const char* watch_env = std::getenv("OSS_PCE_PROBE_WATCH_SLOT")) {
+        char* end = nullptr;
+        long value = std::strtol(watch_env, &end, 10);
+        if (end == watch_env || *end != '\0' || value < 0 || value > 80) return 2;
+        watch_slot = (int)value;
+    }
     std::vector<u8> frame(1024 * 512 * 4);
     std::vector<s16> audio(65536);
     GeargrafxCore::GG_Debug_Run debug = {};
@@ -252,6 +284,7 @@ int main(int argc, char** argv) {
         bool halt_confirmed = false;
         std::string reason = "budget";
         long step = 0;
+        bool run_down = false;
         // Cycle entry boundary (explicit): cold starts from the pre-stepping
         // check state (SEI + PC advance, executed before run_once); warm re-reads
         // post-ResetMedia(true) state here. The B1 exit drain below pairs with
@@ -262,6 +295,13 @@ int main(int argc, char** argv) {
         bool api_truncated = false;     // legacy: true iff api_dropped > 0
         long api_dropped = 0;           // legacy: over-cap transfers dropped (never buffered)
         // Bounded full-range aggregation (fixed memory, independent of the cap):
+        long api_filtered = 0;          // TABLE transfers outside the opt-in watch slot
+        long watch_dropped = 0;         // watch frames lost to the bounded depth
+        long watch_unmatched = 0;       // watch frames never paired with a return
+        unsigned wret[8] = {};          // per-watch stacked return addresses (bounded stack)
+        unsigned wsp[8] = {};           // per-watch caller SP at entry
+        unsigned wseq[8] = {};          // per-watch APICALL seq for correlation
+        int wdepth = 0;
         long api_total = 0;             // ALL WRAM->BIOS transfers observed this cycle
         long api_table_total = 0;       // in-table subset
         long api_nontable_total = 0;    // non-table subset
@@ -297,8 +337,25 @@ int main(int argc, char** argv) {
                 api_total++;
                 if (in_table_evt) { api_table_total++; api_slot_hist[evt_slot]++; }
                 else { api_nontable_total++; }
-                if ((unsigned)api_calls >= max_apicalls) { api_truncated = true; api_dropped++; }
+                const bool wanted = watch_slot < 0 || (in_table_evt && (int)evt_slot == watch_slot);
+                if (!wanted) { api_filtered++; }
+                else if ((unsigned)api_calls >= max_apicalls) { api_truncated = true; api_dropped++; }
                 else { int record_index = api_calls; api_calls++;
+                if (watch_slot >= 0 && memory->GetMpr(1) == 0xF8) {
+                    if (wdepth == 8) { watch_dropped++; }
+                    else {
+                    // Bounded return watch: R is the stacked return address. A
+                    // service may advance R before RTS, so the RETURN matcher
+                    // accepts [R, R+3] once SP is restored and reports the delta.
+                    const u8* watch_ram = memory->GetWorkingRAM();
+                    unsigned rb0 = watch_ram[0x100 + ((to_sp + 1) & 0xFF)];
+                    unsigned rb1 = watch_ram[0x100 + ((to_sp + 2) & 0xFF)];
+                    wret[wdepth] = rb0 | (rb1 << 8);
+                    wsp[wdepth] = from_sp;
+                    wseq[wdepth] = (unsigned)evt_seq;
+                    wdepth++;
+                    }
+                }
                 unsigned slot = evt_slot; bool in_table = in_table_evt;
                 unsigned sdelta = (from_sp + 256 - to_sp) & 0xFF;
                 // Return validation internally (no stack bytes / addresses emitted).
@@ -342,6 +399,13 @@ int main(int argc, char** argv) {
             }
         };
         while (step < max_steps) {
+            if (run_pulse == 1) {
+                if (step == 100000) { core.KeyPressed(GG_CONTROLLER_1, GG_KEY_RUN); run_down = true; }
+                if (step == 200000) { core.KeyReleased(GG_CONTROLLER_1, GG_KEY_RUN); run_down = false; }
+            } else if (run_pulse == 2) {
+                if (step % 1000000 == 100000) { core.KeyPressed(GG_CONTROLLER_1, GG_KEY_RUN); run_down = true; }
+                if (step % 1000000 == 200000) { core.KeyReleased(GG_CONTROLLER_1, GG_KEY_RUN); run_down = false; }
+            }
             unsigned pc = cpu->PC->GetValue();
             unsigned cur_sp = cpu->S->GetValue() & 0xFF;
             // API-entry watch: WRAM payload -> BIOS region, before executing entry.
@@ -364,6 +428,21 @@ int main(int argc, char** argv) {
             prev_pc = pc; prev_sp = cur_sp;
             one_instruction();
             step++;
+            if (wdepth > 0) {
+                unsigned rpc = cpu->PC->GetValue();
+                unsigned rsp = cpu->S->GetValue() & 0xFF;
+                unsigned want = wret[wdepth - 1];
+                if (rsp == wsp[wdepth - 1] && rpc >= want && rpc <= want + 3) {
+                    std::printf("RETURN {\"cycle\":\"%s\",\"step\":%ld,\"seq\":%u,\"ret_pc\":%u,\"ret_delta\":%u,"
+                                "\"a\":%u,\"x\":%u,\"y\":%u,\"p\":%u,\"sp\":%u,\"mpr\":[",
+                                cycle, step, wseq[wdepth - 1], rpc, rpc - want,
+                                cpu->A->GetValue(), cpu->X->GetValue(), cpu->Y->GetValue(),
+                                cpu->P->GetValue(), cpu->S->GetValue());
+                    for (int i = 0; i < 8; i++) std::printf("%s%u", i ? "," : "", memory->GetMpr(i));
+                    std::printf("]}\n");
+                    wdepth--;
+                }
+            }
             if (halt_pc && cpu->PC->GetValue() == halt_pc) {
                 confirmed_steps++;
                 if (confirmed_steps >= kHaltConfirmSteps) {
@@ -396,12 +475,17 @@ int main(int argc, char** argv) {
             observe_transition(step, prev_pc, final_pc, prev_sp, final_sp);
         }
         regs("RUN", reason.c_str(), step);
+        if (run_down) core.KeyReleased(GG_CONTROLLER_1, GG_KEY_RUN);
+        watch_unmatched += wdepth;
+        wdepth = 0;
         std::printf(",\"reason\":\"%s\",\"halt_confirmed\":%s,\"halted_after_step\":%ld,\"halt_confirmation_steps\":%ld,\"halt_confirmation_required\":%ld,\"apicall_truncated\":%s,\"apicall_dropped\":%ld,"
-                    "\"apicall_total\":%ld,\"apicall_recorded\":%d,\"apicall_capacity\":%u,\"apicall_table_total\":%ld,\"apicall_nontable_total\":%ld,"
+                    "\"apicall_total\":%ld,\"apicall_recorded\":%d,\"apicall_capacity\":%u,\"apicall_table_total\":%ld,\"apicall_nontable_total\":%ld,\"apicall_filtered\":%ld,\"watch_slot\":%d,\"watch_dropped\":%ld,\"watch_unmatched\":%ld,\"apicall_coverage_scope\":\"%s\","
                     "\"apicall_valid_start\":0,\"apicall_valid_end\":%d,\"apicall_coverage\":\"%s\","
                     "\"detector_valid_over_full_range\":%s,\"table_complete\":%s",
                     reason.c_str(), halt_confirmed ? "true" : "false", arrival, confirmed_steps, kHaltConfirmSteps, api_truncated ? "true" : "false", api_dropped,
                     api_total, api_calls, max_apicalls, api_table_total, api_nontable_total,
+                    api_filtered, watch_slot, watch_dropped, watch_unmatched,
+                    watch_slot >= 0 ? "watched-slot" : "all",
                     api_calls, api_truncated ? "dropped-capacity" : "complete",
                     observation_valid ? "true" : "false", observation_valid ? "true" : "false");
         // Fixed 81-slot TABLE histogram (bounded, structural ints only).

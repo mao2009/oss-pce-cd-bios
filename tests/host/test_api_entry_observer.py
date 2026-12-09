@@ -1223,5 +1223,55 @@ class ConsumerAdditiveTests(unittest.TestCase):
         self.assertEqual(verdict, "INCOMPLETE")
 
 
+class PermanentOptInObservationTests(unittest.TestCase):
+    """R3: opt-in RUN pulse, per-slot filter and bounded RETURN capture.
+
+    Environment controls only; unset means the historical behavior. The
+    full-range aggregates stay independent of the filter, and a return is
+    matched from the stacked address with a bounded delta (never assumed).
+    """
+
+    def test_defaults_are_off_and_fail_closed(self):
+        src = probe_src()
+        self.assertIn("int run_pulse = 0;", src)
+        self.assertIn("int watch_slot = -1;", src)
+        self.assertIn("OSS_PCE_PROBE_RUN_PULSE", src)
+        self.assertIn("OSS_PCE_PROBE_WATCH_SLOT", src)
+        # Unknown pulse values and out-of-range slots are refused, not guessed.
+        self.assertIn('value == "none"', src)
+        self.assertIn("value < 0 || value > 80", src)
+        self.assertIn("else return 2;", src)
+        # Input injection uses the public core entry point.
+        self.assertIn("core.KeyPressed(GG_CONTROLLER_1, GG_KEY_RUN)", src)
+        self.assertIn("core.KeyReleased(GG_CONTROLLER_1, GG_KEY_RUN)", src)
+
+    def test_bounded_watch_is_accounted(self):
+        src = probe_src()
+        for marker in ("watch_dropped++", "watch_unmatched += wdepth",
+                       r'\"watch_dropped\"', r'\"watch_unmatched\"',
+                       "apicall_coverage_scope", "watched-slot"):
+            self.assertIn(marker, src)
+
+    def test_filter_never_hides_aggregates(self):
+        body = run_once_body(probe_src())
+        # Aggregate accounting precedes the record filter.
+        self.assertLess(body.index("api_total++;"), body.index("const bool wanted"))
+        self.assertIn("if (in_table_evt) { api_table_total++; api_slot_hist[evt_slot]++; }", body)
+        self.assertIn("if (!wanted) { api_filtered++; }", body)
+        self.assertIn("api_filtered", probe_src())
+
+    def test_return_uses_stacked_address_and_bounded_delta(self):
+        src = probe_src()
+        self.assertIn("wret[wdepth] = rb0 | (rb1 << 8);", src)
+        self.assertIn("rsp == wsp[wdepth - 1] && rpc >= want && rpc <= want + 3", src)
+        self.assertIn(r'\"ret_delta\"', src)
+
+    def test_return_records_registers_and_mpr(self):
+        src = probe_src()
+        for key in (r'\"a\":%u', r'\"x\":%u', r'\"y\":%u', r'\"p\":%u',
+                    r'\"sp\":%u', r'\"mpr\":['):
+            self.assertIn(key, src)
+
+
 if __name__ == "__main__":
     unittest.main()
