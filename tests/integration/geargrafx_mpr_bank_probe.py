@@ -1,7 +1,14 @@
 """Issue #670 Phase 1: measure MPR2-3 bank selection and readback on the pinned Geargrafx core.
 
-Synthetic ROM only (tests/integration/mpr_bank_probe.s). No commercial media, no reference BIOS, no JSR gate.
+Synthetic ROMs only (tests/integration/mpr_bank_probe.s and cdrom_ram_64k_probe.s).
+No commercial media, no reference BIOS, no JSR gate.
 Prints the decoded table for cold and warm runs and asserts the expectations; exit non-zero on mismatch.
+
+The 64 KiB probe writes and reads back every byte of banks $80-$87 with two
+address-derived patterns (A = lo ^ hi ^ bank, B = (lo + 2*hi + bank) mod 256).
+That gives full 64 KiB write/read coverage with an address-discriminating pattern
+pair; its alias and bank-independence checks are sampled, and it is NOT exhaustive
+memory-fault detection.
 """
 import argparse
 import json
@@ -19,6 +26,28 @@ from geargrafx_cdread import execute
 BANKS = list(range(0x80, 0x88))
 RES_BASE = 0x2800
 CD_RAM_WINDOW = 0x2000  # 8 KiB per CD RAM bank; 8 banks = 64 KiB
+
+
+def pattern_a(lo: int, hi: int, bank: int) -> int:
+    """Pattern A used by cdrom_ram_64k_probe.s: lo ^ hi ^ bank."""
+    return (lo ^ hi ^ bank) & 0xFF
+
+
+def pattern_b(lo: int, hi: int, bank: int) -> int:
+    """Pattern B used by cdrom_ram_64k_probe.s: (lo + 2*hi + bank) mod 256."""
+    return (lo + 2 * hi + bank) & 0xFF
+
+
+def pattern_pair_injective() -> bool:
+    """True iff (pattern_a, pattern_b) is unique over all 65536 (lo, hi) addresses.
+
+    The bank is constant here (a per-bank comparison), so this covers address aliasing.
+    """
+    seen = set()
+    for hi in range(256):
+        for lo in range(256):
+            seen.add((pattern_a(lo, hi, 0), pattern_b(lo, hi, 0)))
+    return len(seen) == 256 * 256
 
 
 def build_rom(out: Path, src_name: str = "mpr_bank_probe.s", cfg_name: str = "mpr_bank_probe.cfg",
@@ -142,9 +171,11 @@ def check_64k(d: dict) -> list:
     bi = d["bank_independence"]
     if len(set(bi)) != 8 or bi[4] != "AA":
         errs.append(f"{d['cycle']}: bank independence readout {bi} (want 8 distinct values with bank 84 = AA)")
-    # The pattern is derived from the logical CPU address (lo ^ hi ^ bank ^ INV), so the
-    # expected values below are measured consequences of that formula, not new contracts.
-    expected_boundary = {"5FFF_mpr2_80": "5F", "6000_mpr3_81": "60", "5FFF_mpr2_81": "DE", "6000_mpr3_80": "3F"}
+    # The patterns are derived from the logical CPU address, so the expected values
+    # below are measured consequences of the formulas, not new contracts.
+    expected_boundary = {"5FFF_mpr2_80": "5F", "6000_mpr3_81": "60",
+                         "5FFF_mpr2_81": f"{pattern_b(0xFF, 0x5F, 0x81):02X}",
+                         "6000_mpr3_80": f"{pattern_b(0x00, 0x40, 0x80):02X}"}
     for key, want in expected_boundary.items():
         if d["boundary"][key] != want:
             errs.append(f"{d['cycle']}: boundary {key} {d['boundary'][key]} != {want}")
@@ -160,13 +191,14 @@ def check_64k(d: dict) -> list:
         if d["alias"][key] != want:
             errs.append(f"{d['cycle']}: alias {key} {d['alias'][key]} != {want}")
     ooc = d["out_of_contract_88"]
-    # Observation only: bank $88 is outside the 64 KiB contract. Pin just what the
-    # existing probe already observed (writes are not retained, no bank-$80 alias),
+    # Observation only: bank $88 is outside the 64 KiB contract. Pin only the sampled
+    # offsets the probe recorded ($4000 write retained?, bank-$80 $4000 unchanged);
+    # $5000/$5FFF are decoded but not asserted, so this is not a full-bank claim and
     # never a new contract for the window's read values.
     if ooc["4000_after_write"] != ooc["4000_before"]:
         errs.append(f"{d['cycle']}: $88 $4000 write was retained ({ooc['4000_before']} -> {ooc['4000_after_write']})")
-    if ooc["bank80_4000_after"] != "3F":
-        errs.append(f"{d['cycle']}: $88 writes changed bank $80 $4000 ({ooc['bank80_4000_after']} != 3F)")
+    if ooc["bank80_4000_after"] != f"{pattern_b(0x00, 0x40, 0x80):02X}":
+        errs.append(f"{d['cycle']}: $88 writes changed bank $80 $4000 ({ooc['bank80_4000_after']} != pattern B value)")
     if d["first_mismatch"]["pattern"] != 0xFF:
         errs.append(f"{d['cycle']}: first mismatch recorded {d['first_mismatch']} despite full match counts")
     return errs
@@ -195,6 +227,8 @@ def main():
     labels64 = labels_from(lbl64, out)
     records64 = execute(probe, rom64, None, labels64, 20_000_000, None)
     decoded64 = [decode_64k(run) for run in records64["RUN"]]
+    if len(decoded64) != 2 or [d["cycle"] for d in decoded64] != ["cold", "warm"]:
+        raise ValueError(f"expected one cold and one warm 64 KiB run, got {[d['cycle'] for d in decoded64]}")
     errors64 = [e for d in decoded64 for e in check_64k(d)]
     result64 = {"scope": "synthetic exhaustive 64 KiB CD-ROM RAM probe; DEV only",
                 "rom_sha256": records64["rom_sha256"], "runs": decoded64,

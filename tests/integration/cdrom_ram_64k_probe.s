@@ -1,7 +1,17 @@
 ; Exhaustive 64 KiB CD-ROM RAM verification (banks $80-$87) on the pinned Geargrafx core.
 ; Original synthetic DEV probe: no commercial data, no reference BIOS, no ./rom input.
 ; Every byte of every bank is written and read back with two address-derived patterns
-; (A = lo ^ hi ^ bank, B = ~A), and per-bank match counts are dumped from work RAM $2800.
+; (A = lo ^ hi ^ bank, B = (lo + 2*hi + bank) mod 256), and per-bank match counts are
+; dumped from work RAM $2800.
+;
+; Guarantee: full 64 KiB write/read coverage with an address-discriminating pattern pair.
+; For any two distinct CPU addresses in the 64 KiB window with the same bank, (lo ^ hi)
+; and (lo + 2*hi) cannot both agree, so a mis-decoded address changes at least one pattern
+; (brute-force checked over all 65536 (lo, hi) pairs by the host-side test). Alias and
+; bank-independence checks elsewhere in this probe are sampled, not exhaustive. This is
+; NOT exhaustive memory-fault detection: it catches address aliasing and stuck/retained
+; bytes at the sampled patterns, not every possible fault model.
+;
 ; Also measures the $5FFF/$6000 boundary, MPR2/MPR3 physical mapping, bank independence,
 ; MPR switch state, and the out-of-contract bank $88 behavior (observation only).
 .setcpu "huc6280"
@@ -9,7 +19,7 @@
 RES     = $2800
 PTR     = $00           ; zero page is WRAM while MPR0 = $F8
 BANK    = $02
-INV     = $03
+MODE    = $03           ; 0 = pattern A (xor), 1 = pattern B (add)
 IDX     = $04
 BASE    = $05           ; match-table offset: 0 for pattern A, 8 for pattern B
 PAGE    = $06
@@ -82,18 +92,18 @@ clr:
     ora TMP
     sta RES+3           ; nonzero = an MPR switch disturbed the other MPR
 
-    ; ---- pattern A: write every byte of every bank, then read every byte back ----
+    ; ---- pattern A: lo ^ hi ^ bank over every byte of every bank ----
     lda #0
     sta BASE
-    sta INV
+    sta MODE
     jsr fill_all
     jsr verify_all
 
-    ; ---- pattern B: the inverted pattern over the same 64 KiB ----
+    ; ---- pattern B: (lo + 2*hi + bank) mod 256 over the same 64 KiB ----
     lda #8
     sta BASE
-    lda #$FF
-    sta INV
+    lda #1
+    sta MODE
     jsr fill_all
     jsr verify_all
 
@@ -219,7 +229,8 @@ cd_unexpected_interrupt:
 irq_stub:
     jmp cd_unexpected_interrupt
 
-; Fill the 8 KiB window at PTR in all eight CD RAM banks with lo ^ hi ^ bank ^ INV.
+; Fill the 8 KiB window at PTR in all eight CD RAM banks.
+; Pattern A writes lo ^ hi ^ bank; pattern B writes (lo + 2*hi + bank) mod 256.
 fill_all:
     lda #0
     sta IDX
@@ -244,17 +255,34 @@ fill_window:
     lda #0
     sta PAGE
 fw_page:
+    lda MODE
+    bne fw_add_page
     lda PTR+1
     eor BANK
-    eor INV
     sta TMP
     ldy #0
-fw_byte:
+fw_xor_byte:
     tya
     eor TMP
     sta (PTR),y
     iny
-    bne fw_byte
+    bne fw_xor_byte
+    jmp fw_next_page
+fw_add_page:
+    lda PTR+1
+    asl a               ; 2*hi mod 256 (hi is $40-$5F here)
+    clc
+    adc BANK
+    sta TMP
+    ldy #0
+fw_add_byte:
+    tya
+    clc
+    adc TMP
+    sta (PTR),y
+    iny
+    bne fw_add_byte
+fw_next_page:
     inc PTR+1
     inc PAGE
     lda PAGE
@@ -291,20 +319,50 @@ verify_window:
     lda #0
     sta PAGE
 vw_page:
+    lda MODE
+    bne vw_add_page
     lda PTR+1
     eor BANK
-    eor INV
     sta TMP
     ldy #0
-vw_byte:
+vw_xor_byte:
     tya
     eor TMP
     sta TMP2
+    jsr check_byte
+    iny
+    bne vw_xor_byte
+    jmp vw_next_page
+vw_add_page:
+    lda PTR+1
+    asl a
+    clc
+    adc BANK
+    sta TMP
+    ldy #0
+vw_add_byte:
+    tya
+    clc
+    adc TMP
+    sta TMP2
+    jsr check_byte
+    iny
+    bne vw_add_byte
+vw_next_page:
+    inc PTR+1
+    inc PAGE
+    lda PAGE
+    cmp #32
+    bne vw_page
+    rts
+
+; Compare the byte at (PTR),y with TMP2; X = per-bank match-table index.
+check_byte:
     lda (PTR),y
     cmp TMP2
-    beq vw_ok
+    beq cb_match
     lda FIRST
-    bne vw_next
+    bne cb_done
     lda #1
     sta FIRST
     lda BASE
@@ -322,19 +380,12 @@ vw_byte:
     sta RES+46
     lda (PTR),y
     sta RES+47
-    jmp vw_next
-vw_ok:
+    rts
+cb_match:
     inc MATCHLO,x
-    bne vw_next
+    bne cb_done
     inc MATCHHI,x
-vw_next:
-    iny
-    bne vw_byte
-    inc PTR+1
-    inc PAGE
-    lda PAGE
-    cmp #32
-    bne vw_page
+cb_done:
     rts
 
 .segment "VECT"
