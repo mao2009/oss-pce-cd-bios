@@ -1,8 +1,8 @@
-# Geargrafx blackbox observation findings (R23-R32, confirmed subset)
+# Geargrafx blackbox observation findings (R23-R37, confirmed subset)
 
 > **Status**: Living evidence summary for confirmed/limited blackbox observations.
 > Blackbox testing continues (Issue #1068 remains open). This document records only
-> findings that are supported by cited R23-R32 evidence; it does not claim complete
+> findings that are supported by cited R23-R37 evidence; it does not claim complete
 > BIOS compatibility, genuine ABI verification, or physical hardware behavior.
 > Geargrafx observations are emulator evidence only.
 
@@ -17,7 +17,7 @@
   bytes, commercial field values, absolute private paths, or raw dumps are recorded.
 - Safety gates unchanged: reference JSR ALLOWED 0/81, genuine ABI VERIFIED 0/81,
   `release_eligible=false`. No PC-force/JSR-force/gate bypass.
-- Measurement heads are recorded per run batch (R23-R32 reports on Issue #1068).
+- Measurement heads are recorded per run batch (R23-R37 reports on Issue #1068).
   R32 DEV verification used latest-main detached worktree at `3c561773...`; pure-BIOS
   observations used the recorded R32 measurement head.
 
@@ -54,15 +54,15 @@ function-name details below as source-inspection notes tied to pinned rev
 
 - PREGAP is logical placement (not file bytes) for CUEBIN; INDEX00 consumes file
   bytes. `track.start_lba = index1_lba + total_pregap_length + start_sector`
-  (`CdRomMedia::InitCUETracks`, source inspection).
-- `MsfToLba` is frame conversion without the 150-frame subtraction in the
-  `Media::MsfToLba` implementation used by CUE parsing (source inspection);
-  track/PREGAP values are the parsed MSF frame positions as represented by that
-  implementation.
+  (`CdRomCueBinImage::ParseCueFile`, source inspection).
+- `MsfToLba` is frame conversion without the 150-frame subtraction in the free
+  inline `MsfToLba` implementation (`src/cdrom_common.h`) used by CUE parsing
+  (source inspection); track/PREGAP values are the parsed MSF frame positions as
+  represented by that implementation.
 - MODE1/2352 read returns 2048 user-data bytes after the 16-byte sync/header;
   MODE1/2048 reads 2048 bytes directly. CUEBIN read path does not validate EDC/ECC,
-  sector header bytes, or mode byte during data read (`CdRomMedia::ReadSector`,
-  source inspection).
+  sector header bytes, or mode byte during data read
+  (`CdRomCueBinImage::ReadSector`, source inspection).
 - TOC and subcode Q are synthesized for CUEBIN; lead-out is derived from file size
   (no minimum-leadout enforcement) (source inspection).
 
@@ -141,12 +141,13 @@ System Card genuine ABI verification and not physical hardware proof.
 | EX_SETWRT $3A | project-own DEV | Real-core 9 valid/rejected MAWR cases; 7 mutants rejected (R32 C recovery) | Contract-scope only. |
 | EX_MEMOPEN $4A | project-own DEV | Host build/wiring tests + integration 56 tests (preservation/wiring/mutant-oracle) (R32 C recovery) | Includes preservation/wiring/oracle checks; not full genuine ABI behavior proof. |
 | EX_SCRMOD $25 | project-own DEV | Host scaffold/build tests + integration 61 tests (B1 preservation scaffold + VDC/work-RAM/SP/chain) (R32 C recovery) | Includes scaffold/preservation checks; not full genuine ABI behavior proof. |
-| EX_DOTMOD $24 / EX_SATCLR $36 / EX_SPRDMA $35 | project-own DEV | Host build/wiring/contract tests executed in R32 C recovery batch (part of 83 host tests) | **Host-only in R32**; real-core integration exists but was not run in R32 recovery. |
+| EX_SETRCR $38 / EX_SETDMA $3B | project-own DEV | Real-core functional contract 16 cases (R36, PR #1113 merged): normal/boundary/reject, A/X/Y/SP/MPR preservation, VDC target writes + AR side effect observed per call boundary, repeated calls | RCR upper bits not observable (core stores 10 bits); mid-call state unobservable; no ABI claim. |
+| EX_DOTMOD $24 / EX_SATCLR $36 / EX_SPRDMA $35 | project-own DEV | Host build/wiring/contract tests executed in R32 C recovery batch (part of 83 host tests); D=1/V=1 entry preservation + load-bearing mutant for $35 merged via #1117 (`fd7c2e7d`); same for $24/$36 in PR #1121 (merged) | **Host-only in R32**; real-core integration exists but was not run in R32 recovery. No CLV mutant exists for $35/$24/$36 in merged evidence; V=1 is asserted but not mutation-proven. |
 | EX_DMAMOD $34 (multibank) | project-own DEV | test_multibank_ex_dmamod_carry 3 PASS (R32 E, real-core, latest main) | Multibank experimental profile on latest main. |
-| MA_MUL8U $3F (multibank) | project-own DEV | geargrafx_multibank_3f basic 10 cases PASS (R32 E, real-core) | `--all` witness mode BLOCKED by witness-instrumentation/MPR-allow-validator mismatch (observation). |
+| MA_MUL8U $3F (multibank) | project-own DEV | geargrafx_multibank_3f basic 10 cases PASS (R32 E, real-core) | `--all` witness mode mismatch was repaired in R35-R36 without relaxing the MPR validator (PR #1115 merged); basic/RED/fault/witness paths pass. |
 | CD media-state observation path | project-own DEV observation path (not BIOS API) | geargrafx_cd_media_state PASS (5 records) (R32 B) | No CD_STAT $E01B call; synthetic disc only. |
 | CD stat-observation path | project-own DEV observation path (not BIOS API) | geargrafx_cd_stat_observation PASS (12 records) (R32 B) | No CD_STAT $E01B call; synthetic disc only. |
-| CDLOAD_EXEC payload path | project-own DEV payload path | geargrafx_cdload_exec PASS (14 scenarios, cold+warm) (R32 D) | RAM copy/execute/return/result-block checks; not genuine BIOS boot. |
+| CDLOAD_EXEC payload path | project-own DEV payload path | geargrafx_cdload_exec PASS (14 scenarios, cold+warm) (R32 D); R36 adds strict argument parsing + 4 boundary/error conditions, 18 scenarios total (PR #1116 merged) | RAM copy/execute/return/result-block checks; not genuine BIOS boot. |
 
 ## 5. Open items / non-claims
 
@@ -157,11 +158,73 @@ System Card genuine ABI verification and not physical hardware proof.
   BLOCKED_CONTRACT/INCONCLUSIVE where applicable).
 - R23 raw per-case traces and some R25/R26 narrative summaries: UNREVIEWED where
   unavailable.
-- Multibank `--all` witness mode mismatch (R32 E): observation/follow-up, not a
-  release claim.
+- Multibank `--all` witness mode mismatch (R32 E): repaired in R35-R36 (PR #1115
+  merged) without relaxing `_BODY_MPR_ALLOW`; not a release claim.
+
+## 6. R35-R36 verification additions
+
+R35 work started at main `1bfaa9f1`; R36 continues from `fd7c2e7d` (main after #1117).
+This is not a merged-status tracker: each item states its status explicitly.
+
+All items are emulator (pinned Geargrafx `b49ae82a`) or host evidence on
+synthetic/project-own inputs. None is genuine System Card ABI verification, physical
+hardware proof, or commercial-game compatibility. "Independently reproduced" means
+a separate agent re-ran it in a fresh worktree and matched the reported counts.
+
+### Merged
+- **G5 EX_SPRDMA $35 D=1/V=1 preservation** (PR #1117, merged as `fd7c2e7d`): two
+  real-core calls with P=`$4E`/`$4F`, exact A/X/Y/MPR/SP canary and cold/warm checks;
+  balanced `B1+CLD+RTS` mutant goes RED only on the D=1 class.
+
+### PRs recorded in R36 (all merged by R38)
+- **EX_SETRCR $38 / EX_SETDMA $3B** (PR #1113): real-core functional contract with
+  per-call VDC target-register and AR observation via call-prefix runs (16 cases,
+  22 prefix runs, 6 forged-intermediate mutants rejected); host 24+24 OK;
+  regressions `ex_setwrt` 9 and `bcd` 21 PASS. Guarantee is limited to call
+  boundaries (mid-call state is unobservable); T=1 is not exercised.
+  `real_core_evidence` remains empty; only a gate is recorded.
+- **CD-ROM RAM 64 KiB** (PR #1114): original synthetic probe covers every byte of
+  banks `$80-$87` (8 x 8 KiB) with the address-discriminating pair
+  `A = lo ^ hi ^ bank`, `B = (lo + 2*hi + bank) mod 256` (injective over all 65536
+  16-bit addresses). Result: 65536/65536 per pattern, cold+warm, per-bank 8192,
+  MPR3 page 256/256. Same-bank address discrimination is exhaustive; alias and
+  bank-independence checks are sampled; this is NOT exhaustive memory-fault
+  detection. `$88` is observation-only (sampled offsets, writes not retained).
+  No CD-DMA write coverage.
+- **Multibank witness** (PR #1115): the witness marker is bound to the linked
+  `witness_bank1_marker` symbol (not the first `A9 5A` occurrence), and the witness
+  observes **both** linked bytes (opcode `A9` + operand `5A`) through MPR6. The
+  observed pair must match only bank1 across every supplied bank image at the
+  linked offset, so a supplied bank holding `00 5A` is rejected; the executed ROM
+  is cross-checked against the linked bank images. Fail-closed negatives cover
+  missing/ambiguous/wrong-bank/duplicate/mismatch/short inputs. `--all`:
+  `GREEN: 10 cases, witness=2 red=2 faults=4`; `_BODY_MPR_ALLOW` unchanged. Claim is
+  limited to the supplied linked bank images, not general bank identity.
+- **CD load-exec boundaries** (PR #1116): strict `eject-after-data=N` parser
+  (7 invalid forms rejected with exit 2), one-sector disc boundary PASS, READ(6)
+  count=2 expected `INVALID_REQUEST`, partial read after 512 DATA_IN bytes expected
+  `DATA_TIMEOUT` with buffer prefix = sector and tail = sentinel, mutated staging
+  byte rejected. 18/18 scenarios, `cdread` 29/29, host 19/19.
+- **G5 EX_DOTMOD $24 / EX_SATCLR $36 D=1/V=1 preservation** (PR #1121): two
+  real-core calls with P=`$4E`/`$4F`, exact A/X/Y/P/MPR/SP and cold/warm checks;
+  balanced `+CLD` mutant RED only on the D=1 entry and GREEN on the D=0 vector.
+  V=1 is asserted but not mutation-proven (no CLV mutant).
+
+### Blocked
+- **Pure-BIOS observation**: BLOCKED_PERMISSION in R35 and R36 (documented input
+  presence, but no explicit Owner permission for the run); 0 runs, no private input
+  accessed.
+
+### Source-reference corrections (section 1.2)
+
+The pinned-source cross-check found that the function names in section 1.2 did not
+exist. Corrected to `CdRomCueBinImage::ParseCueFile` (track layout),
+free inline `MsfToLba` (`src/cdrom_common.h`), and
+`CdRomCueBinImage::ReadSector` (MODE1/2352 header skip and absence of EDC/ECC
+validation). The substantive claims were unchanged.
 
 ## Evidence index (Issue/PR comments)
 
-Primary evidence is recorded as sanitized comments on Issue #1068 (R23-R32 reports
+Primary evidence is recorded as sanitized comments on Issue #1068 (R23-R37 reports
 and independent reviews). This document is a scoped summary; unresolved claims must
 be traced back to the cited report/review before reuse.
