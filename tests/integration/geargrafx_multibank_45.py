@@ -160,16 +160,44 @@ class Mismatch(ValueError):
     pass
 
 
+class RestoreLeak(ValueError):
+    """MPR6 was not restored to the caller value (documented restore-leak fault)."""
+
+
+class NoHalt(ValueError):
+    """Guest did not reach its halt (documented return-path fault)."""
+
+
+def classify_fault(checker, rows, halt):
+    """Classify a checker rejection by documented cause; never treat it as generic.
+
+    Returns (kind, detail). Kinds: mpr6-restore-leak, return-path-no-halt,
+    value-mismatch (unrelated register/result), invalid-observation
+    (malformed/missing record), or no-rejection.
+    """
+    try:
+        checker(rows, halt)
+    except RestoreLeak as e:
+        return "mpr6-restore-leak", str(e)
+    except NoHalt as e:
+        return "return-path-no-halt", str(e)
+    except Mismatch as e:
+        return "value-mismatch", str(e)
+    except ValueError as e:
+        return "invalid-observation", str(e)
+    return "no-rejection", None
+
+
 def check(label, rows, halt, angle, y=Y_PRESET, sp=0xFF, x_sentinel=0x5A,
           mpr6=0xF8):
     cold = next(r for r in rows if r["phase"] == "cold")
     if cold["pc"] != halt:
-        raise ValueError(f"{label}: no halt (pc ${cold['pc']:04X} want ${halt:04X})")
+        raise NoHalt(f"{label}: no halt (pc ${cold['pc']:04X} want ${halt:04X})")
     if cold["sp"] != sp:
         raise ValueError(f"{label}: SP ${cold['sp']:02X} want ${sp:02X}")
     mpr = cold["mpr"]
     if mpr[6] != mpr6:
-        raise ValueError(f"{label}: MPR6 ${mpr[6]:02X} want ${mpr6:02X} (restore leak)")
+        raise RestoreLeak(f"{label}: MPR6 ${mpr[6]:02X} want ${mpr6:02X} (restore leak)")
     for i, want in MPR_SENTINELS.items():
         if mpr[i] != want:
             raise ValueError(f"{label}: MPR{i} ${mpr[i]:02X} want ${want:02X}")
@@ -192,7 +220,7 @@ def check(label, rows, halt, angle, y=Y_PRESET, sp=0xFF, x_sentinel=0x5A,
         raise ValueError(f"{label}: expected 1 warm row, got {len(warm_rows)} phases={[r.get('phase') for r in rows]}")
     warm = warm_rows[0]
     if warm.get("pc") != halt:
-        raise ValueError(f"{label}: warm not at halt (pc ${warm.get('pc', -1):04X} want ${halt:04X})")
+        raise NoHalt(f"{label}: warm not at halt (pc ${warm.get('pc', -1):04X} want ${halt:04X})")
     if warm.get("sp") != sp:
         raise ValueError(f"{label}: warm SP ${warm.get('sp', -1):02X} want ${sp:02X}")
     wmpr = warm.get("mpr")
@@ -202,7 +230,7 @@ def check(label, rows, halt, angle, y=Y_PRESET, sp=0xFF, x_sentinel=0x5A,
     if wmpr[1] != 0xF8 or wmpr[7] != 0:
         raise ValueError(f"{label}: warm MPR1/7 changed {wmpr}")
     if wmpr[6] != mpr6:
-        raise ValueError(f"{label}: warm MPR6 ${wmpr[6]:02X} want ${mpr6:02X} (restore leak)")
+        raise RestoreLeak(f"{label}: warm MPR6 ${wmpr[6]:02X} want ${mpr6:02X} (restore leak)")
     ws = bytes.fromhex(warm["work_ram_0200_hex"])
     warm_observed = {"a": ws[0], "x": ws[1], "p": ws[2] & 0xCF, "y": ws[3],
                      "sp": ws[5], "s20fe": ws[7],
@@ -212,15 +240,25 @@ def check(label, rows, halt, angle, y=Y_PRESET, sp=0xFF, x_sentinel=0x5A,
     return observed
 
 
-def _run(probe, base, folder, cue, reset, label, code):
-    """Patch `code` over the trusted image at reset and execute it once."""
+def _patched_variant(base, reset, code):
+    """Return `base` with `code` patched over the trusted image at reset."""
     guest_bounds(reset, len(code))
     variant = bytearray(base)
     variant[reset - 0xE000:reset - 0xE000 + len(code)] = code
+    return bytes(variant)
+
+
+def _run(probe, base, folder, cue, reset, label, code):
+    """Patch `code` over the trusted image at reset and execute it once.
+
+    Returns (rows, sha256 of the EXECUTED image), so callers can bind evidence
+    to the variant actually run rather than to the pre-guest base image.
+    """
+    variant = _patched_variant(base, reset, code)
     rom = folder / f"{label}.pce"
     rom.write_bytes(variant)
     rows = dev.run_probe(probe, rom.resolve(), cue)
-    return rows, hashlib.sha256(bytes(variant)).hexdigest()
+    return rows, hashlib.sha256(variant).hexdigest()
 
 
 def run_case(probe, base, folder, cue, reset, label, angle, y=Y_PRESET, sp=0xFF,
@@ -694,22 +732,39 @@ def main():
             # RED/fault: the MPR6 restore leak must be detected for a mapped
             # caller MPR6 and for the caller-in-window return.
             leak = mpr_restore_leak(trusted)
+            leak_sha = hashlib.sha256(leak).hexdigest()
             fault_bindings = [
+                # Mapped caller MPR6: the documented failure is the MPR6
+                # restore mismatch (MPR6 keeps the body bank $03).
                 ("R45-RESTORE-MPR01", guest(reset, ENTRY, 0x40, mpr6=0x01),
-                 lambda rows, halt: check("R45-RESTORE-MPR01", rows, halt, 0x40, mpr6=0x01)),
+                 lambda rows, halt: check("R45-RESTORE-MPR01", rows, halt, 0x40, mpr6=0x01),
+                 "mpr6-restore-leak"),
+                # Caller in the MPR6=0 window: the leaked MPR6 sends the RTS
+                # into bank3 at the same logical address, so the suffix never
+                # reaches the halt (return path 2).
                 ("R45-RESTORE-CALLERBANK", guest_callerbank(reset, ENTRY, 0x40),
-                 lambda rows, halt: check("R45-RESTORE-CALLERBANK", rows, halt, 0x40, mpr6=0x00)),
+                 lambda rows, halt: check("R45-RESTORE-CALLERBANK", rows, halt, 0x40, mpr6=0x00),
+                 "return-path-no-halt"),
             ]
-            for name, (code, halt), checker in fault_bindings:
-                rows, _ = _run(probe, leak, folder, cue, reset, name, code)
-                try:
-                    checker(rows, halt)
-                    raise AssertionError(f"{name}: NOT detected")
-                except (Mismatch, ValueError) as e:
-                    evidence["faults"].append({
-                        "name": name, "note": "MPR6 restore leak (TAM #$40->#$00)",
-                        "detected": str(e),
-                        "variant_sha256": hashlib.sha256(leak).hexdigest()})
+            for name, (code, halt), checker, expected_kind in fault_bindings:
+                rows, vsha = _run(probe, leak, folder, cue, reset, name, code)
+                # Evidence identity: the recorded SHA must name the executed
+                # (guest-patched) image, not the mutant base it was built from.
+                want_vsha = hashlib.sha256(_patched_variant(leak, reset, code)).hexdigest()
+                if vsha != want_vsha or vsha == leak_sha:
+                    raise AssertionError(
+                        f"{name}: variant identity mismatch executed={vsha} "
+                        f"want={want_vsha} mutant_base={leak_sha}")
+                kind, detail = classify_fault(checker, rows, halt)
+                if kind != expected_kind:
+                    raise AssertionError(
+                        f"{name}: expected {expected_kind} fault, got {kind}: {detail}")
+                evidence["faults"].append({
+                    "name": name, "note": "MPR6 restore leak (TAM #$40->#$00)",
+                    "expected_rejection": expected_kind,
+                    "rejection_kind": kind, "detected": detail,
+                    "mutant_base_sha256": leak_sha,
+                    "variant_sha256": vsha})
 
             # continuous: two $45 calls
             code, halt = guest_continuous(reset, ENTRY, 0x10, 0xC0)

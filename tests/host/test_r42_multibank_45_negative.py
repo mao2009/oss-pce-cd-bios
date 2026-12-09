@@ -10,6 +10,7 @@ from geargrafx_multibank_45 import (  # noqa: E402
     check,
     check_continuous,
     check_interleaved_3f_45_3f,
+    classify_fault,
     expected_sin,
 )
 
@@ -163,6 +164,41 @@ class R42Multibank45Negative(unittest.TestCase):
         rows[0]["work_ram_0200_hex"] = b.hex(); rows[1]["work_ram_0200_hex"] = b.hex()
         with self.assertRaises(Mismatch):
             self._check_interleaved(rows)
+
+    def _single_checker(self, rows, halt):
+        return classify_fault(lambda r, h: check("neg", r, h, 0x40), rows, halt)
+
+    def test_mpr6_leak_classified_as_expected_fault(self):
+        rows = good_single_rows()
+        rows[0]["mpr"][6] = 0x03
+        rows[1]["mpr"][6] = 0x03
+        kind, detail = self._single_checker(rows, HALT)
+        self.assertEqual(kind, "mpr6-restore-leak", detail)
+
+    def test_no_halt_classified_as_return_path_fault(self):
+        rows = good_single_rows()
+        rows[0]["pc"] = HALT + 1
+        rows[1]["pc"] = HALT + 1
+        kind, detail = self._single_checker(rows, HALT)
+        self.assertEqual(kind, "return-path-no-halt", detail)
+
+    def test_unrelated_register_mismatch_not_expected_fault(self):
+        # A wrong Y (not an MPR6 leak) must not be accepted as the restore fault.
+        rows = good_single_rows()
+        b = bytearray(bytes.fromhex(rows[0]["work_ram_0200_hex"]))
+        b[3] ^= 1
+        rows[0]["work_ram_0200_hex"] = b.hex(); rows[1]["work_ram_0200_hex"] = b.hex()
+        kind, _ = self._single_checker(rows, HALT)
+        self.assertEqual(kind, "value-mismatch")
+        self.assertNotEqual(kind, "mpr6-restore-leak")
+
+    def test_malformed_observation_not_expected_fault(self):
+        # A missing warm row is a malformed record, not an MPR6 restore leak.
+        rows = good_single_rows()
+        rows[1]["phase"] = "cold2"
+        kind, _ = self._single_checker(rows, HALT)
+        self.assertEqual(kind, "invalid-observation")
+        self.assertNotEqual(kind, "mpr6-restore-leak")
 
     def test_under_python_O_contract_rejection(self):
         # Contract violation must still be rejected under -O with the expected type.
