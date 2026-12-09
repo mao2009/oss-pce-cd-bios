@@ -152,7 +152,7 @@ class LedgerTests(unittest.TestCase):
 
     def test_no_bios_execution_or_rom_wiring_is_claimed(self):
         self.assertIn('ROM 配線なし', self.text)
-        self.assertIn('危険な純正 JSR は 0 回', self.text)
+        self.assertIn('危険な純正 JSR の許可数は 0', self.text)
 
 
 class RegressionTests(unittest.TestCase):
@@ -267,6 +267,8 @@ class ClassificationCrossCheckTests(unittest.TestCase):
                 status = self.rows[entry['id']]['status']
                 if entry['classification'] == 'CONFIRMED':
                     self.assertEqual(status, 'SOURCE_FACT')
+                    # caller / repo の事実だけを CONFIRMED にできる（callee の主張は不可）。
+                    self.assertIn(self.rows[entry['id']]['scope'], {'caller', 'repo'})
                 else:
                     self.assertNotEqual(status, 'SOURCE_FACT')
 

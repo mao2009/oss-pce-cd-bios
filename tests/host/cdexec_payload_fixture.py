@@ -18,6 +18,8 @@ BIOS でも CD_EXEC 実装でもなく、System Card や商用データに由来
 本書は CD_EXEC の契約を CONFIRMED / UNCONFIRMED / DEV-ONLY に分類する（CONTRACT_CLASSIFICATION）。
 分類は既存の台帳（docs/cd-exec-contract-ledger.md）の確度を昇格させない。callee の項目は CONFIRMED にしない。
 非実行参照ケース（REFERENCE_CASE）は全項目 UNKNOWN(None) を保持し、判定は常に BLOCKED。
+参照契約のフィールドは caller 側の入力候補と callee の主張を同じキーで持つが、None はどちらも未確定を意味し、
+callee の主張を caller の事実として扱わない。
 """
 import hashlib
 
@@ -143,13 +145,16 @@ CONTRACT_CLASSIFICATION = (
      "item": "負例 reason の集合（REASON_KINDS）",
      "source": "tests/host/cdexec_payload_fixture.py (REASON_KINDS)"},
     {"id": "DEV-REFERENCE", "aspect": "input", "classification": "DEV-ONLY",
-     "item": "非実行参照ケースは全項目 None、純正 JSR は 0 回",
+     "item": "非実行参照ケースは全項目 None、純正 JSR の許可数は 0（実行回数の測定値ではない）",
      "source": "tests/host/cdexec_payload_fixture.py (REFERENCE_CASE)"},
 )
 
 # 安全な非実行参照ケース（純正参照入力を模すが、命令・アドレスは持たない）。未確定値は None（UNKNOWN）。
-# 純正 slot 05 の JSR 実行は 0 回。危険な純正 JSR は #173 の実行時遮断が証明されるまで許可しない。
+# 非実行参照ケースは JSR を実行しない（実行回数 0）。REFERENCE_JSR_ALLOWED は許可数（方針の上限）であり、
+# 実行回数の測定値ではない。危険な純正 JSR は #173 の実行時遮断が証明されるまで許可しない。
 REFERENCE_JSR_ALLOWED = 0
+# caller 側の入力候補（entry, mpr, stack, irq, args）と callee の主張（return, side_effects, pc）。
+# 値 None は未確定を意味し、callee の主張を caller の事実として扱わない。
 REFERENCE_CONTRACT_FIELDS = ("entry", "mpr", "stack", "irq", "args", "return", "side_effects", "pc")
 REFERENCE_CASE = {name: None for name in REFERENCE_CONTRACT_FIELDS}
 
@@ -230,7 +235,8 @@ def _blocked_reasons(unknown, authorized, monitored):
 def decide_reference_jsr(entry=None, mpr=None, stack=None, authorized=False, monitored=False):
     """純正参照入力の JSR 判定。実行は一切せず、常に BLOCKED を返す（許可数は REFERENCE_JSR_ALLOWED = 0）。
 
-    未確定の entry/MPR/stack、未承認、監視不足、および #173 の遮断未証明を理由として列挙する。
+    許可数は方針の上限で、実行回数の測定値ではない。この関数は許可数を消費するゲートではなく、
+    未確定の entry/MPR/stack、未承認、監視不足、および #173 の遮断未証明を理由に列挙する fail-closed の判定である。
     方針スタブであり、許可領域外（RAM・I/O・MPR）の検査は行わない（ゲートではない）。
     """
     unknown = [name for name, value in (("entry", entry), ("mpr", mpr), ("stack", stack)) if value is None]

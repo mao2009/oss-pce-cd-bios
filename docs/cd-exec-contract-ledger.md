@@ -10,7 +10,7 @@
   `exec_overlay` へ入り、`cd_read` を直接呼んでから `jmp $4000` する（A2）。CD_EXEC の呼出側の期待はソースに存在しない。
 - よって CD_EXEC の引数・戻り値・MPR/SP/IRQ/PC 変化は **UNKNOWN**。候補は §6 に列挙するが昇格しない。
 - 成功時非復帰は **HYPOTHESIS**（SDK の説明と `jmp` からの推測のみ）。失敗時の戻りは CD_EXEC について出典がなく **UNKNOWN**（B2）。SDK の `cd_execoverlay` の二つの実装（HuC と HuCC）は失敗時の戻りで食い違うが、どちらも別関数であり CD_EXEC の証拠ではない。
-- 呼出先の実行による確認は **BLOCKED**（E1）。危険な純正 JSR は 0 回のまま。
+- 呼出先の実行による確認は **BLOCKED**（E1）。危険な純正 JSR の許可数は 0（`REFERENCE_JSR_ALLOWED`。実行回数の測定値ではない）。
 
 ## 2. 規則
 
@@ -23,7 +23,8 @@
 
 `OBSERVED` / `VERIFIED` / `PASS` は本台帳では使わない。実行証拠がないためである。
 区分は `caller`（呼出側）、`callee`（CD_EXEC 本体）、`repo`（本リポジトリの状態）の三つ。
-`callee` の行は `SOURCE_FACT` にしない（判定は `tests/host/test_cdexec_contract_ledger.py` が行う）。
+`SOURCE_FACT` は `caller` / `repo` の行だけに付け、`callee` の行は `HYPOTHESIS` / `UNKNOWN` / `BLOCKED` のままにする
+（`caller` の事実を `callee` の契約として読まない。判定は `tests/host/test_cdexec_contract_ledger.py` が行う）。
 
 ## 3. 出典
 
@@ -89,7 +90,7 @@ CD_EXEC が受け取り得る入力の候補は、固定版の SDK が `cd_read`
 
 分類（CONFIRMED / UNCONFIRMED / DEV-ONLY）と各項目の出典は、本表の確度を変更せずに
 `tests/host/cdexec_payload_fixture.py` の `CONTRACT_CLASSIFICATION` へ記録する。
-CONFIRMED は本表の `SOURCE_FACT` の行だけに対応し、callee の行は CONFIRMED にしない
+CONFIRMED は本表の `caller` / `repo` の `SOURCE_FACT` の行だけに対応し、callee の行は CONFIRMED にしない
 （`tests/host/test_cdexec_contract_ledger.py` が検査する）。
 
 ## 7. 検証

@@ -130,17 +130,23 @@ class PayloadFixtureNegativeTests(unittest.TestCase):
 
 # 既知扱いの入力には、合成 fixture の設計値（EXPECTED_ENTRY など）を使わず、純正由来ではない別の合成値を使う。
 SYNTHETIC_KNOWN_VALUE = 0x1234
+# 参照契約のキー集合は fixture モジュールとは独立にここでリテラル固定する。
+# fixture 側の定数と参照ケースから同じキーを削除しても、このピンが無ければテストは通ってしまう。
+PINNED_REFERENCE_FIELDS = ("entry", "mpr", "stack", "irq", "args", "return", "side_effects", "pc")
 
 
 class ReferenceCaseTests(unittest.TestCase):
-    """安全な非実行参照ケース: 未確定値は UNKNOWN(None)、純正 JSR は 0 回、判定は常に BLOCKED。"""
+    """安全な非実行参照ケース: 未確定値は UNKNOWN(None)、純正 JSR は実行しない（許可数 0）、判定は常に BLOCKED。"""
 
     def test_unknown_reference_fields_are_null_not_guessed(self):
-        # 観点: 参照値の None 保持（未確定を 0 や既定値で埋めない）
-        self.assertEqual(tuple(fx.REFERENCE_CASE), fx.REFERENCE_CONTRACT_FIELDS)
+        # 観点: 参照値の None 保持（未確定を 0 や既定値で埋めない）と、キー集合の独立ピン
+        self.assertEqual(fx.REFERENCE_CONTRACT_FIELDS, PINNED_REFERENCE_FIELDS)
+        self.assertEqual(tuple(fx.REFERENCE_CASE), PINNED_REFERENCE_FIELDS)
         self.assertTrue(all(value is None for value in fx.REFERENCE_CASE.values()))
 
-    def test_reference_jsr_allowance_is_zero(self):
+    def test_reference_jsr_allowance_is_zero_policy_not_execution_count(self):
+        # REFERENCE_JSR_ALLOWED は許可数（方針の上限）。非実行参照ケースは JSR を実行しないため、
+        # 実行回数（0）の測定値と混同しない。
         self.assertEqual(fx.REFERENCE_JSR_ALLOWED, 0)
 
     def test_every_authorization_combination_stays_blocked(self):
@@ -177,7 +183,7 @@ class ReferenceCaseTests(unittest.TestCase):
             for monitored in (False, True):
                 with self.subTest(authorized=authorized, monitored=monitored):
                     verdict, reasons = fx.decide_reference_contract(authorized=authorized, monitored=monitored)
-                    expected = [f"UNKNOWN_{name.upper()}" for name in fx.REFERENCE_CONTRACT_FIELDS]
+                    expected = [f"UNKNOWN_{name.upper()}" for name in PINNED_REFERENCE_FIELDS]
                     expected += [] if authorized else ["NOT_AUTHORIZED"]
                     expected += [] if monitored else ["NOT_MONITORED"]
                     expected += ["GUARD_173_UNPROVEN"]
@@ -186,14 +192,21 @@ class ReferenceCaseTests(unittest.TestCase):
 
     def test_known_synthetic_values_still_stay_blocked(self):
         # 全項目に既知の合成値を入れても、#173 の遮断未証明があるので許可されない。
-        case = {name: SYNTHETIC_KNOWN_VALUE for name in fx.REFERENCE_CONTRACT_FIELDS}
+        case = {name: SYNTHETIC_KNOWN_VALUE for name in PINNED_REFERENCE_FIELDS}
         verdict, reasons = fx.decide_reference_contract(case, authorized=True, monitored=True)
         self.assertEqual(verdict, "BLOCKED")
         self.assertEqual(reasons, ["GUARD_173_UNPROVEN"])
 
+    def test_missing_reference_keys_fail_closed(self):
+        # キーが欠けた参照ケースは、欠けた分を UNKNOWN として列挙し、常に BLOCKED。
+        verdict, reasons = fx.decide_reference_contract({}, authorized=True, monitored=True)
+        self.assertEqual(verdict, "BLOCKED")
+        self.assertEqual(reasons, [f"UNKNOWN_{name.upper()}" for name in PINNED_REFERENCE_FIELDS]
+                         + ["GUARD_173_UNPROVEN"])
+
     def test_contract_reference_lists_each_unknown_field(self):
         _, reasons = fx.decide_reference_contract(authorized=True, monitored=True)
-        self.assertEqual(reasons, [f"UNKNOWN_{name.upper()}" for name in fx.REFERENCE_CONTRACT_FIELDS]
+        self.assertEqual(reasons, [f"UNKNOWN_{name.upper()}" for name in PINNED_REFERENCE_FIELDS]
                          + ["GUARD_173_UNPROVEN"])
 
 
