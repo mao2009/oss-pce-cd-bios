@@ -116,10 +116,13 @@ write history, cold+warm).
   balanced, cold/warm identical.
 - T03 preservation: C=1 (`$07`) and C=0 (`$06`) classes GREEN with exact
   A/X/Y/P/MPRs/SP; A!=P mixed vector GREEN with independent A-vs-P
-  checks; boundary values GREEN. Supplied return vectors enter with D=0/V=0
-  only; D=1/V=1 entry states are NOT dynamically verified (NOT_RUN) — D/V
-  preservation beyond the tested states rests on the assembly guarantee
-  (plain PHP/PLP round-trip on the pinned core), never on a passing vector.
+  checks; boundary values GREEN. D=1/V=1 entry states are GREEN in
+  `test_sprdma_preserves_decimal_and_overflow` (P=`$4E` V=1/D=1/C=0 then
+  P=`$4F` V=1/D=1/C=1, IRQs masked), and the vector is load-bearing: a
+  balanced `+CLD` cavity mutant REDs on the D=1 class
+  (`test_sprdma_mutant_force_cld_balanced_red`) while the C-only vectors
+  (D=0 at entry, `CLD` a no-op) cannot see it. T=1 entry stays excluded
+  (pinned-core T-consumption, see T11).
 - T05 RAM scope: canary intact + zp pre/post intact + full-buffer
   cold/warm equality on every GREEN run, PLUS per-instruction WRAM write
   history (observed value changes only): scaffold writes exactly the 6 transient
