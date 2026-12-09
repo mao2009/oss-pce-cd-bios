@@ -15,6 +15,15 @@ This is real-core evidence for this project's DEV contract only, NOT for the
 proprietary System Card EX_IRQOFF ABI, which remains UNKNOWN/UNVERIFIED.
 No ./rom or commercial media is used: synthetic zero-filled MODE1/2352 disc.
 
+Guarantee scope: the checks judge the FINAL state observed at the guest halt
+(end of the run), not a trace of write events; a write that stores the value
+already present, or one undone before the halt, is not observable here.
+Observation classification is explicit and fail-closed: a probe that omits a
+required field or phase is BLOCKED (exit 3), a malformed work-RAM observation
+is RAM_INVALID (FAIL), and a work-RAM dump that is not exactly 8 KiB is
+RAM_INCOMPLETE (FAIL) -- an incomplete or invalid observation is never PASS.
+Missing pinned tools are BLOCKED (exit 3).
+
 Run: python3 tests/integration/geargrafx_dev_ex_irqoff.py --rom build/debug/bios-dev/dev-only-not-compatible-syscard3.pce
 Missing pinned tools are BLOCKED (exit 3); a missing observable is never PASS.
 """
@@ -103,9 +112,11 @@ def run_probe(probe, rom, cue):
                             capture_output=True, text=True, timeout=120)
     rows = [json.loads(line[4:]) for line in result.stdout.splitlines() if line.startswith("OBS ")]
     caps = [json.loads(line[4:]) for line in result.stdout.splitlines() if line.startswith("CAP ")]
-    if len(caps) != 1 or caps[0].get("instruction_step") is not True or caps[0].get("cdrom_media") is not True:
+    if (len(caps) != 1 or not isinstance(caps[0], dict)
+            or caps[0].get("instruction_step") is not True or caps[0].get("cdrom_media") is not True):
         raise ProbeRejected("BLOCKED", "instruction debugger/System Card capability missing")
-    if [row.get("phase") for row in rows] != ["loaded", "cold", "nonreturning", "warm"]:
+    if (not all(isinstance(row, dict) for row in rows)
+            or [row.get("phase") for row in rows] != ["loaded", "cold", "nonreturning", "warm"]):
         raise ProbeRejected("BLOCKED", "missing real-core observations")
     return rows
 
@@ -138,18 +149,48 @@ def check_work_ram(label, ram):
                                 f"outside the transient stack/output store")
 
 
+COLD_KEYS = ("pc", "a", "x", "y", "p", "sp", "mpr", "work_ram_hex",
+             "vdc_ar", "vdc_r0", "vdc_cr", "vdc_dcr", "idr", "irr")
+LOADED_KEYS = ("mpr", "vdc_cr", "vdc_dcr", "idr", "irr")
+
+
+def phase_row(rows, phase, label):
+    """The named observation, or a classified BLOCKED (never an uncaught StopIteration/KeyError)."""
+    for row in rows:
+        if isinstance(row, dict) and row.get("phase") == phase:
+            return row
+    raise ProbeRejected("BLOCKED", f"{label}: probe did not report the {phase} observation")
+
+
+def require_keys(row, keys, phase, label):
+    missing = [key for key in keys if key not in row]
+    if missing:
+        raise ProbeRejected("BLOCKED",
+                            f"{label}: {phase} observation lacks {', '.join(missing)}")
+
+
+def work_ram_bytes(label, value):
+    """Decode the reported work-RAM hex; a malformed observation is RAM_INVALID (FAIL), never PASS."""
+    if not isinstance(value, str):
+        raise ProbeRejected("RAM_INVALID", f"{label}: work RAM observation is not a hex string")
+    try:
+        return bytes.fromhex(value)
+    except ValueError as error:
+        raise ProbeRejected("RAM_INVALID", f"{label}: work RAM observation is not valid hex: {error}") from error
+
+
 def check(label, rows, halt, a, x, y, p_in, sp):
-    cold = next(row for row in rows if row["phase"] == "cold")
-    loaded = next(row for row in rows if row["phase"] == "loaded")
-    required = ("a", "x", "y", "p", "sp", "mpr", "work_ram_hex",
-                "vdc_ar", "vdc_r0", "vdc_cr", "vdc_dcr", "idr", "irr")
-    if any(key not in cold for key in required):
-        raise ProbeRejected("BLOCKED", f"{label}: probe does not expose CPU/RAM/MPR/VDC/IRQ state")
+    cold = phase_row(rows, "cold", label)
+    loaded = phase_row(rows, "loaded", label)
+    require_keys(cold, COLD_KEYS, "cold", label)
+    require_keys(loaded, LOADED_KEYS, "loaded", label)
+    if not isinstance(cold["mpr"], list) or not isinstance(loaded["mpr"], list):
+        raise ProbeRejected("OBSERVATION_INVALID", f"{label}: MPR observation is not a list")
     if cold["pc"] != halt:
         raise ProbeRejected("HALT_FAILURE",
-                            f"{label}: guest did not reach halt (${cold['pc']:04X}, want ${halt:04X})")
+                            f"{label}: guest did not reach halt ({cold['pc']!r}, want {halt:#06x})")
     if cold["sp"] != sp:
-        raise ProbeRejected("STACK_MISMATCH", f"{label}: SP={cold['sp']:#04x}, want {sp:#04x}")
+        raise ProbeRejected("STACK_MISMATCH", f"{label}: SP={cold['sp']!r}, want {sp:#04x}")
     if cold["mpr"] != [MPR0_CALL, 0xF8] + loaded["mpr"][2:7] + [0]:
         raise ProbeRejected("MPR_MISMATCH", f"{label}: MPR={cold['mpr']}, want MPR0={MPR0_CALL:#x}, MPR1=$F8, MPR7=0")
     if (cold["idr"], cold["irr"]) != (loaded["idr"], loaded["irr"]):
@@ -157,13 +198,13 @@ def check(label, rows, halt, a, x, y, p_in, sp):
                             f"{label}: IDR/IRR {(cold['idr'], cold['irr'])} != loaded {(loaded['idr'], loaded['irr'])}")
     if cold["vdc_ar"] != 0 or cold["vdc_r0"] != VDC_R0_INIT:
         raise ProbeRejected("VDC_CHANGED",
-                            f"{label}: VDC AR={cold['vdc_ar']:#x} R0={cold['vdc_r0']:#06x}, "
+                            f"{label}: VDC AR={cold['vdc_ar']!r} R0={cold['vdc_r0']!r}, "
                             f"want AR=0 R0={VDC_R0_INIT:#06x}")
     if (cold["vdc_cr"], cold["vdc_dcr"]) != (loaded["vdc_cr"], loaded["vdc_dcr"]):
         raise ProbeRejected("VDC_CHANGED",
                             f"{label}: VDC R5/R15 {(cold['vdc_cr'], cold['vdc_dcr'])} != "
                             f"loaded {(loaded['vdc_cr'], loaded['vdc_dcr'])}")
-    ram = bytes.fromhex(cold["work_ram_hex"])
+    ram = work_ram_bytes(label, cold["work_ram_hex"])
     check_work_ram(label, ram)
     got = ram[STORE - 0x2000:STORE - 0x1FFC]
     if (got[0], got[2], got[3]) != (a, x, y):
