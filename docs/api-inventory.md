@@ -133,5 +133,3 @@ These entries must only be exposed as individual PSG dispatcher work after the `
 4. Record evidence with ROM hash, emulator version, relevant guest state and PASS/FAIL/SKIP/BLOCKED, avoiding proprietary media in repository.
 
 Tracker: #3 API inventory · #1 ROM map · #6 Geargrafx harness · #8 provenance policy.
-
-This 

@@ -264,5 +264,3 @@ reference-BIOS scenario **plan** in [#170](https://github.com/mao2009/oss-pce-cd
 is not evidence that all planned scenarios ran. Private reference ROMs are not
 part of CI or public deliverables. Consult the [dated implementation status](status.md)
 for the scope of any later changes.
-
-This 

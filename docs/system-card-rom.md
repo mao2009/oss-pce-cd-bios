@@ -186,5 +186,3 @@ actual loader lengths (including header stripping and all-FF acceptance),
 explicit guest bank/RAM boundaries and IRQ/stack transitions in System Card
 context. These are scoped emulator experiments, not an upgrade of every source
 claim or historical capacity to universal hardware verification.
-
-This 

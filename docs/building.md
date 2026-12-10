@@ -186,5 +186,3 @@ needed. The normal HuCARD core stays separate. `make dev-test` now verifies
 actual one-instruction stepping, registers/stack/RAM, guest bank switches,
 IRQ1/IRQ2, loader edge cases and additional negative procedures.
 [Exact conditions and API limitations](geargrafx-contract-evidence.md).
-
-This 
