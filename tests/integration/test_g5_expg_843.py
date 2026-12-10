@@ -126,10 +126,7 @@ CR_TAIL = bytes((
 # R52 EX_DSPON re-pin: slot $32 DEV override (+93 B linked in bank0) on the
 # #1106 normal-dev multibank base (main 89a66e95); deterministic with pinned
 # cc65 71746c829 (debug).
-# R58 MA_SQRT bank4 placement re-pin (Issue #1020 / PR #1158): the $44 body moved
-# from bank0 to bank4 behind a 62 B dispatcher (net -63 B bank0). ExpG image rebuilt
-# with pinned cc65 71746c829 (debug); deterministic.
-EXPG_IMAGE_SHA256 = "12d45208a9e38dc331343d951478cb306503ef14b160adb2e29a53644f1865e1"
+EXPG_IMAGE_SHA256 = "34d9ef6ba07154c2b5969621cf0d35bf32c30f6d51ed43c901b2f65180bb45d6"
 
 # Payload CODE ($3000): seeds the $2502/$2503 shadow, snapshots the $20F3 /
 # $20F7 mirrors pre-chain, calls the 8 ExpG slots through the real table

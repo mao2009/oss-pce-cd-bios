@@ -167,7 +167,7 @@ class ApiBuildTests(unittest.TestCase):
         (root / 'src/overrides').mkdir(parents=True)
         (root / 'src/trampoline').mkdir(parents=True)
         (root / 'spec').mkdir(parents=True)
-        for item in ('boot.s', 'bank0.cfg', 'bank1.cfg', 'bank3.cfg', 'bank4.cfg'):
+        for item in ('boot.s', 'bank0.cfg', 'bank1.cfg', 'bank3.cfg'):
             src = ROOT / 'src' / item
             if src.exists():
                 shutil.copy(src, root / 'src' / item)
@@ -176,7 +176,7 @@ class ApiBuildTests(unittest.TestCase):
             if tf.is_file():
                 shutil.copy(tf, root / 'src' / 'trampoline' / tf.name)
         # Copy bank body sources referenced by maps/build inputs.
-        for bank_dir in ('bank1', 'bank3', 'bank4'):
+        for bank_dir in ('bank1', 'bank3'):
             bdir = ROOT / 'src' / bank_dir
             if bdir.is_dir():
                 shutil.copytree(bdir, root / 'src' / bank_dir)
@@ -304,7 +304,7 @@ class ApiBuildTests(unittest.TestCase):
 
     def test_tampered_branch_displacement_is_rejected(self):
         body = ' ldx #$03\n bra done\n nop\ndone: rts\n'
-        data, dbg, extra, ov = self.tampered('tamper-rel', 3, 0x45, body)  # BRA +69 -> mid-instruction inside linked OVERRIDES
+        data, dbg, extra, ov = self.tampered('tamper-rel', 3, 0x7F, body)  # BRA +127 -> beyond the override, into padding
         with self.assertRaisesRegex(ValueError, 'jumps to'):
             verify_image(data, ov, dbg, extra_bank_dbgs=extra)
         data, dbg, extra, ov = self.tampered('tamper-rel2', 3, 0xFF, body)  # BRA -1 -> into its own operand byte
