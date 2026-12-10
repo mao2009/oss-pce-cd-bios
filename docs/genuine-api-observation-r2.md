@@ -83,7 +83,7 @@ many other slots.
 ## 6. Probe and harness limitations found
 
 1. The probe treats every caller below `$E000` as payload, so BIOS code mapped
-   at `$C000-$DFFF` is recorded as a caller. Open PR #1132 addresses an opt-in
+   at `$C000-$DFFF` is recorded as a caller. PR #1132 (merged) added an opt-in
    BIOS-internal TABLE caller scope.
 2. The shipped stack check compares the stacked return address with
    `caller_pc + 2`, while the observed resumption was at `caller_pc + 3`.
@@ -155,7 +155,7 @@ match; PC/SP agreement without an RTS is counted as `watch_unknown` and
 discarded, never reported as normal. Frames are discarded on 8-bit SP wrap, on
 any MPR1 change (even if it is restored later), and all remaining frames are
 discarded when one correlation is lost. After this change the records above
-were reproduced: 2 matched `$1D` returns per cycle, 0 anomaly, 0 resync,
+were reproduced: 2 correlated `$1D` candidates per cycle, 0 anomaly, 0 resync,
 0 unknown, 0 unmatched, 0 dropped. `RETURN` is a stack correlation record, not
 proof of the genuine ABI.
 

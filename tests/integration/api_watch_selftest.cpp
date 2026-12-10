@@ -165,7 +165,7 @@ void TestAgeBoundary()
     ApiWatch w(10);
     w.Push(0x4935, 249, 43, 100);
     ApiWatchResult r = w.Observe(0x4936, 249, 110, true);
-    Expect("age_equal_still_matched", r.kind == ApiWatchResult::CORRELATED);
+    Expect("age_equal_still_correlated", r.kind == ApiWatchResult::CORRELATED);
 }
 
 // A stale top frame is discarded and the live frame beneath matches in the

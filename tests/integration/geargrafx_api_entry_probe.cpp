@@ -29,7 +29,7 @@
 //   and emit a RETURN record with the post-return A/X/Y/P/SP/MPR. Only JSR
 //   entries (stack delta 2) are watched; the stacked word R is the address the
 //   caller's JSR pushed, and RTS resumes at R+1. RETURN is emitted when SP is
-//   restored and PC is within [R, R+3]; ret_kind is "normal" only for delta 1
+//   restored and PC is within [R, R+3]; ret_kind is "correlated" only for delta 1
 //   and "anomaly" otherwise, so a modified return address is visible, never
 //   assumed. Under the filter the persisted seq window is not contiguous:
 //   apicall_valid_start/end are -1 and apicall_coverage is "filtered"; the

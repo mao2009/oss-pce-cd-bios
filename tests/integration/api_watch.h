@@ -25,10 +25,12 @@
 // from an already-consumed return at this interface, so it is discarded as
 // resync (UNKNOWN), never reported as correlated.
 //
-// SP is 8-bit: only signed differences in (0, 128] are treated as "above the
-// frame". A difference above 128 is ambiguous (wrap) and invalidates the frame
-// conservatively. A live frame also requires MPR1 to stay mapped to work RAM;
-// any change (even a later restore) discards every frame.
+// SP is 8-bit: the depth test uses a signed 8-bit difference. Positive
+// differences mean SP is above the frame (invalid); differences below a
+// bounded API depth are ambiguous and invalidate the frame conservatively. A
+// wrap across $00/$FF is detected on the adjacent transition and also discards.
+// A live frame also requires MPR1 to stay mapped to work RAM; any change (even
+// a later restore) discards every frame.
 //
 // When a frame is invalidated, the remaining frames are discarded too: losing
 // one correlation is not independent structural proof for the outer frames.
@@ -159,6 +161,7 @@ public:
     {
         m_resync += m_depth;
         m_depth = 0;
+        m_have_prev = false;
     }
 
     // Cycle end: every residual frame is uncorrelated.
@@ -166,6 +169,7 @@ public:
     {
         m_unmatched += m_depth;
         m_depth = 0;
+        m_have_prev = false;
     }
 
     int Depth() const { return m_depth; }
