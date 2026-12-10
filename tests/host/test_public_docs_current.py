@@ -14,6 +14,10 @@ Counts are paired with their label, never matched by presence: "reference ABI VE
 that ABI is 9, not a DEV count. Each claim is checked against a value derived from the ledger
 (spec/dev_implementations.json) and the JSR gate (spec/reference_jsr_gate.json). Merged-PR state is checked
 against a fixed list, not the live GitHub API.
+
+Candidate/unmerged wording is checked against the checked-out ledger: a line that calls a slot an
+unmerged candidate while that slot already has an implementation in this checkout is stale. The rule
+needs no GitHub API and no future merge SHA, so it holds on main and on a feature branch alike.
 """
 import json
 import re
@@ -21,12 +25,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-# SNAPSHOT is the fixed 2026-10-22 main snapshot cited by every public doc. EXPECTED below is derived from the
-# ledger of the checked-out commit, so it describes that snapshot, not live main. Live main may have moved on;
-# its state is re-verified with `gh` before a doc is updated, never inferred from this test.
-SNAPSHOT = "f90c16b"  # current main snapshot cited by every public doc; update all of them together
+# EXPECTED below is derived from the ledger of the checked-out commit. No "current main" SHA is pinned
+# here: a pinned SHA becomes self-contradictory as soon as main moves, and a PR branch never equals main.
 PUBLIC_DOCS = [
-    "README.md", "docs/status.md", "docs/roadmap.md", "docs/pages.md",
+    "README.md", "readme.jp.md", "docs/status.md", "docs/roadmap.md", "docs/pages.md",
     "site/index.html", "site/ja/index.html", "site/llms.txt",
 ]
 # Known-merged PRs and closed issues as of 2026-10-23 (checked with `gh pr view`). Fixed list: tests stay offline.
@@ -131,9 +133,9 @@ def claims_in_line(line):
 
 # A parenthesised or bracketed note, allowing one level of nesting for a Markdown link inside it.
 HISTORICAL_SPAN_RE = re.compile(r"\((?:[^()]|\([^()]*\))*\)|\[[^\[\]]*\]")
-# A cite is a whole PR number (#174, not #1740 or #17) or a whole 7-hex commit ID (not a longer SHA). A commit ID must
-# contain a letter, so a 7-digit count such as 0000073 is never blanked and stays checked.
-CITE_RE = re.compile(r"#\d+(?!\d)|(?<![0-9A-Za-z])(?=[0-9a-f]*[a-f])[0-9a-f]{7}(?![0-9A-Za-z])")
+# A cite is a whole PR number (#174, not #1740 or #17) or a whole commit ID (7-40 hex, not a longer SHA). A commit
+# ID must contain a letter, so a 7-digit count such as 0000073 is never blanked and stays checked.
+CITE_RE = re.compile(r"#\d+(?!\d)|(?<![0-9A-Za-z])(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}(?![0-9A-Za-z])")
 
 
 def cites(text):
@@ -180,17 +182,23 @@ def segment_bounds(current, pos):
 
 
 MAIN_SHA_RE = re.compile(r"\b(f90c16b|2954e90|5a8dc5a|fa694281|233bd189)\b", re.IGNORECASE)  # a commit named with or without the word "main"
+CURRENT_WORD_RE = re.compile(r"\bcurrent\b|現在|現行", re.IGNORECASE)
+CANDIDATE_WORD_RE = re.compile(r"unmerged|未マージ|PR candidate|PR候補|not on main|mainには未反映", re.IGNORECASE)
+IMPLEMENTED_SLOTS = [slot for slot in LEDGER["slots"] if slot.get("implementation")]
 
 
 def snapshot_status(line, pos, key, value):
     """Judge a count against the commit named in its own sentence.
 
-    Returns None when the sentence names no commit; True when the nearest named commit records this value
-    for `key`; False when it records another value (a wrong value under a commit is never hidden).
+    Returns None when the sentence names no commit, or when the sentence calls itself current: a current
+    claim is always judged against the checked-out ledger, never excused by an old SHA. True when the
+    nearest named commit records this value for `key`; False when it records another value.
     key=None (a bare "N/81" count) compares against any value the nearest snapshot records.
     """
     start, end = segment_bounds(line, pos)
     local = pos - start
+    if CURRENT_WORD_RE.search(line[start:end]):
+        return None
     named = [(m.start(), m.group(1).lower()) for m in MAIN_SHA_RE.finditer(line[start:end])]
     if not named:
         return None
@@ -217,6 +225,12 @@ def stale_hits(text, expected=EXPECTED):
             in_history = bool(HISTORY_HEADING_RE.match(line))
         if in_history and DATED_BULLET_RE.match(line):
             continue  # dated record under a History heading: exempt
+        if CANDIDATE_WORD_RE.search(line):
+            for slot in IMPLEMENTED_SLOTS:
+                slot_cite = re.compile(r"\$%02X\b|\b%s\b" % (slot["id"], re.escape(slot["candidate_name"])))
+                if slot_cite.search(line):
+                    hits.append((number, f"{slot['candidate_name']} is implemented in this checkout but described as an unmerged candidate"))
+                    break
         current, notes = historical_split(line)
         for pattern in STALE_PATTERNS:
             if re.search(pattern, current):
@@ -345,25 +359,45 @@ class PublicDocsTest(unittest.TestCase):
         implemented = {slot["id"] for slot in slots if slot.get("implementation")}
         source = {int(path.stem.split("_", 1)[1], 16) for path in (ROOT / "src" / "overrides").glob("slot_*.s")}
         self.assertEqual(len(slots), 81)
-        self.assertEqual(len(implemented), 23)
-        self.assertEqual(len(slots) - len(implemented), 58)
+        self.assertEqual(len(implemented), EXPECTED["dev"])
+        self.assertEqual(len(slots) - len(implemented), EXPECTED["stub"])
         self.assertEqual(source, implemented, "src/overrides must match the implemented ledger slots")
-        self.assertEqual(sum(1 for slot in slots if slot["approval"]["approved_by"]), 0)
+        self.assertEqual(sum(1 for slot in slots if slot["approval"]["approved_by"]), EXPECTED["approval"])
         self.assertIs(self.ledger["release_eligible"], False)
 
     def test_jsr_gate_allows_nothing(self):
         self.assertEqual(EXPECTED["jsr"], 0)
 
-    def test_every_public_doc_states_ledger_claims_and_snapshot(self):
+    def test_every_public_doc_states_ledger_claims(self):
         for name, text in self.docs.items():
             with self.subTest(doc=name):
-                self.assertIn(SNAPSHOT, text, "snapshot commit is not cited")
                 self.assertEqual(missing_claims(text), [], f"{name} does not state these ledger claims")
 
     def test_no_stale_or_wrong_claims(self):
         for name, text in self.docs.items():
             with self.subTest(doc=name):
                 self.assertEqual(stale_hits(text), [], f"stale or wrong claim in {name}")
+
+    def test_candidate_wording_for_implemented_slot_is_flagged(self):
+        # No PR number is needed: the slot itself is already implemented in this checkout.
+        self.assertTrue(stale_hits("This PR candidate (unmerged, not on main) adds EX_DSPON ($32): 23/81 DEV, 58 stubs."))
+        self.assertTrue(stale_hits("このPR候補（未マージ、mainには未反映）は EX_DSPON ($32) を追加します。"))
+        # A genuinely unmerged candidate slot is not flagged by this rule.
+        self.assertEqual(stale_hits("This PR candidate (unmerged, not on main) adds EX_BGOFF ($2F)."), [])
+
+    def test_current_wording_never_borrows_an_old_snapshot(self):
+        self.assertTrue(stale_hits("Current main is 233bd189 with 22/81 DEV implementations."))
+        self.assertTrue(stale_hits("Current ledger snapshot: 233bd189 has 22/81 DEV implementations and 59 stubs."))
+        self.assertEqual(stale_hits("Main 233bd189 snapshot: 22/81 DEV implementations and 59 stubs (historical)."), [])
+
+    def test_overview_svg_numbers_match_the_ledger(self):
+        text = (ROOT / "assets" / "readme" / "overview.svg").read_text(encoding="utf-8")
+        flat = re.sub(r"<[^>]+>", " ", text)
+        dev_block = flat.split("DEV ROUTINES", 1)[1].split("GENUINE ABI", 1)[0]
+        ratios = {int(value) for value in re.findall(r"(\d+)\s*/\s*81\b", dev_block)}
+        stubs = {int(value) for value in re.findall(r"(\d+)\s+nonreturning stubs?", dev_block)}
+        self.assertEqual(ratios, {EXPECTED["dev"]})
+        self.assertEqual(stubs, {EXPECTED["stub"]})
 
     def test_detector_flags_current_8_81_and_unmerged_wording(self):
         self.assertTrue(stale_hits("Current main: 8/81 DEV implementations."))

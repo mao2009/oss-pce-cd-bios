@@ -10,9 +10,9 @@
 
 # oss-pce-cd-bios
 
-**PC Engine / TurboGrafx-CD 向けオープンソース System Card 互換BIOSを目指す研究・開発プロジェクト**
+**PC Engine / TurboGrafx-CD 向けオープンソース System Card BIOS 研究・開発プロジェクト**
 
-*Researching a clean-room, open-source System Card BIOS replacement. Not compatible firmware yet.*
+*独自ファームウェア、再現可能な診断、将来の System Card 3.0 互換性に向けた証拠を構築中。まだ互換ファームウェアではありません。*
 
 [![CI](https://github.com/mao2009/oss-pce-cd-bios/actions/workflows/ci.yml/badge.svg)](https://github.com/mao2009/oss-pce-cd-bios/actions/workflows/ci.yml)
 [![Core harness](https://github.com/mao2009/oss-pce-cd-bios/actions/workflows/core-harness.yml/badge.svg)](https://github.com/mao2009/oss-pce-cd-bios/actions/workflows/core-harness.yml)
@@ -47,9 +47,9 @@
 | 合成CDでのPUBLIC IPLと実験的CDサービスの結合検証 | 市販タイトル画面到達（**G5_OBSERVED=false**） |
 | 商用CDの最初の停止APIの特定（読取り専用） | 実験コードを真正APIと認定すること |
 
-<sub>main `233bd189`（2026-12-01）時点: DEV実装数 22/81、スタブ 59/81。このPR候補（未マージ、mainには未反映）は EX_DSPON ($32) を追加し DEV実装数 23/81、スタブ 58/81。商用媒体の観測図は **2026-11-18 / `fa694281`** の証拠を維持し、現在の互換性を示すものではありません。CIバッジはGitHub Actionsの現在の結果です。過去の基点は `f90c16b`（2026-10-22）。</sub>
+<sub>現行 main（2026-12-10）時点: DEV実装数 23/81、スタブ 58/81。EX_DSPON ($32) は PR #1103 でマージ済みです。2026-12-01 の main `233bd189` 時点は DEV実装数 22/81、スタブ 59/81（履歴）でした。商用媒体の観測図は **2026-11-18 / `fa694281`** の証拠を維持し、現在の互換性を示すものではありません。CIバッジはGitHub Actionsの現在の結果です。以前の基点は `f90c16b`（2026-10-22）。</sub>
 
-このPR候補のDEV実装数: **23/81**、未実装スタブ: **58/81**、Owner承認済み **DEV_CALLABLE: 0**、真正 **ABI VERIFIED: 0/81**、参照 **JSR permitted: 0/81**。（main `233bd189` 時点: DEV実装数 22/81、スタブ 59/81。）これらは別々の評価軸です。詳細は [実装状況](docs/status.md) を参照。
+現行のDEV実装数: **23/81**、未実装スタブ: **58/81**、Owner承認済み **DEV_CALLABLE: 0**、真正 **ABI VERIFIED: 0/81**、参照 **JSR permitted: 0/81**。（2026-12-01 の main `233bd189` 時点は DEV実装数 22/81、スタブ 59/81: 履歴。）これらは別々の評価軸です。詳細は [実装状況](docs/status.md) を参照。
 
 ## 商用CDの観測
 

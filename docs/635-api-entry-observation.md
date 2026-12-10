@@ -29,6 +29,7 @@
 - ゲストRAM書込・レジスタ書込・割り込み投入・MMIO読取なし。状態はpinnedコアのstate pointer読取のみ（`memory->Read(first_pc)` は既存probeと同一のROM `SEI`先頭確認。副作用なし）。スタック2バイトは `GetWorkingRAM()` の読取（書込なし、MPR1前提）
 - 入口観測はwatch比較のみで実行順序を変更しない。観測あり/なしの自動対照は本ハーネスには含まれない。二観測一致（本debugger vs Frame Tracer normal-frame）は手動で外部比較する（自動証明ではない）
 - APICALLは上限8件が既定（cycle毎、引数 `max_apicalls` で1..64に拡張可、上限なしは禁止）。超過時は `apicall_truncated=true` と超過件数 `apicall_dropped` をRUNに記録する。上限内の先頭呼出しは順序どおり記録し、超過分は未観測として扱う。既定8の動作は変更なし（#54 観測機構改善）
+- 恒久probeのopt-in制御は `RUN_PULSE`（`none`/`once`/`periodic`）と `WATCH_SLOT`（0..80、per-slot filterとRETURN記録）で、未設定時は従来動作。RETURNはスタック相関候補であり確定復帰ではない。BIOS内部TABLE caller scopeは別のopt-in引数で、[R2 §8](genuine-api-observation-r2.md) と [R56 natural TABLE scope](genuine-blackbox-r56-natural-table-scope-20261209.md) §8 を参照。
 
 ## 商用再測定（opt-in、手動・ローカル限定）
 

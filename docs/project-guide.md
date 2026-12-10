@@ -13,7 +13,7 @@ The target is **behavioral compatibility**, not bit-for-bit identity with propri
 | | Ordinary DEV ROM | G5 experimental BIOS | Future compatible BIOS |
 | --- | --- | --- | --- |
 | Primary purpose | Diagnostic routines and hardware experiments | PUBLIC IPL loader and experimental service calls | Retail System Card behavior |
-| API surface | 18 project-defined DEV routines; 63 stubs | Selected experimental service wiring per builder | Services supported by verified reference ABI |
+| API surface | 23 project-defined DEV routines; 58 stubs (see [status](status.md)) | Selected experimental service wiring per builder | Services supported by verified reference ABI |
 | Evidence | Host and real-core tests | Synthetic media and authorized local observation | Independent ABI and end-to-end game tests |
 | End-user ready? | No | No | **Not yet implemented** |
 
@@ -22,7 +22,7 @@ A DEV routine is **not** automatically callable by commercial titles. Experiment
 ## What works (snapshot: 2026-11-18, main fa694281)
 
 - Produce deterministic HuCARD fixtures and a 256 KiB diagnostic DEV ROM with pinned cc65/Geargrafx tooling; check ROM identity and hardware/CPU behavior.
-- Test the **18/81 project-defined development routines**, without asserting a single reference-BIOS-verified ABI (0/81).
+- Test the **23/81 project-defined development routines**, without asserting a single reference-BIOS-verified ABI (0/81).
 - Load PUBLIC IPL INFO/BODY blocks, transfer code to RAM, and verify experimental `$02`, `$03`, and `$33` service integration on **synthetic** media.
 - Reproduce a common unimplemented `$4A` halt on two locally authorized, read-only commercial CD observations.
 

@@ -127,7 +127,7 @@ function-name details below as source-inspection notes tied to pinned rev
   identical internal behavior). These are not payload-execution proof, not
   compatibility PASS, and not publishable as private media evidence.
 - Not achieved/claimed: synthetic IPL natural boot acceptance/execution on genuine
-  BIOS, genuine API entry/return observation (0), genuine ABI verification.
+  BIOS, genuine API entry/return observation (0 confirmed contracts in this R32-era report; newer opt-in `RUN_PULSE`/`WATCH_SLOT` entry observations are in [genuine API observation R2](genuine-api-observation-r2.md) §8, where a return is still only a stack-correlation candidate), genuine ABI verification.
 
 ## 4. DEV functional blackbox verification (project-own contract)
 
@@ -153,7 +153,7 @@ System Card genuine ABI verification and not physical hardware proof.
 
 - Genuine IPL acceptance predicate for System Card BIOS: BLOCKED_SPEC (partial) by
   public-spec/OSS investigation; no official public spec confirmed.
-- Genuine API entry/return observation: 0.
+- Genuine API entry/return observation: 0 confirmed contracts in this R32-era report. The newer permanent probe observed entries for `$02`, `$1D` and `$4A` with opt-in `RUN_PULSE`/`WATCH_SLOT`; a confirmed return remains 0 because RETURN is a stack-correlation candidate ([R2 §8 and R4.3](genuine-api-observation-r2.md)). Genuine ABI VERIFIED remains 0/81.
 - Pure-vs-DEV matched-condition comparisons: 0 completed (candidates classified
   BLOCKED_CONTRACT/INCONCLUSIVE where applicable).
 - R23 raw per-case traces and some R25/R26 narrative summaries: UNREVIEWED where

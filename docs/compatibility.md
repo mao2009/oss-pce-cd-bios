@@ -2,9 +2,9 @@
 
 **As of 2026-11-18 (main `fa694281`), two Owner-permitted local commercial-CD observations exist, but no retail title screen or playable game has been demonstrated.** Both anonymously indexed CUEs reached PUBLIC IPL execution and the unimplemented `$4A` stub (`$02 → $33 → $4A` / `$1E → $4A`), cold/warm consistent. This does **not** establish a compatible or bootable replacement System Card BIOS. See [the sanitized FIRST-mode re-observation](g5-commercial-reobservation-2026-11-18.md), [Issue #802](https://github.com/mao2009/oss-pce-cd-bios/issues/802) and [status](status.md).
 
-## Current experimental evidence (2026-11-06)
+## Experimental evidence (2026-11-06 snapshot; historical)
 
-Main `5a8dc5a`: DEV implementation count **14/81**, **67 stubs**; owner-approved DEV_CALLABLE **0**; reference ABI VERIFIED **0/81**; reference JSR permitted **0/81**. Historical main `f90c16b` had 9 DEV implementations and 72 stubs.
+Main `5a8dc5a`: DEV implementation count **14/81**, **67 stubs**; owner-approved DEV_CALLABLE **0**; reference ABI VERIFIED **0/81**; reference JSR permitted **0/81**. Historical main `f90c16b` had 9 DEV implementations and 72 stubs. Current counts (23/81 DEV, 58 stubs) are in [status](status.md).
 
 Merged [#681](https://github.com/mao2009/oss-pce-cd-bios/pull/681) and [#683](https://github.com/mao2009/oss-pce-cd-bios/pull/683) report **22 synthetic multi-sector IPL cases** each (cold/warm), using **different** 8 KiB HuCARD+CUE and 256 KiB DEV BIOS-buffer paths. Neither supplies a real System Card calling contract or a game-compatibility verdict. The earlier one-sector PCEX path is separate ([DEV IPL contract](dev-ipl-boot.md)).
 
