@@ -939,10 +939,10 @@ def check_aggregation_invariants(run, calls):
                 raise ValueError(f"APICALL {key} must be a non-negative int")
         if row["capacity"] != run["apicall_capacity"]:
             raise ValueError("APICALL capacity must match RUN capacity")
-        if not filtered and row["seq"] != row["record_index"]:
+        if not watch_scope and row["seq"] != row["record_index"]:
             raise ValueError("first-N window requires seq == record_index")
         seqs.append(row["seq"])
-    if filtered:
+    if watch_scope:
         if any(b <= a for a, b in zip(seqs, seqs[1:])):
             raise ValueError("filtered APICALL seqs must be strictly increasing")
         if any(not 0 <= s < total for s in seqs):

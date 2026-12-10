@@ -92,7 +92,7 @@ def run_probe(probe, rom, cue, labels, budget, mode="synthetic", max_apicalls=No
         raise ValueError(f"probe execution failed (mode {mode})")
     except subprocess.TimeoutExpired:
         raise ValueError("probe timeout")
-    records = {"CAP": [], "HIT": [], "PHASE": [], "RUN": [], "APICALL": []}
+    records = {"CAP": [], "HIT": [], "PHASE": [], "RUN": [], "APICALL": [], "RETURN": []}
     for line in result.stdout.splitlines():
         tag, _, body = line.partition(" ")
         if tag in records:
