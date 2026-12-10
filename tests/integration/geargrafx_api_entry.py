@@ -83,23 +83,22 @@ def run_probe(probe, rom, cue, labels, budget, mode="synthetic", max_apicalls=No
     if not isinstance(internal_scope, bool):
         raise ValueError("internal_scope must be a bool")
     try:
-        cmd = [str(probe), str(rom), str(cue), str(labels), str(budget), mode]
-        if max_apicalls is not None:
-            cmd.append(str(max_apicalls))
-        if vdc_flag is not None:
-            # Preserve 6/7-arg history when disabled: only append the 8th arg
-            # when explicitly requested; when vdc is requested without an
-            # explicit cap, materialize the default cap 8 as the 7th arg so
-            # the 8th position stays the VDC flag.
-            if max_apicalls is None:
-                cmd.append("8")
-            cmd.append(str(vdc_flag))
+        # One place materializes the positional defaults: argv is always
+        # <...mode> [max_apicalls] [vdc_flag] [internal], so a flag can never
+        # shift or duplicate another. An explicit cap is never overridden.
+        cap = max_apicalls
+        vdc = vdc_flag
         if internal_scope:
-            # 9th arg: materialize the defaults so argv[7] stays the VDC flag.
-            if max_apicalls is None:
-                cmd.append("8")
-            if vdc_flag is None:
-                cmd.append("0")
+            cap = 8 if cap is None else cap
+            vdc = 0 if vdc is None else vdc
+        elif vdc is not None and cap is None:
+            cap = 8
+        cmd = [str(probe), str(rom), str(cue), str(labels), str(budget), mode]
+        if cap is not None:
+            cmd.append(str(cap))
+        if vdc is not None:
+            cmd.append(str(vdc))
+        if internal_scope:
             cmd.append("internal")
         result = subprocess.run(cmd,
                                 check=True, capture_output=True, text=True, timeout=900)

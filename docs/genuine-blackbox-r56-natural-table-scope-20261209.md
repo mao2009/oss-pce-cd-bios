@@ -173,11 +173,12 @@ homebrew disc or a fused genuine probe, which this runner does not implement.
 `geargrafx_api_entry_probe.cpp` accepts an optional 9th argument `internal`
 (`... <mode> <max_apicalls> <vdc_flag> internal`). It **replaces** the watched
 caller with the EXCLUSIVE BIOS-internal scope: BIOS code `$E000-$FFFF` outside
-the TABLE window, with no WRAM payload callers. Default behavior for 6/7/8
-arguments is unchanged; the VDC flag at `argv[7]` is parsed and validated
+the TABLE window, with no WRAM payload callers. The 6/7/8-argument
+invocation is unchanged; the VDC flag at `argv[7]` is parsed and validated
 whenever it is present (including in the 9-argument form, which previously
 ignored it). The CAP line gains `caller_scope` (`wram_payload` /
-`bios_internal_excl_table`), `run_probe(..., internal_scope=True)` forwards it,
+`bios_internal_excl_table`), so CAP JSON is not byte-identical to the
+pre-change output (the key is additive; consumers read named fields). `run_probe(..., internal_scope=True)` forwards it,
 and `tests/host/test_api_entry_observer.py` covers the opt-in scope both in the
 probe wiring and behaviorally (the pure classification is compiled and executed
 with positive and negative cases, including payload callers excluded from the

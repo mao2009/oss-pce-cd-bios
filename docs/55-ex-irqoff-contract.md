@@ -273,8 +273,10 @@ Design (this task):
   caller scope from the default WRAM payload range (`$3000-$DFFF`) to the
   EXCLUSIVE BIOS-internal range (`$E000-$FFFF` outside the TABLE window
   `$E000-$E0F2`); it never adds WRAM payload callers and never counts the TABLE
-  window as a caller. Default 6/7/8-arg behavior is byte-identical (the VDC
-  flag at `argv[7]` is parsed and validated whenever it is present);
+  window as a caller. The 6/7/8-argument invocation is unchanged (the VDC
+  flag at `argv[7]` is parsed and validated whenever it is present); the CAP
+  line gains one additive `caller_scope` key (`wram_payload` by default), so
+  CAP JSON is not byte-identical to the pre-change output.
   `vdc=1` appends `vdc_ar/vdc_cr/vdc_rcr/vdc_sr` (unsigned ints) to each
   `APICALL` JSON object. No other schema, halt, watch, or gating change.
   Max 64 APICALLs, truncation counting, and commercial RAM-clean gating are

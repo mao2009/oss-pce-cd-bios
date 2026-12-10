@@ -1342,6 +1342,47 @@ class RunProbeInternalScopeForwardingTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     run_probe("P", "R", "C", "L", "1000", "synthetic", internal_scope=bad)
 
+    def test_forwarding_matrix(self):
+        """Full product of cap x VDC x scope: exact argv, never a duplicated cap."""
+        base = ["P", "R", "C", "L", "1000", "synthetic"]
+        cases = [
+            # (max_apicalls, vdc_snapshot, internal_scope, expected tail)
+            (None, None, False, []),
+            (None, True, False, ["8", "1"]),
+            (None, False, False, ["8", "0"]),
+            (16, None, False, ["16"]),
+            (16, True, False, ["16", "1"]),
+            (16, False, False, ["16", "0"]),
+            (None, None, True, ["8", "0", "internal"]),
+            (None, True, True, ["8", "1", "internal"]),
+            (None, False, True, ["8", "0", "internal"]),
+            (16, None, True, ["16", "0", "internal"]),
+            (16, True, True, ["16", "1", "internal"]),
+            (16, False, True, ["16", "0", "internal"]),
+        ]
+        for cap, vdc, internal, tail in cases:
+            with self.subTest(max_apicalls=cap, vdc_snapshot=vdc, internal_scope=internal):
+                cmd = self._cmd(max_apicalls=cap, vdc_snapshot=vdc, internal_scope=internal)
+                self.assertEqual(cmd, base + tail)
+                self.assertEqual(len(cmd), 6 + len(tail))
+
+    def test_cap_boundaries_are_forwarded_verbatim(self):
+        for cap in (1, 64):
+            with self.subTest(max_apicalls=cap):
+                self.assertEqual(self._cmd(max_apicalls=cap, vdc_snapshot=True, internal_scope=True),
+                                 ["P", "R", "C", "L", "1000", "synthetic", str(cap), "1", "internal"])
+
+    def test_invalid_cap_and_vdc_refused(self):
+        from geargrafx_api_entry import run_probe
+        for bad in (0, 65, -1, True, "8", 8.0):
+            with self.subTest(max_apicalls=bad):
+                with self.assertRaises(ValueError):
+                    run_probe("P", "R", "C", "L", "1000", "synthetic", max_apicalls=bad)
+        for bad in (2, -1, "1", 1.0):
+            with self.subTest(vdc_snapshot=bad):
+                with self.assertRaises(ValueError):
+                    run_probe("P", "R", "C", "L", "1000", "synthetic", vdc_snapshot=bad)
+
 
 if __name__ == "__main__":
     unittest.main()
