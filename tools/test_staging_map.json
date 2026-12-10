@@ -1870,6 +1870,7 @@
         "tests/integration/test_apicall_vdc_snapshot.py",
         "tests/integration/test_build_core.py",
         "tests/integration/test_cd_base_proto_v1.py",
+        "tests/integration/test_cd_ram_load_link.py",
         "tests/integration/test_cd_read_link_v1.py",
         "tests/integration/test_debugger_setup.py",
         "tests/integration/test_dev_g5_profile.py",
@@ -1912,12 +1913,13 @@
         ],
         "static_units": []
       },
-      "reason": "The 32 tests/integration unittest modules sharded rc-0..rc-3 by measured wall time (manifest in tools/ci_sharding.py, fail-closed aggregation in required verify-full). Module changes re-run via run-shard plus L3.",
+      "reason": "The 33 tests/integration unittest modules sharded rc-0..rc-3 by measured wall time (manifest in tools/ci_sharding.py, fail-closed aggregation in required verify-full). Module changes re-run via run-shard plus L3.",
       "shards": {
         "test_apicall_capacity": "rc-0",
         "test_apicall_vdc_snapshot": "rc-0",
         "test_build_core": "rc-3",
         "test_cd_base_proto_v1": "rc-2",
+        "test_cd_ram_load_link": "rc-1",
         "test_cd_read_link_v1": "rc-2",
         "test_debugger_setup": "rc-2",
         "test_dev_g5_profile": "rc-1",

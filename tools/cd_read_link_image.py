@@ -41,8 +41,14 @@ PAYLOAD_LABELS = ("payload_entry", "payload_done")
 
 
 def build_link_image(original_path, output, mode="debug",
-                     cue_path=None, payload_code=None, payload_symbols=None):
-    """Build an experimental image with the link helper in BOOT."""
+                     cue_path=None, payload_code=None, payload_symbols=None,
+                     extra_sources=(), extra_required=()):
+    """Build an experimental image with the link helper in BOOT.
+
+    extra_sources/extra_required let a focused experimental test link one more
+    BOOT helper (for example src/cd_ram_load_link.s) without changing the
+    default CD_READ_LINK_V1 image. Defaults reproduce the previous behaviour.
+    """
     if mode not in ("debug", "release"):
         raise ValueError("MODE must be debug or release")
     if cue_path is None:
@@ -72,6 +78,7 @@ def build_link_image(original_path, output, mode="debug",
         (ROOT / "src/experimental_bios_boot.s", assembler_defines(selected)),
         (ROOT / "src/cd_load_exec_probe.s", ["-D", "EXPERIMENTAL_BIOS_BOOT"]),
         (ROOT / "src/cd_read_link.s", []),
+        *((source, []) for source in extra_sources),
     ):
         obj = output / (source.stem + ".o")
         subprocess.run([ca65, str(source), *defines, "-o", str(obj), *debug_flags], check=True)
@@ -80,8 +87,9 @@ def build_link_image(original_path, output, mode="debug",
     subprocess.run([ld65, "-C", str(ROOT / "src/bank0.cfg"), "-o", str(bank),
                     "-Ln", str(labels),
                     "-m", str(output / "link-boot.map"), *map(str, objects)], check=True)
-    rom_symbols = parse_needed_labels(labels, LINK_REQUIRED)
-    missing = [n for n in LINK_REQUIRED if n not in rom_symbols]
+    required = tuple(LINK_REQUIRED) + tuple(extra_required)
+    rom_symbols = parse_needed_labels(labels, required)
+    missing = [n for n in required if n not in rom_symbols]
     if missing:
         raise ValueError(f"link image symbols missing: {missing}")
     bank_bytes = bank.read_bytes()
@@ -99,7 +107,7 @@ def build_link_image(original_path, output, mode="debug",
         raise ValueError("reset vector is not the experimental one-byte SEI followed by init")
     if data[reset_vector & 0x1FFF] != 0x78:
         raise ValueError("experimental reset must start with SEI")
-    symbols = {n: rom_symbols[n] for n in LINK_REQUIRED}
+    symbols = {n: rom_symbols[n] for n in required}
     symbols.update({n: payload_symbols[n] for n in PAYLOAD_LABELS})
     trace_symbols = dict(symbols)
     trace_symbols.update({"dev_boot_entry": symbols["experimental_bios_init"],
