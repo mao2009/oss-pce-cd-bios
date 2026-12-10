@@ -44,9 +44,9 @@
 | PUBLIC IPL and experimental CD-service integration on synthetic media | Retail title-screen success (**G5_OBSERVED=false**) |
 | Read-only commercial-CD tracing to the first blocking API | Approval of experimental routines as genuine BIOS services |
 
-<sub>Historical main `233bd189` (2026-12-01) snapshot: 22/81 DEV, 59 stubs. Snapshot: main `d00af136` (2026-12-10). This revision adds EX_BGOFF ($2F) and EX_DSPON ($32): 24/81 DEV, 57 stubs. The commercial observation diagrams retain the dated **2026-11-18** evidence tied to experimental commit `fa694281`; these are not live compatibility statistics. CI workflow badges reflect current GitHub Actions status. Historical reference: `f90c16b` (2026-10-22).</sub>
+<sub>Historical main `233bd189` (2026-12-01) snapshot: 22/81 DEV, 59 stubs. Snapshot: main `d00af136` (2026-12-10). This revision implements EX_BGOFF ($2F). EX_DSPON ($32) was previously merged in #1103: 24/81 DEV, 57 stubs. The commercial observation diagrams retain the dated **2026-11-18** evidence tied to experimental commit `fa694281`; these are not live compatibility statistics. CI workflow badges reflect current GitHub Actions status. Historical reference: `f90c16b` (2026-10-22).</sub>
 
-Current this revision DEV implementation count: **24/81**; current stubs: **57/81**; owner-approved **DEV_CALLABLE: 0**; reference **ABI VERIFIED: 0/81**; reference **JSR permitted: 0/81**. (Historical main `233bd189`: 22/81 DEV, 59 stubs; main `d00af136`.) These are distinct metrics; see [implementation status](docs/status.md).
+Current revision DEV implementation count: **24/81**; current stubs: **57/81**; owner-approved **DEV_CALLABLE: 0**; reference **ABI VERIFIED: 0/81**; reference **JSR permitted: 0/81**. (Historical main `233bd189`: 22/81 DEV, 59 stubs; main `d00af136`.) These are distinct metrics; see [implementation status](docs/status.md).
 
 ## Commercial CD observations
 

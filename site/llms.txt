@@ -6,8 +6,8 @@ Project home (English): https://mao2009.github.io/oss-pce-cd-bios/
 Project home (Japanese): https://mao2009.github.io/oss-pce-cd-bios/ja/
 Source repository: https://github.com/mao2009/oss-pce-cd-bios
 
-## Evidence-scoped progress (historical main 233bd189 2026-12-01: 22/81 DEV, 59 stubs; current main d00af136: 24/81 DEV, 57 stubs; historical main 5a8dc5a: 14/81; historical main 2954e90: 13/81; historical main f90c16b: 9/81)
-Current this revision (unmerged, not on main; adds EX_BGOFF $2F and EX_DSPON $32): 24/81 DEV implementations and 57 stubs.
+## Evidence-scoped progress (historical main 233bd189 2026-12-01: 22/81 DEV, 59 stubs; main d00af136 snapshot; historical main 5a8dc5a: 14/81; historical main 2954e90: 13/81; historical main f90c16b: 9/81)
+Current revision (this revision; adds EX_BGOFF $2F and EX_DSPON $32): 24/81 DEV implementations and 57 stubs.
 
 - Historical main commit (2026-10-22): https://github.com/mao2009/oss-pce-cd-bios/commit/f90c16b6ca7b3cd6f0ee66935aa08d43c329628d
 - The 256 KiB DEV-only ROM provides 81 candidate System Card entry slots.

@@ -59,7 +59,7 @@ compatibility remain unimplemented/unverified. [Status](status.md).
 Snapshot: main `d00af136` (2026-12-10). Historical main `233bd189` (2026-12-01): 22/81 implementations, 59 stubs, owner-approved
 DEV_CALLABLE 0, reference ABI VERIFIED 0/81, reference JSR permitted 0/81,
 `release_eligible=false`.
-This revision adds EX_BGOFF ($2F) and EX_DSPON ($32): DEV implementation count 24/81, 57 stubs.
+This revision implements EX_BGOFF ($2F). EX_DSPON ($32) was previously merged in #1103: DEV implementation count 24/81, 57 stubs.
 See [status](status.md) for the dated snapshot and PR-candidate distinction. The section below is a historical 14/81 snapshot at main
 `5a8dc5a` (2026-11-06) and does not describe current main.
 
