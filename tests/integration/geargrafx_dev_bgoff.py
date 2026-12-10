@@ -62,7 +62,10 @@ CASES = [(("bb-set", 0x80, 0x00), (0x12, 0x34, 0x56, 0x34, 0xFF), True),
          (("sb-kept", 0xC0, 0x00), (0x12, 0x34, 0x56, 0x34, 0xFF), True),
          (("ex-kept", 0xB0, 0x00), (0x12, 0x34, 0x56, 0x34, 0xFF), True),
          (("uninit", 0x80, 0x00), (0x12, 0x34, 0x56, 0x34, 0xFF), False),
-         (("sp07", 0x40, 0xA5), (0xA5, 0x5A, 0x3C, 0xB4, 0x07), True)]
+         (("sp07", 0x40, 0xA5), (0xA5, 0x5A, 0x3C, 0xB4, 0x07), True),
+         # Formal contract floor: 5 transient pushes (JSR 2 + PHP + PHA + MPR0)
+         # land exactly on S=0 without wrapping the stack page.
+         (("sp05", 0x40, 0xA5), (0xA5, 0x5A, 0x3C, 0xB4, 0x05), True)]
 
 
 def run(probe, rom_bytes, folder, cue, reset, entry, label, pattern, regs, seed_shadow=True):
@@ -166,7 +169,7 @@ def main():
               f"failed the contract; {len(evidence['negative_cases'])}/{total_mutants} mutants rejected")
         raise SystemExit(1)
     print(f"PASS real Geargrafx DEV ROM: EX_BGOFF slot $2F: {len(CASES)} runs clear BB, keep other CR bits, "
-          f"preserve A/X/Y/P, balance SP=$FF/$07, keep MPRs and the sentinel; "
+          f"preserve A/X/Y/P, balance SP=$FF/$07/$05, keep MPRs and the sentinel; "
           f"{len(evidence['negative_cases'])}/{total_mutants} mutants rejected")
 
 
