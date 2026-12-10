@@ -4,9 +4,10 @@
 // region ($E000-$FFFF).
 // It never writes guest RAM, never edits registers, never injects interrupts and
 // never reads MMIO: state is read via pinned-core state pointers only. Stack
-// return validation is done internally: the probe emits only a boolean match
-// (return_matches_caller) plus a status (MATCH/MISMATCH/UNKNOWN), never stack
-// bytes or the return address value.
+// return validation is done internally: the APICALL record emits only a boolean
+// match (return_matches_caller) plus a status (MATCH/MISMATCH/UNKNOWN). The
+// opt-in RETURN record additionally reports the observed return PC and delta;
+// stack bytes are never emitted.
 // Optional non-invasive VDC snapshot (vdc=1, default 0): at each APICALL entry
 // the probe also records VDC AR/CR(R05)/RCR(R06)/SR via
 // HuC6270::GetState() pointers only. This performs no MMIO status reads
@@ -14,6 +15,26 @@
 // no guest writes, no
 // register edits, no IRQ inject, no extra steps and no event-time change.
 // Commercial output stays structural (integer fields only, no RAM dumps).
+//
+// Opt-in observation controls (environment only, default off; unset means the
+// historical behavior is unchanged):
+// - OSS_PCE_PROBE_RUN_PULSE = none | once | periodic: press RUN on controller 1 for
+//   100k steps (once at step 100k; periodic every 1M) and release it 100k
+//   steps later, through the core Input API. A genuine System Card BIOS waits
+//   for RUN before it starts the disc; without the pulse it never reaches the
+//   game API path. The key is injected into the emulated input port only; no
+//   guest RAM, CPU register or interrupt is written.
+// - OSS_PCE_PROBE_WATCH_SLOT = 0..80: record APICALL entries for one TABLE slot
+//   only (the full-range aggregates and the 81-slot histogram are unaffected)
+//   and emit a RETURN record with the post-return A/X/Y/P/SP/MPR. Only JSR
+//   entries (stack delta 2) are watched; the stacked word R is the address the
+//   caller's JSR pushed, and RTS resumes at R+1. RETURN is emitted when SP is
+//   restored and PC is within [R, R+3]; ret_kind is "correlated" only for delta 1
+//   and "anomaly" otherwise, so a modified return address is visible, never
+//   assumed. Under the filter the persisted seq window is not contiguous:
+//   apicall_valid_start/end are -1 and apicall_coverage is "filtered"; the
+//   accounting invariant is apicall_total == recorded + dropped + filtered.
+// Unknown values are refused (exit 2); nothing is guessed.
 //
 // Event-loss contract (Issue #635 follow-up: cap-64 cause/scope + bounded fix).
 // Cause/scope (confirmed): max_apicalls (argv[6], 1..64, default 8) bounds how
@@ -103,6 +124,8 @@
 #include "media.h"
 #include "cdrom.h"
 #include "scsi_controller.h"
+#include "api_watch.h"
+#include "api_entry_caller_scope.h"
 #include <fstream>
 #include <iterator>
 #include <vector>
@@ -117,16 +140,13 @@ static const unsigned kResultOffset = 0x300;   // CPU $2300 in WRAM array
 static const unsigned kBufferOffset = 0x800;   // CPU $2800
 static const unsigned kBufferBytes = 6144;
 static const long kHaltConfirmSteps = 64;
-static const unsigned kTableBase = 0xE000;
-static const unsigned kTableEnd = 0xE0F3;      // 81 slots * 3 bytes ($E000..$E0F2 inclusive)
-static const unsigned kPayloadLo = 0x3000;
-// PUBLIC IPL loads can reach $DFFF (MPR2..6 regions); watch the whole RAM
-// load range up to the BIOS table at $E000. Loader code itself lives at
-// $F000+ (BIOS region), so it is never counted as a payload caller.
-static const unsigned kPayloadHi = 0xE000;     // exclusive
+// Caller ranges live in api_entry_caller_scope.h (shared with the host test):
+// kPayloadLo/kPayloadHi for the default WRAM payload scope, kTableBase/
+// kTableEnd for the TABLE window. Loader code itself lives at $F000+ (BIOS
+// region), so it is never counted as a payload caller.
 
 int main(int argc, char** argv) {
-    // argv: probe rom cue labels max_steps mode [max_apicalls] [vdc_snapshot]
+    // argv: probe rom cue labels max_steps mode [max_apicalls] [vdc_snapshot] [internal]
     // (synthetic|commercial). max_apicalls is an optional bounded APICALL
     // capacity (default 8, allowed 1..64). It only widens how many
     // payload->BIOS transfers are recorded; the watch location, halt logic,
@@ -139,10 +159,14 @@ int main(int argc, char** argv) {
     // allowed 0..1). When 1, each APICALL record additionally carries
     // vdc_ar/vdc_cr/vdc_rcr/vdc_sr read via GetState() pointers only (no MMIO,
     // no SR-clear side effect, no extra steps). Default 0 preserves the
-    // historical 6/7-argument behavior byte-for-byte.
-    if (argc != 6 && argc != 7 && argc != 8) return 2;
+    // historical 6/7-argument behavior byte-for-byte. internal is an optional
+    // 9th argument (see api_entry_caller_scope.h): it *replaces* the WRAM
+    // payload caller with the EXCLUSIVE BIOS-internal scope, and is never an
+    // authored call into a specific slot.
+    if (argc != 6 && argc != 7 && argc != 8 && argc != 9) return 2;
     unsigned max_apicalls = 8;
     bool vdc_snapshot = false;
+    bool internal_caller = false;
     if (argc >= 7) {
         const char* caparg = argv[6];
         if (caparg == nullptr || *caparg == '\0') return 2;
@@ -151,13 +175,20 @@ int main(int argc, char** argv) {
         if (capend == caparg || *capend != '\0' || capval < 1 || capval > 64) return 2;
         max_apicalls = (unsigned)capval;
     }
-    if (argc == 8) {
+    // argc >= 8 (not == 8): with the 9th "internal" argument present, argv[7]
+    // is still the VDC flag and must be parsed/validated, never ignored.
+    if (argc >= 8) {
         const char* vdcarg = argv[7];
         if (vdcarg == nullptr || *vdcarg == '\0') return 2;
         char* vdcend = nullptr;
         long vdcval = std::strtol(vdcarg, &vdcend, 10);
         if (vdcend == vdcarg || *vdcend != '\0' || (vdcval != 0 && vdcval != 1)) return 2;
         vdc_snapshot = (vdcval == 1);
+    }
+    if (argc == 9) {
+        const char* scope = argv[8];
+        if (scope == nullptr || std::strcmp(scope, "internal") != 0) return 2;
+        internal_caller = true;
     }
     std::string mode = argv[5];
     bool commercial = false;
@@ -201,6 +232,22 @@ int main(int argc, char** argv) {
     auto memory = core.GetMemory();
     auto scsi = core.GetScsiController()->GetState();
     auto cdrom = core.GetCDROM()->GetState();
+    // Opt-in observation controls (environment; default off).
+    int run_pulse = 0;
+    if (const char* pulse_env = std::getenv("OSS_PCE_PROBE_RUN_PULSE")) {
+        std::string value(pulse_env);
+        if (value == "none") run_pulse = 0;
+        else if (value == "once") run_pulse = 1;
+        else if (value == "periodic") run_pulse = 2;
+        else return 2;
+    }
+    int watch_slot = -1;
+    if (const char* watch_env = std::getenv("OSS_PCE_PROBE_WATCH_SLOT")) {
+        char* end = nullptr;
+        long value = std::strtol(watch_env, &end, 10);
+        if (end == watch_env || *end != '\0' || value < 0 || value > 80) return 2;
+        watch_slot = (int)value;
+    }
     std::vector<u8> frame(1024 * 512 * 4);
     std::vector<s16> audio(65536);
     GeargrafxCore::GG_Debug_Run debug = {};
@@ -216,8 +263,9 @@ int main(int argc, char** argv) {
     // B2: CAP validity follows stepping success -- detector_valid is true
     // only when single-step execution is confirmed; a stepping failure
     // returns 6 below with detector false and runs no observation cycle.
-    std::printf("CAP {\"instruction_step\":%s,\"bios_loaded\":%s,\"loader\":\"%s\",\"cdrom_hardware\":%s,\"cdrom_media\":%s,\"disc_given\":%s,\"drive_ready\":%s,\"detector_valid_over_full_range\":%s}\n",
+    std::printf("CAP {\"instruction_step\":%s,\"bios_loaded\":%s,\"caller_scope\":\"%s\",\"loader\":\"%s\",\"cdrom_hardware\":%s,\"cdrom_media\":%s,\"disc_given\":%s,\"drive_ready\":%s,\"detector_valid_over_full_range\":%s}\n",
                 stepping ? "true" : "false", have_disc ? "true" : "false",
+                internal_caller ? "bios_internal_excl_table" : "wram_payload",
                 have_disc ? "LoadBiosFromBuffer(syscard)+LoadMedia(cue)" : "SetCDROMType(STANDARD)+LoadHuCardFromBuffer",
                 core.GetMedia()->IsCDROMHardwareEnabled() ? "true" : "false",
                 core.GetMedia()->IsCDROM() ? "true" : "false", have_disc ? "true" : "false",
@@ -252,6 +300,7 @@ int main(int argc, char** argv) {
         bool halt_confirmed = false;
         std::string reason = "budget";
         long step = 0;
+        bool run_down = false;
         // Cycle entry boundary (explicit): cold starts from the pre-stepping
         // check state (SEI + PC advance, executed before run_once); warm re-reads
         // post-ResetMedia(true) state here. The B1 exit drain below pairs with
@@ -262,6 +311,10 @@ int main(int argc, char** argv) {
         bool api_truncated = false;     // legacy: true iff api_dropped > 0
         long api_dropped = 0;           // legacy: over-cap transfers dropped (never buffered)
         // Bounded full-range aggregation (fixed memory, independent of the cap):
+        long api_filtered = 0;          // ALL transfers outside the opt-in watch slot (TABLE and non-TABLE)
+        // Bounded, validated watch correlation (see api_watch.h for the
+        // identity argument: validated JSR entry, monotonic SP, age bound).
+        ApiWatch watch;
         long api_total = 0;             // ALL WRAM->BIOS transfers observed this cycle
         long api_table_total = 0;       // in-table subset
         long api_nontable_total = 0;    // non-table subset
@@ -287,7 +340,18 @@ int main(int argc, char** argv) {
         auto observe_transition = [&](long arrival_step, unsigned from_pc, unsigned to_pc,
                                       unsigned from_sp, unsigned to_sp) {
             if (arrival_step <= 0) return;
-            if (!(from_pc >= kPayloadLo && from_pc < kPayloadHi)) return;
+            // EXCLUSIVE caller scope: internal mode watches BIOS code outside the
+            // TABLE window only (never a WRAM payload caller), so a payload
+            // transition can never be attributed to a BIOS caller. The TABLE
+            // window is not a caller, so table-internal recursion is not seen.
+            // Limitation: a return from elsewhere in BIOS that lands in the
+            // TABLE window is still counted as a TABLE arrival (the caller
+            // predicate cannot distinguish it); the recorded stack_check
+            // would show MISMATCH for such a record. The bounded evidence had
+            // 0 TABLE entries, so no return was attributed there.
+            const CallerScope caller_scope =
+                internal_caller ? CALLER_BIOS_INTERNAL : CALLER_WRAM_PAYLOAD;
+            if (!caller_in_scope(from_pc, caller_scope)) return;
             if (!(to_pc >= kTableBase)) return;
             {
                 // Aggregate first: covers the full range even when recording drops.
@@ -297,21 +361,40 @@ int main(int argc, char** argv) {
                 api_total++;
                 if (in_table_evt) { api_table_total++; api_slot_hist[evt_slot]++; }
                 else { api_nontable_total++; }
-                if ((unsigned)api_calls >= max_apicalls) { api_truncated = true; api_dropped++; }
+                const bool wanted = watch_slot < 0 || (in_table_evt && (int)evt_slot == watch_slot);
+                if (!wanted) { api_filtered++; }
+                else if ((unsigned)api_calls >= max_apicalls) { api_truncated = true; api_dropped++;
+                    // A wanted call could not be tracked: poison every live frame
+                    // so none can pair with a later unrelated return.
+                    if (watch_slot >= 0) watch.DiscardAll(); }
                 else { int record_index = api_calls; api_calls++;
                 unsigned slot = evt_slot; bool in_table = in_table_evt;
                 unsigned sdelta = (from_sp + 256 - to_sp) & 0xFF;
+                // Only a JSR entry (stack delta 2) has a meaningful stacked
+                // return address; on a JMP or a payload<->BIOS return the
+                // stack word is arbitrary content and must never be watched.
                 // Return validation internally (no stack bytes / addresses emitted).
                 // Stack page is logical $2100 via MPR1; MPR1 must be WRAM bank $F8.
                 const char* stack_check = "UNKNOWN";
                 bool ret_match = false;
+                unsigned stacked_ret = 0;
                 if (memory->GetMpr(1) == 0xF8) {
                     const u8* wram = memory->GetWorkingRAM();
                     unsigned b0 = wram[0x100 + ((to_sp + 1) & 0xFF)] & 0xFF;
                     unsigned b1 = wram[0x100 + ((to_sp + 2) & 0xFF)] & 0xFF;
                     unsigned ret = b0 | (b1 << 8);
+                    stacked_ret = ret;
                     if (ret == (unsigned)(from_pc + 2)) { stack_check = "MATCH"; ret_match = true; }
                     else stack_check = "MISMATCH";
+                }
+                // A watch frame is created only for a validated JSR entry:
+                // stack delta 2, MPR1=$F8 and the stacked word equal to the
+                // caller's continuation. Ambiguous transitions are never
+                // treated as returns.
+                if (watch_slot >= 0 && ApiWatch::ValidJsrEntry(sdelta, memory->GetMpr(1) == 0xF8,
+                                                               stacked_ret, from_pc)) {
+                    if (!watch.Push(stacked_ret, from_sp, (unsigned)evt_seq, arrival_step))
+                        watch.DiscardAll();
                 }
                 const char* ret_json = stack_check[0] == 'M' && std::strcmp(stack_check, "MATCH") == 0 ? "true" :
                     std::strcmp(stack_check, "MISMATCH") == 0 ? "false" : "null";
@@ -342,6 +425,13 @@ int main(int argc, char** argv) {
             }
         };
         while (step < max_steps) {
+            if (run_pulse == 1) {
+                if (step == 100000) { core.KeyPressed(GG_CONTROLLER_1, GG_KEY_RUN); run_down = true; }
+                if (step == 200000) { core.KeyReleased(GG_CONTROLLER_1, GG_KEY_RUN); run_down = false; }
+            } else if (run_pulse == 2) {
+                if (step % 1000000 == 100000) { core.KeyPressed(GG_CONTROLLER_1, GG_KEY_RUN); run_down = true; }
+                if (step % 1000000 == 200000) { core.KeyReleased(GG_CONTROLLER_1, GG_KEY_RUN); run_down = false; }
+            }
             unsigned pc = cpu->PC->GetValue();
             unsigned cur_sp = cpu->S->GetValue() & 0xFF;
             // API-entry watch: WRAM payload -> BIOS region, before executing entry.
@@ -364,6 +454,23 @@ int main(int argc, char** argv) {
             prev_pc = pc; prev_sp = cur_sp;
             one_instruction();
             step++;
+            {
+                // Stack correlation only: no instruction is read to prove an
+                // executed RTS (Memory::Read is not side-effect free).
+                ApiWatchResult wr = watch.Observe(cpu->PC->GetValue(),
+                                                  cpu->S->GetValue() & 0xFF, step,
+                                                  memory->GetMpr(1) == 0xF8);
+                if (wr.kind != ApiWatchResult::NONE) {
+                    std::printf("RETURN {\"cycle\":\"%s\",\"step\":%ld,\"seq\":%u,\"ret_pc\":%u,\"ret_delta\":%u,\"ret_kind\":\"%s\","
+                                "\"a\":%u,\"x\":%u,\"y\":%u,\"p\":%u,\"sp\":%u,\"mpr\":[",
+                                cycle, step, wr.seq, wr.ret_pc, wr.delta,
+                                wr.kind == ApiWatchResult::CORRELATED ? "correlated" : "anomaly",
+                                cpu->A->GetValue(), cpu->X->GetValue(), cpu->Y->GetValue(),
+                                cpu->P->GetValue(), cpu->S->GetValue());
+                    for (int i = 0; i < 8; i++) std::printf("%s%u", i ? "," : "", memory->GetMpr(i));
+                    std::printf("]}\n");
+                }
+            }
             if (halt_pc && cpu->PC->GetValue() == halt_pc) {
                 confirmed_steps++;
                 if (confirmed_steps >= kHaltConfirmSteps) {
@@ -396,13 +503,18 @@ int main(int argc, char** argv) {
             observe_transition(step, prev_pc, final_pc, prev_sp, final_sp);
         }
         regs("RUN", reason.c_str(), step);
+        if (run_down) core.KeyReleased(GG_CONTROLLER_1, GG_KEY_RUN);
+        watch.Finish();
         std::printf(",\"reason\":\"%s\",\"halt_confirmed\":%s,\"halted_after_step\":%ld,\"halt_confirmation_steps\":%ld,\"halt_confirmation_required\":%ld,\"apicall_truncated\":%s,\"apicall_dropped\":%ld,"
-                    "\"apicall_total\":%ld,\"apicall_recorded\":%d,\"apicall_capacity\":%u,\"apicall_table_total\":%ld,\"apicall_nontable_total\":%ld,"
-                    "\"apicall_valid_start\":0,\"apicall_valid_end\":%d,\"apicall_coverage\":\"%s\","
+                    "\"apicall_total\":%ld,\"apicall_recorded\":%d,\"apicall_capacity\":%u,\"apicall_table_total\":%ld,\"apicall_nontable_total\":%ld,\"apicall_filtered\":%ld,\"watch_slot\":%d,\"watch_dropped\":%ld,\"watch_unmatched\":%ld,\"watch_matched\":%ld,\"watch_anomaly\":%ld,\"watch_resync\":%ld,\"apicall_coverage_scope\":\"%s\","
+                    "\"apicall_valid_start\":%d,\"apicall_valid_end\":%d,\"apicall_coverage\":\"%s\","
                     "\"detector_valid_over_full_range\":%s,\"table_complete\":%s",
                     reason.c_str(), halt_confirmed ? "true" : "false", arrival, confirmed_steps, kHaltConfirmSteps, api_truncated ? "true" : "false", api_dropped,
                     api_total, api_calls, max_apicalls, api_table_total, api_nontable_total,
-                    api_calls, api_truncated ? "dropped-capacity" : "complete",
+                    api_filtered, watch_slot, watch.Dropped(), watch.Unmatched(), watch.Correlated(), watch.Anomaly(), watch.Resync(),
+                    watch_slot >= 0 ? "watched-slot" : "all",
+                    watch_slot >= 0 ? -1 : 0, watch_slot >= 0 ? -1 : api_calls,
+                    watch_slot >= 0 ? "filtered" : (api_truncated ? "dropped-capacity" : "complete"),
                     observation_valid ? "true" : "false", observation_valid ? "true" : "false");
         // Fixed 81-slot TABLE histogram (bounded, structural ints only).
         std::printf(",\"apicall_table_hist\":[");

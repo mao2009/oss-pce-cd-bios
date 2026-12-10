@@ -63,5 +63,68 @@ class WorkRamLengthTests(unittest.TestCase):
         self.assertEqual(caught.exception.reason, "RAM_CHANGED")
 
 
+HALT = 0xE100
+SP = 0xFF
+A, X, Y, P_IN = 0x12, 0x34, 0x56, 0x00
+
+
+def loaded_row():
+    """A loaded observation with the MPR/VDC/IRQ fields the preservation checks read."""
+    return {"phase": "loaded",
+            "mpr": [0x10, 0xF8, 0x11, 0x12, 0x13, 0x14, 0x15, 0],
+            "vdc_cr": 0, "vdc_dcr": 0, "idr": 0, "irr": 0}
+
+
+def cold_row(ram_hex):
+    """A cold observation that passes every check before work RAM, with the dump overridable."""
+    return {"phase": "cold", "pc": HALT, "a": A, "x": X, "y": Y, "p": P_IN, "sp": SP,
+            "mpr": [irqoff.MPR0_CALL, 0xF8, 0x11, 0x12, 0x13, 0x14, 0x15, 0],
+            "work_ram_hex": ram_hex, "vdc_ar": 0, "vdc_r0": irqoff.VDC_R0_INIT,
+            "vdc_cr": 0, "vdc_dcr": 0, "idr": 0, "irr": 0}
+
+
+def good_ram_with_store():
+    """Exactly 8 KiB with the expected canaries and the recorded A/P/X/Y at $2200."""
+    ram = bytearray(good_dump())
+    ram[STORE.start:STORE.stop] = bytes([A, 0x04, X, Y])   # P: I set, every other bit preserved
+    return bytes(ram)
+
+
+class ObservationClassificationTests(unittest.TestCase):
+    """A missing or malformed observation is classified, never an uncaught exception or PASS."""
+
+    def check(self, rows):
+        return irqoff.check("classify", rows, HALT, A, X, Y, P_IN, SP)
+
+    def test_missing_required_key_is_blocked_not_keyerror(self):
+        cold = cold_row(good_ram_with_store().hex())
+        del cold["pc"]
+        with self.assertRaises(irqoff.ProbeRejected) as caught:
+            self.check([loaded_row(), cold])
+        self.assertEqual(caught.exception.reason, "BLOCKED")
+
+    def test_missing_phase_is_blocked(self):
+        with self.assertRaises(irqoff.ProbeRejected) as caught:
+            self.check([loaded_row()])        # no cold observation at all
+        self.assertEqual(caught.exception.reason, "BLOCKED")
+
+    def test_non_list_mpr_is_invalid_observation(self):
+        cold = cold_row(good_ram_with_store().hex())
+        cold["mpr"] = "not-a-list"
+        with self.assertRaises(irqoff.ProbeRejected) as caught:
+            self.check([loaded_row(), cold])
+        self.assertEqual(caught.exception.reason, "OBSERVATION_INVALID")
+
+    def test_malformed_ram_hex_is_ram_invalid(self):
+        with self.assertRaises(irqoff.ProbeRejected) as caught:
+            self.check([loaded_row(), cold_row("not hex")])
+        self.assertEqual(caught.exception.reason, "RAM_INVALID")
+
+    def test_short_dump_through_check_is_never_pass(self):
+        with self.assertRaises(irqoff.ProbeRejected) as caught:
+            self.check([loaded_row(), cold_row(good_ram_with_store()[:0x1000].hex())])
+        self.assertEqual(caught.exception.reason, "RAM_INCOMPLETE")
+
+
 if __name__ == "__main__":
     unittest.main()

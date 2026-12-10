@@ -96,10 +96,15 @@ Findings for this DEV subset:
 11. `Y`: not an input; its value is irrelevant and preserved.
 12. Genuine ABI conformance, timing, VBlank alignment, transfer
     completion, and commercial-disc behavior: all UNVERIFIED /
-    out of scope. Real-core observation: none committed
-    (`real_core_evidence: []`); the host model
-    (`tests/host/test_069_ex_setdma_dev.py`) checks the contract
-    only, not these bytes; NOT_READY until owner approval.
+    out of scope. Real-core observation: final endpoints only
+    (`tests/integration/geargrafx_dev_setdma.py`): AR/DESR expected;
+    R0/R5/R6/R15 observed; MARR/R1, SOUR/LENR/DVSSR unobserved. Endpoint
+    invariance is NOT proof of no I/O access and says nothing about
+    transient writes or DMA transfer. Work RAM is compared outside
+    exactly `$2100-$21FF` (stack), `$2200-$2203` (output store) and
+    `$2300-$2301` (MPR mark). `real_core_evidence` in the ledger stays
+    empty; the host model (`tests/host/test_069_ex_setdma_dev.py`) checks
+    the contract only, not these bytes; NOT_READY until owner approval.
 
 ## 4. Stack
 

@@ -1,5 +1,9 @@
 """Host tests for the Issue #635 API-entry observer (synthetic only, no commercial data)."""
+import json
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -109,6 +113,17 @@ class ProbeObservationOnlyTests(unittest.TestCase):
             self.assertNotIn(forbidden, apicall_printf)
         self.assertIn("return_matches_caller", apicall_printf)
         self.assertIn("stack_check", apicall_printf)
+
+    def test_internal_caller_scope_is_opt_in(self):
+        # Default caller scope stays the WRAM payload range; "internal" is an
+        # explicit 9th argument used for natural BIOS-internal observation.
+        # The classification itself is exercised behaviorally below.
+        src = (ROOT / "tests" / "integration" / "geargrafx_api_entry_probe.cpp").read_text()
+        self.assertIn('caller_scope', src)
+        self.assertIn('std::strcmp(scope, "internal")', src)
+        self.assertIn('internal_caller ? "bios_internal_excl_table" : "wram_payload"', src)
+        self.assertIn('if (argc >= 8) {', src)
+        self.assertIn('if (!(to_pc >= kTableBase)) return;', src)
 
     def test_commercial_mode_gates_ram_dumps(self):
         src = (ROOT / "tests" / "integration" / "geargrafx_api_entry_probe.cpp").read_text()
@@ -813,15 +828,24 @@ class Cap64CauseScopeTests(unittest.TestCase):
 
 def agg_run(cycle="cold", total=1, recorded=1, capacity=8, slot_counts=None,
             nontable=0, truncated=False, coverage="complete",
-            reason="api_unimplemented", dropped=None):
-    """Synthetic RUN row carrying the bounded aggregation contract (no ./rom/)."""
+            reason="api_unimplemented", dropped=None, filtered=0,
+            valid_start=None, valid_end=None):
+    """Synthetic RUN row carrying the bounded aggregation contract (no ./rom/).
+
+    filtered > 0 models OSS_PCE_PROBE_WATCH_SLOT: persisted seqs are no longer
+    contiguous and the valid window is marked invalid (-1, -1).
+    """
     if slot_counts is None:
         slot_counts = {2: 1} if total else {}
     hist = [0] * 81
     for slot, count in slot_counts.items():
         hist[slot] = count
     if dropped is None:
-        dropped = total - recorded
+        dropped = total - recorded - filtered
+    if valid_start is None:
+        valid_start = -1 if filtered else 0
+    if valid_end is None:
+        valid_end = -1 if filtered else recorded
     return {"cycle": cycle, "reason": reason, "pc": 0xE245, "x": 2,
             "halt_confirmed": True, "step": 100,
             "apicall_truncated": truncated, "apicall_dropped": dropped,
@@ -829,18 +853,24 @@ def agg_run(cycle="cold", total=1, recorded=1, capacity=8, slot_counts=None,
             "apicall_capacity": capacity,
             "apicall_table_total": sum(slot_counts.values()),
             "apicall_nontable_total": nontable,
-            "apicall_valid_start": 0, "apicall_valid_end": recorded,
+            "apicall_filtered": filtered,
+            "watch_slot": 29 if filtered else -1,
+            "apicall_valid_start": valid_start, "apicall_valid_end": valid_end,
             "apicall_coverage": coverage,
             "apicall_table_hist": hist}
 
 
-def agg_calls(cycle="cold", recorded=1, capacity=8):
-    """Synthetic first-N APICALL window: seq == record_index, seq in [0, recorded)."""
-    return [{"cycle": cycle, "seq": i, "record_index": i, "capacity": capacity,
+def agg_calls(cycle="cold", recorded=1, capacity=8, seqs=None):
+    """Synthetic APICALL window: default first-N (seq == record_index)."""
+    if seqs is None:
+        seqs = list(range(recorded))
+    if len(seqs) != recorded:
+        raise ValueError("seqs must have exactly one entry per recorded call")
+    return [{"cycle": cycle, "seq": seq, "record_index": i, "capacity": capacity,
              "in_table": True, "slot": 2, "sp_delta": 2, "entry_pc": 0xE006,
              "caller_pc": 0x3006, "stack_check": "MATCH",
              "return_matches_caller": True, "mpr": [255, 0xF8, 128, 129, 130, 131, 132, 0]}
-            for i in range(recorded)]
+            for i, seq in enumerate(seqs)]
 
 
 def check_aggregation_invariants(run, calls):
@@ -853,33 +883,52 @@ def check_aggregation_invariants(run, calls):
     """
     for key in ("apicall_total", "apicall_recorded", "apicall_capacity",
                 "apicall_table_total", "apicall_nontable_total",
-                "apicall_valid_start", "apicall_valid_end", "apicall_dropped"):
+                "apicall_dropped", "apicall_filtered"):
         value = run.get(key)
         if type(value) is not int or value < 0:
             raise ValueError(f"{key} must be a non-negative int, got {value!r}")
+    for key in ("apicall_valid_start", "apicall_valid_end"):
+        if type(run.get(key)) is not int:
+            raise ValueError(f"{key} must be an int, got {run.get(key)!r}")
     if type(run.get("apicall_truncated")) is not bool:
         raise ValueError("apicall_truncated must be a bool")
     if not 1 <= run["apicall_capacity"] <= 64:
         raise ValueError("apicall_capacity must be in 1..64")
     total, recorded = run["apicall_total"], run["apicall_recorded"]
     dropped, truncated = run["apicall_dropped"], run["apicall_truncated"]
-    # Never silent: truncated iff dropped>0 iff total>recorded.
+    filtered = run["apicall_filtered"]
+    # Scope is decided by the watch control, not by whether an event happened
+    # to be filtered out: a watched run with zero filtered events still has a
+    # non-contiguous seq window.
+    watch_scope = run.get("watch_slot", -1) >= 0
+    # Never silent: truncated iff dropped>0 iff total>recorded (unfiltered).
     if truncated != (dropped > 0):
         raise ValueError("apicall_truncated must be true iff apicall_dropped>0")
-    if total != recorded + dropped:
+    if watch_scope:
+        # Per-slot filter: every transfer is recorded, dropped or filtered.
+        if total != recorded + dropped + filtered:
+            raise ValueError("filtered scope: apicall_total must equal recorded+dropped+filtered")
+    elif total != recorded + dropped:
         raise ValueError("apicall_total must equal recorded+dropped")
     if recorded > run["apicall_capacity"]:
         raise ValueError("apicall_recorded must not exceed apicall_capacity")
     # Explicit valid-range record: half-open [start,end) over seq space.
     start, end = run["apicall_valid_start"], run["apicall_valid_end"]
-    if not (start == 0 and end - start == recorded):
+    if watch_scope:
+        if start != -1 or end != -1:
+            raise ValueError("filtered scope must mark the seq window invalid (-1, -1)")
+    elif not (start == 0 and end - start == recorded):
         raise ValueError("valid range must be [0, recorded) under first-N retention")
     # Distinct drop vs stop reasons: coverage is trace-only, never a halt name.
     coverage = run.get("apicall_coverage")
-    if coverage not in ("complete", "dropped-capacity"):
-        raise ValueError(f"apicall_coverage must be complete/dropped-capacity, got {coverage!r}")
-    if coverage != ("dropped-capacity" if truncated else "complete"):
-        raise ValueError("apicall_coverage must agree with apicall_truncated")
+    if watch_scope:
+        if coverage != "filtered":
+            raise ValueError(f"filtered scope requires apicall_coverage 'filtered', got {coverage!r}")
+    else:
+        if coverage not in ("complete", "dropped-capacity"):
+            raise ValueError(f"apicall_coverage must be complete/dropped-capacity, got {coverage!r}")
+        if coverage != ("dropped-capacity" if truncated else "complete"):
+            raise ValueError("apicall_coverage must agree with apicall_truncated")
     if coverage == run.get("reason"):
         raise ValueError("apicall_coverage must be distinct from the run stop reason")
     # Full-range TABLE aggregation: split counters + fixed 81-slot histogram.
@@ -902,10 +951,15 @@ def check_aggregation_invariants(run, calls):
                 raise ValueError(f"APICALL {key} must be a non-negative int")
         if row["capacity"] != run["apicall_capacity"]:
             raise ValueError("APICALL capacity must match RUN capacity")
-        if row["seq"] != row["record_index"]:
+        if not watch_scope and row["seq"] != row["record_index"]:
             raise ValueError("first-N window requires seq == record_index")
         seqs.append(row["seq"])
-    if seqs != list(range(start, end)):
+    if watch_scope:
+        if any(b <= a for a, b in zip(seqs, seqs[1:])):
+            raise ValueError("filtered APICALL seqs must be strictly increasing")
+        if any(not 0 <= s < total for s in seqs):
+            raise ValueError("filtered APICALL seq must lie in [0, apicall_total)")
+    elif seqs != list(range(start, end)):
         raise ValueError("APICALL seq must cover exactly [valid_start, valid_end)")
 
 
@@ -1006,6 +1060,26 @@ class BoundedAggregationContractTests(unittest.TestCase):
         run["reason"] = "complete"  # degenerate: coverage must never equal reason
         with self.assertRaises(ValueError):
             check_aggregation_invariants(run, agg_calls())
+
+    def test_invariants_filtered_scope_marks_window_invalid(self):
+        # WATCH_SLOT: persisted seqs are scattered over the global range, so the
+        # window is explicitly invalid and accounting is recorded+dropped+filtered.
+        run = agg_run(total=3, recorded=1, capacity=8, slot_counts={2: 1},
+                      nontable=2, filtered=2, valid_start=-1, valid_end=-1,
+                      coverage="filtered")
+        check_aggregation_invariants(run, agg_calls(recorded=1, seqs=[1]))
+
+    def test_invariants_reject_filtered_scope_with_contiguous_claim(self):
+        run = agg_run(total=3, recorded=1, filtered=2, valid_start=0,
+                      valid_end=1, coverage="filtered")
+        with self.assertRaises(ValueError):
+            check_aggregation_invariants(run, agg_calls(recorded=1, seqs=[1]))
+
+    def test_invariants_reject_filtered_accounting_mismatch(self):
+        run = agg_run(total=3, recorded=1, filtered=1, dropped=0,
+                      valid_start=-1, valid_end=-1, coverage="filtered")
+        with self.assertRaises(ValueError):
+            check_aggregation_invariants(run, agg_calls(recorded=1, seqs=[1]))
 
     def test_coverage_values_distinct_from_stop_reasons(self):
         run = agg_run(reason="budget")
@@ -1221,6 +1295,248 @@ class ConsumerAdditiveTests(unittest.TestCase):
         apis2, runs2 = self._with_new_fields(rec["APICALL"], rec["RUN"])
         verdict, _ = classify_commercial({"APICALL": apis2, "RUN": runs2}, 0xE245)
         self.assertEqual(verdict, "INCOMPLETE")
+
+
+class PermanentOptInObservationTests(unittest.TestCase):
+    """R3: opt-in RUN pulse, per-slot filter and bounded RETURN capture.
+
+    Environment controls only; unset means the historical behavior. The
+    full-range aggregates stay independent of the filter, and a return is
+    matched from the stacked address with a bounded delta (never assumed).
+    """
+
+    def test_defaults_are_off_and_fail_closed(self):
+        src = probe_src()
+        self.assertIn("int run_pulse = 0;", src)
+        self.assertIn("int watch_slot = -1;", src)
+        self.assertIn("OSS_PCE_PROBE_RUN_PULSE", src)
+        self.assertIn("OSS_PCE_PROBE_WATCH_SLOT", src)
+        # Unknown pulse values and out-of-range slots are refused, not guessed.
+        self.assertIn('value == "none"', src)
+        self.assertIn("value < 0 || value > 80", src)
+        self.assertIn("else return 2;", src)
+        # Input injection uses the public core entry point.
+        self.assertIn("core.KeyPressed(GG_CONTROLLER_1, GG_KEY_RUN)", src)
+        self.assertIn("core.KeyReleased(GG_CONTROLLER_1, GG_KEY_RUN)", src)
+
+    def test_bounded_watch_is_accounted(self):
+        src = probe_src()
+        for marker in ("ApiWatch watch;", "watch.Push", "watch.Observe",
+                       "watch.Finish", "watch.Dropped()", "watch.Unmatched()",
+                       "watch.Correlated()", "watch.Anomaly()", "watch.Resync()",
+                       r'\"watch_resync\"', "apicall_coverage_scope", "watched-slot"):
+            self.assertIn(marker, src)
+
+    def test_filter_never_hides_aggregates(self):
+        body = run_once_body(probe_src())
+        # Aggregate accounting precedes the record filter.
+        self.assertLess(body.index("api_total++;"), body.index("const bool wanted"))
+        self.assertIn("if (in_table_evt) { api_table_total++; api_slot_hist[evt_slot]++; }", body)
+        self.assertIn("if (!wanted) { api_filtered++; }", body)
+        self.assertIn("api_filtered", probe_src())
+
+    def test_return_uses_stacked_address_and_bounded_delta(self):
+        src = probe_src()
+        header = (ROOT / "tests" / "integration" / "api_watch.h").read_text()
+        self.assertIn("ApiWatchResult wr = watch.Observe", src)
+        self.assertIn(r'\"ret_delta\"', src)
+        # The window and the conservative invalidation live in the state machine.
+        self.assertIn("pc >= f.ret && pc <= f.ret + 3", header)
+        self.assertIn("const bool sp_above = diff > 0;", header)
+        self.assertIn("diff == 0 && !(pc >= f.ret && pc <= f.ret + 3)", header)
+        # No instruction is read to prove an executed RTS (Memory::Read is not
+        # side-effect free); the result is a correlation candidate only.
+        self.assertNotIn("executed_opcode", src)
+        self.assertIn("ApiWatchResult::CORRELATED ?", src)
+        self.assertIn("step - f.step > m_max_age", header)
+
+    def test_return_records_registers_and_mpr(self):
+        src = probe_src()
+        for key in (r'\"a\":%u', r'\"x\":%u', r'\"y\":%u', r'\"p\":%u',
+                    r'\"sp\":%u', r'\"mpr\":['):
+            self.assertIn(key, src)
+
+    def test_return_watches_only_validated_jsr(self):
+        src = probe_src()
+        # A watch frame needs a JSR stack shape AND the validated caller
+        # correlation (stack MATCH, which itself requires MPR1=$F8). A JMP or
+        # an ambiguous transition never creates one.
+        self.assertIn("ApiWatch::ValidJsrEntry(sdelta, memory->GetMpr(1) == 0xF8", src)
+        self.assertNotIn("sdelta == 2 && memory->GetMpr(1) == 0xF8", src)
+        header = (ROOT / "tests" / "integration" / "api_watch.h").read_text()
+        self.assertIn("stack_delta == 2 && mpr1_ok && stacked_ret == caller_pc + 2", header)
+        # A delta-1 correlation is a candidate; anything else is an anomaly.
+        self.assertIn('wr.kind == ApiWatchResult::CORRELATED ? "correlated" : "anomaly"', src)
+
+    @unittest.skipUnless(shutil.which("g++"), "g++ unavailable")
+    def test_behavioral_watch_state_machine(self):
+        src = ROOT / "tests" / "integration" / "api_watch_selftest.cpp"
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "api_watch_selftest"
+            subprocess.run(["g++", "-std=c++11", "-Wall", "-Wextra",
+                            "-I", str(ROOT / "tests" / "integration"),
+                            str(src), "-o", str(binary)],
+                           check=True, capture_output=True, text=True)
+            result = subprocess.run([str(binary)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("OK api_watch_selftest failures=0", result.stdout)
+        # Every case must run: a deleted case would otherwise pass silently.
+        self.assertEqual(result.stdout.count("PASS "), 46)
+        for name in ("correlated_kind", "stale_above_no_late_pair", "consumed_resync",
+                     "nested_outer", "overflow_counted", "finish_no_carry_over",
+                     "jsr_reject_mpr1", "edge_delta4_resync", "resync_then_no_match",
+                     "sp_wrap_resync", "mpr1_restore_no_revive"):
+            self.assertIn(f"PASS {name}", result.stdout)
+
+    def test_filtered_run_marks_window_invalid(self):
+        src = probe_src()
+        self.assertIn('watch_slot >= 0 ? "filtered"', src)
+        self.assertIn('watch_slot >= 0 ? -1 : 0', src)
+        self.assertIn('watch_slot >= 0 ? -1 : api_calls', src)
+class CallerScopeBehaviorTests(unittest.TestCase):
+    """Behavioral positive/negative coverage of the caller-scope classification.
+
+    The probe's scope decision lives in the dependency-free
+    api_entry_caller_scope.h, so it is compiled and executed here without the
+    pinned core. These cases fail if the internal scope ever becomes a union
+    with the WRAM payload range, if the TABLE window becomes a caller, or if
+    the default scope silently widens.
+    """
+
+    CASES = (
+        (0x3000, "CALLER_WRAM_PAYLOAD", True, "payload low bound"),
+        (0xDFFF, "CALLER_WRAM_PAYLOAD", True, "payload high bound - 1"),
+        (0x2FFF, "CALLER_WRAM_PAYLOAD", False, "below payload"),
+        (0xE000, "CALLER_WRAM_PAYLOAD", False, "TABLE base is not a payload caller"),
+        (0x3000, "CALLER_BIOS_INTERNAL", False, "payload caller EXCLUDED from internal"),
+        (0xDFFF, "CALLER_BIOS_INTERNAL", False, "payload top EXCLUDED from internal"),
+        (0xE000, "CALLER_BIOS_INTERNAL", False, "TABLE base is not an internal caller"),
+        (0xE0F2, "CALLER_BIOS_INTERNAL", False, "last TABLE byte is not a caller"),
+        (0xE0F3, "CALLER_BIOS_INTERNAL", True, "just past TABLE"),
+        (0xE100, "CALLER_BIOS_INTERNAL", True, "BIOS code"),
+        (0xF000, "CALLER_BIOS_INTERNAL", True, "IPL loader"),
+        (0xFFFF, "CALLER_BIOS_INTERNAL", True, "BIOS top"),
+        (0x2000, "CALLER_BIOS_INTERNAL", False, "below BIOS region"),
+    )
+
+    @unittest.skipUnless(shutil.which("g++"), "g++ unavailable")
+    def test_scope_classification(self):
+        rows = "\n".join(
+            f'        {{{pc:#06x}, {scope}, {str(want).lower()}, "{name}"}},'
+            for pc, scope, want, name in self.CASES)
+        driver = f"""#include "api_entry_caller_scope.h"
+#include <cstdio>
+int main() {{
+    struct Case {{ unsigned pc; CallerScope scope; bool want; const char* name; }};
+    const Case cases[] = {{
+{rows}
+    }};
+    int failures = 0;
+    for (const Case& c : cases) {{
+        const bool got = caller_in_scope(c.pc, c.scope);
+        if (got != c.want) {{
+            std::printf("FAIL %s: pc=%04X scope=%d got=%d want=%d\\n",
+                        c.name, c.pc, (int)c.scope, got, c.want);
+            failures++;
+        }}
+    }}
+    std::printf("%d cases, %d failures\\n",
+                (int)(sizeof(cases) / sizeof(cases[0])), failures);
+    return failures == 0 ? 0 : 1;
+}}
+"""
+        include = ROOT / "tests" / "integration"
+        with tempfile.TemporaryDirectory(prefix="pce-scope-") as tmp:
+            src = Path(tmp) / "scope_test.cpp"
+            exe = Path(tmp) / "scope_test"
+            src.write_text(driver, encoding="ascii")
+            subprocess.run(["g++", "-std=c++11", "-Wall", "-Wextra",
+                            "-I" + str(include), str(src), "-o", str(exe)],
+                           check=True, capture_output=True, text=True)
+            result = subprocess.run([str(exe)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"{len(self.CASES)} cases, 0 failures", result.stdout)
+
+
+class RunProbeInternalScopeForwardingTests(unittest.TestCase):
+    """The Python harness must forward the scope without changing 6/7/8-arg history."""
+
+    def _cmd(self, **kwargs):
+        import unittest.mock
+        from geargrafx_api_entry import run_probe
+        runs = "\n".join('RUN ' + json.dumps({"cycle": cycle, "reason": "budget"})
+                         for cycle in ("cold", "warm"))
+        fake = unittest.mock.MagicMock(stdout=runs + "\n")
+        with unittest.mock.patch("subprocess.run", return_value=fake) as patched:
+            run_probe("P", "R", "C", "L", "1000", "synthetic", **kwargs)
+        return list(patched.call_args.args[0])
+
+    def test_default_stays_six_args(self):
+        self.assertEqual(self._cmd(), ["P", "R", "C", "L", "1000", "synthetic"])
+
+    def test_cap_only_is_seventh(self):
+        self.assertEqual(self._cmd(max_apicalls=16),
+                         ["P", "R", "C", "L", "1000", "synthetic", "16"])
+
+    def test_vdc_only_materializes_cap(self):
+        self.assertEqual(self._cmd(vdc_snapshot=True),
+                         ["P", "R", "C", "L", "1000", "synthetic", "8", "1"])
+
+    def test_internal_only_materializes_cap_and_vdc(self):
+        self.assertEqual(self._cmd(internal_scope=True),
+                         ["P", "R", "C", "L", "1000", "synthetic", "8", "0", "internal"])
+
+    def test_all_three(self):
+        self.assertEqual(self._cmd(max_apicalls=16, vdc_snapshot=True, internal_scope=True),
+                         ["P", "R", "C", "L", "1000", "synthetic", "16", "1", "internal"])
+
+    def test_non_bool_internal_scope_refused(self):
+        from geargrafx_api_entry import run_probe
+        for bad in (1, 0, "internal", None):
+            with self.subTest(value=bad):
+                with self.assertRaises(ValueError):
+                    run_probe("P", "R", "C", "L", "1000", "synthetic", internal_scope=bad)
+
+    def test_forwarding_matrix(self):
+        """Full product of cap x VDC x scope: exact argv, never a duplicated cap."""
+        base = ["P", "R", "C", "L", "1000", "synthetic"]
+        cases = [
+            # (max_apicalls, vdc_snapshot, internal_scope, expected tail)
+            (None, None, False, []),
+            (None, True, False, ["8", "1"]),
+            (None, False, False, ["8", "0"]),
+            (16, None, False, ["16"]),
+            (16, True, False, ["16", "1"]),
+            (16, False, False, ["16", "0"]),
+            (None, None, True, ["8", "0", "internal"]),
+            (None, True, True, ["8", "1", "internal"]),
+            (None, False, True, ["8", "0", "internal"]),
+            (16, None, True, ["16", "0", "internal"]),
+            (16, True, True, ["16", "1", "internal"]),
+            (16, False, True, ["16", "0", "internal"]),
+        ]
+        for cap, vdc, internal, tail in cases:
+            with self.subTest(max_apicalls=cap, vdc_snapshot=vdc, internal_scope=internal):
+                cmd = self._cmd(max_apicalls=cap, vdc_snapshot=vdc, internal_scope=internal)
+                self.assertEqual(cmd, base + tail)
+                self.assertEqual(len(cmd), 6 + len(tail))
+
+    def test_cap_boundaries_are_forwarded_verbatim(self):
+        for cap in (1, 64):
+            with self.subTest(max_apicalls=cap):
+                self.assertEqual(self._cmd(max_apicalls=cap, vdc_snapshot=True, internal_scope=True),
+                                 ["P", "R", "C", "L", "1000", "synthetic", str(cap), "1", "internal"])
+
+    def test_invalid_cap_and_vdc_refused(self):
+        from geargrafx_api_entry import run_probe
+        for bad in (0, 65, -1, True, "8", 8.0):
+            with self.subTest(max_apicalls=bad):
+                with self.assertRaises(ValueError):
+                    run_probe("P", "R", "C", "L", "1000", "synthetic", max_apicalls=bad)
+        for bad in (2, -1, "1", 1.0):
+            with self.subTest(vdc_snapshot=bad):
+                with self.assertRaises(ValueError):
+                    run_probe("P", "R", "C", "L", "1000", "synthetic", vdc_snapshot=bad)
 
 
 if __name__ == "__main__":

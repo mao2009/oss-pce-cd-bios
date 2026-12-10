@@ -268,18 +268,27 @@ a 9-call commercial chain; the write-history tracer records WRAM diffs
 
 Design (this task):
 
-- Probe: `argv: rom cue labels max_steps mode [max_apicalls] [vdc_snapshot]`.
-  `vdc_snapshot` 0/1, default 0. Default 6/7-arg behavior is byte-identical;
+- Probe: `argv: rom cue labels max_steps mode [max_apicalls] [vdc_snapshot] [internal]`.
+  `vdc_snapshot` 0/1, default 0. `internal` (optional 9th argument) switches the
+  caller scope from the default WRAM payload range (`$3000-$DFFF`) to the
+  EXCLUSIVE BIOS-internal range (`$E000-$FFFF` outside the TABLE window
+  `$E000-$E0F2`); it never adds WRAM payload callers and never counts the TABLE
+  window as a caller. The 6/7/8-argument invocation is unchanged (the VDC
+  flag at `argv[7]` is parsed and validated whenever it is present); the CAP
+  line gains one additive `caller_scope` key (`wram_payload` by default), so
+  CAP JSON is not byte-identical to the pre-change output.
   `vdc=1` appends `vdc_ar/vdc_cr/vdc_rcr/vdc_sr` (unsigned ints) to each
   `APICALL` JSON object. No other schema, halt, watch, or gating change.
   Max 64 APICALLs, truncation counting, and commercial RAM-clean gating are
   unchanged. No `#838` CLI is added (`--commercial --commercial-*` untouched;
-  `run_probe(..., max_apicalls=32)` is reused, `vdc_snapshot` is a Python-only
-  opt-in).
-- Python: `run_probe(..., max_apicalls=None, vdc_snapshot=None)`. `None`
-  keeps the historical 6/7-arg invocation; `True/1` materializes default cap
+  `run_probe(..., max_apicalls=32)` is reused, `vdc_snapshot` and
+  `internal_scope` are Python-only opt-ins).
+- Python: `run_probe(..., max_apicalls=None, vdc_snapshot=None, internal_scope=False)`.
+  `None` keeps the historical 6/7-arg invocation; `True/1` materializes default cap
   8 as the 7th arg when no explicit cap is given so the 8th position stays
-  the VDC flag. `False/0` explicitly disables. Invalid values fail-closed
+  the VDC flag. `internal_scope=True` materializes the default cap 8 and VDC
+  flag 0 when omitted and appends `internal` as the 9th arg. `False/0`
+  explicitly disables. Invalid values fail-closed
   (`ValueError`; direct C++ out-of-range/non-numeric exits 2).
 - Bounds: observation target is API-boundary only (no mid-callee sampling,
   no VRAM/SATB/WRAM/framebuffer content, no stack bytes); record count is

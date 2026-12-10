@@ -18,8 +18,9 @@
 ;   uses: zero page $F7-$FF only. No I/O, no MPR access, I is never changed.
 ;   precondition: caller SP (before JSR) >= $06, so that at routine entry
 ;                 (after the JSR push of 2 return bytes) S >= $04. The routine
-;                 then pushes php (P, 1 byte) and phy (Y, 1 byte), so the
-;                 minimum SP during the routine is entry_SP - 2 = caller_SP - 4.
+;                 then pushes php (P, 1 byte); Y is never modified, so it is
+;                 not saved. The minimum SP during the routine is
+;                 entry_SP - 1 = caller_SP - 3 (the $06 floor stays conservative).
 ;   ABI remains UNVERIFIED and this ROM stays DEV ONLY (release_eligible: false).
 ;
 ; Zero-page layout:
@@ -34,9 +35,9 @@
 ;
 ; Stack usage (from caller's perspective):
 ;   JSR pushes 2 return-address bytes (caller_SP -> caller_SP - 2 = entry_SP).
-;   Routine pushes php (P) and phy (Y), then pops them before rts.
+;   Routine pushes php (P) and pops it before rts; Y is never touched.
 ;   RTS pops the JSR return address. SP is balanced back to caller_SP.
-;   Maximum stack depth during the routine is caller_SP - 4 = entry_SP - 2.
+;   Maximum stack depth during the routine is caller_SP - 3 = entry_SP - 1.
 ;
 ; 16-bit overflow safety:
 ;   trial = 4*root + 1 <= 509 (root <= 127), fits in 9 bits.
@@ -51,17 +52,12 @@
 api_slot_44:
     php                 ; save caller's P
     cld                 ; binary arithmetic
-    phy                 ; save caller's Y
     sta $FF             ; n_lo = A
     txa                 ; A = n_hi
     sta $FE             ; n_hi = X
-    lda #0
-    sta $FD             ; rem_hi = 0
-    sta $FC             ; rem_lo = 0
-    sta $FB             ; root = 0
-    sta $F8             ; trial_hi = 0
-    lda #1
-    sta $F7             ; trial_lo = 1  (= 4*0 + 1)
+    stz $FD             ; rem_hi = 0
+    stz $FC             ; rem_lo = 0
+    stz $FB             ; root = 0
     lda #8
     sta $FA             ; bits = 8
 loop:
@@ -113,24 +109,21 @@ loop:
     bcc rem_lt          ; rem_lo < trial_lo => rem < trial
 rem_ge:
     ; rem >= trial: rem -= trial (16-bit minus 9-bit)
-    sec
+    ; C is already 1 on every path into rem_ge (bne after cmp, or fall-through
+    ; from the equal-high compare with bcc not taken), so no SEC is needed.
     lda $FC             ; rem_lo
     sbc $F7             ; rem_lo -= trial_lo
     sta $FC             ; rem_lo
     lda $FD             ; rem_hi
     sbc $F8             ; rem_hi -= trial_hi + borrow
     sta $FD             ; rem_hi
+    ; C=1 here (rem >= trial, so the 16-bit subtract cannot borrow):
     ; root = (root << 1) | 1
-    lda $FB             ; root
-    asl a               ; root <<= 1
-    ora #1              ; root = (root << 1) | 1
-    sta $FB             ; root
+    rol $FB             ; root = (root << 1) | C
     bra next_bit
 rem_lt:
-    ; root = root << 1
-    lda $FB             ; root
-    asl a               ; root <<= 1
-    sta $FB             ; root
+    ; C=0 here (the compare above branched on borrow): root = root << 1
+    rol $FB             ; root = (root << 1) | C
 next_bit:
     ; bits--
     dec $FA             ; bits--
@@ -138,7 +131,6 @@ next_bit:
     ;
     ; Return: A = root, X = 0
     lda $FB             ; A = root (floor(sqrt(n)))
-    ldx #0              ; X = 0 (root fits in a byte)
-    ply                 ; Y = caller's Y
+    clx                 ; X = 0 (root fits in a byte)
     plp                 ; P = caller's P
     rts                 ; RTS pops JSR return address -> SP balanced to caller

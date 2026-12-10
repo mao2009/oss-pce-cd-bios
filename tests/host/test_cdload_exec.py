@@ -1,12 +1,13 @@
 """Host checks for the load-and-execute experiment (Issues #14 and #5): build, sector layout, labels. No emulator."""
 import hashlib
+import json
 from pathlib import Path
 import tempfile
 import unittest
 from tools.environment import requires_cc65
 
 from tools.build_cdload_exec import (EXEC_ADDRESS, HDR_BYTES, SECTOR_BYTES, USER_OFFSET, build_cdload_exec,
-                                     build_exec_disc, encode_sector, parse_labels)
+                                     build_exec_disc, encode_sector, parse_labels, write_exec_disc_manifest)
 from tools.build_rom import build
 from tools.make_cd_image import BIN_NAME, RAW_BYTES, sector_payload
 
@@ -61,6 +62,19 @@ class CdLoadExecBuildTests(unittest.TestCase):
         self.assertEqual(raw[at:at + SECTOR_BYTES], encode_sector(5, self.code))
         self.assertEqual(raw[at - 16:at - 16 + 12], b"\x00" + b"\xff" * 10 + b"\x00")  # sync pattern intact
         self.assertTrue(cue.exists())
+        manifest_path = self.root / "disc" / "exec-disc-manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        self.assertEqual(manifest["sector_sha256"], hashlib.sha256(raw[at:at + SECTOR_BYTES]).hexdigest())
+        self.assertEqual(manifest["payload_sha256"], hashlib.sha256(self.code).hexdigest())
+        # A caller that mutates the BIN after build refreshes the auxiliary manifest from the disc bytes.
+        mutated = bytearray(raw)
+        mutated[at] ^= 0x01
+        (self.root / "disc" / BIN_NAME).write_bytes(mutated)
+        write_exec_disc_manifest(self.root / "disc", 5)
+        refreshed = json.loads(manifest_path.read_text())
+        self.assertNotEqual(refreshed["sector_sha256"], manifest["sector_sha256"])
+        self.assertEqual(refreshed["sector_sha256"],
+                         hashlib.sha256(mutated[at:at + SECTOR_BYTES]).hexdigest())
 
     def test_disc_sector_count_is_configurable(self):
         cue = build_exec_disc(self.root / "single", 0, self.code, sectors=1)
@@ -94,7 +108,9 @@ from tools.build_cdload_exec import EXPECTED_MPR  # noqa: E402
 from tools.cdread_verify import PHASE_BUS_FREE, PHASE_COMMAND, PHASE_DATA_IN, PHASE_MESSAGE_IN, PHASE_STATUS  # noqa: E402
 
 PAYLOAD = bytes(range(1, 41))
-SYMBOLS = {"cd_halt_ok": 0xE100, "cd_payload_return": 0xE080, "payload_done": EXEC_ADDRESS + 0x20}
+SYMBOLS = {"cd_buffer_ready": 0xE010, "cd_data_done": 0xE020, "cd_halt_ok": 0xE100,
+           "cd_payload_return": 0xE080, "payload_done": EXEC_ADDRESS + 0x20,
+           "payload_entry": EXEC_ADDRESS}
 SCSI_SEQUENCE = [PHASE_COMMAND, PHASE_DATA_IN, PHASE_STATUS, PHASE_MESSAGE_IN, PHASE_BUS_FREE]
 
 
@@ -115,8 +131,7 @@ def observation(lba=5, count=1):
     buffer[judge.MARK_OFF:judge.MARK_OFF + 7] = bytes([0xA5, 0x5A, 0, 0, 0xF8, 0xFF, 0x3C])
     result = bytes([0, 16]) + SECTOR_BYTES.to_bytes(2, "little") + bytes([0, 0, 0])
     heads = {"cd_buffer_ready": "5a" * 32, "cd_data_done": sector[:32].hex()}
-    pcs = {"payload_entry": EXEC_ADDRESS, "payload_done": SYMBOLS["payload_done"],
-           "cd_payload_return": SYMBOLS["cd_payload_return"], "cd_halt_ok": SYMBOLS["cd_halt_ok"]}
+    pcs = {name: SYMBOLS[name] for name in judge.ORDER}
     records = {"CAP": [{"instruction_step": True, "cdrom_hardware": True, "cdrom_media": True}],
                "RUN": [], "HIT": [], "PHASE": []}
     for cycle in ("cold", "warm"):
@@ -160,6 +175,64 @@ def partial_failure(transferred=512, lba=5):
             "RUN": [{"cycle": c, "reason": "cd_halt_fail", **halt_fields(), "result_hex": result.hex(),
                      "buffer_hex": buffer.hex()}
                     for c in ("cold", "warm")]}
+
+
+# ---- sequential READ judges on synthetic records (no emulator) ----
+SEQ_LBA = 5
+SEQ_FIRST_CODE = PAYLOAD
+SEQ_SECOND_CODE = PAYLOAD[:-1] + bytes([PAYLOAD[-1] ^ 0x01])
+SEQ_SYMBOLS = {"cd_buffer_ready": 0xE010, "cd_data_done": 0xE020, "cd_second_read": 0xE030,
+               "payload_entry": EXEC_ADDRESS, "payload_done": EXEC_ADDRESS + 0x20,
+               "cd_payload_return": 0xE080}
+
+
+def two_read_observation(lba=SEQ_LBA):
+    """Synthetic cold+warm second-READ-success observation for judge_two_reads()."""
+    first_head = judge.first_sector_with_repeat(lba, SEQ_FIRST_CODE)[:32].hex()
+    second = encode_sector(lba + 1, SEQ_SECOND_CODE)
+    buffer = bytearray(6144)
+    buffer[:SECTOR_BYTES] = second
+    buffer[judge.EXEC_OFF:judge.EXEC_OFF + len(SEQ_SECOND_CODE)] = SEQ_SECOND_CODE
+    buffer[judge.MARK_OFF:judge.MARK_OFF + 7] = bytes([0xA5, 0x5A, 0, 0, 0xF8, 0xFF, judge.VARIANT_TRAILER])
+    result = bytes([30, 15]) + SECTOR_BYTES.to_bytes(2, "little") + bytes([0, 0, 0])
+    records = {"RUN": [], "HIT": [], "PHASE": []}
+    for cycle in ("cold", "warm"):
+        records["RUN"].append({"cycle": cycle, "reason": "cd_halt_fail", **halt_fields(),
+                               "sp": 0xFF, "mpr": list(EXPECTED_MPR),
+                               "result_hex": result.hex(), "buffer_hex": buffer.hex()})
+        for step, name in ((0, "cd_buffer_ready"), (10, "cd_data_done"), (20, "cd_second_read"),
+                           (30, "payload_entry"), (40, "payload_done"), (50, "cd_payload_return")):
+            row = {"cycle": cycle, "name": name, "step": step, "pc": SEQ_SYMBOLS[name]}
+            if name in ("cd_data_done", "cd_second_read"):
+                row["buffer_head_hex"] = first_head
+            records["HIT"].append(row)
+        for sector in (lba, lba + 1):
+            for phase in SCSI_SEQUENCE:
+                row = {"cycle": cycle, "scsi_phase": phase}
+                if phase == PHASE_DATA_IN:
+                    row.update(load_sector=sector, load_count=1)
+                records["PHASE"].append(row)
+    return records
+
+
+def second_read_failure_observation(lba=SEQ_LBA):
+    """Synthetic cold+warm second-READ-failure observation for judge_two_reads_second_fail()."""
+    first = judge.first_sector_with_repeat(lba, SEQ_FIRST_CODE)
+    buffer = bytearray(6144)
+    buffer[:SECTOR_BYTES] = first
+    buffer[judge.EXEC_OFF:judge.EXEC_WINDOW_END_OFF] = bytes([judge.SENTINEL]) * judge.EXEC_WINDOW_BYTES
+    result = bytes([5, 5, 0, 0, 0, 0, 0])
+    records = {"RUN": [], "HIT": [], "PHASE": []}
+    for cycle in ("cold", "warm"):
+        records["RUN"].append({"cycle": cycle, "reason": "cd_halt_fail", **halt_fields(),
+                               "sp": 0xFF, "mpr": list(EXPECTED_MPR),
+                               "result_hex": result.hex(), "buffer_hex": buffer.hex()})
+        for step, name in ((10, "cd_data_done"), (20, "cd_second_read")):
+            records["HIT"].append({"cycle": cycle, "name": name, "step": step,
+                                   "pc": SEQ_SYMBOLS[name], "buffer_head_hex": first[:32].hex()})
+        records["PHASE"].append({"cycle": cycle, "scsi_phase": PHASE_DATA_IN,
+                                 "load_sector": lba, "load_count": 1})
+    return records
 
 
 class CdLoadExecJudgeTests(unittest.TestCase):
@@ -264,6 +337,158 @@ class CdLoadExecJudgeTests(unittest.TestCase):
         prefix["RUN"][1]["buffer_hex"] = data.hex()
         with self.assertRaises(ValueError):
             judge.judge_failure(prefix, 4, 5, 512, sector=sector)
+
+
+class CdLoadExecSequentialJudgeTests(unittest.TestCase):
+    """The two sequential-READ judges on synthetic records: one accepted, each guarantee mutated."""
+
+    def assertTwoReadsRejected(self, records):
+        with self.assertRaises(ValueError):
+            judge.judge_two_reads(records, SEQ_FIRST_CODE, SEQ_SECOND_CODE, SEQ_LBA, SEQ_SYMBOLS)
+
+    def assertSecondReadFailureRejected(self, records):
+        with self.assertRaises(ValueError):
+            judge.judge_two_reads_second_fail(records, SEQ_FIRST_CODE, SEQ_LBA, SEQ_SYMBOLS)
+
+    def test_two_reads_observation_is_accepted(self):
+        judge.judge_two_reads(two_read_observation(), SEQ_FIRST_CODE, SEQ_SECOND_CODE, SEQ_LBA, SEQ_SYMBOLS)
+        repeated = two_read_observation()
+        for run in repeated["RUN"]:
+            buffer = bytearray(bytes.fromhex(run["buffer_hex"]))
+            buffer[7] = 1  # the second sector asks for another READ; only two may happen
+            run["buffer_hex"] = buffer.hex()
+        judge.judge_two_reads(repeated, SEQ_FIRST_CODE, SEQ_SECOND_CODE, SEQ_LBA, SEQ_SYMBOLS, second_repeat=True)
+        with self.assertRaises(ValueError):  # the repeat byte is part of the expected second sector
+            judge.judge_two_reads(repeated, SEQ_FIRST_CODE, SEQ_SECOND_CODE, SEQ_LBA, SEQ_SYMBOLS)
+
+    def test_two_reads_requires_cold_and_warm(self):
+        for missing in ("cold", "warm"):
+            with self.subTest(missing=missing):
+                records = two_read_observation()
+                records["RUN"] = [run for run in records["RUN"] if run["cycle"] != missing]
+                self.assertTwoReadsRejected(records)
+
+    def test_two_reads_rejects_wrong_between_read_head(self):
+        second = encode_sector(SEQ_LBA + 1, SEQ_SECOND_CODE)
+        cases = {"head": lambda hit: hit.update(buffer_head_hex=second[:32].hex()),
+                 "pc": lambda hit: hit.update(pc=hit["pc"] + 1)}
+        for name, edit in cases.items():
+            with self.subTest(case=name):
+                records = two_read_observation()
+                for hit in records["HIT"]:
+                    if hit["name"] == "cd_second_read":
+                        edit(hit)
+                self.assertTwoReadsRejected(records)
+
+    def test_two_reads_rejects_out_of_order_hits(self):
+        records = two_read_observation()
+        for hit in records["HIT"]:
+            if hit["name"] == "cd_second_read":
+                hit["step"] = 5
+        self.assertTwoReadsRejected(records)
+
+    def test_two_reads_rejects_wrong_scsi_trace(self):
+        def wrong_second_lba(records):
+            [row for row in records["PHASE"] if row["scsi_phase"] == PHASE_DATA_IN][-1]["load_sector"] = SEQ_LBA
+
+        def reordered_second_sequence(records):
+            rows = [row for row in records["PHASE"] if row["cycle"] == "cold"]
+            start = len(rows) - len(SCSI_SEQUENCE)
+            rows[start + 1], rows[start + 2] = rows[start + 2], rows[start + 1]
+            records["PHASE"] = [row for row in records["PHASE"] if row["cycle"] != "cold"] + rows
+
+        for name, edit in {"wrong_second_lba": wrong_second_lba,
+                           "reordered_second_sequence": reordered_second_sequence}.items():
+            with self.subTest(case=name):
+                records = two_read_observation()
+                edit(records)
+                self.assertTwoReadsRejected(records)
+
+    def test_two_reads_rejects_stale_first_sector_prefix(self):
+        records = two_read_observation()
+        for run in records["RUN"]:
+            buffer = bytearray(bytes.fromhex(run["buffer_hex"]))
+            buffer[0] ^= 0x01
+            run["buffer_hex"] = buffer.hex()
+        self.assertTwoReadsRejected(records)
+
+    def test_two_reads_rejects_first_payload_in_exec(self):
+        records = two_read_observation()
+        for run in records["RUN"]:
+            buffer = bytearray(bytes.fromhex(run["buffer_hex"]))
+            buffer[judge.EXEC_OFF:judge.EXEC_OFF + len(SEQ_FIRST_CODE)] = SEQ_FIRST_CODE
+            run["buffer_hex"] = buffer.hex()
+        self.assertTwoReadsRejected(records)
+
+    def test_two_reads_rejects_missing_execution_hit(self):
+        for missing in ("payload_entry", "payload_done", "cd_payload_return"):
+            with self.subTest(missing=missing):
+                records = two_read_observation()
+                records["HIT"] = [hit for hit in records["HIT"] if hit["name"] != missing]
+                self.assertTwoReadsRejected(records)
+
+    def test_two_reads_rejects_out_of_order_execution(self):
+        records = two_read_observation()
+        hits = records["HIT"]
+        entry = next(i for i, hit in enumerate(hits) if hit["name"] == "payload_entry")
+        done = next(i for i, hit in enumerate(hits) if hit["name"] == "payload_done")
+        hits[entry], hits[done] = hits[done], hits[entry]
+        self.assertTwoReadsRejected(records)
+
+    def test_two_reads_rejects_wrong_marker_tuple(self):
+        for index, value in ((4, 0xF7), (6, 0x3C)):
+            with self.subTest(index=index):
+                records = two_read_observation()
+                for run in records["RUN"]:
+                    buffer = bytearray(bytes.fromhex(run["buffer_hex"]))
+                    buffer[judge.MARK_OFF + index] = value
+                    run["buffer_hex"] = buffer.hex()
+                self.assertTwoReadsRejected(records)
+
+    def test_two_reads_rejects_truncated_ram_dump(self):
+        records = two_read_observation()
+        for run in records["RUN"]:
+            run["buffer_hex"] = run["buffer_hex"][:2 * (judge.MARK_OFF + 6)]
+        self.assertTwoReadsRejected(records)
+
+    def test_second_read_failure_observation_is_accepted(self):
+        judge.judge_two_reads_second_fail(second_read_failure_observation(), SEQ_FIRST_CODE, SEQ_LBA, SEQ_SYMBOLS)
+
+    def test_second_read_failure_requires_cold_warm_and_halt_state(self):
+        def wrong_mpr(records):
+            records["RUN"][1]["mpr"][1] = 0xF7
+
+        cases = {"missing_warm": lambda r: r["RUN"].pop(),
+                 "wrong_sp": lambda r: r["RUN"][0].update(sp=0xFE),
+                 "wrong_mpr": wrong_mpr}
+        for name, edit in cases.items():
+            with self.subTest(case=name):
+                records = second_read_failure_observation()
+                edit(records)
+                self.assertSecondReadFailureRejected(records)
+
+    def test_second_read_failure_rejects_buffer_change(self):
+        records = second_read_failure_observation()
+        for run in records["RUN"]:
+            buffer = bytearray(bytes.fromhex(run["buffer_hex"]))
+            buffer[0] ^= 0x01
+            run["buffer_hex"] = buffer.hex()
+        self.assertSecondReadFailureRejected(records)
+
+    def test_second_read_failure_rejects_exec_copy(self):
+        records = second_read_failure_observation()
+        for run in records["RUN"]:
+            buffer = bytearray(bytes.fromhex(run["buffer_hex"]))
+            buffer[judge.EXEC_OFF] = 0x00
+            run["buffer_hex"] = buffer.hex()
+        self.assertSecondReadFailureRejected(records)
+
+    def test_second_read_failure_rejects_extra_data_in(self):
+        records = second_read_failure_observation()
+        for cycle in ("cold", "warm"):
+            records["PHASE"].append({"cycle": cycle, "scsi_phase": PHASE_DATA_IN,
+                                     "load_sector": SEQ_LBA + 1, "load_count": 1})
+        self.assertSecondReadFailureRejected(records)
 
 
 if __name__ == "__main__":

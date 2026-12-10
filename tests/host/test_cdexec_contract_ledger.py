@@ -7,10 +7,14 @@ VERIFIED or PASS.
 """
 import json
 import re
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import cdexec_payload_fixture as fx  # noqa: E402
+
 LEDGER = ROOT / 'docs' / 'cd-exec-contract-ledger.md'
 CONTRACTS = ROOT / 'spec' / 'api_contracts.json'
 
@@ -148,7 +152,7 @@ class LedgerTests(unittest.TestCase):
 
     def test_no_bios_execution_or_rom_wiring_is_claimed(self):
         self.assertIn('ROM 配線なし', self.text)
-        self.assertIn('危険な純正 JSR は 0 回', self.text)
+        self.assertIn('危険な純正 JSR の許可数は 0', self.text)
 
 
 class RegressionTests(unittest.TestCase):
@@ -242,6 +246,37 @@ class Slot5Tests(unittest.TestCase):
 class SlotUnwiredTests(unittest.TestCase):
     def test_no_cd_exec_e00f_or_57359_reference_in_src_or_makefile(self):
         self.assertEqual(unwired_hits(), [])
+
+
+class ClassificationCrossCheckTests(unittest.TestCase):
+    """The fixture's CONFIRMED/UNCONFIRMED/DEV-ONLY classification must not promote ledger rows."""
+
+    def setUp(self):
+        self.rows = {row['id']: row for row in ledger_rows(LEDGER.read_text(encoding='utf-8'))}
+
+    def test_every_contract_row_is_classified(self):
+        classified = {entry['id'] for entry in fx.CONTRACT_CLASSIFICATION}
+        self.assertTrue(REQUIRED_IDS <= classified)
+
+    def test_confirmed_maps_only_to_source_fact_and_unconfirmed_never_does(self):
+        for entry in fx.CONTRACT_CLASSIFICATION:
+            if entry['classification'] == 'DEV-ONLY':
+                continue
+            with self.subTest(id=entry['id']):
+                self.assertIn(entry['id'], self.rows)
+                status = self.rows[entry['id']]['status']
+                if entry['classification'] == 'CONFIRMED':
+                    self.assertEqual(status, 'SOURCE_FACT')
+                    # caller / repo の事実だけを CONFIRMED にできる（callee の主張は不可）。
+                    self.assertIn(self.rows[entry['id']]['scope'], {'caller', 'repo'})
+                else:
+                    self.assertNotEqual(status, 'SOURCE_FACT')
+
+    def test_dev_only_entries_are_not_ledger_rows(self):
+        for entry in fx.CONTRACT_CLASSIFICATION:
+            if entry['classification'] == 'DEV-ONLY':
+                with self.subTest(id=entry['id']):
+                    self.assertNotIn(entry['id'], self.rows)
 
 
 if __name__ == '__main__':

@@ -79,16 +79,14 @@ class MaSqrtReferencePrepTests(unittest.TestCase):
             self.assertEqual(len(hits), 1, f"expected exactly one instruction line: {pattern}")
             return hits[0]
 
-        phy = only(r"^\s*phy\b")
+        # Y is never modified, so the body must not save/restore it.
+        self.assertEqual([l for l in lines if re.match(r"^\s*(phy|ply)\b", l)], [])
         root_to_a = only(r"^\s*lda \$FB\s+; A = root \(floor\(sqrt\(n\)\)\)")
-        x_zero = only(r"^\s*ldx #0\b")
-        ply = only(r"^\s*ply\b")
+        x_zero = only(r"^\s*clx\b")
         plp = only(r"^\s*plp\b")
         rts = only(r"^\s*rts\b")
-        self.assertLess(phy, ply)            # Y saved on entry, restored before return
         self.assertLess(root_to_a, x_zero)   # A = root is set before X = 0
-        self.assertLess(x_zero, ply)
-        self.assertLess(ply, plp)
+        self.assertLess(x_zero, plp)
         self.assertLess(plp, rts)
 
 

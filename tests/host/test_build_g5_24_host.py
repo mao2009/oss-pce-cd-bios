@@ -143,11 +143,7 @@ class BuildDotmod24HostTests(unittest.TestCase):
 # (slot_44.o 0x80->0x7D, OVERRIDES 0x5C2->0x5BF end $E7E7, headroom 0x18 below $E800);
 # all seven stub-default builders still converge to the same image; cross-checked
 # vs test-reported actuals.
-# $2F EX_BGOFF re-pin (Issue #57): +36B slot_2F body (CR shadow, AND #$7F);
-# FALLBACK loses one stub so api_unimplemented and later overrides shift;
-# OVERRIDES end $E7C3, $E800 floor intact (headroom 0x3C); all seven
-# stub-default builders converge to the same image.
-            pinned = "38fd25faf0f90e525952f857fdea4b94b9c941e4a686464fba9cfb5abd69e7f4"
+            pinned = "035980df9ef8e699c2d64aa9f4b993fabf0edbbfd0ed6713ecda61a5cbd09991"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline")
 

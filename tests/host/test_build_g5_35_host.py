@@ -64,50 +64,45 @@ B1_BODY = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28, 0x60))
 # OVERRIDES/FALLBACK layout; $35 FALLBACK stub moved $E1E6->$E1EB (+5). The 16
 # overlapping SHAs below were refreshed in 2293d0ec; this vector is refreshed to
 # the actual deterministic all-stub multibank-dev value.
-PAIR1_STUB35_VECTOR = (0x4C, 0xE1, 0xE1)  # $2F EX_BGOFF re-pin (Issue #57): one fewer FALLBACK stub shifts the linked $35 stub $E1E6 -> $E1E1; within-tree stub-$35 == baseline invariant unchanged
+PAIR1_STUB35_VECTOR = (0x4C, 0xE6, 0xE1)  # R52: linked $35 FALLBACK stub $E1E6 after EX_DSPON $32 bank0 override (R45 multibank-dev base had $E1EB); within-tree stub-$35 == baseline invariant unchanged
 # $32 EX_DSPON re-pin (Issue #60): +35B slot_32 body (shared publish tail with
 # slot_2E); FALLBACK 59->58 stubs so api_unimplemented $E229->$E226 and all
 # later stubs/overrides shift -5/-3; OVERRIDES end $E7FE, $E800 floor intact.
 # 16 fresh SHAs below (same matrix, pinned cc65 71746c8, debug); cross-checked
 # vs test-reported actuals; stub-$35 == all-stub-baseline invariant unchanged.
-# $2F EX_BGOFF re-pin (Issue #57): +36B slot_2F body; FALLBACK loses one
-# stub so api_unimplemented and all later stubs shift -5; OVERRIDES end
-# $E7C3, $E800 floor intact (headroom 0x3C). 16 fresh SHAs below (same
-# matrix, pinned cc65 71746c8, debug); cross-checked vs test-reported
-# actuals; stub-$35 == all-stub-baseline invariant unchanged.
 PINNED_OVERLAPPING_16_STUB = {
     "stub-stub-stub-stub":
-        "38fd25faf0f90e525952f857fdea4b94b9c941e4a686464fba9cfb5abd69e7f4",
+        "035980df9ef8e699c2d64aa9f4b993fabf0edbbfd0ed6713ecda61a5cbd09991",
     "stub-stub-stub-experimental":
-        "a7b4283c3f8a1405fe83054c4216d37688774e6674e4d097c9826fcebb37877c",
+        "84d6772c8bdf3b55ffd505d02f32a404a10b53adfcecd9e93b5d383278e6918b",
     "stub-stub-experimental-stub":
-        "d70d58fc3763625bf8a50382d455fcf586b30d06713ee8514f091c171ab179ea",
+        "b269277597486a430c22c37a7df6a2a8f456d35128405ed117d4719c813ed2f7",
     "stub-stub-experimental-experimental":
-        "a69a2f0ee9b349e1d4875d95b43f770ff032b722153bbd7bb7387084c24e2807",
+        "e1eaf470750a0650fd6725fe1ab1430e5780e740e7d25fabb801055572fb31b3",
     "stub-experimental-stub-stub":
-        "bbf9a901a2e09009f207c826bed92e34604f5b67da3dbac086b50022e2e22ae4",
+        "c6c11a1ac00979d003223ca72320be2d33229f556d8cdee17f6838335ded81c6",
     "stub-experimental-stub-experimental":
-        "06aaad26dfa57c53fc2e7c2d0404507aec3ce56e6c1fd23f18ded6633751ec79",
+        "e9ab3ec48beefd9a9c0e51e3ab58d451ba42c4ba069f7c69eb4d2dd074a41076",
     "stub-experimental-experimental-stub":
-        "4ced9a44d4b099cd77421ccd1a56bc24274ad0765d6b85884a80b1bd65d01000",
+        "e15425c1dfdbd1196502b5d475df2230aa2486bb961b12b01657562ed38e167e",
     "stub-experimental-experimental-experimental":
-        "e75f35c05875bd3a161a8250bc104448a15af6b10906ec173e6b1c9c374f0998",
+        "4e310a160298deed7660272867904e5e24d1817b0fc57d138ff885f77ec43edd",
     "experimental-stub-stub-stub":
-        "e8eed1c619fc07b8b5e62474831e4b45438b5d60d10ecdadb09eca602e68616e",
+        "fc561a06f75b17334ba404825e61f37e5cb193c2d2d32ff9b63d74c4ab2db8b8",
     "experimental-stub-stub-experimental":
-        "84461231df23bd37f6aa15cfb124e2ca44e58f846fc7117b7ff9b7ce4d49ef9c",
+        "18191d363d9e157fd7f2a3ba63e81cec86f3e8eb4c879305fafb2c002f7c9987",
     "experimental-stub-experimental-stub":
-        "c2138aa6316e7d3062ee334719b1616ff2fbc8584a1a8bac5fbfa5f2edffcaa0",
+        "eb9bdaf79aece8745d096295c9f3aeeb95f70502b8be2b5895cddd5a07eff6e7",
     "experimental-stub-experimental-experimental":
-        "6a0923f2314fe18f0c1a2c720c2dfdb818d5eab9e4c52da41e6187acb2c72960",
+        "8c9f9667733cba699d61d86125f608e61d943f29ec18681e7e98fdd08bcf5f17",
     "experimental-experimental-stub-stub":
-        "054ed684c6de84ba17dbd031fcacb27987dc89d3c51ee0023cbc41f9bb89285d",
+        "fa286adb6b361e85d2dbd4c4810da05b5177c4bcaa8e6ea6c1ac265a73a48fa0",
     "experimental-experimental-stub-experimental":
-        "0af9d9f4159b9fec429cce4f7f1a2b98c554a939657d2ea6351960e9360ae3d4",
+        "7c76a9a0bf52cfc39b095a2c4fe6e512b96248efecd4deca762e270af1666bcf",
     "experimental-experimental-experimental-stub":
-        "7bb87ea6f3c633b7ad907e4a56cac84dc90a63612865efe130122c9fbd9e73a3",
+        "c3b5f23a6fb8dcc72c6f5904c92ce95dc5d35d80821c16be3af6b9362228105c",
     "experimental-experimental-experimental-experimental":
-        "f3a0a9ba044d67f1b648a60423691cadb6771ee752451c8924123d8efd561369",
+        "6a72e64df5ea58befa24012cf71a3e15e6c09b6fe34cea91a620abff79b566f7",
 }
 
 
@@ -207,11 +202,7 @@ class BuildSprdma35HostTests(unittest.TestCase):
             data = rom.read_bytes()
             self.assertEqual(len(data), 262144)
             self.assertNotIn("ex_sprdma_entry", syms)
-# $2F EX_BGOFF re-pin (Issue #57): +36B slot_2F body (CR shadow, AND #$7F);
-# FALLBACK loses one stub so api_unimplemented and later overrides shift;
-# OVERRIDES end $E7C3, $E800 floor intact (headroom 0x3C); all seven
-# stub-default builders converge to the same image.
-            pinned = "38fd25faf0f90e525952f857fdea4b94b9c941e4a686464fba9cfb5abd69e7f4"  # $2D re-pin (Issue #55); see PINNED_OVERLAPPING_16_STUB note
+            pinned = "035980df9ef8e699c2d64aa9f4b993fabf0edbbfd0ed6713ecda61a5cbd09991"  # $2D re-pin (Issue #55); see PINNED_OVERLAPPING_16_STUB note
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline")
 
@@ -588,7 +579,7 @@ class BuildSprdma35HostTests(unittest.TestCase):
                          # PINNED_OVERLAPPING_16_STUB note).
                          # $2D re-pin (Issue #55): same 4b19e48a image.
                          # $3B re-pin (Issue #69, merged): same 7f8487c9 image.
-                         "38fd25faf0f90e525952f857fdea4b94b9c941e4a686464fba9cfb5abd69e7f4",
+                         "035980df9ef8e699c2d64aa9f4b993fabf0edbbfd0ed6713ecda61a5cbd09991",
                          "all-stub default differs from pinned baseline")
 
 
