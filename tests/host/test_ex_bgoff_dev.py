@@ -151,5 +151,64 @@ class SpecContractConsistencyTests(unittest.TestCase):
             self.assertTrue((ROOT / path).is_file(), path)
 
 
+class IntegrationJudgeTests(unittest.TestCase):
+    """The real-core judge's pure helpers, exercised without a core run.
+
+    The mutant reasons and the exact 8 KiB work-RAM length are what stop an
+    unrelated halt/SP/MPR failure (or a malformed dump) from being counted as
+    detection of a specific EX_BGOFF mutant.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        import sys
+        sys.path.insert(0, str(ROOT / "tests" / "integration"))
+        import geargrafx_dev_bgoff as judge
+        cls.judge = judge
+
+    def test_full_wram_accepts_exactly_8192_hex_bytes(self):
+        rows = [{"phase": "cold", "work_ram_hex": "00" * 0x2000},
+                {"phase": "loaded", "work_ram_hex": "AA" * 0x2000}]
+        self.judge.require_full_wram("ok", rows)
+
+    def test_full_wram_rejects_wrong_length_and_bad_values(self):
+        bad = ["00" * 0x1FFF, "00" * 0x2001, "zz", True, None, 8192]
+        for value in bad:
+            with self.subTest(value=repr(value)[:20]):
+                with self.assertRaises(self.judge.cr.InvalidObservation):
+                    self.judge.require_full_wram("bad", [{"phase": "cold", "work_ram_hex": value}])
+        # A loaded row is judged too, not only the cold one.
+        with self.assertRaises(self.judge.cr.InvalidObservation):
+            self.judge.require_full_wram(
+                "bad", [{"phase": "cold", "work_ram_hex": "00" * 0x2000},
+                        {"phase": "loaded", "work_ram_hex": "00" * 0x1FFF}])
+
+    def test_every_mutant_names_its_own_expected_reason(self):
+        names = {name for name, _find, _replace in self.judge.MUTANTS}
+        names |= {name for name, _find, _replace in self.judge.REJECT_MUTANTS}
+        self.assertEqual(set(self.judge.MUTANT_REASONS), names)
+        for name, reasons in self.judge.MUTANT_REASONS.items():
+            with self.subTest(mutant=name):
+                self.assertTrue(reasons)
+                for unrelated in self.judge.UNRELATED_REASONS:
+                    self.assertNotIn(unrelated, reasons)
+
+    def test_judge_accepts_only_the_matching_reason(self):
+        for name, reasons in self.judge.MUTANT_REASONS.items():
+            with self.subTest(mutant=name):
+                self.assertEqual(self.judge.judge_mutant_rejection(name, f"{name}: {reasons[0]} observed"), reasons[0])
+
+    def test_judge_rejects_unrelated_halt_sp_mpr_reasons(self):
+        for name in self.judge.MUTANT_REASONS:
+            for unrelated in self.judge.UNRELATED_REASONS:
+                with self.subTest(mutant=name, reason=unrelated):
+                    with self.assertRaises(ValueError):
+                        self.judge.judge_mutant_rejection(name, f"{name}: {unrelated}")
+
+    def test_judge_rejects_another_mutants_reason(self):
+        with self.assertRaises(ValueError):
+            self.judge.judge_mutant_rejection("bb_not_cleared", "mut: shadow $A5F0, want $A570")
+
+
 if __name__ == "__main__":
     unittest.main()

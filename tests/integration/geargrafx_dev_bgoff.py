@@ -16,17 +16,20 @@ byte rewritten (STA $0002 -> STA $0003), stack smash (STA $2502 -> STA $2100:
 out-of-contract stack-page write caught by the narrowed RAM diff),
 shadow-not-published (STA $2502 -> NOP NOP NOP: CR still loses BB but the owned
 shadow image is lost), and reject-bypass (CMP #$A5 -> CMP #$00: the unseeded
-reject path takes the ok path and must be caught by the CR/shadow/RAM
-invariance checks).
+reject path takes the ok path, observable as the wrong A/P/X/Y result).
+Each mutant must be rejected by its OWN expected reason (MUTANT_REASONS); an
+unrelated halt/SP/MPR failure is not a detection.
 
 All mutant anchors must be UNIQUE inside the linked slot body (bounded by the
 slot's own ld65 module size from dev.map), so a search can never match a
 sibling slot's identical instruction sequence.
 
-Completeness before judgment: geargrafx_dev_cr.check validates the observation
-shape/fields/ranges/RAM first (InvalidObservation) and only then the contract
-(ContractViolation); this harness never reports a contract rejection for a
-malformed or missing observation.
+Completeness before judgment: this harness requires every cold/loaded
+work-RAM dump to be exactly 8192 bytes of hex (rejecting 8191/8193/invalid
+hex/bool/null), then geargrafx_dev_cr.check validates the observation
+shape/fields/ranges/RAM (InvalidObservation) and only then the contract
+(ContractViolation); it never reports a contract rejection for a malformed or
+missing observation.
 
 Run:
   TOOLS_DIR=... python3 tests/integration/geargrafx_dev_bgoff.py \
@@ -81,12 +84,27 @@ CASES = [(("bb-clear", 0x80, 0x00), (0x12, 0x34, 0x56, 0x34, 0xFF), True),
          (("sp05", 0xB0, 0x00), (0x12, 0x34, 0x56, 0x34, 0x05), True),
          (("sp05-uninit", 0x00, 0x00), (0x12, 0x34, 0x56, 0x34, 0x05), False)]
 
-# Contract-mismatch messages that count as a mutant DETECTION. Anything else
-# (construction error, probe crash, malformed observation) is not a detection.
-DETECTION_KEYS = ("A/P/X/Y observed", "stack not balanced", "RAM sentinel",
-                  "did not reach its halt loop", "MPR changed", "MPR0 not restored",
-                  "CR $", "VDC CR", "VDC AR", "shadow ", "out-of-contract RAM write",
-                  "reject path changed", "reserved shadow")
+# Per-mutant ContractViolation reasons that count as a DETECTION. A shared
+# "any contract error" set would let an unrelated halt/SP/MPR failure excuse a
+# mutant, so every mutant names only the check its mutation is meant to trip.
+MUTANT_REASONS = {
+    "bb_not_cleared": ("VDC CR",),
+    "sb_cleared": ("VDC CR",),
+    "bb_set": ("VDC CR",),
+    "other_bits": ("VDC CR",),
+    "high_rewritten": ("VDC CR",),
+    "stack_smash": ("out-of-contract RAM write",),
+    "shadow_not_published": ("shadow ",),
+    "reject_bypass": ("A/P/X/Y observed",),
+}
+# A well-formed observation can still fail for a reason unrelated to the
+# mutation (the guest never reached its halt loop, the stack did not balance,
+# an MPR was clobbered). Those never count as detection of a specific mutant.
+UNRELATED_REASONS = ("did not reach its halt loop", "stack not balanced",
+                     "MPR changed", "MPR0 not restored")
+# The probe dumps the whole 8 KiB work-RAM page (Issue #242), so cold/loaded
+# observations must carry exactly this many bytes before any contract check.
+FULL_WRAM_BYTES = 0x2000
 
 
 def slot_body_size(map_text, slot):
@@ -124,6 +142,52 @@ def patch_anchor(rom_bytes, code_at, size, name, find, replace):
     return bytes(mutant), at
 
 
+def require_full_wram(label, rows):
+    """Validate full-length work-RAM dumps before any contract judgment.
+
+    The probe dumps CPU $2000-$3FFF (8 KiB, Issue #242), so a cold/loaded row
+    must carry exactly 8192 bytes of hex. Previously a shorter dump passed
+    (``>= 0x2000``) and a longer one was silently truncated by index math;
+    both, plus non-hex/bool/null values, are malformed observations
+    (InvalidObservation), never a contract verdict.
+    """
+    if not isinstance(rows, (list, tuple)):
+        raise cr.InvalidObservation(f"{label}: probe observation rows must be a list/tuple")
+    for row in rows:
+        if not isinstance(row, dict):
+            raise cr.InvalidObservation(f"{label}: probe observation row is not an object")
+        phase = row.get("phase")
+        if phase not in ("cold", "loaded"):
+            continue
+        raw = row.get("work_ram_hex")
+        if isinstance(raw, bool) or not isinstance(raw, str):
+            raise cr.InvalidObservation(
+                f"{label}: {phase} work_ram_hex must be a hex string, got {type(raw).__name__}")
+        try:
+            wram = bytes.fromhex(raw)
+        except ValueError as error:
+            raise cr.InvalidObservation(f"{label}: {phase} work_ram_hex is not valid hex") from error
+        if len(wram) != FULL_WRAM_BYTES:
+            raise cr.InvalidObservation(
+                f"{label}: {phase} work_ram_hex has {len(wram)} bytes, want {FULL_WRAM_BYTES}")
+
+
+def judge_mutant_rejection(name, message):
+    """Return the mutation-specific reason matched in a ContractViolation message.
+
+    Raises ValueError when the rejection is unrelated (halt/SP/MPR) or does not
+    match the reason this mutant exists to prove.
+    """
+    expected = MUTANT_REASONS[name]
+    unrelated = [key for key in UNRELATED_REASONS if key in message]
+    if unrelated:
+        raise ValueError(f"mutant {name}: rejected for an unrelated reason {unrelated}: {message}")
+    matched = [key for key in expected if key in message]
+    if not matched:
+        raise ValueError(f"mutant {name}: rejected without its expected reason {expected}: {message}")
+    return matched[0]
+
+
 def run(probe, rom_bytes, folder, cue, reset, entry, label, pattern, regs, seed_shadow=True):
     """One real-core run for a (CR pattern, register preset) pair."""
     cr_low, cr_high = pattern
@@ -134,6 +198,7 @@ def run(probe, rom_bytes, folder, cue, reset, entry, label, pattern, regs, seed_
     rom = folder / f"{label}.pce"
     rom.write_bytes(variant)
     rows = dev.run_probe(probe, rom.resolve(), cue, count=cr.RUN_STEPS)
+    require_full_wram(label, rows)
     return cr.check(label, rows, halt, a, x, y, p, sp, cr_low, cr_high, SET_MASK, CLEAR_MASK,
                     seed_shadow=seed_shadow)
 
@@ -191,8 +256,7 @@ def main():
                     run(probe, mutant, folder, cue, reset, entry, f"mut-{name}",
                         pattern, regs, seed_shadow=seeded)
                 except cr.ContractViolation as error:
-                    if not any(key in str(error) for key in DETECTION_KEYS):
-                        raise
+                    judge_mutant_rejection(name, str(error))
                     print(f"MUTANT-REJECTED {name}: {error}", flush=True)
                     evidence["negative_cases"].append(
                         {"case": name, "rejected_by": str(error),
