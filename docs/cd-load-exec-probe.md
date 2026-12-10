@@ -27,18 +27,23 @@ both the first and the last sector).
 
 The PCEX reserved byte is not a header field: `BUF+7 = 1` makes stage 0 issue one more READ(6) of the
 next LBA before the header check, and `0` keeps the normal single-READ path. The repeat is bounded to
-one even if the next sector also carries `1`. The staging buffer is deliberately not re-seeded before
-the second transfer, so the post-READ 2048-byte compare proves the whole buffer was replaced rather
-than a stale prefix surviving. A second READ past the disc end must report the project-own result
-block `(5, 5, 0)` and leave both the staging buffer and the `$3000` EXEC sentinel unchanged.
+one even if the next sector also carries `1`; the repeat-bound scenario sets that byte in both sectors and
+the judge requires exactly two READ command sequences (no third READ). The staging buffer is deliberately
+not re-seeded before the second transfer, so the post-READ 2048-byte compare proves the whole buffer was
+replaced rather than a stale prefix surviving. A second READ past the disc end must report the project-own
+result block `(5, 5, 0)` and leave both the staging buffer and the `$3000` EXEC sentinel unchanged; at that
+halt the judge also pins SP `$FF` and the full expected MPR to the DEV contract.
 
 The probe's HIT records expose only the first 32 bytes of the staging buffer, so the between-READ
 check is a 32-byte head check at `cd_data_done` and `cd_second_read`; it is not a whole-sector check.
-The sequential-success judge also requires the execution path after the second READ: the HIT order must be
+Every checked HIT's real PC must equal its linked symbol address. The sequential-success judge also
+requires the execution path after the second READ: the HIT order must be
 `cd_second_read`, `payload_entry`, `payload_done`, `cd_payload_return` (steps increasing), and the full marker
-tuple `A5 5A, MPR1, SP, trailer` must be the variant payload's. A record missing an execution HIT, arriving
-out of order, or carrying a wrong marker tuple is rejected. The judges are also covered by synthetic-record
-host tests (`tests.host.test_cdload_exec`).
+tuple `A5 5A, MPR1, SP, trailer` must be the variant payload's. The emulator's phase trace must show two
+complete `COMMAND -> DATA_IN -> STATUS -> MESSAGE_IN -> BUS_FREE` sequences with the two requested LBAs.
+A record missing an execution HIT, arriving out of order, carrying a wrong PC or a wrong marker tuple is
+rejected. The judges are also covered by synthetic-record host tests (`tests.host.test_cdload_exec`).
+`exec-disc-manifest.json` is refreshed from the on-disc sector whenever a caller mutates the BIN.
 
 ## Negative cases (same judge; each must be rejected)
 
@@ -75,10 +80,8 @@ cmp build/debug/cdload-exec/cdload-exec-probe-not-bios.pce build/release/cdload-
 - Real PC Engine hardware or a second emulator (NOT_TESTED).
 - A partial sector read with bytes transferred strictly between 0 and 2048 is covered only by the deterministic
   `eject-after-data=N` abort; an abort at another SCSI phase is NOT_TESTED.
-- Sequential-READ SP/MPR at the failed-second-READ halt (not asserted there), and the second READ's SCSI
-  phase sequence (only its DATA_IN request and the final result block are checked; `check_scsi_sequence`
-  covers the single-READ path). The between-READ buffer observation is the 32-byte head only, and the
-execution HITs are checked by name/order/marker tuple, not by their PC values.
+- Sequential-READ between-READ buffer observation is the 32-byte head only (a wider dump would change the
+  shared probe's HIT record contract). Real PC Engine hardware or a second emulator is NOT_TESTED.
 - A RAM copy fault (no RAM fault injection), an exec address other than `$3000`, and a payload larger than one sector.
   Length 256+, sector overflow and load-address excess are unrepresentable in one-byte PCEX (see `tests.host.test_pcex_boundary` and #668 evidence); the 255-byte maximum is proven on the real core, but a real-core negative for the unencodable values is NOT_RUN.
 - Any compatibility, boot, or game-loading result. The default DEV ROM, the #4 startup ROM and the 81-entry API table

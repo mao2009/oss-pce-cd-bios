@@ -31,7 +31,8 @@ USER_OFFSET = 16
 MAGIC = b"PCEX"
 
 PAYLOAD = bytes(range(1, 41))
-SYMBOLS = {"cd_halt_ok": 0xE100, "cd_payload_return": 0xE080, "payload_done": EXEC_ADDRESS + 0x20}
+SYMBOLS = {"cd_buffer_ready": 0xE010, "cd_data_done": 0xE020, "payload_entry": EXEC_ADDRESS,
+           "payload_done": EXEC_ADDRESS + 0x20, "cd_payload_return": 0xE080, "cd_halt_ok": 0xE100}
 SCSI_SEQUENCE = [PHASE_COMMAND, PHASE_DATA_IN, PHASE_STATUS, PHASE_MESSAGE_IN, PHASE_BUS_FREE]
 
 
@@ -53,8 +54,7 @@ def success_observation(code=PAYLOAD, lba=5, count=1):
     buffer[judge.MARK_OFF:judge.MARK_OFF + 7] = bytes([0xA5, 0x5A, 0, 0, 0xF8, 0xFF, 0x3C])
     result = bytes([0, 16]) + SECTOR_BYTES.to_bytes(2, "little") + bytes([0, 0, 0])
     heads = {"cd_buffer_ready": "5a" * 32, "cd_data_done": sector[:32].hex()}
-    pcs = {"payload_entry": EXEC_ADDRESS, "payload_done": SYMBOLS["payload_done"],
-           "cd_payload_return": SYMBOLS["cd_payload_return"], "cd_halt_ok": SYMBOLS["cd_halt_ok"]}
+    pcs = {name: SYMBOLS[name] for name in judge.ORDER}
     records = {"CAP": [{"instruction_step": True, "cdrom_hardware": True, "cdrom_media": True}],
                "RUN": [], "HIT": [], "PHASE": []}
     for cycle in ("cold", "warm"):
@@ -254,6 +254,25 @@ class PcexJudgeBoundaryTests(unittest.TestCase):
         del records["RUN"][0]["buffer_hex"]
         with self.assertRaises((ValueError, KeyError)):
             judge.check_exec_untouched(records)
+
+    def test_success_with_wrong_hit_pc_is_rejected(self):
+        records = success_observation()
+        hit = next(h for h in records["HIT"] if h["cycle"] == "cold" and h["name"] == "cd_data_done")
+        hit["pc"] += 1
+        with self.assertRaises(ValueError) as caught:
+            judge.judge_success(records, PAYLOAD, SYMBOLS, 5, 1)
+        self.assertIn("cd_data_done", str(caught.exception))
+
+    def test_success_with_missing_hit_is_rejected(self):
+        records = success_observation()
+        records["HIT"] = [h for h in records["HIT"]
+                          if not (h["cycle"] == "warm" and h["name"] == "cd_buffer_ready")]
+        with self.assertRaises(ValueError) as caught:
+            judge.judge_success(records, PAYLOAD, SYMBOLS, 5, 1)
+        self.assertIn("differs from", str(caught.exception))
+        with self.assertRaises(ValueError) as caught:
+            judge._check_hit_pcs(records, SYMBOLS, ("cd_buffer_ready",))
+        self.assertIn("cd_buffer_ready was not reached", str(caught.exception))
 
     def test_beyond_window_bytes_are_ignored_success_and_failure(self):
         # $3100-$3FFF is unseeded by the guest; mutating it must not affect either judge.
