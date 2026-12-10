@@ -143,7 +143,9 @@ class BuildScrmod25HostTests(unittest.TestCase):
 # (slot_44.o 0x80->0x7D, OVERRIDES 0x5C2->0x5BF end $E7E7, headroom 0x18 below $E800);
 # all seven stub-default builders still converge to the same image; cross-checked
 # vs test-reported actuals.
-            pinned = "d88ef347af291620875223ba44549ee4b7d18427ab3d93f91a61d067219c5e6d"
+            # #1020/#1158 re-pin: MA_SQRT $44 body moved to bank4 behind a 62 B bank0
+# dispatcher (net -63 B bank0); refreshed from the deterministic pinned-cc65 build.
+            pinned = "955111d541a9b0829e370c9dac5aa620af49af121375ec45bef5d61c6edfc483"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline")
 
