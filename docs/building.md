@@ -171,7 +171,7 @@ make dev-bios-ipl-loader-integration # multi-sector, 256 KiB DEV BIOS-buffer pat
 
 [PR #681](https://github.com/mao2009/oss-pce-cd-bios/pull/681) reports 22 synthetic cases cold/warm for the 8 KiB probe. [PR #683](https://github.com/mao2009/oss-pce-cd-bios/pull/683) reports the same 22 scenarios through a **separate 256 KiB DEV image** loaded via pinned Geargrafx `LoadBiosFromBuffer`, with a CAP identity check against silent HuCARD fallback. These two outputs are not the ordinary 81-slot DEV ROM and are **not retail-compatible BIOS**.
 
-As of current main: DEV implementation count **23/81**, **58 stubs**; owner-approved DEV_CALLABLE **0**; reference ABI VERIFIED **0/81**; reference JSR permitted **0/81**. EX_DSPON (`$32`) is merged in [PR #1103](https://github.com/mao2009/oss-pce-cd-bios/pull/1103). Earlier counts and their commits are recorded in [status](status.md).
+As of the current revision: DEV implementation count **24/81**, **57 stubs**; owner-approved DEV_CALLABLE **0**; reference ABI VERIFIED **0/81**; reference JSR permitted **0/81**. EX_BGOFF (`$2F`) and EX_DSPON (`$32`) are implemented in this revision. Earlier counts and their commits are recorded in [status](status.md).
 The multi-sector DEV format uses a project-specific checksum and a restricted 16-bit LBA range. See [status](status.md).
 
 ## Instruction debugger and contract probes

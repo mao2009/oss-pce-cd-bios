@@ -9,7 +9,7 @@
 | Document | Purpose |
 | --- | --- |
 | [Project guide](project-guide.md) · [日本語版](project-guide.jp.md) | Goals, capabilities, and distinctions between DEV, experimental, and compatible firmware |
-| [Status](status.md) | Current main: 23/81 DEV, 58 stubs; ABI VERIFIED 0/81. Dated snapshots are labelled in the document |
+| [Status](status.md) | Current revision: 24/81 DEV, 57 stubs; ABI VERIFIED 0/81. Dated snapshots are labelled in the document |
 | [Roadmap](roadmap.md) | Evidence-based milestones and remaining blockers |
 | [Project review (2026-11-18)](project-review-2026-11-18.md) | Strengths, gaps, and recommended next actions |
 | [Compatibility](compatibility.md) | Requirements for demonstrating actual game compatibility |

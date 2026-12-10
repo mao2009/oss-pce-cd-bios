@@ -645,7 +645,7 @@ class DisplayFamilyGuardTest(unittest.TestCase):
 
 
 class DisplayFamilyExtensionSimulationTest(unittest.TestCase):
-    """In-memory $2F limited-DEV simulations (host-only, never real-core evidence).
+    """In-memory $30 limited-DEV simulations (host-only, never real-core evidence).
 
     All rows are deep-copied and never written back; nothing here counts as
     a real-core test and nothing promotes any slot toward reference-ABI
@@ -658,14 +658,14 @@ class DisplayFamilyExtensionSimulationTest(unittest.TestCase):
         ledger = dev.load_ledger(DEV_LEDGER_PATH)
         slots = build_rom.load_slots(SLOTS_PATH)
         forged = copy.deepcopy(ledger)
-        target = next(e for e in forged["slots"] if e["id"] == 47)
+        target = next(e for e in forged["slots"] if e["id"] == 48)
         mutate(target)
-        forged_overrides = set(build_rom.overrides(ROOT)) | {47}
+        forged_overrides = set(build_rom.overrides(ROOT)) | {48}
         return forged, slots, forged_overrides, target
 
     def _limited_dev_row(self, target):
         target["implementation"] = {
-            "source": "src/overrides/slot_2F.s",
+            "source": "src/overrides/slot_30.s",
             "license": "MIT (repository LICENSE)",
             "provenance": "project-own contract (no reference code used)",
         }
@@ -674,16 +674,16 @@ class DisplayFamilyExtensionSimulationTest(unittest.TestCase):
             "note": "reference System Card contract not verified; DEV-only project spec",
         }
 
-    def test_simulated_2f_limited_dev_accepted_when_consistent(self):
+    def test_simulated_30_limited_dev_accepted_when_consistent(self):
         forged, slots, forged_overrides, target = self._forged_world(self._limited_dev_row)
         self.assertEqual(display_slot_problems(target, True), [])
         problems = dev.validate(forged, slots, forged_overrides, ROOT)
         self.assertTrue(problems, "expected only the not-yet-created file to be flagged")
         for problem in problems:
-            self.assertIn("slot_2F.s", problem)
+            self.assertIn("slot_30.s", problem)
         self.assertFalse(any("VERIFIED" in p for p in problems))
 
-    def test_simulated_2f_verified_promotion_is_refused(self):
+    def test_simulated_30_verified_promotion_is_refused(self):
         def promote(target):
             self._limited_dev_row(target)
             target["abi_contract"] = {"status": "VERIFIED", "note": "forged promotion"}
@@ -693,7 +693,7 @@ class DisplayFamilyExtensionSimulationTest(unittest.TestCase):
         self.assertTrue(any("VERIFIED" in p for p in problems),
                         f"must refuse VERIFIED: {problems}")
 
-    def test_simulated_2f_unapproved_callable_is_refused(self):
+    def test_simulated_30_unapproved_callable_is_refused(self):
         def callable_without_approval(target):
             self._limited_dev_row(target)
             target["state"] = "DEV_CALLABLE"
@@ -703,7 +703,7 @@ class DisplayFamilyExtensionSimulationTest(unittest.TestCase):
         self.assertTrue(any("DEV_CALLABLE needs" in p for p in problems),
                         f"must refuse unapproved DEV_CALLABLE: {problems}")
 
-    def test_simulated_2f_override_without_ledger_row_is_refused(self):
+    def test_simulated_30_override_without_ledger_row_is_refused(self):
         forged, slots, forged_overrides, target = self._forged_world(lambda t: None)
         self.assertTrue(any("lacks an implementation" in p
                             for p in display_slot_problems(target, True)))

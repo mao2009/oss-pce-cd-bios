@@ -1,9 +1,9 @@
 # Roadmap — evidence-graded milestones (no date promises)
 
-**Current main (2026-12-10):** DEV implementation count **23/81**, **58 stubs**; owner-approved DEV_CALLABLE **0**, reference ABI VERIFIED **0/81**, reference JSR permitted **0/81**; `release_eligible=false`, `G5_OBSERVED=false`. These are not compatible BIOS API counts and release remains blocked. See [status](status.md).
+**Current revision (2026-12-10):** DEV implementation count **24/81**, **57 stubs**; owner-approved DEV_CALLABLE **0**, reference ABI VERIFIED **0/81**, reference JSR permitted **0/81**; `release_eligible=false`, `G5_OBSERVED=false`. These are not compatible BIOS API counts and release remains blocked. See [status](status.md).
 **Historical snapshots:** main `233bd189` (2026-12-01) was **22/81** DEV and **59 stubs**; main `5a8dc5a` (2026-11-06) was **14/81** and **67 stubs**; main `f90c16b` was 9 DEV and 72 stubs; main `2954e90` was 13 DEV and 68 stubs. [PR #524](https://github.com/mao2009/oss-pce-cd-bios/pull/524) is **merged**, not an outstanding Draft. Synthetic disc and ABI experiments do not prove System Card or retail compatibility.
 
-Current DEV implementation count: 23/81; current stubs: 58/81; owner-approved DEV_CALLABLE: 0; reference ABI VERIFIED: 0/81; reference JSR permitted: 0/81.
+Current DEV implementation count: 24/81; current stubs: 57/81; owner-approved DEV_CALLABLE: 0; reference ABI VERIFIED: 0/81; reference JSR permitted: 0/81.
 
 ## Current work streams (2026-12)
 
@@ -11,7 +11,7 @@ Priorities are the Owner's; this list records state, not a re-prioritization.
 
 - **Multibank migration** ([#1020](https://github.com/mao2009/oss-pce-cd-bios/issues/1020), OPEN P0): the normal DEV image already builds the `dev-multibank` profile (`$3F` in bank1, `$45` in bank3). Further slot promotion remains gated; migration is incomplete.
 - **CD_EXEC `$05`** ([#243](https://github.com/mao2009/oss-pce-cd-bios/issues/243), OPEN P0): ABI UNKNOWN/BLOCKED; no callable BIOS service yet.
-- **EX_BGOFF `$2F`**: open draft [PR #1146](https://github.com/mao2009/oss-pce-cd-bios/pull/1146); not merged.
+- **EX_BGOFF `$2F`**: DEV implementation landed ([Issue #57](https://github.com/mao2009/oss-pce-cd-bios/issues/57)); project-own contract only, ABI UNVERIFIED, awaiting owner approval.
 - **Blackbox observation** ([#1065](https://github.com/mao2009/oss-pce-cd-bios/issues/1065) parent, [#1068](https://github.com/mao2009/oss-pce-cd-bios/issues/1068) runner): opt-in probe controls and genuine API entry observations exist; a confirmed return and genuine ABI verification remain 0.
 - **Retail boot**: not observed (`G5_OBSERVED=false`). The remaining path is a genuine service contract for the first blocking API, then firmware-mediated boot, then retail compatibility.
 

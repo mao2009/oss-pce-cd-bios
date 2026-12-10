@@ -812,16 +812,25 @@
       "candidate_name": "EX_BGOFF",
       "state": "NOT_READY",
       "abi_contract": {
-        "status": "UNKNOWN",
-        "note": "reference System Card contract not verified; DEV-only project spec"
+        "status": "PROJECT_SPEC_ONLY",
+        "note": "reference System Card contract not verified; DEV-only project spec. project-own contract, Issue #57 (VDC CR R05 bit 7 BB cleared; public HuC6270 manual + pinned Geargrafx notes; no reference code used)"
       },
-      "implementation": null,
-      "host_evidence": [],
-      "real_core_evidence": [],
+      "implementation": {
+        "source": "src/overrides/slot_2F.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract, Issue #57 (VDC CR R05 bit 7 BB cleared; public HuC6270 manual + pinned Geargrafx notes; no reference code used)"
+      },
+      "host_evidence": [
+        "tests/host/test_ex_bgoff_dev.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_bgoff.py"
+      ],
       "approval": {
         "approved_by": null,
         "review_ref": null
-      }
+      },
+      "note": "DEV ROM implemented and host-tested; real-core evidence runs on the pinned Geargrafx core via make dev-integration. NOT_READY until owner approval is recorded. Shares the CR display-family shadow $2502/$2503 (magic $A5 is an initialization marker only, not a CR-match guarantee; caller must not write VDC CR directly while using the family and must re-seed after any bypassing write; desync is out of contract). Stack: the call's own transient pushes (JSR+PHP+PHA[+MPR0]) write only $21(SP-4)..$21(SP), balanced before RTS."
     },
     {
       "id": 48,

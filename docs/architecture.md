@@ -62,10 +62,10 @@ compatibility remain unimplemented/unverified. [Status](status.md).
 
 ## Current status pointer
 
-Current main DEV ledger: 23/81 implementations, 58 stubs, owner-approved
+Current revision DEV ledger: 24/81 implementations, 57 stubs, owner-approved
 DEV_CALLABLE 0, reference ABI VERIFIED 0/81, reference JSR permitted 0/81,
-`release_eligible=false`. EX_DSPON ($32) is merged in
-[PR #1103](https://github.com/mao2009/oss-pce-cd-bios/pull/1103). Earlier
+`release_eligible=false`. EX_BGOFF ($2F) and EX_DSPON ($32) are
+implemented in this revision. Earlier
 snapshot counts and their commits are recorded in [status](status.md).
 
 ## 2026-11-06 時点の実装境界（履歴）

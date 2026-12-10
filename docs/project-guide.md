@@ -13,7 +13,7 @@ The target is **behavioral compatibility**, not bit-for-bit identity with propri
 | | Ordinary DEV ROM | G5 experimental BIOS | Future compatible BIOS |
 | --- | --- | --- | --- |
 | Primary purpose | Diagnostic routines and hardware experiments | PUBLIC IPL loader and experimental service calls | Retail System Card behavior |
-| API surface | 23 project-defined DEV routines; 58 stubs (see [status](status.md)) | Selected experimental service wiring per builder | Services supported by verified reference ABI |
+| API surface | 24 project-defined DEV routines; 57 stubs (see [status](status.md)) | Selected experimental service wiring per builder | Services supported by verified reference ABI |
 | Evidence | Host and real-core tests | Synthetic media and authorized local observation | Independent ABI and end-to-end game tests |
 | End-user ready? | No | No | **Not yet implemented** |
 

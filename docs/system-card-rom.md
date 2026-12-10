@@ -19,7 +19,7 @@ the parent work owns further real-core observations and CPU experiments.
 
 ## Current-status pointer
 
-Current main DEV ledger: 23/81 implementations, 58 stubs (DEV_CALLABLE 0, reference ABI VERIFIED 0/81, reference JSR permitted 0/81). EX_DSPON (`$32`) is merged in [PR #1103](https://github.com/mao2009/oss-pce-cd-bios/pull/1103). See [status](status.md) for dated snapshots and their commits. The research date, baseline commit and diagnostic observations below are scoped historical/OBSERVED records, not current firmware claims; historical capacity properties remain UNKNOWN.
+Current revision DEV ledger: 24/81 implementations, 57 stubs (DEV_CALLABLE 0, reference ABI VERIFIED 0/81, reference JSR permitted 0/81). EX_BGOFF (`$2F`) and EX_DSPON (`$32`) are implemented in this revision. See [status](status.md) for dated snapshots and their commits. The research date, baseline commit and diagnostic observations below are scoped historical/OBSERVED records, not current firmware claims; historical capacity properties remain UNKNOWN.
 
 ## CPU addressing and reset
 
