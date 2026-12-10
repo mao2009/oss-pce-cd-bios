@@ -1022,6 +1022,15 @@ class TestVerifierRed(unittest.TestCase):
         )
 
     @requires_cc65
+    def test_isolated_dispatcher_fixture_accepts_unmutated(self):
+        """Positive control: the isolated fixture must be a VALID dispatcher.
+
+        Without this, a fixture that always raises could make every RED test
+        pass for the wrong reason.
+        """
+        self._variant_dispatcher_34_isolated(self._dispatcher_34_asm())
+
+    @requires_cc65
     def test_red_r3_02_skip_restore_load_to_tam(self):
         # R3-02: branch skips LDA $2100,x but lands on restore TAM6 - wrong MPR6 restored.
         asm = self._dispatcher_34_asm(
