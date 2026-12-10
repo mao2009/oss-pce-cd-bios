@@ -431,11 +431,16 @@ int main(int argc, char** argv) {
                 halt_pc = 0; arrival = -1; confirmed_steps = 0;
             }
             prev_pc = pc; prev_sp = cur_sp;
+            // Opcode of the instruction about to execute: return classification
+            // requires an executed RTS, not just PC/SP agreement.
+            unsigned executed_opcode = watch.Depth() > 0 ? memory->Read(pc) : 0;
             one_instruction();
             step++;
             {
                 ApiWatchResult wr = watch.Observe(cpu->PC->GetValue(),
-                                                  cpu->S->GetValue() & 0xFF, step);
+                                                  cpu->S->GetValue() & 0xFF, step,
+                                                  executed_opcode,
+                                                  memory->GetMpr(1) == 0xF8);
                 if (wr.kind != ApiWatchResult::NONE) {
                     std::printf("RETURN {\"cycle\":\"%s\",\"step\":%ld,\"seq\":%u,\"ret_pc\":%u,\"ret_delta\":%u,\"ret_kind\":\"%s\","
                                 "\"a\":%u,\"x\":%u,\"y\":%u,\"p\":%u,\"sp\":%u,\"mpr\":[",
@@ -482,12 +487,12 @@ int main(int argc, char** argv) {
         if (run_down) core.KeyReleased(GG_CONTROLLER_1, GG_KEY_RUN);
         watch.Finish();
         std::printf(",\"reason\":\"%s\",\"halt_confirmed\":%s,\"halted_after_step\":%ld,\"halt_confirmation_steps\":%ld,\"halt_confirmation_required\":%ld,\"apicall_truncated\":%s,\"apicall_dropped\":%ld,"
-                    "\"apicall_total\":%ld,\"apicall_recorded\":%d,\"apicall_capacity\":%u,\"apicall_table_total\":%ld,\"apicall_nontable_total\":%ld,\"apicall_filtered\":%ld,\"watch_slot\":%d,\"watch_dropped\":%ld,\"watch_unmatched\":%ld,\"watch_matched\":%ld,\"watch_anomaly\":%ld,\"watch_resync\":%ld,\"apicall_coverage_scope\":\"%s\","
+                    "\"apicall_total\":%ld,\"apicall_recorded\":%d,\"apicall_capacity\":%u,\"apicall_table_total\":%ld,\"apicall_nontable_total\":%ld,\"apicall_filtered\":%ld,\"watch_slot\":%d,\"watch_dropped\":%ld,\"watch_unmatched\":%ld,\"watch_matched\":%ld,\"watch_anomaly\":%ld,\"watch_resync\":%ld,\"watch_unknown\":%ld,\"apicall_coverage_scope\":\"%s\","
                     "\"apicall_valid_start\":%d,\"apicall_valid_end\":%d,\"apicall_coverage\":\"%s\","
                     "\"detector_valid_over_full_range\":%s,\"table_complete\":%s",
                     reason.c_str(), halt_confirmed ? "true" : "false", arrival, confirmed_steps, kHaltConfirmSteps, api_truncated ? "true" : "false", api_dropped,
                     api_total, api_calls, max_apicalls, api_table_total, api_nontable_total,
-                    api_filtered, watch_slot, watch.Dropped(), watch.Unmatched(), watch.Matched(), watch.Anomaly(), watch.Resync(),
+                    api_filtered, watch_slot, watch.Dropped(), watch.Unmatched(), watch.Matched(), watch.Anomaly(), watch.Resync(), watch.Unknown(),
                     watch_slot >= 0 ? "watched-slot" : "all",
                     watch_slot >= 0 ? -1 : 0, watch_slot >= 0 ? -1 : api_calls,
                     watch_slot >= 0 ? "filtered" : (api_truncated ? "dropped-capacity" : "complete"),

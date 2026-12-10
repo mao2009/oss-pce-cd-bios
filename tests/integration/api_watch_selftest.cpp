@@ -23,7 +23,7 @@ void TestNormal()
 {
     ApiWatch w;
     Expect("normal_push", w.Push(0x4935, 249, 7, 100));
-    ApiWatchResult r = w.Observe(0x4936, 249, 101);
+    ApiWatchResult r = w.Observe(0x4936, 249, 101, 0x60, true);
     Expect("normal_kind", r.kind == ApiWatchResult::NORMAL);
     Expect("normal_delta", r.delta == 1);
     Expect("normal_seq", r.seq == 7);
@@ -36,7 +36,7 @@ void TestAnomaly()
 {
     ApiWatch w;
     w.Push(0x4935, 249, 8, 100);
-    ApiWatchResult r = w.Observe(0x4938, 249, 101);
+    ApiWatchResult r = w.Observe(0x4938, 249, 101, 0x60, true);
     Expect("anomaly_kind", r.kind == ApiWatchResult::ANOMALY);
     Expect("anomaly_delta", r.delta == 3);
     Expect("anomaly_count", w.Anomaly() == 1 && w.Matched() == 0);
@@ -47,11 +47,11 @@ void TestStaleByStackAbove()
 {
     ApiWatch w;
     w.Push(0x4935, 249, 9, 100);
-    ApiWatchResult r = w.Observe(0x6000, 251, 101);
+    ApiWatchResult r = w.Observe(0x6000, 251, 101, 0x60, true);
     Expect("stale_above_none", r.kind == ApiWatchResult::NONE);
     Expect("stale_above_resync", w.Resync() == 1 && w.Depth() == 0);
     // A later coincidental PC/SP match must not pair with the discarded frame.
-    ApiWatchResult later = w.Observe(0x4936, 249, 102);
+    ApiWatchResult later = w.Observe(0x4936, 249, 102, 0x60, true);
     Expect("stale_above_no_late_pair", later.kind == ApiWatchResult::NONE && w.Matched() == 0);
 }
 
@@ -60,7 +60,7 @@ void TestStaleByConsumed()
 {
     ApiWatch w;
     w.Push(0x4935, 249, 10, 100);
-    ApiWatchResult r = w.Observe(0x6000, 249, 101);
+    ApiWatchResult r = w.Observe(0x6000, 249, 101, 0x60, true);
     Expect("consumed_none", r.kind == ApiWatchResult::NONE);
     Expect("consumed_resync", w.Resync() == 1 && w.Depth() == 0);
 }
@@ -70,7 +70,7 @@ void TestInsideCallKeepsFrame()
 {
     ApiWatch w;
     w.Push(0x4935, 249, 11, 100);
-    ApiWatchResult r = w.Observe(0xFA72, 245, 101);
+    ApiWatchResult r = w.Observe(0xFA72, 245, 101, 0x60, true);
     Expect("inside_none", r.kind == ApiWatchResult::NONE);
     Expect("inside_kept", w.Depth() == 1 && w.Resync() == 0);
 }
@@ -80,7 +80,7 @@ void TestAgeBound()
 {
     ApiWatch w(10);
     w.Push(0x4935, 249, 12, 100);
-    ApiWatchResult r = w.Observe(0xFA72, 245, 111);
+    ApiWatchResult r = w.Observe(0xFA72, 245, 111, 0x60, true);
     Expect("age_resync", r.kind == ApiWatchResult::NONE && w.Resync() == 1 && w.Depth() == 0);
 }
 
@@ -90,9 +90,9 @@ void TestNested()
     ApiWatch w;
     w.Push(0x4935, 249, 20, 100);
     w.Push(0x4930, 248, 21, 101);
-    ApiWatchResult inner = w.Observe(0x4931, 248, 102);
+    ApiWatchResult inner = w.Observe(0x4931, 248, 102, 0x60, true);
     Expect("nested_inner", inner.kind == ApiWatchResult::NORMAL && inner.seq == 21);
-    ApiWatchResult outer = w.Observe(0x4936, 249, 103);
+    ApiWatchResult outer = w.Observe(0x4936, 249, 103, 0x60, true);
     Expect("nested_outer", outer.kind == ApiWatchResult::NORMAL && outer.seq == 20);
     Expect("nested_count", w.Matched() == 2);
 }
@@ -120,7 +120,7 @@ void TestFinish()
     w.Finish();
     Expect("finish_unmatched", w.Unmatched() == 2);
     Expect("finish_empty", w.Depth() == 0);
-    ApiWatchResult r = w.Observe(0x4931, 248, 102);
+    ApiWatchResult r = w.Observe(0x4931, 248, 102, 0x60, true);
     Expect("finish_no_carry_over", r.kind == ApiWatchResult::NONE);
 }
 
@@ -141,20 +141,20 @@ void TestWindowEdges()
     {
         ApiWatch w;
         w.Push(0x4935, 249, 40, 100);
-        ApiWatchResult r = w.Observe(0x4935, 249, 101);
+        ApiWatchResult r = w.Observe(0x4935, 249, 101, 0x60, true);
         Expect("edge_delta0_anomaly", r.kind == ApiWatchResult::ANOMALY && r.delta == 0);
         Expect("edge_delta0_popped", w.Depth() == 0 && w.Anomaly() == 1);
     }
     {
         ApiWatch w;
         w.Push(0x4935, 249, 41, 100);
-        ApiWatchResult r = w.Observe(0x4937, 249, 101);
+        ApiWatchResult r = w.Observe(0x4937, 249, 101, 0x60, true);
         Expect("edge_delta2_anomaly", r.kind == ApiWatchResult::ANOMALY && r.delta == 2);
     }
     {
         ApiWatch w;
         w.Push(0x4935, 249, 42, 100);
-        ApiWatchResult r = w.Observe(0x4939, 249, 101);
+        ApiWatchResult r = w.Observe(0x4939, 249, 101, 0x60, true);
         Expect("edge_delta4_resync", r.kind == ApiWatchResult::NONE && w.Resync() == 1);
     }
 }
@@ -164,7 +164,7 @@ void TestAgeBoundary()
 {
     ApiWatch w(10);
     w.Push(0x4935, 249, 43, 100);
-    ApiWatchResult r = w.Observe(0x4936, 249, 110);
+    ApiWatchResult r = w.Observe(0x4936, 249, 110, 0x60, true);
     Expect("age_equal_still_matched", r.kind == ApiWatchResult::NORMAL);
 }
 
@@ -175,9 +175,11 @@ void TestResyncThenMatch()
     ApiWatch w;
     w.Push(0x4935, 249, 50, 100);
     w.Push(0x4930, 247, 51, 101);
-    ApiWatchResult r = w.Observe(0x4936, 249, 102);
-    Expect("resync_then_match", r.kind == ApiWatchResult::NORMAL && r.seq == 50);
-    Expect("resync_then_match_counts", w.Resync() == 1 && w.Matched() == 1 && w.Depth() == 0);
+    // Losing the inner frame's correlation taints the outer frame too: without
+    // independent structural proof it must not become NORMAL.
+    ApiWatchResult r = w.Observe(0x4936, 249, 102, 0x60, true);
+    Expect("resync_then_no_match", r.kind == ApiWatchResult::NONE);
+    Expect("resync_then_counts", w.Resync() == 2 && w.Matched() == 0 && w.Depth() == 0);
 }
 
 // Explicit poison drops every frame as resync, never as a return.
@@ -188,8 +190,44 @@ void TestDiscardAll()
     w.Push(0x4930, 247, 61, 101);
     w.DiscardAll();
     Expect("discard_all", w.Depth() == 0 && w.Resync() == 2 && w.Unmatched() == 0);
-    ApiWatchResult r = w.Observe(0x4936, 249, 102);
+    ApiWatchResult r = w.Observe(0x4936, 249, 102, 0x60, true);
     Expect("discard_all_no_pair", r.kind == ApiWatchResult::NONE);
+}
+
+// PC/SP agreement without an executed RTS is not return proof.
+void TestNonRtsNoNormal()
+{
+    ApiWatch w;
+    w.Push(0x4935, 249, 70, 100);
+    ApiWatchResult r = w.Observe(0x4936, 249, 101, 0x4C, true);  // JMP landed there
+    Expect("nonrts_none", r.kind == ApiWatchResult::NONE);
+    Expect("nonrts_unknown", w.Unknown() == 1 && w.Depth() == 0 && w.Matched() == 0);
+    ApiWatchResult later = w.Observe(0x4936, 249, 102, 0x60, true);
+    Expect("nonrts_no_late_pair", later.kind == ApiWatchResult::NONE);
+}
+
+// 8-bit SP wrap: a numeric comparison cannot decide depth, so invalidate.
+void TestSpWrapAmbiguous()
+{
+    ApiWatch w;
+    w.Push(0x4935, 5, 71, 100);
+    ApiWatchResult below = w.Observe(0xFA72, 0, 101, 0x20, true);
+    Expect("sp_wrap_below_kept", below.kind == ApiWatchResult::NONE && w.Depth() == 1);
+    ApiWatchResult wrap = w.Observe(0xFA73, 255, 102, 0x20, true);  // 0 -> 255 push wrap
+    Expect("sp_wrap_none", wrap.kind == ApiWatchResult::NONE);
+    Expect("sp_wrap_resync", w.Resync() >= 1 && w.Depth() == 0 && w.Matched() == 0);
+}
+
+// Losing the MPR1 mapping discards frames, and a later restore does not revive.
+void TestMpr1LossNoRevive()
+{
+    ApiWatch w;
+    w.Push(0x4935, 249, 72, 100);
+    ApiWatchResult r = w.Observe(0x4936, 249, 101, 0x60, false);
+    Expect("mpr1_loss_none", r.kind == ApiWatchResult::NONE);
+    Expect("mpr1_loss_resync", w.Resync() == 1 && w.Depth() == 0);
+    ApiWatchResult later = w.Observe(0x4936, 249, 102, 0x60, true);
+    Expect("mpr1_restore_no_revive", later.kind == ApiWatchResult::NONE && w.Matched() == 0);
 }
 }  // namespace
 
@@ -209,6 +247,9 @@ int main()
     TestAgeBoundary();
     TestResyncThenMatch();
     TestDiscardAll();
+    TestNonRtsNoNormal();
+    TestSpWrapAmbiguous();
+    TestMpr1LossNoRevive();
     std::printf("%s api_watch_selftest failures=%d\n", g_failures == 0 ? "OK" : "FAILED", g_failures);
     return g_failures == 0 ? 0 : 1;
 }

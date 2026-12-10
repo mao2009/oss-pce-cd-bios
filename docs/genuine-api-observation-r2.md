@@ -147,3 +147,14 @@ fail-closed, `$4A`'s limited observation permit (#1016) is not integrated, and
 slot 29 as `NOT_READY` with `abi_contract.status: UNKNOWN` (the `BLOCKED_ABI`
 term is a schema enum in `spec/blackbox_contracts.json`, not this file's state). Genuine ABI
 VERIFIED stays 0/81; `release_eligible` stays false.
+
+### R4.2 return-classification tightening
+
+`NORMAL` now requires an executed RTS (opcode `$60`) in addition to the SP/PC
+match; PC/SP agreement without an RTS is counted as `watch_unknown` and
+discarded, never reported as normal. Frames are discarded on 8-bit SP wrap, on
+any MPR1 change (even if it is restored later), and all remaining frames are
+discarded when one correlation is lost. After this change the records above
+were reproduced: 2 matched `$1D` returns per cycle, 0 anomaly, 0 resync,
+0 unknown, 0 unmatched, 0 dropped. `RETURN` is a stack correlation record, not
+proof of the genuine ABI.

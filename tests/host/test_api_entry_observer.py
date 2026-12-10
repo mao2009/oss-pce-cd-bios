@@ -1330,8 +1330,9 @@ class PermanentOptInObservationTests(unittest.TestCase):
         self.assertIn(r'\"ret_delta\"', src)
         # The window and the conservative invalidation live in the state machine.
         self.assertIn("pc >= f.ret && pc <= f.ret + 3", header)
-        self.assertIn("sp > f.sp", header)
-        self.assertIn("sp == f.sp && !(pc >= f.ret && pc <= f.ret + 3)", header)
+        self.assertIn("const bool sp_above = diff > 0;", header)
+        self.assertIn("diff == 0 && !(pc >= f.ret && pc <= f.ret + 3)", header)
+        self.assertIn("opcode != 0x60", header)
         self.assertIn("step - f.step > m_max_age", header)
 
     def test_return_records_registers_and_mpr(self):
@@ -1365,10 +1366,11 @@ class PermanentOptInObservationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("OK api_watch_selftest failures=0", result.stdout)
         # Every case must run: a deleted case would otherwise pass silently.
-        self.assertEqual(result.stdout.count("PASS "), 40)
+        self.assertEqual(result.stdout.count("PASS "), 49)
         for name in ("normal_kind", "stale_above_no_late_pair", "consumed_resync",
                      "nested_outer", "overflow_counted", "finish_no_carry_over",
-                     "jsr_reject_mpr1", "edge_delta4_resync", "resync_then_match"):
+                     "jsr_reject_mpr1", "edge_delta4_resync", "resync_then_no_match",
+                     "nonrts_unknown", "sp_wrap_resync", "mpr1_restore_no_revive"):
             self.assertIn(f"PASS {name}", result.stdout)
 
     def test_filtered_run_marks_window_invalid(self):
