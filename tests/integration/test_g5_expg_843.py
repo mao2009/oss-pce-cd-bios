@@ -127,9 +127,11 @@ CR_TAIL = bytes((
 # #1106 normal-dev multibank base (main 89a66e95); deterministic with pinned
 # cc65 71746c829 (debug).
 # R60 MA_SQRT $44 bank0 diet re-pin (Issue #1020 / PR #1160): the $44 body shrank
-# by 20 B, shifting later bank0 bodies. ExpG image rebuilt with pinned cc65
-# 71746c829 (debug); deterministic.
-EXPG_IMAGE_SHA256 = "32ff41b7b01a6b484214c9075a953d9cc550d53c0fa4e66527de272ad627236e"
+# by 20 B, shifting later bank0 bodies.
+# R64 EX_BGOFF $2F re-pin (PR #1146 @ d00af136 sync): slot $2F body replaces a
+# 5-byte stub, shifting later bank0 bodies by +36 B net. ExpG image rebuilt with
+# pinned cc65 71746c829 (debug); deterministic.
+EXPG_IMAGE_SHA256 = "7a70fbf144b7242c78b1bd6ad1d5497d5cd19fb13d4d2324a30420b575f676de"
 
 # Payload CODE ($3000): seeds the $2502/$2503 shadow, snapshots the $20F3 /
 # $20F7 mirrors pre-chain, calls the 8 ExpG slots through the real table
