@@ -15,10 +15,9 @@ Scope (10 candidate slots):
 * ``$22`` (34) EX_JOYREP  -- DEV (src/overrides/slot_22.s), plain RTS.
 * ``$23`` (35) EX_SCRSIZ  -- DEV (src/overrides/slot_23.s), VDC MWR R09 low from A.
 * ``$2E`` (46) EX_BGON    -- DEV (src/overrides/slot_2E.s), CR R05 BB shadow.
-* ``$2F``-``$33`` (47-51) EX_BGOFF/SPRON/SPROFF/DSPON/DSPOFF -- currently
-  stubs (no override). A limited DEV addition later is legitimate and is
-  accepted iff it stays state-consistent (see ``display_slot_problems``);
-  this file never pins "stub forever".
+* ``$2F``-``$33`` (47-51) EX_BGOFF/SPRON/SPROFF/DSPON/DSPOFF -- state-dependent:
+  limited DEV overrides for $2F and $32, remaining stubs otherwise. This file
+  never pins "stub forever".
 
 What this file pins:
 
@@ -650,8 +649,8 @@ class DisplayFamilyExtensionSimulationTest(unittest.TestCase):
     All rows are deep-copied and never written back; nothing here counts as
     a real-core test and nothing promotes any slot toward reference-ABI
     VERIFIED. The "accepted" case reuses the real dev.validate() over a
-    forged ledger plus a forged override set: the only remaining problem
-    must be the not-yet-created override file itself.
+    forged ledger plus a forged override set: since src/overrides/slot_2F.s
+    now exists, a consistent forged row must validate cleanly.
     """
 
     def _forged_world(self, mutate):
@@ -677,11 +676,7 @@ class DisplayFamilyExtensionSimulationTest(unittest.TestCase):
     def test_simulated_2f_limited_dev_accepted_when_consistent(self):
         forged, slots, forged_overrides, target = self._forged_world(self._limited_dev_row)
         self.assertEqual(display_slot_problems(target, True), [])
-        problems = dev.validate(forged, slots, forged_overrides, ROOT)
-        self.assertTrue(problems, "expected only the not-yet-created file to be flagged")
-        for problem in problems:
-            self.assertIn("slot_2F.s", problem)
-        self.assertFalse(any("VERIFIED" in p for p in problems))
+        self.assertEqual(dev.validate(forged, slots, forged_overrides, ROOT), [])
 
     def test_simulated_2f_verified_promotion_is_refused(self):
         def promote(target):
@@ -704,7 +699,10 @@ class DisplayFamilyExtensionSimulationTest(unittest.TestCase):
                         f"must refuse unapproved DEV_CALLABLE: {problems}")
 
     def test_simulated_2f_override_without_ledger_row_is_refused(self):
-        forged, slots, forged_overrides, target = self._forged_world(lambda t: None)
+        def strip_row(target):
+            target["implementation"] = None
+            target["abi_contract"] = {"status": "UNKNOWN", "note": "forged: no DEV contract"}
+        forged, slots, forged_overrides, target = self._forged_world(strip_row)
         self.assertTrue(any("lacks an implementation" in p
                             for p in display_slot_problems(target, True)))
         problems = dev.validate(forged, slots, forged_overrides, ROOT)

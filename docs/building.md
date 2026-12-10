@@ -136,15 +136,15 @@ The CD diagnostic writes `build/<mode>/cdread-probe/cdread-evidence.json`
 with RAM/phase/halt evidence. This is **not** BIOS `CD_READ`, nor disc boot.
 The CD→RAM payload experiment (#122) is merged on main as of 2026-10-16 (`c20ac06`) as a diagnostic only.
 `make test` covers host tests only; the required real-core checks are in `make test-real-core`
-(CI runs host tests through the sharded jobs in `ci.yml`; `nightly.yml` runs `make test` then `make test-real-core`). The separate BIOS DEV CI covers the DEV ROMs.
+(CI `ci.yml` and `nightly.yml` run it as a step after `make test`). The separate BIOS DEV CI covers the DEV ROMs.
 [Status](status.md).
 
 ### 実コア検証の依存関係（Issue #398）
 
 | 実行 | 中身 | Geargrafx | CI |
 | --- | --- | --- | --- |
-| `make test` | ホスト試験 (`tests/host`) + `build`（cc65 必須） | 不要 | `ci.yml`（シャード化ホスト試験）/ `nightly.yml` の `make test` ステップ |
-| `make test-real-core` | `make integration`（`geargrafx_*.py` 7本）+ `make integration-test`（`tests/integration`） | 必須、無ければ FAIL | `ci.yml` のシャード化された real-core ジョブ / `nightly.yml` の `make test-real-core` ステップ |
+| `make test` | ホスト試験 (`tests/host`) + `build`（cc65 必須） | 不要 | `ci.yml` / `nightly.yml` の `make test` ステップ |
+| `make test-real-core` | `make integration`（`geargrafx_*.py` 7本）+ `make integration-test`（`tests/integration`） | 必須、無ければ FAIL | 同じ required ジョブ内の `make test-real-core` ステップ |
 | `make routine-real-core` (opt-in, #330) | ルーチン実コア 7本: EX_BINBCD / MA_MUL8S / MA_MUL8U / MA_MUL16U / MA_DIV16U / MA_DIV16S / EX_BCDBIN | 必須、`TOOLS_DIR` 必須 | CI には含まれない（ローカル/手動） |
 | `make host-test` | ホスト試験のみ、cc65 不在時は SKIP（理由付き） | 不要 | なし（ローカル用） |
 
@@ -155,7 +155,7 @@ The CD→RAM payload experiment (#122) is merged on main as of 2026-10-16 (`c20a
 - Linux 専用。Linux 以外は `BLOCKED: real-core target requires Linux` を stderr に出して失敗する。
 - 失敗時の終了コードは **make が返す 2**（レシピ内の `exit 1` は `make: *** ... Error 1` と表示されるだけ）。`TOOLS_DIR` 未指定（空を含む）は `ERROR: TOOLS_DIR is required ...`、スクリプト欠落は python の `can't open file` を出して、いずれも終了コード 2 で止まる。
 - `make test` / `make test-real-core` / `make check` / CI には含まれない（PR #331 の opt-in 方針を維持）。
-- 前提: Geargrafx セットアップ済みで `TOOLS_DIR` を指定、各ルーチンのテストスクリプトが main にマージ済みであること（未マージだと欠落で失敗する。fail-closed）。
+- 前提: Geargrafx セットアップ済みで `TOOLS_DIR` を指定、各ルーチンのテストスクリプトが main にマージ済みであること（このリビジョンだと欠落で失敗する。fail-closed）。
 - 実行: `TOOLS_DIR=$HOME/oss-pce-cd-bios-tools make routine-real-core`
 
 ## Multi-sector DEV-only IPL diagnostic targets (merged 2026-11-06)
@@ -171,8 +171,12 @@ make dev-bios-ipl-loader-integration # multi-sector, 256 KiB DEV BIOS-buffer pat
 
 [PR #681](https://github.com/mao2009/oss-pce-cd-bios/pull/681) reports 22 synthetic cases cold/warm for the 8 KiB probe. [PR #683](https://github.com/mao2009/oss-pce-cd-bios/pull/683) reports the same 22 scenarios through a **separate 256 KiB DEV image** loaded via pinned Geargrafx `LoadBiosFromBuffer`, with a CAP identity check against silent HuCARD fallback. These two outputs are not the ordinary 81-slot DEV ROM and are **not retail-compatible BIOS**.
 
-As of current main: DEV implementation count **23/81**, **58 stubs**; owner-approved DEV_CALLABLE **0**; reference ABI VERIFIED **0/81**; reference JSR permitted **0/81**. EX_DSPON (`$32`) is merged in [PR #1103](https://github.com/mao2009/oss-pce-cd-bios/pull/1103). Earlier counts and their commits are recorded in [status](status.md).
+As of main `d00af136`.
+This revision implements EX_BGOFF ($2F); EX_DSPON ($32) was previously merged in #1103: DEV implementation count **24/81**, **57 stubs**.
+Historical main `5a8dc5a` (2026-11-06) had 14 DEV implementations and 67 stubs. Historical main `f90c16b` had 9 DEV implementations and 72 stubs.
 The multi-sector DEV format uses a project-specific checksum and a restricted 16-bit LBA range. See [status](status.md).
+
+this revision: DEV implementation count 24/81, 57 stubs.
 
 ## Instruction debugger and contract probes
 

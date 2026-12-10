@@ -61,6 +61,7 @@ RECIPE_COVERAGE = {
         "tests/integration/geargrafx_dev_scrsiz.py",
         "tests/integration/geargrafx_dev_ex_irqoff.py",
         "tests/integration/geargrafx_dev_bgon.py",
+        "tests/integration/geargrafx_dev_bgoff.py",
         "tests/integration/geargrafx_dev_cos.py",
         "tests/integration/geargrafx_dev_div16s.py",
         "tests/integration/geargrafx_dev_div16u.py",
