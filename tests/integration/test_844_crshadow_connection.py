@@ -372,18 +372,19 @@ class SourcePinTests(unittest.TestCase):
         # Every CR-family body gates ONLY on marker==$A5 (necessary, not
         # sufficient: the ok path then trusts the shadow blindly). The
         # single-source family branches `bne cr_reject`; slot $2E uses the
-        # equivalent direct `bne cr_shadow_reject` (or legacy `beq @have`
-        # with fall-through SEC reject) — same gate.
+        # reviewed direct `bne @reject` (fall-through into SEC reject).
         for text, name, want in ((self.family, "ex_cr_family.s", 3),
                                  (self.slot2e, "slot_2E.s", 1)):
             self.assertEqual(len(re.findall(r"lda \$2503", text)), want, name)
             self.assertEqual(len(re.findall(r"cmp #\$A5", text)), want, name)
         self.assertIn("bne cr_reject", self.family)
-        self.assertTrue(
-            "bne cr_shadow_reject" in self.slot2e
-            or "bne @reject" in self.slot2e
-            or "beq @have" in self.slot2e,
-            "slot_2E must reject uninitialized shadow via direct branch")
+        # Exact reviewed shape: lda $2503 / cmp #$A5 / bne @reject. Accepting
+        # alternative branch spellings would let an unreviewed reject shape
+        # (e.g. inverted `beq @have`) pass silently.
+        self.assertIn("lda $2503", self.slot2e)
+        self.assertIn("cmp #$A5\n    bne @reject", self.slot2e,
+                      "slot_2E must reject uninitialized shadow via the reviewed direct branch")
+        self.assertNotIn("beq @have", self.slot2e)
         self.assertIn("sec", self.slot2e)
 
     def test_masks_and_publish_order(self):
