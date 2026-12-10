@@ -605,7 +605,7 @@ class TestVerifierRed(unittest.TestCase):
         ledger = bmb.load_multibank_map()
         spec = ledger["slots"][0x34]
         dispatcher = 0xE100
-        bank0 = bytearray(b"\xFF" * 0x800)
+        bank0 = bytearray(b"\xFF" * 0x2000)  # the real 8 KiB bank0 window $E000-$FFFF
         for slot in range(81):
             bank0[3 * slot] = 0x4C
             bank0[3 * slot + 1] = dispatcher & 0xFF
