@@ -497,3 +497,171 @@ already banked, too small to pay for a 62-byte dispatcher (`LOW_BENEFIT`), or ha
 no body yet. The recommended order is `$44` (43 B, process proof), then
 `$41`+`$4F` (91 B), then `$42`+`$43` (346 B); the 2048-byte reserved overlay
 remains the largest locked block and is an Owner decision, not a relocation.
+
+---
+
+## 16. R51 re-measurement (2026-12-10, target `a6bf33e4`)
+
+This section supersedes sections 5-7 for **current** bank0 numbers only. The earlier
+sections were measured at `d00af136` and are kept as dated history; their figures are
+not merged with the ones below.
+
+| Item | Value |
+| --- | --- |
+| Target main SHA | `a6bf33e40bbc394ef1c3c51080bf88e97b081358` (`a6bf33e4`, main) |
+| Branch HEAD measured | `62765c5ab5af92f2cb32c44193e5405a5971d6c5` (merge of `a6bf33e4`; tree of `src/` and `spec/` identical to the target) |
+| Toolchain | cc65 `71746c829e77f74c2b601a7d16821170c2610df3` (`TOOLS_DIR=/tmp/oss-pce-cd-bios-tools-1000`) |
+| Profiles built | `dev-multibank` (`python3 tools/build_rom.py --mode debug`), `multibank-experimental` (`--profile multibank-experimental`), and the maximum existing variant (definition in 16.3) |
+
+**Address convention**: every range below is **inclusive** `$START-$END`, inside the
+8 KiB bank0 CPU window `$E000-$FFFF`. `used` is the sum of linked ld65 segment sizes
+(the manifest `bank_usage[].used`); `free = 8192 - used`; `headroom_to_overlay` is the
+number of contiguous free bytes between the end of the last linked segment and the
+first reserved byte `$E800` (i.e. `$E800 - first_free`). A byte belongs to exactly one
+region; shared code is counted once. All segments are `Align=00001`.
+
+### 16.1 normal DEV (`dev-multibank`): used 1970, free 6222, headroom 80
+
+| Region | Inclusive range | Bytes | Source |
+| --- | --- | --- | --- |
+| API table (`APITABLE`, 81 x 3-byte `JMP`) | `$E000-$E0F2` | 243 | `dev.map` |
+| Alignment/padding gap | `$E0F3-$E0FF` | 13 | derived: `FALLBACK` is pinned at `$E100` |
+| `FALLBACK` (57 stubs x 5 + 2-byte shared halt) | `$E100-$E21E` | 287 | `dev.map` |
+| `OVERRIDES` | `$E21F-$E7AF` | 1425 | `dev.map` |
+| - 22 bank0 API bodies | `$E21F-$E733` | 1301 | module sizes |
+| - dispatchers `$3F` 62 + `$45` 62 | `$E734-$E7AF` | 124 | module sizes |
+| Contiguous free to overlay | `$E7B0-$E7FF` | 80 | `$E800 - $E7B0` |
+| Reserved diagnostic probe overlay | `$E800-$EFFF` | 2048 | fixed, must stay `$FF` |
+| `BOOT` (reset/startup) | `$F000-$F004` | 5 | `dev.map` |
+| Upper free | `$F005-$FFF5` | 4081 | fixed |
+| `VECTORS` | `$FFF6-$FFFF` | 10 | `dev.map` |
+| **Window total** | `$E000-$FFFF` | **8192** | |
+
+Reconciliation: `used` = 243 + 287 + 1425 + 5 + 10 = **1970**. `free` = 13 + 80 +
+2048 + 4081 = **6222**. `1970 + 6222 = 8192` and `1970 + 13 + 80 + 2048 + 4081 = 8192`.
+Attribution identity: 243 (table) + 287 (fallback) + 1425 (overrides) = **1955**;
++ 15 (`BOOT` + `VECTORS`) = 1970.
+
+### 16.2 multibank-experimental: used 2050, free 6142, headroom 0
+
+| Region | Inclusive range | Bytes | Source |
+| --- | --- | --- | --- |
+| API table | `$E000-$E0F2` | 243 | `dev.map` |
+| Alignment/padding gap | `$E0F3-$E0FF` | 13 | as above |
+| `FALLBACK` (56 stubs x 5 + 2) | `$E100-$E219` | 282 | `dev.map` |
+| `OVERRIDES` | `$E21A-$E7FF` | 1510 | `dev.map` |
+| - 22 bank0 API bodies | `$E21A-$E72E` | 1301 | module sizes |
+| - dispatchers `$34` 85 + `$3F` 62 + `$45` 62 | `$E72F-$E7FF` | 209 | module sizes |
+| Contiguous free to overlay | - | **0** | ends exactly at `$E7FF` |
+| Reserved probe overlay | `$E800-$EFFF` | 2048 | fixed |
+| `BOOT` | `$F000-$F004` | 5 | `dev.map` |
+| Upper free | `$F005-$FFF5` | 4081 | fixed |
+| `VECTORS` | `$FFF6-$FFFF` | 10 | `dev.map` |
+| **Window total** | `$E000-$FFFF` | **8192** | |
+
+Reconciliation: `used` = 243 + 282 + 1510 + 5 + 10 = **2050**; `free` = 13 + 0 +
+2048 + 4081 = **6142**; `2050 + 6142 = 8192`. Attribution: 243 + 282 + 1510 =
+**2035**; + 15 = 2050. Cross-check: experimental = normal + 85 (`$34` dispatcher)
+- 5 (one stub removed) = 1970 + 80 = 2050.
+
+`OVERRIDES` ends at `$E7FF`, the last byte before the reserved overlay: bank0
+headroom is exactly zero. The verifier condition is `OVERRIDES end > $E800`
+(`tools/build_multibank_experimental.py`), so `$E7FF` is accepted. PR #1163 is
+test-only (it judges the `$34` R3-02 mutants in an isolated `$E100` fixture, whose
+assembled dispatcher is 85 B, instead of needing spare headroom in a full ROM); it
+changes no linked byte and is not the cause of the 0 B row.
+
+### 16.3 Maximum existing variant and dispatcher content
+
+**Definition**: the maximum existing variant is the `multibank-experimental` build.
+It contains every normal DEV override plus the maximum R3-02 form of the `$34`
+dispatcher - the `FAR_RESULT_CARRY` carry-merge diamond, which is the only branch
+shape the verifier permits for `$34`. Measured at 85 B (versus 62 B for the plain
+form), so 16.2 *is* the maximum-variant breakdown: used 2050, headroom 0. The
+plain-`$34` counterfactual is arithmetic only (not built): 2050 - 23 = 2027 used,
+23 B headroom.
+
+The isolated R3-02 fixture in `tests/host/test_multibank_ledger_lanec.py` was
+assembled standalone at `$E100` in this lane: **85 B**, identical in size to the
+linked `$34` dispatcher.
+
+Dispatcher bytes read from `bank0.bin` at their linked addresses:
+
+| Profile | Slot | Range | Bytes | Form |
+| --- | --- | --- | --- | --- |
+| normal | `$3F` | `$E734-$E771` | 62 | plain, `FAR_BANK=$01` |
+| normal | `$45` | `$E772-$E7AF` | 62 | plain, `FAR_BANK=$03` |
+| experimental | `$34` | `$E72F-$E783` | 85 | carry-merge, `FAR_BANK=$02`, `FAR_RESULT_CARRY=1` |
+| experimental | `$3F` | `$E784-$E7C1` | 62 | plain |
+| experimental | `$45` | `$E7C2-$E7FF` | 62 | plain |
+
+Byte-level comparison: the `$3F` and `$45` instances differ at exactly one offset
+(byte 8, the `FAR_BANK` immediate `$01` vs `$03`); `$34` equals the plain prefix
+plus the 23-byte diamond after `TSX`. All three include the same
+`src/trampoline/far_call.inc`.
+
+### 16.4 R49/R50 vs R51 discrepancy: one merged change, not a bug
+
+Earlier figure set (as committed in this document at `d00af136`, and as quoted as
+"R50"): normal 116 B headroom, experimental 36 B, attribution 1919 B, used
+1934/2014 B. Current figures:
+
+| Figure | Earlier (`d00af136`) | R51 (`a6bf33e4`) | Delta |
+| --- | --- | --- | --- |
+| normal `used` | 1934 | 1970 | +36 |
+| experimental `used` | 2014 | 2050 | +36 |
+| normal headroom | 116 | 80 | -36 |
+| experimental headroom | 36 | 0 | -36 |
+| attribution (table + fallback + overrides) | 1919 | 1955 | +36 |
+| `APITABLE` | 243 | 243 | 0 |
+| `FALLBACK` | 292 | 287 | -5 |
+| `OVERRIDES` | 1384 | 1425 | +41 |
+
+Cause: **PR #1146 merged EX_BGOFF `$2F`**. One 5-byte stub (plus its share of the
+2-byte halt) became a 41-byte bank0 body: net `+41 - 5 = +36` B in *both* profiles,
+headroom `-36`. `1919 + 36 = 1955`; `1934 + 36 = 1970`; `2014 + 36 = 2050`.
+
+Measurement-condition candidates, and why they are ruled out:
+
+- **Target SHA**: the only bank0-affecting change between `d00af136` and
+  `a6bf33e4` is #1146 (`src/overrides/slot_2F.s`, `spec/dev_implementations.json`).
+  #1163 is tests-only, #1164 docs-only (`git diff --stat`).
+- **Unmerged EX_BGOFF**: this is exactly the +36; it explains every row above.
+- **Profile**: normal vs experimental differ by +80 (85-byte `$34` dispatcher - 5-byte
+  stub), not 36, and the 36 B appears in both profiles.
+- **Dispatcher set / variant**: dispatchers are unchanged since `d00af136` (same 2 in
+  normal, same 3 in experimental). The R3-02 diamond vs plain difference is 23 B and
+  affects only the experimental `$34` instance.
+- **Counted items**: attribution excludes `BOOT` + `VECTORS` (15 B); including them
+  would change the sum by 15, not 36. The 2-byte halt is counted once (shared), not
+  twice per stub.
+- **Alignment**: every segment is `Align=00001`, and the 13-byte gap is fixed by
+  `FALLBACK` at `$E100` at both SHAs; there is no alignment delta.
+- **Artifact mix**: a figure set that pairs 80/0 B headroom with 1934/2014 B used or
+  1919 B attribution is internally inconsistent - `used = 1970` is implied by 80 B
+  headroom (and 2050 by 0 B). Such a mix comes from combining a current build with
+  copied earlier values, not from a single measurement.
+
+### 16.5 UNKNOWN / unconfirmed
+
+- Why the #1146 commit message states 60 B normal headroom and an experimental end
+  at `$E813`: the merged tree measures 80 B and `$E7FF` (exactly 20 B less in both).
+  It describes an earlier revision of that PR branch; which revision is UNKNOWN.
+- Whether any "R50" document reported 80/0 headroom *together with* 1934/2014 used:
+  that combination cannot be a single-HEAD measurement (see 16.4); its exact source
+  artifacts are UNKNOWN.
+- Real-core behaviour, ABI, and T=1/IRQ reentrancy across the MPR6 window remain
+  UNVERIFIED; this section measures linked bytes only.
+
+### 16.6 Reproduction
+
+```sh
+export TOOLS_DIR=/tmp/oss-pce-cd-bios-tools-1000
+cd /tmp/r49-B
+python3 tools/build_rom.py --mode debug
+python3 tools/build_rom.py --profile multibank-experimental --mode debug
+sed -n '/Segment list/,$p' build/debug/bios-dev/dev.map
+sed -n '/Segment list/,$p' build/debug/bios-dev-multibank/dev.map
+python3 -c "import json;print(json.load(open('build/debug/bios-dev/manifest.json'))['bank_usage'])"
+python3 -c "import json;print(json.load(open('build/debug/bios-dev-multibank/manifest.json'))['bank_usage'])"
+```
