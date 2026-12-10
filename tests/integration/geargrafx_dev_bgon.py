@@ -5,14 +5,15 @@ project-own contract (src/overrides/slot_2E.s): CR low gains bit 7 (BB), every
 other CR bit is unchanged (checked against the probe's independent vdc_cr
 observation of GetState()->R[5], NOT only the guest port readback), A/X/Y/P
 preserved (C=0), VDC AR left at 5 (CR select), stack balanced (SP=$FF and the
-$07 boundary), MPR0/MPR1/MPR7 intact and the RAM sentinel untouched.
+$07/$05 boundaries), MPR0/MPR1/MPR7 intact and the RAM sentinel untouched.
 NOT the reference System Card EX_BGON. ABI stays UNVERIFIED.
 
-Six mutants that must each be rejected on the real core: BB not set
+Seven mutants that must each be rejected on the real core: BB not set
 (ORA #$80 -> ORA #$00), spurious SB (ORA #$80 -> ORA #$C0), other bits
 destroyed (ORA #$80 -> ORA #$FF), CR high byte rewritten (STA $0002 -> STA $0003),
 stack smash (STA $2502 -> STA $2100: out-of-contract stack-page write caught by
-the narrowed RAM diff), and reject-bypass (CMP #$A5 -> CMP #$00: the unseeded
+the narrowed RAM diff), shadow-not-published (STA $2502 -> NOP NOP NOP: CR
+still gains BB but the owned shadow image is lost), and reject-bypass (CMP #$A5 -> CMP #$00: the unseeded
 reject path takes the ok path and must be caught by the CR/shadow/RAM
 invariance checks).
 Run: python3 tests/integration/geargrafx_dev_bgon.py --rom build/<mode>/bios-dev/dev-only-not-compatible-syscard3.pce
@@ -49,23 +50,28 @@ MUTANTS = [
     # stack slots owned) must reject it. The old full-stack-page blanket
     # exclusion would have missed this write (RED).
     ("stack_smash", bytes([0x8D, 0x02, 0x25]), bytes([0x8D, 0x00, 0x21])),
+    # Mirror-before-port: drop the shadow publish (STA $2502 -> NOP NOP NOP).
+    # CR still gains BB, so only the shadow check can catch the lost image.
+    ("shadow_not_published", bytes([0x8D, 0x02, 0x25]), bytes([0xEA, 0xEA, 0xEA])),
 ]
 MUTANT_CASE = (("ex-kept", 0x30, 0x00), (0x12, 0x34, 0x56, 0x34, 0xFF))
 # Reject-path mutants: run against the unseeded (uninit) case and must be
 # rejected. reject_bypass weakens the magic check (CMP #$A5 -> CMP #$00) so the
 # uninitialized shadow takes the ok path and writes VDC CR; the strengthened
 # reject checks (CR invariance, shadow invariance, full-RAM diff) must catch it.
-# reject_writes_vdc replaces the reject SEC with STA $0002 (low-byte VDC write
-# op) so the reject path itself touches the VDC; the CR-invariance check catches it.
 REJECT_MUTANTS = [
     ("reject_bypass", bytes([0xC9, 0xA5]), bytes([0xC9, 0x00])),
 ]
 REJECT_MUTANT_CASE = (("uninit", 0x00, 0x00), (0x12, 0x34, 0x56, 0x34, 0xFF))
 CASES = [(("lo-clear", 0x00, 0x00), (0x12, 0x34, 0x56, 0x34, 0xFF), True),
          (("sb-kept", 0x40, 0xA5), (0x12, 0x34, 0x56, 0x34, 0xFF), True),
+         (("bb-kept", 0x80, 0xA5), (0x12, 0x34, 0x56, 0x34, 0xFF), True),
          (("ex-kept", 0x30, 0x00), (0x12, 0x34, 0x56, 0x34, 0xFF), True),
          (("uninit", 0x00, 0x00), (0x12, 0x34, 0x56, 0x34, 0xFF), False),
-         (("sp07", 0x40, 0xA5), (0xA5, 0x5A, 0x3C, 0xB4, 0x07), True)]
+         (("sp07", 0x40, 0xA5), (0xA5, 0x5A, 0x3C, 0xB4, 0x07), True),
+         # Documented stack floor: caller SP >= $05. Both paths at the floor.
+         (("sp05", 0x30, 0x00), (0x12, 0x34, 0x56, 0x34, 0x05), True),
+         (("sp05-uninit", 0x00, 0x00), (0x12, 0x34, 0x56, 0x34, 0x05), False)]
 
 
 def run(probe, rom_bytes, folder, cue, reset, entry, label, pattern, regs, seed_shadow=True):

@@ -55,6 +55,7 @@ INTEGRATION_SHARDS = {
         "test_bm_delete_blocker",
         "test_build_core",
         "test_cd_base_proto_v1",
+        "test_cd_ram_load_link",
         "test_cd_read_link_v1",
         "test_debugger_setup",
         "test_dev_g5_profile",

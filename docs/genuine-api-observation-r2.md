@@ -158,3 +158,19 @@ discarded when one correlation is lost. After this change the records above
 were reproduced: 2 matched `$1D` returns per cycle, 0 anomaly, 0 resync,
 0 unknown, 0 unmatched, 0 dropped. `RETURN` is a stack correlation record, not
 proof of the genuine ABI.
+
+### R4.3 correction: RETURN is a stack-correlation candidate, not a confirmed return
+
+The R4.2 statement that `NORMAL` requires an executed RTS is withdrawn. It was
+implemented by reading the instruction at the current PC with `Memory::Read`,
+which is not a side-effect-free observation interface (hardware-bank reads and
+memory hooks), and the value was read *before* execution, so it was never proof
+of a retired instruction.
+
+Now: the probe does not read any instruction for the watch. A `RETURN` is
+emitted only as a stack-correlation candidate with `ret_kind="correlated"`
+(delta 1) or `"anomaly"` (delta 0/2/3), with the existing SP, MPR1, resync,
+age-bound and nesting checks unchanged. A candidate is useful for hypothesis
+forming and further contract research, but it is not a confirmed normal return
+and is never a genuine-ABI observation. Proving an executed return needs a
+side-effect-free execution event, which is tracked in #1149.

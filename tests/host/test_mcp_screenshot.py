@@ -1576,11 +1576,14 @@ class McpScreenshot(unittest.TestCase):
         self.assertIn('_git(root, "rev-parse", "--show-toplevel", deadline=deadline)', rom_src)
         self.assertIn('_git(root, "rev-parse", "HEAD", deadline=deadline)', rom_src)
         self.assertIn('_git(root, "status", "--porcelain", deadline=deadline)', rom_src)
-        # source_provenance() is currently not called from build_rom.py; if it is
-        # called in future, deadline must be threaded.
-        if "source_provenance(" in rom_src.split("def source_provenance",1)[-1]:
-            pass
-        # definition already asserts deadline param; no call-site required when unused.
+        # source_provenance() is not called from build_rom.py; its call site is
+        # tools/build_multibank_experimental.py::run_profile, where deadline
+        # must be threaded into the manifest provenance.
+        self.assertNotIn("source_provenance(", rom_src.split("def source_provenance", 1)[-1])
+        mb_src = (tools_dir / "build_multibank_experimental.py").read_text(encoding="utf-8")
+        run_profile_src = mb_src[mb_src.index("def run_profile("):]
+        self.assertIn("source_provenance(src_root, ov, frozenset(includes), "
+                      "deadline=deadline)", run_profile_src)
         self.assertIn("def verify_dev_rom(data: bytes, root: Path = ROOT, "
                       "manifest: Path | None = None, deadline=None)", rom_src)
         self.assertIn("verify_dev_rom_layout(data, root, deadline=deadline)", rom_src)

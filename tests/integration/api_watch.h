@@ -15,13 +15,15 @@
 //   return was consumed without being correlated. Both invalidate the frame
 //   conservatively: they are counted as resync and never emitted as a RETURN;
 // - an age bound limits exposure when neither condition is observable.
-// A frame is reported as NORMAL only when the executed instruction is an RTS
-// (opcode $60) and the resumption is at delta 1 (RTS adds one to the stacked
-// address); deltas 0, 2 and 3 after an RTS are reported as ANOMALY, never
-// normal. PC/SP agreement without an executed RTS is not return proof: the
-// frame is discarded and counted as unknown. A return outside [R, R+3] is
-// indistinguishable from an already-consumed return at this interface, so it
-// is discarded as resync (UNKNOWN), never reported as normal.
+// A frame whose stacked return address is restored at delta 1 is reported as
+// CORRELATED (a return candidate): this is stack correlation only. The probe
+// deliberately does not read the executed instruction to prove an RTS, because
+// Memory::Read is not a side-effect-free observation interface. A candidate is
+// never proof of an executed return and must not be promoted to a genuine ABI
+// observation without further evidence. Deltas 0, 2 and 3 are reported as
+// ANOMALY, never as correlated. A return outside [R, R+3] is indistinguishable
+// from an already-consumed return at this interface, so it is discarded as
+// resync (UNKNOWN), never reported as correlated.
 //
 // SP is 8-bit: only signed differences in (0, 128] are treated as "above the
 // frame". A difference above 128 is ambiguous (wrap) and invalidates the frame
@@ -35,7 +37,7 @@
 
 struct ApiWatchResult
 {
-    enum Kind { NONE, NORMAL, ANOMALY };
+    enum Kind { NONE, CORRELATED, ANOMALY };
     Kind kind = NONE;
     unsigned seq = 0;
     unsigned ret_pc = 0;
@@ -75,10 +77,9 @@ public:
         return true;
     }
 
-    // Feed the post-instruction PC/SP plus the opcode of the instruction just
-    // executed and the current MPR1 assumption. Returns the correlated return,
-    // if any.
-    ApiWatchResult Observe(unsigned pc, unsigned sp, long step, unsigned opcode, bool mpr1_ok)
+    // Feed the post-instruction PC/SP and the current MPR1 assumption. Returns
+    // the stack-correlated return candidate, if any (never a confirmed one).
+    ApiWatchResult Observe(unsigned pc, unsigned sp, long step, bool mpr1_ok)
     {
         ApiWatchResult result;
         if (m_depth == 0)
@@ -93,7 +94,7 @@ public:
             return result;
         }
         // 8-bit SP wrap across $00/$FF makes the numeric depth undecidable:
-        // discard conservatively instead of guessing (never a NORMAL).
+        // discard conservatively instead of guessing (never CORRELATED).
         if (m_have_prev && ((m_prev_sp == 0 && sp == 255) || (m_prev_sp == 255 && sp == 0)))
         {
             m_resync += m_depth;
@@ -134,17 +135,11 @@ public:
         const Frame& f = m_frames[m_depth - 1];
         if (sp == f.sp && pc >= f.ret && pc <= f.ret + 3)
         {
-            if (opcode != 0x60)  // not an executed RTS: agreement is not proof
-            {
-                m_unknown++;
-                DiscardAll();
-                return result;
-            }
             result.delta = pc - f.ret;
-            result.kind = result.delta == 1 ? ApiWatchResult::NORMAL : ApiWatchResult::ANOMALY;
+            result.kind = result.delta == 1 ? ApiWatchResult::CORRELATED : ApiWatchResult::ANOMALY;
             result.seq = f.seq;
             result.ret_pc = pc;
-            if (result.kind == ApiWatchResult::NORMAL)
+            if (result.kind == ApiWatchResult::CORRELATED)
             {
                 m_matched++;
             }
@@ -174,10 +169,10 @@ public:
     }
 
     int Depth() const { return m_depth; }
-    long Matched() const { return m_matched; }
+    long Correlated() const { return m_matched; }
     long Anomaly() const { return m_anomaly; }
     long Resync() const { return m_resync; }
-    long Unknown() const { return m_unknown; }
+
     long Dropped() const { return m_dropped; }
     long Unmatched() const { return m_unmatched; }
 
@@ -196,7 +191,6 @@ private:
     long m_matched = 0;
     long m_anomaly = 0;
     long m_resync = 0;
-    long m_unknown = 0;
     unsigned m_prev_sp = 0;
     bool m_have_prev = false;
     long m_dropped = 0;

@@ -23,3 +23,4 @@
 | [Wave 7 canon](genuine-blackbox-wave7-20261130.md) | First fused genuine TABLE measurement, index-0 pilot |
 | [Wave 9 canon](genuine-blackbox-wave9-20261130.md) | Extended fused genuine TABLE plus tracer-CD start and GUI structure observation |
 | [Wave 10 canon](genuine-blackbox-wave10-20261130.md) | Frame-aware fused genuine 3-index pilot observation record |
+| [R56 natural TABLE scope](genuine-blackbox-r56-natural-table-scope-20261209.md) | Bounded genuine-boot TABLE-entry scope observation; target slots $29/$05/$32/$2E INCONCLUSIVE |
