@@ -163,6 +163,12 @@ guards all future default builds.
   sel=0x0109, mode='debug', variant='main', defines=()) with pinned cc65
   71746c8).
 - observed value (R52): 83d07462890ffac7f20b1e845491087bebcaa86a46e9ead9ebf436c27c81d774.
+- re-based for R49: EX_BGOFF ($2F, bank0 override, 41 B linked) merged onto
+  d00af136 plus PR #1161. Procedure unchanged (`python3 tools/build_rom.py
+  --mode debug` then build_ipl_loader_bios(original, out, sel=0x0109,
+  mode='debug', variant='main', defines=()) with pinned cc65 71746c8).
+  Branch commit: r49/fix-1161 merge of f01f10e8 onto d00af136.
+- observed value (R49): 2c02287d51d37187d1b0f0d2d0376a5291e52fc7621e6f7a269e5f4a8f01f12f.
 """
 import hashlib
 import sys
@@ -182,7 +188,7 @@ MODE = "debug"
 VARIANT = "main"
 
 EXPECTED_DEFAULT_SHA256 = (
-    "83d07462890ffac7f20b1e845491087bebcaa86a46e9ead9ebf436c27c81d774"
+    "2c02287d51d37187d1b0f0d2d0376a5291e52fc7621e6f7a269e5f4a8f01f12f"
 )
 
 REBASELINE_HINT = (
