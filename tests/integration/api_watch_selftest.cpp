@@ -1,0 +1,141 @@
+// Behavioral self-test for the bounded watch state machine (Issue #1149 / PR #1148).
+// Built and run by tests/host/test_api_entry_observer.py with g++.
+// Prints one PASS/FAIL line per case and exits non-zero on any failure.
+#include "api_watch.h"
+
+#include <cstdio>
+
+namespace
+{
+int g_failures = 0;
+
+void Expect(const char* name, bool ok)
+{
+    std::printf("%s %s\n", ok ? "PASS" : "FAIL", name);
+    if (!ok)
+    {
+        g_failures++;
+    }
+}
+
+// A normal JSR/RTS round trip: the stacked word R, RTS resumes at R+1, SP restored.
+void TestNormal()
+{
+    ApiWatch w;
+    Expect("normal_push", w.Push(0x4935, 249, 7, 100));
+    ApiWatchResult r = w.Observe(0x4936, 249, 101);
+    Expect("normal_kind", r.kind == ApiWatchResult::NORMAL);
+    Expect("normal_delta", r.delta == 1);
+    Expect("normal_seq", r.seq == 7);
+    Expect("normal_depth", w.Depth() == 0);
+    Expect("normal_count", w.Matched() == 1 && w.Anomaly() == 0);
+}
+
+// A return outside the documented RTS delta is correlated but never normal.
+void TestAnomaly()
+{
+    ApiWatch w;
+    w.Push(0x4935, 249, 8, 100);
+    ApiWatchResult r = w.Observe(0x4938, 249, 101);
+    Expect("anomaly_kind", r.kind == ApiWatchResult::ANOMALY);
+    Expect("anomaly_delta", r.delta == 3);
+    Expect("anomaly_count", w.Anomaly() == 1 && w.Matched() == 0);
+}
+
+// SP above the frame proves the return address was consumed: resync, no RETURN.
+void TestStaleByStackAbove()
+{
+    ApiWatch w;
+    w.Push(0x4935, 249, 9, 100);
+    ApiWatchResult r = w.Observe(0x6000, 251, 101);
+    Expect("stale_above_none", r.kind == ApiWatchResult::NONE);
+    Expect("stale_above_resync", w.Resync() == 1 && w.Depth() == 0);
+    // A later coincidental PC/SP match must not pair with the discarded frame.
+    ApiWatchResult later = w.Observe(0x4936, 249, 102);
+    Expect("stale_above_no_late_pair", later.kind == ApiWatchResult::NONE && w.Matched() == 0);
+}
+
+// SP restored but PC outside the window: the return was consumed uncorrelated.
+void TestStaleByConsumed()
+{
+    ApiWatch w;
+    w.Push(0x4935, 249, 10, 100);
+    ApiWatchResult r = w.Observe(0x6000, 249, 101);
+    Expect("consumed_none", r.kind == ApiWatchResult::NONE);
+    Expect("consumed_resync", w.Resync() == 1 && w.Depth() == 0);
+}
+
+// Inside the call with SP below the frame: keep waiting, never resync.
+void TestInsideCallKeepsFrame()
+{
+    ApiWatch w;
+    w.Push(0x4935, 249, 11, 100);
+    ApiWatchResult r = w.Observe(0xFA72, 245, 101);
+    Expect("inside_none", r.kind == ApiWatchResult::NONE);
+    Expect("inside_kept", w.Depth() == 1 && w.Resync() == 0);
+}
+
+// Age bound: exposure is bounded when neither SP condition is observable.
+void TestAgeBound()
+{
+    ApiWatch w(10);
+    w.Push(0x4935, 249, 12, 100);
+    ApiWatchResult r = w.Observe(0xFA72, 245, 111);
+    Expect("age_resync", r.kind == ApiWatchResult::NONE && w.Resync() == 1 && w.Depth() == 0);
+}
+
+// Nested calls are LIFO: the inner return pairs first, the outer return after.
+void TestNested()
+{
+    ApiWatch w;
+    w.Push(0x4935, 249, 20, 100);
+    w.Push(0x4930, 248, 21, 101);
+    ApiWatchResult inner = w.Observe(0x4931, 248, 102);
+    Expect("nested_inner", inner.kind == ApiWatchResult::NORMAL && inner.seq == 21);
+    ApiWatchResult outer = w.Observe(0x4936, 249, 103);
+    Expect("nested_outer", outer.kind == ApiWatchResult::NORMAL && outer.seq == 20);
+    Expect("nested_count", w.Matched() == 2);
+}
+
+// Bounded depth: overflow is dropped and counted, never matched.
+void TestOverflow()
+{
+    ApiWatch w;
+    bool all = true;
+    for (int i = 0; i < ApiWatch::kMaxFrames; i++)
+    {
+        all = w.Push(0x4000 + i, 240 - i, (unsigned)i, 100 + i) && all;
+    }
+    Expect("overflow_filled", all && w.Depth() == ApiWatch::kMaxFrames);
+    Expect("overflow_refused", !w.Push(0x5000, 230, 99, 200));
+    Expect("overflow_counted", w.Dropped() == 1);
+}
+
+// Cycle end: residual frames become unmatched, and the next cycle starts empty.
+void TestFinish()
+{
+    ApiWatch w;
+    w.Push(0x4935, 249, 30, 100);
+    w.Push(0x4930, 248, 31, 101);
+    w.Finish();
+    Expect("finish_unmatched", w.Unmatched() == 2);
+    Expect("finish_empty", w.Depth() == 0);
+    ApiWatchResult r = w.Observe(0x4931, 248, 102);
+    Expect("finish_no_carry_over", r.kind == ApiWatchResult::NONE);
+}
+}  // namespace
+
+int main()
+{
+    TestNormal();
+    TestAnomaly();
+    TestStaleByStackAbove();
+    TestStaleByConsumed();
+    TestInsideCallKeepsFrame();
+    TestAgeBound();
+    TestNested();
+    TestOverflow();
+    TestFinish();
+    std::printf("%s api_watch_selftest failures=%d\n", g_failures == 0 ? "OK" : "FAILED", g_failures);
+    return g_failures == 0 ? 0 : 1;
+}

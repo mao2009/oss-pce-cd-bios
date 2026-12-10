@@ -1,5 +1,8 @@
 """Host tests for the Issue #635 API-entry observer (synthetic only, no commercial data)."""
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -1301,9 +1304,10 @@ class PermanentOptInObservationTests(unittest.TestCase):
 
     def test_bounded_watch_is_accounted(self):
         src = probe_src()
-        for marker in ("watch_dropped++", "watch_unmatched += wdepth",
-                       r'\"watch_dropped\"', r'\"watch_unmatched\"',
-                       "apicall_coverage_scope", "watched-slot"):
+        for marker in ("ApiWatch watch;", "watch.Push", "watch.Observe",
+                       "watch.Finish", "watch.Dropped()", "watch.Unmatched()",
+                       "watch.Matched()", "watch.Anomaly()", "watch.Resync()",
+                       r'\"watch_resync\"', "apicall_coverage_scope", "watched-slot"):
             self.assertIn(marker, src)
 
     def test_filter_never_hides_aggregates(self):
@@ -1316,9 +1320,14 @@ class PermanentOptInObservationTests(unittest.TestCase):
 
     def test_return_uses_stacked_address_and_bounded_delta(self):
         src = probe_src()
-        self.assertIn("wret[wdepth] = rb0 | (rb1 << 8);", src)
-        self.assertIn("rsp == wsp[wdepth - 1] && rpc >= want && rpc <= want + 3", src)
+        header = (ROOT / "tests" / "integration" / "api_watch.h").read_text()
+        self.assertIn("ApiWatchResult wr = watch.Observe", src)
         self.assertIn(r'\"ret_delta\"', src)
+        # The window and the conservative invalidation live in the state machine.
+        self.assertIn("pc >= f.ret && pc <= f.ret + 3", header)
+        self.assertIn("sp > f.sp", header)
+        self.assertIn("sp == f.sp && !(pc >= f.ret && pc <= f.ret + 3)", header)
+        self.assertIn("step - f.step > m_max_age", header)
 
     def test_return_records_registers_and_mpr(self):
         src = probe_src()
@@ -1326,15 +1335,31 @@ class PermanentOptInObservationTests(unittest.TestCase):
                     r'\"sp\":%u', r'\"mpr\":['):
             self.assertIn(key, src)
 
-    def test_return_watches_only_jsr_and_classifies_delta(self):
+    def test_return_watches_only_validated_jsr(self):
         src = probe_src()
-        # A JMP entry (sp_delta 0) or a return transition has an arbitrary
-        # stacked word: only JSR entries may create a watch frame.
-        self.assertIn("sdelta == 2 && memory->GetMpr(1) == 0xF8", src)
+        # A watch frame needs a JSR stack shape AND the validated caller
+        # correlation (stack MATCH, which itself requires MPR1=$F8). A JMP or
+        # an ambiguous transition never creates one.
+        self.assertIn("sdelta == 2 && ret_match", src)
+        self.assertNotIn("sdelta == 2 && memory->GetMpr(1) == 0xF8", src)
         # RTS resumes at R+1; anything else is an anomaly, never a normal return.
-        self.assertIn('delta == 1 ? "normal" : "anomaly"', src)
-        self.assertIn("watch_matched++", src)
-        self.assertIn("watch_anomaly++", src)
+        self.assertIn('wr.kind == ApiWatchResult::NORMAL ? "normal" : "anomaly"', src)
+
+    @unittest.skipUnless(shutil.which("g++"), "g++ unavailable")
+    def test_behavioral_watch_state_machine(self):
+        src = ROOT / "tests" / "integration" / "api_watch_selftest.cpp"
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "api_watch_selftest"
+            subprocess.run(["g++", "-std=c++11", "-Wall", "-Wextra",
+                            "-I", str(ROOT / "tests" / "integration"),
+                            str(src), "-o", str(binary)],
+                           check=True, capture_output=True, text=True)
+            result = subprocess.run([str(binary)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("OK api_watch_selftest failures=0", result.stdout)
+        for name in ("normal_kind", "stale_above_no_late_pair", "consumed_resync",
+                     "nested_outer", "overflow_counted", "finish_no_carry_over"):
+            self.assertIn(f"PASS {name}", result.stdout)
 
     def test_filtered_run_marks_window_invalid(self):
         src = probe_src()

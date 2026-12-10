@@ -124,6 +124,7 @@
 #include "media.h"
 #include "cdrom.h"
 #include "scsi_controller.h"
+#include "api_watch.h"
 #include <fstream>
 #include <iterator>
 #include <vector>
@@ -301,14 +302,9 @@ int main(int argc, char** argv) {
         long api_dropped = 0;           // legacy: over-cap transfers dropped (never buffered)
         // Bounded full-range aggregation (fixed memory, independent of the cap):
         long api_filtered = 0;          // ALL transfers outside the opt-in watch slot (TABLE and non-TABLE)
-        long watch_dropped = 0;         // watch frames lost to the bounded depth
-        long watch_unmatched = 0;       // watch frames never paired with a return
-        long watch_matched = 0;         // watch frames paired at the normal delta (+1)
-        long watch_anomaly = 0;         // watch frames paired at an anomalous delta
-        unsigned wret[8] = {};          // per-watch stacked return addresses (bounded stack)
-        unsigned wsp[8] = {};           // per-watch caller SP at entry
-        unsigned wseq[8] = {};          // per-watch APICALL seq for correlation
-        int wdepth = 0;
+        // Bounded, validated watch correlation (see api_watch.h for the
+        // identity argument: validated JSR entry, monotonic SP, age bound).
+        ApiWatch watch;
         long api_total = 0;             // ALL WRAM->BIOS transfers observed this cycle
         long api_table_total = 0;       // in-table subset
         long api_nontable_total = 0;    // non-table subset
@@ -353,33 +349,26 @@ int main(int argc, char** argv) {
                 // Only a JSR entry (stack delta 2) has a meaningful stacked
                 // return address; on a JMP or a payload<->BIOS return the
                 // stack word is arbitrary content and must never be watched.
-                if (watch_slot >= 0 && sdelta == 2 && memory->GetMpr(1) == 0xF8) {
-                    if (wdepth == 8) { watch_dropped++; }
-                    else {
-                    // Bounded return watch: R is the address the caller's JSR
-                    // pushed. RTS adds 1, so a normal return resumes at R+1;
-                    // [R, R+3] is accepted only to classify an anomalous
-                    // delta visibly, never as a normal return.
-                    const u8* watch_ram = memory->GetWorkingRAM();
-                    unsigned rb0 = watch_ram[0x100 + ((to_sp + 1) & 0xFF)];
-                    unsigned rb1 = watch_ram[0x100 + ((to_sp + 2) & 0xFF)];
-                    wret[wdepth] = rb0 | (rb1 << 8);
-                    wsp[wdepth] = from_sp;
-                    wseq[wdepth] = (unsigned)evt_seq;
-                    wdepth++;
-                    }
-                }
                 // Return validation internally (no stack bytes / addresses emitted).
                 // Stack page is logical $2100 via MPR1; MPR1 must be WRAM bank $F8.
                 const char* stack_check = "UNKNOWN";
                 bool ret_match = false;
+                unsigned stacked_ret = 0;
                 if (memory->GetMpr(1) == 0xF8) {
                     const u8* wram = memory->GetWorkingRAM();
                     unsigned b0 = wram[0x100 + ((to_sp + 1) & 0xFF)] & 0xFF;
                     unsigned b1 = wram[0x100 + ((to_sp + 2) & 0xFF)] & 0xFF;
                     unsigned ret = b0 | (b1 << 8);
+                    stacked_ret = ret;
                     if (ret == (unsigned)(from_pc + 2)) { stack_check = "MATCH"; ret_match = true; }
                     else stack_check = "MISMATCH";
+                }
+                // A watch frame is created only for a validated JSR entry:
+                // stack delta 2, MPR1=$F8 and the stacked word equal to the
+                // caller's continuation. Ambiguous transitions are never
+                // treated as returns.
+                if (watch_slot >= 0 && sdelta == 2 && ret_match) {
+                    watch.Push(stacked_ret, from_sp, (unsigned)evt_seq, arrival_step);
                 }
                 const char* ret_json = stack_check[0] == 'M' && std::strcmp(stack_check, "MATCH") == 0 ? "true" :
                     std::strcmp(stack_check, "MISMATCH") == 0 ? "false" : "null";
@@ -439,22 +428,18 @@ int main(int argc, char** argv) {
             prev_pc = pc; prev_sp = cur_sp;
             one_instruction();
             step++;
-            if (wdepth > 0) {
-                unsigned rpc = cpu->PC->GetValue();
-                unsigned rsp = cpu->S->GetValue() & 0xFF;
-                unsigned want = wret[wdepth - 1];
-                if (rsp == wsp[wdepth - 1] && rpc >= want && rpc <= want + 3) {
-                    unsigned delta = rpc - want;
-                    if (delta == 1) { watch_matched++; } else { watch_anomaly++; }
+            {
+                ApiWatchResult wr = watch.Observe(cpu->PC->GetValue(),
+                                                  cpu->S->GetValue() & 0xFF, step);
+                if (wr.kind != ApiWatchResult::NONE) {
                     std::printf("RETURN {\"cycle\":\"%s\",\"step\":%ld,\"seq\":%u,\"ret_pc\":%u,\"ret_delta\":%u,\"ret_kind\":\"%s\","
                                 "\"a\":%u,\"x\":%u,\"y\":%u,\"p\":%u,\"sp\":%u,\"mpr\":[",
-                                cycle, step, wseq[wdepth - 1], rpc, delta,
-                                delta == 1 ? "normal" : "anomaly",
+                                cycle, step, wr.seq, wr.ret_pc, wr.delta,
+                                wr.kind == ApiWatchResult::NORMAL ? "normal" : "anomaly",
                                 cpu->A->GetValue(), cpu->X->GetValue(), cpu->Y->GetValue(),
                                 cpu->P->GetValue(), cpu->S->GetValue());
                     for (int i = 0; i < 8; i++) std::printf("%s%u", i ? "," : "", memory->GetMpr(i));
                     std::printf("]}\n");
-                    wdepth--;
                 }
             }
             if (halt_pc && cpu->PC->GetValue() == halt_pc) {
@@ -490,15 +475,14 @@ int main(int argc, char** argv) {
         }
         regs("RUN", reason.c_str(), step);
         if (run_down) core.KeyReleased(GG_CONTROLLER_1, GG_KEY_RUN);
-        watch_unmatched += wdepth;
-        wdepth = 0;
+        watch.Finish();
         std::printf(",\"reason\":\"%s\",\"halt_confirmed\":%s,\"halted_after_step\":%ld,\"halt_confirmation_steps\":%ld,\"halt_confirmation_required\":%ld,\"apicall_truncated\":%s,\"apicall_dropped\":%ld,"
-                    "\"apicall_total\":%ld,\"apicall_recorded\":%d,\"apicall_capacity\":%u,\"apicall_table_total\":%ld,\"apicall_nontable_total\":%ld,\"apicall_filtered\":%ld,\"watch_slot\":%d,\"watch_dropped\":%ld,\"watch_unmatched\":%ld,\"watch_matched\":%ld,\"watch_anomaly\":%ld,\"apicall_coverage_scope\":\"%s\","
+                    "\"apicall_total\":%ld,\"apicall_recorded\":%d,\"apicall_capacity\":%u,\"apicall_table_total\":%ld,\"apicall_nontable_total\":%ld,\"apicall_filtered\":%ld,\"watch_slot\":%d,\"watch_dropped\":%ld,\"watch_unmatched\":%ld,\"watch_matched\":%ld,\"watch_anomaly\":%ld,\"watch_resync\":%ld,\"apicall_coverage_scope\":\"%s\","
                     "\"apicall_valid_start\":%d,\"apicall_valid_end\":%d,\"apicall_coverage\":\"%s\","
                     "\"detector_valid_over_full_range\":%s,\"table_complete\":%s",
                     reason.c_str(), halt_confirmed ? "true" : "false", arrival, confirmed_steps, kHaltConfirmSteps, api_truncated ? "true" : "false", api_dropped,
                     api_total, api_calls, max_apicalls, api_table_total, api_nontable_total,
-                    api_filtered, watch_slot, watch_dropped, watch_unmatched, watch_matched, watch_anomaly,
+                    api_filtered, watch_slot, watch.Dropped(), watch.Unmatched(), watch.Matched(), watch.Anomaly(), watch.Resync(),
                     watch_slot >= 0 ? "watched-slot" : "all",
                     watch_slot >= 0 ? -1 : 0, watch_slot >= 0 ? -1 : api_calls,
                     watch_slot >= 0 ? "filtered" : (api_truncated ? "dropped-capacity" : "complete"),
