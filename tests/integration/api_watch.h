@@ -16,7 +16,9 @@
 //   conservatively: they are counted as resync and never emitted as a RETURN;
 // - an age bound limits exposure when neither condition is observable.
 // A frame is reported as NORMAL only at delta 1 (RTS adds one to the stacked
-// address); every other accepted delta is reported as ANOMALY, never normal.
+// address); deltas 0, 2 and 3 are reported as ANOMALY, never normal. A return
+// outside [R, R+3] is indistinguishable from an already-consumed return at this
+// interface, so it is discarded as resync (UNKNOWN), never reported as normal.
 #ifndef API_WATCH_H
 #define API_WATCH_H
 
@@ -35,6 +37,15 @@ public:
     static const int kMaxFrames = 8;
 
     explicit ApiWatch(long max_age = 10000000) : m_max_age(max_age) {}
+
+    // A frame may be created only for a validated JSR entry: the stack delta of
+    // a JSR, MPR1 mapped to work RAM, and the stacked word equal to the
+    // caller's continuation (JSR pushes caller+2).
+    static bool ValidJsrEntry(unsigned stack_delta, bool mpr1_ok,
+                              unsigned stacked_ret, unsigned caller_pc)
+    {
+        return stack_delta == 2 && mpr1_ok && stacked_ret == caller_pc + 2;
+    }
 
     // Register a validated JSR entry. False means the bounded depth is full;
     // the caller counts that as a dropped frame, never as a return.
@@ -93,6 +104,15 @@ public:
             }
         }
         return result;
+    }
+
+    // Conservative poison: drop every live frame as resync. Used when a new
+    // validated call cannot be tracked (bounded depth or record cap), so no
+    // live frame can pair with a later unrelated return.
+    void DiscardAll()
+    {
+        m_resync += m_depth;
+        m_depth = 0;
     }
 
     // Cycle end: every residual frame is uncorrelated.

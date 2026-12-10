@@ -123,6 +123,74 @@ void TestFinish()
     ApiWatchResult r = w.Observe(0x4931, 248, 102);
     Expect("finish_no_carry_over", r.kind == ApiWatchResult::NONE);
 }
+
+// Entry validation: only a JSR shape with MPR1 mapped and the caller's
+// continuation on the stack may create a frame.
+void TestValidJsrEntry()
+{
+    Expect("jsr_valid", ApiWatch::ValidJsrEntry(2, true, 0x4935, 0x4933));
+    Expect("jsr_reject_jmp", !ApiWatch::ValidJsrEntry(0, true, 0x4935, 0x4933));
+    Expect("jsr_reject_irq_shape", !ApiWatch::ValidJsrEntry(3, true, 0x4935, 0x4933));
+    Expect("jsr_reject_mpr1", !ApiWatch::ValidJsrEntry(2, false, 0x4935, 0x4933));
+    Expect("jsr_reject_ret", !ApiWatch::ValidJsrEntry(2, true, 0x4936, 0x4933));
+}
+
+// Window edges: delta 0 and 2 are anomalies, delta 4 is outside and resyncs.
+void TestWindowEdges()
+{
+    {
+        ApiWatch w;
+        w.Push(0x4935, 249, 40, 100);
+        ApiWatchResult r = w.Observe(0x4935, 249, 101);
+        Expect("edge_delta0_anomaly", r.kind == ApiWatchResult::ANOMALY && r.delta == 0);
+        Expect("edge_delta0_popped", w.Depth() == 0 && w.Anomaly() == 1);
+    }
+    {
+        ApiWatch w;
+        w.Push(0x4935, 249, 41, 100);
+        ApiWatchResult r = w.Observe(0x4937, 249, 101);
+        Expect("edge_delta2_anomaly", r.kind == ApiWatchResult::ANOMALY && r.delta == 2);
+    }
+    {
+        ApiWatch w;
+        w.Push(0x4935, 249, 42, 100);
+        ApiWatchResult r = w.Observe(0x4939, 249, 101);
+        Expect("edge_delta4_resync", r.kind == ApiWatchResult::NONE && w.Resync() == 1);
+    }
+}
+
+// The age bound is exclusive: exactly max_age is still live.
+void TestAgeBoundary()
+{
+    ApiWatch w(10);
+    w.Push(0x4935, 249, 43, 100);
+    ApiWatchResult r = w.Observe(0x4936, 249, 110);
+    Expect("age_equal_still_matched", r.kind == ApiWatchResult::NORMAL);
+}
+
+// A stale top frame is discarded and the live frame beneath matches in the
+// same observation (one instruction can both resync and correlate).
+void TestResyncThenMatch()
+{
+    ApiWatch w;
+    w.Push(0x4935, 249, 50, 100);
+    w.Push(0x4930, 247, 51, 101);
+    ApiWatchResult r = w.Observe(0x4936, 249, 102);
+    Expect("resync_then_match", r.kind == ApiWatchResult::NORMAL && r.seq == 50);
+    Expect("resync_then_match_counts", w.Resync() == 1 && w.Matched() == 1 && w.Depth() == 0);
+}
+
+// Explicit poison drops every frame as resync, never as a return.
+void TestDiscardAll()
+{
+    ApiWatch w;
+    w.Push(0x4935, 249, 60, 100);
+    w.Push(0x4930, 247, 61, 101);
+    w.DiscardAll();
+    Expect("discard_all", w.Depth() == 0 && w.Resync() == 2 && w.Unmatched() == 0);
+    ApiWatchResult r = w.Observe(0x4936, 249, 102);
+    Expect("discard_all_no_pair", r.kind == ApiWatchResult::NONE);
+}
 }  // namespace
 
 int main()
@@ -136,6 +204,11 @@ int main()
     TestNested();
     TestOverflow();
     TestFinish();
+    TestValidJsrEntry();
+    TestWindowEdges();
+    TestAgeBoundary();
+    TestResyncThenMatch();
+    TestDiscardAll();
     std::printf("%s api_watch_selftest failures=%d\n", g_failures == 0 ? "OK" : "FAILED", g_failures);
     return g_failures == 0 ? 0 : 1;
 }

@@ -842,6 +842,7 @@ def agg_run(cycle="cold", total=1, recorded=1, capacity=8, slot_counts=None,
             "apicall_table_total": sum(slot_counts.values()),
             "apicall_nontable_total": nontable,
             "apicall_filtered": filtered,
+            "watch_slot": 29 if filtered else -1,
             "apicall_valid_start": valid_start, "apicall_valid_end": valid_end,
             "apicall_coverage": coverage,
             "apicall_table_hist": hist}
@@ -884,10 +885,14 @@ def check_aggregation_invariants(run, calls):
     total, recorded = run["apicall_total"], run["apicall_recorded"]
     dropped, truncated = run["apicall_dropped"], run["apicall_truncated"]
     filtered = run["apicall_filtered"]
+    # Scope is decided by the watch control, not by whether an event happened
+    # to be filtered out: a watched run with zero filtered events still has a
+    # non-contiguous seq window.
+    watch_scope = run.get("watch_slot", -1) >= 0
     # Never silent: truncated iff dropped>0 iff total>recorded (unfiltered).
     if truncated != (dropped > 0):
         raise ValueError("apicall_truncated must be true iff apicall_dropped>0")
-    if filtered:
+    if watch_scope:
         # Per-slot filter: every transfer is recorded, dropped or filtered.
         if total != recorded + dropped + filtered:
             raise ValueError("filtered scope: apicall_total must equal recorded+dropped+filtered")
@@ -897,14 +902,14 @@ def check_aggregation_invariants(run, calls):
         raise ValueError("apicall_recorded must not exceed apicall_capacity")
     # Explicit valid-range record: half-open [start,end) over seq space.
     start, end = run["apicall_valid_start"], run["apicall_valid_end"]
-    if filtered:
+    if watch_scope:
         if start != -1 or end != -1:
             raise ValueError("filtered scope must mark the seq window invalid (-1, -1)")
     elif not (start == 0 and end - start == recorded):
         raise ValueError("valid range must be [0, recorded) under first-N retention")
     # Distinct drop vs stop reasons: coverage is trace-only, never a halt name.
     coverage = run.get("apicall_coverage")
-    if filtered:
+    if watch_scope:
         if coverage != "filtered":
             raise ValueError(f"filtered scope requires apicall_coverage 'filtered', got {coverage!r}")
     else:
@@ -1340,8 +1345,10 @@ class PermanentOptInObservationTests(unittest.TestCase):
         # A watch frame needs a JSR stack shape AND the validated caller
         # correlation (stack MATCH, which itself requires MPR1=$F8). A JMP or
         # an ambiguous transition never creates one.
-        self.assertIn("sdelta == 2 && ret_match", src)
+        self.assertIn("ApiWatch::ValidJsrEntry(sdelta, memory->GetMpr(1) == 0xF8", src)
         self.assertNotIn("sdelta == 2 && memory->GetMpr(1) == 0xF8", src)
+        header = (ROOT / "tests" / "integration" / "api_watch.h").read_text()
+        self.assertIn("stack_delta == 2 && mpr1_ok && stacked_ret == caller_pc + 2", header)
         # RTS resumes at R+1; anything else is an anomaly, never a normal return.
         self.assertIn('wr.kind == ApiWatchResult::NORMAL ? "normal" : "anomaly"', src)
 
@@ -1357,8 +1364,11 @@ class PermanentOptInObservationTests(unittest.TestCase):
             result = subprocess.run([str(binary)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("OK api_watch_selftest failures=0", result.stdout)
+        # Every case must run: a deleted case would otherwise pass silently.
+        self.assertEqual(result.stdout.count("PASS "), 40)
         for name in ("normal_kind", "stale_above_no_late_pair", "consumed_resync",
-                     "nested_outer", "overflow_counted", "finish_no_carry_over"):
+                     "nested_outer", "overflow_counted", "finish_no_carry_over",
+                     "jsr_reject_mpr1", "edge_delta4_resync", "resync_then_match"):
             self.assertIn(f"PASS {name}", result.stdout)
 
     def test_filtered_run_marks_window_invalid(self):

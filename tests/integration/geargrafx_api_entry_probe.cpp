@@ -342,7 +342,10 @@ int main(int argc, char** argv) {
                 else { api_nontable_total++; }
                 const bool wanted = watch_slot < 0 || (in_table_evt && (int)evt_slot == watch_slot);
                 if (!wanted) { api_filtered++; }
-                else if ((unsigned)api_calls >= max_apicalls) { api_truncated = true; api_dropped++; }
+                else if ((unsigned)api_calls >= max_apicalls) { api_truncated = true; api_dropped++;
+                    // A wanted call could not be tracked: poison every live frame
+                    // so none can pair with a later unrelated return.
+                    if (watch_slot >= 0) watch.DiscardAll(); }
                 else { int record_index = api_calls; api_calls++;
                 unsigned slot = evt_slot; bool in_table = in_table_evt;
                 unsigned sdelta = (from_sp + 256 - to_sp) & 0xFF;
@@ -367,8 +370,10 @@ int main(int argc, char** argv) {
                 // stack delta 2, MPR1=$F8 and the stacked word equal to the
                 // caller's continuation. Ambiguous transitions are never
                 // treated as returns.
-                if (watch_slot >= 0 && sdelta == 2 && ret_match) {
-                    watch.Push(stacked_ret, from_sp, (unsigned)evt_seq, arrival_step);
+                if (watch_slot >= 0 && ApiWatch::ValidJsrEntry(sdelta, memory->GetMpr(1) == 0xF8,
+                                                               stacked_ret, from_pc)) {
+                    if (!watch.Push(stacked_ret, from_sp, (unsigned)evt_seq, arrival_step))
+                        watch.DiscardAll();
                 }
                 const char* ret_json = stack_check[0] == 'M' && std::strcmp(stack_check, "MATCH") == 0 ? "true" :
                     std::strcmp(stack_check, "MISMATCH") == 0 ? "false" : "null";
