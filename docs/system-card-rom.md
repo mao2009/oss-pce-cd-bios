@@ -19,9 +19,9 @@ the parent work owns further real-core observations and CPU experiments.
 
 ## Current-status pointer
 
-Current main `d00af136` DEV ledger: 23/81 implementations, 58 stubs (DEV_CALLABLE 0, reference ABI VERIFIED 0/81). Historical main `233bd189` (2026-12-01): 22/81, 59 stubs. This PR candidate (unmerged): DEV implementation count 24/81, 57 stubs. See [status](status.md) for the dated snapshot/PR-candidate distinction. The research date, baseline commit and diagnostic observations below are scoped historical/OBSERVED records, not current firmware claims; historical capacity properties remain UNKNOWN.
+Snapshot: main `d00af136` (2026-12-10). Historical main `233bd189` (2026-12-01): 22/81, 59 stubs. This this revision: DEV implementation count 24/81, 57 stubs. See [status](status.md) for the dated snapshot/PR-candidate distinction. The research date, baseline commit and diagnostic observations below are scoped historical/OBSERVED records, not current firmware claims; historical capacity properties remain UNKNOWN.
 
-PR candidate (unmerged, not on main): DEV implementation count 24/81, 57 stubs.
+this revision: DEV implementation count 24/81, 57 stubs.
 
 ## CPU addressing and reset
 

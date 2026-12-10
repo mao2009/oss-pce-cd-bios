@@ -155,7 +155,7 @@ The CD→RAM payload experiment (#122) is merged on main as of 2026-10-16 (`c20a
 - Linux 専用。Linux 以外は `BLOCKED: real-core target requires Linux` を stderr に出して失敗する。
 - 失敗時の終了コードは **make が返す 2**（レシピ内の `exit 1` は `make: *** ... Error 1` と表示されるだけ）。`TOOLS_DIR` 未指定（空を含む）は `ERROR: TOOLS_DIR is required ...`、スクリプト欠落は python の `can't open file` を出して、いずれも終了コード 2 で止まる。
 - `make test` / `make test-real-core` / `make check` / CI には含まれない（PR #331 の opt-in 方針を維持）。
-- 前提: Geargrafx セットアップ済みで `TOOLS_DIR` を指定、各ルーチンのテストスクリプトが main にマージ済みであること（未マージだと欠落で失敗する。fail-closed）。
+- 前提: Geargrafx セットアップ済みで `TOOLS_DIR` を指定、各ルーチンのテストスクリプトが main にマージ済みであること（このリビジョンだと欠落で失敗する。fail-closed）。
 - 実行: `TOOLS_DIR=$HOME/oss-pce-cd-bios-tools make routine-real-core`
 
 ## Multi-sector DEV-only IPL diagnostic targets (merged 2026-11-06)
@@ -171,12 +171,12 @@ make dev-bios-ipl-loader-integration # multi-sector, 256 KiB DEV BIOS-buffer pat
 
 [PR #681](https://github.com/mao2009/oss-pce-cd-bios/pull/681) reports 22 synthetic cases cold/warm for the 8 KiB probe. [PR #683](https://github.com/mao2009/oss-pce-cd-bios/pull/683) reports the same 22 scenarios through a **separate 256 KiB DEV image** loaded via pinned Geargrafx `LoadBiosFromBuffer`, with a CAP identity check against silent HuCARD fallback. These two outputs are not the ordinary 81-slot DEV ROM and are **not retail-compatible BIOS**.
 
-As of current main `d00af136`: DEV implementation count **23/81**, **58 stubs**; (historical main `233bd189`, 2026-12-01: **22/81**, **59 stubs**;) owner-approved DEV_CALLABLE **0**; reference ABI VERIFIED **0/81**; reference JSR permitted **0/81**.
-This PR candidate (unmerged, not on main) adds EX_BGOFF ($2F) and EX_DSPON ($32): DEV implementation count **24/81**, **57 stubs**.
+As of main `d00af136`.
+This revision adds EX_BGOFF ($2F) and EX_DSPON ($32): DEV implementation count **24/81**, **57 stubs**.
 Historical main `5a8dc5a` (2026-11-06) had 14 DEV implementations and 67 stubs. Historical main `f90c16b` had 9 DEV implementations and 72 stubs.
 The multi-sector DEV format uses a project-specific checksum and a restricted 16-bit LBA range. See [status](status.md).
 
-PR candidate (unmerged, not on main): DEV implementation count 24/81, 57 stubs.
+this revision: DEV implementation count 24/81, 57 stubs.
 
 ## Instruction debugger and contract probes
 
