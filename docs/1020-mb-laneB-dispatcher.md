@@ -18,7 +18,7 @@ da65, same pinned cc65 as all gates):
 | Dispatcher blob | `08 78 48 DA 43 40 48 A9 01 53 40 BA BD 03 21 48 BD 02 21 AA 68 20 00 C0 48 DA BA BD 03 21 53 40 FA 68 48 8A 48 BA E8 E8 E8 E8 E8 9A CA CA CA CA BD 01 21 48 BD 00 21 AA 68 28 60` |
 | Dispatcher size | **59 bytes / 43 instructions**, entry `$E7BE` (= `$E0BD` table target) |
 | Bank1 `$3F` body | **42 bytes / 26 instructions** at `$C000` |
-| OVERRIDES extent (experimental) | `$E229-$E7F9` (7 B below the `$E800` floor; normal DEV ends `$E7E8`, headroom 24 B) |
+| OVERRIDES extent (experimental) | `$E229-$E7F9` (7 B below the `$E800` floor; at this lane's base normal DEV ended `$E7E8`, headroom 24 B. At `2fd33194` normal DEV headroom is 116 B after the MA_SQRT `$44` diet #1160) |
 | Net bank0 delta of the `$3F` migration | `59 - 42 = +17` bytes vs the single-bank body |
 
 The blob is pinned in `tests/host/test_wave4_laneB_dispatcher.py`
@@ -72,7 +72,7 @@ Contract (each point host-checked, see §4):
 
 ## 3. Sharing capacity effect (task step 3)
 
-Bank0 headroom is 24 B; a migrated slot frees its single-bank body and pays
+Bank0 headroom was 24 B at this lane's base; it is 116 B at `2fd33194` after the MA_SQRT `$44` diet (#1160). The relative deltas below are unchanged by that diet. A migrated slot frees its single-bank body and pays
 the dispatcher, so net bank0 delta = dispatcher cost - body size:
 
 | Candidate body (lane E sizes) | Inline (59 B) net | Shared-tail (27 B prefix) net |

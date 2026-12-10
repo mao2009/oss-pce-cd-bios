@@ -1,11 +1,15 @@
 # Implementation status — current notes and dated historical snapshots
 
-## Current ledger snapshot — 2026-12-01 (`233bd189`)
+## Current ledger snapshot
 
-- The normal DEV ledger at main `233bd189` has **22/81** implemented slots and **59 stubs**. Owner-approved DEV_CALLABLE remains **0**, reference ABI VERIFIED **0/81**, reference JSR permitted **0/81**, and `release_eligible=false`.
-- Merged DEV overrides: [#1009](https://github.com/mao2009/oss-pce-cd-bios/pull/1009) EX_IRQOFF ($2D), [#1013](https://github.com/mao2009/oss-pce-cd-bios/pull/1013) EX_SETDMA ($3B), [#1015](https://github.com/mao2009/oss-pce-cd-bios/pull/1015) EX_SETRED ($39), and [#1014](https://github.com/mao2009/oss-pce-cd-bios/pull/1014) EX_SETRCR ($38). [#1017](https://github.com/mao2009/oss-pce-cd-bios/pull/1017) adds a synthetic-only $4A observation gate; it grants no genuine execution permission and adds no DEV implementation slot. `G5_OBSERVED=false` remains unchanged.
-- Counts are derived from `spec/dev_implementations.json` at the named main revision, not from experimental variants or commercial compatibility results. No new ROM or commercial-media execution is claimed here.
-- **This PR candidate (unmerged, not on main):** adds EX_DSPON ($32, Issue #60) on top of main `233bd189`; PR-candidate DEV ledger is **23/81** implementations and **58 stubs** (owner-approved DEV_CALLABLE 0, reference ABI VERIFIED 0/81, reference JSR permitted 0/81, `release_eligible=false`).
+- The normal DEV ledger at current main has **23/81** implemented slots and **58 stubs**. Owner-approved DEV_CALLABLE remains **0**, reference ABI VERIFIED **0/81**, reference JSR permitted **0/81**, and `release_eligible=false`.
+- Merged DEV overrides include: [#1009](https://github.com/mao2009/oss-pce-cd-bios/pull/1009) EX_IRQOFF ($2D), [#1013](https://github.com/mao2009/oss-pce-cd-bios/pull/1013) EX_SETDMA ($3B), [#1015](https://github.com/mao2009/oss-pce-cd-bios/pull/1015) EX_SETRED ($39), [#1014](https://github.com/mao2009/oss-pce-cd-bios/pull/1014) EX_SETRCR ($38), and [#1103](https://github.com/mao2009/oss-pce-cd-bios/pull/1103) EX_DSPON ($32). [#1017](https://github.com/mao2009/oss-pce-cd-bios/pull/1017) adds a synthetic-only $4A observation gate; it grants no genuine execution permission and adds no DEV implementation slot. `G5_OBSERVED=false` remains unchanged.
+- Counts are derived from `spec/dev_implementations.json` for the checked-out revision, not from experimental variants or commercial compatibility results. No new ROM or commercial-media execution is claimed here.
+- All 81 rows keep `state: NOT_READY` pending owner approval (DEV_CALLABLE 0). DEV implementation count and approved-callable count are different axes, not a contradiction.
+
+## 2026-12-01 historical snapshot (`233bd189`)
+
+- The normal DEV ledger at `233bd189` was **22/81** implemented slots and **59 stubs**, before EX_DSPON (#1103) merged. All 81 rows were `NOT_READY`, DEV_CALLABLE 0, reference ABI VERIFIED 0/81, reference JSR permitted 0/81, `release_eligible=false`.
 
 ## 2026-11-18 historical commercial FIRST-mode observation (fa694281)
 
@@ -21,14 +25,14 @@
 - Closed by Owner: [#789](https://github.com/mao2009/oss-pce-cd-bios/issues/789) (matched-selection; PR #790 content verified in main), #783 and #777 (2026-11-18; scope superseded by the #788/#790/#801/#806 chain).
 - Open: #802 (next commercial step, including FIRST-mode runs), #634 (this doc-sync parent).
 - Correction: the 2026-11-18 audit's commercial NOT_RUN statement is superseded by Owner-permitted observations recorded on [Issue #802](https://github.com/mao2009/oss-pce-cd-bios/issues/802): standard G5 image runs reached IPLJMP with API orders `$02 -> $33 -> $4A` and `$1E -> $4A`, halting at the unimplemented `$4A` stub (HISTORICALLY_OBSERVED); the #803 SIMULATED diagnostic advanced conditionally to `$23 -> $25` and `$02`/`$21` -> `$1C` stops (SIMULATED_NEXT_API). Genuine `$4A` ABI stays UNKNOWN/BLOCKED; G5_OBSERVED=false. No commercial media was re-read for this documentation change.
-- Ledger reading (current main 233bd189, 2026-12-01): 22/81 counts slots with a present `implementation` entry (normal DEV override ledger); all 81 rows keep `state: NOT_READY` pending owner approval (DEV_CALLABLE 0). The two figures are different axes, not a contradiction. See the [2026-11-18 evidence addendum](g5-evidence-2026-11-18.md) for the variant ledger and the full evidence taxonomy.
+- Current ledger reading (see the Current ledger snapshot above): 23/81 counts slots with a present `implementation` entry (normal DEV override ledger); all 81 rows keep `state: NOT_READY` pending owner approval (DEV_CALLABLE 0). The two figures are different axes, not a contradiction. See the [2026-11-18 evidence addendum](g5-evidence-2026-11-18.md) for the variant ledger and the full evidence taxonomy.
 
 ## 2026-11-13 G5 update — merged on main `faad5170`
 
 - **[#788](https://github.com/mao2009/oss-pce-cd-bios/pull/788) merged:** `$02 CD_BASE` project prototype + `$03 CD_READ` experimental link + `$33 EX_DSPOFF` project implementation execute in **one synthetic-only experimental BIOS**. Its service-chain evidence includes cold/warm Geargrafx return and READ(6) copying 2,048 bytes. It is not the genuine System Card ABI.
 - **[#790](https://github.com/mao2009/oss-pce-cd-bios/pull/790) merged:** A/B/C/D matched synthetic-CD differential: A halts at `$02`, B uses fake RTS and halts at `$33`, C uses two fake RTS patches and halts at `$03`, while D performs three *experimental* service effects then halts cleanly. D's state/shadow/LINK_RES, LBA 268 sector transfer (2,048 bytes), both RTS-mutation negatives and cold/warm comparisons are covered by the PR's evidence. The comparison payload orders calls `$02 -> $33 -> $03`; #788's standalone triple-link experiment uses a different ordering.
 - **Checks:** On PR #790 head `38e00a53`, all four GitHub Actions workflows succeeded. The author reported 5,468 host tests OK and nine focused pinned real-core integration tests passing; **this documentation change has not rerun those diagnostics**. CodeRabbit's earlier actionable threads were resolved; its final command returned “Review finished” with no additional inline findings.
-- **Scope:** Commercial input in the #790 comparison was **NOT_RUN** (no opt-in, `./rom` was not inspected). Retail title screen **not observed**; no retail compatibility, true ABI verification or release eligibility follows. Ordinary `spec/dev_implementations.json` on main `233bd189` remains 22/81 DEV implementations + 59 stubs; this PR candidate branch (unmerged) has 23/81 DEV implementations + 58 stubs. Approved DEV_CALLABLE **0**, reference ABI VERIFIED **0/81**, reference JSR permitted **0/81**, `release_eligible=false`.
+- **Scope:** Commercial input in the #790 comparison was **NOT_RUN** (no opt-in, `./rom` was not inspected). Retail title screen **not observed**; no retail compatibility, true ABI verification or release eligibility follows. This section is a dated 2026-11-13 record of the #790 experiment: at that time the ordinary `spec/dev_implementations.json` had fewer implementations than the branch under test. Current counts (23/81 + 58 stubs on main) are in the Current ledger snapshot section; the 2026-12-01 `233bd189` snapshot count is in the history section. Approved DEV_CALLABLE **0**, reference ABI VERIFIED **0/81**, reference JSR permitted **0/81**, `release_eligible=false`.
 See [the detailed dated G5 comparison](g5-progress-2026-11-13.md) and [experimental triple-link contract](unified-link-g5.md). The following 2026-11-06 paragraphs are a **historical snapshot**; they do not describe the later experimental G5 chain.
 
 
@@ -36,12 +40,12 @@ This is an **evidence-scoped, dated** snapshot of [main at 5a8dc5a](https://gith
 
 **Verdict:** development-only diagnostic firmware; no release-eligible System Card BIOS, reference-ABI-verified APIs, independently established commercial-CD boot or game playability.
 
-Historical main `5a8dc5a` (2026-11-06) has 14/81 DEV implementations and 67 stubs. Main `233bd189` (2026-12-01) has 22/81 DEV implementations and 59 stubs. This PR candidate (unmerged; adds EX_DSPON $32, Issue #60) has 23/81 DEV implementations and 58 stubs.
-Current PR candidate DEV implementation count: 23/81; current stubs: 58/81; owner-approved DEV_CALLABLE: 0; reference ABI VERIFIED: 0/81; reference JSR permitted: 0/81. (Main `233bd189` snapshot: 22/81 DEV, 59 stubs.)
+Historical main `5a8dc5a` (2026-11-06) has 14/81 DEV implementations and 67 stubs. Current main has 23/81 DEV implementations and 58 stubs; the 2026-12-01 `233bd189` snapshot had 22/81 and 59 stubs (historical).
+Current DEV implementation count: 23/81; current stubs: 58/81; owner-approved DEV_CALLABLE: 0; reference ABI VERIFIED: 0/81; reference JSR permitted: 0/81.
 
-## Distinct status metrics (this PR candidate)
+## Distinct status metrics (current main)
 
-Derived from `spec/dev_implementations.json`, `src/overrides/slot_*.s` and `spec/reference_jsr_gate.json` in this PR candidate branch (unmerged). Main `233bd189` snapshot: 22/81 DEV implementations and 59 stubs.
+Derived from `spec/dev_implementations.json`, `src/overrides/slot_*.s` and `spec/reference_jsr_gate.json`. The 2026-12-01 `233bd189` snapshot was 22/81 DEV implementations and 59 stubs (historical).
 
 | Metric | Status | What it proves |
 | --- | ---: | --- |
@@ -53,7 +57,7 @@ Derived from `spec/dev_implementations.json`, `src/overrides/slot_*.s` and `spec
 | Commercial BIOS-mediated boots | **0 demonstrated** | No retail-title compatibility established |
 | Firmware release | **`release_eligible: false`** | Release gates intentionally refuse publication |
 
-The 23 installed development routines in this PR candidate are `EX_GETVER` ($1E), `EX_JOYSNS` ($21), `EX_JOYREP` ($22), `EX_SCRSIZ` ($23), `EX_IRQOFF` ($2D), `EX_BGON` ($2E), `EX_DSPON` ($32), `EX_SETRCR` ($38), `EX_SETRED` ($39), `EX_SETWRT` ($3A), `EX_SETDMA` ($3B), `EX_BINBCD` ($3C), `EX_BCDBIN` ($3D), `EX_RND` ($3E), `MA_MUL8U` ($3F), `MA_MUL8S` ($40), `MA_MUL16U` ($41), `MA_DIV16S` ($42), `MA_DIV16U` ($43), `MA_SQRT` ($44), `MA_SIN` ($45), `MA_COS` ($46) and `MA_MUL16S` ($4F). Main `233bd189` has 22/81 DEV implementations (without EX_DSPON). Every routine has **DEV-only** evidence and no promotion to reference ABI VERIFIED.
+The 23 installed development routines in the current DEV ledger are `EX_GETVER` ($1E), `EX_JOYSNS` ($21), `EX_JOYREP` ($22), `EX_SCRSIZ` ($23), `EX_IRQOFF` ($2D), `EX_BGON` ($2E), `EX_DSPON` ($32), `EX_SETRCR` ($38), `EX_SETRED` ($39), `EX_SETWRT` ($3A), `EX_SETDMA` ($3B), `EX_BINBCD` ($3C), `EX_BCDBIN` ($3D), `EX_RND` ($3E), `MA_MUL8U` ($3F), `MA_MUL8S` ($40), `MA_MUL16U` ($41), `MA_DIV16S` ($42), `MA_DIV16U` ($43), `MA_SQRT` ($44), `MA_SIN` ($45), `MA_COS` ($46) and `MA_MUL16S` ($4F). EX_DSPON was merged in #1103; the 2026-12-01 `233bd189` snapshot had 22/81 without it (historical). Every routine has **DEV-only** evidence and no promotion to reference ABI VERIFIED.
 ## Boot and media paths
 
 | Target | Verified scope | Not established |
@@ -70,7 +74,7 @@ The two multi-sector paths are **not** a replacement for the existing single-sec
 
 ## Changes reflected through 2026-11-06
 
-- [PR #524](https://github.com/mao2009/oss-pce-cd-bios/pull/524) merged EX_SETWRT on 2026-10-28; historical main `5a8dc5a` (2026-11-06) has 14 DEV implementations and 67 stubs. PR #748 added EX_JOYREP ($22, Issue #44). Main `233bd189` (2026-12-01) includes EX_IRQOFF ($2D, Issue #55), EX_SETDMA ($3B, Issue #69), EX_SETRED ($39, Issue #67) and EX_SETRCR ($38, Issue #66): 22/81 DEV implementations and 59 stubs. This PR candidate (unmerged) adds EX_DSPON ($32, Issue #60): 23/81 DEV implementations and 58 stubs. EX_BGOFF-EX_DSPOFF ($2F-$33) are queued behind the ROM-layout ceiling (see wave report).
+- [PR #524](https://github.com/mao2009/oss-pce-cd-bios/pull/524) merged EX_SETWRT on 2026-10-28; historical main `5a8dc5a` (2026-11-06) has 14 DEV implementations and 67 stubs. PR #748 added EX_JOYREP ($22, Issue #44). Current main includes EX_IRQOFF ($2D, Issue #55), EX_SETDMA ($3B, Issue #69), EX_SETRED ($39, Issue #67), EX_SETRCR ($38, Issue #66) and EX_DSPON ($32, Issue #60, merged in #1103): 23/81 DEV implementations and 58 stubs. EX_BGOFF ($2F) is open draft PR #1146; $30, $31 and $33 remain unimplemented. Bank0 headroom is limited (see the capacity survey); the $2F-$33 family is not queued solely on capacity.
 - [PR #610](https://github.com/mao2009/oss-pce-cd-bios/pull/610) and [PR #614](https://github.com/mao2009/oss-pce-cd-bios/pull/614) added pinned ST/MPR and 51-case multi-byte block-transfer safety diagnostics. These do not establish a safe production calling convention.
 - [PR #620](https://github.com/mao2009/oss-pce-cd-bios/pull/620) added frame-tracer measurement accounting. Capacity reported by the core differs from measured loss; missing/discontinuous entries must not be reported as exact per-frame maxima. See [frame-tracer measurements](frame-tracer-measurements.md).
 - [PR #621](https://github.com/mao2009/oss-pce-cd-bios/pull/621) and [PR #590](https://github.com/mao2009/oss-pce-cd-bios/pull/590) improved the destructive-command guard and trusted-main CI separation. Neither constitutes an OS sandbox; [limitations](claude-destructive-guard.md) remain.

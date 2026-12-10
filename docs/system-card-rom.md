@@ -19,7 +19,7 @@ the parent work owns further real-core observations and CPU experiments.
 
 ## Current-status pointer
 
-Main `233bd189` (2026-12-01) DEV ledger: 22/81 implementations, 59 stubs (DEV_CALLABLE 0, reference ABI VERIFIED 0/81). This PR candidate (unmerged): DEV implementation count 23/81, 58 stubs. See [status](status.md) for the dated snapshot/PR-candidate distinction. The research date, baseline commit and diagnostic observations below are scoped historical/OBSERVED records, not current firmware claims; historical capacity properties remain UNKNOWN.
+Current main DEV ledger: 23/81 implementations, 58 stubs (DEV_CALLABLE 0, reference ABI VERIFIED 0/81, reference JSR permitted 0/81). EX_DSPON (`$32`) is merged in [PR #1103](https://github.com/mao2009/oss-pce-cd-bios/pull/1103). See [status](status.md) for dated snapshots and their commits. The research date, baseline commit and diagnostic observations below are scoped historical/OBSERVED records, not current firmware claims; historical capacity properties remain UNKNOWN.
 
 ## CPU addressing and reset
 
@@ -116,8 +116,7 @@ ADPCM and BIOS scratch RAM remain outside this ROM-format contract.
 
 ## Observed diagnostic versus historical System Cards
 
-The development image has one linked 8 KiB bank plus 31 `$FF`-padded banks,
-262144 bytes total. Its reset vector is at file `$1FFE`, targets CPU `$F000`,
+The development image links bank0 plus the mapped API banks (`$3F` in bank1 and `$45` in bank3 for the normal DEV map; the experimental profile also links `$34` in bank2) and `$FF`-pads the rest, 262144 bytes total. Its reset vector is at file `$1FFE`, targets CPU `$F000`,
 and the existing pinned-core probe observes `$F003`, X `$FF`, MPR7 `$00`
 after bounded frame execution. The default libretro Makefile defines
 `GG_DISABLE_DISASSEMBLER`: its `step_debugger=true` request does not prove

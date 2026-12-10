@@ -131,9 +131,14 @@ class Test1020NoAbiPromotionClaim(unittest.TestCase):
         self.assertTrue(found, "doc never pins release_eligible=false")
 
     def test_no_promotion_to_normal_dev(self):
+        # Since #1106 the normal DEV image is itself multibank, so "normal DEV unchanged" is no longer
+        # true. The invariant that remains is: this document promotes nothing further, and the
+        # experimental profile stays experimental until a sub-issue proves promotion.
         text = "\n".join(self.lines)
         self.assertIn("normal DEV ROM", text)
-        self.assertRegex(text, r"[Nn]ormal DEV.*unchanged|unchanged.*[Nn]ormal DEV")
+        self.assertRegex(text, r"promoting any further slot still requires a sub-issue")
+        self.assertRegex(text, r"not\*{0,2}\s+promoted to the normal DEV profile|profile` stays `multibank-experimental")
+        self.assertNotRegex(text, r"normal DEV.*(?:is|becomes).*multibank-experimental")
 
 
 class Test1020ExperimentalSeparation(unittest.TestCase):
