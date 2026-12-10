@@ -568,6 +568,52 @@ class TestVerifierRed(unittest.TestCase):
         out = tmp / "mb"
         bmb.run_profile(out, "debug", variant_sources={"slots": {"34": {"dispatcher": asm_text}}})
 
+    def _variant_dispatcher_34_isolated(self, asm_text):
+        """Judge a mutated $34 dispatcher with the production verifier, without
+        rebuilding a full multibank ROM.
+
+        The full-profile variant build used by _variant_dispatcher_34 links the
+        mutant into bank0, so it needs spare ROM headroom. That couples a
+        verifier-detection test to product capacity. Here the mutant is
+        assembled standalone at $E100, a synthetic bank0 carries a valid
+        81-entry JMP table, and build_multibank_experimental._verify_dispatcher_slot
+        (the same production check) judges it. No verifier condition is
+        skipped or weakened.
+        """
+        import build_multibank_experimental as bmb
+        from build_rom import parse_dbg
+        from environment import executable
+        if not hasattr(self, "_variant_dirs"):
+            self._variant_dirs = []
+        tmp = Path(tempfile.mkdtemp(prefix="lanec-disp34-iso-"))
+        self._variant_dirs.append(tmp)
+        (tmp / "slot_34.s").write_text(asm_text)
+        (tmp / "slot_34.cfg").write_text(
+            "MEMORY {\n"
+            "  ROM: start = $E100, size = $0700, file = %O, fill = yes, fillval = $FF;\n"
+            "}\n"
+            "SEGMENTS {\n"
+            "  OVERRIDES: load = ROM, type = ro;\n"
+            "}\n")
+        obj, image, dbgfile = tmp / "slot_34.o", tmp / "slot_34.bin", tmp / "slot_34.dbg"
+        subprocess.run([executable("ca65"), "-g", "-o", str(obj), str(tmp / "slot_34.s")],
+                       check=True, capture_output=True)
+        subprocess.run([executable("ld65"), "-C", str(tmp / "slot_34.cfg"), "-o", str(image),
+                        "--dbgfile", str(dbgfile), str(obj)], check=True, capture_output=True)
+        code = image.read_bytes()
+        dbg = parse_dbg(dbgfile.read_text(encoding="utf-8"))
+        ledger = bmb.load_multibank_map()
+        spec = ledger["slots"][0x34]
+        dispatcher = 0xE100
+        bank0 = bytearray(b"\xFF" * 0x800)
+        for slot in range(81):
+            bank0[3 * slot] = 0x4C
+            bank0[3 * slot + 1] = dispatcher & 0xFF
+            bank0[3 * slot + 2] = dispatcher >> 8
+        bank0[dispatcher - bmb.FIRST_ENTRY:dispatcher - bmb.FIRST_ENTRY + len(code)] = code
+        bmb._verify_dispatcher_slot(bytes(bank0), dbg, 0x34, spec["entry"],
+                                   spec["body_start"], spec["bank"], ledger["banks"])
+
     def _dispatcher_asm(self, body_lines):
         """Canonical dispatcher with a caller-supplied body sequence."""
         head = (
@@ -987,7 +1033,7 @@ class TestVerifierRed(unittest.TestCase):
             )
         )
         with self.assertRaises(ValueError) as ctx:
-            self._variant_dispatcher_34(asm)
+            self._variant_dispatcher_34_isolated(asm)
         msg = str(ctx.exception)
         self.assertTrue(
             'carry-merge' in msg or 'exactly 2' in msg or 'diamond' in msg
@@ -1026,7 +1072,7 @@ class TestVerifierRed(unittest.TestCase):
             )
         )
         with self.assertRaises(ValueError) as ctx:
-            self._variant_dispatcher_34(asm)
+            self._variant_dispatcher_34_isolated(asm)
         self.assertIn('INX', str(ctx.exception))
 
     @requires_cc65
@@ -1041,7 +1087,7 @@ class TestVerifierRed(unittest.TestCase):
             )
         )
         with self.assertRaises(ValueError) as ctx:
-            self._variant_dispatcher_34(asm)
+            self._variant_dispatcher_34_isolated(asm)
         msg = str(ctx.exception)
         self.assertTrue(
             'carry-merge' in msg or 'exactly 2' in msg or 'diamond' in msg
@@ -1055,7 +1101,7 @@ class TestVerifierRed(unittest.TestCase):
             prologue_extra='    bra @ok\n@ok:\n'
         )
         with self.assertRaises(ValueError) as ctx:
-            self._variant_dispatcher_34(asm)
+            self._variant_dispatcher_34_isolated(asm)
         msg = str(ctx.exception)
         self.assertTrue(
             'carry-merge' in msg or 'exactly 2' in msg or 'diamond' in msg
@@ -1167,7 +1213,7 @@ class TestVerifierRed(unittest.TestCase):
             '    rts\n'
         )
         with self.assertRaises(ValueError) as ctx:
-            self._variant_dispatcher_34(asm)
+            self._variant_dispatcher_34_isolated(asm)
         msg = str(ctx.exception)
         self.assertTrue(
             'only slot $34' in msg.lower() or 'carry-merge' in msg.lower() or 'diamond' in msg.lower()
@@ -1181,7 +1227,7 @@ class TestVerifierRed(unittest.TestCase):
             prologue_extra='@loop:\n    nop\n    bcc @loop\n'
         )
         with self.assertRaises(ValueError) as ctx:
-            self._variant_dispatcher_34(asm)
+            self._variant_dispatcher_34_isolated(asm)
         msg = str(ctx.exception)
         self.assertTrue('backward' in msg.lower() or 'carry-merge' in msg or 'exactly 2' in msg, msg)
 
