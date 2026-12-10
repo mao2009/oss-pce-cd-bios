@@ -130,16 +130,23 @@ class PayloadFixtureNegativeTests(unittest.TestCase):
 
 # 既知扱いの入力には、合成 fixture の設計値（EXPECTED_ENTRY など）を使わず、純正由来ではない別の合成値を使う。
 SYNTHETIC_KNOWN_VALUE = 0x1234
+# 参照契約のキー集合は fixture モジュールとは独立にここでリテラル固定する。
+# fixture 側の定数と参照ケースから同じキーを削除しても、このピンが無ければテストは通ってしまう。
+PINNED_REFERENCE_FIELDS = ("entry", "mpr", "stack", "irq", "args", "return", "side_effects", "pc")
 
 
 class ReferenceCaseTests(unittest.TestCase):
-    """安全な非実行参照ケース: 未確定値は UNKNOWN(None)、純正 JSR は 0 回、判定は常に BLOCKED。"""
+    """安全な非実行参照ケース: 未確定値は UNKNOWN(None)、純正 JSR は実行しない（許可数 0）、判定は常に BLOCKED。"""
 
     def test_unknown_reference_fields_are_null_not_guessed(self):
-        # 観点: 参照値の None 保持（未確定を 0 や既定値で埋めない）
-        self.assertEqual(fx.REFERENCE_CASE, {"entry": None, "mpr": None, "stack": None})
+        # 観点: 参照値の None 保持（未確定を 0 や既定値で埋めない）と、キー集合の独立ピン
+        self.assertEqual(fx.REFERENCE_CONTRACT_FIELDS, PINNED_REFERENCE_FIELDS)
+        self.assertEqual(tuple(fx.REFERENCE_CASE), PINNED_REFERENCE_FIELDS)
+        self.assertTrue(all(value is None for value in fx.REFERENCE_CASE.values()))
 
-    def test_reference_jsr_allowance_is_zero(self):
+    def test_reference_jsr_allowance_is_zero_policy_not_execution_count(self):
+        # REFERENCE_JSR_ALLOWED は許可数（方針の上限）。非実行参照ケースは JSR を実行しないため、
+        # 実行回数（0）の測定値と混同しない。
         self.assertEqual(fx.REFERENCE_JSR_ALLOWED, 0)
 
     def test_every_authorization_combination_stays_blocked(self):
@@ -170,6 +177,141 @@ class ReferenceCaseTests(unittest.TestCase):
         # 観点: 命令列・セクタ内容の混入なし（値は None のみで、自作ペイロードのバイト列を含まない）
         self.assertFalse(any(isinstance(v, (bytes, bytearray)) for v in fx.REFERENCE_CASE.values()))
         self.assertNotIn(fx.PAYLOAD_CODE.hex(), repr(fx.REFERENCE_CASE))
+
+    def test_contract_reference_is_blocked_for_every_combination(self):
+        for authorized in (False, True):
+            for monitored in (False, True):
+                with self.subTest(authorized=authorized, monitored=monitored):
+                    verdict, reasons = fx.decide_reference_contract(authorized=authorized, monitored=monitored)
+                    expected = [f"UNKNOWN_{name.upper()}" for name in PINNED_REFERENCE_FIELDS]
+                    expected += [] if authorized else ["NOT_AUTHORIZED"]
+                    expected += [] if monitored else ["NOT_MONITORED"]
+                    expected += ["GUARD_173_UNPROVEN"]
+                    self.assertEqual(verdict, "BLOCKED")
+                    self.assertEqual(reasons, expected)
+
+    def test_known_synthetic_values_still_stay_blocked(self):
+        # 全項目に既知の合成値を入れても、#173 の遮断未証明があるので許可されない。
+        case = {name: SYNTHETIC_KNOWN_VALUE for name in PINNED_REFERENCE_FIELDS}
+        verdict, reasons = fx.decide_reference_contract(case, authorized=True, monitored=True)
+        self.assertEqual(verdict, "BLOCKED")
+        self.assertEqual(reasons, ["GUARD_173_UNPROVEN"])
+
+    def test_missing_reference_keys_fail_closed(self):
+        # キーが欠けた参照ケースは、欠けた分を UNKNOWN として列挙し、常に BLOCKED。
+        verdict, reasons = fx.decide_reference_contract({}, authorized=True, monitored=True)
+        self.assertEqual(verdict, "BLOCKED")
+        self.assertEqual(reasons, [f"UNKNOWN_{name.upper()}" for name in PINNED_REFERENCE_FIELDS]
+                         + ["GUARD_173_UNPROVEN"])
+
+    def test_contract_reference_lists_each_unknown_field(self):
+        _, reasons = fx.decide_reference_contract(authorized=True, monitored=True)
+        self.assertEqual(reasons, [f"UNKNOWN_{name.upper()}" for name in PINNED_REFERENCE_FIELDS]
+                         + ["GUARD_173_UNPROVEN"])
+
+
+class PayloadCaseMatrixTests(unittest.TestCase):
+    """#240 のケース種別（正常・範囲外・破損/長さ不正・宛先逸脱・媒体無し）の網羅。"""
+
+    def cases(self):
+        good = good_sector()
+        bad_magic = bytearray(good)
+        bad_magic[0] ^= 0xFF
+        bad_code = bytearray(good)
+        bad_code[fx.HDR_BYTES + 1] ^= 0x01
+        bad_padding = bytearray(good)
+        bad_padding[-1] ^= 0x01
+        return {
+            "normal": [(lambda: fx.load_payload(good), None)],
+            "out-of-range": [
+                (lambda: fx.load_payload(raw_sector(0)), "BAD_LENGTH"),
+                (lambda: fx.load_payload(raw_sector(fx.MAX_PAYLOAD + 1)), "BAD_LENGTH"),
+                (lambda: fx.load_payload(raw_sector(0xFFFF)), "BAD_LENGTH"),
+                (lambda: fx.load_payload(raw_sector(len(fx.PAYLOAD_CODE), len(fx.PAYLOAD_CODE))), "BAD_ENTRY"),
+                (lambda: fx.load_payload(raw_sector(len(fx.PAYLOAD_CODE), 0xFFFF)), "BAD_ENTRY"),
+            ],
+            "corrupt-or-wrong-length": [
+                (lambda: fx.load_payload(good[:-1]), "BAD_SECTOR_SIZE"),
+                (lambda: fx.load_payload(good + b"\x00"), "BAD_SECTOR_SIZE"),
+                (lambda: fx.load_payload(b""), "BAD_SECTOR_SIZE"),
+                (lambda: fx.load_payload(bytes(bad_magic)), "BAD_MAGIC"),
+                (lambda: fx.load_payload(bytes(bad_code)), "BAD_SHA256"),
+                (lambda: fx.load_payload(bytes(bad_padding)), "BAD_SHA256"),
+            ],
+            "destination-escape": [
+                (lambda: fx.load_payload(good, 0x3001), "BAD_DEST"),
+                (lambda: fx.load_payload(good, fx.MARKER_ADDR), "BAD_DEST"),
+                (lambda: fx.load_payload(good, 0xFFF0), "BAD_DEST"),
+                (lambda: fx.load_payload(good, 0), "BAD_DEST"),
+                (lambda: fx.plan_load(fx.build_sector(fx.PAYLOAD_CODE, 1), 0x2FFF), "BAD_DEST"),
+            ],
+            "no-media": [(lambda: fx.load_payload(None), "NO_MEDIA")],
+        }
+
+    def test_every_case_kind_has_at_least_one_case(self):
+        self.assertEqual(set(self.cases()), set(fx.CASE_KINDS))
+        for kind, entries in self.cases().items():
+            with self.subTest(kind=kind):
+                self.assertTrue(entries)
+
+    def test_cases_produce_expected_reason_or_plan(self):
+        for kind, entries in self.cases().items():
+            for fn, reason in entries:
+                with self.subTest(kind=kind, reason=reason):
+                    if reason is None:
+                        plan = fn()
+                        self.assertEqual((plan.dest, plan.entry, plan.code),
+                                         (fx.PLACE_BASE, fx.EXPECTED_ENTRY, fx.PAYLOAD_CODE))
+                    else:
+                        with self.assertRaises(fx.PayloadError) as ctx:
+                            fn()
+                        self.assertEqual(ctx.exception.reason, reason)
+
+    def test_every_reason_is_exercised_and_classified(self):
+        exercised = {reason for entries in self.cases().values() for _, reason in entries if reason}
+        self.assertEqual(exercised, set(fx.REASON_KINDS))
+        self.assertEqual(set(fx.REASON_KINDS.values()), set(fx.CASE_KINDS) - {"normal"})
+
+    def test_region_upper_bound_is_unreachable_under_entry_invariant(self):
+        # entry_off >= 0 かつ dest + entry_off == EXPECTED_ENTRY なので dest <= EXPECTED_ENTRY。
+        # 長さは MAX_PAYLOAD 以下なので、MARKER_ADDR を超える宛先は存在しない（上限検査は防御のみ）。
+        self.assertLessEqual(fx.EXPECTED_ENTRY + fx.MAX_PAYLOAD, fx.MARKER_ADDR)
+
+
+class ContractClassificationTests(unittest.TestCase):
+    """CD_EXEC 契約の CONFIRMED / UNCONFIRMED / DEV-ONLY 分類の形式（確度の昇格は台帳テストが検査）。"""
+
+    def entries(self):
+        return fx.CONTRACT_CLASSIFICATION
+
+    def test_vocabulary_is_fixed(self):
+        self.assertEqual(set(fx.CONTRACT_CLASSES), {"CONFIRMED", "UNCONFIRMED", "DEV-ONLY"})
+        self.assertEqual(set(fx.CONTRACT_ASPECTS),
+                         {"input", "output", "side-effect", "control-transfer"})
+
+    def test_entries_are_well_formed_and_unique(self):
+        ids = [entry["id"] for entry in self.entries()]
+        self.assertEqual(len(ids), len(set(ids)))
+        for entry in self.entries():
+            with self.subTest(id=entry["id"]):
+                self.assertIn(entry["classification"], fx.CONTRACT_CLASSES)
+                self.assertIn(entry["aspect"], fx.CONTRACT_ASPECTS)
+                self.assertTrue(entry["item"])
+                self.assertTrue(entry["source"])
+
+    def test_every_class_and_aspect_is_covered(self):
+        self.assertEqual({e["classification"] for e in self.entries()}, set(fx.CONTRACT_CLASSES))
+        self.assertEqual({e["aspect"] for e in self.entries()}, set(fx.CONTRACT_ASPECTS))
+
+    def test_dev_only_entries_do_not_claim_a_bios_contract_row(self):
+        for entry in self.entries():
+            with self.subTest(id=entry["id"]):
+                if entry["classification"] == "DEV-ONLY":
+                    self.assertRegex(entry["id"], r"^DEV-")
+                    self.assertTrue(entry["source"].startswith("tests/host/"))
+                else:
+                    self.assertRegex(entry["id"], r"^[A-Z]\d+$")
+                    self.assertTrue(entry["source"].startswith(fx.LEDGER_DOC))
 
 
 if __name__ == "__main__":
