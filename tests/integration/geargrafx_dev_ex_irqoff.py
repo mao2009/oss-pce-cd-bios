@@ -152,6 +152,18 @@ def check_work_ram(label, ram):
 COLD_KEYS = ("pc", "a", "x", "y", "p", "sp", "mpr", "work_ram_hex",
              "vdc_ar", "vdc_r0", "vdc_cr", "vdc_dcr", "idr", "irr")
 LOADED_KEYS = ("mpr", "vdc_cr", "vdc_dcr", "idr", "irr")
+# Widths of the values the probe actually prints: PC is a 16-bit register, the CPU
+# registers and IDR/IRR are bytes, VDC AR is cast to u8, and the VDC R[] words
+# (R0/R5/R15) are u16.  A bool, null, string or out-of-range value is never an
+# observation of that register.
+BYTE = (0, 0xFF)
+WORD = (0, 0xFFFF)
+ROW_FIELDS = {
+    "cold": (("pc", WORD), ("a", BYTE), ("x", BYTE), ("y", BYTE), ("p", BYTE), ("sp", BYTE),
+             ("vdc_ar", BYTE), ("vdc_r0", WORD), ("vdc_cr", WORD), ("vdc_dcr", WORD),
+             ("idr", BYTE), ("irr", BYTE)),
+    "loaded": (("vdc_cr", WORD), ("vdc_dcr", WORD), ("idr", BYTE), ("irr", BYTE)),
+}
 
 
 def phase_row(rows, phase, label):
@@ -179,13 +191,50 @@ def work_ram_bytes(label, value):
         raise ProbeRejected("RAM_INVALID", f"{label}: work RAM observation is not valid hex: {error}") from error
 
 
+def require_int(row, key, phase, label, low, high):
+    """The observed value must be an int (bool is refused) in the register's width."""
+    value = row[key]
+    if type(value) is not int or not low <= value <= high:
+        raise ProbeRejected("OBSERVATION_INVALID",
+                            f"{label}: {phase} {key}={value!r} is not an integer in {low:#x}..{high:#x}")
+    return value
+
+
+def require_mpr(row, phase, label):
+    """Exactly 8 elements, each a byte: a short/long list or a non-byte element is invalid."""
+    mpr = row["mpr"]
+    if type(mpr) is not list or len(mpr) != 8:
+        raise ProbeRejected("OBSERVATION_INVALID",
+                            f"{label}: {phase} MPR is not a list of exactly 8 entries: {mpr!r}")
+    for index, value in enumerate(mpr):
+        if type(value) is not int or not 0 <= value <= 0xFF:
+            raise ProbeRejected("OBSERVATION_INVALID",
+                                f"{label}: {phase} MPR[{index}]={value!r} is not a byte")
+    return mpr
+
+
+def require_observation(label, phase, row):
+    """Type/range/structure of one row's values; completeness only, no contract judgment."""
+    for key, (low, high) in ROW_FIELDS[phase]:
+        require_int(row, key, phase, label, low, high)
+    return require_mpr(row, phase, label)
+
+
 def check(label, rows, halt, a, x, y, p_in, sp):
+    # 1-2. fetch the required rows and require the fields the judge reads.
     cold = phase_row(rows, "cold", label)
     loaded = phase_row(rows, "loaded", label)
     require_keys(cold, COLD_KEYS, "cold", label)
     require_keys(loaded, LOADED_KEYS, "loaded", label)
-    if not isinstance(cold["mpr"], list) or not isinstance(loaded["mpr"], list):
-        raise ProbeRejected("OBSERVATION_INVALID", f"{label}: MPR observation is not a list")
+    # 3. every value's type/range/structure, per actual probe width.
+    require_observation(label, "cold", cold)
+    require_observation(label, "loaded", loaded)
+    # 4. work-RAM dump format and exact 8 KiB length before any contract judgment.
+    ram = work_ram_bytes(label, cold["work_ram_hex"])
+    if len(ram) != WORK_RAM_BYTES:
+        raise ProbeRejected("RAM_INCOMPLETE",
+                            f"{label}: work RAM observation is {len(ram)} bytes, want exactly {WORK_RAM_BYTES}")
+    # 5. contract judgment on the now-complete observations.
     if cold["pc"] != halt:
         raise ProbeRejected("HALT_FAILURE",
                             f"{label}: guest did not reach halt ({cold['pc']!r}, want {halt:#06x})")
@@ -204,7 +253,6 @@ def check(label, rows, halt, a, x, y, p_in, sp):
         raise ProbeRejected("VDC_CHANGED",
                             f"{label}: VDC R5/R15 {(cold['vdc_cr'], cold['vdc_dcr'])} != "
                             f"loaded {(loaded['vdc_cr'], loaded['vdc_dcr'])}")
-    ram = work_ram_bytes(label, cold["work_ram_hex"])
     check_work_ram(label, ram)
     got = ram[STORE - 0x2000:STORE - 0x1FFC]
     if (got[0], got[2], got[3]) != (a, x, y):
