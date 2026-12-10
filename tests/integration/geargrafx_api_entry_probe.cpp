@@ -103,6 +103,7 @@
 #include "media.h"
 #include "cdrom.h"
 #include "scsi_controller.h"
+#include "api_entry_caller_scope.h"
 #include <fstream>
 #include <iterator>
 #include <vector>
@@ -117,16 +118,13 @@ static const unsigned kResultOffset = 0x300;   // CPU $2300 in WRAM array
 static const unsigned kBufferOffset = 0x800;   // CPU $2800
 static const unsigned kBufferBytes = 6144;
 static const long kHaltConfirmSteps = 64;
-static const unsigned kTableBase = 0xE000;
-static const unsigned kTableEnd = 0xE0F3;      // 81 slots * 3 bytes ($E000..$E0F2 inclusive)
-static const unsigned kPayloadLo = 0x3000;
-// PUBLIC IPL loads can reach $DFFF (MPR2..6 regions); watch the whole RAM
-// load range up to the BIOS table at $E000. Loader code itself lives at
-// $F000+ (BIOS region), so it is never counted as a payload caller.
-static const unsigned kPayloadHi = 0xE000;     // exclusive
+// Caller ranges live in api_entry_caller_scope.h (shared with the host test):
+// kPayloadLo/kPayloadHi for the default WRAM payload scope, kTableBase/
+// kTableEnd for the TABLE window. Loader code itself lives at $F000+ (BIOS
+// region), so it is never counted as a payload caller.
 
 int main(int argc, char** argv) {
-    // argv: probe rom cue labels max_steps mode [max_apicalls] [vdc_snapshot]
+    // argv: probe rom cue labels max_steps mode [max_apicalls] [vdc_snapshot] [internal]
     // (synthetic|commercial). max_apicalls is an optional bounded APICALL
     // capacity (default 8, allowed 1..64). It only widens how many
     // payload->BIOS transfers are recorded; the watch location, halt logic,
@@ -139,10 +137,14 @@ int main(int argc, char** argv) {
     // allowed 0..1). When 1, each APICALL record additionally carries
     // vdc_ar/vdc_cr/vdc_rcr/vdc_sr read via GetState() pointers only (no MMIO,
     // no SR-clear side effect, no extra steps). Default 0 preserves the
-    // historical 6/7-argument behavior byte-for-byte.
-    if (argc != 6 && argc != 7 && argc != 8) return 2;
+    // historical 6/7-argument behavior byte-for-byte. internal is an optional
+    // 9th argument (see api_entry_caller_scope.h): it *replaces* the WRAM
+    // payload caller with the EXCLUSIVE BIOS-internal scope, and is never an
+    // authored call into a specific slot.
+    if (argc != 6 && argc != 7 && argc != 8 && argc != 9) return 2;
     unsigned max_apicalls = 8;
     bool vdc_snapshot = false;
+    bool internal_caller = false;
     if (argc >= 7) {
         const char* caparg = argv[6];
         if (caparg == nullptr || *caparg == '\0') return 2;
@@ -151,13 +153,20 @@ int main(int argc, char** argv) {
         if (capend == caparg || *capend != '\0' || capval < 1 || capval > 64) return 2;
         max_apicalls = (unsigned)capval;
     }
-    if (argc == 8) {
+    // argc >= 8 (not == 8): with the 9th "internal" argument present, argv[7]
+    // is still the VDC flag and must be parsed/validated, never ignored.
+    if (argc >= 8) {
         const char* vdcarg = argv[7];
         if (vdcarg == nullptr || *vdcarg == '\0') return 2;
         char* vdcend = nullptr;
         long vdcval = std::strtol(vdcarg, &vdcend, 10);
         if (vdcend == vdcarg || *vdcend != '\0' || (vdcval != 0 && vdcval != 1)) return 2;
         vdc_snapshot = (vdcval == 1);
+    }
+    if (argc == 9) {
+        const char* scope = argv[8];
+        if (scope == nullptr || std::strcmp(scope, "internal") != 0) return 2;
+        internal_caller = true;
     }
     std::string mode = argv[5];
     bool commercial = false;
@@ -216,8 +225,9 @@ int main(int argc, char** argv) {
     // B2: CAP validity follows stepping success -- detector_valid is true
     // only when single-step execution is confirmed; a stepping failure
     // returns 6 below with detector false and runs no observation cycle.
-    std::printf("CAP {\"instruction_step\":%s,\"bios_loaded\":%s,\"loader\":\"%s\",\"cdrom_hardware\":%s,\"cdrom_media\":%s,\"disc_given\":%s,\"drive_ready\":%s,\"detector_valid_over_full_range\":%s}\n",
+    std::printf("CAP {\"instruction_step\":%s,\"bios_loaded\":%s,\"caller_scope\":\"%s\",\"loader\":\"%s\",\"cdrom_hardware\":%s,\"cdrom_media\":%s,\"disc_given\":%s,\"drive_ready\":%s,\"detector_valid_over_full_range\":%s}\n",
                 stepping ? "true" : "false", have_disc ? "true" : "false",
+                internal_caller ? "bios_internal_excl_table" : "wram_payload",
                 have_disc ? "LoadBiosFromBuffer(syscard)+LoadMedia(cue)" : "SetCDROMType(STANDARD)+LoadHuCardFromBuffer",
                 core.GetMedia()->IsCDROMHardwareEnabled() ? "true" : "false",
                 core.GetMedia()->IsCDROM() ? "true" : "false", have_disc ? "true" : "false",
@@ -287,7 +297,18 @@ int main(int argc, char** argv) {
         auto observe_transition = [&](long arrival_step, unsigned from_pc, unsigned to_pc,
                                       unsigned from_sp, unsigned to_sp) {
             if (arrival_step <= 0) return;
-            if (!(from_pc >= kPayloadLo && from_pc < kPayloadHi)) return;
+            // EXCLUSIVE caller scope: internal mode watches BIOS code outside the
+            // TABLE window only (never a WRAM payload caller), so a payload
+            // transition can never be attributed to a BIOS caller. The TABLE
+            // window is not a caller, so table-internal recursion is not seen.
+            // Limitation: a return from elsewhere in BIOS that lands in the
+            // TABLE window is still counted as a TABLE arrival (the caller
+            // predicate cannot distinguish it); the recorded stack_check
+            // would show MISMATCH for such a record. The bounded evidence had
+            // 0 TABLE entries, so no return was attributed there.
+            const CallerScope caller_scope =
+                internal_caller ? CALLER_BIOS_INTERNAL : CALLER_WRAM_PAYLOAD;
+            if (!caller_in_scope(from_pc, caller_scope)) return;
             if (!(to_pc >= kTableBase)) return;
             {
                 // Aggregate first: covers the full range even when recording drops.
