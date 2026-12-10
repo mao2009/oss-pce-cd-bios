@@ -15,6 +15,15 @@ This is real-core evidence for this project's DEV contract only, NOT for the
 proprietary System Card EX_IRQOFF ABI, which remains UNKNOWN/UNVERIFIED.
 No ./rom or commercial media is used: synthetic zero-filled MODE1/2352 disc.
 
+Guarantee scope: the checks judge the FINAL state observed at the guest halt
+(end of the run), not a trace of write events; a write that stores the value
+already present, or one undone before the halt, is not observable here.
+Observation classification is explicit and fail-closed: a probe that omits a
+required field or phase is BLOCKED (exit 3), a malformed work-RAM observation
+is RAM_INVALID (FAIL), and a work-RAM dump that is not exactly 8 KiB is
+RAM_INCOMPLETE (FAIL) -- an incomplete or invalid observation is never PASS.
+Missing pinned tools are BLOCKED (exit 3).
+
 Run: python3 tests/integration/geargrafx_dev_ex_irqoff.py --rom build/debug/bios-dev/dev-only-not-compatible-syscard3.pce
 Missing pinned tools are BLOCKED (exit 3); a missing observable is never PASS.
 """
@@ -103,9 +112,11 @@ def run_probe(probe, rom, cue):
                             capture_output=True, text=True, timeout=120)
     rows = [json.loads(line[4:]) for line in result.stdout.splitlines() if line.startswith("OBS ")]
     caps = [json.loads(line[4:]) for line in result.stdout.splitlines() if line.startswith("CAP ")]
-    if len(caps) != 1 or caps[0].get("instruction_step") is not True or caps[0].get("cdrom_media") is not True:
+    if (len(caps) != 1 or not isinstance(caps[0], dict)
+            or caps[0].get("instruction_step") is not True or caps[0].get("cdrom_media") is not True):
         raise ProbeRejected("BLOCKED", "instruction debugger/System Card capability missing")
-    if [row.get("phase") for row in rows] != ["loaded", "cold", "nonreturning", "warm"]:
+    if (not all(isinstance(row, dict) for row in rows)
+            or [row.get("phase") for row in rows] != ["loaded", "cold", "nonreturning", "warm"]):
         raise ProbeRejected("BLOCKED", "missing real-core observations")
     return rows
 
@@ -138,18 +149,97 @@ def check_work_ram(label, ram):
                                 f"outside the transient stack/output store")
 
 
+COLD_KEYS = ("pc", "a", "x", "y", "p", "sp", "mpr", "work_ram_hex",
+             "vdc_ar", "vdc_r0", "vdc_cr", "vdc_dcr", "idr", "irr")
+LOADED_KEYS = ("mpr", "vdc_cr", "vdc_dcr", "idr", "irr")
+# Widths of the values the probe actually prints: PC is a 16-bit register, the CPU
+# registers and IDR/IRR are bytes, VDC AR is cast to u8, and the VDC R[] words
+# (R0/R5/R15) are u16.  A bool, null, string or out-of-range value is never an
+# observation of that register.
+BYTE = (0, 0xFF)
+WORD = (0, 0xFFFF)
+ROW_FIELDS = {
+    "cold": (("pc", WORD), ("a", BYTE), ("x", BYTE), ("y", BYTE), ("p", BYTE), ("sp", BYTE),
+             ("vdc_ar", BYTE), ("vdc_r0", WORD), ("vdc_cr", WORD), ("vdc_dcr", WORD),
+             ("idr", BYTE), ("irr", BYTE)),
+    "loaded": (("vdc_cr", WORD), ("vdc_dcr", WORD), ("idr", BYTE), ("irr", BYTE)),
+}
+
+
+def phase_row(rows, phase, label):
+    """The named observation, or a classified BLOCKED (never an uncaught StopIteration/KeyError)."""
+    for row in rows:
+        if isinstance(row, dict) and row.get("phase") == phase:
+            return row
+    raise ProbeRejected("BLOCKED", f"{label}: probe did not report the {phase} observation")
+
+
+def require_keys(row, keys, phase, label):
+    missing = [key for key in keys if key not in row]
+    if missing:
+        raise ProbeRejected("BLOCKED",
+                            f"{label}: {phase} observation lacks {', '.join(missing)}")
+
+
+def work_ram_bytes(label, value):
+    """Decode the reported work-RAM hex; a malformed observation is RAM_INVALID (FAIL), never PASS."""
+    if not isinstance(value, str):
+        raise ProbeRejected("RAM_INVALID", f"{label}: work RAM observation is not a hex string")
+    try:
+        return bytes.fromhex(value)
+    except ValueError as error:
+        raise ProbeRejected("RAM_INVALID", f"{label}: work RAM observation is not valid hex: {error}") from error
+
+
+def require_int(row, key, phase, label, low, high):
+    """The observed value must be an int (bool is refused) in the register's width."""
+    value = row[key]
+    if type(value) is not int or not low <= value <= high:
+        raise ProbeRejected("OBSERVATION_INVALID",
+                            f"{label}: {phase} {key}={value!r} is not an integer in {low:#x}..{high:#x}")
+    return value
+
+
+def require_mpr(row, phase, label):
+    """Exactly 8 elements, each a byte: a short/long list or a non-byte element is invalid."""
+    mpr = row["mpr"]
+    if type(mpr) is not list or len(mpr) != 8:
+        raise ProbeRejected("OBSERVATION_INVALID",
+                            f"{label}: {phase} MPR is not a list of exactly 8 entries: {mpr!r}")
+    for index, value in enumerate(mpr):
+        if type(value) is not int or not 0 <= value <= 0xFF:
+            raise ProbeRejected("OBSERVATION_INVALID",
+                                f"{label}: {phase} MPR[{index}]={value!r} is not a byte")
+    return mpr
+
+
+def require_observation(label, phase, row):
+    """Type/range/structure of one row's values; completeness only, no contract judgment."""
+    for key, (low, high) in ROW_FIELDS[phase]:
+        require_int(row, key, phase, label, low, high)
+    return require_mpr(row, phase, label)
+
+
 def check(label, rows, halt, a, x, y, p_in, sp):
-    cold = next(row for row in rows if row["phase"] == "cold")
-    loaded = next(row for row in rows if row["phase"] == "loaded")
-    required = ("a", "x", "y", "p", "sp", "mpr", "work_ram_hex",
-                "vdc_ar", "vdc_r0", "vdc_cr", "vdc_dcr", "idr", "irr")
-    if any(key not in cold for key in required):
-        raise ProbeRejected("BLOCKED", f"{label}: probe does not expose CPU/RAM/MPR/VDC/IRQ state")
+    # 1-2. fetch the required rows and require the fields the judge reads.
+    cold = phase_row(rows, "cold", label)
+    loaded = phase_row(rows, "loaded", label)
+    require_keys(cold, COLD_KEYS, "cold", label)
+    require_keys(loaded, LOADED_KEYS, "loaded", label)
+    # 3. every value's type/range/structure, per actual probe width.
+    require_observation(label, "cold", cold)
+    require_observation(label, "loaded", loaded)
+    # 4. work-RAM dump format and exact 8 KiB length before any contract judgment.
+    ram = work_ram_bytes(label, cold["work_ram_hex"])
+    if len(ram) != WORK_RAM_BYTES:
+        raise ProbeRejected("RAM_INCOMPLETE",
+                            f"{label}: work RAM observation is {len(ram)} bytes, want exactly {WORK_RAM_BYTES}")
+    # 5. contract judgment on the now-complete observations.
     if cold["pc"] != halt:
         raise ProbeRejected("HALT_FAILURE",
-                            f"{label}: guest did not reach halt (${cold['pc']:04X}, want ${halt:04X})")
+                            f"{label}: guest did not reach halt ({cold['pc']!r}, want {halt:#06x})")
     if cold["sp"] != sp:
-        raise ProbeRejected("STACK_MISMATCH", f"{label}: SP={cold['sp']:#04x}, want {sp:#04x}")
+        raise ProbeRejected("STACK_MISMATCH", f"{label}: SP={cold['sp']!r}, want {sp:#04x}")
     if cold["mpr"] != [MPR0_CALL, 0xF8] + loaded["mpr"][2:7] + [0]:
         raise ProbeRejected("MPR_MISMATCH", f"{label}: MPR={cold['mpr']}, want MPR0={MPR0_CALL:#x}, MPR1=$F8, MPR7=0")
     if (cold["idr"], cold["irr"]) != (loaded["idr"], loaded["irr"]):
@@ -157,13 +247,12 @@ def check(label, rows, halt, a, x, y, p_in, sp):
                             f"{label}: IDR/IRR {(cold['idr'], cold['irr'])} != loaded {(loaded['idr'], loaded['irr'])}")
     if cold["vdc_ar"] != 0 or cold["vdc_r0"] != VDC_R0_INIT:
         raise ProbeRejected("VDC_CHANGED",
-                            f"{label}: VDC AR={cold['vdc_ar']:#x} R0={cold['vdc_r0']:#06x}, "
+                            f"{label}: VDC AR={cold['vdc_ar']!r} R0={cold['vdc_r0']!r}, "
                             f"want AR=0 R0={VDC_R0_INIT:#06x}")
     if (cold["vdc_cr"], cold["vdc_dcr"]) != (loaded["vdc_cr"], loaded["vdc_dcr"]):
         raise ProbeRejected("VDC_CHANGED",
                             f"{label}: VDC R5/R15 {(cold['vdc_cr'], cold['vdc_dcr'])} != "
                             f"loaded {(loaded['vdc_cr'], loaded['vdc_dcr'])}")
-    ram = bytes.fromhex(cold["work_ram_hex"])
     check_work_ram(label, ram)
     got = ram[STORE - 0x2000:STORE - 0x1FFC]
     if (got[0], got[2], got[3]) != (a, x, y):
