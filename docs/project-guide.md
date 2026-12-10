@@ -65,6 +65,6 @@ Development assumes Linux/WSL and the pinned Geargrafx and cc65 toolchains. Priv
 5. Demonstrate retail title screens, inputs, gameplay, and save/load per title.
 6. Satisfy reproducibility, safety, provenance, and release gates.
 
-The number **18** counts DEV routines; it is not a count of completed steps 4–6.
+The number **23** counts DEV routines; it is not a count of completed steps 4–6.
 
 [Status](status.md) · [Roadmap](roadmap.md) · [Architecture](architecture.md)
