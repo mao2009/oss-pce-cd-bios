@@ -10,9 +10,7 @@ No emulator-resident BIOS interception should be required to use the resulting R
 
 The following module table is a PROPOSED future firmware layout, not the
 actual source tree. The actual current layout is flat `src/*.s` diagnostic
-sources, per-slot `src/overrides/slot_*.s`, bank bodies in `src/bank1/`,
-`src/bank2/` and `src/bank3/`, shared math in `src/math/`, and the bank
-switch/dispatch code in `src/trampoline/` (see [status](status.md));
+sources plus per-slot `src/overrides/slot_*.s` (see [status](status.md));
 the `src/<module>/` directories below do not exist as directories.
 
 | Module (PROPOSED — not the actual layout) | Responsibility |
@@ -27,7 +25,7 @@ the `src/<module>/` directories below do not exist as directories.
 | `tools/` | Pinned assembler, binary validators, Geargrafx runner and sanitized evidence |
 | `docs/` | Behavioral contracts, source provenance, release verification |
 
-These `src/<module>/` directories are aspirational/PROPOSED until code exists; no empty directory is required. Do not read them as the current `src/*.s` + `src/overrides/` + `src/bank*/` + `src/trampoline/` tree.
+These `src/<module>/` directories are aspirational/PROPOSED until code exists; no empty directory is required. Do not read them as the current flat `src/*.s` + `src/overrides/` tree.
 
 ## Initial firmware boundaries
 
@@ -37,10 +35,6 @@ These `src/<module>/` directories are aspirational/PROPOSED until code exists; n
 - User program handoff and persistent BIOS work RAM may be externally observable by retail games; internal behavior is flexible only where observationally equivalent.
 - The CPU-visible `$E000` function table described in third-party literature must be mapped/qualified with MPR/bank state. No addresses, opcode values or service signatures become normative merely by appearing in external documentation.
 - Arcade Card is an extension milestone, not automatically solved by System Card 3.0.
-
-## Current multibank layout (implemented)
-
-The normal DEV image is 256 KiB (32 x 8 KiB banks). Bank 0 is the common bank mapped at MPR7 (`$E000-$FFFF`) and holds the 81-entry API table, the reset/startup path and one dispatcher per far slot. Additional banks are mapped into the MPR6 window at `$C000-$DFFF` for the duration of a call. `$E800` is the overlay floor: the bank-0 OVERRIDES region must stay below it (BOOT at `$F000` and the vectors at `$FFF6-$FFFF` are above it by design). In the normal DEV map (`spec/multibank_map_dev.json`), slot `$3F` lives in bank 1 and slot `$45` in bank 3; the experimental map (`spec/multibank_map.json`) also places `$34` in bank 2. Each dispatcher saves MPR6, switches the bank, calls the body with the shared `far_call.inc` convention, restores MPR6 and returns. Bank count, placement and promotion conditions are tracked in [Issue #1020](https://github.com/mao2009/oss-pce-cd-bios/issues/1020); promotion to the shipping map is still gated, so the migration is incomplete rather than finished.
 
 ## Design principles
 
@@ -60,15 +54,16 @@ Pinned tools, original HuCARD smoke and separate System Card startup/CD
 ROM format/ABI, callable BIOS startup/CD services, disc boot and retail-game
 compatibility remain unimplemented/unverified. [Status](status.md).
 
-## Current status pointer
+## Current status pointer (current main `d00af136`; historical main `233bd189`)
 
-Current main DEV ledger: 23/81 implementations, 58 stubs, owner-approved
+Current main `d00af136` DEV ledger: 23/81 implementations, 58 stubs. Historical main `233bd189` (2026-12-01): 22/81 implementations, 59 stubs, owner-approved
 DEV_CALLABLE 0, reference ABI VERIFIED 0/81, reference JSR permitted 0/81,
-`release_eligible=false`. EX_DSPON ($32) is merged in
-[PR #1103](https://github.com/mao2009/oss-pce-cd-bios/pull/1103). Earlier
-snapshot counts and their commits are recorded in [status](status.md).
+`release_eligible=false`.
+This PR candidate (unmerged, not on main) adds EX_BGOFF ($2F) and EX_DSPON ($32): DEV implementation count 24/81, 57 stubs.
+See [status](status.md) for the dated snapshot and PR-candidate distinction. The section below is a historical 14/81 snapshot at main
+`5a8dc5a` (2026-11-06) and does not describe current main.
 
-## 2026-11-06 時点の実装境界（履歴）
+## 現行の実装境界（2026-11-06, historical snapshot）
 
 main `5a8dc5a` の DEV implementation count は 14/81、67 stubs、owner-approved DEV_CALLABLE 0、reference ABI VERIFIED 0/81、reference JSR permitted 0/81。歴史的 main `f90c16b` は9 DEV実装・72スタブ。合成媒体複数セクタIPL実験は、[#681](https://github.com/mao2009/oss-pce-cd-bios/pull/681) の8 KiB HuCARD+CUE経路と、[#683](https://github.com/mao2009/oss-pce-cd-bios/pull/683) の256 KiB DEV BIOSバッファ経路に分かれる。いずれも製品互換BIOSの実装を意味しない。[現状](status.md)参照。
 

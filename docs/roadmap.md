@@ -1,19 +1,9 @@
 # Roadmap — evidence-graded milestones (no date promises)
 
-**Current main (2026-12-10):** DEV implementation count **23/81**, **58 stubs**; owner-approved DEV_CALLABLE **0**, reference ABI VERIFIED **0/81**, reference JSR permitted **0/81**; `release_eligible=false`, `G5_OBSERVED=false`. These are not compatible BIOS API counts and release remains blocked. See [status](status.md).
-**Historical snapshots:** main `233bd189` (2026-12-01) was **22/81** DEV and **59 stubs**; main `5a8dc5a` (2026-11-06) was **14/81** and **67 stubs**; main `f90c16b` was 9 DEV and 72 stubs; main `2954e90` was 13 DEV and 68 stubs. [PR #524](https://github.com/mao2009/oss-pce-cd-bios/pull/524) is **merged**, not an outstanding Draft. Synthetic disc and ABI experiments do not prove System Card or retail compatibility.
+**Historical main snapshot (2026-11-06, `5a8dc5a`):** DEV implementation count **14/81**, **67 stubs**; owner-approved DEV_CALLABLE **0**, reference ABI VERIFIED **0/81**, reference JSR permitted **0/81**. Main `233bd189` (2026-12-01) snapshot: DEV implementation count **22/81**, **59 stubs**. This PR candidate (unmerged, not on main; adds EX_BGOFF $2F and EX_DSPON $32) has **24/81** DEV implementations and **57 stubs**. These are not compatible BIOS API counts and release remains blocked. See [status](status.md).
+Historical main `f90c16b` had 9 DEV implementations and 72 stubs; historical main `2954e90` had 13 DEV implementations and 68 stubs. [PR #524](https://github.com/mao2009/oss-pce-cd-bios/pull/524) is **merged**, not an outstanding Draft. Synthetic disc and ABI experiments do not prove System Card or retail compatibility.
 
-Current DEV implementation count: 23/81; current stubs: 58/81; owner-approved DEV_CALLABLE: 0; reference ABI VERIFIED: 0/81; reference JSR permitted: 0/81.
-
-## Current work streams (2026-12)
-
-Priorities are the Owner's; this list records state, not a re-prioritization.
-
-- **Multibank migration** ([#1020](https://github.com/mao2009/oss-pce-cd-bios/issues/1020), OPEN P0): the normal DEV image already builds the `dev-multibank` profile (`$3F` in bank1, `$45` in bank3). Further slot promotion remains gated; migration is incomplete.
-- **CD_EXEC `$05`** ([#243](https://github.com/mao2009/oss-pce-cd-bios/issues/243), OPEN P0): ABI UNKNOWN/BLOCKED; no callable BIOS service yet.
-- **EX_BGOFF `$2F`**: open draft [PR #1146](https://github.com/mao2009/oss-pce-cd-bios/pull/1146); not merged.
-- **Blackbox observation** ([#1065](https://github.com/mao2009/oss-pce-cd-bios/issues/1065) parent, [#1068](https://github.com/mao2009/oss-pce-cd-bios/issues/1068) runner): opt-in probe controls and genuine API entry observations exist; a confirmed return and genuine ABI verification remain 0.
-- **Retail boot**: not observed (`G5_OBSERVED=false`). The remaining path is a genuine service contract for the first blocking API, then firmware-mediated boot, then retail compatibility.
+Current PR candidate DEV implementation count: 24/81; current stubs: 57/81; owner-approved DEV_CALLABLE: 0; reference ABI VERIFIED: 0/81; reference JSR permitted: 0/81. (Main `233bd189` snapshot: 22/81 DEV, 59 stubs.)
 
 ## M0 — Foundation and diagnostics
 
@@ -34,8 +24,7 @@ Priorities are the Owner's; this list records state, not a re-prioritization.
 - [x] Merge the **9th DEV-only API**: MA_MUL16S at $4F ([#495](https://github.com/mao2009/oss-pce-cd-bios/pull/495), Issue #494); DEV-only and not approved/ABI VERIFIED
 - [x] Merge the **DEV-only internal boot path** ([#502](https://github.com/mao2009/oss-pce-cd-bios/pull/502)) and its CI wiring ([#506](https://github.com/mao2009/oss-pce-cd-bios/pull/506)); synthetic CD → RAM → jump is not BIOS CD_BOOT
 - [x] Record **synthetic caller-stack safety experiment** ([#481](https://github.com/mao2009/oss-pce-cd-bios/pull/481)); MPR1=$FF violates the stack contract and causes VDC side effects before the guard can refuse; production gate remains BLOCKED (#473/#459/#367)
-- [x] Extend project-defined DEV code to 17 slots at that time (EX_RND, MA_SQRT, MA_SIN, MA_COS, EX_SETWRT, EX_JOYSNS included); still no independent reference ABI verification.
-- [ ] Independently validate the **full reference-BIOS `EX_GETVER` ABI** (including relevant flags/interrupts/conditions, provenance and cross-emulator evidence); [Issue #40](https://github.com/mao2009/oss-pce-cd-bios/issues/40) remains open; `abi: UNVERIFIED`
+- [x] Extend project-defined DEV code to 17 slots (EX_RND, MA_SQRT, MA_SIN, MA_COS, EX_SETWRT, EX_JOYSNS included); still no independent reference ABI verification.- [ ] Independently validate the **full reference-BIOS `EX_GETVER` ABI** (including relevant flags/interrupts/conditions, provenance and cross-emulator evidence); [Issue #40](https://github.com/mao2009/oss-pce-cd-bios/issues/40) remains open; `abi: UNVERIFIED`
 - [ ] Implement actual System Card initialization instead of the development reset checkpoint (#4)
 - [ ] Implement callable `CD_RESET`, `CD_BASE`, `CD_READ` only as contracts permit, with inputs/outputs, flags, RAM/MPR/stack/IRQ, errors and negative tests. Current bus/host models are **not** callable BIOS services
 - [ ] Test those new callers end-to-end, independently cross-check significant behaviors and satisfy all provenance/compatibility gates before any firmware release
