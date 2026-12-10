@@ -14,6 +14,14 @@ Counts are paired with their label, never matched by presence: "reference ABI VE
 that ABI is 9, not a DEV count. Each claim is checked against a value derived from the ledger
 (spec/dev_implementations.json) and the JSR gate (spec/reference_jsr_gate.json). Merged-PR state is checked
 against a fixed list, not the live GitHub API.
+
+Candidate/unmerged wording is checked against the checked-out ledger: a line that calls a slot an
+unmerged candidate while that slot already has an implementation in this checkout is stale. The rule
+is a pure function of its arguments and reads no git ref, so it returns the same result from the same
+commit whether or not `origin/main` exists, is shallow, detached or has moved. Current public docs do
+not use transient PR-candidate wording: a new-slot revision states its own count ("this revision:
+N/81 DEV"), and the detector's unit tests inject explicit slot sets rather than relying on which
+slots happen to be implemented today.
 """
 import json
 import re
@@ -21,12 +29,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-# SNAPSHOT is the fixed 2026-10-22 main snapshot cited by every public doc. EXPECTED below is derived from the
-# ledger of the checked-out commit, so it describes that snapshot, not live main. Live main may have moved on;
-# its state is re-verified with `gh` before a doc is updated, never inferred from this test.
-SNAPSHOT = "f90c16b"  # current main snapshot cited by every public doc; update all of them together
+# EXPECTED below is derived from the ledger of the checked-out commit. No "current main" SHA is pinned
+# here: a pinned SHA becomes self-contradictory as soon as main moves, and a PR branch never equals main.
 PUBLIC_DOCS = [
-    "README.md", "docs/status.md", "docs/roadmap.md", "docs/pages.md",
+    "README.md", "readme.jp.md", "docs/status.md", "docs/roadmap.md", "docs/pages.md",
     "site/index.html", "site/ja/index.html", "site/llms.txt",
 ]
 # Known-merged PRs and closed issues as of 2026-10-23 (checked with `gh pr view`). Fixed list: tests stay offline.
@@ -36,7 +42,7 @@ MERGED_PRS = (475, 477, 494, 495, 502, 506, 508, 516, 522, 527)
 # Commit-named main snapshots whose DEV/stub counts are fixed facts (main f90c16b: 9/72; main 2954e90: 13/68).
 MAIN_SNAPSHOTS = {'f90c16b': {'dev': 9, 'stub': 72}, '2954e90': {'dev': 13, 'stub': 68},
                   '5a8dc5a': {'dev': 14, 'stub': 67}, 'fa694281': {'dev': 18, 'stub': 63},
-                  '233bd189': {'dev': 22, 'stub': 59}, '532dcfc1': {'dev': 23, 'stub': 58}}  # verified via git show (main 233bd189 2026-12-01; current main 532dcfc1)
+                  '233bd189': {'dev': 22, 'stub': 59}}  # verified via git show 233bd189 (main, 2026-12-01) ledger
 
 
 HISTORICAL_CLAIMS = {"#174": {"stub": 80}, "86172e2": {"dev": 8}, "8a136ad": {"dev": 8}}
@@ -131,9 +137,9 @@ def claims_in_line(line):
 
 # A parenthesised or bracketed note, allowing one level of nesting for a Markdown link inside it.
 HISTORICAL_SPAN_RE = re.compile(r"\((?:[^()]|\([^()]*\))*\)|\[[^\[\]]*\]")
-# A cite is a whole PR number (#174, not #1740 or #17) or a whole 7-hex commit ID (not a longer SHA). A commit ID must
-# contain a letter, so a 7-digit count such as 0000073 is never blanked and stays checked.
-CITE_RE = re.compile(r"#\d+(?!\d)|(?<![0-9A-Za-z])(?=[0-9a-f]*[a-f])[0-9a-f]{7}(?![0-9A-Za-z])")
+# A cite is a whole PR number (#174, not #1740 or #17) or a whole commit ID (7-40 hex, not a longer SHA). A commit
+# ID must contain a letter, so a 7-digit count such as 0000073 is never blanked and stays checked.
+CITE_RE = re.compile(r"#\d+(?!\d)|(?<![0-9A-Za-z])(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}(?![0-9A-Za-z])")
 
 
 def cites(text):
@@ -179,18 +185,26 @@ def segment_bounds(current, pos):
     return start, len(current)
 
 
-MAIN_SHA_RE = re.compile(r"\b(f90c16b|2954e90|5a8dc5a|fa694281|233bd189|532dcfc1)\b", re.IGNORECASE)  # a commit named with or without the word "main"
+MAIN_SHA_RE = re.compile(r"\b(f90c16b|2954e90|5a8dc5a|fa694281|233bd189)\b", re.IGNORECASE)  # a commit named with or without the word "main"
+CURRENT_WORD_RE = re.compile(r"\bcurrent\s+(?:main|ledger|snapshot|revision|DEV)\b|現在の|現行", re.IGNORECASE)
+CANDIDATE_WORD_RE = re.compile(r"unmerged|未マージ|PR candidate|PR候補|not on main|mainには未反映", re.IGNORECASE)
+
+
+IMPLEMENTED_SLOTS = [slot for slot in LEDGER["slots"] if slot.get("implementation")]
 
 
 def snapshot_status(line, pos, key, value):
     """Judge a count against the commit named in its own sentence.
 
-    Returns None when the sentence names no commit; True when the nearest named commit records this value
-    for `key`; False when it records another value (a wrong value under a commit is never hidden).
+    Returns None when the sentence names no commit, or when the sentence calls itself current: a current
+    claim is always judged against the checked-out ledger, never excused by an old SHA. True when the
+    nearest named commit records this value for `key`; False when it records another value.
     key=None (a bare "N/81" count) compares against any value the nearest snapshot records.
     """
     start, end = segment_bounds(line, pos)
     local = pos - start
+    if CURRENT_WORD_RE.search(line[start:end]):
+        return None
     named = [(m.start(), m.group(1).lower()) for m in MAIN_SHA_RE.finditer(line[start:end])]
     if not named:
         return None
@@ -202,11 +216,16 @@ def snapshot_status(line, pos, key, value):
 
 
 
-def stale_hits(text, expected=EXPECTED):
-    """Return (line_no, reason) for every current line that carries a stale or wrong claim."""
+def stale_hits(text, expected=EXPECTED, implemented_slots=None):
+    """Return (line_no, reason) for every current line that carries a stale or wrong claim.
+
+    `implemented_slots` is injected for unit tests; by default it is the checked-out ledger. Nothing
+    here reads git, the network or the GitHub API.
+    """
     hits = []
     in_history = False
     allowed = set(expected.values())
+    slots = IMPLEMENTED_SLOTS if implemented_slots is None else implemented_slots
 
     # No document-wide exemption: each claim is checked individually against the ledger.
     # Historical main snapshot claims are exempt only when the surrounding context
@@ -217,6 +236,14 @@ def stale_hits(text, expected=EXPECTED):
             in_history = bool(HISTORY_HEADING_RE.match(line))
         if in_history and DATED_BULLET_RE.match(line):
             continue  # dated record under a History heading: exempt
+        for candidate in CANDIDATE_WORD_RE.finditer(line):
+            start, end = segment_bounds(line, candidate.start())
+            clause = line[start:end]
+            for slot in slots:
+                slot_cite = re.compile(r"\$%02X\b|\b%s\b" % (slot["id"], re.escape(slot["candidate_name"])))
+                if slot_cite.search(clause):
+                    hits.append((number, f"{slot['candidate_name']} is implemented in this checkout but described as an unmerged candidate"))
+                    break
         current, notes = historical_split(line)
         for pattern in STALE_PATTERNS:
             if re.search(pattern, current):
@@ -325,7 +352,7 @@ def stale_hits(text, expected=EXPECTED):
 def missing_claims(text, expected=EXPECTED):
     """Return the labelled claims a public doc fails to state with the ledger-derived value.
 
-    The expected values are always the current PR-branch values (DEV 24/81, stubs 57/81).
+    The expected values are always the current PR-branch values (DEV 23/81, stubs 58/81).
     A historical main f90c16b heading does NOT switch the whole document to 9/81 and 72 stubs:
     each claim is judged individually by stale_hits().
     """
@@ -340,30 +367,98 @@ class PublicDocsTest(unittest.TestCase):
         cls.ledger = LEDGER
         cls.docs = {name: (ROOT / name).read_text(encoding="utf-8") for name in PUBLIC_DOCS}
 
+    def _assert_no_owner_approval(self, slots):
+        """Independent safety invariant: no slot may be owner-approved.
+
+        This counts raw ledger rows; it must not be replaced by a comparison of two
+        values derived from the same ledger.
+        """
+        self.assertEqual(sum(1 for slot in slots if slot["approval"]["approved_by"]), 0,
+                         "no slot may be owner-approved (DEV_CALLABLE stays 0)")
+
     def test_ledger_counts_match_source_overrides(self):
         slots = self.ledger["slots"]
         implemented = {slot["id"] for slot in slots if slot.get("implementation")}
         source = {int(path.stem.split("_", 1)[1], 16) for path in (ROOT / "src" / "overrides").glob("slot_*.s")}
         self.assertEqual(len(slots), 81)
-        self.assertEqual(len(implemented), 24)
-        self.assertEqual(len(slots) - len(implemented), 57)
+        self.assertEqual(len(implemented), EXPECTED["dev"])
+        self.assertEqual(len(slots) - len(implemented), EXPECTED["stub"])
         self.assertEqual(source, implemented, "src/overrides must match the implemented ledger slots")
-        self.assertEqual(sum(1 for slot in slots if slot["approval"]["approved_by"]), 0)
+        approved = sum(1 for slot in slots if slot["approval"]["approved_by"])
+        self._assert_no_owner_approval(slots)
+        self.assertEqual(approved, EXPECTED["approval"])
         self.assertIs(self.ledger["release_eligible"], False)
+
+    def test_approval_zero_guard_rejects_approved_slot(self):
+        # Abnormal fixture only; the tracked ledger is never modified.
+        slots = json.loads(json.dumps(LEDGER["slots"]))
+        slots[0]["approval"]["approved_by"] = "owner"
+        slots[0]["approval"]["review_ref"] = "#fixture"
+        self.assertEqual(sum(1 for slot in slots if slot["approval"]["approved_by"]), 1)
+        # The document-sync value follows the ledger, so it cannot catch this alone.
+        self.assertEqual(expected_counts(slots, JSR_GATE["slots"])["approval"], 1)
+        with self.assertRaises(AssertionError):
+            self._assert_no_owner_approval(slots)
 
     def test_jsr_gate_allows_nothing(self):
         self.assertEqual(EXPECTED["jsr"], 0)
 
-    def test_every_public_doc_states_ledger_claims_and_snapshot(self):
+    def test_every_public_doc_states_ledger_claims(self):
         for name, text in self.docs.items():
             with self.subTest(doc=name):
-                self.assertIn(SNAPSHOT, text, "snapshot commit is not cited")
                 self.assertEqual(missing_claims(text), [], f"{name} does not state these ledger claims")
 
     def test_no_stale_or_wrong_claims(self):
         for name, text in self.docs.items():
             with self.subTest(doc=name):
                 self.assertEqual(stale_hits(text), [], f"stale or wrong claim in {name}")
+
+    def test_candidate_wording_for_implemented_slot_is_flagged(self):
+        # Injected slot sets: no dependence on which slots happen to be implemented today.
+        dspon = [{"id": 0x32, "candidate_name": "EX_DSPON"}]
+        self.assertTrue(stale_hits("This PR candidate (unmerged, not on main) adds EX_DSPON ($32): 23/81 DEV, 58 stubs.",
+                                   implemented_slots=dspon))
+        self.assertTrue(stale_hits("このPR候補（未マージ、mainには未反映）は EX_DSPON ($32) を追加します。",
+                                   implemented_slots=dspon))
+        # A genuinely unmerged candidate slot is not flagged by this rule.
+        self.assertEqual(stale_hits("This PR candidate (unmerged, not on main) adds EX_BGOFF ($2F).",
+                                    implemented_slots=dspon), [])
+        # Clause scoping: the merged slot is not the subject of the unmerged wording.
+        self.assertEqual(stale_hits("EX_DSPON ($32) is merged in PR #1103; EX_BGOFF ($2F) remains unmerged.",
+                                    implemented_slots=dspon), [])
+        self.assertEqual(stale_hits("No slot is an unmerged candidate.", implemented_slots=dspon), [])
+
+    def test_detector_reads_no_git_ref(self):
+        # Determinism contract: the detector has no origin/main lookup at all.
+        self.assertNotIn("_slots_implemented_on_main", globals())
+        line = "This PR candidate (unmerged, not on main) adds EX_DSPON ($32)."
+        dspon = [{"id": 0x32, "candidate_name": "EX_DSPON"}]
+        self.assertEqual(stale_hits(line, implemented_slots=dspon),
+                         stale_hits(line, implemented_slots=dspon))
+
+    def test_new_slot_revision_description_is_not_flagged(self):
+        expected = dict(EXPECTED, dev=EXPECTED["dev"] + 1, stub=EXPECTED["stub"] - 1)
+        line = (f"This revision: {expected['dev']}/81 DEV implementations and {expected['stub']} stubs. "
+                "EX_NEW ($77) is new.")
+        self.assertEqual(stale_hits(line, expected, implemented_slots=[]), [])
+
+    def test_current_wording_never_borrows_an_old_snapshot(self):
+        self.assertTrue(stale_hits("Current main is 233bd189 with 22/81 DEV implementations."))
+        self.assertTrue(stale_hits("Current ledger snapshot: 233bd189 has 22/81 DEV implementations and 59 stubs."))
+        self.assertEqual(stale_hits("Main 233bd189 snapshot: 22/81 DEV implementations and 59 stubs (historical)."), [])
+        # "then current" describes the past; it must not disable the SHA exemption.
+        self.assertEqual(stale_hits("At 233bd189 (then current) the ledger held 22/81 DEV implementations and 59 stubs."), [])
+
+    def test_overview_svg_numbers_match_the_ledger(self):
+        text = (ROOT / "assets" / "readme" / "overview.svg").read_text(encoding="utf-8")
+        flat = re.sub(r"<[^>]+>", " ", text)
+        self.assertIn("DEV ROUTINES", flat, "overview.svg lost its DEV ROUTINES label")
+        self.assertIn("GENUINE ABI", flat, "overview.svg lost its GENUINE ABI label")
+        dev_block = flat.split("DEV ROUTINES", 1)[1].split("GENUINE ABI", 1)[0]
+        ratios = {int(value) for value in re.findall(r"(\d+)\s*/\s*81\b", dev_block)}
+        stubs = {int(value) for value in re.findall(r"(\d+)\s+nonreturning stubs?", dev_block)}
+        self.assertEqual(ratios, {EXPECTED["dev"]})
+        self.assertEqual(stubs, {EXPECTED["stub"]})
 
     def test_detector_flags_current_8_81_and_unmerged_wording(self):
         self.assertTrue(stale_hits("Current main: 8/81 DEV implementations."))
@@ -384,7 +479,7 @@ class PublicDocsTest(unittest.TestCase):
         self.assertTrue(stale_hits("- 2026-10-22 historical note: DEV count is 8/81. (9/81 now)\n## History"))
 
     def test_dated_bullet_under_history_heading_is_exempt(self):
-        text = "## Status\n\n- Current: 24/81.\n\n## History\n\n- 2026-10-22 snapshot: 9/81 DEV (historical).\n"
+        text = "## Status\n\n- Current: 23/81.\n\n## History\n\n- 2026-10-22 snapshot: 9/81 DEV (historical).\n"
         self.assertEqual(stale_hits(text), [])
         self.assertTrue(stale_hits("## Status\n\n- 2026-10-22 snapshot: 9/81 DEV (historical).\n"))
 
@@ -396,11 +491,11 @@ class PublicDocsTest(unittest.TestCase):
         self.assertTrue(stale_hits(roadmap.replace("(historical [#174]", "(as merged [#174]")))
 
     def test_historical_note_exempts_only_its_own_count(self):
-        self.assertEqual(stale_hits("Current stubs: 57 (historical #174: 80 stubs)"), [])
-        self.assertEqual(stale_hits("Current DEV implementations: 24/81 (historical 8a136ad: 8 DEV implementations)"), [])
+        self.assertEqual(stale_hits("Current stubs: 58 (historical #174: 80 stubs)"), [])
+        self.assertEqual(stale_hits("Current DEV implementations: 23/81 (historical 8a136ad: 8 DEV implementations)"), [])
         self.assertTrue(stale_hits("Current stubs: 80 (historical #174)"))
         self.assertTrue(stale_hits("Current stubs: 80 (historical #174: 80 stubs)"))
-        self.assertTrue(stale_hits("Current stubs: 57 (historical #174: 73 stubs)"))
+        self.assertTrue(stale_hits("Current stubs: 58 (historical #174: 73 stubs)"))
         self.assertTrue(stale_hits("Current DEV implementations: 9/81 (historical #174: 80 stubs)"))
         self.assertTrue(stale_hits("Current stubs: 67; historical #174: 80 stubs"))
 
@@ -408,7 +503,7 @@ class PublicDocsTest(unittest.TestCase):
         # #1740 is not #174: a note citing #1740 must not borrow #174's historical value.
         self.assertTrue(stale_hits("Current stubs: 70 (historical #1740: 80 stubs)"))
         self.assertTrue(stale_hits("Current stubs: 70 (historical #17: 80 stubs)"))
-        self.assertEqual(stale_hits("Current stubs: 57 (historical #174: 80 stubs)"), [])
+        self.assertEqual(stale_hits("Current stubs: 58 (historical #174: 80 stubs)"), [])
 
     def test_history_commit_cite_must_be_the_whole_id(self):
         # 8a136ad0 is not 8a136ad (and 86172e25 is not 86172e2): a longer SHA must not borrow the prefix's value.
@@ -418,7 +513,7 @@ class PublicDocsTest(unittest.TestCase):
     def test_history_commit_id_is_exempt_as_a_full_token(self):
         # The hex digits of a cited commit ID are not a count of the note.
         self.assertEqual(
-            stale_hits("Current DEV implementations: 24/81 (historical 86172e2: 8 DEV implementations)"), [])
+            stale_hits("Current DEV implementations: 23/81 (historical 86172e2: 8 DEV implementations)"), [])
         self.assertTrue(stale_hits("Current DEV implementations: 9/81 (historical 86172e2: 8 DEV implementations)"))
 
     def test_seven_digit_count_is_not_a_commit_cite(self):
@@ -476,9 +571,9 @@ class PublicDocsMutationTest(unittest.TestCase):
     """Mutations of a passing claim block. Each must be caught, or the check is too weak."""
 
     CLEAN = (
-        "Status: DEV implementation count: 24/81, 57 stubs.\n"
+        "Status: DEV implementation count: 23/81, 58 stubs.\n"
         "owner-approved DEV_CALLABLE: 0; reference ABI VERIFIED: 0/81; reference JSR permitted: 0/81.\n"
-        "Measured on PR branch (EX_JOYSNS $21, EX_SCRSIZ $23, EX_IRQOFF $2D, EX_BGOFF $2F, EX_SETRCR $38, EX_SETRED $39 and EX_SETDMA $3B, Issues #55 #69 #67 #66).\n"
+        "Measured on PR branch (EX_JOYSNS $21, EX_SCRSIZ $23, EX_IRQOFF $2D, EX_SETRCR $38, EX_SETRED $39 and EX_SETDMA $3B, Issues #55 #69 #67 #66).\n"
     )
 
     def test_clean_block_passes(self):
@@ -486,7 +581,7 @@ class PublicDocsMutationTest(unittest.TestCase):
         self.assertEqual(missing_claims(self.CLEAN), [])
 
     def test_wrong_current_dev_count_is_flagged(self):
-        mutant = self.CLEAN.replace("24/81", "11/81")
+        mutant = self.CLEAN.replace("23/81", "11/81")
         self.assertTrue(stale_hits(mutant))
         self.assertIn("DEV implementations", missing_claims(mutant))
 
@@ -515,7 +610,7 @@ class PublicDocsMutationTest(unittest.TestCase):
         self.assertTrue(stale_hits("Stubs: 72 remain"))
 
     def test_bare_9_81_does_not_satisfy_claims(self):
-        self.assertEqual(stale_hits("24/81"), [])
+        self.assertEqual(stale_hits("23/81"), [])
         self.assertEqual(
             set(missing_claims("14/81")),
             {"DEV implementations", "stubs", "DEV_CALLABLE approval", "reference ABI VERIFIED",
@@ -543,7 +638,7 @@ class PublicDocsMutationTest(unittest.TestCase):
         self.assertTrue(stale_hits(self.CLEAN, expected))
 
     def test_html_wrapped_count_is_read(self):
-        html = "<div><span>24</span> / 81</div> DEV implemented slots <span>0</span>/81 ABI VERIFIED"
+        html = "<div><span>23</span> / 81</div> DEV implemented slots <span>0</span>/81 ABI VERIFIED"
         self.assertNotIn("DEV implementations", missing_claims(html))
         self.assertTrue(stale_hits("<span>11</span> / 81 DEV implemented"))
 
@@ -551,8 +646,8 @@ class PublicDocsMutationTest(unittest.TestCase):
         slots = json.loads(json.dumps(LEDGER["slots"]))
         slots[1]["implementation"] = {"source": "src/overrides/slot_XX.s"}
         expected = expected_counts(slots, JSR_GATE["slots"])
-        self.assertEqual(expected["dev"], 25)
-        self.assertEqual(expected["stub"], 56)
+        self.assertEqual(expected["dev"], 24)
+        self.assertEqual(expected["stub"], 57)
         self.assertTrue(stale_hits(self.CLEAN, expected))
 
     def test_approval_and_abi_status_are_read_from_ledger(self):
@@ -578,22 +673,22 @@ class PublicDocsMutationTest(unittest.TestCase):
     def test_legitimate_main_historical_claims_are_not_false_positive(self):
         # 正当な main f90c16b 履歴記述は誤検出しない。
         self.assertEqual(stale_hits("main f90c16b: 9/81 DEV implementations and 72 stubs."), [])
-        self.assertEqual(stale_hits("Main f90c16b has 9 DEV implementations and 72 stubs; PR branch has 24/81 and 57 stubs."), [])
+        self.assertEqual(stale_hits("Main f90c16b has 9 DEV implementations and 72 stubs; PR branch has 23/81 and 58 stubs."), [])
 
     def test_history_heading_and_current_values_same_doc(self):
         # 履歴見出しと現在値が同じ文書に存在するケース：現在値は ledger と一致しなければならず、
         # 歴史値(9/81 dev, 72/81 stubs)のみが履歴文脈で免除される。
         text = ("## History\n- 2026-10-22 snapshot: 9/81 DEV (main f90c16b).\n\n"
-                "Current DEV implementations: 24/81, 57 stubs.\n"
+                "Current DEV implementations: 23/81, 58 stubs.\n"
                 "owner-approved DEV_CALLABLE: 0; reference ABI VERIFIED: 0/81; reference JSR permitted: 0/81.")
         self.assertEqual(stale_hits(text), [])
-        self.assertTrue(stale_hits(text.replace("24/81, 57 stubs", "11/81, 57 stubs")))
+        self.assertTrue(stale_hits(text.replace("23/81, 58 stubs", "11/81, 58 stubs")))
 
     def test_multiple_current_values_same_line(self):
         # 複数の現在値が同じ行に存在するケース：それぞれ個別に判定する。
         self.assertTrue(stale_hits("Current DEV implementations: 11/81; stubs: 70."))
         self.assertTrue(stale_hits("Current DEV implementations: 11/81; current stubs: 70; main f90c16b: 9/81."))
-        self.assertEqual(stale_hits("Current DEV implementations: 24/81; current stubs: 57; main f90c16b: 9/81 and 72 stubs."), [])
+        self.assertEqual(stale_hits("Current DEV implementations: 23/81; current stubs: 58; main f90c16b: 9/81 and 72 stubs."), [])
 
 
 
@@ -630,8 +725,8 @@ class SnapshotShaBindingTests(unittest.TestCase):
         # (c)
         self.assertEqual(stale_hits("Main 2954e90 has 13 DEV implementations."), [])
         json_ld = ('      "description": "Development-only open-source replacement for the PC Engine. '
-                   'Twenty-four DEV-only implemented slots in this revision (EX_GETVER, EX_JOYSNS, EX_JOYREP, EX_SCRSIZ, EX_IRQOFF, EX_BGON, EX_BGOFF, EX_DSPON, EX_SETRCR, EX_SETRED, EX_SETWRT, EX_SETDMA; '
-                   'none approved or ABI-verified). 57 nonreturning stub slots in this revision. '
+                   'Twenty-three DEV-only implemented slots in this revision (EX_GETVER, EX_JOYSNS, EX_JOYREP, EX_SCRSIZ, EX_IRQOFF, EX_BGON, EX_DSPON, EX_SETRCR, EX_SETRED, EX_SETWRT, EX_SETDMA; '
+                   'none approved or ABI-verified). 58 nonreturning stub slots in this revision. '
                    'On main 5a8dc5a, 14 DEV-only slots and 67 nonreturning stubs (no EX_BGON); full ABI.",')
         self.assertEqual(stale_hits(json_ld), [])
 

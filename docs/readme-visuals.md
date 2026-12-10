@@ -14,7 +14,7 @@
 | Asset | Purpose | Data sensitivity |
 | --- | --- | --- |
 | `assets/readme/hero.svg` | Brand/intent illustration | Evergreen |
-| `assets/readme/overview.svg` | PR candidate (unmerged, EX_BGOFF $2F + EX_DSPON $32, `532dcfc1` base): 24/81 DEV, 57 stubs vs 0/81 ABI, DEV_CALLABLE 0, blocked release. Current main `532dcfc1`: 23/81 DEV, 58 stubs. Historical main `233bd189` (2026-12-01): 22/81 DEV, 59 stubs. | **Dated snapshot base; PR candidate unmerged** |
+| `assets/readme/overview.svg` | 23/81 DEV, 58 stubs vs 0/81 ABI, blocked release (current main). | **Current status; no SHA pinned** |
 | `assets/readme/boot-path.svg` | CUE[0]/CUE[1] slot sequence and $4A halt | **Dated anonymized observation** |
 | `assets/readme/architecture.svg` | Synthetic/public loader/real-core trust boundaries | Conceptual |
 | `assets/readme/roadmap.svg` | Stage progression and current $4A priority | **Dated milestone** |

@@ -1,10 +1,17 @@
-"""Current-pointer checks for public docs updated to the 2026-12-01 main snapshot (Issue #634).
+"""Current-pointer checks for public docs (Issue #634).
 
 These docs are dated/current pointers rather than full ledger claim blocks, so they
 are not part of PUBLIC_DOCS in test_public_docs_current.py. Each must still carry
-the current DEV/stub counts and snapshot commit inside its explicitly identified
-current section. Section scoping (not whole-document search) keeps legitimate
+the current DEV/stub counts inside its explicitly identified current section. A
+current section may cite a commit, but it is not required to: the counts are the
+contract. Section scoping (not whole-document search) keeps legitimate
 historical records outside the current section from masking or breaking the check.
+
+A current section is judged against the checked-out ledger only. If it names a
+commit, that commit is informational; it never widens the accepted counts, so a
+stale "current main <old SHA>: 22/81" cannot pass just because that SHA once had
+22 implementations. No current SHA is pinned: pinning one makes the test
+self-contradictory after the next merge.
 """
 import json
 import re
@@ -38,9 +45,8 @@ EXPECTED_DEV, EXPECTED_STUBS, EXPECTED_ABI, EXPECTED_JSR = _ledger_expectations(
 def canonical_sha():
     text = STATUS_MD.read_text(encoding="utf-8")
     match = CANONICAL_SHA_RE.search(text)
-    if not match:
-        raise ValueError("canonical snapshot SHA not found in docs/status.md")
-    return match.group(1)
+    # No SHA is the healthy case: current counts are ledger-derived, not SHA-bound.
+    return match.group(1) if match else None
 
 
 SHA = canonical_sha()
@@ -83,6 +89,8 @@ def _nearest_commit(line, pos, line_start):
 
 
 def _is_current(text, pos, sha):
+    if sha is None:
+        return True
     line, line_start = _line_of(text, pos)
     commit = _nearest_commit(line, pos, line_start)
     if commit is None:
@@ -154,14 +162,8 @@ def _claim_key(section, match_start, match_end):
     return "dev"
 
 
-# Known main-snapshot counts for commits that may appear as the canonical SHA.
-# When the PR-candidate ledger is ahead of the named main snapshot, the current
-# section may carry the main-snapshot count (attributed to that SHA) alongside
-# the PR-candidate ledger count.
-KNOWN_SNAPSHOT_COUNTS = {
-    '233bd189': {'dev': 22, 'stub': 59},
-    '532dcfc1': {'dev': 23, 'stub': 58},
-}
+# A current section accepts exactly the values derived from the checked-out ledger.
+# An older snapshot's counts belong in a historical section.
 
 
 def validate_section(section, dev, stubs, total, sha, abi, jsr, name="<section>"):
@@ -169,9 +171,10 @@ def validate_section(section, dev, stubs, total, sha, abi, jsr, name="<section>"
 
     DEV/ABI/JSR are distinct axes: each N/81 claim is judged against its own
     ledger-derived expectation by claim context (magnitude alone never decides).
-    Unlabeled claims default to DEV (fail-closed).
+    Unlabeled claims default to DEV (fail-closed). When `sha` is None the section
+    need not cite a commit and every line is treated as current.
     """
-    if not _sha_token_re(sha).search(section):
+    if sha is not None and not _sha_token_re(sha).search(section):
         raise ValueError(f"{name}: section is missing the canonical snapshot SHA")
     # Collect N/81 claims per axis on current-attributed lines.
     axis_tokens = {"dev": [], "abi": [], "jsr": []}
@@ -185,10 +188,6 @@ def validate_section(section, dev, stubs, total, sha, abi, jsr, name="<section>"
         axis_tokens[key].append(value)
     allowed_dev = {dev}
     allowed_stub = {stubs}
-    snap = KNOWN_SNAPSHOT_COUNTS.get((sha or '').lower())
-    if snap:
-        allowed_dev.add(snap['dev'])
-        allowed_stub.add(snap['stub'])
     if not axis_tokens["dev"]:
         raise ValueError(f"{name}: section is missing a DEV count")
     if any(value not in allowed_dev for value in axis_tokens["dev"]):
@@ -238,7 +237,17 @@ class CurrentPointersTest(unittest.TestCase):
         self.assertEqual(len(SLOTS), TOTAL)
 
     def test_canonical_sha_from_status(self):
-        self.assertTrue(7 <= len(SHA) <= 40, f"unexpected canonical SHA length: {SHA}")
+        # A current section may cite no SHA; when it does, it must be a full token.
+        self.assertTrue(SHA is None or 7 <= len(SHA) <= 40, f"unexpected canonical SHA length: {SHA}")
+
+    def test_old_snapshot_cannot_satisfy_current_section(self):
+        # A current section holding both the old snapshot value and the ledger value: the old code
+        # accepted this via KNOWN_SNAPSHOT_COUNTS; the current contract must reject the old value.
+        text = _doc("## Current status pointer",
+                    "Current DEV ledger: 23/81 implementations, 58 stubs; historical main 233bd189: 22/81 implementations, 59 stubs.")
+        with self.assertRaises(ValueError):
+            validate_file("docs/architecture.md", text, EXPECTED_DEV, EXPECTED_STUBS,
+                          TOTAL, "233bd189", EXPECTED_ABI, EXPECTED_JSR)
 
     def test_each_file_carries_current_pointer(self):
         for name in FILES:

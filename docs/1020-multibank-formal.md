@@ -3,7 +3,7 @@
 Formal migration plan for the Issue #1021 Wave2 multibank PoC
 (slot $3F `MA_MUL8U`). This document is a **contract/design record only**:
 it changes no build input, no table entry, and no ROM byte.
-The normal DEV ROM path is unchanged by this document.
+Since [#1106](https://github.com/mao2009/oss-pce-cd-bios/pull/1106) the normal DEV ROM is built with the `dev-multibank` profile, so "normal DEV" is already multibank; this document still promotes nothing new.
 
 Status: ABI `UNVERIFIED`, reference ABI VERIFIED **0/81**,
 reference JSR permitted **0/81**, `release_eligible: false`.
@@ -18,10 +18,12 @@ to normal DEV, and nothing here claims ABI VERIFIED (stays UNVERIFIED, 0/81).
   Linked by `src/bank0.cfg` (`ROM0`, OVERRIDES below the `$E800`
   diagnostic probe overlay floor).
 - **Extra banks — API bodies.** Each extra bank owns slot bodies only,
-  never the API table, boot, or vectors. Bank1 (PoC precedent) is the
-  `$C000-$DFFF` window under MPR6 holding the slot `$3F` body,
-  linked by `src/bank1.cfg` (`CODE` at `$C000`).
-  Further banks follow the same rule: one window, one MPR, bodies only.
+  never the API table, boot, or vectors. Banks are the `$C000-$DFFF`
+  window under MPR6, linked by `src/bankN.cfg` (`CODE` at `$C000`).
+  `spec/multibank_map.json` (experimental) maps `$3F`→bank1, `$34`→bank2,
+  `$45`→bank3; the normal DEV map (`spec/multibank_map_dev.json`) maps
+  `$3F`→bank1 and `$45`→bank3. Further banks follow the same rule:
+  one window, one MPR, bodies only.
 
 ## 2. Slot-to-bank mapping management
 
@@ -69,7 +71,10 @@ to normal DEV, and nothing here claims ABI VERIFIED (stays UNVERIFIED, 0/81).
   the normal single-bank DEV contract (`S >= $05`, body linked directly)
   and keeps the `$0D`/`$0B` overhead scoped to dispatcher-based calls until
   a sub-issue re-proves a tighter bound. Future APIs must re-prove their
-  own stack bounds; these levels are not unconditional.
+  own stack bounds; these levels are not unconditional. The `$0D`/`$0B`
+  figures above are the `$3F` dispatcher's; per-slot dispatchers differ
+  (for example `$34` is `$0A` dispatcher / `$04` body and `$45` is `$08`
+  dispatcher / `$02` body). See `src/trampoline/multibank_dispatcher_*.s`.
 - Register preservation: `Y` passes through untouched (dispatcher never
   writes `Y`; the body preserves it), `P`/`A`/`X`/target-MPR travel on
   the stack, and leftover save slots are dropped without popping into
@@ -96,8 +101,10 @@ to normal DEV, and nothing here claims ABI VERIFIED (stays UNVERIFIED, 0/81).
 
 ## 5. Invariants this migration must not change
 
-- Normal DEV ROM bytes: unchanged (formal work lands in the
-  experimental profile until a sub-issue proves promotion).
+- Normal DEV ROM bytes: this document changes none. The normal DEV image
+  is already multibank (`spec/multibank_map_dev.json`: `$3F` in bank1,
+  `$45` in bank3); promoting any further slot still requires a sub-issue
+  proof and the #1020 review gates.
 - Image size 256 KiB fixed; `$E800` overlay floor intact
   (OVERRIDES extent must stay below it).
 - WRAM ALLOW/DENY contract unchanged.

@@ -1,8 +1,9 @@
 # Lane E capacity survey: $2C (E2) and queued DEV bodies (Refs #926, #1011, #54, #1020)
 
-Status: **RE-MEASURED on `c7ca643b`: bank0 capacity no longer blocks any body in §2
+Status: **RE-MEASURED on `2fd33194`: bank0 capacity no longer blocks any body in §2
 individually. The #1020 formal multibank foundation and per-slot review gates remain.
-DEV ONLY. No System Card compatibility implied.**
+DEV ONLY. No System Card compatibility implied.** (Earlier measurement: 96 B headroom at `c7ca643b`;
+the MA_SQRT `$44` diet in #1160 raised it to 116 B.)
 No reference BIOS code was read, disassembled, executed, or copied. No game-disc
 bytes, titles, paths, hashes, sector contents, audio, or saves appear here.
 `./rom/` was never accessed in any form. No open-PR branch content is copied or
@@ -78,17 +79,17 @@ For the record, on the superseded `9bed9805` row (21 B headroom) the same nets e
 
 ## 3. Candidate placement banks
 
-- **bank0** (`$E000`–`$FFFF` window, MPR7=0): 96 B headroom at `c7ca643b`. A body with
-  net <= 96 B (body N <= 101 B, since net = N - 5) fits without a diet or layout change;
+- **bank0** (`$E000`–`$FFFF` window, MPR7=0): 116 B headroom at `2fd33194`. A body with
+  net <= 116 B (body N <= 121 B, since net = N - 5) fits without a diet or layout change;
   larger bodies need bank placement.
   `$E800` relaxation is out of scope (floor test pins it).
-- **bank1** (`$C000`–`$DFFF` via MPR6, `src/bank1.cfg`): PoC-only today. Holds the slot
-  `$3F` MA_MUL8U body for the `multibank-experimental` profile; the normal DEV ROM is
-  unchanged (`release_eligible=false`, API entry `$E0BD` intact). First candidate for
-  overflow bodies once the formal foundation lands.
-- **banks 2–31**: `0xFF` padding, unused. Available to whatever partition Wave4 defines.
-- Formal placement rules do not exist yet: partitioning, per-bank budgets, and the
-  production (non-experimental) far-call path are #1020 Wave4 work, not landed.
+- **bank1** (`$C000`–`$DFFF` via MPR6, `src/bank1.cfg`): holds the slot
+  `$3F` MA_MUL8U body in both the `multibank-experimental` and `dev-multibank` profiles.
+  The normal DEV ROM is multibank since #1106 (`release_eligible=false`, API entry `$E0BD` intact).
+- **bank2 / bank3**: bank2 holds `$34` only in the experimental profile; bank3 holds `$45`
+  in both profiles. Remaining banks are `0xFF` padding.
+- Per-bank budgets and promotion rules are #1020 work; the shipping map is still
+  `spec/multibank_map_dev.json`, and promotion remains gated.
 
 ## 4. Dependency routines that constrain migration
 
