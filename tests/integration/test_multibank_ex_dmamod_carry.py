@@ -145,9 +145,9 @@ class ExDmamodPublicApiR3(unittest.TestCase):
     def tearDownClass(cls):
         cls.td.cleanup()
 
-    def _run(self, name, **kw):
+    def _run(self, name, rom_base=None, **kw):
         code, halt = build_guest(self.reset, **kw)
-        variant = bytearray(self.base)
+        variant = bytearray(self.base if rom_base is None else rom_base)
         off = self.reset - 0xE000
         variant[off:off + len(code)] = code
         rom = self.folder / f'{name}.pce'
@@ -290,6 +290,33 @@ class ExDmamodPublicApiR3(unittest.TestCase):
                     self.assertEqual(got_2243, 0xA5)
                     self._check_vdc_dcr(cold, expected_dcr=dcr_sentinel & DCR_MASK, expected_ar=pre_ar)
                 self._check_stack_footprint(cold, c['sp'])
+
+    def test_mutant_mirror_write_dropped_is_detected(self):
+        """Constrained mutant: STA $2243 -> NOP NOP NOP in the bank2 body.
+
+        The VDC DCR write still happens, so only the $2243 mirror check can
+        see the loss: the observed mirror must stay at its sentinel while the
+        accepted mode reaches the VDC. This is a detection assertion for the
+        existing contract checks, not a new API claim.
+        """
+        find = bytes([0x8D, 0x43, 0x22])  # STA $2243
+        start = 2 * BANK_BYTES            # slot $34 body lives in bank2 at $C000
+        at = self.base.find(find, start, start + 0x60)
+        self.assertGreaterEqual(at, 0, 'mirror-store anchor not found in bank2')
+        self.assertEqual(self.base.find(find, at + 1, start + 0x60), -1,
+                         'mirror-store anchor must be unique in the body window')
+        mutant = bytearray(self.base)
+        mutant[at:at + len(find)] = b'\xEA' * len(find)
+        p = _p_byte(carry=0, i=1)
+        cold, halt = self._run(
+            'mut-mirror', rom_base=mutant, a=0x01, x=0x34, y=0x56, sp=0xFF,
+            p_intended=p, mpr0=0xF8, mpr6=0xF8, dcr_sentinel=DCR_SENTINEL, pre_ar=0x00)
+        s = bytes.fromhex(cold['work_ram_0200_hex'])
+        self.assertEqual(cold['pc'], halt, 'halt')
+        self.assertEqual(cold['vdc_ar'], 15, 'mutant still selects DCR')
+        self.assertEqual(cold['vdc_dcr'], 0x01 & DCR_MASK, 'mutant still writes DCR')
+        self.assertEqual(s[13], 0xA5,
+                         'mutant detected: $2243 mirror store is missing (stale sentinel)')
 
 
 if __name__ == '__main__':
