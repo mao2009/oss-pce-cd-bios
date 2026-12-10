@@ -165,8 +165,9 @@ guards all future default builds.
 - observed value (R52): efe564c93621fe498d4130e45999fb4404239ebb90f1d2fe46dcc1da98795b05.
 - re-based for R58 bank placement (Refs #1020): MA_SQRT slot $44 moved from
   the bank0 OVERRIDES area to its own bank4 body behind a Bank0 far-call
-  dispatcher (62 B), freeing 63 B of bank0 (bank0 OVERRIDES now ends $E79F,
+  dispatcher (62 B), freeing 63 B of bank0 (bank0 OVERRIDES now ends $E760,
   $E800 floor intact with 159 B headroom; bank4 holds the 125 B body).
+  Layout numbers from build/debug/bios-dev/dev.map.
   Procedure unchanged: `python3 tools/build_rom.py --mode debug` then
   build_ipl_loader_bios(original, out, sel=0x0109, mode='debug',
   variant='main', defines=()) with pinned cc65 71746c8. Deterministic

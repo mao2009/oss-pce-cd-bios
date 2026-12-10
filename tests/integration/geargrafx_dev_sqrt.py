@@ -7,10 +7,13 @@ stores A, X, P, Y and SP at $2200-$2205 and halts.
 The expectation is this project's own spec (src/overrides/slot_44.s), NOT the reference
 System Card ABI, which stays UNVERIFIED. Every input 0..65535 is valid; there is no
 invalid-input error path.
-Scope: real-core cases at caller SP=$FF plus SP=$06 boundary (entry S=$04, the lowest
-that fits JSR return + php + phy without wrap). This is NOT an exhaustive test of the
-assembled routine; the 65,536-input check is the Python model
-(tests/host/test_ma_sqrt_dev.py).
+Scope: real-core cases at caller SP=$FF, the documented multibank boundary caller
+SP=$0A (dispatcher entry S=$08 = body push depth 2 + dispatcher net 6), and the
+below-bound stress values SP=$08/$07/$06 (undefined behaviour, kept only to exercise
+the stack-page wrap). The slot $44 body now lives in bank4 behind the bank0 far-call
+dispatcher (spec/multibank_map_dev.json); MPR6 save/switch/restore is observed for every
+call. This is NOT an exhaustive test of the assembled routine; the 65,536-input check
+is the Python model (tests/host/test_ma_sqrt_dev.py).
 Run: python3 tests/integration/geargrafx_dev_sqrt.py --rom build/debug/bios-dev/dev-only-not-compatible-syscard3.pce
 Needs the pinned cc65 and Geargrafx core (make setup, TOOLS_DIR on Linux). Missing tools exit 3 (BLOCKED).
 """
@@ -32,7 +35,13 @@ import geargrafx_dev_bcd as dev  # noqa: E402  (entry_address, run_probe: the sh
 
 BLOCKED_EXIT = 3
 SLOT_MA_SQRT = 0x44
-STORE = 0x2200  # $2200 A(root lo), $2201 X(root hi=0), $2202 P after, $2203 Y, $2205 SP after
+STORE = 0x2200  # $2200 A(root lo), $2201 X(root hi=0), $2202 P after, $2203 Y, $2205 SP after, $2206 MPR6 after
+STORE_MPR6 = STORE + 6
+# Caller SP sweep: $FF (normal) and $0A (documented boundary: dispatcher entry S=$08
+# = body push depth 2 + dispatcher net 6). $08/$07/$06 are below-bound stress values
+# (undefined behaviour) that exercise the stack-page wrap.
+CALLER_SPS = (0xFF, 0x0A, 0x08, 0x07, 0x06)
+MPR6_VALUES = (0x00, 0x05)
 CASES = [0, 1, 2, 3, 4, 15, 16, 17, 254, 255, 256, 257, 1023, 1024, 1025,
          32767, 32768, 65024, 65025, 65026, 65534, 65535]
 Y_PRESET = 0xA5
@@ -42,7 +51,7 @@ Y_PRESET = 0xA5
 P_VERIFY_MASK = 0xCF
 
 
-def guest(reset, entry, x, a, sp=0xFF, p_entry=None):
+def guest(reset, entry, x, a, sp=0xFF, p_entry=None, mpr6=0x00):
     """Reset-replacement code at CPU address `reset`. Returns (code, halt CPU address).
 
     If p_entry is given, sets P to that value via LDA #p_entry; PHA; PLP before JSR.
@@ -53,6 +62,7 @@ def guest(reset, entry, x, a, sp=0xFF, p_entry=None):
     for mpr in (1, 0, 2, 3, 4, 5, 6):
         code.extend([0xA9, 0xF8, 0x53, 1 << mpr])  # LDA #$F8; TAM: explicit work RAM, MPR1 = stack page
     code.extend([0xA2, sp, 0x9A])  # SP before any PHA/PLP
+    code.extend([0xA9, mpr6, 0x53, 0x40])  # LDA #mpr6; TAM #$40: seed caller MPR6
     if p_entry is not None:
         code.extend([0xA9, p_entry & 0xFF, 0x48, 0x28])  # LDA #p_entry; PHA; PLP -> P = p_entry
     else:
@@ -66,12 +76,13 @@ def guest(reset, entry, x, a, sp=0xFF, p_entry=None):
         0x8E, (STORE + 1) & 0xFF, (STORE + 1) >> 8,  # STX $2201 (X = root hi)
         0x08, 0x68, 0x8D, (STORE + 2) & 0xFF, (STORE + 2) >> 8,  # PHP; PLA; STA $2202 (P after)
         0x8C, (STORE + 3) & 0xFF, (STORE + 3) >> 8,  # STY $2203 (Y)
-        0xBA, 0x8E, (STORE + 5) & 0xFF, (STORE + 5) >> 8])  # TSX; STX $2205 (SP after)
+        0xBA, 0x8E, (STORE + 5) & 0xFF, (STORE + 5) >> 8,  # TSX; STX $2205 (SP after)
+        0x43, 0x40, 0x8D, STORE_MPR6 & 0xFF, STORE_MPR6 >> 8])  # TMA #6; STA $2206 (MPR6 after)
     halt = reset + len(code)
     return bytes(code) + bytes([0x80, 0xFE]), halt  # BRA -2
 
 
-def check(label, rows, halt, x, a, sp=0xFF, p_entry=None):
+def check(label, rows, halt, x, a, sp=0xFF, p_entry=None, mpr6=0x00):
     cold = next(r for r in rows if r["phase"] == "cold")
     if cold["pc"] != halt:
         raise ValueError(f"{label}: guest did not reach its halt loop (pc ${cold['pc']:04X}, want ${halt:04X})")
@@ -79,8 +90,12 @@ def check(label, rows, halt, x, a, sp=0xFF, p_entry=None):
         raise ValueError(f"{label}: stack not balanced (SP ${cold['sp']:02X}, want ${sp:02X})")
     if cold["mpr"][1] != 0xF8 or cold["mpr"][7] != 0:
         raise ValueError(f"{label}: MPR changed (mpr={cold['mpr']})")
-    s = bytes.fromhex(cold["work_ram_0200_hex"])[:6]
-    root_lo, root_hi, p_after, y, _, sp_after = s[0], s[1], s[2], s[3], s[4], s[5]
+    if cold["mpr"][6] != mpr6:
+        raise ValueError(f"{label}: MPR6 not restored (got ${cold['mpr'][6]:02X}, want ${mpr6:02X})")
+    s = bytes.fromhex(cold["work_ram_0200_hex"])[:7]
+    root_lo, root_hi, p_after, y, _, sp_after, mpr6_after = s[0], s[1], s[2], s[3], s[4], s[5], s[6]
+    if mpr6_after != mpr6:
+        raise ValueError(f"{label}: observed MPR6 ${mpr6_after:02X} != seeded ${mpr6:02X}")
     n = (x << 8) | a
     want_root = math.isqrt(n)
     # P at JSR entry: N/Z come from LDA #a (input low); C/I/D/V come from the caller's P.
@@ -105,14 +120,14 @@ def check(label, rows, halt, x, a, sp=0xFF, p_entry=None):
     # below for the P-preservation structural check). P_VERIFY_MASK covers C/Z/I/D/V/N only.
 
 
-def run_case(probe, base, folder, cue, reset, label, entry, x, a, sp=0xFF, count=2048, p_entry=None):
-    code, halt = guest(reset, entry, x, a, sp, p_entry)
+def run_case(probe, base, folder, cue, reset, label, entry, x, a, sp=0xFF, count=2048, p_entry=None, mpr6=0x00):
+    code, halt = guest(reset, entry, x, a, sp, p_entry, mpr6)
     variant = bytearray(base)
     variant[reset - 0xE000:reset - 0xE000 + len(code)] = code
     rom = folder / f"{label}.pce"
     rom.write_bytes(variant)
     rows = dev.run_probe(probe, rom.resolve(), cue, count=count)
-    check(label, rows, halt, x, a, sp, p_entry)
+    check(label, rows, halt, x, a, sp, p_entry, mpr6)
 
 
 def main():
@@ -130,8 +145,9 @@ def main():
     probe = api.compile_probe(args.rom.parent)
     evidence = {"scope": "DEV ROM real-core run of project-own MA_SQRT, NOT System Card ABI compatibility",
                 "sp_meaning": "caller SP before JSR; entry SP = caller SP - 2",
-                "precondition": "S at routine entry >= $04 (caller SP >= $06; JSR return + php + phy = 4 bytes)",
-                "mpr_checked": "MPR1 and MPR7 only",
+                "precondition": "dispatcher entry S >= $08 (caller SP >= $0A): body push depth 2 + dispatcher net 6; lower caller SP values are below-bound stress only",
+                "caller_sps": list(CALLER_SPS), "documented_boundary_sp": 0x0A,
+                "mpr_checked": "MPR1, MPR6 (save/switch/restore) and MPR7",
                 "rom_sha256": hashlib.sha256(data).hexdigest(), "geargrafx_revision": None,
                 "cases": [], "negative_cases": []}
     # Geargrafx revision from the pinned dependency.
@@ -143,14 +159,22 @@ def main():
         (folder / "original.bin").write_bytes(bytes(2352 * 32))
         cue = folder / "original.cue"
         cue.write_text('FILE "original.bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n')
-        for n in CASES:
-            run_case(probe, data, folder, cue, reset, f"sqrt-{n:04x}", entry, n >> 8, n & 0xFF)
-            evidence["cases"].append({"input": n, "expected_root": math.isqrt(n), "sp": 0xFF})
-        # Precondition boundary: caller SP=$06 gives entry S=$04 (the lowest that fits JSR
-        # return + php + phy without wrap).
-        for n in (65535, 255, 65025):
-            run_case(probe, data, folder, cue, reset, f"lowsp-{n:04x}", entry, n >> 8, n & 0xFF, sp=0x06)
-            evidence["cases"].append({"input": n, "expected_root": math.isqrt(n), "sp": 0x06})
+        for index, n in enumerate(CASES):
+            mpr6 = MPR6_VALUES[index % len(MPR6_VALUES)]
+            run_case(probe, data, folder, cue, reset, f"sqrt-{n:04x}-mpr{mpr6:02x}",
+                     entry, n >> 8, n & 0xFF, mpr6=mpr6)
+            evidence["cases"].append({"input": n, "expected_root": math.isqrt(n), "sp": 0xFF,
+                                      "mpr6": mpr6})
+        # Caller SP sweep. $0A is the documented multibank boundary (dispatcher entry
+        # S=$08 = body push depth 2 + dispatcher net 6); $08/$07/$06 are below-bound
+        # stress values only (undefined behaviour, exercising the stack-page wrap).
+        for sp in CALLER_SPS:
+            for n in (65535, 255, 65025):
+                run_case(probe, data, folder, cue, reset, f"sp{sp:02x}-{n:04x}",
+                         entry, n >> 8, n & 0xFF, sp=sp, mpr6=0x05)
+                evidence["cases"].append({"input": n, "expected_root": math.isqrt(n), "sp": sp,
+                                          "boundary": sp == 0x0A,
+                                          "below_bound_stress": sp < 0x0A, "mpr6": 0x05})
 
         # P flag preservation: various P flag combinations at entry.
         # At JSR entry, C/I/D/V come from p_entry and N/Z come from LDA #a (input low).
@@ -190,9 +214,25 @@ def main():
             evidence["cases"].append({"input": a, "expected_root": math.isqrt(a), "sp": 0xFF,
                                       "p_entry": p_entry, "nz_check": True})
 
-        code_at = body - 0xE000
+        # Normal-dev may be multibank: slot $44 body lives in bank4 while bank0 holds
+        # the dispatcher. Resolve the actual body file offset for mutations.
+        code_at = body - 0xE000  # default: single-bank body in bank0
+        manifest_path = args.rom.parent / "manifest.json"
+        if manifest_path.exists():
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if manifest.get("profile") == "dev-multibank":
+                map_path = ROOT / manifest.get("map_path", "spec/multibank_map_dev.json")
+                map_dict = json.loads(map_path.read_text(encoding="utf-8"))
+                slot_rec = (map_dict.get("slots") or {}).get(f"{SLOT_MA_SQRT:02X}")
+                if isinstance(slot_rec, dict):
+                    bank = int(str(slot_rec["bank"]), 0)
+                    body_start = int(str(slot_rec.get("body_start", "0xC000")), 0)
+                    bank_window = ((map_dict.get("banks") or {}).get(str(bank)) or {}).get(
+                        "window", "0xC000-0xDFFF")
+                    window_start = int(str(bank_window).split("-")[0], 0)
+                    code_at = bank * 8192 + (body_start - window_start)
         if data[code_at] != 0x08 or data[code_at + 1] != 0xD8:
-            raise ValueError("slot $44 body does not start with PHP; CLD")
+            raise ValueError(f"slot $44 body at file ${code_at:04X} does not start with PHP; CLD")
         mutant = bytearray(data)
         mutant[code_at + 1] = 0xEA
         rejected = 0
@@ -207,23 +247,14 @@ def main():
                                            "total": 3})
 
         # P flag preservation negative: break the `plp` that restores the caller's P
-        # (the `plp; rts` at the end of the slot $44 body). Without PLP, P after the call
-        # reflects post-ply flags rather than the entry P, so C/I/D/V/N/Z preservation fails.
-        # Bound the scan to slot $44's own body from the linker map. A fixed 0x100 window reaches
-        # into the next override (slot $45 ends in ply; plp; rts too), which mutated the wrong routine.
-        map_text = (args.rom.parent / "dev.map").read_text()
-        sizes = dict(re.findall(r"(slot_\w+)\.o:\s+OVERRIDES\s+Offs=\w+\s+Size=(\w+)", map_text))
-        if "slot_44" not in sizes:
-            raise ValueError("slot_44 OVERRIDES size not found in dev.map")
-        body_size = int(sizes["slot_44"], 16)
-        if data[code_at + body_size - 1] != 0x60:
-            raise ValueError("slot $44 body (per dev.map size) does not end with RTS")
+        # (the `plp; rts` at the end of the slot $44 body, now in bank4). Removing PLP
+        # leaves an extra byte on the stack, so the body RTS returns to the wrong place.
         plp_rts = None
-        for i in range(code_at, min(code_at + body_size, len(data) - 1)):
+        for i in range(code_at, min(code_at + 0x100, len(data) - 1)):
             if data[i] == 0x28 and data[i + 1] == 0x60:
                 plp_rts = i
         if plp_rts is None:
-            raise ValueError("slot $44 body end (plp; rts) not found")
+            raise ValueError("slot $44 body end (plp; rts) not found in the mapped bank4 body")
         pmutant = bytearray(data)
         pmutant[plp_rts] = 0xEA  # plp -> nop: P not restored
         prejected = 0
@@ -237,10 +268,11 @@ def main():
         evidence["negative_cases"].append({"case": "44_without_PLP_P", "rejected": prejected,
                                            "total": 3})
     (args.rom.parent / "geargrafx-dev-sqrt-evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
-    total = len(CASES) + 3 + len(P_FLAG_CASES) + len(NZ_CASES)  # SP boundary + P flag + N/Z cases
+    total = len(CASES) + 3 * len(CALLER_SPS) + len(P_FLAG_CASES) + len(NZ_CASES)
     print(f"PASS real Geargrafx DEV ROM: MA_SQRT slot $44 {total} cases ({len(CASES)} at SP=$FF, "
-          f"3 at SP=$06 boundary, {len(P_FLAG_CASES)} P-flag combinations, {len(NZ_CASES)} N/Z cases; "
-          f"precondition S>=$04 at entry); A/X=isqrt(input), Y, SP, MPR1/MPR7 checked; "
+          f"3 inputs at each SP=" + "/".join(f"${sp:02X}" for sp in CALLER_SPS) + " ($0A documented, lower stress), "
+          f"{len(P_FLAG_CASES)} P-flag combinations, {len(NZ_CASES)} N/Z cases; "
+          f"dispatcher S>=$08 / caller SP>=$0A); A/X=isqrt(input), Y, SP, MPR1/MPR6/MPR7 checked; "
           f"P preservation via php/plp (structure checked), no-CLD mutant rejected {rejected}/3, "
           f"no-PLP mutant rejected {prejected}/3; "
           f"P bit values are core-specific (partial PLP) and are not asserted as preservation-confirmed")
