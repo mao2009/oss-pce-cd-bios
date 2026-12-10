@@ -51,6 +51,19 @@ written on `origin/main fda163c0` (#1043 diet merged; Wave2 PoC #1023 merged; ru
 - `db53b86` (#926 diet-tracker reference): headroom **2 B**; diets
   #928/#930/#931/#933/#934/#936 have since merged alongside new overrides.
 
+- `d00af136` + PR #1161 merge (EX_BGOFF `$2F` linked; this branch, 24 DEV slots):
+  - normal `dev-multibank` profile (`make dev-rom`): APITABLE `$E000`-`$E0F2`,
+    FALLBACK `$E100`-`$E21E`, OVERRIDES `$E21F`-`$E7AF` (size `0x591` = 1425 B),
+    first free byte `$E7B0`, headroom to the `$E800` floor **80 B**.
+  - `multibank-experimental` profile: APITABLE `$E000`-`$E0F2`,
+    FALLBACK `$E100`-`$E219`, OVERRIDES `$E21A`-`$E7FF` (size `0x5E6` = 1510 B),
+    first free byte `$E800`, headroom **0 B**.
+  - The six `$34` R3-02 negative dispatchers link at 82-87 B against the real
+    85 B dispatcher (delta -3..+2 B), so at 0 B they cannot be linked as a whole
+    experimental ROM. They are verified in an isolated bank0 fixture instead
+    (`tests/host/test_multibank_ledger_lanec.py::TestVerifierRed`), which runs
+    the same per-slot structural verifier; the `$E800` floor is unchanged.
+
 The permanent test (`tests/host/test_mb_laneE_blocked_capacity.py`) never pins any of
 these rows: it measures the end/headroom from the linked `dev.map` at runtime and
 asserts structural gates, so the next diet narrows shortfalls without failing the suite

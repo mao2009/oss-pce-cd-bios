@@ -559,14 +559,59 @@ class TestVerifierRed(unittest.TestCase):
         return bank0, bank1, data, dbg, b1dbg, overridden
 
     def _variant_dispatcher_34(self, asm_text):
-        """Build a variant multibank ROM with a mutated slot $34 dispatcher."""
+        """Verify a mutated slot $34 dispatcher in an isolated bank0 fixture.
+
+        The full multibank-experimental profile has no bank0 headroom left at
+        the latest main once EX_BGOFF ($2F) is linked (its OVERRIDES extent
+        ends exactly at the $E800 overlay floor), so a variant dispatcher
+        larger than the real one cannot be linked into a whole ROM. The
+        fixture links only the 81-entry API table plus the variant dispatcher
+        at $E110 and runs the same per-slot structural verifier, so every
+        check and negative control is preserved.
+        """
         import build_multibank_experimental as bmb
-        if not hasattr(self, "_variant_dirs"):
-            self._variant_dirs = []
+        from build_rom import parse_dbg
         tmp = Path(tempfile.mkdtemp(prefix="lanec-disp34-"))
-        self._variant_dirs.append(tmp)
-        out = tmp / "mb"
-        bmb.run_profile(out, "debug", variant_sources={"slots": {"34": {"dispatcher": asm_text}}})
+        self.addCleanup(shutil.rmtree, tmp, True)
+        table = (
+            '.setcpu "huc6280"\n'
+            '.import api_slot_34\n'
+            '.segment "APITABLE"\n'
+            '.repeat 52\n'          # slots $00-$33
+            '    jmp stub\n'
+            '.endrepeat\n'
+            '    jmp api_slot_34\n'  # $34 at $E09C
+            '.repeat 28\n'          # slots $35-$50
+            '    jmp stub\n'
+            '.endrepeat\n'
+            'stub:\n'
+            '    rts\n'
+        )
+        cfg = (
+            'MEMORY { ROM0: start = $E000, size = $2000, file = %O, fill = yes, fillval = $FF; }\n'
+            'SEGMENTS {\n'
+            '    APITABLE: load = ROM0, type = ro, start = $E000;\n'
+            '    OVERRIDES: load = ROM0, type = ro, start = $E110;\n'
+            '}\n'
+        )
+        (tmp / "table.s").write_text(table, encoding="utf-8")
+        (tmp / "fixture.s").write_text(asm_text, encoding="utf-8")
+        (tmp / "fixture.cfg").write_text(cfg, encoding="utf-8")
+        ca65, ld65 = bmb.executable("ca65"), bmb.executable("ld65")
+        for command in (
+            [ca65, "table.s", "-o", "table.o", "-g"],
+            [ca65, "fixture.s", "-o", "slot_34.o", "-g"],
+            [ld65, "-C", "fixture.cfg", "-o", "bank0.bin", "--dbgfile", "dev.dbg",
+             "table.o", "slot_34.o"],
+        ):
+            subprocess.run(command, cwd=tmp, check=True, capture_output=True)
+        bank0 = (tmp / "bank0.bin").read_bytes()
+        dbg = parse_dbg((tmp / "dev.dbg").read_text(encoding="utf-8"))
+        banks = {
+            0: {"role": "common", "window_start": 0xE000, "window_end": 0x10000, "mpr": 7},
+            2: {"role": "api_slot_34", "window_start": 0xC000, "window_end": 0xE000, "mpr": 6},
+        }
+        bmb._verify_dispatcher_slot(bank0, dbg, 0x34, 0xE09C, 0xC000, 2, banks)
 
     def _dispatcher_asm(self, body_lines):
         """Canonical dispatcher with a caller-supplied body sequence."""
