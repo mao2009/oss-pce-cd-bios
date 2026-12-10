@@ -7,8 +7,8 @@ stores A, X, P, Y and SP at $2200-$2205 and halts.
 The expectation is this project's own spec (src/overrides/slot_44.s), NOT the reference
 System Card ABI, which stays UNVERIFIED. Every input 0..65535 is valid; there is no
 invalid-input error path.
-Scope: real-core cases at caller SP=$FF plus SP=$06 boundary (entry S=$04, the lowest
-that fits JSR return + php + phy without wrap). This is NOT an exhaustive test of the
+Scope: real-core cases at caller SP=$FF plus SP=$06 boundary (entry S=$04; the
+routine now uses JSR return + php = 3 bytes, so $06 stays conservative). This is NOT an exhaustive test of the
 assembled routine; the 65,536-input check is the Python model
 (tests/host/test_ma_sqrt_dev.py).
 Run: python3 tests/integration/geargrafx_dev_sqrt.py --rom build/debug/bios-dev/dev-only-not-compatible-syscard3.pce
@@ -42,17 +42,31 @@ Y_PRESET = 0xA5
 P_VERIFY_MASK = 0xCF
 
 
-def guest(reset, entry, x, a, sp=0xFF, p_entry=None):
+def guest(reset, entry, x, a, sp=0xFF, p_entry=None, sentinel=False, corrupt_sentinel=False):
     """Reset-replacement code at CPU address `reset`. Returns (code, halt CPU address).
 
     If p_entry is given, sets P to that value via LDA #p_entry; PHA; PLP before JSR.
     LDX #x / LDY #$A5 / LDA #a update N/Z, so at JSR entry N/Z reflect input `a` and
     C/I/D/V reflect `p_entry`. (T=bit5, B=bit4 are not set by this guest.)
+
+    sentinel=True fills the caller's live stack area $2107-$21FF with $5A after SP is
+    set (the fill uses no stack), so the harness can prove the call never writes above
+    the 3 bytes it is allowed to use ($2106-$2104). corrupt_sentinel=True writes one
+    byte into that area after the results are stored, to prove the sentinel check
+    detects corruption.
     """
     code = [0x78]  # SEI (probe requires first instruction SEI)
     for mpr in (1, 0, 2, 3, 4, 5, 6):
         code.extend([0xA9, 0xF8, 0x53, 1 << mpr])  # LDA #$F8; TAM: explicit work RAM, MPR1 = stack page
     code.extend([0xA2, sp, 0x9A])  # SP before any PHA/PLP
+    if sentinel:
+        # Fill $2107-$21FF with $5A. X starts at 7 and the loop stops when INX wraps
+        # to 0, so only the live area above SP=$06 is written and no stack is used.
+        code.extend([0xA9, 0x5A,        # LDA #$5A
+                     0xA2, 0x07,        # LDX #$07
+                     0x9D, 0x00, 0x21,  # @fill: STA $2100,X
+                     0xE8,              # INX
+                     0xD0, 0xFA])       # BNE @fill
     if p_entry is not None:
         code.extend([0xA9, p_entry & 0xFF, 0x48, 0x28])  # LDA #p_entry; PHA; PLP -> P = p_entry
     else:
@@ -67,11 +81,14 @@ def guest(reset, entry, x, a, sp=0xFF, p_entry=None):
         0x08, 0x68, 0x8D, (STORE + 2) & 0xFF, (STORE + 2) >> 8,  # PHP; PLA; STA $2202 (P after)
         0x8C, (STORE + 3) & 0xFF, (STORE + 3) >> 8,  # STY $2203 (Y)
         0xBA, 0x8E, (STORE + 5) & 0xFF, (STORE + 5) >> 8])  # TSX; STX $2205 (SP after)
+    if corrupt_sentinel:
+        # After the results are stored: corrupt one live-stack byte on purpose.
+        code.extend([0xA9, 0x00, 0x8D, 0xFF, 0x21])  # LDA #$00; STA $21FF
     halt = reset + len(code)
     return bytes(code) + bytes([0x80, 0xFE]), halt  # BRA -2
 
 
-def check(label, rows, halt, x, a, sp=0xFF, p_entry=None):
+def check(label, rows, halt, x, a, sp=0xFF, p_entry=None, sentinel=False):
     cold = next(r for r in rows if r["phase"] == "cold")
     if cold["pc"] != halt:
         raise ValueError(f"{label}: guest did not reach its halt loop (pc ${cold['pc']:04X}, want ${halt:04X})")
@@ -101,18 +118,31 @@ def check(label, rows, halt, x, a, sp=0xFF, p_entry=None):
     want = (want_root & 0xFF, want_root >> 8, Y_PRESET, sp)
     if observed != want:
         raise ValueError(f"{label}: input ${n:04X}: A/X/Y/SP observed {observed}, expected {want}")
+    if sentinel:
+        # The guest filled CPU $2107-$21FF with $5A after SP was set. The call may
+        # legitimately write only $2106-$2104 (JSR return + PHP). Check the loaded
+        # page (fill really happened) and the post-call page (nothing above was hit).
+        for phase, row in (("cold", cold),):
+            ram = bytes.fromhex(row["work_ram_hex"])
+            if len(ram) != 0x2000:
+                raise ValueError(f"{label}: {phase} work_ram_hex has {len(ram)} bytes, want 8192")
+            bad = [0x2000 + i for i in range(0x107, 0x200) if ram[i] != 0x5A]
+            if bad:
+                raise ValueError(f"{label}: {phase} sentinel mismatch at CPU ${bad[0]:04X} "
+                                 f"({len(bad)} byte(s) in $2107-$21FF changed)")
     # P after the call: core-specific partial PLP behaviour (not asserted here; see no-PLP mutant
     # below for the P-preservation structural check). P_VERIFY_MASK covers C/Z/I/D/V/N only.
 
 
-def run_case(probe, base, folder, cue, reset, label, entry, x, a, sp=0xFF, count=2048, p_entry=None):
-    code, halt = guest(reset, entry, x, a, sp, p_entry)
+def run_case(probe, base, folder, cue, reset, label, entry, x, a, sp=0xFF, count=2048, p_entry=None,
+             sentinel=False, corrupt_sentinel=False):
+    code, halt = guest(reset, entry, x, a, sp, p_entry, sentinel, corrupt_sentinel)
     variant = bytearray(base)
     variant[reset - 0xE000:reset - 0xE000 + len(code)] = code
     rom = folder / f"{label}.pce"
     rom.write_bytes(variant)
     rows = dev.run_probe(probe, rom.resolve(), cue, count=count)
-    check(label, rows, halt, x, a, sp, p_entry)
+    check(label, rows, halt, x, a, sp, p_entry, sentinel)
 
 
 def main():
@@ -130,7 +160,7 @@ def main():
     probe = api.compile_probe(args.rom.parent)
     evidence = {"scope": "DEV ROM real-core run of project-own MA_SQRT, NOT System Card ABI compatibility",
                 "sp_meaning": "caller SP before JSR; entry SP = caller SP - 2",
-                "precondition": "S at routine entry >= $04 (caller SP >= $06; JSR return + php + phy = 4 bytes)",
+                "precondition": "S at routine entry >= $04 (caller SP >= $06; JSR return + php = 3 bytes, $06 conservative)",
                 "mpr_checked": "MPR1 and MPR7 only",
                 "rom_sha256": hashlib.sha256(data).hexdigest(), "geargrafx_revision": None,
                 "cases": [], "negative_cases": []}
@@ -151,6 +181,25 @@ def main():
         for n in (65535, 255, 65025):
             run_case(probe, data, folder, cue, reset, f"lowsp-{n:04x}", entry, n >> 8, n & 0xFF, sp=0x06)
             evidence["cases"].append({"input": n, "expected_root": math.isqrt(n), "sp": 0x06})
+        # R61-01: live-stack sentinel at the $06 boundary. The guest fills the
+        # caller's live stack $2107-$21FF; only $2106-$2104 may change.
+        for n in (65535, 65025):
+            run_case(probe, data, folder, cue, reset, f"sentinel-{n:04x}", entry,
+                     n >> 8, n & 0xFF, sp=0x06, sentinel=True)
+            evidence["cases"].append({"input": n, "expected_root": math.isqrt(n), "sp": 0x06,
+                                      "sentinel": "live stack $2107-$21FF = $5A"})
+        # Negative: corrupt one sentinel byte after the results are stored; the
+        # same check must detect it (proves the comparison is load-bearing).
+        try:
+            run_case(probe, data, folder, cue, reset, "sentinel-negative", entry,
+                     0xFF, 0xFF, sp=0x06, sentinel=True, corrupt_sentinel=True)
+        except ValueError as error:
+            if "sentinel mismatch" not in str(error):
+                raise
+            evidence["negative_cases"].append({"case": "live_stack_sentinel_corruption",
+                                               "detected": True, "error": str(error)})
+        else:
+            raise ValueError("deliberate live-stack corruption was not detected by the sentinel check")
 
         # P flag preservation: various P flag combinations at entry.
         # At JSR entry, C/I/D/V come from p_entry and N/Z come from LDA #a (input low).
@@ -237,13 +286,15 @@ def main():
         evidence["negative_cases"].append({"case": "44_without_PLP_P", "rejected": prejected,
                                            "total": 3})
     (args.rom.parent / "geargrafx-dev-sqrt-evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
-    total = len(CASES) + 3 + len(P_FLAG_CASES) + len(NZ_CASES)  # SP boundary + P flag + N/Z cases
+    total = len(CASES) + 3 + len(P_FLAG_CASES) + len(NZ_CASES) + 2  # SP boundary + P flag + N/Z + sentinel
     print(f"PASS real Geargrafx DEV ROM: MA_SQRT slot $44 {total} cases ({len(CASES)} at SP=$FF, "
-          f"3 at SP=$06 boundary, {len(P_FLAG_CASES)} P-flag combinations, {len(NZ_CASES)} N/Z cases; "
+          f"3 at SP=$06 boundary, {len(P_FLAG_CASES)} P-flag combinations, {len(NZ_CASES)} N/Z cases, "
+          f"2 live-stack sentinel cases; "
           f"precondition S>=$04 at entry); A/X=isqrt(input), Y, SP, MPR1/MPR7 checked; "
           f"P preservation via php/plp (structure checked), no-CLD mutant rejected {rejected}/3, "
           f"no-PLP mutant rejected {prejected}/3; "
-          f"P bit values are core-specific (partial PLP) and are not asserted as preservation-confirmed")
+          f"P bit values are core-specific (partial PLP) and are not asserted as preservation-confirmed; "
+          f"sentinel corruption detected")
 
 
 if __name__ == "__main__":
