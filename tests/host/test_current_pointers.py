@@ -2,8 +2,9 @@
 
 These docs are dated/current pointers rather than full ledger claim blocks, so they
 are not part of PUBLIC_DOCS in test_public_docs_current.py. Each must still carry
-the current DEV/stub counts and snapshot commit inside its explicitly identified
-current section. Section scoping (not whole-document search) keeps legitimate
+the current DEV/stub counts inside its explicitly identified current section. A
+current section may cite a commit, but it is not required to: the counts are the
+contract. Section scoping (not whole-document search) keeps legitimate
 historical records outside the current section from masking or breaking the check.
 
 A current section is judged against the checked-out ledger only. If it names a
@@ -161,17 +162,8 @@ def _claim_key(section, match_start, match_end):
     return "dev"
 
 
-# Known main-snapshot counts for commits that may appear as the canonical SHA.
-# When the PR-candidate ledger is ahead of the named main snapshot, the current
-# section may carry the main-snapshot count (attributed to that SHA) alongside
-# the PR-candidate ledger count.
-KNOWN_SNAPSHOT_COUNTS = {
-    '233bd189': {'dev': 22, 'stub': 59},
-}
-
-
-# No KNOWN_SNAPSHOT_COUNTS table: a current section accepts exactly the values derived
-# from the checked-out ledger. An older snapshot's counts belong in a historical section.
+# A current section accepts exactly the values derived from the checked-out ledger.
+# An older snapshot's counts belong in a historical section.
 
 
 def validate_section(section, dev, stubs, total, sha, abi, jsr, name="<section>"):
@@ -249,9 +241,10 @@ class CurrentPointersTest(unittest.TestCase):
         self.assertTrue(SHA is None or 7 <= len(SHA) <= 40, f"unexpected canonical SHA length: {SHA}")
 
     def test_old_snapshot_cannot_satisfy_current_section(self):
-        # The 2026-12-01 snapshot was 22/81; current is 23/81. The old value must fail.
-        text = _doc("## Current status pointer (2026-12-01, main `233bd189`)",
-                    "Current DEV ledger: 22/81 implementations, 59 stubs, main 233bd189.")
+        # A current section holding both the old snapshot value and the ledger value: the old code
+        # accepted this via KNOWN_SNAPSHOT_COUNTS; the current contract must reject the old value.
+        text = _doc("## Current status pointer",
+                    "Current DEV ledger: 23/81 implementations, 58 stubs; historical main 233bd189: 22/81 implementations, 59 stubs.")
         with self.assertRaises(ValueError):
             validate_file("docs/architecture.md", text, EXPECTED_DEV, EXPECTED_STUBS,
                           TOTAL, "233bd189", EXPECTED_ABI, EXPECTED_JSR)

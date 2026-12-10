@@ -144,7 +144,7 @@ The CD→RAM payload experiment (#122) is merged on main as of 2026-10-16 (`c20a
 | 実行 | 中身 | Geargrafx | CI |
 | --- | --- | --- | --- |
 | `make test` | ホスト試験 (`tests/host`) + `build`（cc65 必須） | 不要 | `ci.yml`（シャード化ホスト試験）/ `nightly.yml` の `make test` ステップ |
-| `make test-real-core` | `make integration`（`geargrafx_*.py` 7本）+ `make integration-test`（`tests/integration`） | 必須、無ければ FAIL | 同じ required ジョブ内の `make test-real-core` ステップ |
+| `make test-real-core` | `make integration`（`geargrafx_*.py` 7本）+ `make integration-test`（`tests/integration`） | 必須、無ければ FAIL | `ci.yml` のシャード化された real-core ジョブ / `nightly.yml` の `make test-real-core` ステップ |
 | `make routine-real-core` (opt-in, #330) | ルーチン実コア 7本: EX_BINBCD / MA_MUL8S / MA_MUL8U / MA_MUL16U / MA_DIV16U / MA_DIV16S / EX_BCDBIN | 必須、`TOOLS_DIR` 必須 | CI には含まれない（ローカル/手動） |
 | `make host-test` | ホスト試験のみ、cc65 不在時は SKIP（理由付き） | 不要 | なし（ローカル用） |
 

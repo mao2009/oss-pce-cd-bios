@@ -22,7 +22,7 @@ A DEV routine is **not** automatically callable by commercial titles. Experiment
 ## What works (snapshot: 2026-11-18, main fa694281)
 
 - Produce deterministic HuCARD fixtures and a 256 KiB diagnostic DEV ROM with pinned cc65/Geargrafx tooling; check ROM identity and hardware/CPU behavior.
-- Test the **23/81 project-defined development routines**, without asserting a single reference-BIOS-verified ABI (0/81).
+- Test the **18/81 project-defined development routines** at this dated snapshot, without asserting a single reference-BIOS-verified ABI (0/81). Current counts are in [status](status.md).
 - Load PUBLIC IPL INFO/BODY blocks, transfer code to RAM, and verify experimental `$02`, `$03`, and `$33` service integration on **synthetic** media.
 - Reproduce a common unimplemented `$4A` halt on two locally authorized, read-only commercial CD observations.
 

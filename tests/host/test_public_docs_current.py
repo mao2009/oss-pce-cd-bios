@@ -21,6 +21,7 @@ needs no GitHub API and no future merge SHA, so it holds on main and on a featur
 """
 import json
 import re
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -182,9 +183,28 @@ def segment_bounds(current, pos):
 
 
 MAIN_SHA_RE = re.compile(r"\b(f90c16b|2954e90|5a8dc5a|fa694281|233bd189)\b", re.IGNORECASE)  # a commit named with or without the word "main"
-CURRENT_WORD_RE = re.compile(r"\bcurrent\b|現在|現行", re.IGNORECASE)
+CURRENT_WORD_RE = re.compile(r"\bcurrent\s+(?:main|ledger|snapshot|revision|DEV)\b|現在の|現行", re.IGNORECASE)
 CANDIDATE_WORD_RE = re.compile(r"unmerged|未マージ|PR candidate|PR候補|not on main|mainには未反映", re.IGNORECASE)
-IMPLEMENTED_SLOTS = [slot for slot in LEDGER["slots"] if slot.get("implementation")]
+
+
+def _slots_implemented_on_main():
+    """Slots implemented on origin/main, so a feature branch that adds a slot is not flagged.
+
+    Falls back to the checked-out ledger when the ref is unavailable (offline clone); no network
+    or GitHub API is used.
+    """
+    try:
+        shown = subprocess.run(
+            ["git", "-C", str(ROOT), "show", "origin/main:spec/dev_implementations.json"],
+            capture_output=True, text=True, timeout=10, check=False)
+        if shown.returncode == 0:
+            return [slot for slot in json.loads(shown.stdout)["slots"] if slot.get("implementation")]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return [slot for slot in LEDGER["slots"] if slot.get("implementation")]
+
+
+IMPLEMENTED_SLOTS = _slots_implemented_on_main()
 
 
 def snapshot_status(line, pos, key, value):
@@ -225,11 +245,13 @@ def stale_hits(text, expected=EXPECTED):
             in_history = bool(HISTORY_HEADING_RE.match(line))
         if in_history and DATED_BULLET_RE.match(line):
             continue  # dated record under a History heading: exempt
-        if CANDIDATE_WORD_RE.search(line):
+        for candidate in CANDIDATE_WORD_RE.finditer(line):
+            start, end = segment_bounds(line, candidate.start())
+            clause = line[start:end]
             for slot in IMPLEMENTED_SLOTS:
                 slot_cite = re.compile(r"\$%02X\b|\b%s\b" % (slot["id"], re.escape(slot["candidate_name"])))
-                if slot_cite.search(line):
-                    hits.append((number, f"{slot['candidate_name']} is implemented in this checkout but described as an unmerged candidate"))
+                if slot_cite.search(clause):
+                    hits.append((number, f"{slot['candidate_name']} is implemented on main but described as an unmerged candidate"))
                     break
         current, notes = historical_split(line)
         for pattern in STALE_PATTERNS:
@@ -384,15 +406,22 @@ class PublicDocsTest(unittest.TestCase):
         self.assertTrue(stale_hits("このPR候補（未マージ、mainには未反映）は EX_DSPON ($32) を追加します。"))
         # A genuinely unmerged candidate slot is not flagged by this rule.
         self.assertEqual(stale_hits("This PR candidate (unmerged, not on main) adds EX_BGOFF ($2F)."), [])
+        # Clause scoping: the merged slot is not the subject of the unmerged wording.
+        self.assertEqual(stale_hits("EX_DSPON ($32) is merged in PR #1103; EX_BGOFF ($2F) remains unmerged."), [])
+        self.assertEqual(stale_hits("No slot is an unmerged candidate."), [])
 
     def test_current_wording_never_borrows_an_old_snapshot(self):
         self.assertTrue(stale_hits("Current main is 233bd189 with 22/81 DEV implementations."))
         self.assertTrue(stale_hits("Current ledger snapshot: 233bd189 has 22/81 DEV implementations and 59 stubs."))
         self.assertEqual(stale_hits("Main 233bd189 snapshot: 22/81 DEV implementations and 59 stubs (historical)."), [])
+        # "then current" describes the past; it must not disable the SHA exemption.
+        self.assertEqual(stale_hits("At 233bd189 (then current) the ledger held 22/81 DEV implementations and 59 stubs."), [])
 
     def test_overview_svg_numbers_match_the_ledger(self):
         text = (ROOT / "assets" / "readme" / "overview.svg").read_text(encoding="utf-8")
         flat = re.sub(r"<[^>]+>", " ", text)
+        self.assertIn("DEV ROUTINES", flat, "overview.svg lost its DEV ROUTINES label")
+        self.assertIn("GENUINE ABI", flat, "overview.svg lost its GENUINE ABI label")
         dev_block = flat.split("DEV ROUTINES", 1)[1].split("GENUINE ABI", 1)[0]
         ratios = {int(value) for value in re.findall(r"(\d+)\s*/\s*81\b", dev_block)}
         stubs = {int(value) for value in re.findall(r"(\d+)\s+nonreturning stubs?", dev_block)}

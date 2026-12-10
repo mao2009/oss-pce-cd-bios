@@ -25,7 +25,7 @@
 - Closed by Owner: [#789](https://github.com/mao2009/oss-pce-cd-bios/issues/789) (matched-selection; PR #790 content verified in main), #783 and #777 (2026-11-18; scope superseded by the #788/#790/#801/#806 chain).
 - Open: #802 (next commercial step, including FIRST-mode runs), #634 (this doc-sync parent).
 - Correction: the 2026-11-18 audit's commercial NOT_RUN statement is superseded by Owner-permitted observations recorded on [Issue #802](https://github.com/mao2009/oss-pce-cd-bios/issues/802): standard G5 image runs reached IPLJMP with API orders `$02 -> $33 -> $4A` and `$1E -> $4A`, halting at the unimplemented `$4A` stub (HISTORICALLY_OBSERVED); the #803 SIMULATED diagnostic advanced conditionally to `$23 -> $25` and `$02`/`$21` -> `$1C` stops (SIMULATED_NEXT_API). Genuine `$4A` ABI stays UNKNOWN/BLOCKED; G5_OBSERVED=false. No commercial media was re-read for this documentation change.
-- Ledger reading: 23/81 counts slots with a present `implementation` entry (normal DEV override ledger); all 81 rows keep `state: NOT_READY` pending owner approval (DEV_CALLABLE 0). The two figures are different axes, not a contradiction. See the [2026-11-18 evidence addendum](g5-evidence-2026-11-18.md) for the variant ledger and the full evidence taxonomy.
+- Current ledger reading (see the Current ledger snapshot above): 23/81 counts slots with a present `implementation` entry (normal DEV override ledger); all 81 rows keep `state: NOT_READY` pending owner approval (DEV_CALLABLE 0). The two figures are different axes, not a contradiction. See the [2026-11-18 evidence addendum](g5-evidence-2026-11-18.md) for the variant ledger and the full evidence taxonomy.
 
 ## 2026-11-13 G5 update — merged on main `faad5170`
 

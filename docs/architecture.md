@@ -40,7 +40,7 @@ These `src/<module>/` directories are aspirational/PROPOSED until code exists; n
 
 ## Current multibank layout (implemented)
 
-The normal DEV image is 256 KiB (32 x 8 KiB banks). Bank 0 is the common bank mapped at MPR7 (`$E000-$FFFF`) and holds the 81-entry API table, the reset/startup path and one dispatcher per far slot. Additional banks are mapped into the MPR6 window at `$C000-$DFFF` for the duration of a call. `$E800` is the overlay floor: bank 0 content must stay below it. In the normal DEV map (`spec/multibank_map_dev.json`), slot `$3F` lives in bank 1 and slot `$45` in bank 3; the experimental map (`spec/multibank_map.json`) also places `$34` in bank 2. Each dispatcher saves MPR6, switches the bank, calls the body with the shared `far_call.inc` convention, restores MPR6 and returns. Bank count, placement and promotion conditions are tracked in [Issue #1020](https://github.com/mao2009/oss-pce-cd-bios/issues/1020); promotion to the shipping map is still gated, so the migration is incomplete rather than finished.
+The normal DEV image is 256 KiB (32 x 8 KiB banks). Bank 0 is the common bank mapped at MPR7 (`$E000-$FFFF`) and holds the 81-entry API table, the reset/startup path and one dispatcher per far slot. Additional banks are mapped into the MPR6 window at `$C000-$DFFF` for the duration of a call. `$E800` is the overlay floor: the bank-0 OVERRIDES region must stay below it (BOOT at `$F000` and the vectors at `$FFF6-$FFFF` are above it by design). In the normal DEV map (`spec/multibank_map_dev.json`), slot `$3F` lives in bank 1 and slot `$45` in bank 3; the experimental map (`spec/multibank_map.json`) also places `$34` in bank 2. Each dispatcher saves MPR6, switches the bank, calls the body with the shared `far_call.inc` convention, restores MPR6 and returns. Bank count, placement and promotion conditions are tracked in [Issue #1020](https://github.com/mao2009/oss-pce-cd-bios/issues/1020); promotion to the shipping map is still gated, so the migration is incomplete rather than finished.
 
 ## Design principles
 
@@ -68,7 +68,7 @@ DEV_CALLABLE 0, reference ABI VERIFIED 0/81, reference JSR permitted 0/81,
 [PR #1103](https://github.com/mao2009/oss-pce-cd-bios/pull/1103). Earlier
 snapshot counts and their commits are recorded in [status](status.md).
 
-## 現行の実装境界（2026-11-06, historical snapshot）
+## 2026-11-06 時点の実装境界（履歴）
 
 main `5a8dc5a` の DEV implementation count は 14/81、67 stubs、owner-approved DEV_CALLABLE 0、reference ABI VERIFIED 0/81、reference JSR permitted 0/81。歴史的 main `f90c16b` は9 DEV実装・72スタブ。合成媒体複数セクタIPL実験は、[#681](https://github.com/mao2009/oss-pce-cd-bios/pull/681) の8 KiB HuCARD+CUE経路と、[#683](https://github.com/mao2009/oss-pce-cd-bios/pull/683) の256 KiB DEV BIOSバッファ経路に分かれる。いずれも製品互換BIOSの実装を意味しない。[現状](status.md)参照。
 
