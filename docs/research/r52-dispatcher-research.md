@@ -166,7 +166,7 @@ the carry common).
 | Stack added | 6 | 6 (5) | 6 | 6/5 | 6 | 6 |
 | MPR6 save/restore | yes | yes | yes | yes | yes | yes (prologue saves, common restores) |
 | Caller bank restore | yes | yes | yes | yes | yes | yes (common `TAM6` before `RTS`) |
-| Caller-SP preservation | baseline | same | same | same/lower | same | **same [R] (4 saves + `JSR` = 6)** |
+| Caller-SP preservation | baseline | same | same | same/lower | same | **static-equivalent [R] for existing banked entries; runtime contract preservation UNVERIFIED** |
 | A/X/Y/P/Carry | full | full; carry re-proved | full | per contract | full | full; carry variant |
 | IRQ/NMI | `SEI` window, NMI unmasked | same | same | same | same | same; `SEI` is in the prologue before `TAM6` |
 | Verifier compatibility | yes | carry variant needs update | needs major update | needs major update | needs major update | **needs major update** |
@@ -185,7 +185,12 @@ Details:
   delta of 6 bytes [R] (4 prologue saves + 2-byte body `JSR`; the transient
   `PHA` is balanced), so none is designed to raise an existing caller
   minimum. B's X-dead variant lowers it by 1; it does not raise it. These
-  are static push/pop counts, not runtime observations.
+  are static push/pop counts, not runtime observations. The statement is a
+  **conditional static-equivalence argument for APIs that already enter via a
+  bank0 dispatcher** (`$3F`/`$45`/`$46`): **runtime preservation of the caller-SP
+  contract has NOT been verified** (no [E] evidence), and APIs called directly
+  from bank0 (`$41`/`$42`/`$43`/`$44`/`$4F`) remain `BLOCKED_CONTRACT` because
+  any dispatcher adds stack.
 - **F stack-consumption equivalence.** Method F is designed to be
   stack-consumption equivalent to the existing per-API dispatchers (A): the
   same 4-byte prologue save set, the same balanced transient push, the same
@@ -195,6 +200,10 @@ Details:
   holds only after every path (carry/no-carry, X-dead, `BRA`/`JMP` prologue,
   every N) and every boundary (stack-page wrap, IRQ/NMI, T=1 entry) is
   verified. Until then F's caller-SP preservation is [R], not [E].
+- **F' is capacity-measurement only.** The F' shape exists to compare byte counts;
+  its stack frame and offsets are not a behaviour-guaranteed implementation
+  candidate. Any F'-based work must start with a fresh stack-contract proof.
+  Tracked in #1020.
 - **Existing banked vs direct-call APIs.** The already-banked APIs `$3F`,
   `$45` and `$46` keep their documented contracts under any of these designs:
   each already enters through a bank0 dispatcher and its caller minimum
