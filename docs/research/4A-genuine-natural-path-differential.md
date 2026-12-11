@@ -109,15 +109,15 @@ Fields are per call; "all 10" means every observed call in D1/D2 unless noted.
 
 | Field | Status | Observation |
 |---|---|---|
-| Entry | OBSERVED | TABLE slot `$4A`, entry PC `$E0DE`, reached by an ordinary JSR (SP delta 2) from a WRAM caller; MPR1=`$F8`, MPR0=`$FF`, MPR7=`$00` at entry |
+| Entry | OBSERVED | TABLE slot `$4A`, entry PC `$E0DE`, entry observed from a WRAM caller with a 2-byte stack delta structurally consistent with a JSR; MPR1=`$F8`, MPR0=`$FF`, MPR7=`$00` at entry |
 | Entry A/X/Y/P | OBSERVED, not a convention | A in {`$BD`,`$00`,`$FF`}, X in {`$FF`,`$15`,`$0F`,`$03`}, Y in {`$FF`,`$00`}, P in {`$81`,`$03`}; no fixed input value across the 10 calls |
-| Continuation candidate | OBSERVED (structural correlation) | a candidate was recorded in all 10 calls: stacked word = caller+2, entry SP delta 2, SP restored to the entry value, PC = caller+3 after the step (`ret_delta=1`); no anomaly/resync/unmatched. This does not prove an RTS executed (§3.1) |
+| Continuation candidate | OBSERVED (structural correlation) | a candidate was recorded in all 10 calls: stacked word = caller+2, entry SP delta 2, SP restored to the caller's pre-call value, PC = caller+3 after the step (`ret_delta=1`); no anomaly/resync/unmatched. This does not prove an RTS executed (§3.1) |
 | Instruction identity (JSR/RTS executed) | UNKNOWN | no opcode is read or decoded; the observer never inspects the executed instruction |
 | Candidate A/X | OBSERVED | `$68`/`$83` in all 10 calls, although entry A/X differed (D4) |
 | Candidate P | OBSERVED | `$00` in all 10 calls: C,Z,N,V,D,I all clear at the candidate; entry P had C set in every call |
 | Candidate Y | OBSERVED equal to entry; INFERRED preserved | Y=`$FF` (media A) / `$00` (media B) at entry and at the candidate; no call with a mid-body Y change was observed, so preservation is not proven |
 | MPR at boundary | OBSERVED preserved | candidate MPR equals entry MPR in all 10 calls (two different maps, D5); transient remapping inside the body is UNKNOWN |
-| Stack | OBSERVED at boundaries | JSR push shape at entry (SP delta 2, MPR1=`$F8`, stacked word = caller+2) and SP restored at the candidate. The pop instruction itself is not proven; stack bytes are never emitted |
+| Stack | OBSERVED at boundaries | JSR push shape at entry (SP delta 2, MPR1=`$F8`, stacked word = caller+2) and SP restored to the caller's pre-call value at the candidate. The pop instruction itself is not proven; stack bytes are never emitted |
 | Duration | OBSERVED | exactly 17 single-steps from entry to the correlated continuation candidate in all 10 calls (cold/warm, all call sites, both media). Instruction count up to a candidate, not a semantic claim and not proof of an executed RTS |
 | WRAM effects | OBSERVED none in this scope | 8192-byte array unchanged (0 changed bytes) across all 10 calls |
 | Backup-RAM effects | OBSERVED none in this scope | 2048-byte array unchanged across all 10 calls |
@@ -144,8 +144,8 @@ Two different claims must not be conflated:
   side-effect free, so the probe deliberately avoids it.
 - **(b) Structural stack/PC correlation** -- the evidence this observer does
   provide: at entry, a 2-byte stack delta, MPR1=`$F8` and a stacked word equal
-  to caller+2 (the JSR push shape); after the step, SP restored to its entry
-  value and PC inside `[R, R+3]` with `ret_delta = PC - R = 1`. This is
+  to caller+2 (the JSR push shape); after the step, SP restored to the
+  caller's pre-call value and PC inside `[R, R+3]` with `ret_delta = PC - R = 1`. This is
   *consistent with* a JSR/RTS pair and rules out a mismatched or stale address
   within the bounded window, but a different control transfer that happened to
   adjust SP and land at R+1 would correlate identically.
