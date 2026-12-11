@@ -80,3 +80,8 @@ they do not assert System Card ABI behavior or compatibility.
 - `PASS`/`FAIL` in the ledger are rejected until manifest binding exists.
 - A `BLOCKED_*` result is never PASS and never sets an ABI/JSR/release flag.
 - Unknown runner statuses raise instead of defaulting to PASS.
+- A non-string runner status is rejected with `CaseResultError`, not a bare
+  `TypeError`.
+- An explicit runner `result_state` that contradicts the legacy status/code
+  classification is rejected (for example `FAIL` or `BLOCKED` cannot be
+  relabeled `PASS`).

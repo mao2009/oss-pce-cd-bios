@@ -108,6 +108,12 @@ class RunnerResultClassificationTests(unittest.TestCase):
                 with self.assertRaises(CaseResultError):
                     classify_runner_result(bad)
 
+    def test_unhashable_runner_status_rejected_as_case_result_error(self):
+        for bad in ([], {}, ["PASS"]):
+            with self.subTest(bad=bad):
+                with self.assertRaises(CaseResultError):
+                    classify_runner_result(bad)
+
     def test_blocked_state_is_not_pass(self):
         for state in (BLOCKED_ABI, BLOCKED_IMPLEMENTATION, BLOCKED_ENVIRONMENT):
             self.assertFalse(is_pass(state), state)

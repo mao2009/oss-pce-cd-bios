@@ -110,6 +110,8 @@ def classify_runner_result(status, code=None) -> str:
     from the pinned core/toolchain/input harness is an environment block; an
     explicit blocked code keeps its ABI/implementation/environment distinction.
     """
+    if not isinstance(status, str):
+        raise CaseResultError(f"invalid verdict: unknown runner status {status!r} (fail-closed)")
     if status in _RUNNER_DIRECT_STATES:
         return status
     if status == "BLOCKED":

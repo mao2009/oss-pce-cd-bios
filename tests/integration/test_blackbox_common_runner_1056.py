@@ -23,7 +23,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(ROOT / "tools"), str(HERE)]
 
 from api_halt_classify import API_UNIMPLEMENTED_HALT, classify as classify_halt  # noqa: E402
-from blackbox_case_result import classify_runner_result, parse_state  # noqa: E402
+from blackbox_case_result import CaseResultError, classify_runner_result, parse_state  # noqa: E402
 from build_dev_ipl_loader_bios import build_ipl_loader_bios  # noqa: E402
 from environment import DEPENDENCIES, core_path, executable  # noqa: E402
 from geargrafx_api import compile_probe  # noqa: E402
@@ -372,8 +372,17 @@ def run_records(probe, bios, cue, labels, folder, budget, timeout):
 
 def _case_result(name, status, code=None, detail="", result_state=None, **extra):
     # Issue #1059: result_state is per-case execution evidence, separate from the
-    # legacy status and from BB_* verification states. Unknown is never PASS.
-    state = parse_state(result_state) if result_state is not None else classify_runner_result(status, code)
+    # legacy status and from BB_* verification states. Unknown is never PASS, and an
+    # explicit state may not contradict the legacy status/code classification.
+    expected_state = classify_runner_result(status, code)
+    if result_state is None:
+        state = expected_state
+    else:
+        state = parse_state(result_state)
+        if state != expected_state:
+            raise CaseResultError(
+                f"invalid verdict: result_state {state} contradicts runner status "
+                f"{status!r} ({expected_state})")
     r = {"case": name, "status": status, "result_state": state, "detail": detail}
     if code is not None:
         r["code"] = code

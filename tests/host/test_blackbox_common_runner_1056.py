@@ -488,6 +488,18 @@ class TestCaseResultStates(unittest.TestCase):
         with self.assertRaises(ValueError):
             m._case_result("case-x", "MYSTERY")
 
+    def test_explicit_result_state_must_match_status_classification(self):
+        m = load_runner()
+        for status, result_state in (("FAIL", "PASS"), ("BLOCKED", "PASS"),
+                                     ("PASS", "FAIL")):
+            with self.subTest(status=status, result_state=result_state):
+                with self.assertRaises(ValueError) as ctx:
+                    m._case_result("case-x", status, result_state=result_state)
+                self.assertIsInstance(ctx.exception, m.CaseResultError)
+        # A consistent explicit state is still accepted.
+        r = m._case_result("case-x", "BLOCKED", "BLOCKED_ABI", result_state="BLOCKED_ABI")
+        self.assertEqual(r["result_state"], "BLOCKED_ABI")
+
 
 class TestMainExitCodes(unittest.TestCase):
     def _run_main(self, m, results):
