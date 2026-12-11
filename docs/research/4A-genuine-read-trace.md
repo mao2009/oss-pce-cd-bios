@@ -5,6 +5,8 @@ promote any API. It is not a compatibility claim and does not change any gate.
 
 - Date (UTC): 2026-12-11
 - Base: `origin/main` `218320f4b7c09442996b567a60df027de01c9736`
+  (branch fork point; the managed worktree's main tip `fbc089d7` is not an
+  ancestor of this branch)
 - Pinned core: Geargrafx `b49ae82a012eade566d72e9d61c9d95a5caa4da3`
   (`tools/dependencies.json` pin; debugger build linked locally)
 - Inputs: a genuine System Card image and local commercial disc classes
@@ -54,11 +56,42 @@ the read (its stored opcode address), not the data address. So a record says
 The data address is UNKNOWN with this method. Only the last read of an
 instruction is visible (the core keeps one hit address per instruction), and
 reads from the BIOS ROM cannot be separated from instruction fetch, so ROM is
-not traced.
+not traced. The core also exposes neither the matched breakpoint type nor the
+matched range, so a hit identifies no particular region when several are armed
+at once.
+
+### Validity conditions of the read trace
+
+A read trace is evidence only when its observation machinery is proven to work.
+The probe therefore (all OBSERVED in the probe's own output):
+
+- checks every `AddBreakpoint` and `RemoveBreakpointRange` return; a refused
+  arming or failed disarm makes the trace INVALID (it never reports "no reads"
+  from a hook that failed to arm);
+- emits the armed range set (for example `wram:0000-1fff`) and a
+  `read_valid`/`read_trace_valid` flag for the READ trace. This flag is
+  independent of `detector_valid_over_full_range`, which states the APICALL
+  single-step validity;
+- runs a natural-path positive control: the requested hooks are armed for a
+  bounded window at cycle start (ceiling 8,000,000 steps, closed at the first
+  hit), and the trace is invalid unless at least one read hit occurs. The boot
+  and return stack accesses exercise the work-RAM read hook; CD-ROM RAM and
+  backup RAM hooks are only proven armed unless a natural read of those regions
+  occurs;
+- bounds per-call entries (capacity 4096) and marks the trace invalid on any
+  overflow, counting every dropped hit;
+- marks the trace invalid if a hit cannot be attributed to the executed
+  instruction, or if a trace window never closes. An unclosed window is emitted
+  as `ret_kind="unterminated"` with its reads instead of being dropped;
+- arms at the validated JSR entry (before the first `$4A` instruction) and
+  disarms after the return instruction has been recorded; a nested push never
+  clears an outer window's reads.
 
 Driver: `tests/integration/geargrafx_4a_read_trace.py` reuses
 `resolve_commercial_cue`, `snapshot_media`, `run_probe` and
-`verify_media_unchanged` from `geargrafx_api_entry.py` unchanged.
+`verify_media_unchanged` from `geargrafx_api_entry.py` unchanged, and prints a
+per-call summary that joins each RETURN to its APICALL by `seq` (caller PC,
+entry MPR, return PC, read count, validity).
 
 Commands (private media root shown as `<media-root>`; output paths local-only):
 
@@ -74,50 +107,74 @@ python3 tests/integration/geargrafx_4a_read_trace.py \
 
 ## 2. Conditions actually run
 
-| # | Condition | Steps/cycle | $4A calls (cold+warm) | Distinct from |
-|---|---|---|---|---|
-| R1 | Media A, all traced regions | 80,000,000 | 8 | baseline |
-| R2 | Media A, all traced regions | 8,000,000 | 4 | shorter budget (subset of R1's call sites) |
-| R3 | Media A, stack page only | 8,000,000 | 4 | traced range narrowed to `$0100-$01FF` |
-| R4 | Media B, all traced regions | 80,000,000 | 2 | different media class |
+All runs: cold + warm in one probe process, `max_apicalls=64`, watch slot `74`,
+`OSS_PCE_PROBE_RUN_PULSE=periodic`.
 
-All runs: cold + warm in one probe process, `max_apicalls=64`,
-`watch_matched` equals the call count, `watch_unmatched=0`,
-`watch_resync=0`, `watch_dropped=0`, `detector_valid_over_full_range=true`,
-`table_complete=true`. Every call produced a correlated continuation
-candidate with `ret_delta=1`.
+| # | Media class | Traced regions | Steps/cycle | $4A calls (cold+warm) | Distinct caller PCs | `read_trace_valid` |
+|---|---|---|---|---|---|---|
+| R1 | A | all | 80,000,000 | 8 | `$301D $4012 $5439 $56DD` | true (both cycles) |
+| R2 | A | all | 8,000,000 | 4 | `$301D $4012` | true (both cycles) |
+| R3 | A | stack page only | 8,000,000 | 4 | `$301D $4012` | true (both cycles) |
+| R4 | B | all | 80,000,000 | 2 | `$4879` | true (both cycles) |
 
-## 3. Observed read trace
+Per cycle in every run: `watch_matched` equals the call count,
+`watch_unmatched=0`, `watch_resync=0`, `watch_dropped=0`,
+`detector_valid_over_full_range=true`, `table_complete=true`,
+`read_trace_valid=true`, `read_positive_control=true`,
+`read_arm_failed=false`, `read_disarm_failed=false`, `read_overflow=false`,
+`read_attr_failed=false`, `read_calls_unterminated=0`, and every RETURN record
+has `read_valid=true` and `ret_kind=correlated` with `ret_delta=1`.
+
+The 18 calls below are a re-observation with the validity-carrying probe. The
+earlier unvalidated run is superseded and is **not** used as evidence.
+
+## 3. Per-run call table
+
+Each row occurred in both the cold and the warm cycle (2 calls), so the 9 rows
+are 18 calls. `entry MPR` is the APICALL `mpr` snapshot; `reads` is the number of
+traced read hits in the RETURN record; `read opcode` is the core's reported
+opcode address of the reading instruction.
+
+| Run | Caller PC | Entry MPR | Return PC | Reads | Read opcode | `read_valid` |
+|---|---|---|---|---|---|---|
+| R1 | `$301D` | `FF F8 80 81 82 83 84 00` | `$3020` | 1 | `$FEBE` | true |
+| R1 | `$4012` | `FF F8 80 81 82 83 84 00` | `$4015` | 1 | `$FEBE` | true |
+| R1 | `$5439` | `FF F8 82 6D 6E 6F 82 00` | `$543C` | 1 | `$FEBE` | true |
+| R1 | `$56DD` | `FF F8 82 6D 6E 6F 82 00` | `$56E0` | 1 | `$FEBE` | true |
+| R2 | `$301D` | `FF F8 80 81 82 83 84 00` | `$3020` | 1 | `$FEBE` | true |
+| R2 | `$4012` | `FF F8 80 81 82 83 84 00` | `$4015` | 1 | `$FEBE` | true |
+| R3 | `$301D` | `FF F8 80 81 82 83 84 00` | `$3020` | 1 | `$FEBE` | true |
+| R3 | `$4012` | `FF F8 80 81 82 83 84 00` | `$4015` | 1 | `$FEBE` | true |
+| R4 | `$4879` | `FF F8 80 81 82 83 84 00` | `$487C` | 1 | `$FEBE` | true |
+
+## 4. Observed read trace and the call-site claim
 
 **OBSERVED** in all 18 calls (R1-R4, cold and warm, both MPR maps, both media):
+exactly one traced read per call, at read opcode `$FEBE`, with the entry MPR map
+at the hit. R3 narrows the traced range to the work-RAM stack page and still
+records that one hit.
 
-| Field | Observation |
-|---|---|
-| Work-RAM reads outside the stack page | none |
-| CD-ROM RAM reads | none |
-| Backup-RAM reads | none |
-| Traced reads per call | exactly 1 |
-| Instruction attributed to that read | `$FEBE`, identical in every call |
-| Region of that read | the work-RAM stack page (R3: it still hits with the range narrowed to `$0100-$01FF`) |
-| MPR at the hit | entry map of the call (`FF F8 80 81 82 83 84 00` early; `FF F8 82 6D 6E 6F 82 00` later), i.e. MPR1=`$F8` |
+Call-site statement (**corrected**): the union of caller PCs across the four
+runs is **five** (`$301D`, `$4012`, `$5439`, `$56DD`, `$4879`), not four; R1
+alone has four, R2/R3 have two, R4 has one. The earlier "four call sites" came
+from R1 only. These calls are **not independent samples**: the same caller PCs
+recur across cold and warm, every call enters the same BIOS entry, and every
+call produces the same single read and the same return values. "Spanning"
+describes the conditions (media, MPR maps, cycles), not statistical
+independence.
 
-Return values in these calls remain A=`$68`, X=`$83`, P=`$00` (Y=`$FF` media A,
-`$00` media B), matching the prior differential record. The two different MPR
-maps (R1) and the two media (R4) produce the same single traced read.
-
-## 4. Interpretation
-
-- **OBSERVED**: during the entire `$4A` call the routine reads no work RAM
-  outside its own stack page, no CD-ROM RAM and no backup RAM. If it consulted
-  a work-RAM variable, a zero-page cell, a CD-RAM descriptor or backup-RAM
-  state, that read would have produced an additional hit at a different
-  instruction address. It did not, in 18 calls spanning two media, two MPR
-  maps, four call sites, cold and warm.
+- **OBSERVED**: during the entire `$4A` call the routine records no work-RAM
+  read outside its own stack page, no CD-ROM RAM read and no backup-RAM read.
+  The work-RAM read hook is positively exercised (the stack read below), so for
+  work RAM "no hit" is evidence of no read outside the stack page. The CD-ROM
+  RAM and backup RAM hooks are proven armed but were never positively
+  exercised in this boot path, so for those regions "no hit" is UNKNOWN as
+  proof of absence, not OBSERVED-none.
 - **INFERRED**: the single read at `$FEBE` is the return instruction popping
-  the stacked return address. It is the last instruction before the
-  correlated continuation candidate, SP is restored there, and the read is in
-  the stack page. This is an inference, not an instruction-identity proof: no
-  opcode is read or decoded.
+  the stacked return address. It is the last instruction before the correlated
+  continuation candidate, SP is restored there, and the read is in the stack
+  page (R3). This is an inference, not an instruction-identity proof: no opcode
+  is read or decoded.
 - **INFERRED (contract-relevant)**: the constant return A=`$68`, X=`$83` is
   consistent with a value that does not depend on caller-visible work-RAM,
   CD-RAM or backup-RAM state. It does **not** prove independence: reads from
@@ -131,14 +188,16 @@ maps (R1) and the two media (R4) produce the same single traced read.
 
 | Field | Status | Evidence |
 |---|---|---|
+| Work-RAM read hook fires | OBSERVED | positive control fired in every cycle; `$FEBE` hit |
 | Work-RAM state read by `$4A` | OBSERVED none outside the stack page | R1-R4, 18 calls, two MPR maps |
-| CD-ROM RAM read by `$4A` | OBSERVED none | R1, R2, R4 |
-| Backup-RAM read by `$4A` | OBSERVED none | R1, R2, R4 |
+| CD-ROM RAM read by `$4A` | UNKNOWN (no hit; hook never positively exercised) | R1, R2, R4 |
+| Backup-RAM read by `$4A` | UNKNOWN (no hit; hook never positively exercised) | R1, R2, R4 |
 | Stack page read | OBSERVED | exactly one per call, at `$FEBE` |
 | Identity of the `$FEBE` instruction | INFERRED (return/stack pop) | stack-page range, last instruction before the candidate, SP restored |
 | BIOS-ROM data reads | UNKNOWN | not separable from instruction fetch |
 | I/O port reads | UNKNOWN | not traced |
 | Data address of reads | UNKNOWN | core reports the opcode address |
+| Matched region of a hit | UNKNOWN when several regions are armed | core exposes no matched type; R3 narrows to the stack |
 | Return A/X | OBSERVED constant; dependency UNKNOWN | A=`$68`, X=`$83` in all calls |
 | Success/failure conditions | UNKNOWN | every observed call returned |
 
@@ -152,6 +211,10 @@ maps (R1) and the two media (R4) produce the same single traced read.
   structural address, not a decoded instruction.
 - A read of an untraced region (ROM, I/O) is invisible; "none observed" is
   scoped to work RAM (outside the stack page), CD-ROM RAM and backup RAM.
+- The positive control proves that the read-hook path fired, not that every
+  armed region was exercised. Region-specific CD-ROM RAM and backup RAM runs
+  are reported INVALID by the probe because their positive control never fires
+  in this boot path; they are not used as evidence.
 - Geargrafx observations are not proof of physical hardware behavior.
 - Runs stop on the instruction budget (`reason=budget`,
   `halt_confirmed=false`), not at `$4A`.
