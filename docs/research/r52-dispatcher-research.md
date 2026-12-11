@@ -6,8 +6,9 @@ this lane. ABI stays UNVERIFIED, `release_eligible: false`.
 
 - Base: `b672a989` (branch `r52/dispatcher-research`)
 - Scope: compare dispatcher organizations for the multibank far-call path,
-  preserving the existing caller-SP contracts (a design MUST NOT raise an
-  existing caller-SP minimum).
+  aiming to preserve the existing caller-SP contracts (a design MUST NOT raise
+  an existing caller-SP minimum). Whether that is achievable is evaluated
+  below as a static argument only; no runtime preservation is established.
 - Toolchain: pinned cc65 `71746c829` from the local tools directory, used by
   the committed fixture in `tests/fixtures/r52_dispatcher/`.
 
@@ -205,14 +206,16 @@ Details:
   candidate. Any F'-based work must start with a fresh stack-contract proof.
   Tracked in #1020.
 - **Existing banked vs direct-call APIs.** The already-banked APIs `$3F`,
-  `$45` and `$46` keep their documented contracts under any of these designs:
-  each already enters through a bank0 dispatcher and its caller minimum
-  already includes the dispatcher's 6-byte net. The direct-call APIs `$41`,
-  `$42`, `$43`, `$44` and `$4F` remain **BLOCKED_CONTRACT** for dispatcher
-  migration: they are called directly today, so inserting any dispatcher
-  adds at least 6 bytes (plus the caller `JSR` return address) below the body
-  and would raise their existing caller-SP minimum. A dispatcher design does
-  not by itself unblock them.
+  `$45` and `$46` are the only APIs for which any design is even conditionally
+  applicable: each already enters through a bank0 dispatcher and its caller
+  minimum already includes the dispatcher's 6-byte net. This is a **static
+  equivalence argument [R] only; runtime preservation of their contracts is
+  unverified** and no design has been validated on the real core. The
+  direct-call APIs `$41`, `$42`, `$43`, `$44` and `$4F` remain
+  **BLOCKED_CONTRACT** for dispatcher migration: they are called directly
+  today, so inserting any dispatcher adds at least 6 bytes (plus the caller
+  `JSR` return address) below the body and would raise their existing caller-SP
+  minimum. A dispatcher design does not by itself unblock them.
 - **Carry.** A's 23-byte merge is replaced in B/F by branching on the body
   carry before `PLP`, then `SEC`/`CLC` after `PLP`. `PLX`/`PLA`/`INX`/`DEX`/
   `TXS`/`LDA` do not modify C, so the body carry survives the restore tail.
