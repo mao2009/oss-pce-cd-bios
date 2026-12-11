@@ -988,67 +988,143 @@ _DISPATCHER_ALLOWED = frozenset({
 })
 _DISPATCHER_ALLOWED_34 = _DISPATCHER_ALLOWED | {'bcc', 'bra', 'ora', 'and', 'sta'}
 # Stack-page operands (#1081, #1173). `$2100,X` is in-page for every 8-bit X
-# ($2100 + $FF = $21FF). A nonzero base is in-page only while X is the exact
-# stack offset: right after TSX, X = S, and S = dispatcher-entry S minus the
-# bytes pushed so far (D), so with entry S <= $FF, X <= $FF - D. At the first
-# post-switch reads (four pre-body pushes) D = 4: X <= $FB and
-# $2103,X <= $2103 + $FB = $21FE. The lower bound that keeps S from wrapping
-# (entry S >= D, i.e. >= 4 there) is a caller stack contract, not derivable
-# from the instruction stream: every per-API STACK_BOUNDS row is >= $08 and
-# the host test pins that dependency. The MPR6 switch does not affect this:
-# $2100-$21FF lives in MPR1, never in the switched $C000-$DFFF window, so
-# every stack-page operand read in far_call.inc is post-switch.
+# ($2100 + $FF = $21FF). A nonzero base is in-page only while X has a proven
+# offset from S. After TSX, X = S; a later push/pop changes S but not X, so
+# the model tracks X = S + k (k = pushes - pops since TSX) and treats the
+# relation as 8-bit arithmetic: negative k (DEX without matching INX) can
+# wrap X to a high value, so it is not a small bound. With entry S <= $FF and
+# the no-wrap premise entry S >= depth - s_off, X is bounded as below. The
+# deepest nonzero-base read is `$2102,X` at depth 5 (X = S + 1, exact
+# premise 4) and the deepest TSX is at depth 8, so the conservative premise
+# is entry S >= 8; every per-API STACK_BOUNDS row is >= $08 and the host
+# test pins both deepest depths. The MPR6 switch does not affect this: $2100-$21FF lives in MPR1, never in the
+# switched $C000-$DFFF window, so every stack-page operand read in
+# far_call.inc is post-switch.
 _DISPATCHER_LDA_STACK_RE = re.compile(r'^\$21([0-9a-f]{2}),x$')
 _DISPATCHER_PUSHES = frozenset({'php', 'pha', 'phx', 'phy'})
 _DISPATCHER_POPS = frozenset({'plp', 'pla', 'plx', 'ply'})
+_DISPATCHER_BRANCHES = frozenset({'bcc', 'bra'})
 
 
-def _dispatcher_max_index_x(depth: int, s_off: int, x_off) -> int:
-    """Upper bound on X for `lda $21xx,x` at this point (fail-closed).
+def _dispatcher_max_index_x(depth: int, s_off: int, x_off, s_known: bool,
+                            entry_min) -> int:
+    """Upper bound on 8-bit X for `lda $21xx,x` at this point (fail-closed).
 
-    Models S = entry_S - depth + s_off with entry_S <= $FF, and X = S + x_off.
-    Returns $FF (only base $2100 is safe) when X is unrelated to S.
+    Models S = entry_S - depth + s_off with entry_S in [entry_min, $FF]
+    (`entry_min` is the host-pinned no-wrap premise), and X = (S + x_off)
+    mod 256. Returns $FF (only base $2100 is safe) when X is unrelated to S
+    or a wrap cannot be excluded.
     """
-    if x_off is None:
+    if not s_known or x_off is None or entry_min is None:
         return 0xFF
-    return max(0, 0xFF - depth + s_off + x_off)
+    # X = (entry_S + c) mod 256 with c = -depth + s_off + x_off, and
+    # entry_S in [entry_min, $FF]. A negative c wraps only when entry_S can
+    # be smaller than -c; otherwise the largest X is $FF + c.
+    c = -depth + s_off + x_off
+    if c < 0 and entry_min + c >= 0:
+        return 0xFF + c
+    return 0xFF
 
 
-def _advance_dispatcher_stack(depth: int, s_off: int, x_off, mnemonic: str):
-    """Advance the S/X provenance model past one dispatcher instruction."""
+def _advance_dispatcher_stack(depth: int, s_off: int, x_off, s_known: bool,
+                              entry_min, mnemonic: str):
+    """Advance the S/X provenance model past one dispatcher instruction.
+
+    `s_known` is False once S no longer has a proven relation to entry S
+    (TXS from unknown X, or a branch merge); `entry_min` is the host-pinned
+    lower bound on entry S, raised at every TSX (the stack contract covers
+    every TSX, and the host test pins the deepest one).
+    """
     if mnemonic == 'tsx':
-        x_off = 0
-    elif mnemonic in ('tax', 'plx'):
+        if not s_known:
+            x_off = None
+        else:
+            entry_min = depth if entry_min is None else max(entry_min, depth)
+            if depth - s_off > entry_min:
+                x_off = None  # no-wrap premise no longer proven
+            else:
+                x_off = 0
+    elif mnemonic in ('tax', 'txa', 'plx'):
         x_off = None
     elif mnemonic == 'inx' and x_off is not None:
         x_off += 1
     elif mnemonic == 'dex' and x_off is not None:
         x_off -= 1
     elif mnemonic == 'txs':
-        if x_off is None:
-            # S := X with unknown X: rebase the model on the current S.
+        if x_off is None or not s_known:
+            # S := X with unknown X: no relation to entry S survives.
+            s_known = False
             depth, s_off, x_off = 0, 0, None
         else:
             s_off += x_off
             x_off = 0
+    elif mnemonic == 'jsr':
+        # Return address push; the body may clobber X per its own contract.
+        depth += 2
+        x_off = None
     if mnemonic in _DISPATCHER_PUSHES:
         depth += 1
+        if x_off is not None:
+            x_off += 1
     elif mnemonic in _DISPATCHER_POPS:
         depth -= 1
-    return depth, s_off, x_off
+        if x_off is not None:
+            x_off -= 1
+    return depth, s_off, x_off, s_known, entry_min
+
+
+def _merge_dispatcher_state(current, incoming):
+    """Merge two control-flow states; differing provenance becomes unknown."""
+    if incoming is None:
+        return current
+    if current is None:
+        return incoming
+    if current == incoming:
+        return current
+    return (0, 0, None, False, incoming[4])
+
+
+def _branch_target(address: int, raw, operand: str):
+    """Branch target from the relative operand byte, else `$XXXX` text."""
+    if isinstance(raw, (bytes, bytearray)) and len(raw) >= 2:
+        offset = raw[1] - 0x100 if raw[1] >= 0x80 else raw[1]
+        return address + 2 + offset
+    op = operand.strip()
+    if op.startswith('$'):
+        try:
+            return int(op[1:], 16)
+        except ValueError:
+            return None
+    return None
 
 
 def _verify_dispatcher_allowlist(slot: int, insns, switch_addr: int,
                                  restore_addr: int) -> None:
     """#1081: positive mnemonic/operand allowlist for dispatcher instructions."""
     allowed = _DISPATCHER_ALLOWED_34 if slot == 0x34 else _DISPATCHER_ALLOWED
-    # Net pushes since entry (S = entry_S - depth + s_off) and X = S + x_off.
+    # Net pushes since entry (S = entry_S - depth + s_off), X = S + x_off.
     depth, s_off, x_off = 0, 0, None
+    s_known, entry_min = True, None
+    starts = {insn[0] for insn in insns}
+    pending = {}  # forward branch target -> state on the taken path
     for index, (address, _size, _raw, mnemonic, operand) in enumerate(insns):
         op = operand.strip().lower()
-        max_x = _dispatcher_max_index_x(depth, s_off, x_off)
-        depth, s_off, x_off = _advance_dispatcher_stack(
-            depth, s_off, x_off, mnemonic)
+        state = (depth, s_off, x_off, s_known, entry_min)
+        if address in pending:
+            state = _merge_dispatcher_state(state, pending.pop(address))
+            depth, s_off, x_off, s_known, entry_min = state
+        max_x = _dispatcher_max_index_x(
+            depth, s_off, x_off, s_known, entry_min)
+        if mnemonic in _DISPATCHER_BRANCHES:
+            target = _branch_target(address, _raw, operand)
+            if target is not None and target > address and target in starts:
+                pending[target] = _merge_dispatcher_state(
+                    pending.get(target), state)
+            else:
+                # Backward/unknown target: no loop or jump proof.
+                depth, s_off, x_off, s_known = 0, 0, None, False
+        depth, s_off, x_off, s_known, entry_min = _advance_dispatcher_stack(
+            depth, s_off, x_off, s_known, entry_min, mnemonic)
         if mnemonic not in allowed:
             raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X}: '
                              f'{mnemonic.upper()} not in dispatcher instruction '

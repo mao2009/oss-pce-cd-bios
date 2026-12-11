@@ -82,16 +82,24 @@ to normal DEV, and nothing here claims ABI VERIFIED (stays UNVERIFIED, 0/81).
   stack-page operand read in `far_call.inc` happens after the switch
   (`$2103,X`/`$2102,X` to ferry the body inputs, `$2100,X` afterwards).
   `$2100,X` is in-page for every 8-bit `X` (`$2100 + $FF = $21FF`). A
-  nonzero base is in-page only while `X` is the exact stack offset:
-  right after `TSX`, `X = S = dispatcher-entry S - D` (`D` = bytes pushed
-  so far), so with entry `S <= $FF`, `X <= $FF - D`; at the four pre-body
-  pushes `D = 4` and `$2103,X <= $2103 + $FB = $21FE`. The verifier
-  encodes that bound (it tracks `X = S + k` / `S = entry S - D`), while
-  the no-wrap lower bound (entry `S >= 4`; every per-slot bound is
-  >= `$08`) stays a caller stack contract pinned by
-  `tests/host/test_wave4_laneB_dispatcher.py`. An IRQ/NMI inside the
-  window can push below the TSX but cannot change the already-computed
-  `X`; reentrancy itself remains UNVERIFIED (#1024).
+  nonzero base is in-page only while `X` has a proven offset from `S`.
+  After `TSX`, `X = S`; a later push/pop changes `S` but not `X`, so the
+  verifier tracks `X = S + k` (`k` = pushes minus pops since `TSX`) with
+  HuC6280 8-bit wrap: a negative `k` (DEX without matching INX) can wrap
+  `X` to a high value and is treated as unknown, not as a small bound.
+  With entry `S <= $FF` and the no-wrap premise, the deepest nonzero-base
+  read is `$2102,X` at `D = 5` (`k = 1`), where `X <= $FB` and
+  `$2102,X <= $21FD`; the earlier `$2103,X` read at `D = 4` has the same
+  `X` bound (`<= $21FE`). The no-wrap premise is entry `S >= 8`, set by
+  the deepest `TSX` (`D = 8`; the deepest nonzero-base read alone needs
+  only `5`, and `4` is exact because `X = S + 1` there). Every per-slot
+  bound is >= `$08` and
+  `tests/host/test_wave4_laneB_dispatcher.py` pins both deepest depths.
+  `TXS` from unknown `X` clears the `S` provenance, and a branch merge or
+  `JSR` (the body may clobber `X`) drops the `X` relation rather than
+  assuming the linear path. An IRQ/NMI inside the window can push below the
+  TSX but cannot change the already-computed `X`; reentrancy itself remains
+  UNVERIFIED (#1024).
 - Register preservation: `Y` passes through untouched (dispatcher never
   writes `Y`; the body preserves it), `P`/`A`/`X`/target-MPR travel on
   the stack, and leftover save slots are dropped without popping into
