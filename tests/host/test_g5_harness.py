@@ -618,6 +618,16 @@ class SanitizeTests(unittest.TestCase):
         clean = M.sanitize_for_public(ev)
         self.assertEqual(clean["comparison_abc"]["A"]["apis"], 1)
 
+    def test_comparison_abc_does_not_hide_nested_private_values(self):
+        # #1181-F4: comparison_abc is a safe exact *key*, not a subtree
+        # exemption. A private nested value or key must still be refused.
+        with self.assertRaises(ValueError):
+            M.sanitize_for_public({"schema": M.SCHEMA, "comparison_abc": {
+                "A": {"detail": "see ./rom/private-game.cue"}}})
+        with self.assertRaises(ValueError):
+            M.sanitize_for_public({"schema": M.SCHEMA, "comparison_abc": {
+                "A": {"media_hash": "f" * 64}}})
+
 
 class SafetyTests(unittest.TestCase):
     def test_safety_block(self):
@@ -1154,6 +1164,8 @@ class FinishPublicEvidenceWriteTests(unittest.TestCase):
                                           "reason": "BLOCKED: ./rom/ unreadable"}), out, True)
             self.assertEqual(rc, 3)
             self.assertEqual(out.read_text(encoding="utf-8"), '{"previous": "record"}\n')
+            # Atomic write discipline: no temp file is left behind.
+            self.assertEqual([p.name for p in Path(td).iterdir()], [out.name])
 
     def test_default_no_flag_marker_still_writes(self):
         import g5_harness as H
@@ -1162,4 +1174,47 @@ class FinishPublicEvidenceWriteTests(unittest.TestCase):
             rc = H.finish(self._evidence({"status": "NOT_RUN",
                                           "reason": "no --commercial flag"}), out, True)
             self.assertEqual(rc, 0)
+            self.assertTrue(out.is_file())
+            self.assertEqual([p.name for p in Path(td).iterdir()], [out.name])
+
+    def test_default_marker_with_forbidden_sibling_is_rejected(self):
+        # The no-flag marker is not a sanitizer exemption: extending it with
+        # a private sibling field must be refused like any other record.
+        import g5_harness as H
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "g5-evidence.json"
+            rc = H.finish(self._evidence(
+                {"status": "NOT_RUN", "reason": "no --commercial flag",
+                 "detail": "/mnt/private/game.bin"}), out, True)
+            self.assertEqual(rc, 3)
+            self.assertFalse(out.exists())
+
+    def test_default_marker_with_nested_forbidden_field_is_rejected(self):
+        import g5_harness as H
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "g5-evidence.json"
+            rc = H.finish(self._evidence(
+                {"status": "NOT_RUN", "reason": "no --commercial flag",
+                 "results": {"A": {"media_hash": "f" * 64}}}), out, True)
+            self.assertEqual(rc, 3)
+            self.assertFalse(out.exists())
+
+    def test_no_media_selection_uses_fixed_public_safe_reason(self):
+        # #1181-F2: a normal no-media NOT_RUN must stay publishable instead
+        # of refusing the whole evidence file because of the legacy ./rom/
+        # marker in the selection error message.
+        import g5_harness as H
+        import commercial_media
+        exc = commercial_media.CommercialMediaError(
+            "NOT_RUN: no commercial CUE found in ./rom/")
+        record = H.selection_failure_record(exc)
+        self.assertEqual(record, {"status": "NOT_RUN",
+                                  "reason": H.NO_MEDIA_REASON})
+        self.assertNotIn("./rom/", record["reason"])
+        M.sanitize_for_public({"schema": M.SCHEMA, "commercial": record})
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "g5-evidence.json"
+            self.assertEqual(H.finish(
+                {"schema": M.SCHEMA, "head": self.HEAD, "commercial": record},
+                out, True), 0)
             self.assertTrue(out.is_file())

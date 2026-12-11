@@ -138,23 +138,30 @@ fingerprints.
   `results[i]`); unknown-but-innocent keys still pass value checks, so
   fail-closed is on values, not on novelty. The input is never mutated; a
   sanitized copy is returned.
-- Refusal consequence: `finish()` (`tools/g5_harness.py:818`) sanitizes
-  every **attempted** commercial record (`tools/g5_harness.py:826`), not only
-  records whose status is already non-`NOT_RUN`. The default no-flag marker
-  (`status=NOT_RUN`, `reason="no --commercial flag"`) is the only record that
-  skips the check; a `NOT_RUN` produced by a real attempt still carries a
-  reason and is checked. On refusal it prints `BLOCKED: public evidence
-  refused` and returns 3; no in-repo public file is created or updated on
-  that path (an existing file is left byte-identical). The commercial
-  structural block reaches the outside-repo path only (`commercial_output`);
-  the in-repo `evidence["commercial"]` join still goes through
-  `sanitize_for_public` first.
+- Refusal consequence: `finish()` sanitizes **every** record unconditionally
+  before writing public evidence; there is no status- or content-based
+  exemption. The default no-flag marker (`status=NOT_RUN`,
+  `reason="no --commercial flag"`) is clean and therefore passes, but
+  extending it with any forbidden sibling field is refused like any other
+  record. A `NOT_RUN` produced by a real attempt is checked too. On refusal it
+  prints `BLOCKED: public evidence refused` and returns 3; no in-repo public
+  file is created or updated on that path (an existing file is left
+  byte-identical). Writes go to a same-directory temp file followed by
+  `os.replace` only after successful validation, so a refusal or failed write
+  never truncates the previous file. The commercial structural block reaches
+  the outside-repo path only (`commercial_output`); the in-repo
+  `evidence["commercial"]` join still goes through `sanitize_for_public`
+  first.
 - Fixed gap (this change): `finish()` previously skipped sanitization whenever
-  the commercial status was `NOT_RUN`, so a no-media attempt wrote the legacy
-  reason `NOT_RUN: no commercial CUE found in ./rom/` into public evidence,
-  even though `./rom/` is a refused value marker (§3.2). The status check is
-  now an attempt check; the refusal is fail-closed and does not rewrite or
-  sanitize the reason into a publishable form (no bypass by retyping).
+  the commercial status was `NOT_RUN` and the reason matched the default
+  marker, so a record that kept that marker but added private sibling fields
+  bypassed the check. Sanitization is now unconditional.
+- Fixed gap (this change): a normal no-media selection failure used the
+  legacy reason `NOT_RUN: no commercial CUE found in ./rom/`, which the value
+  check refuses (§3.2) and which therefore discarded the whole public
+  evidence file. The no-media outcome now records the fixed public-safe reason
+  `no commercial media selected`; `BLOCKED` selection messages keep their
+  structural code and remain fail-closed.
 - Fixed gap (this change): the allow-schema listed `comparison_abc` as public,
   but `_is_private_key` refused it because the key contains the substring
   `iso`. A commercial run therefore always failed public sanitization at that
@@ -169,12 +176,16 @@ fingerprints.
   and free-text 64-hex in `detail`/`reason`/`note`/nested fields) and in
   `tests/host/test_api_entry_observer.py` (outside-repo write discipline).
   `tests/host/test_g5_harness.py::FinishPublicEvidenceWriteTests`
-  (`tests/host/test_g5_harness.py:1093`) proves the `finish()` boundary:
-  an allowed structural record is written; a forbidden payload (absolute
-  path plus 64-hex hash key) returns 3 without creating the file; the
-  `NOT_RUN`/`./rom/` reason returns 3 without creating the file; a refusal
-  leaves an existing file unchanged. #894 records the contract; it does not
-  re-run commercial media.
+  proves the `finish()` boundary: an allowed structural record is written
+  atomically; a forbidden payload (absolute path plus 64-hex hash key)
+  returns 3 without creating the file; the `NOT_RUN`/`./rom/` reason returns
+  3 without creating the file; extending the default marker with a forbidden
+  sibling or nested field returns 3; a refusal leaves an existing file
+  unchanged and no temp file behind; a no-media record with the fixed reason
+  is written. `SanitizeTests`
+  `test_comparison_abc_does_not_hide_nested_private_values` pins that the
+  safe `comparison_abc` key is not a subtree exemption. #894 records the
+  contract; it does not re-run commercial media.
 
 ## 5. No-bypass rule
 
