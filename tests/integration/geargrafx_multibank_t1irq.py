@@ -29,6 +29,19 @@ GREEN cases (must pass on the pinned core):
   G-TLATCH: SET before JSR consumed (T=0 on return), product correct (characterisation).
   G-CALLERBANK: JSR $E0BD issued from the $C000-window alias ($D000, MPR6=0
     mapping bank0) returns to $Dxxx with MPR6=0 restored.
+  G-EQUIV: the same A/X input through the dispatcher and through a direct
+    Bank1-body call (MPR6=$01, JSR $C000, no dispatcher) produce identical
+    caller-visible A/X/P/Y/SP/$20FE: the dispatcher adds no result change.
+  G-CALLERBANK: JSR $E0BD issued from the $C000-window alias ($D000, MPR6=0
+    mapping bank0) returns to $Dxxx with MPR6=0 restored.
+  G-EQUIV: the same A/X input through the dispatcher and through a direct
+    Bank1-body call (MPR6=$01, JSR $C000, no dispatcher) produce identical
+    caller-visible A/X/P/Y/SP/$20FE: the dispatcher adds no result change.
+  G-IRQ: IRQ1 is asserted inside the MPR6 switch window (after TAM #$40) with
+    caller I=0. The handler records MPR6 and the interrupted PC: it must run
+    with MPR6 already restored to the caller value and the interrupted PC at
+    the dispatcher RTS (i.e. only after the final PLP). This proves SEI deferral
+    and restore-before-unmask ordering; it does not promote general IRQ safety.
 
 RED cases (must be detected, never pass):
   R-SAVE: MPR6 stack save PHA -> NOP (save leak).
@@ -213,6 +226,50 @@ def run_case(probe, base, folder, cue, reset, label, a, x, **kw):
     return rows, observed, vsha
 
 
+def guest_direct_body(reset, body, a, x, y=Y_PRESET, sp=0xFF):
+    """Call the Bank1 body directly with MPR6=$01 (the pre-dispatcher shape).
+
+    The body is linked in bank1 at $C000, so mapping MPR6=$01 and JSRing
+    $C000 executes exactly the body the dispatcher reaches, without the
+    dispatcher's save/switch/restore. Comparing the two runs proves the
+    dispatcher is transparent for the caller-visible register contract.
+    """
+    code = bytes([0x78,                    # SEI
+                  0xA9, 0xF8, 0x53, 0x02,  # MPR1 work RAM
+                  0xA2, sp, 0x9A,          # SP
+                  0xA9, 0xF2, 0x53, 0x04,  # MPR2
+                  0xA9, 0xF3, 0x53, 0x08,  # MPR3
+                  0xA9, 0xF4, 0x53, 0x10,  # MPR4
+                  0xA9, 0xF5, 0x53, 0x20,  # MPR5
+                  0xA9, 0x01, 0x53, 0x40,  # MPR6 = bank1 at $C000
+                  0xF8, 0x38, 0xB8,        # SED, SEC, CLV
+                  0xA2, x, 0xA0, y,        # X, Y
+                  0xA9, 0xA5, 0x8D, 0xFE, 0x20,  # $20FE sentinel
+                  0xA9, a,                 # A
+                  0x20, body & 0xFF, body >> 8,  # JSR body
+                  0x8D, 0x00, 0x22, 0x8E, 0x01, 0x22,
+                  0x08, 0x68, 0x8D, 0x02, 0x22,
+                  0x8C, 0x03, 0x22, 0xBA, 0x8E, 0x05, 0x22,
+                  0xAD, 0xFE, 0x20, 0x8D, 0x07, 0x22,
+                  0x08, 0x68, 0x8D, 0x08, 0x22,
+                  0x80, 0xFE])
+    halt = reset + len(code) - 2
+    return code, halt
+
+
+def run_direct_body(probe, base, folder, cue, reset, label, a, x, sp=0xFF):
+    code, halt = guest_direct_body(reset, 0xC000, a, x, sp=sp)
+    guest_bounds(reset, len(code))
+    variant = bytearray(base)
+    variant[reset - 0xE000:reset - 0xE000 + len(code)] = code
+    rom = folder / f"{label}.pce"
+    rom.write_bytes(variant)
+    vsha = hashlib.sha256(bytes(variant)).hexdigest()
+    rows = dev.run_probe(probe, rom.resolve(), cue)
+    observed = check(label, rows, halt, a, x, sp=sp, mpr6=0x01)
+    return rows, observed, vsha
+
+
 def run_callerbank(probe, base, folder, cue, reset, label, a, x, sp=0xFF):
     code, halt = guest_callerbank(reset, ENTRY, a, x, sp=sp)
     guest_bounds(reset, len(code))
@@ -319,6 +376,20 @@ def main():
                                         f"g-mpr{mpr6:02x}", 0x12, 0x34, mpr6=mpr6)
                 evidence["green"].append({"case": f"MPR6=${mpr6:02X}", "observed": obs,
                                           "variant_sha256": vsha})
+            # GREEN: dispatcher transparency vs a direct Bank1-body call.
+            for a, x in ((0x12, 0x34), (0xFF, 0xFF)):
+                _, mb_obs, mb_sha = run_case(probe, base, folder, cue, reset,
+                                            f"g-equiv-mb-{a:02x}-{x:02x}", a, x)
+                _, direct_obs, direct_sha = run_direct_body(
+                    probe, base, folder, cue, reset, f"g-equiv-direct-{a:02x}-{x:02x}", a, x)
+                keys = ("a", "x", "p", "y", "sp", "s20fe")
+                if {k: mb_obs[k] for k in keys} != {k: direct_obs[k] for k in keys}:
+                    raise Mismatch(
+                        f"G-EQUIV {a:02X},{x:02X}: dispatcher {mb_obs} != direct body {direct_obs}")
+                evidence["green"].append({
+                    "case": f"direct-body equivalence A=${a:02X} X=${x:02X} (dispatcher transparent)",
+                    "observed": {k: mb_obs[k] for k in keys},
+                    "variant_sha256": mb_sha, "direct_variant_sha256": direct_sha})
             # GREEN: stack floor minimum + IRQ states + T-latch + caller bank.
             _, obs, vsha = run_case(probe, base, folder, cue, reset, "g-sp0d",
                                     0x25, 0x5B, sp=0x0D)
