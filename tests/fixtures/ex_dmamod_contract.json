@@ -1,0 +1,43 @@
+{
+  "api": "EX_DMAMOD",
+  "slot": 52,
+  "slot_hex": "0x34",
+  "entry": "0xE09C",
+  "status": "DEV_ONLY_PROJECT_SPEC_ONLY_REFERENCE_ABI_UNKNOWN",
+  "source": "src/bank2/slot_34_bank2.s",
+  "input_a": {
+    "legal": [0, 1],
+    "reserved_min": 2,
+    "max": 255
+  },
+  "ok": {
+    "carry": 0,
+    "mirror_addr": "0x2243",
+    "vdc_register": 15,
+    "dcr_low": "a",
+    "dcr_high_written": false,
+    "preserve": ["a", "x", "y", "p", "mpr"]
+  },
+  "reject": {
+    "carry": 1,
+    "vdc_writes": 0,
+    "mirror_writes": 0
+  },
+  "preconditions": {
+    "mpr1": "0xF8",
+    "min_caller_sp": 6
+  },
+  "bounds": {
+    "body_max_bytes": 40,
+    "max_transient_stack_bytes": 4
+  },
+  "vectors": [
+    {"a": 0, "ok": true, "mirror_after": 0, "dcr_low_after": 0, "carry": 0},
+    {"a": 1, "ok": true, "mirror_after": 1, "dcr_low_after": 1, "carry": 0},
+    {"a": 2, "ok": false, "mirror_after": null, "dcr_low_after": null, "carry": 1},
+    {"a": 3, "ok": false, "mirror_after": null, "dcr_low_after": null, "carry": 1},
+    {"a": 127, "ok": false, "mirror_after": null, "dcr_low_after": null, "carry": 1},
+    {"a": 128, "ok": false, "mirror_after": null, "dcr_low_after": null, "carry": 1},
+    {"a": 255, "ok": false, "mirror_after": null, "dcr_low_after": null, "carry": 1}
+  ]
+}
