@@ -1,11 +1,13 @@
 """MODEL-ONLY host check of the PREPARED DEV EX_DSPOFF source (slot $33, Issue #61).
 
 Not the System Card ABI. `src/prepared/slot_33.s` is reviewed project-own source
-that is deliberately NOT linked: with main's $30/$31 and a standalone 41-byte
-$33 linked, OVERRIDES ends at $E81B (27 bytes past the $E800 floor); without
-$33 it ends at $E7F3 (13 bytes slack). Banking $33 would raise its caller SP
-bound from $05 to >= $0A, which Owner ruling 1.A forbids for existing caller
-bounds (BLOCKED_CAPACITY; docs/1020-multibank-formal.md). This test
+that is deliberately NOT linked: on main 4c169997 with main's $30/$31,
+OVERRIDES ends at $E7F7 without $33 (8 bytes below the $E7FF limit) and at
+$E81B with this standalone 41-byte $33 body (net +36 bytes after reclaiming
+the 5-byte stub), i.e. 28 bytes beyond the limit (exclusive end $E81C vs floor
+$E800). Banking $33 would raise its caller SP bound from $05 to >= $0A, which
+Owner ruling 1.A forbids for existing caller bounds (BLOCKED_CAPACITY;
+docs/1020-multibank-formal.md). This test
 checks a Python model of the project-own contract and static properties of the
 source: the $2502 CR-low shadow with the $2503 $A5 initialization marker, AND
 #$3F (BB+SB cleared), MPR0=$FF window with SEI, AR left at 5, C=0 on ok / C=1

@@ -3,10 +3,12 @@
 ; PREPARED, NOT LINKED. This file lives outside src/overrides/ on purpose: the
 ; normal DEV OVERRIDES segment has no room for it below the $E800 diagnostic
 ; overlay floor (BLOCKED_CAPACITY). Measured on main 4c169997 with main's
-; $30/$31: linking a standalone 41-byte $33 body makes OVERRIDES end at $E81B
-; (27 bytes past $E800); without $33 it ends at $E7F3 (13 bytes slack). Banking
-; $33 would raise its caller SP bound from $05 to >= $0A, which Owner ruling 1.A
-; forbids for existing caller bounds (docs/1020-multibank-formal.md). It is
+; $30/$31 from dev.map: without $33 OVERRIDES ends at $E7F7 (8 bytes below the
+; $E7FF limit); linking this standalone 41-byte $33 body (net +36 bytes after
+; reclaiming the 5-byte fallback stub) ends at $E81B, 28 bytes beyond the limit
+; (exclusive end $E81C vs floor $E800). Banking $33 would raise its caller SP
+; bound from $05 to >= $0A, which Owner ruling 1.A forbids for existing caller
+; bounds (docs/1020-multibank-formal.md). It is
 ; reviewed project-own source kept ready for a later capacity decision;
 ; tools/build_rom.py:overrides() does not link it, so $33 stays a stub and
 ; spec/dev_implementations.json keeps implementation: null (26/81 DEV, 55
