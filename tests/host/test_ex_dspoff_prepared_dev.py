@@ -1,9 +1,11 @@
 """MODEL-ONLY host check of the PREPARED DEV EX_DSPOFF source (slot $33, Issue #61).
 
 Not the System Card ABI. `src/prepared/slot_33.s` is reviewed project-own source
-that is deliberately NOT linked: the normal DEV OVERRIDES segment is 27 bytes
-past the $E800 diagnostic overlay floor once main's $30/$31 and a standalone $33
-are linked (BLOCKED_CAPACITY; docs/61-dspoff-contract.md section 4). This test
+that is deliberately NOT linked: with main's $30/$31 and a standalone 41-byte
+$33 linked, OVERRIDES ends at $E81B (27 bytes past the $E800 floor); without
+$33 it ends at $E7F3 (13 bytes slack). Banking $33 would raise its caller SP
+bound from $05 to >= $0A, which Owner ruling 1.A forbids for existing caller
+bounds (BLOCKED_CAPACITY; docs/1020-multibank-formal.md). This test
 checks a Python model of the project-own contract and static properties of the
 source: the $2502 CR-low shadow with the $2503 $A5 initialization marker, AND
 #$3F (BB+SB cleared), MPR0=$FF window with SEI, AR left at 5, C=0 on ok / C=1
@@ -87,8 +89,15 @@ class PreparedSourceTests(unittest.TestCase):
         self.assertEqual(code.count("sta a:$0002"), 1)
 
     def test_stack_contract_is_the_single_body_floor(self):
-        # PHP + PHA + MPR0: caller SP >= $05, same as the $2E/$2F/$32 pattern.
-        self.assertIn(">= $05", SRC.read_text(encoding="utf-8"))
+        # JSR + PHP + PHA (reject) and + MPR0 (ok): caller SP >= $05.
+        text = SRC.read_text(encoding="utf-8")
+        self.assertIn(">= $05", text)
+        code = [line.split(";", 1)[0].strip() for line in text.splitlines()]
+        code = [line for line in code if line and not line.startswith(".") and not line.endswith(":")]
+        pushes = [line.split()[0] for line in code if line.split()[0] in ("php", "pha", "phx", "phy")]
+        self.assertEqual(pushes, ["php", "pha", "pha"])
+        self.assertIn("(caller_SP-3)", text)
+        self.assertIn("(caller_SP-4)", text)
 
 
 if __name__ == "__main__":

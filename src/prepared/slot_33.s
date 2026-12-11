@@ -2,9 +2,13 @@
 ;
 ; PREPARED, NOT LINKED. This file lives outside src/overrides/ on purpose: the
 ; normal DEV OVERRIDES segment has no room for it below the $E800 diagnostic
-; overlay floor (BLOCKED_CAPACITY; exact numbers in docs/61-dspoff-contract.md
-; section 4). It is reviewed project-own source kept ready for a later capacity
-; PR; tools/build_rom.py:overrides() does not link it, so $33 stays a stub and
+; overlay floor (BLOCKED_CAPACITY). Measured on main 4c169997 with main's
+; $30/$31: linking a standalone 41-byte $33 body makes OVERRIDES end at $E81B
+; (27 bytes past $E800); without $33 it ends at $E7F3 (13 bytes slack). Banking
+; $33 would raise its caller SP bound from $05 to >= $0A, which Owner ruling 1.A
+; forbids for existing caller bounds (docs/1020-multibank-formal.md). It is
+; reviewed project-own source kept ready for a later capacity decision;
+; tools/build_rom.py:overrides() does not link it, so $33 stays a stub and
 ; spec/dev_implementations.json keeps implementation: null (26/81 DEV, 55
 ; stubs). Do not copy it into src/overrides/ without resolving the capacity.
 ;
@@ -70,13 +74,13 @@
 ;        caller SP (before JSR) must be >= $05. SP=$04 or lower is out of
 ;        contract. PHP/PHA DO write stack RAM, so "no RAM write" would be
 ;        inaccurate: the transient pushes touch exactly $21(caller_SP)..$21
-;        (caller_SP-2) on the reject path (JSR return address + PHP + PHA) and
-;        additionally $21(caller_SP-3) on the ok path (MPR0 save), all inside
+;        (caller_SP-3) on the reject path (JSR return address + PHP + PHA) and
+;        additionally $21(caller_SP-4) on the ok path (MPR0 save), all inside
 ;        the caller's own stack area and balanced before RTS (SP restored; the
 ;        written bytes keep their pushed values). No other RAM is written on
 ;        either path: no shadow, sentinel, zero-page, VRAM, joypad, CD, ADPCM or
 ;        BURAM access. The real-core harness therefore allows only STORE,
-;        shadow, sentinel and $21(SP-3)..$21(SP) in its loaded/cold RAM diff.
+;        shadow, sentinel and $21(SP-4)..$21(SP) in its loaded/cold RAM diff.
 ;   ABI remains UNVERIFIED and this ROM stays DEV ONLY (release_eligible: false).
 ;   Reference-survey note (HYPOTHESIS, not a contract): Zeograd's tentative table
 ;        says EX_DSPOFF "clears bit 6+7 in $20F3. It does not update the VDC reg #5!"
