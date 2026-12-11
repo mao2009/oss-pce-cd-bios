@@ -8,17 +8,26 @@ this lane. ABI stays UNVERIFIED, `release_eligible: false`.
 - Scope: compare dispatcher organizations for the multibank far-call path,
   preserving the existing caller-SP contracts (a design MUST NOT raise an
   existing caller-SP minimum).
-- Toolchain: pinned cc65 `71746c829` from the local tools directory, used in
-  `/tmp` fixtures only.
+- Toolchain: pinned cc65 `71746c829` from the local tools directory, used by
+  the committed fixture in `tests/fixtures/r52_dispatcher/`.
 
 Measurement labels used below:
 
-- **[M]** measured by assembling the exact source shape with the pinned
-  ca65/ld65 and reading the linked segment size.
-- **[A]** arithmetic from measured components (a formula, not a linked
-  measurement).
-- **[R]** reasoned/static analysis (push/pop count, register trace), not
-  executed on a CPU model or real core.
+- **[M]** measured: the exact source shape was assembled with the pinned
+  ca65 and linked with the pinned ld65, and the number is the linked segment
+  size read from the ld65 map. Reproduced by
+  `tests/fixtures/r52_dispatcher/gen_fixture.py`.
+- **[A]** arithmetic from measured components (a stated formula, not a
+  linked measurement).
+- **[R]** reasoned/static analysis (push/pop count, register trace,
+  instruction semantics), not executed on a CPU model or real core.
+- **[E]** executed: observed on a HuC6280 CPU model or a real core.
+- **UNKNOWN**: no measurement, arithmetic, or analysis establishes the
+  value.
+
+Nothing in this document is [E]. No dispatcher variant was executed on a
+HuC6280 CPU model or real core; stack depth, carry survival and register
+transparency are [R] unless a row is marked otherwise.
 
 No reference BIOS code was read, disassembled, executed, or copied. No
 `./rom/` access, no game-disc bytes, titles, hashes, sector contents, audio,
@@ -39,6 +48,27 @@ saves, or firmware bytes appear here.
 Existing documented levels (`$3F` body `$05` / dispatcher `$0B` / caller
 `$0D`; `$34` body `$04` / dispatcher `$0A`; `$45` body `$02` / dispatcher
 `$08` / caller `$0A`) are all consistent with this 6-byte net cost.
+
+### 1.1 Stack accounting terms
+
+The single "stack net 6" figure hides several different quantities. They are
+kept separate here for A and F; every entry is [R] (static push/pop count),
+not a runtime measurement.
+
+| Term | A | F | Meaning |
+|------|---|---|---------|
+| Prologue push count | 4 B | 4 B | `php`, `pha`, `phx`, `pha` (MPR6) before the body call |
+| Transient pushes | 1 B, balanced | 1 B, balanced | the `pha`/`pla` pair that ferries body input A; net 0 at the `JSR` |
+| Net body-entry delta | 6 B | 6 B | prologue saves + 2-byte body `JSR` return address; transient pushes net 0 |
+| Body-internal use | per API | per API | the body's own stack use below the 6 B |
+| Restore-tail max | 6 B | 6 B | maximum depth in the restore tail relative to dispatcher entry |
+| All-path max | 6 B + body max | 6 B + body max | maximum over prologue, body and restore tail |
+| Caller pre-JSR minimum | `body_min + 8` | `body_min + 8` | free stack before the caller `JSR`: caller return address 2 + dispatcher 6 |
+
+"Stack net 0" on the F per-API prologue row in §3 means **0 additional
+versus the existing dispatcher's prologue**, not "the prologue consumes
+nothing": the F prologue itself saves 4 bytes (`php`/`pha`/`phx`/`pha`). The
+6-byte body-entry delta and the `body_min + 8` caller minimum are unchanged.
 
 ## 2. Designs compared
 
@@ -67,10 +97,11 @@ entry fixed and shares everything else.
 
 ## 3. Measured variants
 
-All fixture sources were assembled under `/tmp` only (no repository file was
-changed).
+All fixture sources were assembled and linked with the pinned ca65/ld65;
+the reproducible fixture is committed at
+`tests/fixtures/r52_dispatcher/` (see §6).
 
-| Variant | Linked size | Stack net | Notes |
+| Variant | Linked size | Stack net [R] | Notes |
 |---------|-------------|-----------|-------|
 | A non-carry | **62 B [M]** | 6 | baseline |
 | A carry | **85 B [M]** | 6 | `$34` merge |
@@ -81,8 +112,8 @@ changed).
 | C + N `JMP` stubs | 65 / 68 / 74 / 86 B for N=1/2/4/8 **[M]** | 6 | `62 + 3N` |
 | F common body (non-carry) | **51 B [M]** | 6 | prologue saves `P/A/X/MPR6` and switches; common ferries and restores |
 | F common body (carry) | **58 B [M]** | 6 | same carry override |
-| F per-API prologue `BRA` | **13 B [M]** | 0 | `php; sei; pha; phx; tma6; pha; lda #bank; tam6; bra common` |
-| F per-API prologue `JMP` | **14 B [M]** | 0 | same with `jmp` |
+| F per-API prologue `BRA` | **13 B [M]** | 0 vs A | `php; sei; pha; phx; tma6; pha; lda #bank; tam6; bra common`; the prologue itself pushes 4 B (§1.1) |
+| F per-API prologue `JMP` | **14 B [M]** | 0 vs A | same with `jmp` |
 | F total N=1/2/4/8 (`BRA`) | 64 / 77 / 103 / 155 B **[M]** | 6 | `51 + 13N` |
 | F total N=1/2/4/8 (`JMP`) | 65 / 79 / 107 / 163 B **[M]** | 6 | `51 + 14N` |
 | F carry total N=1/2/4/8 (`BRA`) | 71 / 84 / 110 / 162 B **[M]** | 6 | `58 + 13N` |
@@ -95,11 +126,11 @@ and the restore tail is byte-identical in shape to A.
 ## 4. Comparison table
 
 Assumptions are stated per row. `N` is the number of migrated APIs. For
-A/B the table is non-carry (a carry API adds 23 B for A, 7 B for B). For C/E
+A/B the table is non-carry (a carry API adds 23 B for A, 7 B for B **[A]**). For C/E
 the "same body entry" assumption of §2.1 applies. D assumes one shared body
 per contract class present.
 
-| Design | Fixed/common | Per API | N=1 | N=2 | N=4 | N=8 | Stack net |
+| Design | Fixed/common | Per API | N=1 | N=2 | N=4 | N=8 | Stack net [R] |
 |--------|--------------|---------|-----|-----|-----|-----|-----------|
 | A inline | 0 | 62 (85 carry) | 62 | 124 | 248 | 496 | 6 |
 | B inline, optimized carry | 0 | 62 (69 carry; 54 X-dead) | 62 | 124 | 248 | 496 | 6 (5 X-dead) |
@@ -116,12 +147,15 @@ per contract class present.
 | F hybrid: bank prologue + 2 B stub | 51 + 13B | 2 | B=1: 66 | B=1: 68 | B=1: 72 | B=4: 119 | 6 |
 
 Rows not marked [M] in §3 are **[A]** (formula from measured components).
-E rows are arithmetic: `62B + 2N`.
+E rows are arithmetic: `62B + 2N`. The Stack net column is the dispatcher's
+net body-entry delta in bytes [R], not the prologue's own push count (4 B);
+see §1.1.
 
-Current profiles: experimental N=3 (62 + 85 + 62 = 209 B for A) becomes
-**90 B [M]** with F `BRA` (97 B if the carry common is used for all), or
-**148 B [A]** if both a non-carry and a carry common are linked. Dev-multibank
-N=2: 124 B (A) becomes **77 B [M]** (84 B with the carry common).
+Current profiles: experimental N=3 (62 + 85 + 62 = **209 B [A]** for A)
+becomes **90 B [M]** with F `BRA` (**97 B [M]** if the carry common is used
+for all), or **148 B [A]** if both a non-carry and a carry common are linked.
+Dev-multibank N=2: **124 B [A]** (A) becomes **77 B [M]** (**84 B [M]** with
+the carry common).
 
 ## 5. Per-criterion evaluation
 
@@ -132,7 +166,7 @@ N=2: 124 B (A) becomes **77 B [M]** (84 B with the carry common).
 | Stack added | 6 | 6 (5) | 6 | 6/5 | 6 | 6 |
 | MPR6 save/restore | yes | yes | yes | yes | yes | yes (prologue saves, common restores) |
 | Caller bank restore | yes | yes | yes | yes | yes | yes (common `TAM6` before `RTS`) |
-| Caller-SP preservation | baseline | same | same | same/lower | same | **same (4 saves + `JSR` = 6)** |
+| Caller-SP preservation | baseline | same | same | same/lower | same | **same [R] (4 saves + `JSR` = 6)** |
 | A/X/Y/P/Carry | full | full; carry re-proved | full | per contract | full | full; carry variant |
 | IRQ/NMI | `SEI` window, NMI unmasked | same | same | same | same | same; `SEI` is in the prologue before `TAM6` |
 | Verifier compatibility | yes | carry variant needs update | needs major update | needs major update | needs major update | **needs major update** |
@@ -147,10 +181,29 @@ Details:
   `JSR $C000` stacks a bank0 return address; the body `RTS` returns to the
   common body while `MPR6` still selects the body bank. The common body
   restores `MPR6` before its own `RTS`, which returns to the caller window.
-- **Caller-SP contract.** A/B/C/D/E/F all keep the dispatcher net at 6 bytes
-  (F: prologue `P/A/X/MPR6` + `JSR`; the transient `PHA` is balanced), so no
-  existing caller minimum is raised. B's X-dead variant lowers it by 1; it
-  does not raise it.
+- **Caller-SP contract.** A/B/C/D/E/F all have a dispatcher net body-entry
+  delta of 6 bytes [R] (4 prologue saves + 2-byte body `JSR`; the transient
+  `PHA` is balanced), so none is designed to raise an existing caller
+  minimum. B's X-dead variant lowers it by 1; it does not raise it. These
+  are static push/pop counts, not runtime observations.
+- **F stack-consumption equivalence.** Method F is designed to be
+  stack-consumption equivalent to the existing per-API dispatchers (A): the
+  same 4-byte prologue save set, the same balanced transient push, the same
+  2-byte body `JSR`, the same restore-tail maximum, and therefore the same
+  6-byte net body-entry delta and the same `body_min + 8` caller pre-JSR
+  minimum (§1.1). Equivalence is an argument, not an established result: it
+  holds only after every path (carry/no-carry, X-dead, `BRA`/`JMP` prologue,
+  every N) and every boundary (stack-page wrap, IRQ/NMI, T=1 entry) is
+  verified. Until then F's caller-SP preservation is [R], not [E].
+- **Existing banked vs direct-call APIs.** The already-banked APIs `$3F`,
+  `$45` and `$46` keep their documented contracts under any of these designs:
+  each already enters through a bank0 dispatcher and its caller minimum
+  already includes the dispatcher's 6-byte net. The direct-call APIs `$41`,
+  `$42`, `$43`, `$44` and `$4F` remain **BLOCKED_CONTRACT** for dispatcher
+  migration: they are called directly today, so inserting any dispatcher
+  adds at least 6 bytes (plus the caller `JSR` return address) below the body
+  and would raise their existing caller-SP minimum. A dispatcher design does
+  not by itself unblock them.
 - **Carry.** A's 23-byte merge is replaced in B/F by branching on the body
   carry before `PLP`, then `SEC`/`CLC` after `PLP`. `PLX`/`PLA`/`INX`/`DEX`/
   `TXS`/`LDA` do not modify C, so the body carry survives the restore tail.
@@ -166,10 +219,13 @@ Details:
 
 ## 6. Synthetic fixture and its guarantee limits
 
-Fixture (kept in `/tmp`, not committed): generated ca65 sources with N
-prologues (`php; sei; pha; phx; tma6; pha; lda #bank; tam6; bra common`)
-followed by the shared common body, linked into an 8 KiB `$E000` segment
-with the pinned ld65.
+Fixture committed at `tests/fixtures/r52_dispatcher/`
+(`gen_fixture.py`, `r52_measure.cfg`, `README.md`): generated ca65 sources
+with N prologues (`php; sei; pha; phx; tma6; pha; lda #bank; tam6; bra
+common`) followed by the shared common body, linked into an 8 KiB `$E000`
+segment with the pinned ld65. Run
+`TOOLS_DIR=... python3 tests/fixtures/r52_dispatcher/gen_fixture.py`; it
+exits nonzero on any size mismatch.
 
 Guarantee limits:
 
@@ -190,10 +246,11 @@ Guarantee limits:
 
 **Recommendation:** design **F** is the viable footprint reduction for the
 current one-API-per-bank architecture: `51 + 13N` bytes (`BRA`) versus
-`62N`, preserving the 6-byte dispatcher net and every caller-SP minimum.
-At N=1 it costs +2 B; it wins from N=2 and saves ~70 % at N=8. The carry
-common (`58 B`) and the B carry tail (85 -> 69 B) are independent wins.
-C/E only win under a same-body-entry assumption that the current
+`62N`, aiming at the same 6-byte dispatcher net and caller-SP minima as A.
+That equivalence is [R], not established, until every path and boundary is
+verified (§5). At N=1 it costs +2 B; it wins from N=2 and saves ~69 % at N=8.
+The carry common (`58 B`) and the B carry tail (85 -> 69 B) are independent
+wins. C/E only win under a same-body-entry assumption that the current
 architecture cannot satisfy; D is byte-worse. No production change is made
 in this lane.
 
@@ -252,5 +309,10 @@ Suggested follow-up Issues (not filed):
   The verifier extension must keep the MPR ordering proof fail-closed.
 - **Carry/no-X variants:** both rely on reasoned instruction semantics and
   contract assumptions that are not yet real-core proven.
+- **F stack equivalence:** the 6-byte net and `body_min + 8` caller minimum
+  match A by static count [R]; preservation across every path and boundary is
+  not established until a CPU-model or real-core run [E] verifies it.
+- **Direct-call APIs:** `$41`/`$42`/`$43`/`$44`/`$4F` stay BLOCKED_CONTRACT;
+  any dispatcher adds stack below a directly-called body.
 - **No production change:** this lane only records the comparison and the
   fixture measurements.
