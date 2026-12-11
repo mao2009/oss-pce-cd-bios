@@ -15,10 +15,12 @@ capacity decision, and what is already prepared.
 | `multibank-experimental` (`spec/multibank_map.json`, slots `$3F`/`$34`/`$45`) | `$E21A-$E800` | **0 B** |
 | normal DEV / `dev-multibank` (`spec/multibank_map_dev.json`, slots `$3F`/`$45`) | `$E21F-$E7B0` | **80 B** (`$50`) |
 
-A per-slot Bank0 dispatcher is 62 B (`far_call.inc`, non-carry). Direct
-single-bank ATNI wiring costs 62 B of body and leaves 23 B in the normal DEV
-profile; the dispatcher costs the same 62 B, so multibank placement does not
-by itself create bank0 room.
+A per-slot Bank0 dispatcher is 62 B (`far_call.inc`, non-carry). Wiring a
+slot into the map also replaces its 5-byte fallback stub (`LDX #slot; JMP
+api_unimplemented`), so the net bank0 cost is 57 B: the 62 B body leaves 23 B
+in the normal DEV profile, while the gross 62 B measured against the current
+extent leaves 18 B. Multibank placement therefore does not by itself create
+bank0 room.
 
 ## Why it is blocked
 
