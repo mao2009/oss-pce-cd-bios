@@ -75,6 +75,23 @@ to normal DEV, and nothing here claims ABI VERIFIED (stays UNVERIFIED, 0/81).
   figures above are the `$3F` dispatcher's; per-slot dispatchers differ
   (for example `$34` is `$0A` dispatcher / `$04` body and `$45` is `$08`
   dispatcher / `$02` body). See `src/trampoline/multibank_dispatcher_*.s`.
+- Stack-page operand bound (#1173): the dispatcher's indexed stack
+  reads are all `$21xx,X` in the `$2100-$21FF` page, which lives in
+  `MPR1` (work RAM), never in the `MPR6`-switched `$C000-$DFFF` window.
+  The MPR6 switch therefore does not affect their validity: every
+  stack-page operand read in `far_call.inc` happens after the switch
+  (`$2103,X`/`$2102,X` to ferry the body inputs, `$2100,X` afterwards).
+  `$2100,X` is in-page for every 8-bit `X` (`$2100 + $FF = $21FF`). A
+  nonzero base is in-page only while `X` is the exact stack offset:
+  right after `TSX`, `X = S = dispatcher-entry S - D` (`D` = bytes pushed
+  so far), so with entry `S <= $FF`, `X <= $FF - D`; at the four pre-body
+  pushes `D = 4` and `$2103,X <= $2103 + $FB = $21FE`. The verifier
+  encodes that bound (it tracks `X = S + k` / `S = entry S - D`), while
+  the no-wrap lower bound (entry `S >= 4`; every per-slot bound is
+  >= `$08`) stays a caller stack contract pinned by
+  `tests/host/test_wave4_laneB_dispatcher.py`. An IRQ/NMI inside the
+  window can push below the TSX but cannot change the already-computed
+  `X`; reentrancy itself remains UNVERIFIED (#1024).
 - Register preservation: `Y` passes through untouched (dispatcher never
   writes `Y`; the body preserves it), `P`/`A`/`X`/target-MPR travel on
   the stack, and leftover save slots are dropped without popping into

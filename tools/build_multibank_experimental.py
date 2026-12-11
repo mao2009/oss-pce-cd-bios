@@ -987,17 +987,68 @@ _DISPATCHER_ALLOWED = frozenset({
     'jsr', 'plx', 'txa', 'inx', 'txs', 'dex', 'plp', 'rts',
 })
 _DISPATCHER_ALLOWED_34 = _DISPATCHER_ALLOWED | {'bcc', 'bra', 'ora', 'and', 'sta'}
-# Stack-page operands the dispatcher may read; a nonzero $21xx base is
-# still constrained to the stack page ($22xx would leave it).
-_DISPATCHER_LDA_STACK_RE = re.compile(r'^\$21[0-9a-f]{2},x$')
+# Stack-page operands (#1081, #1173). `$2100,X` is in-page for every 8-bit X
+# ($2100 + $FF = $21FF). A nonzero base is in-page only while X is the exact
+# stack offset: right after TSX, X = S, and S = dispatcher-entry S minus the
+# bytes pushed so far (D), so with entry S <= $FF, X <= $FF - D. At the first
+# post-switch reads (four pre-body pushes) D = 4: X <= $FB and
+# $2103,X <= $2103 + $FB = $21FE. The lower bound that keeps S from wrapping
+# (entry S >= D, i.e. >= 4 there) is a caller stack contract, not derivable
+# from the instruction stream: every per-API STACK_BOUNDS row is >= $08 and
+# the host test pins that dependency. The MPR6 switch does not affect this:
+# $2100-$21FF lives in MPR1, never in the switched $C000-$DFFF window, so
+# every stack-page operand read in far_call.inc is post-switch.
+_DISPATCHER_LDA_STACK_RE = re.compile(r'^\$21([0-9a-f]{2}),x$')
+_DISPATCHER_PUSHES = frozenset({'php', 'pha', 'phx', 'phy'})
+_DISPATCHER_POPS = frozenset({'plp', 'pla', 'plx', 'ply'})
+
+
+def _dispatcher_max_index_x(depth: int, s_off: int, x_off) -> int:
+    """Upper bound on X for `lda $21xx,x` at this point (fail-closed).
+
+    Models S = entry_S - depth + s_off with entry_S <= $FF, and X = S + x_off.
+    Returns $FF (only base $2100 is safe) when X is unrelated to S.
+    """
+    if x_off is None:
+        return 0xFF
+    return max(0, 0xFF - depth + s_off + x_off)
+
+
+def _advance_dispatcher_stack(depth: int, s_off: int, x_off, mnemonic: str):
+    """Advance the S/X provenance model past one dispatcher instruction."""
+    if mnemonic == 'tsx':
+        x_off = 0
+    elif mnemonic in ('tax', 'plx'):
+        x_off = None
+    elif mnemonic == 'inx' and x_off is not None:
+        x_off += 1
+    elif mnemonic == 'dex' and x_off is not None:
+        x_off -= 1
+    elif mnemonic == 'txs':
+        if x_off is None:
+            # S := X with unknown X: rebase the model on the current S.
+            depth, s_off, x_off = 0, 0, None
+        else:
+            s_off += x_off
+            x_off = 0
+    if mnemonic in _DISPATCHER_PUSHES:
+        depth += 1
+    elif mnemonic in _DISPATCHER_POPS:
+        depth -= 1
+    return depth, s_off, x_off
 
 
 def _verify_dispatcher_allowlist(slot: int, insns, switch_addr: int,
                                  restore_addr: int) -> None:
     """#1081: positive mnemonic/operand allowlist for dispatcher instructions."""
     allowed = _DISPATCHER_ALLOWED_34 if slot == 0x34 else _DISPATCHER_ALLOWED
+    # Net pushes since entry (S = entry_S - depth + s_off) and X = S + x_off.
+    depth, s_off, x_off = 0, 0, None
     for index, (address, _size, _raw, mnemonic, operand) in enumerate(insns):
         op = operand.strip().lower()
+        max_x = _dispatcher_max_index_x(depth, s_off, x_off)
+        depth, s_off, x_off = _advance_dispatcher_stack(
+            depth, s_off, x_off, mnemonic)
         if mnemonic not in allowed:
             raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X}: '
                              f'{mnemonic.upper()} not in dispatcher instruction '
@@ -1024,6 +1075,14 @@ def _verify_dispatcher_allowlist(slot: int, insns, switch_addr: int,
             elif not _DISPATCHER_LDA_STACK_RE.match(op):
                 raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X}: '
                                  f'LDA {operand} not an approved stack-page operand')
+            else:
+                base = 0x2100 + int(_DISPATCHER_LDA_STACK_RE.match(op).group(1), 16)
+                if base + max_x > 0x21FF:
+                    raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X}: '
+                                     f'LDA {operand} can leave the stack page '
+                                     f'(base ${base:04X} + X <= ${max_x:02X} '
+                                     f'= ${base + max_x:04X}); X must be the '
+                                     'exact stack offset with a proven S bound')
 
 
 def _verify_dispatcher_restore_epilogue(slot: int, insns,

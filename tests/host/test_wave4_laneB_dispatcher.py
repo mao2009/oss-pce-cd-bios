@@ -333,7 +333,8 @@ class TestLaneBDispatcherSafety(unittest.TestCase):
         # instructions: no WRAM stores (sta/stx/sty), no MPR7 switch, no
         # block-transfer, no interrupt control besides the SEI/PLP window.
         from build_rom import parse_dbg, decode  # noqa: E402
-        from build_multibank_experimental import _dispatcher_spans_for  # noqa: E402
+        from build_multibank_experimental import (  # noqa: E402
+            _dispatcher_spans_for, _verify_dispatcher_allowlist)
         allowed_base = {"php", "sei", "pha", "phx", "tma", "lda", "tam",
                         "tsx", "tax", "pla", "jsr", "plx", "txa", "inx",
                         "txs", "dex", "plp", "rts"}
@@ -353,6 +354,7 @@ class TestLaneBDispatcherSafety(unittest.TestCase):
                     allowed = allowed_carry if slot == 0x34 else allowed_base
                     forbidden = forbidden_carry if slot == 0x34 else forbidden_base
                     counts = {}
+                    insns = []
                     for address, size in _dispatcher_spans_for(dbg, slot):
                         raw = bytes(bank0[address - 0xE000:address - 0xE000 + size])
                         length, mnemonic, operand = decode(raw, address)
@@ -365,11 +367,30 @@ class TestLaneBDispatcherSafety(unittest.TestCase):
                             self.assertEqual(operand.lower(), "$2100,x",
                                              f"${address:04X} sta must be exact saved-P operand: {operand}")
                         counts[mnemonic] = counts.get(mnemonic, 0) + 1
+                        insns.append((address, size, raw, mnemonic, operand))
                     self.assertEqual(counts.get("jsr"), 1)
                     self.assertEqual(counts.get("tma"), 1)
                     self.assertEqual(counts.get("tam"), 2)
                     self.assertEqual(counts.get("sei"), 1)
                     self.assertEqual(counts.get("plp"), 1)
+                    # #1173: the real dispatcher must pass the production
+                    # stack-page operand bound ($2102/$2103,X after the switch).
+                    tams = [insn[0] for insn in insns if insn[3] == "tam"]
+                    _verify_dispatcher_allowlist(slot, insns, min(tams), max(tams))
+                    # #1173 dependency: at the first TSX X = S, so $2103,X is
+                    # in-page only if entry S >= the pushes so far (no S wrap).
+                    depth = 0
+                    for insn in insns:
+                        if insn[3] in PUSHES:
+                            depth += 1
+                        elif insn[3] in POPS:
+                            depth -= 1
+                        if insn[3] == "tsx":
+                            break
+                    self.assertGreaterEqual(
+                        STACK_BOUNDS[slot]["dispatcher_entry_min"], depth,
+                        "stack bound below the pushes at the first TSX: the "
+                        "$2103,X stack-page proof assumes S does not wrap")
 
     def test_no_fixed_ram_writes_in_source(self):
         # Static backstop for the allowlist: no absolute-indexed stores and
@@ -486,6 +507,27 @@ class TestLaneBDispatcherAllowlist(unittest.TestCase):
         insns = self._approved(0x3F)
         insns.insert(10, self._insn(0xE108, "lda", "$2200,x"))
         with self.assertRaisesRegex(ValueError, "not an approved stack-page operand"):
+            self._check(0x3F, insns)
+
+    def test_reject_lda_beyond_proven_stack_bound_after_switch(self):
+        # #1173: the first post-switch reads happen right after TSX (X = S)
+        # with four bytes pushed, so X <= $FB; $21FF + $FB = $22FA leaves the
+        # stack page. Only $2100 is provably in-page for arbitrary X.
+        insns = self._approved(0x3F)
+        index = next(i for i, insn in enumerate(insns)
+                     if (insn[3], insn[4]) == ("tsx", ""))
+        insns.insert(index + 1, self._insn(0xE111, "lda", "$21ff,x"))
+        with self.assertRaisesRegex(ValueError, "can leave the stack page"):
+            self._check(0x3F, insns)
+
+    def test_reject_lda_nonzero_base_after_x_rewrite(self):
+        # #1173: after TAX, X is no longer S, so a nonzero base has no proven
+        # in-page bound even though X is an 8-bit value.
+        insns = self._approved(0x3F)
+        index = next(i for i, insn in enumerate(insns)
+                     if (insn[3], insn[4]) == ("tax", ""))
+        insns.insert(index + 1, self._insn(0xE112, "lda", "$2103,x"))
+        with self.assertRaisesRegex(ValueError, "can leave the stack page"):
             self._check(0x3F, insns)
 
     def test_reject_restore_load_wrong_slot(self):
