@@ -74,9 +74,9 @@
 ;        (release_eligible: false). Provenance: ORIGINAL project-own code,
 ;        MIT (repository LICENSE), no reference BIOS bytes, no third-party
 ;        copy. Full per-API evidence lives in docs/61-dspoff-contract.md,
-;        docs/54-ex-irqon-contract.md, docs/53-ex-rcroff-contract.md and
-;        docs/g5-display-functional-selection.md (family selection +
-;        pinned-core grounding).
+;        docs/54-ex-irqon-contract.md, docs/53-ex-rcroff-contract.md,
+;        docs/52-ex-rcron-contract.md and docs/g5-display-functional-selection.md
+;        (family selection + pinned-core grounding).
 ;
 ; Per-head notes (mask + provenance; the family contract above applies —
 ; each head's `ok` behavior is the family `ok` paragraph's per-head mask line):
