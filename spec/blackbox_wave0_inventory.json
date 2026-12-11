@@ -6008,7 +6008,9 @@
       "existing_observation_evidence": {
         "dev_implementation_present": false,
         "dev_implementation_source": null,
-        "host_evidence": [],
+        "host_evidence": [
+          "tests/host/test_1020_mb_slot47_prepared.py"
+        ],
         "note": "DEV/host/real-core evidence is project-DEV evidence, not pure System Card BIOS blackbox verification.",
         "pure_bios_observation": "NONE",
         "real_core_evidence": []

@@ -1345,12 +1345,15 @@
         "note": "reference System Card contract not verified; DEV-only project spec"
       },
       "implementation": null,
-      "host_evidence": [],
+      "host_evidence": [
+        "tests/host/test_1020_mb_slot47_prepared.py"
+      ],
       "real_core_evidence": [],
       "approval": {
         "approved_by": null,
         "review_ref": null
-      }
+      },
+      "note": "BLOCKED_CAPACITY: multibank placement prepared but unlinked (bank4 body + dispatcher staged; bank0 has no room below $E800). ABI UNVERIFIED. See docs/research/slot-47-multibank-capacity-blocked.md"
     },
     {
       "id": 72,
