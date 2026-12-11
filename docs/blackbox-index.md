@@ -9,6 +9,7 @@
 | [Blackbox observation method](blackbox-observation-method.md) | Passive genuine-BIOS observation rules used for Wave 1 Agent A / Wave 2 |
 | [Blackbox parallel tasks](blackbox-parallel-tasks.md) | Independent parallel task candidates for Wave 4/6 with acceptance conditions |
 | [Blackbox priorities (81 APIs)](blackbox-priorities-81.md) | Provisional 81-API development priority table from public information only |
+| [Case result states (#1059)](1059-blackbox-case-result-states.md) | Per-case PASS/FAIL/NOT_RUN/NOT_APPLICABLE/BLOCKED_* model, separate from BB verification state and ABI/JSR/release gates |
 | [EX_BCDBIN blackbox](ex-bcdbin-blackbox.md) | Classification of EX_BCDBIN test assets and verification status |
 | [EX_BINBCD blackbox cases](ex-binbcd-blackbox-cases.md) | Classification of EX_BINBCD cases and open items without new execution |
 

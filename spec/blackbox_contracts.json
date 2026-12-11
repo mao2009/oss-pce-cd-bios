@@ -5852,6 +5852,31 @@
       "BB_SYNTHETIC_VERIFIED",
       "BB_UNTESTED"
     ],
+    "case_result_model": {
+      "ledger_accepted_states": [
+        "NOT_RUN",
+        "NOT_APPLICABLE",
+        "BLOCKED_ABI",
+        "BLOCKED_IMPLEMENTATION",
+        "BLOCKED_ENVIRONMENT"
+      ],
+      "manifest_required_states": [
+        "PASS",
+        "FAIL"
+      ],
+      "pass_requires": "explicit PASS; unknown/missing is never PASS",
+      "promotion_effects": "none; case results never change genuine_abi_verified/reference_jsr_*/release_eligible",
+      "scope": "per-case execution result, not bb_verification_state",
+      "states": [
+        "PASS",
+        "FAIL",
+        "NOT_RUN",
+        "NOT_APPLICABLE",
+        "BLOCKED_ABI",
+        "BLOCKED_IMPLEMENTATION",
+        "BLOCKED_ENVIRONMENT"
+      ]
+    },
     "issue_1055_state_map": {
       "BLACKBOX_FAIL": "BB_CONTRACT_DEFINED",
       "BLACKBOX_PASS": "BB_DEV_BEHAVIOR_VERIFIED|BB_SYNTHETIC_VERIFIED",
@@ -5865,7 +5890,8 @@
     "notes": [
       "BB_* states track blackbox contract/verification only.",
       "BB_PASS-like outcomes must not promote genuine_abi_verified/reference_jsr/release_eligible.",
-      "STUB_EXPECTED maps to BB_STUB_STOP_VERIFIED only when stub stop contract is verified."
+      "STUB_EXPECTED maps to BB_STUB_STOP_VERIFIED only when stub stop contract is verified.",
+      "Case result states are separate from BB_* states and from ABI/JSR/release gates."
     ]
   },
   "summary": {

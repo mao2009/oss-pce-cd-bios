@@ -23,6 +23,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(ROOT / "tools"), str(HERE)]
 
 from api_halt_classify import API_UNIMPLEMENTED_HALT, classify as classify_halt  # noqa: E402
+from blackbox_case_result import classify_runner_result, parse_state  # noqa: E402
 from build_dev_ipl_loader_bios import build_ipl_loader_bios  # noqa: E402
 from environment import DEPENDENCIES, core_path, executable  # noqa: E402
 from geargrafx_api import compile_probe  # noqa: E402
@@ -369,8 +370,11 @@ def run_records(probe, bios, cue, labels, folder, budget, timeout):
         return "FAIL", f"invalid JSON lines: {error}", [], {"exit_code": 0}
 
 
-def _case_result(name, status, code=None, detail="", **extra):
-    r = {"case": name, "status": status, "detail": detail}
+def _case_result(name, status, code=None, detail="", result_state=None, **extra):
+    # Issue #1059: result_state is per-case execution evidence, separate from the
+    # legacy status and from BB_* verification states. Unknown is never PASS.
+    state = parse_state(result_state) if result_state is not None else classify_runner_result(status, code)
+    r = {"case": name, "status": status, "result_state": state, "detail": detail}
     if code is not None:
         r["code"] = code
     r.update(extra)
@@ -386,11 +390,13 @@ def run_prepared_cases(names, folder, probe, bios, stub, execute, max_real_runs,
         case = CASES[name]
         try:
             if case["kind"] == "blocked":
-                results.append(_case_result(name, "BLOCKED", case["blocked"], case["blocked"]))
+                results.append(_case_result(name, "BLOCKED", case["blocked"], case["blocked"],
+                                            result_state="BLOCKED_IMPLEMENTATION"))
                 continue
             if used >= max_real_runs:
                 results.append(_case_result(name, "BLOCKED", "BLOCKED_RUN_LIMIT",
-                                            f"real-core process cap {max_real_runs} reached"))
+                                            f"real-core process cap {max_real_runs} reached",
+                                            result_state="BLOCKED_ENVIRONMENT"))
                 continue
             body = folder / name
             body.mkdir(parents=True, exist_ok=True)
@@ -459,7 +465,7 @@ def main(argv=None):
     try:
         results = run_cases(args.case, args.mode, args.real_core, args.max_real_runs, args.timeout)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
-        results = [{"case": name, "status": "BLOCKED", "code": "BLOCKED_ENVIRONMENT", "detail": str(error)}
+        results = [_case_result(name, "BLOCKED", "BLOCKED_ENVIRONMENT", str(error))
                    for name in case_names(args.case)]
     for result in results:
         print(json.dumps(result, sort_keys=True))

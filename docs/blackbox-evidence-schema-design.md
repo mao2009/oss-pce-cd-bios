@@ -21,6 +21,12 @@ Evidence: `tools/generate_blackbox_contracts.py` R1-2/invariants; `tests/host/te
 
 ## 3. Case verdict model (per-case, #1059-aligned)
 
+> **Implementation note (#1059)**: the canonical seven-state model is now in
+> `tools/blackbox_case_result.py`; the ledger publishes it under
+> `state_model.case_result_model`, accepts only the non-manifest states, and the
+> common runner records `result_state` per case. See
+> [1059-blackbox-case-result-states.md](1059-blackbox-case-result-states.md).
+
 Case verdicts record one case execution/observation outcome. They are distinct from slot `bb_verification_state`.
 
 | Verdict | Meaning | PASS? | Required |
