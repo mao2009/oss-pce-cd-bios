@@ -41,8 +41,8 @@ The existing observer (`tests/integration/geargrafx_api_entry_probe.cpp`) was
 extended in a backward-compatible, opt-in way (default off preserves the
 historical output byte-for-byte):
 
-- `OSS_PCE_PROBE_MEM_DELTA=1` (requires a watch slot): at every validated JSR
-  entry it snapshots the physical WRAM (8 KiB), backup RAM (2 KiB), CD-ROM RAM
+- `OSS_PCE_PROBE_MEM_DELTA=1` (requires a watch slot): at every entry that
+  passes the structural JSR-shape validation it snapshots the physical WRAM (8 KiB), backup RAM (2 KiB), CD-ROM RAM
   (64 KiB) and VDC VRAM (64 KiB, 32K 16-bit words) through pinned-core state
   pointers, and at the correlated continuation candidate emits a `MEMDELTA`
   record with, per region, the exact changed-byte count and coalesced half-open
