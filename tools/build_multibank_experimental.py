@@ -53,6 +53,12 @@ _HEX64 = frozenset('0123456789abcdef')
 # bank body may import). Anything else (addresses, cheap locals, dotted names)
 # is not a shared-routine symbol reference.
 _SHARED_ROUTINE_NAME_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
+# ld65 map sections read by the post-link import check (exact header text).
+_LD65_MAP_EXPORTS_HEADER = 'Exports list by name'
+_LD65_MAP_IMPORTS_HEADER = 'Imports list'
+# `.import`/`.importzp`, optionally preceded by a label (`lbl: .import x`).
+_IMPORT_DIRECTIVE_RE = re.compile(r'^(?:[A-Za-z_][A-Za-z0-9_]*:\s*)?\.import(?:zp)?\b',
+                                 re.IGNORECASE)
 _LD65_LABEL_RE = re.compile(r'^al ([0-9A-Fa-f]{6}) \.([A-Za-z_][A-Za-z_0-9]*)$', re.M)
 _OVERRIDE_KEY_RE = re.compile(r'^src/overrides/slot_[0-9A-Fa-f]{2}\.s$')
 _BANK_CFG_KEY_RE = re.compile(r'^src/bank(\d+)\.cfg$')
@@ -655,7 +661,7 @@ def resolve_shared_routines(names, labels: dict[str, int],
         raise ValueError(f'bank0 window invalid: ${start:04X}-${end:04X}')
     resolved: dict[str, int] = {}
     for name in names:
-        if not isinstance(name, str) or not _SHARED_ROUTINE_NAME_RE.match(name):
+        if not isinstance(name, str) or not _SHARED_ROUTINE_NAME_RE.fullmatch(name):
             raise ValueError(f'shared routine name {name!r} is not a ca65 global identifier')
         if name in resolved:
             raise ValueError(f'duplicate shared routine name: {name}')
@@ -681,20 +687,25 @@ def render_shared_symbols_source(names) -> str:
              '; Bank0 shared-routine symbols resolved from the linked bank0 labels.',
              '.setcpu "huc6280"']
     for name in sorted(names):
-        if not _SHARED_ROUTINE_NAME_RE.match(name):
+        if not _SHARED_ROUTINE_NAME_RE.fullmatch(name):
             raise ValueError(f'shared routine name {name!r} is not a ca65 global identifier')
         lines.append(f'.export {name}')
     return '\n'.join(lines) + '\n'
 
 
 def check_body_shared_imports(source_text: str, allowed_names) -> set[str]:
-    """Refuse a bank body that imports anything but a mapped bank0 routine.
+    """Early source-level check of a bank body's `.import`/`.importzp` directives.
 
     Every `.import` in the body source must name a shared routine declared in
     `shared_routines.bank0` (by name). A bank body may not pull in another
     bank's symbol, a bank0 non-shared label, or an unknown external: those
     would either dangle at link time or silently couple banks. Returns the
     imported names for reporting.
+
+    This is a fast diagnostic, NOT the gate: a source scan cannot see
+    `.include`, `.if`, or an import that resolves from another object in the
+    same bank. `check_bank_linked_imports` validates the linked ld65 map and
+    is the authoritative check.
     """
     if not isinstance(source_text, str):
         raise ValueError('bank body source is not text')
@@ -702,18 +713,146 @@ def check_body_shared_imports(source_text: str, allowed_names) -> set[str]:
     imported: set[str] = set()
     for line in source_text.splitlines():
         code = line.split(';', 1)[0].strip()
-        if not re.match(r'^\.import\b', code, re.IGNORECASE):
+        m = _IMPORT_DIRECTIVE_RE.match(code)
+        if not m:
             continue
-        rest = code[len('.import'):].strip()
+        rest = code[m.end():].strip()
         for token in rest.replace(',', ' ').split():
             name = token.strip('"')
-            if not _SHARED_ROUTINE_NAME_RE.match(name):
+            if not _SHARED_ROUTINE_NAME_RE.fullmatch(name):
                 raise ValueError(f'bank body imports invalid symbol {token!r}')
             if name not in allowed:
                 raise ValueError(f'bank body imports non-shared symbol {name!r} '
                                  '(not listed in shared_routines.bank0)')
             imported.add(name)
     return imported
+
+
+def _ld65_map_sections(text: str) -> dict[str, list[str]]:
+    """Split an ld65 `-m` map into its named sections (headers are `Name:` lines).
+
+    Only the known section headers are recognised, so an import entry such as
+    `div16u_finish (shared.o):` stays inside the Imports section instead of
+    being mistaken for a new header.
+    """
+    if not isinstance(text, str):
+        raise ValueError('ld65 map is not text')
+    headers = ('Modules list', 'Segment list', _LD65_MAP_EXPORTS_HEADER,
+               'Exports list by value', _LD65_MAP_IMPORTS_HEADER)
+    sections: dict[str, list[str]] = {}
+    current = None
+    for raw in text.splitlines():
+        line = raw.rstrip()
+        if line.endswith(':') and line[:-1] in headers:
+            current = line[:-1]
+            sections.setdefault(current, [])
+            continue
+        if current is not None:
+            sections[current].append(line)
+    return sections
+
+
+def parse_ld65_map_exports(text: str) -> dict[str, int]:
+    """Exported symbol -> linked address from an ld65 map `Exports list by name`.
+
+    This is the linker's own view of where a name ended up, so it is the
+    independent counterpart to the bank0 label file (a name is only trusted
+    when both agree). A name repeated at a different address is refused.
+    """
+    sections = _ld65_map_sections(text)
+    if _LD65_MAP_EXPORTS_HEADER not in sections:
+        raise ValueError('ld65 map has no `Exports list by name` section')
+    exports: dict[str, int] = {}
+    for line in sections[_LD65_MAP_EXPORTS_HEADER]:
+        fields = line.split()
+        if not fields or line.strip().strip('-') == '':
+            continue
+        if len(fields) < 2:
+            raise ValueError(f'malformed ld65 map export line: {line!r}')
+        name, address = fields[0], fields[1]
+        if not _SHARED_ROUTINE_NAME_RE.fullmatch(name):
+            raise ValueError(f'malformed ld65 map export name: {name!r}')
+        try:
+            value = int(address, 16)
+        except ValueError:
+            raise ValueError(f'malformed ld65 map export address: {line!r}')
+        if name in exports and exports[name] != value:
+            raise ValueError(f'duplicate ld65 map export {name} '
+                             f'(${exports[name]:04X} and ${value:04X})')
+        exports.setdefault(name, value)
+    return exports
+
+
+def parse_ld65_map_imports(text: str) -> dict[str, dict]:
+    """Imported symbol -> `{'defined_by': module, 'importers': [...]}`.
+
+    Reads the ld65 map `Imports list`, which is generated from the assembled
+    objects: every external reference (`.import`, `.importzp`, and anything
+    pulled in by `.include`, a macro, or a labelled directive) appears here
+    with the module that defines it. That makes it the authoritative check,
+    unlike a scan of the body's source text.
+    """
+    sections = _ld65_map_sections(text)
+    if _LD65_MAP_IMPORTS_HEADER not in sections:
+        raise ValueError('ld65 map has no `Imports list` section')
+    imports: dict[str, dict] = {}
+    current = None
+    for line in sections[_LD65_MAP_IMPORTS_HEADER]:
+        if not line.strip() or line.strip().strip('-') == '':
+            continue
+        if not line.startswith(' '):
+            m = re.match(r'^(\S+) \((.+)\):$', line)
+            if not m:
+                raise ValueError(f'malformed ld65 map import line: {line!r}')
+            name, module = m.group(1), m.group(2)
+            if not _SHARED_ROUTINE_NAME_RE.fullmatch(name):
+                raise ValueError(f'malformed ld65 map import name: {name!r}')
+            if name in imports:
+                raise ValueError(f'duplicate ld65 map import entry: {name}')
+            current = imports.setdefault(
+                name, {'defined_by': module, 'importers': []})
+            current['defined_by'] = module
+            continue
+        if current is None:
+            raise ValueError(f'ld65 map import reference before any entry: {line!r}')
+        fields = line.split()
+        current['importers'].append(fields[0] if fields else '')
+    return imports
+
+
+def check_bank_linked_imports(map_text: str, allowed_names, shared_resolved,
+                              shared_module: str = 'bank0_shared.o') -> set[str]:
+    """Refuse a linked bank whose externals are not the mapped bank0 routines.
+
+    Post-link gate over the ld65 map, so it sees what the objects really
+    reference: an allowed name must be defined by the generated shared object
+    *and* be linked at the bank0-resolved address. A disallowed name -- even
+    one smuggled in by `.importzp`, `.include`, a macro, a labelled directive,
+    or resolved from another object in the same bank -- is refused.
+    """
+    allowed = set(allowed_names)
+    resolved = dict(shared_resolved)
+    if allowed != set(resolved):
+        raise ValueError('allowed shared names and resolved addresses disagree')
+    exports = parse_ld65_map_exports(map_text)
+    imports = parse_ld65_map_imports(map_text)
+    for name, info in imports.items():
+        if name not in allowed:
+            raise ValueError(
+                f'bank imports non-shared symbol {name!r} '
+                f'(defined by {info["defined_by"]}; not listed in shared_routines.bank0)')
+        if info['defined_by'] != shared_module:
+            raise ValueError(
+                f'bank imports shared name {name} from {info["defined_by"]}, '
+                f'not the bank0 shared-routine object {shared_module}')
+        address = exports.get(name)
+        if address is None:
+            raise ValueError(f'bank imports {name} but the ld65 map exports no address')
+        if address != resolved[name]:
+            raise ValueError(
+                f'bank linked {name} at ${address:04X}, not the bank0 address '
+                f'${resolved[name]:04X}')
+    return set(imports)
 
 
 def _parse_slot_key(key) -> int:
@@ -889,7 +1028,7 @@ def load_multibank_map(map_path=None, expected_profile=None) -> dict:
                     raise ValueError(f'multibank map duplicate shared_routines bank0 '
                                      f'${value:04X}')
                 shared_bank0.append(value)
-            elif isinstance(entry, str) and _SHARED_ROUTINE_NAME_RE.match(entry):
+            elif isinstance(entry, str) and _SHARED_ROUTINE_NAME_RE.fullmatch(entry):
                 # Named routine: resolved from the linked bank0 labels at build time.
                 if entry in shared_names:
                     raise ValueError(f'multibank map duplicate shared_routines bank0 '
@@ -2137,6 +2276,11 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
                             *([str(shared_obj)] if shared_obj is not None else [])],
                            bank_num, deadline=deadline)
         bbytes = bank_bin.read_bytes()
+        # Authoritative import gate: the ld65 map lists every external the
+        # assembled objects really reference (source-directive bypasses and
+        # same-bank resolution included), so validate it after the link.
+        check_bank_linked_imports((output / f"bank{bank_num}.map").read_text(encoding="utf-8"),
+                                  set(shared_resolved), shared_resolved)
         bdbg = parse_dbg((output / f"bank{bank_num}.dbg").read_text(encoding="utf-8"))
         extra_banks[bank_num] = (bbytes, bdbg)
 

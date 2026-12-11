@@ -77,9 +77,19 @@ resolved absolute symbols; it is assembled with `ca65 -D name=$ADDR` (values
 from the link) and linked into every extra bank. A body `.import` then
 resolves at ld65 time. `-D` alone cannot be used on the body: ca65 refuses
 `-D` together with `.import` for the same symbol.
-5. `check_body_shared_imports()` refuses any body `.import` not listed in the
-map, and ld65 failures for a duplicate external definition or an unresolved
-external are mapped to `ValueError`.
+5. `check_body_shared_imports()` is a fast source-level diagnostic for body
+`.import`/`.importzp` directives, and ld65 failures for a duplicate external
+definition or an unresolved external are mapped to `ValueError`.
+6. `check_bank_linked_imports()` is the authoritative gate. It parses the
+linked bank's ld65 map and requires every external to be a mapped bank0
+routine, defined by the generated shared object, and linked at exactly the
+bank0-resolved address. A source scan cannot see `.include`, `.if`, or an
+import resolved from another object in the same bank; the map can, because it
+is generated from the assembled objects. The map's export address is also the
+independent counterpart to the bank0 label file, so a name is only trusted
+when both agree (R2). Shared-routine names are validated with `fullmatch`, so
+a trailing newline cannot inject a second line into the generated `.export`
+(R3).
 
 Stack/IRQ/flags for a cross-bank call: `JSR`/`RTS` and `JMP` do not change
 MPR7, so no bank switch or MPR save/restore is needed; the return address

@@ -18,6 +18,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -83,6 +84,12 @@ class TestResolveSharedRoutines(unittest.TestCase):
     def test_non_identifier_name_rejected(self):
         with self.assertRaisesRegex(ValueError, "not a ca65 global identifier"):
             bmb.resolve_shared_routines(["@local"], {"@local": 0xE100}, WINDOW)
+
+    def test_trailing_newline_name_rejected(self):
+        # `$` matches before a final newline, so a prefix match would accept a
+        # name that injects a second line into the generated `.export`.
+        with self.assertRaisesRegex(ValueError, "not a ca65 global identifier"):
+            bmb.resolve_shared_routines(["div16u_finish\n"], {"div16u_finish": 0xE100}, WINDOW)
 
 
 class TestSharedRoutineMap(unittest.TestCase):
@@ -163,6 +170,128 @@ class TestBodyImports(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid symbol"):
             bmb.check_body_shared_imports(".import @local\n", {"div16u_finish"})
 
+    def test_importzp_non_shared_rejected(self):
+        with self.assertRaisesRegex(ValueError, "non-shared symbol 'api_slot_43'"):
+            bmb.check_body_shared_imports(".importzp api_slot_43\n", {"div16u_finish"})
+
+    def test_labeled_import_non_shared_rejected(self):
+        with self.assertRaisesRegex(ValueError, "non-shared symbol 'api_slot_43'"):
+            bmb.check_body_shared_imports("lbl: .import api_slot_43\n", {"div16u_finish"})
+
+    def test_include_is_not_covered_by_the_source_check(self):
+        # Documented limit: the source scan cannot see an included file. The
+        # linked-map gate (check_bank_linked_imports) is what closes this.
+        self.assertEqual(bmb.check_body_shared_imports('.include "evil.s"\n', set()), set())
+
+
+_EXPORTS = """Exports list by name:
+---------------------
+{exports}
+
+Exports list by value:
+----------------------
+{exports}
+
+Imports list:
+-------------
+{imports}
+"""
+
+
+def _map(exports, imports):
+    return _EXPORTS.format(exports=exports, imports=imports)
+
+
+class TestLd65MapParsing(unittest.TestCase):
+    def test_exports_by_name(self):
+        text = _map("div16u_finish             00E000 REA    ", "")
+        self.assertEqual(bmb.parse_ld65_map_exports(text), {"div16u_finish": 0xE000})
+
+    def test_imports_with_defining_module(self):
+        text = _map("", "div16u_finish (shared.o):\n    body.o                    body.s:3")
+        self.assertEqual(bmb.parse_ld65_map_imports(text),
+                         {"div16u_finish": {"defined_by": "shared.o",
+                                             "importers": ["body.o"]}})
+
+    def test_missing_sections_rejected(self):
+        with self.assertRaisesRegex(ValueError, "no `Exports list by name` section"):
+            bmb.parse_ld65_map_exports("Imports list:\n-------------")
+        with self.assertRaisesRegex(ValueError, "no `Imports list` section"):
+            bmb.parse_ld65_map_imports("Exports list by name:\n---------------------")
+
+    def test_contradictory_export_rejected(self):
+        with self.assertRaisesRegex(ValueError, "duplicate ld65 map export"):
+            bmb.parse_ld65_map_exports(
+                _map("r 00E000 REA\nr 00C010 REA", ""))
+
+
+class TestLinkedImports(unittest.TestCase):
+    """The authoritative gate: it reads the linked map, not the source text."""
+
+    RESOLVED = {"div16u_finish": 0xE000}
+
+    def test_shared_import_accepted(self):
+        text = _map("div16u_finish             00E000 REA    ",
+                    "div16u_finish (bank0_shared.o):\n    body.o  body.s:3")
+        self.assertEqual(bmb.check_bank_linked_imports(text, set(self.RESOLVED), self.RESOLVED),
+                         {"div16u_finish"})
+
+    def test_no_imports_accepted(self):
+        self.assertEqual(bmb.check_bank_linked_imports(_map("", ""), set(), {}), set())
+
+    def test_non_shared_import_rejected(self):
+        # e.g. `.importzp`/`.include`/macro smuggled the reference past the
+        # source scan; the map still shows it.
+        text = _map("api_slot_43               00C010 REA    ",
+                    "api_slot_43 (slot_3F_bank1.o):\n    slot_34_bank1.o  slot_34.s:3")
+        with self.assertRaisesRegex(ValueError, "non-shared symbol 'api_slot_43'"):
+            bmb.check_bank_linked_imports(text, set(self.RESOLVED), self.RESOLVED)
+
+    def test_shared_name_resolved_from_another_bank_object_rejected(self):
+        # Same-bank object defines the allowed name: the map shows the real
+        # definer, so the import cannot silently couple two bank bodies.
+        text = _map("div16u_finish             00C010 REA    ",
+                    "div16u_finish (slot_3F_bank1.o):\n    slot_34_bank1.o  slot_34.s:3")
+        with self.assertRaisesRegex(ValueError, "not the bank0 shared-routine object"):
+            bmb.check_bank_linked_imports(text, set(self.RESOLVED), self.RESOLVED)
+
+    def test_name_address_correspondence_rejected(self):
+        # R2: the name is right but the linked address is not the bank0 one.
+        text = _map("div16u_finish             00C010 REA    ",
+                    "div16u_finish (bank0_shared.o):\n    body.o  body.s:3")
+        with self.assertRaisesRegex(ValueError, "not the bank0 address"):
+            bmb.check_bank_linked_imports(text, set(self.RESOLVED), self.RESOLVED)
+
+    def test_allowed_and_resolved_disagree_rejected(self):
+        with self.assertRaisesRegex(ValueError, "disagree"):
+            bmb.check_bank_linked_imports(_map("", ""), {"div16u_finish"}, {})
+
+
+class TestLd65ErrorMapping(unittest.TestCase):
+    """ld65 stderr is mapped to an actionable ValueError, not a raw traceback."""
+
+    def _raise(self, stderr):
+        err = subprocess.CalledProcessError(1, ["ld65"])
+        err.stderr = stderr
+        with mock.patch.object(bmb, "_bounded_run", side_effect=err):
+            bmb._run_ld65_for_bank(["ld65"], 1)
+
+    def test_overflow_mapped(self):
+        with self.assertRaisesRegex(ValueError, "bank 1 overflow"):
+            self._raise("ld65: Error: Memory area overflow in `ROM1', segment `CODE'")
+
+    def test_duplicate_external_mapped(self):
+        with self.assertRaisesRegex(ValueError, "bank 1 duplicate external definition"):
+            self._raise("ld65: Error: Duplicate external identifier: `div16u_finish'")
+
+    def test_unresolved_external_mapped(self):
+        with self.assertRaisesRegex(ValueError, "bank 1 unresolved external"):
+            self._raise("ld65: Error: Unresolved external `div16u_finish' referenced")
+
+    def test_other_linker_error_not_rewritten(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            self._raise("ld65: Error: Something else")
+
 
 class TestLinkerPath(unittest.TestCase):
     """cc65-gated: the generated shared object resolves a body `.import`."""
@@ -199,10 +328,42 @@ SEGMENTS { CODE: load = ROM1, type = ro, start = $C000; }
                 '    jsr div16u_finish\n    rts\n')
             subprocess.run([ca65, str(d / "body.s"), "-o", str(d / "body.o")], check=True)
             subprocess.run([ld65, "-C", str(d / "bank.cfg"), "-o", str(d / "bank.bin"),
+                            "-m", str(d / "bank.map"),
                             str(d / "body.o"), str(d / "shared.o")], check=True)
             bank = (d / "bank.bin").read_bytes()
             self.assertEqual(bank[:3], bytes([0x20, resolved["div16u_finish"] & 0xFF,
                                               resolved["div16u_finish"] >> 8]))
+            # The linked map agrees with the bank0 label address (R2).
+            self.assertEqual(
+                bmb.check_bank_linked_imports((d / "bank.map").read_text(),
+                                              set(resolved), resolved,
+                                              shared_module="shared.o"),
+                {"div16u_finish"})
+
+    @requires_cc65
+    def test_include_bypass_rejected_by_linked_map(self):
+        ca65, ld65 = executable("ca65"), executable("ld65")
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            (d / "bank.cfg").write_text(self.BANK_CFG)
+            (d / "zp.s").write_text('.setcpu "huc6280"\n.exportzp evil\nevil = $10\n')
+            (d / "zp.inc").write_text('.importzp evil\n')
+            body_text = ('.setcpu "huc6280"\n.segment "CODE"\n'
+                         '.include "zp.inc"\n    lda evil\n    rts\n')
+            (d / "body.s").write_text(body_text)
+            subprocess.run([ca65, str(d / "zp.s"), "-o", str(d / "zp.o")], check=True)
+            subprocess.run([ca65, str(d / "body.s"), "-o", str(d / "body.o")], check=True)
+            subprocess.run([ld65, "-C", str(d / "bank.cfg"), "-o", str(d / "bank.bin"),
+                            "-m", str(d / "bank.map"),
+                            str(d / "body.o"), str(d / "zp.o")], check=True)
+            # RED: the source scan cannot see an import inside `.include`.
+            self.assertEqual(bmb.check_body_shared_imports(body_text, {"div16u_finish"}), set())
+            # GREEN: the assembled object's import is in the linked map.
+            map_text = (d / "bank.map").read_text()
+            self.assertEqual(bmb.parse_ld65_map_imports(map_text)["evil"]["defined_by"], "zp.o")
+            with self.assertRaisesRegex(ValueError, "non-shared symbol 'evil'"):
+                bmb.check_bank_linked_imports(map_text, {"div16u_finish"},
+                                              {"div16u_finish": 0xE000})
 
 
 class TestVerifierNamedShared(unittest.TestCase):
