@@ -35,6 +35,7 @@ from build_multibank_experimental import (  # noqa: E402
 )
 from build_rom import overrides  # noqa: E402
 from environment import DEPENDENCIES, requires_cc65  # noqa: E402
+from multibank_link import manifest_bank_sha_fields, recorded_bank_sha_fields  # noqa: E402
 
 
 def _trusted_manifest(output_dir: Path) -> dict:
@@ -292,8 +293,12 @@ class HarnessLinkageLaneHTests(unittest.TestCase):
             self.assertEqual(
                 hashlib.sha256(trusted[8192:16384]).hexdigest(), manifest["bank1_sha256"])
             self.assertEqual(
-                verify_bank_shas(trusted, trusted, manifest)["bank0_sha256"],
-                manifest["bank0_sha256"])
+                hashlib.sha256(trusted[3 * 8192:4 * 8192]).hexdigest(),
+                manifest["bank3_sha256"])
+            verified = verify_bank_shas(trusted, trusted, manifest)
+            self.assertEqual(set(verified), set(recorded_bank_sha_fields(manifest)))
+            self.assertEqual(verified["bank0_sha256"], manifest["bank0_sha256"])
+            self.assertEqual(verified["bank3_sha256"], manifest["bank3_sha256"])
             code_len = len(guest(0xE000, ENTRY, 0, 0)[0])
             info = verify_input_rom(trusted, trusted, code_len)
             self.assertIn("reset", info)
@@ -301,6 +306,12 @@ class HarnessLinkageLaneHTests(unittest.TestCase):
             swapped[:8192], swapped[8192:16384] = swapped[8192:16384], swapped[:8192]
             with self.assertRaises(ValueError):
                 verify_bank_shas(bytes(swapped), trusted, manifest)
+            # bank3 is a real used bank (slot $45) in both profiles.
+            swapped3 = bytearray(trusted)
+            swapped3[8192:16384], swapped3[3 * 8192:4 * 8192] = (
+                trusted[3 * 8192:4 * 8192], trusted[8192:16384])
+            with self.assertRaises(ValueError):
+                verify_bank_shas(bytes(swapped3), trusted, manifest)
 
 
 def _synthetic_manifest() -> dict:
@@ -380,6 +391,7 @@ def _synthetic_evidence(manifest: dict, probe_sha: str = "12" * 32,
     cases = [_expected_case(a, x, y, sp)
              for (a, x, y, sp) in sorted(REQUIRED_EVIDENCE_CASES)]
     runner_sha = _canonical_runner_sha256() if runner_sha is None else runner_sha
+    bank_fields = recorded_bank_sha_fields(manifest)
     prov = {
         "git": {"commit": manifest["source_sha"],
                  "tree": manifest["source_tree"], "clean": True},
@@ -387,8 +399,7 @@ def _synthetic_evidence(manifest: dict, probe_sha: str = "12" * 32,
             "source_sha": manifest["source_sha"],
             "source_tree": manifest["source_tree"],
             "rom_sha256": manifest["rom_sha256"],
-            "bank0_sha256": manifest["bank0_sha256"],
-            "bank1_sha256": manifest["bank1_sha256"],
+            **{field: manifest[field] for field in bank_fields},
             "commit_match": True, "tree_match": True,
         },
         "rom": {"trusted_sha256": manifest["rom_sha256"],
@@ -412,8 +423,7 @@ def _synthetic_evidence(manifest: dict, probe_sha: str = "12" * 32,
         "provenance": prov,
         "cases": cases,
         "failures": [],
-        "bank_shas": {"bank0_sha256": manifest["bank0_sha256"],
-                       "bank1_sha256": manifest["bank1_sha256"]},
+        "bank_shas": {field: manifest[field] for field in bank_fields},
         "probe_sha256": probe_sha,
         "runner_sha256": runner_sha,
         "trusted_sha256": manifest["rom_sha256"],
@@ -461,8 +471,8 @@ class PromotionGateTests(unittest.TestCase):
                 "provenance": prov,
                 "cases": cases,
                 "failures": [],
-                "bank_shas": {"bank0_sha256": manifest["bank0_sha256"],
-                               "bank1_sha256": manifest["bank1_sha256"]},
+                "bank_shas": {field: manifest[field]
+                              for field in recorded_bank_sha_fields(manifest)},
                 "probe_sha256": probe,
                 "runner_sha256": prov["runner_sha256"],
                 "trusted_sha256": manifest["rom_sha256"],
@@ -661,6 +671,51 @@ class PromotionGateTests(unittest.TestCase):
         self.assertFalse(verdict["ready"])
         self.assertTrue(any("observed P" in b and "mismatch" in b for b in verdict["blockers"]),
                         msg=verdict["blockers"])
+
+    def test_manifest_exact_bank_field_set_enforced(self):
+        # #1165: the manifest's per-bank fields must equal the map's bank set
+        # exactly -- an undeclared bank field is refused, not ignored.
+        manifest = _synthetic_manifest()
+        self.assertEqual(verify_multibank_manifest(manifest), manifest)
+        extra = copy.deepcopy(manifest)
+        extra["bank4_sha256"] = "ab" * 32
+        with self.assertRaises(ValueError):
+            verify_multibank_manifest(extra)
+        missing = copy.deepcopy(manifest)
+        del missing["bank2_sha256"]
+        with self.assertRaises(ValueError):
+            verify_multibank_manifest(missing)
+
+    def test_every_map_bank_bound_in_evidence(self):
+        # #1165: bank2/bank3 are no longer optional in the evidence path.
+        from multibank_promotion_gate import assess_promotion
+        manifest = _synthetic_manifest()
+        evidence = _synthetic_evidence(manifest)
+        fields = manifest_bank_sha_fields(_canonical_map())
+        self.assertIn("bank3_sha256", fields)
+        self.assertTrue(assess_promotion(manifest, _canonical_map(), evidence)["ready"])
+        for field in fields:
+            with self.subTest(field=field, where="bank_shas"):
+                bad = copy.deepcopy(evidence)
+                bad["bank_shas"][field] = "99" * 32
+                verdict = assess_promotion(manifest, _canonical_map(), bad)
+                self.assertFalse(verdict["ready"])
+                self.assertTrue(any(field in b for b in verdict["blockers"]),
+                                msg=verdict["blockers"])
+            with self.subTest(field=field, where="manifest_link"):
+                bad = copy.deepcopy(evidence)
+                bad["provenance"]["manifest_link"][field] = "99" * 32
+                verdict = assess_promotion(manifest, _canonical_map(), bad)
+                self.assertFalse(verdict["ready"])
+                self.assertTrue(any(field in b for b in verdict["blockers"]),
+                                msg=verdict["blockers"])
+            with self.subTest(field=field, where="missing"):
+                bad = copy.deepcopy(evidence)
+                del bad["bank_shas"][field]
+                verdict = assess_promotion(manifest, _canonical_map(), bad)
+                self.assertFalse(verdict["ready"])
+                self.assertTrue(any(field in b for b in verdict["blockers"]),
+                                msg=verdict["blockers"])
 
     def test_per_bank_probe_mismatch_refused(self):
         sys.path.insert(0, str(ROOT / "tools"))
