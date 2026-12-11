@@ -122,6 +122,14 @@ class R1MprSafety(unittest.TestCase):
             'at_switch:\n    tam #$01\n    pla\n    tay\n    tya\n    tam #$01\n    rts\n',
             0x34, 2, 'enters MPR0 window')
 
+    def test_reject_branch_into_window_at_save_addr(self):
+        # #1082: branch from outside lands on the pre-switch TMA save, which
+        # would re-run the save (or skip the switch) and corrupt MPR0.
+        self._run_case(
+            '    sei\n    bra at_save\n    tma #$01\nat_save:\n    pha\n    lda #$ff\n'
+            '    tam #$01\n    pla\n    tay\n    tya\n    tam #$01\n    rts\n',
+            0x34, 2, 'enters MPR0 window')
+
     # R3-01 required negative cases (linked verifier)
     def test_r3_01_branch_after_switch_skips_pla_tay(self):
         # Case 1: BRA immediately after TAM switch to TYA before restore TAM.

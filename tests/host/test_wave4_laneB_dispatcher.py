@@ -389,5 +389,119 @@ class TestLaneBDispatcherSafety(unittest.TestCase):
                     self.assertNotIn(token, code)
 
 
+class TestLaneBDispatcherAllowlist(unittest.TestCase):
+    """#1081/#1083: positive dispatcher allowlist and restore epilogue."""
+
+    SWITCH = 0xE110
+
+    def _insn(self, address, mnemonic, operand=""):
+        return (address, 1, b"", mnemonic, operand)
+
+    def _approved(self, slot):
+        seq = [
+            ("php", ""), ("sei", ""), ("pha", ""), ("phx", ""),
+            ("tma", "#$40"), ("pha", ""), ("lda", "#$01"),
+            ("tam", "#$40"),  # switch
+            ("tsx", ""), ("lda", "$2103,x"), ("pha", ""),
+            ("lda", "$2102,x"), ("tax", ""), ("pla", ""),
+            ("jsr", "$C000"), ("pha", ""), ("phx", ""), ("tsx", ""),
+            ("inx", ""), ("inx", ""), ("inx", ""),
+            ("lda", "$2100,x"),
+            ("tam", "#$40"),  # restore
+            ("plx", ""), ("pla", ""), ("pha", ""), ("txa", ""),
+            ("pha", ""), ("tsx", ""), ("inx", ""), ("inx", ""),
+            ("inx", ""), ("inx", ""), ("inx", ""), ("txs", ""),
+            ("dex", ""), ("dex", ""), ("dex", ""), ("dex", ""),
+            ("lda", "$2100,x"), ("pha", ""), ("inx", ""),
+            ("lda", "$2100,x"), ("plx", ""), ("plp", ""), ("rts", ""),
+        ]
+        if slot == 0x34:
+            seq[18:18] = [
+                ("inx", ""), ("inx", ""), ("inx", ""),
+                ("bcc", "$E120"), ("lda", "$2100,x"), ("ora", "#$01"),
+                ("bra", "$E126"), ("lda", "$2100,x"), ("and", "#$FE"),
+                ("sta", "$2100,x"), ("dex", ""), ("dex", ""), ("dex", ""),
+            ]
+        return [self._insn(self.SWITCH - 10 + i, m, o)
+                for i, (m, o) in enumerate(seq)]
+
+    def _check(self, slot, insns):
+        from build_multibank_experimental import (
+            _verify_dispatcher_allowlist, _verify_dispatcher_restore_epilogue)
+        tams = [insn[0] for insn in insns if insn[3] == "tam"]
+        switch, restore = min(tams), max(tams)
+        _verify_dispatcher_allowlist(slot, insns, switch, restore)
+        _verify_dispatcher_restore_epilogue(slot, insns, restore)
+
+    def _mutate(self, slot, old, new):
+        insns = self._approved(slot)
+        index = next(i for i, insn in enumerate(insns)
+                     if (insn[3], insn[4]) == old)
+        insns[index] = self._insn(insns[index][0], new[0], new[1])
+        return insns
+
+    def test_approved_shapes_pass(self):
+        for slot in (0x3F, 0x34, 0x45):
+            with self.subTest(slot=hex(slot)):
+                self._check(slot, self._approved(slot))
+
+    def test_reject_cli_in_middle(self):
+        insns = self._approved(0x3F)
+        insns.insert(10, self._insn(0xE108, "cli"))
+        with self.assertRaisesRegex(ValueError, "CLI not in dispatcher"):
+            self._check(0x3F, insns)
+
+    def test_reject_sei_after_switch(self):
+        insns = self._approved(0x3F)
+        insns.insert(12, self._insn(0xE112, "sei"))
+        with self.assertRaisesRegex(ValueError, "SEI after MPR switch"):
+            self._check(0x3F, insns)
+
+    def test_reject_plp_before_restore(self):
+        insns = self._approved(0x3F)
+        insns.insert(10, self._insn(0xE108, "plp"))
+        with self.assertRaisesRegex(ValueError, "PLP before MPR6 restore"):
+            self._check(0x3F, insns)
+
+    def test_reject_rmw_ops(self):
+        for mnemonic in ("inc", "dec", "asl", "lsr", "rol", "ror", "smb", "rmb"):
+            with self.subTest(mnemonic=mnemonic):
+                insns = self._approved(0x3F)
+                insns.insert(10, self._insn(0xE108, mnemonic, "$2100"))
+                with self.assertRaisesRegex(ValueError, "not in dispatcher instruction allowlist"):
+                    self._check(0x3F, insns)
+
+    def test_reject_unexpected_tma_operand(self):
+        insns = self._mutate(0x3F, ("tma", "#$40"), ("tma", "#$20"))
+        with self.assertRaisesRegex(ValueError, "must target MPR6"):
+            self._check(0x3F, insns)
+
+    def test_reject_lda_immediate_not_before_tam(self):
+        insns = self._approved(0x3F)
+        insns.insert(5, self._insn(0xE105, "lda", "#$FF"))
+        with self.assertRaisesRegex(ValueError, "only allowed for the MPR switch"):
+            self._check(0x3F, insns)
+
+    def test_reject_lda_non_stack_operand(self):
+        insns = self._approved(0x3F)
+        insns.insert(10, self._insn(0xE108, "lda", "$2200,x"))
+        with self.assertRaisesRegex(ValueError, "not an approved stack-page operand"):
+            self._check(0x3F, insns)
+
+    def test_reject_restore_load_wrong_slot(self):
+        # #1083: the MPR6 restore TAM must follow the MPR6 load, not another slot.
+        insns = self._mutate(0x3F, ("lda", "$2100,x"), ("lda", "$2103,x"))
+        with self.assertRaisesRegex(ValueError, "restore TAM #\\$40 must be immediately preceded"):
+            self._check(0x3F, insns)
+
+    def test_reject_restore_load_missing(self):
+        insns = self._approved(0x3F)
+        index = next(i for i, insn in enumerate(insns)
+                     if (insn[3], insn[4]) == ("lda", "$2100,x"))
+        del insns[index]
+        with self.assertRaisesRegex(ValueError, "restore TAM #\\$40 must be immediately preceded"):
+            self._check(0x3F, insns)
+
+
 if __name__ == "__main__":
     unittest.main()
