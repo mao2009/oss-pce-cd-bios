@@ -8,29 +8,34 @@ bank0 headroom left by direct single-bank wiring, and do not re-baseline
 pinned images. This note records why that cannot be completed without a
 capacity decision, and what is already prepared.
 
-## Measured bank0 budgets (base 3588f93c, pinned cc65)
+## Measured bank0 budgets (base 4c169997, pinned cc65)
 
 | Profile | OVERRIDES extent | Headroom below `$E800` |
 |---|---|---|
 | `multibank-experimental` (`spec/multibank_map.json`, slots `$3F`/`$34`/`$45`) | `$E21A-$E800` | **0 B** |
-| normal DEV / `dev-multibank` (`spec/multibank_map_dev.json`, slots `$3F`/`$45`) | `$E21F-$E7B0` | **80 B** (`$50`) |
+| normal DEV / `dev-multibank` (`spec/multibank_map_dev.json`, slots `$3F`/`$45`) | `$E215-$E7F8` | **8 B** |
+
+An earlier measurement at `3588f93c` recorded the normal DEV profile as
+`$E21F-$E7B0` (**80 B**); later merged API overrides consumed that space. The
+experimental extent is unchanged. `make dev-rom` prints the same normal-DEV
+number as `headroom_to_overlay 8`.
 
 A per-slot Bank0 dispatcher is 62 B (`far_call.inc`, non-carry). Wiring a
 slot into the map also replaces its 5-byte fallback stub (`LDX #slot; JMP
-api_unimplemented`), so the net bank0 cost is 57 B: the 62 B body leaves 23 B
-in the normal DEV profile, while the gross 62 B measured against the current
-extent leaves 18 B. Multibank placement therefore does not by itself create
-bank0 room.
+api_unimplemented`), so the net bank0 cost is 57 B: the normal DEV profile is
+**short by 49 B** (57 - 8) and the experimental profile by 57 B. Direct
+single-bank wiring of the body has the same 57 B net cost.
 
 ## Why it is blocked
 
 - Experimental profile: adding the 62 B dispatcher makes
   `verify_multibank` reject the build (`OVERRIDES extent ... erodes $E800
   overlay floor`). The floor is a hard invariant, not a test to relax.
-- Normal DEV profile: 80 B headroom fits the dispatcher (18 B left), but it
-  changes the normal DEV image and therefore the pinned DEV/G5/IPL image
-  hashes and linked-layout baselines. Re-baselining those is explicitly
-  forbidden by the task.
+- Normal DEV profile: 8 B headroom cannot hold the 57 B net cost, so the
+  `$E800` floor check (`src/bank0.cfg` / `verify_multibank`) would fail. Even
+  at a larger budget, wiring changes the normal DEV image and therefore the
+  pinned DEV/G5/IPL image hashes and linked-layout baselines. Re-baselining
+  those is explicitly forbidden by the task.
 
 ## Options (all need an Owner/supervisor decision)
 
@@ -44,13 +49,25 @@ bank0 room.
 ## Unblock condition
 
 An Owner-approved capacity-companion migration or an Owner-approved bank0
-budget change. When unblocked, the remaining steps are: add `47` to the
-chosen map with its own bank (planned bank 4), add the bank cfg, move
-`tests/fixtures/mb47/multibank_dispatcher_47.s` into `src/trampoline/` and
-`tests/fixtures/mb47/slot_47_bank4.s` into the map, register the stack bound
-(dispatcher `$07` / body `$01`) in
-`tests/host/test_wave4_laneB_dispatcher.py`, and extend
-`tests/host/test_1020_mb_slot47_prepared.py` to the linked build.
+budget change. `tests/host/test_1020_mb_slot47_prepared.py` pins both
+profiles fail-closed: `test_normal_dev_bank0_headroom_is_smaller_than_the_net_body_cost`
+fails once normal DEV headroom reaches the 57 B net cost, which is the signal
+to start integration rather than a silent overflow.
+
+When unblocked, the remaining steps are:
+
+1. add `47` to the chosen map with its own bank (planned bank 4) and the bank cfg;
+2. move `tests/fixtures/mb47/multibank_dispatcher_47.s` into `src/trampoline/`
+   and wire `tests/fixtures/mb47/slot_47_bank4.s` through the map;
+3. register the stack bound (dispatcher `$07` / body `$01`) in
+   `tests/host/test_wave4_laneB_dispatcher.py`;
+4. extend `tests/host/test_1020_mb_slot47_prepared.py` to the linked build and
+   replace the capacity-blocked assertions;
+5. re-baseline the pinned DEV/G5/IPL images only with byte-diff confinement
+   evidence, and sync counts only if a ledger state actually changes;
+6. add a pinned-Geargrafx real-core case (`tests/integration/geargrafx_dev_atni.py`)
+   and record `real_core_evidence`; the genuine ABI stays UNVERIFIED and
+   `release_eligible` stays `false`.
 
 ## Prepared artifacts (unlinked)
 
