@@ -92,9 +92,12 @@ value domain, flags, timing, or an error contract.
 implementation against the contract above, not against one exact source
 text. It also proves its own falsifiability: each contract-violating mutant
 (wrong boundary, wrong mirror address, ST2 write, wrong VDC register, missing
-`CLC`, dropped MPR0 restore, reordered mirror/ST1 stores, dropped Y restore)
-must be rejected by the checker. A checker that accepts a mutant fails the
-suite.
+`CLC`, dropped MPR0 restore, reordered mirror/ST1 stores, dropped Y restore,
+deleted or retargeted reject branch, over-deep stack, unbalanced return path,
+wrong MPR0 window value, broken MPR0 restore, IRQ enabled before `SEI`) must be
+rejected by the checker. A checker that accepts a mutant fails the suite. The
+stack cap is not hard-coded: the per-path maximum depth is walked from the
+instruction sequence and every return path must balance to zero.
 
 Not covered here: real-core execution of `$34` (already exists in
 `tests/integration/test_multibank_ex_dmamod_carry.py` and is not repeated).

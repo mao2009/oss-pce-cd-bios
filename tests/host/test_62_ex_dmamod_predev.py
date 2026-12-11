@@ -21,9 +21,9 @@ CONTRACT = json.loads(
 SOURCE = ROOT / CONTRACT["source"]
 
 # Byte sizes of the mnemonics used by the body (HuC6280).
-_SIZES = {"cmp": 2, "bcs": 2, "php": 1, "sei": 1, "phy": 1, "pha": 1, "tma": 2, "tam": 2,
-          "lda": 2, "sta": 3, "pla": 1, "tay": 1, "tya": 1, "ply": 1, "plp": 1, "clc": 1,
-          "sec": 1, "rts": 1}
+_SIZES = {"cmp": 2, "bcs": 2, "php": 1, "sei": 1, "cli": 1, "phy": 1, "pha": 1,
+          "tma": 2, "tam": 2, "lda": 2, "sta": 3, "pla": 1, "tay": 1, "tya": 1,
+          "ply": 1, "plp": 1, "clc": 1, "sec": 1, "rts": 1}
 _LABELS = ("api_slot_34:", "dmamod_reject:")
 
 
@@ -36,6 +36,62 @@ def ops(text):
             continue
         out.append(re.sub(r"\s+", " ", stripped).lower())
     return out
+
+
+def _flow(text):
+    """Instructions with label positions kept, for the stack-path walk."""
+    labels = {}
+    program = []
+    for line in text.splitlines():
+        stripped = line.split(";")[0].strip()
+        if not stripped or stripped.startswith("."):
+            continue
+        if stripped.endswith(":"):
+            labels[stripped[:-1]] = len(program)
+            continue
+        program.append(re.sub(r"\s+", " ", stripped).lower())
+    return program, labels
+
+
+def _stack_extents(program, labels):
+    """Per-path stack depth: (max depth, min depth, depth at each return).
+
+    Walks every branch target and fall-through once per path. A returning path
+    must end at depth 0; the contract cap is applied to the observed maximum.
+    """
+    pushes = ("php", "pha", "phy", "phx")
+    pulls = ("plp", "pla", "ply", "plx")
+    branches = ("bcs", "bcc", "beq", "bne", "bra", "jmp")
+    max_depth = min_depth = 0
+    returns = []
+    pending = [(0, 0, frozenset())]
+    while pending:
+        index, depth, visited = pending.pop()
+        while True:
+            if index >= len(program):
+                returns.append(depth)
+                break
+            if index in visited:  # loop: no return path, do not chase it
+                break
+            visited = visited | {index}
+            op = program[index]
+            mnemonic = op.split(" ", 1)[0]
+            if mnemonic == "rts":
+                returns.append(depth)
+                break
+            if mnemonic in pushes:
+                depth += 1
+            elif mnemonic in pulls:
+                depth -= 1
+            max_depth = max(max_depth, depth)
+            min_depth = min(min_depth, depth)
+            if mnemonic in branches:
+                target = op.split(" ", 1)[1]
+                pending.append((index + 1, depth, visited))
+                index = labels.get(target, len(program))
+            else:
+                index += 1
+    return max_depth, min_depth, returns
 
 
 def body_bytes(instructions):
@@ -63,8 +119,15 @@ def violations(text):
     cmp_ops = [op for op in ins if op.startswith("cmp ")]
     if cmp_ops != [f"cmp #${reserved:02x}"]:
         found.append(f"range check must be exactly one 'cmp #${reserved:02x}', got {cmp_ops}")
-    elif ins.index(cmp_ops[0]) > ins.index("sei"):
+    elif "sei" in ins and ins.index(cmp_ops[0]) > ins.index("sei"):
         found.append("range check must precede the MPR0 window (sei)")
+    bcs_ops = [op for op in ins if op.startswith("bcs ")]
+    if bcs_ops != ["bcs dmamod_reject"]:
+        found.append(f"range check must branch exactly once to dmamod_reject, got {bcs_ops}")
+    elif cmp_ops and ins.index(bcs_ops[0]) != ins.index(cmp_ops[0]) + 1:
+        found.append("BCS must immediately follow the range CMP")
+    if "dmamod_reject:" not in text:
+        found.append("reject label dmamod_reject must be defined")
 
     # 2. VDC target: select the documented register, then write ST0 only once.
     st0 = [op for op in port_writes if op.endswith("$0000")]
@@ -94,7 +157,7 @@ def violations(text):
             ins.index(f"sta ${mirror[2:]}") > ins.index("sta a:$0002"):
         found.append("mirror store must precede the ST1 write (published first)")
 
-    # 5. MPR0 window: save, switch, restore, and no other TAM target.
+    # 5. MPR0 window: $FF, saved/restored, entered under SEI, no other TAM target.
     tam = [op for op in ins if op.startswith("tam ")]
     if tam != ["tam #$01", "tam #$01"]:
         found.append(f"MPR0 window must switch and restore exactly once each, got {tam}")
@@ -102,6 +165,27 @@ def violations(text):
         found.append("MPR0 must be read exactly once (tma #$01)")
     if "tma #$01" in ins and "tam #$01" in ins and ins.index("tma #$01") > ins.index("tam #$01"):
         found.append("MPR0 must be read before it is overwritten")
+    if "sei" not in ins:
+        found.append("IRQs must be masked (sei) across the MPR0 window")
+    if "lda #$ff" not in ins:
+        found.append("MPR0 window must map the I/O page with lda #$FF")
+    switches = [n for n, op in enumerate(ins) if op == "tam #$01"]
+    if len(switches) == 2:
+        first_switch, restore = switches
+        if "lda #$ff" in ins and ins.index("lda #$ff") + 1 != first_switch:
+            found.append("lda #$FF must immediately precede the MPR0 switch")
+        if "sei" in ins and ins.index("sei") > first_switch:
+            found.append("SEI must precede the MPR0 window")
+        if "tma #$01" in ins:
+            saved = ins.index("tma #$01")
+            if saved + 1 >= len(ins) or ins[saved + 1] != "pha":
+                found.append("MPR0 must be saved (tma #$01 then pha)")
+            elif "tay" not in ins or not (saved < ins.index("tay") < restore):
+                found.append("saved MPR0 must be parked in Y (tay) before the restore")
+        if restore == 0 or ins[restore - 1] != "tya":
+            found.append("MPR0 restore must write the saved value (tya then tam #$01)")
+        elif "tay" not in ins or ins.index("tay") > ins.index("tya"):
+            found.append("saved MPR0 must be parked in Y (tay) and restored (tya)")
 
     # 6. Y: saved before the TAY temp, restored after it and before PLP.
     if "phy" not in ins or "ply" not in ins:
@@ -109,13 +193,23 @@ def violations(text):
     elif not (ins.index("phy") < ins.index("tay") < ins.index("ply") < ins.index("plp")):
         found.append("order must be phy < tay < ply < plp")
 
-    # 7. Stack balance on the returning path and PHP/PLP pairing.
+    # 7. Stack: per-path extents derived from the instruction sequence, balanced
+    # at every return path, and PHP/PLP pairing.
     pushes = sum(1 for op in ins if op in ("php", "pha", "phy"))
     pulls = sum(1 for op in ins if op in ("plp", "pla", "ply"))
     if pushes != pulls:
         found.append(f"stack imbalance: {pushes} pushes vs {pulls} pulls")
     if ins.count("php") != 1 or ins.count("plp") != 1:
         found.append("PHP/PLP must be paired exactly once")
+    program, labels = _flow(text)
+    max_depth, min_depth, returns = _stack_extents(program, labels)
+    if any(depth != 0 for depth in returns):
+        found.append(f"stack must be balanced at every return path, got {returns}")
+    if min_depth < 0:
+        found.append(f"stack underflow on a path (depth {min_depth})")
+    if max_depth > CONTRACT["bounds"]["max_transient_stack_bytes"]:
+        found.append(f"max stack depth {max_depth} exceeds the contract cap "
+                     f"{CONTRACT['bounds']['max_transient_stack_bytes']}")
 
     # 8. Result flag: ok path sets C=0 explicitly, reject path C=1.
     if "dmamod_reject:" in text:
@@ -137,9 +231,6 @@ def violations(text):
     if body_bytes(ins) > CONTRACT["bounds"]["body_max_bytes"]:
         found.append(f"body is {body_bytes(ins)} bytes, budget is "
                      f"{CONTRACT['bounds']['body_max_bytes']}")
-    max_pushes = 4
-    if max_pushes != CONTRACT["bounds"]["max_transient_stack_bytes"]:
-        found.append("max transient stack bytes changed without a contract update")
 
     # 10. Provenance markers.
     for marker in ("DEV ONLY", "PROJECT_SPEC_ONLY", "UNVERIFIED", "Issue #62",
@@ -181,6 +272,37 @@ def _swap_lines(first, second):
     return apply
 
 
+def _move_line(prefix, after_prefix):
+    def apply(text):
+        lines = text.splitlines(keepends=True)
+        i = next(n for n, line in enumerate(lines) if line.strip().startswith(prefix))
+        moved = lines.pop(i)
+        j = next(n for n, line in enumerate(lines) if line.strip().startswith(after_prefix))
+        lines.insert(j + 1, moved)
+        return "".join(lines)
+    return apply
+
+
+def _move_line_to_end(prefix):
+    def apply(text):
+        lines = text.splitlines(keepends=True)
+        i = next(n for n, line in enumerate(lines) if line.strip().startswith(prefix))
+        moved = lines.pop(i)
+        if lines and not lines[-1].endswith("\n"):
+            lines[-1] += "\n"
+        lines.append(moved)
+        return "".join(lines)
+    return apply
+
+
+def _compose(*transforms):
+    def apply(text):
+        for transform in transforms:
+            text = transform(text)
+        return text
+    return apply
+
+
 MUTANTS = {
     "wrong_boundary": _replace_once("cmp #$02", "cmp #$03"),
     "wrong_mirror": _replace_once("sta $2243", "sta $2244"),
@@ -194,6 +316,18 @@ MUTANTS = {
     "missing_php": _replace_once("    php\n", "    pha\n"),
     "extra_st2_write": _replace_once("    ply                       ; Y = caller Y",
                                      "    sta a:$0003\n    ply                       ; Y = caller Y"),
+    # R01: the reject branch must exist and target the reject label.
+    "missing_reject_branch": _drop_line("bcs"),
+    "reject_branch_retargeted": _replace_once("bcs dmamod_reject", "bcs api_slot_34"),
+    # R02: per-path stack extents, not a hard-coded maximum.
+    "stack_depth_exceeds_contract": _move_line(
+        "pha                       ; keep A", "pha                       ; save MPR0"),
+    "unbalanced_ok_path": _move_line_to_end(
+        "pla                       ; A = caller A (mode"),
+    # R03: MPR0 window value, save/restore provenance, and SEI ordering.
+    "wrong_mpr0_mapping": _replace_once("lda #$FF", "lda #$FE"),
+    "broken_mpr0_restore": _replace_once("    tya", "    tay"),
+    "irq_enabled_before_sei": _replace_once("    sei", "    cli"),
 }
 
 
