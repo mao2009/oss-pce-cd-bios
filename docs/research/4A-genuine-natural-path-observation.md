@@ -105,8 +105,10 @@ and counts for every media.
   established by these observations.
 - IDR/IRR are 0 at entry (no pending/active interrupt-request bits visible
   in this sample).
-- VDC snapshot at entry (non-invasive state reads only): AR 2 or 5; CR `$88`
-  on the first call of A and B and `$08` afterwards; RCR 0; SR 0.
+- VDC snapshot at entry (non-invasive state reads only; captured by the
+  local-only `run_probe` driver with `vdc_snapshot=True`, which has no CLI
+  flag): AR 2 or 5; CR `$88` on the first call of A and B and `$08` afterwards;
+  RCR 0; SR 0.
 
 ### 2.3 Return state
 
@@ -136,8 +138,10 @@ i.e. RTS resumed at caller+3):
 
 ### 2.4 What the call does / stop point
 
-- **OBSERVED**: it returns synchronously via RTS with SP/MPR restored, and it
-  does not leave pending IRQ state visible at return.
+- **OBSERVED**: the RETURN record is correlated with the caller JSR (SP
+  restored, return PC = caller+3, MPR unchanged). **INFERRED**: an RTS
+  executed (the probe correlates the stack only; it reads no instruction).
+  **UNKNOWN**: IRQ state at return (IDR/IRR are not recorded at return).
 - **UNKNOWN**: RAM reads/writes, BRAM/extended-RAM access, side effects on
   work RAM variables, and the meaning of A=`$68`/X=`$83`/P=0. The commercial
   probe deliberately emits no RAM dumps, so no memory-effect claim is made.
@@ -145,7 +149,7 @@ i.e. RTS resumed at caller+3):
 - **OBSERVED stop point**: all three media runs stop on the instruction
   budget (`reason=budget`, `halt_confirmed=false`), not at `$4A`. Media A:
   ~133,000 WRAM-to-BIOS transfers per cycle (~1,500 TABLE), final PC in the
-  WRAM payload range with the game still executing. Media B: ~292,800 transfers
+  WRAM payload range (CPU executing WRAM code at the budget stop). Media B: ~292,800 transfers
   (~5,071 TABLE). Media C: ~38,900 transfers (~23,143 TABLE). The runs are
   therefore not "stopped before `$4A`" for A/B; for C the budget ended before
   any `$4A` call.
