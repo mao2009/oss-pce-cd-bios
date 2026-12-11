@@ -25,6 +25,8 @@ This revision (implements EX_SPRON $30, EX_SPROFF $31 and EX_DSPOFF $33 on top o
 
 - Dated main status: https://github.com/mao2009/oss-pce-cd-bios/blob/main/docs/status.md
 - Roadmap: https://github.com/mao2009/oss-pce-cd-bios/blob/main/docs/roadmap.md
+- Experimental boot image (DEV-only, not compatible): https://github.com/mao2009/oss-pce-cd-bios/blob/main/docs/experimental-bios-boot.md
+- Frame Tracer measurements: https://github.com/mao2009/oss-pce-cd-bios/blob/main/docs/frame-tracer-measurements.md
 - API implementation ledger: https://github.com/mao2009/oss-pce-cd-bios/blob/main/spec/dev_implementations.json
 - Merged MA_DIV16U: https://github.com/mao2009/oss-pce-cd-bios/pull/480
 - Merged synthetic safety experiment: https://github.com/mao2009/oss-pce-cd-bios/pull/481

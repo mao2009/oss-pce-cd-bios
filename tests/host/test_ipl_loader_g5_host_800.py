@@ -763,6 +763,24 @@ class IplLoaderG52BaseWhitelistTest(unittest.TestCase):
                         loader_defines=["-D", "IPL_PUBLIC", "-D", "IPL_C4_MARKER_INVALIDATE"])
 
 
+class IplLoaderG5ManifestFlagValidationTest(unittest.TestCase):
+    """R11 follow-up: g5_manifest validates experimental flag values itself.
+
+    build_ipl_loader_g5_rom pre-checks these values, but g5_manifest is also
+    called directly by tests/tools; an invalid value there must fail closed
+    instead of being recorded verbatim in the manifest.
+    """
+
+    def test_g5_manifest_rejects_unknown_experimental_flags(self):
+        from build_ipl_loader_g5_2base import g5_manifest
+        for flag_kwargs in ({"c4_marker_invalidate": "bogus"},
+                            {"crshadow_reseed": "bogus"}):
+            with self.subTest(flag_kwargs=flag_kwargs):
+                with self.assertRaises(ValueError):
+                    g5_manifest(SEL, 1, "debug", "v", ["-D", "IPL_PUBLIC"],
+                                b"\x00" * 0x40000, {}, {}, "rom.pce", **flag_kwargs)
+
+
 @requires_cc65
 class IplLoaderG5OutputSafetyTest(unittest.TestCase):
     """R1-R3 + MEDIUM variant: output-symlink / leaf-symlink / normal-dir / variant guards.

@@ -307,6 +307,45 @@ class DesignDocumentTests(unittest.TestCase):
                 self.assertIn(f"**{label}", section, (number, label))
 
 
+class AxisSeparationTests(unittest.TestCase):
+    """A value from one axis is never accepted as evidence or state of another axis."""
+
+    def setUp(self):
+        self.contracts = copy.deepcopy(contracts.load_contracts())
+        self.inventory = json.loads((ROOT / "spec" / "api_slots.json").read_text(encoding="utf-8"))
+        self.markdown = (ROOT / "docs" / "api-inventory.md").read_text(encoding="utf-8")
+
+    def test_provenance_approval_is_not_callee_evidence(self):
+        # PROVENANCE_APPROVAL = APPROVED must not make a slot's verification state acceptable.
+        self.contracts["apis"][0x1E]["provenance_status"] = "APPROVED"
+        with self.assertRaisesRegex(ValueError, "invalid research status"):
+            contracts.validate_contracts(self.contracts, self.inventory, self.markdown)
+
+    def test_a_hypothesis_with_an_executed_callee_is_not_promoted(self):
+        # SOURCE_EVIDENCE (HYPOTHESIS) plus an executed-callee flag stays HYPOTHESIS: there is no promotion path.
+        claim = {"status": "HYPOTHESIS", "value": "x", "sources": ["geargrafx"],
+                 "confidence": "SOURCE_SUPPORTED"}
+        self.assertIsNone(adjudicate(claim, executed_callee=True))
+        self.assertEqual(claim["status"], "HYPOTHESIS")
+
+    def test_callee_verification_state_is_not_a_dev_state(self):
+        ledger = base_ledger()
+        ledger["slots"][0x1E]["state"] = "OBSERVED"
+        self.assertTrue(any("unknown state" in p for p in dev.validate(ledger, SLOTS, OVERRIDES)))
+
+    def test_dev_state_is_not_an_abi_contract_status(self):
+        ledger = base_ledger()
+        ledger["slots"][0x1E]["abi_contract"]["status"] = "DEV_CALLABLE"
+        self.assertTrue(any("unknown abi_contract status" in p
+                            for p in dev.validate(ledger, SLOTS, OVERRIDES)))
+
+    def test_source_evidence_class_is_not_a_verification_state(self):
+        document = copy.deepcopy(base_review())
+        document["apis"][0]["abi_state"] = "SOURCE_FACT"
+        with self.assertRaisesRegex(review.Invalid, "abi state vocabulary"):
+            review.validate(document, contracts.load_contracts(), base_ledger())
+
+
 class OwnerUndecidedStateTests(unittest.TestCase):
     """The undecided tier words are design vocabulary only: they must not be stored or accepted as claim status.
 

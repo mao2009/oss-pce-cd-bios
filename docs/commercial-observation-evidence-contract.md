@@ -115,10 +115,12 @@ fingerprints.
   `hash`, `sha256`, `sha512`, `md5`, `cue_path`, `bin`, `iso`, `title_name`,
   `game_title`, `trace_dump`, `save_path`, plus `path`-family hits such as
   `rom_path` (via `path`/`_dir`); `rom` alone is not blocked so structural
-  `rom_name` survives. Exact safe keys (`_SAFE_EXACT_KEYS`: `title`,
-  `title_basis_stated`, `media`, `confirmed`, `basis`, `source`, `target`,
-  `cold_warm`, `confirmation_method`, `fake_rts_relation`, `rom_name`,
-  `rom_sha256`, `payload_sha256`, `pinned_geargrafx`, `pinned_cc65`) bypass
+  `rom_name` survives. Exact safe keys (`_SAFE_EXACT_KEYS`,
+  `tools/g5_progress_model.py:1283`: `title`,
+  `title_basis_stated`, `media`, `comparison_abc`, `confirmed`, `basis`,
+  `source`, `target`, `cold_warm`, `confirmation_method`,
+  `fake_rts_relation`, `rom_name`, `rom_sha256`, `payload_sha256`,
+  `pinned_geargrafx`, `pinned_cc65`) bypass
   only the key-substring hit for that exact key; `title`/`media` alone are
   safe while any longer `*title*`/`*media*` key is private.
 - Value refusal (`_check_private_value`, after quote/backslash stripping):
@@ -136,17 +138,54 @@ fingerprints.
   `results[i]`); unknown-but-innocent keys still pass value checks, so
   fail-closed is on values, not on novelty. The input is never mutated; a
   sanitized copy is returned.
-- Refusal consequence: `finish()` prints `BLOCKED: public evidence refused`
-  and returns 3; no in-repo public file is created or updated on that path.
-  The commercial structural block reaches the outside-repo path only
-  (`commercial_output`); the in-repo `evidence["commercial"]` join still goes
-  through `sanitize_for_public` first.
+- Refusal consequence: `finish()` sanitizes **every** record unconditionally
+  before writing public evidence; there is no status- or content-based
+  exemption. The default no-flag marker (`status=NOT_RUN`,
+  `reason="no --commercial flag"`) is clean and therefore passes, but
+  extending it with any forbidden sibling field is refused like any other
+  record. A `NOT_RUN` produced by a real attempt is checked too. On refusal it
+  prints `BLOCKED: public evidence refused` and returns 3; no in-repo public
+  file is created or updated on that path (an existing file is left
+  byte-identical). Writes go to a same-directory temp file followed by
+  `os.replace` only after successful validation, so a refusal or failed write
+  never truncates the previous file. The commercial structural block reaches
+  the outside-repo path only (`commercial_output`); the in-repo
+  `evidence["commercial"]` join still goes through `sanitize_for_public`
+  first.
+- Fixed gap (this change): `finish()` previously skipped sanitization whenever
+  the commercial status was `NOT_RUN` and the reason matched the default
+  marker, so a record that kept that marker but added private sibling fields
+  bypassed the check. Sanitization is now unconditional.
+- Fixed gap (this change): a normal no-media selection failure used the
+  legacy reason `NOT_RUN: no commercial CUE found in ./rom/`, which the value
+  check refuses (§3.2) and which therefore discarded the whole public
+  evidence file. The no-media outcome now records the fixed public-safe reason
+  `no commercial media selected`; `BLOCKED` selection messages keep their
+  structural code and remain fail-closed.
+- Fixed gap (this change): the allow-schema listed `comparison_abc` as public,
+  but `_is_private_key` refused it because the key contains the substring
+  `iso`. A commercial run therefore always failed public sanitization at that
+  key even with purely structural values. `comparison_abc` is now in
+  `_SAFE_EXACT_KEYS` (value checks and nested key checks still apply), and
+  `SanitizeTests.test_every_allowlisted_key_passes_key_check` pins the
+  invariant that no `PUBLIC_EVIDENCE_ALLOW_KEYS` entry is refused by the
+  private-substring check.
 - Synthetic proof of the boundary lives in `tests/host/test_g5_harness.py`
   (positive structural pass; negative refusal for nested private keys,
   unknown/media-identifier fields, paths, media filenames, absolute paths,
   and free-text 64-hex in `detail`/`reason`/`note`/nested fields) and in
   `tests/host/test_api_entry_observer.py` (outside-repo write discipline).
-  #894 records the contract; it does not re-run commercial media.
+  `tests/host/test_g5_harness.py::FinishPublicEvidenceWriteTests`
+  proves the `finish()` boundary: an allowed structural record is written
+  atomically; a forbidden payload (absolute path plus 64-hex hash key)
+  returns 3 without creating the file; the `NOT_RUN`/`./rom/` reason returns
+  3 without creating the file; extending the default marker with a forbidden
+  sibling or nested field returns 3; a refusal leaves an existing file
+  unchanged and no temp file behind; a no-media record with the fixed reason
+  is written. `SanitizeTests`
+  `test_comparison_abc_does_not_hide_nested_private_values` pins that the
+  safe `comparison_abc` key is not a subtree exemption. #894 records the
+  contract; it does not re-run commercial media.
 
 ## 5. No-bypass rule
 

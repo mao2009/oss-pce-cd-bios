@@ -440,6 +440,67 @@ class TestJudgeFailClosed(unittest.TestCase):
         self.assertFalse(any("apicall trace truncated/dropped" in f for f in failures))
 
 
+class TestCaseResultStates(unittest.TestCase):
+    def test_non_real_core_results_are_blocked_environment(self):
+        m = load_runner()
+        results = m.run_cases(real_core=False)
+        self.assertEqual(len(results), 5)
+        for r in results:
+            self.assertEqual(r["status"], "BLOCKED")
+            self.assertEqual(r["result_state"], "BLOCKED_ENVIRONMENT")
+
+    def test_run_limit_is_blocked_environment(self):
+        m = load_runner()
+        def fake_build(folder, name, case):
+            raise AssertionError("run-limit case must not build")
+        def fake_exec(*args):
+            raise AssertionError("run-limit case must not execute")
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            results = m.run_prepared_cases(["math_3f"], Path(td), "p", "b", 0xE000,
+                                           fake_exec, 0, 120, fake_build)
+        self.assertEqual(results[0]["status"], "BLOCKED")
+        self.assertEqual(results[0]["result_state"], "BLOCKED_ENVIRONMENT")
+
+    def test_experimental_image_is_blocked_implementation(self):
+        m = load_runner()
+        def fake_build(folder, name, case):
+            raise AssertionError("blocked case must not build")
+        def fake_exec(*args):
+            raise AssertionError("blocked case must not execute")
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            results = m.run_prepared_cases(["bankswitch_3f"], Path(td), "p", "b", 0xE000,
+                                           fake_exec, 3, 120, fake_build)
+        self.assertEqual(results[0]["status"], "BLOCKED")
+        self.assertEqual(results[0]["result_state"], "BLOCKED_IMPLEMENTATION")
+
+    def test_case_pass_is_case_level_only(self):
+        m = load_runner()
+        r = m._case_result("case-x", "PASS")
+        self.assertEqual(r["result_state"], "PASS")
+        self.assertEqual(r["status"], "PASS")
+        self.assertNotIn("genuine_abi_verified", r)
+        self.assertNotIn("release_eligible", r)
+
+    def test_unknown_status_never_becomes_pass(self):
+        m = load_runner()
+        with self.assertRaises(ValueError):
+            m._case_result("case-x", "MYSTERY")
+
+    def test_explicit_result_state_must_match_status_classification(self):
+        m = load_runner()
+        for status, result_state in (("FAIL", "PASS"), ("BLOCKED", "PASS"),
+                                     ("PASS", "FAIL")):
+            with self.subTest(status=status, result_state=result_state):
+                with self.assertRaises(ValueError) as ctx:
+                    m._case_result("case-x", status, result_state=result_state)
+                self.assertIsInstance(ctx.exception, m.CaseResultError)
+        # A consistent explicit state is still accepted.
+        r = m._case_result("case-x", "BLOCKED", "BLOCKED_ABI", result_state="BLOCKED_ABI")
+        self.assertEqual(r["result_state"], "BLOCKED_ABI")
+
+
 class TestMainExitCodes(unittest.TestCase):
     def _run_main(self, m, results):
         import io, contextlib
