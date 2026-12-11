@@ -73,7 +73,7 @@ class G5FourASimHostTests(unittest.TestCase):
         # `before` tracks api_unimplemented (shifted by OVERRIDES layout changes;
         # now $E222 after PR #1103 slot_32/slot_2E/slot_4F edits).
         self.assertEqual(info["table_entry"], "$E0DE")
-        self.assertEqual(info["before"], "a24a4c1de2")
+        self.assertEqual(info["before"], "a24a4c13e2")
         self.assertEqual(info["after"], "60eaeaeaea")
         self.assertEqual(info["classification"][:9], "SIMULATED")
         self.assertFalse(info["dev_callable"])

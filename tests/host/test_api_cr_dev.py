@@ -217,7 +217,7 @@ class SpecContractConsistencyTests(unittest.TestCase):
     def test_sibling_display_slots_remain_stubs(self):
         data = json.loads(SPEC.read_text(encoding="utf-8"))
         by_name = {s["candidate_name"]: s for s in data["slots"]}
-        for name in ("EX_SPRON", "EX_SPROFF", "EX_DSPOFF"):
+        for name in ("EX_DSPOFF",):
             with self.subTest(name=name):
                 self.assertIsNone(by_name[name]["implementation"])
                 self.assertEqual(by_name[name]["abi_contract"]["status"], "UNKNOWN")

@@ -131,7 +131,10 @@ CR_TAIL = bytes((
 # R64 EX_BGOFF $2F re-pin (PR #1146 @ d00af136 sync): slot $2F body replaces a
 # 5-byte stub, shifting later bank0 bodies by +36 B net. ExpG image rebuilt with
 # pinned cc65 71746c829 (debug); deterministic.
-EXPG_IMAGE_SHA256 = "7a70fbf144b7242c78b1bd6ad1d5497d5cd19fb13d4d2324a30420b575f676de"
+# R65 EX_SPRON $30 / EX_SPROFF $31 re-pin (Issues #58/#59): two 41-byte bodies
+# replace two 5-byte stubs (+72 B net) in bank0. ExpG image rebuilt with pinned
+# cc65 71746c829 (debug); deterministic.
+EXPG_IMAGE_SHA256 = "2ebd8cf9dc03807b80e721e74fd90c6a0bd0346a8b5af95caa5abd414f4ec8f5"
 
 # Payload CODE ($3000): seeds the $2502/$2503 shadow, snapshots the $20F3 /
 # $20F7 mirrors pre-chain, calls the 8 ExpG slots through the real table

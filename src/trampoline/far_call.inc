@@ -60,6 +60,9 @@
 .ifndef FAR_BANK
 .error "far_call.inc requires FAR_BANK to be defined by the including slot file"
 .endif
+.ifndef FAR_ENTRY
+FAR_ENTRY = $C000    ; default: body at the MPR6 window start (existing instances)
+.endif
     php              ; [1] save caller P (I/D/C/N/Z incl. T via PLP)
     sei              ; IRQs off across the MPR6 switch window
     pha              ; [2] save A (TMA6 below clobbers A)
@@ -77,7 +80,7 @@
     lda $2102,x      ; A = body input X
     tax              ; X = body input X
     pla              ; A = body input A
-    jsr $C000        ; body bank entry: Y/P per body contract, results per body contract
+    jsr FAR_ENTRY    ; body bank entry: Y/P per body contract, results per body contract
     pha              ; [6] save result A (TAM6 needs A next)
     phx              ; [7] save result X
     ; Frame from the current SP (X=SP after TSX): SP+1=result X,

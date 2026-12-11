@@ -237,7 +237,7 @@ class TestDispatcherStackBound(unittest.TestCase):
 
 class TestCapacityBlocked(unittest.TestCase):
     @requires_cc65
-    def test_experimental_bank0_headroom_is_smaller_than_a_dispatcher(self):
+    def test_experimental_bank0_headroom_fits_a_dispatcher(self):
         from build_multibank_experimental import _overrides_extent
         from build_rom import parse_dbg
         with tempfile.TemporaryDirectory() as td:
@@ -252,9 +252,9 @@ class TestCapacityBlocked(unittest.TestCase):
             _start, end = _overrides_extent(dbg)
             headroom = 0xE800 - end
             self.assertGreaterEqual(headroom, 0)
-            self.assertLess(headroom, DISPATCHER_SIZE,
-                            "experimental bank0 now has room for the $47 "
-                            "dispatcher: unblock the map entry")
+            self.assertGreaterEqual(headroom, DISPATCHER_SIZE,
+                                    "experimental bank0 no longer has room for a "
+                                    "$47 dispatcher; capacity is re-blocked")
 
 
 if __name__ == "__main__":

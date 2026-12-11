@@ -60,6 +60,8 @@
       "src/overrides/slot_2D.s",
       "src/overrides/slot_2E.s",
       "src/overrides/slot_2F.s",
+      "src/overrides/slot_30.s",
+      "src/overrides/slot_31.s",
       "src/overrides/slot_32.s",
       "src/overrides/slot_38.s",
       "src/overrides/slot_39.s",
@@ -86,6 +88,8 @@
       "src/bank1/slot_3F_bank1.s",
       "src/bank2/slot_34_bank2.s",
       "src/bank3/slot_45_bank3.s",
+      "src/bank4/slot_42_bank4.s",
+      "src/bank4/slot_43_bank4.s",
       "src/cd_base_2base.s",
       "src/cd_base_proto.s",
       "src/cd_load_exec_payload.s",
@@ -105,6 +109,8 @@
       "src/startup_probe.s",
       "src/trampoline/multibank_dispatcher.s",
       "src/trampoline/multibank_dispatcher_34.s",
+      "src/trampoline/multibank_dispatcher_42.s",
+      "src/trampoline/multibank_dispatcher_43.s",
       "src/trampoline/multibank_dispatcher_45.s"
     ],
     "fixture_reasons": {
@@ -133,7 +139,11 @@
       "src/bank3/slot_45_bank3.s": "experimental-only multibank body for slot $45 MA_SIN (Issue #79/#1011 capacity layout); CODE segment at $C000 (MPR6 window, bank3); algorithm identical to src/overrides/slot_45.s; MPR6 switch performed by the trampoline, MPR7 stays bank0; stack precondition S >= $02 at body entry (S >= $08 at dispatcher entry, caller SP >= $0A before public JSR; R2-03 transitive bound applies to $46 tail-jump in multibank-experimental); never linked into the normal/production BIOS, not firmware code",
       "src/trampoline/multibank_dispatcher_34.s": "experimental-only bank0 trampoline for slot $34 EX_DMAMOD (Issue #62/#1011); OVERRIDES segment; saves caller state on stack page only; temporarily switches MPR6 to bank2 and restores it on the single return path; MPR7 fixed bank0; SEI masks MPR6 switch window only; stack precondition S >= $0A at dispatcher entry (experimental-only); never linked into the normal/production BIOS, not firmware code",
       "src/trampoline/multibank_dispatcher_45.s": "experimental-only bank0 trampoline for slot $45 MA_SIN (Issue #79/#1011 capacity layout); OVERRIDES segment; saves caller state on stack page only; temporarily switches MPR6 to bank3 and restores it on the single return path; MPR7 fixed bank0; SEI masks MPR6 switch window only; stack precondition S >= $08 at dispatcher entry (caller SP >= $0A, experimental-only; R2-03 transitive for $46 tail-jump); never linked into the normal/production BIOS, not firmware code",
-      "src/cd_ram_load_link.s": "experimental-only CD RAM-load linkage fragment for synthetic media (Issue #241); never linked into the normal/production BIOS, not firmware code"
+      "src/cd_ram_load_link.s": "experimental-only CD RAM-load linkage fragment for synthetic media (Issue #241); never linked into the normal/production BIOS, not firmware code",
+      "src/bank4/slot_42_bank4.s": "experimental-only multibank body for slot $42 MA_DIV16S (Issue #1020 capacity migration); CODE segment at $C000 (MPR6 window, bank4); algorithm identical to src/overrides/slot_42.s; MPR6 switch performed by the trampoline, MPR7 stays bank0; stack precondition S >= $07 at body entry (S >= $0D at dispatcher entry); never linked into the normal/production BIOS, not firmware code",
+      "src/bank4/slot_43_bank4.s": "experimental-only multibank body for slot $43 MA_DIV16U (Issue #1020 capacity migration); CODE segment at $C200 (MPR6 window, bank4, after the $42 body); algorithm identical to src/overrides/slot_43.s; MPR6 switch performed by the trampoline, MPR7 stays bank0; stack precondition S >= $07 at body entry (S >= $0D at dispatcher entry); never linked into the normal/production BIOS, not firmware code",
+      "src/trampoline/multibank_dispatcher_42.s": "experimental-only bank0 trampoline for slot $42 MA_DIV16S (Issue #1020 capacity migration); OVERRIDES segment; saves caller state on stack page only; temporarily switches MPR6 to bank4 and restores it on the single return path; MPR7 fixed bank0; SEI masks MPR6 switch window only; stack precondition S >= $0D at dispatcher entry; never linked into the normal/production BIOS, not firmware code",
+      "src/trampoline/multibank_dispatcher_43.s": "experimental-only bank0 trampoline for slot $43 MA_DIV16U (Issue #1020 capacity migration); OVERRIDES segment; saves caller state on stack page only; temporarily switches MPR6 to bank4 and restores it on the single return path; MPR7 fixed bank0; SEI masks MPR6 switch window only; stack precondition S >= $0D at dispatcher entry; never linked into the normal/production BIOS, not firmware code"
     }
   },
   "files": {
@@ -605,6 +615,64 @@
       ]
     },
     "src/overrides/slot_2F.s": {
+      "role": "api",
+      "tam": [
+        {
+          "mask": "0x01",
+          "value": "0xFF",
+          "purpose": "MPR0 = hardware page for the VDC window (IRQ masked by SEI)"
+        },
+        {
+          "mask": "0x01",
+          "value": "restore",
+          "reason": "caller MPR0 saved by TMA #$01 and restored before return"
+        }
+      ],
+      "transfers": [],
+      "mmio": {
+        "device": "VDC address / data ports",
+        "addresses": [
+          "0x0002"
+        ],
+        "mapping": "window"
+      },
+      "st": [
+        {
+          "op": "st0",
+          "purpose": "select VDC CR (R05)"
+        }
+      ]
+    },
+    "src/overrides/slot_30.s": {
+      "role": "api",
+      "tam": [
+        {
+          "mask": "0x01",
+          "value": "0xFF",
+          "purpose": "MPR0 = hardware page for the VDC window (IRQ masked by SEI)"
+        },
+        {
+          "mask": "0x01",
+          "value": "restore",
+          "reason": "caller MPR0 saved by TMA #$01 and restored before return"
+        }
+      ],
+      "transfers": [],
+      "mmio": {
+        "device": "VDC address / data ports",
+        "addresses": [
+          "0x0002"
+        ],
+        "mapping": "window"
+      },
+      "st": [
+        {
+          "op": "st0",
+          "purpose": "select VDC CR (R05)"
+        }
+      ]
+    },
+    "src/overrides/slot_31.s": {
       "role": "api",
       "tam": [
         {
