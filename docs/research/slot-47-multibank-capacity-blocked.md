@@ -47,14 +47,14 @@ An Owner-approved capacity-companion migration or an Owner-approved bank0
 budget change. When unblocked, the remaining steps are: add `47` to the
 chosen map with its own bank (planned bank 4), add the bank cfg, move
 `tests/fixtures/mb47/multibank_dispatcher_47.s` into `src/trampoline/` and
-`src/bank4/slot_47_bank4.s` into the map, register the stack bound
+`tests/fixtures/mb47/slot_47_bank4.s` into the map, register the stack bound
 (dispatcher `$07` / body `$01`) in
 `tests/host/test_wave4_laneB_dispatcher.py`, and extend
 `tests/host/test_1020_mb_slot47_prepared.py` to the linked build.
 
 ## Prepared artifacts (unlinked)
 
-- `src/bank4/slot_47_bank4.s` -- the 62-byte LIMITED ATNI body in `CODE`
+- `tests/fixtures/mb47/slot_47_bank4.s` -- the 62-byte LIMITED ATNI body in `CODE`
   (unreferenced bank source; the build ignores it until mapped).
 - `tests/fixtures/mb47/multibank_dispatcher_47.s` -- the `$47` dispatcher
   instance (`FAR_BANK = 4`, stack bound derivation in its header).

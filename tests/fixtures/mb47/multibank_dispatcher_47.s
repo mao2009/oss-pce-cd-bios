@@ -7,7 +7,7 @@
 ; docs/research/slot-47-multibank-capacity-blocked.md.
 ;
 ; Planned wiring once unblocked: slot $47 -> bank 4 (MPR6), body at $C000.
-; Body: src/bank4/slot_47_bank4.s
+; Body: tests/fixtures/mb47/slot_47_bank4.s
 ; ABI remains UNVERIFIED and this ROM stays DEV ONLY (release_eligible: false).
 ;
 ; Stack bound (derived from linked bytes, NOT inherited from $3F):

@@ -31,7 +31,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from environment import executable, requires_cc65  # noqa: E402
 
-BODY = ROOT / "src" / "bank4" / "slot_47_bank4.s"
+BODY = ROOT / "tests" / "fixtures" / "mb47" / "slot_47_bank4.s"
 FIXTURE = ROOT / "tests" / "fixtures" / "slot_47.s"
 DISPATCHER = ROOT / "tests" / "fixtures" / "mb47" / "multibank_dispatcher_47.s"
 FAR_CALL = ROOT / "src" / "trampoline" / "far_call.inc"
