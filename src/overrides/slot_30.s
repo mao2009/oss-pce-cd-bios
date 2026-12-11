@@ -1,4 +1,4 @@
-; EX_SPRON - slot $30, candidate entry $E090 (Issue #48). DEV ROM only.
+; EX_SPRON - slot $30, candidate entry $E090 (Issue #58). DEV ROM only.
 ;
 ; Project-own routine, NOT the reference System Card EX_SPRON ABI (remains UNVERIFIED).
 ; Sets the HuC6270 sprite-display bit (CR R05, bit 6: SB) through the shared

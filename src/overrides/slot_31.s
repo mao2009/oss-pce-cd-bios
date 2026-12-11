@@ -1,4 +1,4 @@
-; EX_SPROFF - slot $31 (Issue #49). DEV ROM only.
+; EX_SPROFF - slot $31 (Issue #59). DEV ROM only.
 ;
 ; Project-own routine, NOT the reference System Card EX_SPROFF ABI (remains UNVERIFIED).
 ; Clears the HuC6270 sprite-display bit (CR R05, bit 6: SB) through the shared
