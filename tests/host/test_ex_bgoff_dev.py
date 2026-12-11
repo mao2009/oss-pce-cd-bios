@@ -212,5 +212,94 @@ class SpecContractConsistencyTests(unittest.TestCase):
             self.assertIn(phrase, text)
 
 
+class IntegrationJudgeTests(unittest.TestCase):
+    """The real-core judge's pure helpers, exercised without a core run.
+
+    The mutant reasons and the exact 8 KiB work-RAM length are what stop an
+    unrelated halt/SP/MPR failure (or a malformed dump) from being counted as
+    detection of a specific EX_BGOFF mutant.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(ROOT / "tests" / "integration"))
+        import geargrafx_dev_bgoff as judge
+        cls.judge = judge
+
+    def test_full_wram_accepts_exactly_8192_hex_bytes(self):
+        rows = [{"phase": "cold", "work_ram_hex": "00" * 0x2000},
+                {"phase": "loaded", "work_ram_hex": "AA" * 0x2000}]
+        self.judge.require_full_wram("ok", rows)
+
+    def test_full_wram_rejects_wrong_length_and_bad_values(self):
+        bad = ["00" * 0x1FFF, "00" * 0x2001, "zz", True, None, 8192]
+        for value in bad:
+            with self.subTest(value=repr(value)[:20]):
+                with self.assertRaises(self.judge.cr.InvalidObservation):
+                    self.judge.require_full_wram("bad", [{"phase": "cold", "work_ram_hex": value}])
+        # A loaded row is judged too, not only the cold one.
+        with self.assertRaises(self.judge.cr.InvalidObservation):
+            self.judge.require_full_wram(
+                "bad", [{"phase": "cold", "work_ram_hex": "00" * 0x2000},
+                        {"phase": "loaded", "work_ram_hex": "00" * 0x1FFF}])
+
+    def test_every_mutant_names_its_own_expected_reason(self):
+        names = {name for name, _find, _replace in self.judge.MUTANTS}
+        names |= {name for name, _find, _replace in self.judge.REJECT_MUTANTS}
+        self.assertEqual(set(self.judge.MUTANT_REASONS), names)
+        for name, reasons in self.judge.MUTANT_REASONS.items():
+            with self.subTest(mutant=name):
+                self.assertTrue(reasons)
+                for unrelated in self.judge.UNRELATED_REASONS:
+                    self.assertNotIn(unrelated, reasons)
+
+    def test_kept_case_and_mutant_coverage(self):
+        # Issue #1168: recover #1161's coverage without dropping main's cases.
+        self.assertEqual(len(self.judge.CASES), 8)
+        self.assertEqual(len(self.judge.MUTANTS) + len(self.judge.REJECT_MUTANTS), 8)
+
+    def test_judge_accepts_only_the_matching_reason(self):
+        for name, reasons in self.judge.MUTANT_REASONS.items():
+            with self.subTest(mutant=name):
+                self.assertEqual(self.judge.judge_mutant_rejection(name, f"{name}: {reasons[0]} observed"),
+                                 reasons[0])
+
+    def test_judge_rejects_unrelated_halt_sp_mpr_reasons(self):
+        for name in self.judge.MUTANT_REASONS:
+            for unrelated in self.judge.UNRELATED_REASONS:
+                with self.subTest(mutant=name, reason=unrelated):
+                    with self.assertRaises(ValueError):
+                        self.judge.judge_mutant_rejection(name, f"{name}: {unrelated}")
+
+    def test_judge_rejects_another_mutants_reason(self):
+        with self.assertRaises(ValueError):
+            self.judge.judge_mutant_rejection("bb_not_cleared", "mut: shadow $A5F0, want $A570")
+
+    def test_patch_anchor_requires_a_unique_match(self):
+        rom = bytes([0x00, 0x01, 0x02, 0x03, 0x04])
+        mutant, at = self.judge.patch_anchor(rom, 1, 3, "m", bytes([0x02, 0x03]), bytes([0x09, 0x09]))
+        self.assertEqual(at, 2)
+        self.assertEqual(mutant, bytes([0x00, 0x01, 0x09, 0x09, 0x04]))
+        with self.assertRaisesRegex(ValueError, "not unique"):
+            self.judge.patch_anchor(bytes([0x01, 0x02, 0x01, 0x02]), 0, 4, "m", bytes([0x01, 0x02]), bytes([0, 0]))
+        with self.assertRaisesRegex(ValueError, "not found"):
+            self.judge.patch_anchor(rom, 0, 5, "m", bytes([0x09]), bytes([0x08]))
+        with self.assertRaisesRegex(ValueError, "unchanged ROM"):
+            self.judge.patch_anchor(rom, 0, 5, "m", bytes([0x01, 0x02]), bytes([0x01, 0x02]))
+
+    def test_slot_body_size_reads_the_ld65_module_extent(self):
+        map_text = "\n".join([
+            "Modules list:",
+            "-------------",
+            "slot_2F.o:",
+            "    OVERRIDES         Offs=000000  Size=000029  Align=00001  Fill=0000",
+            "slot_32.o:",
+            "    OVERRIDES         Offs=000029  Size=000005  Align=00001  Fill=0000",
+        ])
+        self.assertEqual(self.judge.slot_body_size(map_text, 0x2F), 0x29)
+        with self.assertRaisesRegex(ValueError, "BLOCKED"):
+            self.judge.slot_body_size(map_text, 0x30)
+
+
 if __name__ == "__main__":
     unittest.main()
