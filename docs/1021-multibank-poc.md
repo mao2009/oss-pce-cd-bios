@@ -48,11 +48,62 @@ ledger. Each slot records `bank`, `dispatcher` (always bank0), `body`,
 `entry` (the slot's `$E000`-table address), and `body_start` (the fixed
 `jsr` target inside the slot bank window). Each bank records `role`,
 `window` (exactly one 8 KiB CPU window), and `mpr`. `shared_routines.bank0`
-lists the only bank0 addresses extra-bank bodies may call (empty for the
-PoC: the body makes no bank0 calls). The structural verifier
+lists the only bank0 routines extra-bank bodies may call (empty for the
+PoC: the body makes no bank0 calls). An entry is either a ca65 symbol name
+(the current contract) or a legacy pinned `0x` address. A named routine is
+resolved from the linked bank0 label output at build time -- the map never
+pins its number -- and a bank body `.import`ing it is linked against a
+generated no-bytes object that exports the resolved absolute symbol. A body
+may not import anything not listed in the map, and an undefined, duplicated,
+or out-of-bank0-window routine is refused. The structural verifier
 (`tools/build_multibank_experimental.py`) enforces the ledger for every
 mapped slot and covers all 32 ROM banks; see
-`tests/host/test_multibank_ledger_lanec.py` for the RED cases.
+`tests/host/test_multibank_ledger_lanec.py` and
+`tests/host/test_1020_shared_routine_symbols.py` for the RED cases.
+
+## Bank0 shared-routine symbol path (#1020 unit (a))
+
+A bank body may call a bank0 routine because MPR7 always maps bank0 at
+`$E000-$FFFF`; only MPR6 is switched by the dispatcher. The linker path is:
+
+1. `shared_routines.bank0` names the allowed routines (ca65 global names).
+2. The bank0 link emits `-Ln` labels; `parse_bank0_labels()` reads the
+exported `al AAAAAA .name` records.
+3. `resolve_shared_routines()` binds each name to that linked address and
+refuses an undefined name, a duplicate name, or an address outside the
+bank0 window. No address is ever pinned in the map.
+4. `render_shared_symbols_source()` emits a no-bytes object exporting the
+resolved absolute symbols; it is assembled with `ca65 -D name=$ADDR` (values
+from the link) and linked into every extra bank. A body `.import` then
+resolves at ld65 time. `-D` alone cannot be used on the body: ca65 refuses
+`-D` together with `.import` for the same symbol.
+5. `check_body_shared_imports()` refuses any body `.import` not listed in the
+map, and ld65 failures for a duplicate external definition or an unresolved
+external are mapped to `ValueError`.
+
+Stack/IRQ/flags for a cross-bank call: `JSR`/`RTS` and `JMP` do not change
+MPR7, so no bank switch or MPR save/restore is needed; the return address
+stays a bank-body-window address and executes with MPR6 still selecting the
+body bank. The dispatcher has already executed `SEI` and does not restore the
+caller's `I` until after the body returns, so a bank0 routine is entered with
+IRQs masked (I=1); IRQ reentrancy across the call is therefore not part of the
+verified domain. Flags are whatever the bank0 routine's own contract leaves
+(`JSR`/`RTS`/`JMP` do not touch P), and the tail's `PLP` restores the caller's
+saved P. Stack cost is the routine's own documented cost plus the 2-byte
+return address for `JSR`; a **tail** call must use `JMP` so the existing
+frame (and the final `RTS`) is unchanged. `div16u_finish` is a shared tail,
+not a callable entry: it pops the frame established by the division body.
+
+Acceptance criteria for the follow-up `$42` migration (separate PR):
+
+- `$42` body lives in its own bank and reaches `div16u_finish` with `JMP`
+  (never `JSR`), proved structurally, so the stack frame is unchanged;
+- `shared_routines.bank0` lists `div16u_finish` by name and the build
+  resolves it from the linked bank0 labels (no pinned address);
+- `$42` A/X/Y/P contract (C/V/N/Z) is preserved and re-proved by host tests;
+- `$43` keeps the single copy of `div16u_finish`;
+- bank0 OVERRIDES headroom is >= 62 B in `multibank-experimental`, the
+  `$E800` floor is intact, ABI stays `UNVERIFIED`, `release_eligible: false`.
 
 ## What the experimental profile guarantees (and does not)
 
