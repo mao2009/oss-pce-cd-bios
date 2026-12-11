@@ -35,6 +35,14 @@
 //   apicall_valid_start/end are -1 and apicall_coverage is "filtered"; the
 //   accounting invariant is apicall_total == recorded + dropped + filtered.
 // Unknown values are refused (exit 2); nothing is guessed.
+// - OSS_PCE_PROBE_MEM_DELTA = 0 | 1 (default 0): when 1 and a watch slot is
+//   selected, snapshot the physical WRAM/backup-RAM/CD-ROM-RAM arrays and VDC
+//   VRAM at each validated JSR entry (direct state pointers, no MMIO, no guest
+//   writes) and at the correlated return emit a MEMDELTA record: per-region changed-byte
+//   count plus coalesced half-open changed-offset ranges (bounded, values are
+//   NEVER emitted), and the return IDR/IRR/timer state. Physical array offsets
+//   are structural facts, not guest content, so commercial output stays
+//   value-free. Default 0 preserves the historical output byte-for-byte.
 //
 // Event-loss contract (Issue #635 follow-up: cap-64 cause/scope + bounded fix).
 // Cause/scope (confirmed): max_apicalls (argv[6], 1..64, default 8) bounds how
@@ -126,6 +134,7 @@
 #include "scsi_controller.h"
 #include "api_watch.h"
 #include "api_entry_caller_scope.h"
+#include "mem_delta.h"
 #include <fstream>
 #include <iterator>
 #include <vector>
@@ -248,6 +257,66 @@ int main(int argc, char** argv) {
         if (end == watch_env || *end != '\0' || value < 0 || value > 80) return 2;
         watch_slot = (int)value;
     }
+    bool mem_delta = false;
+    if (const char* delta_env = std::getenv("OSS_PCE_PROBE_MEM_DELTA")) {
+        std::string value(delta_env);
+        if (value == "0") mem_delta = false;
+        else if (value == "1") mem_delta = true;
+        else return 2;
+    }
+    // A memory delta is only meaningful for a watched, validated JSR frame.
+    if (mem_delta && watch_slot < 0) return 2;
+    // Per-frame entry snapshots, keyed by the APICALL sequence number that
+    // ApiWatch stores in the frame. Entries are dropped with their frame.
+    struct MemSnapshot {
+        std::vector<u8> wram, bram, cdram, vram;
+    };
+    std::map<unsigned, MemSnapshot> snapshots;
+    auto snap_region = [](u8* data, int size) {
+        if (data == nullptr || size <= 0) return std::vector<u8>();
+        return std::vector<u8>(data, data + size);
+    };
+    auto snapshot_now = [&]() {
+        MemSnapshot s;
+        s.wram = snap_region(memory->GetWorkingRAM(), memory->GetWorkingRAMSize());
+        s.bram = snap_region(memory->GetBackupRAM(), memory->GetBackupRAMSize());
+        s.cdram = snap_region(memory->GetCDROMRAM(), memory->GetCDROMRAMSize());
+        // VRAM is 16-bit words; snapshot the raw bytes so the same bounded
+        // offset-range diff applies (byte offsets, little-endian words).
+        u16* vram = core.GetHuC6270_1()->GetVRAM();
+        if (vram != nullptr)
+            s.vram.assign(reinterpret_cast<u8*>(vram),
+                          reinterpret_cast<u8*>(vram) + HUC6270_VRAM_SIZE * 2);
+        return s;
+    };
+    // I/O-side state at the call boundary (register values only, never memory
+    // content): SCSI phase/signals/transfer and CD-ROM IRQ/BRAM/fader state.
+    auto print_io = [&]() {
+        std::printf(",\"scsi_phase\":%d,\"scsi_signals\":%u,\"load_sector\":%u,\"load_count\":%u,"
+                    "\"cd_irq_active\":%u,\"cd_irq_enabled\":%u,\"bram_enabled\":%s,\"cd_reset\":%u,\"fader\":%u",
+                    (int)*scsi->PHASE, (unsigned)*scsi->SIGNALS, (unsigned)*scsi->LOAD_SECTOR,
+                    (unsigned)*scsi->LOAD_SECTOR_COUNT, (unsigned)*cdrom->ACTIVE_IRQS,
+                    (unsigned)*cdrom->ENABLED_IRQS, *cdrom->BRAM_ENABLED ? "true" : "false",
+                    (unsigned)*cdrom->RESET, (unsigned)*cdrom->FADER);
+    };
+    // Emit one bounded, value-free region delta: exact changed count, coalesced
+    // half-open ranges up to the fixed cap, explicit truncation flag.
+    auto print_region = [](const char* name, const std::vector<u8>& before, const std::vector<u8>& after) {
+        // Region sizes are normally identical at entry and return; if a mapping
+        // changed the array size, compare the union against zero fill so the
+        // delta stays well-defined (still offsets/counts only).
+        const unsigned size = before.size() > after.size() ? (unsigned)before.size() : (unsigned)after.size();
+        std::vector<u8> b(size, 0), a(size, 0);
+        for (unsigned i = 0; i < (unsigned)before.size(); i++) b[i] = before[i];
+        for (unsigned i = 0; i < (unsigned)after.size(); i++) a[i] = after[i];
+        MemDeltaRange ranges[kMemDeltaMaxRanges];
+        MemDeltaResult r = MemDeltaDiff(b.data(), a.data(), size, ranges, kMemDeltaMaxRanges);
+        std::printf(",\"%s\":{\"size\":%u,\"changed\":%u,\"truncated\":%s,\"ranges\":[",
+                    name, size, r.changed, r.truncated ? "true" : "false");
+        for (unsigned i = 0; i < r.ranges; i++)
+            std::printf("%s[%u,%u]", i ? "," : "", ranges[i].start, ranges[i].end);
+        std::printf("]}");
+    };
     std::vector<u8> frame(1024 * 512 * 4);
     std::vector<s16> audio(65536);
     GeargrafxCore::GG_Debug_Run debug = {};
@@ -393,8 +462,12 @@ int main(int argc, char** argv) {
                 // treated as returns.
                 if (watch_slot >= 0 && ApiWatch::ValidJsrEntry(sdelta, memory->GetMpr(1) == 0xF8,
                                                                stacked_ret, from_pc)) {
-                    if (!watch.Push(stacked_ret, from_sp, (unsigned)evt_seq, arrival_step))
+                    if (watch.Push(stacked_ret, from_sp, (unsigned)evt_seq, arrival_step)) {
+                        if (mem_delta) snapshots[(unsigned)evt_seq] = snapshot_now();
+                    } else {
                         watch.DiscardAll();
+                        snapshots.clear();
+                    }
                 }
                 const char* ret_json = stack_check[0] == 'M' && std::strcmp(stack_check, "MATCH") == 0 ? "true" :
                     std::strcmp(stack_check, "MISMATCH") == 0 ? "false" : "null";
@@ -410,6 +483,12 @@ int main(int argc, char** argv) {
                             stack_check, ret_json, (unsigned)*cpu->IDR, (unsigned)*cpu->IRR);
                 for (int i = 0; i < 8; i++) std::printf("%s%u", i ? "," : "", memory->GetMpr(i));
                 std::printf("]");
+                if (mem_delta) {
+                    std::printf(",\"timer\":%s,\"timer_counter\":%u,\"timer_reload\":%u,\"speed\":%d",
+                                *cpu->TIMER ? "true" : "false", (unsigned)*cpu->TIMER_COUNTER,
+                                (unsigned)*cpu->TIMER_RELOAD, (int)*cpu->SPEED);
+                    print_io();
+                }
                 if (vdc_snapshot) {
                     // Non-invasive read only: GetState() pointers, never MMIO.
                     // The destructive status path would clear SR; this path never does.
@@ -460,6 +539,33 @@ int main(int argc, char** argv) {
                 ApiWatchResult wr = watch.Observe(cpu->PC->GetValue(),
                                                   cpu->S->GetValue() & 0xFF, step,
                                                   memory->GetMpr(1) == 0xF8);
+                if (mem_delta && wr.kind != ApiWatchResult::NONE) {
+                    // The frame returned: diff the arrays against the entry
+                    // snapshot. Only offsets and counts are emitted (never
+                    // values); an absent frame has no snapshot and no record.
+                    auto snap = snapshots.find(wr.seq);
+                    if (snap != snapshots.end()) {
+                        std::printf("MEMDELTA {\"cycle\":\"%s\",\"step\":%ld,\"seq\":%u,\"ret_kind\":\"%s\",\"ret_pc\":%u,\"ret_delta\":%u,"
+                                    "\"a\":%u,\"x\":%u,\"y\":%u,\"p\":%u,\"sp\":%u,\"mpr\":[",
+                                    cycle, step, wr.seq,
+                                    wr.kind == ApiWatchResult::CORRELATED ? "correlated" : "anomaly",
+                                    wr.ret_pc, wr.delta, cpu->A->GetValue(), cpu->X->GetValue(),
+                                    cpu->Y->GetValue(), cpu->P->GetValue(), cpu->S->GetValue());
+                        for (int i = 0; i < 8; i++) std::printf("%s%u", i ? "," : "", memory->GetMpr(i));
+                        std::printf("],\"idr\":%u,\"irr\":%u,\"timer\":%s,\"timer_counter\":%u,\"timer_reload\":%u,\"speed\":%d",
+                                    (unsigned)*cpu->IDR, (unsigned)*cpu->IRR, *cpu->TIMER ? "true" : "false",
+                                    (unsigned)*cpu->TIMER_COUNTER, (unsigned)*cpu->TIMER_RELOAD, (int)*cpu->SPEED);
+                        print_io();
+                        MemSnapshot now = snapshot_now();
+                        print_region("wram", snap->second.wram, now.wram);
+                        print_region("bram", snap->second.bram, now.bram);
+                        print_region("cdram", snap->second.cdram, now.cdram);
+                        print_region("vram", snap->second.vram, now.vram);
+                        std::printf("}\n");
+                        snapshots.erase(snap);
+                    }
+                }
+                if (mem_delta && watch.Depth() == 0) snapshots.clear();
                 if (wr.kind != ApiWatchResult::NONE) {
                     std::printf("RETURN {\"cycle\":\"%s\",\"step\":%ld,\"seq\":%u,\"ret_pc\":%u,\"ret_delta\":%u,\"ret_kind\":\"%s\","
                                 "\"a\":%u,\"x\":%u,\"y\":%u,\"p\":%u,\"sp\":%u,\"mpr\":[",
@@ -505,6 +611,7 @@ int main(int argc, char** argv) {
         regs("RUN", reason.c_str(), step);
         if (run_down) core.KeyReleased(GG_CONTROLLER_1, GG_KEY_RUN);
         watch.Finish();
+        snapshots.clear();
         std::printf(",\"reason\":\"%s\",\"halt_confirmed\":%s,\"halted_after_step\":%ld,\"halt_confirmation_steps\":%ld,\"halt_confirmation_required\":%ld,\"apicall_truncated\":%s,\"apicall_dropped\":%ld,"
                     "\"apicall_total\":%ld,\"apicall_recorded\":%d,\"apicall_capacity\":%u,\"apicall_table_total\":%ld,\"apicall_nontable_total\":%ld,\"apicall_filtered\":%ld,\"watch_slot\":%d,\"watch_dropped\":%ld,\"watch_unmatched\":%ld,\"watch_matched\":%ld,\"watch_anomaly\":%ld,\"watch_resync\":%ld,\"apicall_coverage_scope\":\"%s\","
                     "\"apicall_valid_start\":%d,\"apicall_valid_end\":%d,\"apicall_coverage\":\"%s\","

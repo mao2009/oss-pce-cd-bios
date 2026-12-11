@@ -106,7 +106,9 @@ def run_probe(probe, rom, cue, labels, budget, mode="synthetic", max_apicalls=No
         raise ValueError(f"probe execution failed (mode {mode})")
     except subprocess.TimeoutExpired:
         raise ValueError("probe timeout")
-    records = {"CAP": [], "HIT": [], "PHASE": [], "RUN": [], "APICALL": [], "RETURN": []}
+    # MEMDELTA is additive and emitted only when the probe's opt-in
+    # OSS_PCE_PROBE_MEM_DELTA is enabled; its absence stays an empty list.
+    records = {"CAP": [], "HIT": [], "PHASE": [], "RUN": [], "APICALL": [], "RETURN": [], "MEMDELTA": []}
     for line in result.stdout.splitlines():
         tag, _, body = line.partition(" ")
         if tag in records:

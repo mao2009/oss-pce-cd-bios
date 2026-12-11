@@ -2,6 +2,7 @@
 // Built and run by tests/host/test_api_entry_observer.py with g++.
 // Prints one PASS/FAIL line per case and exits non-zero on any failure.
 #include "api_watch.h"
+#include "mem_delta.h"
 
 #include <cstdio>
 
@@ -217,6 +218,27 @@ void TestMpr1LossNoRevive()
     ApiWatchResult later = w.Observe(0x4936, 249, 102, true);
     Expect("mpr1_restore_no_revive", later.kind == ApiWatchResult::NONE && w.Correlated() == 0);
 }
+
+// Bounded, value-free diff: coalesced ranges, exact count, explicit truncation.
+void TestMemDelta()
+{
+    const unsigned char before[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    const unsigned char after[8]  = {1, 9, 9, 4, 0, 6, 7, 8};
+    MemDeltaRange ranges[4];
+    MemDeltaResult r = MemDeltaDiff(before, after, 8, ranges, 4);
+    Expect("mem_delta_changed", r.changed == 3 && r.ranges == 2 && !r.truncated);
+    Expect("mem_delta_range0", ranges[0].start == 1 && ranges[0].end == 3);
+    Expect("mem_delta_range1", ranges[1].start == 4 && ranges[1].end == 5);
+    // The count stays exact when the range output is capped.
+    MemDeltaRange one[1];
+    MemDeltaResult capped = MemDeltaDiff(before, after, 8, one, 1);
+    Expect("mem_delta_capped", capped.changed == 3 && capped.ranges == 1 && capped.truncated);
+    // Identical snapshots and empty inputs yield no change.
+    MemDeltaResult same = MemDeltaDiff(before, before, 8, ranges, 4);
+    Expect("mem_delta_same", same.changed == 0 && same.ranges == 0 && !same.truncated);
+    MemDeltaResult empty = MemDeltaDiff(nullptr, nullptr, 0, ranges, 4);
+    Expect("mem_delta_empty", empty.changed == 0 && empty.ranges == 0);
+}
 }  // namespace
 
 int main()
@@ -237,6 +259,7 @@ int main()
     TestDiscardAll();
     TestSpWrapAmbiguous();
     TestMpr1LossNoRevive();
+    TestMemDelta();
     std::printf("%s api_watch_selftest failures=%d\n", g_failures == 0 ? "OK" : "FAILED", g_failures);
     return g_failures == 0 ? 0 : 1;
 }

@@ -1381,11 +1381,11 @@ class PermanentOptInObservationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("OK api_watch_selftest failures=0", result.stdout)
         # Every case must run: a deleted case would otherwise pass silently.
-        self.assertEqual(result.stdout.count("PASS "), 46)
+        self.assertEqual(result.stdout.count("PASS "), 52)
         for name in ("correlated_kind", "stale_above_no_late_pair", "consumed_resync",
                      "nested_outer", "overflow_counted", "finish_no_carry_over",
                      "jsr_reject_mpr1", "edge_delta4_resync", "resync_then_no_match",
-                     "sp_wrap_resync", "mpr1_restore_no_revive"):
+                     "sp_wrap_resync", "mpr1_restore_no_revive", "mem_delta_capped"):
             self.assertIn(f"PASS {name}", result.stdout)
 
     def test_filtered_run_marks_window_invalid(self):
