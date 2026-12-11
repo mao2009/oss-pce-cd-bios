@@ -25,6 +25,8 @@ real-title impact plus availability of a non-guessing next step: **`$4A` > `$25`
 | UNKNOWN | Not observable or not sourced with the current harness. |
 | BLOCKED_ABI | The genuine System Card contract cannot be stated from available evidence; no implementation may claim it. |
 
+Source-document labels used below map to those classes: `CALLER-ONLY`/`SOURCE_FACT` = caller or repository fact (not a callee contract); `HYPOTHESIS` = INFERRED at most; `BLOCKED` = execution-permission blocked (distinct from `BLOCKED_ABI`).
+
 Geargrafx observations are emulator evidence, not proof of physical-hardware behavior. A stub halt, a call
 number, or a caller-side comment is never a callee contract.
 
@@ -42,7 +44,7 @@ number, or a caller-side comment is never a callee contract.
 Evidence:
 
 - **OBSERVED (interface), genuine natural path.** 5 natural table JSRs into `$E0DE` across three media classes
-  (A: 4 calls, B: 1, C: 0 in the budget). Entry A/X/Y/P varied (four distinct A values); every call returned via a
+  (A: 4 calls, B: 1, C: 0 in the budget). Entry A/X/Y/P varied (three distinct A values: `$BD/$00/$FF`); every call returned via a
   correlated stack event with `ret_delta=1`, SP restored, MPR unchanged, return A=`$68`, X=`$83`, P=`$00`, and
   cold/warm identical. Runs ended on the instruction budget, not a confirmed halt.
   Source: `docs/research/4A-genuine-natural-path-observation.md` (2026-12-11).
@@ -73,7 +75,7 @@ experimental evidence classes.
 | Item | State | Source |
 | --- | --- | --- |
 | DEV ledger | id 28: `NOT_READY`, `UNKNOWN`, `implementation null` | `spec/dev_implementations.json` |
-| Implementation | none; the mock model is a design only | `docs/38-bm-delete-contract.md` §9 |
+| Implementation | normal ROM: none (stub). Host-only mock model + fail-closed judge already exist: `tools/bm_delete_fixture.py`, `tools/bm_delete_judge.py`, `tests/host/test_bm_delete_fixture.py`, `tests/host/test_bm_delete_judge.py`, `tests/integration/test_bm_delete_blocker.py` (25 fixture scenarios, recorded in `docs/38-bm-delete-blocker-20261127.md`). Residual tracked as #866. | `docs/38-bm-delete-contract.md` §9, `docs/38-bm-delete-blocker-20261127.md` |
 | G5 reach | only under an experimental `$4A` return: `$1E -> $4A -> $02 -> $02 -> $21 -> $1C` halt | `docs/38-bm-delete-contract.md` §8 |
 
 Evidence:
@@ -85,9 +87,9 @@ Evidence:
 - Caller-side facts only (HuCC): 12-byte name pointer in `_ax`, A stored into `__bm_error`, Y cleared; the
   caller's expected `{OK, NOT_FOUND, NOT_FORMATTED}` set is CALLER-EXPECTED, not a verified callee set.
 
-Single next safe step: implement the **host-only in-memory mock BRAM model plus fail-closed judge** described in
-`docs/38-bm-delete-contract.md` §9. It must not `JSR $E054`, touch real BRAM, MMIO, or a save device. A mock PASS
-proves only self-consistency and keeps the overall verdict `BLOCKED_ABI`.
+Single next safe step: do **not** rebuild the mock/judge; it is already merged. Re-scope the residual #866 items
+(see `docs/38-bm-delete-blocker-20261127.md`) and keep the judge fail-closed. It must not `JSR $E054`, touch real
+BRAM, MMIO, or a save device. A mock PASS proves only self-consistency and keeps the overall verdict `BLOCKED_ABI`.
 
 Dependencies: destructive-operation safety; MPR1 mapping; runtime MMIO interception (#173); separate G5
 re-observation that does not credit SIMULATED_NEXT_API as genuine progress.
@@ -97,7 +99,7 @@ re-observation that does not credit SIMULATED_NEXT_API as genuine progress.
 | Item | State | Source |
 | --- | --- | --- |
 | DEV ledger | id 37: `NOT_READY`, `UNKNOWN`, `implementation null` | `spec/dev_implementations.json` |
-| Implementation | none; normal ROM keeps the stub | `docs/47-ex-scrmod-contract.md` |
+| Implementation | normal ROM: none (stub). Experimental B1 preservation-only scaffold exists: `src/ex_scrmod.s`, `docs/47-ex-scrmod-b1.md`, `tests/integration/test_g5_scrmod_25.py`, `tests/host/test_47_ex_scrmod_scaffold.py`; B1 scaffolds #828/#829/#830/#834 are MERGED. | `docs/47-ex-scrmod-contract.md`, `docs/47-ex-scrmod-b1.md` |
 | G5 reach | CUE[0] `$02 -> $33 -> $4A -> $23 -> $25` halt after the experimental `$4A` return | `docs/47-ex-scrmod-contract.md` §1 |
 
 Evidence:
@@ -110,9 +112,9 @@ Evidence:
   preservation-only scaffolds are conditional and Owner-permitted only; a guessed VDC body (policy C) is
   **FORBIDDEN**.
 
-Single next safe step: build the **G1 harness skeleton only** (host contract shape plus the T01-T14 probe
-skeleton), with no `$25` body. A B1 preservation-only scaffold may be wired into an experimental image only
-with Owner permission; it is SIMULATED pathfinding, never `$25` semantics.
+Single next safe step: use the existing B1 scaffold/harness evidence instead of rebuilding it, and define the
+**G1 functional contract** only if public evidence supports a target register/input/shadow/timing. B1 is
+SIMULATED pathfinding, never `$25` semantics, and any further experimental wiring stays Owner-gated.
 
 Dependencies: genuine target register/input/shadow/timing; a pin-able VDC manual citation (current bit/mask claims
 are HYPOTHESIS); experimental image placement; no VDC oracle exists yet.
@@ -176,8 +178,8 @@ the non-return vs return question.
 | Rank | Target | Next executable milestone | Why this rank | Permission | Main risk |
 | --- | --- | --- | --- | --- | --- |
 | 1 | `$4A` | Consolidate the published interface observation, then add a synthetic-validated write-breakpoint capability to the probe | The only blocker with genuine entry/return data and an experimental body; first stop on both observed CUEs | Synthetic: none. Genuine media: Owner | Probe memory hooks must be side-effect-free; Geargrafx-only evidence |
-| 2 | `$25` | G1 harness skeleton (host contract shape + T01-T14 probe skeleton), no body | Non-destructive, fully planned, next stop on CUE[0]; no VDC oracle needed for G1 | None for G1; Owner for B1 | A scaffold can be mistaken for an implementation |
-| 3 | `$1C` | Host-only mock BRAM model + fail-closed judge | Destructive slot; the mock is the only safe executable work | None | Mock PASS proves only self-consistency |
+| 2 | `$25` | Reuse merged B1 scaffold evidence; define a G1 functional contract only with public register/input evidence | Non-destructive, next stop on CUE[0]; B1 already exists | Owner for further experimental wiring | A scaffold can be mistaken for an implementation |
+| 3 | `$1C` | Re-scope residual #866 on the existing mock/judge | Destructive slot; the mock/judge is already merged and is the only safe executable work | None | Mock PASS proves only self-consistency |
 | 4 | `$29` | No implementation; decide the VBlank/IRQ architecture first | Blocked on architecture and not reached in R56 | Owner architecture decision | Polling would consume IRQ events |
 | 5 | `$05` | No implementation; obtain an executable callee/interception first | No caller, no callee, non-returning hypothesis | Reference JSR + #173 | Wrong control transfer |
 
