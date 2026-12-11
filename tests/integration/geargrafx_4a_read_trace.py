@@ -60,12 +60,18 @@ def main():
     args.output.write_text(json.dumps(records, indent=1, sort_keys=True) + "\n", encoding="ascii")
     # Structural summary only: no paths, names, hashes or memory values.
     for cycle in ("cold", "warm"):
-        calls = [c for c in records["APICALL"] if c["cycle"] == cycle]
+        calls = {c["seq"]: c for c in records["APICALL"] if c["cycle"] == cycle}
         rets = [r for r in records["RETURN"] if r["cycle"] == cycle]
-        print(f"cycle={cycle} apicalls={len(calls)} returns={len(rets)}")
+        runs = [r for r in records["RUN"] if r["cycle"] == cycle]
+        print(f"cycle={cycle} apicalls={len(calls)} returns={len(rets)} "
+              f"read_trace_valid={runs[0].get('read_trace_valid') if runs else None}")
         for r in rets:
-            print(f"  seq={r['seq']} ret_pc={r['ret_pc']:#06x} a={r['a']:#04x} x={r['x']:#04x} "
-                  f"reads={len(r.get('reads', []))}")
+            call = calls.get(r["seq"])
+            caller = f"{call['caller_pc']:#06x}" if call else "none"
+            entry_mpr = call["mpr"] if call else None
+            print(f"  seq={r['seq']} caller_pc={caller} entry_mpr={entry_mpr} "
+                  f"ret_pc={r['ret_pc']:#06x} ret_kind={r['ret_kind']} "
+                  f"reads={len(r.get('reads', []))} read_valid={r.get('read_valid')}")
 
 
 if __name__ == "__main__":
