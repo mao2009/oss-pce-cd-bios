@@ -243,13 +243,17 @@ class AssemblyStaticTests(unittest.TestCase):
         self.assertEqual(sum(1 for tok in code.split() if tok == "bra"), 1)
         self.assertEqual(sum(1 for tok in code.split() if tok == "beq"), 0)
 
-    def test_fragment_is_not_linked_into_the_dev_rom(self):
-        # The ceiling guard: no src/overrides/slot_33.s may exist on this
-        # branch, so tools/build_rom.py must not list $33 as overridden.
+    def test_slot_33_override_is_the_dev_only_family_body(self):
+        # The production DEV override for $33 is src/overrides/slot_33.s
+        # (shared $30/$31/$33 family body). It is not the experimental
+        # src/ex_cr_family.s fragment, and it stays DEV-only.
         sys.path.insert(0, str(ROOT / "tools"))
         from build_rom import overrides
-        self.assertNotIn(0x33, set(overrides()))
-        self.assertFalse((ROOT / "src" / "overrides" / "slot_33.s").exists())
+        self.assertEqual(overrides()[0x33], ROOT / "src" / "overrides" / "slot_33.s")
+        text = (ROOT / "src" / "overrides" / "slot_33.s").read_text(encoding="utf-8")
+        self.assertIn("UNVERIFIED", text)
+        self.assertNotIn("status = VERIFIED", text)
+        self.assertIn("release_eligible: false", text)
 
 
 class SpecContractConsistencyTests(unittest.TestCase):
@@ -257,20 +261,21 @@ class SpecContractConsistencyTests(unittest.TestCase):
         data = json.loads(SPEC.read_text(encoding="utf-8"))
         return next(s for s in data["slots"] if s.get("candidate_name") == "EX_DSPOFF")
 
-    def test_ledger_entry_stays_unwired(self):
+    def test_ledger_entry_is_dev_only_and_unapproved(self):
         entry = self._entry()
-        self.assertIsNone(entry["implementation"])
-        self.assertEqual(entry["abi_contract"]["status"], "UNKNOWN")
-        self.assertEqual(entry["host_evidence"], [])
-        self.assertEqual(entry["real_core_evidence"], [])
+        self.assertEqual(entry["implementation"]["source"], "src/overrides/slot_33.s")
+        self.assertEqual(entry["abi_contract"]["status"], "PROJECT_SPEC_ONLY")
+        self.assertNotEqual(entry["abi_contract"]["status"], "VERIFIED")
+        self.assertEqual(entry["host_evidence"], ["tests/host/test_cr_family_30_31_33_dev.py"])
+        self.assertEqual(entry["real_core_evidence"], ["tests/integration/geargrafx_dev_cr_family.py"])
         self.assertEqual(entry["state"], "NOT_READY")
         self.assertIsNone(entry["approval"]["approved_by"])
 
     def test_implementation_counts_match_spec(self):
         data = json.loads(SPEC.read_text(encoding="utf-8"))
         implemented = [s for s in data["slots"] if s.get("implementation")]
-        self.assertEqual(len(implemented), 24)
-        self.assertEqual(len(data["slots"]) - len(implemented), 57)
+        self.assertEqual(len(implemented), 27)
+        self.assertEqual(len(data["slots"]) - len(implemented), 54)
 
 
 if __name__ == "__main__":

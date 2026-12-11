@@ -46,9 +46,15 @@ class ProductionWiringGuardTests(unittest.TestCase):
         self.assertNotIn(0x02, overrides())
         self.assertFalse((ROOT / "src" / "overrides" / "slot_02.s").exists())
 
-    def test_no_slot_33_override_on_disk(self):
-        self.assertNotIn(0x33, overrides())
-        self.assertFalse((ROOT / "src" / "overrides" / "slot_33.s").exists())
+    def test_slot_33_override_is_not_the_experiment_stub(self):
+        # The production $33 override exists since the $30/$31/$33 family landed;
+        # this guard still proves the SIMULATED return experiment's immediate-RTS
+        # stub is not what production links.
+        self.assertEqual(overrides()[0x33], ROOT / "src" / "overrides" / "slot_33.s")
+        text = (ROOT / "src" / "overrides" / "slot_33.s").read_text(encoding="utf-8")
+        self.assertIn("api_slot_33:", text)
+        stub = ROOT / "tests" / "integration" / "slot02_return_stub.s"
+        self.assertNotEqual((ROOT / "src" / "overrides" / "slot_33.s").read_bytes(), stub.read_bytes())
 
     def test_no_slot_4A_override_on_disk(self):
         self.assertNotIn(0x4A, overrides())

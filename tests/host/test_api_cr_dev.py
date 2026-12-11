@@ -214,13 +214,20 @@ class SpecContractConsistencyTests(unittest.TestCase):
         self.assertEqual(entry["state"], "NOT_READY")
         self.assertIsNone(entry["approval"]["approved_by"])
 
-    def test_sibling_display_slots_remain_stubs(self):
+    def test_sibling_display_slots_are_dev_only_implementations(self):
+        # $30/$31/$33 are now project-own DEV implementations (shared body in
+        # src/overrides/slot_33.s). The reference ABI stays UNVERIFIED: the
+        # ledger status is PROJECT_SPEC_ONLY, never VERIFIED.
         data = json.loads(SPEC.read_text(encoding="utf-8"))
         by_name = {s["candidate_name"]: s for s in data["slots"]}
         for name in ("EX_SPRON", "EX_SPROFF", "EX_DSPOFF"):
             with self.subTest(name=name):
-                self.assertIsNone(by_name[name]["implementation"])
-                self.assertEqual(by_name[name]["abi_contract"]["status"], "UNKNOWN")
+                entry = by_name[name]
+                self.assertIsNotNone(entry["implementation"])
+                self.assertEqual(entry["abi_contract"]["status"], "PROJECT_SPEC_ONLY")
+                self.assertNotEqual(entry["abi_contract"]["status"], "VERIFIED")
+                self.assertEqual(entry["state"], "NOT_READY")
+                self.assertIsNone(entry["approval"]["approved_by"])
 
 
 

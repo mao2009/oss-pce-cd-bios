@@ -11,7 +11,7 @@ Merged [#681](https://github.com/mao2009/oss-pce-cd-bios/pull/681) and [#683](ht
 
 Historical main `5a8dc5a` (2026-11-06) had DEV implementation count 14/81, 67 stubs, owner-approved DEV_CALLABLE 0, reference ABI VERIFIED 0/81 and reference JSR permitted 0/81. Historical main `f90c16b` had 9 DEV implementations and 72 stubs. Current counts live in [status.md](status.md) (Snapshot: main `d00af136` (2026-12-10). When this page and a ledger disagree the ledgers win: DEV counts/state/approval follow `spec/dev_implementations.json`, reference ABI follows the applicable contract/evidence ledgers, reference JSR follows `spec/reference_jsr_gate.json` and its gate rules. status.md is a dated summary/pointer and README/Pages/testing.md are derived displays. None of the above is a commercial game-compatibility result.
 
-this revision: DEV implementation count 24/81, 57 stubs.
+this revision: DEV implementation count 27/81, 54 stubs.
 
 ## Host tests
 

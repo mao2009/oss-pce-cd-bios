@@ -7,11 +7,11 @@ Sources:
 - [Stum 2025 System Card method offsets](https://www.stum.de/2025/pcenginebiosoffsets/) — jump table and revision-specific addresses; four additional named slots are the author's **unofficial labels**, not verified official API names.
 
 Calls are conventionally located at candidate CPU-visible `$E000 + 3*slot`, with MPR requirements; **verify memory mapping** in #1. The entry is not a fixed implementation address. For PSG child services, `48/NN` denotes candidate selector NN in the `PSG_BIOS` dispatcher, **not** a separate jump-table location. The **reference-ABI research** status remains hypothesis / provenance pending / independently unverified. Separately, Snapshot: main `d00af136` (2026-12-10).json` (JSR axis per `spec/reference_jsr_gate.json`), owner-approved DEV_CALLABLE **0**, reference ABI VERIFIED **0/81**, reference JSR permitted **0/81**; all 81 ledger rows keep `state: NOT_READY` pending owner approval.
-This revision implements EX_BGOFF ($2F) for **24/81 project-defined DEV implementations** and **57 stubs** in its branch ledger. Historical main `233bd189` (2026-12-01) had 22/81 and 59 stubs.
+This revision implements EX_SPRON ($30), EX_SPROFF ($31) and EX_DSPOFF ($33) for **27/81 project-defined DEV implementations** and **54 stubs** in its branch ledger. Historical main `233bd189` (2026-12-01) had 22/81 and 59 stubs.
 Historical main `5a8dc5a` (2026-11-06) had 14 DEV implementations and 67 stubs. Historical main `f90c16b` had 9 DEV implementations and 72 stubs.
 The candidate inventory does not replace the actual `spec/dev_implementations.json` ledger; see [status](status.md).
 
-this revision: DEV implementation count 24/81, 57 stubs.
+this revision: DEV implementation count 27/81, 54 stubs.
 
 ### Known conflicts
 

@@ -66,25 +66,23 @@ class ExperimentalSlot33SourceTests(unittest.TestCase):
         self.assertIn(".export ex_dspoff, experimental_slot_33",
                       FAMILY.read_text(encoding="utf-8"))
 
-    def test_no_normal_rom_override_for_slot_33(self):
+    def test_normal_rom_override_for_slot_33_is_the_dev_family(self):
         from build_rom import overrides
-        self.assertNotIn(SLOT, set(overrides()))
-        self.assertFalse((ROOT / "src" / "overrides" / "slot_33.s").exists())
+        self.assertEqual(overrides()[SLOT], ROOT / "src" / "overrides" / "slot_33.s")
 
-    def test_spec_ledger_still_describes_the_normal_rom(self):
-        # The ledger tracks the normal DEV ROM (no $33 override there); the
-        # experimental wiring is recorded in the experimental manifest instead.
+    def test_spec_ledger_describes_the_dev_family_not_the_experimental_one(self):
         data = json.loads((ROOT / "spec" / "dev_implementations.json").read_text(encoding="utf-8"))
         entry = next(s for s in data["slots"] if s.get("candidate_name") == "EX_DSPOFF")
-        self.assertIsNone(entry["implementation"])
-        self.assertEqual(entry["abi_contract"]["status"], "UNKNOWN")
-        self.assertEqual(entry["host_evidence"], [])
-        self.assertEqual(entry["real_core_evidence"], [])
+        self.assertEqual(entry["implementation"]["source"], "src/overrides/slot_33.s")
+        self.assertEqual(entry["abi_contract"]["status"], "PROJECT_SPEC_ONLY")
+        self.assertNotEqual(entry["abi_contract"]["status"], "VERIFIED")
+        self.assertEqual(entry["host_evidence"], ["tests/host/test_cr_family_30_31_33_dev.py"])
+        self.assertEqual(entry["real_core_evidence"], ["tests/integration/geargrafx_dev_cr_family.py"])
         self.assertEqual(entry["state"], "NOT_READY")
         self.assertIsNone(entry["approval"]["approved_by"])
         implemented = [s for s in data["slots"] if s.get("implementation")]
-        self.assertEqual(len(implemented), 24)
-        self.assertEqual(len(data["slots"]) - len(implemented), 57)
+        self.assertEqual(len(implemented), 27)
+        self.assertEqual(len(data["slots"]) - len(implemented), 54)
 
     def test_api_slot_mapping_is_unchanged(self):
         slots = json.loads((ROOT / "spec" / "api_slots.json").read_text(encoding="utf-8"))["slots"]
@@ -130,15 +128,12 @@ class ExperimentalSlot33BuildTests(unittest.TestCase):
         cls.labels = _parse_labels((out / "experimental-boot.lbl").read_text(encoding="utf-8"))
         cls.manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
 
-    def test_normal_rom_keeps_the_nonreturning_stub(self):
-        stub = self.labels["api_slot_33"] if "api_slot_33" in self.labels else None
+    def test_normal_rom_routes_slot_33_to_the_dev_body_not_the_stub(self):
         table = bytes(self.normal[TABLE_AT:TABLE_AT + 3])
         self.assertEqual(table[0], 0x4C)  # JMP absolute
         target = table[1] | (table[2] << 8)
-        self.assertEqual(bytes(self.normal[target - 0xE000:target - 0xE000 + 2]), bytes((0xA2, SLOT)))
-        self.assertEqual(self.normal[target - 0xE000 + 2], 0x4C)  # LDX #$33; JMP handler
-        if stub is not None:
-            self.assertEqual(target, stub)
+        # The nonreturning fallback starts with LDX #$33; the DEV body does not.
+        self.assertNotEqual(bytes(self.normal[target - 0xE000:target - 0xE000 + 2]), bytes((0xA2, SLOT)))
 
     def test_normal_rom_probe_overlay_stays_padding(self):
         self.assertEqual(self.normal[OVERLAY_START:OVERLAY_END], b"\xff" * 0x800)

@@ -144,7 +144,7 @@ def _decode_wram_hex(label, row, field="work_ram_hex"):
 
 
 def check(label, rows, halt, a, x, y, p, sp, cr_low, cr_high, set_mask, clear_mask,
-          seed_shadow=True):
+          seed_shadow=True, extra_pushes=0):
     # --- observation shape/validity (must fail as InvalidObservation, never contract) ---
     if not isinstance(rows, (list, tuple)):
         _obs_error(label, "probe observation rows must be a list/tuple")
@@ -229,7 +229,10 @@ def check(label, rows, halt, a, x, y, p, sp, cr_low, cr_high, set_mask, clear_ma
     # checked, not blanket-excluded). Anything else changing means the API
     # wrote where it must not.
     if before is not None:
-        depth = 4 if seed_shadow else 3  # ok: JSR(2)+PHP+PHA+MPR0; reject: minus MPR0
+        # ok: JSR(2)+PHP+PHA+MPR0; reject: minus MPR0. extra_pushes counts
+        # further caller-state saves a family head performs (e.g. PHX in the
+        # shared $30/$31/$33 body), each one byte deeper on both paths.
+        depth = (4 if seed_shadow else 3) + extra_pushes
         owned = set(range(STORE - WRAM_BASE, STORE - WRAM_BASE + 8))
         owned |= {SHADOW_LO - WRAM_BASE, SHADOW_MAGIC - WRAM_BASE}
         owned |= {SENTINEL - WRAM_BASE + i for i in range(SENTINEL_LEN)}

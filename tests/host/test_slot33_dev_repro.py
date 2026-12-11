@@ -252,16 +252,18 @@ class DevSourceStaticTests(unittest.TestCase):
 
 
 class DevLedgerGapTests(unittest.TestCase):
-    def test_ledger_stays_unwired_dev_only(self):
+    def test_ledger_stays_dev_only_and_unapproved(self):
         import json
         data = json.loads(SPEC.read_text(encoding="utf-8"))
         entry = next(s for s in data["slots"]
                      if s.get("candidate_name") == "EX_DSPOFF")
-        self.assertIsNone(entry["implementation"])
-        self.assertEqual(entry["abi_contract"]["status"], "UNKNOWN")
-        self.assertEqual(entry["host_evidence"], [])
-        self.assertEqual(entry["real_core_evidence"], [])
+        self.assertEqual(entry["implementation"]["source"], "src/overrides/slot_33.s")
+        self.assertEqual(entry["abi_contract"]["status"], "PROJECT_SPEC_ONLY")
+        self.assertNotEqual(entry["abi_contract"]["status"], "VERIFIED")
+        self.assertEqual(entry["host_evidence"], ["tests/host/test_cr_family_30_31_33_dev.py"])
+        self.assertEqual(entry["real_core_evidence"], ["tests/integration/geargrafx_dev_cr_family.py"])
         self.assertEqual(entry["state"], "NOT_READY")
+        self.assertIsNone(entry["approval"]["approved_by"])
 
 
 class ToolchainGateTests(unittest.TestCase):
