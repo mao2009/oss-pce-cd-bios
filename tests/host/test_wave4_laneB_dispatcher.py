@@ -503,5 +503,36 @@ class TestLaneBDispatcherAllowlist(unittest.TestCase):
             self._check(0x3F, insns)
 
 
+class TestSlot34CarryDiamondRequired(unittest.TestCase):
+    """#1186: slot $34's FAR_RESULT_CARRY contract IS the carry-merge diamond.
+
+    A $34 dispatcher without the BCC/BRA diamond used to pass because the
+    diamond verifier only ran when branches existed, while the $34 restore
+    epilogue check is skipped on the assumption that the diamond pins it.
+    """
+
+    def _check(self, slot, branch_edges):
+        from build_multibank_experimental import _verify_dispatcher_branches
+        _verify_dispatcher_branches(slot, [], branch_edges, [], None)
+
+    def test_slot34_without_diamond_rejected(self):
+        with self.assertRaisesRegex(ValueError, "carry-merge diamond required"):
+            self._check(0x34, [])
+
+    def test_slot34_with_diamond_reaches_diamond_verifier(self):
+        # The empty instruction list cannot satisfy the exact diamond shape:
+        # the requirement must route $34 into _verify_slot34_carry_diamond.
+        with self.assertRaisesRegex(ValueError, "carry-merge branch address not in decoded spans"):
+            self._check(0x34, [(0xE100, 0xE110), (0xE106, 0xE116)])
+
+    def test_straight_line_slots_still_have_no_branches(self):
+        self._check(0x3F, [])
+        self._check(0x45, [])
+
+    def test_non_34_branch_still_rejected(self):
+        with self.assertRaisesRegex(ValueError, "only slot \\$34"):
+            self._check(0x3F, [(0xE100, 0xE110)])
+
+
 if __name__ == "__main__":
     unittest.main()
