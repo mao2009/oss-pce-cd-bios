@@ -977,6 +977,78 @@ def _parse_lda_imm(operand: str):
     return None
 
 
+# Positive dispatcher instruction allowlist (#1081). The straight-line
+# dispatcher is ferry/stack/switch/return only; the $34 carry-merge diamond
+# additionally updates the saved-P byte in place. Anything else (CLI, PLP in
+# the middle, SEI after the switch, RMW/BBR/BBS, block transfer, ...) is
+# rejected rather than blacklisted one mnemonic at a time.
+_DISPATCHER_ALLOWED = frozenset({
+    'php', 'sei', 'pha', 'phx', 'tma', 'lda', 'tam', 'tsx', 'tax', 'pla',
+    'jsr', 'plx', 'txa', 'inx', 'txs', 'dex', 'plp', 'rts',
+})
+_DISPATCHER_ALLOWED_34 = _DISPATCHER_ALLOWED | {'bcc', 'bra', 'ora', 'and', 'sta'}
+# Stack-page operands the dispatcher may read; a nonzero $21xx base is
+# still constrained to the stack page ($22xx would leave it).
+_DISPATCHER_LDA_STACK_RE = re.compile(r'^\$21[0-9a-f]{2},x$')
+
+
+def _verify_dispatcher_allowlist(slot: int, insns, switch_addr: int,
+                                 restore_addr: int) -> None:
+    """#1081: positive mnemonic/operand allowlist for dispatcher instructions."""
+    allowed = _DISPATCHER_ALLOWED_34 if slot == 0x34 else _DISPATCHER_ALLOWED
+    for index, (address, _size, _raw, mnemonic, operand) in enumerate(insns):
+        op = operand.strip().lower()
+        if mnemonic not in allowed:
+            raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X}: '
+                             f'{mnemonic.upper()} not in dispatcher instruction '
+                             'allowlist (breaks straight-line ordering proof)')
+        if mnemonic in ('tam', 'tma') and op != '#$40':
+            raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X}: '
+                             f'{mnemonic.upper()} {operand} must target MPR6 #$40')
+        if mnemonic == 'tma' and address > switch_addr:
+            raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X}: '
+                             'TMA after MPR switch (save must precede switch)')
+        if mnemonic == 'sei' and address > switch_addr:
+            raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X}: '
+                             'SEI after MPR switch (IRQ mask window)')
+        if mnemonic == 'plp' and address < restore_addr:
+            raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X}: '
+                             'PLP before MPR6 restore')
+        if mnemonic == 'lda':
+            if op.startswith('#'):
+                nxt = insns[index + 1][3] if index + 1 < len(insns) else None
+                if nxt != 'tam':
+                    raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X}: '
+                                     f'LDA {operand} immediate is only allowed '
+                                     'for the MPR switch')
+            elif not _DISPATCHER_LDA_STACK_RE.match(op):
+                raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X}: '
+                                 f'LDA {operand} not an approved stack-page operand')
+
+
+def _verify_dispatcher_restore_epilogue(slot: int, insns,
+                                        restore_addr: int) -> None:
+    """#1083: non-$34 restore TAM #$40 must follow the MPR6 restore load.
+
+    The approved $3F/$45 epilogue rebases X to the MPR6 slot and loads it
+    with `lda $2100,x` immediately before `tam #$40`. Accepting any other
+    predecessor (missing load, wrong stack slot) would let the dispatcher
+    restore a value that is not the saved MPR6.
+    """
+    if slot == 0x34:
+        return  # the carry-merge diamond already pins the exact restore
+    index = next(i for i, insn in enumerate(insns) if insn[0] == restore_addr)
+    if index == 0:
+        raise ValueError(f'slot ${slot:02X} dispatcher ${restore_addr:04X}: '
+                         'restore TAM #$40 has no preceding instruction')
+    prev = insns[index - 1]
+    if prev[3] != 'lda' or prev[4].strip().lower() != '$2100,x':
+        raise ValueError(f'slot ${slot:02X} dispatcher ${restore_addr:04X}: '
+                         'restore TAM #$40 must be immediately preceded by '
+                         f'LDA $2100,x (MPR6 restore load), got '
+                         f'{prev[3].upper()} {prev[4]}')
+
+
 def _parse_tam_reg(operand: str) -> int:
     """MPR register selected by a tam/tma operand (da65 renders `tam6` as
     mnemonic tam with operand `#$40`).
@@ -1171,6 +1243,13 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
             raise ValueError(f'slot ${slot:02X} dispatcher has branches but only slot $34 '
                              'carry-merge diamond is allowed')
         _verify_slot34_carry_diamond(insns, branch_edges, tam_mpr_addrs, jsr_body_addr)
+    # #1081/#1083: positive instruction allowlist and the exact restore
+    # epilogue. Positional checks use the first/last TAM (switch/restore).
+    switch_addr = min(tam_mpr_addrs) if tam_mpr_addrs else 0x10000
+    restore_addr = max(tam_mpr_addrs) if tam_mpr_addrs else -1
+    _verify_dispatcher_allowlist(slot, insns, switch_addr, restore_addr)
+    if tam_mpr_addrs:
+        _verify_dispatcher_restore_epilogue(slot, insns, restore_addr)
     # Terminal span must be RTS; a terminal JSR/body call or any other
     # non-RTS span would fall off after the body returns (F1-RESIDUAL).
     last_addr, last_size = last_span
@@ -1460,10 +1539,14 @@ def _verify_body_mpr_window(bank_bytes, spans, slot: int, img_base: int, mpr_ops
     restore_addr = max(a for a, _, _ in tam_ops)
     if switch_addr == restore_addr:
         raise ValueError(f'slot ${slot:02X} body ${switch_addr:04X}: MPR0 switched but never restored')
+    # #1082: the window starts at the MPR0 save (TMA), not the switch. An
+    # outside entry into the save/switch/restore sequence - including exactly
+    # at switch_addr - would re-run the save or skip it and corrupt MPR0.
+    save_addr = max(a for a, _, _ in tma_ops if a < switch_addr)
     # General window invariants
     sei_seen = False
     for address, size, raw, mnemonic, operand in insns:
-        if address < switch_addr:
+        if address < save_addr:
             if mnemonic == 'sei':
                 sei_seen = True
             if mnemonic in ('cli', 'plp'):
@@ -1493,16 +1576,16 @@ def _verify_body_mpr_window(bank_bytes, spans, slot: int, img_base: int, mpr_ops
         raise ValueError(f'slot ${slot:02X} body: MPR0 window without prior SEI')
     # Also reject branches outside window that jump into window (mid-entry)
     for address, size, raw, mnemonic, operand in insns:
-        if switch_addr <= address <= restore_addr:
+        if save_addr <= address <= restore_addr:
             continue
         target = None
         if mnemonic in ('jmp', 'jsr'):
             target = raw[1] | (raw[2] << 8)
         elif mnemonic in REL2 or mnemonic.startswith(('bbr', 'bbs')):
             target = address + size + (raw[-1] - 256 if raw[-1] & 0x80 else raw[-1])
-        # R3-01/#1082: no outside entry into switch/restore window (including
-        # exact switch_addr boundary; pre-save TMA is before switch_addr).
-        if target is not None and switch_addr <= target <= restore_addr:
+        # R3-01/#1082: no outside entry into the save/switch/restore window
+        # (including the exact switch_addr boundary and the pre-switch save).
+        if target is not None and save_addr <= target <= restore_addr:
             raise ValueError(f'slot ${slot:02X} body ${address:04X}: {mnemonic.upper()} '
                              f'${target:04X} enters MPR0 window mid-sequence')
 
