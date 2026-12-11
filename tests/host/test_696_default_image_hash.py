@@ -162,7 +162,7 @@ guards all future default builds.
   (`python3 tools/build_rom.py --mode debug` then build_ipl_loader_bios(...,
   sel=0x0109, mode='debug', variant='main', defines=()) with pinned cc65
   71746c8).
-- observed value (R52): 2c02287d51d37187d1b0f0d2d0376a5291e52fc7621e6f7a269e5f4a8f01f12f.
+- observed value (R52): 4ed3ab0e589065ec4b5942691d2e481a814efc1ccdac9a50996f915ad628f076.
 """
 import hashlib
 import sys
@@ -182,7 +182,7 @@ MODE = "debug"
 VARIANT = "main"
 
 EXPECTED_DEFAULT_SHA256 = (
-    "2c02287d51d37187d1b0f0d2d0376a5291e52fc7621e6f7a269e5f4a8f01f12f"
+    "4ed3ab0e589065ec4b5942691d2e481a814efc1ccdac9a50996f915ad628f076"
 )
 
 REBASELINE_HINT = (

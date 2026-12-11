@@ -846,16 +846,16 @@
         "provenance": "project-own contract, Issue #58 (VDC CR R05 bit 6 SB set; public HuC6270 manual + pinned Geargrafx notes; no reference code used)"
       },
       "host_evidence": [
-        "tests/host/test_cr_family_30_31_33_dev.py"
+        "tests/host/test_ex_spron_sproff_dev.py"
       ],
       "real_core_evidence": [
-        "tests/integration/geargrafx_dev_cr_family.py"
+        "tests/integration/geargrafx_dev_spr.py"
       ],
       "approval": {
         "approved_by": null,
         "review_ref": null
       },
-      "note": "DEV ROM implemented and host-tested; real-core evidence runs on the pinned Geargrafx core via make dev-integration. NOT_READY until owner approval is recorded. Shared family implementation: src/overrides/slot_33.s holds the body, slot_30.s/slot_31.s are 6-byte selector heads (X saved/restored), so caller SP before JSR must be >= $06. Sync discipline: $2503==$A5 is an initialization marker only, not a CR-match guarantee; the caller must not write VDC CR directly while using this family and must re-seed $2502/$2503 after any bypassing CR write; desync is out of contract (stale shadow is applied without error). EX_SETWRT (slot $3A) touches only MAWR and never CR; no other in-tree routine writes CR. Genuine ABI UNKNOWN/UNVERIFIED."
+      "note": "DEV ROM implemented and host-tested; real-core evidence runs on the pinned Geargrafx core. NOT_READY until owner approval is recorded. Sync discipline (same as EX_BGON/EX_DSPON family): $2503==$A5 is an initialization marker only, not a CR-match guarantee; the caller must not write VDC CR directly while using this family and must re-seed $2502/$2503 after any bypassing CR write; desync is out of contract (stale shadow is applied without error). EX_SETWRT (slot $3A) touches only MAWR and never CR; no other in-tree routine writes CR. Stack: the call's own transient pushes (JSR+PHP+PHA[+MPR0]) write only $21(SP-4)..$21(SP), balanced before RTS; no other RAM is written on either path. Genuine ABI UNKNOWN/UNVERIFIED per docs/58-ex-spron-contract.md."
     },
     {
       "id": 49,
@@ -871,16 +871,16 @@
         "provenance": "project-own contract, Issue #59 (VDC CR R05 bit 6 SB cleared; public HuC6270 manual + pinned Geargrafx notes; no reference code used)"
       },
       "host_evidence": [
-        "tests/host/test_cr_family_30_31_33_dev.py"
+        "tests/host/test_ex_spron_sproff_dev.py"
       ],
       "real_core_evidence": [
-        "tests/integration/geargrafx_dev_cr_family.py"
+        "tests/integration/geargrafx_dev_spr.py"
       ],
       "approval": {
         "approved_by": null,
         "review_ref": null
       },
-      "note": "DEV ROM implemented and host-tested; real-core evidence runs on the pinned Geargrafx core via make dev-integration. NOT_READY until owner approval is recorded. Shared family implementation: src/overrides/slot_33.s holds the body, slot_30.s/slot_31.s are 6-byte selector heads (X saved/restored), so caller SP before JSR must be >= $06. Sync discipline: $2503==$A5 is an initialization marker only, not a CR-match guarantee; the caller must not write VDC CR directly while using this family and must re-seed $2502/$2503 after any bypassing CR write; desync is out of contract (stale shadow is applied without error). EX_SETWRT (slot $3A) touches only MAWR and never CR; no other in-tree routine writes CR. Genuine ABI UNKNOWN/UNVERIFIED."
+      "note": "DEV ROM implemented and host-tested; real-core evidence runs on the pinned Geargrafx core. NOT_READY until owner approval is recorded. Sync discipline (same as EX_BGON/EX_DSPON family): $2503==$A5 is an initialization marker only, not a CR-match guarantee; the caller must not write VDC CR directly while using this family and must re-seed $2502/$2503 after any bypassing CR write; desync is out of contract (stale shadow is applied without error). EX_SETWRT (slot $3A) touches only MAWR and never CR; no other in-tree routine writes CR. Stack: the call's own transient pushes (JSR+PHP+PHA[+MPR0]) write only $21(SP-4)..$21(SP), balanced before RTS; no other RAM is written on either path. Genuine ABI UNKNOWN/UNVERIFIED per docs/59-ex-sproff-contract.md."
     },
     {
       "id": 50,
@@ -912,25 +912,16 @@
       "candidate_name": "EX_DSPOFF",
       "state": "NOT_READY",
       "abi_contract": {
-        "status": "PROJECT_SPEC_ONLY",
-        "note": "reference System Card contract not verified; DEV-only project spec. project-own contract, Issue #61 (VDC CR R05 bits 7/6 BB+SB cleared; public HuC6270 manual + pinned Geargrafx notes; no reference code used)"
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
       },
-      "implementation": {
-        "source": "src/overrides/slot_33.s",
-        "license": "MIT (repository LICENSE)",
-        "provenance": "project-own contract, Issue #61 (VDC CR R05 bits 7/6 BB+SB cleared; public HuC6270 manual + pinned Geargrafx notes; no reference code used)"
-      },
-      "host_evidence": [
-        "tests/host/test_cr_family_30_31_33_dev.py"
-      ],
-      "real_core_evidence": [
-        "tests/integration/geargrafx_dev_cr_family.py"
-      ],
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
       "approval": {
         "approved_by": null,
         "review_ref": null
-      },
-      "note": "DEV ROM implemented and host-tested; real-core evidence runs on the pinned Geargrafx core via make dev-integration. NOT_READY until owner approval is recorded. Shared family implementation: src/overrides/slot_33.s holds the body, slot_30.s/slot_31.s are 6-byte selector heads (X saved/restored), so caller SP before JSR must be >= $06. Sync discipline: $2503==$A5 is an initialization marker only, not a CR-match guarantee; the caller must not write VDC CR directly while using this family and must re-seed $2502/$2503 after any bypassing CR write; desync is out of contract (stale shadow is applied without error). EX_SETWRT (slot $3A) touches only MAWR and never CR; no other in-tree routine writes CR. Genuine ABI UNKNOWN/UNVERIFIED."
+      }
     },
     {
       "id": 52,

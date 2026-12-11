@@ -3740,10 +3740,10 @@
       "derived": {
         "candidate_entry": "0xE099",
         "candidate_name": "EX_DSPOFF",
-        "dev_abi_contract_status": "PROJECT_SPEC_ONLY",
-        "dev_impl_class": "DEV",
+        "dev_abi_contract_status": "UNKNOWN",
+        "dev_impl_class": "STUB",
         "dev_impl_state": "NOT_READY",
-        "dev_implementation_source": "src/overrides/slot_33.s",
+        "dev_implementation_source": null,
         "genuine_abi_verified": false,
         "reference_jsr_execution": "BLOCKED",
         "reference_jsr_gate_recorded": false,
@@ -5904,11 +5904,11 @@
       "BB_SYNTHETIC_VERIFIED": 0,
       "BB_UNTESTED": 81
     },
-    "dev_impl": 27,
+    "dev_impl": 26,
     "genuine_abi_verified": 0,
     "reference_jsr_allowed": 0,
     "release_eligible": false,
-    "stub_impl": 54,
+    "stub_impl": 55,
     "total": 81
   }
 }

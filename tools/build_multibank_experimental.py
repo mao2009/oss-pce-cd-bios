@@ -34,6 +34,14 @@ BANK1_WINDOW_END = 0xE000
 OVERLAY_FLOOR = 0xE800
 SLOT_POC = 0x3F
 NUM_BANKS = 32
+# Normal-DEV overrides deliberately not linked into THIS experimental profile.
+# The profile is a multibank/dispatcher test image with a fixed feature set, not
+# a full API image. $30/$31 (EX_SPRON/EX_SPROFF, Issues #58/#59) are not used by
+# any experimental chain; linking them would overflow bank0. Migrating an
+# existing body to a bank instead would raise an existing caller-SP lower bound,
+# which Owner ruling 1.A forbids (docs/research/r52-api-81-table.md §7.4/§8.4).
+# The normal DEV ROM still implements them (spec/dev_implementations.json).
+EXPERIMENTAL_OVERRIDE_EXCLUSIONS = frozenset({0x30, 0x31})
 
 # Minimal universal provenance unit for the multibank profile (Issue #1025, F-3).
 # source_provenance() in build_rom.py only knows the single-bank inputs
@@ -1836,8 +1844,11 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
     ov = {}
     for p in folder.glob("slot_*.s"):
         num = int(p.stem.removeprefix("slot_"), 16)
-        if num not in slots_info:
-            ov[num] = p
+        if num in slots_info:
+            continue
+        if profile_id == PROFILE_ID and num in EXPERIMENTAL_OVERRIDE_EXCLUSIONS:
+            continue
+        ov[num] = p
     overridden_set = set(ov) | set(map_slots)
 
     # Normalize variant_sources to per-slot form (R1-05 fail-closed).
