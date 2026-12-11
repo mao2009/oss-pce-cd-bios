@@ -73,7 +73,7 @@ class TestPlanBanks(unittest.TestCase):
     def test_poc_plan_single_slot_single_bank(self):
         plan = plan_banks(_poc_map())
         # Map now contains 3F+34+45 (experimental expansion); verify all mapped slots.
-        self.assertEqual(plan, {1: [0x3F], 2: [0x34], 3: [0x45], 4: [0x42, 0x43]})
+        self.assertEqual(plan, {1: [0x3F], 2: [0x34], 3: [0x45]})
 
     def test_plan_multi_api_multi_bank(self):
         multi = {
@@ -346,9 +346,9 @@ class TestExperimentalLinkerBuild(unittest.TestCase):
             self.assertEqual(manifest.get("profile"), "multibank-experimental")
             usage = manifest.get("bank_usage")
             self.assertIsInstance(usage, list)
-            self.assertEqual(sorted(u["bank"] for u in usage), [0, 1, 2, 3, 4])
+            self.assertEqual(sorted(u["bank"] for u in usage), [0, 1, 2, 3])
             by_bank = {u["bank"]: u for u in usage}
-            for b in (1, 2, 3, 4):
+            for b in (1, 2, 3):
                 self.assertEqual(by_bank[b]["capacity"], BANK_BYTES)
                 self.assertGreater(by_bank[b]["used"], 0)
                 self.assertEqual(by_bank[b]["used"] + by_bank[b]["free"], BANK_BYTES)
@@ -356,7 +356,6 @@ class TestExperimentalLinkerBuild(unittest.TestCase):
             self.assertEqual(by_bank[1]["file_offset"], "$02000")
             self.assertEqual(by_bank[2]["file_offset"], "$04000")
             self.assertEqual(by_bank[3]["file_offset"], "$06000")
-            self.assertEqual(by_bank[4]["file_offset"], "$08000")
             # Bank0 table/BOOT/VECTORS untouched: existing verifier accepts it.
             from build_rom import verify_bank, parse_dbg
             bank0 = (out / "bank0.bin").read_bytes()

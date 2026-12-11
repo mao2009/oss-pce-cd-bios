@@ -58,8 +58,6 @@ STACK_BOUNDS = {
     0x34: {"dispatcher_entry_min": 0x0A, "body_entry_min": 0x04},
     0x3F: {"dispatcher_entry_min": 0x0B, "body_entry_min": 0x05},
     0x45: {"dispatcher_entry_min": 0x08, "body_entry_min": 0x02},
-    0x42: {"dispatcher_entry_min": 0x0D, "body_entry_min": 0x07},
-    0x43: {"dispatcher_entry_min": 0x0D, "body_entry_min": 0x07},
 }
 
 PUSHES = {"php", "pha", "phx", "phy"}
@@ -335,7 +333,7 @@ class TestLaneBDispatcherSafety(unittest.TestCase):
         # instructions: no WRAM stores (sta/stx/sty), no MPR7 switch, no
         # block-transfer, no interrupt control besides the SEI/PLP window.
         from build_rom import parse_dbg, decode  # noqa: E402
-        from build_multibank_experimental import _dispatcher_spans_for, CARRY_MERGE_SLOTS  # noqa: E402
+        from build_multibank_experimental import _dispatcher_spans_for  # noqa: E402
         allowed_base = {"php", "sei", "pha", "phx", "tma", "lda", "tam",
                         "tsx", "tax", "pla", "jsr", "plx", "txa", "inx",
                         "txs", "dex", "plp", "rts"}
@@ -352,8 +350,8 @@ class TestLaneBDispatcherSafety(unittest.TestCase):
             bank0 = (out / "bank0.bin").read_bytes()
             for slot in sorted(STACK_BOUNDS.keys()):
                 with self.subTest(slot=hex(slot)):
-                    allowed = allowed_carry if slot in CARRY_MERGE_SLOTS else allowed_base
-                    forbidden = forbidden_carry if slot in CARRY_MERGE_SLOTS else forbidden_base
+                    allowed = allowed_carry if slot == 0x34 else allowed_base
+                    forbidden = forbidden_carry if slot == 0x34 else forbidden_base
                     counts = {}
                     for address, size in _dispatcher_spans_for(dbg, slot):
                         raw = bytes(bank0[address - 0xE000:address - 0xE000 + size])
