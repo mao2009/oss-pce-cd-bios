@@ -462,6 +462,10 @@ def g5_manifest(sel: int, track: int, mode: str, variant: str, defines: list,
     # `defines` must be the canonical argv from _normalize_defines.
     # Classification is based on IPL_PUBLIC presence only; optional test-only
     # defines (e.g. IPL_L5_SNAPSHOT) do not make a build PUBLIC/DEV.
+    if c4_marker_invalidate not in ("off", "experimental"):
+        raise ValueError("c4_marker_invalidate must be 'off' or 'experimental'")
+    if crshadow_reseed not in ("off", "experimental"):
+        raise ValueError("crshadow_reseed must be 'off' or 'experimental'")
     canon = list(defines)
     is_public = canon[:2] == ["-D", "IPL_PUBLIC"]
     canon_ld = list(defines)
