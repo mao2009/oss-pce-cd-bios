@@ -212,8 +212,8 @@ confirms it. It is never filled from a sibling slot.
 | $42 | MA_DIV16S | implemented | dev | $E0C6 | $E462 | 0 | 288 | 3 | 0 | 291 | div16u_finish (42 B, owned by $43) | B>=$07 | balanced; 7 pushes | none | MATH,STACK,SHARED | in: X:A dividend + 2 divisor bytes; out: X:A quotient, divisor bytes=remainder, C,V | BLOCKED_CONTRACT | M,L,T,A,C,S,D,H,R,I | #76 (API) / #447 (impl) |
 | $43 | MA_DIV16U | implemented | dev | $E0C9 | $E582 | 0 | 182 | 3 | 0 | 185 | owns div16u_finish (42 B; used by $42) | B>=$07 | balanced; 7 pushes | none | MATH,STACK,SHARED | in: X:A dividend + 2 divisor bytes; out: X:A quotient, divisor bytes=remainder, C,V | BLOCKED_CONTRACT | M,L,T,A,C,S,H,R,I | #77 (API) / #478 (impl) |
 | $44 | MA_SQRT | implemented | dev | $E0CC | $E638 | 0 | 105 | 3 | 0 | 108 | - | caller >= $06 (B>=$04) | balanced; php only; max caller_SP-3 | none (ZP $F7-$FF only) | ZP,MATH | in: X:A u16; out: X:A floor sqrt; Y,P kept | BLOCKED_CONTRACT | M,L,T,A,C,S,H,R,I | #78 |
-| $45 | MA_SIN | implemented | dev + mb-exp | $E0CF | $C000 (b3) | 3 | 181 | 3 | 62 @ $E772 | 65 | - | D>=$08 / B>=$02 (direct caller >= $06) | balanced; body php+phy; max caller_SP-4 | MPR6 saved/switched/restored; MPR7 fixed; MPR1=$F8 | MULTIBANK,MATH,STACK,ZP | in: A angle; out: X:A Q15 sin; Y,P kept | ALREADY_BANKED | M,L,T,A,B,P,C,S,H,R,I | #79 |
-| $46 | MA_COS | implemented | dev | $E0D2 | $E6A1 | 0 | 9 | 3 | 0 | 12 | api_slot_45 (tail JMP) | caller >= $06 (normal) / $0A (mb-exp) | balanced; php only, then tail JMP | none | MATH,DEP | in: A angle; out: X:A Q15 cos; Y,P kept | FIXED_BANK0 | M,L,T,A,C,S,D,H,R,I | #80 |
+| $45 | MA_SIN | implemented | dev + mb-exp | $E0CF | $C000 (b3) | 3 | 181 | 3 | 62 @ $E772 | 65 | - | caller pre-JSR >= $0A (banked normal-dev + mb-exp); dispatcher entry >= $08; body entry >= $02; historical direct single-bank caller >= $06 | balanced; body php+phy; max caller_SP-4 | MPR6 saved/switched/restored; MPR7 fixed; MPR1=$F8 | MULTIBANK,MATH,STACK,ZP | in: A angle; out: X:A Q15 sin; Y,P kept | ALREADY_BANKED | M,L,T,A,B,P,C,S,H,R,I | #79 |
+| $46 | MA_COS | implemented | dev | $E0D2 | $E6A1 | 0 | 9 | 3 | 0 | 12 | api_slot_45 (tail JMP) | caller pre-JSR >= $0A (normal-dev + mb-exp: tail JMP into $45 dispatcher); dispatcher entry >= $08; body entry >= $02; historical single-bank >= $06 | balanced; php...plp then tail JMP | inherited from $45 dispatcher (MPR6 save/switch/restore); no own MPR access | MATH,DEP | in: A angle; out: X:A Q15 cos; Y,P kept | FIXED_BANK0 | M,L,T,A,C,S,D,H,R,I | #80 |
 | $47 | MA_ATNI | stub; experimental fixture (not linked) | dev (stub) / fixture | $E0D5 | $E1F0 | 0 | 5 (fixture size UNKNOWN) | 3 | 0 | 8 (+2/57) | api_unimplemented (normal); tests/fixtures/slot_47.s not assembled | n/a | n/a (never returns) | none | STUB,HALT | none read; `ldx #$XX`; halt | FUTURE_UNIMPLEMENTED | M,L,T,A,X | #81 |
 | $48 | PSG_BIOS | stub | dev (stub) | $E0D8 | $E1F5 | 0 | 5 | 3 | 0 | 8 (+2/57) | api_unimplemented | n/a | n/a (never returns) | none | STUB,HALT | none read; `ldx #$XX`; halt | FUTURE_UNIMPLEMENTED | M,L,T,A | #82 (API) |
 | $49 | GRP_BIOS | stub | dev (stub) | $E0DB | $E1FA | 0 | 5 | 3 | 0 | 8 (+2/57) | api_unimplemented | n/a | n/a (never returns) | none | STUB,HALT | none read; `ldx #$XX`; halt | FUTURE_UNIMPLEMENTED | M,L,T,A | #83 (API) |
@@ -269,7 +269,23 @@ so they are inside the 57.
   `FIXED_BANK0` (tail JMP to `$45`); it is also contract-blocked if moved but
   was never counted as movable.
 
-### 7.4 UNKNOWN cells
+### 7.4 $45/$46 caller-SP contract (profile-specific)
+
+The `$06` figure in earlier single-bank rows is historical. Current normal-dev is
+already multibank: `$45` is banked in bank3, and `$46` does `php ... plp` and then
+tail-JMPs into the `$45` dispatcher. Therefore:
+
+| Path | Caller pre-JSR SP | Dispatcher entry SP | Body entry SP |
+|---|---:|---:|---:|
+| banked normal-dev / mb-exp (`$45`, and `$46` via its tail JMP) | >= `$0A` | >= `$08` | >= `$02` |
+| historical single-bank direct call | >= `$06` | n/a | n/a |
+
+This corrects the documented contract only. It does not raise the existing caller
+contract: Owner ruling 1.A keeps the current SP lower bounds. If an implementation
+needs more than the published contract, record it as a separate product issue with
+its safety impact instead of silently changing the contract here.
+
+### 7.5 UNKNOWN cells
 
 8 cells in the table are `UNKNOWN`:
 
