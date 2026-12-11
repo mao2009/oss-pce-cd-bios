@@ -8,6 +8,7 @@ and title arrival stay strictly separated. Manifest declaration alone never
 yields REAL_SERVICE_RETURN; title string alone never yields G5_OBSERVED.
 """
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -603,6 +604,20 @@ class SanitizeTests(unittest.TestCase):
         clean = M.sanitize_for_public(ev)
         self.assertEqual(clean["commercial"]["status"], "OBSERVED_STRUCTURAL_ONLY")
 
+    def test_every_allowlisted_key_passes_key_check(self):
+        # #894: the allow-schema is public by definition, so no allowlisted
+        # key may be refused by the private-substring check ("comparison_abc"
+        # was refused because it contains "iso").
+        for key in sorted(M.PUBLIC_EVIDENCE_ALLOW_KEYS):
+            self.assertFalse(M._is_private_key(key), key)
+
+    def test_comparison_abc_is_public_structural_evidence(self):
+        ev = {"schema": M.SCHEMA, "comparison_abc": {
+            "A": {"apis": 1, "verdict": "API_ENTRY_CONFIRMED"},
+            "B": {"apis": 2, "verdict": "SIMULATED"}}}
+        clean = M.sanitize_for_public(ev)
+        self.assertEqual(clean["comparison_abc"]["A"]["apis"], 1)
+
 
 class SafetyTests(unittest.TestCase):
     def test_safety_block(self):
@@ -1087,3 +1102,64 @@ class PublicEvidenceLeakFixTests(unittest.TestCase):
         # Short git SHA (7 chars) in free text still passes.
         clean2 = M.sanitize_for_public({"schema": M.SCHEMA, "note": "pin 71746c8 ok"})
         self.assertIn("71746c8", clean2["note"])
+
+
+class FinishPublicEvidenceWriteTests(unittest.TestCase):
+    """#894: finish() sanitizes every attempted commercial record and never
+    writes or updates public evidence when the sanitizer refuses."""
+
+    HEAD = "a" * 40
+
+    def _evidence(self, commercial):
+        return {"schema": M.SCHEMA, "head": self.HEAD, "commercial": commercial}
+
+    def test_allowed_structural_record_is_written(self):
+        import g5_harness as H
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "g5-evidence.json"
+            rc = H.finish(self._evidence({"status": "NOT_RUN",
+                                          "reason": "no commercial CUE found"}), out, True)
+            self.assertEqual(rc, 0)
+            self.assertTrue(out.is_file())
+
+    def test_forbidden_payload_is_refused_without_creating_file(self):
+        import g5_harness as H
+        forbidden = {"status": "OBSERVED_STRUCTURAL_ONLY",
+                     "results": {"A": {"detail": "wrote /mnt/private/game.bin",
+                                       "media_hash": "f" * 64}}}
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "g5-evidence.json"
+            rc = H.finish(self._evidence(forbidden), out, True)
+            self.assertEqual(rc, 3)
+            self.assertFalse(out.exists())
+
+    def test_not_run_reason_is_not_a_sanitizer_bypass(self):
+        # A NOT_RUN produced by a real attempt still carries a reason; the
+        # legacy "./rom/" marker must be refused, not written by status alone.
+        import g5_harness as H
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "g5-evidence.json"
+            rc = H.finish(self._evidence(
+                {"status": "NOT_RUN",
+                 "reason": "NOT_RUN: no commercial CUE found in ./rom/"}), out, True)
+            self.assertEqual(rc, 3)
+            self.assertFalse(out.exists())
+
+    def test_refusal_does_not_update_existing_file(self):
+        import g5_harness as H
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "g5-evidence.json"
+            out.write_text('{"previous": "record"}\n', encoding="utf-8")
+            rc = H.finish(self._evidence({"status": "BLOCKED",
+                                          "reason": "BLOCKED: ./rom/ unreadable"}), out, True)
+            self.assertEqual(rc, 3)
+            self.assertEqual(out.read_text(encoding="utf-8"), '{"previous": "record"}\n')
+
+    def test_default_no_flag_marker_still_writes(self):
+        import g5_harness as H
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "g5-evidence.json"
+            rc = H.finish(self._evidence({"status": "NOT_RUN",
+                                          "reason": "no --commercial flag"}), out, True)
+            self.assertEqual(rc, 0)
+            self.assertTrue(out.is_file())

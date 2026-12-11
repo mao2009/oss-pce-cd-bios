@@ -817,9 +817,15 @@ def main(argv=None) -> int:
 
 def finish(evidence: dict, output: Path, commercial_only: bool) -> int:
     _ = commercial_only
-    if evidence.get("commercial", {}).get("status", "NOT_RUN") not in ("NOT_RUN",):
-        # Any commercial observation path must pass public sanitization
-        # before anything is written inside the repo.
+    commercial = evidence.get("commercial") or {}
+    # Every *attempted* commercial record must pass public sanitization before
+    # anything is written inside the repo. The default no-flag marker is the
+    # only record that cannot carry private values; a NOT_RUN produced by a
+    # real attempt (for example "no commercial CUE found in ./rom/") still
+    # carries a reason and must not bypass the sanitizer by status alone.
+    attempted = (commercial.get("status", "NOT_RUN") != "NOT_RUN"
+                 or commercial.get("reason") != "no --commercial flag")
+    if attempted:
         try:
             M.sanitize_for_public(evidence)
         except ValueError as e:

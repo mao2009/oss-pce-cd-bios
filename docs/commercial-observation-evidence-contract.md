@@ -115,10 +115,12 @@ fingerprints.
   `hash`, `sha256`, `sha512`, `md5`, `cue_path`, `bin`, `iso`, `title_name`,
   `game_title`, `trace_dump`, `save_path`, plus `path`-family hits such as
   `rom_path` (via `path`/`_dir`); `rom` alone is not blocked so structural
-  `rom_name` survives. Exact safe keys (`_SAFE_EXACT_KEYS`: `title`,
-  `title_basis_stated`, `media`, `confirmed`, `basis`, `source`, `target`,
-  `cold_warm`, `confirmation_method`, `fake_rts_relation`, `rom_name`,
-  `rom_sha256`, `payload_sha256`, `pinned_geargrafx`, `pinned_cc65`) bypass
+  `rom_name` survives. Exact safe keys (`_SAFE_EXACT_KEYS`,
+  `tools/g5_progress_model.py:1283`: `title`,
+  `title_basis_stated`, `media`, `comparison_abc`, `confirmed`, `basis`,
+  `source`, `target`, `cold_warm`, `confirmation_method`,
+  `fake_rts_relation`, `rom_name`, `rom_sha256`, `payload_sha256`,
+  `pinned_geargrafx`, `pinned_cc65`) bypass
   only the key-substring hit for that exact key; `title`/`media` alone are
   safe while any longer `*title*`/`*media*` key is private.
 - Value refusal (`_check_private_value`, after quote/backslash stripping):
@@ -136,17 +138,43 @@ fingerprints.
   `results[i]`); unknown-but-innocent keys still pass value checks, so
   fail-closed is on values, not on novelty. The input is never mutated; a
   sanitized copy is returned.
-- Refusal consequence: `finish()` prints `BLOCKED: public evidence refused`
-  and returns 3; no in-repo public file is created or updated on that path.
-  The commercial structural block reaches the outside-repo path only
-  (`commercial_output`); the in-repo `evidence["commercial"]` join still goes
-  through `sanitize_for_public` first.
+- Refusal consequence: `finish()` (`tools/g5_harness.py:818`) sanitizes
+  every **attempted** commercial record (`tools/g5_harness.py:826`), not only
+  records whose status is already non-`NOT_RUN`. The default no-flag marker
+  (`status=NOT_RUN`, `reason="no --commercial flag"`) is the only record that
+  skips the check; a `NOT_RUN` produced by a real attempt still carries a
+  reason and is checked. On refusal it prints `BLOCKED: public evidence
+  refused` and returns 3; no in-repo public file is created or updated on
+  that path (an existing file is left byte-identical). The commercial
+  structural block reaches the outside-repo path only (`commercial_output`);
+  the in-repo `evidence["commercial"]` join still goes through
+  `sanitize_for_public` first.
+- Fixed gap (this change): `finish()` previously skipped sanitization whenever
+  the commercial status was `NOT_RUN`, so a no-media attempt wrote the legacy
+  reason `NOT_RUN: no commercial CUE found in ./rom/` into public evidence,
+  even though `./rom/` is a refused value marker (§3.2). The status check is
+  now an attempt check; the refusal is fail-closed and does not rewrite or
+  sanitize the reason into a publishable form (no bypass by retyping).
+- Fixed gap (this change): the allow-schema listed `comparison_abc` as public,
+  but `_is_private_key` refused it because the key contains the substring
+  `iso`. A commercial run therefore always failed public sanitization at that
+  key even with purely structural values. `comparison_abc` is now in
+  `_SAFE_EXACT_KEYS` (value checks and nested key checks still apply), and
+  `SanitizeTests.test_every_allowlisted_key_passes_key_check` pins the
+  invariant that no `PUBLIC_EVIDENCE_ALLOW_KEYS` entry is refused by the
+  private-substring check.
 - Synthetic proof of the boundary lives in `tests/host/test_g5_harness.py`
   (positive structural pass; negative refusal for nested private keys,
   unknown/media-identifier fields, paths, media filenames, absolute paths,
   and free-text 64-hex in `detail`/`reason`/`note`/nested fields) and in
   `tests/host/test_api_entry_observer.py` (outside-repo write discipline).
-  #894 records the contract; it does not re-run commercial media.
+  `tests/host/test_g5_harness.py::FinishPublicEvidenceWriteTests`
+  (`tests/host/test_g5_harness.py:1093`) proves the `finish()` boundary:
+  an allowed structural record is written; a forbidden payload (absolute
+  path plus 64-hex hash key) returns 3 without creating the file; the
+  `NOT_RUN`/`./rom/` reason returns 3 without creating the file; a refusal
+  leaves an existing file unchanged. #894 records the contract; it does not
+  re-run commercial media.
 
 ## 5. No-bypass rule
 
