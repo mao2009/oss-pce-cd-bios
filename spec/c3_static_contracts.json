@@ -261,6 +261,11 @@
         },
         {
           "mask": "0x01",
+          "value": "0xFF",
+          "purpose": "MPR0 = hardware page for the VDC window (IRQ masked by SEI), NEED_CR2A head"
+        },
+        {
+          "mask": "0x01",
           "value": "restore",
           "reason": "caller MPR0 saved by TMA #$01 in each head and restored in the shared tail before return"
         }
@@ -277,7 +282,8 @@
         "variants": [
           "NEED_CR33",
           "NEED_CR2C",
-          "NEED_CR2B"
+          "NEED_CR2B",
+          "NEED_CR2A"
         ]
       }
     },

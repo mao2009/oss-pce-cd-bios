@@ -4,7 +4,7 @@ Synthetic only, no emulator, no BIOS, no ROM, no reference JSR, and no
 ./rom/ content is read at any point. This file models the exact entry-gate
 and ok-path semantics shared by the CR family, pinned by section-aware
 structural tests against the single-source unit ``src/ex_cr_family.s``
-(Issue #843: one NEED_CR33/NEED_CR2C/NEED_CR2B head section per slot plus a
+(Issue #843: one NEED_CR33/NEED_CR2C/NEED_CR2B/NEED_CR2A head section per slot plus a
 shared reject/tail) and, for $2E only, ``src/overrides/slot_2E.s``:
 
     gate: lda $2503 ; cmp #$A5 ; bne cr_reject (reject: SEC, no write anywhere)
@@ -15,6 +15,7 @@ Family masks (SOURCE_CONFIRMED, see the structural test below):
   $2B ex_cr_family.s NEED_CR2B AND #$FB (clear bit 2)
   $33 ex_cr_family.s NEED_CR33 AND #$3F (clear bits 6-7)
   $2C ex_cr_family.s NEED_CR2C ORA #$08 (set bit 3)
+  $2A ex_cr_family.s NEED_CR2A ORA #$04 (set bit 2)
   $2E overrides/slot_2E.s ORA #$80 (set bit 7)
 
 Covered cases:
@@ -59,6 +60,7 @@ FAMILY_MASKS = {
     "$2B": ("AND", 0xFB),
     "$33": ("AND", 0x3F),
     "$2C": ("ORA", 0x08),
+    "$2A": ("ORA", 0x04),
     "$2E": ("ORA", 0x80),
 }
 
@@ -73,6 +75,7 @@ HEADS = {
     "$2B": ("NEED_CR2B", "AND", 0xFB),
     "$33": ("NEED_CR33", "AND", 0x3F),
     "$2C": ("NEED_CR2C", "ORA", 0x08),
+    "$2A": ("NEED_CR2A", "ORA", 0x04),
 }
 
 
