@@ -379,7 +379,9 @@ class TestLaneBDispatcherSafety(unittest.TestCase):
                     _verify_dispatcher_allowlist(slot, insns, min(tams), max(tams))
                     # #1173 dependency: the no-wrap premise is tightest at
                     # the deepest TSX and at the deepest nonzero-base read
-                    # ($2102,X at depth 5), not at the first TSX.
+                    # ($2102,X at depth 5), not at the first TSX. JSR is
+                    # net-zero: the body `rts` pops the return address
+                    # before the dispatcher continuation.
                     depth = 0
                     max_tsx_depth = 0
                     max_nonzero_depth = 0
@@ -388,8 +390,6 @@ class TestLaneBDispatcherSafety(unittest.TestCase):
                             depth += 1
                         elif insn[3] in POPS:
                             depth -= 1
-                        elif insn[3] == "jsr":
-                            depth += 2
                         if insn[3] == "tsx":
                             max_tsx_depth = max(max_tsx_depth, depth)
                         if (insn[3] == "lda"
@@ -600,6 +600,35 @@ class TestLaneBDispatcherAllowlist(unittest.TestCase):
             self._insn(0xE114, "lda", "$2103,x")]
         with self.assertRaisesRegex(ValueError, "can leave the stack page"):
             self._check(0x3F, insns)
+
+    def test_reject_nonzero_base_after_jsr_return_tsx(self):
+        # Q1: the body `rts` pops the JSR return address before the dispatcher
+        # resumes, so the depth at the following TSX must not still include the
+        # JSR frame. Counting it makes X = S + k two too small and accepts
+        # `$2103,X`: at entry S = $FF the true X is $FD, so the read is $2200,
+        # outside the $2100-$21FF stack page.
+        insns = self._approved(0x3F)
+        tsx = [i for i, insn in enumerate(insns)
+               if (insn[3], insn[4]) == ("tsx", "")][1]  # after the body JSR
+        insns[tsx + 1:tsx + 1] = [self._insn(0xE114 + i, "inx") for i in range(4)]
+        insns.insert(tsx + 5, self._insn(0xE118, "lda", "$2103,x"))
+        with self.assertRaisesRegex(ValueError, "can leave the stack page"):
+            self._check(0x3F, insns)
+
+    def test_reject_backward_branch_loop(self):
+        # Q2: a backward branch re-enters code that was already checked with
+        # the first-pass state. The reset after the branch only protects the
+        # fall-through, so a second iteration reaches the earlier read with a
+        # state the verifier never checked: nine extra pushes leave X = S at
+        # the TSX wrapped, and `$2103,X` leaves the stack page (entry S = $0A
+        # gives $2201 on iteration two).
+        from build_multibank_experimental import _verify_dispatcher_allowlist
+        shape = [("php", ""), ("pha", ""), ("phx", ""), ("tsx", ""),
+                 ("lda", "$2103,x")] + [("pha", "")] * 9 + [
+                 ("bra", "$E103"), ("rts", "")]
+        insns = [self._insn(0xE100 + i, m, o) for i, (m, o) in enumerate(shape)]
+        with self.assertRaisesRegex(ValueError, "no loop proof"):
+            _verify_dispatcher_allowlist(0x34, insns, 0, 0)
 
     def test_reject_lda_after_branch_merge(self):
         # #1173: the taken path may skip a push, so the merged S/X state is

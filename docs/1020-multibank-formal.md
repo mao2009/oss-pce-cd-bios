@@ -88,16 +88,18 @@ to normal DEV, and nothing here claims ABI VERIFIED (stays UNVERIFIED, 0/81).
   HuC6280 8-bit wrap: a negative `k` (DEX without matching INX) can wrap
   `X` to a high value and is treated as unknown, not as a small bound.
   With entry `S <= $FF` and the no-wrap premise, the deepest nonzero-base
-  read is `$2102,X` at `D = 5` (`k = 1`), where `X <= $FB` and
+  read is `$2102,X` at `D = 5` (`k = 1`), where `X = entry_S - 4` and
   `$2102,X <= $21FD`; the earlier `$2103,X` read at `D = 4` has the same
-  `X` bound (`<= $21FE`). The no-wrap premise is entry `S >= 8`, set by
-  the deepest `TSX` (`D = 8`; the deepest nonzero-base read alone needs
-  only `5`, and `4` is exact because `X = S + 1` there). Every per-slot
-  bound is >= `$08` and
+  `X` bound (`<= $21FE`). The no-wrap premise is entry `S >= 6`, set by the
+  deepest `TSX` (`D = 6`; the body `rts` pops the `JSR` return address, so
+  the call frame is not counted, and the deepest nonzero-base read alone
+  needs only `S >= 4`). Every per-slot bound is >= `$08` and
   `tests/host/test_wave4_laneB_dispatcher.py` pins both deepest depths.
   `TXS` from unknown `X` clears the `S` provenance, and a branch merge or
-  `JSR` (the body may clobber `X`) drops the `X` relation rather than
-  assuming the linear path. An IRQ/NMI inside the window can push below the
+  `JSR` (the body may clobber `X`, while its `rts` leaves the continuation's
+  `S` unchanged) drops the `X` relation rather than assuming the linear
+  path. A backward branch is refused: the single linear pass has no proof
+  for a second iteration's state. An IRQ/NMI inside the window can push below the
   TSX but cannot change the already-computed `X`; reentrancy itself remains
   UNVERIFIED (#1024).
 - Register preservation: `Y` passes through untouched (dispatcher never

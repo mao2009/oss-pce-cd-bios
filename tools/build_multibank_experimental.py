@@ -994,9 +994,11 @@ _DISPATCHER_ALLOWED_34 = _DISPATCHER_ALLOWED | {'bcc', 'bra', 'ora', 'and', 'sta
 # relation as 8-bit arithmetic: negative k (DEX without matching INX) can
 # wrap X to a high value, so it is not a small bound. With entry S <= $FF and
 # the no-wrap premise entry S >= depth - s_off, X is bounded as below. The
-# deepest nonzero-base read is `$2102,X` at depth 5 (X = S + 1, exact
-# premise 4) and the deepest TSX is at depth 8, so the conservative premise
-# is entry S >= 8; every per-API STACK_BOUNDS row is >= $08 and the host
+# deepest nonzero-base read is `$2102,X` at depth 5 (`X = S + 1`, so
+# `X = entry_S - 4` and the exact premise is entry S >= 4) and the deepest TSX
+# is at depth 6 (the body `rts` pops the JSR return address before the
+# continuation, so the call frame is not counted), so the conservative premise
+# is entry S >= 6; every per-API STACK_BOUNDS row is >= $08 and the host
 # test pins both deepest depths. The MPR6 switch does not affect this: $2100-$21FF lives in MPR1, never in the
 # switched $C000-$DFFF window, so every stack-page operand read in
 # far_call.inc is post-switch.
@@ -1059,8 +1061,9 @@ def _advance_dispatcher_stack(depth: int, s_off: int, x_off, s_known: bool,
             s_off += x_off
             x_off = 0
     elif mnemonic == 'jsr':
-        # Return address push; the body may clobber X per its own contract.
-        depth += 2
+        # The body `rts` pops this return address before the dispatcher
+        # resumes, so the call has net-zero effect on the continuation's S.
+        # Only X is lost: the body returns its own X per its contract.
         x_off = None
     if mnemonic in _DISPATCHER_PUSHES:
         depth += 1
@@ -1121,8 +1124,13 @@ def _verify_dispatcher_allowlist(slot: int, insns, switch_addr: int,
                 pending[target] = _merge_dispatcher_state(
                     pending.get(target), state)
             else:
-                # Backward/unknown target: no loop or jump proof.
-                depth, s_off, x_off, s_known = 0, 0, None, False
+                # A backward (or unresolved) target re-enters code already
+                # checked with the first-pass state; the linear pass has no
+                # proof for the second iteration, and resetting the state
+                # would only protect the fall-through. Fail closed.
+                raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X}: '
+                                 f'{mnemonic.upper()} {operand} target is '
+                                 'backward or unresolved (no loop proof)')
         depth, s_off, x_off, s_known, entry_min = _advance_dispatcher_stack(
             depth, s_off, x_off, s_known, entry_min, mnemonic)
         if mnemonic not in allowed:
