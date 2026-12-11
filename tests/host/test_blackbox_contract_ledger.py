@@ -89,6 +89,17 @@ class TestBlackboxLedgerStructure(unittest.TestCase):
         for r in self.slots:
             self.assertIn(r["bb"]["bb_verification_state"], BB_STATES)
 
+    def test_case_result_model_is_separate_from_bb_states(self):
+        model = self.ledger["state_model"]["case_result_model"]
+        self.assertEqual(model["states"], [
+            "PASS", "FAIL", "NOT_RUN", "NOT_APPLICABLE",
+            "BLOCKED_ABI", "BLOCKED_IMPLEMENTATION", "BLOCKED_ENVIRONMENT",
+        ])
+        self.assertEqual(set(model["manifest_required_states"]), {"PASS", "FAIL"})
+        self.assertTrue(set(model["states"]).isdisjoint(BB_STATES))
+        self.assertNotIn("PASS", model["ledger_accepted_states"])
+        self.assertNotIn("FAIL", model["ledger_accepted_states"])
+
     def test_summary_counts(self):
         s = self.ledger["summary"]
         self.assertEqual(s["total"], 81)
@@ -152,7 +163,7 @@ class TestBlackboxLedgerOverlay(unittest.TestCase):
         td = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, td, True)
         tmp = Path(td)
-        for p in ["spec/api_slots.json","spec/dev_implementations.json","spec/api_contracts.json","spec/reference_jsr_gate.json","tools/generate_blackbox_contracts.py"]:
+        for p in ["spec/api_slots.json","spec/dev_implementations.json","spec/api_contracts.json","spec/reference_jsr_gate.json","tools/generate_blackbox_contracts.py","tools/blackbox_case_result.py"]:
             (tmp/p).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT/p, tmp/p)
         ov = load(OVERLAY)
@@ -162,7 +173,8 @@ class TestBlackboxLedgerOverlay(unittest.TestCase):
             dev = load(DEV)
             dev_mutator(dev)
             (tmp/"spec/dev_implementations.json").write_text(json.dumps(dev))
-        r = subprocess.run([sys.executable, str(tmp/"tools/generate_blackbox_contracts.py"), "--out", str(tmp/"out.json")],
+        self._last_out = tmp / "out.json"
+        r = subprocess.run([sys.executable, str(tmp/"tools/generate_blackbox_contracts.py"), "--out", str(self._last_out)],
                            cwd=tmp, capture_output=True, text=True)
         return r
 
@@ -288,13 +300,62 @@ class TestBlackboxLedgerOverlay(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("invalid verdict", r.stderr + r.stdout)
 
+    def test_case_missing_verdict_rejected(self):
+        case = self._valid_case()
+        del case["verdict"]
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [case]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("missing keys", r.stderr + r.stdout)
+        self.assertNotIn("PASS", r.stderr + r.stdout)
+
+    def test_case_null_verdict_rejected(self):
+        r = self._run_gen(lambda ov: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [self._valid_case(verdict=None)]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("must be string", r.stderr + r.stdout)
+
+    def test_case_bool_verdict_rejected(self):
+        for bad in (True, False, 1, ["NOT_RUN"]):
+            with self.subTest(verdict=bad):
+                r = self._run_gen(lambda ov, v=bad: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [self._valid_case(verdict=v)]}))
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("must be string", r.stderr + r.stdout)
+
+    def test_case_unknown_result_state_rejected(self):
+        for bad in ("UNKNOWN", "PASSED", "INCONCLUSIVE", ""):
+            with self.subTest(verdict=bad):
+                r = self._run_gen(lambda ov, v=bad: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [self._valid_case(verdict=v)]}))
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("invalid verdict", r.stderr + r.stdout)
+
+    def test_blocked_case_result_never_promotes_abi_jsr_or_release(self):
+        for state in ("NOT_RUN", "NOT_APPLICABLE", "BLOCKED_ABI", "BLOCKED_IMPLEMENTATION", "BLOCKED_ENVIRONMENT"):
+            with self.subTest(verdict=state):
+                r = self._run_gen(lambda ov, s=state: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [self._valid_case(verdict=s)]}))
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                ledger = json.loads(self._last_out.read_text(encoding="utf-8"))
+                self.assertEqual(ledger["summary"]["genuine_abi_verified"], 0)
+                self.assertEqual(ledger["summary"]["reference_jsr_allowed"], 0)
+                self.assertFalse(ledger["summary"]["release_eligible"])
+                row = ledger["slots"][0]
+                self.assertFalse(row["derived"]["genuine_abi_verified"])
+                self.assertEqual(row["derived"]["reference_jsr_execution"], "BLOCKED")
+                self.assertFalse(row["derived"]["reference_jsr_release_eligible"])
+                self.assertFalse(row["derived"]["release_eligible"])
+
     def test_execution_result_verdict_rejected(self):
-        for v in ("PASS", "FAIL", "INCONCLUSIVE"):
+        for v in ("PASS", "FAIL"):
             with self.subTest(verdict=v):
                 case = self._valid_case(verdict=v, evidence_kind="PURE_BIOS_OBSERVED")
                 r = self._run_gen(lambda ov, c=case: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [c]}))
                 self.assertNotEqual(r.returncode, 0)
                 self.assertIn("execution-result verdicts", r.stderr + r.stdout)
+
+    def test_inconclusive_outside_1059_model_rejected(self):
+        # INCONCLUSIVE is a #1067 design-doc label, not one of the #1059 seven states.
+        case = self._valid_case(verdict="INCONCLUSIVE", evidence_kind="PURE_BIOS_OBSERVED")
+        r = self._run_gen(lambda ov, c=case: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [c]}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("invalid verdict", r.stderr + r.stdout)
 
     def test_case_promotion_true_rejected(self):
         case = self._valid_case()
