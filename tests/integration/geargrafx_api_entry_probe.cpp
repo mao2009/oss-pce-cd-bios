@@ -38,11 +38,15 @@
 // - OSS_PCE_PROBE_MEM_DELTA = 0 | 1 (default 0): when 1 and a watch slot is
 //   selected, snapshot the physical WRAM/backup-RAM/CD-ROM-RAM arrays and VDC
 //   VRAM at each validated JSR entry (direct state pointers, no MMIO, no guest
-//   writes) and at the correlated return emit a MEMDELTA record: per-region changed-byte
+//   writes) and at the correlated continuation candidate emit a MEMDELTA record: per-region changed-byte
 //   count plus coalesced half-open changed-offset ranges (bounded, values are
-//   NEVER emitted), and the return IDR/IRR/timer state. Physical array offsets
+//   NEVER emitted), and the candidate IDR/IRR/timer state. Physical array offsets
 //   are structural facts, not guest content, so commercial output stays
-//   value-free. Default 0 preserves the historical output byte-for-byte.
+//   value-free. A region is reported as changed=0 only when both captures are
+//   available and match the expected region size; otherwise the region record
+//   is marked "valid":false with a reason and no changed count (an unavailable
+//   or resized capture is never zero-filled into a no-change result).
+//   Default 0 preserves the historical output byte-for-byte.
 //
 // Event-loss contract (Issue #635 follow-up: cap-64 cause/scope + bounded fix).
 // Cause/scope (confirmed): max_apicalls (argv[6], 1..64, default 8) bounds how
@@ -268,25 +272,39 @@ int main(int argc, char** argv) {
     if (mem_delta && watch_slot < 0) return 2;
     // Per-frame entry snapshots, keyed by the APICALL sequence number that
     // ApiWatch stores in the frame. Entries are dropped with their frame.
+    // A capture holds the bytes actually read and their size; an unavailable
+    // capture (null pointer, nonpositive size) stays empty with size 0 and is
+    // never zero-filled into a fake array.
+    struct RegionCapture {
+        unsigned size;
+        std::vector<u8> bytes;
+    };
     struct MemSnapshot {
-        std::vector<u8> wram, bram, cdram, vram;
+        RegionCapture wram, bram, cdram, vram;
     };
     std::map<unsigned, MemSnapshot> snapshots;
     auto snap_region = [](u8* data, int size) {
-        if (data == nullptr || size <= 0) return std::vector<u8>();
-        return std::vector<u8>(data, data + size);
+        RegionCapture r = {0, {}};
+        if (data == nullptr || size <= 0) return r;
+        r.bytes.assign(data, data + size);
+        r.size = (unsigned)size;
+        return r;
     };
+    // Expected byte size per region, read once from the core. A capture is
+    // comparable only against these sizes, so a mapping/size change makes the
+    // pair invalid instead of silently resizing the comparison.
+    const unsigned expected_wram = memory->GetWorkingRAMSize() > 0 ? (unsigned)memory->GetWorkingRAMSize() : 0;
+    const unsigned expected_bram = memory->GetBackupRAMSize() > 0 ? (unsigned)memory->GetBackupRAMSize() : 0;
+    const unsigned expected_cdram = memory->GetCDROMRAMSize() > 0 ? (unsigned)memory->GetCDROMRAMSize() : 0;
+    // VRAM is 16-bit words; snapshot the raw bytes so the same bounded
+    // offset-range diff applies (byte offsets, little-endian words).
+    const unsigned expected_vram = HUC6270_VRAM_SIZE * 2;
     auto snapshot_now = [&]() {
         MemSnapshot s;
         s.wram = snap_region(memory->GetWorkingRAM(), memory->GetWorkingRAMSize());
         s.bram = snap_region(memory->GetBackupRAM(), memory->GetBackupRAMSize());
         s.cdram = snap_region(memory->GetCDROMRAM(), memory->GetCDROMRAMSize());
-        // VRAM is 16-bit words; snapshot the raw bytes so the same bounded
-        // offset-range diff applies (byte offsets, little-endian words).
-        u16* vram = core.GetHuC6270_1()->GetVRAM();
-        if (vram != nullptr)
-            s.vram.assign(reinterpret_cast<u8*>(vram),
-                          reinterpret_cast<u8*>(vram) + HUC6270_VRAM_SIZE * 2);
+        s.vram = snap_region(reinterpret_cast<u8*>(core.GetHuC6270_1()->GetVRAM()), HUC6270_VRAM_SIZE * 2);
         return s;
     };
     // I/O-side state at the call boundary (register values only, never memory
@@ -299,20 +317,25 @@ int main(int argc, char** argv) {
                     (unsigned)*cdrom->ENABLED_IRQS, *cdrom->BRAM_ENABLED ? "true" : "false",
                     (unsigned)*cdrom->RESET, (unsigned)*cdrom->FADER);
     };
-    // Emit one bounded, value-free region delta: exact changed count, coalesced
-    // half-open ranges up to the fixed cap, explicit truncation flag.
-    auto print_region = [](const char* name, const std::vector<u8>& before, const std::vector<u8>& after) {
-        // Region sizes are normally identical at entry and return; if a mapping
-        // changed the array size, compare the union against zero fill so the
-        // delta stays well-defined (still offsets/counts only).
-        const unsigned size = before.size() > after.size() ? (unsigned)before.size() : (unsigned)after.size();
-        std::vector<u8> b(size, 0), a(size, 0);
-        for (unsigned i = 0; i < (unsigned)before.size(); i++) b[i] = before[i];
-        for (unsigned i = 0; i < (unsigned)after.size(); i++) a[i] = after[i];
+    // Emit one bounded, value-free region delta. Only two available captures
+    // that both match the expected region size are diffed; anything else is
+    // marked invalid explicitly, so an unavailable or resized capture can
+    // never be reported as a no-change result (changed=0).
+    auto print_region = [](const char* name, const RegionCapture& before,
+                           const RegionCapture& after, unsigned expected) {
+        const MemDeltaValidity validity = MemDeltaCheckPair(
+            before.bytes.data(), before.size, after.bytes.data(), after.size, expected);
+        if (validity != MEM_DELTA_VALID) {
+            std::printf(",\"%s\":{\"valid\":false,\"reason\":\"%s\",\"before_size\":%u,\"after_size\":%u}",
+                        name, validity == MEM_DELTA_UNAVAILABLE ? "unavailable" : "size_mismatch",
+                        before.size, after.size);
+            return;
+        }
         MemDeltaRange ranges[kMemDeltaMaxRanges];
-        MemDeltaResult r = MemDeltaDiff(b.data(), a.data(), size, ranges, kMemDeltaMaxRanges);
-        std::printf(",\"%s\":{\"size\":%u,\"changed\":%u,\"truncated\":%s,\"ranges\":[",
-                    name, size, r.changed, r.truncated ? "true" : "false");
+        MemDeltaResult r = MemDeltaDiff(before.bytes.data(), after.bytes.data(), before.size,
+                                        ranges, kMemDeltaMaxRanges);
+        std::printf(",\"%s\":{\"valid\":true,\"size\":%u,\"changed\":%u,\"truncated\":%s,\"ranges\":[",
+                    name, before.size, r.changed, r.truncated ? "true" : "false");
         for (unsigned i = 0; i < r.ranges; i++)
             std::printf("%s[%u,%u]", i ? "," : "", ranges[i].start, ranges[i].end);
         std::printf("]}");
@@ -557,10 +580,10 @@ int main(int argc, char** argv) {
                                     (unsigned)*cpu->TIMER_COUNTER, (unsigned)*cpu->TIMER_RELOAD, (int)*cpu->SPEED);
                         print_io();
                         MemSnapshot now = snapshot_now();
-                        print_region("wram", snap->second.wram, now.wram);
-                        print_region("bram", snap->second.bram, now.bram);
-                        print_region("cdram", snap->second.cdram, now.cdram);
-                        print_region("vram", snap->second.vram, now.vram);
+                        print_region("wram", snap->second.wram, now.wram, expected_wram);
+                        print_region("bram", snap->second.bram, now.bram, expected_bram);
+                        print_region("cdram", snap->second.cdram, now.cdram, expected_cdram);
+                        print_region("vram", snap->second.vram, now.vram, expected_vram);
                         std::printf("}\n");
                         snapshots.erase(snap);
                     }

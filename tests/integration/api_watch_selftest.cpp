@@ -239,6 +239,43 @@ void TestMemDelta()
     MemDeltaResult empty = MemDeltaDiff(nullptr, nullptr, 0, ranges, 4);
     Expect("mem_delta_empty", empty.changed == 0 && empty.ranges == 0);
 }
+
+// A before/after pair is evidence only when both captures exist and match the
+// expected region size: an unavailable or resized capture is never no-change.
+void TestMemDeltaPairValidity()
+{
+    const unsigned char zeros[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+    const unsigned char one[8]   = {0, 1, 0, 0, 0, 0, 0, 0};
+    // Unavailable capture (null or empty) on either side.
+    Expect("mem_delta_pair_null_before",
+           MemDeltaCheckPair(nullptr, 8, zeros, 8, 8) == MEM_DELTA_UNAVAILABLE);
+    Expect("mem_delta_pair_null_after",
+           MemDeltaCheckPair(zeros, 8, nullptr, 8, 8) == MEM_DELTA_UNAVAILABLE);
+    Expect("mem_delta_pair_empty_both",
+           MemDeltaCheckPair(nullptr, 0, nullptr, 0, 8) == MEM_DELTA_UNAVAILABLE);
+    // An unavailable capture next to an all-zero array is NOT a no-change
+    // observation (the old zero-fill made these indistinguishable).
+    Expect("mem_delta_pair_unavailable_not_no_change",
+           MemDeltaCheckPair(nullptr, 0, zeros, 8, 8) != MEM_DELTA_VALID);
+    // Size mismatch against the expected region size, and a size change
+    // between the entry and return captures.
+    Expect("mem_delta_pair_size_mismatch",
+           MemDeltaCheckPair(zeros, 8, one, 4, 8) == MEM_DELTA_SIZE_MISMATCH);
+    Expect("mem_delta_pair_size_changed",
+           MemDeltaCheckPair(zeros, 8, one, 16, 8) == MEM_DELTA_SIZE_MISMATCH);
+    Expect("mem_delta_pair_expected_unknown",
+           MemDeltaCheckPair(zeros, 8, zeros, 8, 0) == MEM_DELTA_SIZE_MISMATCH);
+    // Valid pairs: no change and change are both real observations.
+    Expect("mem_delta_pair_valid_no_change",
+           MemDeltaCheckPair(zeros, 8, zeros, 8, 8) == MEM_DELTA_VALID);
+    Expect("mem_delta_pair_valid_change",
+           MemDeltaCheckPair(zeros, 8, one, 8, 8) == MEM_DELTA_VALID);
+    MemDeltaRange ranges[4];
+    MemDeltaResult same = MemDeltaDiff(zeros, zeros, 8, ranges, 4);
+    Expect("mem_delta_pair_valid_no_change_count", same.changed == 0 && same.ranges == 0);
+    MemDeltaResult diff = MemDeltaDiff(zeros, one, 8, ranges, 4);
+    Expect("mem_delta_pair_valid_change_count", diff.changed == 1 && diff.ranges == 1);
+}
 }  // namespace
 
 int main()
@@ -260,6 +297,7 @@ int main()
     TestSpWrapAmbiguous();
     TestMpr1LossNoRevive();
     TestMemDelta();
+    TestMemDeltaPairValidity();
     std::printf("%s api_watch_selftest failures=%d\n", g_failures == 0 ? "OK" : "FAILED", g_failures);
     return g_failures == 0 ? 0 : 1;
 }

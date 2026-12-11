@@ -9,7 +9,12 @@
 // Bounded by construction: at most max_ranges ranges are written; the changed
 // count is always exact over the full array, and truncated is set when further
 // changed bytes existed beyond the written ranges. Callers must size the
-// output array themselves; null snapshots with size 0 are the empty array.
+// output array themselves.
+//
+// A diff is only evidence when both snapshots are real captures of the same
+// region: MemDeltaCheckPair gates that before MemDeltaDiff is called. An
+// unavailable capture (null, empty) is never treated as a zero-filled array, so
+// "changed == 0" can never describe a missing snapshot.
 #ifndef MEM_DELTA_H
 #define MEM_DELTA_H
 
@@ -25,6 +30,32 @@ struct MemDeltaResult
     unsigned ranges;
     bool truncated;
 };
+
+// Validity of a before/after capture pair for one region of expected_size
+// bytes. UNAVAILABLE: a side has no capture at all. SIZE_MISMATCH: a side was
+// captured with a size other than expected_size (including a size change
+// between the two captures). Only VALID pairs may be diffed and reported.
+enum MemDeltaValidity
+{
+    MEM_DELTA_VALID = 0,
+    MEM_DELTA_UNAVAILABLE,
+    MEM_DELTA_SIZE_MISMATCH,
+};
+
+inline MemDeltaValidity MemDeltaCheckPair(const unsigned char* before, unsigned before_size,
+                                          const unsigned char* after, unsigned after_size,
+                                          unsigned expected_size)
+{
+    if (before == nullptr || after == nullptr || before_size == 0 || after_size == 0)
+    {
+        return MEM_DELTA_UNAVAILABLE;
+    }
+    if (expected_size == 0 || before_size != expected_size || after_size != expected_size)
+    {
+        return MEM_DELTA_SIZE_MISMATCH;
+    }
+    return MEM_DELTA_VALID;
+}
 
 static const unsigned kMemDeltaMaxRanges = 64;
 
