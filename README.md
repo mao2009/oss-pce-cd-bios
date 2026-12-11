@@ -67,7 +67,7 @@ Post-`$4A` progress under a fabricated RTS is SIMULATED only; see [G5 evidence a
 
 The experimental builder observes **PUBLIC IPL → RAM loading → project-defined service calls**. The ordinary **DEV ROM**, experimental **G5 BIOS image**, and intended future **compatible BIOS** are distinct targets; success in one is not an ABI certification for another.
 
-[Architecture](docs/architecture.md) · [DEV vs experimental vs compatible](docs/project-guide.md) · [Candidate API inventory](docs/api-inventory.md)
+[Architecture](docs/architecture.md) · [DEV vs experimental vs compatible](docs/project-guide.md) · [Candidate API inventory](docs/api-inventory.md) · [Experimental boot image](docs/experimental-bios-boot.md) · [Frame Tracer](docs/frame-tracer-measurements.md)
 
 ## Quick start
 
