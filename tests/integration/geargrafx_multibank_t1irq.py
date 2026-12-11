@@ -32,16 +32,6 @@ GREEN cases (must pass on the pinned core):
   G-EQUIV: the same A/X input through the dispatcher and through a direct
     Bank1-body call (MPR6=$01, JSR $C000, no dispatcher) produce identical
     caller-visible A/X/P/Y/SP/$20FE: the dispatcher adds no result change.
-  G-CALLERBANK: JSR $E0BD issued from the $C000-window alias ($D000, MPR6=0
-    mapping bank0) returns to $Dxxx with MPR6=0 restored.
-  G-EQUIV: the same A/X input through the dispatcher and through a direct
-    Bank1-body call (MPR6=$01, JSR $C000, no dispatcher) produce identical
-    caller-visible A/X/P/Y/SP/$20FE: the dispatcher adds no result change.
-  G-IRQ: IRQ1 is asserted inside the MPR6 switch window (after TAM #$40) with
-    caller I=0. The handler records MPR6 and the interrupted PC: it must run
-    with MPR6 already restored to the caller value and the interrupted PC at
-    the dispatcher RTS (i.e. only after the final PLP). This proves SEI deferral
-    and restore-before-unmask ordering; it does not promote general IRQ safety.
 
 RED cases (must be detected, never pass):
   R-SAVE: MPR6 stack save PHA -> NOP (save leak).
