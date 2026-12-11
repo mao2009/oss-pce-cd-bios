@@ -178,7 +178,7 @@ Adding `src/overrides/slot_2F.s` (EX_BGOFF, 36-byte body / 41-byte `slot_2F.o`) 
 Issue #57 branch keeps the **normal DEV ROM** below the floor: `OVERRIDES` ends at
 `$E7C3` with **60 bytes (0x3C) of headroom** below `$E800` (`make dev-rom`).
 
-The **multibank-experimental** profile links all normal overrides into bank0 as well.
+The **multibank-experimental** profile links all normal overrides into bank0 as well (at the time of the `$2F` survey; `$30`/`$31` are now excluded from that profile, see `docs/1020-multibank-formal.md` §7).
 There `OVERRIDES` now ends at `$E813`, i.e. **20 bytes past the reserved `$E800`
 probe overlay**, so `verify_bank` rejects the profile (`reserved $E800-$EFFF region
 not all padding at $E800`). This is a capacity RED in a non-target profile, not a

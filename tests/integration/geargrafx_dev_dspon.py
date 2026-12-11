@@ -534,19 +534,23 @@ def run(probe, rom_bytes, folder, cue, reset, entry, label, pattern, regs, seed_
     return check_contract(label, rows, halt, a, x, y, p, sp, cr_low, cr_high, seed_shadow=seed_shadow)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--rom", type=Path, required=True)
-    args = parser.parse_args()
-    data = args.rom.read_bytes()
-    verify_dev_rom(data, manifest=args.rom.parent / "manifest.json")
-    manifest = _manifest_for_rom(args.rom)
+def run_family(*, rom_path, slot, set_mask, clear_mask, cases, mutants, mutant_case,
+               reject_mutants, reject_mutant_case, label_prefix, scope, tmp_prefix):
+    """Run one CR-family slot: positive cases, mutants that must be rejected, reject mutants.
+
+    Shared by the $32 EX_DSPON CLI and tests/integration/geargrafx_dev_spr.py ($30/$31).
+    Only typed cr.ContractViolation counts as a rejected mutant; construction,
+    guest-build and probe/observation failures stay distinct.
+    """
+    data = rom_path.read_bytes()
+    verify_dev_rom(data, manifest=rom_path.parent / "manifest.json")
+    manifest = _manifest_for_rom(rom_path)
     reset = int.from_bytes(data[0x1FFE:0x2000], "little")
-    entry = dev.entry_address(SLOT)
-    body_loc = locate_slot_body(data, args.rom, SLOT, manifest=manifest, root=ROOT)
-    probe = api.compile_probe(args.rom.parent)
+    entry = dev.entry_address(slot)
+    body_loc = locate_slot_body(data, rom_path, slot, manifest=manifest, root=ROOT)
+    probe = api.compile_probe(rom_path.parent)
     from environment import DEPENDENCIES  # noqa: E402
-    evidence = {"scope": "DEV ROM real-core run of project-own EX_DSPON, NOT System Card ABI compatibility",
+    evidence = {"scope": scope,
                 "rom_sha256": hashlib.sha256(data).hexdigest(),
                 "geargrafx_revision": DEPENDENCIES["geargrafx"]["revision"],
                 "body": {
@@ -559,19 +563,30 @@ def main():
                     "span_count": len(body_loc["spans"]),
                 },
                 "runs": [], "negative_cases": []}
-    with tempfile.TemporaryDirectory(prefix="pce-dev-dspon-") as tmp:
+
+    def check_family(label, rows, halt, a, x, y, p, sp, cr_low, cr_high, seed_shadow=True):
+        return cr.check(label, rows, halt, a, x, y, p, sp, cr_low, cr_high, set_mask, clear_mask,
+                        seed_shadow=seed_shadow)
+
+    def run_family_case(rom_bytes, folder, cue, label, pattern, regs, seed_shadow=True):
+        rom, halt, a, x, y, p, sp, cr_low, cr_high = build_guest(
+            rom_bytes, folder, reset, entry, label, pattern, regs, seed_shadow=seed_shadow)
+        rows = execute_probe(probe, rom, cue)
+        return check_family(label, rows, halt, a, x, y, p, sp, cr_low, cr_high, seed_shadow=seed_shadow)
+
+    with tempfile.TemporaryDirectory(prefix=f"pce-dev-{tmp_prefix}-") as tmp:
         folder = Path(tmp)
         (folder / "original.bin").write_bytes(bytes(2352 * 32))
         cue = folder / "original.cue"
         cue.write_text('FILE "original.bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n')
         failures = []
-        for (name, cr_low, cr_high), regs, seeded in CASES:
+        for (name, cr_low, cr_high), regs, seeded in cases:
             try:
-                evidence["runs"].append(run(probe, data, folder, cue, reset, entry,
-                                            f"dspon-{name}", (cr_low, cr_high), regs,
-                                            seed_shadow=seeded))
+                evidence["runs"].append(run_family_case(
+                    data, folder, cue, f"{label_prefix}-{name}", (cr_low, cr_high), regs,
+                    seed_shadow=seeded))
             except ValueError as error:
-                print(f"RED-RECORD {name}: {error}", flush=True)
+                print(f"RED-RECORD {label_prefix}-{name}: {error}", flush=True)
                 failures.append({"case": name, "error": str(error)})
         evidence["positive_failures"] = failures
 
@@ -591,7 +606,7 @@ def main():
             # Stage: guest build
             try:
                 rom, halt, a, x, y, p, sp, cr_low, cr_high = build_guest(
-                    mutant, folder, reset, entry, f"mut-{name}", (cr_low, cr_high), regs, seed_shadow=seeded)
+                    mutant, folder, reset, entry, f"mut-{label_prefix}-{name}", (cr_low, cr_high), regs, seed_shadow=seeded)
             except Exception as error:  # noqa: BLE001 - guest build failure is not a contract rejection
                 print(f"MUTANT GUEST_BUILD_FAILURE: {name}: {error}", flush=True)
                 failures.append({"mutant": name, "status": "GUEST_BUILD_FAILURE", "stage": "guest_build", "error": str(error), **meta})
@@ -605,7 +620,7 @@ def main():
                 return
             # Stage: contract check (only explicit typed contract violation => REJECTED)
             try:
-                check_contract(f"mut-{name}", rows, halt, a, x, y, p, sp, cr_low, cr_high, seed_shadow=seeded)
+                check_family(f"mut-{name}", rows, halt, a, x, y, p, sp, cr_low, cr_high, seed_shadow=seeded)
             except cr.ContractViolation as error:
                 evidence["negative_cases"].append({
                     "name": name,
@@ -622,17 +637,30 @@ def main():
             print(f"MUTANT NOT REJECTED: {name}", flush=True)
             failures.append({"mutant": name, "status": "NOT_REJECTED", "error": "NOT REJECTED", **meta})
 
-        for name, old, new_bytes in MUTANTS:
-            (nlabel, cr_low, cr_high), regs, seeded = MUTANT_CASE
-            run_mutant(name, old, new_bytes, MUTANT_CASE, seeded)
-        for name, old, new_bytes in REJECT_MUTANTS:
-            (nlabel, cr_low, cr_high), regs, seeded = REJECT_MUTANT_CASE
-            run_mutant(name, old, new_bytes, REJECT_MUTANT_CASE, seeded)
+        for name, old, new_bytes in mutants:
+            (nlabel, cr_low, cr_high), regs, seeded = mutant_case
+            run_mutant(name, old, new_bytes, mutant_case, seeded)
+        for name, old, new_bytes in reject_mutants:
+            (nlabel, cr_low, cr_high), regs, seeded = reject_mutant_case
+            run_mutant(name, old, new_bytes, reject_mutant_case, seeded)
         if failures:
             print(json.dumps({"status": "RED", "failures": failures}, indent=2), flush=True)
             return 1
         print(json.dumps(evidence, indent=2), flush=True)
         return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rom", type=Path, required=True)
+    args = parser.parse_args()
+    return run_family(
+        rom_path=args.rom, slot=SLOT, set_mask=SET_MASK, clear_mask=CLEAR_MASK,
+        cases=CASES, mutants=MUTANTS, mutant_case=MUTANT_CASE,
+        reject_mutants=REJECT_MUTANTS, reject_mutant_case=REJECT_MUTANT_CASE,
+        label_prefix="dspon",
+        scope="DEV ROM real-core run of project-own EX_DSPON, NOT System Card ABI compatibility",
+        tmp_prefix="dspon")
 
 
 if __name__ == "__main__":

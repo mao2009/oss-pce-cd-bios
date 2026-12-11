@@ -118,3 +118,14 @@ sub-issues (recorded in the lane report, filed only with supervisor
 approval). This document is step 1 (contract record + host guard);
 it is independently verifiable via
 `tests/host/test_1020_multibank_formal.py` and changes no ROM byte.
+
+## 7. Experimental profile override scope
+
+`spec/multibank_map.json` / `tools/build_multibank_experimental.py` deliberately
+do not link `$30` EX_SPRON and `$31` EX_SPROFF (normal DEV overrides, Issues
+#58/#59) into the multibank-experimental image. That profile is a dispatcher/
+bank test image with a fixed feature set, not a full API image; bank0 has zero
+headroom there. Migrating an existing body to a bank instead would raise an
+existing caller-SP lower bound, which Owner ruling 1.A forbids (see
+`docs/research/r52-api-81-table.md` §7.4/§8.4). The normal DEV ROM implements
+both slots; the experimental image keeps their nonreturning stubs.
