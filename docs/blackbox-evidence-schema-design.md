@@ -38,9 +38,9 @@ Case verdicts record one case execution/observation outcome. They are distinct f
 | `BLOCKED_ABI` | Cannot execute/judge due to ABI/calling contract unknown/unverified. | no | blocked_reason non-empty, verdict_basis |
 | `BLOCKED_IMPLEMENTATION` | Missing implementation/dispatch/dependency prevents observation. | no | blocked_reason non-empty, verdict_basis |
 | `BLOCKED_ENVIRONMENT` | Tooling/core/fixture/environment unavailable/invalid; includes unavailable private media. | no | blocked_reason non-empty, verdict_basis |
-| `INCONCLUSIVE` | Executed but evidence insufficient/ambiguous/conflicting. | no | observed, evidence_refs>=1, verdict_basis |
 
 Fail-closed: unknown/missing verdict or missing required fields is validation error and never PASS.
+`INCONCLUSIVE` is **not** in the seven-state #1059 model and is rejected by the validator; ambiguous or insufficient evidence must use one of the states above plus a `verdict_basis`/note, never a new verdict label.
 
 ## 4. Proposed case object (additive overlay `cases[]`)
 
@@ -51,7 +51,7 @@ Fail-closed: unknown/missing verdict or missing required fields is validation er
   "slot": 63,
   "execution_target": "GENUINE_BIOS|OSS_DEV_ROM|OSS_SYNTHETIC_ROM|HOST_MODEL",
   "kind": "CONTRACT|SMOKE|NEGATIVE|BOUNDARY|REGRESSION|BLOCKED_PROBE|OTHER",
-  "verdict": "PASS|FAIL|NOT_RUN|NOT_APPLICABLE|INCONCLUSIVE|BLOCKED_ABI|BLOCKED_IMPLEMENTATION|BLOCKED_ENVIRONMENT",
+  "verdict": "PASS|FAIL|NOT_RUN|NOT_APPLICABLE|BLOCKED_ABI|BLOCKED_IMPLEMENTATION|BLOCKED_ENVIRONMENT",
   "contract_under_test": "NONE|DEV_OBSERVED|SYNTHETIC_CONTRACT|STUB_STOP_CONTRACT|BLOCKED",
   "fixture_ref": "fixtures/synthetic/...",
   "preconditions": {"bb_state_required": "...", "fixture_kind": "...", "execution_environment": "...", "initial_state_ref": null},
@@ -129,7 +129,7 @@ Minimum fields for a publishable/committed observation record:
 
 - #1059/#1067 issue bodies are authoritative for acceptance; this design should be reconciled against them before implementation merge.
 - BIOS identity publication policy is fail-closed by default: private hashes/fingerprints excluded unless explicit owner-approved publication policy records the exact value as publishable.
-- INCONCLUSIVE is included for fail-closed completeness; confirm with #1059 scope.
+- `INCONCLUSIVE` is not part of the #1059 seven-state model and is rejected as an invalid verdict; ambiguous evidence is recorded under an existing state with an explicit `verdict_basis`/note instead.
 - Runner-to-ledger adapter for #1056 results needs careful mapping to avoid overclaiming.
 
 ## 10. Acceptance criteria for implementation PR
