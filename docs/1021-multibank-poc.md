@@ -122,18 +122,34 @@ status: implemented on `feat/mb42-ma-div16s` (DEV ONLY):
 - bank0 OVERRIDES headroom is >= 62 B in `multibank-experimental`, the
   `$E800` floor is intact, ABI stays `UNVERIFIED`, `release_eligible: false`.
 
-Measured (pinned cc65, multibank-experimental debug, bank0 OVERRIDES):
+Measured from linker output (pinned cc65 `71746c82`, multibank-experimental
+debug). `origin/main` in this table is `46aabddd` (the branch was rebased
+onto it; the multibank profile sources are unchanged from the earlier
+`904e6448` baseline, so the numbers are identical).
 
-| | extent | used | free to `$E800` |
+Bank0 whole-bank usage (8 KiB window `$E000-$FFFF`, from `summarize_bank`):
+
+| | used | free |
+|---|---|---|
+| before | 2050 B | 6142 B |
+| after | 1846 B | 6346 B |
+
+Bank0 `OVERRIDES` region extent and distance to the `$E800` overlay floor
+(from the ld65 `OVERRIDES` segment record):
+
+| | extent | size | free to `$E800` |
 |---|---|---|---|
-| before (`origin/main` 904e6448) | `$E21A-$E800` | 1510 B | 0 B |
-| after (this lane) | `$E21A-$E734` | 1306 B | 204 B |
+| before | `$E21A-$E800` (exclusive) | 1510 B | 0 B |
+| after | `$E21A-$E734` (exclusive) | 1306 B | 204 B |
+
+Extra-bank usage after migration: bank1 42 B, bank2 40 B, bank3 181 B,
+bank4 288 B (each 8192 B capacity).
 
 Components: `$42` body 288 B moved to bank4; `$42` bank0 dispatcher 84 B
 (`FAR_RESULT_P`); `bank0_shared.o` emits no bytes (it exports the
 `div16u_finish` address resolved from the linked bank0 labels, `$E4E9`).
-Net bank0 release = 204 B. The normal DEV profile ROM is byte-identical
-(`537d575a...`).
+Measured net bank0 release = 2050 - 1846 = 204 B (= 1510 - 1306 = 204 B).
+The normal DEV profile ROM is byte-identical (`537d575a...`).
 
 ## What the experimental profile guarantees (and does not)
 
