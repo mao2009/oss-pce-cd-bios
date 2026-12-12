@@ -23,7 +23,17 @@ promote any API. It is not a compatibility claim and does not change any gate.
 
 Evidence classes below: **OBSERVED** (measured in this run), **INFERRED** (a
 reading of observed data that is not itself measured), **UNKNOWN** (not
-observable with this method), **STATIC** (existing documented reasoning).
+observable with this method), **STATIC** (existing documented reasoning),
+**NOT_REVALIDATED** (recorded evidence that cannot be re-checked under the
+current checker).
+
+Historical-evidence rule: the 18 calls in this document were acquired at the
+revision named in section 2 with the probe/driver schema of that revision.
+Their `read_valid`/`read_trace_valid` values are **that revision's own fields**,
+not acceptance by the current checker. Acceptance under the current checker is
+NOT_REVALIDATED unless the original raw output is available and passes it; the
+raw output is not stored in this repository and no local media is available, so
+no historical row is presented as currently accepted.
 
 Correlation vocabulary is reused from the differential record: the observer
 establishes a **correlated continuation candidate** (stacked return address, SP
@@ -149,12 +159,24 @@ python3 tests/integration/geargrafx_4a_read_trace.py \
 All runs: cold + warm in one probe process, `max_apicalls=64`, watch slot `74`,
 `OSS_PCE_PROBE_RUN_PULSE=periodic`.
 
-| # | Media class | Traced regions | Steps/cycle | $4A calls (cold+warm) | Distinct caller PCs | `read_trace_valid` |
+| # | Media class | Traced regions | Steps/cycle | $4A calls (cold+warm) | Distinct caller PCs | `read_trace_valid` (at acquisition) |
 |---|---|---|---|---|---|---|
 | R1 | A | all | 80,000,000 | 8 | `$301D $4012 $5439 $56DD` | true (both cycles) |
 | R2 | A | all | 8,000,000 | 4 | `$301D $4012` | true (both cycles) |
 | R3 | A | stack page only | 8,000,000 | 4 | `$301D $4012` | true (both cycles) |
 | R4 | B | all | 80,000,000 | 2 | `$4879` | true (both cycles) |
+
+**Acquisition revision and schema.** The 18 calls were recorded at revision
+`96fc80aa` (the commit that added this table), on the probe/driver schema of
+that revision. The current revision is `29cba1dc` plus the checker fix on this
+branch, and the checker has since become stricter (per-frame read windows,
+exact armed-range equality, required `apicall_recorded`, full record-shape
+validation). **No historical row is re-measured or re-accepted:** the raw probe
+output was not retained in the repository and no local media is available, so
+acceptance under the current checker is **NOT_REVALIDATED** for every row.
+Fields the acquisition schema did not emit (for example `read_nested` and the
+final per-RETURN accounting) are **UNKNOWN** for these runs, never assumed
+valid. The values in the table are the acquisition-time records.
 
 **Configuration distinction.** R1, R2 and R4 arm all traced regions at once
 (work RAM 8 KiB, CD-ROM RAM 64 KiB, backup RAM 2 KiB). The pinned core reports
@@ -164,7 +186,8 @@ UNKNOWN. R3 arms only the work-RAM stack page (physical `$0100-$01FF`), so a hit
 there is attributable to the stack page and to nothing else. The observations
 below are therefore not interchangeable between the two configurations.
 
-Per cycle in every run: `watch_matched` equals the call count,
+Per cycle in every run, **as reported at acquisition** (`96fc80aa`;
+not re-accepted): `watch_matched` equals the call count,
 `watch_unmatched=0`, `watch_resync=0`, `watch_dropped=0`,
 `detector_valid_over_full_range=true`, `table_complete=true`,
 `read_trace_valid=true`, `read_positive_control=true`,
@@ -172,19 +195,14 @@ Per cycle in every run: `watch_matched` equals the call count,
 `read_attr_failed=false`, `read_calls_unterminated=0`, and every RETURN record
 has `read_valid=true` and `ret_kind=correlated` with `ret_delta=1`.
 
-The 18 calls below are a re-observation with the validity-carrying probe. The
+The 18 calls below are historical evidence acquired at `96fc80aa`. The
 earlier unvalidated run is superseded and is **not** used as evidence.
 
-**Re-evaluation against the stricter conditions (no new run):** every row was
-`ret_kind=correlated` with `read_valid=true`, no run had a nested window, an
-unterminated window, an anomaly, an overflow, an attribution failure, an arming
-failure or a disarm failure, and the RUN positive control fired in both cycles
-of R1-R4. The stricter rules therefore do not invalidate any of the 18 calls.
-What changes is their interpretation: each row records one hit instruction, not
-one read. In the all-regions runs the hit's region is UNKNOWN, so only R3
-(stack page armed alone) supports a stack-page read; a stack-page hit in R3
-does not show what else that instruction read, and in R1/R2/R4 it does not even
-show that the stack page was the region hit.
+**Attribution, not re-acceptance:** the 18 calls are preserved as recorded.
+Re-reading them against the current rules is an interpretation, not a run and
+not an acceptance. What the current conditions cannot prove is marked
+NOT_REVALIDATED or UNKNOWN below; no missing field is invented and no new
+commercial run is required for this historical-only scope.
 
 **Environment constraint:** re-observation was not possible here because no
 local media (no `./rom/` inputs) is present in this worktree. The 18 calls are
@@ -200,30 +218,36 @@ the number of instructions with a traced read hit in the RETURN record (not the
 number of reads); `read opcode` is the core's reported opcode address of the
 reading instruction.
 
-| Run | Caller PC | Entry MPR | Return PC | Hit instructions | Read opcode | `read_valid` |
-|---|---|---|---|---|---|---|
-| R1 | `$301D` | `FF F8 80 81 82 83 84 00` | `$3020` | 1 | `$FEBE` | true |
-| R1 | `$4012` | `FF F8 80 81 82 83 84 00` | `$4015` | 1 | `$FEBE` | true |
-| R1 | `$5439` | `FF F8 82 6D 6E 6F 82 00` | `$543C` | 1 | `$FEBE` | true |
-| R1 | `$56DD` | `FF F8 82 6D 6E 6F 82 00` | `$56E0` | 1 | `$FEBE` | true |
-| R2 | `$301D` | `FF F8 80 81 82 83 84 00` | `$3020` | 1 | `$FEBE` | true |
-| R2 | `$4012` | `FF F8 80 81 82 83 84 00` | `$4015` | 1 | `$FEBE` | true |
-| R3 | `$301D` | `FF F8 80 81 82 83 84 00` | `$3020` | 1 | `$FEBE` | true |
-| R3 | `$4012` | `FF F8 80 81 82 83 84 00` | `$4015` | 1 | `$FEBE` | true |
-| R4 | `$4879` | `FF F8 80 81 82 83 84 00` | `$487C` | 1 | `$FEBE` | true |
+| Run | Caller PC | Entry MPR | Return PC | Hit instructions | Read opcode | `read_valid` (acquisition) | Current-checker acceptance |
+|---|---|---|---|---|---|---|---|
+| R1 | `$301D` | `FF F8 80 81 82 83 84 00` | `$3020` | 1 | `$FEBE` | true | NOT_REVALIDATED |
+| R1 | `$4012` | `FF F8 80 81 82 83 84 00` | `$4015` | 1 | `$FEBE` | true | NOT_REVALIDATED |
+| R1 | `$5439` | `FF F8 82 6D 6E 6F 82 00` | `$543C` | 1 | `$FEBE` | true | NOT_REVALIDATED |
+| R1 | `$56DD` | `FF F8 82 6D 6E 6F 82 00` | `$56E0` | 1 | `$FEBE` | true | NOT_REVALIDATED |
+| R2 | `$301D` | `FF F8 80 81 82 83 84 00` | `$3020` | 1 | `$FEBE` | true | NOT_REVALIDATED |
+| R2 | `$4012` | `FF F8 80 81 82 83 84 00` | `$4015` | 1 | `$FEBE` | true | NOT_REVALIDATED |
+| R3 | `$301D` | `FF F8 80 81 82 83 84 00` | `$3020` | 1 | `$FEBE` | true | NOT_REVALIDATED |
+| R3 | `$4012` | `FF F8 80 81 82 83 84 00` | `$4015` | 1 | `$FEBE` | true | NOT_REVALIDATED |
+| R4 | `$4879` | `FF F8 80 81 82 83 84 00` | `$487C` | 1 | `$FEBE` | true | NOT_REVALIDATED |
+
+The `read_valid` column is the probe's own field at acquisition; the last
+column is the verdict under the current checker, which is NOT_REVALIDATED for
+every row because the raw output is not available. The rows record one hit
+instruction, not one read.
 
 ## 4. Observed read trace and the call-site claim
 
-**OBSERVED** in all 18 calls (R1-R4, cold and warm, both MPR maps, both media):
-exactly one instruction with a traced read hit per call, at read opcode `$FEBE`,
-with the entry MPR map at the hit. This is a hit-instruction count, not a read
-count: the number of reads performed by that instruction, and the other regions
-it may have read, are UNKNOWN. The matched region is also UNKNOWN in the
-all-regions runs (R1/R2/R4), because several ranges are armed at once. The
-stack-page conclusion is limited to R3, the only run where the stack page is
-the sole armed range: there the hit proves a stack-page read. It does not
-extend to R1/R2/R4, and R3 says nothing about the other regions (they were not
-armed).
+**OBSERVED** in all 18 calls (R1-R4, cold and warm, both MPR maps, both media,
+as recorded at `96fc80aa`): exactly one instruction with a traced read hit per
+call, at read opcode `$FEBE`, with the entry MPR map at the hit. This is a
+hit-instruction count, not a read count: the number of reads performed by that
+instruction, and the other regions it may have read, are UNKNOWN. The matched
+region is also UNKNOWN in the all-regions runs (R1/R2/R4), because several
+ranges are armed at once. The stack-page conclusion is limited to R3, the only
+run where the stack page is the sole armed range: there the hit proves a
+stack-page read. It does not extend to R1/R2/R4, and R3 says nothing about the
+other regions (they were not armed). Whether these hit records still satisfy
+the current checker is NOT_REVALIDATED.
 
 Call-site statement (**corrected**): the union of caller PCs across the four
 runs is **five** (`$301D`, `$4012`, `$5439`, `$56DD`, `$4879`), not four; R1
@@ -263,13 +287,14 @@ independence.
 
 | Field | Status | Evidence |
 |---|---|---|
-| Traced-region read hook fires | OBSERVED | positive control fired in every cycle; `$FEBE` hit |
-| Instructions with a traced read hit | OBSERVED: one per call | R1-R4, 18 calls, two MPR maps |
+| Traced-region read hook fires | OBSERVED (acquisition schema; current acceptance NOT_REVALIDATED) | positive control reported fired in every cycle; `$FEBE` hit |
+| Instructions with a traced read hit | OBSERVED: one per call (acquisition schema) | R1-R4, 18 calls, two MPR maps |
 | Matched region of a hit | UNKNOWN in R1/R2/R4 | several ranges armed; core reports no matched type |
 | Other-region reads by that same instruction | UNKNOWN | core reports only the last hit per instruction |
 | CD-ROM RAM read by `$4A` | UNKNOWN (no hit; hook never positively exercised) | R1, R2, R4 |
 | Backup-RAM read by `$4A` | UNKNOWN (no hit; hook never positively exercised) | R1, R2, R4 |
 | Stack page read | OBSERVED in R3 only (stack-only configuration); UNKNOWN in R1/R2/R4 | exactly one hit per call, at `$FEBE`, with the stack page armed alone |
+| Per-RETURN validity and armed-range equality | NOT_REVALIDATED | acquisition schema predates exact armed-range equality and required `apicall_recorded`; raw output unavailable |
 | Identity of the `$FEBE` instruction | INFERRED (return/stack pop) | stack-page range, last instruction before the candidate, SP restored |
 | BIOS-ROM data reads | UNKNOWN | not separable from instruction fetch |
 | I/O port reads | UNKNOWN | not traced |
@@ -296,7 +321,8 @@ independence.
   in this boot path; they are not used as evidence. Only the stack-only run
   (R3) attributes a hit to one region; all-regions runs do not.
 - No local media is available in this worktree, so no re-observation was
-  possible; the existing 18 calls are re-read, not re-measured.
+  possible; the existing 18 calls are preserved as recorded at `96fc80aa`, not
+  re-measured and not re-accepted (NOT_REVALIDATED under the current checker).
 - Geargrafx observations are not proof of physical hardware behavior.
 - Runs stop on the instruction budget (`reason=budget`,
   `halt_confirmed=false`), not at `$4A`.
