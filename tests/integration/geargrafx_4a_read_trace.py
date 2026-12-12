@@ -25,6 +25,41 @@ import geargrafx_api_entry as E  # noqa: E402
 from geargrafx_api import compile_probe  # noqa: E402
 
 
+def check_read_trace(records):
+    """Fail-closed read-trace verdict for one probe output.
+
+    Returns a list of failure strings; an empty list means the observation is
+    usable as evidence. A trace is usable only when every cycle's RUN is
+    read_trace_valid with the natural-path positive control fired, at least one
+    $4A call and one RETURN were observed, and every RETURN is read_valid and
+    stack-correlated. An invalid observation and a zero-call observation are
+    both failures, never "no reads found" success.
+    """
+    failures = []
+    runs = records.get("RUN", [])
+    if not runs:
+        failures.append("no RUN records")
+    for run in runs:
+        cycle = run.get("cycle", "?")
+        if run.get("read_trace_valid") is not True:
+            failures.append(f"{cycle}: read_trace_valid is not true")
+        if run.get("read_positive_control") is not True:
+            failures.append(f"{cycle}: read positive control did not fire")
+        calls = [c for c in records.get("APICALL", []) if c.get("cycle") == cycle]
+        rets = [r for r in records.get("RETURN", []) if r.get("cycle") == cycle]
+        if not calls:
+            failures.append(f"{cycle}: zero observed $4A calls")
+        if not rets:
+            failures.append(f"{cycle}: zero observed returns")
+        for ret in rets:
+            seq = ret.get("seq")
+            if ret.get("read_valid") is not True:
+                failures.append(f"{cycle}: seq={seq} read_valid is not true")
+            if ret.get("ret_kind") != "correlated":
+                failures.append(f"{cycle}: seq={seq} ret_kind={ret.get('ret_kind')!r}")
+    return failures
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rom-dir", type=Path, required=True,
@@ -46,18 +81,30 @@ def main():
     except ValueError as error:
         raise SystemExit(str(error))
     args.output.parent.mkdir(parents=True, exist_ok=True)
+    failure = None
+    records = None
     try:
         probe = compile_probe(args.output.parent, "geargrafx_4a_read_trace_probe.cpp",
                               "geargrafx-4a-read-trace")
         records = E.run_probe(probe, args.system_card, cue_path, args.labels, args.budget,
                               "commercial", max_apicalls=args.max_apicalls, vdc_snapshot=True)
     except ValueError as error:
-        raise SystemExit(f"FAIL commercial observation: {error}")
-    try:
-        E.verify_media_unchanged(snap)
-    except ValueError as error:
-        raise SystemExit(str(error))
+        failure = f"FAIL commercial observation: {error}"
+    except Exception:
+        # Compile crash, signal, or abnormal probe exit: the media check below
+        # still runs, and the original failure is never turned into success.
+        failure = "FAIL commercial observation: probe build/run failed"
+    finally:
+        try:
+            E.verify_media_unchanged(snap)
+        except ValueError as media_error:
+            if failure:
+                raise SystemExit(f"{failure}; {media_error}")
+            raise SystemExit(str(media_error))
+    if failure:
+        raise SystemExit(failure)
     args.output.write_text(json.dumps(records, indent=1, sort_keys=True) + "\n", encoding="ascii")
+    failures = check_read_trace(records)
     # Structural summary only: no paths, names, hashes or memory values.
     for cycle in ("cold", "warm"):
         calls = {c["seq"]: c for c in records["APICALL"] if c["cycle"] == cycle}
@@ -71,7 +118,12 @@ def main():
             entry_mpr = call["mpr"] if call else None
             print(f"  seq={r['seq']} caller_pc={caller} entry_mpr={entry_mpr} "
                   f"ret_pc={r['ret_pc']:#06x} ret_kind={r['ret_kind']} "
-                  f"reads={len(r.get('reads', []))} read_valid={r.get('read_valid')}")
+                  f"hit_instructions={len(r.get('reads', []))} read_valid={r.get('read_valid')}")
+    for item in failures:
+        print(f"FAIL {item}")
+    if failures:
+        raise SystemExit(1)
+    print("PASS read trace valid with observed calls in both cycles")
 
 
 if __name__ == "__main__":

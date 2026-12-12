@@ -375,7 +375,20 @@ int main(int argc, char** argv) {
         // instead of silently reporting "no reads". A hit proves that at least
         // one armed read hook fired; the pinned core exposes no matched-type or
         // data address, so it never proves which region or offset was read.
-        bool in_call = false;
+        // One window per live validated TABLE call frame, in stack order, so a
+        // read is attributed to the innermost live frame instead of being merged
+        // into whichever RETURN happens to arrive first. Any nesting marks the
+        // trace invalid: instruction ownership inside shared BIOS code cannot be
+        // proven at this interface, so nested evidence is fail-closed.
+        struct ReadWindow {
+            unsigned seq = 0;
+            std::vector<std::string> entries;
+            long total = 0;      // instructions with a read hit in this window
+            long dropped = 0;    // hits over kReadCapacity in this window
+            bool nested = false;
+        };
+        std::vector<ReadWindow> read_windows;
+        bool read_nested = false;             // a window opened while another was live
         struct ReadRange { const char* region; int type; u32 lo; u32 hi; bool wanted; bool armed; };
         ReadRange read_ranges[4] = {
             {"wram", HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, 0, 0x1FFF,
@@ -396,15 +409,12 @@ int main(int argc, char** argv) {
         bool read_positive_control_done = false;
         bool read_positive_control = false;   // at least one natural read hit in the window
         long read_positive_control_hits = 0;
-        long read_total_hits = 0;             // all traced hits this cycle
+        long read_total_hits = 0;             // all hit instructions this cycle
         long read_dropped = 0;               // hits over kReadCapacity (never buffered)
-        long read_call_total = 0;            // hits in the current trace window
-        long read_call_dropped = 0;          // over-capacity hits in the current window
         long read_calls = 0;                 // trace windows opened
         long read_calls_with_reads = 0;
         long read_calls_without_reads = 0;
         long read_calls_unterminated = 0;    // windows not closed by a watch result
-        std::vector<std::string> read_entries;
         auto read_range_text = [&](const ReadRange& r) {
             char text[32];
             std::snprintf(text, sizeof(text), "%s:%04x-%04x", r.region, (unsigned)r.lo, (unsigned)r.hi);
@@ -454,25 +464,30 @@ int main(int argc, char** argv) {
         // only (arming, disarming, attribution, capacity, positive control);
         // it is deliberately independent of detector_valid_over_full_range,
         // which states the APICALL single-step validity.
-        auto emit_read_window = [&](const char* kind, unsigned seq, unsigned ret_pc, unsigned ret_delta) {
-            const bool call_positive = !read_entries.empty();
+        auto emit_read_window = [&](const ReadWindow& w, const char* kind, unsigned ret_pc, unsigned ret_delta) {
+            const bool call_positive = !w.entries.empty();
             if (call_positive) read_calls_with_reads++; else read_calls_without_reads++;
             if (std::strcmp(kind, "unterminated") == 0) read_calls_unterminated++;
-            const bool call_valid = !read_arm_failed && !read_disarm_failed && !read_overflow
-                && !read_attr_failed && (read_positive_control_pass() || call_positive);
+            // Fail closed: only a correlated window can be valid, the natural-path
+            // positive control must have passed, and a nested window (or any
+            // nesting in this cycle) is never attributed to a single call.
+            const bool call_valid = std::strcmp(kind, "correlated") == 0 && !read_nested
+                && !read_arm_failed && !read_disarm_failed && !read_overflow
+                && !read_attr_failed && read_positive_control_pass();
             std::printf("RETURN {\"cycle\":\"%s\",\"step\":%ld,\"seq\":%u,\"ret_pc\":%u,\"ret_delta\":%u,\"ret_kind\":\"%s\","
                         "\"a\":%u,\"x\":%u,\"y\":%u,\"p\":%u,\"sp\":%u,\"mpr\":[",
-                        cycle, step, seq, ret_pc, ret_delta, kind,
+                        cycle, step, w.seq, ret_pc, ret_delta, kind,
                         cpu->A->GetValue(), cpu->X->GetValue(), cpu->Y->GetValue(),
                         cpu->P->GetValue(), cpu->S->GetValue());
             for (int i = 0; i < 8; i++) std::printf("%s%u", i ? "," : "", memory->GetMpr(i));
             std::printf("],\"reads\":[");
-            for (size_t r = 0; r < read_entries.size(); r++)
-                std::printf("%s%s", r ? "," : "", read_entries[r].c_str());
-            std::printf("],\"read_valid\":%s,\"read_positive_control\":%s,\"read_armed\":[\"%s\"],"
-                        "\"read_total\":%ld,\"read_recorded\":%zu,\"read_dropped\":%ld}\n",
-                        call_valid ? "true" : "false", call_positive ? "true" : "false",
-                        read_armed_text().c_str(), read_call_total, read_entries.size(), read_call_dropped);
+            for (size_t r = 0; r < w.entries.size(); r++)
+                std::printf("%s%s", r ? "," : "", w.entries[r].c_str());
+            std::printf("],\"read_valid\":%s,\"read_positive_control\":%s,\"read_nested\":%s,\"read_armed\":[\"%s\"],"
+                        "\"read_hit_instructions\":%ld,\"read_recorded\":%zu,\"read_dropped\":%ld}\n",
+                        call_valid ? "true" : "false", read_positive_control_pass() ? "true" : "false",
+                        read_nested ? "true" : "false",
+                        read_armed_text().c_str(), w.total, w.entries.size(), w.dropped);
         };
         // Natural-path positive control: arm exactly the requested hooks for a
         // bounded window at cycle start and count any read hit. It executes no
@@ -560,11 +575,15 @@ int main(int argc, char** argv) {
                     if (!watch.Push(stacked_ret, from_sp, (unsigned)evt_seq, arrival_step))
                         watch.DiscardAll();
                     else {
-                        // A new trace window opens only on the outer entry; a
-                        // nested push must not clear the reads of the frame it
-                        // is nested in.
-                        if (!in_call) { read_entries.clear(); read_calls++; read_call_total = 0; read_call_dropped = 0; }
-                        in_call = true;
+                        // Each validated frame gets its own window: reads go to
+                        // the innermost live frame, so an inner RETURN never
+                        // carries the outer frame's reads (and vice versa).
+                        ReadWindow window;
+                        window.seq = (unsigned)evt_seq;
+                        window.nested = !read_windows.empty();
+                        if (window.nested) read_nested = true;
+                        read_windows.push_back(window);
+                        read_calls++;
                         read_trace_on();
                     }
                 }
@@ -633,27 +652,29 @@ int main(int argc, char** argv) {
                 // and the window closes (a live call keeps its own window).
                 read_positive_control_done = true;
                 read_positive_control = true;
-                if (!in_call) read_trace_off();
+                if (read_windows.empty()) read_trace_off();
             } else if (!read_positive_control_done && step >= kReadPositiveControlSteps) {
                 read_positive_control_done = true;
                 read_positive_control = false;
-                if (!in_call) read_trace_off();  // a live call keeps its window
+                if (read_windows.empty()) read_trace_off();  // a live call keeps its window
             }
-            if (in_call) {
+            if (!read_windows.empty()) {
                 u16 hit_address = 0;
                 if (processor->MemoryBreakpointHit()) {
+                    // Attribute the hit to the innermost live frame only.
+                    ReadWindow& window = read_windows.back();
                     read_total_hits++;
-                    read_call_total++;
+                    window.total++;
                     if (!processor->GetBreakpointHitAddress(&hit_address)) {
                         read_attr_failed = true;
                     } else {
                         // The core reports the opcode address of the reading
                         // instruction; it must be the instruction just executed.
                         if (hit_address != (u16)prev_pc) read_attr_failed = true;
-                        if (read_entries.size() >= kReadCapacity) {
+                        if (window.entries.size() >= kReadCapacity) {
                             read_overflow = true;
                             read_dropped++;
-                            read_call_dropped++;
+                            window.dropped++;
                         } else {
                             std::string entry = "{\"step\":" + std::to_string(step)
                                 + ",\"pc\":" + std::to_string(prev_pc)
@@ -661,7 +682,7 @@ int main(int argc, char** argv) {
                             for (int i = 0; i < 8; i++)
                                 entry += (i ? "," : "") + std::to_string(memory->GetMpr(i));
                             entry += "]}";
-                            read_entries.push_back(entry);
+                            window.entries.push_back(entry);
                         }
                     }
                 }
@@ -672,19 +693,26 @@ int main(int argc, char** argv) {
                 ApiWatchResult wr = watch.Observe(cpu->PC->GetValue(),
                                                   cpu->S->GetValue() & 0xFF, step,
                                                   memory->GetMpr(1) == 0xF8);
-                if (wr.kind != ApiWatchResult::NONE) {
-                    emit_read_window(wr.kind == ApiWatchResult::CORRELATED ? "correlated" : "anomaly",
-                                      wr.seq, wr.ret_pc, wr.delta);
+                if (wr.kind != ApiWatchResult::NONE && !read_windows.empty()) {
+                    ReadWindow window = std::move(read_windows.back());
+                    read_windows.pop_back();
+                    // Remove the hooks before emitting the final RETURN so its
+                    // read_valid carries the breakpoint-removal result.
+                    if (watch.Depth() == 0) read_trace_off();
+                    emit_read_window(window,
+                                      wr.kind == ApiWatchResult::CORRELATED ? "correlated" : "anomaly",
+                                      wr.ret_pc, wr.delta);
                 }
-                if (in_call && watch.Depth() == 0) {
-                    // The watch discarded the frame without a return candidate:
-                    // close the window here and still emit its reads, marked
+                if (!read_windows.empty() && watch.Depth() == 0) {
+                    // The watch discarded the frames without a return candidate:
+                    // close every window here and still emit its reads, marked
                     // unterminated, so no observation is silently dropped.
-                    if (wr.kind == ApiWatchResult::NONE)
-                        emit_read_window("unterminated", 0, 0, 0);
                     read_trace_off();
-                    in_call = false;
-                    read_entries.clear();
+                    while (!read_windows.empty()) {
+                        ReadWindow window = std::move(read_windows.back());
+                        read_windows.pop_back();
+                        emit_read_window(window, "unterminated", 0, 0);
+                    }
                 }
             }
             if (halt_pc && cpu->PC->GetValue() == halt_pc) {
@@ -718,11 +746,13 @@ int main(int argc, char** argv) {
             unsigned final_sp = cpu->S->GetValue() & 0xFF;
             observe_transition(step, prev_pc, final_pc, prev_sp, final_sp);
         }
-        if (in_call) {
-            emit_read_window("unterminated", 0, 0, 0);
+        if (!read_windows.empty()) {
             read_trace_off();
-            in_call = false;
-            read_entries.clear();
+            while (!read_windows.empty()) {
+                ReadWindow window = std::move(read_windows.back());
+                read_windows.pop_back();
+                emit_read_window(window, "unterminated", 0, 0);
+            }
         }
         if (!read_positive_control_done) {
             // Budget ended before the positive-control window completed.
@@ -736,7 +766,7 @@ int main(int argc, char** argv) {
         // entry cap, every hit was attributable to the executed instruction,
         // the natural-path positive control fired, and no window stayed open.
         const bool read_trace_valid = !read_arm_failed && !read_disarm_failed && !read_overflow
-            && !read_attr_failed && read_positive_control && read_positive_control_done
+            && !read_attr_failed && !read_nested && read_positive_control && read_positive_control_done
             && read_calls_unterminated == 0;
         regs("RUN", reason.c_str(), step);
         if (run_down) core.KeyReleased(GG_CONTROLLER_1, GG_KEY_RUN);
@@ -754,13 +784,15 @@ int main(int argc, char** argv) {
                     observation_valid ? "true" : "false", observation_valid ? "true" : "false");
         std::printf(",\"read_trace_valid\":%s,\"read_region\":\"%s\",\"read_armed\":[\"%s\"],"
                     "\"read_positive_control\":%s,\"read_positive_control_done\":%s,\"read_positive_control_steps\":%ld,"
-                    "\"read_total\":%ld,\"read_dropped\":%ld,\"read_capacity\":%zu,\"read_calls\":%ld,"
+                    "\"read_hit_instructions\":%ld,\"read_dropped\":%ld,\"read_capacity\":%zu,\"read_calls\":%ld,"
                     "\"read_calls_with_reads\":%ld,\"read_calls_without_reads\":%ld,\"read_calls_unterminated\":%ld,"
+                    "\"read_nested\":%s,"
                     "\"read_arm_failed\":%s,\"read_disarm_failed\":%s,\"read_overflow\":%s,\"read_attr_failed\":%s",
                     read_trace_valid ? "true" : "false", read_region.c_str(), read_armed_seen.c_str(),
                     read_positive_control ? "true" : "false", read_positive_control_done ? "true" : "false",
                     kReadPositiveControlSteps, read_total_hits, read_dropped, kReadCapacity, read_calls,
                     read_calls_with_reads, read_calls_without_reads, read_calls_unterminated,
+                    read_nested ? "true" : "false",
                     read_arm_failed ? "true" : "false", read_disarm_failed ? "true" : "false",
                     read_overflow ? "true" : "false", read_attr_failed ? "true" : "false");
         // Fixed 81-slot TABLE histogram (bounded, structural ints only).
