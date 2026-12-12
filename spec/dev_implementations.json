@@ -1517,15 +1517,18 @@
       "state": "NOT_READY",
       "abi_contract": {
         "status": "UNKNOWN",
-        "note": "reference System Card contract not verified; DEV-only project spec"
+        "note": "reference System Card contract not verified; DEV-only project spec (docs/90-ma-div8u-contract.md)"
       },
       "implementation": null,
-      "host_evidence": [],
+      "host_evidence": [
+        "tests/host/test_90_ma_div8u_prepared.py"
+      ],
       "real_core_evidence": [],
       "approval": {
         "approved_by": null,
         "review_ref": null
-      }
+      },
+      "note": "BLOCKED_CAPACITY: prepared body tests/fixtures/div8u/slot_50.s (69 B) is unlinked; normal DEV bank0 has 8 B headroom below $E800 at fbc089d7. See docs/research/90-ma-div8u-capacity-blocked.md"
     }
   ]
 }
