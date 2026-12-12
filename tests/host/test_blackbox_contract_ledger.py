@@ -111,6 +111,38 @@ class TestBlackboxLedgerStructure(unittest.TestCase):
             self.assertEqual(n, sum(1 for r in self.slots if r["bb"]["bb_verification_state"] == state))
 
 
+class TestCaseResultModelAlignment(unittest.TestCase):
+    def test_promotion_keys_match_case_result_model(self):
+        # R2 (#1196): the generator's promotion-key list is the single
+        # source's PROMOTION_FLAGS, not a re-declaration that can drift.
+        sys.path.insert(0, str(ROOT / "tools"))
+        try:
+            import blackbox_case_result
+            import generate_blackbox_contracts
+        finally:
+            sys.path.pop(0)
+        self.assertEqual(set(blackbox_case_result.PROMOTION_FLAGS),
+                         generate_blackbox_contracts.REQUIRED_PROMOTION_KEYS)
+
+
+class TestBlackboxEvidenceSchemaDoc(unittest.TestCase):
+    DOC = ROOT / "docs/blackbox-evidence-schema-design.md"
+
+    def test_case_verdict_doc_matches_seven_state_model(self):
+        # R1 (#1196): the design doc must not list INCONCLUSIVE as a case
+        # verdict; it is not in the #1059 seven-state model.
+        text = self.DOC.read_text(encoding="utf-8")
+        sys.path.insert(0, str(ROOT / "tools"))
+        try:
+            import blackbox_case_result
+        finally:
+            sys.path.pop(0)
+        expected = "|".join(blackbox_case_result.CASE_RESULT_STATES)
+        self.assertIn(f'"verdict": "{expected}"', text)
+        self.assertNotIn("| `INCONCLUSIVE` |", text)
+        self.assertNotIn("INCONCLUSIVE|", text)
+
+
 class TestBlackboxLedgerCanonicalConsistency(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -327,10 +359,17 @@ class TestBlackboxLedgerOverlay(unittest.TestCase):
                 self.assertNotEqual(r.returncode, 0)
                 self.assertIn("invalid verdict", r.stderr + r.stdout)
 
+    BLOCKED_NOTES = {
+        "BLOCKED_ABI": "blocked-abi",
+        "BLOCKED_IMPLEMENTATION": "blocked-implementation",
+        "BLOCKED_ENVIRONMENT": "blocked-environment",
+    }
+
     def test_blocked_case_result_never_promotes_abi_jsr_or_release(self):
         for state in ("NOT_RUN", "NOT_APPLICABLE", "BLOCKED_ABI", "BLOCKED_IMPLEMENTATION", "BLOCKED_ENVIRONMENT"):
+            note = self.BLOCKED_NOTES.get(state, "repo-static-evidence-only")
             with self.subTest(verdict=state):
-                r = self._run_gen(lambda ov, s=state: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [self._valid_case(verdict=s)]}))
+                r = self._run_gen(lambda ov, s=state, n=note: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [self._valid_case(verdict=s, note=n)]}))
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
                 ledger = json.loads(self._last_out.read_text(encoding="utf-8"))
                 self.assertEqual(ledger["summary"]["genuine_abi_verified"], 0)
@@ -341,6 +380,25 @@ class TestBlackboxLedgerOverlay(unittest.TestCase):
                 self.assertEqual(row["derived"]["reference_jsr_execution"], "BLOCKED")
                 self.assertFalse(row["derived"]["reference_jsr_release_eligible"])
                 self.assertFalse(row["derived"]["release_eligible"])
+
+    def test_blocked_verdict_requires_matching_note(self):
+        # R2 (#1196): BLOCKED_* requires the matching blocked reason code;
+        # an empty or mismatched note is rejected (acceptance: BLOCKED_ABI
+        # with an empty note).
+        for state, note in (("BLOCKED_ABI", ""),
+                            ("BLOCKED_ABI", "blocked-environment"),
+                            ("BLOCKED_IMPLEMENTATION", ""),
+                            ("BLOCKED_ENVIRONMENT", "blocked-abi")):
+            with self.subTest(verdict=state, note=note):
+                r = self._run_gen(lambda ov, s=state, n=note: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [self._valid_case(verdict=s, note=n)]}))
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("requires note", r.stderr + r.stdout)
+
+    def test_blocked_verdict_with_matching_note_accepted(self):
+        for state, note in self.BLOCKED_NOTES.items():
+            with self.subTest(verdict=state):
+                r = self._run_gen(lambda ov, s=state, n=note: ov["slots"].__setitem__("0", {**ov["slots"]["0"], "cases": [self._valid_case(verdict=s, note=n)]}))
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_execution_result_verdict_rejected(self):
         for v in ("PASS", "FAIL"):
