@@ -32,9 +32,12 @@ KNOWN_RECORD_TAGS = ("CAP", "HIT", "PHASE", "RUN", "APICALL", "RETURN")
 WATCH_COUNTERS = ("watch_dropped", "watch_unmatched", "watch_anomaly", "watch_resync")
 ZERO_COUNTERS = WATCH_COUNTERS + ("apicall_dropped",)
 # The probe arms exactly the ranges selected by OSS_PCE_PROBE_READ_REGION and
-# reports them as "region:lo-hi" (read_range_text in the probe).
+# reports them as "region:lo-hi" (read_range_text in the probe). "all" is the
+# three distinct regions only: the probe's stack range ($0100-$01FF) is a
+# subset of the 8 KiB WRAM range, so it is armed by the "stack" selector alone
+# and never in addition to WRAM (one hook per address, no overlapping arming).
 READ_REGION_RANGES = {
-    "all": ("wram:0000-1fff", "stack:0100-01ff", "cdram:0000-ffff", "bram:0000-07ff"),
+    "all": ("wram:0000-1fff", "cdram:0000-ffff", "bram:0000-07ff"),
     "wram": ("wram:0000-1fff",),
     "stack": ("stack:0100-01ff",),
     "cdram": ("cdram:0000-ffff",),
@@ -132,15 +135,16 @@ def check_read_trace(records):
       orphan cycle is a failure, never silently ignored.
     - RUN: watch_slot is $4A, read_trace_valid and the natural-path positive
       control are true, the watch/dropped counters are present and exactly
-      integer 0, the read machinery flags are false, the read counters are
-      non-negative ints, and read_armed is exactly the range set selected by
-      read_region.
+      integer 0, the read machinery flags are false, the read counters and
+      apicall_recorded are present non-negative ints, and read_armed is exactly
+      the range set selected by read_region.
     - seq: present and a non-negative int (not None/bool/string/float/negative)
       on every APICALL/RETURN, with one-to-one (cycle, seq) correspondence and
       no duplicates.
     - RETURN: read_valid and correlated, positive control consistent with RUN,
       read_recorded == len(reads), read_hit_instructions == recorded + dropped,
-      read_dropped == 0, and read_armed a subset of the RUN armed set. Each hit
+      read_dropped == 0, and read_armed exactly the RUN armed set (a partial
+      RETURN range set is a failure, not a weaker observation). Each hit
       entry is an object with step/pc/opcode_pc ints (pc == opcode_pc) and an
       8-int MPR snapshot.
     - totals: RUN read_hit_instructions equals the RETURN sum, read_calls equals
@@ -203,6 +207,10 @@ def check_read_trace(records):
             _require_false(run, flag, label, failures)
         _require_zero(run, "read_dropped", label, failures)
         _require_zero(run, "read_calls_unterminated", label, failures)
+        # apicall_recorded is the probe's own record count for the cycle; it is
+        # required, int-typed and checked against the APICALL records below, so
+        # a missing or wrongly-typed value can never skip that comparison.
+        apicall_recorded = _require_int(run, "apicall_recorded", label, failures)
         hits = _require_int(run, "read_hit_instructions", label, failures)
         capacity = _require_int(run, "read_capacity", label, failures, minimum=1)
         call_count = _require_int(run, "read_calls", label, failures)
@@ -228,7 +236,7 @@ def check_read_trace(records):
                 "with_reads": with_reads,
                 "without_reads": without_reads,
                 "positive": run.get("read_positive_control"),
-                "apicall_recorded": run.get("apicall_recorded"),
+                "apicall_recorded": apicall_recorded,
             })
 
     # --- APICALL/RETURN: every record validated, grouped only by known cycle. ---
@@ -298,8 +306,12 @@ def check_read_trace(records):
             failures.append(f"{label}{seq_text}: read_recorded={recorded} exceeds read_capacity={capacity}")
         ret_armed = _armed_ranges(ret.get("read_armed"), f"{label}{seq_text}", failures)
         run_armed = state.get("armed")
-        if ret_armed and run_armed and not ret_armed <= run_armed:
-            failures.append(f"{label}{seq_text}: read_armed is not a subset of the RUN read_armed")
+        # Exact equality: the RETURN states the ranges armed during the call, so
+        # it must be the same set the RUN armed -- neither a subset (a silently
+        # missing region) nor a superset (an unconfigured range).
+        if run_armed is not None and ret_armed != run_armed:
+            failures.append(f"{label}{seq_text}: read_armed={sorted(ret_armed)} does not "
+                            f"match the RUN read_armed={sorted(run_armed)} exactly")
 
     # --- One-to-one (cycle, seq) correspondence. ---
     for cycle in sorted(set(run_cycles) | set(calls_by_cycle) | set(rets_by_cycle)):
@@ -325,7 +337,7 @@ def check_read_trace(records):
         rets = [r for r in rows["RETURN"] if isinstance(r, dict) and r.get("cycle") == cycle]
         recorded = state["apicall_recorded"]
         apicall_count = len(apicall_rows_by_cycle.get(cycle, []))
-        if _is_int(recorded) and recorded != apicall_count:
+        if recorded is not None and recorded != apicall_count:
             failures.append(f"{cycle}: apicall_recorded={recorded} != APICALL records={apicall_count}")
         if state["calls"] is not None and state["calls"] != len(rets):
             failures.append(f"{cycle}: read_calls={state['calls']} != RETURN records={len(rets)}")

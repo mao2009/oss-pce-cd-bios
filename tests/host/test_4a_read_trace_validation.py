@@ -15,6 +15,94 @@ import geargrafx_4a_read_trace as driver  # noqa: E402
 
 MISSING = object()
 
+# Literal probe-shaped records. Field names, value encodings and the armed-range
+# text are copied from what the C++ probe prints ("region:lo-hi" joined by ","
+# inside ONE array element, integer counters, boolean JSON flags) -- NOT from
+# driver.READ_REGION_RANGES, so a wrong driver constant cannot make this fixture
+# agree with itself. In all-regions mode the probe arms WRAM, CD-ROM RAM and
+# backup RAM; the stack page is a subset of WRAM and is armed only by the
+# stack selector, never in addition.
+PRODUCER_ARMED_ALL = "wram:0000-1fff,cdram:0000-ffff,bram:0000-07ff"
+
+
+def producer_run(cycle, **overrides):
+    """One RUN record exactly as the probe prints it (all fields, valid values)."""
+    run = {
+        "name": "budget", "cycle": cycle, "step": 80000000, "pc": 0xE1A5,
+        "a": 104, "x": 131, "y": 0, "p": 0, "sp": 250,
+        "mpr": [255, 248, 128, 129, 130, 131, 132, 0],
+        "scsi_phase": 1, "scsi_signals": 0, "load_sector": 3, "load_count": 1,
+        "cd_irq_active": 0, "cd_irq_enabled": 0,
+        "reason": "budget", "halt_confirmed": False, "halted_after_step": -1,
+        "halt_confirmation_steps": 0, "halt_confirmation_required": 64,
+        "apicall_truncated": False, "apicall_dropped": 0, "apicall_total": 1,
+        "apicall_recorded": 1, "apicall_capacity": 64,
+        "apicall_table_total": 1, "apicall_nontable_total": 0,
+        "apicall_filtered": 0, "watch_slot": 74, "watch_dropped": 0,
+        "watch_unmatched": 0, "watch_matched": 1, "watch_anomaly": 0,
+        "watch_resync": 0, "apicall_coverage_scope": "watched-slot",
+        "apicall_valid_start": -1, "apicall_valid_end": -1,
+        "apicall_coverage": "filtered",
+        "detector_valid_over_full_range": True, "table_complete": True,
+        "read_trace_valid": True, "read_region": "all",
+        "read_armed": [PRODUCER_ARMED_ALL],
+        "read_positive_control": True, "read_positive_control_done": True,
+        "read_positive_control_steps": 8000000, "read_hit_instructions": 1,
+        "read_dropped": 0, "read_capacity": 4096, "read_calls": 1,
+        "read_calls_with_reads": 1, "read_calls_without_reads": 0,
+        "read_calls_unterminated": 0, "read_nested": False,
+        "read_arm_failed": False, "read_disarm_failed": False,
+        "read_overflow": False, "read_attr_failed": False,
+        "apicall_table_hist": [0],
+    }
+    run.update(overrides)
+    return run
+
+
+def producer_apicall(cycle, **overrides):
+    call = {
+        "cycle": cycle, "step": 4200, "seq": 0, "record_index": 0,
+        "capacity": 64, "caller_pc": 0x301D, "entry_pc": 0xE0DE,
+        "in_table": True, "slot": 74, "sp_before": 250, "sp_after": 248,
+        "sp_delta": 2, "caller_a": 0, "caller_x": 0, "caller_y": 0,
+        "caller_p": 0, "stack_check": "MATCH", "return_matches_caller": True,
+        "idr": 0, "irr": 0, "mpr": [255, 248, 128, 129, 130, 131, 132, 0],
+    }
+    call.update(overrides)
+    return call
+
+
+def producer_return(cycle, **overrides):
+    ret = {
+        "cycle": cycle, "step": 4210, "seq": 0, "ret_pc": 0x3020,
+        "ret_delta": 1, "ret_kind": "correlated", "a": 104, "x": 131,
+        "y": 0, "p": 0, "sp": 250,
+        "mpr": [255, 248, 128, 129, 130, 131, 132, 0],
+        "reads": [{"step": 4209, "pc": 0xFEBE, "opcode_pc": 0xFEBE,
+                   "mpr": [255, 248, 128, 129, 130, 131, 132, 0]}],
+        "read_valid": True, "read_positive_control": True, "read_nested": False,
+        "read_armed": [PRODUCER_ARMED_ALL], "read_hit_instructions": 1,
+        "read_recorded": 1, "read_dropped": 0,
+    }
+    ret.update(overrides)
+    return ret
+
+
+def producer_output(**overrides):
+    """A complete, valid probe output in the real output shape (host model only)."""
+    output = {
+        "CAP": [{"instruction_step": True, "bios_loaded": True,
+                 "caller_scope": "wram_payload", "loader": "LoadBiosFromBuffer(syscard)+LoadMedia(cue)",
+                 "cdrom_hardware": True, "cdrom_media": True, "disc_given": True,
+                 "drive_ready": True, "detector_valid_over_full_range": True}],
+        "RUN": [producer_run("cold"), producer_run("warm")],
+        "APICALL": [producer_apicall("cold"), producer_apicall("warm")],
+        "RETURN": [producer_return("cold"), producer_return("warm")],
+    }
+    for tag, value in overrides.items():
+        output[tag] = value
+    return output
+
 
 def apply_fields(record, fields):
     for key, value in (fields or {}).items():
@@ -243,6 +331,18 @@ class CheckReadTraceTests(unittest.TestCase):
         self.assertTrue(any("apicall_recorded=2 != APICALL records=1" in item
                             for item in failures))
 
+    def test_apicall_recorded_missing_is_a_failure(self):
+        failures = driver.check_read_trace(records(apicall_recorded=MISSING))
+        self.assertTrue(any("apicall_recorded is missing" in item for item in failures))
+
+    def test_apicall_recorded_wrong_type_is_a_failure(self):
+        # bool is an int subclass, so True would otherwise compare equal to 1 and
+        # None/"1"/1.0 would silently skip the comparison.
+        for value in (None, True, False, "1", 1.0, -1):
+            with self.subTest(value=value):
+                failures = driver.check_read_trace(records(apicall_recorded=value))
+                self.assertTrue(any("apicall_recorded" in item for item in failures))
+
     # --- read machinery flags / positive control / validity contradictions ---
 
     def test_invalid_trace_is_a_failure(self):
@@ -316,10 +416,23 @@ class CheckReadTraceTests(unittest.TestCase):
         failures = driver.check_read_trace(records(read_region="bogus"))
         self.assertTrue(any("is not a known selector" in item for item in failures))
 
-    def test_return_armed_not_subset_of_run_is_a_failure(self):
-        failures = driver.check_read_trace(records(read_armed=["wram:0000-1fff"],
-                                                   return_fields={"read_armed": ["cdram:0000-ffff"]}))
-        self.assertTrue(any("not a subset of the RUN read_armed" in item for item in failures))
+    def test_return_armed_partial_subset_of_run_is_a_failure(self):
+        # A subset check would accept this: the RETURN armed only WRAM while the
+        # RUN armed three regions, so a silently missing region would pass.
+        failures = driver.check_read_trace(records(
+            read_armed=[PRODUCER_ARMED_ALL],
+            return_fields={"read_armed": ["wram:0000-1fff"]}))
+        self.assertTrue(any("does not match the RUN read_armed" in item for item in failures))
+
+    def test_return_armed_superset_of_run_is_a_failure(self):
+        failures = driver.check_read_trace(records(
+            return_fields={"read_armed": [PRODUCER_ARMED_ALL + ",stack:0100-01ff"]}))
+        self.assertTrue(any("does not match the RUN read_armed" in item for item in failures))
+
+    def test_missing_return_read_armed_is_a_failure(self):
+        failures = driver.check_read_trace(records(return_fields={"read_armed": MISSING}))
+        self.assertTrue(any("read_armed is not a non-empty list" in item for item in failures))
+        self.assertTrue(any("does not match the RUN read_armed" in item for item in failures))
 
     def test_missing_read_armed_is_a_failure(self):
         failures = driver.check_read_trace(records(read_armed=MISSING))
@@ -357,6 +470,43 @@ class CheckReadTraceTests(unittest.TestCase):
         # A window with no read entries must not bypass an invalid machinery flag.
         failures = driver.check_read_trace(records(trace_valid=False, reads=[]))
         self.assertNotEqual(failures, [])
+
+
+class ProducerShapedFixtureTests(unittest.TestCase):
+    """Positive/negative cases on a fixture in the real probe output shape."""
+
+    def test_producer_shaped_observation_passes(self):
+        self.assertEqual(driver.check_read_trace(producer_output()), [])
+
+    def test_all_mode_selector_is_the_producer_armed_set(self):
+        # The driver's expectation must be the probe's actual arming, not a
+        # hand-maintained list: this compares against the literal producer text.
+        self.assertEqual(set(driver.READ_REGION_RANGES["all"]),
+                         set(PRODUCER_ARMED_ALL.split(",")))
+
+    def test_all_mode_does_not_expect_the_stack_range(self):
+        # The stack page is inside the WRAM range; arming both would install two
+        # overlapping hooks for one address.
+        self.assertNotIn("stack:0100-01ff", driver.READ_REGION_RANGES["all"])
+        run = producer_run("cold", read_armed=[PRODUCER_ARMED_ALL + ",stack:0100-01ff"])
+        failures = driver.check_read_trace(producer_output(RUN=[run, producer_run("warm")]))
+        self.assertTrue(any("does not match read_region=all" in item for item in failures))
+
+    def test_producer_shaped_return_armed_missing_region_is_a_failure(self):
+        ret = producer_return("cold", read_armed=["wram:0000-1fff,cdram:0000-ffff"])
+        failures = driver.check_read_trace(producer_output(RETURN=[ret, producer_return("warm")]))
+        self.assertTrue(any("does not match the RUN read_armed" in item for item in failures))
+
+    def test_producer_shaped_missing_apicall_recorded_is_a_failure(self):
+        run = producer_run("cold")
+        run.pop("apicall_recorded")
+        failures = driver.check_read_trace(producer_output(RUN=[run, producer_run("warm")]))
+        self.assertTrue(any("apicall_recorded is missing" in item for item in failures))
+
+    def test_producer_shaped_string_apicall_recorded_is_a_failure(self):
+        run = producer_run("cold", apicall_recorded="1")
+        failures = driver.check_read_trace(producer_output(RUN=[run, producer_run("warm")]))
+        self.assertTrue(any("apicall_recorded='1' is not an int" in item for item in failures))
 
 
 if __name__ == "__main__":
