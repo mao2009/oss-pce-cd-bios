@@ -166,6 +166,7 @@ _SLOT35_BODY_LEN = 9
 # integration pins (change together):
 #   tests/host/test_build_g5_2c_host.py + tests/integration/test_g5_irqon_2c.py ($2C),
 #   tests/host/test_build_g5_2b_host.py + tests/integration/test_g5_rcroff_2b.py ($2B),
+#   tests/host/test_build_g5_2a_host.py + tests/integration/test_g5_rcron_2a.py ($2A),
 #   tests/integration/test_g5_expg_843.py (full ExpG chain).
 # D2 head length in bytes (PHP/PHA/LDA/CMP/BNE-reject/SEI/TMA/PHA/LDA/TAM/
 # LDA/STA/LDA/mask/BRA-tail = 29 bytes). The head span (entry + len) must
@@ -173,6 +174,7 @@ _SLOT35_BODY_LEN = 9
 # BOOT (see _check_cr_common_in_boot).
 _SLOT2C_HEAD_LEN = 29
 _SLOT2B_HEAD_LEN = 29
+_SLOT2A_HEAD_LEN = 29
 _SLOT33_HEAD_LEN = 29
 # Shared reject length (PLA/PLP/SEC/RTS) and tail length (STA/STA/PLA/TAM/
 # PLA/PLP/CLC/RTS) in bytes; both live in BOOT and must end at/before $FFF6.
@@ -198,6 +200,17 @@ _SLOT2C_PATCH_LABELS = ("api_slot_2C", "ex_irqon_entry")
 # mirrors + CPU I + IDR stay untouched, release_eligible stays False).
 _SLOT2B_TABLE = 3 * 0x2B
 _SLOT2B_PATCH_LABELS = ("api_slot_2B", "ex_rcroff_entry")
+# Experimental slot-$2A wiring (Issue #52 D2 limited-functional; this image
+# only when selected; normal ROM keeps its nonreturning $2A fallback stub, and
+# the 2-base builder default keeps the table on the stub). The $E07E table entry
+# (file offset 3*$2A, table starts at $E000) is redirected from the linked
+# $2A fallback stub to the BOOT-region NEED_CR2A head (CR R05 bit2 set via
+# the shared $2502 shadow, every other CR bit preserved). NOT the genuine
+# EX_RCRON ABI (genuine slot/entry/return semantics stay UNKNOWN/BLOCKED,
+# $20F3/$20F7 mirrors + CPU I + IDR stay untouched, RCR R06 untouched,
+# release_eligible stays False).
+_SLOT2A_TABLE = 3 * 0x2A
+_SLOT2A_PATCH_LABELS = ("api_slot_2A", "ex_rcron_entry")
 # Merged input branches whose heads are recorded (never hardcoded) in the manifest.
 _MERGED_REFS = ("origin/agent-a/cd-base-proto-g5", "origin/agent-b/ex-dspoff-real-cpu-g5",
                 "origin/agent-b/cd-read-link-g5")
@@ -485,13 +498,44 @@ def _redirect_slot2c_to_body(bank: bytes, slot2c_stub: int, irqon_entry: int) ->
     return bytes(out)
 
 
+def _redirect_slot2a_to_body(bank: bytes, slot2a_stub: int, rcron_entry: int) -> bytes:
+    """Return bank with the $E07E table entry redirected from stub to body. Fail-closed.
+
+    The table must still hold the linked fallback stub (nothing else may be
+    redirected), and the head must sit in BOOT and start with the head's
+    PHP/PHA prologue (guards against silent head drift). The wired entry keeps
+    the EXPERIMENTAL D2 limited-functional contract only (CR bit2 set via the
+    shared $2502 shadow, every other CR bit preserved, $20F3/$20F7 + CPU I +
+    IDR untouched, RCR R06 untouched); it never claims the genuine $2A ABI
+    (genuine EX_RCRON semantics stay UNKNOWN/BLOCKED).
+    """
+    for name, addr in (("api_slot_2A", slot2a_stub), ("ex_rcron_entry", rcron_entry)):
+        if type(addr) is not int or not 0xE000 <= addr <= 0xFFFF:
+            raise ValueError(f"{name} address {addr!r} outside BIOS window $E000-$FFFF")
+    if not 0xE100 <= slot2a_stub < 0xFFF6:
+        raise ValueError(f"slot $2A fallback stub ${slot2a_stub:04X} outside bank0 body")
+    if not 0xF000 <= rcron_entry <= 0xFFF6 - _SLOT2A_HEAD_LEN:
+        raise ValueError(f"experimental slot $2A head ${rcron_entry:04X} outside the BOOT region "
+                         f"(29-byte head span must end at or before $FFF6)")
+    out = bytearray(bank)
+    want_stub = bytes((0x4C, slot2a_stub & 0xFF, slot2a_stub >> 8))
+    if bytes(out[_SLOT2A_TABLE:_SLOT2A_TABLE + 3]) != want_stub:
+        raise ValueError("slot $2A table entry is not the linked fallback stub; "
+                         "refusing to redirect an unexpected table")
+    out[_SLOT2A_TABLE:_SLOT2A_TABLE + 3] = bytes((0x4C, rcron_entry & 0xFF, rcron_entry >> 8))
+    body_off = rcron_entry - 0xE000
+    if bytes(out[body_off:body_off + 2]) != bytes((0x08, 0x48)):  # PHP, PHA
+        raise ValueError("experimental slot $2A head does not start with the head prologue")
+    return bytes(out)
+
+
 def _check_cr_common_in_boot(bank: bytes, tail_addr: int, reject_addr: int) -> None:
     """Fail-closed placement + content check for the shared CR-family tail. Pure.
 
     Both the 4-byte reject (PLA/PLP/SEC/RTS) and the 13-byte
     publish-and-restore tail (STA $2502 / STA $0002 / PLA / TAM / PLA / PLP /
     CLC / RTS) must sit in BOOT and end at or before $FFF6, with exact
-    expected bytes (guards against silent tail drift that every $33/$2C/$2B
+    expected bytes (guards against silent tail drift that every $33/$2C/$2B/$2A
     head branches to). Called by every builder that links the CR family.
     """
     for name, addr in ((CR_TAIL_ENTRY, tail_addr), (CR_REJECT_ENTRY, reject_addr)):
@@ -907,6 +951,29 @@ def unified_api_windows_2c_2b(slot02_addr: int) -> set:
     windows |= set(range(_SLOT2B_TABLE, _SLOT2B_TABLE + 3))
     if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3 + 3:
         raise ValueError("slot-$02/slot-$33/slot-$03/slot-$2C/slot-$2B patch windows overlap; refusing ambiguous wiring")
+    return windows
+
+
+def unified_api_windows_2a(slot02_addr: int) -> set:
+    """File offsets allowed to differ when the experimental $2A body is wired.
+
+    Base three-window set plus the slot-$2A 3-byte table redirect. Pure and
+    fail-closed like the base set; the default unified_api_windows() is
+    untouched so existing stub-default images keep their exact contract.
+    """
+    windows = set(unified_api_windows(slot02_addr))
+    windows |= set(range(_SLOT2A_TABLE, _SLOT2A_TABLE + 3))
+    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3:
+        raise ValueError("slot-$02/slot-$33/slot-$03/slot-$2A patch windows overlap; refusing ambiguous wiring")
+    return windows
+
+
+def unified_api_windows_2c_2b_2a(slot02_addr: int) -> set:
+    """File offsets allowed to differ when $2C, $2B and $2A are wired (CR chain)."""
+    windows = set(unified_api_windows_2c_2b(slot02_addr))
+    windows |= set(range(_SLOT2A_TABLE, _SLOT2A_TABLE + 3))
+    if len(windows) != SLOT02_PATCH_LEN + 3 + 3 + 3 + 3 + 3:
+        raise ValueError("slot-$02/slot-$33/slot-$03/slot-$2C/slot-$2B/slot-$2A patch windows overlap; refusing ambiguous wiring")
     return windows
 
 
