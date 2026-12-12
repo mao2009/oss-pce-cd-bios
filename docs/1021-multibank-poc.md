@@ -48,8 +48,9 @@ ledger. Each slot records `bank`, `dispatcher` (always bank0), `body`,
 `entry` (the slot's `$E000`-table address), and `body_start` (the fixed
 `jsr` target inside the slot bank window). Each bank records `role`,
 `window` (exactly one 8 KiB CPU window), and `mpr`. `shared_routines.bank0`
-lists the only bank0 routines extra-bank bodies may call (empty for the
-PoC: the body makes no bank0 calls). An entry is either a ca65 symbol name
+lists the only bank0 routines extra-bank bodies may call. It is empty for the
+`$3F` PoC (that body makes no bank0 calls) and lists `div16u_finish` once the
+`$42` body is banked (see the `$42` migration section). An entry is either a ca65 symbol name
 (the current contract) or a legacy pinned `0x` address. A named routine is
 resolved from the linked bank0 label output at build time -- the map never
 pins its number -- and a bank body `.import`ing it is linked against a
@@ -109,7 +110,8 @@ return address for `JSR`; a **tail** call must use `JMP` so the existing
 frame (and the final `RTS`) is unchanged. `div16u_finish` is a shared tail,
 not a callable entry: it pops the frame established by the division body.
 
-Acceptance criteria for the follow-up `$42` migration (separate PR):
+Acceptance criteria for the follow-up `$42` migration (separate PR) --
+status: implemented on `feat/mb42-ma-div16s` (DEV ONLY):
 
 - `$42` body lives in its own bank and reaches `div16u_finish` with `JMP`
   (never `JSR`), proved structurally, so the stack frame is unchanged;
@@ -119,6 +121,19 @@ Acceptance criteria for the follow-up `$42` migration (separate PR):
 - `$43` keeps the single copy of `div16u_finish`;
 - bank0 OVERRIDES headroom is >= 62 B in `multibank-experimental`, the
   `$E800` floor is intact, ABI stays `UNVERIFIED`, `release_eligible: false`.
+
+Measured (pinned cc65, multibank-experimental debug, bank0 OVERRIDES):
+
+| | extent | used | free to `$E800` |
+|---|---|---|---|
+| before (`origin/main` 904e6448) | `$E21A-$E800` | 1510 B | 0 B |
+| after (this lane) | `$E21A-$E734` | 1306 B | 204 B |
+
+Components: `$42` body 288 B moved to bank4; `$42` bank0 dispatcher 84 B
+(`FAR_RESULT_P`); `bank0_shared.o` emits no bytes (it exports the
+`div16u_finish` address resolved from the linked bank0 labels, `$E4E9`).
+Net bank0 release = 204 B. The normal DEV profile ROM is byte-identical
+(`537d575a...`).
 
 ## What the experimental profile guarantees (and does not)
 

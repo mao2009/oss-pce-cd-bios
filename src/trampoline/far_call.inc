@@ -78,6 +78,9 @@
     tax              ; X = body input X
     pla              ; A = body input A
     jsr $C000        ; body bank entry: Y/P per body contract, results per body contract
+.ifdef FAR_RESULT_P
+    php              ; [6] save body P (result C/V/N/Z, I=1 from the SEI window)
+.endif
     pha              ; [6] save result A (TAM6 needs A next)
     phx              ; [7] save result X
     ; Frame from the current SP (X=SP after TSX): SP+1=result X,
@@ -110,12 +113,37 @@
     dex              ; X = SP+4
     dex              ; X = SP+3 = MPR6
 .else
+.ifdef FAR_RESULT_P
+    ; X = SP+1..SP+4: with body P saved first the frame is
+    ; SP+1=result X, SP+2=result A, SP+3=body P, SP+4=MPR6.
+    inx              ; X = SP+1
+    inx              ; X = SP+2
+    inx              ; X = SP+3
+    inx              ; X = SP+4 = MPR6
+.else
     inx              ; X = SP+1
     inx              ; X = SP+2
     inx              ; X = SP+3 = MPR6
 .endif
+.endif
     lda $2100,x      ; A = saved MPR6
     tam6             ; MPR6 restore (single return path; no early exit above)
+.ifdef FAR_RESULT_P
+    ; FAR_RESULT_P contract: deliver the body's C/V/N/Z and keep the
+    ; caller's I (the body's P always has I=1 from this SEI window, so the
+    ; body P is not the caller's P). merged = callerP ^ ((callerP^bodyP)
+    ; & ~$04): bit 2 stays caller I, every other bit comes from body P.
+    ; X = MPR6 slot; body P is one below it, caller P is three above it.
+    dex              ; X = body P
+    lda $2100,x      ; A = body P
+    inx              ; X = caller P (SP+7)
+    inx
+    inx
+    eor $2100,x      ; A = body P ^ caller P
+    and #$FB         ; keep all bits except I
+    eor $2100,x      ; A = caller P ^ diff = merged P
+    sta $2100,x      ; caller P slot := merged P
+.endif
     plx              ; X = result X (kept)
     pla              ; A = result A (kept)
     ; Drop the leftover saves (MPR6/Xin/Ain) without touching A/X/Y.
@@ -123,16 +151,33 @@
     txa              ; A = result X
     pha              ; stash X (X is now scratch-safe)
     tsx              ; X = current S
+.ifdef FAR_RESULT_P
+    inx              ; skip hiStash, loStash, body P, MPR6, Xin, Ain
+    inx
+    inx
+    inx
+    inx
+    inx
+.else
     inx              ; skip hiStash, loStash, MPR6, Xin, Ain (N/Z churn
     inx              ; is covered by the final PLP)
     inx
     inx
     inx
+.endif
     txs              ; S = entry-1; garbage below is abandoned, P0 on top
+.ifdef FAR_RESULT_P
+    dex              ; rebase X to the stash frame (5 bytes down)
+    dex
+    dex
+    dex
+    dex              ; X = stash X; X+1 = stash A
+.else
     dex              ; rebase X to the stash frame (4 bytes down)
     dex
     dex
     dex              ; X = stash X; X+1 = stash A
+.endif
     lda $2100,x      ; A = stashed result X
     pha              ; park Xres in the dead Ain slot (above the P byte)
     inx              ; X = stash A
