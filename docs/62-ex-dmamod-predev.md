@@ -59,13 +59,71 @@ machine-readable form is `tests/fixtures/ex_dmamod_contract.json`. Summary:
 - Ok path (A ≤ `$01`): `$2243 := A`; VDC AR := 15; DCR low := A (ST0+ST1
   only, high byte never written); `C=0`; A/X/Y/P/MPRs preserved.
 - Reject path (A ≥ `$02`): `C=1`; no VDC access; `$2243` unchanged; no pushes.
-- Preconditions: MPR1 maps work RAM (`$F8`); caller SP ≥ `$06` before JSR.
+- Preconditions: MPR1 maps work RAM (`$F8`). Stack is split by entry path: a
+  direct body call needs caller SP ≥ `$06` before JSR (body entry SP ≥ `$04`);
+  the experimental public API through the dispatcher needs caller SP ≥ `$0C`
+  before JSR (dispatcher entry SP ≥ `$0A`). See §3.1.
 - Window: MPR0 := `$FF` under `SEI`, restored before RTS.
 - Bounds: body ≤ 40 bytes; at most 4 transient stack bytes.
 
 This is a **project-own** contract. It is not evidence about the reference
 System Card, and the `C=0/C=1` convention follows in-tree DEV siblings
 (`$2E`/`$3A`), not a public ABI source.
+
+### 3.1 Four distinct SP bounds (body-only vs experimental public API)
+
+The official DEV contract (`docs/62-ex-dmamod-contract.md` row 9) records four
+different stack preconditions. They are not interchangeable, and the body-only
+`$06` must never be used as the public API bound:
+
+| Path | Bound | Scope | Source | Justification |
+|------|-------|-------|--------|---------------|
+| direct body call | caller SP before JSR ≥ `$06` | body-only | JSR pushes a 2-byte return address; body entry needs `$04` | `$04 + 2 = $06` |
+| body entry | SP ≥ `$04` | body-only | `src/bank2/slot_34_bank2.s`: 4 transient pushes (`PHP/PHY/PHA/PHA-MPR0`) = `bounds.max_transient_stack_bytes` | The 4 transient bytes must fit above the JSR return address |
+| experimental public API call through the dispatcher | caller SP before JSR ≥ `$0C` | public API | JSR pushes a 2-byte return address; dispatcher entry needs `$0A` | `$0A + 2 = $0C` |
+| dispatcher entry | SP ≥ `$0A` | public API | `tests/host/test_wave4_laneB_dispatcher.py` `STACK_BOUNDS[$34].dispatcher_entry_min = 0x0A`; `src/trampoline/far_call.inc` fixed net 6-byte cost | `$04 + 6 = $0A`; net cost = 4 stack saves + 2-byte JSR (the transient A push is balanced by `PLA`) |
+
+The far-call net cost is 6, not 7: the four stack saves and the 2-byte JSR
+return address remain on the stack at body entry, while the transient A push
+is popped before the `JSR`. `STACK_BOUNDS[$34]` re-verifies the same relation
+(`body_entry_min = 0x04`, `dispatcher_entry_min = 0x0A`, difference 6), and
+the latest implementation (`src/bank2/slot_34_bank2.s`,
+`src/trampoline/far_call.inc`, `src/trampoline/multibank_dispatcher_34.s`)
+matches it.
+
+`tests/fixtures/ex_dmamod_contract.json` records all four bounds with scope,
+source and justification. `tests/host/test_62_ex_dmamod_predev.py` rejects the
+old single `min_caller_sp: 6` fixture as inconsistent: it conflated the
+body-only caller bound with the public dispatcher bound.
+
+### 3.2 P/flags semantics
+
+Three different flag layers must not be conflated:
+
+(a) **Carry result.** The body returns the API result in C: `CLC` before `RTS`
+on the ok path (`C=0`) and `SEC` before `RTS` on the reject path (`C=1`). In
+the experimental public entry, `multibank_dispatcher_34.s` defines
+`FAR_RESULT_CARRY = 1`; `far_call.inc` then writes that body C into bit 0 of
+the saved caller P (`ORA #$01` / `AND #$FE`) before its final `PLP`. The public
+caller therefore sees C = body result.
+
+(b) **Body CMP-derived N/Z.** `CMP #$02` sets N/Z inside the body. The ok path
+executes `PHP` after that CMP and its `PLP` restores those CMP-derived N/Z
+before `CLC`; the reject path leaves them as the CMP set them. They are
+internal to the body and are NOT propagated to the public caller.
+
+(c) **Dispatcher restores caller flags.** `far_call.inc` starts with `PHP` and
+ends with `PLP`. Except for the C merge in (a), the public caller's
+I/D/T/N/V/Z are restored from the saved caller P. `PLY` on the ok path also
+sets N/Z, but the body's `PLP` immediately restores the CMP-derived values, so
+neither reaches the public caller.
+
+The fixture records these as `flags.body_result_carry`,
+`flags.body_internal_nz` and `flags.caller_p_restore`; `ok.preserve` no longer
+claims `p`, because C is a result and the other P bits come from caller P.
+
+The SEI-order and VDC-window-bracketing findings remain with #1211 and are not
+addressed here.
 
 ## 4. UNKNOWN reference ABI
 
@@ -90,7 +148,10 @@ value domain, flags, timing, or an error contract.
 
 `tests/host/test_62_ex_dmamod_predev.py` is fixture-driven and judges the
 implementation against the contract above, not against one exact source
-text. It also proves its own falsifiability: each contract-violating mutant
+text. It also cross-checks the four SP bounds against `STACK_BOUNDS[$34]` and
+the `far_call.inc` net cost, and rejects the pre-R04 fixture
+(`min_caller_sp: 6`, `ok.preserve` including `p`) as inconsistent. It proves
+its own falsifiability: each contract-violating mutant
 (wrong boundary, wrong mirror address, ST2 write, wrong VDC register, missing
 `CLC`, dropped MPR0 restore, reordered mirror/ST1 stores, dropped Y restore,
 deleted or retargeted reject branch, over-deep stack, unbalanced return path,

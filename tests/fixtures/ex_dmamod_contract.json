@@ -16,7 +16,7 @@
     "vdc_register": 15,
     "dcr_low": "a",
     "dcr_high_written": false,
-    "preserve": ["a", "x", "y", "p", "mpr"]
+    "preserve": ["a", "x", "y", "mpr"]
   },
   "reject": {
     "carry": 1,
@@ -25,7 +25,53 @@
   },
   "preconditions": {
     "mpr1": "0xF8",
-    "min_caller_sp": 6
+    "stack": {
+      "body_entry": {
+        "sp_min": 4,
+        "scope": "body-only",
+        "source": "tests/host/test_wave4_laneB_dispatcher.py STACK_BOUNDS[$34].body_entry_min = 0x04; src/bank2/slot_34_bank2.s has 4 transient pushes (PHP, PHY, PHA, PHA-MPR0)",
+        "justification": "The body's maximum transient stack depth is 4 (bounds.max_transient_stack_bytes), so S >= $04 is required at body entry. Official contract: docs/62-ex-dmamod-contract.md row 9."
+      },
+      "body_caller_sp_before_jsr": {
+        "sp_min": 6,
+        "scope": "body-only",
+        "source": "JSR pushes a 2-byte return address; body entry S >= $04 (docs/62-ex-dmamod-contract.md row 9)",
+        "justification": "A direct caller must leave S >= $04 after its JSR to the body, i.e. S >= $06 before JSR. This is the body-only bound and is NOT the public API bound."
+      },
+      "dispatcher_entry": {
+        "sp_min": 10,
+        "scope": "experimental public API",
+        "source": "tests/host/test_wave4_laneB_dispatcher.py STACK_BOUNDS[$34].dispatcher_entry_min = 0x0A; src/trampoline/far_call.inc fixed net 6-byte cost (4 saves + 2-byte JSR; transient A push balanced)",
+        "justification": "far_call.inc consumes 6 bytes before the body runs, so dispatcher entry S >= body entry $04 + 6 = $0A. Official contract: docs/62-ex-dmamod-contract.md row 9."
+      },
+      "dispatcher_caller_sp_before_jsr": {
+        "sp_min": 12,
+        "scope": "experimental public API",
+        "source": "JSR pushes a 2-byte return address; dispatcher entry S >= $0A (docs/62-ex-dmamod-contract.md row 9)",
+        "justification": "The caller's JSR to api_slot_34 pushes 2 bytes, so S >= $0C before JSR to the experimental public entry. This is the public API bound, not the body-only $06."
+      }
+    }
+  },
+  "flags": {
+    "body_result_carry": {
+      "ok": 0,
+      "reject": 1,
+      "source": "src/bank2/slot_34_bank2.s: CLC before RTS on the ok path; SEC before RTS on the reject path",
+      "justification": "C is the only result flag the body defines. docs/62-ex-dmamod-contract.md rows 4, 5, 11."
+    },
+    "body_internal_nz": {
+      "origin": "CMP #$02",
+      "propagated_to_caller": false,
+      "source": "src/bank2/slot_34_bank2.s: CMP #$02 / BCS; PHP follows the CMP and PLP restores its N/Z before CLC",
+      "justification": "N/Z are internal CMP-derived body state, not an API result. The body's own PHP/PLP restores them; the dispatcher PLP restores caller N/Z instead."
+    },
+    "caller_p_restore": {
+      "mechanism": "src/trampoline/far_call.inc PHP at dispatcher entry / PLP before RTS",
+      "restored_bits": ["i", "d", "t", "n", "v", "z"],
+      "carry_from": "body result",
+      "source": "src/trampoline/far_call.inc FAR_RESULT_CARRY branch (writes body C into saved caller P0); src/trampoline/multibank_dispatcher_34.s FAR_RESULT_CARRY = 1",
+      "justification": "Public entry restores caller P except C, which is the API result. docs/62-ex-dmamod-contract.md row 11."
+    }
   },
   "bounds": {
     "body_max_bytes": 40,

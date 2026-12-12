@@ -20,6 +20,147 @@ CONTRACT = json.loads(
     (ROOT / "tests" / "fixtures" / "ex_dmamod_contract.json").read_text(encoding="utf-8"))
 SOURCE = ROOT / CONTRACT["source"]
 
+# --- Stack/flag contract consistency -----------------------------------------
+#
+# The official DEV contract is docs/62-ex-dmamod-contract.md row 9 (stack) and
+# rows 4/5/11 (flags), cross-checked against the Lane B dispatcher bounds
+# (tests/host/test_wave4_laneB_dispatcher.py STACK_BOUNDS[$34]) and the shared
+# trampoline cost (src/trampoline/far_call.inc, fixed net 6 bytes before the
+# body runs: 4 saves + the 2-byte JSR; the transient A push is balanced).
+# The pre-development fixture must record FOUR distinct SP preconditions, not
+# one conflated value, and must not claim full caller-P preservation.
+
+STACK_BOUND_KEYS = ("body_entry", "body_caller_sp_before_jsr",
+                    "dispatcher_entry", "dispatcher_caller_sp_before_jsr")
+STACK_BOUND_SCOPES = ("body-only", "experimental public API")
+FLAG_SECTIONS = ("body_result_carry", "body_internal_nz", "caller_p_restore")
+
+# The pre-development fixture as it stood before R04. Kept verbatim as a
+# regression input: it conflates the body-only caller bound with the public
+# dispatcher bound and claims full P preservation.
+LEGACY_FIXTURE = {
+    "ok": {"carry": 0, "preserve": ["a", "x", "y", "p", "mpr"]},
+    "reject": {"carry": 1},
+    "preconditions": {"mpr1": "0xF8", "min_caller_sp": 6},
+    "bounds": {"body_max_bytes": 40, "max_transient_stack_bytes": 4},
+}
+
+
+def _laneb_stack_bounds():
+    """STACK_BOUNDS literal from the Lane B dispatcher test (no import side effects)."""
+    import ast
+    path = ROOT / "tests" / "host" / "test_wave4_laneB_dispatcher.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+                getattr(target, "id", None) == "STACK_BOUNDS" for target in node.targets):
+            return ast.literal_eval(node.value)
+    raise AssertionError("STACK_BOUNDS not found in the Lane B dispatcher test")
+
+
+def _far_call_net_cost():
+    """Bytes far_call.inc consumes before the body runs: net pushes + JSR return address."""
+    depth = 0
+    for line in (ROOT / "src" / "trampoline" / "far_call.inc").read_text(
+            encoding="utf-8").splitlines():
+        code = line.split(";")[0].strip().lower()
+        if not code:
+            continue
+        mnemonic = code.split()[0]
+        if mnemonic == "jsr":
+            return depth + 2
+        if mnemonic in ("php", "pha", "phx", "phy"):
+            depth += 1
+        elif mnemonic in ("plp", "pla", "plx", "ply"):
+            depth -= 1
+    raise AssertionError("far_call.inc has no jsr to the body")
+
+
+def _stack_entry(contract, key):
+    entry = contract.get("preconditions", {}).get("stack", {}).get(key)
+    return entry if isinstance(entry, dict) else {}
+
+
+def stack_contract_violations(contract):
+    """Inconsistencies in the recorded four SP bounds. Empty = consistent."""
+    found = []
+    preconditions = contract.get("preconditions", {})
+    if "min_caller_sp" in preconditions:
+        found.append("legacy preconditions.min_caller_sp conflates the body-only "
+                     "caller bound ($06) with the public dispatcher bound ($0C)")
+    if not isinstance(preconditions.get("stack"), dict):
+        return found + ["preconditions.stack must record the four SP bounds"]
+    for key in STACK_BOUND_KEYS:
+        entry = _stack_entry(contract, key)
+        if not entry:
+            found.append(f"missing stack bound {key}")
+            continue
+        for field in ("sp_min", "scope", "source", "justification"):
+            if entry.get(field) in (None, ""):
+                found.append(f"{key} must record {field}")
+        if entry.get("scope") not in STACK_BOUND_SCOPES:
+            found.append(f"{key} has unknown scope {entry.get('scope')!r}")
+    body = _stack_entry(contract, "body_entry").get("sp_min")
+    body_caller = _stack_entry(contract, "body_caller_sp_before_jsr").get("sp_min")
+    dispatcher = _stack_entry(contract, "dispatcher_entry").get("sp_min")
+    dispatcher_caller = _stack_entry(contract, "dispatcher_caller_sp_before_jsr").get("sp_min")
+    cap = contract.get("bounds", {}).get("max_transient_stack_bytes")
+    net = _far_call_net_cost()
+    if body is not None and cap is not None and body != cap:
+        found.append(f"body entry SP {body} must equal the body max transient depth {cap}")
+    if body is not None and body_caller is not None and body_caller != body + 2:
+        found.append(f"direct-call caller SP {body_caller} must be body entry {body} + JSR 2")
+    if body is not None and dispatcher is not None and dispatcher != body + net:
+        found.append(f"dispatcher entry SP {dispatcher} must be body entry {body} + "
+                     f"far_call net {net}")
+    if dispatcher is not None and dispatcher_caller is not None and \
+            dispatcher_caller != dispatcher + 2:
+        found.append(f"public caller SP {dispatcher_caller} must be dispatcher entry "
+                     f"{dispatcher} + JSR 2")
+    for key, scope in (("body_entry", "body-only"),
+                       ("body_caller_sp_before_jsr", "body-only"),
+                       ("dispatcher_entry", "experimental public API"),
+                       ("dispatcher_caller_sp_before_jsr", "experimental public API")):
+        if _stack_entry(contract, key).get("scope") != scope:
+            found.append(f"{key} must be scoped {scope!r}")
+    return found
+
+
+def flag_contract_violations(contract):
+    """Inconsistencies in the recorded P/flag contract. Empty = consistent."""
+    found = []
+    if "p" in contract.get("ok", {}).get("preserve", []):
+        found.append("ok.preserve claims full P preservation, but C is the API result "
+                     "and the dispatcher restores the other P bits from caller P")
+    flags = contract.get("flags")
+    if not isinstance(flags, dict):
+        return found + ["flags must record body carry, body N/Z, and caller P restore"]
+    for key in FLAG_SECTIONS:
+        entry = flags.get(key)
+        if not isinstance(entry, dict):
+            found.append(f"missing flag contract {key}")
+            continue
+        for field in ("source", "justification"):
+            if not entry.get(field):
+                found.append(f"{key} must record {field}")
+    carry = flags.get("body_result_carry", {})
+    if carry.get("ok") != contract.get("ok", {}).get("carry"):
+        found.append("body result carry on ok must match ok.carry")
+    if carry.get("reject") != contract.get("reject", {}).get("carry"):
+        found.append("body result carry on reject must match reject.carry")
+    if flags.get("body_internal_nz", {}).get("propagated_to_caller") is not False:
+        found.append("body CMP-derived N/Z must not be recorded as propagated to the caller")
+    caller = flags.get("caller_p_restore", {})
+    if caller.get("carry_from") != "body result":
+        found.append("caller P restore must record C = body result, not caller C")
+    restored = caller.get("restored_bits", [])
+    if "c" in restored:
+        found.append("caller P restore must not claim C is restored")
+    for bit in ("i", "d", "t", "n", "v", "z"):
+        if bit not in restored:
+            found.append(f"caller P restore must record {bit.upper()} restored")
+    return found
+
 # Byte sizes of the mnemonics used by the body (HuC6280).
 _SIZES = {"cmp": 2, "bcs": 2, "php": 1, "sei": 1, "cli": 1, "phy": 1, "pha": 1,
           "tma": 2, "tam": 2, "lda": 2, "sta": 3, "pla": 1, "tay": 1, "tya": 1,
@@ -329,6 +470,93 @@ MUTANTS = {
     "broken_mpr0_restore": _replace_once("    tya", "    tay"),
     "irq_enabled_before_sei": _replace_once("    sei", "    cli"),
 }
+
+
+class DmamodStackAndFlagContractTests(unittest.TestCase):
+    """The fixture must record the official four SP bounds and the P split."""
+
+    def test_real_fixture_stack_and_flag_contract_is_consistent(self):
+        self.assertEqual(stack_contract_violations(CONTRACT), [])
+        self.assertEqual(flag_contract_violations(CONTRACT), [])
+
+    def test_legacy_fixture_is_rejected_as_inconsistent(self):
+        found = stack_contract_violations(LEGACY_FIXTURE) + \
+            flag_contract_violations(LEGACY_FIXTURE)
+        self.assertTrue(found)
+        text = "\n".join(found)
+        self.assertIn("min_caller_sp", text)
+        self.assertIn("P preservation", text)
+
+    def test_stack_bounds_match_laneb_dispatcher_bounds(self):
+        laneb = _laneb_stack_bounds()[0x34]
+        self.assertEqual(_stack_entry(CONTRACT, "body_entry")["sp_min"],
+                         laneb["body_entry_min"])
+        self.assertEqual(_stack_entry(CONTRACT, "dispatcher_entry")["sp_min"],
+                         laneb["dispatcher_entry_min"])
+        self.assertEqual(laneb["dispatcher_entry_min"] - laneb["body_entry_min"],
+                         _far_call_net_cost())
+
+    def test_four_bounds_are_derived_from_the_body_stack_cap(self):
+        cap = CONTRACT["bounds"]["max_transient_stack_bytes"]
+        net = _far_call_net_cost()
+        self.assertEqual(_stack_entry(CONTRACT, "body_entry")["sp_min"], cap)
+        self.assertEqual(_stack_entry(CONTRACT, "body_caller_sp_before_jsr")["sp_min"], cap + 2)
+        self.assertEqual(_stack_entry(CONTRACT, "dispatcher_entry")["sp_min"], cap + net)
+        self.assertEqual(
+            _stack_entry(CONTRACT, "dispatcher_caller_sp_before_jsr")["sp_min"], cap + net + 2)
+
+    def test_body_only_and_public_api_scopes_are_distinguished(self):
+        body_caller = _stack_entry(CONTRACT, "body_caller_sp_before_jsr")
+        public_caller = _stack_entry(CONTRACT, "dispatcher_caller_sp_before_jsr")
+        self.assertEqual(body_caller["scope"], "body-only")
+        self.assertEqual(public_caller["scope"], "experimental public API")
+        self.assertNotEqual(body_caller["sp_min"], public_caller["sp_min"])
+
+    def test_each_inconsistent_stack_bound_is_rejected(self):
+        import copy
+        mutants = {
+            "body_entry_below_cap": ("body_entry", "sp_min", 3),
+            "body_caller_conflated": ("body_caller_sp_before_jsr", "sp_min", 4),
+            "dispatcher_entry_uses_body_bound": ("dispatcher_entry", "sp_min", 6),
+            "dispatcher_caller_uses_body_bound": ("dispatcher_caller_sp_before_jsr",
+                                                  "sp_min", 6),
+            "body_scope_mislabeled": ("body_entry", "scope", "experimental public API"),
+            "missing_source": ("dispatcher_entry", "source", ""),
+        }
+        for name, (key, field, value) in mutants.items():
+            with self.subTest(mutant=name):
+                contract = copy.deepcopy(CONTRACT)
+                contract["preconditions"]["stack"][key][field] = value
+                self.assertTrue(stack_contract_violations(contract))
+
+    def test_legacy_scalar_bound_is_rejected_even_with_new_stack(self):
+        import copy
+        contract = copy.deepcopy(CONTRACT)
+        contract["preconditions"]["min_caller_sp"] = 6
+        self.assertTrue(stack_contract_violations(contract))
+
+    def test_each_inconsistent_flag_claim_is_rejected(self):
+        import copy
+        mutants = {
+            "full_p_preserved": ("ok", "preserve", ["a", "x", "y", "p", "mpr"]),
+            "body_carry_wrong": ("flags", "body_result_carry", {"ok": 1, "reject": 1}),
+            "body_nz_propagated": ("flags", "body_internal_nz",
+                                   {"propagated_to_caller": True}),
+            "caller_carry_claimed": ("flags", "caller_p_restore",
+                                     {"carry_from": "caller P",
+                                      "restored_bits": ["i", "d", "t", "n", "v", "z"]}),
+            "caller_z_not_restored": ("flags", "caller_p_restore",
+                                      {"carry_from": "body result",
+                                       "restored_bits": ["i", "d", "t", "n", "v"]}),
+        }
+        for name, (section, key, value) in mutants.items():
+            with self.subTest(mutant=name):
+                contract = copy.deepcopy(CONTRACT)
+                if section == "ok":
+                    contract["ok"][key] = value
+                else:
+                    contract["flags"][key] = value
+                self.assertTrue(flag_contract_violations(contract))
 
 
 class DmamodContractModelTests(unittest.TestCase):
