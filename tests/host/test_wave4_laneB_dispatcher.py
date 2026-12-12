@@ -327,6 +327,32 @@ class TestLaneBStackBounds(unittest.TestCase):
                         self.assertEqual(max_depth, bounds["body_entry_min"])
 
 
+class TestLaneBBodyArgumentFrame(unittest.TestCase):
+    """$42 body takes the divisor from the PUBLIC caller frame, not the saves.
+
+    The bank4 body is a copy of the stack-only MA_DIV16S routine; its frame sits
+    below the dispatcher's saved MPR6/X/A/P/return address. Reading or writing
+    $210A/$210B (the old literal offsets) corrupts the MPR6 restore and the
+    FAR_RESULT_P merge, so the verifier derives the argument slots from the
+    linked frames and refuses the pre-fix body.
+    """
+
+    @requires_cc65
+    def test_pre_fix_argument_slots_are_refused(self):
+        from build_multibank_experimental import run_profile
+        source = (ROOT / "src/bank4/slot_42_bank4.s").read_text(encoding="utf-8")
+        red = (source.replace("DIV_HI = $2110", "DIV_HI = $210A")
+                     .replace("DIV_LO = $2111", "DIV_LO = $210B"))
+        self.assertNotEqual(red, source, "body argument equates moved")
+        with tempfile.TemporaryDirectory() as td:
+            # GREEN: the current body passes the frame verifier.
+            run_profile(Path(td) / "green")
+            # RED: the pre-fix slots land on the dispatcher's saved MPR6/X.
+            with self.assertRaisesRegex(ValueError, "touches the dispatcher mpr6 save"):
+                run_profile(Path(td) / "red",
+                            variant_sources={"slots": {0x42: {"body": red}}})
+
+
 class TestLaneBDispatcherSafety(unittest.TestCase):
     @requires_cc65
     def test_dispatcher_instruction_allowlist(self):

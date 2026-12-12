@@ -1418,6 +1418,8 @@ def _slot42_frame_slots(insns, restore_addr):
             merge_ops.append((mnemonic, op, x))
             if mnemonic == 'sta':
                 in_merge = False
+    slots['arg_hi'] = 3  # public caller's divisor high: entry+3 (two pushed bytes
+    slots['arg_lo'] = 4  # plus the 2-byte JSR return address sit above entry S)
     missing = sorted({'caller_p', 'body_p', 'mpr6'} - set(slots))
     if missing:
         raise ValueError('slot $42 dispatcher: FAR_RESULT_P frame is missing '
@@ -1490,6 +1492,115 @@ def _verify_slot42_result_p(insns, jsr_body_addr, restore_addr) -> None:
                          'PLP after the merged-P store')
     if insns[-1][3] != 'rts':
         raise ValueError('slot $42 dispatcher: FAR_RESULT_P return path must end in RTS')
+
+
+_STACK_PAGE_OPERAND_RE = re.compile(r'^\$21([0-9A-Fa-f]{2}),x$')
+
+
+def _verify_slot42_body_frame(bank0: bytes, dbg: dict, bank_bytes: bytes,
+                              bank_dbg: dict, slot: int, body_start: int,
+                              deadline=None) -> None:
+    """$42 body must take the divisor from, and put the remainder in, the
+    PUBLIC caller frame, never the dispatcher's saved area.
+
+    The body is a bank4 copy of the stack-only MA_DIV16S routine. Its X after
+    the pushes before TSX is `S_entry - base`, where `base` is the dispatcher's
+    net push cost up to the body JSR plus the body's own pushes. The caller
+    pushed divisor low then high before its JSR, so from the dispatcher entry S
+    the caller frame is +1/+2 return, +3 divisor high, +4 divisor low; that is
+    X-relative `base+3`/`base+4`. The dispatcher's saves are X-relative
+    `base-3` (MPR6), `base-2` (X in), `base-1` (A in), `base` (caller P) and
+    `base+1`/`base+2` (return address). Reading or writing $210A/$210B (the old
+    literal offsets) corrupts the MPR6 restore and the FAR_RESULT_P merge.
+
+    Every offset is DERIVED from the linked dispatcher/body frames, not listed
+    literally, so moving either frame is refused instead of pinned.
+    """
+    disp_spans = _dispatcher_spans_for(dbg, slot)
+    disp_insns = []
+    for address, size in disp_spans:
+        raw = bytes(bank0[address - FIRST_ENTRY:address - FIRST_ENTRY + size])
+        length, mnemonic, operand = decode(raw, address, deadline=deadline)
+        if length != size or mnemonic == '.byte':
+            raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X}: '
+                             'instruction boundary mismatch')
+        disp_insns.append((address, size, raw, mnemonic, operand))
+    net = 0
+    saw_body_jsr = False
+    for _address, _size, raw, mnemonic, _operand in disp_insns:
+        if mnemonic in ('php', 'pha', 'phx'):
+            net += 1
+        elif mnemonic in ('plp', 'pla', 'plx'):
+            net -= 1
+        elif mnemonic == 'jsr':
+            target = raw[1] | (raw[2] << 8)
+            if target != body_start:
+                raise ValueError(f'slot ${slot:02X} dispatcher JSR ${target:04X} '
+                                 f'is not the map body ${body_start:04X}')
+            net += 2
+            saw_body_jsr = True
+            break
+    if not saw_body_jsr:
+        raise ValueError(f'slot ${slot:02X} dispatcher never JSRs the body')
+
+    body_insns = []
+    for address, size in _body_spans_for(bank_dbg, slot):
+        raw = bytes(bank_bytes[address - 0xC000:address - 0xC000 + size])
+        length, mnemonic, operand = decode(raw, address, deadline=deadline)
+        if length != size or mnemonic == '.byte':
+            raise ValueError(f'slot ${slot:02X} body ${address:04X}: '
+                             'instruction boundary mismatch')
+        body_insns.append((address, size, raw, mnemonic, operand))
+    pushes = 0
+    saw_tsx = False
+    for _address, _size, _raw, mnemonic, _operand in body_insns:
+        if mnemonic in ('php', 'pha', 'phx', 'phy'):
+            pushes += 1
+        elif mnemonic in ('plp', 'pla', 'plx', 'ply'):
+            pushes -= 1
+        elif mnemonic == 'tsx' and not saw_tsx:
+            saw_tsx = True
+            break
+    if not saw_tsx:
+        raise ValueError(f'slot ${slot:02X} body has no TSX (frame not addressable)')
+    if pushes <= 0:
+        raise ValueError(f'slot ${slot:02X} body pushes {pushes} bytes before TSX')
+    base = net + pushes
+    slots = {'mpr6': base - 3, 'x_in': base - 2, 'a_in': base - 1,
+             'caller_p': base, 'return_lo': base + 1, 'return_hi': base + 2,
+             'arg_hi': base + 3, 'arg_lo': base + 4}
+    for name, value in slots.items():
+        if not 0 <= value <= 0xFF:
+            raise ValueError(f'slot ${slot:02X} {name} slot ${value:02X} outside one page')
+    # Caller pre-divisor-push SP max $FF; the caller's two argument bytes and
+    # the JSR return address put the dispatcher entry at most at $FB.
+    max_x = 0xFF - 4 - base
+    reads, writes = set(), set()
+    for address, _size, _raw, mnemonic, operand in body_insns:
+        match = _STACK_PAGE_OPERAND_RE.match(operand.strip().lower())
+        if not match:
+            continue
+        offset = int(match.group(1), 16)
+        if offset + max_x > 0xFF:
+            raise ValueError(f'slot ${slot:02X} body ${address:04X}: '
+                             f'${0x2100 + offset:04X},X crosses the stack page at X=${max_x:02X}')
+        for name in ('mpr6', 'x_in', 'a_in', 'caller_p', 'return_lo', 'return_hi'):
+            if offset == slots[name]:
+                raise ValueError(f'slot ${slot:02X} body ${address:04X} '
+                                 f'{mnemonic.upper()} ${0x2100 + offset:04X},X touches the '
+                                 f'dispatcher {name} save (must use the caller argument frame)')
+        if offset in (slots['arg_hi'], slots['arg_lo']):
+            if mnemonic == 'sta':
+                writes.add(offset)
+            elif mnemonic in ('lda', 'ora', 'and', 'eor', 'cmp', 'sbc', 'adc'):
+                reads.add(offset)
+    for name in ('arg_hi', 'arg_lo'):
+        if slots[name] not in reads:
+            raise ValueError(f'slot ${slot:02X} body never READS {name} '
+                             f'(${0x2100 + slots[name]:04X},X, derived from the frames)')
+        if slots[name] not in writes:
+            raise ValueError(f'slot ${slot:02X} body never WRITES BACK {name} '
+                             f'(${0x2100 + slots[name]:04X},X, derived from the frames)')
 
 
 def _parse_tam_reg(operand: str) -> int:
@@ -2264,6 +2375,9 @@ def verify_multibank(bank0, bank1_or_data, data_or_dbg=None, dbg_or_overridden=N
                                 bank, banks, deadline=deadline)
         _verify_body_slot(bank_bytes, bank_dbg, slot, bank, spec['body_start'],
                           shared_bank0, banks, dbg, deadline=deadline)
+        if slot == 0x42:
+            _verify_slot42_body_frame(bank0, dbg, bank_bytes, bank_dbg, slot,
+                                      spec['body_start'], deadline=deadline)
     # Generic linker: content-bound physical position verify.
     expected = {0: bank0}
     for b, (bb, _bd) in extra.items():
