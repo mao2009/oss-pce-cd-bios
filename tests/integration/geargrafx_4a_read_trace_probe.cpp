@@ -463,8 +463,12 @@ int main(int argc, char** argv) {
         // One RETURN record per trace window. read_valid covers the READ trace
         // only (arming, disarming, attribution, capacity, positive control);
         // it is deliberately independent of detector_valid_over_full_range,
-        // which states the APICALL single-step validity.
-        auto emit_read_window = [&](const ReadWindow& w, const char* kind, unsigned ret_pc, unsigned ret_delta) {
+        // which states the APICALL single-step validity. armed_text is the
+        // range set that was armed DURING the call, snapshotted before the
+        // hooks are removed; disarm_ok is this removal's own result, so the
+        // RETURN validity carries it even if a later removal fails.
+        auto emit_read_window = [&](const ReadWindow& w, const char* kind, unsigned ret_pc, unsigned ret_delta,
+                                    const std::string& armed_text, bool disarm_ok) {
             const bool call_positive = !w.entries.empty();
             if (call_positive) read_calls_with_reads++; else read_calls_without_reads++;
             if (std::strcmp(kind, "unterminated") == 0) read_calls_unterminated++;
@@ -472,7 +476,7 @@ int main(int argc, char** argv) {
             // positive control must have passed, and a nested window (or any
             // nesting in this cycle) is never attributed to a single call.
             const bool call_valid = std::strcmp(kind, "correlated") == 0 && !read_nested
-                && !read_arm_failed && !read_disarm_failed && !read_overflow
+                && !read_arm_failed && disarm_ok && !read_disarm_failed && !read_overflow
                 && !read_attr_failed && read_positive_control_pass();
             std::printf("RETURN {\"cycle\":\"%s\",\"step\":%ld,\"seq\":%u,\"ret_pc\":%u,\"ret_delta\":%u,\"ret_kind\":\"%s\","
                         "\"a\":%u,\"x\":%u,\"y\":%u,\"p\":%u,\"sp\":%u,\"mpr\":[",
@@ -487,7 +491,7 @@ int main(int argc, char** argv) {
                         "\"read_hit_instructions\":%ld,\"read_recorded\":%zu,\"read_dropped\":%ld}\n",
                         call_valid ? "true" : "false", read_positive_control_pass() ? "true" : "false",
                         read_nested ? "true" : "false",
-                        read_armed_text().c_str(), w.total, w.entries.size(), w.dropped);
+                        armed_text.c_str(), w.total, w.entries.size(), w.dropped);
         };
         // Natural-path positive control: arm exactly the requested hooks for a
         // bounded window at cycle start and count any read hit. It executes no
@@ -696,22 +700,31 @@ int main(int argc, char** argv) {
                 if (wr.kind != ApiWatchResult::NONE && !read_windows.empty()) {
                     ReadWindow window = std::move(read_windows.back());
                     read_windows.pop_back();
-                    // Remove the hooks before emitting the final RETURN so its
-                    // read_valid carries the breakpoint-removal result.
-                    if (watch.Depth() == 0) read_trace_off();
+                    // Snapshot the armed ranges BEFORE removing the hooks (the
+                    // RETURN must state what was armed during the call), then
+                    // remove and carry this removal's result into read_valid.
+                    const std::string armed_text = read_armed_text();
+                    bool disarm_ok = true;
+                    if (watch.Depth() == 0) {
+                        read_trace_off();
+                        disarm_ok = !read_disarm_failed;
+                    }
                     emit_read_window(window,
                                       wr.kind == ApiWatchResult::CORRELATED ? "correlated" : "anomaly",
-                                      wr.ret_pc, wr.delta);
+                                      wr.ret_pc, wr.delta, armed_text, disarm_ok);
                 }
                 if (!read_windows.empty() && watch.Depth() == 0) {
                     // The watch discarded the frames without a return candidate:
                     // close every window here and still emit its reads, marked
-                    // unterminated, so no observation is silently dropped.
+                    // unterminated, so no observation is silently dropped. The
+                    // armed range is saved before the hooks are removed.
+                    const std::string armed_text = read_armed_text();
                     read_trace_off();
+                    const bool disarm_ok = !read_disarm_failed;
                     while (!read_windows.empty()) {
                         ReadWindow window = std::move(read_windows.back());
                         read_windows.pop_back();
-                        emit_read_window(window, "unterminated", 0, 0);
+                        emit_read_window(window, "unterminated", 0, 0, armed_text, disarm_ok);
                     }
                 }
             }
@@ -747,11 +760,13 @@ int main(int argc, char** argv) {
             observe_transition(step, prev_pc, final_pc, prev_sp, final_sp);
         }
         if (!read_windows.empty()) {
+            const std::string armed_text = read_armed_text();
             read_trace_off();
+            const bool disarm_ok = !read_disarm_failed;
             while (!read_windows.empty()) {
                 ReadWindow window = std::move(read_windows.back());
                 read_windows.pop_back();
-                emit_read_window(window, "unterminated", 0, 0);
+                emit_read_window(window, "unterminated", 0, 0, armed_text, disarm_ok);
             }
         }
         if (!read_positive_control_done) {

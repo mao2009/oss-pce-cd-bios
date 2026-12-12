@@ -99,20 +99,24 @@ The probe therefore (all OBSERVED in the probe's own output):
   live) marks the trace invalid: instruction ownership in shared BIOS code is
   not provable at this interface;
 - arms at the validated JSR entry (before the first `$4A` instruction) and
-  removes the hooks before the final RETURN is emitted, so that RETURN's
-  `read_valid` includes the breakpoint-removal result. A failed removal is
-  invalid, never "no reads".
+  removes the hooks before the final RETURN is emitted. The armed range set is
+  saved BEFORE the removal, so the RETURN states what was armed during the
+  call, and that RETURN's `read_valid` includes the breakpoint-removal result.
+  A failed removal is invalid, never "no reads".
 
 Driver: `tests/integration/geargrafx_4a_read_trace.py` reuses
 `resolve_commercial_cue`, `snapshot_media`, `run_probe` and
 `verify_media_unchanged` from `geargrafx_api_entry.py`, prints a per-call summary
 that joins each RETURN to its APICALL by `seq` (caller PC, entry MPR, return PC,
-hit-instruction count, validity), and exits non-zero unless every cycle is
-`read_trace_valid` with the positive control fired, at least one `$4A` call and
-RETURN were observed, and every RETURN is `read_valid` and `correlated`. Media
-identity is re-verified in a `finally` block, so a compile failure, timeout or
-abnormal probe exit still checks the media and never turns the original failure
-into success.
+hit-instruction count, validity), and exits non-zero unless: the watch slot is
+`74` (the `$4A` entry; any other slot is rejected before the probe runs), both
+cold and warm cycles are present, every cycle is `read_trace_valid` with the
+positive control fired and zero `watch_dropped`/`watch_unmatched`/
+`watch_anomaly`/`watch_resync` records, at least one `$4A` call and RETURN were
+observed, APICALL and RETURN seqs correspond one-to-one per cycle, and every
+RETURN is `read_valid` and `correlated`. Media identity is re-verified in a
+`finally` block, so a compile failure, timeout or abnormal probe exit still
+checks the media and never turns the original failure into success.
 
 Commands (private media root shown as `<media-root>`; output paths local-only):
 
@@ -138,6 +142,14 @@ All runs: cold + warm in one probe process, `max_apicalls=64`, watch slot `74`,
 | R3 | A | stack page only | 8,000,000 | 4 | `$301D $4012` | true (both cycles) |
 | R4 | B | all | 80,000,000 | 2 | `$4879` | true (both cycles) |
 
+**Configuration distinction.** R1, R2 and R4 arm all traced regions at once
+(work RAM 8 KiB, CD-ROM RAM 64 KiB, backup RAM 2 KiB). The pinned core reports
+neither the matched breakpoint type nor the data address, so a hit in those
+runs proves only that *some* armed region was read; which region it was stays
+UNKNOWN. R3 arms only the work-RAM stack page (physical `$0100-$01FF`), so a hit
+there is attributable to the stack page and to nothing else. The observations
+below are therefore not interchangeable between the two configurations.
+
 Per cycle in every run: `watch_matched` equals the call count,
 `watch_unmatched=0`, `watch_resync=0`, `watch_dropped=0`,
 `detector_valid_over_full_range=true`, `table_complete=true`,
@@ -155,7 +167,16 @@ unterminated window, an anomaly, an overflow, an attribution failure, an arming
 failure or a disarm failure, and the RUN positive control fired in both cycles
 of R1-R4. The stricter rules therefore do not invalidate any of the 18 calls.
 What changes is their interpretation: each row records one hit instruction, not
-one read, and a stack-page hit does not show what else that instruction read.
+one read. In the all-regions runs the hit's region is UNKNOWN, so only R3
+(stack page armed alone) supports a stack-page read; a stack-page hit in R3
+does not show what else that instruction read, and in R1/R2/R4 it does not even
+show that the stack page was the region hit.
+
+**Environment constraint:** re-observation was not possible here because no
+local media (no `./rom/` inputs) is present in this worktree. The 18 calls are
+re-read under the stricter conditions, not re-measured. Anything those
+conditions cannot prove is recorded as UNKNOWN below; no missing evidence is
+inferred or invented.
 
 ## 3. Per-run call table
 
@@ -181,10 +202,14 @@ reading instruction.
 
 **OBSERVED** in all 18 calls (R1-R4, cold and warm, both MPR maps, both media):
 exactly one instruction with a traced read hit per call, at read opcode `$FEBE`,
-with the entry MPR map at the hit. R3 narrows the traced range to the work-RAM
-stack page and still records that one hit. This is a hit-instruction count, not
-a read count: the number of reads performed by that instruction, and the other
-regions it may have read, are UNKNOWN.
+with the entry MPR map at the hit. This is a hit-instruction count, not a read
+count: the number of reads performed by that instruction, and the other regions
+it may have read, are UNKNOWN. The matched region is also UNKNOWN in the
+all-regions runs (R1/R2/R4), because several ranges are armed at once. The
+stack-page conclusion is limited to R3, the only run where the stack page is
+the sole armed range: there the hit proves a stack-page read. It does not
+extend to R1/R2/R4, and R3 says nothing about the other regions (they were not
+armed).
 
 Call-site statement (**corrected**): the union of caller PCs across the four
 runs is **five** (`$301D`, `$4012`, `$5439`, `$56DD`, `$4879`), not four; R1
@@ -224,12 +249,13 @@ independence.
 
 | Field | Status | Evidence |
 |---|---|---|
-| Work-RAM read hook fires | OBSERVED | positive control fired in every cycle; `$FEBE` hit |
-| Instructions with a WRAM read hit | OBSERVED: one per call | R1-R4, 18 calls, two MPR maps |
+| Traced-region read hook fires | OBSERVED | positive control fired in every cycle; `$FEBE` hit |
+| Instructions with a traced read hit | OBSERVED: one per call | R1-R4, 18 calls, two MPR maps |
+| Matched region of a hit | UNKNOWN in R1/R2/R4 | several ranges armed; core reports no matched type |
 | Other-region reads by that same instruction | UNKNOWN | core reports only the last hit per instruction |
 | CD-ROM RAM read by `$4A` | UNKNOWN (no hit; hook never positively exercised) | R1, R2, R4 |
 | Backup-RAM read by `$4A` | UNKNOWN (no hit; hook never positively exercised) | R1, R2, R4 |
-| Stack page read | OBSERVED (hit instruction) | exactly one per call, at `$FEBE` |
+| Stack page read | OBSERVED in R3 only (stack-only configuration); UNKNOWN in R1/R2/R4 | exactly one hit per call, at `$FEBE`, with the stack page armed alone |
 | Identity of the `$FEBE` instruction | INFERRED (return/stack pop) | stack-page range, last instruction before the candidate, SP restored |
 | BIOS-ROM data reads | UNKNOWN | not separable from instruction fetch |
 | I/O port reads | UNKNOWN | not traced |
@@ -253,7 +279,10 @@ independence.
 - The positive control proves that the read-hook path fired, not that every
   armed region was exercised. Region-specific CD-ROM RAM and backup RAM runs
   are reported INVALID by the probe because their positive control never fires
-  in this boot path; they are not used as evidence.
+  in this boot path; they are not used as evidence. Only the stack-only run
+  (R3) attributes a hit to one region; all-regions runs do not.
+- No local media is available in this worktree, so no re-observation was
+  possible; the existing 18 calls are re-read, not re-measured.
 - Geargrafx observations are not proof of physical hardware behavior.
 - Runs stop on the instruction budget (`reason=budget`,
   `halt_confirmed=false`), not at `$4A`.

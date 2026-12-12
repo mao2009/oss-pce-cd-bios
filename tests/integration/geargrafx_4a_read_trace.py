@@ -25,13 +25,20 @@ import geargrafx_api_entry as E  # noqa: E402
 from geargrafx_api import compile_probe  # noqa: E402
 
 
+WATCH_SLOT = 74                  # $4A is TABLE entry $E0DE; this driver observes only it
+REQUIRED_CYCLES = ("cold", "warm")
+WATCH_COUNTERS = ("watch_dropped", "watch_unmatched", "watch_anomaly", "watch_resync")
+
+
 def check_read_trace(records):
     """Fail-closed read-trace verdict for one probe output.
 
     Returns a list of failure strings; an empty list means the observation is
-    usable as evidence. A trace is usable only when every cycle's RUN is
-    read_trace_valid with the natural-path positive control fired, at least one
-    $4A call and one RETURN were observed, and every RETURN is read_valid and
+    usable as evidence. A trace is usable only for the $4A watch slot with both
+    cold and warm cycles present, every cycle's RUN read_trace_valid with the
+    natural-path positive control fired and no dropped/unmatched/anomaly/resync
+    watch records, at least one $4A call, and a one-to-one APICALL/RETURN
+    correspondence by (cycle, seq) where every RETURN is read_valid and
     stack-correlated. An invalid observation and a zero-call observation are
     both failures, never "no reads found" success.
     """
@@ -39,18 +46,47 @@ def check_read_trace(records):
     runs = records.get("RUN", [])
     if not runs:
         failures.append("no RUN records")
+    seen_cycles = [run.get("cycle", "?") for run in runs]
+    if len(seen_cycles) != len(set(seen_cycles)):
+        failures.append("duplicate RUN cycle records")
+    for required in REQUIRED_CYCLES:
+        if required not in seen_cycles:
+            failures.append(f"missing {required} cycle")
     for run in runs:
         cycle = run.get("cycle", "?")
+        if run.get("watch_slot") != WATCH_SLOT:
+            failures.append(f"{cycle}: watch_slot is not {WATCH_SLOT}")
         if run.get("read_trace_valid") is not True:
             failures.append(f"{cycle}: read_trace_valid is not true")
         if run.get("read_positive_control") is not True:
             failures.append(f"{cycle}: read positive control did not fire")
+        for counter in WATCH_COUNTERS:
+            if run.get(counter, 0) != 0:
+                failures.append(f"{cycle}: {counter}={run.get(counter)}")
+        if run.get("apicall_dropped", 0) != 0:
+            failures.append(f"{cycle}: apicall_dropped={run.get('apicall_dropped')}")
         calls = [c for c in records.get("APICALL", []) if c.get("cycle") == cycle]
         rets = [r for r in records.get("RETURN", []) if r.get("cycle") == cycle]
         if not calls:
             failures.append(f"{cycle}: zero observed $4A calls")
         if not rets:
             failures.append(f"{cycle}: zero observed returns")
+        call_seqs = [c.get("seq") for c in calls]
+        ret_seqs = [r.get("seq") for r in rets]
+
+        def duplicates(seqs):
+            return sorted({seq for seq in seqs if seqs.count(seq) > 1})
+
+        for seq in duplicates(call_seqs):
+            failures.append(f"{cycle}: duplicate APICALL seq={seq}")
+        for seq in duplicates(ret_seqs):
+            failures.append(f"{cycle}: duplicate RETURN seq={seq}")
+        for seq in ret_seqs:
+            if seq not in call_seqs:
+                failures.append(f"{cycle}: RETURN seq={seq} has no APICALL")
+        for seq in call_seqs:
+            if seq not in ret_seqs:
+                failures.append(f"{cycle}: APICALL seq={seq} has no RETURN")
         for ret in rets:
             seq = ret.get("seq")
             if ret.get("read_valid") is not True:
@@ -74,6 +110,13 @@ def main():
     args = parser.parse_args()
     if os.environ.get("OSS_PCE_ALLOW_ROM_DIR") != "1":
         raise SystemExit("FAIL: --rom-dir is a test hook requiring OSS_PCE_ALLOW_ROM_DIR=1")
+    # $4A is the only watched slot: reject any other value before running, and
+    # default to it when unset so a forgotten variable cannot silently observe
+    # a different slot.
+    watch_slot = os.environ.get("OSS_PCE_PROBE_WATCH_SLOT", str(WATCH_SLOT))
+    if watch_slot != str(WATCH_SLOT):
+        raise SystemExit(f"FAIL: the read-trace driver observes $4A only (watch slot {WATCH_SLOT})")
+    os.environ["OSS_PCE_PROBE_WATCH_SLOT"] = str(WATCH_SLOT)
     rom_dir = Path(os.path.abspath(args.rom_dir))
     try:
         cue_path = E.resolve_commercial_cue(rom_dir, None, args.commercial_index)
