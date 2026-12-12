@@ -11,7 +11,7 @@
 
 1. Snapshot all open issues, all comments, merged PRs since 2026-12-03, and closed issues since 2026-12-03 from GitHub (read-only).
 2. Load the previous inventory as a *lead*, not as proof.
-3. Run five independent read-only survey lanes in parallel (API/ABI, blackbox observation, capacity/multibank, IPL/CD/boot, tests/CI), each grounded in files at the baseline SHA and the canonical ledgers.
+3. Run independent read-only survey lanes in parallel (API/ABI, blackbox observation, capacity/multibank, IPL/CD/boot, tests/CI) plus a cross-cutting follow-up review, each grounded in files at the baseline SHA and the canonical ledgers.
 4. Aggregate into one class per issue, cross-check for duplicates, cycles, and owner-decision items.
 5. Independently audit every close candidate in a separate reviewer context.
 6. Record priorities and the next parallel development round.
@@ -27,7 +27,7 @@ Classes: `RESOLVED | DUPLICATE | SUPERSEDED | OBSOLETE | READY | IN_PROGRESS | B
 ### Classification counts (268 = 268)
 
 | Class | Count |
-|---|---:|
+|---|
 | RESOLVED | 10 |
 | DUPLICATE | 0 |
 | SUPERSEDED | 0 |
@@ -41,12 +41,12 @@ Classes: `RESOLVED | DUPLICATE | SUPERSEDED | OBSOLETE | READY | IN_PROGRESS | B
 | DEFERRED | 0 |
 | **Total** | **268** |
 
-Blocked by type: ABI evidence 50, dependency 32, owner decision 9, environment 5, capacity 1, architecture 1, test infra 1 (sum 99).
+Blocked (`class=BLOCKED`) by type: ABI evidence 50, dependency 32, owner decision 9, environment 5, capacity 1, architecture 1, test infra 1 (sum 99). Non-BLOCKED rows may also carry a blocker note (for example `NEEDS_RESEARCH` + `BLOCKED_SPEC`).
 
 ### Project progress at the baseline
 
 | Metric | Value | Source |
-|---|---|---|
+|---|---|
 | DEV implementations / 81 | **26** (55 stubs) | `spec/dev_implementations.json` |
 | Genuine System Card ABI VERIFIED / 81 | **0** | `spec/api_contracts.json`, `spec/blackbox_contracts.json` |
 | Owner-approved DEV_CALLABLE | **0** | `spec/dev_implementations.json` approval fields |
@@ -62,22 +62,22 @@ The three ABI axes stay separate: a DEV body (26 slots) is not genuine ABI (0/81
 ## Most important blockers
 
 | Rank | Blocker | Issues | What it blocks | Recommended resolution |
-|---|---|---|---|---|
-| 1 | `$E800` capacity floor in multibank-experimental | #1192 | $33 family, $47 MA_ATNI, $50 MA_DIV8U, $2C, display family | Owner decision; evaluate #1206 tail segment first |
-| 2 | Genuine-ABI evidence and JSR execution gate | #173 | all 81 blackbox slots, every CD callee contract, reference measurement | Owner-approved observation path; no DEV substitute |
-| 3 | CD_BOOT `$00` entry contract | #291 | real-title boot entry | Reviewed caller contract + #145 integration |
-| 4 | CD_BASE `$02` callable service | #147 | first title JSR; fans out to #149/#186/#187 | Genuine callee evidence + implementation |
-| 5 | Trusted VERIFIED path disabled | #124, #171 | CD_READ verdict promotion, production verification | Owner appoints independent human approver |
-| 6 | PSG_BIOS `$48` stub | #82 | nine 48/NN PSG issues (#91-#99) | Contract + implementation |
-| 7 | Multibank migration parent | #1020 | capacity placement, dispatcher trust | Continue verified staged migration |
-| 8 | Spec/ROM contract hubs | #1, #2, #3, #6 | 47-88 dependency edges each in the issue graph | Split remaining UNKNOWNs; keep ledgers current |
+|---|---|---|---|
+| 1 | `$E800` capacity floor in multibank-experimental | #1192 | $33 family, $47 MA_ATNI, $50 MA_DIV8U, $2C, display family |
+| 2 | Genuine-ABI evidence and JSR execution gate | #173 | all 81 blackbox slots, every CD callee contract, reference measurement |
+| 3 | CD_BOOT `$00` entry contract | #291 | real-title boot entry |
+| 4 | CD_BASE `$02` callable service | #147 | first title JSR; fans out to #149/#186/#187 |
+| 5 | Trusted VERIFIED path disabled | #124, #171 | CD_READ verdict promotion, production verification |
+| 6 | PSG_BIOS `$48` stub | #82 | nine 48/NN PSG issues (#91-#99) |
+| 7 | Multibank migration parent | #1020 | capacity placement, dispatcher trust |
+| 8 | Spec/ROM contract hubs | #1, #2, #3, #6 | 47-88 dependency edges each in the issue graph |
 
-The single largest fan-out is the genuine-ABI gate (#173), not any one CD issue. The loader-level gap in `docs/635-public-dev-gap.md` also blocks real-title reachability before slot `$02` is even called.
+The most cross-cutting evidence gate is #173 (12 incoming edges), while #1/#6/#2/#8 are larger architectural hubs by raw edge count. The loader-level gap in `docs/635-public-dev-gap.md` also blocks real-title reachability before slot `$02` is even called.
 
 ## Capacity map
 
 | Constraint | Blocked issues | Relief option | Risk |
-|---|---|---|---|
+|---|---|---|
 | Normal DEV bank0 (8 B) | new API bodies, #47, #50, #33 family | #1206 `OVERRIDES_HI` tail segment (4,081 B, new bodies only) | split override placement; verifier and image baselines must be re-pinned |
 | Experimental `$E800` floor (0 B) | #1192 family, #47, #50, #2C | #1192 option A2/A2a (dispatcher + `$44` relocation, +104/+90 B) | needs verifier extension and Owner approval of `$44` caller-SP change `$06→$0C` |
 | Experimental `$E800` floor | display family | #1192 option D (keep family in normal DEV only) | no experimental headroom; family stays on the DEV profile |
@@ -88,7 +88,7 @@ Project policy is multibank-first: do not shave bytes or shrink existing APIs to
 ## Dependency graph
 
 - Hub issues by incoming dependency edges: #1 (88), #6 (75), #2 (71), #8 (70), #3 (47), #173 (12). The first five are architectural hubs; #173 is the evidence gate.
-- After normalizing parent containment, three cycle sets remain in the extracted graph: #173↔#361↔#365, #173↔#361, and #171↔#124. They are hierarchy-plus-dependency artifacts and must be normalized before using the graph for scheduling.
+- After normalizing parent containment, two distinct cycles remain in the extracted graph: #173↔#361↔#365 (the #173↔#361 pair is a subset edge) and #171↔#124. They are hierarchy-plus-dependency artifacts and must be normalized before using the graph for scheduling.
 - 107 dependency edges point to already-closed issues; follow them only after confirming the target is truly satisfied.
 
 ## Boot critical path
@@ -109,7 +109,7 @@ Compatibility-only work (not first boot): CD-DA play/seek/search/pause/subq/pcm/
 
 These are candidates for Owner closure after this audit. **None was closed by this inventory.**
 
-Independent audit by a separate read-only reviewer context at `48e55cbc` (agent: `reviewer` via pi-subagents; model ID not exposed in this session, so the agent identity is recorded instead). **All ten UPHOLD.** The supervisor additionally ran the relevant host tests for #172, #225, #364, #584, #1055 and #1059 (49+5+8+68 tests) and they passed. #1209's real-linker test requires cc65 and SKIPs in this environment (cc65/ld65 not installed). Residuals carried as follow-ups: #172 uses `BLOCKED_ABI` instead of a literal `NOT_RUN` state; #364's measurement point is still self-declared (authenticity is #124/#171); #584's Windows junction case is untested; #1059's PASS/FAIL ledger binding is pending #1056; #1097's GitHub-side audit record is not reproducible from the repo.
+Independent audit by a separate read-only review context at `48e55cbc`. **All ten UPHOLD.** The supervisor additionally ran the relevant host tests for #172, #225, #364, #584, #1055 and #1059 (49+5+8+68 tests) and they passed. #1209's real-linker test requires cc65 and SKIPs in this environment (cc65/ld65 not installed). Residuals carried as follow-ups: #172 uses `BLOCKED_ABI` instead of a literal `NOT_RUN` state; #364's measurement point is still self-declared (authenticity is #124/#171); #584's Windows junction case is untested; #1059's PASS/FAIL ledger binding is pending #1056; #1097's GitHub-side audit record is not reproducible from the repo.
 
 The same audit reviewed nine soft candidates. **UPHOLD for #140, #265, #283, #303, #735** (close-capable once the Owner confirms process items: independent review and required-CI records are not stored in the repo). **DOWNGRADE and keep open for #272** (grounded Q request-kind is still a HYPOTHESIS; #825 open), **#634** (`docs/compatibility.md:7` still states current 23/81 DEV / 58 stubs, and `test_public_docs_current.py` does not cover that file), **#909** (wall-time savings UNMEASURED), and **#1021** (T=1 entry, IRQ reentrancy and dynamic MPR restore value unverified; #1024). No candidate was closed.
 
@@ -121,8 +121,8 @@ No DUPLICATE, SUPERSEDED, or OBSOLETE candidate survived review. The Fixture/Dia
 
 - **Do early (concrete, small, unblocks verification):** #908, #1120, #1123, #873, #884, #1174, #1185, #1186, #1194, #1210, #1190, #1191, #1149.
 - **Later phase:** #926 (capacity tracker, fold into #1192), #961, #977, #1089, #1099-#1102, #1154, #1168, #1211, #833.
-- **Wait for another issue:** #140/#265/#272/#283/#735 (owner close decisions), #1125/#1130/#1141-#1144/#1155 (API evidence), #634 (doc residual), #303/#309 (audit/legal residual).
-- **Already resolved or mergeable:** see the audited candidates above; #909 is shipped-but-unmeasured and can be retitled or closed.
+- **Wait for another issue:** #272 (grounded-kind evidence #825), #1125/#1130/#1141-#1144/#1155 (API evidence), #634 (doc residual), #309 (legal/unknown residual).
+- **Close-candidate (owner approval) or shipped-but-unmeasured:** #140/#265/#283/#303/#735 are audited close candidates; #909 is shipped but unmeasured and stays open.
 - **Not needed under current design:** none proven. No safety, data-integrity, or ABI-contract item was dropped for speed.
 
 No issue was kept merely because it was previously labelled FOLLOW_UP, and none was dropped merely because it is old.
@@ -167,38 +167,45 @@ Answer format: `1.A 2.B ...`
 
 ## Next parallel development round
 
-Host load was high (load average ~15 on 12 cores) during this inventory, so the recommended cap is **4 concurrent agents**, with review and integration serialized.
+Parallelism is bounded by available host capacity; review and integration are serialized.
 
-| Lane | Target issues | Existing PR | Purpose / scope | Acceptance / verification | Deps | Unblocks | Conflict risk | Agents |
-|---|---|---|---|---|---|---|---|---|
-| 1 Capacity | #1192, #1206, #1182, #1183, #1173, #1174, #1186 | #1206, #1182, #1183 | tail segment + verifier hardening | capacity and verifier tests green; no body moves; owner decision recorded | Owner decision 1 | $47, $50, $33 family, $2C | `src/bank0.cfg`, `tools/build_multibank_experimental.py`, `tools/verify_multibank.py`, dispatcher | 2 |
-| 2 API families | #82 then #91-#99; #51; #52; #54/#55; #1070 | #1207 | add DEV bodies and contracts | `make test`, real-core where applicable, ledger updated | capacity | PSG family, EX family | `src/overrides/*`, `spec/dev_implementations.json` | 2 |
-| 3 Observation | #1068, #1070, #84, #915/#932/#979, #1016/#1019 | #1208 | genuine-observation runner and fixtures | blackbox tests; no ABI promotion | #173 owner path | #1056/#1057, $4A contract | `tools/`, `tests/integration/`, `spec/blackbox_*` | 2 |
-| 4 Boot path | #291, #147, #149, #190, #243, #145, #635, #802 | #1203 | loader gap and CD service chain | boot integration test spec; no compatibility claim | #173, lane 1 | real-title reachability | `src/cd_*`, `src/dev_boot_internal.s`, `docs/635-*` | 2 |
-| 5 CI/tests | #1088, #440, #1033, #1034, #873, #884, #1120, #1123 | - | evidence upload, required checks, staging jobs/shards, small test fixes | required CI green; no safety-gate removal | Owner decisions 3-4 | developer throughput | `.github/workflows/*`, `tools/ci_*`, `tests/host/*` | 2 |
-| 6 PR convergence | 11 open PRs (#1182, #1183, #1193, #1197, #1203-#1208, #1212) | all | review, fix, merge or close one by one | per-PR required CI + independent review | lanes 1-5 | main freshness | shared files across PRs | 2 reviewers + 1 writer |
-| 7 Info hygiene | #1099-#1102 | - | sanitize/audit/document | acceptance checklists | Owner decision 7 | public hygiene | docs/comments only | 1 |
+| Lane | Target issues | Existing PR | Purpose / scope | Acceptance / verification | Deps | Unblocks | Conflict risk |
+|---|---|---|---|---|---|---|---|
+| 1 Capacity | #1192, #1206, #1182, #1183, #1173, #1174, #1186 | #1206, #1182, #1183 | tail segment + verifier hardening | capacity and verifier tests green; no body moves; owner decision recorded | Owner decision 1 | $47, $50, $33 family, $2C | `src/bank0.cfg`, `tools/build_multibank_experimental.py`, `tools/verify_multibank.py`, dispatcher |
+| 2 API families | #82 then #91-#99; #51; #52; #54/#55; #1070 | #1207 | add DEV bodies and contracts | `make test`, real-core where applicable, ledger updated | capacity | PSG family, EX family | `src/overrides/*`, `spec/dev_implementations.json` |
+| 3 Observation | #1068, #1070, #84, #915/#932/#979, #1016/#1019 | #1208 | genuine-observation runner and fixtures | blackbox tests; no ABI promotion | #173 owner path | #1056/#1057, $4A contract | `tools/`, `tests/integration/`, `spec/blackbox_*` |
+| 4 Boot path | #291, #147, #149, #190, #243, #145, #635, #802 | #1203 | loader gap and CD service chain | boot integration test spec; no compatibility claim | #173, lane 1 | real-title reachability | `src/cd_*`, `src/dev_boot_internal.s`, `docs/635-*` |
+| 5 CI/tests | #1088, #440, #1033, #1034, #873, #884, #1120, #1123 | - | evidence upload, required checks, staging jobs/shards, small test fixes | required CI green; no safety-gate removal | Owner decisions 3-4 | developer throughput | `.github/workflows/*`, `tools/ci_*`, `tests/host/*` |
+| 6 PR convergence | open PRs (#1182, #1183, #1193, #1197, #1203-#1208, #1212, #1214) | all | review, fix, merge or close one by one | per-PR required CI + independent review | lanes 1-5 | main freshness | shared files across PRs |
+| 7 Info hygiene | #1099-#1102 | - | sanitize/audit/document | acceptance checklists | Owner decision 7 | public hygiene | docs/comments only |
 
 Integration order: lane 1 (capacity/verifier) → lane 2 (bodies) → lane 4 (boot) → lane 6 (PR merge order); lanes 3 and 5 run in parallel; lane 7 is independent. Do not run two writers on the same file: `src/bank0.cfg`, `spec/dev_implementations.json`, `.github/workflows/*`, and `tools/build_multibank_experimental.py` are the main conflict points.
 
-## Agent execution record
+## Process record
 
-| Item | Value |
-|---|---|
-| Agents launched | 5 survey lanes + 2 audit reviewers = 7 |
-| Completed | 5 survey + 2 audit (audit results above) |
-| Failed | 0 |
-| Max concurrent | 5 survey, then 2 audit |
-| Re-runs | 0 |
-| Unsurveyed scope | Per-lane unchecked scope in `docs/open-issue-inventory-2026-12-12.lanes.md`: no builds, no emulator runs, no `./rom`, long issue threads sampled, medium/low-confidence rows marked in the table |
-| Host load | ~15 average on 12 cores; parallelism capped |
-| Environment | No cc65/ld65 in the survey environment, so capacity figures are in-tree measurements at named commits |
+- Survey: independent read-only lanes covering API/ABI, blackbox observation, capacity/multibank, IPL/CD/boot, tests/CI, plus a cross-cutting follow-up review, each in a separate context at `48e55cbc`.
+- Audit: every close candidate was re-checked by a separate read-only review context at the same SHA; no candidate was accepted on the survey's word alone.
+- Re-runs: none. Failures: none.
+- Unsurveyed scope: per-lane unchecked scope in `docs/open-issue-inventory-2026-12-12.lanes.md`: no builds, no emulator runs, no `./rom`, long issue threads sampled, medium/low-confidence rows marked in the table.
+- Environment constraint: no cc65/ld65 was available, so capacity figures are in-tree measurements at named commits and the #1209 linker test SKIPs.
 
 ## GitHub reflection
 
 - Created in this round: one docs-only inventory PR (#1213) on branch `inventory/2026-12-12` (this document, appendix table, CSV, lane records, API matrix). No source code changed. The PR is a record for review; it does not merge itself.
-- Not reflected: no per-issue comments were posted (no natural target, and the same result is recorded once in the PR to avoid 268 notifications); no issue was closed, merged, relabelled or reprioritised; no milestone or acceptance criteria were changed.
-- Owner approval is required for closures, consolidations, formal priority changes and any merge of the inventory PR.
+- Reflected under the Owner rulings: ruling/inventory comments on #82, #105, #124, #147, #171, #173, #291, #309, #440, #473, #1020, #1088, #1102, #1192; and closure of the 15 audited candidates.
+- Not reflected: no issue outside the approved 15 was closed; no PR was merged; no label, milestone, acceptance criterion or formal priority was changed; no ABI, JSR, ALLOW/DENY or release-gate state was changed.
+- Pending Owner action: merge or reject PR #1213, and any consolidation or formal reprioritisation.
+
+## Post-snapshot delta (current state; does not change the snapshot counts above)
+
+The counts and tables above are the snapshot at `48e55cbc`. The following changes happened during the cleanup round and are recorded separately so the two states are not confused.
+
+- **main advanced** `48e55cbc` → `46aabddd` (PR #1197: EX_DMAMOD pre-development docs/tests). `spec/dev_implementations.json` is unchanged at 26/81. Only #62 was affected: its work is merged and its current class is `FOLLOW_UP` (residuals #1081-#1084).
+- **Owner rulings recorded** (2026-12-12) on #1192 (1.A), #124/#171 (2.B), #440 (3.A), #1088 (4.A), #473 (5.A), #1102 (7.A), #105/#309 (8.A). No implementation was started for 1.A/3.A/4.A/5.A.
+- **15 audited close candidates closed** under ruling 6.A: #140, #172, #225, #265, #283, #303, #311, #364, #584, #735, #894, #1055, #1059, #1097, #1209. Open issues: 268 → 253.
+- **IN_PROGRESS reconciliation (current classes, nothing closed from this list):** #58/#59/#61 `BLOCKED` (capacity); #1069 `BLOCKED` (Owner permission); #84 `NEEDS_OWNER_DECISION`; #62, #330, #339, #909, #919, #1016, #1018, #1021, #1033, #1039, #1056, #1066, #1067, #1085 `FOLLOW_UP`. #1021 stays OPEN by Owner instruction.
+- **Open PRs at the delta**: 12 (11 at snapshot; a parallel session added #1214).
+- **Unchanged**: genuine ABI VERIFIED 0/81, Owner-approved DEV_CALLABLE 0, reference JSR permitted 0/81, `release_eligible=false`, ALLOW/DENY behavior, and bank/ROM boundaries.
 
 ## Limits and final verdict
 

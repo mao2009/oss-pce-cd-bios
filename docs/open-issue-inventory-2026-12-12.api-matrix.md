@@ -90,7 +90,7 @@ DEV implementation is the project's own contract body, not genuine System Card A
 | 48/02 | PSG sub | n/a | #93 | BLOCKED | BLOCKED_DEPENDENCY |
 | 48/03 | PSG sub | n/a | #94 | BLOCKED | BLOCKED_ABI_EVIDENCE |
 | 48/04 | PSG sub | n/a | #95 | BLOCKED | BLOCKED_ABI_EVIDENCE |
-| 48/05 | PSG sub | n/a | #96 | BLOCKED | BLOCKED_ABI_EVIDENCE |
-| 48/06 | PSG sub | n/a | #97 | BLOCKED | BLOCKED_ABI_EVIDENCE |
-| 48/07 | PSG sub | n/a | #98 | BLOCKED | BLOCKED_ABI_EVIDENCE |
-| 48/08 | PSG sub | n/a | #99 | BLOCKED | BLOCKED_ABI_EVIDENCE |
+| 48/0B | PSG_PLAY | n/a | #96 | BLOCKED | BLOCKED_ABI_EVIDENCE |
+| 48/0C | PSG_MSTAT | n/a | #97 | BLOCKED | BLOCKED_ABI_EVIDENCE |
+| 48/10 | PSG_ASTOP | n/a | #98 | BLOCKED | BLOCKED_ABI_EVIDENCE |
+| 48/13 | PSG_FDOUT | n/a | #99 | BLOCKED | BLOCKED_ABI_EVIDENCE |

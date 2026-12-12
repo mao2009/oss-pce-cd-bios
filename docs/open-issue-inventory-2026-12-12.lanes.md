@@ -1,6 +1,6 @@
 # Inventory 2026-12-12: survey lane records
 
-Baseline `48e55cbc`. Five read-only survey lanes were run in parallel (separate agent contexts), then aggregated. This file records each lane's findings and unchecked scope; the per-issue classes are in the main inventory document.
+Baseline `48e55cbc`. Independent read-only survey lanes ran in parallel (separate contexts) covering API/ABI, blackbox, capacity, boot and CI, plus a cross-cutting follow-up lane; results were aggregated. This file records each lane's findings and unchecked scope; the per-issue classes are in the main inventory document.
 
 ## Lane A: API implementation / ABI (103 issues)
 
@@ -49,6 +49,15 @@ Baseline `48e55cbc`. Five read-only survey lanes were run in parallel (separate 
 ## Aggregation and audit notes
 
 - One class per issue, no issue assigned twice.
-- Two parent/dependency cycles remain in the explicit graph after normalization: #173↔#361↔#365 and #171↔#124. Treat parent containment as hierarchy, not as a dependency edge, when planning.
+- Two distinct parent/dependency cycles remain in the explicit graph after normalization: #173↔#361↔#365 (the #173↔#361 pair is a subset edge) and #171↔#124. Treat parent containment as hierarchy, not as a dependency edge, when planning.
 - 107 extracted dependency edges point to issues that are already closed; these are stale references to re-check before following a dependency chain.
-- Independent close-candidate audit used a separate read-only reviewer context at the same SHA; no model ID was exposed in this session, so the agent identity is recorded instead. Review verdicts are in the main document.
+- Independent close-candidate audit used a separate read-only review context at the same SHA. Review verdicts are in the main document.
+
+## Lane F: cross-cutting follow-up and miscellaneous (26 issues)
+
+Issues: #1, #2, #8, #105, #244-#247, #295, #296, #300, #301, #303, #309, #337, #473, #634, #833, #836, #908, #1089, #1097, #1099-#1102.
+
+- Reviewed against the previous inventory plus merged PRs and comments since 2026-12-03; no full re-investigation.
+- Close candidates: #303 (safety model and 19 host tests on main; real ABI stays with #34) and #1097 (hygiene policy merged in #1098; historical cleanup tracked by #1099-#1102).
+- Kept open: #1/#2 (spec/build hubs with remaining UNKNOWNs), #8/#105/#473 (policy/safety parents), #244-#247 (probe or environment gaps), #295/#296/#300/#301 (ADPCM ABI evidence missing), #309 (legal/UNKNOWN residual), #337 (stale tracker to re-triage), #634 (stale 23/81 count in docs/compatibility.md), #833/#836/#908 (test/probe follow-ups), #1089 (inventory methodology), #1099-#1102 (hygiene follow-ups).
+- Unchecked: long issue threads were not re-read; classes rely on the prior audited inventory plus current references.
