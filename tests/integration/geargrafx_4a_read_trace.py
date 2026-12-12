@@ -16,6 +16,7 @@ printed. The structural JSON is written to an explicit local-only --output.
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -27,59 +28,290 @@ from geargrafx_api import compile_probe  # noqa: E402
 
 WATCH_SLOT = 74                  # $4A is TABLE entry $E0DE; this driver observes only it
 REQUIRED_CYCLES = ("cold", "warm")
+KNOWN_RECORD_TAGS = ("CAP", "HIT", "PHASE", "RUN", "APICALL", "RETURN")
 WATCH_COUNTERS = ("watch_dropped", "watch_unmatched", "watch_anomaly", "watch_resync")
+ZERO_COUNTERS = WATCH_COUNTERS + ("apicall_dropped",)
+# The probe arms exactly the ranges selected by OSS_PCE_PROBE_READ_REGION and
+# reports them as "region:lo-hi" (read_range_text in the probe).
+READ_REGION_RANGES = {
+    "all": ("wram:0000-1fff", "stack:0100-01ff", "cdram:0000-ffff", "bram:0000-07ff"),
+    "wram": ("wram:0000-1fff",),
+    "stack": ("stack:0100-01ff",),
+    "cdram": ("cdram:0000-ffff",),
+    "bram": ("bram:0000-07ff",),
+}
+RANGE_TEXT = re.compile(r"^(wram|stack|cdram|bram):[0-9a-f]{4}-[0-9a-f]{4}$")
+
+
+def _is_int(value):
+    """JSON integer only: bool is an int subclass but is never a count/seq here."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _require_int(record, field, label, failures, minimum=0):
+    if field not in record:
+        failures.append(f"{label}: {field} is missing")
+        return None
+    value = record[field]
+    if not _is_int(value) or value < minimum:
+        failures.append(f"{label}: {field}={value!r} is not an int >= {minimum}")
+        return None
+    return value
+
+
+def _require_true(record, field, label, failures, message=None):
+    if record.get(field) is not True:
+        failures.append(f"{label}: {message or field + ' is not true'}")
+
+
+def _require_false(record, field, label, failures):
+    if record.get(field) is not False:
+        failures.append(f"{label}: {field}={record.get(field)!r} is not false")
+
+
+def _require_zero(record, field, label, failures):
+    if field not in record:
+        failures.append(f"{label}: {field} is missing")
+        return
+    value = record[field]
+    if not _is_int(value) or value != 0:
+        failures.append(f"{label}: {field}={value!r} is not exactly 0")
+
+
+def _record_seq(record, label, failures):
+    if "seq" not in record:
+        failures.append(f"{label}: seq is missing")
+        return None
+    seq = record["seq"]
+    if not _is_int(seq) or seq < 0:
+        failures.append(f"{label}: seq={seq!r} is not a non-negative int")
+        return None
+    return seq
+
+
+def _armed_ranges(value, label, failures):
+    """Parse a probe read_armed value into a set of "region:lo-hi" ranges."""
+    if not isinstance(value, list) or not value:
+        failures.append(f"{label}: read_armed is not a non-empty list")
+        return set()
+    ranges = set()
+    for item in value:
+        if not isinstance(item, str):
+            failures.append(f"{label}: read_armed entry {item!r} is not a string")
+            continue
+        for token in item.split(","):
+            if RANGE_TEXT.match(token):
+                ranges.add(token)
+            else:
+                failures.append(f"{label}: read_armed entry {token!r} is not a region range")
+    return ranges
+
+
+def _check_read_entry(entry, label, failures):
+    if not isinstance(entry, dict):
+        failures.append(f"{label}: entry is not an object")
+        return
+    for field in ("step", "pc", "opcode_pc"):
+        _require_int(entry, field, label, failures)
+    if entry.get("pc") != entry.get("opcode_pc"):
+        failures.append(f"{label}: opcode_pc={entry.get('opcode_pc')!r} != pc={entry.get('pc')!r}")
+    mpr = entry.get("mpr")
+    if not isinstance(mpr, list) or len(mpr) != 8 or not all(_is_int(value) for value in mpr):
+        failures.append(f"{label}: mpr is not a list of 8 ints")
 
 
 def check_read_trace(records):
     """Fail-closed read-trace verdict for one probe output.
 
     Returns a list of failure strings; an empty list means the observation is
-    usable as evidence. A trace is usable only for the $4A watch slot with both
-    cold and warm cycles present, every cycle's RUN read_trace_valid with the
-    natural-path positive control fired and no dropped/unmatched/anomaly/resync
-    watch records, at least one $4A call, and a one-to-one APICALL/RETURN
-    correspondence by (cycle, seq) where every RETURN is read_valid and
-    stack-correlated. An invalid observation and a zero-call observation are
-    both failures, never "no reads found" success.
+    usable as evidence. Every record is validated, and an unrepresentable value
+    is a failure rather than an exception:
+
+    - cycles: only cold/warm exist, both RUN cycles are required exactly once,
+      and every APICALL/RETURN must belong to a RUN. An unknown, missing or
+      orphan cycle is a failure, never silently ignored.
+    - RUN: watch_slot is $4A, read_trace_valid and the natural-path positive
+      control are true, the watch/dropped counters are present and exactly
+      integer 0, the read machinery flags are false, the read counters are
+      non-negative ints, and read_armed is exactly the range set selected by
+      read_region.
+    - seq: present and a non-negative int (not None/bool/string/float/negative)
+      on every APICALL/RETURN, with one-to-one (cycle, seq) correspondence and
+      no duplicates.
+    - RETURN: read_valid and correlated, positive control consistent with RUN,
+      read_recorded == len(reads), read_hit_instructions == recorded + dropped,
+      read_dropped == 0, and read_armed a subset of the RUN armed set. Each hit
+      entry is an object with step/pc/opcode_pc ints (pc == opcode_pc) and an
+      8-int MPR snapshot.
+    - totals: RUN read_hit_instructions equals the RETURN sum, read_calls equals
+      the RETURN count and splits into calls with/without reads, and
+      apicall_recorded equals the number of APICALL records for the cycle.
+
+    An invalid observation and a zero-call observation are both failures, never
+    "no reads found" success.
     """
     failures = []
-    runs = records.get("RUN", [])
-    if not runs:
+    if not isinstance(records, dict):
+        return ["records is not an object"]
+    for tag in records:
+        if tag not in KNOWN_RECORD_TAGS:
+            failures.append(f"unknown record tag {tag!r}")
+
+    rows = {}
+    for tag in ("RUN", "APICALL", "RETURN"):
+        value = records.get(tag, [])
+        if not isinstance(value, list):
+            failures.append(f"{tag} is not a list")
+            value = []
+        rows[tag] = value
+
+    # --- RUN: the only valid grouping keys, each validated in full. ---
+    run_cycles = []
+    runs = []
+    for index, run in enumerate(rows["RUN"]):
+        if not isinstance(run, dict):
+            failures.append(f"RUN[{index}]: record is not an object")
+            continue
+        cycle = run.get("cycle")
+        if cycle not in REQUIRED_CYCLES:
+            failures.append(f"RUN[{index}]: unknown cycle {cycle!r}")
+            runs.append((run, None, f"RUN[{index}]"))
+        else:
+            run_cycles.append(cycle)
+            runs.append((run, cycle, cycle))
+    if not rows["RUN"]:
         failures.append("no RUN records")
-    seen_cycles = [run.get("cycle", "?") for run in runs]
-    if len(seen_cycles) != len(set(seen_cycles)):
-        failures.append("duplicate RUN cycle records")
+    for cycle in sorted({c for c in run_cycles if run_cycles.count(c) > 1}):
+        failures.append(f"{cycle}: duplicate RUN cycle records")
     for required in REQUIRED_CYCLES:
-        if required not in seen_cycles:
+        if required not in run_cycles:
             failures.append(f"missing {required} cycle")
-    for run in runs:
-        cycle = run.get("cycle", "?")
-        if run.get("watch_slot") != WATCH_SLOT:
-            failures.append(f"{cycle}: watch_slot is not {WATCH_SLOT}")
-        if run.get("read_trace_valid") is not True:
-            failures.append(f"{cycle}: read_trace_valid is not true")
-        if run.get("read_positive_control") is not True:
-            failures.append(f"{cycle}: read positive control did not fire")
-        for counter in WATCH_COUNTERS:
-            if run.get(counter, 0) != 0:
-                failures.append(f"{cycle}: {counter}={run.get(counter)}")
-        if run.get("apicall_dropped", 0) != 0:
-            failures.append(f"{cycle}: apicall_dropped={run.get('apicall_dropped')}")
-        calls = [c for c in records.get("APICALL", []) if c.get("cycle") == cycle]
-        rets = [r for r in records.get("RETURN", []) if r.get("cycle") == cycle]
-        if not calls:
+
+    run_state = {}
+    for run, cycle, label in runs:
+        slot = run.get("watch_slot")
+        if not _is_int(slot) or slot != WATCH_SLOT:
+            failures.append(f"{label}: watch_slot is not {WATCH_SLOT}")
+        _require_true(run, "read_trace_valid", label, failures)
+        _require_true(run, "read_positive_control", label, failures,
+                      message="read positive control did not fire")
+        _require_true(run, "read_positive_control_done", label, failures)
+        for counter in ZERO_COUNTERS:
+            _require_zero(run, counter, label, failures)
+        for flag in ("read_nested", "read_arm_failed", "read_disarm_failed",
+                     "read_overflow", "read_attr_failed"):
+            _require_false(run, flag, label, failures)
+        _require_zero(run, "read_dropped", label, failures)
+        _require_zero(run, "read_calls_unterminated", label, failures)
+        hits = _require_int(run, "read_hit_instructions", label, failures)
+        capacity = _require_int(run, "read_capacity", label, failures, minimum=1)
+        call_count = _require_int(run, "read_calls", label, failures)
+        with_reads = _require_int(run, "read_calls_with_reads", label, failures)
+        without_reads = _require_int(run, "read_calls_without_reads", label, failures)
+        if call_count is not None and with_reads is not None and without_reads is not None:
+            if call_count != with_reads + without_reads:
+                failures.append(f"{label}: read_calls={call_count} != "
+                                "read_calls_with_reads + read_calls_without_reads")
+        region = run.get("read_region")
+        expected = set(READ_REGION_RANGES[region]) if isinstance(region, str) and region in READ_REGION_RANGES else None
+        if expected is None:
+            failures.append(f"{label}: read_region={region!r} is not a known selector")
+        armed = _armed_ranges(run.get("read_armed"), label, failures)
+        if expected is not None and armed != expected:
+            failures.append(f"{label}: read_armed={sorted(armed)} does not match read_region={region}")
+        if cycle is not None:
+            run_state.setdefault(cycle, {
+                "armed": armed or None,
+                "capacity": capacity,
+                "hits": hits,
+                "calls": call_count,
+                "with_reads": with_reads,
+                "without_reads": without_reads,
+                "positive": run.get("read_positive_control"),
+                "apicall_recorded": run.get("apicall_recorded"),
+            })
+
+    # --- APICALL/RETURN: every record validated, grouped only by known cycle. ---
+    calls_by_cycle = {}
+    rets_by_cycle = {}
+    apicall_rows_by_cycle = {}
+    for index, call in enumerate(rows["APICALL"]):
+        label = f"APICALL[{index}]"
+        if not isinstance(call, dict):
+            failures.append(f"{label}: record is not an object")
+            continue
+        cycle = call.get("cycle")
+        cycle_ok = cycle in REQUIRED_CYCLES
+        if not cycle_ok:
+            failures.append(f"{label}: unknown cycle {cycle!r}")
+        elif cycle not in run_cycles:
+            failures.append(f"{cycle}: APICALL record has no RUN")
+        else:
+            apicall_rows_by_cycle.setdefault(cycle, []).append(call)
+        seq = _record_seq(call, label, failures)
+        if cycle_ok and seq is not None:
+            calls_by_cycle.setdefault(cycle, []).append(seq)
+
+    for index, ret in enumerate(rows["RETURN"]):
+        label = f"RETURN[{index}]"
+        if not isinstance(ret, dict):
+            failures.append(f"{label}: record is not an object")
+            continue
+        cycle = ret.get("cycle")
+        cycle_ok = cycle in REQUIRED_CYCLES
+        if not cycle_ok:
+            failures.append(f"{label}: unknown cycle {cycle!r}")
+        elif cycle not in run_cycles:
+            failures.append(f"{cycle}: RETURN record has no RUN")
+        seq = _record_seq(ret, label, failures)
+        seq_text = f" seq={seq}" if seq is not None else ""
+        if cycle_ok and seq is not None:
+            rets_by_cycle.setdefault(cycle, []).append(seq)
+        if ret.get("read_valid") is not True:
+            failures.append(f"{label}{seq_text}: read_valid is not true")
+        if ret.get("ret_kind") != "correlated":
+            failures.append(f"{label}{seq_text}: ret_kind={ret.get('ret_kind')!r}")
+        _require_true(ret, "read_positive_control", label, failures,
+                      message="read positive control did not fire")
+        _require_false(ret, "read_nested", label, failures)
+        state = run_state.get(cycle, {}) if cycle_ok else {}
+        if ret.get("read_positive_control") is True and state.get("positive") is not True:
+            failures.append(f"{label}{seq_text}: read positive control contradicts RUN")
+        reads = ret.get("reads")
+        if not isinstance(reads, list):
+            failures.append(f"{label}{seq_text}: reads is not a list")
+            reads = []
+        for read_index, entry in enumerate(reads):
+            _check_read_entry(entry, f"{label}{seq_text}: reads[{read_index}]", failures)
+        recorded = _require_int(ret, "read_recorded", label, failures)
+        hits = _require_int(ret, "read_hit_instructions", label, failures)
+        dropped = ret.get("read_dropped")
+        _require_zero(ret, "read_dropped", label, failures)
+        if recorded is not None and recorded != len(reads):
+            failures.append(f"{label}{seq_text}: read_recorded={recorded} != len(reads)={len(reads)}")
+        if recorded is not None and hits is not None and _is_int(dropped):
+            if hits != recorded + dropped:
+                failures.append(f"{label}{seq_text}: read_hit_instructions={hits} != "
+                                "read_recorded + read_dropped")
+        capacity = state.get("capacity")
+        if recorded is not None and capacity is not None and recorded > capacity:
+            failures.append(f"{label}{seq_text}: read_recorded={recorded} exceeds read_capacity={capacity}")
+        ret_armed = _armed_ranges(ret.get("read_armed"), f"{label}{seq_text}", failures)
+        run_armed = state.get("armed")
+        if ret_armed and run_armed and not ret_armed <= run_armed:
+            failures.append(f"{label}{seq_text}: read_armed is not a subset of the RUN read_armed")
+
+    # --- One-to-one (cycle, seq) correspondence. ---
+    for cycle in sorted(set(run_cycles) | set(calls_by_cycle) | set(rets_by_cycle)):
+        call_seqs = calls_by_cycle.get(cycle, [])
+        ret_seqs = rets_by_cycle.get(cycle, [])
+        if not call_seqs:
             failures.append(f"{cycle}: zero observed $4A calls")
-        if not rets:
+        if not ret_seqs:
             failures.append(f"{cycle}: zero observed returns")
-        call_seqs = [c.get("seq") for c in calls]
-        ret_seqs = [r.get("seq") for r in rets]
-
-        def duplicates(seqs):
-            return sorted({seq for seq in seqs if seqs.count(seq) > 1})
-
-        for seq in duplicates(call_seqs):
+        for seq in sorted({s for s in call_seqs if call_seqs.count(s) > 1}):
             failures.append(f"{cycle}: duplicate APICALL seq={seq}")
-        for seq in duplicates(ret_seqs):
+        for seq in sorted({s for s in ret_seqs if ret_seqs.count(s) > 1}):
             failures.append(f"{cycle}: duplicate RETURN seq={seq}")
         for seq in ret_seqs:
             if seq not in call_seqs:
@@ -87,12 +319,29 @@ def check_read_trace(records):
         for seq in call_seqs:
             if seq not in ret_seqs:
                 failures.append(f"{cycle}: APICALL seq={seq} has no RETURN")
-        for ret in rets:
-            seq = ret.get("seq")
-            if ret.get("read_valid") is not True:
-                failures.append(f"{cycle}: seq={seq} read_valid is not true")
-            if ret.get("ret_kind") != "correlated":
-                failures.append(f"{cycle}: seq={seq} ret_kind={ret.get('ret_kind')!r}")
+
+    # --- Per-cycle totals: RUN must describe exactly the emitted records. ---
+    for cycle, state in run_state.items():
+        rets = [r for r in rows["RETURN"] if isinstance(r, dict) and r.get("cycle") == cycle]
+        recorded = state["apicall_recorded"]
+        apicall_count = len(apicall_rows_by_cycle.get(cycle, []))
+        if _is_int(recorded) and recorded != apicall_count:
+            failures.append(f"{cycle}: apicall_recorded={recorded} != APICALL records={apicall_count}")
+        if state["calls"] is not None and state["calls"] != len(rets):
+            failures.append(f"{cycle}: read_calls={state['calls']} != RETURN records={len(rets)}")
+        ret_hits = [r.get("read_hit_instructions") for r in rets]
+        if state["hits"] is not None and all(_is_int(value) for value in ret_hits):
+            if state["hits"] != sum(ret_hits):
+                failures.append(f"{cycle}: read_hit_instructions={state['hits']} != "
+                                f"sum of RETURN hits={sum(ret_hits)}")
+        if state["with_reads"] is not None:
+            count = sum(1 for r in rets if _is_int(r.get("read_recorded")) and r["read_recorded"] > 0)
+            if state["with_reads"] != count:
+                failures.append(f"{cycle}: read_calls_with_reads={state['with_reads']} != {count}")
+        if state["without_reads"] is not None:
+            count = sum(1 for r in rets if _is_int(r.get("read_recorded")) and r["read_recorded"] == 0)
+            if state["without_reads"] != count:
+                failures.append(f"{cycle}: read_calls_without_reads={state['without_reads']} != {count}")
     return failures
 
 
@@ -148,20 +397,31 @@ def main():
         raise SystemExit(failure)
     args.output.write_text(json.dumps(records, indent=1, sort_keys=True) + "\n", encoding="ascii")
     failures = check_read_trace(records)
-    # Structural summary only: no paths, names, hashes or memory values.
-    for cycle in ("cold", "warm"):
-        calls = {c["seq"]: c for c in records["APICALL"] if c["cycle"] == cycle}
-        rets = [r for r in records["RETURN"] if r["cycle"] == cycle]
-        runs = [r for r in records["RUN"] if r["cycle"] == cycle]
+    # Structural summary only: no paths, names, hashes or memory values. Every
+    # field is read defensively: a malformed record must reach the FAIL list, not
+    # crash the summary before the verdict is printed.
+    for cycle in REQUIRED_CYCLES:
+        calls = {}
+        for call in records["APICALL"]:
+            seq = call.get("seq") if isinstance(call, dict) else None
+            if isinstance(call, dict) and call.get("cycle") == cycle and isinstance(seq, int):
+                calls[seq] = call
+        rets = [r for r in records["RETURN"] if isinstance(r, dict) and r.get("cycle") == cycle]
+        runs = [r for r in records["RUN"] if isinstance(r, dict) and r.get("cycle") == cycle]
         print(f"cycle={cycle} apicalls={len(calls)} returns={len(rets)} "
               f"read_trace_valid={runs[0].get('read_trace_valid') if runs else None}")
-        for r in rets:
-            call = calls.get(r["seq"])
-            caller = f"{call['caller_pc']:#06x}" if call else "none"
-            entry_mpr = call["mpr"] if call else None
-            print(f"  seq={r['seq']} caller_pc={caller} entry_mpr={entry_mpr} "
-                  f"ret_pc={r['ret_pc']:#06x} ret_kind={r['ret_kind']} "
-                  f"hit_instructions={len(r.get('reads', []))} read_valid={r.get('read_valid')}")
+        for ret in rets:
+            seq = ret.get("seq")
+            call = calls.get(seq) if isinstance(seq, int) else None
+            caller_pc = call.get("caller_pc") if call else None
+            caller = f"{caller_pc:#06x}" if isinstance(caller_pc, int) else "none"
+            ret_pc = ret.get("ret_pc")
+            ret_pc_text = f"{ret_pc:#06x}" if isinstance(ret_pc, int) else "none"
+            reads = ret.get("reads")
+            print(f"  seq={seq} caller_pc={caller} entry_mpr={call.get('mpr') if call else None} "
+                  f"ret_pc={ret_pc_text} ret_kind={ret.get('ret_kind')} "
+                  f"hit_instructions={len(reads) if isinstance(reads, list) else None} "
+                  f"read_valid={ret.get('read_valid')}")
     for item in failures:
         print(f"FAIL {item}")
     if failures:

@@ -118,6 +118,20 @@ RETURN is `read_valid` and `correlated`. Media identity is re-verified in a
 `finally` block, so a compile failure, timeout or abnormal probe exit still
 checks the media and never turns the original failure into success.
 
+The verdict is also fail-closed over the record shape itself, so no record is
+silently ignored: every RUN/APICALL/RETURN must carry a known cycle
+(`cold`/`warm`), every APICALL/RETURN must belong to a RUN, RUN cycles must be
+unique and both present, `seq` must be a present non-negative integer with
+one-to-one `(cycle, seq)` correspondence, the watch/drop counters must be
+present and exactly integer `0`, and the read totals and armed range set must
+agree with the records and the `read_region` configuration (`read_recorded` =
+`len(reads)`, `read_hit_instructions` = recorded + dropped, RUN sums equal the
+RETURN sums, `read_calls` = RETURN count, `read_armed` = the selected ranges).
+A malformed record is a failure, not an exception and not a pass. This verdict
+logic is exercised only by synthetic host-model records in
+`tests/host/test_4a_read_trace_validation.py`; it is not itself a genuine
+measurement.
+
 Commands (private media root shown as `<media-root>`; output paths local-only):
 
 ```
