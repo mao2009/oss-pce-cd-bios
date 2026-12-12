@@ -87,9 +87,14 @@ bank0-resolved address. A source scan cannot see `.include`, `.if`, or an
 import resolved from another object in the same bank; the map can, because it
 is generated from the assembled objects. The map's export address is also the
 independent counterpart to the bank0 label file, so a name is only trusted
-when both agree (R2). Shared-routine names are validated with `fullmatch`, so
-a trailing newline cannot inject a second line into the generated `.export`
-(R3).
+when both agree (R2). `parse_ld65_map_exports()` reads both entries on an
+ld65 export line (the linker prints two per line) and refuses a truncated or
+malformed second entry instead of ignoring it. The import definer is matched
+on ld65's module name: `PrintImportMap()` prints `GetObjFileName()`, and
+`GetModule()`/`FindName()` strip the directory, so the expected object is
+compared by file name, not argv path (#1209). Shared-routine names are
+validated with `fullmatch`, so a trailing newline cannot inject a second line
+into the generated `.export` (R3).
 
 Stack/IRQ/flags for a cross-bank call: `JSR`/`RTS` and `JMP` do not change
 MPR7, so no bank switch or MPR save/restore is needed; the return address

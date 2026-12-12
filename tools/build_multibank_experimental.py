@@ -59,6 +59,9 @@ _LD65_MAP_IMPORTS_HEADER = 'Imports list'
 # `.import`/`.importzp`, optionally preceded by a label (`lbl: .import x`).
 _IMPORT_DIRECTIVE_RE = re.compile(r'^(?:[A-Za-z_][A-Za-z0-9_]*:\s*)?\.import(?:zp)?\b',
                                  re.IGNORECASE)
+# ld65 PrintExportMap prints `%-25s %06lX %c%c%c%c`: optional R (referenced),
+# L/E (label/expression), one address-size code (Z/A/F/L), optional I (condes).
+_LD65_EXPORT_FLAGS_RE = re.compile(r'^R?[LE][ZAFL]I?$')
 _LD65_LABEL_RE = re.compile(r'^al ([0-9A-Fa-f]{6}) \.([A-Za-z_][A-Za-z_0-9]*)$', re.M)
 _OVERRIDE_KEY_RE = re.compile(r'^src/overrides/slot_[0-9A-Fa-f]{2}\.s$')
 _BANK_CFG_KEY_RE = re.compile(r'^src/bank(\d+)\.cfg$')
@@ -752,34 +755,53 @@ def _ld65_map_sections(text: str) -> dict[str, list[str]]:
     return sections
 
 
-def parse_ld65_map_exports(text: str) -> dict[str, int]:
+def parse_ld65_map_exports(text: str, expected=None) -> dict[str, int]:
     """Exported symbol -> linked address from an ld65 map `Exports list by name`.
 
+    ld65 prints two entries per line (40 columns each), so a line is either one
+    `name address flags` entry or two of them. Both entries are parsed; a
+    truncated/malformed second entry is refused instead of silently ignored.
+
     This is the linker's own view of where a name ended up, so it is the
-    independent counterpart to the bank0 label file (a name is only trusted
-    when both agree). A name repeated at a different address is refused.
+    independent counterpart to the bank0 label file: when `expected` (the
+    bank0-resolved addresses) is given, every parsed symbol must agree with it.
+    A name repeated at a different address is refused.
     """
     sections = _ld65_map_sections(text)
     if _LD65_MAP_EXPORTS_HEADER not in sections:
         raise ValueError('ld65 map has no `Exports list by name` section')
+    if expected is not None and not isinstance(expected, dict):
+        raise ValueError('expected ld65 map exports are not a mapping')
     exports: dict[str, int] = {}
     for line in sections[_LD65_MAP_EXPORTS_HEADER]:
         fields = line.split()
         if not fields or line.strip().strip('-') == '':
             continue
-        if len(fields) < 2:
+        if len(fields) == 3:
+            entries = [fields]
+        elif len(fields) == 6:
+            entries = [fields[:3], fields[3:]]
+        elif len(fields) in (4, 5):
+            raise ValueError(f'incomplete second export entry in ld65 map: {line!r}')
+        else:
             raise ValueError(f'malformed ld65 map export line: {line!r}')
-        name, address = fields[0], fields[1]
-        if not _SHARED_ROUTINE_NAME_RE.fullmatch(name):
-            raise ValueError(f'malformed ld65 map export name: {name!r}')
-        try:
+        for name, address, flags in entries:
+            if not _SHARED_ROUTINE_NAME_RE.fullmatch(name):
+                raise ValueError(f'malformed ld65 map export name: {name!r}')
+            if not re.fullmatch(r'[0-9A-Fa-f]{6}', address):
+                raise ValueError(f'malformed ld65 map export address: {line!r}')
+            if not _LD65_EXPORT_FLAGS_RE.fullmatch(flags):
+                raise ValueError(f'malformed ld65 map export flags: {line!r}')
             value = int(address, 16)
-        except ValueError:
-            raise ValueError(f'malformed ld65 map export address: {line!r}')
-        if name in exports and exports[name] != value:
-            raise ValueError(f'duplicate ld65 map export {name} '
-                             f'(${exports[name]:04X} and ${value:04X})')
-        exports.setdefault(name, value)
+            if name in exports and exports[name] != value:
+                raise ValueError(f'duplicate ld65 map export {name} '
+                                 f'(${exports[name]:04X} and ${value:04X})')
+            exports.setdefault(name, value)
+    if expected is not None:
+        for name, value in exports.items():
+            if name in expected and expected[name] != value:
+                raise ValueError(f'ld65 map export {name} ${value:04X} is not the '
+                                 f'bank0 address ${expected[name]:04X}')
     return exports
 
 
@@ -820,6 +842,18 @@ def parse_ld65_map_imports(text: str) -> dict[str, dict]:
     return imports
 
 
+def _ld65_module_name(name: str) -> str:
+    """The module name ld65 prints for an object: its file name, no directory.
+
+    `PrintImportMap()` writes `GetObjFileName()`, which is `GetModule()` of the
+    argv path, and `FindName()` strips everything up to the last `/` or `\\`.
+    The definer check therefore matches this ld65 module name, not argv.
+    """
+    if not isinstance(name, str):
+        raise ValueError(f'ld65 module name is not text: {name!r}')
+    return re.split(r'[\\/]', name)[-1]
+
+
 def check_bank_linked_imports(map_text: str, allowed_names, shared_resolved,
                               shared_module: str = 'bank0_shared.o') -> set[str]:
     """Refuse a linked bank whose externals are not the mapped bank0 routines.
@@ -834,14 +868,15 @@ def check_bank_linked_imports(map_text: str, allowed_names, shared_resolved,
     resolved = dict(shared_resolved)
     if allowed != set(resolved):
         raise ValueError('allowed shared names and resolved addresses disagree')
-    exports = parse_ld65_map_exports(map_text)
+    exports = parse_ld65_map_exports(map_text, resolved)
     imports = parse_ld65_map_imports(map_text)
+    shared_module_name = _ld65_module_name(shared_module)
     for name, info in imports.items():
         if name not in allowed:
             raise ValueError(
                 f'bank imports non-shared symbol {name!r} '
                 f'(defined by {info["defined_by"]}; not listed in shared_routines.bank0)')
-        if info['defined_by'] != shared_module:
+        if _ld65_module_name(info['defined_by']) != shared_module_name:
             raise ValueError(
                 f'bank imports shared name {name} from {info["defined_by"]}, '
                 f'not the bank0 shared-routine object {shared_module}')

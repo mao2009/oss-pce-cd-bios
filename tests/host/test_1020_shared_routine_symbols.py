@@ -207,6 +207,35 @@ class TestLd65MapParsing(unittest.TestCase):
         text = _map("div16u_finish             00E000 REA    ", "")
         self.assertEqual(bmb.parse_ld65_map_exports(text), {"div16u_finish": 0xE000})
 
+    def test_two_exports_on_one_line(self):
+        # ld65 PrintExportMap prints two entries per line (40 columns each).
+        text = _map("bar                       00E001 LA    "
+                    "baz                       00E002 LA    ", "")
+        self.assertEqual(bmb.parse_ld65_map_exports(text),
+                         {"bar": 0xE001, "baz": 0xE002})
+
+    def test_second_export_address_must_match_bank0_labels(self):
+        text = _map("bar                       00E001 LA    "
+                    "baz                       00E002 LA    ", "")
+        with self.assertRaisesRegex(ValueError, "baz.*not the bank0 address"):
+            bmb.parse_ld65_map_exports(text, {"baz": 0xE003})
+
+    def test_incomplete_second_export_entry_rejected(self):
+        for line in ("bar 00E001 LA    baz", "bar 00E001 LA    baz 00E002"):
+            with self.assertRaisesRegex(ValueError, "incomplete second export entry"):
+                bmb.parse_ld65_map_exports(_map(line, ""))
+
+    def test_malformed_second_export_address_rejected(self):
+        with self.assertRaisesRegex(ValueError, "malformed ld65 map export address"):
+            bmb.parse_ld65_map_exports(_map("bar 00E001 LA    baz 00E00G LA", ""))
+
+    def test_malformed_second_export_flags_rejected(self):
+        with self.assertRaisesRegex(ValueError, "malformed ld65 map export flags"):
+            bmb.parse_ld65_map_exports(_map("bar 00E001 LA    baz 00E002 QQ", ""))
+
+    def test_contradictory_second_export_rejected(self):
+        with self.assertRaisesRegex(ValueError, "duplicate ld65 map export"):
+            bmb.parse_ld65_map_exports(_map("bar 00E001 LA    bar 00E002 LA", ""))
     def test_imports_with_defining_module(self):
         text = _map("", "div16u_finish (shared.o):\n    body.o                    body.s:3")
         self.assertEqual(bmb.parse_ld65_map_imports(text),
@@ -250,7 +279,7 @@ class TestLinkedImports(unittest.TestCase):
     def test_shared_name_resolved_from_another_bank_object_rejected(self):
         # Same-bank object defines the allowed name: the map shows the real
         # definer, so the import cannot silently couple two bank bodies.
-        text = _map("div16u_finish             00C010 REA    ",
+        text = _map("div16u_finish             00E000 REA    ",
                     "div16u_finish (slot_3F_bank1.o):\n    slot_34_bank1.o  slot_34.s:3")
         with self.assertRaisesRegex(ValueError, "not the bank0 shared-routine object"):
             bmb.check_bank_linked_imports(text, set(self.RESOLVED), self.RESOLVED)
@@ -339,6 +368,87 @@ SEGMENTS { CODE: load = ROM1, type = ro, start = $C000; }
                                               set(resolved), resolved,
                                               shared_module="shared.o"),
                 {"div16u_finish"})
+
+    @requires_cc65
+    def test_multiple_shared_routines_resolve_and_link(self):
+        # Two shared routines force ld65's two-symbol-per-line export map; both
+        # addresses must be parsed and checked against the bank0 label file.
+        ca65, ld65 = executable("ca65"), executable("ld65")
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            (d / "bank0.cfg").write_text(self.BANK0_CFG)
+            (d / "bank.cfg").write_text(self.BANK_CFG)
+            (d / "bank0.s").write_text(
+                '.setcpu "huc6280"\n.segment "CODE"\n'
+                '.export div16u_finish, mul8u_finish\n'
+                'div16u_finish:\n    rts\nmul8u_finish:\n    rts\n')
+            subprocess.run([ca65, str(d / "bank0.s"), "-o", str(d / "bank0.o")], check=True)
+            subprocess.run([ld65, "-C", str(d / "bank0.cfg"), "-o", str(d / "bank0.bin"),
+                            "-Ln", str(d / "bank0.lbl"), str(d / "bank0.o")], check=True)
+            labels = bmb.parse_bank0_labels((d / "bank0.lbl").read_text())
+            resolved = bmb.resolve_shared_routines(
+                ["div16u_finish", "mul8u_finish"], labels, WINDOW)
+            self.assertEqual(len(set(resolved.values())), 2)
+            (d / "shared.s").write_text(bmb.render_shared_symbols_source(resolved))
+            subprocess.run([ca65, str(d / "shared.s"), "-o", str(d / "shared.o"),
+                            *[f"-D{n}=${a:04X}" for n, a in resolved.items()]], check=True)
+            (d / "body.s").write_text(
+                '.setcpu "huc6280"\n.segment "CODE"\n'
+                '.import div16u_finish, mul8u_finish\n'
+                '    jsr div16u_finish\n    jsr mul8u_finish\n    rts\n')
+            subprocess.run([ca65, str(d / "body.s"), "-o", str(d / "body.o")], check=True)
+            subprocess.run([ld65, "-C", str(d / "bank.cfg"), "-o", str(d / "bank.bin"),
+                            "-m", str(d / "bank.map"),
+                            str(d / "body.o"), str(d / "shared.o")], check=True)
+            map_text = (d / "bank.map").read_text()
+            exports = bmb.parse_ld65_map_exports(map_text, resolved)
+            for name, address in resolved.items():
+                self.assertEqual(exports[name], address)
+            self.assertEqual(
+                bmb.check_bank_linked_imports(map_text, set(resolved), resolved,
+                                              shared_module="shared.o"),
+                set(resolved))
+
+    @requires_cc65
+    def test_definer_module_is_ld65_object_basename(self):
+        # PrintImportMap() prints GetObjFileName(), i.e. GetModule(Name), and
+        # FindName() strips the directory: the map never contains the path.
+        # Match the definer on that ld65 module name (basename), not on argv.
+        ca65, ld65 = executable("ca65"), executable("ld65")
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            (d / "bank0.cfg").write_text(self.BANK0_CFG)
+            (d / "bank.cfg").write_text(self.BANK_CFG)
+            (d / "bank0.s").write_text(
+                '.setcpu "huc6280"\n.segment "CODE"\n.export div16u_finish\n'
+                'div16u_finish:\n    rts\n')
+            subprocess.run([ca65, str(d / "bank0.s"), "-o", str(d / "bank0.o")], check=True)
+            subprocess.run([ld65, "-C", str(d / "bank0.cfg"), "-o", str(d / "bank0.bin"),
+                            "-Ln", str(d / "bank0.lbl"), str(d / "bank0.o")], check=True)
+            labels = bmb.parse_bank0_labels((d / "bank0.lbl").read_text())
+            resolved = bmb.resolve_shared_routines(["div16u_finish"], labels, WINDOW)
+            (d / "shared.s").write_text(bmb.render_shared_symbols_source(resolved))
+            subprocess.run([ca65, str(d / "shared.s"), "-o", str(d / "shared.o"),
+                            *[f"-D{n}=${a:04X}" for n, a in resolved.items()]], check=True)
+            (d / "body.s").write_text(
+                '.setcpu "huc6280"\n.segment "CODE"\n.import div16u_finish\n'
+                '    jsr div16u_finish\n    rts\n')
+            subprocess.run([ca65, str(d / "body.s"), "-o", str(d / "body.o")], check=True)
+            # Link the shared object by absolute path: ld65 still reports its basename.
+            subprocess.run([ld65, "-C", str(d / "bank.cfg"), "-o", str(d / "bank.bin"),
+                            "-m", str(d / "bank.map"),
+                            str(d / "body.o"), str(d / "shared.o")], check=True)
+            map_text = (d / "bank.map").read_text()
+            self.assertEqual(
+                bmb.parse_ld65_map_imports(map_text)["div16u_finish"]["defined_by"],
+                "shared.o")
+            self.assertEqual(
+                bmb.check_bank_linked_imports(map_text, set(resolved), resolved,
+                                              shared_module=str(d / "shared.o")),
+                {"div16u_finish"})
+            with self.assertRaisesRegex(ValueError, "not the bank0 shared-routine object"):
+                bmb.check_bank_linked_imports(map_text, set(resolved), resolved,
+                                              shared_module="other.o")
 
     @requires_cc65
     def test_include_bypass_rejected_by_linked_map(self):
