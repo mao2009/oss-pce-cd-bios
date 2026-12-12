@@ -1294,6 +1294,12 @@ _DISPATCHER_ALLOWED = frozenset({
     'jsr', 'plx', 'txa', 'inx', 'txs', 'dex', 'plp', 'rts',
 })
 _DISPATCHER_ALLOWED_34 = _DISPATCHER_ALLOWED | {'bcc', 'bra', 'ora', 'and', 'sta'}
+# $42 FAR_RESULT_P merges the body result flags into the saved caller P
+# branchlessly on the stack page (no control flow), so it needs the same
+# stack-page read/modify/write mnemonics but no branches.
+_DISPATCHER_ALLOWED_42 = _DISPATCHER_ALLOWED | {'eor', 'and', 'sta'}
+_DISPATCHER_ALLOWED_BY_SLOT = {0x34: _DISPATCHER_ALLOWED_34,
+                               0x42: _DISPATCHER_ALLOWED_42}
 # Stack-page operands the dispatcher may read; a nonzero $21xx base is
 # still constrained to the stack page ($22xx would leave it).
 _DISPATCHER_LDA_STACK_RE = re.compile(r'^\$21[0-9a-f]{2},x$')
@@ -1302,7 +1308,7 @@ _DISPATCHER_LDA_STACK_RE = re.compile(r'^\$21[0-9a-f]{2},x$')
 def _verify_dispatcher_allowlist(slot: int, insns, switch_addr: int,
                                  restore_addr: int) -> None:
     """#1081: positive mnemonic/operand allowlist for dispatcher instructions."""
-    allowed = _DISPATCHER_ALLOWED_34 if slot == 0x34 else _DISPATCHER_ALLOWED
+    allowed = _DISPATCHER_ALLOWED_BY_SLOT.get(slot, _DISPATCHER_ALLOWED)
     for index, (address, _size, _raw, mnemonic, operand) in enumerate(insns):
         op = operand.strip().lower()
         if mnemonic not in allowed:
@@ -1354,6 +1360,141 @@ def _verify_dispatcher_restore_epilogue(slot: int, insns,
                          'restore TAM #$40 must be immediately preceded by '
                          f'LDA $2100,x (MPR6 restore load), got '
                          f'{prev[3].upper()} {prev[4]}')
+
+
+def _slot42_frame_slots(insns, restore_addr):
+    """Derive the $42 stack-frame slots by simulating the dispatcher pushes.
+
+    The dispatcher is straight-line ferry code, so the frame is fully
+    determined by its push/pull order: the PHP at entry saves the caller P,
+    the PHA after TMA saves MPR6, and the PHP after the body JSR saves the
+    body P. Addresses are tracked relative to the dispatcher entry S, with X
+    followed through TSX/INX/DEX/TXS, so the expected caller-P slot follows
+    from the frame instead of a hard-coded instruction list: an off-by-one
+    INX in the merge changes the derived slot and is refused.
+
+    The body JSR is net zero for this frame: the body RTS returns to the
+    dispatcher and pops the same two return-address bytes.
+
+    Returns (slots, merge_ops): `slots` maps 'caller_p'/'body_p'/'mpr6' to
+    entry-relative addresses; `merge_ops` is the ordered
+    [(mnemonic, operand, x)] after the MPR6 restore up to and including the
+    merged-P store, with X as it stands at each instruction.
+    """
+    s = 0
+    x = None
+    x_at_restore = None
+    pushed = 0
+    slots = {}
+    merge_ops = []
+    in_merge = False
+    for index, (address, _size, _raw, mnemonic, operand) in enumerate(insns):
+        op = operand.strip().lower()
+        prev = insns[index - 1][3] if index else ''
+        if mnemonic in ('php', 'pha', 'phx'):
+            if pushed == 0:
+                if mnemonic != 'php':
+                    raise ValueError('slot $42 dispatcher: FAR_RESULT_P frame '
+                                     'must start with PHP (caller P save)')
+                slots['caller_p'] = s
+            elif mnemonic == 'pha' and prev == 'tma':
+                slots['mpr6'] = s
+            elif mnemonic == 'php' and prev == 'jsr':
+                slots['body_p'] = s
+            pushed += 1
+            s -= 1
+        elif mnemonic in ('pla', 'plx', 'plp'):
+            s += 1
+        elif mnemonic == 'rts':
+            s += 2
+        elif mnemonic == 'tsx':
+            x = s
+        elif mnemonic == 'txs':
+            s = x
+        elif mnemonic == 'inx':
+            x += 1
+        elif mnemonic == 'dex':
+            x -= 1
+        if address == restore_addr:
+            x_at_restore = x
+            in_merge = True
+            continue
+        if in_merge:
+            merge_ops.append((mnemonic, op, x))
+            if mnemonic == 'sta':
+                in_merge = False
+    missing = sorted({'caller_p', 'body_p', 'mpr6'} - set(slots))
+    if missing:
+        raise ValueError('slot $42 dispatcher: FAR_RESULT_P frame is missing '
+                         f'{missing} (needs PHP at entry, PHA after TMA and '
+                         'PHP after the body JSR)')
+    if x_at_restore is None or x_at_restore != slots['mpr6']:
+        raise ValueError('slot $42 dispatcher: FAR_RESULT_P must reach the MPR6 '
+                         'slot with TSX/INX before the restore '
+                         f'(X={x_at_restore}, MPR6 slot={slots["mpr6"]})')
+    return slots, merge_ops
+
+
+def _verify_slot42_result_p(insns, jsr_body_addr, restore_addr) -> None:
+    """Pin the $42 FAR_RESULT_P (P-preserving) dispatcher shape.
+
+    The body P is saved immediately after the body JSR, and after the MPR6
+    restore the saved caller P is updated branchlessly:
+        dex; lda $2100,x; inx...; eor $2100,x; and #$FB;
+        eor $2100,x; sta $2100,x
+    The expected slots are DERIVED from the simulated push/pull frame
+    (_slot42_frame_slots), not listed literally: with X on the MPR6 slot,
+    body P is one below and caller P three above, so the INX count between
+    the body-P load and the caller-P merge is checked through the slot it
+    must reach. merged = callerP ^ ((callerP ^ bodyP) & ~$04): bit 2 keeps
+    the caller I (the body always returns I=1 from the SEI window) and every
+    other bit (C/V/N/Z included) comes from the body. The final PLP delivers
+    it.
+    """
+    jsr_index = next((i for i, insn in enumerate(insns)
+                      if insn[0] == jsr_body_addr), None)
+    if jsr_index is None:
+        raise ValueError('slot $42 dispatcher: FAR_RESULT_P requires the single body JSR')
+    if jsr_index + 1 >= len(insns):
+        raise ValueError('slot $42 dispatcher: body JSR is terminal')
+    saved_p = insns[jsr_index + 1]
+    if saved_p[3] != 'php':
+        raise ValueError(f'slot $42 dispatcher ${saved_p[0]:04X}: body JSR must be '
+                         f'immediately followed by PHP (body P save), got {saved_p[3].upper()}')
+    slots, merge_ops = _slot42_frame_slots(insns, restore_addr)
+    shape = [mnemonic for mnemonic, _op, _x in merge_ops]
+    if [m for m in shape if m != 'inx'] != ['dex', 'lda', 'eor', 'and', 'eor', 'sta']:
+        raise ValueError('slot $42 dispatcher: FAR_RESULT_P merge must be '
+                         f'DEX; LDA; INX...; EOR; AND; EOR; STA, got {shape}')
+    for mnemonic, op, _x in merge_ops:
+        if mnemonic in ('lda', 'eor', 'sta') and op != '$2100,x':
+            raise ValueError(f'slot $42 dispatcher: FAR_RESULT_P merge '
+                             f'{mnemonic.upper()} {op} must target the stack '
+                             'page ($2100,x)')
+    masks = [op for mnemonic, op, _x in merge_ops if mnemonic == 'and']
+    if masks != ['#$fb']:
+        raise ValueError('slot $42 dispatcher: FAR_RESULT_P merge must AND #$FB '
+                         f'(keep caller I only), got {masks}')
+    reads = [(mnemonic, x) for mnemonic, _op, x in merge_ops
+             if mnemonic in ('lda', 'eor', 'sta')]
+    expected = [('lda', slots['body_p']), ('eor', slots['caller_p']),
+                ('eor', slots['caller_p']), ('sta', slots['caller_p'])]
+    if reads != expected:
+        raise ValueError('slot $42 dispatcher: FAR_RESULT_P merge must load the '
+                         'derived body-P slot and merge/store the derived '
+                         'caller-P slot: '
+                         f'caller P is SP{slots["caller_p"] - slots["mpr6"]:+d} '
+                         f'and body P SP{slots["body_p"] - slots["mpr6"]:+d} '
+                         f'from the MPR6 slot, got {reads}, expected {expected}')
+    # Exactly one PLP, after the merge, and it is the return-path flag restore.
+    plps = [insn for insn in insns if insn[3] == 'plp']
+    restore_index = next(i for i, insn in enumerate(insns) if insn[0] == restore_addr)
+    merge_end = insns[restore_index + len(merge_ops)][0]
+    if len(plps) != 1 or plps[0][0] <= merge_end:
+        raise ValueError('slot $42 dispatcher: FAR_RESULT_P requires exactly one '
+                         'PLP after the merged-P store')
+    if insns[-1][3] != 'rts':
+        raise ValueError('slot $42 dispatcher: FAR_RESULT_P return path must end in RTS')
 
 
 def _parse_tam_reg(operand: str) -> int:
@@ -1468,14 +1609,14 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
             prev = (mnemonic, operand)
             continue
         if mnemonic == 'sta':
-            if slot != 0x34:
+            if slot not in (0x34, 0x42):
                 raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
                                  'STA not allowed in straight-line dispatcher')
             sta_count += 1
             if sta_count > 1:
-                raise ValueError(f'slot $34 dispatcher ${address:04X}: only one carry-merge STA allowed')
+                raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X}: only one saved-P STA allowed')
             if operand.strip().lower() != '$2100,x':
-                raise ValueError(f'slot $34 dispatcher ${address:04X}: STA must be exact saved-P operand $2100,x, got {operand}')
+                raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X}: STA must be exact saved-P operand $2100,x, got {operand}')
         if mnemonic in ('stx', 'sty', 'stz', 'tsb', 'trb'):
             raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
                              f'{mnemonic.upper()} not allowed in dispatcher')
@@ -1557,6 +1698,8 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
     _verify_dispatcher_allowlist(slot, insns, switch_addr, restore_addr)
     if tam_mpr_addrs:
         _verify_dispatcher_restore_epilogue(slot, insns, restore_addr)
+    if slot == 0x42:
+        _verify_slot42_result_p(insns, jsr_body_addr, restore_addr)
     # Terminal span must be RTS; a terminal JSR/body call or any other
     # non-RTS span would fall off after the body returns (F1-RESIDUAL).
     last_addr, last_size = last_span

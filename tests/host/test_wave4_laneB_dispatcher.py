@@ -57,6 +57,7 @@ POC_BODY_LEN = 42
 STACK_BOUNDS = {
     0x34: {"dispatcher_entry_min": 0x0A, "body_entry_min": 0x04},
     0x3F: {"dispatcher_entry_min": 0x0B, "body_entry_min": 0x05},
+    0x42: {"dispatcher_entry_min": 0x0D, "body_entry_min": 0x07},
     0x45: {"dispatcher_entry_min": 0x08, "body_entry_min": 0x02},
 }
 
@@ -339,10 +340,15 @@ class TestLaneBDispatcherSafety(unittest.TestCase):
                         "txs", "dex", "plp", "rts"}
         # R2-01: slot 34 result-carry merge needs in-place P0 bit0 update on stack page.
         allowed_carry = allowed_base | {"bcc", "bra", "ora", "and", "sta"}
+        # FAR_RESULT_P ($42) merges the body result flags into saved caller P
+        # branchlessly: stack-page eor/and/sta, no control flow.
+        allowed_result_p = allowed_base | {"eor", "and", "sta"}
+        allowed_by_slot = {0x34: allowed_carry, 0x42: allowed_result_p}
         forbidden_base = {"sta", "stx", "sty", "cli", "brk", "rti",
                           "tia", "tdd", "tii", "tin", "tai"}
         forbidden_carry = {"stx", "sty", "cli", "brk", "rti",
                            "tia", "tdd", "tii", "tin", "tai"}
+        forbidden_by_slot = {0x34: forbidden_carry, 0x42: forbidden_carry}
         with tempfile.TemporaryDirectory() as td:
             out = Path(td) / "mb"
             _build_multibank(out)
@@ -350,8 +356,8 @@ class TestLaneBDispatcherSafety(unittest.TestCase):
             bank0 = (out / "bank0.bin").read_bytes()
             for slot in sorted(STACK_BOUNDS.keys()):
                 with self.subTest(slot=hex(slot)):
-                    allowed = allowed_carry if slot == 0x34 else allowed_base
-                    forbidden = forbidden_carry if slot == 0x34 else forbidden_base
+                    allowed = allowed_by_slot.get(slot, allowed_base)
+                    forbidden = forbidden_by_slot.get(slot, forbidden_base)
                     counts = {}
                     for address, size in _dispatcher_spans_for(dbg, slot):
                         raw = bytes(bank0[address - 0xE000:address - 0xE000 + size])
@@ -501,6 +507,133 @@ class TestLaneBDispatcherAllowlist(unittest.TestCase):
         del insns[index]
         with self.assertRaisesRegex(ValueError, "restore TAM #\\$40 must be immediately preceded"):
             self._check(0x3F, insns)
+
+
+class TestLaneBResultP(unittest.TestCase):
+    """$42 FAR_RESULT_P: deliver body C/V/N/Z, keep caller I.
+
+    The body P at RTS is (caller T/D) | I=1 | result C/V/N/Z: the body's own
+    PLP restores the P it saved at body entry, which was taken under the
+    dispatcher SEI window. The merge therefore has to keep bit 2 from the
+    caller P and take every other bit from the body P.
+    """
+
+    MERGE = [("dex", ""), ("lda", "$2100,x"), ("inx", ""), ("inx", ""),
+             ("inx", ""), ("inx", ""), ("eor", "$2100,x"), ("and", "#$fb"),
+             ("eor", "$2100,x"), ("sta", "$2100,x")]
+
+    def _merge(self, caller_p, body_p):
+        """Instruction-level model of the linked merge sequence."""
+        a = body_p          # lda $2100,x (body P)
+        a ^= caller_p       # eor $2100,x
+        a &= 0xFB           # and #$FB
+        a ^= caller_p       # eor $2100,x
+        return a & 0xFF     # sta $2100,x
+
+    def test_merge_exhaustive_bit_contract(self):
+        for caller in range(256):
+            for body in range(256):
+                merged = self._merge(caller, body)
+                self.assertEqual(merged & 0x04, caller & 0x04,
+                                 "I must come from the caller")
+                self.assertEqual(merged & 0xFB, body & 0xFB,
+                                 "every other flag must come from the body")
+
+    def test_merge_delivers_div16s_flags(self):
+        # body P = caller T/D + I=1 + result C/V/N/Z (bits 0,6,7,1).
+        for caller in range(256):
+            for flags in range(16):
+                c = flags & 1
+                z = (flags >> 1) & 1
+                n = (flags >> 2) & 1
+                v = (flags >> 3) & 1
+                body = ((caller & 0x28) | 0x04 | c | (z << 1)
+                        | (v << 6) | (n << 7))
+                merged = self._merge(caller, body)
+                self.assertEqual(merged & 0x04, caller & 0x04)
+                self.assertEqual(merged & 0xC3,
+                                 c | (z << 1) | (v << 6) | (n << 7))
+                self.assertEqual(merged & 0x28, caller & 0x28)
+
+    def _insn(self, address, mnemonic, operand=""):
+        return (address, 1, b"", mnemonic, operand)
+
+    def _sequence(self):
+        # Minimal frame around the JSR/restore that the $42 checker derives
+        # its slots from: entry saves (caller P, A, X, MPR6), the body call
+        # with its body-P save, the MPR6 restore, the merge and the return.
+        seq = [("php", ""), ("sei", ""), ("pha", ""), ("phx", ""),
+               ("tma", "#$40"), ("pha", ""), ("tsx", ""),
+               ("lda", "$2103,x"), ("pha", ""), ("lda", "$2102,x"),
+               ("tax", ""), ("pla", ""), ("jsr", "$C000"),
+               ("php", ""), ("pha", ""), ("phx", ""), ("tsx", ""),
+               ("inx", ""), ("inx", ""), ("inx", ""), ("inx", ""),
+               ("lda", "$2100,x"), ("tam", "#$40")]
+        seq += self.MERGE
+        seq += [("plx", ""), ("pla", ""), ("plp", ""), ("rts", "")]
+        return [self._insn(0xE700 + i, m, o) for i, (m, o) in enumerate(seq)]
+
+    def _check(self, insns):
+        from build_multibank_experimental import _verify_slot42_result_p
+        tams = [insn[0] for insn in insns if insn[3] == "tam"]
+        jsr = next(insn[0] for insn in insns if insn[3] == "jsr")
+        _verify_slot42_result_p(insns, jsr, max(tams))
+
+    def test_approved_shape_passes(self):
+        self._check(self._sequence())
+
+    def test_reject_missing_body_p_save(self):
+        insns = self._sequence()
+        jsr = next(i for i, insn in enumerate(insns) if insn[3] == "jsr")
+        del insns[jsr + 1]
+        with self.assertRaisesRegex(ValueError, "immediately followed by PHP"):
+            self._check(insns)
+
+    def test_frame_derivation_matches_documented_frame(self):
+        # The merge slots come from the simulated frame, not a literal list:
+        # caller P is three above the MPR6 slot, body P one below it.
+        from build_multibank_experimental import _slot42_frame_slots
+        insns = self._sequence()
+        tams = [insn[0] for insn in insns if insn[3] == "tam"]
+        slots, _merge = _slot42_frame_slots(insns, max(tams))
+        self.assertEqual(slots["caller_p"] - slots["mpr6"], 3)
+        self.assertEqual(slots["body_p"] - slots["mpr6"], -1)
+
+    def test_reject_off_by_one_inx_in_merge(self):
+        # F1 regression: one INX short lands on the Ain slot, so the merged
+        # P is written over Ain and the caller P is never updated (MA_DIV16S
+        # then returns the caller's own flags, e.g. no C on divide-by-zero).
+        insns = self._sequence()
+        index = next(i for i, insn in enumerate(insns)
+                     if (insn[3], insn[4]) == ("eor", "$2100,x"))
+        self.assertEqual(insns[index - 1][3], "inx")
+        del insns[index - 1]
+        with self.assertRaisesRegex(ValueError, "caller-P slot"):
+            self._check(insns)
+
+    def test_reject_extra_inx_in_merge(self):
+        insns = self._sequence()
+        index = next(i for i, insn in enumerate(insns)
+                     if (insn[3], insn[4]) == ("eor", "$2100,x"))
+        insns.insert(index, self._insn(insns[index - 1][0], "inx"))
+        with self.assertRaisesRegex(ValueError, "caller-P slot"):
+            self._check(insns)
+
+    def test_reject_wrong_mask(self):
+        insns = self._sequence()
+        index = next(i for i, insn in enumerate(insns)
+                     if (insn[3], insn[4]) == ("and", "#$fb"))
+        insns[index] = self._insn(insns[index][0], "and", "#$04")
+        with self.assertRaisesRegex(ValueError, "FAR_RESULT_P merge must AND"):
+            self._check(insns)
+
+    def test_reject_merge_store_to_other_slot(self):
+        insns = self._sequence()
+        index = next(i for i, insn in enumerate(insns)
+                     if (insn[3], insn[4]) == ("sta", "$2100,x"))
+        insns[index] = self._insn(insns[index][0], "sta", "$2103,x")
+        with self.assertRaisesRegex(ValueError, "must target the stack page"):
+            self._check(insns)
 
 
 if __name__ == "__main__":
