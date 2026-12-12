@@ -333,7 +333,8 @@ class TestLaneBDispatcherSafety(unittest.TestCase):
         # instructions: no WRAM stores (sta/stx/sty), no MPR7 switch, no
         # block-transfer, no interrupt control besides the SEI/PLP window.
         from build_rom import parse_dbg, decode  # noqa: E402
-        from build_multibank_experimental import _dispatcher_spans_for  # noqa: E402
+        from build_multibank_experimental import (  # noqa: E402
+            _dispatcher_spans_for, _verify_dispatcher_allowlist)
         allowed_base = {"php", "sei", "pha", "phx", "tma", "lda", "tam",
                         "tsx", "tax", "pla", "jsr", "plx", "txa", "inx",
                         "txs", "dex", "plp", "rts"}
@@ -353,6 +354,7 @@ class TestLaneBDispatcherSafety(unittest.TestCase):
                     allowed = allowed_carry if slot == 0x34 else allowed_base
                     forbidden = forbidden_carry if slot == 0x34 else forbidden_base
                     counts = {}
+                    insns = []
                     for address, size in _dispatcher_spans_for(dbg, slot):
                         raw = bytes(bank0[address - 0xE000:address - 0xE000 + size])
                         length, mnemonic, operand = decode(raw, address)
@@ -365,11 +367,39 @@ class TestLaneBDispatcherSafety(unittest.TestCase):
                             self.assertEqual(operand.lower(), "$2100,x",
                                              f"${address:04X} sta must be exact saved-P operand: {operand}")
                         counts[mnemonic] = counts.get(mnemonic, 0) + 1
+                        insns.append((address, size, raw, mnemonic, operand))
                     self.assertEqual(counts.get("jsr"), 1)
                     self.assertEqual(counts.get("tma"), 1)
                     self.assertEqual(counts.get("tam"), 2)
                     self.assertEqual(counts.get("sei"), 1)
                     self.assertEqual(counts.get("plp"), 1)
+                    # #1173: the real dispatcher must pass the production
+                    # stack-page operand bound ($2102/$2103,X after the switch).
+                    tams = [insn[0] for insn in insns if insn[3] == "tam"]
+                    _verify_dispatcher_allowlist(slot, insns, min(tams), max(tams))
+                    # #1173 dependency: the no-wrap premise is tightest at
+                    # the deepest TSX and at the deepest nonzero-base read
+                    # ($2102,X at depth 5), not at the first TSX. JSR is
+                    # net-zero: the body `rts` pops the return address
+                    # before the dispatcher continuation.
+                    depth = 0
+                    max_tsx_depth = 0
+                    max_nonzero_depth = 0
+                    for insn in insns:
+                        if insn[3] in PUSHES:
+                            depth += 1
+                        elif insn[3] in POPS:
+                            depth -= 1
+                        if insn[3] == "tsx":
+                            max_tsx_depth = max(max_tsx_depth, depth)
+                        if (insn[3] == "lda"
+                                and insn[4].strip().lower() != "$2100,x"):
+                            max_nonzero_depth = max(max_nonzero_depth, depth)
+                    self.assertGreaterEqual(
+                        STACK_BOUNDS[slot]["dispatcher_entry_min"],
+                        max(max_tsx_depth, max_nonzero_depth),
+                        "stack bound below the deepest TSX/nonzero-base read: "
+                        "the stack-page proof assumes S does not wrap")
 
     def test_no_fixed_ram_writes_in_source(self):
         # Static backstop for the allowlist: no absolute-indexed stores and
@@ -488,11 +518,142 @@ class TestLaneBDispatcherAllowlist(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not an approved stack-page operand"):
             self._check(0x3F, insns)
 
-    def test_reject_restore_load_wrong_slot(self):
-        # #1083: the MPR6 restore TAM must follow the MPR6 load, not another slot.
-        insns = self._mutate(0x3F, ("lda", "$2100,x"), ("lda", "$2103,x"))
-        with self.assertRaisesRegex(ValueError, "restore TAM #\\$40 must be immediately preceded"):
+    def test_reject_lda_beyond_proven_stack_bound_after_switch(self):
+        # #1173: the first post-switch reads happen right after TSX (X = S)
+        # with four bytes pushed, so X <= $FB; $21FF + $FB = $22FA leaves the
+        # stack page. Only $2100 is provably in-page for arbitrary X.
+        insns = self._approved(0x3F)
+        index = next(i for i, insn in enumerate(insns)
+                     if (insn[3], insn[4]) == ("tsx", ""))
+        insns.insert(index + 1, self._insn(0xE111, "lda", "$21ff,x"))
+        with self.assertRaisesRegex(ValueError, "can leave the stack page"):
             self._check(0x3F, insns)
+
+    def test_reject_lda_nonzero_base_after_x_rewrite(self):
+        # #1173: after TAX, X is no longer S, so a nonzero base has no proven
+        # in-page bound even though X is an 8-bit value.
+        insns = self._approved(0x3F)
+        index = next(i for i, insn in enumerate(insns)
+                     if (insn[3], insn[4]) == ("tax", ""))
+        insns.insert(index + 1, self._insn(0xE112, "lda", "$2103,x"))
+        with self.assertRaisesRegex(ValueError, "can leave the stack page"):
+            self._check(0x3F, insns)
+
+    def test_reject_lda_after_push_after_tsx(self):
+        # #1173 F1: a push lowers S but leaves X unchanged, so X = S + 1.
+        # Ignoring that offset underestimates X by one and accepts $2105,X.
+        insns = self._approved(0x3F)
+        index = next(i for i, insn in enumerate(insns)
+                     if (insn[3], insn[4]) == ("tsx", ""))
+        insns[index + 1:index + 1] = [
+            self._insn(0xE111, "pha"),
+            self._insn(0xE112, "lda", "$2105,x")]
+        with self.assertRaisesRegex(ValueError, "can leave the stack page"):
+            self._check(0x3F, insns)
+
+    def test_pop_after_tsx_tracks_offset(self):
+        # #1173: a pop raises S but leaves X unchanged, so X = S - 1 and the
+        # bound stays $FB instead of growing with the shallower S.
+        insns = self._approved(0x3F)
+        index = next(i for i, insn in enumerate(insns)
+                     if (insn[3], insn[4]) == ("tsx", ""))
+        insns[index + 1:index + 1] = [
+            self._insn(0xE111, "pla"),
+            self._insn(0xE112, "lda", "$2104,x")]
+        self._check(0x3F, insns)
+
+    def test_reject_lda_after_dex_wrap(self):
+        # #1173 F1: six DEX after TSX make the offset negative; 8-bit X then
+        # wraps to a high value, so the clamped bound must not accept $2102,X.
+        insns = self._approved(0x3F)
+        index = next(i for i, insn in enumerate(insns)
+                     if (insn[3], insn[4]) == ("tsx", ""))
+        insns[index + 1:index + 1] = [
+            self._insn(0xE111 + i, "dex") for i in range(6)]
+        insns.insert(index + 7, self._insn(0xE118, "lda", "$2102,x"))
+        with self.assertRaisesRegex(ValueError, "can leave the stack page"):
+            self._check(0x3F, insns)
+
+    def test_reject_lda_after_txs_from_unknown_x(self):
+        # #1173 F2: TXS from unknown X makes S unknown; a later TSX must not
+        # reassert X = S from the stale depth/s_off.
+        insns = self._approved(0x3F)
+        index = next(i for i, insn in enumerate(insns)
+                     if (insn[3], insn[4]) == ("tsx", ""))
+        insns[index + 1:index + 1] = [
+            self._insn(0xE111, "txa"),
+            self._insn(0xE112, "txs"),
+            self._insn(0xE113, "pha"),
+            self._insn(0xE114, "tsx"),
+            self._insn(0xE115, "lda", "$2101,x")]
+        with self.assertRaisesRegex(ValueError, "can leave the stack page"):
+            self._check(0x3F, insns)
+
+    def test_reject_lda_after_jsr_clobbers_x(self):
+        # #1173: the body may clobber X across JSR, so the pre-JSR X = S
+        # provenance must not survive.
+        insns = self._approved(0x3F)
+        index = next(i for i, insn in enumerate(insns)
+                     if (insn[3], insn[4]) == ("tsx", ""))
+        insns[index + 1:index + 1] = [
+            self._insn(0xE111, "jsr", "$C000"),
+            self._insn(0xE114, "lda", "$2103,x")]
+        with self.assertRaisesRegex(ValueError, "can leave the stack page"):
+            self._check(0x3F, insns)
+
+    def test_reject_nonzero_base_after_jsr_return_tsx(self):
+        # Q1: the body `rts` pops the JSR return address before the dispatcher
+        # resumes, so the depth at the following TSX must not still include the
+        # JSR frame. Counting it makes X = S + k two too small and accepts
+        # `$2103,X`: at entry S = $FF the true X is $FD, so the read is $2200,
+        # outside the $2100-$21FF stack page.
+        insns = self._approved(0x3F)
+        tsx = [i for i, insn in enumerate(insns)
+               if (insn[3], insn[4]) == ("tsx", "")][1]  # after the body JSR
+        insns[tsx + 1:tsx + 1] = [self._insn(0xE114 + i, "inx") for i in range(4)]
+        insns.insert(tsx + 5, self._insn(0xE118, "lda", "$2103,x"))
+        with self.assertRaisesRegex(ValueError, "can leave the stack page"):
+            self._check(0x3F, insns)
+
+    def test_reject_backward_branch_loop(self):
+        # Q2: a backward branch re-enters code that was already checked with
+        # the first-pass state. The reset after the branch only protects the
+        # fall-through, so a second iteration reaches the earlier read with a
+        # state the verifier never checked: nine extra pushes leave X = S at
+        # the TSX wrapped, and `$2103,X` leaves the stack page (entry S = $0A
+        # gives $2201 on iteration two).
+        from build_multibank_experimental import _verify_dispatcher_allowlist
+        shape = [("php", ""), ("pha", ""), ("phx", ""), ("tsx", ""),
+                 ("lda", "$2103,x")] + [("pha", "")] * 9 + [
+                 ("bra", "$E103"), ("rts", "")]
+        insns = [self._insn(0xE100 + i, m, o) for i, (m, o) in enumerate(shape)]
+        with self.assertRaisesRegex(ValueError, "no loop proof"):
+            _verify_dispatcher_allowlist(0x34, insns, 0, 0)
+
+    def test_reject_lda_after_branch_merge(self):
+        # #1173: the taken path may skip a push, so the merged S/X state is
+        # unknown and a nonzero-base read is refused.
+        insns = self._approved(0x34)
+        index = next(i for i, insn in enumerate(insns)
+                     if (insn[3], insn[4]) == ("tsx", ""))
+        insns[index + 1:index + 1] = [
+            self._insn(0xE111, "bcc", "$E113"),
+            self._insn(0xE112, "pha"),
+            self._insn(0xE113, "lda", "$2105,x")]
+        with self.assertRaisesRegex(ValueError, "can leave the stack page"):
+            self._check(0x34, insns)
+
+    def test_reject_restore_load_wrong_slot(self):
+        # #1083: the MPR6 restore TAM must follow the MPR6 load, not another
+        # slot. The allowlist now rejects a nonzero base earlier, so exercise
+        # the epilogue verifier directly with a wrong-slot predecessor.
+        from build_multibank_experimental import _verify_dispatcher_restore_epilogue
+        insns = self._approved(0x3F)
+        restore = max(insn[0] for insn in insns if insn[3] == "tam")
+        index = next(i for i, insn in enumerate(insns) if insn[0] == restore)
+        insns[index - 1] = self._insn(insns[index - 1][0], "lda", "$2103,x")
+        with self.assertRaisesRegex(ValueError, "restore TAM #\\$40 must be immediately preceded"):
+            _verify_dispatcher_restore_epilogue(0x3F, insns, restore)
 
     def test_reject_restore_load_missing(self):
         insns = self._approved(0x3F)
