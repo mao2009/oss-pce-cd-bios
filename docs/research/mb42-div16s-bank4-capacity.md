@@ -2,9 +2,12 @@
 
 **Status: measured on `feat/mb42-ma-div16s` (DEV only). ABI `UNVERIFIED`,
 `release_eligible: false`, `DEV_CALLABLE 0`, reference `JSR 0/81`.**
-The normal DEV ROM is byte-identical to `origin/main` (`537d575a…`), so
-this does not change any pinned DEV image, the `$43` `div16u_finish` copy,
-or the `$E800` overlay floor.
+The normal DEV ROM is byte-identical to `origin/main`
+(`537d575a…`, artifact `dev-only-not-compatible-syscard3.pce` from
+`python3 tools/build_rom.py --mode debug`; test_696's `4ed3ab0e…` pins a
+different artifact, the default IPL-loader 256 KiB image), so this does
+not change any pinned DEV image, the `$43` `div16u_finish` copy, or the
+`$E800` overlay floor.
 
 ## Measurement (pinned cc65 `71746c82`, Geargrafx `b49ae82a` where real-core)
 

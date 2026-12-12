@@ -359,9 +359,9 @@ class TestLaneBBodyArgumentFrame(unittest.TestCase):
         from build_multibank_experimental import run_profile
         source = (ROOT / "src/bank4/slot_42_bank4.s").read_text(encoding="utf-8")
         lines = source.splitlines(keepends=True)
-        tsx = next(i for i, line in enumerate(lines) if line.strip().startswith("tsx"))
-        red = "".join(lines[:tsx + 1] + ["    inx\n"] + lines[tsx + 1:])
-        self.assertNotEqual(red, source, "body TSX not found")
+        finish = next(i for i, line in enumerate(lines) if line.startswith("@finish:"))
+        red = "".join(lines[:finish] + ["    inx\n"] + lines[finish:])
+        self.assertNotEqual(red, source, "body @finish not found")
         with tempfile.TemporaryDirectory() as td:
             with self.assertRaisesRegex(ValueError, "changes X after the first TSX"):
                 run_profile(Path(td) / "red",

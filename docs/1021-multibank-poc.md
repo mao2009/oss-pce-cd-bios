@@ -160,7 +160,9 @@ Components: `$42` body 288 B moved to bank4; `$42` bank0 dispatcher 85 B
 `bank0_shared.o` emits no bytes (it exports the `div16u_finish` address
 resolved from the linked bank0 labels, `$E4E9`). Measured net bank0 release
 = 2050 - 1847 = 203 B (= 1510 - 1307 = 203 B). The normal DEV profile ROM
-is byte-identical (`537d575a...`).
+is byte-identical (`537d575a...`, the `dev-only-not-compatible-syscard3.pce`
+artifact built by `python3 tools/build_rom.py --mode debug`; sizes are
+unchanged at the final HEAD of this branch).
 
 ## What the experimental profile guarantees (and does not)
 

@@ -26,7 +26,10 @@
 ;   it per its own contract); caller A/X are ferried from stack slots into
 ;   the body and the body's A/X results are stashed on the stack across the
 ;   MPR6 restore, then reloaded. P travels via PHP/PLP (D is the body's
-;   business; I masks only the MPR switch window via SEI/PLP pairing).
+;   business; I masks only the MPR switch window via SEI/PLP pairing). An
+;   I=0 caller therefore leaves the MPR6 restore window interruptible (the
+;   body tail PLP restores caller I before `tam6`); this is pre-existing for
+;   every far-call slot.
 ;   Leftover save slots are DROPPED with TSX/INX/TXS (never popped into
 ;   A/X/Y, which would clobber results); TSX destroys X, so results are
 ;   stashed first and reloaded with LDA $2100,X (no LDX abs,X on HuC6280)

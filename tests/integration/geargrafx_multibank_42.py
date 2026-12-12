@@ -131,7 +131,8 @@ def guest_bounds(reset, code_len):
 def expected_p(dividend, divisor):
     q, _r, c, v, n, z = expected(dividend, divisor)
     # Caller set I=1 (SEI), D=1 (SED), T=0; FAR_RESULT_P keeps caller I and
-    # takes C/V/N/Z from the body. Bit 5 is always 1; B is set by PHP.
+    # takes C/V/N/Z from the body. Bit 5 (T) is masked out of the comparison:
+    # T is out of the verified domain, see #1024; B is dropped by PLP.
     return 0x04 | 0x08 | c | (v << 6) | (n << 7) | (z << 1)
 
 
@@ -226,7 +227,10 @@ def pre_fix_variant(trusted):
     saved MPR6/X) instead of the public caller frame. Every $2110,x/$2111,x
     operand in bank4 is a divisor access, so replacing the operand pair is
     the exact pre-fix defect (same length, structurally invalid ROM that the
-    harness deliberately executes as a RED).
+    harness deliberately executes as a RED). The replacement is a raw operand
+    byte pattern over the whole 8 KiB bank, not a decoded-span patch; the
+    reported counts are the number of replaced operands, and the patch is
+    refused if either count is zero.
     """
     bank = 4
     start = bank * BANK_BYTES
