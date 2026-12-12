@@ -235,6 +235,23 @@ def _execute_serial(plan_path, results_path, require_cc65, plan, level, selected
             if proc.returncode != 0:
                 code = proc.returncode
                 break
+        except subprocess.TimeoutExpired as error:
+            # TimeoutExpired is a SubprocessError and carries the partial
+            # output captured before the kill; retain it (same contract as
+            # the parallel path) instead of a generic start-failure note.
+            finished_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            note = "timed out after 3600s"
+            partial = (_as_text(error.stdout)
+                       + _as_text(error.stderr))[-500:]
+            if partial:
+                note += f"; output: {partial}"
+            results_list[index] = {"argv": argv, "exit_code": None,
+                                 "note": note,
+                                 "started_at": started_at,
+                                 "finished_at": finished_at,
+                                 "duration_s": round(time.monotonic()-start,3)}
+            code = 1
+            break
         except (OSError, subprocess.SubprocessError) as error:
             finished_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
             results_list[index] = {"argv": argv, "exit_code": None,
