@@ -270,6 +270,31 @@ int main(int argc, char** argv) {
     }
     // A memory delta is only meaningful for a watched, validated JSR frame.
     if (mem_delta && watch_slot < 0) return 2;
+    // Opt-in single-address read observation (default off). The pinned core's
+    // memory breakpoints report only the opcode address of the reading
+    // instruction, never the data address; arming exactly one byte at a time
+    // turns a hit into a membership answer for that byte ("was it read?").
+    // stack_ret_lo/hi arm the low/high byte of the validated JSR return slot
+    // (physical WRAM $0100 + (SP_after+1/+2)). Only hit counts are emitted.
+    enum ReadAddrMode { READ_ADDR_NONE, READ_ADDR_STACK_RET_LO, READ_ADDR_STACK_RET_HI, READ_ADDR_STACK_RET_BOTH };
+    ReadAddrMode read_addr_mode = READ_ADDR_NONE;
+    if (const char* addr_env = std::getenv("OSS_PCE_PROBE_READ_ADDR")) {
+        std::string value(addr_env);
+        if (value == "none") read_addr_mode = READ_ADDR_NONE;
+        else if (value == "stack_ret_lo") read_addr_mode = READ_ADDR_STACK_RET_LO;
+        else if (value == "stack_ret_hi") read_addr_mode = READ_ADDR_STACK_RET_HI;
+        else if (value == "stack_ret_both") read_addr_mode = READ_ADDR_STACK_RET_BOTH;
+        else return 2;
+    }
+    if (read_addr_mode != READ_ADDR_NONE && watch_slot < 0) return 2;
+    struct ReadAddrFrame {
+        unsigned seq;
+        unsigned lo, hi;
+        bool armed_lo, armed_hi;
+        long hits;
+        bool arm_failed, disarm_failed, ambiguous;
+    };
+    std::map<unsigned, ReadAddrFrame> read_addr_frames;
     // Per-frame entry snapshots, keyed by the APICALL sequence number that
     // ApiWatch stores in the frame. Entries are dropped with their frame.
     // A capture holds the bytes actually read and their size; an unavailable
@@ -487,6 +512,23 @@ int main(int argc, char** argv) {
                                                                stacked_ret, from_pc)) {
                     if (watch.Push(stacked_ret, from_sp, (unsigned)evt_seq, arrival_step)) {
                         if (mem_delta) snapshots[(unsigned)evt_seq] = snapshot_now();
+                        if (read_addr_mode != READ_ADDR_NONE) {
+                            ReadAddrFrame f = {(unsigned)evt_seq, 0x100 + ((to_sp + 1) & 0xFF),
+                                               0x100 + ((to_sp + 2) & 0xFF), false, false, 0,
+                                               false, false, false};
+                            const bool want_lo = read_addr_mode == READ_ADDR_STACK_RET_LO || read_addr_mode == READ_ADDR_STACK_RET_BOTH;
+                            const bool want_hi = read_addr_mode == READ_ADDR_STACK_RET_HI || read_addr_mode == READ_ADDR_STACK_RET_BOTH;
+                            if (want_lo)
+                                f.armed_lo = processor->AddBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, f.lo, f.lo, false, true, false, false);
+                            if (want_hi)
+                                f.armed_hi = processor->AddBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, f.hi, f.hi, false, true, false, false);
+                            if ((want_lo && !f.armed_lo) || (want_hi && !f.armed_hi)) {
+                                f.arm_failed = true;
+                                if (f.armed_lo) { processor->RemoveBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, f.lo); f.armed_lo = false; }
+                                if (f.armed_hi) { processor->RemoveBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, f.hi); f.armed_hi = false; }
+                            }
+                            read_addr_frames[f.seq] = f;
+                        }
                     } else {
                         watch.DiscardAll();
                         snapshots.clear();
@@ -559,9 +601,32 @@ int main(int argc, char** argv) {
             {
                 // Stack correlation only: no instruction is read to prove an
                 // executed RTS (Memory::Read is not side-effect free).
+                std::string read_addr_suffix;
+                if (!read_addr_frames.empty() && processor->MemoryBreakpointHit()) {
+                    if (read_addr_frames.size() == 1)
+                        read_addr_frames.begin()->second.hits++;
+                    else
+                        for (auto& item : read_addr_frames) item.second.ambiguous = true;
+                }
                 ApiWatchResult wr = watch.Observe(cpu->PC->GetValue(),
                                                   cpu->S->GetValue() & 0xFF, step,
                                                   memory->GetMpr(1) == 0xF8);
+                if (wr.kind != ApiWatchResult::NONE && read_addr_mode != READ_ADDR_NONE) {
+                    auto it = read_addr_frames.find(wr.seq);
+                    if (it != read_addr_frames.end()) {
+                        ReadAddrFrame& f = it->second;
+                        if (f.armed_lo && !processor->RemoveBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, f.lo)) f.disarm_failed = true;
+                        if (f.armed_hi && !processor->RemoveBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, f.hi)) f.disarm_failed = true;
+                        const bool valid = !f.arm_failed && !f.disarm_failed && !f.ambiguous;
+                        char suffix[128];
+                        std::snprintf(suffix, sizeof(suffix), ",\"read_addr_mode\":\"%s\",\"read_addr_hits\":%ld,\"read_addr_valid\":%s",
+                                      read_addr_mode == READ_ADDR_STACK_RET_LO ? "stack_ret_lo" :
+                                      read_addr_mode == READ_ADDR_STACK_RET_HI ? "stack_ret_hi" : "stack_ret_both",
+                                      f.hits, valid ? "true" : "false");
+                        read_addr_suffix = suffix;
+                        read_addr_frames.erase(it);
+                    }
+                }
                 if (mem_delta && wr.kind != ApiWatchResult::NONE) {
                     // The frame returned: diff the arrays against the entry
                     // snapshot. Only offsets and counts are emitted (never
@@ -597,7 +662,7 @@ int main(int argc, char** argv) {
                                 cpu->A->GetValue(), cpu->X->GetValue(), cpu->Y->GetValue(),
                                 cpu->P->GetValue(), cpu->S->GetValue());
                     for (int i = 0; i < 8; i++) std::printf("%s%u", i ? "," : "", memory->GetMpr(i));
-                    std::printf("]}\n");
+                    std::printf("]%s}\n", read_addr_suffix.c_str());
                 }
             }
             if (halt_pc && cpu->PC->GetValue() == halt_pc) {
@@ -635,6 +700,12 @@ int main(int argc, char** argv) {
         if (run_down) core.KeyReleased(GG_CONTROLLER_1, GG_KEY_RUN);
         watch.Finish();
         snapshots.clear();
+        for (auto& item : read_addr_frames) {
+            ReadAddrFrame& f = item.second;
+            if (f.armed_lo) processor->RemoveBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, f.lo);
+            if (f.armed_hi) processor->RemoveBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, f.hi);
+        }
+        read_addr_frames.clear();
         std::printf(",\"reason\":\"%s\",\"halt_confirmed\":%s,\"halted_after_step\":%ld,\"halt_confirmation_steps\":%ld,\"halt_confirmation_required\":%ld,\"apicall_truncated\":%s,\"apicall_dropped\":%ld,"
                     "\"apicall_total\":%ld,\"apicall_recorded\":%d,\"apicall_capacity\":%u,\"apicall_table_total\":%ld,\"apicall_nontable_total\":%ld,\"apicall_filtered\":%ld,\"watch_slot\":%d,\"watch_dropped\":%ld,\"watch_unmatched\":%ld,\"watch_matched\":%ld,\"watch_anomaly\":%ld,\"watch_resync\":%ld,\"apicall_coverage_scope\":\"%s\","
                     "\"apicall_valid_start\":%d,\"apicall_valid_end\":%d,\"apicall_coverage\":\"%s\","
