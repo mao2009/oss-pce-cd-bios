@@ -82,8 +82,9 @@ For the record, on the superseded `9bed9805` row (21 B headroom) the same nets e
 - **bank0** (`$E000`–`$FFFF` window, MPR7=0): 8 B headroom at `4c169997` (the `$30`/`$31`
   EX_SPRON/EX_SPROFF merge consumed the earlier 116 B). A body with net <= 8 B fits in
   `OVERRIDES` without a diet or layout change; larger NEW bodies use the tail segment
-  `OVERRIDES_HI` (`$F005`–`$FFF5`, above the probe overlay; see
-  `docs/1020-multibank-formal.md` §7), not a migration of an existing body.
+  `OVERRIDES_HI` (nominal `$F005`–`$FFF5`, above the probe overlay; per-profile measured
+  capacity in `docs/1020-multibank-formal.md` §7.1), not a migration of an existing body.
+  Existing bank0 placements are pinned by `spec/bank0_api_placement.json`.
   `$E800` relaxation is out of scope (floor test pins it).
 - **bank1** (`$C000`–`$DFFF` via MPR6, `src/bank1.cfg`): holds the slot
   `$3F` MA_MUL8U body in both the `multibank-experimental` and `dev-multibank` profiles.

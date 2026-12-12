@@ -122,17 +122,46 @@ it is independently verifiable via
 ## 7. Bank0 tail capacity (`OVERRIDES_HI`)
 
 Bank0 has a second, independent capacity region above the diagnostic probe
-overlay: `BOOT` is fixed at `$F000` and `VECTORS` at `$FFF6`, so the tail
-`$F005-$FFF5` (in the normal DEV image) is free. `src/bank0.cfg` declares an
-optional `OVERRIDES_HI` segment after `BOOT`; `tools/build_rom.py` accepts it
-for NEW API bodies only, and `tools/multibank_link.py` counts it in the bank0
-usage record.
+overlay: `BOOT` is fixed at `$F000` and `VECTORS` at `$FFF6`. `src/bank0.cfg`
+declares an optional `OVERRIDES_HI` segment after `BOOT`; `tools/build_rom.py`
+accepts it for NEW API bodies only, and `tools/multibank_link.py` counts it in
+the bank0 usage record.
 
-- Existing API bodies stay in `OVERRIDES` below `$E800`. They are never moved
-to the tail, because a move would raise an existing caller-SP bound (Owner
-ruling 1.A; `docs/research/r52-api-81-table.md` §7.4/§8.4).
+### 7.1 Capacity is measured, not assumed
+
+`$FFF6 - $F005 = 4081 B` is the **nominal** tail: the gap only while `BOOT` is
+the 5-byte reset marker. The **usable** tail is measured per profile from the
+linked map as `VECTORS_start - (BOOT_end + 1)`, so any `BOOT` growth reduces it.
+Measured at this change (both profiles have the 5-byte marker):
+
+| Profile | `OVERRIDES` below `$E800` | `BOOT` | Nominal tail | Measured usable tail |
+| --- | --- | --- | --- | --- |
+| normal DEV (`dev-multibank`) | ends `$E7F7`, 8 B headroom | `$F000-$F004` | 4081 B | **4081 B** |
+| `multibank-experimental` | ends `$E7FF`, 0 B headroom | `$F000-$F004` | 4081 B | **4081 B** |
+
+The two rows are separate measurements: the experimental profile has no room
+below the overlay, but its tail is not smaller *at this HEAD*. Neither 4081 B
+figure is a guarantee - a larger `BOOT` shrinks the tail (the BOOT-heavy
+overflow regression arms that), and the tail never includes `VECTORS` or the
+reserved `$E800-$EFFF` overlay.
+
+### 7.2 Existing APIs are never relocated
+
+`spec/bank0_api_placement.json` is the independent baseline: every API that
+already had a bank0 placement is listed with its approved segment. A listed API
+linked into a different `OVERRIDES`/`OVERRIDES_HI` segment is refused, because a
+move to the tail would raise its caller-SP bound (Owner ruling 1.A;
+`docs/research/r52-api-81-table.md` §7.4/§8.4). The decision reads that
+committed baseline, never the image being verified (no circular proof). A slot
+absent from it is a genuinely new API and may use either segment.
+
+### 7.3 Bounds
+
 - The `$E800-$EFFF` probe overlay stays reserved and padding; `OVERRIDES_HI`
-starts above it and must end below `VECTORS` (`$FFF6`).
+starts above it.
+- A tail span may not overlap `BOOT` below or `VECTORS` (`$FFF6`) above; both
+boundaries are checked against the linked debug info, not just the nominal
+constants.
 - Because the segment follows `BOOT`, a BOOT-heavy experimental image cannot
 silently overlap it: the linker overflows and the build fails closed. New APIs
 that use `OVERRIDES_HI` must not be leaked into an experimental image that

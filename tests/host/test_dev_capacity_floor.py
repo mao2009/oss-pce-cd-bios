@@ -51,6 +51,8 @@ FALLBACK_START = 0xE100  # src/bank0.cfg: fixed stub window
 BOOT_START = 0xF000  # src/bank0.cfg: fixed reset-code window
 VECTORS_START = 0xFFF6  # src/bank0.cfg: fixed vector window
 FLOOR = OVERLAY_START  # first reserved probe-overlay address ($E800)
+TAIL_START = BOOT_START + 5  # src/bank0.cfg: minimum BOOT is the 5-byte reset marker
+NOMINAL_TAIL = VECTORS_START - TAIL_START  # 4081 B, geometric only
 
 
 def _load_map_parser():
@@ -246,7 +248,7 @@ class DevCapacityFloorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"linked bytes in the \$E800-\$EFFF probe overlay window|probe overlay"):
             check_capacity_floor(bytes(rom2), byte_intruding)
 
-    def _synthetic_root(self, name, body=None, align=None, segment="OVERRIDES"):
+    def _synthetic_root(self, name, body=None, align=None, segment="OVERRIDES", slot=0x03):
         """Temp-only fixture root: never merged as production code."""
         root = self.folder / name
         shutil.copytree(ROOT / "src", root / "src", dirs_exist_ok=True)
@@ -262,8 +264,8 @@ class DevCapacityFloorTests(unittest.TestCase):
                 f'OVERRIDES: load = ROM0, type = ro, optional = yes, align = ${align:X};'),
                 encoding="utf-8")
         if body is not None:
-            (root / "src" / "overrides" / "slot_03.s").write_text(
-                f'.setcpu "huc6280"\n.segment "{segment}"\n.export api_slot_03\napi_slot_03:\n' + body,
+            (root / "src" / "overrides" / f"slot_{slot:02X}.s").write_text(
+                f'.setcpu "huc6280"\n.segment "{segment}"\n.export api_slot_{slot:02X}\napi_slot_{slot:02X}:\n' + body,
                 encoding="utf-8")
         return root
 
@@ -283,17 +285,73 @@ class DevCapacityFloorTests(unittest.TestCase):
         entry = int.from_bytes(rom[3 * 3 + 1:3 * 3 + 3], "little")
         self.assertGreaterEqual(entry, BOOT_START)
 
+    def test_existing_override_cannot_move_to_overrides_hi(self):
+        """A pre-existing API body may not be relocated into the tail.
+
+        RED before the placement contract existed: $1E linked in OVERRIDES_HI and
+        the build accepted it. GREEN now: spec/bank0_api_placement.json pins the
+        approved segment and the build refuses the relocation.
+        """
+        root = self._synthetic_root("hi-existing-root", body=" nop\n nop\n rts\n",
+                                    segment="OVERRIDES_HI", slot=0x1E)
+        with self.assertRaisesRegex(ValueError, r"Existing API \$1E relocated to OVERRIDES_HI"):
+            build(self.folder / "hi-existing-out", root=root)
+
+    def test_existing_override_keeps_its_approved_segment(self):
+        """The same existing body in its approved OVERRIDES segment still builds."""
+        root = self._synthetic_root("hi-existing-ok-root", body=" nop\n nop\n rts\n",
+                                    segment="OVERRIDES", slot=0x1E)
+        rom = build(self.folder / "hi-existing-ok-out", root=root).read_bytes()
+        verify_dev_rom(rom, root=root)
+
+    def test_tail_capacity_is_measured_per_profile(self):
+        """Nominal 4081 B is geometric; usable tail is BOOT-relative in each profile.
+
+        Measured at this HEAD: normal DEV $4081 B and multibank-experimental
+        $4081 B, both with the 5-byte reset marker as BOOT. The figure is not a
+        guarantee: it shrinks by every BOOT growth (see the BOOT-heavy overflow
+        regression) and never includes VECTORS or the $E800-$EFFF overlay.
+        """
+        def usable(segments):
+            return VECTORS_START - (segments["BOOT"]["end"] + 1)
+        self.assertEqual(NOMINAL_TAIL, 0xFF1)
+        normal = usable(self.segments)
+        from build_multibank_experimental import run_profile  # noqa: E402
+        out = self.folder / "experimental"
+        run_profile(out, "debug", root=ROOT)
+        experimental = usable(parse_dev_map_segments((out / "dev.map").read_text()))
+        for label, value in (("normal DEV", normal), ("multibank-experimental", experimental)):
+            with self.subTest(profile=label):
+                self.assertGreater(value, 0)
+                self.assertLessEqual(value, NOMINAL_TAIL)
+
     def test_overrides_hi_in_probe_overlay_is_refused(self):
         """OVERRIDES_HI is above the overlay by contract; a span inside it is rejected."""
-        def dbg_for(address):
+        def dbg_for(address, size=3):
             return {"mod": [{"id": "1", "name": "slot_03.o"}],
                     "file": [{"id": "2", "mod": "1"}],
-                    "seg": [{"id": "3", "name": "OVERRIDES_HI", "start": f"0x{address:04X}"}],
-                    "span": [{"id": "4", "seg": "3", "start": "0", "size": "3"}],
+                    "seg": [{"id": "3", "name": "OVERRIDES_HI", "start": f"0x{address:04X}"},
+                            {"id": "5", "name": "BOOT", "start": "0xF000", "size": "5"}],
+                    "span": [{"id": "4", "seg": "3", "start": "0", "size": str(size)}],
                     "line": [{"file": "2", "span": "4"}]}
         self.assertEqual(override_code(dbg_for(0xF005), 3), [(0xF005, 3)])
         with self.assertRaisesRegex(ValueError, r"OVERRIDES_HI.*outside the bank0 tail"):
             override_code(dbg_for(0xE900), 3)
+
+    def test_overrides_hi_cannot_overlap_boot_or_vectors(self):
+        """The tail excludes BOOT below and VECTORS above; both boundaries are checked."""
+        def dbg_for(address, size):
+            return {"mod": [{"id": "1", "name": "slot_03.o"}],
+                    "file": [{"id": "2", "mod": "1"}],
+                    "seg": [{"id": "3", "name": "OVERRIDES_HI", "start": f"0x{address:04X}"},
+                            {"id": "5", "name": "BOOT", "start": "0xF000", "size": "5"}],
+                    "span": [{"id": "4", "seg": "3", "start": "0", "size": str(size)}],
+                    "line": [{"file": "2", "span": "4"}]}
+        for address, size in ((0xF000, 1), (0xF004, 1), (0xFFF5, 2), (0xFFF6, 1)):
+            with self.subTest(address=address, size=size):
+                with self.assertRaisesRegex(ValueError, r"OVERRIDES_HI.*outside the bank0 tail"):
+                    override_code(dbg_for(address, size), 3)
+        self.assertEqual(override_code(dbg_for(0xFFF5, 1), 3), [(0xFFF5, 1)])
 
     def test_overrides_hi_cannot_collide_with_a_large_boot_region(self):
         """A BOOT-heavy (experimental-style) bank0 cannot silently overlap OVERRIDES_HI."""

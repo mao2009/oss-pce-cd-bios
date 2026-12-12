@@ -50,6 +50,7 @@ if __package__:
 else:
     from environment import ROOT, DEPENDENCIES, executable
 SLOTS_FILE = ROOT / 'spec' / 'api_slots.json'
+PLACEMENT_FILE = ROOT / 'spec' / 'bank0_api_placement.json'
 FIRST_ENTRY = 0xE000
 LAST_SLOT = 0x50
 # Existing API bodies live in OVERRIDES below the $E800-$EFFF probe overlay.
@@ -57,6 +58,7 @@ LAST_SLOT = 0x50
 # the overlay, $F005-$FFF5 in the normal DEV image) so no existing body moves.
 OVERRIDES_SEGMENTS = ('OVERRIDES', 'OVERRIDES_HI')
 PROBE_OVERLAY_END = 0xEFFF
+BOOT_START = 0xF000
 VECTORS_START = 0xFFF6
 BANK_BYTES = 8192
 IMAGE_BYTES = 256 * 1024
@@ -101,6 +103,37 @@ def overrides(root: Path = ROOT) -> dict[int, Path]:
             raise ValueError(f'Duplicate override {num:02X}')
         result[num] = path
     return result
+
+
+def load_bank0_placement(path: Path = PLACEMENT_FILE) -> dict[int, str]:
+    """Approved bank0 segment per existing API slot, from a committed baseline.
+
+    This is the independent authority for the NEW-API-only rule of OVERRIDES_HI:
+    the decision reads this file, never the linked image being verified (no
+    circular proof). A slot absent from the baseline is a genuinely new API and
+    may use either segment. Relocating a listed API needs an approved edit here.
+    """
+    payload = json.loads(path.read_text(encoding='utf-8'))
+    if payload.get('schema_version') != 1:
+        raise ValueError('bank0 placement contract: expected schema_version=1')
+    slots = payload.get('slots')
+    if not isinstance(slots, dict) or not slots:
+        raise ValueError('bank0 placement contract: slots must be a non-empty object')
+    result = {}
+    for key, segment in slots.items():
+        try:
+            slot = int(key, 16)
+        except (TypeError, ValueError) as error:
+            raise ValueError(f'bank0 placement contract: invalid slot key {key!r}') from error
+        if not 0 <= slot <= LAST_SLOT or key != f'{slot:02X}':
+            raise ValueError(f'bank0 placement contract: slot key {key!r} is not canonical 00-{LAST_SLOT:02X}')
+        if segment not in OVERRIDES_SEGMENTS:
+            raise ValueError(f'bank0 placement contract: slot ${slot:02X} segment {segment!r} '
+                             f'is not one of {OVERRIDES_SEGMENTS}')
+        result[slot] = segment
+    return result
+
+
 def _dev_override_list() -> str:
     """Human-readable list of implemented DEV override slots, sorted by slot number."""
     ov = overrides()
@@ -235,8 +268,15 @@ def decode(raw: bytes, address: int, deadline=None) -> tuple[int, str, str]:
     raise ValueError('da65 produced no instruction')
 
 
-def override_code(dbg: dict, slot: int) -> list[tuple[int, int]]:
-    """(address, size) of every instruction span assembled from slot_XX.s, per ld65 debug info."""
+def override_code(dbg: dict, slot: int, placement: dict[int, str] | None = None) -> list[tuple[int, int]]:
+    """(address, size) of every instruction span assembled from slot_XX.s, per ld65 debug info.
+
+    `placement` is the approved baseline from load_bank0_placement(). It is an
+    independent input: an existing API may not be relocated to another bank0
+    segment just because this build linked it there.
+    """
+    if placement is None:
+        placement = load_bank0_placement()
     mods = {m['id'] for m in dbg.get('mod', []) if Path(m['name']).name == f'slot_{slot:02X}.o'}
     def _mod_match(f, mods):
         m = f.get('mod')
@@ -258,10 +298,21 @@ def override_code(dbg: dict, slot: int) -> list[tuple[int, int]]:
             found.add((seg['name'], int(seg['start'], 0) + int(span['start']), int(span['size'])))
     if any(name not in OVERRIDES_SEGMENTS for name, _, _ in found):
         raise ValueError(f'Override ${slot:02X} emits code outside the OVERRIDES/OVERRIDES_HI segments')
+    approved = placement.get(slot)
+    for name, _, _ in found:
+        if approved is not None and name != approved:
+            raise ValueError(f'Existing API ${slot:02X} relocated to {name}: approved bank0 '
+                             f'placement is {approved} (spec/bank0_api_placement.json; Owner '
+                             f'ruling 1.A forbids an unapproved relocation)')
+    boot_end = BOOT_START + 4  # the 5-byte reset marker is the minimum BOOT body
+    for seg in dbg.get('seg', []):
+        if seg.get('name') == 'BOOT':
+            boot_end = max(boot_end, int(seg['start'], 0) + int(seg.get('size', '0'), 0) - 1)
     for name, address, size in found:
-        if name == 'OVERRIDES_HI' and not (PROBE_OVERLAY_END < address and address + size <= VECTORS_START):
+        if name == 'OVERRIDES_HI' and not (PROBE_OVERLAY_END < address and boot_end < address
+                                           and address + size <= VECTORS_START):
             raise ValueError(f'Override ${slot:02X} OVERRIDES_HI code ${address:04X}-${address + size - 1:04X} '
-                             f'outside the bank0 tail (${PROBE_OVERLAY_END + 1:04X}-${VECTORS_START - 1:04X})')
+                             f'outside the bank0 tail (${boot_end + 1:04X}-${VECTORS_START - 1:04X})')
     return sorted((address, size) for _, address, size in found)
 
 
@@ -269,7 +320,9 @@ def verify_overrides(bank: bytes, overridden: set[int], dbg: dict, deadline=None
     """STRUCTURAL checks of linked override code. Does NOT prove API behaviour or ABI.
 
     Each override must be linked from its own slot_XX.s into OVERRIDES (existing API bodies,
-    below $E800) or OVERRIDES_HI (NEW API bodies, above the probe overlay and below VECTORS),
+    below $E800) or OVERRIDES_HI (NEW API bodies, above the probe overlay and below VECTORS).
+    An existing API's permitted segment comes from spec/bank0_api_placement.json, not from
+    this image, so relocating it cannot prove itself. Each override must
     be entered through the table
     JMP at its api_slot_XX label (which must be an instruction, not data/padding), keep every
     branch/JMP/JSR target inside $E000-$FFFF on a real instruction (or table/label entry), and never
@@ -281,7 +334,8 @@ def verify_overrides(bank: bytes, overridden: set[int], dbg: dict, deadline=None
     """
     labels = {s['name']: int(s['val'], 0) for s in dbg.get('sym', [])
               if s.get('type') == 'lab' and 'val' in s and s['name'].startswith('api_slot_')}
-    code = {slot: override_code(dbg, slot) for slot in sorted(overridden)}
+    placement = load_bank0_placement()
+    code = {slot: override_code(dbg, slot, placement) for slot in sorted(overridden)}
     starts = {a for spans in code.values() for a, _ in spans}
     entries = {bank[3 * i + 1] | (bank[3 * i + 2] << 8) for i in range(LAST_SLOT + 1)}  # per-slot targets
     valid = starts | entries | {FIRST_ENTRY + 3 * i for i in range(LAST_SLOT + 1)}
@@ -413,15 +467,15 @@ def verify_dev_rom_structure(data: bytes, dbg: dict, root: Path = ROOT,
 def _trusted_sources(root: Path) -> tuple:
     """Cache key describing the trusted inputs a DEV ROM rebuild reads.
 
-    Covers this tool's spec file (build() always reads SLOTS_FILE = ROOT/spec/api_slots.json,
-    never root/spec/), every .s/.cfg/.inc under root/src, and the formal DEV multibank map
+    Covers this tool's spec files (build() always reads SLOTS_FILE and PLACEMENT_FILE from
+    ROOT/spec/, never root/spec/), every .s/.cfg/.inc under root/src, and the formal DEV multibank map
     plus the legacy multibank map path when present. This is a caching fingerprint, not a
     security boundary: the source tree is inside the trust boundary. The fingerprint hashes
     file contents so a same-size/same-mtime mutation cannot reuse a stale trusted rebuild; if
     a change were somehow missed, the worst case is comparing against a previously trusted
     build - it can never make an untrusted image pass.
     """
-    inputs = [SLOTS_FILE,
+    inputs = [SLOTS_FILE, PLACEMENT_FILE,
               *(root / 'src').rglob('*.s'), *(root / 'src').rglob('*.cfg'),
               *(root / 'src').rglob('*.inc'),
               root / 'spec' / 'multibank_map_dev.json',
