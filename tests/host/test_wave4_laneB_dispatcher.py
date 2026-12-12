@@ -559,10 +559,16 @@ class TestLaneBResultP(unittest.TestCase):
         return (address, 1, b"", mnemonic, operand)
 
     def _sequence(self):
-        # Minimal shape around the JSR/restore that the $42 checker pins.
-        seq = [("jsr", "$C000"), ("php", ""), ("pha", ""), ("phx", ""),
-               ("tsx", ""), ("inx", ""), ("inx", ""), ("inx", ""),
-               ("inx", ""), ("lda", "$2100,x"), ("tam", "#$40")]
+        # Minimal frame around the JSR/restore that the $42 checker derives
+        # its slots from: entry saves (caller P, A, X, MPR6), the body call
+        # with its body-P save, the MPR6 restore, the merge and the return.
+        seq = [("php", ""), ("sei", ""), ("pha", ""), ("phx", ""),
+               ("tma", "#$40"), ("pha", ""), ("tsx", ""),
+               ("lda", "$2103,x"), ("pha", ""), ("lda", "$2102,x"),
+               ("tax", ""), ("pla", ""), ("jsr", "$C000"),
+               ("php", ""), ("pha", ""), ("phx", ""), ("tsx", ""),
+               ("inx", ""), ("inx", ""), ("inx", ""), ("inx", ""),
+               ("lda", "$2100,x"), ("tam", "#$40")]
         seq += self.MERGE
         seq += [("plx", ""), ("pla", ""), ("plp", ""), ("rts", "")]
         return [self._insn(0xE700 + i, m, o) for i, (m, o) in enumerate(seq)]
@@ -578,8 +584,39 @@ class TestLaneBResultP(unittest.TestCase):
 
     def test_reject_missing_body_p_save(self):
         insns = self._sequence()
-        del insns[1]
+        jsr = next(i for i, insn in enumerate(insns) if insn[3] == "jsr")
+        del insns[jsr + 1]
         with self.assertRaisesRegex(ValueError, "immediately followed by PHP"):
+            self._check(insns)
+
+    def test_frame_derivation_matches_documented_frame(self):
+        # The merge slots come from the simulated frame, not a literal list:
+        # caller P is three above the MPR6 slot, body P one below it.
+        from build_multibank_experimental import _slot42_frame_slots
+        insns = self._sequence()
+        tams = [insn[0] for insn in insns if insn[3] == "tam"]
+        slots, _merge = _slot42_frame_slots(insns, max(tams))
+        self.assertEqual(slots["caller_p"] - slots["mpr6"], 3)
+        self.assertEqual(slots["body_p"] - slots["mpr6"], -1)
+
+    def test_reject_off_by_one_inx_in_merge(self):
+        # F1 regression: one INX short lands on the Ain slot, so the merged
+        # P is written over Ain and the caller P is never updated (MA_DIV16S
+        # then returns the caller's own flags, e.g. no C on divide-by-zero).
+        insns = self._sequence()
+        index = next(i for i, insn in enumerate(insns)
+                     if (insn[3], insn[4]) == ("eor", "$2100,x"))
+        self.assertEqual(insns[index - 1][3], "inx")
+        del insns[index - 1]
+        with self.assertRaisesRegex(ValueError, "caller-P slot"):
+            self._check(insns)
+
+    def test_reject_extra_inx_in_merge(self):
+        insns = self._sequence()
+        index = next(i for i, insn in enumerate(insns)
+                     if (insn[3], insn[4]) == ("eor", "$2100,x"))
+        insns.insert(index, self._insn(insns[index - 1][0], "inx"))
+        with self.assertRaisesRegex(ValueError, "caller-P slot"):
             self._check(insns)
 
     def test_reject_wrong_mask(self):
@@ -587,7 +624,7 @@ class TestLaneBResultP(unittest.TestCase):
         index = next(i for i, insn in enumerate(insns)
                      if (insn[3], insn[4]) == ("and", "#$fb"))
         insns[index] = self._insn(insns[index][0], "and", "#$04")
-        with self.assertRaisesRegex(ValueError, "FAR_RESULT_P merge must be AND"):
+        with self.assertRaisesRegex(ValueError, "FAR_RESULT_P merge must AND"):
             self._check(insns)
 
     def test_reject_merge_store_to_other_slot(self):
@@ -595,7 +632,7 @@ class TestLaneBResultP(unittest.TestCase):
         index = next(i for i, insn in enumerate(insns)
                      if (insn[3], insn[4]) == ("sta", "$2100,x"))
         insns[index] = self._insn(insns[index][0], "sta", "$2103,x")
-        with self.assertRaisesRegex(ValueError, "FAR_RESULT_P merge must be STA"):
+        with self.assertRaisesRegex(ValueError, "must target the stack page"):
             self._check(insns)
 
 
