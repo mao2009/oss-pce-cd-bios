@@ -1362,9 +1362,9 @@ def _verify_slot42_result_p(insns, jsr_body_addr, restore_addr) -> None:
 
     The body P is saved immediately after the body JSR, and after the MPR6
     restore the saved caller P is updated branchlessly:
-        dex; lda $2100,x; inx; inx; inx; eor $2100,x; and #$FB;
+        dex; lda $2100,x; inx; inx; inx; inx; eor $2100,x; and #$FB;
         eor $2100,x; sta $2100,x
-    With X on the MPR6 slot, body P is one below and caller P three above.
+    With X on the MPR6 slot, body P is one below and caller P four above.
     merged = callerP ^ ((callerP ^ bodyP) & ~$04): bit 2 keeps the caller I
     (the body always returns I=1 from the SEI window) and every other bit
     (C/V/N/Z included) comes from the body. The final PLP delivers it.
@@ -1381,7 +1381,7 @@ def _verify_slot42_result_p(insns, jsr_body_addr, restore_addr) -> None:
                          f'immediately followed by PHP (body P save), got {saved_p[3].upper()}')
     index = next(i for i, insn in enumerate(insns) if insn[0] == restore_addr)
     expected = [('dex', ''), ('lda', '$2100,x'), ('inx', ''), ('inx', ''),
-                ('inx', ''), ('eor', '$2100,x'), ('and', '#$fb'),
+                ('inx', ''), ('inx', ''), ('eor', '$2100,x'), ('and', '#$fb'),
                 ('eor', '$2100,x'), ('sta', '$2100,x')]
     tail = insns[index + 1:index + 1 + len(expected)]
     if len(tail) != len(expected):

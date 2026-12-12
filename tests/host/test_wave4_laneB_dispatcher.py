@@ -519,7 +519,7 @@ class TestLaneBResultP(unittest.TestCase):
     """
 
     MERGE = [("dex", ""), ("lda", "$2100,x"), ("inx", ""), ("inx", ""),
-             ("inx", ""), ("eor", "$2100,x"), ("and", "#$fb"),
+             ("inx", ""), ("inx", ""), ("eor", "$2100,x"), ("and", "#$fb"),
              ("eor", "$2100,x"), ("sta", "$2100,x")]
 
     def _merge(self, caller_p, body_p):

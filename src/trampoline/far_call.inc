@@ -84,7 +84,9 @@
     pha              ; [6] save result A (TAM6 needs A next)
     phx              ; [7] save result X
     ; Frame from the current SP (X=SP after TSX): SP+1=result X,
-    ; SP+2=result A, SP+3=MPR6, SP+4=Xin, SP+5=Ain, SP+6=P.
+    ; SP+2=result A, then, with FAR_RESULT_P's body P saved first,
+    ; SP+3=body P, SP+4=MPR6, SP+5=Xin, SP+6=Ain, SP+7=P; without it
+    ; SP+3=MPR6, SP+4=Xin, SP+5=Ain, SP+6=P.
     ; All accesses below use base $2100 with X as the exact in-page offset:
     ; $21xx,X is a 16-bit add, so a nonzero base plus X>page-remainder would
     ; leave the stack page at low S (e.g. $2103+$FE=$2201). $2100,X never
@@ -133,10 +135,11 @@
     ; caller's I (the body's P always has I=1 from this SEI window, so the
     ; body P is not the caller's P). merged = callerP ^ ((callerP^bodyP)
     ; & ~$04): bit 2 stays caller I, every other bit comes from body P.
-    ; X = MPR6 slot; body P is one below it, caller P is three above it.
+    ; X = MPR6 slot; body P is one below it, caller P is four above it.
     dex              ; X = body P
     lda $2100,x      ; A = body P
     inx              ; X = caller P (SP+7)
+    inx
     inx
     inx
     eor $2100,x      ; A = body P ^ caller P
