@@ -26,6 +26,8 @@ LAST_SLOT = 0x50
 OVERLAY_FLOOR = 0xE800
 
 BANK0_SEGMENTS = ("APITABLE", "FALLBACK", "OVERRIDES", "BOOT", "VECTORS")
+# Optional bank0 tail segment for NEW API bodies (above the probe overlay).
+BANK0_OPTIONAL_SEGMENTS = ("OVERRIDES_HI",)
 
 
 def parse_window(text) -> tuple[int, int]:
@@ -270,6 +272,7 @@ def summarize_bank(bank: int, dbg: dict, window: str, file_offset: int,
         if missing:
             raise ValueError(f"bank0 debug info missing segments: {sorted(missing)}")
         used = sum(sizes[name] for name in wanted)
+        used += sum(sizes.get(name, 0) for name in BANK0_OPTIONAL_SEGMENTS)
     else:
         if not sizes:
             raise ValueError(f"bank {bank} debug info has no segments")

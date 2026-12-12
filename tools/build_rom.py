@@ -52,6 +52,12 @@ else:
 SLOTS_FILE = ROOT / 'spec' / 'api_slots.json'
 FIRST_ENTRY = 0xE000
 LAST_SLOT = 0x50
+# Existing API bodies live in OVERRIDES below the $E800-$EFFF probe overlay.
+# NEW API bodies may use OVERRIDES_HI, which bank0.cfg places after BOOT (above
+# the overlay, $F005-$FFF5 in the normal DEV image) so no existing body moves.
+OVERRIDES_SEGMENTS = ('OVERRIDES', 'OVERRIDES_HI')
+PROBE_OVERLAY_END = 0xEFFF
+VECTORS_START = 0xFFF6
 BANK_BYTES = 8192
 IMAGE_BYTES = 256 * 1024
 EXIT_OK, EXIT_ERROR, EXIT_BLOCKED = 0, 2, 3  # BLOCKED = expected release refusal, never a build error
@@ -250,15 +256,21 @@ def override_code(dbg: dict, slot: int) -> list[tuple[int, int]]:
                 continue
             seg = segs[span['seg']]
             found.add((seg['name'], int(seg['start'], 0) + int(span['start']), int(span['size'])))
-    if any(name != 'OVERRIDES' for name, _, _ in found):
-        raise ValueError(f'Override ${slot:02X} emits code outside the OVERRIDES segment')
+    if any(name not in OVERRIDES_SEGMENTS for name, _, _ in found):
+        raise ValueError(f'Override ${slot:02X} emits code outside the OVERRIDES/OVERRIDES_HI segments')
+    for name, address, size in found:
+        if name == 'OVERRIDES_HI' and not (PROBE_OVERLAY_END < address and address + size <= VECTORS_START):
+            raise ValueError(f'Override ${slot:02X} OVERRIDES_HI code ${address:04X}-${address + size - 1:04X} '
+                             f'outside the bank0 tail (${PROBE_OVERLAY_END + 1:04X}-${VECTORS_START - 1:04X})')
     return sorted((address, size) for _, address, size in found)
 
 
 def verify_overrides(bank: bytes, overridden: set[int], dbg: dict, deadline=None) -> None:
     """STRUCTURAL checks of linked override code. Does NOT prove API behaviour or ABI.
 
-    Each override must be linked from its own slot_XX.s into OVERRIDES, be entered through the table
+    Each override must be linked from its own slot_XX.s into OVERRIDES (existing API bodies,
+    below $E800) or OVERRIDES_HI (NEW API bodies, above the probe overlay and below VECTORS),
+    be entered through the table
     JMP at its api_slot_XX label (which must be an instruction, not data/padding), keep every
     branch/JMP/JSR target inside $E000-$FFFF on a real instruction (or table/label entry), and never
     fall through into data or padding. Calls to addresses below $E000 are not checkable here.

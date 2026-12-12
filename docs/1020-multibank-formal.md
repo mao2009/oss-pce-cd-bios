@@ -119,7 +119,29 @@ approval). This document is step 1 (contract record + host guard);
 it is independently verifiable via
 `tests/host/test_1020_multibank_formal.py` and changes no ROM byte.
 
-## 7. Experimental profile override scope
+## 7. Bank0 tail capacity (`OVERRIDES_HI`)
+
+Bank0 has a second, independent capacity region above the diagnostic probe
+overlay: `BOOT` is fixed at `$F000` and `VECTORS` at `$FFF6`, so the tail
+`$F005-$FFF5` (in the normal DEV image) is free. `src/bank0.cfg` declares an
+optional `OVERRIDES_HI` segment after `BOOT`; `tools/build_rom.py` accepts it
+for NEW API bodies only, and `tools/multibank_link.py` counts it in the bank0
+usage record.
+
+- Existing API bodies stay in `OVERRIDES` below `$E800`. They are never moved
+to the tail, because a move would raise an existing caller-SP bound (Owner
+ruling 1.A; `docs/research/r52-api-81-table.md` §7.4/§8.4).
+- The `$E800-$EFFF` probe overlay stays reserved and padding; `OVERRIDES_HI`
+starts above it and must end below `VECTORS` (`$FFF6`).
+- Because the segment follows `BOOT`, a BOOT-heavy experimental image cannot
+silently overlap it: the linker overflows and the build fails closed. New APIs
+that use `OVERRIDES_HI` must not be leaked into an experimental image that
+lacks the tail space.
+
+This mechanism adds capacity without changing any existing API contract,
+reserved region, ROM size, or safety gate. It does not promote any slot.
+
+## 8. Experimental profile override scope
 
 `spec/multibank_map.json` / `tools/build_multibank_experimental.py` deliberately
 do not link `$30` EX_SPRON and `$31` EX_SPROFF (normal DEV overrides, Issues
