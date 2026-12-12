@@ -53,6 +53,25 @@ The 203 B now available is the capacity that the blocked `$47` MA_ATNI
 placement needs (see `slot-47-multibank-capacity-blocked.md`); this note
 does not wire `$47`.
 
+### Re-measurement after the `origin/main` integration
+
+Re-measured from a fresh linker run at the integrated branch HEAD (after
+merging `origin/main` with #1182's per-bank SHA binding and #1205's
+carry-merge diamond): the numbers are unchanged.
+
+| Item | Value |
+|---|---|
+| bank0 used / free | 1847 B / 6345 B |
+| `OVERRIDES` extent | `$E21A-$E735` (1307 B) |
+| free to `$E800` | **203 B** |
+| `$42` dispatcher | 85 B / 60 instructions |
+| bank4 `$42` body | 288 B |
+| bank1 / bank2 / bank3 | 42 B / 40 B / 181 B |
+
+`$E800-$EFFF` stays reserved and untouched. This 203 B region is separate
+from #1206's `4081 B` `OVERRIDES`-hi region: they are different placements
+and must never be added together as one budget.
+
 ## Structural contracts re-checked
 
 - **bank4 placement**: `spec/multibank_map.json` slot `$42` -> bank 4,
@@ -123,15 +142,21 @@ the body's seven pushes):
 | `$2110/$2111` | divisor high/low -> remainder high/low | public caller |
 
 Maximum depth below the pre-divisor-push caller SP: 2 argument bytes +
-4 dispatcher saves + 2 JSR return + 7 body pushes = 17, so caller SP
-`$11` is the minimum (dispatcher entry `$0D`, body entry `$07`) -- the
-existing contract, unchanged. `_verify_slot42_body_frame` derives all
-slots from the linked dispatcher net cost (6) and the body's actual
-pushes before `TSX` (7), refuses access to any dispatcher save, requires
-both argument bytes to be read and written back, and proves every
-base+index access stays in the stack page at the maximum caller SP
-(`$FF`). It reuses the existing $42 frame simulation instead of adding a
-second generic stack verifier.
+2 public `JSR` return + 4 dispatcher saves + 2 body `JSR` return + 7 body
+pushes = 17, so caller SP `$11` is the minimum: dispatcher entry is
+`$11 - 2 argument bytes - 2 public JSR return = $0D`, and body entry is
+`$0D - 6 dispatcher net cost = $07` -- the existing contract, unchanged.
+Both JSRs are counted: the public caller -> dispatcher `JSR` and the
+dispatcher -> body `JSR`. `_verify_slot42_body_frame` derives all slots
+from the linked dispatcher net cost (6) and the body's actual pushes
+before `TSX` (7), refuses access to any dispatcher save, requires both
+argument bytes to be read and written back, and proves every base+index
+access stays in the stack page at the maximum caller SP (`$FF`). It also
+pins X provenance: after the first `TSX` the body may not write X
+(`INX/DEX/TAX/TXA/TSX/TXS/PLX/LDX` are refused), because every derived
+slot is X-relative. It reuses the existing $42 frame simulation instead of
+adding a second generic stack verifier; the generic dispatcher S/X
+provenance and fixed entry-SP checks stay #1183's responsibility.
 
 Real-core run (`geargrafx_multibank_42.py --all`, pinned Geargrafx
 `b49ae82a`, public `$E0C6`, experimental ROM built in-harness):

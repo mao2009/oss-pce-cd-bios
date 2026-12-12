@@ -1557,19 +1557,28 @@ def _verify_slot42_body_frame(bank0: bytes, dbg: dict, bank_bytes: bytes,
                              'instruction boundary mismatch')
         body_insns.append((address, size, raw, mnemonic, operand))
     pushes = 0
-    saw_tsx = False
-    for _address, _size, _raw, mnemonic, _operand in body_insns:
+    tsx_index = None
+    for index, (_address, _size, _raw, mnemonic, _operand) in enumerate(body_insns):
         if mnemonic in ('php', 'pha', 'phx', 'phy'):
             pushes += 1
         elif mnemonic in ('plp', 'pla', 'plx', 'ply'):
             pushes -= 1
-        elif mnemonic == 'tsx' and not saw_tsx:
-            saw_tsx = True
+        elif mnemonic == 'tsx':
+            tsx_index = index
             break
-    if not saw_tsx:
+    if tsx_index is None:
         raise ValueError(f'slot ${slot:02X} body has no TSX (frame not addressable)')
     if pushes <= 0:
         raise ValueError(f'slot ${slot:02X} body pushes {pushes} bytes before TSX')
+    # X provenance: every frame-relative access below assumes X is the value
+    # loaded by the first TSX. A later X write would silently rebase all
+    # derived slots, so refuse one instead of pinning an assumed frame shape.
+    x_writers = {'inx', 'dex', 'tax', 'txa', 'tsx', 'txs', 'plx', 'ldx'}
+    for address, _size, _raw, mnemonic, _operand in body_insns[tsx_index + 1:]:
+        if mnemonic in x_writers:
+            raise ValueError(f'slot ${slot:02X} body ${address:04X}: {mnemonic.upper()} '
+                             'changes X after the first TSX, so the frame slots '
+                             'derived from X are no longer valid')
     base = net + pushes
     slots = {'mpr6': base - 3, 'x_in': base - 2, 'a_in': base - 1,
              'caller_p': base, 'return_lo': base + 1, 'return_hi': base + 2,

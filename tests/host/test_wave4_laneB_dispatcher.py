@@ -352,6 +352,21 @@ class TestLaneBBodyArgumentFrame(unittest.TestCase):
                 run_profile(Path(td) / "red",
                             variant_sources={"slots": {0x42: {"body": red}}})
 
+    @requires_cc65
+    def test_x_write_after_tsx_is_refused(self):
+        # The derived slots assume X is the first TSX value for the rest of
+        # the body; an INX after TSX would silently rebase every access.
+        from build_multibank_experimental import run_profile
+        source = (ROOT / "src/bank4/slot_42_bank4.s").read_text(encoding="utf-8")
+        lines = source.splitlines(keepends=True)
+        tsx = next(i for i, line in enumerate(lines) if line.strip().startswith("tsx"))
+        red = "".join(lines[:tsx + 1] + ["    inx\n"] + lines[tsx + 1:])
+        self.assertNotEqual(red, source, "body TSX not found")
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaisesRegex(ValueError, "changes X after the first TSX"):
+                run_profile(Path(td) / "red",
+                            variant_sources={"slots": {0x42: {"body": red}}})
+
 
 class TestLaneBDispatcherSafety(unittest.TestCase):
     @requires_cc65
