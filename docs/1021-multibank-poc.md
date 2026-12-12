@@ -118,12 +118,21 @@ status: implemented on `feat/mb42-ma-div16s` (DEV ONLY):
 - `shared_routines.bank0` lists `div16u_finish` by name and the build
   resolves it from the linked bank0 labels (no pinned address);
 - `$42` A/X/Y/P contract (C/V/N/Z) is preserved and re-proved by host tests;
+- the `$42` body takes the divisor from, and writes the remainder back to,
+  the public caller's argument frame (`$2110/$2111` at its own `X`), never the
+  dispatcher's saved area (`$210A` MPR6, `$210B` X, `$210C` A, `$210D` P,
+  `$210E/$210F` return). Slots are derived from the linked frames by
+  `_verify_slot42_body_frame`, not listed literally. Real-core run through
+  the public `$E0C6` entry: `tests/integration/geargrafx_multibank_42.py`
+  (signed cases, divide-by-zero, overflow, C/V/N/Z, caller I/D, Y, MPR6/SP
+  restore, SP `$11` minimum, `$43` tail regression; pre-fix RED detected as an
+  MPR6 restore leak);
 - `$43` keeps the single copy of `div16u_finish`;
 - bank0 OVERRIDES headroom is >= 62 B in `multibank-experimental`, the
   `$E800` floor is intact, ABI stays `UNVERIFIED`, `release_eligible: false`.
 
 Measured from linker output (pinned cc65 `71746c82`, multibank-experimental
-debug), re-measured at head `a7b0d881` for this note. `origin/main` in this
+debug), re-measured at head `049ba02c` for this note. `origin/main` in this
 table is `46aabddd` (the branch was rebased onto it; the multibank profile
 sources are unchanged from the earlier `904e6448` baseline, so the baseline
 numbers are identical).
