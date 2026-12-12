@@ -196,7 +196,7 @@ Integration order: lane 1 (capacity/verifier) → lane 2 (bodies) → lane 4 (bo
 
 ## GitHub reflection
 
-- Created in this round: one docs-only inventory PR on branch `inventory/2026-12-12` (this document, appendix table, CSV, lane records, API matrix). No source code changed. The PR is a record for review; it does not merge itself.
+- Created in this round: one docs-only inventory PR (#1213) on branch `inventory/2026-12-12` (this document, appendix table, CSV, lane records, API matrix). No source code changed. The PR is a record for review; it does not merge itself.
 - Not reflected: no per-issue comments were posted (no natural target, and the same result is recorded once in the PR to avoid 268 notifications); no issue was closed, merged, relabelled or reprioritised; no milestone or acceptance criteria were changed.
 - Owner approval is required for closures, consolidations, formal priority changes and any merge of the inventory PR.
 
