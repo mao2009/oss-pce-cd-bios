@@ -22,7 +22,7 @@ Classes: `RESOLVED | DUPLICATE | SUPERSEDED | OBSOLETE | READY | IN_PROGRESS | B
 
 ## Summary
 
-15 issues are audited close candidates (10 RESOLVED-class, 5 FOLLOW_UP with residual process items); none was closed. The dominant blockers are unchanged in kind but sharper in number: genuine-ABI evidence (50 issues), dependencies (32), and owner decisions (9). Capacity is now a single hard floor blocker (#1192) plus its relief PRs (#1206, #1212), not a diffuse "ROM is full" claim.
+15 issues are audited close candidates (10 RESOLVED-class, 5 FOLLOW_UP with residual process items); none was closed. The dominant blockers are unchanged in kind but sharper in number: genuine-ABI evidence (50 issues), dependencies (32), and owner decisions (9). Capacity is now a single decision point (#1192, NEEDS_OWNER_DECISION) plus the one BLOCKED_CAPACITY row (#81) and the relief PRs (#1206, #1212), not a diffuse "ROM is full" claim.
 
 ### Classification counts (268 = 268)
 
@@ -70,7 +70,7 @@ The three ABI axes stay separate: a DEV body (26 slots) is not genuine ABI (0/81
 | 5 | Trusted VERIFIED path disabled | #124, #171 | CD_READ verdict promotion, production verification |
 | 6 | PSG_BIOS `$48` stub | #82 | nine 48/NN PSG issues (#91-#99) |
 | 7 | Multibank migration parent | #1020 | capacity placement, dispatcher trust |
-| 8 | Spec/ROM contract hubs | #1, #2, #3, #6 | 47-88 dependency edges each in the issue graph |
+| 8 | Spec/ROM contract hubs | #1, #2, #3, #6, #8 | largest hubs by incoming dependency edges in the issue graph |
 
 The most cross-cutting evidence gate is #173 (12 incoming edges), while #1/#6/#2/#8 are larger architectural hubs by raw edge count. The loader-level gap in `docs/635-public-dev-gap.md` also blocks real-title reachability before slot `$02` is even called.
 
@@ -109,7 +109,7 @@ Compatibility-only work (not first boot): CD-DA play/seek/search/pause/subq/pcm/
 
 These are candidates for Owner closure after this audit. **None was closed by this inventory.**
 
-Independent audit by a separate read-only review context at `48e55cbc`. **All ten UPHOLD.** The supervisor additionally ran the relevant host tests for #172, #225, #364, #584, #1055 and #1059 (49+5+8+68 tests) and they passed. #1209's real-linker test requires cc65 and SKIPs in this environment (cc65/ld65 not installed). Residuals carried as follow-ups: #172 uses `BLOCKED_ABI` instead of a literal `NOT_RUN` state; #364's measurement point is still self-declared (authenticity is #124/#171); #584's Windows junction case is untested; #1059's PASS/FAIL ledger binding is pending #1056; #1097's GitHub-side audit record is not reproducible from the repo.
+Independent audit by a separate read-only review context at `48e55cbc`. **All ten UPHOLD.** The relevant host tests for #172, #225, #364, #584, #1055 and #1059 were also run and passed (49+5+8+68 tests). #1209's real-linker test requires cc65 and SKIPs in this environment (cc65/ld65 not installed). Residuals carried as follow-ups: #172 uses `BLOCKED_ABI` instead of a literal `NOT_RUN` state; #364's measurement point is still self-declared (authenticity is #124/#171); #584's Windows junction case is untested; #1059's PASS/FAIL ledger binding is pending #1056; #1097's GitHub-side audit record is not reproducible from the repo.
 
 The same audit reviewed nine soft candidates. **UPHOLD for #140, #265, #283, #303, #735** (close-capable once the Owner confirms process items: independent review and required-CI records are not stored in the repo). **DOWNGRADE and keep open for #272** (grounded Q request-kind is still a HYPOTHESIS; #825 open), **#634** (`docs/compatibility.md:7` still states current 23/81 DEV / 58 stubs, and `test_public_docs_current.py` does not cover that file), **#909** (wall-time savings UNMEASURED), and **#1021** (T=1 entry, IRQ reentrancy and dynamic MPR restore value unverified; #1024). No candidate was closed.
 
@@ -176,7 +176,7 @@ Parallelism is bounded by available host capacity; review and integration are se
 | 3 Observation | #1068, #1070, #84, #915/#932/#979, #1016/#1019 | #1208 | genuine-observation runner and fixtures | blackbox tests; no ABI promotion | #173 owner path | #1056/#1057, $4A contract | `tools/`, `tests/integration/`, `spec/blackbox_*` |
 | 4 Boot path | #291, #147, #149, #190, #243, #145, #635, #802 | #1203 | loader gap and CD service chain | boot integration test spec; no compatibility claim | #173, lane 1 | real-title reachability | `src/cd_*`, `src/dev_boot_internal.s`, `docs/635-*` |
 | 5 CI/tests | #1088, #440, #1033, #1034, #873, #884, #1120, #1123 | - | evidence upload, required checks, staging jobs/shards, small test fixes | required CI green; no safety-gate removal | Owner decisions 3-4 | developer throughput | `.github/workflows/*`, `tools/ci_*`, `tests/host/*` |
-| 6 PR convergence | open PRs (#1182, #1183, #1193, #1197, #1203-#1208, #1212, #1214) | all | review, fix, merge or close one by one | per-PR required CI + independent review | lanes 1-5 | main freshness | shared files across PRs |
+| 6 PR convergence | open PRs (#1182, #1183, #1193, #1203-#1208, #1212, #1214) | all | review, fix, merge or close one by one | per-PR required CI + independent review | lanes 1-5 | main freshness | shared files across PRs |
 | 7 Info hygiene | #1099-#1102 | - | sanitize/audit/document | acceptance checklists | Owner decision 7 | public hygiene | docs/comments only |
 
 Integration order: lane 1 (capacity/verifier) → lane 2 (bodies) → lane 4 (boot) → lane 6 (PR merge order); lanes 3 and 5 run in parallel; lane 7 is independent. Do not run two writers on the same file: `src/bank0.cfg`, `spec/dev_implementations.json`, `.github/workflows/*`, and `tools/build_multibank_experimental.py` are the main conflict points.
@@ -204,7 +204,7 @@ The counts and tables above are the snapshot at `48e55cbc`. The following change
 - **Owner rulings recorded** (2026-12-12) on #1192 (1.A), #124/#171 (2.B), #440 (3.A), #1088 (4.A), #473 (5.A), #1102 (7.A), #105/#309 (8.A). No implementation was started for 1.A/3.A/4.A/5.A.
 - **15 audited close candidates closed** under ruling 6.A: #140, #172, #225, #265, #283, #303, #311, #364, #584, #735, #894, #1055, #1059, #1097, #1209. Open issues: 268 → 253.
 - **IN_PROGRESS reconciliation (current classes, nothing closed from this list):** #58/#59/#61 `BLOCKED` (capacity); #1069 `BLOCKED` (Owner permission); #84 `NEEDS_OWNER_DECISION`; #62, #330, #339, #909, #919, #1016, #1018, #1021, #1033, #1039, #1056, #1066, #1067, #1085 `FOLLOW_UP`. #1021 stays OPEN by Owner instruction.
-- **Open PRs at the delta**: 12 (11 at snapshot; a parallel session added #1214).
+- **Open PRs at the delta**: 12 (11 at snapshot; #1197 merged, and #1213/#1214 opened afterwards).
 - **Unchanged**: genuine ABI VERIFIED 0/81, Owner-approved DEV_CALLABLE 0, reference JSR permitted 0/81, `release_eligible=false`, ALLOW/DENY behavior, and bank/ROM boundaries.
 
 ## Limits and final verdict
