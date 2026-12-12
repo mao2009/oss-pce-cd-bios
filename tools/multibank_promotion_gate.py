@@ -202,10 +202,6 @@ def assess_promotion(manifest: dict, map_dict: dict, evidence: dict | None = Non
     # 3. Provenance shape: pinned toolchain + per-bank SHAs + required inputs.
     if not _is_hex64(manifest.get("rom_sha256")):
         blockers.append("rom_sha256 missing or not 64-hex")
-    if not _is_hex64(manifest.get("bank0_sha256")):
-        blockers.append("bank0_sha256 missing or not 64-hex")
-    if not _is_hex64(manifest.get("bank1_sha256")):
-        blockers.append("bank1_sha256 missing or not 64-hex")
     if manifest.get("variant_sources_sha256") is not None:
         blockers.append("variant build: instrumented, not promotable")
     versions = manifest.get("tool_versions")
@@ -234,6 +230,17 @@ def assess_promotion(manifest: dict, map_dict: dict, evidence: dict | None = Non
         blockers.append(f"map incomplete: {e}")
     except Exception as e:  # pragma: no cover - import failure is a blocker, not a crash
         blockers.append(f"map verifier unavailable: {e}")
+    # 4a. Per-bank SHA-256 fields: exactly the map's declared banks (bank0 plus
+    # every used extra bank), each a 64-hex digest. Never bank0/bank1 only.
+    try:
+        from multibank_link import manifest_bank_sha_fields
+        bank_fields = manifest_bank_sha_fields(map_dict)
+    except (ValueError, ImportError) as e:
+        blockers.append(f"per-bank SHA-256 fields unavailable: {e}")
+        bank_fields = ()
+    for bank_field in bank_fields:
+        if not _is_hex64(manifest.get(bank_field)):
+            blockers.append(f"{bank_field} missing or not 64-hex")
     overridden = manifest.get("overridden_slots")
     if isinstance(map_dict, dict) and isinstance(map_dict.get("slots"), dict):
         if not isinstance(overridden, list):
@@ -329,7 +336,7 @@ def assess_promotion(manifest: dict, map_dict: dict, evidence: dict | None = Non
                 blockers.append("evidence tree SHA mismatch (recomputed, flags untrusted)")
             if link.get("rom_sha256") != manifest_rom:
                 blockers.append("evidence ROM SHA-256 mismatch (manifest_link vs manifest)")
-            for bank_field in ("bank0_sha256", "bank1_sha256"):
+            for bank_field in bank_fields:
                 if link.get(bank_field) != manifest.get(bank_field):
                     blockers.append(f"evidence {bank_field} mismatch (manifest_link vs manifest)")
             # ROM record: trusted must equal manifest, supplied must equal trusted.
@@ -351,7 +358,7 @@ def assess_promotion(manifest: dict, map_dict: dict, evidence: dict | None = Non
             if not isinstance(bank_shas, dict):
                 blockers.append("evidence bank_shas missing (per-bank hashes required)")
             else:
-                for bank_field in ("bank0_sha256", "bank1_sha256"):
+                for bank_field in bank_fields:
                     if not _is_hex64(bank_shas.get(bank_field)):
                         blockers.append(f"evidence {bank_field} missing or not 64-hex")
                     elif bank_shas.get(bank_field) != manifest.get(bank_field):
