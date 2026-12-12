@@ -57,7 +57,12 @@ machine-readable form is `tests/fixtures/ex_dmamod_contract.json`. Summary:
 - Input: A = DMA-mode byte; legal values `$00`/`$01` only (bit 0). X/Y are not
   inputs.
 - Ok path (A ≤ `$01`): `$2243 := A`; VDC AR := 15; DCR low := A (ST0+ST1
-  only, high byte never written); `C=0`; A/X/Y/P/MPRs preserved.
+  only, high byte never written); A/X/Y/MPRs preserved. Flags split by layer
+  (§3.2): Carry is the API result (`C=0`), not a preserved flag; body-internal
+  N/Z are CMP-derived and differ from caller N/Z preservation; on the
+  experimental public API the dispatcher restores I/D/T/N/V/Z (not Carry) from
+  caller P. A direct body call and the dispatcher public API must never be
+  conflated.
 - Reject path (A ≥ `$02`): `C=1`; no VDC access; `$2243` unchanged; no pushes.
 - Preconditions: MPR1 maps work RAM (`$F8`). Stack is split by entry path: a
   direct body call needs caller SP ≥ `$06` before JSR (body entry SP ≥ `$04`);

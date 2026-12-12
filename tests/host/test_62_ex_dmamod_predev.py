@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CONTRACT = json.loads(
     (ROOT / "tests" / "fixtures" / "ex_dmamod_contract.json").read_text(encoding="utf-8"))
 SOURCE = ROOT / CONTRACT["source"]
+PRE_DEV_DOC = ROOT / "docs" / "62-ex-dmamod-predev.md"
 
 # --- Stack/flag contract consistency -----------------------------------------
 #
@@ -159,6 +160,55 @@ def flag_contract_violations(contract):
     for bit in ("i", "d", "t", "n", "v", "z"):
         if bit not in restored:
             found.append(f"caller P restore must record {bit.upper()} restored")
+    return found
+
+
+# --- Pre-development note consistency ---------------------------------------
+#
+# The note's section 3 summary must state the same P/flag contract as the
+# fixture: A/X/Y/MPRs preserved, Carry as the API result, body-internal N/Z as
+# CMP-derived, and the dispatcher restoring I/D/T/N/V/Z (not Carry) from caller
+# P. It must never conflate a direct body call with the public API.
+
+_REGISTER_NAMES = {"a": "A", "x": "X", "y": "Y", "mpr": "MPRs"}
+
+# The section 3 ok-path summary as it stood before R05: it claimed full P
+# preservation and said nothing about the result-carry/body-NZ split.
+LEGACY_OK_SUMMARY = (
+    "- Ok path (A <= $01): $2243 := A; VDC AR := 15; DCR low := A (ST0+ST1 "
+    "only, high byte never written); C=0; A/X/Y/P/MPRs preserved."
+)
+
+
+def _section3_summary():
+    text = PRE_DEV_DOC.read_text(encoding="utf-8")
+    return text.split("Summary:", 1)[1].split(
+        "This is a **project-own** contract", 1)[0]
+
+
+def ok_summary_violations(summary):
+    """Inconsistencies in the section 3 ok-path flag summary. Empty = explicit."""
+    summary = " ".join(summary.split())
+    found = []
+    preserved = "/".join(_REGISTER_NAMES[reg] for reg in CONTRACT["ok"]["preserve"])
+    restored = "/".join(bit.upper() for bit in
+                        CONTRACT["flags"]["caller_p_restore"]["restored_bits"])
+    if f"{preserved} preserved" not in summary:
+        found.append(f"ok summary must state {preserved} preserved")
+    if re.search(r"/P/MPRs preserved|\bP preserved\b", summary):
+        found.append("ok summary must not claim P is preserved")
+    if "Carry is the API result" not in summary:
+        found.append("ok summary must state Carry is the API result")
+    if "not a preserved flag" not in summary:
+        found.append("ok summary must state Carry is not a preserved flag")
+    if "body-internal N/Z" not in summary or "CMP-derived" not in summary:
+        found.append("ok summary must state body-internal N/Z are CMP-derived")
+    if f"restores {restored}" not in summary or "not Carry" not in summary:
+        found.append(f"ok summary must state the dispatcher restores {restored} "
+                     "(not Carry) from caller P")
+    if "direct body call" not in summary or "public API" not in summary:
+        found.append("ok summary must distinguish a direct body call from the "
+                     "dispatcher public API")
     return found
 
 # Byte sizes of the mnemonics used by the body (HuC6280).
@@ -557,6 +607,20 @@ class DmamodStackAndFlagContractTests(unittest.TestCase):
                 else:
                     contract["flags"][key] = value
                 self.assertTrue(flag_contract_violations(contract))
+
+
+class DmamodPreDevDocTests(unittest.TestCase):
+    """Section 3's ok-path summary must match the fixture's P/flag contract."""
+
+    def test_section3_ok_summary_is_explicit(self):
+        self.assertEqual(ok_summary_violations(_section3_summary()), [])
+
+    def test_legacy_ok_summary_is_rejected(self):
+        found = ok_summary_violations(LEGACY_OK_SUMMARY)
+        self.assertTrue(found)
+        text = "\n".join(found)
+        self.assertIn("P is preserved", text)
+        self.assertIn("Carry is the API result", text)
 
 
 class DmamodContractModelTests(unittest.TestCase):
