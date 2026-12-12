@@ -214,3 +214,89 @@ No observed constant is promoted to ABI.
   (correlated continuation still reached), but instruction-count comparisons
   against runs with breakpoints disabled are not valid.
 - One hit per byte is a per-instruction count, not a count of reads.
+
+## 8. Observer-correctness revision: POSCTL pairing and fail-closed validity
+
+Status: observation record update only. No gate change: ABI UNVERIFIED,
+DEV_CALLABLE false, `release_eligible=false`. Reference BIOS JSR 0/81,
+genuine ABI VERIFIED 0/81.
+
+### 8.1 Why §7 was not yet sufficient
+
+§7.2 reported `read_addr_hits=1` per byte with a fired continuation-opcode
+control. Under the acceptance conditions below, that report is
+**NOT_REVALIDATED** (it was acquired at HEAD `37239b34`, schema
+`read_addr_valid` finalized at RETURN time, no Python-side POSCTL pairing).
+The continuation opcode fetch shares the WRAM breakpoint type with the stack
+page, but it does not by itself prove the detector fires for the **target
+stack address**; and `read_addr_valid` was emitted before the control
+completed, so a RETURN could be read as valid even if its POSCTL never fired
+or never arrived.
+
+### 8.2 Preserved evidence table (acquired HEAD `37239b34`)
+
+Conditions: one genuine System Card image, media A, `max_apicalls=8`, watch
+slot `$4A`, `OSS_PCE_PROBE_RUN_PULSE=periodic`, 3,000,000 single-steps per
+cold/warm cycle, one process per mode, `stop_on_breakpoint=true` (enabled by
+the read-address option), schema without driver-side POSCTL pairing.
+Nothing in this table is re-asserted; it is kept only with its acquisition
+conditions.
+
+| # | Mode | Cycle | Old `read_addr_hits` | Old control | Status now |
+|---|---|---|---|---|---|
+| P1 | `stack_ret_lo` | cold, warm | 1, 1 | `pc_hits=1` (continuation) | NOT_REVALIDATED |
+| P2 | `stack_ret_hi` | cold, warm | 1, 1 | `pc_hits=1` (continuation) | NOT_REVALIDATED |
+| P3 | `stack_ret_both` | cold, warm | 1, 1 | `pc_hits=1` (continuation) | NOT_REVALIDATED |
+
+Return values A=`$68` X=`$83` P=`$00` remain OBSERVED, not ABI. They are not
+re-interpreted here.
+
+### 8.2.1 Validity determination
+
+- Return-slot read membership under the current acceptance conditions:
+  **UNKNOWN** (the preserved hits are not evidence until re-acquired and
+  paired; a zero hit would also be UNKNOWN, never "unread").
+- Continuation-opcode hook liveness: OBSERVED in §7, but it is not a
+  target-address control.
+- Target-address positive control: **not established in-run**. The detector
+  was validated only for a fetched WRAM code address. The planned control is
+  a synthetic fixture (`JSR` to a returning slot, whose authored `RTS` reads
+  the exact armed return-slot bytes); it has not been executed in this lane.
+
+### 8.3 Corrected observer contract (this HEAD)
+
+- `RETURN` emits `read_addr_mode`, `read_addr_hits`,
+  `read_addr_structural_valid`, `read_addr_pc` (`pending`/`unavailable`) and
+  `read_addr_stop_on_breakpoint`. It never emits a final validity.
+- `POSCTL` is the only finalizer: `cycle`, `step`, `seq`, `pc_addr`,
+  `pc_hits`, `target_hits`, `pc_valid`, `read_addr_valid`,
+  `stop_on_breakpoint`, `state` (`ok`/`no_control`/`discarded`/`unterminated`).
+- The Python driver parses `POSCTL` and pairs records strictly per
+  `(cycle, seq)`: duplicate, orphan, unterminated or malformed records are
+  refused (fail closed). Final validity additionally requires the control to
+  have fired, breakpoints to have been enabled, the structural result to be
+  non-ambiguous, `state=ok`, and a clean cycle cleanup
+  (`read_addr_discarded=0`, `read_addr_cleanup_failed=0` in that cycle's RUN).
+- Arming rollback, target disarm, control disarm and cycle cleanup removals
+  are all checked; a failed removal keeps the frame armed for cleanup and
+  invalidates the cycle. Nested live frames mark each other ambiguous.
+- A hit count is a per-reading-instruction count, not a count of reads; with
+  both bytes armed one `RTS` reads both but counts once.
+
+### 8.4 BLOCKED_ABI fields
+
+| Field | Status | Reason |
+|---|---|---|
+| Meaning of returned A/X/P (`$68`/`$83`/`$00`) | BLOCKED_ABI | no input variation without a direct JSR (DENY); no public contract source |
+| Success/failure/error conditions of `$4A` | BLOCKED_ABI | no error path reached or identifiable passively |
+| `$4A` input registers / direction | BLOCKED_ABI | not observable without a reference JSR (denied) |
+
+### 8.5 Remaining items
+
+1. Re-acquire the §8.2 runs under the §8.3 schema and report paired
+   `RETURN`/`POSCTL` results.
+2. Execute the synthetic target-address control fixture (returning slot,
+   authored `RTS`) in a real-core environment and record it before any
+   membership claim.
+3. If the target control cannot fire, keep membership UNKNOWN and do not
+   repeat the same observation.
