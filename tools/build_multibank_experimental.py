@@ -1545,11 +1545,8 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
                                  '(bad cross-bank call)')
         prev = (mnemonic, operand)
     # R3-02: only the exact slot-$34 carry-merge diamond is allowed.
-    if branch_edges:
-        if slot != 0x34:
-            raise ValueError(f'slot ${slot:02X} dispatcher has branches but only slot $34 '
-                             'carry-merge diamond is allowed')
-        _verify_slot34_carry_diamond(insns, branch_edges, tam_mpr_addrs, jsr_body_addr)
+    _verify_dispatcher_branches(slot, insns, branch_edges, tam_mpr_addrs,
+                                jsr_body_addr)
     # #1081/#1083: positive instruction allowlist and the exact restore
     # epilogue. Positional checks use the first/last TAM (switch/restore).
     switch_addr = min(tam_mpr_addrs) if tam_mpr_addrs else 0x10000
@@ -1572,6 +1569,25 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
     if tam_switches < 1:
         raise ValueError(f'slot ${slot:02X} dispatcher never switches to its '
                          f'ledger bank{bank} (dispatcher bank-target mismatch)')
+
+
+def _verify_dispatcher_branches(slot: int, insns, branch_edges,
+                                tam_mpr_addrs, jsr_body_addr) -> None:
+    """R3-02/#1186: only the exact slot-$34 carry-merge diamond may branch.
+
+    Slot $34's FAR_RESULT_CARRY contract IS the diamond, so its absence is a
+    failure too: without branches the in-place saved-P merge never runs, and
+    the $34 restore-epilogue exemption (which assumes the diamond pins the
+    exact restore) would otherwise go unchecked.
+    """
+    if slot == 0x34:
+        if not branch_edges:
+            raise ValueError('slot $34 dispatcher: carry-merge diamond required '
+                             '(FAR_RESULT_CARRY contract) but no branches found')
+        _verify_slot34_carry_diamond(insns, branch_edges, tam_mpr_addrs, jsr_body_addr)
+    elif branch_edges:
+        raise ValueError(f'slot ${slot:02X} dispatcher has branches but only slot $34 '
+                         'carry-merge diamond is allowed')
 
 
 def _verify_slot34_carry_diamond(insns, branch_edges, tam_mpr_addrs, jsr_body_addr):

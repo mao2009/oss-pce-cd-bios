@@ -820,7 +820,25 @@ class McpScreenshot(unittest.TestCase):
         self.assertTrue(s._is_broad_fixture_root(home, repo))
         if str(home.parent) != "/":
             self.assertTrue(s._is_broad_fixture_root(home.parent, repo))
-        self.assertFalse(s._is_broad_fixture_root(P("/tmp"), repo))
+        # Do not hard-code /tmp as a narrow probe: a normal worktree may itself
+        # live under /tmp, where /tmp IS an ancestor of the repo and must stay
+        # broad. A root unrelated to the repo is the property under test.
+        tmp = P("/tmp").resolve()
+        if tmp in repo.parents or repo in tmp.parents:
+            self.assertTrue(s._is_broad_fixture_root(tmp, repo))
+        else:
+            self.assertFalse(s._is_broad_fixture_root(tmp, repo))
+        neutral = repo.parent / (repo.name + "-neutral-fixture-root")
+        self.assertFalse(s._is_broad_fixture_root(neutral, repo))
+
+    def test_is_broad_fixture_root_tmp_worktree(self):
+        # Regression: with a checkout under /tmp, /tmp is a repo ancestor and
+        # must be broad; an unrelated sibling is not. The old hard-coded
+        # assertFalse(_is_broad_fixture_root("/tmp", repo)) failed there.
+        from pathlib import Path as P
+        repo = P("/tmp/lane-neutral-worktree")
+        self.assertTrue(s._is_broad_fixture_root(P("/tmp"), repo))
+        self.assertFalse(s._is_broad_fixture_root(P("/tmp/lane-neutral-fixtures"), repo))
 
     def test_repo_root_fixture_root_rejected(self):
         repo = Path(s.__file__).resolve().parents[1]
