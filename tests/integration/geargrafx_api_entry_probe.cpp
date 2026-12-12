@@ -287,12 +287,21 @@ int main(int argc, char** argv) {
         else return 2;
     }
     if (read_addr_mode != READ_ADDR_NONE && watch_slot < 0) return 2;
+    // In-run positive control: once the watched frame reaches its correlated
+    // continuation, the same WRAM-read hook is armed at the continuation
+    // opcode address. That address is fetched (read) by the next instruction,
+    // so a fired hit proves the armed hook can actually fire in this exact
+    // configuration. Without it a zero target count is INVALID, never "unread".
     struct ReadAddrFrame {
         unsigned seq;
         unsigned lo, hi;
         bool armed_lo, armed_hi;
         long hits;
         bool arm_failed, disarm_failed, ambiguous;
+        unsigned pc_addr;
+        bool pc_addr_valid, pc_armed, pc_done;
+        long pc_hits;
+        bool pc_arm_failed, pc_disarm_failed;
     };
     std::map<unsigned, ReadAddrFrame> read_addr_frames;
     // Per-frame entry snapshots, keyed by the APICALL sequence number that
@@ -369,6 +378,10 @@ int main(int argc, char** argv) {
     std::vector<s16> audio(65536);
     GeargrafxCore::GG_Debug_Run debug = {};
     debug.step_debugger = true;
+    // The core only checks memory breakpoints when the debugger caller enables
+    // them; a hit also ends the step. Without this the armed hook could never
+    // fire (the positive control proved that: 0 hits at a fetched address).
+    debug.stop_on_breakpoint = (read_addr_mode != READ_ADDR_NONE);
     auto one_instruction = [&]() {
         int samples = 0;
         core.RunToVBlank(frame.data(), audio.data(), &samples, &debug, false);
@@ -513,9 +526,17 @@ int main(int argc, char** argv) {
                     if (watch.Push(stacked_ret, from_sp, (unsigned)evt_seq, arrival_step)) {
                         if (mem_delta) snapshots[(unsigned)evt_seq] = snapshot_now();
                         if (read_addr_mode != READ_ADDR_NONE) {
-                            ReadAddrFrame f = {(unsigned)evt_seq, 0x100 + ((to_sp + 1) & 0xFF),
-                                               0x100 + ((to_sp + 2) & 0xFF), false, false, 0,
-                                               false, false, false};
+                            ReadAddrFrame f = {};
+                            f.seq = (unsigned)evt_seq;
+                            f.lo = 0x100 + ((to_sp + 1) & 0xFF);
+                            f.hi = 0x100 + ((to_sp + 2) & 0xFF);
+                            // Continuation opcode address (stacked_ret + 1).
+                            // Only usable when its 8 KiB bank is WRAM.
+                            const unsigned cont = stacked_ret + 1;
+                            if (cont <= 0xFFFF && memory->GetMpr((cont >> 13) & 7) == 0xF8) {
+                                f.pc_addr = cont & 0x1FFF;
+                                f.pc_addr_valid = true;
+                            }
                             const bool want_lo = read_addr_mode == READ_ADDR_STACK_RET_LO || read_addr_mode == READ_ADDR_STACK_RET_BOTH;
                             const bool want_hi = read_addr_mode == READ_ADDR_STACK_RET_HI || read_addr_mode == READ_ADDR_STACK_RET_BOTH;
                             if (want_lo)
@@ -603,10 +624,27 @@ int main(int argc, char** argv) {
                 // executed RTS (Memory::Read is not side-effect free).
                 std::string read_addr_suffix;
                 if (!read_addr_frames.empty() && processor->MemoryBreakpointHit()) {
-                    if (read_addr_frames.size() == 1)
-                        read_addr_frames.begin()->second.hits++;
-                    else
+                    if (read_addr_frames.size() == 1) {
+                        ReadAddrFrame& f = read_addr_frames.begin()->second;
+                        // Target and positive control are never armed together.
+                        if (f.pc_armed) f.pc_hits++; else f.hits++;
+                    } else {
                         for (auto& item : read_addr_frames) item.second.ambiguous = true;
+                    }
+                }
+                // Positive control completed: one step after arming, the
+                // continuation opcode fetch has happened. Disarm and report.
+                for (auto it = read_addr_frames.begin(); it != read_addr_frames.end(); ) {
+                    ReadAddrFrame& f = it->second;
+                    if (!f.pc_armed) { ++it; continue; }
+                    if (!processor->RemoveBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, f.pc_addr))
+                        f.pc_disarm_failed = true;
+                    f.pc_armed = false;
+                    f.pc_done = true;
+                    const bool pc_valid = !f.pc_arm_failed && !f.pc_disarm_failed && f.pc_hits > 0;
+                    std::printf("POSCTL {\"cycle\":\"%s\",\"step\":%ld,\"seq\":%u,\"pc_addr\":%u,\"pc_hits\":%ld,\"pc_valid\":%s}\n",
+                                cycle, step, f.seq, f.pc_addr, f.pc_hits, pc_valid ? "true" : "false");
+                    it = read_addr_frames.erase(it);
                 }
                 ApiWatchResult wr = watch.Observe(cpu->PC->GetValue(),
                                                   cpu->S->GetValue() & 0xFF, step,
@@ -618,13 +656,25 @@ int main(int argc, char** argv) {
                         if (f.armed_lo && !processor->RemoveBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, f.lo)) f.disarm_failed = true;
                         if (f.armed_hi && !processor->RemoveBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, f.hi)) f.disarm_failed = true;
                         const bool valid = !f.arm_failed && !f.disarm_failed && !f.ambiguous;
-                        char suffix[128];
-                        std::snprintf(suffix, sizeof(suffix), ",\"read_addr_mode\":\"%s\",\"read_addr_hits\":%ld,\"read_addr_valid\":%s",
+                        char suffix[192];
+                        std::snprintf(suffix, sizeof(suffix), ",\"read_addr_mode\":\"%s\",\"read_addr_hits\":%ld,\"read_addr_valid\":%s,\"read_addr_pc\":\"%s\"",
                                       read_addr_mode == READ_ADDR_STACK_RET_LO ? "stack_ret_lo" :
                                       read_addr_mode == READ_ADDR_STACK_RET_HI ? "stack_ret_hi" : "stack_ret_both",
-                                      f.hits, valid ? "true" : "false");
+                                      f.hits, valid ? "true" : "false",
+                                      f.pc_addr_valid ? (f.pc_done ? "done" : "pending") : "unavailable");
                         read_addr_suffix = suffix;
-                        read_addr_frames.erase(it);
+                        if (f.pc_addr_valid && !f.pc_arm_failed) {
+                            f.pc_armed = processor->AddBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, f.pc_addr, f.pc_addr, false, true, false, false);
+                            if (!f.pc_armed) {
+                                f.pc_arm_failed = true;
+                                f.pc_done = true;
+                                std::printf("POSCTL {\"cycle\":\"%s\",\"step\":%ld,\"seq\":%u,\"pc_addr\":%u,\"pc_hits\":%ld,\"pc_valid\":false}\n",
+                                            cycle, step, f.seq, f.pc_addr, f.pc_hits);
+                                read_addr_frames.erase(it);
+                            }
+                        } else {
+                            read_addr_frames.erase(it);
+                        }
                     }
                 }
                 if (mem_delta && wr.kind != ApiWatchResult::NONE) {
@@ -704,6 +754,7 @@ int main(int argc, char** argv) {
             ReadAddrFrame& f = item.second;
             if (f.armed_lo) processor->RemoveBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, f.lo);
             if (f.armed_hi) processor->RemoveBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, f.hi);
+            if (f.pc_armed) processor->RemoveBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, f.pc_addr);
         }
         read_addr_frames.clear();
         std::printf(",\"reason\":\"%s\",\"halt_confirmed\":%s,\"halted_after_step\":%ld,\"halt_confirmation_steps\":%ld,\"halt_confirmation_required\":%ld,\"apicall_truncated\":%s,\"apicall_dropped\":%ld,"

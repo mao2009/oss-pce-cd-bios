@@ -133,3 +133,84 @@ addresses; neither exists yet. ABI UNVERIFIED, DEV_CALLABLE false,
 - Runs stopped on the instruction budget, not at a halt.
 - The harness option observes WRAM addresses only; other regions are not
   covered by it.
+
+## 7. Positive control and corrected membership result (2026-12-13)
+
+Status: observation record update only. No gate change: ABI UNVERIFIED,
+DEV_CALLABLE false, `release_eligible=false`. Reference BIOS JSR 0/81,
+genuine ABI VERIFIED 0/81.
+
+### 7.1 Why M2-M4 were invalid
+
+A positive control was added to the same opt-in hook: after the correlated
+continuation, the identical WRAM-read arming call is applied to the
+continuation opcode address (`caller+3`, a WRAM address under the observed
+MPR map), which the next instruction must fetch. A `POSCTL` record reports the
+hit count and `pc_valid`.
+
+The first run of that control produced **0 hits at an address that was
+provably fetched** (the PC advanced past it), so the detector itself was
+proven unable to fire. Cause (STATIC, pinned core): the debugger entry point
+only checks memory breakpoints when the caller enables them
+(`EnableBreakpoints(debug->stop_on_breakpoint, ...)`); the probe passed
+`stop_on_breakpoint=false`. The hook was therefore inert in M1-M4, and the
+earlier 0 counts were never a membership answer. They are **INVALID**,
+superseding INCONCLUSIVE for M2-M4.
+
+Fix (this record's probe change): `stop_on_breakpoint` is enabled exactly when
+`OSS_PCE_PROBE_READ_ADDR` is not `none`; default-off behavior is unchanged.
+
+### 7.2 Conditions re-run with a fired positive control
+
+Same inputs and budget class as §2 (one genuine System Card image, media A,
+`max_apicalls=8`, watch slot `$4A`, periodic RUN pulse, 3,000,000 single-steps
+per cold/warm cycle, one process per mode).
+
+| # | Read-address mode | Cycle | Return-slot hits | Positive control |
+|---|---|---|---|---|
+| P1 | `stack_ret_lo` | cold, warm | 1, 1 | fired (`pc_hits=1`, `pc_valid=true`) |
+| P2 | `stack_ret_hi` | cold, warm | 1, 1 | fired (`pc_hits=1`, `pc_valid=true`) |
+| P3 | `stack_ret_both` | cold, warm | 1, 1 | fired (`pc_hits=1`, `pc_valid=true`) |
+
+Every call: caller `$301D`, entry `$E0DE`, correlated continuation
+(`ret_delta=1`, SP restored), MPR unchanged.
+
+### 7.3 What this establishes
+
+- **OBSERVED:** both bytes of the validated JSR return slot are read during
+  the `$4A` call (each armed alone produced a hit with the positive control
+  fired). This is a membership answer for the two bytes, not a data-address
+  measurement.
+- **OBSERVED:** the in-run positive control fires for a fetched WRAM opcode
+  address with the same hook/arming configuration, so a 0 target count in
+  this configuration would now be a valid negative.
+- **NOT established:** instruction identity. A hit is per reading
+  instruction; the core records the *opcode* address of that instruction, not
+  the data address it read. The return-slot membership is consistent with an
+  RTS pop but does not prove that an RTS executed, and it does not identify
+  which instruction performed the read.
+- Region scope: the hook observes WRAM only. Stack-page membership is
+  therefore separate from an all-regions question; zero page, CD-ROM RAM,
+  card RAM, backup RAM and VRAM membership were **not** measured (UNKNOWN for
+  this method; a region-specific arming run would be required).
+
+### 7.4 Contract table delta
+
+| Field | Status | This run |
+|---|---|---|
+| Return-slot read membership (both bytes) | OBSERVED | read (positive control fired in each single-byte mode) |
+| Positive control for the hook | OBSERVED | fired at the continuation opcode fetch |
+| Semantics of `$68`/`$83`/P=`$00` | UNKNOWN | unchanged; no input variation is possible without a direct JSR (DENY) |
+| Success/failure/error conditions | UNKNOWN | no error path reached; return values still not identified |
+| All-regions read membership | UNKNOWN | detector is WRAM-only in this run |
+
+No observed constant is promoted to ABI.
+
+### 7.5 Residual risks
+
+- Geargrafx observations are not proof of physical hardware behavior.
+- `stop_on_breakpoint=true` changes when a step returns (a hit ends the step).
+  The step counts for the watched frame were unchanged in structure
+  (correlated continuation still reached), but instruction-count comparisons
+  against runs with breakpoints disabled are not valid.
+- One hit per byte is a per-instruction count, not a count of reads.
