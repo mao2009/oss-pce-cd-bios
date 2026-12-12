@@ -40,9 +40,11 @@
 ; |err| <= 2 on 65468; max |err| = 3 on 68 inputs (cell 0 top, |slope| in
 ; [0.0614, 0.0625)). Zero, rails, symmetry and magnitude-monotonicity are exact.
 ;
-; Size: 45 bytes of code + 17 bytes of table = 62 bytes total, ending at or below
-; $E7F0 (at least 16 bytes of headroom below the $E800 probe overlay). The overlay is
-; zero-sum across sibling lanes: this budget consumption is recorded, not free.
+; Size: 45 bytes of code + 17 bytes of table = 62 bytes total. BLOCKED_CAPACITY:
+; at base 4c169997 the normal DEV bank0 OVERRIDES segment ends at $E7F8 (8 bytes
+; of $E800 headroom) and the net cost of wiring this body is 57 bytes (62 minus
+; the 5-byte fallback stub it replaces), so it cannot be linked. See
+; docs/research/slot-47-multibank-capacity-blocked.md.
 ;
 ; Zero-page layout:
 ;   $F8  m_hi    magnitude high byte (index source)

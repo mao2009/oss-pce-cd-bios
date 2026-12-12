@@ -13,6 +13,23 @@ does, mirroring the fixed-point convention of the sibling DEV math overrides MA_
 where applicable, `Y`/`P` kept, `X = $00` zero-extension for a byte result (as in MA_SQRT,
 slot `$44`).
 
+## Evidence status: grounded vs UNKNOWN
+
+| Item | Status | Basis |
+| --- | --- | --- |
+| Slot number `$47` (= jump-table index 71) | GROUNDED as a mapping HYPOTHESIS | `spec/api_contracts.json` / `spec/api_slots.json`: HuC `pcengine.inc` equate list. A table index is not executable proof. |
+| Candidate entry `$E0D5` | HYPOTHESIS | `$E000 + 3 * 71`. No reference callee has been executed. |
+| Name `MA_ATNI` | GROUNDED as a name only | HuC equates plus the Hugo HLE selector list (a selector is not entry proof). |
+| Genuine input registers / format | UNKNOWN | `spec/api_contracts.json` `arguments` = UNKNOWN. |
+| Genuine output registers / range | UNKNOWN | `returns` = UNKNOWN. |
+| Genuine flags / `Y` / `P` preservation | UNKNOWN | `flags` / `preserved` = UNKNOWN. |
+| Genuine stack requirement | UNKNOWN | `stack` = UNKNOWN. |
+| Genuine MPR / RAM / IRQ / errors / synchronization | UNKNOWN | all `UNKNOWN` in `spec/api_contracts.json`. |
+| Reference ABI verification | UNVERIFIED | `verification.status` = `NOT_RUN`, `executed_callee` = false. |
+
+The table below is the **project-own DEV definition** derived from the prepared body, not a
+discovered System Card contract.
+
 ## Contract
 
 | Item | DEV-only definition |
@@ -57,13 +74,17 @@ and `atni(0) == 0`.
 
 An exact round-half-up `atan` over all 65536 Q15 inputs needs at minimum the 32
 round-tie boundary thresholds as 16-bit words (64 bytes of table) plus a 16-bit binary
-search (~70 bytes of code) — about 140 bytes total. The OVERRIDES segment at base has
-only `$4C` (76) bytes of headroom below the `$E800` diagnostic probe overlay, and
-reclaiming layout space is an owner decision (same ceiling cited by the EX_BGON change:
-`src/bank0.cfg` must keep OVERRIDES below `$E800`). The 17-entry minimax table
-(17 bytes table + 43 bytes code = 60 bytes, ending at or below `$E7F0`) fits with
-16 bytes of headroom. The accuracy cost is bounded and machine-checked (see Rounding
-row); exactness is future work requiring a layout decision, not a silent change.
+search (~70 bytes of code) — about 140 bytes total. Capacity is the binding constraint
+for even the LIMITED version: at base `4c169997` the normal DEV bank0 OVERRIDES segment
+ends at `$E7F8`, leaving **8 bytes** below the `$E800` diagnostic probe overlay, while
+linking the body has a **57-byte net cost** (62-byte body minus the 5-byte fallback stub
+it replaces) — a **49-byte shortfall**. Reclaiming layout space is an owner decision
+(`src/bank0.cfg` must keep OVERRIDES below `$E800`; see
+[slot-47-multibank-capacity-blocked](research/slot-47-multibank-capacity-blocked.md)).
+The 17-entry minimax table (45 bytes of code + 17 bytes of table = 62 bytes) is the
+smaller-accuracy version of the same routine; the accuracy cost is bounded and
+machine-checked (see Rounding row), and exactness is future work requiring a layout
+decision, not a silent change.
 
 ## Non-goals
 

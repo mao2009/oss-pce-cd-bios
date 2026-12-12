@@ -24,9 +24,16 @@ apart from the two "EXPERIMENTAL FIXTURE" header comments added by the move. Bot
 model tests already pass against the fixture on current main. There is therefore no
 unmerged body, table or oracle left to port.
 
-## Capacity measurement (current main, pinned cc65)
+## Capacity measurement (base 3588f93c, pinned cc65; superseded)
 
-- Before wiring: `OVERRIDES $E21F-$E7AF`, `$E800` headroom ~80 bytes.
+Re-measured at `4c169997`: normal DEV `OVERRIDES $E215-$E7F8`, `$E800` headroom
+**8 bytes**, so the 57-byte net body cost is blocked by 49 bytes. The numbers
+below are the historical measurement at `3588f93c` and are kept only as
+evidence of how the budget moved; see
+[slot-47-multibank-capacity-blocked](slot-47-multibank-capacity-blocked.md)
+for the current table.
+
+- Before wiring (at `3588f93c`): `OVERRIDES $E21F-$E7AF`, `$E800` headroom ~80 bytes.
 - With the 62-byte body wired: `OVERRIDES $E21A-$E7E8`, `$E800` headroom 23 bytes
   (the start moves down 5 bytes because one `LDX #$47; JMP api_unimplemented` fallback
   stub is replaced).
