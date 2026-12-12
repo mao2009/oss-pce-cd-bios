@@ -57,11 +57,15 @@ permitted 0/81, `DEV_CALLABLE 0`).
   `run_conditions`), the mandatory probe SHA-256, and the mandatory runner
   SHA-256 (hash of the actual runner script/source used, distinct from the
   compiled probe binary; stale or untrusted runner evidence is refused).
-- Per-bank matching: the manifest carries `bank0_sha256`/`bank1_sha256`;
-  `verify_bank_shas(supplied, trusted, manifest)` requires supplied banks
-  byte-identical to the trusted in-harness build and both equal to the
-  manifest fields. `main()` records `evidence["bank_shas"]` before any core
-  execution.
+- Per-bank matching: the manifest carries `bank0_sha256` plus one field per
+  extra bank the selected map declares (`bank1_sha256`, `bank2_sha256`,
+  `bank3_sha256` for the experimental map; `bank1_sha256`/`bank3_sha256` for
+  normal DEV). `manifest_bank_sha_fields(map)` is the canonical field set and
+  `verify_multibank_manifest` refuses both a missing and an undeclared bank
+  field. `verify_bank_shas(supplied, trusted, manifest)` requires supplied
+  banks byte-identical to the trusted in-harness build and every recorded
+  bank equal to both images. `main()` records `evidence["bank_shas"]` before
+  any core execution.
 
 ## Multi-API manifest completeness
 
@@ -98,9 +102,10 @@ permitted 0/81, `DEV_CALLABLE 0`).
    (substitution with another well-formed map is refused).
 5. `verify_multibank_manifest` passes on disk (structural verification bound).
 6. Execution evidence bound to real SHAs (never self-reported flags alone):
-   `manifest.source_sha`/`source_tree`/`rom_sha256`/`bank0_sha256`/
-   `bank1_sha256` must equal `provenance.git commit`/`tree`,
-   `provenance.manifest_link` SHAs, `provenance.rom trusted/supplied` SHAs
+   `manifest.source_sha`/`source_tree`/`rom_sha256` and every map-declared
+   per-bank SHA-256 (`bank0_sha256` plus each used extra bank) must equal
+   `provenance.git commit`/`tree`, `provenance.manifest_link` SHAs,
+   `provenance.rom trusted/supplied` SHAs
    (with `supplied_is_trusted is True`), `evidence.bank_shas`, and
    `evidence.trusted_sha256`/`supplied_sha256` when present. Hollow evidence
    such as `{"provenance": {"manifest_link": {"commit_match": true,

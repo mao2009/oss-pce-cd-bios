@@ -110,6 +110,110 @@ def bank_image_offset(bank: int) -> int:
     return bank * BANK_BYTES
 
 
+def bank_sha_field_bank(field) -> int | None:
+    """Bank number of a canonical ``bank<N>_sha256`` field, or None.
+
+    Only the unpadded spelling (``bank0``, ``bank2``, ...) inside the
+    32-bank image geometry is canonical; ``bank02_sha256`` is ambiguous
+    and is never accepted.
+    """
+    if not isinstance(field, str) or not field.startswith("bank") \
+            or not field.endswith("_sha256"):
+        return None
+    digits = field[len("bank"):-len("_sha256")]
+    if not digits.isascii() or not digits.isdigit():
+        return None
+    bank = int(digits)
+    if str(bank) != digits or not 0 <= bank < NUM_BANKS:
+        return None
+    return bank
+
+
+def manifest_bank_sha_fields(map_dict: dict) -> tuple[str, ...]:
+    """Canonical per-bank manifest SHA-256 field names for a multibank map.
+
+    Every bank the map declares plus bank0 (the common bank), sorted by
+    bank number. Field spelling is ``bank<N>_sha256`` with no zero padding.
+    Raises ``ValueError`` for a non-object map, a missing/empty banks table,
+    or an unreadable/out-of-range bank id.
+    """
+    if not isinstance(map_dict, dict):
+        raise ValueError("multibank map is not an object")
+    banks = map_dict.get("banks")
+    if not isinstance(banks, dict) or not banks:
+        raise ValueError("multibank map has no banks table")
+    bank_ids = {0}
+    for key in banks:
+        try:
+            bank = int(key)
+        except (TypeError, ValueError) as error:
+            raise ValueError(f"multibank map has unreadable bank id: {key!r}") from error
+        if isinstance(key, bool) or not 0 <= bank < NUM_BANKS:
+            raise ValueError(f"multibank map bank {key!r} outside 0-{NUM_BANKS - 1}")
+        bank_ids.add(bank)
+    return tuple(f"bank{bank}_sha256" for bank in sorted(bank_ids))
+
+
+def recorded_bank_sha_fields(manifest: dict) -> tuple[str, ...]:
+    """Per-bank SHA-256 field names present in a manifest, numerically sorted.
+
+    Non-bank keys are ignored. A ``bank..._sha256``-shaped key that is not
+    canonical (zero-padded, non-numeric, out of range) is refused rather
+    than silently dropped, so a malformed field can never hide from the
+    exact-set checks.
+    """
+    if not isinstance(manifest, dict):
+        raise ValueError("multibank manifest is not an object")
+    fields = []
+    for key in manifest:
+        if not isinstance(key, str) or not key.startswith("bank") \
+                or not key.endswith("_sha256"):
+            continue
+        if bank_sha_field_bank(key) is None:
+            raise ValueError(f"manifest per-bank SHA-256 field is malformed: {key!r}")
+        fields.append(key)
+    return tuple(sorted(fields, key=bank_sha_field_bank))
+
+
+def verify_bank_sha_bindings(image, manifest: dict, map_dict: dict) -> dict[str, str]:
+    """Bind every map-declared per-bank manifest SHA-256 to the linked image.
+
+    ``image`` is the fixed 256 KiB multibank layout: bank ``N`` occupies
+    file bytes ``[N*8KiB, (N+1)*8KiB)``. The manifest's per-bank field set
+    must equal ``manifest_bank_sha_fields(map_dict)`` exactly (no missing,
+    no undeclared bank), each value must be a SHA-256 hex digest, and each
+    digest must equal the SHA-256 of its own image slice. Raises
+    ``ValueError`` on any shape, field-set or content mismatch and returns
+    ``{field: recomputed digest}`` otherwise.
+    """
+    if not isinstance(image, (bytes, bytearray)):
+        raise ValueError("multibank image is not bytes")
+    if len(image) != IMAGE_BYTES:
+        raise ValueError(f"multibank image size {len(image)} != {IMAGE_BYTES}")
+    declared = manifest_bank_sha_fields(map_dict)
+    recorded = recorded_bank_sha_fields(manifest)
+    undeclared = [field for field in recorded if field not in set(declared)]
+    if undeclared:
+        raise ValueError(
+            "manifest has undeclared per-bank SHA-256 fields: "
+            f"{undeclared}")
+    bound: dict[str, str] = {}
+    for field in declared:
+        value = manifest.get(field)
+        if not _expected_hash_valid(value):
+            raise ValueError(
+                f"manifest {field} is missing or not a 64-hex SHA-256 digest")
+        bank = bank_sha_field_bank(field)
+        offset = bank_image_offset(bank)
+        actual = hashlib.sha256(bytes(image[offset:offset + BANK_BYTES])).hexdigest()
+        if actual != value.lower():
+            raise ValueError(
+                f"manifest {field} does not match linked image bank {bank} "
+                f"(manifest {value[:12]}.. != image {actual[:12]}..)")
+        bound[field] = actual
+    return bound
+
+
 def check_overflow(bank: int, used: int, capacity: int = BANK_BYTES) -> None:
     """Hard reject when a bank's linked size exceeds its capacity."""
     if not isinstance(used, int) or isinstance(used, bool) or used < 0:

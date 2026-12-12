@@ -9,7 +9,9 @@ if __package__:
                             _bounded_run, executable, DEPENDENCIES)
     from .multibank_link import (plan_banks, bank_image_offset,
                                  link_multibank_image, verify_physical_positions,
-                                 summarize_bank, format_usage_report)
+                                 summarize_bank, format_usage_report,
+                                 manifest_bank_sha_fields, recorded_bank_sha_fields,
+                                 verify_bank_sha_bindings)
 else:
     from build_rom import (IMAGE_BYTES, BANK_BYTES, ROOT, FIRST_ENTRY, LAST_SLOT,
                            load_slots, render_table, parse_dbg, verify_bank, verify_image,
@@ -17,7 +19,9 @@ else:
                            _bounded_run, executable, DEPENDENCIES)
     from multibank_link import (plan_banks, bank_image_offset,
                                 link_multibank_image, verify_physical_positions,
-                                summarize_bank, format_usage_report)
+                                summarize_bank, format_usage_report,
+                                manifest_bank_sha_fields, recorded_bank_sha_fields,
+                                verify_bank_sha_bindings)
 
 PROFILE_ID = "multibank-experimental"
 ROM_NAME = "dev-multibank-experimental-not-compatible.pce"
@@ -537,16 +541,17 @@ def verify_multibank_manifest(manifest: dict, deadline=None, *, expected_profile
     for key in map_required_multibank_input_keys(map_dict, map_key=map_rel, profile=bound_profile):
         if key not in recorded:
             raise ValueError(f'multibank provenance missing required input {key}')
-    # Every map-declared bank must have a per-bank sha256.
-    map_banks = map_dict.get('banks', {})
-    for bkey in sorted(map_banks.keys(), key=lambda x: int(x)):
-        try:
-            b = int(bkey)
-        except Exception:
-            continue
-        bank_field = f'bank{b}_sha256'
+    # Per-bank SHA-256 binding: the manifest field set must equal the map's
+    # declared banks exactly (no missing bank, no undeclared bank), and every
+    # value must be a 64-hex digest.
+    declared_bank_fields = manifest_bank_sha_fields(map_dict)
+    for bank_field in declared_bank_fields:
         if not _is_hex64(manifest.get(bank_field)):
             raise ValueError(f'multibank manifest {bank_field} is missing or not 64-hex')
+    recorded_bank_fields = recorded_bank_sha_fields(manifest)
+    undeclared_bank_fields = [f for f in recorded_bank_fields if f not in set(declared_bank_fields)]
+    if undeclared_bank_fields:
+        raise ValueError(f'multibank manifest has undeclared per-bank SHA-256 fields: {undeclared_bank_fields}')
     overridden = manifest.get('overridden_slots')
     if not isinstance(overridden, list) or not all(isinstance(s, int) for s in overridden):
         raise ValueError('multibank manifest overridden_slots is missing or malformed')
@@ -2380,7 +2385,9 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
     for b in sorted(extra_banks):
         bb, _ = extra_banks[b]
         manifest[f'bank{b}_sha256'] = hashlib.sha256(bytes(bb)).hexdigest()
-    # Backward compat: keep bank1_sha256 key if bank1 present.
+    # Self-check: every map-declared per-bank hash is bound to the linked
+    # image before the manifest is written (exact field set, no forgery).
+    verify_bank_sha_bindings(data, manifest, map_dict)
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(f"DEV ONLY: multibank ROM generated at {target}")
     return target
