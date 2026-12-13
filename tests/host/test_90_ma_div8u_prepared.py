@@ -137,9 +137,9 @@ class ModelVsBodyTests(unittest.TestCase):
 
 
 class BodySourceTests(unittest.TestCase):
-    def test_override_is_linked_in_overrides_hi(self):
-        self.assertIn(0x50, overrides())
-        self.assertTrue((ROOT / "src" / "overrides" / "slot_50.s").exists())
+    def test_fixture_is_not_linked(self):
+        self.assertNotIn(0x50, overrides())
+        self.assertFalse((ROOT / "src" / "overrides" / "slot_50.s").exists())
 
     def test_body_label_and_algorithm_shape(self):
         source = BODY.read_text(encoding="utf-8")
@@ -214,9 +214,9 @@ class CapacityAndLedgerTests(unittest.TestCase):
         entry = next(e for e in data["slots"] if e.get("id") == 80)
         self.assertEqual(entry["state"], "NOT_READY")
         self.assertEqual(entry["abi_contract"]["status"], "UNKNOWN")
-        self.assertIsNotNone(entry["implementation"])
-        self.assertEqual(entry["implementation"]["source"], "src/overrides/slot_50.s")
-        self.assertEqual(entry.get("host_evidence"), ["tests/host/test_90_ma_div8u_prepared.py"])
+        self.assertIsNone(entry["implementation"])
+        self.assertIn("BLOCKED_CAPACITY", entry.get("note", ""))
+        self.assertEqual(entry.get("host_evidence", []), [])
 
 
 if __name__ == "__main__":

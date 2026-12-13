@@ -1519,20 +1519,14 @@
         "status": "UNKNOWN",
         "note": "reference System Card contract not verified; DEV-only project spec (docs/90-ma-div8u-contract.md)"
       },
-      "implementation": {
-        "source": "src/overrides/slot_50.s",
-        "license": "MIT (repository LICENSE)",
-        "provenance": "project-own spec, Issue #90 (MA_DIV8U restoring division; OVERRIDES_HI placement, Owner ruling)"
-      },
-      "host_evidence": [
-        "tests/host/test_90_ma_div8u_prepared.py"
-      ],
+      "implementation": null,
+      "host_evidence": [],
       "real_core_evidence": [],
       "approval": {
         "approved_by": null,
         "review_ref": null
       },
-      "note": "DEV ROM implemented in OVERRIDES_HI (OVERRIDES_HI placement); ABI UNKNOWN/UNVERIFIED; real-core evidence pending"
+      "note": "BLOCKED_CAPACITY: prepared body tests/fixtures/div8u/slot_50.s (69 B) is unlinked; normal DEV bank0 has 8 B headroom below $E800 at fbc089d7. See docs/research/90-ma-div8u-capacity-blocked.md"
     }
   ]
 }
