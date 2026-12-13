@@ -1,0 +1,115 @@
+{
+  "api": "EX_VSYNC",
+  "slot": 41,
+  "slot_hex": "0x29",
+  "entry": "0xE07B",
+  "status": "BLOCKED_ABI_DEV_ONLY_PROJECT_SPEC_ONLY_REFERENCE_ABI_UNKNOWN",
+  "release_eligible": false,
+  "genuine_abi_verified": false,
+  "dev_callable": false,
+  "caller_only_facts": {
+    "name": "EX_VSYNC",
+    "entry": "0xE07B",
+    "entry_rule": "0xE000 + 3*slot",
+    "purpose": "vertical synchronization (name only, no callee semantics)"
+  },
+  "unknown_contract_fields": [
+    "arguments",
+    "returns",
+    "clobbered",
+    "preserved",
+    "stack",
+    "mpr",
+    "ram",
+    "flags",
+    "irq",
+    "errors",
+    "synchronization"
+  ],
+  "dev_contract": {
+    "implementation": null,
+    "slot_behavior": "shared non-returning stub; no DEV body is registered",
+    "invented_semantics": []
+  },
+  "forbidden_semantics": [
+    "wait for VD set",
+    "wait for VD rising edge",
+    "wait N frames",
+    "dispatch a vsync hook",
+    "return immediately as a successful synchronization",
+    "clear or hide sprites",
+    "own or consume the VBlank IRQ"
+  ],
+  "hardware_facts": {
+    "source": "pinned Geargrafx huc6270 (test-only dependency); hardware facts only, never $29 BIOS facts",
+    "vdc_status": {
+      "vblank_bit": 32,
+      "read_mask": 63,
+      "read_clears_status": true,
+      "read_deasserts_irq1": true,
+      "vblank_latched_only_when_cr_bit3": true
+    },
+    "vectors": [
+      {
+        "name": "vblank_with_cr_ie_latches_status_and_irq",
+        "op": "vblank",
+        "cr_ie": true,
+        "status_before": 0,
+        "irq1_before": false,
+        "status_after": 32,
+        "irq1_after": true,
+        "read_value": null
+      },
+      {
+        "name": "vblank_without_cr_ie_is_not_latched",
+        "op": "vblank",
+        "cr_ie": false,
+        "status_before": 0,
+        "irq1_before": false,
+        "status_after": 0,
+        "irq1_after": false,
+        "read_value": null
+      },
+      {
+        "name": "vblank_while_already_latched_stays_latched",
+        "op": "vblank",
+        "cr_ie": true,
+        "status_before": 32,
+        "irq1_before": true,
+        "status_after": 32,
+        "irq1_after": true,
+        "read_value": null
+      },
+      {
+        "name": "status_read_returns_vd_then_clears_it_and_irq1",
+        "op": "read",
+        "cr_ie": true,
+        "status_before": 32,
+        "irq1_before": true,
+        "status_after": 0,
+        "irq1_after": false,
+        "read_value": 32
+      },
+      {
+        "name": "status_read_without_latch_is_zero_and_keeps_irq1_low",
+        "op": "read",
+        "cr_ie": true,
+        "status_before": 0,
+        "irq1_before": false,
+        "status_after": 0,
+        "irq1_after": false,
+        "read_value": 0
+      },
+      {
+        "name": "status_read_clears_a_preexisting_latch_even_without_cr_ie",
+        "op": "read",
+        "cr_ie": false,
+        "status_before": 32,
+        "irq1_before": true,
+        "status_after": 0,
+        "irq1_after": false,
+        "read_value": 32
+      }
+    ]
+  }
+}

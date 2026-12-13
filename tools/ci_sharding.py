@@ -100,6 +100,7 @@ INTEGRATION_SHARDS = {
         "test_ex_bcdbin_real_core",
         "test_g5_chain_7api_24_36",
         "test_g5_irqon_2c",
+        "test_g5_rcron_2a",
         "test_g5_rcroff_2b",
     ],
 }
