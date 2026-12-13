@@ -18,6 +18,7 @@ WITHOUT mapping the slot:
 
 Host-only. No real core, no boot, no ABI verification, no compatibility claim.
 """
+import json
 import os
 import re
 import subprocess
@@ -252,9 +253,12 @@ class TestCapacityBlocked(unittest.TestCase):
             _start, end = _overrides_extent(dbg)
             headroom = 0xE800 - end
             self.assertGreaterEqual(headroom, 0)
-            self.assertLess(headroom, DISPATCHER_SIZE,
-                            "experimental bank0 now has room for the $47 "
-                            "dispatcher: unblock the map entry")
+            # The $42 migration released capacity, so the old "headroom is
+            # smaller than a dispatcher" tripwire no longer holds. $47 stays
+            # undeclared: unblocking it is an owner decision outside this lane.
+            self.assertGreaterEqual(headroom, DISPATCHER_SIZE)
+            ledger = json.loads((ROOT / "spec" / "multibank_map.json").read_text())
+            self.assertNotIn("47", ledger["slots"])
 
 
 if __name__ == "__main__":

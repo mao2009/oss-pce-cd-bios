@@ -560,35 +560,40 @@ def verify_bank_shas(supplied: bytes, trusted: bytes, manifest: dict) -> dict:
     """Per-bank SHA-256 matching for execution evidence (fail-closed, no assert).
 
     Requires 256 KiB images, supplied banks byte-identical to the trusted
-    in-harness build, and both bank SHAs equal the manifest's bank0_sha256 /
-    bank1_sha256. Returns {'bank0_sha256', 'bank1_sha256'}. Raises ValueError
-    on any length, padding, mismatch, or malformed manifest field, so a
-    swapped bank or a forged manifest can never pass as witnessed evidence.
+    in-harness build, and EVERY per-bank SHA-256 the manifest records
+    (bank0 plus each used extra bank: bank1/bank3 for normal DEV,
+    bank1/bank2/bank3 for experimental) equal to both images. The map's
+    exact bank set is enforced by ``verify_multibank_manifest`` before this
+    runs. Returns ``{field: digest}``. Raises ValueError on any length,
+    padding, mismatch, or malformed manifest field, so a swapped bank or a
+    forged/omitted bank hash can never pass as witnessed evidence.
     """
+    from multibank_link import bank_image_offset, bank_sha_field_bank, recorded_bank_sha_fields
     if not isinstance(manifest, dict):
         raise ValueError('bank evidence manifest is not an object')
     if len(supplied) != IMAGE_BYTES or len(trusted) != IMAGE_BYTES:
         raise ValueError('bank evidence image size invalid (not multibank profile)')
-    for field in ('bank0_sha256', 'bank1_sha256'):
+    fields = recorded_bank_sha_fields(manifest)
+    if 'bank0_sha256' not in fields:
+        raise ValueError('manifest bank0_sha256 is missing')
+    verified = {}
+    for field in fields:
         if not _is_hex(manifest.get(field), 64):
             raise ValueError(f'manifest {field} is missing or not 64-hex')
-    bank0_sup = hashlib.sha256(bytes(supplied[:BANK_BYTES])).hexdigest()
-    bank1_sup = hashlib.sha256(bytes(supplied[BANK_BYTES:2 * BANK_BYTES])).hexdigest()
-    bank0_tru = hashlib.sha256(bytes(trusted[:BANK_BYTES])).hexdigest()
-    bank1_tru = hashlib.sha256(bytes(trusted[BANK_BYTES:2 * BANK_BYTES])).hexdigest()
-    if bank0_sup != manifest.get('bank0_sha256'):
-        raise ValueError('supplied bank0 does not match manifest bank0_sha256')
-    if bank1_sup != manifest.get('bank1_sha256'):
-        raise ValueError('supplied bank1 does not match manifest bank1_sha256')
-    if bank0_tru != manifest.get('bank0_sha256'):
-        raise ValueError('trusted bank0 does not match manifest bank0_sha256')
-    if bank1_tru != manifest.get('bank1_sha256'):
-        raise ValueError('trusted bank1 does not match manifest bank1_sha256')
-    if bank0_sup != bank0_tru:
-        raise ValueError('supplied bank0 differs from trusted bank0')
-    if bank1_sup != bank1_tru:
-        raise ValueError('supplied bank1 differs from trusted bank1')
-    return {'bank0_sha256': bank0_sup, 'bank1_sha256': bank1_sup}
+        bank = bank_sha_field_bank(field)
+        if bank is None:  # pragma: no cover - recorded_bank_sha_fields already refuses this
+            raise ValueError(f'manifest {field} is not a canonical bank field')
+        offset = bank_image_offset(bank)
+        supplied_sha = hashlib.sha256(bytes(supplied[offset:offset + BANK_BYTES])).hexdigest()
+        trusted_sha = hashlib.sha256(bytes(trusted[offset:offset + BANK_BYTES])).hexdigest()
+        if supplied_sha != manifest.get(field):
+            raise ValueError(f'supplied {field} does not match manifest {field}')
+        if trusted_sha != manifest.get(field):
+            raise ValueError(f'trusted {field} does not match manifest {field}')
+        if supplied_sha != trusted_sha:
+            raise ValueError(f'supplied {field} differs from trusted {field}')
+        verified[field] = supplied_sha
+    return verified
 
 
 def link_execution_evidence(manifest: dict, git: dict, trusted_sha256: str,
@@ -623,15 +628,22 @@ def link_execution_evidence(manifest: dict, git: dict, trusted_sha256: str,
         raise ValueError('manifest run_conditions.mode does not match run mode')
     if manifest.get('mode') != run.get('mode'):
         raise ValueError('manifest mode != run_conditions.mode (inconsistent)')
-    return {
+    from multibank_link import recorded_bank_sha_fields
+    bank_fields = recorded_bank_sha_fields(manifest)
+    if 'bank0_sha256' not in bank_fields:
+        raise ValueError('manifest bank0_sha256 is missing')
+    record = {
         'source_sha': manifest.get('source_sha'),
         'source_tree': manifest.get('source_tree'),
         'rom_sha256': manifest.get('rom_sha256'),
-        'bank0_sha256': manifest.get('bank0_sha256'),
-        'bank1_sha256': manifest.get('bank1_sha256'),
-        'commit_match': manifest.get('source_sha') == git.get('commit'),
-        'tree_match': manifest.get('source_tree') == git.get('tree'),
     }
+    for field in bank_fields:
+        if not _is_hex(manifest.get(field), 64):
+            raise ValueError(f'manifest {field} is missing or not 64-hex')
+        record[field] = manifest.get(field)
+    record['commit_match'] = manifest.get('source_sha') == git.get('commit')
+    record['tree_match'] = manifest.get('source_tree') == git.get('tree')
+    return record
 
 
 def collect_run_provenance(manifest: dict, trusted_sha256: str, supplied_sha256: str,

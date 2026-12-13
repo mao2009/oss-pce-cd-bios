@@ -9,7 +9,9 @@ if __package__:
                             _bounded_run, executable, DEPENDENCIES)
     from .multibank_link import (plan_banks, bank_image_offset,
                                  link_multibank_image, verify_physical_positions,
-                                 summarize_bank, format_usage_report)
+                                 summarize_bank, format_usage_report,
+                                 manifest_bank_sha_fields, recorded_bank_sha_fields,
+                                 verify_bank_sha_bindings)
 else:
     from build_rom import (IMAGE_BYTES, BANK_BYTES, ROOT, FIRST_ENTRY, LAST_SLOT,
                            load_slots, render_table, parse_dbg, verify_bank, verify_image,
@@ -17,7 +19,9 @@ else:
                            _bounded_run, executable, DEPENDENCIES)
     from multibank_link import (plan_banks, bank_image_offset,
                                 link_multibank_image, verify_physical_positions,
-                                summarize_bank, format_usage_report)
+                                summarize_bank, format_usage_report,
+                                manifest_bank_sha_fields, recorded_bank_sha_fields,
+                                verify_bank_sha_bindings)
 
 PROFILE_ID = "multibank-experimental"
 ROM_NAME = "dev-multibank-experimental-not-compatible.pce"
@@ -57,6 +61,20 @@ REQUIRED_MULTIBANK_INPUTS = (
 )
 _KNOWN_MAP_KEYS = ('spec/multibank_map.json', 'spec/multibank_map_dev.json')
 _HEX64 = frozenset('0123456789abcdef')
+# Bank0 shared-routine names are ca65 global identifiers (the linked labels a
+# bank body may import). Anything else (addresses, cheap locals, dotted names)
+# is not a shared-routine symbol reference.
+_SHARED_ROUTINE_NAME_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
+# ld65 map sections read by the post-link import check (exact header text).
+_LD65_MAP_EXPORTS_HEADER = 'Exports list by name'
+_LD65_MAP_IMPORTS_HEADER = 'Imports list'
+# `.import`/`.importzp`, optionally preceded by a label (`lbl: .import x`).
+_IMPORT_DIRECTIVE_RE = re.compile(r'^(?:[A-Za-z_][A-Za-z0-9_]*:\s*)?\.import(?:zp)?\b',
+                                 re.IGNORECASE)
+# ld65 PrintExportMap prints `%-25s %06lX %c%c%c%c`: optional R (referenced),
+# L/E (label/expression), one address-size code (Z/A/F/L), optional I (condes).
+_LD65_EXPORT_FLAGS_RE = re.compile(r'^R?[LE][ZAFL]I?$')
+_LD65_LABEL_RE = re.compile(r'^al ([0-9A-Fa-f]{6}) \.([A-Za-z_][A-Za-z_0-9]*)$', re.M)
 _OVERRIDE_KEY_RE = re.compile(r'^src/overrides/slot_[0-9A-Fa-f]{2}\.s$')
 _BANK_CFG_KEY_RE = re.compile(r'^src/bank(\d+)\.cfg$')
 _BANK_BODY_KEY_RE = re.compile(r'^src/bank(\d+)/slot_[0-9A-Fa-f]{2}_bank\d+\.s$')
@@ -523,16 +541,17 @@ def verify_multibank_manifest(manifest: dict, deadline=None, *, expected_profile
     for key in map_required_multibank_input_keys(map_dict, map_key=map_rel, profile=bound_profile):
         if key not in recorded:
             raise ValueError(f'multibank provenance missing required input {key}')
-    # Every map-declared bank must have a per-bank sha256.
-    map_banks = map_dict.get('banks', {})
-    for bkey in sorted(map_banks.keys(), key=lambda x: int(x)):
-        try:
-            b = int(bkey)
-        except Exception:
-            continue
-        bank_field = f'bank{b}_sha256'
+    # Per-bank SHA-256 binding: the manifest field set must equal the map's
+    # declared banks exactly (no missing bank, no undeclared bank), and every
+    # value must be a 64-hex digest.
+    declared_bank_fields = manifest_bank_sha_fields(map_dict)
+    for bank_field in declared_bank_fields:
         if not _is_hex64(manifest.get(bank_field)):
             raise ValueError(f'multibank manifest {bank_field} is missing or not 64-hex')
+    recorded_bank_fields = recorded_bank_sha_fields(manifest)
+    undeclared_bank_fields = [f for f in recorded_bank_fields if f not in set(declared_bank_fields)]
+    if undeclared_bank_fields:
+        raise ValueError(f'multibank manifest has undeclared per-bank SHA-256 fields: {undeclared_bank_fields}')
     overridden = manifest.get('overridden_slots')
     if not isinstance(overridden, list) or not all(isinstance(s, int) for s in overridden):
         raise ValueError('multibank manifest overridden_slots is missing or malformed')
@@ -619,6 +638,271 @@ def _normalize_bank_ref(ref, what: str) -> int:
     return bank
 
 
+def parse_bank0_labels(text: str) -> dict[str, int]:
+    """Exported label name -> linked bank0 address from an ld65 `-Ln` file.
+
+    Only `al AAAAAA .name` records (absolute, global/exported labels) are read.
+    A name repeated with a different address is a duplicate definition and is
+    refused: a shared routine must have exactly one linked address, never an
+    ambiguous last-wins value. (ld65 may repeat an alias with the same address;
+    that is harmless and kept once.) Empty/foreign label files are refused (a
+    missing bank0 link is not a valid empty symbol table).
+    """
+    if not isinstance(text, str):
+        raise ValueError('bank0 label file is not text')
+    labels: dict[str, int] = {}
+    for address, name in _LD65_LABEL_RE.findall(text):
+        value = int(address, 16)
+        if name in labels and labels[name] != value:
+            raise ValueError(f'duplicate bank0 label definition: {name} '
+                             f'(${labels[name]:04X} and ${value:04X})')
+        labels.setdefault(name, value)
+    if not labels:
+        raise ValueError('bank0 label file contains no exported labels')
+    return labels
+
+
+def resolve_shared_routines(names, labels: dict[str, int],
+                            bank0_window: tuple[int, int]) -> dict[str, int]:
+    """Resolve the allowed shared-routine names against linked bank0 labels.
+
+    Fail-closed: an undefined name, a non-global/invalid name, or an address
+    outside the bank0 CPU window (MPR7) is refused. The address always comes
+    from the link output; the map never pins a number for a named routine.
+    """
+    if not isinstance(labels, dict):
+        raise ValueError('bank0 labels are not a mapping')
+    start, end = bank0_window
+    if not (0 <= start < end <= 0x10000):
+        raise ValueError(f'bank0 window invalid: ${start:04X}-${end:04X}')
+    resolved: dict[str, int] = {}
+    for name in names:
+        if not isinstance(name, str) or not _SHARED_ROUTINE_NAME_RE.fullmatch(name):
+            raise ValueError(f'shared routine name {name!r} is not a ca65 global identifier')
+        if name in resolved:
+            raise ValueError(f'duplicate shared routine name: {name}')
+        if name not in labels:
+            raise ValueError(f'shared routine {name!r} is undefined in the linked bank0 labels')
+        address = labels[name]
+        if not (start <= address < end):
+            raise ValueError(f'shared routine {name} ${address:04X} is outside the '
+                             f'bank0 window ${start:04X}-${end:04X}')
+        resolved[name] = address
+    return resolved
+
+
+def render_shared_symbols_source(names) -> str:
+    """Generated assembly that exports bank0 shared-routine absolute symbols.
+
+    Assembled with `ca65 -D <name>=$<linked bank0 address>` (one per name), so
+    the values come from the linked bank0 output, never from a hard-coded map
+    number. The resulting object emits no bytes; it is only a link input for
+    bank bodies that `.import` a shared routine.
+    """
+    lines = ['; GENERATED by tools/build_multibank_experimental.py -- do not edit.',
+             '; Bank0 shared-routine symbols resolved from the linked bank0 labels.',
+             '.setcpu "huc6280"']
+    for name in sorted(names):
+        if not _SHARED_ROUTINE_NAME_RE.fullmatch(name):
+            raise ValueError(f'shared routine name {name!r} is not a ca65 global identifier')
+        lines.append(f'.export {name}')
+    return '\n'.join(lines) + '\n'
+
+
+def check_body_shared_imports(source_text: str, allowed_names) -> set[str]:
+    """Early source-level check of a bank body's `.import`/`.importzp` directives.
+
+    Every `.import` in the body source must name a shared routine declared in
+    `shared_routines.bank0` (by name). A bank body may not pull in another
+    bank's symbol, a bank0 non-shared label, or an unknown external: those
+    would either dangle at link time or silently couple banks. Returns the
+    imported names for reporting.
+
+    This is a fast diagnostic, NOT the gate: a source scan cannot see
+    `.include`, `.if`, or an import that resolves from another object in the
+    same bank. `check_bank_linked_imports` validates the linked ld65 map and
+    is the authoritative check.
+    """
+    if not isinstance(source_text, str):
+        raise ValueError('bank body source is not text')
+    allowed = set(allowed_names)
+    imported: set[str] = set()
+    for line in source_text.splitlines():
+        code = line.split(';', 1)[0].strip()
+        m = _IMPORT_DIRECTIVE_RE.match(code)
+        if not m:
+            continue
+        rest = code[m.end():].strip()
+        for token in rest.replace(',', ' ').split():
+            name = token.strip('"')
+            if not _SHARED_ROUTINE_NAME_RE.fullmatch(name):
+                raise ValueError(f'bank body imports invalid symbol {token!r}')
+            if name not in allowed:
+                raise ValueError(f'bank body imports non-shared symbol {name!r} '
+                                 '(not listed in shared_routines.bank0)')
+            imported.add(name)
+    return imported
+
+
+def _ld65_map_sections(text: str) -> dict[str, list[str]]:
+    """Split an ld65 `-m` map into its named sections (headers are `Name:` lines).
+
+    Only the known section headers are recognised, so an import entry such as
+    `div16u_finish (shared.o):` stays inside the Imports section instead of
+    being mistaken for a new header.
+    """
+    if not isinstance(text, str):
+        raise ValueError('ld65 map is not text')
+    headers = ('Modules list', 'Segment list', _LD65_MAP_EXPORTS_HEADER,
+               'Exports list by value', _LD65_MAP_IMPORTS_HEADER)
+    sections: dict[str, list[str]] = {}
+    current = None
+    for raw in text.splitlines():
+        line = raw.rstrip()
+        if line.endswith(':') and line[:-1] in headers:
+            current = line[:-1]
+            sections.setdefault(current, [])
+            continue
+        if current is not None:
+            sections[current].append(line)
+    return sections
+
+
+def parse_ld65_map_exports(text: str, expected=None) -> dict[str, int]:
+    """Exported symbol -> linked address from an ld65 map `Exports list by name`.
+
+    ld65 prints two entries per line (40 columns each), so a line is either one
+    `name address flags` entry or two of them. Both entries are parsed; a
+    truncated/malformed second entry is refused instead of silently ignored.
+
+    This is the linker's own view of where a name ended up, so it is the
+    independent counterpart to the bank0 label file: when `expected` (the
+    bank0-resolved addresses) is given, every parsed symbol must agree with it.
+    A name repeated at a different address is refused.
+    """
+    sections = _ld65_map_sections(text)
+    if _LD65_MAP_EXPORTS_HEADER not in sections:
+        raise ValueError('ld65 map has no `Exports list by name` section')
+    if expected is not None and not isinstance(expected, dict):
+        raise ValueError('expected ld65 map exports are not a mapping')
+    exports: dict[str, int] = {}
+    for line in sections[_LD65_MAP_EXPORTS_HEADER]:
+        fields = line.split()
+        if not fields or line.strip().strip('-') == '':
+            continue
+        if len(fields) == 3:
+            entries = [fields]
+        elif len(fields) == 6:
+            entries = [fields[:3], fields[3:]]
+        elif len(fields) in (4, 5):
+            raise ValueError(f'incomplete second export entry in ld65 map: {line!r}')
+        else:
+            raise ValueError(f'malformed ld65 map export line: {line!r}')
+        for name, address, flags in entries:
+            if not _SHARED_ROUTINE_NAME_RE.fullmatch(name):
+                raise ValueError(f'malformed ld65 map export name: {name!r}')
+            if not re.fullmatch(r'[0-9A-Fa-f]{6}', address):
+                raise ValueError(f'malformed ld65 map export address: {line!r}')
+            if not _LD65_EXPORT_FLAGS_RE.fullmatch(flags):
+                raise ValueError(f'malformed ld65 map export flags: {line!r}')
+            value = int(address, 16)
+            if name in exports and exports[name] != value:
+                raise ValueError(f'duplicate ld65 map export {name} '
+                                 f'(${exports[name]:04X} and ${value:04X})')
+            exports.setdefault(name, value)
+    if expected is not None:
+        for name, value in exports.items():
+            if name in expected and expected[name] != value:
+                raise ValueError(f'ld65 map export {name} ${value:04X} is not the '
+                                 f'bank0 address ${expected[name]:04X}')
+    return exports
+
+
+def parse_ld65_map_imports(text: str) -> dict[str, dict]:
+    """Imported symbol -> `{'defined_by': module, 'importers': [...]}`.
+
+    Reads the ld65 map `Imports list`, which is generated from the assembled
+    objects: every external reference (`.import`, `.importzp`, and anything
+    pulled in by `.include`, a macro, or a labelled directive) appears here
+    with the module that defines it. That makes it the authoritative check,
+    unlike a scan of the body's source text.
+    """
+    sections = _ld65_map_sections(text)
+    if _LD65_MAP_IMPORTS_HEADER not in sections:
+        raise ValueError('ld65 map has no `Imports list` section')
+    imports: dict[str, dict] = {}
+    current = None
+    for line in sections[_LD65_MAP_IMPORTS_HEADER]:
+        if not line.strip() or line.strip().strip('-') == '':
+            continue
+        if not line.startswith(' '):
+            m = re.match(r'^(\S+) \((.+)\):$', line)
+            if not m:
+                raise ValueError(f'malformed ld65 map import line: {line!r}')
+            name, module = m.group(1), m.group(2)
+            if not _SHARED_ROUTINE_NAME_RE.fullmatch(name):
+                raise ValueError(f'malformed ld65 map import name: {name!r}')
+            if name in imports:
+                raise ValueError(f'duplicate ld65 map import entry: {name}')
+            current = imports.setdefault(
+                name, {'defined_by': module, 'importers': []})
+            current['defined_by'] = module
+            continue
+        if current is None:
+            raise ValueError(f'ld65 map import reference before any entry: {line!r}')
+        fields = line.split()
+        current['importers'].append(fields[0] if fields else '')
+    return imports
+
+
+def _ld65_module_name(name: str) -> str:
+    """The module name ld65 prints for an object: its file name, no directory.
+
+    `PrintImportMap()` writes `GetObjFileName()`, which is `GetModule()` of the
+    argv path, and `FindName()` strips everything up to the last `/` or `\\`.
+    The definer check therefore matches this ld65 module name, not argv.
+    """
+    if not isinstance(name, str):
+        raise ValueError(f'ld65 module name is not text: {name!r}')
+    return re.split(r'[\\/]', name)[-1]
+
+
+def check_bank_linked_imports(map_text: str, allowed_names, shared_resolved,
+                              shared_module: str = 'bank0_shared.o') -> set[str]:
+    """Refuse a linked bank whose externals are not the mapped bank0 routines.
+
+    Post-link gate over the ld65 map, so it sees what the objects really
+    reference: an allowed name must be defined by the generated shared object
+    *and* be linked at the bank0-resolved address. A disallowed name -- even
+    one smuggled in by `.importzp`, `.include`, a macro, a labelled directive,
+    or resolved from another object in the same bank -- is refused.
+    """
+    allowed = set(allowed_names)
+    resolved = dict(shared_resolved)
+    if allowed != set(resolved):
+        raise ValueError('allowed shared names and resolved addresses disagree')
+    exports = parse_ld65_map_exports(map_text, resolved)
+    imports = parse_ld65_map_imports(map_text)
+    shared_module_name = _ld65_module_name(shared_module)
+    for name, info in imports.items():
+        if name not in allowed:
+            raise ValueError(
+                f'bank imports non-shared symbol {name!r} '
+                f'(defined by {info["defined_by"]}; not listed in shared_routines.bank0)')
+        if _ld65_module_name(info['defined_by']) != shared_module_name:
+            raise ValueError(
+                f'bank imports shared name {name} from {info["defined_by"]}, '
+                f'not the bank0 shared-routine object {shared_module}')
+        address = exports.get(name)
+        if address is None:
+            raise ValueError(f'bank imports {name} but the ld65 map exports no address')
+        if address != resolved[name]:
+            raise ValueError(
+                f'bank linked {name} at ${address:04X}, not the bank0 address '
+                f'${resolved[name]:04X}')
+    return set(imports)
+
+
 def _parse_slot_key(key) -> int:
     """Slot keys are canonical two-digit hex (`"3F"`); value must be an API slot."""
     if not isinstance(key, str) or len(key) != 2:
@@ -636,7 +920,10 @@ def load_multibank_map(map_path=None, expected_profile=None) -> dict:
     """Fail-closed ledger load: slot-physical bank, table-dispatcher, dispatcher-body,
     logical-physical consistency, and shared-routine refs.
 
-    Returns `{'slots': {slot: {...}}, 'banks': {bank: {...}}, 'shared_bank0': [...]}`.
+    Returns `{'slots': {slot: {...}}, 'banks': {bank: {...}}, 'shared_bank0': [...],
+    'shared_names': [...]}`. Named shared routines are resolved from the linked
+    bank0 labels by the caller (resolve_shared_routines); the loader only checks
+    their syntax and uniqueness.
     Every malformed/missing/undeclared/out-of-range/oversize/mismatched record
     raises ValueError (never assert, so `python -O` cannot disable the gate).
     `map_path=None` reads the live MAP_FILE global (monkeypatchable in tests).
@@ -767,27 +1054,39 @@ def load_multibank_map(map_path=None, expected_profile=None) -> dict:
     if not isinstance(raw_shared, dict):
         raise ValueError('multibank map shared_routines is not an object')
     shared_bank0: list[int] = []
+    shared_names: list[str] = []
     for key, addrs in raw_shared.items():
         bank = _normalize_bank_ref(key, 'shared_routines')
         if bank not in banks:
             raise ValueError(f'multibank map shared_routines uses undeclared bank {bank}')
         if not isinstance(addrs, list):
             raise ValueError(f'multibank map shared_routines bank{bank} is not a list')
+        if bank != 0:
+            raise ValueError('multibank map shared_routines only supports bank0 '
+                             'in this profile')
         wstart, wend = banks[bank]['window_start'], banks[bank]['window_end']
-        for addr in addrs:
-            value = _parse_hex_int(addr, f'shared_routines bank{bank}')
-            if not (wstart <= value < wend):
-                raise ValueError(f'multibank map shared_routines bank{bank} '
-                                 f'${value:04X} outside bank window (out-of-range)')
-            if bank == 0:
+        for entry in addrs:
+            if isinstance(entry, str) and entry.strip().lower().startswith('0x'):
+                # Legacy pinned address: still validated against the bank0 window.
+                value = _parse_hex_int(entry, 'shared_routines bank0')
+                if not (wstart <= value < wend):
+                    raise ValueError(f'multibank map shared_routines bank0 '
+                                     f'${value:04X} outside bank window (out-of-range)')
                 if value in shared_bank0:
                     raise ValueError(f'multibank map duplicate shared_routines bank0 '
                                      f'${value:04X}')
                 shared_bank0.append(value)
+            elif isinstance(entry, str) and _SHARED_ROUTINE_NAME_RE.fullmatch(entry):
+                # Named routine: resolved from the linked bank0 labels at build time.
+                if entry in shared_names:
+                    raise ValueError(f'multibank map duplicate shared_routines bank0 '
+                                     f'name {entry!r}')
+                shared_names.append(entry)
             else:
-                raise ValueError('multibank map shared_routines only supports bank0 '
-                                 'in this profile')
-    return {'slots': slots, 'banks': banks, 'shared_bank0': sorted(shared_bank0), 'raw': m}
+                raise ValueError(f'multibank map shared_routines bank0 entry {entry!r} '
+                                 'is neither a 0x address nor a symbol name')
+    return {'slots': slots, 'banks': banks, 'shared_bank0': sorted(shared_bank0),
+            'shared_names': sorted(shared_names), 'raw': m}
 
 
 def _dispatcher_spans_for(dbg, slot: int) -> list[tuple[int, int]]:
@@ -995,17 +1294,186 @@ _DISPATCHER_ALLOWED = frozenset({
     'jsr', 'plx', 'txa', 'inx', 'txs', 'dex', 'plp', 'rts',
 })
 _DISPATCHER_ALLOWED_34 = _DISPATCHER_ALLOWED | {'bcc', 'bra', 'ora', 'and', 'sta'}
-# Stack-page operands the dispatcher may read; a nonzero $21xx base is
-# still constrained to the stack page ($22xx would leave it).
-_DISPATCHER_LDA_STACK_RE = re.compile(r'^\$21[0-9a-f]{2},x$')
+# $42 FAR_RESULT_P merges the body result flags into the saved caller P
+# branchlessly on the stack page (no control flow), so it needs the same
+# stack-page read/modify/write mnemonics but no branches.
+_DISPATCHER_ALLOWED_42 = _DISPATCHER_ALLOWED | {'eor', 'and', 'sta'}
+_DISPATCHER_ALLOWED_BY_SLOT = {0x34: _DISPATCHER_ALLOWED_34,
+                               0x42: _DISPATCHER_ALLOWED_42}
+# Stack-page operands (#1081, #1173). `$2100,X` is in-page for every 8-bit X
+# ($2100 + $FF = $21FF). A nonzero base is in-page only while X has a proven
+# offset from S. After TSX, X = S; a later push/pop changes S but not X, so
+# the model tracks X = S + k (k = pushes - pops since TSX) and treats the
+# relation as 8-bit arithmetic: negative k (DEX without matching INX) can
+# wrap X to a high value, so it is not a small bound. With entry S <= $FF and
+# the no-wrap premise entry S >= depth - s_off, X is bounded as below. The
+# deepest nonzero-base read is `$2102,X` at depth 5 (`X = S + 1`, so
+# `X = entry_S - 4` and the exact premise is entry S >= 4) and the deepest TSX
+# is at depth 6 (the body `rts` pops the JSR return address before the
+# continuation, so the call frame is not counted), so the conservative premise
+# is entry S >= 6; every per-API STACK_BOUNDS row is >= $08 and the host
+# test pins both deepest depths. The MPR6 switch does not affect this: $2100-$21FF lives in MPR1, never in the
+# switched $C000-$DFFF window, so every stack-page operand read in
+# far_call.inc is post-switch.
+_DISPATCHER_LDA_STACK_RE = re.compile(r'^\$21([0-9a-f]{2}),x$')
+_DISPATCHER_PUSHES = frozenset({'php', 'pha', 'phx', 'phy'})
+_DISPATCHER_POPS = frozenset({'plp', 'pla', 'plx', 'ply'})
+_DISPATCHER_BRANCHES = frozenset({'bcc', 'bra'})
+
+# Trusted per-slot dispatcher entry SP bounds mirrored from the STACK_BOUNDS
+# contract in tests/host/test_wave4_laneB_dispatcher.py. These are the ONLY
+# source of entry_min for the verifier; candidate instructions may never
+# raise them. #1215: keep this mapping generic (slot -> int) so a future
+# FAR_RESULT_P / frame-offset change can reuse it without changing the
+# stack-page safety model.
+_DISPATCHER_ENTRY_MIN = {
+    0x34: 0x0A,
+    0x3F: 0x0B,
+    0x42: 0x0D,
+    0x45: 0x08,
+}
+# Documented generic no-wrap premise for the shared dispatcher template
+# (docs/1020-multibank-formal.md: deepest TSX is D=6). Slots without their
+# own caller contract row must not fall back to a bound inferred from the
+# candidate instructions; this constant is the conservative trusted default.
+_DISPATCHER_ENTRY_MIN_DEFAULT = 0x06
+
+
+def _dispatcher_max_index_x(depth: int, s_off: int, x_off, s_known: bool,
+                            entry_min) -> int:
+    """Upper bound on 8-bit X for `lda $21xx,x` at this point (fail-closed).
+
+    Models S = entry_S - depth + s_off with entry_S in [entry_min, $FF]
+    (`entry_min` is the host-pinned no-wrap premise), and X = (S + x_off)
+    mod 256. Returns $FF (only base $2100 is safe) when X is unrelated to S
+    or a wrap cannot be excluded.
+    """
+    if not s_known or x_off is None or entry_min is None:
+        return 0xFF
+    # X = (entry_S + c) mod 256 with c = -depth + s_off + x_off, and
+    # entry_S in [entry_min, $FF]. A negative c wraps only when entry_S can
+    # be smaller than -c; otherwise the largest X is $FF + c.
+    c = -depth + s_off + x_off
+    if c < 0 and entry_min + c >= 0:
+        return 0xFF + c
+    return 0xFF
+
+
+def _advance_dispatcher_stack(depth: int, s_off: int, x_off, s_known: bool,
+                              entry_min, mnemonic: str):
+    """Advance the S/X provenance model past one dispatcher instruction.
+
+    `s_known` is False once S no longer has a proven relation to entry S
+    (TXS from unknown X, or a branch merge); `entry_min` is the host-pinned
+    lower bound on entry S, raised at every TSX (the stack contract covers
+    every TSX, and the host test pins the deepest one).
+    """
+    if mnemonic == 'tsx':
+        if not s_known or entry_min is None:
+            x_off = None
+        else:
+            # Trusted fixed bound: never raise it from candidate instructions.
+            if depth - s_off > entry_min:
+                x_off = None  # no-wrap premise no longer proven
+            else:
+                x_off = 0
+    elif mnemonic in ('tax', 'txa', 'plx'):
+        x_off = None
+    elif mnemonic == 'inx' and x_off is not None:
+        x_off += 1
+    elif mnemonic == 'dex' and x_off is not None:
+        x_off -= 1
+    elif mnemonic == 'txs':
+        if x_off is None or not s_known:
+            # S := X with unknown X: no relation to entry S survives.
+            s_known = False
+            depth, s_off, x_off = 0, 0, None
+        else:
+            s_off += x_off
+            x_off = 0
+    elif mnemonic == 'jsr':
+        # The body `rts` pops this return address before the dispatcher
+        # resumes, so the call has net-zero effect on the continuation's S.
+        # Only X is lost: the body returns its own X per its contract.
+        x_off = None
+    if mnemonic in _DISPATCHER_PUSHES:
+        depth += 1
+        if x_off is not None:
+            x_off += 1
+    elif mnemonic in _DISPATCHER_POPS:
+        depth -= 1
+        if x_off is not None:
+            x_off -= 1
+    return depth, s_off, x_off, s_known, entry_min
+
+
+def _merge_dispatcher_state(current, incoming):
+    """Merge two control-flow states; differing provenance becomes unknown."""
+    if incoming is None:
+        return current
+    if current is None:
+        return incoming
+    if current == incoming:
+        return current
+    # Conservative join: provenance lost. Keep a trusted (non-None) bound if
+    # either side has one; never widen beyond the tighter of two trusted
+    # bounds.
+    bounds = [v for v in (current[4], incoming[4]) if v is not None]
+    merged_entry = min(bounds) if bounds else None
+    return (0, 0, None, False, merged_entry)
+
+
+def _branch_target(address: int, raw, operand: str):
+    """Branch target from the relative operand byte, else `$XXXX` text."""
+    if isinstance(raw, (bytes, bytearray)) and len(raw) >= 2:
+        offset = raw[1] - 0x100 if raw[1] >= 0x80 else raw[1]
+        return address + 2 + offset
+    op = operand.strip()
+    if op.startswith('$'):
+        try:
+            return int(op[1:], 16)
+        except ValueError:
+            return None
+    return None
+
 
 
 def _verify_dispatcher_allowlist(slot: int, insns, switch_addr: int,
-                                 restore_addr: int) -> None:
+                                 restore_addr: int, entry_min=None) -> None:
     """#1081: positive mnemonic/operand allowlist for dispatcher instructions."""
-    allowed = _DISPATCHER_ALLOWED_34 if slot == 0x34 else _DISPATCHER_ALLOWED
+    allowed = _DISPATCHER_ALLOWED_BY_SLOT.get(slot, _DISPATCHER_ALLOWED)
+    # Net pushes since entry (S = entry_S - depth + s_off), X = S + x_off.
+    depth, s_off, x_off = 0, 0, None
+    s_known = True
+    # entry_min is the FIXED trusted per-slot bound from STACK_BOUNDS; never
+    # inferred or raised from candidate instructions. Default None keeps the
+    # verifier fail-closed for X (only $2100,X is then safe).
+    starts = {insn[0] for insn in insns}
+    pending = {}  # forward branch target -> state on the taken path
+
     for index, (address, _size, _raw, mnemonic, operand) in enumerate(insns):
         op = operand.strip().lower()
+        state = (depth, s_off, x_off, s_known, entry_min)
+        if address in pending:
+            state = _merge_dispatcher_state(state, pending.pop(address))
+            depth, s_off, x_off, s_known, entry_min = state
+        max_x = _dispatcher_max_index_x(
+            depth, s_off, x_off, s_known, entry_min)
+        if mnemonic in _DISPATCHER_BRANCHES:
+            target = _branch_target(address, _raw, operand)
+            if target is not None and target > address and target in starts:
+                pending[target] = _merge_dispatcher_state(
+                    pending.get(target), state)
+            else:
+                # A backward (or unresolved) target re-enters code already
+                # checked with the first-pass state; the linear pass has no
+                # proof for the second iteration, and resetting the state
+                # would only protect the fall-through. Fail closed.
+                raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X}: '
+                                 f'{mnemonic.upper()} {operand} target is '
+                                 'backward or unresolved (no loop proof)')
+        depth, s_off, x_off, s_known, entry_min = _advance_dispatcher_stack(
+            depth, s_off, x_off, s_known, entry_min, mnemonic)
         if mnemonic not in allowed:
             raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X}: '
                              f'{mnemonic.upper()} not in dispatcher instruction '
@@ -1032,6 +1500,14 @@ def _verify_dispatcher_allowlist(slot: int, insns, switch_addr: int,
             elif not _DISPATCHER_LDA_STACK_RE.match(op):
                 raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X}: '
                                  f'LDA {operand} not an approved stack-page operand')
+            else:
+                base = 0x2100 + int(_DISPATCHER_LDA_STACK_RE.match(op).group(1), 16)
+                if base + max_x > 0x21FF:
+                    raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X}: '
+                                     f'LDA {operand} can leave the stack page '
+                                     f'(base ${base:04X} + X <= ${max_x:02X} '
+                                     f'= ${base + max_x:04X}); X must be the '
+                                     'exact stack offset with a proven S bound')
 
 
 def _verify_dispatcher_restore_epilogue(slot: int, insns,
@@ -1057,6 +1533,286 @@ def _verify_dispatcher_restore_epilogue(slot: int, insns,
                          f'{prev[3].upper()} {prev[4]}')
 
 
+def _slot42_frame_slots(insns, restore_addr):
+    """Derive the $42 stack-frame slots by simulating the dispatcher pushes.
+
+    The dispatcher is straight-line ferry code, so the frame is fully
+    determined by its push/pull order: the PHP at entry saves the caller P,
+    the PHA after TMA saves MPR6, and the PHP after the body JSR saves the
+    body P. Addresses are tracked relative to the dispatcher entry S, with X
+    followed through TSX/INX/DEX/TXS, so the expected caller-P slot follows
+    from the frame instead of a hard-coded instruction list: an off-by-one
+    INX in the merge changes the derived slot and is refused.
+
+    The body JSR is net zero for this frame: the body RTS returns to the
+    dispatcher and pops the same two return-address bytes.
+
+    Returns (slots, merge_ops): `slots` maps 'caller_p'/'body_p'/'mpr6' to
+    entry-relative addresses; `merge_ops` is the ordered
+    [(mnemonic, operand, x)] after the MPR6 restore up to and including the
+    merged-P store, with X as it stands at each instruction.
+    """
+    s = 0
+    x = None
+    x_at_restore = None
+    pushed = 0
+    slots = {}
+    merge_ops = []
+    in_merge = False
+    for index, (address, _size, _raw, mnemonic, operand) in enumerate(insns):
+        op = operand.strip().lower()
+        prev = insns[index - 1][3] if index else ''
+        if mnemonic in ('php', 'pha', 'phx'):
+            if pushed == 0:
+                if mnemonic != 'php':
+                    raise ValueError('slot $42 dispatcher: FAR_RESULT_P frame '
+                                     'must start with PHP (caller P save)')
+                slots['caller_p'] = s
+            elif mnemonic == 'pha' and prev == 'tma':
+                slots['mpr6'] = s
+            elif mnemonic == 'php' and prev == 'jsr':
+                slots['body_p'] = s
+            pushed += 1
+            s -= 1
+        elif mnemonic in ('pla', 'plx', 'plp'):
+            s += 1
+        elif mnemonic == 'rts':
+            s += 2
+        elif mnemonic == 'tsx':
+            x = s
+        elif mnemonic == 'txs':
+            s = x
+        elif mnemonic == 'inx':
+            x += 1
+        elif mnemonic == 'dex':
+            x -= 1
+        if address == restore_addr:
+            x_at_restore = x
+            in_merge = True
+            continue
+        if in_merge:
+            merge_ops.append((mnemonic, op, x))
+            if mnemonic == 'sta':
+                in_merge = False
+    slots['arg_hi'] = 3  # public caller's divisor high: entry+3 (two pushed bytes
+    slots['arg_lo'] = 4  # plus the 2-byte JSR return address sit above entry S)
+    missing = sorted({'caller_p', 'body_p', 'mpr6'} - set(slots))
+    if missing:
+        raise ValueError('slot $42 dispatcher: FAR_RESULT_P frame is missing '
+                         f'{missing} (needs PHP at entry, PHA after TMA and '
+                         'PHP after the body JSR)')
+    if x_at_restore is None or x_at_restore != slots['mpr6']:
+        raise ValueError('slot $42 dispatcher: FAR_RESULT_P must reach the MPR6 '
+                         'slot with TSX/INX before the restore '
+                         f'(X={x_at_restore}, MPR6 slot={slots["mpr6"]})')
+    return slots, merge_ops
+
+
+def _verify_slot42_result_p(insns, jsr_body_addr, restore_addr) -> None:
+    """Pin the $42 FAR_RESULT_P (P-preserving) dispatcher shape.
+
+    The body P is saved immediately after the body JSR, and after the MPR6
+    restore the saved caller P is updated branchlessly:
+        dex; lda $2100,x; inx...; eor $2100,x; and #$FB;
+        eor $2100,x; sta $2100,x
+    The expected slots are DERIVED from the simulated push/pull frame
+    (_slot42_frame_slots), not listed literally: with X on the MPR6 slot,
+    body P is one below and caller P three above, so the INX count between
+    the body-P load and the caller-P merge is checked through the slot it
+    must reach. merged = callerP ^ ((callerP ^ bodyP) & ~$04): bit 2 keeps
+    the caller I (the body always returns I=1 from the SEI window) and every
+    other bit (C/V/N/Z included) comes from the body. The final PLP delivers
+    it.
+    """
+    jsr_index = next((i for i, insn in enumerate(insns)
+                      if insn[0] == jsr_body_addr), None)
+    if jsr_index is None:
+        raise ValueError('slot $42 dispatcher: FAR_RESULT_P requires the single body JSR')
+    if jsr_index + 1 >= len(insns):
+        raise ValueError('slot $42 dispatcher: body JSR is terminal')
+    saved_p = insns[jsr_index + 1]
+    if saved_p[3] != 'php':
+        raise ValueError(f'slot $42 dispatcher ${saved_p[0]:04X}: body JSR must be '
+                         f'immediately followed by PHP (body P save), got {saved_p[3].upper()}')
+    slots, merge_ops = _slot42_frame_slots(insns, restore_addr)
+    shape = [mnemonic for mnemonic, _op, _x in merge_ops]
+    if [m for m in shape if m != 'inx'] != ['dex', 'lda', 'eor', 'and', 'eor', 'sta']:
+        raise ValueError('slot $42 dispatcher: FAR_RESULT_P merge must be '
+                         f'DEX; LDA; INX...; EOR; AND; EOR; STA, got {shape}')
+    for mnemonic, op, _x in merge_ops:
+        if mnemonic in ('lda', 'eor', 'sta') and op != '$2100,x':
+            raise ValueError(f'slot $42 dispatcher: FAR_RESULT_P merge '
+                             f'{mnemonic.upper()} {op} must target the stack '
+                             'page ($2100,x)')
+    masks = [op for mnemonic, op, _x in merge_ops if mnemonic == 'and']
+    if masks != ['#$fb']:
+        raise ValueError('slot $42 dispatcher: FAR_RESULT_P merge must AND #$FB '
+                         f'(keep caller I only), got {masks}')
+    reads = [(mnemonic, x) for mnemonic, _op, x in merge_ops
+             if mnemonic in ('lda', 'eor', 'sta')]
+    expected = [('lda', slots['body_p']), ('eor', slots['caller_p']),
+                ('eor', slots['caller_p']), ('sta', slots['caller_p'])]
+    if reads != expected:
+        raise ValueError('slot $42 dispatcher: FAR_RESULT_P merge must load the '
+                         'derived body-P slot and merge/store the derived '
+                         'caller-P slot: '
+                         f'caller P is SP{slots["caller_p"] - slots["mpr6"]:+d} '
+                         f'and body P SP{slots["body_p"] - slots["mpr6"]:+d} '
+                         f'from the MPR6 slot, got {reads}, expected {expected}')
+    # Exactly one PLP, after the merge, and it is the return-path flag restore.
+    plps = [insn for insn in insns if insn[3] == 'plp']
+    restore_index = next(i for i, insn in enumerate(insns) if insn[0] == restore_addr)
+    merge_end = insns[restore_index + len(merge_ops)][0]
+    if len(plps) != 1 or plps[0][0] <= merge_end:
+        raise ValueError('slot $42 dispatcher: FAR_RESULT_P requires exactly one '
+                         'PLP after the merged-P store')
+    if insns[-1][3] != 'rts':
+        raise ValueError('slot $42 dispatcher: FAR_RESULT_P return path must end in RTS')
+
+
+_STACK_PAGE_OPERAND_RE = re.compile(r'^\$21([0-9A-Fa-f]{2}),x$')
+
+
+def _verify_slot42_body_frame(bank0: bytes, dbg: dict, bank_bytes: bytes,
+                              bank_dbg: dict, slot: int, body_start: int,
+                              deadline=None) -> None:
+    """$42 body must take the divisor from, and put the remainder in, the
+    PUBLIC caller frame, never the dispatcher's saved area.
+
+    The body is a bank4 copy of the stack-only MA_DIV16S routine. Its X after
+    the pushes before TSX is `S_entry - base`, where `base` is the dispatcher's
+    net push cost up to the body JSR plus the body's own pushes. The caller
+    pushed divisor low then high before its JSR, so from the dispatcher entry S
+    the caller frame is +1/+2 return, +3 divisor high, +4 divisor low; that is
+    X-relative `base+3`/`base+4`. The dispatcher's saves are X-relative
+    `base-3` (MPR6), `base-2` (X in), `base-1` (A in), `base` (caller P) and
+    `base+1`/`base+2` (return address). Reading or writing $210A/$210B (the old
+    literal offsets) corrupts the MPR6 restore and the FAR_RESULT_P merge.
+
+    Every offset is DERIVED from the linked dispatcher/body frames, not listed
+    literally, so moving either frame is refused instead of pinned.
+
+    Limits (intentional, not a generic verifier): this check tracks dispatcher
+    net pushes and body pushes linearly up to the first TSX and only inspects
+    operands matching ``$21XX,X``; operands that do not match that pattern are
+    ignored, and control flow is not modelled beyond the single JSR/RTS
+    boundaries already enforced by ``_verify_dispatcher_slot``. Generic
+    stack-page safety, S/X provenance and fixed entry-SP helpers for the
+    dispatcher are #1183's (laneE/1173-dispatcher) responsibility and are
+    NOT duplicated here; see that PR for ``_DISPATCHER_ENTRY_MIN``,
+    ``_verify_dispatcher_allowlist(..., entry_min=...)`` and
+    ``_advance_dispatcher_stack``. The internal body-JSR return slots
+    (base-5/base-4) are rejected explicitly above as a local check.
+    """
+    disp_spans = _dispatcher_spans_for(dbg, slot)
+    disp_insns = []
+    for address, size in disp_spans:
+        raw = bytes(bank0[address - FIRST_ENTRY:address - FIRST_ENTRY + size])
+        length, mnemonic, operand = decode(raw, address, deadline=deadline)
+        if length != size or mnemonic == '.byte':
+            raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X}: '
+                             'instruction boundary mismatch')
+        disp_insns.append((address, size, raw, mnemonic, operand))
+    net = 0
+    saw_body_jsr = False
+    for _address, _size, raw, mnemonic, _operand in disp_insns:
+        if mnemonic in ('php', 'pha', 'phx'):
+            net += 1
+        elif mnemonic in ('plp', 'pla', 'plx'):
+            net -= 1
+        elif mnemonic == 'jsr':
+            target = raw[1] | (raw[2] << 8)
+            if target != body_start:
+                raise ValueError(f'slot ${slot:02X} dispatcher JSR ${target:04X} '
+                                 f'is not the map body ${body_start:04X}')
+            net += 2
+            saw_body_jsr = True
+            break
+    if not saw_body_jsr:
+        raise ValueError(f'slot ${slot:02X} dispatcher never JSRs the body')
+
+    body_insns = []
+    for address, size in _body_spans_for(bank_dbg, slot):
+        raw = bytes(bank_bytes[address - 0xC000:address - 0xC000 + size])
+        length, mnemonic, operand = decode(raw, address, deadline=deadline)
+        if length != size or mnemonic == '.byte':
+            raise ValueError(f'slot ${slot:02X} body ${address:04X}: '
+                             'instruction boundary mismatch')
+        body_insns.append((address, size, raw, mnemonic, operand))
+    pushes = 0
+    tsx_index = None
+    for index, (_address, _size, _raw, mnemonic, _operand) in enumerate(body_insns):
+        if mnemonic in ('php', 'pha', 'phx', 'phy'):
+            pushes += 1
+        elif mnemonic in ('plp', 'pla', 'plx', 'ply'):
+            pushes -= 1
+        elif mnemonic == 'tsx':
+            tsx_index = index
+            break
+    if tsx_index is None:
+        raise ValueError(f'slot ${slot:02X} body has no TSX (frame not addressable)')
+    if pushes <= 0:
+        raise ValueError(f'slot ${slot:02X} body pushes {pushes} bytes before TSX')
+    # X provenance: every frame-relative access below assumes X is the value
+    # loaded by the first TSX. A later X write would silently rebase all
+    # derived slots, so refuse one instead of pinning an assumed frame shape.
+    x_writers = {'inx', 'dex', 'tax', 'txa', 'tsx', 'txs', 'plx', 'ldx'}
+    for address, _size, _raw, mnemonic, _operand in body_insns[tsx_index + 1:]:
+        if mnemonic in x_writers:
+            raise ValueError(f'slot ${slot:02X} body ${address:04X}: {mnemonic.upper()} '
+                             'changes X after the first TSX, so the frame slots '
+                             'derived from X are no longer valid')
+    base = net + pushes
+    slots = {'mpr6': base - 3, 'x_in': base - 2, 'a_in': base - 1,
+             'caller_p': base, 'return_lo': base + 1, 'return_hi': base + 2,
+             'arg_hi': base + 3, 'arg_lo': base + 4}
+    for name, value in slots.items():
+        if not 0 <= value <= 0xFF:
+            raise ValueError(f'slot ${slot:02X} {name} slot ${value:02X} outside one page')
+    # Caller pre-divisor-push SP max $FF; the caller's two argument bytes and
+    # the JSR return address put the dispatcher entry at most at $FB.
+    max_x = 0xFF - 4 - base
+    reads, writes = set(), set()
+    for address, _size, _raw, mnemonic, operand in body_insns:
+        match = _STACK_PAGE_OPERAND_RE.match(operand.strip().lower())
+        if not match:
+            continue
+        offset = int(match.group(1), 16)
+        if offset + max_x > 0xFF:
+            raise ValueError(f'slot ${slot:02X} body ${address:04X}: '
+                             f'${0x2100 + offset:04X},X crosses the stack page at X=${max_x:02X}')
+        for name in ('mpr6', 'x_in', 'a_in', 'caller_p', 'return_lo', 'return_hi'):
+            if offset == slots[name]:
+                raise ValueError(f'slot ${slot:02X} body ${address:04X} '
+                                 f'{mnemonic.upper()} ${0x2100 + offset:04X},X touches the '
+                                 f'dispatcher {name} save (must use the caller argument frame)')
+        # The dispatcher -> body JSR pushes its own two-byte return address
+        # at base-5/base-4 ($2108/$2109 at the current frame). Those are
+        # internal return slots, not caller argument bytes; touching them
+        # would corrupt the body's own return path. (Generic stack-page
+        # provenance helpers for these slots are #1183's responsibility;
+        # this is the local, explicit fail-closed check for $42.)
+        for internal_name, internal_offset in (('body_jsr_return_lo', base - 5),
+                                              ('body_jsr_return_hi', base - 4)):
+            if 0 <= internal_offset <= 0xFF and offset == internal_offset:
+                raise ValueError(f'slot ${slot:02X} body ${address:04X} '
+                                 f'{mnemonic.upper()} ${0x2100 + offset:04X},X touches the '
+                                 f'dispatcher {internal_name} save '
+                                 f'(must use the caller argument frame)')
+        if offset in (slots['arg_hi'], slots['arg_lo']):
+            if mnemonic == 'sta':
+                writes.add(offset)
+            elif mnemonic in ('lda', 'ora', 'and', 'eor', 'cmp', 'sbc', 'adc'):
+                reads.add(offset)
+    for name in ('arg_hi', 'arg_lo'):
+        if slots[name] not in reads:
+            raise ValueError(f'slot ${slot:02X} body never READS {name} '
+                             f'(${0x2100 + slots[name]:04X},X, derived from the frames)')
+        if slots[name] not in writes:
+            raise ValueError(f'slot ${slot:02X} body never WRITES BACK {name} '
+                             f'(${0x2100 + slots[name]:04X},X, derived from the frames)')
+
+
 def _parse_tam_reg(operand: str) -> int:
     """MPR register selected by a tam/tma operand (da65 renders `tam6` as
     mnemonic tam with operand `#$40`).
@@ -1078,7 +1834,7 @@ def _parse_tam_reg(operand: str) -> int:
 
 def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
                           body_start: int, bank: int, banks: dict,
-                          deadline=None) -> None:
+                          deadline=None, entry_min=None) -> None:
     """Per-slot API table-dispatcher and dispatcher-body checks (fail-closed)."""
     labels = {s['name']: int(s['val'], 0) for s in dbg.get('sym', [])
               if s.get('type') == 'lab' and 'val' in s}
@@ -1169,14 +1925,14 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
             prev = (mnemonic, operand)
             continue
         if mnemonic == 'sta':
-            if slot != 0x34:
+            if slot not in (0x34, 0x42):
                 raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
                                  'STA not allowed in straight-line dispatcher')
             sta_count += 1
             if sta_count > 1:
-                raise ValueError(f'slot $34 dispatcher ${address:04X}: only one carry-merge STA allowed')
+                raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X}: only one saved-P STA allowed')
             if operand.strip().lower() != '$2100,x':
-                raise ValueError(f'slot $34 dispatcher ${address:04X}: STA must be exact saved-P operand $2100,x, got {operand}')
+                raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X}: STA must be exact saved-P operand $2100,x, got {operand}')
         if mnemonic in ('stx', 'sty', 'stz', 'tsb', 'trb'):
             raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
                              f'{mnemonic.upper()} not allowed in dispatcher')
@@ -1246,18 +2002,20 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
                                  '(bad cross-bank call)')
         prev = (mnemonic, operand)
     # R3-02: only the exact slot-$34 carry-merge diamond is allowed.
-    if branch_edges:
-        if slot != 0x34:
-            raise ValueError(f'slot ${slot:02X} dispatcher has branches but only slot $34 '
-                             'carry-merge diamond is allowed')
-        _verify_slot34_carry_diamond(insns, branch_edges, tam_mpr_addrs, jsr_body_addr)
+    _verify_dispatcher_branches(slot, insns, branch_edges, tam_mpr_addrs,
+                                jsr_body_addr)
     # #1081/#1083: positive instruction allowlist and the exact restore
     # epilogue. Positional checks use the first/last TAM (switch/restore).
     switch_addr = min(tam_mpr_addrs) if tam_mpr_addrs else 0x10000
     restore_addr = max(tam_mpr_addrs) if tam_mpr_addrs else -1
-    _verify_dispatcher_allowlist(slot, insns, switch_addr, restore_addr)
+    if entry_min is None:
+        entry_min = _DISPATCHER_ENTRY_MIN.get(slot, _DISPATCHER_ENTRY_MIN_DEFAULT)
+    _verify_dispatcher_allowlist(slot, insns, switch_addr, restore_addr,
+                                entry_min=entry_min)
     if tam_mpr_addrs:
         _verify_dispatcher_restore_epilogue(slot, insns, restore_addr)
+    if slot == 0x42:
+        _verify_slot42_result_p(insns, jsr_body_addr, restore_addr)
     # Terminal span must be RTS; a terminal JSR/body call or any other
     # non-RTS span would fall off after the body returns (F1-RESIDUAL).
     last_addr, last_size = last_span
@@ -1273,6 +2031,25 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
     if tam_switches < 1:
         raise ValueError(f'slot ${slot:02X} dispatcher never switches to its '
                          f'ledger bank{bank} (dispatcher bank-target mismatch)')
+
+
+def _verify_dispatcher_branches(slot: int, insns, branch_edges,
+                                tam_mpr_addrs, jsr_body_addr) -> None:
+    """R3-02/#1186: only the exact slot-$34 carry-merge diamond may branch.
+
+    Slot $34's FAR_RESULT_CARRY contract IS the diamond, so its absence is a
+    failure too: without branches the in-place saved-P merge never runs, and
+    the $34 restore-epilogue exemption (which assumes the diamond pins the
+    exact restore) would otherwise go unchecked.
+    """
+    if slot == 0x34:
+        if not branch_edges:
+            raise ValueError('slot $34 dispatcher: carry-merge diamond required '
+                             '(FAR_RESULT_CARRY contract) but no branches found')
+        _verify_slot34_carry_diamond(insns, branch_edges, tam_mpr_addrs, jsr_body_addr)
+    elif branch_edges:
+        raise ValueError(f'slot ${slot:02X} dispatcher has branches but only slot $34 '
+                         'carry-merge diamond is allowed')
 
 
 def _verify_slot34_carry_diamond(insns, branch_edges, tam_mpr_addrs, jsr_body_addr):
@@ -1689,12 +2466,20 @@ def _run_ld65_for_bank(args: list, bank: int, deadline=None) -> None:
             raise ValueError(
                 f'bank {bank} overflow: linker memory area overflow; '
                 f'code does not fit in one 8 KiB bank') from error
+        if 'duplicate external' in text:
+            raise ValueError(
+                f'bank {bank} duplicate external definition: a bank body defines a '
+                'symbol that the bank0 shared-routine object already exports') from error
+        if 'unresolved external' in text:
+            raise ValueError(
+                f'bank {bank} unresolved external: a bank body imports a symbol that '
+                'is not a resolved bank0 shared routine') from error
         raise
 
 
 def verify_multibank(bank0, bank1_or_data, data_or_dbg=None, dbg_or_overridden=None,
                      bank1_dbg_or_extra=None, overridden_set=None, deadline=None,
-                     map_path=None, extra_banks=None):
+                     map_path=None, extra_banks=None, shared_resolved=None):
     """Map-driven structural verification (multi-slot ledger; not a generic linker).
 
     Backward-compatible signature:
@@ -1745,6 +2530,27 @@ def verify_multibank(bank0, bank1_or_data, data_or_dbg=None, dbg_or_overridden=N
     slots = ledger['slots']
     banks = ledger['banks']
     shared_bank0 = ledger['shared_bank0']
+    shared_names = ledger['shared_names']
+    # Named shared routines: the map never pins an address. The caller must
+    # supply addresses resolved from the linked bank0 labels, exactly for the
+    # declared names, inside the bank0 window. Missing/extra/stale entries are
+    # refused rather than silently ignored.
+    if shared_names:
+        if not isinstance(shared_resolved, dict):
+            raise ValueError('shared_routines.bank0 names require addresses resolved '
+                             'from the linked bank0 labels')
+        if set(shared_resolved) != set(shared_names):
+            raise ValueError('resolved shared routines do not match the map names '
+                             f'(map {sorted(shared_names)}, resolved '
+                             f'{sorted(shared_resolved)})')
+        wstart, wend = banks[0]['window_start'], banks[0]['window_end']
+        for name, address in sorted(shared_resolved.items()):
+            if not isinstance(address, int) or isinstance(address, bool):
+                raise ValueError(f'shared routine {name} has no integer address')
+            if not (wstart <= address < wend):
+                raise ValueError(f'shared routine {name} ${address:04X} is outside the '
+                                 f'bank0 window ${wstart:04X}-${wend:04X}')
+        shared_bank0 = sorted(set(shared_bank0) | set(shared_resolved.values()))
     # Declared-slot coverage: every mapped slot must be a built override.
     for slot in sorted(slots):
         if slot not in overridden_set:
@@ -1798,6 +2604,9 @@ def verify_multibank(bank0, bank1_or_data, data_or_dbg=None, dbg_or_overridden=N
                                 bank, banks, deadline=deadline)
         _verify_body_slot(bank_bytes, bank_dbg, slot, bank, spec['body_start'],
                           shared_bank0, banks, dbg, deadline=deadline)
+        if slot == 0x42:
+            _verify_slot42_body_frame(bank0, dbg, bank_bytes, bank_dbg, slot,
+                                      spec['body_start'], deadline=deadline)
     # Generic linker: content-bound physical position verify.
     expected = {0: bank0}
     for b, (bb, _bd) in extra.items():
@@ -1942,6 +2751,28 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
     bank0 = first_bank.read_bytes()
     dbg = parse_dbg((output / "dev.dbg").read_text(encoding="utf-8"))
 
+    # Bank0 shared-routine symbol path (Issue #1020 unit (a)). The map lists
+    # allowed routines by name; their addresses come from the linked bank0
+    # label file, never from a hard-coded number. A generated no-bytes object
+    # exports them as absolute symbols and is linked into every bank body, so a
+    # body `.import` resolves at ld65 time (ca65 -D alone conflicts with
+    # `.import`; the -D definitions feed the generated object instead).
+    bank0_window = (map_dict['banks'][0]['window_start'],
+                    map_dict['banks'][0]['window_end'])
+    bank0_labels = parse_bank0_labels((output / "dev.lbl").read_text(encoding="utf-8"))
+    shared_resolved = resolve_shared_routines(map_dict['shared_names'], bank0_labels,
+                                              bank0_window)
+    shared_obj = None
+    if shared_resolved:
+        shared_src = output / "bank0_shared.s"
+        shared_src.write_text(render_shared_symbols_source(shared_resolved),
+                              encoding="utf-8")
+        shared_obj = output / "bank0_shared.o"
+        _bounded_run([ca65, str(shared_src), '-o', str(shared_obj),
+                      *[f'-D{name}=${address:04X}'
+                        for name, address in sorted(shared_resolved.items())]],
+                     deadline=deadline, check=True)
+
     # Build extra banks (one per map bank != 0).
     extra_banks = {}  # bank_num -> (bytes, dbg)
     for bank_num in sorted(int(k) for k in map_dict['banks'].keys() if str(k).isdigit() and int(k) != 0):
@@ -1958,6 +2789,8 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
                 body_src.write_text(sv['body'], encoding="utf-8")
             o = output / f"slot_{slot:02X}_bank{bank_num}.o"
             dep = o.with_suffix('.d')
+            check_body_shared_imports(body_src.read_text(encoding="utf-8"),
+                                      set(shared_resolved))
             _bounded_run([ca65, str(body_src), '-o', str(o), '--create-dep', str(dep), '-g'],
                          deadline=deadline, check=True)
             dep_lines = dep.read_text(encoding='utf-8').splitlines()
@@ -1971,9 +2804,15 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
         _run_ld65_for_bank([ld65, "-C", str(cfg), "-o", str(bank_bin),
                             "-m", str(output / f"bank{bank_num}.map"),
                             "--dbgfile", str(output / f"bank{bank_num}.dbg"),
-                            *map(str, bank_objs)],
+                            *map(str, bank_objs),
+                            *([str(shared_obj)] if shared_obj is not None else [])],
                            bank_num, deadline=deadline)
         bbytes = bank_bin.read_bytes()
+        # Authoritative import gate: the ld65 map lists every external the
+        # assembled objects really reference (source-directive bypasses and
+        # same-bank resolution included), so validate it after the link.
+        check_bank_linked_imports((output / f"bank{bank_num}.map").read_text(encoding="utf-8"),
+                                  set(shared_resolved), shared_resolved)
         bdbg = parse_dbg((output / f"bank{bank_num}.dbg").read_text(encoding="utf-8"))
         extra_banks[bank_num] = (bbytes, bdbg)
 
@@ -1983,7 +2822,8 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
         bank_bins[b] = bb
     target = output / rom_name
     data = link_multibank_image(bank_bins)
-    verify_multibank(bank0, data, dbg, overridden_set, extra_banks=extra_banks, deadline=deadline, map_path=map_file)
+    verify_multibank(bank0, data, dbg, overridden_set, extra_banks=extra_banks, deadline=deadline, map_path=map_file,
+                     shared_resolved=shared_resolved)
     target.write_bytes(data)
 
     _ov_start, _ov_end = _overrides_extent(dbg)
@@ -2026,7 +2866,9 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
     for b in sorted(extra_banks):
         bb, _ = extra_banks[b]
         manifest[f'bank{b}_sha256'] = hashlib.sha256(bytes(bb)).hexdigest()
-    # Backward compat: keep bank1_sha256 key if bank1 present.
+    # Self-check: every map-declared per-bank hash is bound to the linked
+    # image before the manifest is written (exact field set, no forgery).
+    verify_bank_sha_bindings(data, manifest, map_dict)
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(f"DEV ONLY: multibank ROM generated at {target}")
     return target

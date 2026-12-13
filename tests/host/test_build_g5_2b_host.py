@@ -539,7 +539,7 @@ class BuildRcroff2bHostTests(unittest.TestCase):
         self.assertEqual(entry["role"], "api")
         self.assertEqual(entry["mmio"]["shared_tail"], "cr_tail_publish")
         self.assertEqual(sorted(entry["mmio"]["variants"]),
-                         ["NEED_CR2B", "NEED_CR2C", "NEED_CR33"])
+                         ["NEED_CR2A", "NEED_CR2B", "NEED_CR2C", "NEED_CR33"])
 
 
 if __name__ == "__main__":

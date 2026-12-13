@@ -1,0 +1,403 @@
+{
+ "argv": [
+  "tests/integration/geargrafx_multibank_42.py",
+  "--all"
+ ],
+ "bank_shas": {
+  "bank0_sha256": "d217364f1a1168fa4b237e69004c5cca5280c766590071cfdfc3f8c342477a4c",
+  "bank1_sha256": "1efef9165dcea0630dad4a62b63e32add5abd8958d75f0401fc9de4f442cd030",
+  "bank2_sha256": "a7696fafb6f01832635aae4f0e700a9a5d6c0db414e2be37843ef02d7c03e81c",
+  "bank3_sha256": "07d75ff1db18882c6b8a13d3ab16a7f9edc648ef4ba068ccc1d716be3b308d15",
+  "bank4_sha256": "7dff24534b4212151fb40a30c23851f3e873e94ba490ea39c9522f2d9b837f76"
+ },
+ "cases": [
+  {
+   "dividend": 0,
+   "divisor": 1,
+   "expected": {
+    "p": 14,
+    "quotient": 0,
+    "remainder": 0
+   },
+   "label": "zero-dividend",
+   "observed": {
+    "a": 0,
+    "p": 14,
+    "rem_hi": 0,
+    "rem_lo": 0,
+    "s20fe": 165,
+    "sp": 253,
+    "x": 0,
+    "y": 86
+   },
+   "sp": 255,
+   "variant_sha256": "085bf23393dcbc375bce3abcd8f98a5addba0d67f90e85e3b4fcaafac28bffdc"
+  },
+  {
+   "dividend": 7,
+   "divisor": 2,
+   "expected": {
+    "p": 12,
+    "quotient": 3,
+    "remainder": 1
+   },
+   "label": "pos-pos",
+   "observed": {
+    "a": 3,
+    "p": 12,
+    "rem_hi": 0,
+    "rem_lo": 1,
+    "s20fe": 165,
+    "sp": 253,
+    "x": 0,
+    "y": 86
+   },
+   "sp": 255,
+   "variant_sha256": "d03569e07898103632342825cd707c45546354d36c26a1fb9b42c928d7bcd079"
+  },
+  {
+   "dividend": 7,
+   "divisor": 65534,
+   "expected": {
+    "p": 140,
+    "quotient": 65533,
+    "remainder": 1
+   },
+   "label": "pos-neg",
+   "observed": {
+    "a": 253,
+    "p": 140,
+    "rem_hi": 0,
+    "rem_lo": 1,
+    "s20fe": 165,
+    "sp": 253,
+    "x": 255,
+    "y": 86
+   },
+   "sp": 255,
+   "variant_sha256": "645865b56c8391c8c15b267328f2162886cb0584cda4d6e5eb5d2323117de10f"
+  },
+  {
+   "dividend": 65529,
+   "divisor": 2,
+   "expected": {
+    "p": 140,
+    "quotient": 65533,
+    "remainder": 65535
+   },
+   "label": "neg-pos",
+   "observed": {
+    "a": 253,
+    "p": 140,
+    "rem_hi": 255,
+    "rem_lo": 255,
+    "s20fe": 165,
+    "sp": 253,
+    "x": 255,
+    "y": 86
+   },
+   "sp": 255,
+   "variant_sha256": "272c447e238137f76e955796566f667f36d7830888c70c6d0e20ea4379f5e048"
+  },
+  {
+   "dividend": 65529,
+   "divisor": 65534,
+   "expected": {
+    "p": 12,
+    "quotient": 3,
+    "remainder": 65535
+   },
+   "label": "neg-neg",
+   "observed": {
+    "a": 3,
+    "p": 12,
+    "rem_hi": 255,
+    "rem_lo": 255,
+    "s20fe": 165,
+    "sp": 253,
+    "x": 0,
+    "y": 86
+   },
+   "sp": 255,
+   "variant_sha256": "8239a01b60d62ed46c665ffb90d26932e5d703272676185496e97782e4ae4a85"
+  },
+  {
+   "dividend": 32767,
+   "divisor": 1,
+   "expected": {
+    "p": 12,
+    "quotient": 32767,
+    "remainder": 0
+   },
+   "label": "max-pos",
+   "observed": {
+    "a": 255,
+    "p": 12,
+    "rem_hi": 0,
+    "rem_lo": 0,
+    "s20fe": 165,
+    "sp": 253,
+    "x": 127,
+    "y": 86
+   },
+   "sp": 255,
+   "variant_sha256": "991f953edf1dd50347d06dc619442d941da897938d5e790059c2a924e40ef577"
+  },
+  {
+   "dividend": 32768,
+   "divisor": 1,
+   "expected": {
+    "p": 140,
+    "quotient": 32768,
+    "remainder": 0
+   },
+   "label": "min-neg",
+   "observed": {
+    "a": 0,
+    "p": 140,
+    "rem_hi": 0,
+    "rem_lo": 0,
+    "s20fe": 165,
+    "sp": 253,
+    "x": 128,
+    "y": 86
+   },
+   "sp": 255,
+   "variant_sha256": "ceb0e4441c857d972f996ff1f249e6287383c42de739fcb299e4ee08d77c86ea"
+  },
+  {
+   "dividend": 32768,
+   "divisor": 65535,
+   "expected": {
+    "p": 204,
+    "quotient": 32768,
+    "remainder": 0
+   },
+   "label": "overflow-min-by-1",
+   "observed": {
+    "a": 0,
+    "p": 204,
+    "rem_hi": 0,
+    "rem_lo": 0,
+    "s20fe": 165,
+    "sp": 253,
+    "x": 128,
+    "y": 86
+   },
+   "sp": 255,
+   "variant_sha256": "c0e65b07b1ee1af6590edae836e7c0ba8900d5da88b5553bf20e0cece9882ae6"
+  },
+  {
+   "dividend": 65535,
+   "divisor": 65535,
+   "expected": {
+    "p": 12,
+    "quotient": 1,
+    "remainder": 0
+   },
+   "label": "neg1-neg1",
+   "observed": {
+    "a": 1,
+    "p": 12,
+    "rem_hi": 0,
+    "rem_lo": 0,
+    "s20fe": 165,
+    "sp": 253,
+    "x": 0,
+    "y": 86
+   },
+   "sp": 255,
+   "variant_sha256": "648598cb03a94eea9c2fe32a80a262ea9e5fc2e5e771c84cbcbb00d1b7e308f4"
+  },
+  {
+   "dividend": 65408,
+   "divisor": 128,
+   "expected": {
+    "p": 140,
+    "quotient": 65535,
+    "remainder": 0
+   },
+   "label": "exact-neg",
+   "observed": {
+    "a": 255,
+    "p": 140,
+    "rem_hi": 0,
+    "rem_lo": 0,
+    "s20fe": 165,
+    "sp": 253,
+    "x": 255,
+    "y": 86
+   },
+   "sp": 255,
+   "variant_sha256": "2b52a7b067dbf6ef2558f0266106bc566f7072de6a606506bac1695ab4b6e4c0"
+  },
+  {
+   "dividend": 4660,
+   "divisor": 0,
+   "expected": {
+    "p": 15,
+    "quotient": 0,
+    "remainder": 4660
+   },
+   "label": "div-by-zero",
+   "observed": {
+    "a": 0,
+    "p": 15,
+    "rem_hi": 18,
+    "rem_lo": 52,
+    "s20fe": 165,
+    "sp": 253,
+    "x": 0,
+    "y": 86
+   },
+   "sp": 255,
+   "variant_sha256": "101c7c7b9a33cac65b0352e73ed655664c28cad10609f8904972502b1c336614"
+  },
+  {
+   "dividend": 32768,
+   "divisor": 0,
+   "expected": {
+    "p": 15,
+    "quotient": 0,
+    "remainder": 32768
+   },
+   "label": "div-by-zero-min",
+   "observed": {
+    "a": 0,
+    "p": 15,
+    "rem_hi": 128,
+    "rem_lo": 0,
+    "s20fe": 165,
+    "sp": 253,
+    "x": 0,
+    "y": 86
+   },
+   "sp": 255,
+   "variant_sha256": "7c91b17e4c3eb157102884bd58ab872763f77d15e879152fdd3cbdccbd61fcd4"
+  },
+  {
+   "dividend": 0,
+   "divisor": 0,
+   "expected": {
+    "p": 15,
+    "quotient": 0,
+    "remainder": 0
+   },
+   "label": "div-by-zero-zero",
+   "observed": {
+    "a": 0,
+    "p": 15,
+    "rem_hi": 0,
+    "rem_lo": 0,
+    "s20fe": 165,
+    "sp": 253,
+    "x": 0,
+    "y": 86
+   },
+   "sp": 255,
+   "variant_sha256": "c8d3e4c2945ecc3669eb96410824af8c7fb23cde78544131c537825d3b78f180"
+  },
+  {
+   "dividend": 4660,
+   "divisor": 65520,
+   "expected": {
+    "p": 140,
+    "quotient": 65245,
+    "remainder": 4
+   },
+   "label": "sp-11",
+   "observed": {
+    "a": 221,
+    "p": 140,
+    "rem_hi": 0,
+    "rem_lo": 4,
+    "s20fe": 165,
+    "sp": 15,
+    "x": 254,
+    "y": 86
+   },
+   "sp": 17,
+   "variant_sha256": "e70970b3cdf395e50537d8d5e125158efd5fecedce2f4d9ac76f3dcfec4a5071"
+  },
+  {
+   "dividend": 4660,
+   "divisor": 65520,
+   "expected": {
+    "p": 140,
+    "quotient": 65245,
+    "remainder": 4
+   },
+   "label": "sp-80",
+   "observed": {
+    "a": 221,
+    "p": 140,
+    "rem_hi": 0,
+    "rem_lo": 4,
+    "s20fe": 165,
+    "sp": 126,
+    "x": 254,
+    "y": 86
+   },
+   "sp": 128,
+   "variant_sha256": "4a29f0c00eedb03fed7dae8390a358b421a0bbf36fef63d4fc2dca12feb54935"
+  },
+  {
+   "dividend": 4660,
+   "divisor": 2,
+   "entry": "$E0C9",
+   "label": "u43-1234-0002",
+   "observed": {
+    "p": 12,
+    "q": 2330,
+    "r": 0,
+    "sp": 253,
+    "y": 86
+   },
+   "variant_sha256": "285ac5af87c4489ea5fd9b327ba6b884738352ee5e62db213136cde84c4dcc57"
+  },
+  {
+   "dividend": 4660,
+   "divisor": 0,
+   "entry": "$E0C9",
+   "label": "u43-1234-0000",
+   "observed": {
+    "p": 141,
+    "q": 65535,
+    "r": 4660,
+    "sp": 253,
+    "y": 86
+   },
+   "variant_sha256": "32187d424d0a45515b20ee5ccb66a00e0115626ba6f03c867fc52fca130c212c"
+  }
+ ],
+ "entry": "$E0C6",
+ "failures": [],
+ "git": {
+  "clean": true,
+  "commit": "abf951c95096570e1f9d2af6f608e13047185412",
+  "tree": "d6e285d1c97aaf32781c333d89539830cddb519b"
+ },
+ "mode": "debug",
+ "probe_sha256": "bb928e1d631daae2d1b11710a4e7a3099b362399cc55fd74fd48d9784c1d69f9",
+ "profile": "experimental",
+ "red": [
+  {
+   "detail": "red: MPR6 $00 want $F8 (save slot corrupted)",
+   "detected": "mpr6-restore-leak",
+   "name": "pre-fix-$210A/$210B",
+   "patch": {
+    "hi_operands": 8,
+    "lo_operands": 7
+   },
+   "variant_sha256": "95f3329409d44d267e83917118791249032827ee5c77cd9b4d5f0fcd1f24a6a7"
+  }
+ ],
+ "run_utc": "2026-12-13T03:42:27.737797+00:00",
+ "runner_sha256": "6ac9694b1dde3a732836d5a28763d37b99e28b140b04f55d8ef4bc6a267bfeca",
+ "slot": "$42",
+ "tools": {
+  "cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
+  "geargrafx": "b49ae82a012eade566d72e9d61c9d95a5caa4da3"
+ },
+ "trusted_sha256": "a836de72a546ca8e6dee3290d50da079084dcfdc1a6ba8837e1383f847b95dad"
+}
