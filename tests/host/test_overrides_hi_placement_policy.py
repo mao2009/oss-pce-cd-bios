@@ -1,4 +1,5 @@
 """Placement policy for OVERRIDES vs OVERRIDES_HI (Owner ruling 1.A)."""
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -26,6 +27,13 @@ def _dbg(slot, segment, address, size=3):
 
 
 class TestOverridesHiPlacementPolicy(unittest.TestCase):
+    def test_baseline_matches_implementation_ledger(self):
+        # The static policy baseline must not drift from the trusted ledger:
+        # every slot with a recorded DEV implementation is an existing API.
+        ledger = json.loads((ROOT / "spec" / "dev_implementations.json").read_text())
+        implemented = {s["id"] for s in ledger["slots"] if s.get("implementation")}
+        self.assertEqual(EXISTING_OVERRIDE_SLOTS, implemented)
+
     def test_existing_slot_in_overrides_hi_rejected(self):
         # An existing API body (slot $1E is in the baseline) must not move.
         self.assertFalse(slot_may_use_overrides_hi(0x1E))
