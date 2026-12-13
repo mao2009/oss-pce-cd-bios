@@ -48,8 +48,9 @@ ledger. Each slot records `bank`, `dispatcher` (always bank0), `body`,
 `entry` (the slot's `$E000`-table address), and `body_start` (the fixed
 `jsr` target inside the slot bank window). Each bank records `role`,
 `window` (exactly one 8 KiB CPU window), and `mpr`. `shared_routines.bank0`
-lists the only bank0 routines extra-bank bodies may call (empty for the
-PoC: the body makes no bank0 calls). An entry is either a ca65 symbol name
+lists the only bank0 routines extra-bank bodies may call. It is empty for the
+`$3F` PoC (that body makes no bank0 calls) and lists `div16u_finish` once the
+`$42` body is banked (see the `$42` migration section). An entry is either a ca65 symbol name
 (the current contract) or a legacy pinned `0x` address. A named routine is
 resolved from the linked bank0 label output at build time -- the map never
 pins its number -- and a bank body `.import`ing it is linked against a
@@ -109,16 +110,59 @@ return address for `JSR`; a **tail** call must use `JMP` so the existing
 frame (and the final `RTS`) is unchanged. `div16u_finish` is a shared tail,
 not a callable entry: it pops the frame established by the division body.
 
-Acceptance criteria for the follow-up `$42` migration (separate PR):
+Acceptance criteria for the follow-up `$42` migration (separate PR) --
+status: implemented on `feat/mb42-ma-div16s` (DEV ONLY):
 
 - `$42` body lives in its own bank and reaches `div16u_finish` with `JMP`
   (never `JSR`), proved structurally, so the stack frame is unchanged;
 - `shared_routines.bank0` lists `div16u_finish` by name and the build
   resolves it from the linked bank0 labels (no pinned address);
 - `$42` A/X/Y/P contract (C/V/N/Z) is preserved and re-proved by host tests;
+- the `$42` body takes the divisor from, and writes the remainder back to,
+  the public caller's argument frame (`$2110/$2111` at its own `X`), never the
+  dispatcher's saved area (`$210A` MPR6, `$210B` X, `$210C` A, `$210D` P,
+  `$210E/$210F` return). Slots are derived from the linked frames by
+  `_verify_slot42_body_frame`, not listed literally. Real-core run through
+  the public `$E0C6` entry: `tests/integration/geargrafx_multibank_42.py`
+  (signed cases, divide-by-zero, overflow, C/V/N/Z, caller I/D, Y, MPR6/SP
+  restore, SP `$11` minimum, `$43` tail regression; pre-fix RED detected as an
+  MPR6 restore leak);
 - `$43` keeps the single copy of `div16u_finish`;
 - bank0 OVERRIDES headroom is >= 62 B in `multibank-experimental`, the
   `$E800` floor is intact, ABI stays `UNVERIFIED`, `release_eligible: false`.
+
+Measured from linker output (pinned cc65 `71746c82`, multibank-experimental
+debug), re-measured at head `049ba02c` for this note. `origin/main` in this
+table is `46aabddd` (the branch was rebased onto it; the multibank profile
+sources are unchanged from the earlier `904e6448` baseline, so the baseline
+numbers are identical).
+
+Bank0 whole-bank usage (8 KiB window `$E000-$FFFF`, from `summarize_bank`):
+
+| | used | free |
+|---|---|---|
+| before | 2050 B | 6142 B |
+| after | 1847 B | 6345 B |
+
+Bank0 `OVERRIDES` region extent and distance to the `$E800` overlay floor
+(from the ld65 `OVERRIDES` segment record):
+
+| | extent | size | free to `$E800` |
+|---|---|---|---|
+| before | `$E21A-$E800` (exclusive) | 1510 B | 0 B |
+| after | `$E21A-$E735` (exclusive) | 1307 B | 203 B |
+
+Extra-bank usage after migration: bank1 42 B, bank2 40 B, bank3 181 B,
+bank4 288 B (each 8192 B capacity).
+
+Components: `$42` body 288 B moved to bank4; `$42` bank0 dispatcher 85 B
+(`FAR_RESULT_P`; 84 B before the fourth `INX` of `a7b0d881`);
+`bank0_shared.o` emits no bytes (it exports the `div16u_finish` address
+resolved from the linked bank0 labels, `$E4E9`). Measured net bank0 release
+= 2050 - 1847 = 203 B (= 1510 - 1307 = 203 B). The normal DEV profile ROM
+is byte-identical (`537d575a...`, the `dev-only-not-compatible-syscard3.pce`
+artifact built by `python3 tools/build_rom.py --mode debug`; sizes are
+unchanged at the final HEAD of this branch).
 
 ## What the experimental profile guarantees (and does not)
 

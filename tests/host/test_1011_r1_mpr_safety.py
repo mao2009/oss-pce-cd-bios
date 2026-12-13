@@ -38,16 +38,24 @@ def _base(out):
 class R1MprSafety(unittest.TestCase):
     @requires_cc65
     def _run_case(self, asm, slot, bank, expected_substr):
-        from build_multibank_experimental import run_profile, verify_multibank
+        from build_multibank_experimental import (run_profile, verify_multibank,
+                                                  load_multibank_map,
+                                                  parse_bank0_labels,
+                                                  resolve_shared_routines)
         with tempfile.TemporaryDirectory() as td:
             out = Path(td) / 'mb'
             run_profile(out, 'debug')
             bank0, data, dbg, ov, extra = _base(out)
+            ledger = load_multibank_map(ROOT / 'spec' / 'multibank_map.json')
+            labels = parse_bank0_labels((out / 'dev.lbl').read_text())
+            shared = resolve_shared_routines(ledger['shared_names'], labels,
+                                             (0xE000, 0x10000))
             bad_body, bad_dbg = _build_variant(asm, slot=slot, bank=bank)
             badd = bytearray(data); badd[bank*8192:(bank+1)*8192] = bad_body
             eb = dict(extra); eb[bank] = (bad_body, bad_dbg)
             with self.assertRaises(ValueError) as ctx:
-                verify_multibank(bank0, bytes(badd), dbg, ov, extra_banks=eb)
+                verify_multibank(bank0, bytes(badd), dbg, ov, extra_banks=eb,
+                                  shared_resolved=shared)
             msg = str(ctx.exception)
             if isinstance(expected_substr, (tuple, list)):
                 self.assertTrue(any(s in msg for s in expected_substr),

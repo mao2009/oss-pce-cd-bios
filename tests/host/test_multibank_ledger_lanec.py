@@ -209,6 +209,14 @@ class TestVerifierRed(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
         self._variant_dirs = []
 
+    def _shared(self):
+        from build_multibank_experimental import (load_multibank_map,
+                                                  parse_bank0_labels,
+                                                  resolve_shared_routines)
+        ledger = load_multibank_map(ROOT / "spec" / "multibank_map.json")
+        labels = parse_bank0_labels((self._out / "dev.lbl").read_text())
+        return resolve_shared_routines(ledger["shared_names"], labels, (0xE000, 0x10000))
+
     def _parts(self):
         from build_rom import parse_dbg
         out = self._out
@@ -229,7 +237,7 @@ class TestVerifierRed(unittest.TestCase):
     def test_green_baseline_accepts(self):
         from build_multibank_experimental import verify_multibank
         bank0, data, dbg, overridden, extra_banks = self._parts()
-        self.assertIsNone(verify_multibank(bank0, data, dbg, overridden, extra_banks=extra_banks))
+        self.assertIsNone(verify_multibank(bank0, data, dbg, overridden, extra_banks=extra_banks, shared_resolved=self._shared()))
 
     @requires_cc65
     def test_red_missing_map(self):
@@ -239,7 +247,7 @@ class TestVerifierRed(unittest.TestCase):
         bmb.MAP_FILE = Path(tempfile.gettempdir()) / "lanec-no-such-map.json"
         try:
             with self.assertRaises(ValueError):
-                bmb.verify_multibank(bank0, data, dbg, overridden, extra_banks=extra_banks)
+                bmb.verify_multibank(bank0, data, dbg, overridden, extra_banks=extra_banks, shared_resolved=self._shared())
         finally:
             bmb.MAP_FILE = real
 
@@ -253,7 +261,7 @@ class TestVerifierRed(unittest.TestCase):
         bmb.MAP_FILE = p
         try:
             with self.assertRaises(ValueError):
-                bmb.verify_multibank(bank0, data, dbg, overridden, extra_banks=extra_banks)
+                bmb.verify_multibank(bank0, data, dbg, overridden, extra_banks=extra_banks, shared_resolved=self._shared())
         finally:
             bmb.MAP_FILE = real
             p.unlink(missing_ok=True)
@@ -268,7 +276,7 @@ class TestVerifierRed(unittest.TestCase):
         bad = bytes(bad)
         badd = bytearray(data); badd[0:8192] = bad
         with self.assertRaises(ValueError):
-            bmb.verify_multibank(bad, bytes(badd), dbg, overridden, extra_banks=extra_banks)
+            bmb.verify_multibank(bad, bytes(badd), dbg, overridden, extra_banks=extra_banks, shared_resolved=self._shared())
 
     @requires_cc65
     def test_red_mismatched_body(self):
@@ -279,7 +287,7 @@ class TestVerifierRed(unittest.TestCase):
         badd = bytearray(data); badd[8192:16384] = blank
         eb = dict(extra_banks); eb[1] = (blank, extra_banks[1][1])
         with self.assertRaises(ValueError):
-            bmb.verify_multibank(bank0, bytes(badd), dbg, overridden, extra_banks=eb)
+            bmb.verify_multibank(bank0, bytes(badd), dbg, overridden, extra_banks=eb, shared_resolved=self._shared())
 
     @requires_cc65
     def test_red_out_of_range_bank(self):
@@ -288,7 +296,7 @@ class TestVerifierRed(unittest.TestCase):
         # Bank4 is undeclared in this map and must stay all padding.
         bad = bytearray(data); bad[4 * 8192] = 0x00
         with self.assertRaises(ValueError):
-            bmb.verify_multibank(bank0, bytes(bad), dbg, overridden, extra_banks=extra_banks)
+            bmb.verify_multibank(bank0, bytes(bad), dbg, overridden, extra_banks=extra_banks, shared_resolved=self._shared())
 
     @requires_cc65
     def test_red_bad_cross_bank_call(self):
@@ -302,7 +310,7 @@ class TestVerifierRed(unittest.TestCase):
         bad = bytes(raw)
         badd = bytearray(data); badd[0:8192] = bad
         with self.assertRaises(ValueError):
-            bmb.verify_multibank(bad, bytes(badd), dbg, overridden, extra_banks=extra_banks)
+            bmb.verify_multibank(bad, bytes(badd), dbg, overridden, extra_banks=extra_banks, shared_resolved=self._shared())
 
     # --- W4-03/W4-04 placement and control-transfer REDs ---
 
@@ -348,7 +356,7 @@ class TestVerifierRed(unittest.TestCase):
         bmb.MAP_FILE = p
         try:
             with self.assertRaises(ValueError) as ctx:
-                bmb.verify_multibank(bank0, data, dbg, overridden, extra_banks=extra_banks)
+                bmb.verify_multibank(bank0, data, dbg, overridden, extra_banks=extra_banks, shared_resolved=self._shared())
             self.assertIn("MPR/window mismatch", str(ctx.exception))
         finally:
             bmb.MAP_FILE = real
@@ -370,7 +378,7 @@ class TestVerifierRed(unittest.TestCase):
         bmb.MAP_FILE = p
         try:
             with self.assertRaises(ValueError) as ctx:
-                bmb.verify_multibank(bank0, data, dbg, overridden, extra_banks=extra_banks)
+                bmb.verify_multibank(bank0, data, dbg, overridden, extra_banks=extra_banks, shared_resolved=self._shared())
             self.assertIn("bank-target mismatch", str(ctx.exception))
         finally:
             bmb.MAP_FILE = real
@@ -389,7 +397,7 @@ class TestVerifierRed(unittest.TestCase):
         bad = bytes(raw)
         badd = bytearray(data); badd[0:8192] = bad
         with self.assertRaises(ValueError) as ctx:
-            bmb.verify_multibank(bad, bytes(badd), dbg, overridden, extra_banks=extra_banks)
+            bmb.verify_multibank(bad, bytes(badd), dbg, overridden, extra_banks=extra_banks, shared_resolved=self._shared())
         msg = str(ctx.exception)
         self.assertTrue("bank-target mismatch" in msg or "not active in MPR6" in msg or "ordering" in msg, msg)
 
@@ -405,7 +413,7 @@ class TestVerifierRed(unittest.TestCase):
         bmb.MAP_FILE = p
         try:
             with self.assertRaises(ValueError) as ctx:
-                bmb.verify_multibank(bank0, data, dbg, overridden, extra_banks=extra_banks)
+                bmb.verify_multibank(bank0, data, dbg, overridden, extra_banks=extra_banks, shared_resolved=self._shared())
             self.assertIn("bad cross-bank call", str(ctx.exception))
         finally:
             bmb.MAP_FILE = real
@@ -433,7 +441,7 @@ class TestVerifierRed(unittest.TestCase):
             line["span"] = "+".join(keep)
         eb = dict(extra_banks); eb[1] = (extra_banks[1][0], fake)
         with self.assertRaises(ValueError) as ctx:
-            bmb.verify_multibank(bank0, data, dbg, overridden, extra_banks=eb)
+            bmb.verify_multibank(bank0, data, dbg, overridden, extra_banks=eb, shared_resolved=self._shared())
         self.assertIn("instruction boundary", str(ctx.exception))
 
     @requires_cc65
@@ -445,7 +453,7 @@ class TestVerifierRed(unittest.TestCase):
         badd = bytearray(data); badd[8192:16384] = vb1
         eb = dict(extra_banks); eb[1] = (vb1, vb1dbg)
         with self.assertRaises(ValueError) as ctx:
-            bmb.verify_multibank(bank0, bytes(badd), dbg, overridden, extra_banks=eb)
+            bmb.verify_multibank(bank0, bytes(badd), dbg, overridden, extra_banks=eb, shared_resolved=self._shared())
         self.assertIn("padding-target jump", str(ctx.exception))
 
     @requires_cc65
@@ -457,7 +465,7 @@ class TestVerifierRed(unittest.TestCase):
         badd = bytearray(data); badd[8192:16384] = vb1
         eb = dict(extra_banks); eb[1] = (vb1, vb1dbg)
         with self.assertRaises(ValueError) as ctx:
-            bmb.verify_multibank(bank0, bytes(badd), dbg, overridden, extra_banks=eb)
+            bmb.verify_multibank(bank0, bytes(badd), dbg, overridden, extra_banks=eb, shared_resolved=self._shared())
         self.assertIn("mid-instruction jump", str(ctx.exception))
 
     @requires_cc65
@@ -483,7 +491,7 @@ class TestVerifierRed(unittest.TestCase):
         badd = bytearray(data); badd[8192:16384] = bad
         eb = dict(extra_banks); eb[1] = (bad, b1dbg)
         with self.assertRaises(ValueError) as ctx:
-            bmb.verify_multibank(bank0, bytes(badd), dbg, overridden, extra_banks=eb)
+            bmb.verify_multibank(bank0, bytes(badd), dbg, overridden, extra_banks=eb, shared_resolved=self._shared())
         self.assertIn("indirect", str(ctx.exception))
 
     @requires_cc65
@@ -497,7 +505,7 @@ class TestVerifierRed(unittest.TestCase):
         bad = bytes(raw)
         badd = bytearray(data); badd[0:8192] = bad
         with self.assertRaises(ValueError) as ctx:
-            bmb.verify_multibank(bad, bytes(badd), dbg, overridden, extra_banks=extra_banks)
+            bmb.verify_multibank(bad, bytes(badd), dbg, overridden, extra_banks=extra_banks, shared_resolved=self._shared())
         self.assertIn("indirect", str(ctx.exception))
 
     @requires_cc65
@@ -510,7 +518,7 @@ class TestVerifierRed(unittest.TestCase):
         badd = bytearray(data); badd[8192:16384] = vb1
         eb = dict(extra_banks); eb[1] = (vb1, vb1dbg)
         with self.assertRaises(ValueError) as ctx:
-            bmb.verify_multibank(bank0, bytes(badd), dbg, overridden, extra_banks=eb)
+            bmb.verify_multibank(bank0, bytes(badd), dbg, overridden, extra_banks=eb, shared_resolved=self._shared())
         self.assertIn("undeclared shared-routine", str(ctx.exception))
 
     @requires_cc65
@@ -526,7 +534,7 @@ class TestVerifierRed(unittest.TestCase):
         bmb.MAP_FILE = p
         try:
             with self.assertRaises(ValueError) as ctx:
-                bmb.verify_multibank(bank0, data, dbg, overridden, extra_banks=extra_banks)
+                bmb.verify_multibank(bank0, data, dbg, overridden, extra_banks=extra_banks, shared_resolved=self._shared())
             self.assertIn("not linked bank0 code", str(ctx.exception))
         finally:
             bmb.MAP_FILE = real

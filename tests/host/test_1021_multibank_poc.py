@@ -463,7 +463,10 @@ class Test1021MultibankPoc(unittest.TestCase):
                 verify_input_rom(bytes(bad), trusted, code_len)
             with self.assertRaises(ValueError):
                 verify_input_rom(trusted, trusted, 0xFFF6 - 0xE100 + 1)
-        from build_multibank_experimental import verify_multibank
+        from build_multibank_experimental import (verify_multibank,
+                                                   load_multibank_map,
+                                                   parse_bank0_labels,
+                                                   resolve_shared_routines)
         from build_rom import parse_dbg
         with tempfile.TemporaryDirectory() as td:
             out = Path(td) / "mb"
@@ -483,21 +486,29 @@ class Test1021MultibankPoc(unittest.TestCase):
                 extra_banks[n] = (p.read_bytes(), bdbg)
             m = json.loads((out / "manifest.json").read_text())
             full_ov = set(m["overridden_slots"])
+            ledger = load_multibank_map(ROOT / "spec" / "multibank_map.json")
+            labels = parse_bank0_labels((out / "dev.lbl").read_text())
+            shared_resolved = resolve_shared_routines(ledger["shared_names"], labels,
+                                                      (0xE000, 0x10000))
+
+            def _verify(*args, **kwargs):
+                kwargs.setdefault("shared_resolved", shared_resolved)
+                return verify_multibank(*args, **kwargs)
             # Baseline accepts.
-            verify_multibank(bank0, data, dbg, full_ov, extra_banks=extra_banks)
+            _verify(bank0, data, dbg, full_ov, extra_banks=extra_banks)
             # Bad total size.
             with self.assertRaises(ValueError):
-                verify_multibank(bank0, data[:-1], dbg, full_ov, extra_banks=extra_banks)
+                _verify(bank0, data[:-1], dbg, full_ov, extra_banks=extra_banks)
             # Corrupted $E0BD table entry (low byte of JMP target).
             bad = bytearray(bank0)
             bad[3 * 0x3F + 1] ^= 0xFF
             baddata = bytearray(data); baddata[0:8192] = bad
             with self.assertRaises(ValueError):
-                verify_multibank(bytes(bad), bytes(baddata), dbg, full_ov, extra_banks=extra_banks)
-            # Undeclared bank padding corruption (bank4 is padding in this map).
-            bad2 = bytearray(data); bad2[4 * 8192] = 0x00
+                _verify(bytes(bad), bytes(baddata), dbg, full_ov, extra_banks=extra_banks)
+            # Undeclared bank padding corruption (bank5 is padding in this map).
+            bad2 = bytearray(data); bad2[5 * 8192] = 0x00
             with self.assertRaises(ValueError):
-                verify_multibank(bank0, bytes(bad2), dbg, full_ov, extra_banks=extra_banks)
+                _verify(bank0, bytes(bad2), dbg, full_ov, extra_banks=extra_banks)
             # Dispatcher JSR retargeted out of window ($C000 -> $C001).
             with self.assertRaises(ValueError):
                 e = bank0[3 * 0x3F + 1] | (bank0[3 * 0x3F + 2] << 8)
@@ -506,13 +517,13 @@ class Test1021MultibankPoc(unittest.TestCase):
                 raw[j + 1] ^= 0x01
                 badb0 = bytes(raw)
                 badd = bytearray(data); badd[0:8192] = badb0
-                verify_multibank(badb0, bytes(badd), dbg, full_ov, extra_banks=extra_banks)
+                _verify(badb0, bytes(badd), dbg, full_ov, extra_banks=extra_banks)
             # Bank1 reduced to padding.
             with self.assertRaises(ValueError):
                 bad1 = b"\xFF" * 8192
                 badd = bytearray(data); badd[8192:16384] = bad1
                 eb = dict(extra_banks); eb[1] = (bad1, extra_banks[1][1])
-                verify_multibank(bank0, bytes(badd), dbg, full_ov, extra_banks=eb)
+                _verify(bank0, bytes(badd), dbg, full_ov, extra_banks=eb)
             # OVERRIDES extent crossing $E800 is refused at verify level.
             import copy as _copy
             cross_dbg = _copy.deepcopy(dbg)
@@ -520,7 +531,7 @@ class Test1021MultibankPoc(unittest.TestCase):
                 if s.get("name") == "OVERRIDES":
                     s["size"] = hex(0x2000 - 0x229 + 1)  # force end > $E800
             with self.assertRaises(ValueError):
-                verify_multibank(bank0, data, cross_dbg, full_ov, extra_banks=extra_banks)
+                _verify(bank0, data, cross_dbg, full_ov, extra_banks=extra_banks)
             # Map declares the wrong bank for slot 3F.
             with tempfile.TemporaryDirectory() as maptd:
                 import build_multibank_experimental as bmb
@@ -532,9 +543,8 @@ class Test1021MultibankPoc(unittest.TestCase):
                 bmb.MAP_FILE = fakemap
                 try:
                     with self.assertRaises(ValueError):
-                        verify_multibank(bank0, data, dbg, full_ov, extra_banks=extra_banks)
+                        _verify(bank0, data, dbg, full_ov, extra_banks=extra_banks)
                 finally:
                     bmb.MAP_FILE = real_map
-
 if __name__ == "__main__":
     unittest.main()

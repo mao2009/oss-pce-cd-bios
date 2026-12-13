@@ -56,9 +56,10 @@ class BankShaFieldSetTests(unittest.TestCase):
                          ("bank0_sha256", "bank1_sha256", "bank3_sha256"))
 
     def test_experimental_map_fields_cover_every_used_bank(self):
-        # experimental additionally places $34 in bank2.
+        # experimental additionally places $34 in bank2 and $42 in bank4.
         self.assertEqual(manifest_bank_sha_fields(EXPERIMENTAL_MAP),
-                         ("bank0_sha256", "bank1_sha256", "bank2_sha256", "bank3_sha256"))
+                         ("bank0_sha256", "bank1_sha256", "bank2_sha256",
+                          "bank3_sha256", "bank4_sha256"))
 
     def test_recorded_fields_are_numeric_order_and_ignore_other_keys(self):
         manifest = {"source_sha256": "x", "bank10_sha256": "a", "bank2_sha256": "b",
