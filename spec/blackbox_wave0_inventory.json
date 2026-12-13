@@ -4365,12 +4365,13 @@
         "dev_implementation_source": "src/overrides/slot_33.s",
         "host_evidence": [
           "tests/host/test_ex_dspoff_dev.py",
-          "tests/host/test_ex_dspoff_prepared_dev.py"
+          "tests/host/test_ex_dspoff_prepared_dev.py",
+          "tests/host/test_ex_dspoff_wired.py"
         ],
         "note": "DEV/host/real-core evidence is project-DEV evidence, not pure System Card BIOS blackbox verification.",
         "pure_bios_observation": "NONE",
         "real_core_evidence": [
-          "tests/integration/geargrafx_dev_dspon.py"
+          "tests/integration/test_ex_dspoff_real_core.py"
         ]
       },
       "issue_pr_correspondence": [

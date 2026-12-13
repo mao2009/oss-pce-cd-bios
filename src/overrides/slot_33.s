@@ -88,8 +88,9 @@
 ;        immediately. Do not use this file as evidence for the reference ABI.
 ;   Provenance: ORIGINAL project-own code, MIT (repository LICENSE), no reference
 ;        BIOS bytes, no third-party copy.
-; Real-core evidence: BLOCKED (no $33 override is linked, so there is no entry to call).
-;        The prepared probe design is preserved in docs/61-dspoff-contract.md.
+; Real-core evidence: tests/integration/test_ex_dspoff_real_core.py calls this
+;        linked override through the public $E099 entry on the pinned core
+;        (synthetic fixtures; not a hardware or ABI-verification claim).
 ; The host model tests/host/test_ex_dspoff_prepared_dev.py checks the contract only, not these bytes.
 .setcpu "huc6280"
 .segment "OVERRIDES_HI"
