@@ -1,8 +1,7 @@
 # Slot $50 MA_DIV8U: BLOCKED_CAPACITY on bank0 headroom
 
-**Status: IMPLEMENTED in OVERRIDES_HI (DEV only). `src/overrides/slot_50.s` placed in OVERRIDES_HI; no dispatcher; caller SP contract unchanged.**
-Genuine reference ABI remains UNKNOWN; the ROM stays DEV only (`release_eligible: false`,
-reference JSR 0/81). MA_CBASIS remains out of scope.
+**Status: PREPARED / UNLINKED / BLOCKED_SPEC (capacity blocker: BLOCKED_CAPACITY).**
+The prepared body is `tests/fixtures/div8u/slot_50.s` (69 B, unlinked); `src/overrides/slot_50.s` does **not** exist and the body is **not** linked into any ROM. No dispatcher; caller SP contract unchanged. Genuine reference ABI remains UNKNOWN; the ROM stays DEV only (`release_eligible: false`, reference JSR 0/81). MA_CBASIS remains out of scope. `spec/dev_implementations.json` id 80 stays `NOT_READY` / ABI `UNKNOWN` / `implementation: null`.
 
 The prepared body and its project contract are `tests/fixtures/div8u/slot_50.s` and
 `docs/90-ma-div8u-contract.md`. `spec/dev_implementations.json` id 80 stays `NOT_READY`
@@ -65,6 +64,36 @@ remains 8 B. Neither low-region figure changes the placement chosen here:
 OVERRIDES_HI holds the 69 B body directly in both profiles (4081 B free) without
 any dispatcher or caller-SP-contract change.
 
+## Promotion attempt and revert (Refs #90, #1020)
+
+A prior commit (`b48e0ffb`, "feat(dev): promote 0 MA_DIV8U body to OVERRIDES_HI
+(DEV only)") placed the body at `src/overrides/slot_50.s` in `OVERRIDES_HI`.
+That promotion was reverted by `95422920` ("revert(dev): keep $50 frozen pending
+explicit Owner unfreeze; retain capacity analysis") because it lifted the frozen
+slot without independent evidence: slot `$50` is frozen as `MA_DIV8U / MA_CBASIS`
+with UNKNOWN ABI, and the frozen `$50` DIV8U-vs-CBASIS conflict must be resolved
+by an explicit Owner ruling before any implementation or placement. Promoting the
+body to `OVERRIDES_HI` did not reconcile the conflict and did not provide genuine
+ABI evidence. The capacity analysis itself is retained; only the implementation
+placement was reverted.
+
+## Blocker taxonomy (keep distinct)
+
+1. **Capacity problem (BLOCKED_CAPACITY):** the prepared 69 B body does not fit
+   the normal DEV bank0 low region below `$E800` (8 B headroom), and the
+   multibank dispatcher does not fit either. This is a *placement/capacity*
+   blocker only. It says nothing about the function's identity or ABI.
+2. **DIV8U/CBASIS spec conflict (frozen slot, BLOCKED_SPEC / BLOCKED_ABI):**
+   slot `$50` carries two colliding names across sources/generations, the genuine
+   System Card 3.0 ABI is UNKNOWN, and the reference JSR gate is closed. This is
+   a *spec/ABI-evidence* blocker and requires an explicit Owner ruling to
+   unfreeze. It is independent of capacity: even with enough bank0 space, `$50`
+   stays frozen until the conflict is resolved.
+
+Neither blocker is resolved by this document. The `OVERRIDES_HI` placement above
+is a future option gated on BOTH (capacity is already satisfied there, but the
+spec/ABI freeze is not).
+
 ## Evidence boundaries
 
 Host-only: measured build output, assembled body size, and source-level contract checks.
@@ -92,9 +121,17 @@ Outcome:
 - Multibank-experimental low region: fits the dispatcher (80 B net <= 203 B),
   but this changes the caller SP contract (dispatcher entry bound), which is
   not approved here.
-- `OVERRIDES_HI` tail: fits the 69 B body directly in both profiles with no
-  low-region or SP-contract change, because slot `$50` is a genuinely new API
-  slot and may use `OVERRIDES_HI` (Owner ruling 1.A). This is a placement
-  decision needing Owner approval before implementation.
+- `OVERRIDES_HI` tail: a FUTURE OPTION only. It fits the 69 B body directly in
+  both profiles with no low-region or SP-contract change, because slot `$50` is
+  a genuinely new API slot and may use `OVERRIDES_HI` (Owner ruling 1.A). This
+  is a placement decision needing explicit Owner approval before implementation;
+  it is NOT an approved or implemented placement today.
+
+Measured requirements for the future `OVERRIDES_HI` option (do not add them to
+the low region and do not merge the two budgets):
+- prepared body size: 69 B (`$45`), assembled from `tests/fixtures/div8u/slot_50.s`;
+- `OVERRIDES_HI` tail window: `$F005`-`$FFF5`, 4081 B free in both profiles;
+- normal DEV bank0 headroom below `$E800`: 8 B (must remain untouched);
+- multibank-experimental bank0 headroom below `$E800`: 203 B (must remain untouched).
 - Ledger stays `NOT_READY` / `UNKNOWN` / `implementation: null`; no source,
   map, or caller-SP change was made.
