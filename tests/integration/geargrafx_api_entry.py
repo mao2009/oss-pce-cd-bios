@@ -109,7 +109,8 @@ def run_probe(probe, rom, cue, labels, budget, mode="synthetic", max_apicalls=No
         raise ValueError("probe timeout")
     # MEMDELTA is additive and emitted only when the probe's opt-in
     # OSS_PCE_PROBE_MEM_DELTA is enabled; its absence stays an empty list.
-    records = {"CAP": [], "HIT": [], "PHASE": [], "RUN": [], "APICALL": [], "RETURN": [], "MEMDELTA": [], "POSCTL": []}
+    records = {"CAP": [], "HIT": [], "PHASE": [], "RUN": [], "APICALL": [], "RETURN": [], "MEMDELTA": [], "POSCTL": [],
+               "STWRITE": [], "APIRETURN": []}
     for raw in result.stdout.splitlines():
         line = raw.strip()
         if not line:
@@ -704,7 +705,11 @@ def finalize_read_addr(records):
                  and row["target_hits"] >= 0, "POSCTL has no nonnegative target_hits")
         controls[key] = row
 
-    # RUN / cleanup evidence: strict, no default-to-clean.
+    # RUN / cleanup evidence: strict per observation cycle, no default-to-clean.
+    # A RUN for a cycle with no read-address observation carries no cleanup
+    # evidence (other probes emit RUN records too); only observation cycles are
+    # required to prove their cleanup fields.
+    obs_cycles = {key[0] for key in returns} | {key[0] for key in controls}
     runs_by_cycle = {}
     for run in runs_list:
         if not isinstance(run, dict):
@@ -712,23 +717,19 @@ def finalize_read_addr(records):
         cycle = run.get("cycle")
         _require(isinstance(cycle, str), "RUN missing cycle")
         _require(cycle not in runs_by_cycle, "duplicate RUN")
+        runs_by_cycle[cycle] = run
+
+    for cycle in obs_cycles:
+        _require(cycle in runs_by_cycle, "missing RUN for observation cycle")
+        run = runs_by_cycle[cycle]
         for field in ("read_addr_discarded", "read_addr_cleanup_failed"):
             value = run.get(field)
             _require(type(value) is int and not isinstance(value, bool) and value >= 0,
                      f"RUN {field} is not a nonnegative int")
-        runs_by_cycle[cycle] = run
 
-    obs_cycles = {key[0] for key in returns} | {key[0] for key in controls}
-    if obs_cycles:
-        for cycle in runs_by_cycle:
-            _require(cycle in obs_cycles, "cycle-mismatched RUN")
-        for cycle in obs_cycles:
-            _require(cycle in runs_by_cycle, "missing RUN for observation cycle")
-
-    cycle_failed = set()
-    for cycle, run in runs_by_cycle.items():
-        if run["read_addr_discarded"] or run["read_addr_cleanup_failed"]:
-            cycle_failed.add(cycle)
+    cycle_failed = {cycle for cycle in obs_cycles
+                    if runs_by_cycle[cycle]["read_addr_discarded"]
+                    or runs_by_cycle[cycle]["read_addr_cleanup_failed"]}
 
     # Every RETURN must have a paired POSCTL (unterminated refused).
     for key in returns:
