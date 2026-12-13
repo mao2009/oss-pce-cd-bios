@@ -75,6 +75,36 @@ to normal DEV, and nothing here claims ABI VERIFIED (stays UNVERIFIED, 0/81).
   figures above are the `$3F` dispatcher's; per-slot dispatchers differ
   (for example `$34` is `$0A` dispatcher / `$04` body and `$45` is `$08`
   dispatcher / `$02` body). See `src/trampoline/multibank_dispatcher_*.s`.
+- Stack-page operand bound (#1173): the dispatcher's indexed stack
+  reads are all `$21xx,X` in the `$2100-$21FF` page, which lives in
+  `MPR1` (work RAM), never in the `MPR6`-switched `$C000-$DFFF` window.
+  The MPR6 switch therefore does not affect their validity: every
+  stack-page operand read in `far_call.inc` happens after the switch
+  (`$2103,X`/`$2102,X` to ferry the body inputs, `$2100,X` afterwards).
+  `$2100,X` is in-page for every 8-bit `X` (`$2100 + $FF = $21FF`). A
+  nonzero base is in-page only while `X` has a proven offset from `S`.
+  After `TSX`, `X = S`; a later push/pop changes `S` but not `X`, so the
+  verifier tracks `X = S + k` (`k` = pushes minus pops since `TSX`) with
+  HuC6280 8-bit wrap: a negative `k` (DEX without matching INX) can wrap
+  `X` to a high value and is treated as unknown, not as a small bound.
+  With entry `S <= $FF` and the no-wrap premise, the deepest nonzero-base
+  read is `$2102,X` at `D = 5` (`k = 1`), where `X = entry_S - 4` and
+  `$2102,X <= $21FD`; the earlier `$2103,X` read at `D = 4` has the same
+  `X` bound (`<= $21FE`). The no-wrap premise is entry `S >= 6`, set by the
+  deepest `TSX` (`D = 6`; the body `rts` pops the `JSR` return address, so
+  the call frame is not counted, and the deepest nonzero-base read alone
+  needs only `S >= 4`). Slots without their own caller-contract row use
+  exactly this documented premise (`_DISPATCHER_ENTRY_MIN_DEFAULT`); the
+  verifier never raises the premise to the push depth observed in the
+  candidate dispatcher. Every per-slot bound is >= `$08` and
+  `tests/host/test_wave4_laneB_dispatcher.py` pins both deepest depths.
+  `TXS` from unknown `X` clears the `S` provenance, and a branch merge or
+  `JSR` (the body may clobber `X`, while its `rts` leaves the continuation's
+  `S` unchanged) drops the `X` relation rather than assuming the linear
+  path. A backward branch is refused: the single linear pass has no proof
+  for a second iteration's state. An IRQ/NMI inside the window can push below the
+  TSX but cannot change the already-computed `X`; reentrancy itself remains
+  UNVERIFIED (#1024).
 - Register preservation: `Y` passes through untouched (dispatcher never
   writes `Y`; the body preserves it), `P`/`A`/`X`/target-MPR travel on
   the stack, and leftover save slots are dropped without popping into
@@ -119,7 +149,29 @@ approval). This document is step 1 (contract record + host guard);
 it is independently verifiable via
 `tests/host/test_1020_multibank_formal.py` and changes no ROM byte.
 
-## 7. Experimental profile override scope
+## 7. Bank0 tail capacity (`OVERRIDES_HI`)
+
+Bank0 has a second, independent capacity region above the diagnostic probe
+overlay: `BOOT` is fixed at `$F000` and `VECTORS` at `$FFF6`, so the tail
+`$F005-$FFF5` (in the normal DEV image) is free. `src/bank0.cfg` declares an
+optional `OVERRIDES_HI` segment after `BOOT`; `tools/build_rom.py` accepts it
+for NEW API bodies only, and `tools/multibank_link.py` counts it in the bank0
+usage record.
+
+- Existing API bodies stay in `OVERRIDES` below `$E800`. They are never moved
+to the tail, because a move would raise an existing caller-SP bound (Owner
+ruling 1.A; `docs/research/r52-api-81-table.md` §7.4/§8.4).
+- The `$E800-$EFFF` probe overlay stays reserved and padding; `OVERRIDES_HI`
+starts above it and must end below `VECTORS` (`$FFF6`).
+- Because the segment follows `BOOT`, a BOOT-heavy experimental image cannot
+silently overlap it: the linker overflows and the build fails closed. New APIs
+that use `OVERRIDES_HI` must not be leaked into an experimental image that
+lacks the tail space.
+
+This mechanism adds capacity without changing any existing API contract,
+reserved region, ROM size, or safety gate. It does not promote any slot.
+
+## 8. Experimental profile override scope
 
 `spec/multibank_map.json` / `tools/build_multibank_experimental.py` deliberately
 do not link `$30` EX_SPRON and `$31` EX_SPROFF (normal DEV overrides, Issues

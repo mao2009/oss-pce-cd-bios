@@ -17,9 +17,13 @@ import argparse, json, re, sys
 from pathlib import Path
 
 from blackbox_case_result import (
+    BLOCKED_ABI,
+    BLOCKED_ENVIRONMENT,
+    BLOCKED_IMPLEMENTATION,
     CASE_RESULT_STATES,
     LEDGER_ACCEPTED_STATES,
     MANIFEST_REQUIRED_STATES,
+    PROMOTION_FLAGS,
     CaseResultError,
     validate_ledger_state,
 )
@@ -63,9 +67,13 @@ REQUIRED_CASE_KEYS = {
 REQUIRED_SANITIZATION_KEYS = {
     "no_rom_bytes", "no_private_paths", "no_disassembly", "no_nonpublic_media",
 }
-REQUIRED_PROMOTION_KEYS = {
-    "genuine_abi_verified", "reference_jsr_execution", "reference_jsr_release_eligible",
-    "release_eligible", "compatibility_claim",
+# Single source: the case-result model's PROMOTION_FLAGS (never re-declared).
+REQUIRED_PROMOTION_KEYS = set(PROMOTION_FLAGS)
+# A blocked verdict is only meaningful with its matching blocked-reason code.
+BLOCKED_VERDICT_NOTES = {
+    BLOCKED_ABI: "blocked-abi",
+    BLOCKED_IMPLEMENTATION: "blocked-implementation",
+    BLOCKED_ENVIRONMENT: "blocked-environment",
 }
 # v1: note is restricted to fixed reason codes to prevent arbitrary non-public data leakage.
 ALLOWED_CASE_NOTES = {
@@ -285,6 +293,10 @@ def validate_case(sid, ci, case, repo_root=ROOT):
         fail(f"slot {sid}: case[{ci}].note must be string (fail-closed)")
     if note not in ALLOWED_CASE_NOTES:
         fail(f"slot {sid}: case[{ci}].note not in allowed reason codes (fail-closed)")
+    required_note = BLOCKED_VERDICT_NOTES.get(verdict)
+    if required_note is not None and note != required_note:
+        fail(f"slot {sid}: case[{ci}] verdict {verdict} requires note "
+             f"{required_note!r} (fail-closed)")
     san = case.get("sanitization")
     if not isinstance(san, dict):
         fail(f"slot {sid}: case[{ci}].sanitization must be object")
