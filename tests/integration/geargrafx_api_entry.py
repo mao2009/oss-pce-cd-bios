@@ -110,12 +110,17 @@ def run_probe(probe, rom, cue, labels, budget, mode="synthetic", max_apicalls=No
     # OSS_PCE_PROBE_MEM_DELTA is enabled; its absence stays an empty list.
     records = {"CAP": [], "HIT": [], "PHASE": [], "RUN": [], "APICALL": [], "RETURN": [], "MEMDELTA": [], "POSCTL": []}
     for line in result.stdout.splitlines():
-        tag, _, body = line.partition(" ")
-        if tag in records:
-            try:
-                records[tag].append(json.loads(body))
-            except ValueError:
-                raise ValueError("probe output invalid")
+        if not line.strip():
+            continue
+        tag, sep, body = line.partition(" ")
+        if tag not in records:
+            raise ValueError("probe output invalid tag")
+        if not sep or not body.strip():
+            raise ValueError("probe output invalid")
+        try:
+            records[tag].append(json.loads(body))
+        except (ValueError, TypeError):
+            raise ValueError("probe output invalid")
     if len(records["RUN"]) != 2:
         raise ValueError("probe did not complete cold and warm runs")
     if mode == "commercial":
@@ -636,25 +641,44 @@ def finalize_read_addr(records):
     finalized here, after the positive control completed, never from RETURN
     alone: it additionally requires the POSCTL pc control to have fired, the
     debugger breakpoints to have been enabled, a non-ambiguous structural
-    result and a clean cycle cleanup. A zero hit count is never reported as
+    result, read_addr_valid, target_hits reconciled with the RETURN hit count,
+    and a clean cycle cleanup. A zero hit count is never reported as
     "unread": membership stays "unknown" unless a target hit was observed.
+    RUN/cleanup evidence is required per observation cycle (no default clean).
     """
+    if not isinstance(records, dict):
+        raise ValueError("records must be an object")
+    returns_list = records.get("RETURN", [])
+    controls_list = records.get("POSCTL", [])
+    runs_list = records.get("RUN", [])
+    if not isinstance(returns_list, list) or not isinstance(controls_list, list) or not isinstance(runs_list, list):
+        raise ValueError("record groups must be lists")
+
     returns = {}
-    for row in records.get("RETURN", []):
+    for row in returns_list:
+        if not isinstance(row, dict):
+            raise ValueError("read-addr RETURN is not an object")
         if "read_addr_mode" not in row:
             continue
         key = (row.get("cycle"), row.get("seq"))
-        _require(isinstance(key[0], str) and type(key[1]) is int, "read-addr RETURN missing cycle/seq")
+        _require(isinstance(key[0], str) and type(key[1]) is int,
+                 "read-addr RETURN missing cycle/seq")
         _require(key not in returns, "duplicate read-addr RETURN")
-        _require(type(row.get("read_addr_hits")) is int and row["read_addr_hits"] >= 0,
+        _require(type(row.get("read_addr_hits")) is int and not isinstance(row.get("read_addr_hits"), bool)
+                 and row["read_addr_hits"] >= 0,
                  "read-addr RETURN has no nonnegative hit count")
         _require(isinstance(row.get("read_addr_structural_valid"), bool),
                  "read-addr RETURN has no structural validity")
+        _require(isinstance(row.get("read_addr_stop_on_breakpoint"), bool),
+                 "read-addr RETURN has no stop_on_breakpoint flag")
         _require(row.get("read_addr_pc") in ("pending", "unavailable"),
                  "read-addr RETURN must not finalize before the positive control")
         returns[key] = row
+
     controls = {}
-    for row in records.get("POSCTL", []):
+    for row in controls_list:
+        if not isinstance(row, dict):
+            raise ValueError("POSCTL is not an object")
         key = (row.get("cycle"), row.get("seq"))
         _require(isinstance(key[0], str) and type(key[1]) is int, "POSCTL missing cycle/seq")
         _require(key in returns, "orphan POSCTL without a matching RETURN")
@@ -663,25 +687,59 @@ def finalize_read_addr(records):
         _require(isinstance(row.get("read_addr_valid"), bool), "POSCTL has no boolean read_addr_valid")
         _require(isinstance(row.get("stop_on_breakpoint"), bool), "POSCTL has no stop_on_breakpoint")
         _require(isinstance(row.get("state"), str), "POSCTL has no state")
+        _require(type(row.get("pc_hits")) is int and not isinstance(row.get("pc_hits"), bool)
+                 and row["pc_hits"] >= 0, "POSCTL has no nonnegative pc_hits")
+        _require(type(row.get("target_hits")) is int and not isinstance(row.get("target_hits"), bool)
+                 and row["target_hits"] >= 0, "POSCTL has no nonnegative target_hits")
         controls[key] = row
-    # Cycle cleanup results gate every observation of that cycle.
-    cycle_failed = set()
-    for run in records.get("RUN", []):
+
+    # RUN / cleanup evidence: strict, no default-to-clean.
+    runs_by_cycle = {}
+    for run in runs_list:
+        if not isinstance(run, dict):
+            raise ValueError("RUN is not an object")
+        cycle = run.get("cycle")
+        _require(isinstance(cycle, str), "RUN missing cycle")
+        _require(cycle not in runs_by_cycle, "duplicate RUN")
         for field in ("read_addr_discarded", "read_addr_cleanup_failed"):
-            value = run.get(field, 0)
-            _require(type(value) is int and value >= 0, f"RUN {field} is not a nonnegative int")
-            if value:
-                cycle_failed.add(run.get("cycle"))
+            value = run.get(field)
+            _require(type(value) is int and not isinstance(value, bool) and value >= 0,
+                     f"RUN {field} is not a nonnegative int")
+        runs_by_cycle[cycle] = run
+
+    obs_cycles = {key[0] for key in returns} | {key[0] for key in controls}
+    if obs_cycles:
+        for cycle in runs_by_cycle:
+            _require(cycle in obs_cycles, "cycle-mismatched RUN")
+        for cycle in obs_cycles:
+            _require(cycle in runs_by_cycle, "missing RUN for observation cycle")
+
+    cycle_failed = set()
+    for cycle, run in runs_by_cycle.items():
+        if run["read_addr_discarded"] or run["read_addr_cleanup_failed"]:
+            cycle_failed.add(cycle)
+
+    # Every RETURN must have a paired POSCTL (unterminated refused).
+    for key in returns:
+        _require(key in controls, "unterminated read-addr observation (RETURN without POSCTL)")
+
     results = []
     for key, ret in returns.items():
-        _require(key in controls, "unterminated read-addr observation (RETURN without POSCTL)")
         ctl = controls[key]
-        enabled = ret["read_addr_stop_on_breakpoint"] is True and ctl["stop_on_breakpoint"] is True
-        valid = (ret["read_addr_structural_valid"] and ctl["pc_valid"] and enabled
-                 and ctl["state"] == "ok" and key[0] not in cycle_failed)
+        enabled = (ret["read_addr_stop_on_breakpoint"] is True
+                   and ctl["stop_on_breakpoint"] is True)
+        valid = (ret["read_addr_structural_valid"] is True
+                 and ctl["pc_valid"] is True
+                 and ctl["read_addr_valid"] is True
+                 and enabled
+                 and ctl["state"] == "ok"
+                 and ctl["pc_hits"] > 0
+                 and ctl["target_hits"] == ret["read_addr_hits"]
+                 and key[0] not in cycle_failed)
         hits = ret["read_addr_hits"]
         results.append({"cycle": key[0], "seq": key[1], "hits": hits,
-                        "pc_hits": ctl.get("pc_hits", 0), "pc_valid": ctl["pc_valid"],
+                        "pc_hits": ctl["pc_hits"], "pc_valid": ctl["pc_valid"],
+                        "target_hits": ctl["target_hits"],
                         "valid": valid, "state": ctl["state"],
                         "membership": "read" if valid and hits > 0 else "unknown"})
     return results

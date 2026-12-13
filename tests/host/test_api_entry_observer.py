@@ -1505,7 +1505,9 @@ class RunProbeInternalScopeForwardingTests(unittest.TestCase):
     def _cmd(self, **kwargs):
         import unittest.mock
         from geargrafx_api_entry import run_probe
-        runs = "\n".join('RUN ' + json.dumps({"cycle": cycle, "reason": "budget"})
+        runs = "\n".join('RUN ' + json.dumps({"cycle": cycle, "reason": "budget",
+                                                     "read_addr_discarded": 0,
+                                                     "read_addr_cleanup_failed": 0})
                          for cycle in ("cold", "warm"))
         fake = unittest.mock.MagicMock(stdout=runs + "\n")
         with unittest.mock.patch("subprocess.run", return_value=fake) as patched:
