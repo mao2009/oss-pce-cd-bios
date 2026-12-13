@@ -1294,17 +1294,177 @@ _DISPATCHER_ALLOWED = frozenset({
     'jsr', 'plx', 'txa', 'inx', 'txs', 'dex', 'plp', 'rts',
 })
 _DISPATCHER_ALLOWED_34 = _DISPATCHER_ALLOWED | {'bcc', 'bra', 'ora', 'and', 'sta'}
-# Stack-page operands the dispatcher may read; a nonzero $21xx base is
-# still constrained to the stack page ($22xx would leave it).
-_DISPATCHER_LDA_STACK_RE = re.compile(r'^\$21[0-9a-f]{2},x$')
+# Stack-page operands (#1081, #1173). `$2100,X` is in-page for every 8-bit X
+# ($2100 + $FF = $21FF). A nonzero base is in-page only while X has a proven
+# offset from S. After TSX, X = S; a later push/pop changes S but not X, so
+# the model tracks X = S + k (k = pushes - pops since TSX) and treats the
+# relation as 8-bit arithmetic: negative k (DEX without matching INX) can
+# wrap X to a high value, so it is not a small bound. With entry S <= $FF and
+# the no-wrap premise entry S >= depth - s_off, X is bounded as below. The
+# deepest nonzero-base read is `$2102,X` at depth 5 (`X = S + 1`, so
+# `X = entry_S - 4` and the exact premise is entry S >= 4) and the deepest TSX
+# is at depth 6 (the body `rts` pops the JSR return address before the
+# continuation, so the call frame is not counted), so the conservative premise
+# is entry S >= 6; every per-API STACK_BOUNDS row is >= $08 and the host
+# test pins both deepest depths. The MPR6 switch does not affect this: $2100-$21FF lives in MPR1, never in the
+# switched $C000-$DFFF window, so every stack-page operand read in
+# far_call.inc is post-switch.
+_DISPATCHER_LDA_STACK_RE = re.compile(r'^\$21([0-9a-f]{2}),x$')
+_DISPATCHER_PUSHES = frozenset({'php', 'pha', 'phx', 'phy'})
+_DISPATCHER_POPS = frozenset({'plp', 'pla', 'plx', 'ply'})
+_DISPATCHER_BRANCHES = frozenset({'bcc', 'bra'})
+
+# Trusted per-slot dispatcher entry SP bounds mirrored from the STACK_BOUNDS
+# contract in tests/host/test_wave4_laneB_dispatcher.py. These are the ONLY
+# source of entry_min for the verifier; candidate instructions may never
+# raise them. #1215: keep this mapping generic (slot -> int) so a future
+# FAR_RESULT_P / frame-offset change can reuse it without changing the
+# stack-page safety model.
+_DISPATCHER_ENTRY_MIN = {
+    0x34: 0x0A,
+    0x3F: 0x0B,
+    0x45: 0x08,
+}
+# Documented generic no-wrap premise for the shared dispatcher template
+# (docs/1020-multibank-formal.md: deepest TSX is D=6). Slots without their
+# own caller contract row must not fall back to a bound inferred from the
+# candidate instructions; this constant is the conservative trusted default.
+_DISPATCHER_ENTRY_MIN_DEFAULT = 0x06
+
+
+def _dispatcher_max_index_x(depth: int, s_off: int, x_off, s_known: bool,
+                            entry_min) -> int:
+    """Upper bound on 8-bit X for `lda $21xx,x` at this point (fail-closed).
+
+    Models S = entry_S - depth + s_off with entry_S in [entry_min, $FF]
+    (`entry_min` is the host-pinned no-wrap premise), and X = (S + x_off)
+    mod 256. Returns $FF (only base $2100 is safe) when X is unrelated to S
+    or a wrap cannot be excluded.
+    """
+    if not s_known or x_off is None or entry_min is None:
+        return 0xFF
+    # X = (entry_S + c) mod 256 with c = -depth + s_off + x_off, and
+    # entry_S in [entry_min, $FF]. A negative c wraps only when entry_S can
+    # be smaller than -c; otherwise the largest X is $FF + c.
+    c = -depth + s_off + x_off
+    if c < 0 and entry_min + c >= 0:
+        return 0xFF + c
+    return 0xFF
+
+
+def _advance_dispatcher_stack(depth: int, s_off: int, x_off, s_known: bool,
+                              entry_min, mnemonic: str):
+    """Advance the S/X provenance model past one dispatcher instruction.
+
+    `s_known` is False once S no longer has a proven relation to entry S
+    (TXS from unknown X, or a branch merge); `entry_min` is the host-pinned
+    lower bound on entry S, raised at every TSX (the stack contract covers
+    every TSX, and the host test pins the deepest one).
+    """
+    if mnemonic == 'tsx':
+        if not s_known or entry_min is None:
+            x_off = None
+        else:
+            # Trusted fixed bound: never raise it from candidate instructions.
+            if depth - s_off > entry_min:
+                x_off = None  # no-wrap premise no longer proven
+            else:
+                x_off = 0
+    elif mnemonic in ('tax', 'txa', 'plx'):
+        x_off = None
+    elif mnemonic == 'inx' and x_off is not None:
+        x_off += 1
+    elif mnemonic == 'dex' and x_off is not None:
+        x_off -= 1
+    elif mnemonic == 'txs':
+        if x_off is None or not s_known:
+            # S := X with unknown X: no relation to entry S survives.
+            s_known = False
+            depth, s_off, x_off = 0, 0, None
+        else:
+            s_off += x_off
+            x_off = 0
+    elif mnemonic == 'jsr':
+        # The body `rts` pops this return address before the dispatcher
+        # resumes, so the call has net-zero effect on the continuation's S.
+        # Only X is lost: the body returns its own X per its contract.
+        x_off = None
+    if mnemonic in _DISPATCHER_PUSHES:
+        depth += 1
+        if x_off is not None:
+            x_off += 1
+    elif mnemonic in _DISPATCHER_POPS:
+        depth -= 1
+        if x_off is not None:
+            x_off -= 1
+    return depth, s_off, x_off, s_known, entry_min
+
+
+def _merge_dispatcher_state(current, incoming):
+    """Merge two control-flow states; differing provenance becomes unknown."""
+    if incoming is None:
+        return current
+    if current is None:
+        return incoming
+    if current == incoming:
+        return current
+    # Conservative join: provenance lost. Keep a trusted (non-None) bound if
+    # either side has one; never widen beyond the tighter of two trusted
+    # bounds.
+    bounds = [v for v in (current[4], incoming[4]) if v is not None]
+    merged_entry = min(bounds) if bounds else None
+    return (0, 0, None, False, merged_entry)
+
+
+def _branch_target(address: int, raw, operand: str):
+    """Branch target from the relative operand byte, else `$XXXX` text."""
+    if isinstance(raw, (bytes, bytearray)) and len(raw) >= 2:
+        offset = raw[1] - 0x100 if raw[1] >= 0x80 else raw[1]
+        return address + 2 + offset
+    op = operand.strip()
+    if op.startswith('$'):
+        try:
+            return int(op[1:], 16)
+        except ValueError:
+            return None
+    return None
 
 
 def _verify_dispatcher_allowlist(slot: int, insns, switch_addr: int,
-                                 restore_addr: int) -> None:
+                                 restore_addr: int, entry_min=None) -> None:
     """#1081: positive mnemonic/operand allowlist for dispatcher instructions."""
     allowed = _DISPATCHER_ALLOWED_34 if slot == 0x34 else _DISPATCHER_ALLOWED
+    # Net pushes since entry (S = entry_S - depth + s_off), X = S + x_off.
+    depth, s_off, x_off = 0, 0, None
+    s_known = True
+    # entry_min is the FIXED trusted per-slot bound from STACK_BOUNDS; never
+    # inferred or raised from candidate instructions. Default None keeps the
+    # verifier fail-closed for X (only $2100,X is then safe).
+    starts = {insn[0] for insn in insns}
+    pending = {}  # forward branch target -> state on the taken path
     for index, (address, _size, _raw, mnemonic, operand) in enumerate(insns):
         op = operand.strip().lower()
+        state = (depth, s_off, x_off, s_known, entry_min)
+        if address in pending:
+            state = _merge_dispatcher_state(state, pending.pop(address))
+            depth, s_off, x_off, s_known, entry_min = state
+        max_x = _dispatcher_max_index_x(
+            depth, s_off, x_off, s_known, entry_min)
+        if mnemonic in _DISPATCHER_BRANCHES:
+            target = _branch_target(address, _raw, operand)
+            if target is not None and target > address and target in starts:
+                pending[target] = _merge_dispatcher_state(
+                    pending.get(target), state)
+            else:
+                # A backward (or unresolved) target re-enters code already
+                # checked with the first-pass state; the linear pass has no
+                # proof for the second iteration, and resetting the state
+                # would only protect the fall-through. Fail closed.
+                raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X}: '
+                                 f'{mnemonic.upper()} {operand} target is '
+                                 'backward or unresolved (no loop proof)')
+        depth, s_off, x_off, s_known, entry_min = _advance_dispatcher_stack(
+            depth, s_off, x_off, s_known, entry_min, mnemonic)
         if mnemonic not in allowed:
             raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X}: '
                              f'{mnemonic.upper()} not in dispatcher instruction '
@@ -1331,6 +1491,14 @@ def _verify_dispatcher_allowlist(slot: int, insns, switch_addr: int,
             elif not _DISPATCHER_LDA_STACK_RE.match(op):
                 raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X}: '
                                  f'LDA {operand} not an approved stack-page operand')
+            else:
+                base = 0x2100 + int(_DISPATCHER_LDA_STACK_RE.match(op).group(1), 16)
+                if base + max_x > 0x21FF:
+                    raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X}: '
+                                     f'LDA {operand} can leave the stack page '
+                                     f'(base ${base:04X} + X <= ${max_x:02X} '
+                                     f'= ${base + max_x:04X}); X must be the '
+                                     'exact stack offset with a proven S bound')
 
 
 def _verify_dispatcher_restore_epilogue(slot: int, insns,
@@ -1377,7 +1545,7 @@ def _parse_tam_reg(operand: str) -> int:
 
 def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
                           body_start: int, bank: int, banks: dict,
-                          deadline=None) -> None:
+                          deadline=None, entry_min=None) -> None:
     """Per-slot API table-dispatcher and dispatcher-body checks (fail-closed)."""
     labels = {s['name']: int(s['val'], 0) for s in dbg.get('sym', [])
               if s.get('type') == 'lab' and 'val' in s}
@@ -1551,7 +1719,10 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
     # epilogue. Positional checks use the first/last TAM (switch/restore).
     switch_addr = min(tam_mpr_addrs) if tam_mpr_addrs else 0x10000
     restore_addr = max(tam_mpr_addrs) if tam_mpr_addrs else -1
-    _verify_dispatcher_allowlist(slot, insns, switch_addr, restore_addr)
+    if entry_min is None:
+        entry_min = _DISPATCHER_ENTRY_MIN.get(slot, _DISPATCHER_ENTRY_MIN_DEFAULT)
+    _verify_dispatcher_allowlist(slot, insns, switch_addr, restore_addr,
+                                entry_min=entry_min)
     if tam_mpr_addrs:
         _verify_dispatcher_restore_epilogue(slot, insns, restore_addr)
     # Terminal span must be RTS; a terminal JSR/body call or any other
