@@ -30,8 +30,9 @@ number as `headroom_to_overlay 8`.
 A per-slot Bank0 dispatcher is 62 B (`far_call.inc`, non-carry). Wiring a
 slot into the map also replaces its 5-byte fallback stub (`LDX #slot; JMP
 api_unimplemented`), so the net bank0 cost is 57 B: the normal DEV profile is
-**short by 49 B** (57 - 8) and the experimental profile by 57 B. Direct
-single-bank wiring of the body has the same 57 B net cost.
+**short by 49 B** (57 - 8). The experimental profile has 203 B headroom,
+so after the 57 B net cost the residual is **146 B** (203 - 57); it is not
+short. Direct single-bank wiring of the body has the same 57 B net cost.
 
 ## Why it is still not promoted
 

@@ -297,12 +297,12 @@ class DevAtniModelTests(unittest.TestCase):
             self.assertTrue(source_problems(text), name)
 
     def test_slot_47_is_a_dev_override(self):
-        self.assertNotIn(0x47, overrides())  # R3: stripped from ordinary DEV ROM wiring
-        source = SOURCE.read_text(encoding="utf-8")
+        self.assertIn(0x47, overrides())  # promoted: DEV-only override in OVERRIDES_HI
+        source = (ROOT / "src" / "overrides" / "slot_47.s").read_text(encoding="utf-8")
         self.assertIn("api_slot_47:", source)
         self.assertIn("MA_ATNI", source)
         self.assertIn("Issue #81", source)
         self.assertIn("LIMITED", source)
         self.assertIn("release_eligible: false", source)
-        self.assertIn('.segment "OVERRIDES"', source)
+        self.assertIn('.segment "OVERRIDES_HI"', source)
         self.assertIsNone(re.search(r"\bst[azxy]\s+\$0[0-7]\b", source, re.I))

@@ -1362,8 +1362,13 @@
         "status": "UNKNOWN",
         "note": "reference System Card contract not verified; DEV-only project spec"
       },
-      "implementation": null,
+      "implementation": {
+        "source": "src/overrides/slot_47.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract, Issue #81 (MA_ATNI LIMITED; OVERRIDES_HI DEV-only placement per Owner ruling)"
+      },
       "host_evidence": [
+        "tests/host/test_081_ma_atni_dev.py",
         "tests/host/test_1020_mb_slot47_prepared.py"
       ],
       "real_core_evidence": [],
@@ -1371,7 +1376,7 @@
         "approved_by": null,
         "review_ref": null
       },
-      "note": "BLOCKED_CAPACITY: multibank placement prepared but unlinked (bank4 body + dispatcher staged; bank0 has no room below $E800). ABI UNVERIFIED. See docs/research/slot-47-multibank-capacity-blocked.md"
+      "note": "DEV ROM implemented as DEV-only override in OVERRIDES_HI ($F005-$FFF5); ABI UNVERIFIED. release_eligible false."
     },
     {
       "id": 72,
