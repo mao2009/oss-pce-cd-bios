@@ -8,6 +8,36 @@ Evidence access note: live GitHub Issue/PR state could not be queried from this 
 open items named in the task (`#1188`, `#1200`, `#1197`, `#1192`, `#844`) are therefore **not cross-checked**
 here; see "Non-duplication cross-check". Everything below is from already-published in-tree records.
 
+## Current-state reconciliation (documentation only)
+
+The dated historical findings above remain valid. Subsequent `$4A` observation work has since landed on
+`origin/main` and supersedes parts of the earlier "next step" calls; this section prevents duplicate probe work.
+Base for this reconciliation: `origin/main` `3e08e944` (2026-12-13). No new observation, no media access, no gate
+change.
+
+- **#1188 MERGED** - `$4A` differential genuine-path observation
+  (`docs/research/4A-genuine-natural-path-differential.md`). Adds opt-in memory/IRQ/I-O boundary snapshots
+  (WRAM/BRAM/CD-ROM RAM/VRAM deltas, candidate `IDR`/`IRR`, timer, SCSI/CD-ROM state) and establishes a
+  **correlated continuation candidate**, not an executed RTS. This supersedes the earlier "write-breakpoint probe"
+  call for side-effect capture; reuse #1188's probe extension instead of rebuilding it.
+- **#1208 MERGED** - fail-closed genuine read trace across 18 calls (no caller-visible work-RAM read observed).
+  Reuse its read-trace validity machinery; do not repeat a read probe.
+- **#1214** - current/in-flight follow-up work. Coordinate with it before any new probe run so duplicate work is
+  not performed.
+- **#1200 and #1197 are also merged** on `origin/main` (`$29` and `$34` pre-development contract packages). The
+  "open PR" cross-check below is therefore stale for those two and is retained only as the historical record.
+
+Consequences for the ranked plan:
+- Rank 1 (`$4A`) next action is **not** "add a write-breakpoint capability". It is to consolidate the already
+  published interface (2026-12-11), differential (#1188) and read-trace (#1208) observations, and to determine
+  whether any genuinely unmeasured gap remains (for example memory effects outside the snapshotted regions).
+- No new probe work should be started without first checking the outputs of #1188, #1208 and #1214.
+- "RTS executed" remains an **inference only** (stack/PC correlation), never a directly observed fact; see
+  `docs/research/4A-genuine-natural-path-differential.md` §3.1 vocabulary.
+- Gates unchanged: reference JSR permitted 0/81, ABI VERIFIED 0/81, DEV_CALLABLE 0, `release_eligible=false`,
+  G5_OBSERVED=false.
+
+
 ## Summary
 
 All five slots are still non-returning stubs in the normal DEV ROM, and none has a verified System Card ABI
@@ -54,8 +84,9 @@ Evidence:
   (`$02 -> $33 -> $4A`; `$1E -> $4A`). With the experimental preservation return, CUE[0] continues
   `$4A -> $23 -> $25` and CUE[1] continues `$4A -> $02 -> $02 -> $21 -> $1C`, both then halting.
   Sources: `docs/g5-commercial-reobservation-2026-11-18.md`, `docs/47-ex-scrmod-contract.md` S7.
-- **INFERRED.** An RTS executed on return (stack correlation only; no instruction is read). Y preservation is
-  consistent with the data but not proven.
+- **INFERRED (not observed).** "An RTS executed" is an inference from stack/PC correlation only; no
+  instruction identity is directly observed (see `docs/research/4A-genuine-natural-path-differential.md` §3.1).
+  Y preservation is consistent with the data but not proven.
 - **UNKNOWN.** RAM/BRAM effects, error set, input domain, IRQ state at return, transient MPR changes, timing, and
   the meaning of every input/output byte. The genuine ABI remains **BLOCKED_ABI**.
 
@@ -153,7 +184,8 @@ Dependencies: IRQ architecture; VDC status semantics; reference-JSR gate remains
 Evidence:
 
 - **SOURCE_FACT (caller/repo).** The SDK overlay path enters `exec_overlay` and calls `cd_read` directly; it does not
-  use `$E00F`. Slot `$05` is not callable in this ROM or API table.
+  use `$E00F`. Slot `$05` is a stub/non-service entry in this ROM's API table (the table entry exists but points at
+  a non-returning stub / no executable callee); it is not an absent table entry.
 - **HYPOTHESIS.** Success does not return (from the SDK loader's `jmp $4000` and overlay documentation).
 - **UNKNOWN (callee).** Failure return, arguments, MPR/SP/IRQ effects, PC target, error path.
 - **BLOCKED.** No executable callee is available; reference-JSR execution is not permitted; runtime MMIO
@@ -177,7 +209,7 @@ the non-return vs return question.
 
 | Rank | Target | Next executable milestone | Why this rank | Permission | Main risk |
 | --- | --- | --- | --- | --- | --- |
-| 1 | `$4A` | Consolidate the published interface observation, then add a synthetic-validated write-breakpoint capability to the probe | The only blocker with genuine entry/return data and an experimental body; first stop on both observed CUEs | Synthetic: none. Genuine media: Owner | Probe memory hooks must be side-effect-free; Geargrafx-only evidence |
+| 1 | `$4A` | Consolidate the published interface (#1188 differential, #1208 read trace) observations; check #1214 before any new probe work; add new probe capability only for a genuinely unmeasured gap | The only blocker with genuine entry/return data and an experimental body; first stop on both observed CUEs | Synthetic: none. Genuine media: Owner | Reuse merged probe work; do not duplicate write-breakpoint/read-trace probes |
 | 2 | `$25` | Reuse merged B1 scaffold evidence; define a G1 functional contract only with public register/input evidence | Non-destructive, next stop on CUE[0]; B1 already exists | Owner for further experimental wiring | A scaffold can be mistaken for an implementation |
 | 3 | `$1C` | Re-scope residual #866 on the existing mock/judge | Destructive slot; the mock/judge is already merged and is the only safe executable work | None | Mock PASS proves only self-consistency |
 | 4 | `$29` | No implementation; decide the VBlank/IRQ architecture first | Blocked on architecture and not reached in R56 | Owner architecture decision | Polling would consume IRQ events |
@@ -189,12 +221,15 @@ the fallback is `$25` G1 (rank 2), which is synthetic and self-contained.
 ## Non-duplication cross-check
 
 - **Supervisor live-state check at integration (origin/main `4c169997`, 2026-12-11):**
-  - #1188 OPEN PR: `$4A` differential genuine-path contract observation - rank-1 `$4A` work must coordinate with it.
+  - #1188 (now MERGED): `$4A` differential genuine-path contract observation - rank-1 `$4A` work must coordinate with
+    it and must not rebuild its probe extension.
   - #1200 OPEN PR: `$29` EX_VSYNC pre-development contract package - rank-4 `$29` work must not duplicate it.
   - #1197 OPEN PR: `$34` EX_DMAMOD pre-development contract package - outside this inventory.
   - #1192 OPEN Issue: multibank-experimental bank0 capacity at the `$E800` floor - capacity dependency.
   - #844 OPEN Issue: G5 P1 CR shadow / PUBLIC loader BUF overlap + marker validity - upstream of any CR-family claim.
   - #1193 OPEN DRAFT PR: `$30/$31/$33` display family - not part of this inventory after #1198.
+  - #1208 (now MERGED): fail-closed genuine read trace - reuse its validity machinery; do not repeat a read probe.
+  - #1214 (current/in-flight): coordinate before any new probe run.
   No document read here duplicates those scopes; reference them instead of repeating their work.
 - **In-tree related work that is already published and should be referenced rather than repeated:** #824
   (`$4A` experimental body), #803 (`$4A` SIMULATED diagnostic), #1017 (`$4A` synthetic observation gate), #1132
@@ -242,7 +277,8 @@ the fallback is `$25` G1 (rank 2), which is synthetic and self-contained.
 
 ## Next steps
 
-1. Re-verify the live state of #1188/#1200/#1197/#1192/#844 before starting any ranked item.
-2. If permitted, do rank 1 (`$4A` probe capability + evidence consolidation); otherwise do rank 2 (`$25` G1).
+1. Re-verify the live state of #1188/#1200/#1197/#1192/#844/#1208/#1214 before starting any ranked item.
+2. For rank 1 (`$4A`), reuse #1188/#1208 probe work and coordinate with #1214 before adding any new probe capability;
+   otherwise do rank 2 (`$25` G1).
 3. Do not implement `$29` or `$05` until the architecture and callee prerequisites are approved.
 4. Keep every genuine ABI claim `BLOCKED_ABI` until independent evidence exists.
