@@ -1,165 +1,165 @@
 {
-  "apis": [
-    {
-      "abi_state": "NOT_RUN",
-      "api_id": "slot-1e",
-      "name": "EX_GETVER",
-      "observation": {
-        "note": "The reproducible real-core observation state of this slot is NOT_RUN. No observed values are published. The committed runner cannot execute a reference JSR for any slot, because tools/reference_jsr_gate.py refuses every slot by design.",
-        "reproducible_real_core": "NOT_RUN"
-      },
-      "safety": {
-        "scope": "STATIC_PROFILE_ONLY",
-        "execution_permission": "BLOCKED",
-        "execution_permission_basis": "No execution permission is recorded for this API. The reference JSR execution gate is closed for every slot, so the committed runner cannot execute a reference JSR. A separate independent safety approval procedure is required first, and it is not implemented.",
-        "approval_requirement": "A_SEPARATE_INDEPENDENT_SAFETY_APPROVAL_PROCEDURE_IS_REQUIRED_AND_IS_NOT_IMPLEMENTED"
-      },
-      "slot": 30
-    },
-    {
-      "abi_state": "NOT_RUN",
-      "api_id": "slot-3c",
-      "name": "EX_BINBCD",
-      "observation": {
-        "note": "No reference measurement is published for this slot. Its static review is recorded as management state only.",
-        "reproducible_real_core": "NOT_RUN"
-      },
-      "safety": {
-        "scope": "STATIC_PROFILE_ONLY",
-        "execution_permission": "BLOCKED",
-        "execution_permission_basis": "No execution permission is recorded for this API. The reference JSR execution gate is closed for every slot, so the committed runner cannot execute a reference JSR. A separate independent safety approval procedure is required first, and it is not implemented.",
-        "approval_requirement": "A_SEPARATE_INDEPENDENT_SAFETY_APPROVAL_PROCEDURE_IS_REQUIRED_AND_IS_NOT_IMPLEMENTED"
-      },
-      "slot": 60
-    },
-    {
-      "abi_state": "NOT_RUN",
-      "api_id": "slot-3d",
-      "name": "EX_BCDBIN",
-      "observation": {
-        "note": "No reference measurement is published for this slot. Its static review is recorded as management state only.",
-        "reproducible_real_core": "NOT_RUN"
-      },
-      "safety": {
-        "scope": "STATIC_PROFILE_ONLY",
-        "execution_permission": "BLOCKED",
-        "execution_permission_basis": "No execution permission is recorded for this API. The reference JSR execution gate is closed for every slot, so the committed runner cannot execute a reference JSR. A separate independent safety approval procedure is required first, and it is not implemented.",
-        "approval_requirement": "A_SEPARATE_INDEPENDENT_SAFETY_APPROVAL_PROCEDURE_IS_REQUIRED_AND_IS_NOT_IMPLEMENTED"
-      },
-      "slot": 61
-    },
-    {
-      "abi_state": "NOT_RUN",
-      "api_id": "slot-3f",
-      "name": "MA_MUL8U",
-      "observation": {
-        "note": "No reference measurement is published for this slot. Its static review is recorded as management state only.",
-        "reproducible_real_core": "NOT_RUN"
-      },
-      "safety": {
-        "scope": "STATIC_PROFILE_ONLY",
-        "execution_permission": "BLOCKED",
-        "execution_permission_basis": "No execution permission is recorded for this API. The reference JSR execution gate is closed for every slot, so the committed runner cannot execute a reference JSR. A separate independent safety approval procedure is required first, and it is not implemented.",
-        "approval_requirement": "A_SEPARATE_INDEPENDENT_SAFETY_APPROVAL_PROCEDURE_IS_REQUIRED_AND_IS_NOT_IMPLEMENTED"
-      },
-      "slot": 63
-    },
-    {
-      "abi_state": "NOT_RUN",
-      "api_id": "slot-40",
-      "name": "MA_MUL8S",
-      "observation": {
-        "note": "No reference measurement is published for this slot. Its static review is recorded as management state only.",
-        "reproducible_real_core": "NOT_RUN"
-      },
-      "safety": {
-        "scope": "STATIC_PROFILE_ONLY",
-        "execution_permission": "BLOCKED",
-        "execution_permission_basis": "No execution permission is recorded for this API. The reference JSR execution gate is closed for every slot, so the committed runner cannot execute a reference JSR. A separate independent safety approval procedure is required first, and it is not implemented.",
-        "approval_requirement": "A_SEPARATE_INDEPENDENT_SAFETY_APPROVAL_PROCEDURE_IS_REQUIRED_AND_IS_NOT_IMPLEMENTED"
-      },
-      "slot": 64
-    },
-    {
-      "abi_state": "NOT_RUN",
-      "api_id": "slot-41",
-      "name": "MA_MUL16U",
-      "observation": {
-        "note": "No reference measurement is published for this slot. Its static review is recorded as management state only.",
-        "reproducible_real_core": "NOT_RUN"
-      },
-      "safety": {
-        "scope": "STATIC_PROFILE_ONLY",
-        "execution_permission": "BLOCKED",
-        "execution_permission_basis": "No execution permission is recorded for this API. The reference JSR execution gate is closed for every slot, so the committed runner cannot execute a reference JSR. A separate independent safety approval procedure is required first, and it is not implemented.",
-        "approval_requirement": "A_SEPARATE_INDEPENDENT_SAFETY_APPROVAL_PROCEDURE_IS_REQUIRED_AND_IS_NOT_IMPLEMENTED"
-      },
-      "slot": 65
-    },
-    {
-      "abi_state": "NOT_RUN",
-      "api_id": "slot-42",
-      "name": "MA_DIV16S",
-      "observation": {
-        "note": "No reference measurement is published for this slot. Its static review is recorded as management state only.",
-        "reproducible_real_core": "NOT_RUN"
-      },
-      "safety": {
-        "scope": "STATIC_PROFILE_ONLY",
-        "execution_permission": "BLOCKED",
-        "execution_permission_basis": "No execution permission is recorded for this API. The reference JSR execution gate is closed for every slot, so the committed runner cannot execute a reference JSR. A separate independent safety approval procedure is required first, and it is not implemented.",
-        "approval_requirement": "A_SEPARATE_INDEPENDENT_SAFETY_APPROVAL_PROCEDURE_IS_REQUIRED_AND_IS_NOT_IMPLEMENTED"
-      },
-      "slot": 66
-    }
+ "apis": [
+  {
+   "abi_state": "NOT_RUN",
+   "api_id": "slot-1e",
+   "name": "EX_GETVER",
+   "observation": {
+    "note": "The reproducible real-core observation state of this slot is NOT_RUN. No observed values are published. The committed runner cannot execute a reference JSR for any slot, because tools/reference_jsr_gate.py refuses every slot by design.",
+    "reproducible_real_core": "NOT_RUN"
+   },
+   "safety": {
+    "scope": "STATIC_PROFILE_ONLY",
+    "execution_permission": "BLOCKED",
+    "execution_permission_basis": "No execution permission is recorded for this API. The reference JSR execution gate is closed for every slot, so the committed runner cannot execute a reference JSR. A separate independent safety approval procedure is required first, and it is not implemented.",
+    "approval_requirement": "A_SEPARATE_INDEPENDENT_SAFETY_APPROVAL_PROCEDURE_IS_REQUIRED_AND_IS_NOT_IMPLEMENTED"
+   },
+   "slot": 30
+  },
+  {
+   "abi_state": "NOT_RUN",
+   "api_id": "slot-3c",
+   "name": "EX_BINBCD",
+   "observation": {
+    "note": "No reference measurement is published for this slot. Its static review is recorded as management state only.",
+    "reproducible_real_core": "NOT_RUN"
+   },
+   "safety": {
+    "scope": "STATIC_PROFILE_ONLY",
+    "execution_permission": "BLOCKED",
+    "execution_permission_basis": "No execution permission is recorded for this API. The reference JSR execution gate is closed for every slot, so the committed runner cannot execute a reference JSR. A separate independent safety approval procedure is required first, and it is not implemented.",
+    "approval_requirement": "A_SEPARATE_INDEPENDENT_SAFETY_APPROVAL_PROCEDURE_IS_REQUIRED_AND_IS_NOT_IMPLEMENTED"
+   },
+   "slot": 60
+  },
+  {
+   "abi_state": "NOT_RUN",
+   "api_id": "slot-3d",
+   "name": "EX_BCDBIN",
+   "observation": {
+    "note": "No reference measurement is published for this slot. Its static review is recorded as management state only.",
+    "reproducible_real_core": "NOT_RUN"
+   },
+   "safety": {
+    "scope": "STATIC_PROFILE_ONLY",
+    "execution_permission": "BLOCKED",
+    "execution_permission_basis": "No execution permission is recorded for this API. The reference JSR execution gate is closed for every slot, so the committed runner cannot execute a reference JSR. A separate independent safety approval procedure is required first, and it is not implemented.",
+    "approval_requirement": "A_SEPARATE_INDEPENDENT_SAFETY_APPROVAL_PROCEDURE_IS_REQUIRED_AND_IS_NOT_IMPLEMENTED"
+   },
+   "slot": 61
+  },
+  {
+   "abi_state": "NOT_RUN",
+   "api_id": "slot-3f",
+   "name": "MA_MUL8U",
+   "observation": {
+    "note": "No reference measurement is published for this slot. Its static review is recorded as management state only.",
+    "reproducible_real_core": "NOT_RUN"
+   },
+   "safety": {
+    "scope": "STATIC_PROFILE_ONLY",
+    "execution_permission": "BLOCKED",
+    "execution_permission_basis": "No execution permission is recorded for this API. The reference JSR execution gate is closed for every slot, so the committed runner cannot execute a reference JSR. A separate independent safety approval procedure is required first, and it is not implemented.",
+    "approval_requirement": "A_SEPARATE_INDEPENDENT_SAFETY_APPROVAL_PROCEDURE_IS_REQUIRED_AND_IS_NOT_IMPLEMENTED"
+   },
+   "slot": 63
+  },
+  {
+   "abi_state": "NOT_RUN",
+   "api_id": "slot-40",
+   "name": "MA_MUL8S",
+   "observation": {
+    "note": "No reference measurement is published for this slot. Its static review is recorded as management state only.",
+    "reproducible_real_core": "NOT_RUN"
+   },
+   "safety": {
+    "scope": "STATIC_PROFILE_ONLY",
+    "execution_permission": "BLOCKED",
+    "execution_permission_basis": "No execution permission is recorded for this API. The reference JSR execution gate is closed for every slot, so the committed runner cannot execute a reference JSR. A separate independent safety approval procedure is required first, and it is not implemented.",
+    "approval_requirement": "A_SEPARATE_INDEPENDENT_SAFETY_APPROVAL_PROCEDURE_IS_REQUIRED_AND_IS_NOT_IMPLEMENTED"
+   },
+   "slot": 64
+  },
+  {
+   "abi_state": "NOT_RUN",
+   "api_id": "slot-41",
+   "name": "MA_MUL16U",
+   "observation": {
+    "note": "No reference measurement is published for this slot. Its static review is recorded as management state only.",
+    "reproducible_real_core": "NOT_RUN"
+   },
+   "safety": {
+    "scope": "STATIC_PROFILE_ONLY",
+    "execution_permission": "BLOCKED",
+    "execution_permission_basis": "No execution permission is recorded for this API. The reference JSR execution gate is closed for every slot, so the committed runner cannot execute a reference JSR. A separate independent safety approval procedure is required first, and it is not implemented.",
+    "approval_requirement": "A_SEPARATE_INDEPENDENT_SAFETY_APPROVAL_PROCEDURE_IS_REQUIRED_AND_IS_NOT_IMPLEMENTED"
+   },
+   "slot": 65
+  },
+  {
+   "abi_state": "NOT_RUN",
+   "api_id": "slot-42",
+   "name": "MA_DIV16S",
+   "observation": {
+    "note": "No reference measurement is published for this slot. Its static review is recorded as management state only.",
+    "reproducible_real_core": "NOT_RUN"
+   },
+   "safety": {
+    "scope": "STATIC_PROFILE_ONLY",
+    "execution_permission": "BLOCKED",
+    "execution_permission_basis": "No execution permission is recorded for this API. The reference JSR execution gate is closed for every slot, so the committed runner cannot execute a reference JSR. A separate independent safety approval procedure is required first, and it is not implemented.",
+    "approval_requirement": "A_SEPARATE_INDEPENDENT_SAFETY_APPROVAL_PROCEDURE_IS_REQUIRED_AND_IS_NOT_IMPLEMENTED"
+   },
+   "slot": 66
+  }
+ ],
+ "method": {
+  "core_revision": "b49ae82a012eade566d72e9d61c9d95a5caa4da3",
+  "decoder": "pinned cc65 da65, HuC6280 CPU description",
+  "evidence_classes": {
+   "HYPOTHESIS": "plausible but not established",
+   "OBSERVED_STATIC": "read out of the private image by the local static audit; an observation of the image, not of a call",
+   "SOURCE_FACT": "taken from a public caller or emulator source",
+   "UNKNOWN": "not established; deliberately left unset"
+  },
+  "execution": "NOT_RUN",
+  "execution_blockers": [
+   "tools/reference_jsr_gate.py refuses every slot by design, so the committed runner cannot execute a reference JSR",
+   "Issue #173 keeps the parent in-core safety boundary open"
   ],
-  "method": {
-    "core_revision": "b49ae82a012eade566d72e9d61c9d95a5caa4da3",
-    "decoder": "pinned cc65 da65, HuC6280 CPU description",
-    "evidence_classes": {
-      "HYPOTHESIS": "plausible but not established",
-      "OBSERVED_STATIC": "read out of the private image by the local static audit; an observation of the image, not of a call",
-      "SOURCE_FACT": "taken from a public caller or emulator source",
-      "UNKNOWN": "not established; deliberately left unset"
-    },
-    "execution": "NOT_RUN",
-    "execution_blockers": [
-      "tools/reference_jsr_gate.py refuses every slot by design, so the committed runner cannot execute a reference JSR",
-      "Issue #173 keeps the parent in-core safety boundary open"
-    ],
-    "independent_approval_procedure": "A_SEPARATE_INDEPENDENT_SAFETY_APPROVAL_PROCEDURE_IS_REQUIRED_AND_IS_NOT_IMPLEMENTED",
-    "static_audit_tool": "tools/reference_rom_static_audit.py",
-    "verification_states": {
-      "BLOCKED": "the callee was not executed because an execution gate or a safety condition blocks it",
-      "NOT_RUN": "no reference callee was executed for this slot",
-      "OBSERVED": "a reproducible real core observation exists for the slot",
-      "PARTIAL": "a reproducible real core observation exists, but it covers only part of the contract",
-      "VERIFIED": "an owner approved promotion of a reproducible observation; not representable today"
-    }
-  },
-  "phase": "ABI-1",
-  "release_eligible": false,
-  "schema": "oss-pce-cd-bios/abi1-reference-review/v1",
-  "scope": {
-    "note": "The seven priority slots of Phase ABI-1. A static review of these slots is not a verification of them: the static axis and the verification axis are counted apart.",
-    "priority_api_ids": [
-      "slot-1e",
-      "slot-3c",
-      "slot-3d",
-      "slot-3f",
-      "slot-40",
-      "slot-41",
-      "slot-42"
-    ]
-  },
-  "summary": {
-    "dev_rom_implemented_apis": 26,
-    "owner_approved_dev_callable": 0,
-    "reference_abi_verified": 0,
-    "reproducible_real_core_observations": 0
-  },
-  "target": {
-    "image": "private reference image, local input only, never committed; identity and product details withheld by owner ruling"
-  },
-  "trust": "LOCAL_ONLY_NOT_VERIFIED"
+  "independent_approval_procedure": "A_SEPARATE_INDEPENDENT_SAFETY_APPROVAL_PROCEDURE_IS_REQUIRED_AND_IS_NOT_IMPLEMENTED",
+  "static_audit_tool": "tools/reference_rom_static_audit.py",
+  "verification_states": {
+   "BLOCKED": "the callee was not executed because an execution gate or a safety condition blocks it",
+   "NOT_RUN": "no reference callee was executed for this slot",
+   "OBSERVED": "a reproducible real core observation exists for the slot",
+   "PARTIAL": "a reproducible real core observation exists, but it covers only part of the contract",
+   "VERIFIED": "an owner approved promotion of a reproducible observation; not representable today"
+  }
+ },
+ "phase": "ABI-1",
+ "release_eligible": false,
+ "schema": "oss-pce-cd-bios/abi1-reference-review/v1",
+ "scope": {
+  "note": "The seven priority slots of Phase ABI-1. A static review of these slots is not a verification of them: the static axis and the verification axis are counted apart.",
+  "priority_api_ids": [
+   "slot-1e",
+   "slot-3c",
+   "slot-3d",
+   "slot-3f",
+   "slot-40",
+   "slot-41",
+   "slot-42"
+  ]
+ },
+ "summary": {
+  "dev_rom_implemented_apis": 27,
+  "owner_approved_dev_callable": 0,
+  "reference_abi_verified": 0,
+  "reproducible_real_core_observations": 0
+ },
+ "target": {
+  "image": "private reference image, local input only, never committed; identity and product details withheld by owner ruling"
+ },
+ "trust": "LOCAL_ONLY_NOT_VERIFIED"
 }
