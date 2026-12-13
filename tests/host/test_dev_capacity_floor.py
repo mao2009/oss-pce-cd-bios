@@ -6,14 +6,18 @@ the 8 KiB bank0 window ($E000-$FFFF) hosts the API table, fallback stubs, linked
 overrides, BOOT and VECTORS, while file $0800-$1000 (CPU $E800-$EFFF) is reserved
 for the diagnostic probe overlay (tools/diagnostics.py). Anything linked at or
 above $E800 would be silently discarded by the overlay copy, and any growth that
-reaches the fixed BOOT/VECTORS areas collides at link time.
+reaches the fixed BOOT/VECTORS areas collides at link time. The optional
+OVERRIDES_HI segment sits after BOOT (above the overlay; $F005-$FFF5 in the normal
+DEV image) for NEW API bodies only, so existing API bodies and their caller stack
+bounds never move.
 
 What this pins (all from the linked dev.map Segment list, parsed with the
 existing tools/integration map machinery, cross-checked against ROM bytes):
   fixed starts  APITABLE $E000, FALLBACK $E100, BOOT $F000, VECTORS $FFF6
                 (src/bank0.cfg; a moved fixed area must update this test);
   dynamic rule  OVERRIDES starts immediately after FALLBACK (no hidden
-                alignment gap) and ends strictly below $E800;
+                alignment gap) and ends strictly below $E800; optional
+                OVERRIDES_HI starts after BOOT and ends below VECTORS $FFF6;
   total size    image is exactly 256 KiB; banks not declared by the active
                 normal-dev multibank map are padding (declared extra banks may
                 contain mapped slot bodies);
@@ -38,7 +42,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
-from build_rom import BANK_BYTES, IMAGE_BYTES, build, verify_dev_rom  # noqa: E402
+from build_rom import BANK_BYTES, IMAGE_BYTES, build, override_code, verify_dev_rom  # noqa: E402
 from diagnostics import OVERLAY_FILE_START, OVERLAY_START, build_probe_images  # noqa: E402
 from environment import requires_cc65  # noqa: E402
 
@@ -117,7 +121,13 @@ def check_capacity_floor(rom, segments, populated_extra_banks=()):
     if ends["OVERRIDES"] >= FLOOR:
         raise ValueError(f'OVERRIDES ends at ${ends["OVERRIDES"]:04X}: '
                          f'intrudes into the reserved ${FLOOR:04X}-$EFFF probe overlay')
-    ordered = ["APITABLE", "FALLBACK", "OVERRIDES", "BOOT", "VECTORS"]
+    ordered = ["APITABLE", "FALLBACK", "OVERRIDES", "BOOT"]
+    if "OVERRIDES_HI" in segments:
+        if starts["OVERRIDES_HI"] <= FLOOR:
+            raise ValueError(f'OVERRIDES_HI starts at ${starts["OVERRIDES_HI"]:04X}: '
+                             f'must stay above the reserved ${FLOOR:04X}-$EFFF probe overlay')
+        ordered.append("OVERRIDES_HI")
+    ordered.append("VECTORS")
     for first, second in zip(ordered, ordered[1:]):
         if not ends[first] < starts[second]:
             raise ValueError(f"{first} ${ends[first]:04X} overlaps {second} ${starts[second]:04X}")
@@ -236,8 +246,8 @@ class DevCapacityFloorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"linked bytes in the \$E800-\$EFFF probe overlay window|probe overlay"):
             check_capacity_floor(bytes(rom2), byte_intruding)
 
-    def _synthetic_root(self, name, body=None, align=None):
-        """Temp-only over-floor fixture root: never merged as production code."""
+    def _synthetic_root(self, name, body=None, align=None, segment="OVERRIDES"):
+        """Temp-only fixture root: never merged as production code."""
         root = self.folder / name
         shutil.copytree(ROOT / "src", root / "src", dirs_exist_ok=True)
         (root / "spec").mkdir(parents=True, exist_ok=True)
@@ -253,9 +263,49 @@ class DevCapacityFloorTests(unittest.TestCase):
                 encoding="utf-8")
         if body is not None:
             (root / "src" / "overrides" / "slot_03.s").write_text(
-                '.setcpu "huc6280"\n.segment "OVERRIDES"\n.export api_slot_03\napi_slot_03:\n' + body,
+                f'.setcpu "huc6280"\n.segment "{segment}"\n.export api_slot_03\napi_slot_03:\n' + body,
                 encoding="utf-8")
         return root
+
+    def test_new_override_can_live_in_overrides_hi(self):
+        """A NEW body in OVERRIDES_HI grows the tail, never the $E800-bounded OVERRIDES area."""
+        root = self._synthetic_root("hi-root", body=" nop\n" * 15 + " rts\n", segment="OVERRIDES_HI")
+        out = self.folder / "hi-out"
+        rom = build(out, root=root).read_bytes()
+        segments = parse_dev_map_segments((out / "dev.map").read_text())
+        self.assertIn("OVERRIDES_HI", segments)
+        self.assertGreater(segments["OVERRIDES_HI"]["start"], segments["BOOT"]["end"])
+        self.assertLess(segments["OVERRIDES_HI"]["end"], VECTORS_START)
+        self.assertLess(segments["OVERRIDES"]["end"], FLOOR)
+        check_capacity_floor(rom, segments, declared_extra_banks(root))
+        verify_dev_rom(rom, root=root)
+        self.assertEqual(rom[OVERLAY_FILE_START:0x1000], b"\xff" * 0x800)
+        entry = int.from_bytes(rom[3 * 3 + 1:3 * 3 + 3], "little")
+        self.assertGreaterEqual(entry, BOOT_START)
+
+    def test_overrides_hi_in_probe_overlay_is_refused(self):
+        """OVERRIDES_HI is above the overlay by contract; a span inside it is rejected."""
+        def dbg_for(address):
+            return {"mod": [{"id": "1", "name": "slot_03.o"}],
+                    "file": [{"id": "2", "mod": "1"}],
+                    "seg": [{"id": "3", "name": "OVERRIDES_HI", "start": f"0x{address:04X}"}],
+                    "span": [{"id": "4", "seg": "3", "start": "0", "size": "3"}],
+                    "line": [{"file": "2", "span": "4"}]}
+        self.assertEqual(override_code(dbg_for(0xF005), 3), [(0xF005, 3)])
+        with self.assertRaisesRegex(ValueError, r"OVERRIDES_HI.*outside the bank0 tail"):
+            override_code(dbg_for(0xE900), 3)
+
+    def test_overrides_hi_cannot_collide_with_a_large_boot_region(self):
+        """A BOOT-heavy (experimental-style) bank0 cannot silently overlap OVERRIDES_HI."""
+        root = self._synthetic_root("hi-boot-root", body=" nop\n" * 0x101 + " rts\n",
+                                    segment="OVERRIDES_HI")
+        boot = root / "src" / "boot.s"
+        text = boot.read_text(encoding="utf-8")
+        self.assertIn("@loop:\n    bra @loop", text)
+        boot.write_text(text.replace("@loop:\n    bra @loop", "@loop:\n    bra @loop\n    .res $0F00"),
+                        encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, r"overflow|does not fit"):
+            build(self.folder / "hi-boot-out", root=root)
 
     def test_overfloor_growth_fixture_trips_the_floor(self):
         """RED proof: dynamically sized growth crosses the $E800 floor.
