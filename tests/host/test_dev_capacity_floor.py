@@ -42,7 +42,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
-from build_rom import BANK_BYTES, IMAGE_BYTES, build, override_code, verify_dev_rom  # noqa: E402
+from build_rom import BANK_BYTES, IMAGE_BYTES, OVERRIDES_HI_START, build, override_code, verify_dev_rom  # noqa: E402
 from diagnostics import OVERLAY_FILE_START, OVERLAY_START, build_probe_images  # noqa: E402
 from environment import requires_cc65  # noqa: E402
 
@@ -291,7 +291,7 @@ class DevCapacityFloorTests(unittest.TestCase):
                     "seg": [{"id": "3", "name": "OVERRIDES_HI", "start": f"0x{address:04X}"}],
                     "span": [{"id": "4", "seg": "3", "start": "0", "size": "3"}],
                     "line": [{"file": "2", "span": "4"}]}
-        self.assertEqual(override_code(dbg_for(0xF005), 3), [(0xF005, 3)])
+        self.assertEqual(override_code(dbg_for(OVERRIDES_HI_START), 3), [(OVERRIDES_HI_START, 3)])
         with self.assertRaisesRegex(ValueError, r"OVERRIDES_HI.*outside the bank0 tail"):
             override_code(dbg_for(0xE900), 3)
 

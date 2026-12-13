@@ -53,8 +53,8 @@ SLOTS_FILE = ROOT / 'spec' / 'api_slots.json'
 FIRST_ENTRY = 0xE000
 LAST_SLOT = 0x50
 # Existing API bodies live in OVERRIDES below the $E800-$EFFF probe overlay.
-# NEW API bodies may use OVERRIDES_HI, which bank0.cfg places after BOOT (above
-# the overlay, $F005-$FFF5 in the normal DEV image) so no existing body moves.
+# NEW API bodies may use OVERRIDES_HI, which bank0.cfg places at a fixed
+# absolute start ($FF7A) shared by all profiles, growing toward VECTORS $FFF6.
 OVERRIDES_SEGMENTS = ('OVERRIDES', 'OVERRIDES_HI')
 PROBE_OVERLAY_END = 0xEFFF
 # Static baseline of slots that already ship API bodies in OVERRIDES (existing
@@ -76,6 +76,7 @@ def slot_may_use_overrides_hi(slot: int) -> bool:
     """Placement policy: only genuinely new API slots may use OVERRIDES_HI."""
     return int(slot) not in EXISTING_OVERRIDE_SLOTS
 VECTORS_START = 0xFFF6
+OVERRIDES_HI_START = 0xFF7A
 BANK_BYTES = 8192
 IMAGE_BYTES = 256 * 1024
 EXIT_OK, EXIT_ERROR, EXIT_BLOCKED = 0, 2, 3  # BLOCKED = expected release refusal, never a build error
@@ -282,9 +283,9 @@ def override_code(dbg: dict, slot: int) -> list[tuple[int, int]]:
                 raise ValueError(f'Override ${slot:02X} is an existing API body and must stay in OVERRIDES '
                                  f'below ${PROBE_OVERLAY_END + 1:04X}; OVERRIDES_HI is for NEW APIs only '
                                  f'(Owner ruling 1.A)')
-            if not (PROBE_OVERLAY_END < address and address + size <= VECTORS_START):
+            if not (OVERRIDES_HI_START <= address and address + size <= VECTORS_START):
                 raise ValueError(f'Override ${slot:02X} OVERRIDES_HI code ${address:04X}-${address + size - 1:04X} '
-                                 f'outside the bank0 tail (${PROBE_OVERLAY_END + 1:04X}-${VECTORS_START - 1:04X})')
+                                 f'outside the bank0 tail (${OVERRIDES_HI_START:04X}-${VECTORS_START - 1:04X})')
     return sorted((address, size) for _, address, size in found)
 
 

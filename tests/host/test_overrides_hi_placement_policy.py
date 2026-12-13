@@ -9,6 +9,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from build_rom import (  # noqa: E402
     EXISTING_OVERRIDE_SLOTS,
+    OVERRIDES_HI_START,
     PROBE_OVERLAY_END,
     VECTORS_START,
     override_code,
@@ -39,14 +40,14 @@ class TestOverridesHiPlacementPolicy(unittest.TestCase):
         self.assertFalse(slot_may_use_overrides_hi(0x1E))
         self.assertIn(0x1E, EXISTING_OVERRIDE_SLOTS)
         with self.assertRaisesRegex(ValueError, r"existing API body|NEW APIs only"):
-            override_code(_dbg(0x1E, "OVERRIDES_HI", 0xF005), 0x1E)
+            override_code(_dbg(0x1E, "OVERRIDES_HI", OVERRIDES_HI_START), 0x1E)
 
     def test_new_slot_in_overrides_hi_accepted(self):
         # Slot $03 is not in the existing baseline -> genuinely new.
         self.assertTrue(slot_may_use_overrides_hi(0x03))
         self.assertNotIn(0x03, EXISTING_OVERRIDE_SLOTS)
-        self.assertEqual(override_code(_dbg(0x03, "OVERRIDES_HI", 0xF005), 0x03),
-                         [(0xF005, 3)])
+        self.assertEqual(override_code(_dbg(0x03, "OVERRIDES_HI", OVERRIDES_HI_START), 0x03),
+                         [(OVERRIDES_HI_START, 3)])
 
     def test_overrides_hi_overlap_overlay_or_vectors_rejected(self):
         # Inside $E800-$EFFF overlay.
