@@ -915,9 +915,18 @@
         "status": "UNKNOWN",
         "note": "reference System Card contract not verified; DEV-only project spec"
       },
-      "implementation": null,
-      "host_evidence": [],
-      "real_core_evidence": [],
+      "implementation": {
+        "source": "src/overrides/slot_33.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract, Issue #61 (VDC CR R05 bits 7/6 BB+SB cleared; public HuC6270 manual + pinned Geargrafx notes; no reference code used)"
+      },
+      "host_evidence": [
+        "tests/host/test_ex_dspoff_dev.py",
+        "tests/host/test_ex_dspoff_prepared_dev.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_dspon.py"
+      ],
       "approval": {
         "approved_by": null,
         "review_ref": null

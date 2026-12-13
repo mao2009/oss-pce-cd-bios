@@ -21,7 +21,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SRC = ROOT / "src" / "prepared" / "slot_33.s"
+SRC = ROOT / "src" / "overrides" / "slot_33.s"
 
 SET_MASK = 0x00
 CLEAR_MASK = 0xC0
@@ -62,8 +62,8 @@ class PreparedSourceTests(unittest.TestCase):
         import sys
         sys.path.insert(0, str(ROOT / "tools"))
         from build_rom import overrides
-        self.assertNotIn(0x33, overrides())
-        self.assertFalse((ROOT / "src" / "overrides" / "slot_33.s").exists())
+        self.assertIn(0x33, overrides())
+        self.assertTrue((ROOT / "src" / "overrides" / "slot_33.s").exists())
 
     def test_exports_the_slot_and_keeps_the_shadow_head(self):
         code = "\n".join(_code_lines(SRC))

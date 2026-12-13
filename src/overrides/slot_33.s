@@ -102,7 +102,7 @@
 ;        The prepared probe design is preserved in docs/61-dspoff-contract.md.
 ; The host model tests/host/test_ex_dspoff_prepared_dev.py checks the contract only, not these bytes.
 .setcpu "huc6280"
-.segment "OVERRIDES"
+.segment "OVERRIDES_HI"
 .export api_slot_33
 api_slot_33:
     php                       ; save caller P
