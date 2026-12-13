@@ -1381,11 +1381,14 @@ class PermanentOptInObservationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("OK api_watch_selftest failures=0", result.stdout)
         # Every case must run: a deleted case would otherwise pass silently.
-        self.assertEqual(result.stdout.count("PASS "), 46)
+        self.assertEqual(result.stdout.count("PASS "), 63)
         for name in ("correlated_kind", "stale_above_no_late_pair", "consumed_resync",
                      "nested_outer", "overflow_counted", "finish_no_carry_over",
                      "jsr_reject_mpr1", "edge_delta4_resync", "resync_then_no_match",
-                     "sp_wrap_resync", "mpr1_restore_no_revive"):
+                     "sp_wrap_resync", "mpr1_restore_no_revive", "mem_delta_capped",
+                     "mem_delta_pair_unavailable_not_no_change", "mem_delta_pair_size_mismatch",
+                     "mem_delta_pair_size_changed", "mem_delta_pair_valid_no_change",
+                     "mem_delta_pair_valid_change"):
             self.assertIn(f"PASS {name}", result.stdout)
 
     def test_filtered_run_marks_window_invalid(self):
@@ -1393,6 +1396,44 @@ class PermanentOptInObservationTests(unittest.TestCase):
         self.assertIn('watch_slot >= 0 ? "filtered"', src)
         self.assertIn('watch_slot >= 0 ? -1 : 0', src)
         self.assertIn('watch_slot >= 0 ? -1 : api_calls', src)
+class MemDeltaCaptureValidityTests(unittest.TestCase):
+    """R02: an unavailable or resized capture is never reported as no-change.
+
+    The old probe padded both sides to the larger size with zeros, so two
+    unavailable snapshots (or one unavailable and one all-zero) diffed to
+    changed=0 and looked like positive evidence of no net change.
+    """
+
+    def region_block(self):
+        src = probe_src()
+        return src[src.index("auto print_region"):src.index("std::vector<u8> frame")]
+
+    def test_no_zero_fill_comparison(self):
+        block = self.region_block()
+        self.assertNotIn("std::vector<u8> b(size, 0)", block)
+        self.assertNotIn("std::vector<u8> a(size, 0)", block)
+
+    def test_invalid_captures_marked_before_diff(self):
+        block = self.region_block()
+        self.assertIn("MemDeltaCheckPair", block)
+        self.assertIn(r'\"valid\":false', block)
+        self.assertIn(r'\"valid\":true', block)
+        self.assertIn("size_mismatch", block)
+        self.assertIn("unavailable", block)
+        # changed=0 is emitted only after the validity gate.
+        self.assertLess(block.index("MemDeltaCheckPair"), block.index(r'\"changed\":%u'))
+        self.assertLess(block.index("MemDeltaCheckPair"), block.index("MemDeltaDiff"))
+
+    def test_expected_region_sizes_are_required(self):
+        src = probe_src()
+        for marker in ("expected_wram", "expected_bram", "expected_cdram", "expected_vram",
+                       "HUC6270_VRAM_SIZE * 2"):
+            self.assertIn(marker, src)
+        for region in ("wram", "bram", "cdram", "vram"):
+            self.assertIn(f'print_region("{region}", ', src)
+            self.assertIn(f"expected_{region})", src)
+
+
 class CallerScopeBehaviorTests(unittest.TestCase):
     """Behavioral positive/negative coverage of the caller-scope classification.
 

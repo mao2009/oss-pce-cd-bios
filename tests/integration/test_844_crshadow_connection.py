@@ -373,7 +373,7 @@ class SourcePinTests(unittest.TestCase):
         # sufficient: the ok path then trusts the shadow blindly). The
         # single-source family branches `bne cr_reject`; slot $2E uses the
         # reviewed direct `bne @reject` (fall-through into SEC reject).
-        for text, name, want in ((self.family, "ex_cr_family.s", 3),
+        for text, name, want in ((self.family, "ex_cr_family.s", 4),
                                  (self.slot2e, "slot_2E.s", 1)):
             self.assertEqual(len(re.findall(r"lda \$2503", text)), want, name)
             self.assertEqual(len(re.findall(r"cmp #\$A5", text)), want, name)
