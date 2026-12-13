@@ -136,6 +136,9 @@ if __package__:
         unified_api_windows_2b,
         unified_api_windows_4a_25_24_36_35_2c_2b,
         unified_api_windows_2c_2b,
+        _redirect_slot2a_to_body,
+        unified_api_windows_2a,
+        unified_api_windows_2c_2b_2a,
     )
     from .environment import DEPENDENCIES, executable
 else:
@@ -194,6 +197,9 @@ else:
         unified_api_windows_2b,
         unified_api_windows_4a_25_24_36_35_2c_2b,
         unified_api_windows_2c_2b,
+        _redirect_slot2a_to_body,
+        unified_api_windows_2a,
+        unified_api_windows_2c_2b_2a,
     )
     from environment import DEPENDENCIES, executable
 
@@ -216,6 +222,7 @@ SPRDMA_SOURCE = ROOT / "src" / "ex_sprdma.s"
 SPRDMA_ENTRY = "ex_sprdma_entry"
 IRQON_ENTRY = "ex_irqon_entry"
 RCROFF_ENTRY = "ex_rcroff_entry"
+RCRON_ENTRY = "ex_rcron_entry"
 BANK0_CFG = ROOT / "src" / "bank0.cfg"
 
 ROM_STEM = "dev-ipl-loader-g5-not-compatible"
@@ -230,6 +237,7 @@ EXP_LABELS = ("api_slot_02", "api_unimplemented", "cd_base_2base_entry",
               "api_slot_35", "ex_sprdma_entry",
               "api_slot_2C", "ex_irqon_entry",
               "api_slot_2B", "ex_rcroff_entry",
+              "api_slot_2A", "ex_rcron_entry",
               "experimental_selection")
 ALL_LABELS = tuple(dict.fromkeys(list(LOADER_REQUIRED) + list(EXP_LABELS)))
 
@@ -455,7 +463,7 @@ def _normalize_defines(defines) -> tuple:
 def g5_manifest(sel: int, track: int, mode: str, variant: str, defines: list,
                 data: bytes, symbols: dict, link_labels: dict, rom_name: str,
                 private_input: bool = False, cd_read: str = "commercial",
-                cd_4a: str = "stub", cd_25: str = "stub", cd_24: str = "stub", cd_36: str = "stub", cd_35: str = "stub", cd_2c: str = "stub", cd_2b: str = "stub",
+                cd_4a: str = "stub", cd_25: str = "stub", cd_24: str = "stub", cd_36: str = "stub", cd_35: str = "stub", cd_2c: str = "stub", cd_2b: str = "stub", cd_2a: str = "stub",
                 c4_marker_invalidate: str = "off",
                 crshadow_reseed: str = "off",
                 loader_defines: list | None = None) -> dict:
@@ -498,12 +506,14 @@ def g5_manifest(sel: int, track: int, mode: str, variant: str, defines: list,
         "experimental_sources": ((["src/cd_base_2base.s", "src/cd_read_commercial.s",
                                   "src/ex_cr_family.s (CR-family single source, NEED_CR33" +
                                   ("+NEED_CR2C" if cd_2c == "experimental" else "") +
-                                  ("+NEED_CR2B" if cd_2b == "experimental" else "") + ")"]
+                                  ("+NEED_CR2B" if cd_2b == "experimental" else "") +
+                                  ("+NEED_CR2A" if cd_2a == "experimental" else "") + ")"]
                                  if cd_read == "commercial" else
                                  ["src/cd_base_2base.s", "src/cd_read_link.s",
                                   "src/ex_cr_family.s (CR-family single source, NEED_CR33" +
                                   ("+NEED_CR2C" if cd_2c == "experimental" else "") +
-                                  ("+NEED_CR2B" if cd_2b == "experimental" else "") + ")"])
+                                  ("+NEED_CR2B" if cd_2b == "experimental" else "") +
+                                  ("+NEED_CR2A" if cd_2a == "experimental" else "") + ")"])
                                 + (["src/ex_memopen.s"] if cd_4a == "experimental" else [])
                                 + (["src/ex_scrmod.s"] if cd_25 == "experimental" else [])
                                 + (["src/ex_dotmod.s"] if cd_24 == "experimental" else [])
@@ -526,7 +536,8 @@ def g5_manifest(sel: int, track: int, mode: str, variant: str, defines: list,
                                 + (["$36"] if cd_36 == "experimental" else [])
                                 + (["$35"] if cd_35 == "experimental" else [])
                                 + (["$2C"] if cd_2c == "experimental" else [])
-                                + (["$2B"] if cd_2b == "experimental" else [])),
+                                + (["$2B"] if cd_2b == "experimental" else [])
+                                + (["$2A"] if cd_2a == "experimental" else [])),
         "cd_4a": cd_4a,
         "cd_25": cd_25,
         "cd_24": cd_24,
@@ -534,6 +545,7 @@ def g5_manifest(sel: int, track: int, mode: str, variant: str, defines: list,
         "cd_35": cd_35,
         "cd_2c": cd_2c,
         "cd_2b": cd_2b,
+        "cd_2a": cd_2a,
         "c4_marker_invalidate": c4_marker_invalidate,
         "crshadow_reseed": crshadow_reseed,
         "reference_jsr": "0/81", "abi_verified": "0/81",
@@ -562,6 +574,7 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
                             cd_35: str = "stub",
                             cd_2c: str = "stub",
                             cd_2b: str = "stub",
+                            cd_2a: str = "stub",
                             c4_marker_invalidate: str = "off",
                             crshadow_reseed: str = "off"):
     """Return (rom_path, symbols). `sel` is the 16-bit INDEX 01 LBA.
@@ -615,6 +628,18 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
     fail-closed (bounded variant lattice, no power-set growth). The $2C->$2B
     synthetic chain reuses the $2C+$2B image; the full CR chain reuses the
     full ExpG image.
+    `cd_2a` selects the $2A wiring: "stub" (default; the $E07E table entry
+    stays on the linked fallback stub, preserving every existing test and the
+    SIMULATED separation) or "experimental" (Issue #52 D2 limited-functional
+    body, $E07E -> JMP ex_rcron_entry: CR R05 bit2 set via the shared $2502
+    shadow, every other CR bit preserved, $20F3/$20F7 + CPU I + IDR + RCR R06
+    untouched). Anything else is refused. Only the ($2A-only, all others
+    stub) and ($2C+$2B+$2A chain, all others stub) combinations are supported;
+    any other cd_2a="experimental" combination is refused fail-closed (bounded
+    variant lattice, no power-set growth). The full ExpH combination is
+    refused because the linked BOOT/CODE image overflows by 10 bytes; adding
+    the $2A head is not worth lowering another body's quality or shrinking
+    the pinned layout.
     """
     if cd_read not in ("commercial", "link"):
         raise ValueError("cd_read must be 'commercial' or 'link'")
@@ -632,6 +657,8 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
         raise ValueError("cd_2c must be 'stub' or 'experimental'")
     if cd_2b not in ("stub", "experimental"):
         raise ValueError("cd_2b must be 'stub' or 'experimental'")
+    if cd_2a not in ("stub", "experimental"):
+        raise ValueError("cd_2a must be 'stub' or 'experimental'")
     if c4_marker_invalidate not in ("off", "experimental"):
         raise ValueError("c4_marker_invalidate must be 'off' or 'experimental'")
     if crshadow_reseed not in ("off", "experimental"):
@@ -655,6 +682,17 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
         raise ValueError("cd_2b='experimental' supports only the $2B-only unit "
                          "combination, the $2C+$2B chain combination and the full ExpG "
                          "combination; refusing unbounded lattice growth")
+    if cd_2a == "experimental" and not (
+            (cd_4a == "stub" and cd_25 == "stub" and cd_24 == "stub"
+             and cd_36 == "stub" and cd_35 == "stub" and cd_2c == "stub"
+             and cd_2b == "stub")
+            or (cd_4a == "stub" and cd_25 == "stub" and cd_24 == "stub"
+                and cd_36 == "stub" and cd_35 == "stub" and cd_2c == "experimental"
+                and cd_2b == "experimental")):
+        raise ValueError("cd_2a='experimental' supports only the $2A-only unit "
+                         "combination and the $2C+$2B+$2A chain combination; "
+                         "the full ExpH combination does not fit the BOOT/CODE budget "
+                         "(10 bytes over), so it is refused rather than forced")
     link_source = LINK_SOURCE_COMMERCIAL if cd_read == "commercial" else LINK_SOURCE_V1
     link_entry = LINK_ENTRY_COMMERCIAL if cd_read == "commercial" else LINK_ENTRY_V1
     # MAJOR-1: experimental bodies are opt-in only. A stub default must not
@@ -687,6 +725,9 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
     exp_labels.append("api_slot_2B")
     if cd_2b == "experimental":
         exp_labels.append(RCROFF_ENTRY)
+    exp_labels.append("api_slot_2A")
+    if cd_2a == "experimental":
+        exp_labels.append(RCRON_ENTRY)
     exp_labels.append("experimental_selection")
     exp_labels = tuple(exp_labels)
     all_labels = tuple(dict.fromkeys(list(LOADER_REQUIRED) + list(exp_labels)))
@@ -768,6 +809,8 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
         family_defs += ["-D", "NEED_CR2C"]
     if cd_2b == "experimental":
         family_defs += ["-D", "NEED_CR2B"]
+    if cd_2a == "experimental":
+        family_defs += ["-D", "NEED_CR2A"]
     g5_sources = [(PROTO_SOURCE, exp_defs), (link_source, [])]
     if cd_4a == "experimental":
         g5_sources.append((MEMOPEN_SOURCE, []))
@@ -847,8 +890,16 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
     if cd_2b == "experimental":
         patched = _redirect_slot2b_to_body(
             patched, symbols["api_slot_2B"], symbols[RCROFF_ENTRY])
+    if cd_2a == "experimental":
+        patched = _redirect_slot2a_to_body(
+            patched, symbols["api_slot_2A"], symbols[RCRON_ENTRY])
     slot02_addr = symbols["api_slot_02"]
-    if cd_4a == "experimental" and cd_25 == "experimental" and cd_24 == "experimental" and cd_36 == "experimental" and cd_35 == "experimental" and cd_2c == "experimental" and cd_2b == "experimental":
+    if cd_2a == "experimental":
+        if cd_2c == "experimental" and cd_2b == "experimental":
+            allowed = unified_api_windows_2c_2b_2a(slot02_addr)
+        else:
+            allowed = unified_api_windows_2a(slot02_addr)
+    elif cd_4a == "experimental" and cd_25 == "experimental" and cd_24 == "experimental" and cd_36 == "experimental" and cd_35 == "experimental" and cd_2c == "experimental" and cd_2b == "experimental":
         allowed = unified_api_windows_4a_25_24_36_35_2c_2b(slot02_addr)
     elif cd_2b == "experimental" and cd_2c == "experimental":
         allowed = unified_api_windows_2c_2b(slot02_addr)
@@ -990,6 +1041,14 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
         if bytes(patched[3 * 0x2B:3 * 0x2B + 3]) != \
                 bytes((0x4C, rcroff_addr & 0xFF, (rcroff_addr >> 8) & 0xFF)):
             raise ValueError("slot-$2B window is not the expected JMP body")
+    slot2a_window = set(range(3 * 0x2A, 3 * 0x2A + 3))
+    if cd_2a == "experimental":
+        if not (set(api_diff) & slot2a_window):
+            raise ValueError("G5 image is missing the $2A patch window; refusing silent no-op")
+        rcron_addr = symbols[RCRON_ENTRY]
+        if bytes(patched[3 * 0x2A:3 * 0x2A + 3]) != \
+                bytes((0x4C, rcron_addr & 0xFF, (rcron_addr >> 8) & 0xFF)):
+            raise ValueError("slot-$2A window is not the expected JMP body")
     proto = symbols["cd_base_2base_entry"]
     if bytes(patched[slot02_addr - 0xE000:slot02_addr - 0xE000 + SLOT02_PATCH_LEN]) != \
             bytes((0x4C, proto & 0xFF, (proto >> 8) & 0xFF, 0xEA, 0xEA)):
@@ -1034,6 +1093,10 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
     if cd_2b == "stub":
         if bytes(patched[at_2b:at_2b + 3]) != bytes(original[at_2b:at_2b + 3]):
             raise ValueError("$2B table entry changed; stub default must stay separate")
+    at_2a = 3 * 0x2A
+    if cd_2a == "stub":
+        if bytes(patched[at_2a:at_2a + 3]) != bytes(original[at_2a:at_2a + 3]):
+            raise ValueError("$2A table entry changed; stub default must stay separate")
     # MEDIUM-2: build the final image in memory and verify it BEFORE any
     # disk write. A failed verification leaves no .pce behind and never
     # touches a previous good ROM/manifest/trace. Each final file is then
@@ -1091,6 +1154,7 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
         "slot_35_table_entry": 0xE000 + 3 * 0x35,
         "slot_2c_table_entry": 0xE000 + 3 * 0x2C,
         "slot_2b_table_entry": 0xE000 + 3 * 0x2B,
+        "slot_2a_table_entry": 0xE000 + 3 * 0x2A,
     }
     # MAJOR-1: record each experimental entry only when linked.
     if cd_4a == "experimental":
@@ -1107,10 +1171,12 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
         link_labels[IRQON_ENTRY] = symbols[IRQON_ENTRY]
     if cd_2b == "experimental":
         link_labels[RCROFF_ENTRY] = symbols[RCROFF_ENTRY]
+    if cd_2a == "experimental":
+        link_labels[RCRON_ENTRY] = symbols[RCRON_ENTRY]
     manifest = g5_manifest(sel, track, mode, variant, canon_defines, data, symbols,
                            link_labels, rom.name, private_input=private_input,
                            cd_read=cd_read, cd_4a=cd_4a, cd_25=cd_25, cd_24=cd_24, cd_36=cd_36, cd_35=cd_35,
-                           cd_2c=cd_2c, cd_2b=cd_2b,
+                           cd_2c=cd_2c, cd_2b=cd_2b, cd_2a=cd_2a,
                            c4_marker_invalidate=c4_marker_invalidate,
                            crshadow_reseed=crshadow_reseed,
                            loader_defines=loader_defines)

@@ -22,6 +22,13 @@
       "body": "bank3",
       "entry": "0xE0CF",
       "body_start": "0xC000"
+    },
+    "42": {
+      "bank": 4,
+      "dispatcher": "bank0",
+      "body": "bank4",
+      "entry": "0xE0C6",
+      "body_start": "0xC000"
     }
   },
   "banks": {
@@ -44,9 +51,16 @@
       "role": "api_slot_45",
       "window": "0xC000-0xDFFF",
       "mpr": 6
+    },
+    "4": {
+      "role": "api_slot_42",
+      "window": "0xC000-0xDFFF",
+      "mpr": 6
     }
   },
   "shared_routines": {
-    "bank0": []
+    "bank0": [
+      "div16u_finish"
+    ]
   }
 }

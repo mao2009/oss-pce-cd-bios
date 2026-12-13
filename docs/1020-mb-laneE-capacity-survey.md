@@ -79,9 +79,11 @@ For the record, on the superseded `9bed9805` row (21 B headroom) the same nets e
 
 ## 3. Candidate placement banks
 
-- **bank0** (`$E000`–`$FFFF` window, MPR7=0): 116 B headroom at `2fd33194`. A body with
-  net <= 116 B (body N <= 121 B, since net = N - 5) fits without a diet or layout change;
-  larger bodies need bank placement.
+- **bank0** (`$E000`–`$FFFF` window, MPR7=0): 8 B headroom at `4c169997` (the `$30`/`$31`
+  EX_SPRON/EX_SPROFF merge consumed the earlier 116 B). A body with net <= 8 B fits in
+  `OVERRIDES` without a diet or layout change; larger NEW bodies use the tail segment
+  `OVERRIDES_HI` (`$F005`–`$FFF5`, above the probe overlay; see
+  `docs/1020-multibank-formal.md` §7), not a migration of an existing body.
   `$E800` relaxation is out of scope (floor test pins it).
 - **bank1** (`$C000`–`$DFFF` via MPR6, `src/bank1.cfg`): holds the slot
   `$3F` MA_MUL8U body in both the `multibank-experimental` and `dev-multibank` profiles.
@@ -178,7 +180,7 @@ Adding `src/overrides/slot_2F.s` (EX_BGOFF, 36-byte body / 41-byte `slot_2F.o`) 
 Issue #57 branch keeps the **normal DEV ROM** below the floor: `OVERRIDES` ends at
 `$E7C3` with **60 bytes (0x3C) of headroom** below `$E800` (`make dev-rom`).
 
-The **multibank-experimental** profile links all normal overrides into bank0 as well (at the time of the `$2F` survey; `$30`/`$31` are now excluded from that profile, see `docs/1020-multibank-formal.md` §7).
+The **multibank-experimental** profile links all normal overrides into bank0 as well (at the time of the `$2F` survey; `$30`/`$31` are now excluded from that profile, see `docs/1020-multibank-formal.md` §8).
 There `OVERRIDES` now ends at `$E813`, i.e. **20 bytes past the reserved `$E800`
 probe overlay**, so `verify_bank` rejects the profile (`reserved $E800-$EFFF region
 not all padding at $E800`). This is a capacity RED in a non-target profile, not a
