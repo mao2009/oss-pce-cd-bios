@@ -57,6 +57,24 @@ LAST_SLOT = 0x50
 # the overlay, $F005-$FFF5 in the normal DEV image) so no existing body moves.
 OVERRIDES_SEGMENTS = ('OVERRIDES', 'OVERRIDES_HI')
 PROBE_OVERLAY_END = 0xEFFF
+# Static baseline of slots that already ship API bodies in OVERRIDES (existing
+# APIs). This is an explicit policy constant, NOT derived from the ROM/code
+# being verified: a slot present here must keep its body in OVERRIDES below the
+# $E800-$EFFF probe overlay; only slots absent from this set (genuinely NEW
+# APIs) may use OVERRIDES_HI (Owner ruling 1.A).
+EXISTING_OVERRIDE_SLOTS = frozenset({
+    0x1E, 0x21, 0x22, 0x23, 0x2D, 0x2E, 0x2F, 0x30, 0x31, 0x32,
+    0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x40, 0x41,
+    0x42, 0x43, 0x44, 0x45, 0x46, 0x4F,
+})
+# Aliases for callers/tests that name the policy differently.
+EXISTING_API_SLOTS = EXISTING_OVERRIDE_SLOTS
+LEGACY_OVERRIDE_SLOTS = EXISTING_OVERRIDE_SLOTS
+
+
+def slot_may_use_overrides_hi(slot: int) -> bool:
+    """Placement policy: only genuinely new API slots may use OVERRIDES_HI."""
+    return int(slot) not in EXISTING_OVERRIDE_SLOTS
 VECTORS_START = 0xFFF6
 BANK_BYTES = 8192
 IMAGE_BYTES = 256 * 1024
@@ -259,9 +277,14 @@ def override_code(dbg: dict, slot: int) -> list[tuple[int, int]]:
     if any(name not in OVERRIDES_SEGMENTS for name, _, _ in found):
         raise ValueError(f'Override ${slot:02X} emits code outside the OVERRIDES/OVERRIDES_HI segments')
     for name, address, size in found:
-        if name == 'OVERRIDES_HI' and not (PROBE_OVERLAY_END < address and address + size <= VECTORS_START):
-            raise ValueError(f'Override ${slot:02X} OVERRIDES_HI code ${address:04X}-${address + size - 1:04X} '
-                             f'outside the bank0 tail (${PROBE_OVERLAY_END + 1:04X}-${VECTORS_START - 1:04X})')
+        if name == 'OVERRIDES_HI':
+            if slot in EXISTING_OVERRIDE_SLOTS:
+                raise ValueError(f'Override ${slot:02X} is an existing API body and must stay in OVERRIDES '
+                                 f'below ${PROBE_OVERLAY_END + 1:04X}; OVERRIDES_HI is for NEW APIs only '
+                                 f'(Owner ruling 1.A)')
+            if not (PROBE_OVERLAY_END < address and address + size <= VECTORS_START):
+                raise ValueError(f'Override ${slot:02X} OVERRIDES_HI code ${address:04X}-${address + size - 1:04X} '
+                                 f'outside the bank0 tail (${PROBE_OVERLAY_END + 1:04X}-${VECTORS_START - 1:04X})')
     return sorted((address, size) for _, address, size in found)
 
 
