@@ -306,6 +306,8 @@ int main(int argc, char** argv) {
         bool pc_addr_valid, pc_armed, pc_done;
         long pc_hits;
         bool pc_arm_failed, pc_disarm_failed;
+        bool posctl_emitted = false;
+        bool cleanup_counted = false;
     };
     std::map<unsigned, ReadAddrFrame> read_addr_frames;
     // Per-frame entry snapshots, keyed by the APICALL sequence number that
@@ -479,8 +481,12 @@ int main(int argc, char** argv) {
                 if (f.armed_hi && !processor->RemoveBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, f.hi)) { f.disarm_failed = true; removed = false; }
                 if (f.pc_armed && !processor->RemoveBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, f.pc_addr)) { f.pc_disarm_failed = true; removed = false; }
                 if (removed) { f.armed_lo = false; f.armed_hi = false; f.pc_armed = false; }
-                if (!removed) read_addr_cleanup_failed++;
+                if (!removed) { if (!f.cleanup_counted) { read_addr_cleanup_failed++; f.cleanup_counted = true; } }
                 if (!f.return_seen) { read_addr_discarded++; continue; }
+                // A frame whose POSCTL was already emitted (e.g. positive-control
+                // completion or no-control path that hit a removal failure) must
+                // not be re-paired here; its leaked breakpoint was already counted.
+                if (f.posctl_emitted) continue;
                 std::printf("POSCTL {\"cycle\":\"%s\",\"step\":%ld,\"seq\":%u,\"pc_addr\":%u,\"pc_hits\":%ld,\"target_hits\":%ld,\"pc_valid\":false,\"read_addr_valid\":false,\"stop_on_breakpoint\":%s,\"state\":\"%s\"}\n",
                             cycle, step, f.seq, f.pc_addr, f.pc_hits, f.hits,
                             f.stop_on_breakpoint ? "true" : "false", why);
@@ -673,19 +679,29 @@ int main(int argc, char** argv) {
                 // This is where RETURN validity is finalized, never at RETURN.
                 for (auto it = read_addr_frames.begin(); it != read_addr_frames.end(); ) {
                     ReadAddrFrame& f = it->second;
-                    if (!f.pc_armed) { ++it; continue; }
-                    if (!processor->RemoveBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, f.pc_addr))
-                        f.pc_disarm_failed = true;
-                    else
+                    if (!f.pc_armed || f.pc_done) { ++it; continue; }
+                    bool removed = true;
+                    if (!processor->RemoveBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, f.pc_addr)) {
+                        f.pc_disarm_failed = true; removed = false;
+                    } else {
                         f.pc_armed = false;
+                    }
                     f.pc_done = true;
+                    f.posctl_emitted = true;
                     const bool structural = !f.arm_failed && !f.disarm_failed && !f.ambiguous && f.stop_on_breakpoint;
                     const bool pc_valid = !f.pc_arm_failed && !f.pc_disarm_failed && f.pc_hits > 0;
                     const bool final_valid = structural && pc_valid;
                     std::printf("POSCTL {\"cycle\":\"%s\",\"step\":%ld,\"seq\":%u,\"pc_addr\":%u,\"pc_hits\":%ld,\"target_hits\":%ld,\"pc_valid\":%s,\"read_addr_valid\":%s,\"stop_on_breakpoint\":%s,\"state\":\"ok\"}\n",
                                 cycle, step, f.seq, f.pc_addr, f.pc_hits, f.hits, pc_valid ? "true" : "false",
                                 final_valid ? "true" : "false", f.stop_on_breakpoint ? "true" : "false");
-                    it = read_addr_frames.erase(it);
+                    if (!removed) {
+                        if (!f.cleanup_counted) { read_addr_cleanup_failed++; f.cleanup_counted = true; }
+                        // Keep the frame (and its still-armed breakpoint) tracked
+                        // for cycle-end cleanup; do not carry it as erased.
+                        ++it;
+                    } else {
+                        it = read_addr_frames.erase(it);
+                    }
                 }
                 ApiWatchResult wr = watch.Observe(cpu->PC->GetValue(),
                                                   cpu->S->GetValue() & 0xFF, step,
@@ -694,10 +710,15 @@ int main(int argc, char** argv) {
                     auto it = read_addr_frames.find(wr.seq);
                     if (it != read_addr_frames.end()) {
                         ReadAddrFrame& f = it->second;
-                        if (f.armed_lo && !processor->RemoveBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, f.lo)) f.disarm_failed = true;
-                        else f.armed_lo = false;
-                        if (f.armed_hi && !processor->RemoveBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, f.hi)) f.disarm_failed = true;
-                        else f.armed_hi = false;
+                        bool target_removal_failed = false;
+                        if (f.armed_lo) {
+                            if (processor->RemoveBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, f.lo)) f.armed_lo = false;
+                            else { f.disarm_failed = true; target_removal_failed = true; }
+                        }
+                        if (f.armed_hi) {
+                            if (processor->RemoveBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, f.hi)) f.armed_hi = false;
+                            else { f.disarm_failed = true; target_removal_failed = true; }
+                        }
                         f.return_seen = true;
                         // Structural validity only: the positive control has
                         // not completed yet, so this is never the final answer.
@@ -724,7 +745,13 @@ int main(int argc, char** argv) {
                             std::snprintf(line, sizeof(line), "POSCTL {\"cycle\":\"%s\",\"step\":%ld,\"seq\":%u,\"pc_addr\":%u,\"pc_hits\":%ld,\"target_hits\":%ld,\"pc_valid\":false,\"read_addr_valid\":false,\"stop_on_breakpoint\":%s,\"state\":\"no_control\"}\n",
                                           cycle, step, f.seq, f.pc_addr, f.pc_hits, f.hits, f.stop_on_breakpoint ? "true" : "false");
                             posctl_now = line;
-                            read_addr_frames.erase(it);
+                            f.posctl_emitted = true;
+                            if (target_removal_failed) {
+                                if (!f.cleanup_counted) { read_addr_cleanup_failed++; f.cleanup_counted = true; }
+                                // Keep frame tracked for cycle-end cleanup.
+                            } else {
+                                read_addr_frames.erase(it);
+                            }
                         }
                     }
                 }
