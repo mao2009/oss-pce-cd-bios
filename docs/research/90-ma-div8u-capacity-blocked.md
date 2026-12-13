@@ -1,6 +1,6 @@
 # Slot $50 MA_DIV8U: BLOCKED_CAPACITY on bank0 headroom
 
-**Status: BLOCKED_CAPACITY. No `src/overrides/slot_50.s`, no map entry, no normal bank0 change.**
+**Status: IMPLEMENTED in OVERRIDES_HI (DEV only). `src/overrides/slot_50.s` placed in OVERRIDES_HI; no dispatcher; caller SP contract unchanged.**
 Genuine reference ABI remains UNKNOWN; the ROM stays DEV only (`release_eligible: false`,
 reference JSR 0/81). MA_CBASIS remains out of scope.
 
@@ -42,6 +42,28 @@ After #1202 merges and the `$42` MA_DIV16S migration frees bank0, `$50` can be p
 (either directly if the freed space exceeds the body, or through the multibank
 dispatcher). Placement then needs its own stack-bound row, pin re-baseline decision,
 and re-review. Until then the body stays an unlinked fixture.
+
+## Capacity number reconciliation (review fix)
+
+The earlier measurements cite two different dispatcher figures; they are not
+contradictory, they describe different dispatcher kinds:
+
+- **62 B** (`src/trampoline/far_call.inc` instance) is the *shared* multibank
+  dispatcher template; replacing the 5 B fallback stub (`ldx #slot; jmp api_unimplemented`)
+  with the 3 B override `jmp` reclaims 2 B, netting **~57 B** in bank0.
+- **85 B** is the *per-new-slot* multibank dispatcher variant evaluated for slot
+  $50 in the re-evaluation; replacing the same 5 B fallback stub reclaims 5 B,
+  netting **80 B** in bank0.
+
+Direct single-bank wiring reclaims only the 2 B table-entry saving (5 B stub ->
+3 B `jmp`), so a 69 B body needs ~67 B against 8 B of headroom.
+
+Old-main vs new-main capacity numbers: the original "80 B headroom" predates the
+merged `$30`/`$31` overrides and other work; the measured value at `fbc089d7` is
+8 B. After #1215, experimental frees 203 B (bank0 1847/8192) while normal DEV
+remains 8 B. Neither low-region figure changes the placement chosen here:
+OVERRIDES_HI holds the 69 B body directly in both profiles (4081 B free) without
+any dispatcher or caller-SP-contract change.
 
 ## Evidence boundaries
 

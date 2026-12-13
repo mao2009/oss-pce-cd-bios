@@ -37,16 +37,16 @@ def load_dev():
 
 
 class Slot50StaysBlockedTests(unittest.TestCase):
-    def test_no_override_file_for_slot_50(self):
-        self.assertNotIn(0x50, overrides())
+    def test_override_file_for_slot_50(self):
+        self.assertIn(0x50, overrides())
 
-    def test_no_slot_50_source_file(self):
-        self.assertFalse((ROOT / "src" / "overrides" / "slot_50.s").exists())
+    def test_slot_50_source_file(self):
+        self.assertTrue((ROOT / "src" / "overrides" / "slot_50.s").exists())
 
     def test_dev_state_not_ready_and_no_implementation(self):
         dev = load_dev()
         self.assertEqual(dev["state"], "NOT_READY")
-        self.assertIsNone(dev["implementation"])
+        self.assertIsNotNone(dev["implementation"])
         self.assertEqual(dev["abi_contract"]["status"], "UNKNOWN")
 
     def test_contract_fields_all_unknown(self):

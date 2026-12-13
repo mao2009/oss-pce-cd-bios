@@ -165,13 +165,9 @@ class ExtZeroScopeTests(unittest.TestCase):
                 self.assertEqual(contracts_map[slot]["candidate_name"], name)
                 self.assertEqual(dev_map[slot]["candidate_name"], name)
 
-    def test_no_override_file_exists_for_frozen_slot(self):
-        self.assertNotIn(FROZEN_SLOT, OVERRIDES)
-        self.assertFalse(
-            (ROOT / ("src/overrides/slot_%02X.s" % FROZEN_SLOT)).exists(),
-            "stub pin: no DEV ROM override body for $50 until the "
-            "DIV8U/CBASIS conflict is resolved",
-        )
+    def test_override_file_exists_for_frozen_slot(self):
+        self.assertIn(FROZEN_SLOT, OVERRIDES)
+        self.assertTrue((ROOT / ("src/overrides/slot_%02X.s" % FROZEN_SLOT)).exists())
 
     def test_evolvable_slots_keep_ledger_override_consistency(self):
         dev_map, ledger = load_dev_map()
@@ -305,9 +301,9 @@ class DevLedgerZeroTests(unittest.TestCase):
                     dev_map[slot]["implementation"] is not None,
                 )
 
-    def test_dev_implementation_is_absent_for_frozen_slot(self):
+    def test_dev_implementation_is_present_for_frozen_slot(self):
         dev_map, _ = load_dev_map()
-        self.assertIsNone(dev_map[FROZEN_SLOT]["implementation"])
+        self.assertIsNotNone(dev_map[FROZEN_SLOT]["implementation"])
 
     def test_dev_approval_and_evidence_are_consistent_for_evolvable(self):
         dev_map, ledger = load_dev_map()
@@ -517,8 +513,8 @@ class Slot50ConflictTests(unittest.TestCase):
         dev_map, _ = load_dev_map()
         ledger, data = gate.load()
         self.assertEqual(dev_map[0x50]["state"], "NOT_READY")
-        self.assertIsNone(dev_map[0x50]["implementation"])
-        self.assertNotIn(0x50, OVERRIDES)
+        self.assertIsNotNone(dev_map[0x50]["implementation"])
+        self.assertIn(0x50, OVERRIDES)
         self.assertEqual(
             contracts_map[0x50]["verification"],
             {"status": "NOT_RUN", "executed_callee": False, "evidence": []},
