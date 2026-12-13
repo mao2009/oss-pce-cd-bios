@@ -912,8 +912,8 @@
       "candidate_name": "EX_DSPOFF",
       "state": "NOT_READY",
       "abi_contract": {
-        "status": "UNKNOWN",
-        "note": "reference System Card contract not verified; DEV-only project spec"
+        "status": "PROJECT_SPEC_ONLY",
+        "note": "reference System Card contract not verified; DEV-only project spec. project-own contract, Issue #61 (VDC CR R05 bits 7/6 BB+SB cleared; public HuC6270 manual + pinned Geargrafx notes; no reference code used)"
       },
       "implementation": {
         "source": "src/overrides/slot_33.s",
@@ -922,15 +922,17 @@
       },
       "host_evidence": [
         "tests/host/test_ex_dspoff_dev.py",
-        "tests/host/test_ex_dspoff_prepared_dev.py"
+        "tests/host/test_ex_dspoff_prepared_dev.py",
+        "tests/host/test_ex_dspoff_wired.py"
       ],
       "real_core_evidence": [
-        "tests/integration/geargrafx_dev_dspon.py"
+        "tests/integration/test_ex_dspoff_real_core.py"
       ],
       "approval": {
         "approved_by": null,
         "review_ref": null
-      }
+      },
+      "note": "DEV ROM implemented and host-tested; real-core evidence runs on the pinned Geargrafx core. NOT_READY until owner approval is recorded."
     },
     {
       "id": 52,

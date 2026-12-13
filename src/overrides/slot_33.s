@@ -1,18 +1,8 @@
 ; EX_DSPOFF - slot $33, candidate entry $E099 (Issue #61). DEV ROM only.
 ;
-; PREPARED, NOT LINKED. This file lives outside src/overrides/ on purpose: the
-; normal DEV OVERRIDES segment has no room for it below the $E800 diagnostic
-; overlay floor (BLOCKED_CAPACITY). Measured on main 4c169997 with main's
-; $30/$31 from dev.map: without $33 OVERRIDES ends at $E7F7 (8 bytes below the
-; $E7FF limit); linking this standalone 41-byte $33 body (net +36 bytes after
-; reclaiming the 5-byte fallback stub) ends at $E81B, 28 bytes beyond the limit
-; (exclusive end $E81C vs floor $E800). Banking $33 would raise its caller SP
-; bound from $05 to >= $0A, which Owner ruling 1.A forbids for existing caller
-; bounds (docs/1020-multibank-formal.md). It is
-; reviewed project-own source kept ready for a later capacity decision;
-; tools/build_rom.py:overrides() does not link it, so $33 stays a stub and
-; spec/dev_implementations.json keeps implementation: null (26/81 DEV, 55
-; stubs). Do not copy it into src/overrides/ without resolving the capacity.
+; IMPLEMENTED, LINKED. This file now lives in src/overrides/ and is linked into
+; the normal DEV ROM OVERRIDES_HI segment (promoted from prepared state).
+; Project-own DEV override only; not the reference System Card ABI.
 ;
 ; Project-own routine, NOT the reference System Card EX_DSPOFF ABI (remains UNVERIFIED).
 ; Clears the HuC6270 background and sprite display bits (CR R05, bit 7: BB

@@ -263,7 +263,9 @@ class ExperimentalSlot33RealCpuTests(unittest.TestCase):
         table = bytes(self.exp[3 * SLOT:3 * SLOT + 3])
         self.assertEqual(table, bytes((0x4C, self.body & 0xFF, self.body >> 8)))
         normal_target = self.normal[3 * SLOT + 1] | (self.normal[3 * SLOT + 2] << 8)
-        self.assertEqual(normal_target, int(self.stub33, 16))
+        # $33 is now a real DEV override in the normal ROM (OVERRIDES_HI), so the
+        # normal table no longer points at the old prepared fallback stub.
+        self.assertEqual(normal_target, 0xF005)
 
     def test_commercial_media_is_not_run(self):
         self.assertEqual(self.evidence["commercial"]["status"], "NOT_RUN")
