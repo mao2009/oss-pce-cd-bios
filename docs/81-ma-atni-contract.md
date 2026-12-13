@@ -6,9 +6,8 @@ System Card MA_ATNI ABI (genuine ABI stays UNVERIFIED).** This ROM stays DEV ONL
 
 The reference contract is fully UNKNOWN (`spec/api_contracts.json`: arguments / returns /
 clobbered are all `UNKNOWN`, entry `HYPOTHESIS`). Nothing below describes the genuine
-System Card behavior; it defines only what the DEV override formerly in `src/overrides/slot_47.s`
-(now stored as the experimental fixture `tests/fixtures/slot_47.s`, NOT auto-assembled into any ROM)
-does, mirroring the fixed-point convention of the sibling DEV math overrides MA_SIN
+System Card behavior; it defines only what the DEV override in `src/overrides/slot_47.s`
+(implemented in the OVERRIDES_HI segment, $F005, 62 B, both profiles) does, mirroring the fixed-point convention of the sibling DEV math overrides MA_SIN
 (slot `$45`, Issue #79) and MA_COS (slot `$46`, Issue #80): binary angle out, Q15 in/out
 where applicable, `Y`/`P` kept, `X = $00` zero-extension for a byte result (as in MA_SQRT,
 slot `$44`).
@@ -90,21 +89,20 @@ decision, not a silent change.
 
 - Not the reference MA_ATNI ABI: register placement, rounding, quadrant handling, flags and
   timing of the genuine System Card routine remain UNKNOWN / UNVERIFIED.
-- No real-core evidence yet: the assembled bytes are exercised only by the host model test.
-  A pinned-Geargrafx run (`tests/integration/geargrafx_dev_atni.py`, mirroring
-  `geargrafx_dev_sin.py` / `geargrafx_dev_cos.py`) is future work; `real_core_evidence` stays
-  empty until an owner-approved observation is committed.
+- Real-core evidence: pinned Geargrafx run (`tests/integration/geargrafx_dev_atni.py`) verifies
+  7 slopes, 2 low-SP cases, Q15 input and LIMITED output contract, max error/boundary values,
+  A/X/Y/P/SP contract, existing ZP usage contract, and execution through the public API table.
+  `real_core_evidence` records this observation; genuine ABI stays UNVERIFIED.
 - No second argument / `atan2` form: single-slope `atan` only. A two-argument quadrant form
   would be a separate contract and a separate issue.
 
 ## R3 Lane C strip (PR #1028) — #1010 takeover note
 
-R3 removed ATNI from the ordinary DEV ROM wiring: `src/overrides/slot_47.s` is no
-longer auto-discovered by `tools/build_rom.py` (the `src/overrides` glob and the
-`0x47` entry in `_dev_override_list`) and the file is retained only as an
-experimental fixture at `tests/fixtures/slot_47.s` (never assembled into a ROM).
-The ledger (`spec/dev_implementations.json` slot 71) already records
-`implementation: null` / `state: NOT_READY`, and the genuine ABI remains UNKNOWN.
+R3 removed ATNI from the ordinary DEV bank0 OVERRIDES wiring; the slot is now
+implemented as a DEV-only override in the OVERRIDES_HI segment (`src/overrides/slot_47.s`,
+$F005, 62 B, both profiles) via the shared OVERRIDES_HI placement design (Issue #1216).
+The ledger (`spec/dev_implementations.json` slot 71) records DEV implemented,
+ABI UNKNOWN, approval null, release_eligible false.
 
 Pieces #1010 should absorb (do NOT edit #1010 branch from here):
 - Contract + oracle: `docs/81-ma-atni-contract.md`, `tests/host/test_081_ma_atni_dev.py`,

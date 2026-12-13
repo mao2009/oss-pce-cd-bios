@@ -1,4 +1,4 @@
-; EXPERIMENTAL FIXTURE (PROJECT-INVENTED): not auto-assembled; kept for synthetic oracle/tests only.
+; DEV-only override in OVERRIDES_HI ($F005, 62 B, both profiles) — Issue #81 / #1204.
 ; Not a compatible System Card BIOS routine; genuine ABI remains UNKNOWN.
 ; MA_ATNI — slot $47, candidate entry $E0D5. DEV ROM only (Issue #81).
 ;

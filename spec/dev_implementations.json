@@ -1369,14 +1369,17 @@
       },
       "host_evidence": [
         "tests/host/test_081_ma_atni_dev.py",
+        "tests/host/test_081b_ma_atni_staleN_red.py",
         "tests/host/test_1020_mb_slot47_prepared.py"
       ],
-      "real_core_evidence": [],
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_atni.py"
+      ],
       "approval": {
         "approved_by": null,
         "review_ref": null
       },
-      "note": "DEV ROM implemented as DEV-only override in OVERRIDES_HI ($F005-$FFF5); ABI UNVERIFIED. release_eligible false."
+      "note": "DEV ROM implemented as DEV-only override in OVERRIDES_HI ($F005-$FFF5, 62 B, both profiles); ABI UNVERIFIED; depends on #1216 shared OVERRIDES_HI placement fix. release_eligible false."
     },
     {
       "id": 72,

@@ -1,6 +1,6 @@
 # Slot $47 MA_ATNI multibank placement: BLOCKED on bank0 capacity
 
-**Status: DEPENDENCY_WAIT / OWNER_DECISION. No map entry, no ROM wiring, no promotion.**
+**Status: IMPLEMENTED (DEV only, OVERRIDES_HI).** Slot $47 MA_ATNI is now a real DEV-only override in OVERRIDES_HI ($F005, 62 B, both profiles). Genuine ABI remains UNKNOWN; release_eligible false. Remaining shared-placement dependency: Issue #1216 (OVERRIDES_HI follows BOOT, loader/experimental rebuild shifts it and the API table entry changes).
 Genuine reference ABI remains UNKNOWN; this ROM stays DEV only (`release_eligible: false`).
 
 Owner decision: place $47 in the multibank layout, do not accept the 23 B
@@ -100,9 +100,8 @@ When unblocked, the remaining steps are:
 
 ## Evidence boundaries
 
-Host-only source/assembly checks. No linked ROM, no real core, no boot, no
-ABI verification, no compatibility claim. `host_evidence` in
-`spec/dev_implementations.json` records the prepared-body test only; the
-ledger keeps `implementation: null` because the ordinary DEV ROM links no
-`src/overrides/slot_47.s` (the ledger schema ties `implementation` to that
-path).
+Linked DEV ROM and real-core evidence now exist. Host checks plus pinned Geargrafx
+real-core run (`tests/integration/geargrafx_dev_atni.py`) are recorded in
+`spec/dev_implementations.json` (host_evidence and real_core_evidence). The shared
+OVERRIDES_HI placement issue (#1216) remains an external dependency for the loader/
+experimental rebuild; no per-API workaround is applied here.
