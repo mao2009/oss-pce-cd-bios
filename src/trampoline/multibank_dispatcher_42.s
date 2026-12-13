@@ -3,7 +3,7 @@
 ; Body: src/bank4/slot_42_bank4.s
 ; ABI remains UNVERIFIED and this ROM stays DEV ONLY (release_eligible: false).
 ; Dispatcher-entry precondition: S >= $0D (body S >= $07 + dispatcher net 6);
-; caller SP >= $0F before the public JSR.
+; caller SP >= $0F after pushing the two divisor bytes (>= $11 before them) and before the public JSR.
 ; FAR_RESULT_P: the body's C/V/N/Z result flags and A/X/Y are delivered to the
 ; caller; the caller's I is preserved (the MPR6 window runs with I=1).
 .setcpu "huc6280"

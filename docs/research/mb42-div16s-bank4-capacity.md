@@ -97,8 +97,9 @@ expected.
   restore from the stack on a single return path; no fixed RAM cell and no
   `$20FE` use.
 - **SP/stack bound**: dispatcher entry requires `S >= $0D` (body `S >= $07`
-  plus a net 6), caller `SP >= $0F`; the host test proves each bound from
-  the net cost and body depth.
+  plus a net 6); the caller SP is `>= $0F` *after* pushing the two divisor
+  bytes (i.e. `>= $11` *before* pushing them), and the dispatcher entry is
+  `$0D`; the host test proves each bound from the net cost and body depth.
 - **IRQ scope**: `SEI` masks only the MPR6 switch window; the final `PLP`
   restores the caller's `I`. The dispatcher contains no block-transfer
   instructions.

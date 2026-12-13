@@ -1520,6 +1520,18 @@ def _verify_slot42_body_frame(bank0: bytes, dbg: dict, bank_bytes: bytes,
 
     Every offset is DERIVED from the linked dispatcher/body frames, not listed
     literally, so moving either frame is refused instead of pinned.
+
+    Limits (intentional, not a generic verifier): this check tracks dispatcher
+    net pushes and body pushes linearly up to the first TSX and only inspects
+    operands matching ``$21XX,X``; operands that do not match that pattern are
+    ignored, and control flow is not modelled beyond the single JSR/RTS
+    boundaries already enforced by ``_verify_dispatcher_slot``. Generic
+    stack-page safety, S/X provenance and fixed entry-SP helpers for the
+    dispatcher are #1183's (laneE/1173-dispatcher) responsibility and are
+    NOT duplicated here; see that PR for ``_DISPATCHER_ENTRY_MIN``,
+    ``_verify_dispatcher_allowlist(..., entry_min=...)`` and
+    ``_advance_dispatcher_stack``. The internal body-JSR return slots
+    (base-5/base-4) are rejected explicitly above as a local check.
     """
     disp_spans = _dispatcher_spans_for(dbg, slot)
     disp_insns = []
@@ -1603,6 +1615,19 @@ def _verify_slot42_body_frame(bank0: bytes, dbg: dict, bank_bytes: bytes,
                 raise ValueError(f'slot ${slot:02X} body ${address:04X} '
                                  f'{mnemonic.upper()} ${0x2100 + offset:04X},X touches the '
                                  f'dispatcher {name} save (must use the caller argument frame)')
+        # The dispatcher -> body JSR pushes its own two-byte return address
+        # at base-5/base-4 ($2108/$2109 at the current frame). Those are
+        # internal return slots, not caller argument bytes; touching them
+        # would corrupt the body's own return path. (Generic stack-page
+        # provenance helpers for these slots are #1183's responsibility;
+        # this is the local, explicit fail-closed check for $42.)
+        for internal_name, internal_offset in (('body_jsr_return_lo', base - 5),
+                                              ('body_jsr_return_hi', base - 4)):
+            if 0 <= internal_offset <= 0xFF and offset == internal_offset:
+                raise ValueError(f'slot ${slot:02X} body ${address:04X} '
+                                 f'{mnemonic.upper()} ${0x2100 + offset:04X},X touches the '
+                                 f'dispatcher {internal_name} save '
+                                 f'(must use the caller argument frame)')
         if offset in (slots['arg_hi'], slots['arg_lo']):
             if mnemonic == 'sta':
                 writes.add(offset)
