@@ -566,6 +566,29 @@ class TestLaneBDispatcherAllowlist(unittest.TestCase):
             self._insn(0xE112, "lda", "$2104,x")]
         self._check(0x3F, insns)
 
+    def test_entry_min_mapping_matches_stack_bounds(self):
+        # The production verifier mirrors the trusted per-slot bound from
+        # STACK_BOUNDS; drift would silently change what is proven.
+        from build_multibank_experimental import _DISPATCHER_ENTRY_MIN
+        self.assertEqual(
+            _DISPATCHER_ENTRY_MIN,
+            {slot: row["dispatcher_entry_min"] for slot, row in STACK_BOUNDS.items()})
+
+    def test_reject_lda_after_deep_push_wrap_at_contract_bound(self):
+        # #1173 F1 counterexample: with the contractual minimum ($0B for $3F)
+        # twelve pushes make S wrap to $FF for entry S=$0B, so X=$FF and
+        # $2103,X reads $2202 outside the stack page. Raising entry_min from
+        # the observed depth (12) would cap X at $F3 and wrongly accept it.
+        insns = self._approved(0x3F)
+        index = next(i for i, insn in enumerate(insns)
+                     if (insn[3], insn[4]) == ("tsx", ""))
+        insns[index:index] = [self._insn(0xE100 - i, "pha") for i in range(12)]
+        index = next(i for i, insn in enumerate(insns)
+                     if (insn[3], insn[4]) == ("tsx", ""))
+        insns.insert(index + 1, self._insn(0xE118, "lda", "$2103,x"))
+        with self.assertRaisesRegex(ValueError, "can leave the stack page"):
+            self._check(0x3F, insns)
+
     def test_reject_lda_after_dex_wrap(self):
         # #1173 F1: six DEX after TSX make the offset negative; 8-bit X then
         # wraps to a high value, so the clamped bound must not accept $2102,X.
