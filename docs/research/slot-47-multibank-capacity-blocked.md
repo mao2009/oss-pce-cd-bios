@@ -1,6 +1,6 @@
 # Slot $47 MA_ATNI multibank placement: BLOCKED on bank0 capacity
 
-**Status: BLOCKED_CAPACITY. No map entry, no ROM wiring, no normal bank0 change.**
+**Status: DEPENDENCY_WAIT / OWNER_DECISION. No map entry, no ROM wiring, no promotion.**
 Genuine reference ABI remains UNKNOWN; this ROM stays DEV only (`release_eligible: false`).
 
 Owner decision: place $47 in the multibank layout, do not accept the 23 B
@@ -8,12 +8,19 @@ bank0 headroom left by direct single-bank wiring, and do not re-baseline
 pinned images. This note records why that cannot be completed without a
 capacity decision, and what is already prepared.
 
-## Measured bank0 budgets (base 4c169997, pinned cc65)
+## Measured budgets after #1215 (origin/main 0b535ab1, pinned cc65)
 
-| Profile | OVERRIDES extent | Headroom below `$E800` |
+Re-measured on this branch after merging origin/main (#1215 moved $42
+MA_DIV16S to bank4). The prepared $47 body is 62 B and the bank0 dispatcher
+is 62 B (net 57 B after replacing the 5-byte fallback stub).
+
+| Profile / region | Extent or usage | Free / headroom |
 |---|---|---|
-| `multibank-experimental` (`spec/multibank_map.json`, slots `$3F`/`$34`/`$45`) | `$E21A-$E800` | **0 B** |
-| normal DEV / `dev-multibank` (`spec/multibank_map_dev.json`, slots `$3F`/`$45`) | `$E215-$E7F8` | **8 B** |
+| `multibank-experimental` bank0 `OVERRIDES` | `$E21A-$E735` | **203 B** (was 0 B) |
+| normal DEV bank0 `OVERRIDES` | `$E215-$E7F8` | **8 B** |
+| experimental bank4 (slot $42 body) | 288 B used | **7904 B** free |
+| normal DEV bank4 | not linked | n/a |
+| bank0 `OVERRIDES_HI` tail (new APIs only) | `$F005-$FFF5` | **4081 B** (currently unused) |
 
 An earlier measurement at `3588f93c` recorded the normal DEV profile as
 `$E21F-$E7B0` (**80 B**); later merged API overrides consumed that space. The
@@ -26,25 +33,36 @@ api_unimplemented`), so the net bank0 cost is 57 B: the normal DEV profile is
 **short by 49 B** (57 - 8) and the experimental profile by 57 B. Direct
 single-bank wiring of the body has the same 57 B net cost.
 
-## Why it is blocked
+## Why it is still not promoted
 
-- Experimental profile: adding the 62 B dispatcher makes
-  `verify_multibank` reject the build (`OVERRIDES extent ... erodes $E800
-  overlay floor`). The floor is a hard invariant, not a test to relax.
+- Experimental profile: bank0 now has 203 B of headroom, enough for the 62 B
+  $47 dispatcher, so the hard `$E800` floor is no longer the blocker there.
+  Promotion still needs an Owner placement decision and image re-baseline
+  evidence.
 - Normal DEV profile: 8 B headroom cannot hold the 57 B net cost, so the
-  `$E800` floor check (`src/bank0.cfg` / `verify_multibank`) would fail. Even
-  at a larger budget, wiring changes the normal DEV image and therefore the
+  `$E800` floor check (`src/bank0.cfg` / `verify_multibank`) would fail.
+  The OVERRIDES_HI tail is the non-conflicting candidate for a single-bank
+  body, but it is reserved for NEW APIs only and is not additive with the
+  203 B experimental bank0 release.
+- Even where capacity fits, wiring changes the DEV image and therefore the
   pinned DEV/G5/IPL image hashes and linked-layout baselines. Re-baselining
-  those is explicitly forbidden by the task.
+  those is explicitly forbidden by this task.
 
 ## Options (all need an Owner/supervisor decision)
 
-1. Approve a capacity-companion migration: move an existing large bank0
-   override to its own bank in the same change (net bank0 shrinks). This is a
-   second-slot migration with its own proof and is NOT approved here.
-2. Approve adding $47 to `spec/multibank_map_dev.json` and re-baselining the
-   normal DEV image pins (contradicts the current "do not re-baseline" rule).
-3. Leave the prepared artifacts unlinked (this change).
+1. Experimental multibank: add slot $47 to `spec/multibank_map.json` with its
+   own bank (planned bank 4), reusing the prepared body/dispatcher. Bank0
+   now has 203 B headroom, so the dispatcher fits; bank4 has 7904 B free.
+   Normal DEV remains blocked unless option 2 or 3 is also approved.
+2. Single-bank new-API placement in the `OVERRIDES_HI` tail (`$F005-$FFF5`,
+   4081 B, currently unused). Slot $47 is absent from
+   `EXISTING_OVERRIDE_SLOTS`, so it is eligible. This uses no bank4 space and
+   no bank0 `OVERRIDES` headroom, but it is not additive with the 203 B
+   experimental release and needs its own placement/pin decision.
+3. Capacity-companion migration: move an existing large bank0 override to its
+   own bank, shrinking normal DEV bank0 enough for the 57 B net cost. This is
+   a second-slot migration with its own proof and is NOT approved here.
+4. Leave the prepared artifacts unlinked (current state).
 
 ## Unblock condition
 
