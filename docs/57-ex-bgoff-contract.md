@@ -61,8 +61,9 @@ plus STORE, the shadow and the sentinel in its loaded/cold RAM diff.
 ## 4. ROM layout
 
 `make dev-rom` on this branch: `OVERRIDES` stays below the reserved
-`$E800-$EFFF` probe overlay with **60 bytes of headroom** after adding
-`slot_2F.s` (36-byte body). The capacity floor is enforced by
+`$E800-$EFFF` probe overlay with **8 bytes of headroom** in the current DEV
+ledger (slot `$2F` itself is a 36-byte net increase; later CR-family bodies
+`$30`/`$31` are counted too). The capacity floor is enforced by
 `tests/host/test_dev_capacity_floor.py`.
 
 ## 5. Tests

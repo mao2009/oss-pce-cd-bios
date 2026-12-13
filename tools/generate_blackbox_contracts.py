@@ -16,6 +16,18 @@ from __future__ import annotations
 import argparse, json, re, sys
 from pathlib import Path
 
+from blackbox_case_result import (
+    BLOCKED_ABI,
+    BLOCKED_ENVIRONMENT,
+    BLOCKED_IMPLEMENTATION,
+    CASE_RESULT_STATES,
+    LEDGER_ACCEPTED_STATES,
+    MANIFEST_REQUIRED_STATES,
+    PROMOTION_FLAGS,
+    CaseResultError,
+    validate_ledger_state,
+)
+
 ROOT = Path(__file__).resolve().parents[1]
 SLOTS = ROOT / "spec/api_slots.json"
 DEV = ROOT / "spec/dev_implementations.json"
@@ -38,13 +50,9 @@ ALLOWED_ENV = {"UNKNOWN", "HOST_ONLY", "GEARGRAFX_REAL_CORE", "GEARGRAFX_SYNTHET
 ALLOWED_COST = {"UNKNOWN", "LOW", "MEDIUM", "HIGH", "REAL_CORE"}
 ALLOWED_CONTRACT = {"NONE", "DEV_OBSERVED", "SYNTHETIC_CONTRACT", "STUB_STOP_CONTRACT", "BLOCKED"}
 ALLOWED_STATUS = {"UNKNOWN", "KNOWN", "PARTIAL", "NOT_APPLICABLE"}
-# Execution-result verdicts (PASS/FAIL/INCONCLUSIVE) require verified observation
-# manifest binding (not yet implemented). Fail-closed: reject until schema v2.
-ALLOWED_CASE_VERDICTS = {
-    "NOT_RUN", "NOT_APPLICABLE",
-    "BLOCKED_ABI", "BLOCKED_IMPLEMENTATION", "BLOCKED_ENVIRONMENT",
-}
-REJECTED_EXECUTION_VERDICTS = {"PASS", "FAIL", "INCONCLUSIVE"}
+# Ledger-accepted case result states (#1059) come from tools/blackbox_case_result.py:
+# PASS/FAIL are modeled for runner evidence but require verified observation
+# manifest binding, so the ledger rejects them until that binding exists.
 ALLOWED_EVIDENCE_KINDS = {
     "REPO_STATIC", "DEV_HOST", "DEV_REAL_CORE", "SYNTHETIC_OBSERVED",
     "PURE_BIOS_OBSERVED", "TRACK_A_NATURAL", "TRACK_B_GATED_INVESTIGATION",
@@ -59,9 +67,13 @@ REQUIRED_CASE_KEYS = {
 REQUIRED_SANITIZATION_KEYS = {
     "no_rom_bytes", "no_private_paths", "no_disassembly", "no_nonpublic_media",
 }
-REQUIRED_PROMOTION_KEYS = {
-    "genuine_abi_verified", "reference_jsr_execution", "reference_jsr_release_eligible",
-    "release_eligible", "compatibility_claim",
+# Single source: the case-result model's PROMOTION_FLAGS (never re-declared).
+REQUIRED_PROMOTION_KEYS = set(PROMOTION_FLAGS)
+# A blocked verdict is only meaningful with its matching blocked-reason code.
+BLOCKED_VERDICT_NOTES = {
+    BLOCKED_ABI: "blocked-abi",
+    BLOCKED_IMPLEMENTATION: "blocked-implementation",
+    BLOCKED_ENVIRONMENT: "blocked-environment",
 }
 # v1: note is restricted to fixed reason codes to prevent arbitrary non-public data leakage.
 ALLOWED_CASE_NOTES = {
@@ -241,10 +253,10 @@ def validate_case(sid, ci, case, repo_root=ROOT):
     verdict = case.get("verdict")
     if not isinstance(verdict, str):
         fail(f"slot {sid}: case[{ci}] verdict must be string (fail-closed)")
-    if verdict in REJECTED_EXECUTION_VERDICTS:
-        fail(f"slot {sid}: case[{ci}] verdict rejected: execution-result verdicts require verified observation manifest binding (not yet implemented)")
-    if verdict not in ALLOWED_CASE_VERDICTS:
-        fail(f"slot {sid}: case[{ci}] invalid verdict (fail-closed)")
+    try:
+        validate_ledger_state(verdict)
+    except CaseResultError as error:
+        fail(f"slot {sid}: case[{ci}] {error}")
     ek = case.get("evidence_kind")
     if not isinstance(ek, str):
         fail(f"slot {sid}: case[{ci}] evidence_kind must be string (fail-closed)")
@@ -281,6 +293,10 @@ def validate_case(sid, ci, case, repo_root=ROOT):
         fail(f"slot {sid}: case[{ci}].note must be string (fail-closed)")
     if note not in ALLOWED_CASE_NOTES:
         fail(f"slot {sid}: case[{ci}].note not in allowed reason codes (fail-closed)")
+    required_note = BLOCKED_VERDICT_NOTES.get(verdict)
+    if required_note is not None and note != required_note:
+        fail(f"slot {sid}: case[{ci}] verdict {verdict} requires note "
+             f"{required_note!r} (fail-closed)")
     san = case.get("sanitization")
     if not isinstance(san, dict):
         fail(f"slot {sid}: case[{ci}].sanitization must be object")
@@ -499,10 +515,19 @@ def main():
         "state_model": {
             "bb_verification_states": sorted(BB_STATES),
             "issue_1055_state_map": ISSUE_STATE_MAP,
+            "case_result_model": {
+                "states": list(CASE_RESULT_STATES),
+                "ledger_accepted_states": list(LEDGER_ACCEPTED_STATES),
+                "manifest_required_states": list(MANIFEST_REQUIRED_STATES),
+                "pass_requires": "explicit PASS; unknown/missing is never PASS",
+                "promotion_effects": "none; case results never change genuine_abi_verified/reference_jsr_*/release_eligible",
+                "scope": "per-case execution result, not bb_verification_state",
+            },
             "notes": [
                 "BB_* states track blackbox contract/verification only.",
                 "BB_PASS-like outcomes must not promote genuine_abi_verified/reference_jsr/release_eligible.",
                 "STUB_EXPECTED maps to BB_STUB_STOP_VERIFIED only when stub stop contract is verified.",
+                "Case result states are separate from BB_* states and from ABI/JSR/release gates.",
             ],
         },
         "summary": {

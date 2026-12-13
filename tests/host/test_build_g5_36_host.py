@@ -132,7 +132,7 @@ class BuildSatclr36HostTests(unittest.TestCase):
 # slot_44 trial_hi ROL diet re-pin (agent/mb-diet-B-20261202, Issues #926/#1020): -3B
 # (slot_44.o 0x80->0x7D, OVERRIDES 0x5C2->0x5BF end $E7E7, headroom 0x18 below $E800);
 # same stub image as the other builders; cross-checked vs test-reported actuals.
-            pinned = "4c7ca59131257fcf74ba104be1c5d8ff66eb7a7af828e26e997aa76c0e238b44"
+            pinned = "4dd2cefbd2a98c86e7516fa24fc20c0f77c47e7b28cb8df7d767c13ab39397a9"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline")
 
@@ -419,7 +419,7 @@ class BuildSatclr36HostTests(unittest.TestCase):
                          # $E7EA (FALLBACK 60->59, +24B slot_38 body, net +19B);
                          # stub image as the other builders; cross-checked
                          # vs test-reported actuals.
-                         "4c7ca59131257fcf74ba104be1c5d8ff66eb7a7af828e26e997aa76c0e238b44",
+                         "4dd2cefbd2a98c86e7516fa24fc20c0f77c47e7b28cb8df7d767c13ab39397a9",
                          "all-stub default differs from pinned baseline")
 
     def test_redirect_operand_change_one_byte_match(self):

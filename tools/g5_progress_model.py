@@ -1281,7 +1281,7 @@ PUBLIC_EVIDENCE_ALLOW_KEYS = frozenset({
 
 # Exact safe keys that contain an otherwise-private substring.
 _SAFE_EXACT_KEYS = frozenset({
-    "title", "title_basis_stated", "media",
+    "title", "title_basis_stated", "media", "comparison_abc",
     "confirmed", "basis", "source", "target", "cold_warm",
     "confirmation_method", "fake_rts_relation",
     "rom_name", "rom_sha256", "payload_sha256",

@@ -129,6 +129,8 @@ def validate_page(page, url, language):
         REPO + "/blob/main/docs/status.md",
         REPO + "/blob/main/docs/roadmap.md",
         REPO + "/blob/main/CONTRIBUTING.md",
+        REPO + "/blob/main/docs/experimental-bios-boot.md",
+        REPO + "/blob/main/docs/frame-tracer-measurements.md",
     ]
     if doc.link_cards != expected_cards:
         raise ValueError(f"{page}: missing, duplicated or reordered project link cards")

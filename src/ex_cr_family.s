@@ -1,22 +1,23 @@
-; EXPERIMENTAL DEV-ONLY CR-family D2 bodies for slots $33/$2C/$2B (G5 P0).
-; Single source for the whole family (Issue #843): the three BOOT heads are
+; EXPERIMENTAL DEV-ONLY CR-family D2 bodies for slots $33/$2C/$2B/$2A (G5 P0).
+; Single source for the whole family (Issue #843): the BOOT heads are
 ; assembled together with their shared reject/tail in THIS unit so the
 ; head->tail transfers stay local branches (ca65 cannot branch to an
 ; imported symbol; a split link would need JMPs and would not fit the
 ; $F000-$FFF5 BOOT+CODE budget for the full ExpG combination). Builders link
-; this unit with NEED_CR33 and/or NEED_CR2C and/or NEED_CR2B (at least one
-; required); unselected heads are not assembled, leave no bytes, and export
-; no entry symbol (stub defaults keep the linked fallback stubs).
+; this unit with NEED_CR33 and/or NEED_CR2C and/or NEED_CR2B and/or NEED_CR2A
+; (at least one required); unselected heads are not assembled, leave no
+; bytes, and export no entry symbol (stub defaults keep the linked fallback
+; stubs).
 ;
 ; NOT a compatible System Card BIOS. NOT any genuine ABI (genuine $33/$2C/
-; $2B slot/entry/return semantics stay UNKNOWN/BLOCKED). NOT release
+; $2B/$2A slot/entry/return semantics stay UNKNOWN/BLOCKED). NOT release
 ; eligible. NOT DEV_CALLABLE as a formal BIOS service. Experimental helpers
 ; only, linked exclusively into G5 experimental images that wire at least
-; the $33 entry (the $33 glue always links this unit; $2C/$2B units reuse
-; the same single source, never a copy).
+; the $33 entry (the $33 glue always links this unit; $2C/$2B/$2A units
+; reuse the same single source, never a copy).
 ;
-; Family contract (identical for all three heads; per-head mask noted at
-; each head):
+; Family contract (identical for every head; per-head mask noted at each
+; head):
 ;   shadow: $2502 = CR-low image (this family's single writer for CR low),
 ;           $2503 = $A5 iff initialized, $2504 reserved (CR-high image for
 ;           the future $2F-$33 family, which shares this discipline).
@@ -73,12 +74,21 @@
 ;        (release_eligible: false). Provenance: ORIGINAL project-own code,
 ;        MIT (repository LICENSE), no reference BIOS bytes, no third-party
 ;        copy. Full per-API evidence lives in docs/61-dspoff-contract.md,
-;        docs/54-ex-irqon-contract.md, docs/53-ex-rcroff-contract.md and
-;        docs/g5-display-functional-selection.md (family selection +
-;        pinned-core grounding).
+;        docs/54-ex-irqon-contract.md, docs/53-ex-rcroff-contract.md,
+;        docs/52-ex-rcron-contract.md and docs/g5-display-functional-selection.md
+;        (family selection + pinned-core grounding).
 ;
 ; Per-head notes (mask + provenance; the family contract above applies —
 ; each head's `ok` behavior is the family `ok` paragraph's per-head mask line):
+;   $2A EX_RCRON D2 (Issue #52): ORA #$04 (set RCR/scanline IE, bit 2,
+;        keeping every other CR bit including VBLANK IE bit 3). See family
+;        `ok` above. Grounded in Zeograd (S1) IN (N/A) / OUT (N/A) + "sets
+;        bit 2 in VDC reg #5 and updates $20F3 and $20F7" (mirrors
+;        explicitly NOT implemented here) and pinned Geargrafx (S5a) CR =
+;        R05 bit 2 = SCANLINE/RCR IE $04. Same entry discipline as $2C.
+;        RCR register R06 is never written (setting CR bit 2 is not an R06
+;        write). $2B (bit 2 clear) and $2C/$2D (bit 3 pair) are separate
+;        APIs; this head only sets bit 2 and preserves every other bit.
 ;   $33 EX_DSPOFF (Issue #61): AND #$3F (clear BB+SB, bits 6+7). See family `ok` above. Project-own
 ;        DEV display-control routine; reuses the DEV VDC CR display-family
 ;        discipline of src/overrides/slot_2E.s (EX_BGON, Issue #56) except for
@@ -125,7 +135,9 @@
 .ifndef NEED_CR33
 .ifndef NEED_CR2C
 .ifndef NEED_CR2B
-    .error "CR family unit needs at least one of NEED_CR33/NEED_CR2C/NEED_CR2B"
+.ifndef NEED_CR2A
+    .error "CR family unit needs at least one of NEED_CR33/NEED_CR2C/NEED_CR2B/NEED_CR2A"
+.endif
 .endif
 .endif
 .endif
@@ -168,6 +180,30 @@ ex_irqon_entry:
     sta a:$0000               ; ST0: select VDC register 5 (CR); a: forces absolute form
     lda $2502                 ; CR-low image
     ora #$08                  ; set VBLANK IE (bit 3); every other CR bit kept
+    bra cr_tail_publish       ; shared publish-and-restore tail
+.endif
+
+.ifdef NEED_CR2A
+.export ex_rcron_entry
+; $2A EX_RCRON D2 (Issue #52): set RCR/scanline IE (bit 2); $2B/$2C/$2D are
+; separate APIs. Grounded: Zeograd S1 "sets bit 2 in VDC reg #5" + pinned
+; Geargrafx CR=R05 bit2 = SCANLINE/RCR IE $04. R06 is never written.
+; Genuine EX_RCRON ABI remains UNKNOWN.
+ex_rcron_entry:
+    php
+    pha                       ; caller A (scratch below; restored on exit)
+    lda $2503                 ; shadow valid? (MPR1=$F8 work RAM; absolute form)
+    cmp #$A5
+    bne cr_reject             ; unseeded: shared reject (no write anywhere)
+    sei                       ; no IRQ while MPR0 points at the I/O page
+    tma #$01                  ; A = caller MPR0
+    pha                       ; save MPR0 (3 pushes max: flags, A, MPR0)
+    lda #$FF
+    tam #$01                  ; MPR0 = $FF: VDC ports at $0000/$0002 (stack unaffected)
+    lda #$05
+    sta a:$0000               ; ST0: select VDC register 5 (CR); a: forces absolute form
+    lda $2502                 ; CR-low image
+    ora #$04                  ; set RCR/scanline IE (bit 2); every other CR bit kept
     bra cr_tail_publish       ; shared publish-and-restore tail
 .endif
 

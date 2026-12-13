@@ -110,7 +110,7 @@ class RealSelectionTests(unittest.TestCase):
         self.assertIn(33, ids)
         self.assertIn(35, ids)
         self.assertIn(79, ids)
-        self.assertEqual(len(ids), 24)
+        self.assertEqual(len(ids), 26)
         self.assertTrue(verify_both_present(ids))
         self.assertTrue(verify_no_regression_4f(ids))
 

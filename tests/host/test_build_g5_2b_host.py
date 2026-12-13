@@ -213,7 +213,7 @@ class BuildRcroff2bHostTests(unittest.TestCase):
 # later overrides shift -3 more; OVERRIDES end $E7FE, $E800 floor intact
 # (headroom 0x01); all seven stub-default builders converge. Cross-checked
 # vs test-reported actual.
-            pinned = "4c7ca59131257fcf74ba104be1c5d8ff66eb7a7af828e26e997aa76c0e238b44"
+            pinned = "4dd2cefbd2a98c86e7516fa24fc20c0f77c47e7b28cb8df7d767c13ab39397a9"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from pinned baseline")
 
@@ -539,7 +539,7 @@ class BuildRcroff2bHostTests(unittest.TestCase):
         self.assertEqual(entry["role"], "api")
         self.assertEqual(entry["mmio"]["shared_tail"], "cr_tail_publish")
         self.assertEqual(sorted(entry["mmio"]["variants"]),
-                         ["NEED_CR2B", "NEED_CR2C", "NEED_CR33"])
+                         ["NEED_CR2A", "NEED_CR2B", "NEED_CR2C", "NEED_CR33"])
 
 
 if __name__ == "__main__":

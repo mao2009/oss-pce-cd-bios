@@ -11,7 +11,7 @@ Merged [#681](https://github.com/mao2009/oss-pce-cd-bios/pull/681) and [#683](ht
 
 Historical main `5a8dc5a` (2026-11-06) had DEV implementation count 14/81, 67 stubs, owner-approved DEV_CALLABLE 0, reference ABI VERIFIED 0/81 and reference JSR permitted 0/81. Historical main `f90c16b` had 9 DEV implementations and 72 stubs. Current counts live in [status.md](status.md) (Snapshot: main `d00af136` (2026-12-10). When this page and a ledger disagree the ledgers win: DEV counts/state/approval follow `spec/dev_implementations.json`, reference ABI follows the applicable contract/evidence ledgers, reference JSR follows `spec/reference_jsr_gate.json` and its gate rules. status.md is a dated summary/pointer and README/Pages/testing.md are derived displays. None of the above is a commercial game-compatibility result.
 
-this revision: DEV implementation count 24/81, 57 stubs.
+this revision: DEV implementation count 26/81, 55 stubs.
 
 ## Host tests
 
@@ -112,11 +112,23 @@ observations, frames/reset and explicit untested fields. Only normalized RAM and
 version observations are compared; arbitrary power-on RAM is not deterministic.
 `make clean` removes evidence, so run `make integration` again if needed.
 
+## Experimental boot image and Frame Tracer
+
+Two further real-core diagnostics are opt-in and synthetic-media only; neither is a
+BIOS compatibility result:
+
+- `make experimental-bios-boot-integration` exercises the experimental
+  System-Card-sized boot image (selection record -> READ(6) -> RAM handoff). It is
+  DEV-only and not compatible; see [Experimental boot image](experimental-bios-boot.md).
+- The Frame Tracer (`tests/integration/geargrafx_frame_tracer.py`) records
+  per-frame measurements with explicit `MEASURED`/`REPORTED_BY_CORE`/
+  `NOT_MEASURED`/`LOWER_BOUND` states; see [Frame Tracer measurements](frame-tracer-measurements.md).
+
 ## DEV ROM verification layers
 
 Since merged [PR #174](https://github.com/mao2009/oss-pce-cd-bios/pull/174) (historical #174: 80 fail-closed nonreturning stubs as merged), the
 256 KiB development ROM has had **81 candidate slots**. The seven original DEV-only OSS overrides
-`EX_GETVER`, `EX_BINBCD`, `EX_BCDBIN`, `MA_MUL8U`, `MA_MUL8S`, `MA_MUL16U` and `MA_DIV16S` at slots `$1E`, `$3C`, `$3D`, `$3F`, `$40`, `$41`, `$42` (DEV-only, UNVERIFIED) were the first installed entries; historical main `5a8dc5a` (2026-11-06) had 14 DEV implementations and 67 stubs. For the current installed/stub split see [status.md](status.md) (as of 2026-11-30: 18 DEV implementations, 63 stubs); the authoritative source is `spec/dev_implementations.json` and status.md is a dated summary/pointer. This is development-only functionality, not a verified reference BIOS
+`EX_GETVER`, `EX_BINBCD`, `EX_BCDBIN`, `MA_MUL8U`, `MA_MUL8S`, `MA_MUL16U` and `MA_DIV16S` at slots `$1E`, `$3C`, `$3D`, `$3F`, `$40`, `$41`, `$42` (DEV-only, UNVERIFIED) were the first installed entries; historical main `5a8dc5a` (2026-11-06) had 14 DEV implementations and 67 stubs. For the current installed/stub split see [status.md](status.md); the authoritative source is `spec/dev_implementations.json` and status.md is a dated summary/pointer. This is development-only functionality, not a verified reference BIOS
 ABI or release-eligible firmware. The on-disk
 `build/debug/bios-dev/dev-only-not-compatible-syscard3.pce` image is checked in
 three distinct layers; only the last is a byte-identity acceptance gate:

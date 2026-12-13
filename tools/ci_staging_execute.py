@@ -38,6 +38,16 @@ def _valid_argv(argv):
     return is_canonical_argv(argv)
 
 
+def _as_text(value):
+    """Partial subprocess text as str; TimeoutExpired carries bytes
+    even in text mode, and a non-text payload must never raise here."""
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", "replace")
+    return str(value)
+
+
 def _resolve_argv(command, *, allow_l4=False):
     """argv for one effective-plan entry, or None when unexecutable.
 
@@ -225,6 +235,23 @@ def _execute_serial(plan_path, results_path, require_cc65, plan, level, selected
             if proc.returncode != 0:
                 code = proc.returncode
                 break
+        except subprocess.TimeoutExpired as error:
+            # TimeoutExpired is a SubprocessError and carries the partial
+            # output captured before the kill; retain it (same contract as
+            # the parallel path) instead of a generic start-failure note.
+            finished_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            note = "timed out after 3600s"
+            partial = (_as_text(error.stdout)
+                       + _as_text(error.stderr))[-500:]
+            if partial:
+                note += f"; output: {partial}"
+            results_list[index] = {"argv": argv, "exit_code": None,
+                                 "note": note,
+                                 "started_at": started_at,
+                                 "finished_at": finished_at,
+                                 "duration_s": round(time.monotonic()-start,3)}
+            code = 1
+            break
         except (OSError, subprocess.SubprocessError) as error:
             finished_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
             results_list[index] = {"argv": argv, "exit_code": None,
@@ -466,7 +493,7 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1,
             proc = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE, text=True,
                                     start_new_session=True)
-        except OSError as error:
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
             finished_at = _iso()
             _publish_stop()
             return index, {"argv": argv, "exit_code": None,
@@ -507,7 +534,18 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1,
                 try:
                     stdout, stderr = proc.communicate(timeout=1)
                     break
-                except subprocess.TimeoutExpired:
+                except subprocess.TimeoutExpired as exc:
+                    # communicate() is retryable after a timeout and
+                    # its buffer is cumulative, so keep the latest
+                    # partial text as a fallback by assignment (never
+                    # concatenation: a successful retry returns the
+                    # full output and would duplicate the prefix).
+                    partial_out = _as_text(exc.stdout)
+                    partial_err = _as_text(exc.stderr)
+                    if partial_out:
+                        stdout = partial_out
+                    if partial_err:
+                        stderr = partial_err
                     continue
         except Exception as error:  # noqa: BLE001
             # Preserve the original failure; cleanup below appends
@@ -528,7 +566,15 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1,
             # kill success and reap success are tracked separately, a
             # second failing communicate() still falls back to wait(),
             # and an unreaped child is recorded explicitly.
-            _, _, kill_failed, reap_failed = _drain_after_kill(proc)
+            drained_out, drained_err, kill_failed, reap_failed = \
+                _drain_after_kill(proc)
+            # The drain is a final read of the same cumulative buffer:
+            # prefer it, and fall back to the last TimeoutExpired
+            # partial when the drain itself failed.
+            if drained_out:
+                stdout = drained_out
+            if drained_err:
+                stderr = drained_err
             kill_mark = "; kill_failed" if kill_failed else ""
             reap_mark = "; reap_failed" if reap_failed else ""
             if cancelled:
@@ -543,6 +589,11 @@ def execute(plan_path, results_path, require_cc65=True, jobs=1,
                 note = (note + kill_mark + reap_mark
                         if note else (kill_mark.lstrip("; ")
                                      + reap_mark))
+            # Keep partial output visible in the failure record: it is
+            # otherwise discarded exactly when the process was killed.
+            output_tail = (stdout + stderr)[-500:]
+            if output_tail:
+                note += f"; output: {output_tail}"
         if note == "":
             note = (stdout + stderr)[-500:]
         if proc is not None:

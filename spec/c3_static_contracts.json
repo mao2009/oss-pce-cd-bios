@@ -60,6 +60,8 @@
       "src/overrides/slot_2D.s",
       "src/overrides/slot_2E.s",
       "src/overrides/slot_2F.s",
+      "src/overrides/slot_30.s",
+      "src/overrides/slot_31.s",
       "src/overrides/slot_32.s",
       "src/overrides/slot_38.s",
       "src/overrides/slot_39.s",
@@ -259,6 +261,11 @@
         },
         {
           "mask": "0x01",
+          "value": "0xFF",
+          "purpose": "MPR0 = hardware page for the VDC window (IRQ masked by SEI), NEED_CR2A head"
+        },
+        {
+          "mask": "0x01",
           "value": "restore",
           "reason": "caller MPR0 saved by TMA #$01 in each head and restored in the shared tail before return"
         }
@@ -275,7 +282,8 @@
         "variants": [
           "NEED_CR33",
           "NEED_CR2C",
-          "NEED_CR2B"
+          "NEED_CR2B",
+          "NEED_CR2A"
         ]
       }
     },
@@ -605,6 +613,64 @@
       ]
     },
     "src/overrides/slot_2F.s": {
+      "role": "api",
+      "tam": [
+        {
+          "mask": "0x01",
+          "value": "0xFF",
+          "purpose": "MPR0 = hardware page for the VDC window (IRQ masked by SEI)"
+        },
+        {
+          "mask": "0x01",
+          "value": "restore",
+          "reason": "caller MPR0 saved by TMA #$01 and restored before return"
+        }
+      ],
+      "transfers": [],
+      "mmio": {
+        "device": "VDC address / data ports",
+        "addresses": [
+          "0x0002"
+        ],
+        "mapping": "window"
+      },
+      "st": [
+        {
+          "op": "st0",
+          "purpose": "select VDC CR (R05)"
+        }
+      ]
+    },
+    "src/overrides/slot_30.s": {
+      "role": "api",
+      "tam": [
+        {
+          "mask": "0x01",
+          "value": "0xFF",
+          "purpose": "MPR0 = hardware page for the VDC window (IRQ masked by SEI)"
+        },
+        {
+          "mask": "0x01",
+          "value": "restore",
+          "reason": "caller MPR0 saved by TMA #$01 and restored before return"
+        }
+      ],
+      "transfers": [],
+      "mmio": {
+        "device": "VDC address / data ports",
+        "addresses": [
+          "0x0002"
+        ],
+        "mapping": "window"
+      },
+      "st": [
+        {
+          "op": "st0",
+          "purpose": "select VDC CR (R05)"
+        }
+      ]
+    },
+    "src/overrides/slot_31.s": {
       "role": "api",
       "tam": [
         {

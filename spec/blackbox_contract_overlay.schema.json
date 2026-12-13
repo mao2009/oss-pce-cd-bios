@@ -138,14 +138,31 @@
       ],
       "type": "object"
     },
-    "caseVerdict": {
+    "caseResultState": {
+      "description": "Issue #1059 per-case execution result state for blackbox evidence. This is not a bb_verification_state and never promotes genuine ABI verification, Reference-JSR eligibility, or release eligibility. Only an explicit PASS counts as a pass; unknown/missing is never PASS.",
       "enum": [
+        "PASS",
+        "FAIL",
         "NOT_RUN",
         "NOT_APPLICABLE",
         "BLOCKED_ABI",
         "BLOCKED_IMPLEMENTATION",
         "BLOCKED_ENVIRONMENT"
       ]
+    },
+    "caseVerdict": {
+      "description": "Ledger-accepted subset of caseResultState. PASS/FAIL require verified observation manifest binding (not yet implemented), so the ledger rejects them; the runner may record them as case-level evidence only.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/caseResultState"
+        }
+      ],
+      "not": {
+        "enum": [
+          "PASS",
+          "FAIL"
+        ]
+      }
     },
     "evidenceKind": {
       "enum": [

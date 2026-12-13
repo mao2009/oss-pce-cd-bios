@@ -208,7 +208,7 @@ class BuildIrqon2cHostTests(unittest.TestCase):
 # (slot_44.o 0x80->0x7D, OVERRIDES 0x5C2->0x5BF end $E7E7, headroom 0x18 below $E800);
 # all seven stub-default builders still converge to the same image; cross-checked
 # vs test-reported actuals.
-            pinned = "4c7ca59131257fcf74ba104be1c5d8ff66eb7a7af828e26e997aa76c0e238b44"
+            pinned = "4dd2cefbd2a98c86e7516fa24fc20c0f77c47e7b28cb8df7d767c13ab39397a9"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from pinned baseline")
 
@@ -473,7 +473,7 @@ class BuildIrqon2cHostTests(unittest.TestCase):
         self.assertEqual(entry["role"], "api")
         self.assertEqual(entry["mmio"]["shared_tail"], "cr_tail_publish")
         self.assertEqual(sorted(entry["mmio"]["variants"]),
-                         ["NEED_CR2B", "NEED_CR2C", "NEED_CR33"])
+                         ["NEED_CR2A", "NEED_CR2B", "NEED_CR2C", "NEED_CR33"])
 
 
 if __name__ == "__main__":

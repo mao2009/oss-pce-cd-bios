@@ -123,12 +123,42 @@ class R1MprSafety(unittest.TestCase):
             0x34, 2, 'enters MPR0 window')
 
     def test_reject_branch_into_window_at_save_addr(self):
-        # #1082: branch from outside lands on the pre-switch TMA save, which
-        # would re-run the save (or skip the switch) and corrupt MPR0.
+        # #1082/#1174: branch from outside lands exactly on the pre-switch TMA
+        # save, which would re-run the save (or skip the switch) and corrupt
+        # MPR0. The label must sit on the TMA itself; a label after it would
+        # test the following instruction instead of the save_addr boundary.
         self._run_case(
-            '    sei\n    bra at_save\n    tma #$01\nat_save:\n    pha\n    lda #$ff\n'
+            '    sei\n    bra at_save\nat_save:\n    tma #$01\n    pha\n    lda #$ff\n'
             '    tam #$01\n    pla\n    tay\n    tya\n    tam #$01\n    rts\n',
             0x34, 2, 'enters MPR0 window')
+
+    def test_window_rule_exact_boundaries_unit(self):
+        # #1174: direct unit test of the generic MPR0-window entry rule, which
+        # the strict $34 exact-shape contract cannot express positively.
+        # Body at $C000: SEI; BRA target; TMA save; PHA; LDA #$FF; TAM switch;
+        # PLA; TAY; TYA; TAM restore; RTS
+        from build_multibank_experimental import _verify_body_mpr_window
+        base = 0xC000
+        code = bytes([0x78, 0x80, 0x0C, 0x43, 0x01, 0x48, 0xA9, 0xFF,
+                      0x53, 0x01, 0x68, 0xA8, 0x98, 0x53, 0x01, 0x60])
+        # save=$C003, switch=$C008, restore=$C00D
+        mpr = [(0xC003, 'tma', 1), (0xC008, 'tam', 1), (0xC00D, 'tam', 1)]
+        # The verifier expects one span per instruction (as produced by the
+        # linker dbg file), not one span for the whole body.
+        spans, address = [], base
+        for size in (1, 2, 2, 1, 2, 2, 1, 1, 1, 2, 1):
+            spans.append((address, size)); address += size
+        self.assertEqual(address, base + len(code))
+        # positive: branch to restore+1 is outside the window
+        _verify_body_mpr_window(bytearray(code), spans, 0x3F, base, mpr)
+        # negative: exactly save_addr
+        bad = bytearray(code); bad[2] = 0x00  # $C001+2+0 = $C003
+        with self.assertRaisesRegex(ValueError, 'enters MPR0 window'):
+            _verify_body_mpr_window(bad, spans, 0x3F, base, mpr)
+        # negative: exactly restore_addr
+        bad = bytearray(code); bad[2] = 0x0A  # $C001+2+$0A = $C00D
+        with self.assertRaisesRegex(ValueError, 'enters MPR0 window'):
+            _verify_body_mpr_window(bad, spans, 0x3F, base, mpr)
 
     # R3-01 required negative cases (linked verifier)
     def test_r3_01_branch_after_switch_skips_pla_tay(self):

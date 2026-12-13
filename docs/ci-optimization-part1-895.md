@@ -107,6 +107,14 @@ process-group kill and deterministic plan-order results), and the
 advisory-only labeling are unchanged. The workflow still invokes the
 executor without `--jobs`, so current CI runs the serial path.
 
+Parallel mode with real command sets remains **experimental**: no full-L3
+parallel correctness or wall-time claim is made here. The bounded host
+regression `tests/host/test_ci_staging_wave8_minors_1039.py` does run the
+executor for real at `--jobs 4` over the fastest safe wave (`check`,
+`verify-build-diff`) with a stand-in `make` that only rendezvouses, then
+asserts both process groups are gone; it pins pool concurrency and child
+reaping without building a ROM or running a test suite.
+
 Measured L3 waves (greedy, from `dag.waves(FULL_L3_SEQUENCE)`):
 `build | test | test-real-core | check,verify-build-diff |
 rom-provenance | dev-integration | dev-release-gate-blocked`.
@@ -130,7 +138,11 @@ single-run L3 measurement. Command-level parallelism therefore yields
 `--jobs 1` 3.664 s vs `--jobs 4` 3.476 s (within noise; median-of-5
 recommended before citing). The 60% staging goal is not achieved;
 reaching it would need `test-real-core` decomposition (follow-up
-#1038). No 5-minute/10-minute bound is claimed. F3/F7/F8 review minors are tracked in #1039.
+#1038). No 5-minute/10-minute bound is claimed. F3/F7/F8 review minors
+(#1039) are addressed in the executor: timeout partial output is retained,
+Popen failures cover `OSError`/`ValueError`/`SubprocessError`, and the
+bounded real parallel check above is the F7 decision (parallel mode stays
+experimental for real command sets).
 Independent reviews: BLOCKED on 1 MERGE_BLOCKER (fixed),
 then MERGE_READY with 0 MERGE_BLOCKERs.
 

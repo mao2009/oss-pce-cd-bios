@@ -9,7 +9,9 @@ if __package__:
                             _bounded_run, executable, DEPENDENCIES)
     from .multibank_link import (plan_banks, bank_image_offset,
                                  link_multibank_image, verify_physical_positions,
-                                 summarize_bank, format_usage_report)
+                                 summarize_bank, format_usage_report,
+                                 manifest_bank_sha_fields, recorded_bank_sha_fields,
+                                 verify_bank_sha_bindings)
 else:
     from build_rom import (IMAGE_BYTES, BANK_BYTES, ROOT, FIRST_ENTRY, LAST_SLOT,
                            load_slots, render_table, parse_dbg, verify_bank, verify_image,
@@ -17,7 +19,9 @@ else:
                            _bounded_run, executable, DEPENDENCIES)
     from multibank_link import (plan_banks, bank_image_offset,
                                 link_multibank_image, verify_physical_positions,
-                                summarize_bank, format_usage_report)
+                                summarize_bank, format_usage_report,
+                                manifest_bank_sha_fields, recorded_bank_sha_fields,
+                                verify_bank_sha_bindings)
 
 PROFILE_ID = "multibank-experimental"
 ROM_NAME = "dev-multibank-experimental-not-compatible.pce"
@@ -34,6 +38,14 @@ BANK1_WINDOW_END = 0xE000
 OVERLAY_FLOOR = 0xE800
 SLOT_POC = 0x3F
 NUM_BANKS = 32
+# Normal-DEV overrides deliberately not linked into THIS experimental profile.
+# The profile is a multibank/dispatcher test image with a fixed feature set, not
+# a full API image. $30/$31 (EX_SPRON/EX_SPROFF, Issues #58/#59) are not used by
+# any experimental chain; linking them would overflow bank0. Migrating an
+# existing body to a bank instead would raise an existing caller-SP lower bound,
+# which Owner ruling 1.A forbids (docs/research/r52-api-81-table.md §7.4/§8.4).
+# The normal DEV ROM still implements them (spec/dev_implementations.json).
+EXPERIMENTAL_OVERRIDE_EXCLUSIONS = frozenset({0x30, 0x31})
 
 # Minimal universal provenance unit for the multibank profile (Issue #1025, F-3).
 # source_provenance() in build_rom.py only knows the single-bank inputs
@@ -49,6 +61,20 @@ REQUIRED_MULTIBANK_INPUTS = (
 )
 _KNOWN_MAP_KEYS = ('spec/multibank_map.json', 'spec/multibank_map_dev.json')
 _HEX64 = frozenset('0123456789abcdef')
+# Bank0 shared-routine names are ca65 global identifiers (the linked labels a
+# bank body may import). Anything else (addresses, cheap locals, dotted names)
+# is not a shared-routine symbol reference.
+_SHARED_ROUTINE_NAME_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
+# ld65 map sections read by the post-link import check (exact header text).
+_LD65_MAP_EXPORTS_HEADER = 'Exports list by name'
+_LD65_MAP_IMPORTS_HEADER = 'Imports list'
+# `.import`/`.importzp`, optionally preceded by a label (`lbl: .import x`).
+_IMPORT_DIRECTIVE_RE = re.compile(r'^(?:[A-Za-z_][A-Za-z0-9_]*:\s*)?\.import(?:zp)?\b',
+                                 re.IGNORECASE)
+# ld65 PrintExportMap prints `%-25s %06lX %c%c%c%c`: optional R (referenced),
+# L/E (label/expression), one address-size code (Z/A/F/L), optional I (condes).
+_LD65_EXPORT_FLAGS_RE = re.compile(r'^R?[LE][ZAFL]I?$')
+_LD65_LABEL_RE = re.compile(r'^al ([0-9A-Fa-f]{6}) \.([A-Za-z_][A-Za-z_0-9]*)$', re.M)
 _OVERRIDE_KEY_RE = re.compile(r'^src/overrides/slot_[0-9A-Fa-f]{2}\.s$')
 _BANK_CFG_KEY_RE = re.compile(r'^src/bank(\d+)\.cfg$')
 _BANK_BODY_KEY_RE = re.compile(r'^src/bank(\d+)/slot_[0-9A-Fa-f]{2}_bank\d+\.s$')
@@ -515,16 +541,17 @@ def verify_multibank_manifest(manifest: dict, deadline=None, *, expected_profile
     for key in map_required_multibank_input_keys(map_dict, map_key=map_rel, profile=bound_profile):
         if key not in recorded:
             raise ValueError(f'multibank provenance missing required input {key}')
-    # Every map-declared bank must have a per-bank sha256.
-    map_banks = map_dict.get('banks', {})
-    for bkey in sorted(map_banks.keys(), key=lambda x: int(x)):
-        try:
-            b = int(bkey)
-        except Exception:
-            continue
-        bank_field = f'bank{b}_sha256'
+    # Per-bank SHA-256 binding: the manifest field set must equal the map's
+    # declared banks exactly (no missing bank, no undeclared bank), and every
+    # value must be a 64-hex digest.
+    declared_bank_fields = manifest_bank_sha_fields(map_dict)
+    for bank_field in declared_bank_fields:
         if not _is_hex64(manifest.get(bank_field)):
             raise ValueError(f'multibank manifest {bank_field} is missing or not 64-hex')
+    recorded_bank_fields = recorded_bank_sha_fields(manifest)
+    undeclared_bank_fields = [f for f in recorded_bank_fields if f not in set(declared_bank_fields)]
+    if undeclared_bank_fields:
+        raise ValueError(f'multibank manifest has undeclared per-bank SHA-256 fields: {undeclared_bank_fields}')
     overridden = manifest.get('overridden_slots')
     if not isinstance(overridden, list) or not all(isinstance(s, int) for s in overridden):
         raise ValueError('multibank manifest overridden_slots is missing or malformed')
@@ -611,6 +638,271 @@ def _normalize_bank_ref(ref, what: str) -> int:
     return bank
 
 
+def parse_bank0_labels(text: str) -> dict[str, int]:
+    """Exported label name -> linked bank0 address from an ld65 `-Ln` file.
+
+    Only `al AAAAAA .name` records (absolute, global/exported labels) are read.
+    A name repeated with a different address is a duplicate definition and is
+    refused: a shared routine must have exactly one linked address, never an
+    ambiguous last-wins value. (ld65 may repeat an alias with the same address;
+    that is harmless and kept once.) Empty/foreign label files are refused (a
+    missing bank0 link is not a valid empty symbol table).
+    """
+    if not isinstance(text, str):
+        raise ValueError('bank0 label file is not text')
+    labels: dict[str, int] = {}
+    for address, name in _LD65_LABEL_RE.findall(text):
+        value = int(address, 16)
+        if name in labels and labels[name] != value:
+            raise ValueError(f'duplicate bank0 label definition: {name} '
+                             f'(${labels[name]:04X} and ${value:04X})')
+        labels.setdefault(name, value)
+    if not labels:
+        raise ValueError('bank0 label file contains no exported labels')
+    return labels
+
+
+def resolve_shared_routines(names, labels: dict[str, int],
+                            bank0_window: tuple[int, int]) -> dict[str, int]:
+    """Resolve the allowed shared-routine names against linked bank0 labels.
+
+    Fail-closed: an undefined name, a non-global/invalid name, or an address
+    outside the bank0 CPU window (MPR7) is refused. The address always comes
+    from the link output; the map never pins a number for a named routine.
+    """
+    if not isinstance(labels, dict):
+        raise ValueError('bank0 labels are not a mapping')
+    start, end = bank0_window
+    if not (0 <= start < end <= 0x10000):
+        raise ValueError(f'bank0 window invalid: ${start:04X}-${end:04X}')
+    resolved: dict[str, int] = {}
+    for name in names:
+        if not isinstance(name, str) or not _SHARED_ROUTINE_NAME_RE.fullmatch(name):
+            raise ValueError(f'shared routine name {name!r} is not a ca65 global identifier')
+        if name in resolved:
+            raise ValueError(f'duplicate shared routine name: {name}')
+        if name not in labels:
+            raise ValueError(f'shared routine {name!r} is undefined in the linked bank0 labels')
+        address = labels[name]
+        if not (start <= address < end):
+            raise ValueError(f'shared routine {name} ${address:04X} is outside the '
+                             f'bank0 window ${start:04X}-${end:04X}')
+        resolved[name] = address
+    return resolved
+
+
+def render_shared_symbols_source(names) -> str:
+    """Generated assembly that exports bank0 shared-routine absolute symbols.
+
+    Assembled with `ca65 -D <name>=$<linked bank0 address>` (one per name), so
+    the values come from the linked bank0 output, never from a hard-coded map
+    number. The resulting object emits no bytes; it is only a link input for
+    bank bodies that `.import` a shared routine.
+    """
+    lines = ['; GENERATED by tools/build_multibank_experimental.py -- do not edit.',
+             '; Bank0 shared-routine symbols resolved from the linked bank0 labels.',
+             '.setcpu "huc6280"']
+    for name in sorted(names):
+        if not _SHARED_ROUTINE_NAME_RE.fullmatch(name):
+            raise ValueError(f'shared routine name {name!r} is not a ca65 global identifier')
+        lines.append(f'.export {name}')
+    return '\n'.join(lines) + '\n'
+
+
+def check_body_shared_imports(source_text: str, allowed_names) -> set[str]:
+    """Early source-level check of a bank body's `.import`/`.importzp` directives.
+
+    Every `.import` in the body source must name a shared routine declared in
+    `shared_routines.bank0` (by name). A bank body may not pull in another
+    bank's symbol, a bank0 non-shared label, or an unknown external: those
+    would either dangle at link time or silently couple banks. Returns the
+    imported names for reporting.
+
+    This is a fast diagnostic, NOT the gate: a source scan cannot see
+    `.include`, `.if`, or an import that resolves from another object in the
+    same bank. `check_bank_linked_imports` validates the linked ld65 map and
+    is the authoritative check.
+    """
+    if not isinstance(source_text, str):
+        raise ValueError('bank body source is not text')
+    allowed = set(allowed_names)
+    imported: set[str] = set()
+    for line in source_text.splitlines():
+        code = line.split(';', 1)[0].strip()
+        m = _IMPORT_DIRECTIVE_RE.match(code)
+        if not m:
+            continue
+        rest = code[m.end():].strip()
+        for token in rest.replace(',', ' ').split():
+            name = token.strip('"')
+            if not _SHARED_ROUTINE_NAME_RE.fullmatch(name):
+                raise ValueError(f'bank body imports invalid symbol {token!r}')
+            if name not in allowed:
+                raise ValueError(f'bank body imports non-shared symbol {name!r} '
+                                 '(not listed in shared_routines.bank0)')
+            imported.add(name)
+    return imported
+
+
+def _ld65_map_sections(text: str) -> dict[str, list[str]]:
+    """Split an ld65 `-m` map into its named sections (headers are `Name:` lines).
+
+    Only the known section headers are recognised, so an import entry such as
+    `div16u_finish (shared.o):` stays inside the Imports section instead of
+    being mistaken for a new header.
+    """
+    if not isinstance(text, str):
+        raise ValueError('ld65 map is not text')
+    headers = ('Modules list', 'Segment list', _LD65_MAP_EXPORTS_HEADER,
+               'Exports list by value', _LD65_MAP_IMPORTS_HEADER)
+    sections: dict[str, list[str]] = {}
+    current = None
+    for raw in text.splitlines():
+        line = raw.rstrip()
+        if line.endswith(':') and line[:-1] in headers:
+            current = line[:-1]
+            sections.setdefault(current, [])
+            continue
+        if current is not None:
+            sections[current].append(line)
+    return sections
+
+
+def parse_ld65_map_exports(text: str, expected=None) -> dict[str, int]:
+    """Exported symbol -> linked address from an ld65 map `Exports list by name`.
+
+    ld65 prints two entries per line (40 columns each), so a line is either one
+    `name address flags` entry or two of them. Both entries are parsed; a
+    truncated/malformed second entry is refused instead of silently ignored.
+
+    This is the linker's own view of where a name ended up, so it is the
+    independent counterpart to the bank0 label file: when `expected` (the
+    bank0-resolved addresses) is given, every parsed symbol must agree with it.
+    A name repeated at a different address is refused.
+    """
+    sections = _ld65_map_sections(text)
+    if _LD65_MAP_EXPORTS_HEADER not in sections:
+        raise ValueError('ld65 map has no `Exports list by name` section')
+    if expected is not None and not isinstance(expected, dict):
+        raise ValueError('expected ld65 map exports are not a mapping')
+    exports: dict[str, int] = {}
+    for line in sections[_LD65_MAP_EXPORTS_HEADER]:
+        fields = line.split()
+        if not fields or line.strip().strip('-') == '':
+            continue
+        if len(fields) == 3:
+            entries = [fields]
+        elif len(fields) == 6:
+            entries = [fields[:3], fields[3:]]
+        elif len(fields) in (4, 5):
+            raise ValueError(f'incomplete second export entry in ld65 map: {line!r}')
+        else:
+            raise ValueError(f'malformed ld65 map export line: {line!r}')
+        for name, address, flags in entries:
+            if not _SHARED_ROUTINE_NAME_RE.fullmatch(name):
+                raise ValueError(f'malformed ld65 map export name: {name!r}')
+            if not re.fullmatch(r'[0-9A-Fa-f]{6}', address):
+                raise ValueError(f'malformed ld65 map export address: {line!r}')
+            if not _LD65_EXPORT_FLAGS_RE.fullmatch(flags):
+                raise ValueError(f'malformed ld65 map export flags: {line!r}')
+            value = int(address, 16)
+            if name in exports and exports[name] != value:
+                raise ValueError(f'duplicate ld65 map export {name} '
+                                 f'(${exports[name]:04X} and ${value:04X})')
+            exports.setdefault(name, value)
+    if expected is not None:
+        for name, value in exports.items():
+            if name in expected and expected[name] != value:
+                raise ValueError(f'ld65 map export {name} ${value:04X} is not the '
+                                 f'bank0 address ${expected[name]:04X}')
+    return exports
+
+
+def parse_ld65_map_imports(text: str) -> dict[str, dict]:
+    """Imported symbol -> `{'defined_by': module, 'importers': [...]}`.
+
+    Reads the ld65 map `Imports list`, which is generated from the assembled
+    objects: every external reference (`.import`, `.importzp`, and anything
+    pulled in by `.include`, a macro, or a labelled directive) appears here
+    with the module that defines it. That makes it the authoritative check,
+    unlike a scan of the body's source text.
+    """
+    sections = _ld65_map_sections(text)
+    if _LD65_MAP_IMPORTS_HEADER not in sections:
+        raise ValueError('ld65 map has no `Imports list` section')
+    imports: dict[str, dict] = {}
+    current = None
+    for line in sections[_LD65_MAP_IMPORTS_HEADER]:
+        if not line.strip() or line.strip().strip('-') == '':
+            continue
+        if not line.startswith(' '):
+            m = re.match(r'^(\S+) \((.+)\):$', line)
+            if not m:
+                raise ValueError(f'malformed ld65 map import line: {line!r}')
+            name, module = m.group(1), m.group(2)
+            if not _SHARED_ROUTINE_NAME_RE.fullmatch(name):
+                raise ValueError(f'malformed ld65 map import name: {name!r}')
+            if name in imports:
+                raise ValueError(f'duplicate ld65 map import entry: {name}')
+            current = imports.setdefault(
+                name, {'defined_by': module, 'importers': []})
+            current['defined_by'] = module
+            continue
+        if current is None:
+            raise ValueError(f'ld65 map import reference before any entry: {line!r}')
+        fields = line.split()
+        current['importers'].append(fields[0] if fields else '')
+    return imports
+
+
+def _ld65_module_name(name: str) -> str:
+    """The module name ld65 prints for an object: its file name, no directory.
+
+    `PrintImportMap()` writes `GetObjFileName()`, which is `GetModule()` of the
+    argv path, and `FindName()` strips everything up to the last `/` or `\\`.
+    The definer check therefore matches this ld65 module name, not argv.
+    """
+    if not isinstance(name, str):
+        raise ValueError(f'ld65 module name is not text: {name!r}')
+    return re.split(r'[\\/]', name)[-1]
+
+
+def check_bank_linked_imports(map_text: str, allowed_names, shared_resolved,
+                              shared_module: str = 'bank0_shared.o') -> set[str]:
+    """Refuse a linked bank whose externals are not the mapped bank0 routines.
+
+    Post-link gate over the ld65 map, so it sees what the objects really
+    reference: an allowed name must be defined by the generated shared object
+    *and* be linked at the bank0-resolved address. A disallowed name -- even
+    one smuggled in by `.importzp`, `.include`, a macro, a labelled directive,
+    or resolved from another object in the same bank -- is refused.
+    """
+    allowed = set(allowed_names)
+    resolved = dict(shared_resolved)
+    if allowed != set(resolved):
+        raise ValueError('allowed shared names and resolved addresses disagree')
+    exports = parse_ld65_map_exports(map_text, resolved)
+    imports = parse_ld65_map_imports(map_text)
+    shared_module_name = _ld65_module_name(shared_module)
+    for name, info in imports.items():
+        if name not in allowed:
+            raise ValueError(
+                f'bank imports non-shared symbol {name!r} '
+                f'(defined by {info["defined_by"]}; not listed in shared_routines.bank0)')
+        if _ld65_module_name(info['defined_by']) != shared_module_name:
+            raise ValueError(
+                f'bank imports shared name {name} from {info["defined_by"]}, '
+                f'not the bank0 shared-routine object {shared_module}')
+        address = exports.get(name)
+        if address is None:
+            raise ValueError(f'bank imports {name} but the ld65 map exports no address')
+        if address != resolved[name]:
+            raise ValueError(
+                f'bank linked {name} at ${address:04X}, not the bank0 address '
+                f'${resolved[name]:04X}')
+    return set(imports)
+
+
 def _parse_slot_key(key) -> int:
     """Slot keys are canonical two-digit hex (`"3F"`); value must be an API slot."""
     if not isinstance(key, str) or len(key) != 2:
@@ -628,7 +920,10 @@ def load_multibank_map(map_path=None, expected_profile=None) -> dict:
     """Fail-closed ledger load: slot-physical bank, table-dispatcher, dispatcher-body,
     logical-physical consistency, and shared-routine refs.
 
-    Returns `{'slots': {slot: {...}}, 'banks': {bank: {...}}, 'shared_bank0': [...]}`.
+    Returns `{'slots': {slot: {...}}, 'banks': {bank: {...}}, 'shared_bank0': [...],
+    'shared_names': [...]}`. Named shared routines are resolved from the linked
+    bank0 labels by the caller (resolve_shared_routines); the loader only checks
+    their syntax and uniqueness.
     Every malformed/missing/undeclared/out-of-range/oversize/mismatched record
     raises ValueError (never assert, so `python -O` cannot disable the gate).
     `map_path=None` reads the live MAP_FILE global (monkeypatchable in tests).
@@ -759,27 +1054,39 @@ def load_multibank_map(map_path=None, expected_profile=None) -> dict:
     if not isinstance(raw_shared, dict):
         raise ValueError('multibank map shared_routines is not an object')
     shared_bank0: list[int] = []
+    shared_names: list[str] = []
     for key, addrs in raw_shared.items():
         bank = _normalize_bank_ref(key, 'shared_routines')
         if bank not in banks:
             raise ValueError(f'multibank map shared_routines uses undeclared bank {bank}')
         if not isinstance(addrs, list):
             raise ValueError(f'multibank map shared_routines bank{bank} is not a list')
+        if bank != 0:
+            raise ValueError('multibank map shared_routines only supports bank0 '
+                             'in this profile')
         wstart, wend = banks[bank]['window_start'], banks[bank]['window_end']
-        for addr in addrs:
-            value = _parse_hex_int(addr, f'shared_routines bank{bank}')
-            if not (wstart <= value < wend):
-                raise ValueError(f'multibank map shared_routines bank{bank} '
-                                 f'${value:04X} outside bank window (out-of-range)')
-            if bank == 0:
+        for entry in addrs:
+            if isinstance(entry, str) and entry.strip().lower().startswith('0x'):
+                # Legacy pinned address: still validated against the bank0 window.
+                value = _parse_hex_int(entry, 'shared_routines bank0')
+                if not (wstart <= value < wend):
+                    raise ValueError(f'multibank map shared_routines bank0 '
+                                     f'${value:04X} outside bank window (out-of-range)')
                 if value in shared_bank0:
                     raise ValueError(f'multibank map duplicate shared_routines bank0 '
                                      f'${value:04X}')
                 shared_bank0.append(value)
+            elif isinstance(entry, str) and _SHARED_ROUTINE_NAME_RE.fullmatch(entry):
+                # Named routine: resolved from the linked bank0 labels at build time.
+                if entry in shared_names:
+                    raise ValueError(f'multibank map duplicate shared_routines bank0 '
+                                     f'name {entry!r}')
+                shared_names.append(entry)
             else:
-                raise ValueError('multibank map shared_routines only supports bank0 '
-                                 'in this profile')
-    return {'slots': slots, 'banks': banks, 'shared_bank0': sorted(shared_bank0), 'raw': m}
+                raise ValueError(f'multibank map shared_routines bank0 entry {entry!r} '
+                                 'is neither a 0x address nor a symbol name')
+    return {'slots': slots, 'banks': banks, 'shared_bank0': sorted(shared_bank0),
+            'shared_names': sorted(shared_names), 'raw': m}
 
 
 def _dispatcher_spans_for(dbg, slot: int) -> list[tuple[int, int]]:
@@ -1401,11 +1708,8 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
                                  '(bad cross-bank call)')
         prev = (mnemonic, operand)
     # R3-02: only the exact slot-$34 carry-merge diamond is allowed.
-    if branch_edges:
-        if slot != 0x34:
-            raise ValueError(f'slot ${slot:02X} dispatcher has branches but only slot $34 '
-                             'carry-merge diamond is allowed')
-        _verify_slot34_carry_diamond(insns, branch_edges, tam_mpr_addrs, jsr_body_addr)
+    _verify_dispatcher_branches(slot, insns, branch_edges, tam_mpr_addrs,
+                                jsr_body_addr)
     # #1081/#1083: positive instruction allowlist and the exact restore
     # epilogue. Positional checks use the first/last TAM (switch/restore).
     switch_addr = min(tam_mpr_addrs) if tam_mpr_addrs else 0x10000
@@ -1431,6 +1735,25 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
     if tam_switches < 1:
         raise ValueError(f'slot ${slot:02X} dispatcher never switches to its '
                          f'ledger bank{bank} (dispatcher bank-target mismatch)')
+
+
+def _verify_dispatcher_branches(slot: int, insns, branch_edges,
+                                tam_mpr_addrs, jsr_body_addr) -> None:
+    """R3-02/#1186: only the exact slot-$34 carry-merge diamond may branch.
+
+    Slot $34's FAR_RESULT_CARRY contract IS the diamond, so its absence is a
+    failure too: without branches the in-place saved-P merge never runs, and
+    the $34 restore-epilogue exemption (which assumes the diamond pins the
+    exact restore) would otherwise go unchecked.
+    """
+    if slot == 0x34:
+        if not branch_edges:
+            raise ValueError('slot $34 dispatcher: carry-merge diamond required '
+                             '(FAR_RESULT_CARRY contract) but no branches found')
+        _verify_slot34_carry_diamond(insns, branch_edges, tam_mpr_addrs, jsr_body_addr)
+    elif branch_edges:
+        raise ValueError(f'slot ${slot:02X} dispatcher has branches but only slot $34 '
+                         'carry-merge diamond is allowed')
 
 
 def _verify_slot34_carry_diamond(insns, branch_edges, tam_mpr_addrs, jsr_body_addr):
@@ -1847,12 +2170,20 @@ def _run_ld65_for_bank(args: list, bank: int, deadline=None) -> None:
             raise ValueError(
                 f'bank {bank} overflow: linker memory area overflow; '
                 f'code does not fit in one 8 KiB bank') from error
+        if 'duplicate external' in text:
+            raise ValueError(
+                f'bank {bank} duplicate external definition: a bank body defines a '
+                'symbol that the bank0 shared-routine object already exports') from error
+        if 'unresolved external' in text:
+            raise ValueError(
+                f'bank {bank} unresolved external: a bank body imports a symbol that '
+                'is not a resolved bank0 shared routine') from error
         raise
 
 
 def verify_multibank(bank0, bank1_or_data, data_or_dbg=None, dbg_or_overridden=None,
                      bank1_dbg_or_extra=None, overridden_set=None, deadline=None,
-                     map_path=None, extra_banks=None):
+                     map_path=None, extra_banks=None, shared_resolved=None):
     """Map-driven structural verification (multi-slot ledger; not a generic linker).
 
     Backward-compatible signature:
@@ -1903,6 +2234,27 @@ def verify_multibank(bank0, bank1_or_data, data_or_dbg=None, dbg_or_overridden=N
     slots = ledger['slots']
     banks = ledger['banks']
     shared_bank0 = ledger['shared_bank0']
+    shared_names = ledger['shared_names']
+    # Named shared routines: the map never pins an address. The caller must
+    # supply addresses resolved from the linked bank0 labels, exactly for the
+    # declared names, inside the bank0 window. Missing/extra/stale entries are
+    # refused rather than silently ignored.
+    if shared_names:
+        if not isinstance(shared_resolved, dict):
+            raise ValueError('shared_routines.bank0 names require addresses resolved '
+                             'from the linked bank0 labels')
+        if set(shared_resolved) != set(shared_names):
+            raise ValueError('resolved shared routines do not match the map names '
+                             f'(map {sorted(shared_names)}, resolved '
+                             f'{sorted(shared_resolved)})')
+        wstart, wend = banks[0]['window_start'], banks[0]['window_end']
+        for name, address in sorted(shared_resolved.items()):
+            if not isinstance(address, int) or isinstance(address, bool):
+                raise ValueError(f'shared routine {name} has no integer address')
+            if not (wstart <= address < wend):
+                raise ValueError(f'shared routine {name} ${address:04X} is outside the '
+                                 f'bank0 window ${wstart:04X}-${wend:04X}')
+        shared_bank0 = sorted(set(shared_bank0) | set(shared_resolved.values()))
     # Declared-slot coverage: every mapped slot must be a built override.
     for slot in sorted(slots):
         if slot not in overridden_set:
@@ -2002,8 +2354,11 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
     ov = {}
     for p in folder.glob("slot_*.s"):
         num = int(p.stem.removeprefix("slot_"), 16)
-        if num not in slots_info:
-            ov[num] = p
+        if num in slots_info:
+            continue
+        if profile_id == PROFILE_ID and num in EXPERIMENTAL_OVERRIDE_EXCLUSIONS:
+            continue
+        ov[num] = p
     overridden_set = set(ov) | set(map_slots)
 
     # Normalize variant_sources to per-slot form (R1-05 fail-closed).
@@ -2097,6 +2452,28 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
     bank0 = first_bank.read_bytes()
     dbg = parse_dbg((output / "dev.dbg").read_text(encoding="utf-8"))
 
+    # Bank0 shared-routine symbol path (Issue #1020 unit (a)). The map lists
+    # allowed routines by name; their addresses come from the linked bank0
+    # label file, never from a hard-coded number. A generated no-bytes object
+    # exports them as absolute symbols and is linked into every bank body, so a
+    # body `.import` resolves at ld65 time (ca65 -D alone conflicts with
+    # `.import`; the -D definitions feed the generated object instead).
+    bank0_window = (map_dict['banks'][0]['window_start'],
+                    map_dict['banks'][0]['window_end'])
+    bank0_labels = parse_bank0_labels((output / "dev.lbl").read_text(encoding="utf-8"))
+    shared_resolved = resolve_shared_routines(map_dict['shared_names'], bank0_labels,
+                                              bank0_window)
+    shared_obj = None
+    if shared_resolved:
+        shared_src = output / "bank0_shared.s"
+        shared_src.write_text(render_shared_symbols_source(shared_resolved),
+                              encoding="utf-8")
+        shared_obj = output / "bank0_shared.o"
+        _bounded_run([ca65, str(shared_src), '-o', str(shared_obj),
+                      *[f'-D{name}=${address:04X}'
+                        for name, address in sorted(shared_resolved.items())]],
+                     deadline=deadline, check=True)
+
     # Build extra banks (one per map bank != 0).
     extra_banks = {}  # bank_num -> (bytes, dbg)
     for bank_num in sorted(int(k) for k in map_dict['banks'].keys() if str(k).isdigit() and int(k) != 0):
@@ -2113,6 +2490,8 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
                 body_src.write_text(sv['body'], encoding="utf-8")
             o = output / f"slot_{slot:02X}_bank{bank_num}.o"
             dep = o.with_suffix('.d')
+            check_body_shared_imports(body_src.read_text(encoding="utf-8"),
+                                      set(shared_resolved))
             _bounded_run([ca65, str(body_src), '-o', str(o), '--create-dep', str(dep), '-g'],
                          deadline=deadline, check=True)
             dep_lines = dep.read_text(encoding='utf-8').splitlines()
@@ -2126,9 +2505,15 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
         _run_ld65_for_bank([ld65, "-C", str(cfg), "-o", str(bank_bin),
                             "-m", str(output / f"bank{bank_num}.map"),
                             "--dbgfile", str(output / f"bank{bank_num}.dbg"),
-                            *map(str, bank_objs)],
+                            *map(str, bank_objs),
+                            *([str(shared_obj)] if shared_obj is not None else [])],
                            bank_num, deadline=deadline)
         bbytes = bank_bin.read_bytes()
+        # Authoritative import gate: the ld65 map lists every external the
+        # assembled objects really reference (source-directive bypasses and
+        # same-bank resolution included), so validate it after the link.
+        check_bank_linked_imports((output / f"bank{bank_num}.map").read_text(encoding="utf-8"),
+                                  set(shared_resolved), shared_resolved)
         bdbg = parse_dbg((output / f"bank{bank_num}.dbg").read_text(encoding="utf-8"))
         extra_banks[bank_num] = (bbytes, bdbg)
 
@@ -2138,7 +2523,8 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
         bank_bins[b] = bb
     target = output / rom_name
     data = link_multibank_image(bank_bins)
-    verify_multibank(bank0, data, dbg, overridden_set, extra_banks=extra_banks, deadline=deadline, map_path=map_file)
+    verify_multibank(bank0, data, dbg, overridden_set, extra_banks=extra_banks, deadline=deadline, map_path=map_file,
+                     shared_resolved=shared_resolved)
     target.write_bytes(data)
 
     _ov_start, _ov_end = _overrides_extent(dbg)
@@ -2181,7 +2567,9 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
     for b in sorted(extra_banks):
         bb, _ = extra_banks[b]
         manifest[f'bank{b}_sha256'] = hashlib.sha256(bytes(bb)).hexdigest()
-    # Backward compat: keep bank1_sha256 key if bank1 present.
+    # Self-check: every map-declared per-bank hash is bound to the linked
+    # image before the manifest is written (exact field set, no forgery).
+    verify_bank_sha_bindings(data, manifest, map_dict)
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(f"DEV ONLY: multibank ROM generated at {target}")
     return target

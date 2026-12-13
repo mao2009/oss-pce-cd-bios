@@ -73,6 +73,11 @@ def entry_of(slot: int) -> int:
 # always this fixed marker.
 D_PUBLIC_ROM_ID = "experimental-D"
 
+# Public-safe reason for a normal no-media commercial attempt. The selection
+# layer's legacy message contains the private ./rom/ marker, which the public
+# sanitizer refuses; the no-media outcome must stay publishable.
+NO_MEDIA_REASON = "no commercial media selected"
+
 
 def git_head() -> str:
     r = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"],
@@ -279,6 +284,20 @@ def summarize_run(records: dict, stub_addr: int | None, variant_key: str,
 
 def list_variants():
     return {k: M.variant_spec(k) for k in ("A", "B", "C", "D")}
+
+
+def selection_failure_record(exc: ValueError) -> dict:
+    """Public-safe commercial record for a media-selection failure.
+
+    NOT_RUN (no media selected) is a normal outcome, so it gets a fixed
+    reason without the legacy ./rom/ marker instead of refusing the whole
+    public evidence file. BLOCKED messages are structural codes from
+    commercial_media and keep their text (the sanitizer remains fail-closed).
+    """
+    message = str(exc)
+    if message.startswith("NOT_RUN"):
+        return {"status": "NOT_RUN", "reason": NO_MEDIA_REASON}
+    return {"status": "BLOCKED", "reason": message}
 
 
 def main(argv=None) -> int:
@@ -605,8 +624,7 @@ def main(argv=None) -> int:
                 cue_path = E.resolve_commercial_cue(rom_dir, args.commercial_cue,
                                                     args.commercial_index)
             except ValueError as e:
-                commercial = {"status": ("NOT_RUN" if str(e).startswith("NOT_RUN") else "BLOCKED"),
-                              "reason": str(e)}
+                commercial = selection_failure_record(e)
                 evidence["commercial"] = commercial
                 return finish(evidence, output, commercial_only=True)
             if not args.commercial_output or not args.commercial_auto_loader:
@@ -817,16 +835,32 @@ def main(argv=None) -> int:
 
 def finish(evidence: dict, output: Path, commercial_only: bool) -> int:
     _ = commercial_only
-    if evidence.get("commercial", {}).get("status", "NOT_RUN") not in ("NOT_RUN",):
-        # Any commercial observation path must pass public sanitization
-        # before anything is written inside the repo.
-        try:
-            M.sanitize_for_public(evidence)
-        except ValueError as e:
-            print(f"BLOCKED: public evidence refused ({e})", file=sys.stderr)
-            return 3
+    # Sanitize unconditionally: there is no status- or content-based
+    # exemption. The default no-flag marker is clean and therefore passes;
+    # extending it with any forbidden field refuses like any other record.
+    try:
+        evidence = M.sanitize_for_public(evidence)
+    except ValueError as e:
+        print(f"BLOCKED: public evidence refused ({e})", file=sys.stderr)
+        return 3
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(evidence, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    payload = json.dumps(evidence, indent=2, sort_keys=True) + "\n"
+    # Same-directory temp file + atomic replace: a refusal (above) or a failed
+    # write never truncates or updates an existing public evidence file.
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{output.name}.", suffix=".tmp",
+                                   dir=output.parent)
+    replaced = False
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+        os.replace(tmp_name, output)
+        replaced = True
+    finally:
+        if not replaced:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
     print(f"G5 harness evidence: {output.name} "
           f"abc=[{evidence.get('abc_differential')}] commercial={evidence.get('commercial', {}).get('status')}")
     print("NOT a compatible System Card BIOS; Geargrafx observations are not hardware proof; "
