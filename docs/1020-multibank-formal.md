@@ -93,7 +93,10 @@ to normal DEV, and nothing here claims ABI VERIFIED (stays UNVERIFIED, 0/81).
   `X` bound (`<= $21FE`). The no-wrap premise is entry `S >= 6`, set by the
   deepest `TSX` (`D = 6`; the body `rts` pops the `JSR` return address, so
   the call frame is not counted, and the deepest nonzero-base read alone
-  needs only `S >= 4`). Every per-slot bound is >= `$08` and
+  needs only `S >= 4`). Slots without their own caller-contract row use
+  exactly this documented premise (`_DISPATCHER_ENTRY_MIN_DEFAULT`); the
+  verifier never raises the premise to the push depth observed in the
+  candidate dispatcher. Every per-slot bound is >= `$08` and
   `tests/host/test_wave4_laneB_dispatcher.py` pins both deepest depths.
   `TXS` from unknown `X` clears the `S` provenance, and a branch merge or
   `JSR` (the body may clobber `X`, while its `rts` leaves the continuation's

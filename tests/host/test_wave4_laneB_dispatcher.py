@@ -574,6 +574,33 @@ class TestLaneBDispatcherAllowlist(unittest.TestCase):
             _DISPATCHER_ENTRY_MIN,
             {slot: row["dispatcher_entry_min"] for slot, row in STACK_BOUNDS.items()})
 
+    def test_unknown_slot_uses_documented_generic_premise(self):
+        # #1173 F1: slots without a caller-contract row fall back to the
+        # documented no-wrap premise (entry S >= 6), never to a bound inferred
+        # from the candidate instruction stream.
+        from build_multibank_experimental import (
+            _DISPATCHER_ENTRY_MIN, _DISPATCHER_ENTRY_MIN_DEFAULT,
+            _verify_dispatcher_allowlist)
+        self.assertEqual(_DISPATCHER_ENTRY_MIN_DEFAULT, 0x06)
+        self.assertTrue(all(v >= _DISPATCHER_ENTRY_MIN_DEFAULT
+                            for v in _DISPATCHER_ENTRY_MIN.values()))
+        insns = self._approved(0x3F)
+        # Seven pushes at the default premise wrap S for entry S=$06, so
+        # X=$FF and $2103,X reads $2202 outside the stack page. The verifier
+        # must keep the fixed premise instead of raising it to the observed
+        # depth (7), which would cap X at $F8 and accept the read.
+        index = next(i for i, insn in enumerate(insns)
+                     if (insn[3], insn[4]) == ("tsx", ""))
+        insns[index:index] = [self._insn(0xE100 - i, "pha") for i in range(7)]
+        index = next(i for i, insn in enumerate(insns)
+                     if (insn[3], insn[4]) == ("tsx", ""))
+        insns.insert(index + 1, self._insn(0xE118, "lda", "$2103,x"))
+        tams = [insn[0] for insn in insns if insn[3] == "tam"]
+        with self.assertRaisesRegex(ValueError, "can leave the stack page"):
+            _verify_dispatcher_allowlist(
+                0x3F, insns, min(tams), max(tams),
+                entry_min=_DISPATCHER_ENTRY_MIN_DEFAULT)
+
     def test_reject_lda_after_deep_push_wrap_at_contract_bound(self):
         # #1173 F1 counterexample: with the contractual minimum ($0B for $3F)
         # twelve pushes make S wrap to $FF for entry S=$0B, so X=$FF and

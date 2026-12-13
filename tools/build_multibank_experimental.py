@@ -1325,6 +1325,11 @@ _DISPATCHER_ENTRY_MIN = {
     0x3F: 0x0B,
     0x45: 0x08,
 }
+# Documented generic no-wrap premise for the shared dispatcher template
+# (docs/1020-multibank-formal.md: deepest TSX is D=6). Slots without their
+# own caller contract row must not fall back to a bound inferred from the
+# candidate instructions; this constant is the conservative trusted default.
+_DISPATCHER_ENTRY_MIN_DEFAULT = 0x06
 
 
 def _dispatcher_max_index_x(depth: int, s_off: int, x_off, s_known: bool,
@@ -1715,7 +1720,7 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
     switch_addr = min(tam_mpr_addrs) if tam_mpr_addrs else 0x10000
     restore_addr = max(tam_mpr_addrs) if tam_mpr_addrs else -1
     if entry_min is None:
-        entry_min = _DISPATCHER_ENTRY_MIN.get(slot)
+        entry_min = _DISPATCHER_ENTRY_MIN.get(slot, _DISPATCHER_ENTRY_MIN_DEFAULT)
     _verify_dispatcher_allowlist(slot, insns, switch_addr, restore_addr,
                                 entry_min=entry_min)
     if tam_mpr_addrs:
