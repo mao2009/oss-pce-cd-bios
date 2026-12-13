@@ -1294,6 +1294,12 @@ _DISPATCHER_ALLOWED = frozenset({
     'jsr', 'plx', 'txa', 'inx', 'txs', 'dex', 'plp', 'rts',
 })
 _DISPATCHER_ALLOWED_34 = _DISPATCHER_ALLOWED | {'bcc', 'bra', 'ora', 'and', 'sta'}
+# $42 FAR_RESULT_P merges the body result flags into the saved caller P
+# branchlessly on the stack page (no control flow), so it needs the same
+# stack-page read/modify/write mnemonics but no branches.
+_DISPATCHER_ALLOWED_42 = _DISPATCHER_ALLOWED | {'eor', 'and', 'sta'}
+_DISPATCHER_ALLOWED_BY_SLOT = {0x34: _DISPATCHER_ALLOWED_34,
+                               0x42: _DISPATCHER_ALLOWED_42}
 # Stack-page operands (#1081, #1173). `$2100,X` is in-page for every 8-bit X
 # ($2100 + $FF = $21FF). A nonzero base is in-page only while X has a proven
 # offset from S. After TSX, X = S; a later push/pop changes S but not X, so
