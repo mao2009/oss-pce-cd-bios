@@ -48,3 +48,31 @@ and re-review. Until then the body stays an unlinked fixture.
 Host-only: measured build output, assembled body size, and source-level contract checks.
 No linked ROM containing `$50`, no real core, no boot, no ABI verification, no
 compatibility claim.
+
+## Re-evaluation after #1215 (merge base `27c2c4a1`, origin/main `0b535ab1`)
+
+`#1215` migrated `$42` MA_DIV16S to bank4 in the experimental profile, freeing
+203 B of bank0 headroom there. Normal DEV still keeps `$42` in bank0, so its
+low-region budget is unchanged.
+
+| Profile | bank0 used/free | headroom to `$E800` | OVERRIDES_HI tail (start/end, remaining) |
+| --- | --- | --- | --- |
+| Normal DEV (`dev-multibank`) | 2042 / 6150 | 8 B | `$F005`-`$FFF5`, 4081 B free |
+| Multibank-experimental | 1847 / 6345 | 203 B | `$F005`-`$FFF5`, 4081 B free |
+
+`$50` prepared body: 69 B. Multibank dispatcher for a new slot: 85 B gross,
++80 B net after replacing the 5 B fallback stub. Bank4 currently holds `$42`
+(288 B used, 7904 B free); adding the 69 B body there would leave 7835 B free,
+so there is no bank4 conflict.
+
+Outcome:
+- Normal DEV low region (`OVERRIDES` below `$E800`): still BLOCKED (8 B < 69 B).
+- Multibank-experimental low region: fits the dispatcher (80 B net <= 203 B),
+  but this changes the caller SP contract (dispatcher entry bound), which is
+  not approved here.
+- `OVERRIDES_HI` tail: fits the 69 B body directly in both profiles with no
+  low-region or SP-contract change, because slot `$50` is a genuinely new API
+  slot and may use `OVERRIDES_HI` (Owner ruling 1.A). This is a placement
+  decision needing Owner approval before implementation.
+- Ledger stays `NOT_READY` / `UNKNOWN` / `implementation: null`; no source,
+  map, or caller-SP change was made.
