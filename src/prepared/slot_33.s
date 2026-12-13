@@ -42,9 +42,8 @@
 ;           EX_RND's $2500/$2501 state); the routine does not remap MPR1.
 ;   sync responsibility: the CALLER owns synchronization. While using this
 ;           family, never write VDC CR directly; if any code path writes CR
-;           outside this family (including the $2E/$2F/$30/$31/$32 siblings,
-;           which share the same shadow), the caller must re-seed $2502/$2503
-;           before the next call. Out-of-sync state is out of contract: behavior
+;           outside this family, the caller must re-seed $2502/$2503 before
+;           the next call. Out-of-sync state is out of contract: behavior
 ;           is defined only as "CR low := f(stale shadow)" (no error is
 ;           reported), so a desynced caller gets a wrong-but-deterministic CR.
 ;   competing VDC users audited: EX_SETWRT (slot $3A) touches only MAWR (R00,
@@ -56,12 +55,13 @@
 ;           DEV ONLY in any case (release_eligible: false).
 ;   in : nothing read (A/X/Y are not inputs; X/Y are never written either).
 ;   ok (shadow initialized): VDC CR low = shadow & $3F (BB+SB cleared, every
-;        other bit kept); shadow updated; CR high untouched; C=0 (same result
-;        convention as EX_SETWRT). A, X, Y, MPRs, N/Z/V/D/I/T preserved.
-;   reject (shadow not initialized): no VDC write and no RAM write outside the
-;        call's own transient stack slots (see below), C=1. A, X, Y,
-;        MPRs and other flags preserved. Seed $2502/$2503 from work RAM before
-;        the first call (the harness does this).
+;        other bit kept); shadow published to $2502; CR high untouched; C=0
+;        (same result convention as EX_SETWRT). A, X, Y, MPRs, N/Z/V/D/I/T
+;        preserved.
+;   reject (shadow not initialized): no VDC write and no shadow write; no RAM
+;        write outside the call's own transient stack slots (see below), C=1.
+;        A, X, Y, MPRs and other flags preserved. Seed $2502/$2503 from work
+;        RAM before the first call (the harness does this).
 ;   side effects: ST0 selects VDC register 5 (AR left at 5, documented per the
 ;        per-API convention: SETWRT leaves AR=0/MAWR). CR low rewritten on ok.
 ;        The new BB/SB value is effective from the next horizontal display period.
@@ -79,10 +79,13 @@
 ;        (caller_SP-3) on the reject path (JSR return address + PHP + PHA) and
 ;        additionally $21(caller_SP-4) on the ok path (MPR0 save), all inside
 ;        the caller's own stack area and balanced before RTS (SP restored; the
-;        written bytes keep their pushed values). No other RAM is written on
-;        either path: no shadow, sentinel, zero-page, VRAM, joypad, CD, ADPCM or
-;        BURAM access. The real-core harness therefore allows only STORE,
-;        shadow, sentinel and $21(SP-4)..$21(SP) in its loaded/cold RAM diff.
+;        written bytes keep their pushed values). The ok path additionally
+;        publishes the new image to the owned shadow at $2502 (that is the
+;        intended publish, not an incidental write); the reject path writes no
+;        shadow. No other RAM is written on either path: no sentinel,
+;        zero-page, VRAM, joypad, CD, ADPCM or BURAM access. The real-core
+;        harness therefore allows only STORE, shadow, sentinel and
+;        $21(SP-4)..$21(SP) in its loaded/cold RAM diff.
 ;   ABI remains UNVERIFIED and this ROM stays DEV ONLY (release_eligible: false).
 ;   Reference-survey note (HYPOTHESIS, not a contract): Zeograd's tentative table
 ;        says EX_DSPOFF "clears bit 6+7 in $20F3. It does not update the VDC reg #5!"
