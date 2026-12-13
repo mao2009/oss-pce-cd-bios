@@ -1691,3 +1691,55 @@ class ReadAddrPairingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RunProbeStdoutParsingTests(unittest.TestCase):
+    """Parser must ignore core log chatter but stay fail-closed on probe-like lines."""
+
+    def _run(self, stdout):
+        import unittest.mock
+        from geargrafx_api_entry import run_probe
+        fake = unittest.mock.MagicMock(stdout=stdout)
+        with unittest.mock.patch("subprocess.run", return_value=fake):
+            return run_probe("P", "R", "C", "L", "1000", "synthetic")
+
+    def _valid_runs(self):
+        import json
+        cold = {"cycle": "cold", "reason": "budget", "read_addr_discarded": 0,
+                "read_addr_cleanup_failed": 0}
+        warm = {"cycle": "warm", "reason": "budget", "read_addr_discarded": 0,
+                "read_addr_cleanup_failed": 0}
+        return "RUN " + json.dumps(cold) + "\nRUN " + json.dumps(warm) + "\n"
+
+    def test_chatter_plus_valid_record_accepted(self):
+        stdout = ("Loading Geargrafx core b49ae82a... by Ignacio Sanchez\n"
+                  "PSG revision: HuC6280\n"
+                  "BIOS loaded (262144 bytes)\n") + self._valid_runs()
+        records = self._run(stdout)
+        self.assertEqual(len(records["RUN"]), 2)
+
+    def test_malformed_known_tag_rejected(self):
+        import unittest
+        for bad in ("RUN\n", "RUN not-json\n", "RUN \n", "CAP\n"):
+            with self.subTest(line=bad):
+                with self.assertRaises(ValueError):
+                    self._run(bad)
+
+    def test_unknown_tag_with_json_body_rejected(self):
+        import json
+        stdout = "FOO " + json.dumps({"x": 1}) + "\n"
+        with self.assertRaises(ValueError):
+            self._run(stdout)
+
+    def test_unknown_chatter_without_shape_ignored(self):
+        stdout = ("Loading /tmp/x.cue...\nTrack  1 (MODE1/2352): Start LBA: 0\n"
+                  "Successfully parsed CUE file with 1 tracks\n") + self._valid_runs()
+        records = self._run(stdout)
+        self.assertEqual(len(records["RUN"]), 2)
+
+    def test_unknown_tag_shape_still_invalid_tag(self):
+        import json
+        stdout = "ZZZ " + json.dumps({"a": 1}) + "\n" + self._valid_runs()
+        with self.assertRaises(ValueError) as ctx:
+            self._run(stdout)
+        self.assertIn("invalid tag", str(ctx.exception))

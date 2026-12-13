@@ -19,6 +19,7 @@ PRE_API_BLOCKER_OBSERVED / UNKNOWN / INCOMPLETE / BUDGET / FAIL (see classify_co
 import argparse
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -109,8 +110,18 @@ def run_probe(probe, rom, cue, labels, budget, mode="synthetic", max_apicalls=No
     # MEMDELTA is additive and emitted only when the probe's opt-in
     # OSS_PCE_PROBE_MEM_DELTA is enabled; its absence stays an empty list.
     records = {"CAP": [], "HIT": [], "PHASE": [], "RUN": [], "APICALL": [], "RETURN": [], "MEMDELTA": [], "POSCTL": []}
-    for line in result.stdout.splitlines():
-        if not line.strip():
+    for raw in result.stdout.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        # A probe record has the strict shape: UPPERCASE_TAG { ... }.
+        # Core log chatter lacks this shape and is ignored; a probe-like
+        # record with an unknown tag is still rejected (fail closed).
+        if not re.match(r"^[A-Z][A-Z0-9_]* \{", line):
+            tag = line.split()[0] if line.split() else ""
+            # A known tag without its JSON body is never ignored.
+            if tag in records:
+                raise ValueError("probe output invalid")
             continue
         tag, sep, body = line.partition(" ")
         if tag not in records:
