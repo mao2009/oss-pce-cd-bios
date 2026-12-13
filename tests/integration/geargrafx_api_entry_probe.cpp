@@ -425,6 +425,7 @@ int main(int argc, char** argv) {
         std::printf("\"");
     };
 
+    bool abort_observation = false;
     auto run_once = [&](bool warm) {
         cycle = warm ? "warm" : "cold";
         std::set<std::string> seen;
@@ -477,11 +478,22 @@ int main(int argc, char** argv) {
             for (auto& item : read_addr_frames) {
                 ReadAddrFrame& f = item.second;
                 bool removed = true;
-                if (f.armed_lo && !processor->RemoveBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, f.lo)) { f.disarm_failed = true; removed = false; }
-                if (f.armed_hi && !processor->RemoveBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, f.hi)) { f.disarm_failed = true; removed = false; }
-                if (f.pc_armed && !processor->RemoveBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, f.pc_addr)) { f.pc_disarm_failed = true; removed = false; }
-                if (removed) { f.armed_lo = false; f.armed_hi = false; f.pc_armed = false; }
-                if (!removed) { if (!f.cleanup_counted) { read_addr_cleanup_failed++; f.cleanup_counted = true; } }
+                if (f.armed_lo) {
+                    if (processor->RemoveBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, f.lo)) f.armed_lo = false;
+                    else { f.disarm_failed = true; removed = false; }
+                }
+                if (f.armed_hi) {
+                    if (processor->RemoveBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, f.hi)) f.armed_hi = false;
+                    else { f.disarm_failed = true; removed = false; }
+                }
+                if (f.pc_armed) {
+                    if (processor->RemoveBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, f.pc_addr)) f.pc_armed = false;
+                    else { f.pc_disarm_failed = true; removed = false; }
+                }
+                if (!removed) {
+                    if (!f.cleanup_counted) { read_addr_cleanup_failed++; f.cleanup_counted = true; }
+                    abort_observation = true;
+                }
                 if (!f.return_seen) { read_addr_discarded++; continue; }
                 // A frame whose POSCTL was already emitted (e.g. positive-control
                 // completion or no-control path that hit a removal failure) must
@@ -681,10 +693,9 @@ int main(int argc, char** argv) {
                     ReadAddrFrame& f = it->second;
                     if (!f.pc_armed || f.pc_done) { ++it; continue; }
                     bool removed = true;
-                    if (!processor->RemoveBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, f.pc_addr)) {
-                        f.pc_disarm_failed = true; removed = false;
-                    } else {
-                        f.pc_armed = false;
+                    if (f.pc_armed) {
+                        if (processor->RemoveBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, f.pc_addr)) f.pc_armed = false;
+                        else { f.pc_disarm_failed = true; removed = false; }
                     }
                     f.pc_done = true;
                     f.posctl_emitted = true;
@@ -694,9 +705,9 @@ int main(int argc, char** argv) {
                     std::printf("POSCTL {\"cycle\":\"%s\",\"step\":%ld,\"seq\":%u,\"pc_addr\":%u,\"pc_hits\":%ld,\"target_hits\":%ld,\"pc_valid\":%s,\"read_addr_valid\":%s,\"stop_on_breakpoint\":%s,\"state\":\"ok\"}\n",
                                 cycle, step, f.seq, f.pc_addr, f.pc_hits, f.hits, pc_valid ? "true" : "false",
                                 final_valid ? "true" : "false", f.stop_on_breakpoint ? "true" : "false");
-                    if (!removed) {
-                        if (!f.cleanup_counted) { read_addr_cleanup_failed++; f.cleanup_counted = true; }
-                        // Keep the frame (and its still-armed breakpoint) tracked
+                    if (!removed || f.armed_lo || f.armed_hi || f.pc_armed) {
+                        if (!removed && !f.cleanup_counted) { read_addr_cleanup_failed++; f.cleanup_counted = true; abort_observation = true; }
+                        // Keep the frame (and any still-armed breakpoint) tracked
                         // for cycle-end cleanup; do not carry it as erased.
                         ++it;
                     } else {
@@ -732,7 +743,7 @@ int main(int argc, char** argv) {
                                       f.stop_on_breakpoint ? "true" : "false");
                         read_addr_suffix = suffix;
                         bool control = false;
-                        if (f.pc_addr_valid && !f.arm_failed && !f.ambiguous && f.stop_on_breakpoint) {
+                        if (!target_removal_failed && f.pc_addr_valid && !f.arm_failed && !f.disarm_failed && !f.ambiguous && f.stop_on_breakpoint) {
                             f.pc_armed = processor->AddBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_WRAM, f.pc_addr, f.pc_addr, false, true, false, false);
                             if (!f.pc_armed) f.pc_arm_failed = true;
                             else control = true;
@@ -746,8 +757,9 @@ int main(int argc, char** argv) {
                                           cycle, step, f.seq, f.pc_addr, f.pc_hits, f.hits, f.stop_on_breakpoint ? "true" : "false");
                             posctl_now = line;
                             f.posctl_emitted = true;
-                            if (target_removal_failed) {
-                                if (!f.cleanup_counted) { read_addr_cleanup_failed++; f.cleanup_counted = true; }
+                            if (target_removal_failed || f.armed_lo || f.armed_hi || f.pc_armed) {
+                                if (target_removal_failed && !f.cleanup_counted) { read_addr_cleanup_failed++; f.cleanup_counted = true; }
+                                if (target_removal_failed) abort_observation = true;
                                 // Keep frame tracked for cycle-end cleanup.
                             } else {
                                 read_addr_frames.erase(it);
@@ -855,7 +867,9 @@ int main(int argc, char** argv) {
         std::printf("}\n");
     };
     run_once(false);
+    if (abort_observation) return 2;
     core.ResetMedia(true);
     run_once(true);
+    if (abort_observation) return 2;
     return 0;
 }
