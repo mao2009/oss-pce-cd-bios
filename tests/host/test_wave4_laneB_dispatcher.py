@@ -376,7 +376,9 @@ class TestLaneBDispatcherSafety(unittest.TestCase):
                     # #1173: the real dispatcher must pass the production
                     # stack-page operand bound ($2102/$2103,X after the switch).
                     tams = [insn[0] for insn in insns if insn[3] == "tam"]
-                    _verify_dispatcher_allowlist(slot, insns, min(tams), max(tams))
+                    _verify_dispatcher_allowlist(
+                        slot, insns, min(tams), max(tams),
+                        entry_min=STACK_BOUNDS[slot]["dispatcher_entry_min"])
                     # #1173 dependency: the no-wrap premise is tightest at
                     # the deepest TSX and at the deepest nonzero-base read
                     # ($2102,X at depth 5), not at the first TSX. JSR is
@@ -460,7 +462,9 @@ class TestLaneBDispatcherAllowlist(unittest.TestCase):
             _verify_dispatcher_allowlist, _verify_dispatcher_restore_epilogue)
         tams = [insn[0] for insn in insns if insn[3] == "tam"]
         switch, restore = min(tams), max(tams)
-        _verify_dispatcher_allowlist(slot, insns, switch, restore)
+        entry_min = STACK_BOUNDS[slot]["dispatcher_entry_min"]
+        _verify_dispatcher_allowlist(slot, insns, switch, restore,
+                                    entry_min=entry_min)
         _verify_dispatcher_restore_epilogue(slot, insns, restore)
 
     def _mutate(self, slot, old, new):
@@ -572,7 +576,10 @@ class TestLaneBDispatcherAllowlist(unittest.TestCase):
             self._insn(0xE111 + i, "dex") for i in range(6)]
         insns.insert(index + 7, self._insn(0xE118, "lda", "$2102,x"))
         with self.assertRaisesRegex(ValueError, "can leave the stack page"):
-            self._check(0x3F, insns)
+            from build_multibank_experimental import _verify_dispatcher_allowlist
+            tams = [insn[0] for insn in insns if insn[3] == "tam"]
+            _verify_dispatcher_allowlist(0x3F, insns, min(tams), max(tams),
+                                        entry_min=4)
 
     def test_reject_lda_after_txs_from_unknown_x(self):
         # #1173 F2: TXS from unknown X makes S unknown; a later TSX must not
@@ -628,7 +635,7 @@ class TestLaneBDispatcherAllowlist(unittest.TestCase):
                  ("bra", "$E103"), ("rts", "")]
         insns = [self._insn(0xE100 + i, m, o) for i, (m, o) in enumerate(shape)]
         with self.assertRaisesRegex(ValueError, "no loop proof"):
-            _verify_dispatcher_allowlist(0x34, insns, 0, 0)
+            _verify_dispatcher_allowlist(0x34, insns, 0, 0, entry_min=6)
 
     def test_reject_lda_after_branch_merge(self):
         # #1173: the taken path may skip a push, so the merged S/X state is

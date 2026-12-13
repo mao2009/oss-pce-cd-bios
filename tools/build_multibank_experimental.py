@@ -1007,6 +1007,18 @@ _DISPATCHER_PUSHES = frozenset({'php', 'pha', 'phx', 'phy'})
 _DISPATCHER_POPS = frozenset({'plp', 'pla', 'plx', 'ply'})
 _DISPATCHER_BRANCHES = frozenset({'bcc', 'bra'})
 
+# Trusted per-slot dispatcher entry SP bounds mirrored from the STACK_BOUNDS
+# contract in tests/host/test_wave4_laneB_dispatcher.py. These are the ONLY
+# source of entry_min for the verifier; candidate instructions may never
+# raise them. #1215: keep this mapping generic (slot -> int) so a future
+# FAR_RESULT_P / frame-offset change can reuse it without changing the
+# stack-page safety model.
+_DISPATCHER_ENTRY_MIN = {
+    0x34: 0x0A,
+    0x3F: 0x0B,
+    0x45: 0x08,
+}
+
 
 def _dispatcher_max_index_x(depth: int, s_off: int, x_off, s_known: bool,
                             entry_min) -> int:
@@ -1038,10 +1050,10 @@ def _advance_dispatcher_stack(depth: int, s_off: int, x_off, s_known: bool,
     every TSX, and the host test pins the deepest one).
     """
     if mnemonic == 'tsx':
-        if not s_known:
+        if not s_known or entry_min is None:
             x_off = None
         else:
-            entry_min = depth if entry_min is None else max(entry_min, depth)
+            # Trusted fixed bound: never raise it from candidate instructions.
             if depth - s_off > entry_min:
                 x_off = None  # no-wrap premise no longer proven
             else:
@@ -1084,7 +1096,12 @@ def _merge_dispatcher_state(current, incoming):
         return incoming
     if current == incoming:
         return current
-    return (0, 0, None, False, incoming[4])
+    # Conservative join: provenance lost. Keep a trusted (non-None) bound if
+    # either side has one; never widen beyond the tighter of two trusted
+    # bounds.
+    bounds = [v for v in (current[4], incoming[4]) if v is not None]
+    merged_entry = min(bounds) if bounds else None
+    return (0, 0, None, False, merged_entry)
 
 
 def _branch_target(address: int, raw, operand: str):
@@ -1102,12 +1119,15 @@ def _branch_target(address: int, raw, operand: str):
 
 
 def _verify_dispatcher_allowlist(slot: int, insns, switch_addr: int,
-                                 restore_addr: int) -> None:
+                                 restore_addr: int, entry_min=None) -> None:
     """#1081: positive mnemonic/operand allowlist for dispatcher instructions."""
     allowed = _DISPATCHER_ALLOWED_34 if slot == 0x34 else _DISPATCHER_ALLOWED
     # Net pushes since entry (S = entry_S - depth + s_off), X = S + x_off.
     depth, s_off, x_off = 0, 0, None
-    s_known, entry_min = True, None
+    s_known = True
+    # entry_min is the FIXED trusted per-slot bound from STACK_BOUNDS; never
+    # inferred or raised from candidate instructions. Default None keeps the
+    # verifier fail-closed for X (only $2100,X is then safe).
     starts = {insn[0] for insn in insns}
     pending = {}  # forward branch target -> state on the taken path
     for index, (address, _size, _raw, mnemonic, operand) in enumerate(insns):
@@ -1213,7 +1233,7 @@ def _parse_tam_reg(operand: str) -> int:
 
 def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
                           body_start: int, bank: int, banks: dict,
-                          deadline=None) -> None:
+                          deadline=None, entry_min=None) -> None:
     """Per-slot API table-dispatcher and dispatcher-body checks (fail-closed)."""
     labels = {s['name']: int(s['val'], 0) for s in dbg.get('sym', [])
               if s.get('type') == 'lab' and 'val' in s}
@@ -1390,7 +1410,10 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
     # epilogue. Positional checks use the first/last TAM (switch/restore).
     switch_addr = min(tam_mpr_addrs) if tam_mpr_addrs else 0x10000
     restore_addr = max(tam_mpr_addrs) if tam_mpr_addrs else -1
-    _verify_dispatcher_allowlist(slot, insns, switch_addr, restore_addr)
+    if entry_min is None:
+        entry_min = _DISPATCHER_ENTRY_MIN.get(slot)
+    _verify_dispatcher_allowlist(slot, insns, switch_addr, restore_addr,
+                                entry_min=entry_min)
     if tam_mpr_addrs:
         _verify_dispatcher_restore_epilogue(slot, insns, restore_addr)
     # Terminal span must be RTS; a terminal JSR/body call or any other
