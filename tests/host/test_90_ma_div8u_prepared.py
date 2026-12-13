@@ -216,8 +216,7 @@ class CapacityAndLedgerTests(unittest.TestCase):
         self.assertEqual(entry["abi_contract"]["status"], "UNKNOWN")
         self.assertIsNone(entry["implementation"])
         self.assertIn("BLOCKED_CAPACITY", entry.get("note", ""))
-        self.assertIn("tests/host/test_90_ma_div8u_prepared.py",
-                      entry.get("host_evidence", []))
+        self.assertEqual(entry.get("host_evidence", []), [])
 
 
 if __name__ == "__main__":

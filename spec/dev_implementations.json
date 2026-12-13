@@ -1520,9 +1520,7 @@
         "note": "reference System Card contract not verified; DEV-only project spec (docs/90-ma-div8u-contract.md)"
       },
       "implementation": null,
-      "host_evidence": [
-        "tests/host/test_90_ma_div8u_prepared.py"
-      ],
+      "host_evidence": [],
       "real_core_evidence": [],
       "approval": {
         "approved_by": null,
