@@ -1,4 +1,4 @@
-# Inventory 2026-12-12: survey lane records
+# Inventory 2026-12-12: survey lane records (historical snapshot at `48e55cbc`)
 
 Baseline `48e55cbc`. Independent read-only survey lanes ran in parallel (separate contexts) covering API/ABI, blackbox, capacity, boot and CI, plus a cross-cutting follow-up lane; results were aggregated. This file records each lane's findings and unchecked scope; the per-issue classes are in the main inventory document.
 

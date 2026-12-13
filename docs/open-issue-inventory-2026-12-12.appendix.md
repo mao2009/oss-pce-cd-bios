@@ -1,4 +1,4 @@
-# Inventory 2026-12-12: full issue classification appendix
+# Inventory 2026-12-12: full issue classification appendix (historical snapshot at `48e55cbc`)
 
 One row per OPEN issue at `48e55cbc` (268). Full machine-readable data: `docs/open-issue-inventory-2026-12-12.csv`. Blockers are inventory categories, not formal ABI/release states.
 

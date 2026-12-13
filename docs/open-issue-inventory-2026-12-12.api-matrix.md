@@ -1,4 +1,4 @@
-# API matrix at 48e55cbc: 81 main slots + 9 PSG subfunctions
+# API matrix at 48e55cbc (historical snapshot): 81 main slots + 9 PSG subfunctions
 
 DEV implementation is the project's own contract body, not genuine System Card ABI. Genuine ABI VERIFIED 0/81, Owner-approved DEV_CALLABLE 0, reference JSR permitted 0/81.
 

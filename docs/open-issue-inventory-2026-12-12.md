@@ -1,10 +1,10 @@
-# Open Issue Inventory & Development Blocker Re-evaluation (2026-12-12)
+# Open Issue Inventory & Development Blocker Re-evaluation (2026-12-12) — historical snapshot
 
 - Repo: `mao2009/oss-pce-cd-bios`
 - Baseline: `origin/main` = `48e55cbcc109eeb010aa8b79b8451fad6d8821f7` (2026-12-12)
 - Previous inventory: `docs/open-issue-inventory-2026-12-03.md` (main `195175ff`, 276 open issues)
 - Open issues now: **268**; open PRs: **11** (including 2 drafts)
-- This document is an inventory of evidence at one SHA. It is **not** a claim of compatibility, ABI verification, or release readiness.
+- This document is a **historical snapshot** of evidence at one SHA (`48e55cbc`); referenced PR/main state has advanced since. It is **not** a claim of compatibility, ABI verification, or release readiness, and it is not the current state.
 - No `./rom/` access; no proprietary firmware or commercial media bytes were read or copied; no ABI VERIFIED / JSR ALLOW / release-gate state was changed.
 
 ## Method
@@ -78,8 +78,8 @@ The most cross-cutting evidence gate is #173 (12 incoming edges), while #1/#6/#2
 
 | Constraint | Blocked issues | Relief option | Risk |
 |---|---|---|
-| Normal DEV bank0 (8 B) | new API bodies, #47, #50, #33 family | #1206 `OVERRIDES_HI` tail segment (4,081 B, new bodies only) | split override placement; verifier and image baselines must be re-pinned |
-| Experimental `$E800` floor (0 B) | #1192 family, #47, #50, #2C | #1192 option A2/A2a (dispatcher + `$44` relocation, +104/+90 B) | needs verifier extension and Owner approval of `$44` caller-SP change `$06→$0C` |
+| Normal DEV bank0 (8 B) | new API bodies; slot `$47`/`$50`/`$33` family (issues #81/#90/#61) | #1206 `OVERRIDES_HI` tail segment (4,081 B, new bodies only) | split override placement; verifier and image baselines must be re-pinned |
+| Experimental `$E800` floor (0 B) | #1192 family; slot `$47`/`$50`/`$2C` (issues #81/#90) | #1192 option A2/A2a (dispatcher + `$44` relocation, +104/+90 B) | needs verifier extension and Owner approval of `$44` caller-SP change `$06→$0C` |
 | Experimental `$E800` floor | display family | #1192 option D (keep family in normal DEV only) | no experimental headroom; family stays on the DEV profile |
 | `$34` bank2 body | `$34` future work | #1192 option B (unwind `$34`) | loses the only `$34` implementation; not recommended |
 
@@ -196,7 +196,7 @@ Integration order: lane 1 (capacity/verifier) → lane 2 (bodies) → lane 4 (bo
 - Not reflected: no issue outside the approved 15 was closed; no PR was merged; no label, milestone, acceptance criterion or formal priority was changed; no ABI, JSR, ALLOW/DENY or release-gate state was changed.
 - Pending Owner action: merge or reject PR #1213, and any consolidation or formal reprioritisation.
 
-## Post-snapshot delta (current state; does not change the snapshot counts above)
+## Post-snapshot delta (historical; snapshot counts unchanged)
 
 The counts and tables above are the snapshot at `48e55cbc`. The following changes happened during the cleanup round and are recorded separately so the two states are not confused.
 
@@ -205,6 +205,7 @@ The counts and tables above are the snapshot at `48e55cbc`. The following change
 - **15 audited close candidates closed** under ruling 6.A: #140, #172, #225, #265, #283, #303, #311, #364, #584, #735, #894, #1055, #1059, #1097, #1209. Open issues: 268 → 253.
 - **IN_PROGRESS reconciliation (current classes, nothing closed from this list):** #58/#59/#61 `BLOCKED` (capacity); #1069 `BLOCKED` (Owner permission); #84 `NEEDS_OWNER_DECISION`; #62, #330, #339, #909, #919, #1016, #1018, #1021, #1033, #1039, #1056, #1066, #1067, #1085 `FOLLOW_UP`. #1021 stays OPEN by Owner instruction.
 - **Open PRs at the delta**: 12 (11 at snapshot; #1197 merged, and #1213/#1214 opened afterwards).
+- **Superseded by (known merged PRs after the snapshot, non-exhaustive)**: #1197 (EX_DMAMOD pre-development docs/tests), #1206 (OVERRIDES_HI tail capacity for new DEV APIs), #1207 (EX_RCRON experimental head). These do not change the 268 snapshot rows; affected rows are reconciled only in the delta above and in follow-up inventory passes. #1213/#1214 remain open (this PR and its companion).
 - **Unchanged**: genuine ABI VERIFIED 0/81, Owner-approved DEV_CALLABLE 0, reference JSR permitted 0/81, `release_eligible=false`, ALLOW/DENY behavior, and bank/ROM boundaries.
 
 ## Limits and final verdict
