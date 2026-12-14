@@ -81,7 +81,7 @@ import tempfile
 from pathlib import Path
 
 if __package__:
-    from .build_rom import BANK_BYTES, EXISTING_OVERRIDE_SLOTS, G5_REQUIRED_API_SLOTS, IMAGE_BYTES, ROOT, assemble_api_objects, overrides, verify_dev_rom
+    from .build_rom import BANK_BYTES, EXISTING_OVERRIDE_SLOTS, G5_EXCLUDABLE_API_SLOTS, G5_REQUIRED_API_SLOTS, IMAGE_BYTES, ROOT, assemble_api_objects, overrides, verify_dev_rom
     from .build_dev_ipl_loader_bios import LOADER_SOURCE, REQUIRED as LOADER_REQUIRED, parse_labels
     from .build_experimental_bios_boot import (
         CR_FAMILY_SOURCE,
@@ -142,7 +142,7 @@ if __package__:
     )
     from .environment import DEPENDENCIES, executable
 else:
-    from build_rom import BANK_BYTES, EXISTING_OVERRIDE_SLOTS, G5_REQUIRED_API_SLOTS, IMAGE_BYTES, ROOT, assemble_api_objects, overrides, verify_dev_rom
+    from build_rom import BANK_BYTES, EXISTING_OVERRIDE_SLOTS, G5_EXCLUDABLE_API_SLOTS, G5_REQUIRED_API_SLOTS, IMAGE_BYTES, ROOT, assemble_api_objects, overrides, verify_dev_rom
     from build_dev_ipl_loader_bios import LOADER_SOURCE, REQUIRED as LOADER_REQUIRED, parse_labels
     from build_experimental_bios_boot import (
         CR_FAMILY_SOURCE,
@@ -797,7 +797,7 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
     # G5 loader must not carry unrelated DEV API bodies that use
     # OVERRIDES_HI (new slots only); keep the existing DEV API set.
     _g5_excluded = {s for s in overrides().keys()
-                    if s not in EXISTING_OVERRIDE_SLOTS}
+                    if s in G5_EXCLUDABLE_API_SLOTS}
     objects = assemble_api_objects(output, mode, exclude_slots=_g5_excluded, required_slots=G5_REQUIRED_API_SLOTS)
     exp_defs = _exp_defines(sel, track)
     # MAJOR-1: link each experimental body only when it is selected. The
