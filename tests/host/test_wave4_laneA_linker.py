@@ -308,7 +308,7 @@ class TestUsageReporting(unittest.TestCase):
         self.assertIn("free", text)
         # Optional HIGH tail segment is counted when present; absent it adds nothing.
         dbg_hi = {"seg": [*dbg["seg"],
-                           {"id": "6", "name": "OVERRIDES_HI", "start": "0x00F005", "size": "0x20"}]}
+                           {"id": "6", "name": "OVERRIDES_HI", "start": "0x00FF7A", "size": "0x20"}]}
         self.assertEqual(summarize_bank(0, dbg_hi, "0xE000-0xFFFF", 0)["used"], record["used"] + 0x20)
 
     def test_summarize_rejects_wrong_offset_and_missing_segments(self):
