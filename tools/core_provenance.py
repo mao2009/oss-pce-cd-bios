@@ -19,6 +19,10 @@ Trust boundary
   can be checked against the bytes on disk.
 * The libretro ``retro_get_system_info`` version string is a *runtime claim* compiled into
   the binary. It can contradict a manifest, but it can never establish identity on its own.
+* A real-core harness runs a *generated probe* that links the debugger objects, not the
+  libretro ``.so``. ``linked_artifacts`` binds every linked input to the manifest; the probe
+  binary is then identified through those inputs (and its own SHA-256 is still recorded).
+  A manifest for the normal core cannot cover them, so a normal-core/debugger mix is refused.
 * A path or directory name is never used to decide the revision. A core stored under
   ``geargrafx-<pin>/`` is still auxiliary if its manifest says 1.8.10.
 
@@ -38,6 +42,7 @@ attributed to a core.
 import copy
 import hashlib
 import json
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -49,6 +54,7 @@ SCHEMA = "pce-core-provenance-v1"
 FIELD = "core_provenance"
 LEGACY_PIN_FIELD = "geargrafx_revision"
 MANIFEST_ENV = "GEARGRAFX_CORE_MANIFEST"
+MANIFEST_NAME = ".core-provenance.json"
 
 FORMAL = "FORMAL"
 AUXILIARY = "AUXILIARY"
@@ -88,6 +94,9 @@ class CoreProvenance:
     manifest_sha256: str | None = None
     auxiliary_label: str | None = None
     runtime_version_claim: str | None = None
+    linked_inputs_sha256: str | None = None
+    linked_input_count: int | None = None
+    artifact_role: str | None = None
 
     def evidence_fields(self):
         """Additive, hash/revision-only fields for an evidence document (no paths, no media)."""
@@ -98,6 +107,9 @@ class CoreProvenance:
                 "validation_scope": self.validation_scope, "status": self.status,
                 "auxiliary_label": self.auxiliary_label, "manifest_sha256": self.manifest_sha256,
                 "runtime_version_claim": self.runtime_version_claim,
+                "linked_inputs_sha256": self.linked_inputs_sha256,
+                "linked_input_count": self.linked_input_count,
+                "artifact_role": self.artifact_role,
                 "reasons": list(self.reasons)}
 
 
@@ -268,20 +280,97 @@ def _claim_revision(claim):
     return None
 
 
-def _refused(required, reasons, *, core_digest=None, manifest_digest=None, claim=None):
+def _refused(required, reasons, *, core_digest=None, manifest_digest=None, claim=None,
+             linked_digest=None, linked_count=None, role=None):
     return CoreProvenance(required_revision=required, validation_scope=UNKNOWN, status=REFUSED,
                           reasons=tuple(reasons), executed_core_sha256=core_digest,
-                          manifest_sha256=manifest_digest, runtime_version_claim=claim)
+                          manifest_sha256=manifest_digest, runtime_version_claim=claim,
+                          linked_inputs_sha256=linked_digest, linked_input_count=linked_count,
+                          artifact_role=role)
+
+
+def _linked_digests(linked_artifacts):
+    """Hash caller-supplied linked build inputs; returns ({relative path: sha256}, reasons)."""
+    if linked_artifacts is None:
+        return None, []
+    if not isinstance(linked_artifacts, dict) or not linked_artifacts:
+        return {}, ["linked artifacts must be a non-empty mapping of manifest-relative path to file"]
+    digests, reasons = {}, []
+    for relative, path in sorted(linked_artifacts.items()):
+        try:
+            _artifact_path(relative)
+        except ManifestError as error:
+            reasons.append(f"linked input path unusable: {error}")
+            continue
+        try:
+            digests[relative] = core_sha256(path)
+        except (OSError, TypeError) as error:
+            reasons.append(f"linked input {relative!r} unreadable: {error}")
+    return digests, reasons
+
+
+def _linked_digest(digests):
+    """One hash over the sorted linked input set, or (None, None) when nothing was hashed."""
+    if not digests:
+        return None, None
+    payload = "".join(f"{relative}\0{digest}\n" for relative, digest in sorted(digests.items()))
+    return hashlib.sha256(payload.encode()).hexdigest(), len(digests)
+
+
+def discover_manifest(artifacts):
+    """Every distinct ``.core-provenance.json`` beside (a parent of) the given artifacts.
+
+    Paths are only used to *find* candidate manifests. Identity is still decided by hashing the
+    artifact bytes against the manifest, so a manifest placed beside a tree it does not describe
+    is refused, never trusted because of its location.
+    """
+    found = set()
+    for artifact in artifacts:
+        try:
+            path = Path(artifact).resolve()
+        except (OSError, TypeError):
+            continue
+        for parent in path.parents:
+            candidate = parent / MANIFEST_NAME
+            if candidate.is_file():
+                found.add(candidate)
+    return sorted(found)
+
+
+def _check_revision(executed, archive, required, required_archive):
+    """Return (auxiliary label, reasons) for a manifest revision/archive pair."""
+    reasons, label = [], None
+    if executed == required:
+        if archive != required_archive:
+            reasons.append("manifest names the pinned revision but a different source archive sha256")
+    elif executed in AUXILIARY_CORES:
+        label = AUXILIARY_CORES[executed]
+        if archive == required_archive:
+            reasons.append("auxiliary revision claims the pinned source archive sha256 "
+                           "(pin and auxiliary are conflated)")
+    else:
+        reasons.append("manifest revision is neither the required pin nor a known auxiliary core")
+    return label, reasons
 
 
 def identify_core(core_path=None, manifest=None, manifest_path=None, runtime_version=None,
-                  dependencies=None):
-    """Identify the executed core from a build-time manifest bound to the artifact bytes.
+                  dependencies=None, linked_artifacts=None, environ=None):
+    """Identify the executed artifact from a build-time manifest bound to its bytes.
 
     ``manifest`` is a parsed/normalised document or a raw mapping; ``manifest_path`` reads one
-    from disk. Passing both is ambiguous and refused. Any missing, unreadable or contradictory
-    input yields status REFUSED with validation_scope UNKNOWN; this function does not raise for
-    runtime inputs (parse_manifest/load_manifest do raise for programmatic validation).
+    from disk. Passing both is ambiguous and refused. With neither, the manifest is resolved
+    from ``GEARGRAFX_CORE_MANIFEST`` or, failing that, from the ``.core-provenance.json`` beside
+    the artifact(s) (exactly one candidate or refused).
+
+    ``linked_artifacts`` maps manifest-relative paths to the actual files linked into a
+    *generated* probe (``geargrafx_api.compile_probe``). Each linked input must be a manifest
+    artifact with the same SHA-256; the probe itself is then identified through those inputs
+    instead of through an unrelated libretro ``.so``. Without it, ``core_path`` itself must be
+    a manifest artifact (the normal core-binary case).
+
+    Any missing, unreadable or contradictory input yields status REFUSED with validation_scope
+    UNKNOWN; this function does not raise for runtime inputs (parse_manifest/load_manifest do
+    raise for programmatic validation).
     """
     required = required_revision(dependencies)
     required_archive = required_source_sha256(dependencies)
@@ -289,9 +378,31 @@ def identify_core(core_path=None, manifest=None, manifest_path=None, runtime_ver
     reasons = []
     manifest_digest = None
     doc = None
+    linked, linked_reasons = _linked_digests(linked_artifacts)
+    reasons.extend(linked_reasons)
+    linked_digest, linked_count = _linked_digest(linked)
+
     if manifest is not None and manifest_path is not None:
         reasons.append("both manifest and manifest_path were given; identity is ambiguous")
-    elif manifest_path is not None:
+    elif manifest_path is None and manifest is None:
+        environment = os.environ if environ is None else environ
+        configured = environment.get(MANIFEST_ENV)
+        if configured:
+            manifest_path = configured
+        else:
+            artifacts = [core_path] if core_path is not None else []
+            if isinstance(linked_artifacts, dict):
+                artifacts += [path for path in linked_artifacts.values()
+                              if isinstance(path, (str, Path))]
+            candidates = discover_manifest(artifacts)
+            if len(candidates) == 1:
+                manifest_path = candidates[0]
+            elif candidates:
+                reasons.append("multiple build-time manifests beside the artifacts; identity is "
+                               "ambiguous")
+            else:
+                reasons.append("no build-time manifest for the executed artifact: revision is unknown")
+    if manifest_path is not None:
         try:
             manifest_digest = manifest_sha256(manifest_path)
             doc = load_manifest(manifest_path)
@@ -303,38 +414,44 @@ def identify_core(core_path=None, manifest=None, manifest_path=None, runtime_ver
             manifest_digest = manifest_sha256(doc)
         except ManifestError as error:
             reasons.append(f"build-time manifest unusable: {error}")
-    else:
-        reasons.append("no build-time manifest: executed core revision is unknown")
 
     digest = None
     if core_path is None:
-        reasons.append("no core artifact was given")
+        reasons.append("no executed artifact was given")
     else:
         try:
             digest = core_sha256(core_path)
         except OSError as error:
-            reasons.append(f"core artifact unreadable: {error}")
+            reasons.append(f"executed artifact unreadable: {error}")
 
     executed = archive = label = None
+    role = None
     if doc is not None and digest is not None:
-        if digest not in set(doc["artifacts"].values()):
-            reasons.append("core binary sha256 does not match any build-time manifest artifact "
-                           "(substituted or rebuilt binary)")
+        if linked is not None:
+            role = "generated-probe"
+            bound = True
+            for relative, object_digest in linked.items():
+                recorded = doc["artifacts"].get(relative)
+                if recorded is None:
+                    reasons.append(f"linked input {relative!r} is not a build-time manifest artifact")
+                    bound = False
+                elif recorded != object_digest:
+                    reasons.append(f"linked input {relative!r} sha256 is not the build-time manifest "
+                                   "artifact (substituted or rebuilt)")
+                    bound = False
+            if bound:
+                executed, archive = doc["revision"], doc["source_archive_sha256"]
+                label, more = _check_revision(executed, archive, required, required_archive)
+                reasons.extend(more)
         else:
-            executed = doc["revision"]
-            archive = doc["source_archive_sha256"]
-            if executed == required:
-                if archive != required_archive:
-                    reasons.append("manifest names the pinned revision but a different source "
-                                   "archive sha256")
-            elif executed in AUXILIARY_CORES:
-                label = AUXILIARY_CORES[executed]
-                if archive == required_archive:
-                    reasons.append("auxiliary revision claims the pinned source archive sha256 "
-                                   "(pin and auxiliary are conflated)")
+            role = "core-binary"
+            if digest not in set(doc["artifacts"].values()):
+                reasons.append("executed binary sha256 does not match any build-time manifest artifact "
+                               "(substituted or rebuilt binary)")
             else:
-                reasons.append("manifest revision is neither the required pin nor a known "
-                               "auxiliary core")
+                executed, archive = doc["revision"], doc["source_archive_sha256"]
+                label, more = _check_revision(executed, archive, required, required_archive)
+                reasons.extend(more)
 
     if runtime_version is not None:
         claimed = _claim_revision(runtime_version)
@@ -346,12 +463,15 @@ def identify_core(core_path=None, manifest=None, manifest_path=None, runtime_ver
 
     if reasons:
         return _refused(required, reasons, core_digest=digest, manifest_digest=manifest_digest,
-                        claim=claim)
+                        claim=claim, linked_digest=linked_digest, linked_count=linked_count,
+                        role=role)
     scope = FORMAL if executed == required else AUXILIARY
     return CoreProvenance(required_revision=required, validation_scope=scope, status=IDENTIFIED,
                           executed_revision=executed, executed_core_sha256=digest,
                           source_archive_sha256=archive, manifest_sha256=manifest_digest,
-                          auxiliary_label=label, runtime_version_claim=claim)
+                          auxiliary_label=label, runtime_version_claim=claim,
+                          linked_inputs_sha256=linked_digest, linked_input_count=linked_count,
+                          artifact_role=role)
 
 
 def satisfies_formal_gate(provenance):
@@ -434,8 +554,17 @@ def evidence_satisfies_formal_gate(evidence, dependencies=None):
         return False
     required = required_revision(dependencies)
     archive = required_source_sha256(dependencies)
-    return (field.get("required_revision") == required
+    if not (field.get("required_revision") == required
             and field.get("executed_revision") == required
             and field.get("source_archive_sha256") == archive
             and isinstance(field.get("executed_core_sha256"), str)
-            and HEX64.fullmatch(field["executed_core_sha256"]) is not None)
+            and HEX64.fullmatch(field["executed_core_sha256"]) is not None):
+        return False
+    if field.get("artifact_role") == "generated-probe":
+        # A generated probe is only formal through manifest-bound linked inputs; evidence that
+        # merely names the probe binary (or has no binding at all) is not enough.
+        count = field.get("linked_input_count")
+        digest = field.get("linked_inputs_sha256")
+        return (isinstance(count, int) and not isinstance(count, bool) and count > 0
+                and isinstance(digest, str) and HEX64.fullmatch(digest) is not None)
+    return field.get("artifact_role") == "core-binary"

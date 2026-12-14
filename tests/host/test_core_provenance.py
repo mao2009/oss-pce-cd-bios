@@ -240,3 +240,106 @@ class CoreProvenanceTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+PROBE_BYTES = b"generated probe fixture\n"
+OBJECT_BYTES = b"linked debugger object fixture\n"
+OBJECT_REL = "platforms/libretro/core.o"
+
+
+class LinkedArtifactProvenanceTest(unittest.TestCase):
+    """R2/R4: a generated probe is identified through its linked inputs, never the libretro .so."""
+
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.dir = Path(self._dir.name)
+        self.tree = self.dir / "geargrafx-debugger"
+        self.object = self.tree / OBJECT_REL
+        self.object.parent.mkdir(parents=True)
+        self.object.write_bytes(OBJECT_BYTES)
+        self.probe = self.dir / "probe"
+        self.probe.write_bytes(PROBE_BYTES)
+        self.core = self.dir / "geargrafx_libretro.so"
+        self.core.write_bytes(CORE_BYTES)
+        self.manifest_path = self.tree / cp.MANIFEST_NAME
+
+    def tearDown(self):
+        self._dir.cleanup()
+
+    def debugger_manifest(self, object_sha=None):
+        return manifest(artifacts={OBJECT_REL: object_sha or sha256(OBJECT_BYTES)})
+
+    def identify(self, doc=None, linked=True, **kwargs):
+        return cp.identify_core(core_path=self.probe,
+                                linked_artifacts={OBJECT_REL: self.object} if linked else None,
+                                manifest=doc, environ={}, **kwargs)
+
+    def test_manifest_bound_probe_is_formal(self):
+        prov = self.identify(self.debugger_manifest())
+        self.assertEqual((prov.status, prov.validation_scope), (cp.IDENTIFIED, cp.FORMAL))
+        self.assertEqual(prov.artifact_role, "generated-probe")
+        self.assertEqual(prov.executed_core_sha256, sha256(PROBE_BYTES))
+        self.assertEqual(prov.linked_input_count, 1)
+        self.assertIsNotNone(prov.linked_inputs_sha256)
+        self.assertTrue(cp.satisfies_formal_gate(prov))
+
+    def test_normal_core_manifest_cannot_identify_a_debugger_probe(self):
+        # The regression from review 6332843884: a manifest for the normal libretro .so must
+        # never make evidence FORMAL when execution is a probe linked from debugger objects.
+        prov = self.identify(manifest())
+        self.assertEqual((prov.status, prov.validation_scope), (cp.REFUSED, cp.UNKNOWN))
+        self.assertIsNone(prov.executed_revision)
+        self.assertFalse(cp.satisfies_formal_gate(prov))
+        self.assertTrue(any("linked input" in reason for reason in prov.reasons))
+
+    def test_substituted_object_is_refused(self):
+        self.object.write_bytes(b"rebuilt object")
+        prov = self.identify(self.debugger_manifest())
+        self.assertEqual((prov.status, prov.validation_scope), (cp.REFUSED, cp.UNKNOWN))
+        self.assertFalse(cp.satisfies_formal_gate(prov))
+
+    def test_missing_manifest_is_refused(self):
+        prov = self.identify(None)
+        self.assertEqual((prov.status, prov.validation_scope), (cp.REFUSED, cp.UNKNOWN))
+        self.assertFalse(cp.satisfies_formal_gate(prov))
+
+    def test_adjacent_manifest_is_resolved_for_the_normal_path(self):
+        # R4: without GEARGRAFX_CORE_MANIFEST the manifest beside the linked inputs is used.
+        cp.write_manifest(self.manifest_path, self.debugger_manifest())
+        prov = self.identify(None)
+        self.assertEqual((prov.status, prov.validation_scope), (cp.IDENTIFIED, cp.FORMAL))
+        self.assertTrue(cp.satisfies_formal_gate(prov))
+
+    def test_corrupt_adjacent_manifest_is_refused(self):
+        self.manifest_path.write_text("{broken")
+        prov = self.identify(None)
+        self.assertEqual((prov.status, prov.validation_scope), (cp.REFUSED, cp.UNKNOWN))
+        self.assertFalse(cp.satisfies_formal_gate(prov))
+
+    def test_path_alone_never_identifies(self):
+        # A normal-core manifest placed beside the debugger tree is still refused by content.
+        cp.write_manifest(self.manifest_path, manifest())
+        prov = self.identify(None)
+        self.assertEqual((prov.status, prov.validation_scope), (cp.REFUSED, cp.UNKNOWN))
+        self.assertFalse(cp.satisfies_formal_gate(prov))
+
+    def test_ambiguous_adjacent_manifests_are_refused(self):
+        cp.write_manifest(self.manifest_path, self.debugger_manifest())
+        cp.write_manifest(self.tree / "platforms" / cp.MANIFEST_NAME, self.debugger_manifest())
+        prov = self.identify(None)
+        self.assertEqual((prov.status, prov.validation_scope), (cp.REFUSED, cp.UNKNOWN))
+        self.assertTrue(any("ambiguous" in reason for reason in prov.reasons))
+
+    def test_env_manifest_cannot_override_the_linked_inputs(self):
+        cp.write_manifest(self.manifest_path, self.debugger_manifest())
+        prov = cp.identify_core(core_path=self.probe,
+                                linked_artifacts={OBJECT_REL: self.object},
+                                manifest_path=self.dir / "normal.json",
+                                environ={})
+        # An explicitly named but missing manifest is refused (no silent fallback).
+        self.assertEqual((prov.status, prov.validation_scope), (cp.REFUSED, cp.UNKNOWN))
+
+    def test_core_binary_path_still_identifies_by_hash(self):
+        prov = cp.identify_core(core_path=self.core, manifest=manifest(), environ={})
+        self.assertEqual(prov.artifact_role, "core-binary")
+        self.assertEqual(prov.validation_scope, cp.FORMAL)

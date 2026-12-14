@@ -13,7 +13,6 @@ in expect.ram must be unchanged (writes outside the window are not observed); pl
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import subprocess
@@ -208,9 +207,9 @@ def main():
     if sys.platform != "linux":  # pinned Geargrafx core is a Linux .so; never skip silently
         raise ValueError(f"real-core harness is Linux-pinned (platform {sys.platform}); BLOCKED, not PASS")
     from build_rom import verify_dev_rom
-    from environment import DEPENDENCIES, core_path
-    from core_provenance import MANIFEST_ENV, identify_core
-    from geargrafx_api import compile_probe
+    from environment import DEPENDENCIES
+    from core_provenance import identify_core
+    from geargrafx_api import compile_probe, load_probe_build_record
     from geargrafx_contracts import execute
     dev = ROOT / "build" / args.mode / "bios-dev"
     base = (dev / "dev-only-not-compatible-syscard3.pce").read_bytes()
@@ -230,6 +229,13 @@ def main():
     for case in user:
         validate(case, symbols, plugin=True)
     probe = compile_probe(out)
+    try:
+        linked = load_probe_build_record(probe)
+    except (OSError, ValueError):
+        linked = None  # unbound probe: identify_core refuses it rather than guessing
+    # The executed artifact is the generated probe linked from the debugger objects, not the
+    # libretro .so. Its manifest is resolved beside those inputs (or refused when ambiguous).
+    provenance = identify_core(core_path=probe, linked_artifacts=linked)
     labels = out / "trace-labels.txt"
     labels.write_text("".join(f"{n} {symbols[n]:04x}\n" for n in CHECKPOINTS))
     results, bad = [], []
@@ -251,8 +257,7 @@ def main():
     (out / "core-harness-evidence.json").write_text(json.dumps({
         "scope": "original harness on real Geargrafx, no-media HuCard load; NOT reference BIOS ABI",
         "geargrafx_revision": DEPENDENCIES["geargrafx"]["revision"], "steps_per_cycle": STEPS,
-        "core_provenance": identify_core(
-            core_path=core_path(), manifest_path=os.environ.get(MANIFEST_ENV) or None).evidence_fields(),
+        "core_provenance": provenance.evidence_fields(),
         "cases": results}, indent=2) + "\n")
     if bad:
         raise ValueError(f"unexpected verdicts: {bad}")

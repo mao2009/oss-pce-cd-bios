@@ -16,6 +16,7 @@ except ImportError:  # Windows: no flock; main() refuses with a clear message in
 
 from environment import DEPENDENCIES, dependency_dir, tools_dir
 import core_provenance
+from build_inputs import libretro_objects
 
 
 def source_manifest(archive, name):
@@ -156,14 +157,23 @@ def record_core_provenance(source, platform_dir, debugger=False, desktop=False):
     This is trusted metadata only in the sense that the build produced it in the same
     directory as the artifact. It is unsigned; consumers must still bind it to the core
     SHA-256 and the pinned source archive (tools/core_provenance.py).
+
+    The instruction-debugger build also records every object that ``compile_probe`` links:
+    the generated probe is not the libretro ``.so``, so its evidence must be bound to the
+    linked inputs, and a normal-core manifest must not cover them.
     """
     artifact = platform_dir / ("geargrafx" if desktop else "geargrafx_libretro.so")
     if not artifact.is_file():
         raise ValueError(f"built core artifact missing: {artifact}")
+    root = source.resolve()
+    artifacts = {artifact.resolve().relative_to(root).as_posix(): core_provenance.core_sha256(artifact)}
+    if debugger:
+        for linked in libretro_objects(root):
+            artifacts[linked.relative_to(root).as_posix()] = core_provenance.core_sha256(linked)
     integrity = source / ".source-integrity.json"
     manifest = core_provenance.build_manifest(
         DEPENDENCIES["geargrafx"]["revision"], DEPENDENCIES["geargrafx"]["sha256"],
-        {artifact.relative_to(source).as_posix(): core_provenance.core_sha256(artifact)},
+        artifacts,
         source_integrity_sha256=(core_provenance.manifest_sha256(integrity) if integrity.is_file() else None),
         build={"mode": "debugger" if debugger else "desktop" if desktop else "libretro"})
     core_provenance.write_manifest(source / ".core-provenance.json", manifest)

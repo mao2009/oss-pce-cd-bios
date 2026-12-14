@@ -34,7 +34,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from environment import DEPENDENCIES, core_path, dependency_dir  # noqa: E402
-from core_provenance import MANIFEST_ENV, identify_core  # noqa: E402  (executed-core provenance, #1224)
+from core_provenance import identify_core  # noqa: E402  (executed-core provenance, #1224)
 from cdread_verify import check_halt_confirmation  # noqa: E402  (same halt rule as the #5 judge)
 
 EXIT = {"PASS": 0, "FAIL": 1, "BLOCKED": 3, "SKIP": 4}
@@ -325,11 +325,9 @@ def attestation(status, rom_sha, fixture_sha, expect):
 
 def trace(args):
     report = doctor(args.rom, args.cue, args.labels)
-    core = report.get("libretro_core") if isinstance(report.get("libretro_core"), dict) else {}
-    # Additive only: the legacy geargrafx_revision pin keeps its meaning below. Executed identity
-    # is UNKNOWN unless a build-time manifest binds the core bytes to a revision (#1224).
-    provenance = identify_core(core_path=core.get("path") if core.get("status") == "READY" else None,
-                               manifest_path=os.environ.get(MANIFEST_ENV) or None)
+    # Additive only: the legacy geargrafx_revision pin keeps its meaning below. Nothing has
+    # executed yet, so identity starts UNKNOWN and is filled in from the probe actually run.
+    provenance = identify_core()
     log = {"schema_version": 1, "evidence": "REAL_GEARGRAFX_CORE", "probe_kind": args.kind,
            "expect": args.expect, "forbid": args.forbid, "steps": args.steps, "timeout_s": args.timeout,
            "limits": {"output_bytes": MAX_OUTPUT_BYTES, "events": MAX_EVENTS},
@@ -347,7 +345,7 @@ def trace(args):
     if not 1 <= args.steps <= STEP_LIMIT[args.kind]:
         log.update(status="FAIL", reason=f"steps outside 1..{STEP_LIMIT[args.kind]}", evidence="NOT_RUN")
         return log
-    from geargrafx_api import compile_probe
+    from geargrafx_api import compile_probe, load_probe_build_record
     job_dir = Path(tempfile.mkdtemp(prefix=f"pce-gg-job-{os.getpid()}-"))
     try:
         source, argv = KINDS[args.kind]
@@ -356,6 +354,14 @@ def trace(args):
         except (ValueError, subprocess.CalledProcessError) as error:
             log.update(status="BLOCKED", reason=f"probe build: {error}", evidence="NOT_RUN")
             return log
+        try:
+            linked = load_probe_build_record(probe)
+        except (OSError, ValueError):
+            linked = None  # unbound probe: identify_core refuses it rather than guessing
+        # The executed artifact is the generated probe, linked from the debugger objects --
+        # not the libretro .so the doctor hashes. Its manifest is resolved beside those inputs.
+        provenance = identify_core(core_path=probe, linked_artifacts=linked)
+        log["core_provenance"] = provenance.evidence_fields()
         rom = job_dir / "input.pce"
         shutil.copyfile(args.rom, rom)
         disc = job_dir / "disc"

@@ -21,8 +21,12 @@ manifest and bound to the executable's SHA-256, not from the path.
 ## Build-time manifest
 
 `tools/setup.py` writes `.core-provenance.json` next to the built dependency after
-`make` succeeds. Harnesses can point at another manifest with
-`GEARGRAFX_CORE_MANIFEST`.
+`make` succeeds. For the instruction-debugger build the manifest also lists every
+object the generated probe links (`$(OBJECTS)` of the pinned Makefile), not only the
+libretro `.so`. Harnesses can point at another manifest with
+`GEARGRAFX_CORE_MANIFEST`; otherwise the manifest beside the identified artifact is
+resolved automatically (exactly one candidate, or the result is refused as
+ambiguous).
 
 ```json
 {
@@ -31,7 +35,8 @@ manifest and bound to the executable's SHA-256, not from the path.
   "revision": "<40-hex revision>",
   "source_archive_sha256": "<64-hex verified source archive>",
   "artifacts": {
-    "platforms/libretro/geargrafx_libretro.so": "<64-hex executable sha256>"
+    "platforms/libretro/geargrafx_libretro.so": "<64-hex executable sha256>",
+    "platforms/libretro/<object>.o": "<64-hex linked-object sha256>"
   },
   "source_integrity_sha256": "<optional 64-hex digest of .source-integrity.json>",
   "build": {"mode": "libretro"}
@@ -49,11 +54,22 @@ digests, absolute or `..` artifact paths, and an empty artifact map are refused.
 - What it does provide is an artifact-to-source mapping that can be checked
   against the bytes on disk: the executable SHA-256 must appear in `artifacts`,
   and its `revision`/`source_archive_sha256` are compared with the pin.
+- Real-core harnesses execute a **generated probe**, which links the debugger
+  objects instead of the libretro `.so`: `compile_probe` writes a build record
+  beside the probe with the probe SHA-256 and each linked object's
+  manifest-relative path and SHA-256. Evidence for it must name the probe and
+  bind every linked input to the manifest; the probe binary alone is never looked
+  up as if it were the `.so`. A manifest for the normal core cannot identify a
+  debugger probe, and a substituted probe or object is refused.
+- Discovery of a manifest by path is never identification: a manifest placed
+  beside a tree it does not describe is refused because the linked-input hashes
+  do not match.
 - The libretro `retro_get_system_info` version string is a **runtime claim**
   compiled into the binary. It can contradict a manifest; it can never establish
   identity on its own.
-- A missing manifest, unreadable core, unknown revision, or any contradiction
-  yields `status: REFUSED` and `validation_scope: UNKNOWN`. No field is attributed.
+- A missing, corrupt, substituted or mismatched manifest, unreadable artifact,
+  unknown revision, or any contradiction yields `status: REFUSED` and
+  `validation_scope: UNKNOWN`. No field is attributed.
 
 ## Scopes and gates
 
