@@ -49,6 +49,23 @@ def _read_table_target(data: bytes, slot: int) -> int:
     return data[at + 1] | (data[at + 2] << 8)
 
 
+def _normal_dev_rom_without_slot47(output: Path) -> bytes:
+    """Normal DEV ROM linked as if $47 were not implemented.
+
+    The G5 builders exclude the DEV-only $47 OVERRIDES_HI body, which restores
+    its 5-byte fallback stub and shifts the later API area. Pins compared
+    against the normal DEV ROM must use this excluded layout (byte-identical
+    to the builder's API-only reference), or they silently encode the
+    pre-#1204 $47-absent layout.
+    """
+    import shutil
+    root = Path(output).parent / "root-no47"
+    shutil.copytree(ROOT / "src", root / "src")
+    shutil.copytree(ROOT / "spec", root / "spec")
+    (root / "src" / "overrides" / "slot_47.s").unlink()
+    return build(Path(output), root=root).read_bytes()
+
+
 @requires_cc65
 class BootPathDifferentialTest(unittest.TestCase):
     """Part A: PUBLIC vs G5-PCEX boot-path contract differences (existing code)."""
@@ -71,7 +88,8 @@ class BootPathDifferentialTest(unittest.TestCase):
 
     def test_normal_dev_has_overrides_including_21_23_2D_32(self):
         ov = overrides(ROOT)
-        self.assertEqual(len(ov), 26)
+        # 26 pre-#1204 overrides + $47 MA_ATNI (DEV-only OVERRIDES_HI body).
+        self.assertEqual(len(ov), 27)
         for slot in (0x21, 0x23, 0x2D, 0x32):
             self.assertIn(slot, ov, f"EX slot ${slot:02X} must be in normal DEV 23")
 
@@ -445,6 +463,7 @@ class IplLoaderG5BuilderTest(unittest.TestCase):
         cls.out = Path(tmp.name)
         cls.base = build(cls.out / "base", root=ROOT)
         cls.normal = cls.base.read_bytes()
+        cls.normal_excluded = _normal_dev_rom_without_slot47(cls.out / "no47")
         cls.build = build_ipl_loader_g5_rom
         rom, syms = cls.build(ORIGINAL, cls.out / "g5", SEL, "debug", "t800")
         cls.rom_path = rom
@@ -469,12 +488,10 @@ class IplLoaderG5BuilderTest(unittest.TestCase):
 
     def test_api_area_diff_is_exactly_three_windows(self):
         from build_ipl_loader_g5 import api_windows_for  # noqa: E402
-        normal = self.normal
-        # Rebuild the baseline PUBLIC loader with identical SEL/variant to get
-        # the pre-patch bytes (same pipeline, no experimental wiring).
-        rom0, _ = build_ipl_loader_bios(
-            ORIGINAL, self.out / "baseline", SEL, "debug", "t800")
-        base = rom0.read_bytes()
+        # G5 excludes $47, so the no-wiring baseline is the DEV ROM linked
+        # without $47 (the same excluded layout the builder pins as its
+        # API-only reference), not the PUBLIC loader's $47-present layout.
+        base = self.normal_excluded
         windows = api_windows_for(self.manifest["labels"]["api_slot_02"])
         diff = [i for i in range(0x1000) if base[i] != self.g5[i]]
         self.assertTrue(diff, "experimental wiring must take effect (no silent no-op)")
@@ -506,12 +523,14 @@ class IplLoaderG5BuilderTest(unittest.TestCase):
         self.assertEqual(second, bytes((0x4C, proto & 0xFF, (proto >> 8) & 0xFF, 0xEA, 0xEA)))
 
     def test_eighteen_overrides_kept_and_4a_stub(self):
+        # Baseline excludes $47 like the G5 build: every other override keeps
+        # its table entry, and $47 keeps its fallback stub.
         for slot in sorted(overrides(ROOT)):
             if slot in (0x02, 0x03, 0x33):
                 continue
             with self.subTest(slot=hex(slot)):
                 self.assertEqual(self.g5[3 * slot:3 * slot + 3],
-                                 self.normal[3 * slot:3 * slot + 3])
+                                 self.normal_excluded[3 * slot:3 * slot + 3])
         # $4A must NOT be patched (SIMULATED control stays separate).
         target = _read_table_target(self.g5, 0x4A)
         off = target - 0xE000
