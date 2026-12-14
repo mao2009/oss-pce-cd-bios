@@ -81,7 +81,7 @@ import tempfile
 from pathlib import Path
 
 if __package__:
-    from .build_rom import BANK_BYTES, IMAGE_BYTES, ROOT, assemble_api_objects, overrides, verify_dev_rom
+    from .build_rom import BANK_BYTES, EXISTING_OVERRIDE_SLOTS, G5_EXCLUDABLE_API_SLOTS, G5_REQUIRED_API_SLOTS, IMAGE_BYTES, ROOT, assemble_api_objects, overrides, validate_prepatch_api_area, verify_dev_rom
     from .build_dev_ipl_loader_bios import LOADER_SOURCE, REQUIRED as LOADER_REQUIRED, parse_labels
     from .build_experimental_bios_boot import (
         CR_FAMILY_SOURCE,
@@ -142,7 +142,7 @@ if __package__:
     )
     from .environment import DEPENDENCIES, executable
 else:
-    from build_rom import BANK_BYTES, IMAGE_BYTES, ROOT, assemble_api_objects, overrides, verify_dev_rom
+    from build_rom import BANK_BYTES, EXISTING_OVERRIDE_SLOTS, G5_EXCLUDABLE_API_SLOTS, G5_REQUIRED_API_SLOTS, IMAGE_BYTES, ROOT, assemble_api_objects, overrides, validate_prepatch_api_area, verify_dev_rom
     from build_dev_ipl_loader_bios import LOADER_SOURCE, REQUIRED as LOADER_REQUIRED, parse_labels
     from build_experimental_bios_boot import (
         CR_FAMILY_SOURCE,
@@ -375,6 +375,7 @@ def _g5_leaf_names(variant: str) -> list:
               f"ex_sprdma_{variant}.o", f"ex_cr_family_{variant}.o",
               f"ipl_loader_g5_glue_{variant}.o", f"ipl_loader_{variant}.o",
               "bank0-ipl-loader-g5.cfg",
+              f"api-area-{variant}-g5.bin",
               f"bank0-{variant}-g5.bin", f"ipl-loader-g5-{variant}.lbl",
               f"ipl-loader-g5-{variant}.map",
               f"{ROM_STEM}-{variant}.pce",
@@ -794,7 +795,21 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
     # get -g for verification); the G5 objects below always get -g so the
     # release image still carries the required symbols (Major review fix).
     g5_debug_flags = ["-g"]
-    objects = assemble_api_objects(output, mode)
+    # G5 loader must not carry unrelated DEV API bodies that use
+    # OVERRIDES_HI (new slots only); keep the existing DEV API set.
+    _g5_excluded = {s for s in overrides().keys()
+                    if s in G5_EXCLUDABLE_API_SLOTS}
+    objects = assemble_api_objects(output, mode, exclude_slots=_g5_excluded, required_slots=G5_REQUIRED_API_SLOTS)
+    cfg = bank0_cfg_text_g5(output)
+    # With the $47 exclusion active the API area legitimately differs from the
+    # normal DEV ROM (the excluded body becomes its fallback stub and shifts
+    # later stubs/overrides). Link the same API objects alone as the exact
+    # expected image; the full G5 link must match it byte for byte.
+    api_reference = None
+    if _g5_excluded:
+        api_reference = output / f"api-area-{variant}-g5.bin"
+        subprocess.run([ld65, "-C", str(cfg), "-o", str(api_reference),
+                        *map(str, objects)], check=True)
     exp_defs = _exp_defines(sel, track)
     # MAJOR-1: link each experimental body only when it is selected. The
     # (stub x5) order (proto, link, family, glue) is unchanged, so the
@@ -839,7 +854,6 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
                     *loader_defines, "-o", str(loader_obj), *g5_debug_flags], check=True)
     objects.append(loader_obj)
     bank, labels = output / f"bank0-{variant}-g5.bin", output / f"ipl-loader-g5-{variant}.lbl"
-    cfg = bank0_cfg_text_g5(output)
     subprocess.run([ld65, "-C", str(cfg), "-o", str(bank), "-Ln", str(labels),
                     "-m", str(output / f"ipl-loader-g5-{variant}.map"),
                     *map(str, objects)], check=True)
@@ -851,9 +865,12 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
     if len(bank_bytes) != BANK_BYTES:
         raise ValueError("G5 IPL loader bank 0 is not 8 KiB")
     # Pre-patch API area must equal the normal DEV ROM (experimental bodies
-    # live in BOOT, loader in CODE; neither touches $E000-$EFFF).
-    if bank_bytes[:0x1000] != original[:0x1000]:
-        raise ValueError("G5 pre-patch bank changed the API table/override area")
+    # live in BOOT, loader in CODE; neither touches $E000-$EFFF). When the G5
+    # contract excludes a slot, it must equal the exact API-only reference
+    # linked from the same excluded object set instead (see the helper).
+    validate_prepatch_api_area(
+        bank_bytes, original, excluded_slots=_g5_excluded,
+        api_reference=api_reference.read_bytes() if api_reference else None)
     # Ordered fail-closed patches: slot-$02 first, then slot-$33, then slot-$03
     # (same order and checks as tools/build_experimental_bios_boot.py), plus
     # the opt-in slot-$4A / slot-$25 / slot-$24 / slot-$36 / slot-$35 redirects last (stub defaults keep prior
@@ -973,7 +990,9 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
         allowed = unified_api_windows_35(slot02_addr)
     else:
         allowed = unified_api_windows(slot02_addr)
-    api_diff = [i for i in range(0x1000) if bytes(patched)[i] != original[i]]
+    # Baseline is the G5 pre-patch bank (pinned to the expected API area above),
+    # so exclusion-induced layout differences are not mistaken for patch drift.
+    api_diff = [i for i in range(0x1000) if bytes(patched)[i] != bank_bytes[i]]
     if not set(api_diff) <= allowed:
         raise ValueError("G5 image changed the API area outside the "
                          "slot-$02/slot-$33/slot-$03 patch windows")
@@ -1062,40 +1081,42 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
             bytes((0x4C, link_entry_addr & 0xFF, (link_entry_addr >> 8) & 0xFF)):
         raise ValueError("slot-$03 window is not the expected JMP link")
     # $4A stays a stub unless the experimental body is selected (SIMULATED
-    # control stays separate, never wired here).
+    # control stays separate, never wired here). These "unchanged" checks use
+    # the G5 pre-patch bank as the baseline (the API area is pinned to its
+    # expected image above), so an excluded slot's layout shift is not drift.
     at_4a = 3 * 0x4A
     if cd_4a == "stub":
-        if bytes(patched[at_4a:at_4a + 3]) != bytes(original[at_4a:at_4a + 3]):
+        if bytes(patched[at_4a:at_4a + 3]) != bytes(bank_bytes[at_4a:at_4a + 3]):
             raise ValueError("$4A table entry changed; SIMULATED control must stay separate")
     # $25 stays a stub unless the experimental body is selected.
     at_25 = 3 * 0x25
     if cd_25 == "stub":
-        if bytes(patched[at_25:at_25 + 3]) != bytes(original[at_25:at_25 + 3]):
+        if bytes(patched[at_25:at_25 + 3]) != bytes(bank_bytes[at_25:at_25 + 3]):
             raise ValueError("$25 table entry changed; stub default must stay separate")
     # $24 stays a stub unless the experimental body is selected.
     at_24 = 3 * 0x24
     if cd_24 == "stub":
-        if bytes(patched[at_24:at_24 + 3]) != bytes(original[at_24:at_24 + 3]):
+        if bytes(patched[at_24:at_24 + 3]) != bytes(bank_bytes[at_24:at_24 + 3]):
             raise ValueError("$24 table entry changed; stub default must stay separate")
     at_36 = 3 * 0x36
     if cd_36 == "stub":
-        if bytes(patched[at_36:at_36 + 3]) != bytes(original[at_36:at_36 + 3]):
+        if bytes(patched[at_36:at_36 + 3]) != bytes(bank_bytes[at_36:at_36 + 3]):
             raise ValueError("$36 table entry changed; stub default must stay separate")
     at_35 = 3 * 0x35
     if cd_35 == "stub":
-        if bytes(patched[at_35:at_35 + 3]) != bytes(original[at_35:at_35 + 3]):
+        if bytes(patched[at_35:at_35 + 3]) != bytes(bank_bytes[at_35:at_35 + 3]):
             raise ValueError("$35 table entry changed; stub default must stay separate")
     at_2c = 3 * 0x2C
     if cd_2c == "stub":
-        if bytes(patched[at_2c:at_2c + 3]) != bytes(original[at_2c:at_2c + 3]):
+        if bytes(patched[at_2c:at_2c + 3]) != bytes(bank_bytes[at_2c:at_2c + 3]):
             raise ValueError("$2C table entry changed; stub default must stay separate")
     at_2b = 3 * 0x2B
     if cd_2b == "stub":
-        if bytes(patched[at_2b:at_2b + 3]) != bytes(original[at_2b:at_2b + 3]):
+        if bytes(patched[at_2b:at_2b + 3]) != bytes(bank_bytes[at_2b:at_2b + 3]):
             raise ValueError("$2B table entry changed; stub default must stay separate")
     at_2a = 3 * 0x2A
     if cd_2a == "stub":
-        if bytes(patched[at_2a:at_2a + 3]) != bytes(original[at_2a:at_2a + 3]):
+        if bytes(patched[at_2a:at_2a + 3]) != bytes(bank_bytes[at_2a:at_2a + 3]):
             raise ValueError("$2A table entry changed; stub default must stay separate")
     # MEDIUM-2: build the final image in memory and verify it BEFORE any
     # disk write. A failed verification leaves no .pce behind and never

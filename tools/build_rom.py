@@ -67,9 +67,6 @@ EXISTING_OVERRIDE_SLOTS = frozenset({
     0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x40, 0x41,
     0x42, 0x43, 0x44, 0x45, 0x46, 0x4F,
 })
-# Aliases for callers/tests that name the policy differently.
-EXISTING_API_SLOTS = EXISTING_OVERRIDE_SLOTS
-LEGACY_OVERRIDE_SLOTS = EXISTING_OVERRIDE_SLOTS
 
 
 def slot_may_use_overrides_hi(slot: int) -> bool:
@@ -77,6 +74,22 @@ def slot_may_use_overrides_hi(slot: int) -> bool:
     return int(slot) not in EXISTING_OVERRIDE_SLOTS
 VECTORS_START = 0xFFF6
 OVERRIDES_HI_START = 0xFF7A
+# Explicit G5 loader build contract (Issue #1216): slots the G5 loader
+# requires real bodies for. Any other slot present in src/overrides that is
+# classified as excludable is a DEV-only OVERRIDES_HI body and is excluded
+# from G5 builds. Excluding a required slot is a fail-closed error.
+G5_REQUIRED_API_SLOTS = frozenset({0x02, 0x03, 0x24, 0x25, 0x2B, 0x2C, 0x33, 0x35, 0x36, 0x4A})
+# Slots that may be excluded from G5 builds (DEV-only OVERRIDES_HI bodies).
+# A slot present in src/overrides that is neither required nor excludable is
+# NEVER excluded (fail safe): it keeps its real body in G5.
+G5_EXCLUDABLE_API_SLOTS = frozenset({0x47})
+G5_PROFILE_ID = "g5-experimental"
+# Decision record (#1216):
+#   $47 MA_ATNI: excludable from G5 builds. Dependency evidence: no static/
+#     dynamic/table call or real-core need in the G5 loader path; capacity is
+#     recovered by dropping this DEV-only OVERRIDES_HI body.
+#   $33 EX_DSPOFF: REQUIRED in G5 (variant B passes through $33). It is NOT
+#     excluded; capacity for $33 is handled by keeping its body in place.
 BANK_BYTES = 8192
 IMAGE_BYTES = 256 * 1024
 EXIT_OK, EXIT_ERROR, EXIT_BLOCKED = 0, 2, 3  # BLOCKED = expected release refusal, never a build error
@@ -142,7 +155,59 @@ API_IMPLEMENTATION = _API_IMPLEMENTATION
 
 
 
-def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, deadline=None) -> list[Path]:
+def validate_g5_build_contract(profile_id=G5_PROFILE_ID, excluded_slots=None, required_slots=None):
+    """Minimal explicit G5 build/exclusion contract (fail closed).
+
+    Only two classifications exist: required slots (must keep their body) and
+    excludable slots (DEV-only OVERRIDES_HI bodies that may be dropped). A
+    slot is never classified by scanning the filesystem and an unclassified
+    slot is never excluded.
+    """
+    if profile_id != G5_PROFILE_ID:
+        raise ValueError(f"G5 build contract violation: unknown profile {profile_id!r}")
+    excluded = set(excluded_slots or ())
+    required = set(required_slots or G5_REQUIRED_API_SLOTS)
+    conflict = excluded & required
+    if conflict:
+        raise ValueError("G5 build contract violation: required API(s) excluded: "
+                         f"{sorted(f'${x:02X}' for x in conflict)}")
+    unclassified = excluded - set(G5_EXCLUDABLE_API_SLOTS)
+    if unclassified:
+        raise ValueError("G5 build contract violation: unclassified API(s) excluded: "
+                         f"{sorted(f'${x:02X}' for x in unclassified)}")
+    return True
+
+
+def validate_prepatch_api_area(bank_bytes, original, *, excluded_slots,
+                               api_reference=None):
+    """Exact $E000-$EFFF pre-patch identity check for G5-style bank0 images.
+
+    Without exclusions the API table/override area must equal the normal DEV
+    ROM. When the G5 contract excludes a slot (e.g. $47), that body is replaced
+    by its 5-byte fallback stub, which shifts every later stub/override address;
+    the correct expectation is then an API-only reference linked from the same
+    excluded object set, not the normal DEV ROM. Equality stays exact (no
+    masked bytes): a reference is mandatory whenever slots are excluded.
+    """
+    if len(bank_bytes) < 0x1000 or len(original) < 0x1000:
+        raise ValueError("G5 pre-patch API area: bank image is too short")
+    excluded = set(excluded_slots or ())
+    if not excluded:
+        if bank_bytes[:0x1000] != original[:0x1000]:
+            raise ValueError("G5 pre-patch bank changed the API table/override area")
+        return True
+    if api_reference is None:
+        raise ValueError("G5 pre-patch API area: excluded slots require an API reference")
+    if len(api_reference) < 0x1000:
+        raise ValueError("G5 pre-patch API area: API reference is too short")
+    if bank_bytes[:0x1000] != api_reference[:0x1000]:
+        raise ValueError("G5 pre-patch bank changed the API table/override area")
+    return True
+
+
+def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, deadline=None,
+                      exclude_slots: set[int] | None = None,
+                      required_slots: set[int] | None = None) -> list[Path]:
     """Assemble the generated API table plus every src/overrides/slot_XX.s object.
 
     Shared by the diagnostics that re-link bank0, so their API table and override
@@ -158,12 +223,30 @@ def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, d
     output.mkdir(parents=True, exist_ok=True)
     ca65 = executable('ca65')
     chosen = overrides(root)
+    excluded = set(exclude_slots or ())
+    if required_slots is None:
+        required = set(G5_REQUIRED_API_SLOTS)
+    else:
+        required = set(required_slots)
+    if exclude_slots is not None:
+        required = required | G5_REQUIRED_API_SLOTS
+    # Explicit contract validation (fail closed).
+    validate_g5_build_contract(profile_id=G5_PROFILE_ID,
+                               excluded_slots=excluded,
+                               required_slots=required)
+    # Drop excluded slots from the DEV override set: their API table entries
+    # stay on the fallback stub (no body linked). Used by profiles that must
+    # not carry unrelated DEV API bodies in their BOOT/CODE region.
+    for slot in excluded:
+        chosen.pop(slot, None)
     # Strict normal-dev map load (R38-B01): no independent parse, no fallback.
     _map_path, map_dict = _load_dev_multibank_map(root, profile="dev-multibank", required=True)
     raw_slots = (map_dict or {}).get("slots", {})
     map_slots: dict[int, dict] = {}
     for k, v in (raw_slots.items() if isinstance(raw_slots, dict) else []):
         slot_num = int(k, 16)
+        if slot_num in excluded:
+            continue
         if slot_num not in chosen:
             raise ValueError(f"normal DEV multibank map references non-override slot ${k}")
         map_slots[slot_num] = v

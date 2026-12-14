@@ -156,7 +156,7 @@ class TestModelVsBody(unittest.TestCase):
     def test_assembled_body_is_byte_identical_to_fixture(self):
         from build_rom import decode
         fixture_cfg = ('MEMORY { ROM: start = $C000, size = $2000, file = %O; }\n'
-                       'SEGMENTS { OVERRIDES: load = ROM, type = ro, start = $C000; }\n')
+                       'SEGMENTS { OVERRIDES_HI: load = ROM, type = ro, start = $C000; }\n')
         with tempfile.TemporaryDirectory() as td:
             work = Path(td)
             body = _assemble_body(work, BODY.read_text(encoding="utf-8"))
