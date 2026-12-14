@@ -125,8 +125,16 @@ def patch_preview(base: bytes, slot: int, slot_addr: int, unimpl_addr: int,
     off = slot_addr - 0xE000
     if off + PATCH_LEN > len(base):
         raise ValueError(f"api_slot_{slot:02X} offset is outside the image")
-    before = bytes((0xA2, slot, 0x4C, unimpl_addr & 0xFF, (unimpl_addr >> 8) & 0xFF))
-    if bytes(base[off:off + PATCH_LEN]) != before:
+    fallback_before = bytes((0xA2, slot, 0x4C, unimpl_addr & 0xFF, (unimpl_addr >> 8) & 0xFF))
+    # Slot $33 is now a linked project-own override (PR #1193); its body does not
+    # carry the unimplemented fallback sequence, so accept its override prologue too.
+    slot33_override_before = bytes((0x08, 0x48, 0xAD, 0x03, 0x25))
+    actual = bytes(base[off:off + PATCH_LEN])
+    if actual == fallback_before:
+        before = fallback_before
+    elif slot == 0x33 and actual == slot33_override_before:
+        before = slot33_override_before
+    else:
         raise ValueError(f"pre-patch bytes at ${slot_addr:04X} are not the slot-{slot:02X} fallback sequence")
     after = bytes(stub) + bytes((NOP,)) * (PATCH_LEN - len(stub))
     if len(after) != PATCH_LEN:

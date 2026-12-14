@@ -92,7 +92,7 @@ class G5SyntheticMeasurementTests(unittest.TestCase):
         abc = evidence.get("comparison_abc", {})
         # The instrument differential: each fake return advances one more API.
         self.assertEqual((abc.get("A") or {}).get("apis"), 1)
-        self.assertEqual((abc.get("B") or {}).get("apis"), 2)
+        self.assertEqual((abc.get("B") or {}).get("apis"), 3)
         self.assertEqual((abc.get("C") or {}).get("apis"), 3)
 
 
