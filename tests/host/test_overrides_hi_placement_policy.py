@@ -33,7 +33,14 @@ class TestOverridesHiPlacementPolicy(unittest.TestCase):
         # every slot with a recorded DEV implementation is an existing API.
         ledger = json.loads((ROOT / "spec" / "dev_implementations.json").read_text())
         implemented = {s["id"] for s in ledger["slots"] if s.get("implementation")}
-        self.assertEqual(EXISTING_OVERRIDE_SLOTS, implemented)
+        # New APIs may be implemented in OVERRIDES_HI; those are not "existing"
+        # bodies and must stay out of EXISTING_OVERRIDE_SLOTS.
+        hi_implemented = set()
+        for sid in implemented:
+            src = ROOT / "src" / "overrides" / f"slot_{sid:02X}.s"
+            if src.exists() and '.segment "OVERRIDES_HI"' in src.read_text():
+                hi_implemented.add(sid)
+        self.assertEqual(EXISTING_OVERRIDE_SLOTS, implemented - hi_implemented)
 
     def test_existing_slot_in_overrides_hi_rejected(self):
         # An existing API body (slot $1E is in the baseline) must not move.

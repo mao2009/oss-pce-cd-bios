@@ -27,6 +27,17 @@ class BuildMemopen4AHostTests(unittest.TestCase):
         cls.orig = out / "dev-only-not-compatible-syscard3.pce"
         assert cls.orig.is_file()
         cls.normal = cls.orig.read_bytes()
+        # The G5 build excludes the DEV-only $47 OVERRIDES_HI body, which
+        # restores its 5-byte fallback stub and shifts the later API area.
+        # This baseline links the normal DEV ROM without $47, i.e. the exact
+        # excluded layout (byte-identical to the builder's API-only reference).
+        import shutil
+        root = Path(cls._tmp.name) / "root-no47"
+        shutil.copytree(ROOT / "src", root / "src")
+        shutil.copytree(ROOT / "spec", root / "spec")
+        (root / "src" / "overrides" / "slot_47.s").unlink()
+        cls.normal_excluded = build_rom.build(
+            Path(cls._tmp.name) / "no47", root=root).read_bytes()
 
     @classmethod
     def tearDownClass(cls):
@@ -53,7 +64,7 @@ class BuildMemopen4AHostTests(unittest.TestCase):
             fb = syms["api_slot_4A"]
             self.assertEqual(tuple(tab), (0x4C, fb & 0xFF, (fb >> 8) & 0xFF))
             self.assertEqual(data[3 * 0x4A:3 * 0x4A + 3],
-                             self.normal[3 * 0x4A:3 * 0x4A + 3])
+                             self.normal_excluded[3 * 0x4A:3 * 0x4A + 3])
             # MAJOR-1: stub default must not link the experimental body.
             # Table identity alone is insufficient; check the whole ROM.
             self.assertNotIn("ex_memopen_entry", syms)
