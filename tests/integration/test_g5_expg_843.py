@@ -374,7 +374,11 @@ class Expg843FullChain(unittest.TestCase):
         sys.path[:0] = [str(ROOT / "tools")]
         import build_experimental_bios_boot as beb
         data = self.rom.read_bytes()
-        api_diff = {i for i in range(0x1000) if data[i] != self.normal[i]}
+        # The G5 contract excludes $33 and $47, so the API area legitimately
+        # differs from the normal DEV ROM: diff against the builder's API-only
+        # reference linked from the same excluded object set.
+        reference = (self.out / "api-area-expg-g5.bin").read_bytes()
+        api_diff = {i for i in range(0x1000) if data[i] != reference[i]}
         wall = beb.unified_api_windows_4a_25_24_36_35_2c_2b(
             self.syms["api_slot_02"])
         # The diff must stay inside the allowlist (some allowed windows
