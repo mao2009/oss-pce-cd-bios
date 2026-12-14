@@ -7,7 +7,9 @@ The GPL-linked probe executable is local-only and excluded from CI artifacts.
 import argparse
 import hashlib
 import json
+import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -73,9 +75,13 @@ sys.path.insert(0, str(ROOT / 'tools'))
 from environment import DEPENDENCIES, dependency_dir
 from build_rom import verify_dev_rom
 from build_inputs import libretro_objects
+from core_provenance import (ManifestError, PROBE_BUILD_SUFFIX, reject_duplicate_keys,
+                             require_relative_posix_path, require_sha256, sha256_file)
 
-PROBE_BUILD_SCHEMA = 'pce-probe-build-v1'
-PROBE_BUILD_SUFFIX = '.build.json'
+PROBE_BUILD_SCHEMA = 'pce-probe-build-v2'
+PROBE_BUILD_TIMEOUT_S = 900
+PROBE_BUILD_RECORD_LIMIT = 1 << 20
+PROBE_RECORD_KEYS = frozenset({'schema', 'probe_sha256', 'source_root', 'objects', 'objects_order'})
 
 
 class ProbeBuildError(subprocess.CalledProcessError, ValueError):
@@ -93,93 +99,319 @@ class ProbeBuildError(subprocess.CalledProcessError, ValueError):
         return f"BLOCKED: probe build failed (exit {self.returncode}): {' '.join(map(str, self.cmd))}\n{self.stderr_tail}"
 
 
-def build_command(cmd, **kwargs):
-    """Run one build command with captured output; a failure raises ProbeBuildError."""
+class ProbeBuildTimeout(ProbeBuildError):
+    """The bounded probe build did not finish: BLOCKED/TIMEOUT/NOT_RUN, never PASS."""
+
+    def __init__(self, cmd, timeout, stderr=''):
+        super().__init__(None, cmd, stderr)
+        self.timeout = timeout
+
+    def __str__(self):
+        return (f"BLOCKED: probe build TIMEOUT after {self.timeout}s: "
+                f"{' '.join(map(str, self.cmd))}\n{self.stderr_tail}")
+
+
+def _kill_process_group(process):
+    """Kill the build and every child it started (the build runs in its own session)."""
     try:
-        return subprocess.run(cmd, check=True, capture_output=True, text=True, **kwargs)
-    except subprocess.CalledProcessError as error:
-        raise ProbeBuildError(error.returncode, error.cmd, error.stderr) from error
+        os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+    except (AttributeError, OSError):
+        try:
+            process.kill()
+        except OSError:
+            pass
+
+
+def build_command(cmd, timeout=PROBE_BUILD_TIMEOUT_S, **kwargs):
+    """Run one build command with captured output and a finite timeout.
+
+    A non-zero exit raises ProbeBuildError; a timeout kills the whole process group and
+    raises ProbeBuildTimeout (never a partial success).
+    """
+    process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                               start_new_session=(os.name == 'posix'), **kwargs)
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_process_group(process)
+        _, stderr = process.communicate()
+        raise ProbeBuildTimeout(cmd, timeout, stderr) from None
+    if process.returncode:
+        raise ProbeBuildError(process.returncode, cmd, stderr)
+    return subprocess.CompletedProcess(cmd, 0, stdout, stderr)
 
 
 def file_sha256(path):
-    """SHA-256 of a file, streamed in bounded chunks (never read whole into memory)."""
-    digest = hashlib.sha256()
-    with open(path, 'rb') as handle:
-        while chunk := handle.read(1024 * 1024):
-            digest.update(chunk)
-    return digest.hexdigest()
+    """SHA-256 of a file through the one shared streaming implementation (core_provenance)."""
+    return sha256_file(path)
+
+
+def _reject_json_constant(value):
+    raise ValueError(f'invalid JSON constant {value!r}')
+
+
+def _record_json(raw):
+    """Strict JSON for the build record: UTF-8, no duplicate keys, no NaN/Infinity, bounded nesting."""
+    try:
+        text = raw.decode('utf-8')
+    except UnicodeDecodeError as error:
+        raise ValueError(f'probe build record is not UTF-8: {error}') from error
+    try:
+        return json.loads(text, object_pairs_hook=reject_duplicate_keys,
+                          parse_constant=_reject_json_constant)
+    except (ValueError, RecursionError) as error:
+        raise ValueError(f'probe build record is not valid JSON: {error}') from error
+
+
+def _source_root(value):
+    """A normalised absolute real directory, or ValueError (never a path that escapes via .. or symlinks)."""
+    if not isinstance(value, str) or not value or '\0' in value or '\\' in value:
+        raise ValueError('probe build record source_root must be a non-empty POSIX path')
+    if os.path.normpath(value) != value:
+        raise ValueError(f'probe build record source_root is not normalised: {value!r}')
+    root = Path(value)
+    if not root.is_absolute():
+        raise ValueError(f'probe build record source_root is not absolute: {value!r}')
+    try:
+        resolved = root.resolve(strict=True)
+    except OSError as error:
+        raise ValueError(f'probe build record source_root is unreadable: {error}') from error
+    if resolved != root or not root.is_dir():
+        raise ValueError(f'probe build record source_root is not a real directory: {value!r}')
+    return root
+
+
+def _object_relative_paths(paths, root):
+    """Normalise an ordered $(OBJECTS) list into unique source-root-relative POSIX paths.
+
+    Empty, non-absolute, missing, escaping (.. or symlink), duplicate or non-file entries are
+    refused. The order is kept because the canonical Makefile order is part of the record.
+    """
+    if not isinstance(paths, (list, tuple)) or not paths:
+        raise ValueError('linked object set is empty')
+    ordered, seen = [], set()
+    for raw in paths:
+        try:
+            path = Path(raw)
+        except TypeError as error:
+            raise ValueError(f'linked object path is not a path: {raw!r}') from error
+        if not path.is_absolute():
+            raise ValueError(f'linked object path is not absolute: {raw!r}')
+        try:
+            actual = path.resolve(strict=True)
+        except OSError as error:
+            raise ValueError(f'linked object is unreadable: {raw!r}: {error}') from error
+        if root != actual and root not in actual.parents:
+            raise ValueError(f'linked object escapes the source root: {raw!r}')
+        if not actual.is_file():
+            raise ValueError(f'linked object is not a file: {raw!r}')
+        relative = actual.relative_to(root).as_posix()
+        try:
+            require_relative_posix_path(relative)
+        except ManifestError as error:
+            raise ValueError(f'linked object path is unusable: {error}') from error
+        if relative in seen:
+            raise ValueError(f'duplicate linked object after normalisation: {relative!r}')
+        seen.add(relative)
+        ordered.append(relative)
+    return ordered
 
 
 def probe_build_record_path(probe):
     return Path(str(probe) + PROBE_BUILD_SUFFIX)
 
 
-def load_probe_build_record(probe):
+def load_probe_build_record(probe, canonical_objects=None):
     """Manifest-relative linked inputs of a probe built by compile_probe, verified now.
 
-    Returns {relative path: object path}. Refuses (ValueError) a missing/corrupt record, a probe
-    whose bytes no longer match the record (substituted), or a linked object that changed after
-    the link. The probe itself is generated, so it is identified through these bound inputs.
+    Returns {relative path: object path}. Refuses (ValueError) a missing/corrupt/malformed
+    record, a probe or object whose bytes no longer match, a linked-input set that is not
+    exactly the canonical Makefile ``$(OBJECTS)`` (order included), an escaping or symlinked
+    path, or a canonical object query that fails or times out. The probe is generated, so it
+    is identified through these bound inputs and never as a normal core binary.
     """
     probe = Path(probe)
     record_path = probe_build_record_path(probe)
     try:
-        record = json.loads(record_path.read_text(encoding='utf-8'))
-    except (OSError, ValueError) as error:
+        size = record_path.stat().st_size
+        if size > PROBE_BUILD_RECORD_LIMIT:
+            raise ValueError(f'probe build record is too large: {size} bytes')
+        raw = record_path.read_bytes()
+    except OSError as error:
         raise ValueError(f'probe build record unreadable: {error}') from error
-    if not isinstance(record, dict) or record.get('schema') != PROBE_BUILD_SCHEMA:
-        raise ValueError('probe build record has an unexpected schema')
-    if set(record) != {'schema', 'probe_sha256', 'source_root', 'objects'}:
-        raise ValueError('probe build record has unexpected keys')
+    record = _record_json(raw)
+    if not isinstance(record, dict) or set(record) != PROBE_RECORD_KEYS:
+        raise ValueError(f'probe build record keys must be exactly {sorted(PROBE_RECORD_KEYS)}')
+    if record['schema'] != PROBE_BUILD_SCHEMA:
+        raise ValueError(f"probe build record schema {record['schema']!r} is not {PROBE_BUILD_SCHEMA!r}")
+    try:
+        probe_digest = require_sha256(record['probe_sha256'], 'probe_sha256')
+    except ManifestError as error:
+        raise ValueError(str(error)) from error
+    root = _source_root(record['source_root'])
+    objects = record['objects']
+    if type(objects) is not dict or not objects:
+        raise ValueError('probe build record lists no linked objects')
+    for relative, digest in objects.items():
+        try:
+            require_relative_posix_path(relative)
+            require_sha256(digest, f'linked object {relative!r} sha256')
+        except ManifestError as error:
+            raise ValueError(str(error)) from error
+    order = record['objects_order']
+    if type(order) is not list or not order or any(type(item) is not str for item in order):
+        raise ValueError('probe build record objects_order must be a non-empty string list')
+    if len(set(order)) != len(order):
+        raise ValueError('probe build record objects_order contains duplicate entries')
+    if len(order) != len(objects) or set(order) != set(objects):
+        raise ValueError('probe build record objects_order does not exactly match its linked objects')
     if not probe.is_file():
         raise ValueError(f'probe missing: {probe}')
-    if record['probe_sha256'] != file_sha256(probe):
+    if file_sha256(probe) != probe_digest:
         raise ValueError('probe sha256 does not match its build record (substituted probe)')
-    source_root = Path(record['source_root'])
-    objects = record['objects']
-    if not isinstance(objects, dict) or not objects:
-        raise ValueError('probe build record lists no linked objects')
     linked = {}
-    for relative, digest in objects.items():
-        path = PurePosixPath(relative)
-        if path.is_absolute() or any(part in ('', '.', '..') for part in path.parts):
-            raise ValueError(f'linked object path is not manifest-relative: {relative!r}')
-        object_path = source_root / path
-        if not object_path.is_file():
-            raise ValueError(f'linked object missing: {relative}')
-        if file_sha256(object_path) != digest:
+    for relative in order:
+        object_path = root / PurePosixPath(relative)
+        try:
+            actual = object_path.resolve(strict=True)
+        except OSError as error:
+            raise ValueError(f'linked object is unreadable: {relative!r}: {error}') from error
+        if actual != object_path:
+            raise ValueError(f'linked object path is a symlink or not normalised: {relative!r}')
+        if root not in actual.parents or not actual.is_file():
+            raise ValueError(f'linked object escapes the source root or is not a file: {relative!r}')
+        if file_sha256(actual) != objects[relative]:
             raise ValueError(f'linked object changed after the probe was built: {relative}')
-        linked[relative] = object_path
+        linked[relative] = actual
+    if canonical_objects is None:
+        try:
+            canonical = libretro_objects(root)
+        except subprocess.TimeoutExpired as error:
+            raise ValueError(f'BLOCKED: TIMEOUT querying canonical Makefile objects: {error}') from error
+        except (OSError, subprocess.SubprocessError, ValueError) as error:
+            raise ValueError(f'BLOCKED: canonical Makefile objects unavailable: {error}') from error
+    else:
+        canonical = canonical_objects
+    expected = _object_relative_paths(canonical, root)
+    if expected != order:
+        raise ValueError('probe build record linked-input set does not exactly match the canonical '
+                         'Makefile $(OBJECTS) (subset, extra, duplicate or reordered input)')
     return linked
+
+
+def _atomic_write_json(path, document):
+    payload = json.dumps(document, sort_keys=True) + '\n'
+    path = Path(path)
+    descriptor, temporary = tempfile.mkstemp(prefix=path.name + '.', suffix='.tmp', dir=str(path.parent))
+    try:
+        with os.fdopen(descriptor, 'w', encoding='utf-8') as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
+def _remove(path):
+    try:
+        Path(path).unlink()
+    except FileNotFoundError:
+        pass
+
+
+def _snapshot_object(source, destination):
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, destination)
+    os.chmod(destination, 0o444)
+    return file_sha256(destination)
 
 
 def compile_probe(output, source_name='geargrafx_api_probe.cpp', target_name='geargrafx-api-probe'):
     if not shutil.which('g++'):
         raise ValueError('BLOCKED: missing g++')
     source = dependency_dir('geargrafx').with_name(dependency_dir('geargrafx').name + '-debugger')
-    make_dir = source / 'platforms/libretro'
+    root = source.resolve()
+    make_dir = root / 'platforms/libretro'
     # Ask upstream's pinned Makefile for its object list; do not copy core code.
     try:
-        objects = libretro_objects(source)
+        canonical = libretro_objects(root)
+    except subprocess.TimeoutExpired as error:
+        raise ProbeBuildTimeout(error.cmd or ['make'], error.timeout, '') from error
     except subprocess.CalledProcessError as error:
         raise ProbeBuildError(error.returncode, error.cmd, error.stderr or '') from error
+    ordered = _object_relative_paths(canonical, root)
     target = output / target_name
-    result = build_command(['g++', '-std=c++11', '-O0', '-fno-rtti', '-D__LIBRETRO__',
-                    '-DGG_DISABLE_VGMRECORDER', '-DGG_ENABLE_CDROM_CUEBIN_READAHEAD',
-                    '-I' + str(source / 'src'), '-I' + str(make_dir),
-                    '-I' + str(source / 'platforms/shared/dependencies/miniz'),
-                    '-I' + str(source / 'platforms/shared/dependencies/json'), str(Path(__file__).with_name(source_name)),
-                    *map(str, objects), '-pthread', '-lm', '-o', str(target)])
-    if result.stderr:  # compiler warnings on success stay visible
-        sys.stderr.write(result.stderr)
-    # Bind the generated probe to the exact objects that were linked, so evidence can name the
-    # executed artifact instead of an unrelated libretro .so.
-    root = source.resolve()
-    record = {'schema': PROBE_BUILD_SCHEMA, 'probe_sha256': file_sha256(target),
-              'source_root': str(root),
-              'objects': {path.relative_to(root).as_posix(): file_sha256(path) for path in objects}}
-    probe_build_record_path(target).write_text(json.dumps(record, sort_keys=True) + '\n', encoding='utf-8')
+    record_path = probe_build_record_path(target)
+    # A failed or aborted build must never leave an older record/probe reusable under this name.
+    _remove(record_path)
+    _remove(target)
+    snapshot_dir = Path(tempfile.mkdtemp(prefix='pce-probe-inputs-'))
+    try:
+        # Link only from a private snapshot: the record describes the exact bytes handed to the
+        # linker, not whatever the live object path holds after the link returns. The setup lock
+        # (tools/setup.py) only serialises setup builds; it cannot stop a concurrent rebuild or an
+        # unrelated writer, so the snapshot -- not the lock -- is what binds the linked bytes.
+        snapshots = []
+        for relative in ordered:
+            destination = snapshot_dir / PurePosixPath(relative)
+            snapshots.append((relative, destination,
+                              _snapshot_object(root / PurePosixPath(relative), destination)))
+        result = build_command([
+            'g++', '-std=c++11', '-O0', '-fno-rtti', '-D__LIBRETRO__',
+            '-DGG_DISABLE_VGMRECORDER', '-DGG_ENABLE_CDROM_CUEBIN_READAHEAD',
+            '-I' + str(root / 'src'), '-I' + str(make_dir),
+            '-I' + str(root / 'platforms/shared/dependencies/miniz'),
+            '-I' + str(root / 'platforms/shared/dependencies/json'),
+            str(Path(__file__).with_name(source_name)),
+            *[str(destination) for _, destination, _ in snapshots],
+            '-pthread', '-lm', '-o', str(target)], timeout=PROBE_BUILD_TIMEOUT_S)
+        if result.stderr:  # compiler warnings on success stay visible
+            sys.stderr.write(result.stderr)
+        # Re-verify after the link: the snapshot bytes that were linked are still those hashed.
+        for relative, destination, digest in snapshots:
+            if file_sha256(destination) != digest:
+                raise ProbeBuildError(None, ['probe-inputs'], f'snapshot changed during link: {relative}')
+        record = {'schema': PROBE_BUILD_SCHEMA, 'probe_sha256': file_sha256(target),
+                  'source_root': str(root),
+                  'objects': {relative: digest for relative, _, digest in snapshots},
+                  'objects_order': ordered}
+        _atomic_write_json(record_path, record)
+    except BaseException:
+        _remove(record_path)
+        _remove(target)
+        raise
+    finally:
+        shutil.rmtree(snapshot_dir, ignore_errors=True)
     return target
+
+
+def core_runtime_version(core):
+    """The libretro core's own version string (a claim), or None when it cannot be read.
+
+    Contradiction-only: callers pass it to core_provenance.identify_core, which refuses a
+    claim that disagrees with the manifest. It never establishes a revision by itself.
+    """
+    import ctypes
+
+    class SystemInfo(ctypes.Structure):
+        _fields_ = [("name", ctypes.c_char_p), ("version", ctypes.c_char_p),
+                    ("extensions", ctypes.c_char_p), ("need_fullpath", ctypes.c_bool),
+                    ("block_extract", ctypes.c_bool)]
+
+    try:
+        library = ctypes.CDLL(str(core))
+        library.retro_get_system_info.argtypes = [ctypes.POINTER(SystemInfo)]
+        library.retro_get_system_info.restype = None
+        info = SystemInfo()
+        library.retro_get_system_info(ctypes.byref(info))
+        return info.version.decode("utf-8") if info.version else None
+    except (OSError, AttributeError, UnicodeDecodeError):
+        return None
 
 
 def run_probe(probe, rom, cue):

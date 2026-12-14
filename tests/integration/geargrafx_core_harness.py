@@ -209,7 +209,7 @@ def main():
     from build_rom import verify_dev_rom
     from environment import DEPENDENCIES
     from core_provenance import identify_core
-    from geargrafx_api import compile_probe, load_probe_build_record
+    from geargrafx_api import compile_probe, load_probe_build_record, core_runtime_version
     from geargrafx_contracts import execute
     dev = ROOT / "build" / args.mode / "bios-dev"
     base = (dev / "dev-only-not-compatible-syscard3.pce").read_bytes()
@@ -235,7 +235,14 @@ def main():
         linked = None  # unbound probe: identify_core refuses it rather than guessing
     # The executed artifact is the generated probe linked from the debugger objects, not the
     # libretro .so. Its manifest is resolved beside those inputs (or refused when ambiguous).
-    provenance = identify_core(core_path=probe, linked_artifacts=linked)
+    # generated_probe=True: a failed build record can never fall back to core-binary identity.
+    try:
+        from environment import core_path
+        claim = core_runtime_version(core_path())
+    except (ValueError, OSError, AttributeError):
+        claim = None  # no readable core version: no claim is better than a guessed one
+    provenance = identify_core(core_path=probe, linked_artifacts=linked, generated_probe=True,
+                               runtime_version=claim)
     labels = out / "trace-labels.txt"
     labels.write_text("".join(f"{n} {symbols[n]:04x}\n" for n in CHECKPOINTS))
     results, bad = [], []
@@ -254,6 +261,14 @@ def main():
             print(f"{case['name']}: {verdict} {statuses} {'ok' if ok else 'UNEXPECTED'} {failures}")
             if not ok:
                 bad.append(case["name"])
+    # Identity is bound until execution and re-verified afterwards: a probe or object replaced
+    # while the cases ran must not be reported under the earlier provenance.
+    try:
+        after = load_probe_build_record(probe)
+    except (OSError, ValueError) as error:
+        raise ValueError(f"probe identity changed during execution: {error}") from error
+    if after != linked:
+        raise ValueError("probe identity changed during execution (linked inputs differ)")
     (out / "core-harness-evidence.json").write_text(json.dumps({
         "scope": "original harness on real Geargrafx, no-media HuCard load; NOT reference BIOS ABI",
         "geargrafx_revision": DEPENDENCIES["geargrafx"]["revision"], "steps_per_cycle": STEPS,

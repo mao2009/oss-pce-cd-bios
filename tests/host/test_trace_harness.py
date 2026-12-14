@@ -5,8 +5,10 @@ import json
 import os
 from pathlib import Path
 import sys
+import subprocess
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -449,12 +451,9 @@ class DoctorTests(unittest.TestCase):
                 self.assertEqual(harness.trace(args)["status"], "FAIL", (steps, kind))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class ProbeBuildRecordTests(unittest.TestCase):
-    """The probe build record binds a generated probe to the objects that were linked."""
+    """The probe build record binds a generated probe to the exact objects that were linked."""
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -464,16 +463,18 @@ class ProbeBuildRecordTests(unittest.TestCase):
         self.object = self.root / "platforms/libretro/core.o"
         self.object.parent.mkdir(parents=True)
         self.object.write_bytes(b"debugger object")
+        (self.object.parent / "Makefile").write_text("OBJECTS = core.o\n")
         self.probe = self.dir / "probe"
         self.probe.write_bytes(b"generated probe")
         from geargrafx_api import probe_build_record_path
         self.record_path = probe_build_record_path(self.probe)
 
     def write_record(self, **overrides):
-        from geargrafx_api import file_sha256
-        record = {"schema": "pce-probe-build-v1", "probe_sha256": file_sha256(self.probe),
-                  "source_root": str(self.root),
-                  "objects": {"platforms/libretro/core.o": file_sha256(self.object)}}
+        from geargrafx_api import PROBE_BUILD_SCHEMA, file_sha256
+        record = {"schema": PROBE_BUILD_SCHEMA, "probe_sha256": file_sha256(self.probe),
+                  "source_root": str(self.root.resolve()),
+                  "objects": {"platforms/libretro/core.o": file_sha256(self.object)},
+                  "objects_order": ["platforms/libretro/core.o"]}
         record.update(overrides)
         self.record_path.write_text(json.dumps(record))
 
@@ -501,16 +502,102 @@ class ProbeBuildRecordTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unreadable"):
             self.load()
         self.record_path.write_text("{broken")
-        with self.assertRaisesRegex(ValueError, "unreadable"):
+        with self.assertRaisesRegex(ValueError, "not valid JSON"):
             self.load()
         self.record_path.write_text(json.dumps({"schema": "other"}))
-        with self.assertRaisesRegex(ValueError, "schema"):
+        with self.assertRaisesRegex(ValueError, "keys must be exactly"):
             self.load()
 
-    def test_escaping_object_paths_are_refused(self):
-        self.write_record(objects={"../escape.o": "a" * 64})
-        with self.assertRaisesRegex(ValueError, "manifest-relative"):
+    def test_duplicate_json_keys_are_refused(self):
+        self.record_path.write_text('{"schema": "a", "schema": "b"}')
+        with self.assertRaisesRegex(ValueError, "duplicate"):
             self.load()
+
+    def test_non_utf8_and_excessive_nesting_are_refused(self):
+        self.record_path.write_bytes(b"\xff\xfe")
+        with self.assertRaisesRegex(ValueError, "not UTF-8"):
+            self.load()
+        self.record_path.write_text("[" * 10000 + "]" * 10000)
+        with self.assertRaisesRegex(ValueError, "not valid JSON"):
+            self.load()
+
+    def test_oversized_record_is_refused(self):
+        from geargrafx_api import PROBE_BUILD_RECORD_LIMIT
+        self.record_path.write_bytes(b" " * (PROBE_BUILD_RECORD_LIMIT + 1))
+        with self.assertRaisesRegex(ValueError, "too large"):
+            self.load()
+
+    def test_schema_and_value_types_are_strict(self):
+        cases = [
+            {"schema": None}, {"schema": "pce-probe-build-v1"},
+            {"probe_sha256": None}, {"probe_sha256": "a" * 63}, {"probe_sha256": "A" * 64},
+            {"source_root": None}, {"source_root": 1}, {"source_root": "relative"},
+            {"source_root": str(self.root) + "/../geargrafx-debugger"},
+            {"objects": None}, {"objects": []}, {"objects": 1}, {"objects": True}, {"objects": {}},
+            {"objects": {"platforms/libretro/core.o": None}},
+            {"objects": {"platforms/libretro/core.o": "a" * 64}},
+            {"objects_order": None}, {"objects_order": []}, {"objects_order": "x"},
+            {"objects_order": [1]}, {"unknown": 1},
+        ]
+        for override in cases:
+            with self.subTest(override=override):
+                self.write_record(**override)
+                with self.assertRaises(ValueError):
+                    self.load()
+
+    def test_escaping_object_paths_are_refused(self):
+        digest = "a" * 64
+        for relative in ("../escape.o", "/absolute.o", "platforms/../../escape.o", "a\\b.o"):
+            with self.subTest(relative=relative):
+                self.write_record(objects={relative: digest}, objects_order=[relative])
+                with self.assertRaisesRegex(ValueError, "artifact path|must stay relative"):
+                    self.load()
+
+    def test_symlink_escape_is_refused(self):
+        from geargrafx_api import file_sha256
+        outside = self.dir / "outside.o"
+        outside.write_bytes(b"outside")
+        link = self.root / "platforms/libretro/escape.o"
+        link.symlink_to(outside)
+        self.write_record(objects={"platforms/libretro/escape.o": file_sha256(outside)},
+                          objects_order=["platforms/libretro/escape.o"])
+        with self.assertRaisesRegex(ValueError, "symlink|escapes"):
+            self.load()
+
+    def test_partial_extra_reordered_and_duplicate_sets_are_refused(self):
+        from geargrafx_api import file_sha256
+        extra = self.root / "platforms/libretro/extra.o"
+        extra.write_bytes(b"extra object")
+        third = self.root / "platforms/libretro/third.o"
+        third.write_bytes(b"third object")
+        core = "platforms/libretro/core.o"
+        extra_rel = "platforms/libretro/extra.o"
+        (self.object.parent / "Makefile").write_text(f"OBJECTS = core.o extra.o\n")
+        cases = [
+            # partial: canonical has core + extra, the record only core.
+            {"objects": {core: file_sha256(self.object)}, "objects_order": [core]},
+            # extra: canonical has core + extra, the record adds a third.
+            {"objects": {core: file_sha256(self.object), extra_rel: file_sha256(extra),
+                         "platforms/libretro/third.o": file_sha256(third)},
+             "objects_order": [core, extra_rel, "platforms/libretro/third.o"]},
+            # reordered: same set, wrong canonical order.
+            {"objects": {core: file_sha256(self.object), extra_rel: file_sha256(extra)},
+             "objects_order": [extra_rel, core]},
+            # duplicate order entry.
+            {"objects": {core: file_sha256(self.object)}, "objects_order": [core, core]},
+        ]
+        for override in cases:
+            with self.subTest(override=override):
+                self.write_record(**override)
+                with self.assertRaisesRegex(ValueError, "canonical|duplicate|exactly match"):
+                    self.load()
+
+    def test_canonical_makefile_query_timeout_is_blocked(self):
+        self.write_record()
+        with patch("geargrafx_api.libretro_objects",
+                   side_effect=subprocess.TimeoutExpired(["make"], 1)):
+            with self.assertRaisesRegex(ValueError, "TIMEOUT"):
+                self.load()
 
     def test_normal_setup_run_evidence_path_is_formal(self):
         # The manifest is resolved beside the linked inputs (no GEARGRAFX_CORE_MANIFEST) and
@@ -535,3 +622,149 @@ class ProbeBuildRecordTests(unittest.TestCase):
                                       {"platforms/libretro/geargrafx_libretro.so": "a" * 64}))
         prov = identify_core(core_path=self.probe, linked_artifacts=self.load(), environ={})
         self.assertEqual((prov.status, prov.validation_scope), ("REFUSED", "UNKNOWN"))
+
+
+class ProbeBuildTests(unittest.TestCase):
+    """compile_probe binds the record to the snapshot bytes actually linked (R5-01/R5-02/R5-07)."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.dir = Path(self.temp.name)
+        self.fake_dependency = self.dir / ("geargrafx-" + "1" * 40)
+        self.root = self.fake_dependency.with_name(self.fake_dependency.name + "-debugger")
+        (self.root / "platforms/libretro").mkdir(parents=True)
+        (self.root / "src").mkdir()
+        self.objects = [self.root / "platforms/libretro/a.o", self.root / "platforms/libretro/b.o"]
+        for index, path in enumerate(self.objects):
+            path.write_bytes(f"object {index}".encode())
+        self.target = self.dir / "geargrafx-api-probe"
+        for owner, name, value in ((ga := __import__("geargrafx_api"), "dependency_dir", self.fake_dependency),
+                                   (ga.shutil, "which", "/usr/bin/g++")):
+            patcher = patch.object(owner, name, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def record(self):
+        return json.loads(Path(str(self.target) + ".build.json").read_text())
+
+    def success(self, cmd, **kwargs):
+        Path(cmd[cmd.index("-o") + 1]).write_bytes(b"probe bytes")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    def compile(self, objects=None, build=None):
+        import geargrafx_api as ga
+        with patch.object(ga, "libretro_objects", return_value=self.objects if objects is None else objects), \
+                patch.object(ga, "build_command", side_effect=build or self.success):
+            return ga.compile_probe(self.dir)
+
+    def test_record_matches_the_canonical_set_and_order(self):
+        self.assertEqual(self.compile(), self.target)
+        record = self.record()
+        relative = [path.relative_to(self.root).as_posix() for path in self.objects]
+        self.assertEqual(record["objects_order"], relative)
+        self.assertEqual(set(record["objects"]), set(relative))
+        from geargrafx_api import file_sha256
+        self.assertEqual(record["objects"][relative[0]], file_sha256(self.objects[0]))
+
+    def test_empty_duplicate_and_escaping_object_sets_are_refused(self):
+        outside = self.dir / "outside.o"
+        outside.write_bytes(b"outside")
+        link = self.root / "platforms/libretro/link.o"
+        link.symlink_to(outside)
+        for objects in ([], [self.objects[0], self.objects[0]], [outside], [link]):
+            with self.subTest(objects=objects):
+                with self.assertRaises(ValueError):
+                    self.compile(objects=objects)
+                self.assertFalse(self.target.exists())
+                self.assertFalse(Path(str(self.target) + ".build.json").exists())
+
+    def test_in_link_substitution_does_not_desynchronise_the_record(self):
+        """A barrier, not a sleep: the object is replaced while the linker is running."""
+        import geargrafx_api as ga
+        ready, replaced = threading.Event(), threading.Event()
+        linked = {}
+
+        def mutate():
+            self.assertTrue(ready.wait(5))
+            self.objects[0].write_bytes(b"substituted during link")
+            replaced.set()
+
+        def build(cmd, **kwargs):
+            paths = [Path(arg) for arg in cmd if str(arg).endswith(".o")]
+            ready.set()
+            self.assertTrue(replaced.wait(5))
+            # What the linker reads: the files it was handed, after the original was replaced.
+            linked.update({path.name: path.read_bytes() for path in paths})
+            Path(cmd[cmd.index("-o") + 1]).write_bytes(b"probe bytes")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        thread = threading.Thread(target=mutate)
+        thread.start()
+        try:
+            self.compile(build=build)
+        finally:
+            thread.join(5)
+        self.assertFalse(thread.is_alive())
+        record = self.record()
+        first = self.objects[0].relative_to(self.root).as_posix()
+        # The record describes the bytes linked, not the post-link contents of the live path.
+        self.assertEqual(record["objects"][first], hashlib.sha256(linked["a.o"]).hexdigest())
+        self.assertNotEqual(record["objects"][first],
+                            hashlib.sha256(self.objects[0].read_bytes()).hexdigest())
+
+    def test_failed_or_timed_out_build_never_reuses_an_old_record_or_probe(self):
+        import geargrafx_api as ga
+        self.target.write_bytes(b"old probe")
+        Path(str(self.target) + ".build.json").write_text("{\"old\": true}")
+        for error in (ga.ProbeBuildError(1, ["g++"], "boom"),
+                      ga.ProbeBuildTimeout(["g++"], 1, "")):
+            with self.subTest(error=type(error).__name__):
+                self.target.write_bytes(b"old probe")
+                Path(str(self.target) + ".build.json").write_text("{\"old\": true}")
+
+                def fail(cmd, **kwargs):
+                    raise error
+
+                with self.assertRaises(type(error)):
+                    self.compile(build=fail)
+                self.assertFalse(self.target.exists())
+                self.assertFalse(Path(str(self.target) + ".build.json").exists())
+
+    def test_libretro_objects_timeout_is_a_blocking_timeout(self):
+        import geargrafx_api as ga
+        with patch.object(ga, "libretro_objects",
+                          side_effect=subprocess.TimeoutExpired(["make"], 1)):
+            with self.assertRaisesRegex(ga.ProbeBuildTimeout, "TIMEOUT"):
+                ga.compile_probe(self.dir)
+
+    def test_build_command_timeout_kills_the_process_group(self):
+        import geargrafx_api as ga
+        class Process:
+            pid = 4242
+            returncode = None
+
+            def communicate(self, timeout=None):
+                if timeout is not None:
+                    raise subprocess.TimeoutExpired(["g++"], timeout)
+                self.returncode = -9
+                return ("partial", "partial error")
+
+        with patch.object(ga.subprocess, "Popen", return_value=Process()), \
+                patch.object(ga.os, "getpgid", return_value=4242), \
+                patch.object(ga.os, "killpg") as kill:
+            with self.assertRaisesRegex(ga.ProbeBuildTimeout, "TIMEOUT"):
+                ga.build_command(["g++"], timeout=7)
+        kill.assert_called_once_with(4242, ga.signal.SIGKILL)
+
+    def test_shared_streaming_hash_implementation(self):
+        import core_provenance as cp
+        import geargrafx_api as ga
+        self.assertIs(ga.sha256_file, cp.sha256_file)
+        path = self.dir / "digest.bin"
+        path.write_bytes(b"x" * (1024 * 1024 + 3))
+        self.assertEqual(ga.file_sha256(path), hashlib.sha256(path.read_bytes()).hexdigest())
+
+
+if __name__ == "__main__":
+    unittest.main()

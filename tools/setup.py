@@ -151,6 +151,30 @@ def debugger_overrides(platform_dir):
     return ["CFLAGS=" + flags, "CXXFLAGS=" + flags + " -fno-rtti"]
 
 
+def verified_source_identity(source):
+    """The archive digest this source tree was verified from, or ValueError.
+
+    record_core_provenance must never stamp the pin's revision onto an arbitrary tree: the
+    tree has to carry the verified archive identity written by fetch(), and it has to be the
+    pinned archive. A 1.8.10 tree (or any other) therefore cannot get a pin-declaring manifest.
+    """
+    pin = DEPENDENCIES["geargrafx"]
+    stamp = source / ".verified-archive-sha256"
+    integrity = source / ".source-integrity.json"
+    if not stamp.is_file() or not integrity.is_file():
+        raise ValueError(f"source tree has no verified archive identity: {source}; refusing to "
+                         "write a pin-declaring core manifest")
+    try:
+        archived = json.loads(integrity.read_text(encoding="utf-8")).get("archive_sha256")
+    except (OSError, ValueError) as error:
+        raise ValueError(f"source integrity manifest unreadable: {integrity}: {error}") from error
+    stamped = stamp.read_text(encoding="utf-8").strip()
+    if stamped != pin["sha256"] or archived != pin["sha256"]:
+        raise ValueError(f"source identity {archived!r} (stamp {stamped!r}) is not the pinned "
+                         f"Geargrafx archive {pin['sha256']}; refusing to record it as the pin")
+    return archived
+
+
 def record_core_provenance(source, platform_dir, debugger=False, desktop=False):
     """Write the build-time manifest that binds the built core bytes to the verified source.
 
@@ -162,6 +186,7 @@ def record_core_provenance(source, platform_dir, debugger=False, desktop=False):
     the generated probe is not the libretro ``.so``, so its evidence must be bound to the
     linked inputs, and a normal-core manifest must not cover them.
     """
+    archive_sha256 = verified_source_identity(source)
     artifact = platform_dir / ("geargrafx" if desktop else "geargrafx_libretro.so")
     if not artifact.is_file():
         raise ValueError(f"built core artifact missing: {artifact}")
@@ -172,7 +197,7 @@ def record_core_provenance(source, platform_dir, debugger=False, desktop=False):
             artifacts[linked.relative_to(root).as_posix()] = core_provenance.core_sha256(linked)
     integrity = source / ".source-integrity.json"
     manifest = core_provenance.build_manifest(
-        DEPENDENCIES["geargrafx"]["revision"], DEPENDENCIES["geargrafx"]["sha256"],
+        DEPENDENCIES["geargrafx"]["revision"], archive_sha256,
         artifacts,
         source_integrity_sha256=(core_provenance.manifest_sha256(integrity) if integrity.is_file() else None),
         build={"mode": "debugger" if debugger else "desktop" if desktop else "libretro"})

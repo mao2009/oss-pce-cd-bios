@@ -55,12 +55,20 @@ FIELD = "core_provenance"
 LEGACY_PIN_FIELD = "geargrafx_revision"
 MANIFEST_ENV = "GEARGRAFX_CORE_MANIFEST"
 MANIFEST_NAME = ".core-provenance.json"
+# The generated-probe build record written by geargrafx_api.compile_probe.  Kept here so
+# identify_core can recognise a probe (and refuse it) without importing the harness module.
+PROBE_BUILD_SUFFIX = ".build.json"
 
 FORMAL = "FORMAL"
 AUXILIARY = "AUXILIARY"
 UNKNOWN = "UNKNOWN"
 IDENTIFIED = "IDENTIFIED"
 REFUSED = "REFUSED"
+
+# Evidence-level outcome vocabulary (the harness log's own "status"). Only PASS is a success;
+# FAIL/BLOCKED/SKIP/NOT_RUN, a missing status or null are never formal, whatever provenance says.
+EVIDENCE_SUCCESS_STATUSES = frozenset({"PASS"})
+EVIDENCE_FAILURE_STATUSES = frozenset({"FAIL", "BLOCKED", "SKIP", "NOT_RUN"})
 
 # Owner-approved auxiliary validation core (brief: keep the pin, use 1.8.10 as auxiliary).
 # Only the revision is pinned here; this repository does not pin 1.8.10's source archive,
@@ -153,6 +161,11 @@ def _artifact_path(value):
     return value
 
 
+def require_relative_posix_path(value):
+    """A non-empty POSIX relative path that stays inside its root, or ManifestError."""
+    return _artifact_path(value)
+
+
 def parse_manifest(doc):
     """Validate a build-time manifest document and return a normalised deep copy.
 
@@ -198,19 +211,27 @@ def parse_manifest(doc):
     return result
 
 
-def _digest(value, label):
+def require_sha256(value, label):
+    """A lowercase 64-hex SHA-256 digest, or ManifestError."""
     if not isinstance(value, str) or not HEX64.fullmatch(value):
         raise ManifestError(f"{label} must be a 64-hex lowercase digest")
     return value
 
 
-def _no_duplicates(pairs):
+_digest = require_sha256
+
+
+def reject_duplicate_keys(pairs):
+    """json object_pairs_hook: refuse duplicate JSON keys instead of silently keeping the last."""
     obj = {}
     for key, value in pairs:
         if key in obj:
             raise ManifestError(f"duplicate manifest key {key!r}")
         obj[key] = value
     return obj
+
+
+_no_duplicates = reject_duplicate_keys
 
 
 def load_manifest(path):
@@ -254,13 +275,17 @@ def write_manifest(path, manifest):
     return path
 
 
-def core_sha256(path):
-    """SHA-256 of the core artifact, read in bounded chunks."""
+def sha256_file(path):
+    """Streaming SHA-256 of a file, read in bounded chunks (never the whole file in memory)."""
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
         while chunk := handle.read(_CHUNK):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+# Historical name used by the core/manifest code; both callers share one streaming implementation.
+core_sha256 = sha256_file
 
 
 def _claim_revision(claim):
@@ -354,7 +379,7 @@ def _check_revision(executed, archive, required, required_archive):
 
 
 def identify_core(core_path=None, manifest=None, manifest_path=None, runtime_version=None,
-                  dependencies=None, linked_artifacts=None, environ=None):
+                  dependencies=None, linked_artifacts=None, environ=None, generated_probe=False):
     """Identify the executed artifact from a build-time manifest bound to its bytes.
 
     ``manifest`` is a parsed/normalised document or a raw mapping; ``manifest_path`` reads one
@@ -368,6 +393,11 @@ def identify_core(core_path=None, manifest=None, manifest_path=None, runtime_ver
     instead of through an unrelated libretro ``.so``. Without it, ``core_path`` itself must be
     a manifest artifact (the normal core-binary case).
 
+    ``generated_probe`` marks ``core_path`` as a generated probe even when its build record
+    could not be loaded. A probe is *never* identified as a normal core binary: a missing or
+    invalid build record yields REFUSED/UNKNOWN, whatever manifest (explicit, environment or
+    adjacent) names the probe's own digest. A ``.build.json`` beside ``core_path`` implies it.
+
     Any missing, unreadable or contradictory input yields status REFUSED with validation_scope
     UNKNOWN; this function does not raise for runtime inputs (parse_manifest/load_manifest do
     raise for programmatic validation).
@@ -378,9 +408,14 @@ def identify_core(core_path=None, manifest=None, manifest_path=None, runtime_ver
     reasons = []
     manifest_digest = None
     doc = None
+    probe = (bool(generated_probe) or linked_artifacts is not None
+             or (core_path is not None and Path(str(core_path) + PROBE_BUILD_SUFFIX).exists()))
     linked, linked_reasons = _linked_digests(linked_artifacts)
     reasons.extend(linked_reasons)
     linked_digest, linked_count = _linked_digest(linked)
+    if probe and linked is None:
+        reasons.append("generated probe is not bound to its linked inputs "
+                       "(missing or invalid probe build record); it is never identified as a core binary")
 
     if manifest is not None and manifest_path is not None:
         reasons.append("both manifest and manifest_path were given; identity is ambiguous")
@@ -425,12 +460,11 @@ def identify_core(core_path=None, manifest=None, manifest_path=None, runtime_ver
             reasons.append(f"executed artifact unreadable: {error}")
 
     executed = archive = label = None
-    role = None
+    role = "generated-probe" if probe else None
     if doc is not None and digest is not None:
-        if linked is not None:
-            role = "generated-probe"
-            bound = True
-            for relative, object_digest in linked.items():
+        if probe:
+            bound = linked is not None
+            for relative, object_digest in (linked or {}).items():
                 recorded = doc["artifacts"].get(relative)
                 if recorded is None:
                     reasons.append(f"linked input {relative!r} is not a build-time manifest artifact")
@@ -548,7 +582,17 @@ def evidence_auxiliary_label(evidence):
 
 
 def evidence_satisfies_formal_gate(evidence, dependencies=None):
-    """True only for evidence that itself carries a consistent pinned-core provenance."""
+    """True only for *successful* evidence that itself carries a consistent pinned-core provenance.
+
+    The evidence's own status is part of the gate: PASS is the only success value. FAIL, BLOCKED,
+    SKIP, NOT_RUN, a missing status and null are all refused, so provenance can never turn a failed
+    or unexecuted run into a formal success.
+    """
+    if not isinstance(evidence, dict):
+        return False
+    status = evidence.get("status")
+    if not isinstance(status, str) or status not in EVIDENCE_SUCCESS_STATUSES:
+        return False
     field = _field(evidence)
     if field is None or field.get("validation_scope") != FORMAL:
         return False
