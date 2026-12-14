@@ -91,6 +91,14 @@ class ExperimentalSlot33SourceTests(unittest.TestCase):
         # The table layout ($E000 + 3 * slot) makes slot $33 the $E099 entry.
         self.assertEqual(0xE000 + 3 * SLOT, 0xE099)
 
+    def test_identity_check_is_complete(self):
+        builder = (ROOT / "tools" / "build_experimental_bios_boot.py").read_text(encoding="utf-8")
+        # With #1217 merged, OVERRIDES_HI starts at the same fixed $FF7A in both
+        # builds, so the full $E000-$EFFF identity check (including slot $33's
+        # 3 table bytes) must hold. No per-slot exclusion is allowed.
+        self.assertIn("if bank_bytes[:0x1000] != original[:0x1000]:", builder)
+        self.assertNotIn("if i in range(3 * 0x33, 3 * 0x33 + 3):", builder)
+
 
 @requires_cc65
 class ExperimentalSlot33BuildTests(unittest.TestCase):
