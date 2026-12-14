@@ -1,6 +1,6 @@
 # MA_DIV8U project-DEV contract (Issue #90, slot `$50`)
 
-**Status: PREPARED, UNLINKED. BLOCKED_CAPACITY. ABI UNKNOWN.**
+**Status: PREPARED, UNLINKED. BLOCKED_CAPACITY (placement) / BLOCKED_SPEC (frozen $50 DIV8U-vs-CBASIS conflict). ABI UNKNOWN.**
 
 DEV API candidate MA_DIV8U (slot `$50`, candidate entry `0xE0F0` = HYPOTHESIS) **project-own contract**.
 The reference System Card calling convention is **UNVERIFIED** (`spec/dev_implementations.json` slot 80

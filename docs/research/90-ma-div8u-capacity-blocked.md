@@ -1,6 +1,6 @@
 # Slot $50 MA_DIV8U: BLOCKED_CAPACITY on bank0 headroom
 
-**Status: PREPARED / UNLINKED / BLOCKED_SPEC (capacity blocker: BLOCKED_CAPACITY).**
+**Status: PREPARED / UNLINKED / BLOCKED_SPEC (spec/ABI freeze) with BLOCKED_CAPACITY (placement).**
 The prepared body is `tests/fixtures/div8u/slot_50.s` (69 B, unlinked); `src/overrides/slot_50.s` does **not** exist and the body is **not** linked into any ROM. No dispatcher; caller SP contract unchanged. Genuine reference ABI remains UNKNOWN; the ROM stays DEV only (`release_eligible: false`, reference JSR 0/81). MA_CBASIS remains out of scope. `spec/dev_implementations.json` id 80 stays `NOT_READY` / ABI `UNKNOWN` / `implementation: null`.
 
 The prepared body and its project contract are `tests/fixtures/div8u/slot_50.s` and
@@ -135,3 +135,25 @@ the low region and do not merge the two budgets):
 - multibank-experimental bank0 headroom below `$E800`: 203 B (must remain untouched).
 - Ledger stays `NOT_READY` / `UNKNOWN` / `implementation: null`; no source,
   map, or caller-SP change was made.
+
+## Re-evaluation after #1217 (OVERRIDES_HI fixed absolute start, origin/main a9965ce2)
+
+`#1217` fixed `OVERRIDES_HI` to a fixed absolute start `$FF7A` (see
+`src/bank0.cfg`, `tools/build_rom.py` `OVERRIDES_HI_START = 0xFF7A`). The
+tail is no longer the 4081 B `$F005`-`$FFF5` free region; it is now a
+fixed 124 B window.
+
+| Item | Value |
+| --- | --- |
+| OVERRIDES_HI fixed region | `$FF7A`-`$FFF5` = **124 B** maximum |
+| $47 MA_ATNI body | **62 B** |
+| $50 MA_DIV8U body | **69 B** |
+| $47 + $50 combined | **131 B** = **7 B over** the 124 B region (BLOCKED_CAPACITY) |
+| $33 EX_DSPOFF body (separate, measured) | **~41 B** |
+| $47 + $50 + $33 combined | **172 B** = **48 B over** the 124 B region |
+
+The old 4081 B figure (`$F005`-`$FFF5`) is a **historical measurement
+(pre-#1217)** taken at SHA `fbc089d7` (base origin/main before #1206/#1217);
+it is retained above for provenance only and is not the current capacity.
+No `$50` body is linked: `src/overrides/slot_50.s` does not exist and the
+slot stays `NOT_READY` / ABI `UNKNOWN` / `implementation: null` (BLOCKED_SPEC).
