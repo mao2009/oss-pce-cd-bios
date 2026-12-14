@@ -78,18 +78,22 @@ OVERRIDES_HI_START = 0xFF7A
 # requires real bodies for. Any other slot present in src/overrides that is
 # classified as excludable is a DEV-only OVERRIDES_HI body and is excluded
 # from G5 builds. Excluding a required slot is a fail-closed error.
-G5_REQUIRED_API_SLOTS = frozenset({0x02, 0x03, 0x24, 0x25, 0x2B, 0x2C, 0x33, 0x35, 0x36, 0x4A})
+G5_REQUIRED_API_SLOTS = frozenset({0x02, 0x03, 0x24, 0x25, 0x2B, 0x2C, 0x35, 0x36, 0x4A})
 # Slots that may be excluded from G5 builds (DEV-only OVERRIDES_HI bodies).
 # A slot present in src/overrides that is neither required nor excludable is
 # NEVER excluded (fail safe): it keeps its real body in G5.
-G5_EXCLUDABLE_API_SLOTS = frozenset({0x47})
+G5_EXCLUDABLE_API_SLOTS = frozenset({0x33, 0x47})
 G5_PROFILE_ID = "g5-experimental"
-# Decision record (#1216):
+# Decision record (#1216, #1193):
 #   $47 MA_ATNI: excludable from G5 builds. Dependency evidence: no static/
 #     dynamic/table call or real-core need in the G5 loader path; capacity is
 #     recovered by dropping this DEV-only OVERRIDES_HI body.
-#   $33 EX_DSPOFF: REQUIRED in G5 (variant B passes through $33). It is NOT
-#     excluded; capacity for $33 is handled by keeping its body in place.
+#   $33 EX_DSPOFF: excludable from G5 builds (Owner ruling 3.A, conditional).
+#     The G5 image keeps its experimental BOOT implementation and redirects
+#     the $E099 table entry to it (experimental_slot_33), so the linked
+#     OVERRIDES_HI body is not the executed copy. Excluding it frees 41 B and
+#     was formally verified (link OK, pre-patch identity exact, dispatch to
+#     BOOT, other APIs unchanged) before this classification changed.
 BANK_BYTES = 8192
 IMAGE_BYTES = 256 * 1024
 EXIT_OK, EXIT_ERROR, EXIT_BLOCKED = 0, 2, 3  # BLOCKED = expected release refusal, never a build error

@@ -46,9 +46,12 @@ class ProductionWiringGuardTests(unittest.TestCase):
         self.assertNotIn(0x02, overrides())
         self.assertFalse((ROOT / "src" / "overrides" / "slot_02.s").exists())
 
-    def test_no_slot_33_override_on_disk(self):
-        self.assertNotIn(0x33, overrides())
-        self.assertFalse((ROOT / "src" / "overrides" / "slot_33.s").exists())
+    def test_slot_33_override_is_the_linked_dev_body(self):
+        # $33 EX_DSPOFF is a normal DEV override now (#1193), so it is NOT a
+        # forbidden production wiring for this $02 experiment. The guard keeps
+        # its intent by recording the linked state instead of the old absence.
+        self.assertIn(0x33, overrides())
+        self.assertTrue((ROOT / "src" / "overrides" / "slot_33.s").exists())
 
     def test_no_slot_4A_override_on_disk(self):
         self.assertNotIn(0x4A, overrides())
