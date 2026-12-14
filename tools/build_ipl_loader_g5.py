@@ -52,7 +52,7 @@ import tempfile
 from pathlib import Path
 
 if __package__:
-    from .build_rom import BANK_BYTES, IMAGE_BYTES, ROOT, assemble_api_objects, overrides, verify_dev_rom
+    from .build_rom import BANK_BYTES, EXISTING_OVERRIDE_SLOTS, IMAGE_BYTES, ROOT, assemble_api_objects, overrides, verify_dev_rom
     from .build_dev_ipl_loader_bios import LOADER_SOURCE, REQUIRED as LOADER_REQUIRED, parse_labels
     from .build_experimental_bios_boot import (
         CR_FAMILY_SOURCE,
@@ -67,7 +67,7 @@ if __package__:
     )
     from .environment import DEPENDENCIES, executable
 else:
-    from build_rom import BANK_BYTES, IMAGE_BYTES, ROOT, assemble_api_objects, overrides, verify_dev_rom
+    from build_rom import BANK_BYTES, EXISTING_OVERRIDE_SLOTS, IMAGE_BYTES, ROOT, assemble_api_objects, overrides, verify_dev_rom
     from build_dev_ipl_loader_bios import LOADER_SOURCE, REQUIRED as LOADER_REQUIRED, parse_labels
     from build_experimental_bios_boot import (
         CR_FAMILY_SOURCE,
@@ -413,7 +413,8 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
     # get -g for verification); the G5 objects below always get -g so the
     # release image still carries the required symbols (Major review fix).
     g5_debug_flags = ["-g"]
-    objects = assemble_api_objects(output, mode)
+    _g5_excluded = {s for s in overrides().keys() if s not in EXISTING_OVERRIDE_SLOTS}
+    objects = assemble_api_objects(output, mode, exclude_slots=_g5_excluded)
     exp_defs = _exp_defines(sel, track)
     for src, extra in ((PROTO_SOURCE, exp_defs), (LINK_SOURCE, []),
                        (GLUE_SOURCE, exp_defs),

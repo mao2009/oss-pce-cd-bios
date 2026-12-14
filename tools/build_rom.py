@@ -142,7 +142,8 @@ API_IMPLEMENTATION = _API_IMPLEMENTATION
 
 
 
-def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, deadline=None) -> list[Path]:
+def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, deadline=None,
+                      exclude_slots: set[int] | None = None) -> list[Path]:
     """Assemble the generated API table plus every src/overrides/slot_XX.s object.
 
     Shared by the diagnostics that re-link bank0, so their API table and override
@@ -158,12 +159,20 @@ def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, d
     output.mkdir(parents=True, exist_ok=True)
     ca65 = executable('ca65')
     chosen = overrides(root)
+    excluded = set(exclude_slots or ())
+    # Drop excluded slots from the DEV override set: their API table entries
+    # stay on the fallback stub (no body linked). Used by profiles that must
+    # not carry unrelated DEV API bodies in their BOOT/CODE region.
+    for slot in excluded:
+        chosen.pop(slot, None)
     # Strict normal-dev map load (R38-B01): no independent parse, no fallback.
     _map_path, map_dict = _load_dev_multibank_map(root, profile="dev-multibank", required=True)
     raw_slots = (map_dict or {}).get("slots", {})
     map_slots: dict[int, dict] = {}
     for k, v in (raw_slots.items() if isinstance(raw_slots, dict) else []):
         slot_num = int(k, 16)
+        if slot_num in excluded:
+            continue
         if slot_num not in chosen:
             raise ValueError(f"normal DEV multibank map references non-override slot ${k}")
         map_slots[slot_num] = v
