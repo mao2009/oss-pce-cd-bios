@@ -116,7 +116,7 @@ class TestModelVsBody(unittest.TestCase):
         body_cfg = ('MEMORY { ROM: start = $C000, size = $2000, file = %O; }\n'
                     'SEGMENTS { CODE: load = ROM, type = ro, start = $C000; }\n')
         fixture_cfg = ('MEMORY { ROM: start = $C000, size = $2000, file = %O; }\n'
-                       'SEGMENTS { OVERRIDES: load = ROM, type = ro, start = $C000; }\n')
+                       'SEGMENTS { OVERRIDES_HI: load = ROM, type = ro, start = $C000; }\n')
         with tempfile.TemporaryDirectory() as td:
             work = Path(td)
             body = _assemble_link(work, BODY.read_text(encoding="utf-8"), body_cfg,

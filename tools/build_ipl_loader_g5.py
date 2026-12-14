@@ -52,7 +52,7 @@ import tempfile
 from pathlib import Path
 
 if __package__:
-    from .build_rom import BANK_BYTES, IMAGE_BYTES, ROOT, assemble_api_objects, overrides, verify_dev_rom
+    from .build_rom import BANK_BYTES, EXISTING_OVERRIDE_SLOTS, G5_EXCLUDABLE_API_SLOTS, G5_REQUIRED_API_SLOTS, IMAGE_BYTES, ROOT, assemble_api_objects, overrides, validate_prepatch_api_area, verify_dev_rom
     from .build_dev_ipl_loader_bios import LOADER_SOURCE, REQUIRED as LOADER_REQUIRED, parse_labels
     from .build_experimental_bios_boot import (
         CR_FAMILY_SOURCE,
@@ -67,7 +67,7 @@ if __package__:
     )
     from .environment import DEPENDENCIES, executable
 else:
-    from build_rom import BANK_BYTES, IMAGE_BYTES, ROOT, assemble_api_objects, overrides, verify_dev_rom
+    from build_rom import BANK_BYTES, EXISTING_OVERRIDE_SLOTS, G5_EXCLUDABLE_API_SLOTS, G5_REQUIRED_API_SLOTS, IMAGE_BYTES, ROOT, assemble_api_objects, overrides, validate_prepatch_api_area, verify_dev_rom
     from build_dev_ipl_loader_bios import LOADER_SOURCE, REQUIRED as LOADER_REQUIRED, parse_labels
     from build_experimental_bios_boot import (
         CR_FAMILY_SOURCE,
@@ -227,6 +227,7 @@ def _g5_leaf_names(variant: str) -> list:
               f"ipl_loader_g5_glue_{variant}.o",
               f"ex_cr_family_{variant}.o", f"ipl_loader_{variant}.o",
               "bank0-ipl-loader-g5.cfg",
+              f"api-area-{variant}-g5.bin",
               f"bank0-{variant}-g5.bin", f"ipl-loader-g5-{variant}.lbl",
               f"ipl-loader-g5-{variant}.map",
               f"{ROM_STEM}-{variant}.pce",
@@ -413,7 +414,18 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
     # get -g for verification); the G5 objects below always get -g so the
     # release image still carries the required symbols (Major review fix).
     g5_debug_flags = ["-g"]
-    objects = assemble_api_objects(output, mode)
+    _g5_excluded = {s for s in overrides().keys() if s in G5_EXCLUDABLE_API_SLOTS}
+    objects = assemble_api_objects(output, mode, exclude_slots=_g5_excluded, required_slots=G5_REQUIRED_API_SLOTS)
+    cfg = bank0_cfg_text_g5(output)
+    # With the $47 exclusion active the API area legitimately differs from the
+    # normal DEV ROM (the excluded body becomes its fallback stub and shifts
+    # later stubs/overrides). Link the same API objects alone as the exact
+    # expected image; the full G5 link must match it byte for byte.
+    api_reference = None
+    if _g5_excluded:
+        api_reference = output / f"api-area-{variant}-g5.bin"
+        subprocess.run([ld65, "-C", str(cfg), "-o", str(api_reference),
+                        *map(str, objects)], check=True)
     exp_defs = _exp_defines(sel, track)
     for src, extra in ((PROTO_SOURCE, exp_defs), (LINK_SOURCE, []),
                        (GLUE_SOURCE, exp_defs),
@@ -427,7 +439,6 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
                     *canon_defines, "-o", str(loader_obj), *g5_debug_flags], check=True)
     objects.append(loader_obj)
     bank, labels = output / f"bank0-{variant}-g5.bin", output / f"ipl-loader-g5-{variant}.lbl"
-    cfg = bank0_cfg_text_g5(output)
     subprocess.run([ld65, "-C", str(cfg), "-o", str(bank), "-Ln", str(labels),
                     "-m", str(output / f"ipl-loader-g5-{variant}.map"),
                     *map(str, objects)], check=True)
@@ -439,9 +450,12 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
     if len(bank_bytes) != BANK_BYTES:
         raise ValueError("G5 IPL loader bank 0 is not 8 KiB")
     # Pre-patch API area must equal the normal DEV ROM (experimental bodies
-    # live in BOOT, loader in CODE; neither touches $E000-$EFFF).
-    if bank_bytes[:0x1000] != original[:0x1000]:
-        raise ValueError("G5 pre-patch bank changed the API table/override area")
+    # live in BOOT, loader in CODE; neither touches $E000-$EFFF). When the G5
+    # contract excludes a slot, it must equal the exact API-only reference
+    # linked from the same excluded object set instead (see the helper).
+    validate_prepatch_api_area(
+        bank_bytes, original, excluded_slots=_g5_excluded,
+        api_reference=api_reference.read_bytes() if api_reference else None)
     # Ordered fail-closed patches: slot-$02 first, then slot-$33, then slot-$03
     # (same order and checks as tools/build_experimental_bios_boot.py).
     patched = _patch_slot02_to_proto(
@@ -455,7 +469,9 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
         patched, symbols["api_slot_03"], symbols["cd_read_link_entry"])
     slot02_addr = symbols["api_slot_02"]
     allowed = unified_api_windows(slot02_addr)
-    api_diff = [i for i in range(0x1000) if bytes(patched)[i] != original[i]]
+    # Baseline is the G5 pre-patch bank (pinned to the expected API area above),
+    # so exclusion-induced layout differences are not mistaken for patch drift.
+    api_diff = [i for i in range(0x1000) if bytes(patched)[i] != bank_bytes[i]]
     if not set(api_diff) <= allowed:
         raise ValueError("G5 image changed the API area outside the "
                          "slot-$02/slot-$33/slot-$03 patch windows")
@@ -481,7 +497,7 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
         raise ValueError("slot-$03 window is not the expected JMP link")
     # $4A must stay a stub (SIMULATED control separate, never wired here).
     at_4a = 3 * 0x4A
-    if bytes(patched[at_4a:at_4a + 3]) != bytes(original[at_4a:at_4a + 3]):
+    if bytes(patched[at_4a:at_4a + 3]) != bytes(bank_bytes[at_4a:at_4a + 3]):
         raise ValueError("$4A table entry changed; SIMULATED control must stay separate")
     # MEDIUM-2: build the final image in memory and verify it BEFORE any
     # disk write. A failed verification leaves no .pce behind and never

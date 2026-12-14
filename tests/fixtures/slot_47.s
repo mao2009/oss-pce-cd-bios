@@ -1,4 +1,4 @@
-; EXPERIMENTAL FIXTURE (PROJECT-INVENTED): not auto-assembled; kept for synthetic oracle/tests only.
+; DEV-only override in OVERRIDES_HI ($FF7A, 62 B, both profiles) — Issue #81 / #1204.
 ; Not a compatible System Card BIOS routine; genuine ABI remains UNKNOWN.
 ; MA_ATNI — slot $47, candidate entry $E0D5. DEV ROM only (Issue #81).
 ;
@@ -40,9 +40,11 @@
 ; |err| <= 2 on 65468; max |err| = 3 on 68 inputs (cell 0 top, |slope| in
 ; [0.0614, 0.0625)). Zero, rails, symmetry and magnitude-monotonicity are exact.
 ;
-; Size: 45 bytes of code + 17 bytes of table = 62 bytes total, ending at or below
-; $E7F0 (at least 16 bytes of headroom below the $E800 probe overlay). The overlay is
-; zero-sum across sibling lanes: this budget consumption is recorded, not free.
+; Size: 45 bytes of code + 17 bytes of table = 62 bytes total. It IS linked in
+; OVERRIDES_HI at $FF7A (normal DEV bank0 OVERRIDES below $E800 cannot hold it:
+; at the historical 4c169997 measurement the bank0 OVERRIDES segment ended at
+; $E7F8 with 8 bytes of $E800 headroom and the 57-byte net cost could not fit).
+; See docs/research/slot-47-multibank-capacity-blocked.md.
 ;
 ; Zero-page layout:
 ;   $F8  m_hi    magnitude high byte (index source)
@@ -52,7 +54,7 @@
 ; before rts. Maximum stack depth is caller_SP - 3. No other stack use.
 ;
 .setcpu "huc6280"
-.segment "OVERRIDES"
+.segment "OVERRIDES_HI"
 .export api_slot_47
 api_slot_47:
     php                 ; save caller's P (1 byte; Y is never touched, so no PHY)
