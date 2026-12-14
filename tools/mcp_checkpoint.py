@@ -21,6 +21,15 @@ import time
 
 EXPECTED_RAM = bytes.fromhex("50434521f85a")  # "PCE!" F8 5A
 CHECKPOINT_PC = 0xE030
+CHECKPOINT_ADDR = 0x2200  # scratch bytes in WRAM, away from the checkpoint code
+CHECKPOINT_SIZE = 6
+# Upstream MCP memory tools take (area, offset, size/bytes); offset is a 0-based hex string in
+# area addressable units. SYSTEM RAM is area 0 (gui_debug_memory.h MEMORY_EDITOR_RAM = 0) and
+# starts at CPU $2000, so CPU $2200 is SYSTEM RAM offset $0200 (see docs/evidence t4: WRAM
+# 0x10 == $2010). Writing to SYSTEM RAM can never touch ROM/BIOS.
+RAM_AREA = 0
+RAM_CPU_BASE = 0x2000
+CHECKPOINT_OFFSET = f"{CHECKPOINT_ADDR - RAM_CPU_BASE:04X}"
 REQUIRED = ("load_media", "debug_pause", "debug_reset", "debug_continue", "set_breakpoint",
             "get_huc6280_status", "read_memory", "write_memory", "set_trace_log", "get_trace_log")
 
@@ -203,6 +212,17 @@ def num(v):
     return None
 
 
+def mpr_value(status, index):
+    """MPR bank for index from get_huc6280_status; entries are {value, index} (mcp_debug_adapter.cpp)."""
+    mpr = find(status, "mpr")
+    if not isinstance(mpr, list):
+        return None
+    for entry in mpr:
+        if isinstance(entry, dict) and num(entry.get("index")) == index:
+            return num(entry.get("value"))
+    return None
+
+
 def parse_bytes(reply):
     v = reply if isinstance(reply, (list, str)) else find(reply, "data", "bytes", "hex", "values")
     if isinstance(v, str):
@@ -217,7 +237,9 @@ def parse_bytes(reply):
 
 def checkpoint(c, deadline_s, label):
     """Reset to $E030 and assert actual PC/MPR1/RAM. Returns observation dict."""
-    c.call("write_memory", {"address": "2200", "data": "000000000000"})  # warm run must not see stale RAM
+    # warm run must not see stale RAM; bytes are whitespace-separated (the handler tokenizes on >>)
+    c.call("write_memory", {"area": RAM_AREA, "offset": CHECKPOINT_OFFSET,
+                            "bytes": " ".join(["00"] * CHECKPOINT_SIZE)})
     c.call("debug_reset")
     c.call("debug_continue")
     end = time.monotonic() + deadline_s
@@ -231,11 +253,11 @@ def checkpoint(c, deadline_s, label):
         if time.monotonic() > end:
             raise Fail("TIMEOUT", "checkpoint_not_reached")
         time.sleep(0.02)
-    mpr = find(st, "mpr")
-    mpr1 = num(mpr[1]) if isinstance(mpr, list) and len(mpr) > 1 else None
+    mpr1 = mpr_value(st, 1)
     if mpr1 != 0xF8:
         raise Fail("FAIL", f"mpr1_mismatch:{mpr1}")
-    ram = parse_bytes(c.call("read_memory", {"address": "2200", "size": 6}))
+    ram = parse_bytes(c.call("read_memory", {"area": RAM_AREA, "offset": CHECKPOINT_OFFSET,
+                                             "size": CHECKPOINT_SIZE}))
     if ram != EXPECTED_RAM:
         raise Fail("FAIL", f"ram_mismatch:{ram.hex() if ram else None}")
     trace = c.call("get_trace_log")
@@ -270,7 +292,7 @@ def run_session(binary, rom, per_step=5.0, deadline_s=10.0, cycles=("cold", "war
             missing = [t for t in REQUIRED if t not in c.schemas]
             if missing:
                 raise Fail("FAIL", "missing_tools:" + ",".join(missing))
-            c.call("set_trace_log", {"action": "start"})
+            c.call("set_trace_log", {"enabled": True})
             c.call("debug_pause")
             c.call("load_media", {"file_path": str(Path(rom).resolve())})
             c.call("set_breakpoint", {"address": "E030"})
