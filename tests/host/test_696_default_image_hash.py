@@ -163,6 +163,32 @@ guards all future default builds.
   sel=0x0109, mode='debug', variant='main', defines=()) with pinned cc65
   71746c8).
 - observed value (R52): 4ed3ab0e589065ec4b5942691d2e481a814efc1ccdac9a50996f915ad628f076.
+
+- re-based for Issue #1204 ($47 MA_ATNI DEV-only override in OVERRIDES_HI at
+  $FF7A, 62 B linked; the 5-byte $47 FALLBACK stub is removed). Origin commit:
+  7f3fffb10bb1035d75a6f5997869c2e09a9de871 (2026-12-15, branch
+  round3/laneB-1204). Procedure unchanged: `python3 tools/build_rom.py
+  --mode debug` then build_ipl_loader_bios(original, out, sel=0x0109,
+  mode='debug', variant='main', defines=()) with the pinned cc65
+  71746c829e77f74c2b601a7d16821170c2610df3 (tools/dependencies.json).
+- byte-diff evidence vs the previous pin (4ed3ab0e..., rebuilt at 4c169997 in
+  a detached worktree with fresh temporary directories): 1587 diff bytes in
+  164 runs, all inside bank 0 and all classified:
+  - 35 runs / 37 B: APITABLE JMP operand retargets (file 0x00-0xF2);
+  - 66 runs / 1203 B: content shifted -5 (link shift after the removed
+    5-byte $47 stub; each byte equals the old byte 5 positions later);
+  - 58 runs / 289 B: FALLBACK stub-table JMP operand retargets to the -5
+    shifted api_unimplemented (file 0x103-0x6EF);
+  - 5 runs / 58 B: the new $47 body (file 0x1F7A-0x1FB7 = $FF7A-$FFB7, 62 B
+    linked; 4 bytes coincidentally unchanged).
+  Zero diff bytes at/above the vectors ($FFF6 = file 0x1FF6), in banks 1-3,
+  or in padding; bank 0 usage 2042 -> 2099 B (+57 = 62 B body - 5 B stub).
+  No unexplained delta (STOP rule satisfied).
+- Owner approval: round ruling 1.A, 2026-12-15, formally approves
+  re-baselining this default-image pin for #1204. This is a pin change only:
+  $47 stays at $FF7A, DEV counts stay 27 implemented / 54 stubs, ABI UNKNOWN,
+  approval null, release_eligible false.
+- observed value (#1204): 9a90ea9b673b9387c7574af9dbf4fe63c6787aa2d8c6e552ce584eab1df062f9.
 """
 import hashlib
 import sys
@@ -182,7 +208,7 @@ MODE = "debug"
 VARIANT = "main"
 
 EXPECTED_DEFAULT_SHA256 = (
-    "4ed3ab0e589065ec4b5942691d2e481a814efc1ccdac9a50996f915ad628f076"
+    "9a90ea9b673b9387c7574af9dbf4fe63c6787aa2d8c6e552ce584eab1df062f9"
 )
 
 REBASELINE_HINT = (
