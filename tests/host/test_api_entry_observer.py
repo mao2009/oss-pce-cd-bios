@@ -10,8 +10,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests" / "integration"))
 from geargrafx_api_entry import (assert_commercial_clean, classify_apicall, classify_commercial,  # noqa: E402
-                                 jsr_confirmed, list_registered_worktrees, save_commercial_evidence,
-                                 validate_commercial_output)
+                                 finalize_read_addr, jsr_confirmed, list_registered_worktrees,
+                                 save_commercial_evidence, validate_commercial_output)
 
 
 def call(in_table=True, slot=2, delta=2, caller=0x3006, entry=None,
@@ -1505,7 +1505,9 @@ class RunProbeInternalScopeForwardingTests(unittest.TestCase):
     def _cmd(self, **kwargs):
         import unittest.mock
         from geargrafx_api_entry import run_probe
-        runs = "\n".join('RUN ' + json.dumps({"cycle": cycle, "reason": "budget"})
+        runs = "\n".join('RUN ' + json.dumps({"cycle": cycle, "reason": "budget",
+                                                     "read_addr_discarded": 0,
+                                                     "read_addr_cleanup_failed": 0})
                          for cycle in ("cold", "warm"))
         fake = unittest.mock.MagicMock(stdout=runs + "\n")
         with unittest.mock.patch("subprocess.run", return_value=fake) as patched:
@@ -1580,5 +1582,164 @@ class RunProbeInternalScopeForwardingTests(unittest.TestCase):
                     run_probe("P", "R", "C", "L", "1000", "synthetic", vdc_snapshot=bad)
 
 
+
+def _ret(seq, cycle="cold", hits=1, structural=True, stop=True, pc="pending", mode="stack_ret_both"):
+    return {"cycle": cycle, "seq": seq, "read_addr_mode": mode, "read_addr_hits": hits,
+            "read_addr_structural_valid": structural, "read_addr_pc": pc,
+            "read_addr_stop_on_breakpoint": stop}
+
+
+def _ctl(seq, cycle="cold", pc_valid=True, state="ok", stop=True, pc_hits=1):
+    return {"cycle": cycle, "seq": seq, "pc_addr": 0x1020, "pc_hits": pc_hits,
+            "target_hits": 1, "pc_valid": pc_valid, "read_addr_valid": pc_valid,
+            "stop_on_breakpoint": stop, "state": state}
+
+
+def _run(cycle="cold", discarded=0, cleanup_failed=0):
+    return {"cycle": cycle, "read_addr_discarded": discarded,
+            "read_addr_cleanup_failed": cleanup_failed}
+
+
+class ReadAddrPairingTests(unittest.TestCase):
+    """RETURN/POSCTL pairing per (cycle, seq), finalized after the control."""
+
+    def test_valid_pair_reports_membership(self):
+        out = finalize_read_addr({"RETURN": [_ret(3)], "POSCTL": [_ctl(3)], "RUN": [_run()]})
+        self.assertEqual(len(out), 1)
+        self.assertTrue(out[0]["valid"])
+        self.assertEqual(out[0]["membership"], "read")
+
+    def test_zero_hit_is_unknown_never_unread(self):
+        out = finalize_read_addr({"RETURN": [_ret(3, hits=0)], "POSCTL": [_ctl(3)], "RUN": [_run()]})
+        self.assertNotEqual(out[0]["membership"], "unread")
+        self.assertEqual(out[0]["membership"], "unknown")
+
+    def test_return_without_posctl_is_unterminated(self):
+        with self.assertRaises(ValueError):
+            finalize_read_addr({"RETURN": [_ret(3)], "POSCTL": [], "RUN": [_run()]})
+
+    def test_posctl_without_return_is_orphan(self):
+        with self.assertRaises(ValueError):
+            finalize_read_addr({"RETURN": [], "POSCTL": [_ctl(3)], "RUN": [_run()]})
+
+    def test_duplicate_records_refused(self):
+        for key in ("RETURN", "POSCTL"):
+            with self.subTest(duplicate=key):
+                records = {"RETURN": [_ret(3)], "POSCTL": [_ctl(3)], "RUN": [_run()]}
+                records[key].append(records[key][0])
+                with self.assertRaises(ValueError):
+                    finalize_read_addr(records)
+
+    def test_seq_or_cycle_mismatch_never_pairs(self):
+        for ctl in (_ctl(4), _ctl(3, cycle="warm")):
+            with self.subTest(control=ctl):
+                with self.assertRaises(ValueError):
+                    finalize_read_addr({"RETURN": [_ret(3)], "POSCTL": [ctl], "RUN": [_run()]})
+
+    def test_return_must_not_finalize_before_control(self):
+        with self.assertRaises(ValueError):
+            finalize_read_addr({"RETURN": [_ret(3, pc="done")], "POSCTL": [_ctl(3)],
+                                "RUN": [_run()]})
+
+    def test_control_not_fired_is_invalid(self):
+        out = finalize_read_addr({"RETURN": [_ret(3)], "POSCTL": [_ctl(3, pc_valid=False, pc_hits=0)],
+                                 "RUN": [_run()]})
+        self.assertFalse(out[0]["valid"])
+        self.assertEqual(out[0]["membership"], "unknown")
+
+    def test_breakpoints_disabled_is_invalid(self):
+        for ret, ctl in ((_ret(3, stop=False), _ctl(3)), (_ret(3), _ctl(3, stop=False))):
+            with self.subTest(ret=ret["read_addr_stop_on_breakpoint"], ctl=ctl["stop_on_breakpoint"]):
+                out = finalize_read_addr({"RETURN": [ret], "POSCTL": [ctl], "RUN": [_run()]})
+                self.assertFalse(out[0]["valid"])
+
+    def test_ambiguous_nested_is_invalid(self):
+        out = finalize_read_addr({"RETURN": [_ret(3, structural=False)], "POSCTL": [_ctl(3)],
+                                 "RUN": [_run()]})
+        self.assertFalse(out[0]["valid"])
+
+    def test_discarded_or_unterminated_control_is_invalid(self):
+        for state in ("discarded", "unterminated", "no_control"):
+            with self.subTest(state=state):
+                out = finalize_read_addr({"RETURN": [_ret(3)], "POSCTL": [_ctl(3, state=state, pc_valid=False)],
+                                         "RUN": [_run()]})
+                self.assertFalse(out[0]["valid"])
+
+    def test_cycle_cleanup_failure_invalidates_cycle(self):
+        for run in (_run(discarded=1), _run(cleanup_failed=1)):
+            with self.subTest(run=run):
+                out = finalize_read_addr({"RETURN": [_ret(3)], "POSCTL": [_ctl(3)], "RUN": [run]})
+                self.assertFalse(out[0]["valid"])
+
+    def test_malformed_fields_refused(self):
+        bad = [{"RETURN": [_ret(3, hits=-1)], "POSCTL": [_ctl(3)]},
+               {"RETURN": [_ret(3, hits=True)], "POSCTL": [_ctl(3)]},
+               {"RETURN": [_ret(3, structural="true")], "POSCTL": [_ctl(3)]},
+               {"RETURN": [_ret(3)], "POSCTL": [dict(_ctl(3), pc_valid="true")]},
+               {"RETURN": [_ret(3)], "POSCTL": [dict(_ctl(3), stop_on_breakpoint=1)]},
+               {"RETURN": [_ret(3)], "POSCTL": [dict(_ctl(3), state=7)]},
+               {"RETURN": [_ret(3)], "POSCTL": [_ctl(3)], "RUN": [dict(_run(), read_addr_cleanup_failed=-1)]}]
+        for records in bad:
+            with self.subTest(records=records):
+                with self.assertRaises(ValueError):
+                    finalize_read_addr(records)
+
+    def test_driver_parses_posctl_tag(self):
+        src = (ROOT / "tests" / "integration" / "geargrafx_api_entry.py").read_text()
+        self.assertIn('"POSCTL": []', src)
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class RunProbeStdoutParsingTests(unittest.TestCase):
+    """Parser must ignore core log chatter but stay fail-closed on probe-like lines."""
+
+    def _run(self, stdout):
+        import unittest.mock
+        from geargrafx_api_entry import run_probe
+        fake = unittest.mock.MagicMock(stdout=stdout)
+        with unittest.mock.patch("subprocess.run", return_value=fake):
+            return run_probe("P", "R", "C", "L", "1000", "synthetic")
+
+    def _valid_runs(self):
+        import json
+        cold = {"cycle": "cold", "reason": "budget", "read_addr_discarded": 0,
+                "read_addr_cleanup_failed": 0}
+        warm = {"cycle": "warm", "reason": "budget", "read_addr_discarded": 0,
+                "read_addr_cleanup_failed": 0}
+        return "RUN " + json.dumps(cold) + "\nRUN " + json.dumps(warm) + "\n"
+
+    def test_chatter_plus_valid_record_accepted(self):
+        stdout = ("Loading Geargrafx core b49ae82a... by Ignacio Sanchez\n"
+                  "PSG revision: HuC6280\n"
+                  "BIOS loaded (262144 bytes)\n") + self._valid_runs()
+        records = self._run(stdout)
+        self.assertEqual(len(records["RUN"]), 2)
+
+    def test_malformed_known_tag_rejected(self):
+        import unittest
+        for bad in ("RUN\n", "RUN not-json\n", "RUN \n", "CAP\n"):
+            with self.subTest(line=bad):
+                with self.assertRaises(ValueError):
+                    self._run(bad)
+
+    def test_unknown_tag_with_json_body_rejected(self):
+        import json
+        stdout = "FOO " + json.dumps({"x": 1}) + "\n"
+        with self.assertRaises(ValueError):
+            self._run(stdout)
+
+    def test_unknown_chatter_without_shape_ignored(self):
+        stdout = ("Loading /tmp/x.cue...\nTrack  1 (MODE1/2352): Start LBA: 0\n"
+                  "Successfully parsed CUE file with 1 tracks\n") + self._valid_runs()
+        records = self._run(stdout)
+        self.assertEqual(len(records["RUN"]), 2)
+
+    def test_unknown_tag_shape_still_invalid_tag(self):
+        import json
+        stdout = "ZZZ " + json.dumps({"a": 1}) + "\n" + self._valid_runs()
+        with self.assertRaises(ValueError) as ctx:
+            self._run(stdout)
+        self.assertIn("invalid tag", str(ctx.exception))
