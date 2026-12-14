@@ -122,8 +122,9 @@ class TestPreparedArtifactsNotMapped(unittest.TestCase):
 
     def test_disposition_records_measured_capacity(self):
         text = DISPOSITION.read_text(encoding="utf-8")
-        for phrase in ("DEPENDENCY_WAIT", "$E21A-$E735", "$E215-$E7F8",
-                       "203 B", "8 B", "Owner-approved capacity"):
+        for phrase in ("IMPLEMENTED (DEV only, OVERRIDES_HI)", "$E21A-$E735",
+                       "$E215-$E7F8", "203 B", "8 B", "Owner-approved capacity",
+                       "$FF7A-$FFF5", "62 B used by $47"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, text)
 
