@@ -59,7 +59,7 @@ class BankShaFieldSetTests(unittest.TestCase):
         # experimental additionally places $34 in bank2 and $42 in bank4.
         self.assertEqual(manifest_bank_sha_fields(EXPERIMENTAL_MAP),
                          ("bank0_sha256", "bank1_sha256", "bank2_sha256",
-                          "bank3_sha256", "bank4_sha256"))
+                          "bank3_sha256", "bank4_sha256", "bank5_sha256"))
 
     def test_recorded_fields_are_numeric_order_and_ignore_other_keys(self):
         manifest = {"source_sha256": "x", "bank10_sha256": "a", "bank2_sha256": "b",
@@ -83,7 +83,7 @@ class BankShaImageBindingTests(unittest.TestCase):
     def test_positive_dev_and_experimental_profiles(self):
         for map_dict, banks in (
             (DEV_MAP, {0: 0x00, 1: 0x11, 3: 0x33}),
-            (EXPERIMENTAL_MAP, {0: 0x00, 1: 0x11, 2: 0x22, 3: 0x33}),
+            (EXPERIMENTAL_MAP, {0: 0x00, 1: 0x11, 2: 0x22, 3: 0x33, 4: 0x44, 5: 0x55}),
         ):
             with self.subTest(profile=map_dict["profile"]):
                 image = _image({b: _blob(v) for b, v in banks.items()})
