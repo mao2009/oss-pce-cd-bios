@@ -88,12 +88,15 @@ G5_PROFILE_ID = "g5-experimental"
 #   $47 MA_ATNI: excludable from G5 builds. Dependency evidence: no static/
 #     dynamic/table call or real-core need in the G5 loader path; capacity is
 #     recovered by dropping this DEV-only OVERRIDES_HI body.
-#   $33 EX_DSPOFF: excludable from G5 builds (Owner ruling 3.A, conditional).
-#     The G5 image keeps its experimental BOOT implementation and redirects
-#     the $E099 table entry to it (experimental_slot_33), so the linked
-#     OVERRIDES_HI body is not the executed copy. Excluding it frees 41 B and
-#     was formally verified (link OK, pre-patch identity exact, dispatch to
-#     BOOT, other APIs unchanged) before this classification changed.
+#   $33 EX_DSPOFF: excludable from G5 builds (Owner ruling 2.A, this
+#     round; DEV-limited). The G5 image keeps its experimental BOOT
+#     implementation and redirects the $E099 table entry to it
+#     (experimental_slot_33), so the linked OVERRIDES_HI body is not the
+#     executed copy. Excluding it frees 41 B and was formally verified (link
+#     OK, pre-patch identity exact, dispatch to BOOT, other APIs unchanged)
+#     before this classification changed. The approval covers only this G5
+#     exclusion: it does not promote the ABI/JSR/DEV_CALLABLE status or
+#     release readiness.
 BANK_BYTES = 8192
 IMAGE_BYTES = 256 * 1024
 
