@@ -59,6 +59,7 @@ STACK_BOUNDS = {
     0x3F: {"dispatcher_entry_min": 0x0B, "body_entry_min": 0x05},
     0x42: {"dispatcher_entry_min": 0x0D, "body_entry_min": 0x07},
     0x45: {"dispatcher_entry_min": 0x08, "body_entry_min": 0x02},
+    0x44: {"dispatcher_entry_min": 0x07, "body_entry_min": 0x01},
 }
 
 PUSHES = {"php", "pha", "phx", "phy"}
