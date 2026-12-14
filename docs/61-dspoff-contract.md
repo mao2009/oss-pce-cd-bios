@@ -7,8 +7,9 @@ verification: **NOT_RUN / BLOCKED**. DEV implementation in ROM: **linked in the
 normal DEV ROM at `OVERRIDES_HI $FF7A` (41 B, #1193)** plus the separate
 experimental BOOT copy. Host synthetic model of the
 project-own fragment `src/ex_dspoff.s`: **PASS** (see below). Real-core via DEV
-ROM: **targets the linked `$FF7A` body; execution is environment-gated
-(`BLOCKED_ENV` when the pinned Geargrafx debugger objects are absent)**.
+ROM: **PASS at the measured HEAD** (canonical record and exact command:
+`docs/ex-dspoff-real-cpu-g5.md` §1; when the pinned Geargrafx debugger objects
+are absent the test reports `BLOCKED_ENV`/SKIP, never PASS).
 Commercial media / second emulator /
 physical hardware: **SKIP / NOT_RUN**. `release_eligible` stays `false`.
 
@@ -94,14 +95,16 @@ occupies `0x2C` (44) bytes; the DSPOFF fragment is the same size class. Wiring a
 `src/overrides/slot_33.s` would push OVERRIDES past `$E800` and break the layout
 contract with no approved relocation on this branch. Therefore:
 
-* `src/ex_dspoff.s` is **not** linked (only `src/overrides/slot_*.s` are linked
-  by `tools/build_rom.py:overrides()`); the `$E099` table entry keeps its
-  nonreturning stub (`LDX #$33; JMP api_unimplemented`).
-* `spec/dev_implementations.json` slot 51 stays `implementation: null`,
-  `abi_contract.status: UNKNOWN`, `state: NOT_READY`, approval null. Counts stay
-  16 DEV / 65 stubs (no ledger, docs, or gate churn on this branch).
-* Real-core execution through the DEV ROM is **BLOCKED** (no executable `$33`
-  callee exists). Host synthetic verification below is the only PASS claimed.
+* `src/overrides/slot_33.s` **is** linked by `tools/build_rom.py:overrides()`;
+  the `$E099` table entry resolves to `api_slot_33` in `OVERRIDES_HI`
+  (`$FF7A`, 41 B). `src/ex_dspoff.s` remains the experimental G5 CR-family
+  fragment, not the normal DEV body.
+* `spec/dev_implementations.json` slot 51 records the DEV-only implementation
+  source, `abi_contract.status: UNKNOWN`, `state: NOT_READY`, approval null.
+  Counts are 27 DEV / 54 stubs (not 16/65); #1193 did not change them.
+* Real-core execution through the DEV ROM: **PASS** at the measured HEAD
+  (canonical record `docs/ex-dspoff-real-cpu-g5.md` §1). Host synthetic
+  verification below is a separate PASS.
 
 ## 5. Evidence (boundaries kept distinct)
 
@@ -113,10 +116,12 @@ contract with no approved relocation on this branch. Therefore:
   guard that `slot_33` is present in `overrides()` and resolves in
   `OVERRIDES_HI`). The assembled fragment is not
   executed; the check is MODEL-ONLY, same scope as `test_api_cr_dev.py`.
-* Real-core DEV ROM (BLOCKED_ENV in this convergence environment): the entry
-  is the linked `$FF7A` body (`$E099` -> `api_slot_33`); the run is blocked only
-  because the pinned Geargrafx debugger objects are absent, and no pass is
-  claimed. `geargrafx_dev_cr` is the shared oracle.
+* Real-core DEV ROM (**PASS** at the measured HEAD): the entry is the linked
+  `$FF7A` body (`$E099` -> `api_slot_33`). Exact command:
+  `python3 -m unittest tests.integration.test_ex_dspoff_real_core -v`;
+  observed `Ran 9 tests ... OK (skipped=1)` and `evidence: 8 runs, 6 mutants
+  rejected`. ROM SHA and HEAD binding are in `docs/ex-dspoff-real-cpu-g5.md`
+  §1. `geargrafx_dev_cr` is the shared oracle.
 * Local commercial-disc / System Card reference / second emulator / hardware
   (SKIP / NOT_RUN): `./rom/` was checked per `AGENTS.md`; no applicable local
   input or firmware path is used by this branch, and none is required. No ROM,

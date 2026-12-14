@@ -38,15 +38,21 @@ the test/doc/comment-only edits in this convergence; verified by rebuilding):
 | ROM | `dev-only-not-compatible-syscard3.pce` |
 | Build profile | `dev-multibank` |
 | ROM SHA256 | `79aa01f92a7a880e0f71c333ac9c4c0dcec9d8e25b0e86a59374761861e94bed` |
-| Source HEAD at measurement | `ecb73ffabea09d7081bc5d8b88bdd4187749caf7` (baseline; convergence edits are test/doc/comment-only and do not change ROM bytes) |
+| Source HEAD at measurement | `7f34943f` (clean tree, real-core run); the ROM SHA is unchanged from the earlier `119d2da0`/`ecb73ffa` measurements because the intervening commits are docs/tests and G5-only exclusion code, not normal-DEV code generation |
 | `$33` linked body | `$FF7A`, 41 B |
 
 **Real-core execution on this branch: PASS.** With the pinned Geargrafx
-debugger objects provisioned, `tests/integration/test_ex_dspoff_real_core.py`
-ran on the pinned core (`b49ae82a`) at HEAD `119d2da0`:
+debugger objects provisioned, the exact command
+`python3 -m unittest tests.integration.test_ex_dspoff_real_core -v` ran on the
+pinned core (`b49ae82a`) at clean HEAD `7f34943f` and printed
+`Ran 9 tests in 5.043s` / `OK (skipped=1)` / `evidence: 8 runs, 6 mutants rejected`.
+This is the canonical real-core statement; other documents reference it
+instead of restating a status.
 
 * ROM `dev-only-not-compatible-syscard3.pce`, profile `dev-multibank`,
   SHA256 `79aa01f92a7a880e0f71c333ac9c4c0dcec9d8e25b0e86a59374761861e94bed`.
+  The same SHA was measured before this run and after the main sync, so the
+  ROM bytes are unchanged; only docs/tests and G5-only exclusion code moved.
 * Derived entry `api_slot_33 = $FF7A`; `$E099` = `4C 7A FF`; the BOOT copy is
   never executed (the test fails if the entry resolves there).
 * 9 tests OK (8 real-core runs, 6 mutants rejected, 1 documented skip).
@@ -117,20 +123,17 @@ Measured with pinned cc65 `71746c8` (`ca65`/`ld65`, `OVERRIDES_HI` at
   **BOOT `$F000-$F86F` (2160 B)**, `OVERRIDES_HI $FF7A-$FFE0` (103 B),
   `VECTORS $FFF6-$FFFF`. Gap from BOOT end `$F86F` to `$FF7A` is **1802
   bytes**: **G5 BOOT does not overlap `$FF7A`** in this configuration.
-* Cross-PR seam: with #1218 HEAD `79452d38` combined (scratch only, never
-  committed into #1193) and #1204's `slot_47.s` present, the IPL-loader G5
-  identity check no longer stops at
-  `G5 pre-patch bank changed the API table/override area`. #1218 compares the
-  pre-patch API area against an API-only reference linked from the same
-  excluded object set, not against the normal DEV ROM, so the excluded `$47`
-  (and `$33`) entries are expected rather than a mismatch. The seam is
-  resolved by that mechanism; it needs the #1218/#1204 merges, not a new
-  decision in #1193.
+* Cross-PR seam: #1218 is merged to main (`fdbbb1e2`), so the pre-patch
+  identity check compares against an API-only reference linked from the same
+  excluded object set, not against the normal DEV ROM. With #1204's
+  `slot_47.s` present in a scratch tree the build succeeds; the excluded
+  `$47`/`$33` entries are expected, not a mismatch.
 
 ### 3.1 IPL-loader G5 + `cd_2b=experimental`: `$33` exclusion formal check
 
-Scratch tree = this branch merged with #1218 HEAD `79452d38` (never committed
-into #1193) plus #1204's `slot_47.s`; pinned cc65 `71746c8`.
+Initially measured in a scratch tree combining #1218 `79452d38`, this branch
+and #1204's `slot_47.s`; after the main sync (`fdbbb1e2`, which merged #1218)
+the classification was applied here in `7f34943f`. Pinned cc65 `71746c8`.
 
 | Build | `OVERRIDES_HI` | BOOT | CODE | Result |
 | --- | --- | --- | --- | --- |
@@ -167,16 +170,17 @@ exclusion removes only the `OVERRIDES_HI` body; the BOOT loader/proto/link/CR
 head layout is untouched, so the CR head stays at BOOT offset `$0A10` and the
 stub it replaces is still the `$E099` fallback.
 
-Decision: the minimal mechanism is `G5_EXCLUDABLE_API_SLOTS = {0x33, 0x47}`
-with `$33` removed from `G5_REQUIRED_API_SLOTS`. It belongs to a **#1218
-follow-up**, not #1193: those constants, the contract and its tests live only
-in #1218, and #1193 must not carry a duplicate copy. Pinned #1218
-expectations that the follow-up must update: `test_assemble_33_only_rejected`,
-`test_assemble_both_rejected`, the `test_profile_g5_*_has_slot33_body` cases,
-`test_eighteen_overrides_kept_and_4a_stub`,
-`test_api_area_diff_is_exactly_three_windows`, and the module docstring.
+Applied mechanism (`7f34943f`): `G5_EXCLUDABLE_API_SLOTS = {0x33, 0x47}`
+with `$33` removed from `G5_REQUIRED_API_SLOTS`. The pinning tests were updated
+rather than weakened: `test_assemble_33_only_allowed`,
+`test_assemble_both_allowed`, the `test_profile_g5_*_dispatches_slot33_to_boot`
+cases (plus a stub-vs-BOOT assertion), and the `$47`/`$33` baselines in
+`test_eighteen_overrides_kept_and_4a_stub` and
+`test_api_area_diff_is_exactly_three_windows` (the latter now compares against
+the builder's API-only reference and asserts the normal-DEV-without-excluded
+ROM is byte-identical to it).
 
-### BLOCKED_CAPACITY before the exclusion
+### Capacity blocker (resolved by the applied exclusion)
 
 `tests.host.test_ipl_loader_g5_host_800.test_2base_manifest_defines_and_c4_consistency`
 (`python3 -m unittest tests.host.test_ipl_loader_g5_host_800`, pinned cc65)
@@ -190,16 +194,17 @@ ld65: Error: Cannot generate most of the files due to memory area overflow
 Measured segment map for that exact build: **BOOT `$F000-$FA65`** (2662 B),
 **CODE `$FA66-$FF96`** (1329 B), VECT `$FFF6-$FFFF`. `OVERRIDES_HI` is fixed at
 `$FF7A`, so the linked `$33` body would need to start at **`$FF97`**: **29 B
-past `$FF7A`**. In the #1218 scratch with `$33` excluded the same build
-succeeds (table in 3.1); #1193 alone cannot apply that because the contract is
-#1218's. The test is left in place (not weakened, deleted or skipped).
+past `$FF7A`**. At `7f34943f` the same build links: `OVERRIDES_HI` is absent,
+`api_slot_33` is the `$E1CD` fallback stub, `experimental_slot_33` is `$FA10`
+and `$E099` is `4C 10 FA`; BOOT/CODE extents are unchanged. The module test
+passes (not weakened, deleted or skipped).
 
 ## 4. Evidence boundaries (kept distinct)
 
 | Kind | Result |
 |------|--------|
 | Host targeted (`tests/host/test_ex_dspoff_wired.py`, 13 tests) | **PASS** with the linked-entry guard: `$E099` → `api_slot_33` in `$FF7A-$FFF5`, never the experimental BOOT copy; normal-ROM probe overlay stays padding; ledger stays 27/54 |
-| IPL-loader G5 2base + `cd_2b` (`test_ipl_loader_g5_host_800`) | **BLOCKED_CAPACITY on this branch** (link overflow, `OVERRIDES_HI` would start at `$FF97`, 29 B past `$FF7A`); **link OK in the #1218 scratch with `$33` excluded** (41 B freed, 3.1) |
+| IPL-loader G5 2base + `cd_2b` (`test_ipl_loader_g5_host_800`) | **PASS at `7f34943f`**: link OK with `$33` excluded (41 B freed), `OVERRIDES_HI` absent, `$E099` -> `$FA10` BOOT body; the earlier overflow is kept in 3.1 as history |
 | Focused integration (`tests/integration/test_ex_dspoff_real_core.py`) | **PASS** on the pinned Geargrafx core: 9 tests OK, 8 runs, 6 mutants rejected, 1 documented skip; entry `$FF7A` from the normal DEV link |
 | Pinned real-core regressions | **PASS** (same run); no commercial or hardware claim |
 | Commercial CD / System Card reference / second emulator / hardware | **NOT_RUN / SKIP**: `./rom/` is absent and no private bytes, hashes, paths, images, or traces were consumed or published. No title-screen or retail-game claim is made |
@@ -257,9 +262,9 @@ body, so a mutant can no longer be found in the experimental BOOT copy.
 * Real-core execution of the linked `OVERRIDES_HI` body: **PASS** on the
   pinned Geargrafx core (see section 1). Hardware, a second emulator and
   commercial media remain **NOT_RUN**.
-* The #1204 × #1218 G5 identity-check seam is resolved in the scratch by
-  #1218's API-only reference; merging #1204 and #1218 (with the `$33`
-  exclusion follow-up) is still an integration step, not a #1193 change.
+* The #1218 identity mechanism is merged to main and the `$33` exclusion is
+  applied; #1204 (`$47`) is still unmerged, so the combined `$33+$47` G5
+  result is scratch evidence only.
 
 ## 7. Provenance / reproduction
 
