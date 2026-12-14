@@ -10,15 +10,66 @@ independent cd_*="experimental" flags are additive single-slot redirects
 with their own unified API windows; one combined case is exercised here as a
 representative. The $4A simulated diagnostic builder is also exercised.
 """
+import contextlib
+import hashlib
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
+OVERRIDES_DIR = ROOT / "src" / "overrides"
 sys.path[:0] = [str(ROOT / "tools")]
 
 import build_rom
+
+
+def _overrides_digest():
+    """Content digest of every real override source (name + bytes)."""
+    digest = hashlib.sha256()
+    for path in sorted(OVERRIDES_DIR.glob("slot_*.s")):
+        digest.update(path.name.encode("ascii"))
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def _isolated_root(base):
+    """Throwaway project root with the $47 fixture injected; ROOT is only read."""
+    root = Path(base) / "root"
+    root.mkdir(parents=True)
+    shutil.copytree(ROOT / "src", root / "src")
+    shutil.copytree(ROOT / "spec", root / "spec")
+    shutil.copyfile(ROOT / "tests" / "fixtures" / "slot_47.s",
+                    root / "src" / "overrides" / "slot_47.s")
+    return root
+
+
+def _reject_real_override(path):
+    resolved = Path(path).resolve()
+    if resolved.parent == OVERRIDES_DIR.resolve():
+        raise AssertionError(f"test mutated the real override tree: {resolved}")
+
+
+@contextlib.contextmanager
+def _no_real_override_writes():
+    """Fail if code under test writes or unlinks anything in src/overrides."""
+    original_write_text = Path.write_text
+    original_unlink = Path.unlink
+
+    def guarded_write_text(self, *args, **kwargs):
+        _reject_real_override(self)
+        return original_write_text(self, *args, **kwargs)
+
+    def guarded_unlink(self, *args, **kwargs):
+        _reject_real_override(self)
+        return original_unlink(self, *args, **kwargs)
+
+    with patch.object(Path, "write_text", guarded_write_text), \
+            patch.object(Path, "unlink", guarded_unlink):
+        yield
 
 
 class G5RealBuildContractTests(unittest.TestCase):
@@ -49,44 +100,67 @@ class G5RealBuildContractTests(unittest.TestCase):
         self.assertTrue(0 <= body_off < len(rom) - 4)
         self.assertNotEqual(rom[body_off:body_off + 4], b"\xff" * 4)
 
-    def _inject_slot47(self):
-        dst = ROOT / "src" / "overrides" / "slot_47.s"
-        src = ROOT / "tests" / "fixtures" / "slot_47.s"
-        dst.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
-        return dst
-
     def test_assemble_47_only_allowed(self):
-        dst = self._inject_slot47()
-        try:
-            with tempfile.TemporaryDirectory(prefix="pce-g5rb-asm-") as td:
-                objs = build_rom.assemble_api_objects(
-                    Path(td), "debug", exclude_slots={0x47},
-                    required_slots=set(build_rom.G5_REQUIRED_API_SLOTS))
-                self.assertTrue(len(objs) > 0)
-                # $47 is excluded: no slot_47 object and fallback stub text present.
-                self.assertFalse(any(p.name == "slot_47.o" for p in objs))
-                table = (Path(td) / "api_table.s").read_text(encoding="utf-8")
-                self.assertIn("api_slot_47:", table)
-                self.assertIn("    ldx #$47", table)
-                self.assertIn("    jmp api_unimplemented", table)
-        finally:
-            dst.unlink(missing_ok=True)
+        with tempfile.TemporaryDirectory(prefix="pce-g5rb-asm-47-") as td:
+            root = _isolated_root(td)
+            objs = build_rom.assemble_api_objects(
+                Path(td) / "out", "debug", root=root, exclude_slots={0x47},
+                required_slots=set(build_rom.G5_REQUIRED_API_SLOTS))
+            self.assertTrue(len(objs) > 0)
+            # $47 is excluded: no slot_47 object and fallback stub text present.
+            self.assertFalse(any(p.name == "slot_47.o" for p in objs))
+            table = (Path(td) / "out" / "api_table.s").read_text(encoding="utf-8")
+            self.assertIn("api_slot_47:", table)
+            self.assertIn("    ldx #$47", table)
+            self.assertIn("    jmp api_unimplemented", table)
 
     def test_assemble_47_exclusion_disabled_raises(self):
-        dst = self._inject_slot47()
-        try:
+        with tempfile.TemporaryDirectory(prefix="pce-g5rb-asm-47off-") as td:
+            root = _isolated_root(td)
             saved = build_rom.G5_EXCLUDABLE_API_SLOTS
             build_rom.G5_EXCLUDABLE_API_SLOTS = frozenset()
             try:
-                with tempfile.TemporaryDirectory(prefix="pce-g5rb-asm-") as td:
-                    with self.assertRaises(ValueError):
-                        build_rom.assemble_api_objects(
-                            Path(td), "debug", exclude_slots={0x47},
-                            required_slots=set(build_rom.G5_REQUIRED_API_SLOTS))
+                with self.assertRaises(ValueError):
+                    build_rom.assemble_api_objects(
+                        Path(td) / "out", "debug", root=root, exclude_slots={0x47},
+                        required_slots=set(build_rom.G5_REQUIRED_API_SLOTS))
             finally:
                 build_rom.G5_EXCLUDABLE_API_SLOTS = saved
-        finally:
-            dst.unlink(missing_ok=True)
+
+    def test_real_override_tree_survives_every_path(self):
+        """Success, contract rejection and exception leave src/overrides untouched."""
+        self.assertFalse((OVERRIDES_DIR / "slot_47.s").exists())
+        before = _overrides_digest()
+        with tempfile.TemporaryDirectory(prefix="pce-g5rb-isolation-") as td, \
+                _no_real_override_writes():
+            root = _isolated_root(td)
+            # Success path: $47 excluded, fallback stub rendered.
+            build_rom.assemble_api_objects(
+                Path(td) / "ok", "debug", root=root, exclude_slots={0x47},
+                required_slots=set(build_rom.G5_REQUIRED_API_SLOTS))
+            # Contract rejection: a required slot cannot be excluded.
+            with self.assertRaises(ValueError):
+                build_rom.assemble_api_objects(
+                    Path(td) / "rejected", "debug", root=root, exclude_slots={0x33},
+                    required_slots=set(build_rom.G5_REQUIRED_API_SLOTS))
+            # Exception path: $47 exclusion is not classified as excludable.
+            saved = build_rom.G5_EXCLUDABLE_API_SLOTS
+            build_rom.G5_EXCLUDABLE_API_SLOTS = frozenset()
+            try:
+                with self.assertRaises(ValueError):
+                    build_rom.assemble_api_objects(
+                        Path(td) / "raised", "debug", root=root,
+                        exclude_slots={0x47},
+                        required_slots=set(build_rom.G5_REQUIRED_API_SLOTS))
+            finally:
+                build_rom.G5_EXCLUDABLE_API_SLOTS = saved
+        self.assertEqual(_overrides_digest(), before)
+        self.assertFalse((OVERRIDES_DIR / "slot_47.s").exists())
+        if (ROOT / ".git").exists():
+            status = subprocess.run(
+                ["git", "-C", str(ROOT), "status", "--porcelain", "--", "src/overrides"],
+                check=True, capture_output=True, text=True).stdout
+            self.assertEqual(status, "")
 
     def test_assemble_33_only_rejected(self):
         with tempfile.TemporaryDirectory(prefix="pce-g5rb-asm-") as td:
@@ -101,17 +175,6 @@ class G5RealBuildContractTests(unittest.TestCase):
                 build_rom.assemble_api_objects(
                     Path(td), "debug", exclude_slots={0x47, 0x33},
                     required_slots=set(build_rom.G5_REQUIRED_API_SLOTS))
-
-    def _build_profile(self, modname, **kw):
-        import importlib
-        m = importlib.import_module(modname)
-        td = tempfile.TemporaryDirectory(prefix="pce-g5rb-prof-")
-        self.addCleanup(td.cleanup)
-        out = Path(td.name)
-        rom_path, syms = m.build_ipl_loader_g5_rom(
-            self.orig, out, 0x109, "debug", "host",
-            ["-D", "IPL_PUBLIC"], track=2, **kw)
-        return rom, syms
 
     def test_profile_g5_main_has_slot33_body(self):
         import build_ipl_loader_g5 as b
