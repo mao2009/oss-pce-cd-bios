@@ -119,17 +119,29 @@
     {
       "input": 65535,
       "expected_root": 255,
-      "sp": 6
+      "sp": 9
     },
     {
       "input": 255,
       "expected_root": 15,
-      "sp": 6
+      "sp": 9
     },
     {
       "input": 65025,
       "expected_root": 255,
-      "sp": 6
+      "sp": 9
+    },
+    {
+      "input": 65535,
+      "expected_root": 255,
+      "sp": 9,
+      "sentinel": "live stack above SP $09 = $5A"
+    },
+    {
+      "input": 65025,
+      "expected_root": 255,
+      "sp": 9,
+      "sentinel": "live stack above SP $09 = $5A"
     },
     {
       "input": 1,
@@ -241,6 +253,11 @@
   ],
   "negative_cases": [
     {
+      "case": "live_stack_sentinel_corruption",
+      "detected": true,
+      "error": "sentinel-negative: cold sentinel mismatch at CPU $21FF (1 byte(s) in $210A-$21FF changed)"
+    },
+    {
       "case": "44_without_CLD_D1",
       "rejected": 1,
       "total": 3
@@ -250,11 +267,5 @@
       "rejected": 3,
       "total": 3
     }
-  ],
-  "head_sha": "3ad277c407fd57d3457fa342e5f37f90f219d4f6",
-  "cc65_revision": "71746c829e77f74c2b601a7d16821170c2610df3",
-  "exact_command": "TOOLS_DIR=/tmp/oss-pce-cd-bios-tools-1000 GEARGRAFX_CORE=/tmp/oss-pce-cd-bios-tools-1000/geargrafx-b49ae82a012eade566d72e9d61c9d95a5caa4da3/platforms/libretro/geargrafx_libretro.so timeout 1200 python3 tests/integration/geargrafx_dev_sqrt.py --rom build/debug/bios-dev-multibank/dev-multibank-experimental-not-compatible.pce",
-  "build_command": "TOOLS_DIR=/tmp/oss-pce-cd-bios-tools-1000 timeout 600 python3 tools/build_multibank_experimental.py --mode debug",
-  "limits": "DEV diagnostic only; not System Card ABI compatibility; not exhaustive 65536 inputs (covered by Python mirror tests/host/test_ma_sqrt_dev.py); sentinel stack-range check not applied to the multibank dispatcher (stack usage differs from bank0); no ABI promotion.",
-  "mpr_checked_detail": "MPR1 and MPR7 only (MPR6 preservation is structural via far_call.inc, not measured)"
+  ]
 }

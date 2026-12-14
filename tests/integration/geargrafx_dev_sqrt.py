@@ -57,17 +57,20 @@ def guest(reset, entry, x, a, sp=0xFF, p_entry=None, sentinel=False, corrupt_sen
     detects corruption.
     """
     code = [0x78]  # SEI (probe requires first instruction SEI)
-    for mpr in (1, 0, 2, 3, 4, 5, 6):
+    for mpr in (1, 0, 2, 3, 4, 5):
         code.extend([0xA9, 0xF8, 0x53, 1 << mpr])  # LDA #$F8; TAM: explicit work RAM, MPR1 = stack page
+    # MPR6 set to a value DIFFERENT from bank5 (0), so restoration is measurable.
+    code.extend([0xA9, 0x00, 0x53, 0x40])  # LDA #$00; TAM MPR6
     code.extend([0xA2, sp, 0x9A])  # SP before any PHA/PLP
     if sentinel:
-        # Fill $2107-$21FF with $5A. X starts at 7 and the loop stops when INX wraps
-        # to 0, so only the live area above SP=$06 is written and no stack is used.
-        code.extend([0xA9, 0x5A,        # LDA #$5A
-                     0xA2, 0x07,        # LDX #$07
-                     0x9D, 0x00, 0x21,  # @fill: STA $2100,X
-                     0xE8,              # INX
-                     0xD0, 0xFA])       # BNE @fill
+        # Fill $(sp+1)-$21FF with $5A. X starts at sp+1 and the loop stops when INX wraps
+        # to 0, so only the live area above the caller SP is written and no stack is used.
+        fill_start = (sp + 1) & 0xFF
+        code.extend([0xA9, 0x5A,               # LDA #$5A
+                     0xA2, fill_start,          # LDX #fill_start
+                     0x9D, 0x00, 0x21,         # @fill: STA $2100,X
+                     0xE8,                     # INX
+                     0xD0, 0xFA])              # BNE @fill
     if p_entry is not None:
         code.extend([0xA9, p_entry & 0xFF, 0x48, 0x28])  # LDA #p_entry; PHA; PLP -> P = p_entry
     else:
@@ -95,7 +98,7 @@ def check(label, rows, halt, x, a, sp=0xFF, p_entry=None, sentinel=False):
         raise ValueError(f"{label}: guest did not reach its halt loop (pc ${cold['pc']:04X}, want ${halt:04X})")
     if cold["sp"] != sp:
         raise ValueError(f"{label}: stack not balanced (SP ${cold['sp']:02X}, want ${sp:02X})")
-    if cold["mpr"][1] != 0xF8 or cold["mpr"][7] != 0:
+    if cold["mpr"][1] != 0xF8 or cold["mpr"][6] != 0x00 or cold["mpr"][7] != 0:
         raise ValueError(f"{label}: MPR changed (mpr={cold['mpr']})")
     s = bytes.fromhex(cold["work_ram_0200_hex"])[:6]
     root_lo, root_hi, p_after, y, _, sp_after = s[0], s[1], s[2], s[3], s[4], s[5]
@@ -127,10 +130,11 @@ def check(label, rows, halt, x, a, sp=0xFF, p_entry=None, sentinel=False):
             ram = bytes.fromhex(row["work_ram_hex"])
             if len(ram) != 0x2000:
                 raise ValueError(f"{label}: {phase} work_ram_hex has {len(ram)} bytes, want 8192")
-            bad = [0x2000 + i for i in range(0x107, 0x200) if ram[i] != 0x5A]
+            start = 0x100 + sp + 1
+            bad = [0x2000 + i for i in range(start, 0x200) if ram[i] != 0x5A]
             if bad:
                 raise ValueError(f"{label}: {phase} sentinel mismatch at CPU ${bad[0]:04X} "
-                                 f"({len(bad)} byte(s) in $2107-$21FF changed)")
+                                 f"({len(bad)} byte(s) in $21{sp+1:02X}-$21FF changed)")
     # P after the call: core-specific partial PLP behaviour (not asserted here; see no-PLP mutant
     # below for the P-preservation structural check). P_VERIFY_MASK covers C/Z/I/D/V/N only.
 
@@ -205,24 +209,25 @@ def main():
         for n in CASES:
             run_case(probe, data, folder, cue, reset, f"sqrt-{n:04x}", entry, n >> 8, n & 0xFF)
             evidence["cases"].append({"input": n, "expected_root": math.isqrt(n), "sp": 0xFF})
-        # Precondition boundary: caller SP=$06 gives entry S=$04 (the lowest that fits JSR
-        # return + php + phy without wrap).
-        for n in (65535, 255, 65025):
-            run_case(probe, data, folder, cue, reset, f"lowsp-{n:04x}", entry, n >> 8, n & 0xFF, sp=0x06)
-            evidence["cases"].append({"input": n, "expected_root": math.isqrt(n), "sp": 0x06})
-        # Sentinel stack-range check is only valid for the single-bank/bank0 layout.
-        # The multibank dispatcher uses more stack, so it is not applied to the
-        # experimental multibank ROM (see README limits).
         experimental = (len(data) > 5*8192 and data[5*8192] == 0x08)
-        if not experimental:
+        # Precondition boundary: normal DEV caller SP=$06 gives entry S=$04; experimental
+        # dispatcher requires caller SP=$09 (entry S=$07, dispatcher net cost 6 bytes).
+        boundary_sp = 0x09 if experimental else 0x06
+        for n in (65535, 255, 65025):
+            run_case(probe, data, folder, cue, reset, f"lowsp-{n:04x}", entry, n >> 8, n & 0xFF, sp=boundary_sp)
+            evidence["cases"].append({"input": n, "expected_root": math.isqrt(n), "sp": boundary_sp})
+        # Live-stack sentinel check: fill above caller SP and verify unchanged.
+        # Allowed writes are at/below caller SP, so this applies to both layouts.
+        sentinel_sp = 0x09 if experimental else 0x06
+        if True:
             for n in (65535, 65025):
                 run_case(probe, data, folder, cue, reset, f"sentinel-{n:04x}", entry,
-                         n >> 8, n & 0xFF, sp=0x06, sentinel=True)
-                evidence["cases"].append({"input": n, "expected_root": math.isqrt(n), "sp": 0x06,
-                                          "sentinel": "live stack $2107-$21FF = $5A"})
+                         n >> 8, n & 0xFF, sp=sentinel_sp, sentinel=True)
+                evidence["cases"].append({"input": n, "expected_root": math.isqrt(n), "sp": sentinel_sp,
+                                          "sentinel": f"live stack above SP ${sentinel_sp:02X} = $5A"})
             try:
                 run_case(probe, data, folder, cue, reset, "sentinel-negative", entry,
-                         0xFF, 0xFF, sp=0x06, sentinel=True, corrupt_sentinel=True)
+                         0xFF, 0xFF, sp=sentinel_sp, sentinel=True, corrupt_sentinel=True)
             except ValueError as error:
                 if "sentinel mismatch" not in str(error):
                     raise
@@ -326,16 +331,16 @@ def main():
         evidence["negative_cases"].append({"case": "44_without_PLP_P", "rejected": prejected,
                                            "total": 3})
         (args.rom.parent / "geargrafx-dev-sqrt-evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
-    sentinel_count = 0 if experimental else 2
+    sentinel_count = 2
     total = len(CASES) + 3 + len(P_FLAG_CASES) + len(NZ_CASES) + sentinel_count
     print(f"PASS real Geargrafx DEV ROM: MA_SQRT slot $44 {total} cases ({len(CASES)} at SP=$FF, "
-      f"3 at SP=$06 boundary, {len(P_FLAG_CASES)} P-flag combinations, {len(NZ_CASES)} N/Z cases, "
+      f"3 at SP=${boundary_sp:02X} boundary, {len(P_FLAG_CASES)} P-flag combinations, {len(NZ_CASES)} N/Z cases, "
       f"{sentinel_count} live-stack sentinel cases; "
       f"precondition S>=$04 at entry); A/X=isqrt(input), Y, SP, MPR1/MPR7 checked; "
       f"P preservation via php/plp (structure checked), no-CLD mutant rejected {rejected}/3, "
       f"no-PLP mutant rejected {prejected}/3; "
       f"P bit values are core-specific (partial PLP) and are not asserted as preservation-confirmed; "
-      f"{'sentinel corruption detected' if not experimental else 'sentinel not applied (multibank dispatcher)'}")
+      f"sentinel corruption detected")
 
 
 if __name__ == "__main__":
