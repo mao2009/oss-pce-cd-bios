@@ -34,6 +34,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from environment import DEPENDENCIES, core_path, dependency_dir  # noqa: E402
+from core_provenance import MANIFEST_ENV, identify_core  # noqa: E402  (executed-core provenance, #1224)
 from cdread_verify import check_halt_confirmation  # noqa: E402  (same halt rule as the #5 judge)
 
 EXIT = {"PASS": 0, "FAIL": 1, "BLOCKED": 3, "SKIP": 4}
@@ -324,9 +325,15 @@ def attestation(status, rom_sha, fixture_sha, expect):
 
 def trace(args):
     report = doctor(args.rom, args.cue, args.labels)
+    core = report.get("libretro_core") if isinstance(report.get("libretro_core"), dict) else {}
+    # Additive only: the legacy geargrafx_revision pin keeps its meaning below. Executed identity
+    # is UNKNOWN unless a build-time manifest binds the core bytes to a revision (#1224).
+    provenance = identify_core(core_path=core.get("path") if core.get("status") == "READY" else None,
+                               manifest_path=os.environ.get(MANIFEST_ENV) or None)
     log = {"schema_version": 1, "evidence": "REAL_GEARGRAFX_CORE", "probe_kind": args.kind,
            "expect": args.expect, "forbid": args.forbid, "steps": args.steps, "timeout_s": args.timeout,
            "limits": {"output_bytes": MAX_OUTPUT_BYTES, "events": MAX_EVENTS},
+           "core_provenance": provenance.evidence_fields(),
            "artifact_policy": "LOCAL_ONLY: trace may hold raw guest RAM dumps; never upload as a CI artifact",
            "doctor": report}
     if report["status"] != "PASS":

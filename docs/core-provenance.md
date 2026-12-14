@@ -1,0 +1,89 @@
+# Executed-core provenance (Issue #1224)
+
+Real-core evidence must say **which core actually ran**, not only which revision the
+repository requires. This document describes `tools/core_provenance.py` and the
+build-time manifest it consumes.
+
+## The two revisions
+
+| Field | Meaning | Source |
+| --- | --- | --- |
+| `required_revision` | the revision this repository pins | `tools/dependencies.json` |
+| `executed_revision` | the revision bound to the executable that ran | build-time manifest |
+
+`geargrafx_revision` in older evidence is the **required** pin. It is kept for
+backward compatibility and is never reinterpreted as executed identity.
+
+A path or directory name never decides the revision. An isolated `TOOLS_DIR` can
+make `geargrafx-<pin>/` point at another build; provenance is read from the
+manifest and bound to the executable's SHA-256, not from the path.
+
+## Build-time manifest
+
+`tools/setup.py` writes `.core-provenance.json` next to the built dependency after
+`make` succeeds. Harnesses can point at another manifest with
+`GEARGRAFX_CORE_MANIFEST`.
+
+```json
+{
+  "schema": "pce-core-provenance-v1",
+  "component": "geargrafx",
+  "revision": "<40-hex revision>",
+  "source_archive_sha256": "<64-hex verified source archive>",
+  "artifacts": {
+    "platforms/libretro/geargrafx_libretro.so": "<64-hex executable sha256>"
+  },
+  "source_integrity_sha256": "<optional 64-hex digest of .source-integrity.json>",
+  "build": {"mode": "libretro"}
+}
+```
+
+Validation is strict: unknown keys, duplicate JSON keys, uppercase or short
+digests, absolute or `..` artifact paths, and an empty artifact map are refused.
+
+## Trust boundary
+
+- The manifest is **unsigned metadata**. It is trusted only in the sense that the
+  build wrote it in the same directory as the artifact. Anyone who can write the
+  manifest can lie, exactly as with any local file.
+- What it does provide is an artifact-to-source mapping that can be checked
+  against the bytes on disk: the executable SHA-256 must appear in `artifacts`,
+  and its `revision`/`source_archive_sha256` are compared with the pin.
+- The libretro `retro_get_system_info` version string is a **runtime claim**
+  compiled into the binary. It can contradict a manifest; it can never establish
+  identity on its own.
+- A missing manifest, unreadable core, unknown revision, or any contradiction
+  yields `status: REFUSED` and `validation_scope: UNKNOWN`. No field is attributed.
+
+## Scopes and gates
+
+| Scope | Condition | Formal gate |
+| --- | --- | --- |
+| `FORMAL` | manifest revision **and** source archive equal the pin | may pass |
+| `AUXILIARY` | known non-pin core (1.8.10 today), different source archive | **never** |
+| `UNKNOWN` | missing, unreadable, or contradictory | **never** |
+
+`AUXILIARY_CORES` maps `76f526f6…` to `1.8.10`. This repository does not pin
+1.8.10's source archive, so a 1.8.10 manifest can never be formal regardless of
+what it declares. An auxiliary revision that claims the pinned source archive is
+refused as conflated, and a pinned revision that claims another archive is refused
+as a mismatch.
+
+`satisfies_formal_gate()` / `require_formal()` reject anything that is not an
+identified pinned core with the pinned source archive. Auxiliary and unknown
+results cannot pass.
+
+## Evidence compatibility
+
+`annotate_evidence(evidence, provenance)` returns a copy with one added key,
+`core_provenance`; it never edits existing fields and refuses to overwrite an
+existing provenance. `evidence_scope()` and `evidence_satisfies_formal_gate()`
+treat evidence written before this field existed as `UNKNOWN` forever: old
+evidence is never retroactively attributed to a core.
+
+## Limits
+
+The manifest is not signed or attested, and the runtime version claim is not
+authenticated. A formal scope means "the local manifest and executable agree with
+the pin", not that the executable was produced by a trusted party. Producer
+authentication remains Issue #124.

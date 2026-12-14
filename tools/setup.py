@@ -15,6 +15,7 @@ except ImportError:  # Windows: no flock; main() refuses with a clear message in
     fcntl = None
 
 from environment import DEPENDENCIES, dependency_dir, tools_dir
+import core_provenance
 
 
 def source_manifest(archive, name):
@@ -46,7 +47,8 @@ def generated_file(name, path):
 
 
 def verify_sources(destination, name, manifest):
-    metadata = {".verified-archive-sha256", ".source-integrity.json", ".source-integrity.json.tmp"}
+    metadata = {".verified-archive-sha256", ".source-integrity.json", ".source-integrity.json.tmp",
+                ".core-provenance.json", ".core-provenance.json.tmp"}
     for path in destination.rglob("*"):
         relative = path.relative_to(destination).as_posix()  # manifest keys are POSIX paths on every host
         if path.is_symlink():
@@ -148,6 +150,25 @@ def debugger_overrides(platform_dir):
     return ["CFLAGS=" + flags, "CXXFLAGS=" + flags + " -fno-rtti"]
 
 
+def record_core_provenance(source, platform_dir, debugger=False, desktop=False):
+    """Write the build-time manifest that binds the built core bytes to the verified source.
+
+    This is trusted metadata only in the sense that the build produced it in the same
+    directory as the artifact. It is unsigned; consumers must still bind it to the core
+    SHA-256 and the pinned source archive (tools/core_provenance.py).
+    """
+    artifact = platform_dir / ("geargrafx" if desktop else "geargrafx_libretro.so")
+    if not artifact.is_file():
+        raise ValueError(f"built core artifact missing: {artifact}")
+    integrity = source / ".source-integrity.json"
+    manifest = core_provenance.build_manifest(
+        DEPENDENCIES["geargrafx"]["revision"], DEPENDENCIES["geargrafx"]["sha256"],
+        {artifact.relative_to(source).as_posix(): core_provenance.core_sha256(artifact)},
+        source_integrity_sha256=(core_provenance.manifest_sha256(integrity) if integrity.is_file() else None),
+        build={"mode": "debugger" if debugger else "desktop" if desktop else "libretro"})
+    core_provenance.write_manifest(source / ".core-provenance.json", manifest)
+
+
 def build_geargrafx(source, jobs, debugger=False, desktop=False):
     platform_dir = source / ("platforms/linux" if desktop else "platforms/libretro")
     command = ["make", "-C", str(platform_dir), f"-j{jobs}",
@@ -157,6 +178,7 @@ def build_geargrafx(source, jobs, debugger=False, desktop=False):
         # Override supported compiler variables, leaving every source byte intact.
         command += debugger_overrides(platform_dir)
     subprocess.run(command, check=True)
+    record_core_provenance(source, platform_dir, debugger=debugger, desktop=desktop)
 
 
 def main():

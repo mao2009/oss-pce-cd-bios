@@ -13,6 +13,7 @@ in expect.ram must be unchanged (writes outside the window are not observed); pl
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -207,7 +208,8 @@ def main():
     if sys.platform != "linux":  # pinned Geargrafx core is a Linux .so; never skip silently
         raise ValueError(f"real-core harness is Linux-pinned (platform {sys.platform}); BLOCKED, not PASS")
     from build_rom import verify_dev_rom
-    from environment import DEPENDENCIES
+    from environment import DEPENDENCIES, core_path
+    from core_provenance import MANIFEST_ENV, identify_core
     from geargrafx_api import compile_probe
     from geargrafx_contracts import execute
     dev = ROOT / "build" / args.mode / "bios-dev"
@@ -249,6 +251,8 @@ def main():
     (out / "core-harness-evidence.json").write_text(json.dumps({
         "scope": "original harness on real Geargrafx, no-media HuCard load; NOT reference BIOS ABI",
         "geargrafx_revision": DEPENDENCIES["geargrafx"]["revision"], "steps_per_cycle": STEPS,
+        "core_provenance": identify_core(
+            core_path=core_path(), manifest_path=os.environ.get(MANIFEST_ENV) or None).evidence_fields(),
         "cases": results}, indent=2) + "\n")
     if bad:
         raise ValueError(f"unexpected verdicts: {bad}")
