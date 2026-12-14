@@ -65,6 +65,15 @@ class BuildRcroff2bHostTests(unittest.TestCase):
         cls.orig = out / "dev-only-not-compatible-syscard3.pce"
         assert cls.orig.is_file()
         cls.normal = cls.orig.read_bytes()
+        # G5 excludes the DEV-only $33 OVERRIDES_HI body: API-area diff pins
+        # use the excluded-layout baseline (byte-identical to the reference).
+        import shutil
+        root = Path(cls._tmp.name) / "root-excl33"
+        shutil.copytree(ROOT / "src", root / "src")
+        shutil.copytree(ROOT / "spec", root / "spec")
+        (root / "src" / "overrides" / "slot_33.s").unlink()
+        cls.normal_excluded = build_rom.build(
+            Path(cls._tmp.name) / "excl33", root=root).read_bytes()
 
     @classmethod
     def tearDownClass(cls):
@@ -326,7 +335,7 @@ class BuildRcroff2bHostTests(unittest.TestCase):
             self.assertEqual(data[tail - 0xE000:tail - 0xE000 + 13], CR_TAIL)
             # The API-area diff is exactly the 11-window ExpG union.
             import build_experimental_bios_boot as beb
-            api_diff = {i for i in range(0x1000) if data[i] != self.normal[i]}
+            api_diff = {i for i in range(0x1000) if data[i] != self.normal_excluded[i]}
             self.assertLessEqual(
                 api_diff, beb.unified_api_windows_4a_25_24_36_35_2c_2b(
                     syms["api_slot_02"]))
