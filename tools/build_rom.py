@@ -92,6 +92,42 @@ G5_PROFILE_ID = "g5-experimental"
 #     excluded; capacity for $33 is handled by keeping its body in place.
 BANK_BYTES = 8192
 IMAGE_BYTES = 256 * 1024
+
+
+def verify_diagnostic_tail(data: bytes, original: bytes, code_end: int) -> None:
+    """Check a diagnostic bank0 tail against the exact DEV-window contract.
+
+    PROVENANCE: `original` MUST be the verified DEV ROM (every caller runs
+    verify_dev_rom() on it before linking); this helper trusts that and does not
+    re-prove it, so it never treats an arbitrary byte string as an API baseline.
+    `data` is the full diagnostic image and `code_end` is the bank0 offset one past
+    the diagnostic code ($1000 < code_end).
+
+    The contract is the DEV layout, not blanket $FF padding:
+      * code_end <= OVERRIDES_HI_START - FIRST_ENTRY (diagnostic code never
+        overlaps the OVERRIDES_HI window);
+      * [code_end, OVERRIDES_HI_START - FIRST_ENTRY) is $FF padding;
+      * [OVERRIDES_HI_START - FIRST_ENTRY, VECTORS_START - FIRST_ENTRY) equals the
+        base DEV ROM byte for byte, because that window may hold a genuine DEV API
+        body.
+    Vectors and other banks stay the caller's checks.
+    """
+    if len(data) != IMAGE_BYTES or len(original) != IMAGE_BYTES:
+        raise ValueError(f'diagnostic and DEV ROM must both have {IMAGE_BYTES} bytes')
+    hi_start = OVERRIDES_HI_START - FIRST_ENTRY
+    vectors_start = VECTORS_START - FIRST_ENTRY
+    if code_end <= 0x1000:
+        raise ValueError(f'diagnostic code end ${FIRST_ENTRY + code_end:04X} must be above $F000')
+    if code_end > hi_start:
+        raise ValueError(f'diagnostic code ends at ${FIRST_ENTRY + code_end:04X}, '
+                         f'overlapping the OVERRIDES_HI window at ${OVERRIDES_HI_START:04X}')
+    if data[code_end:hi_start] != b'\xFF' * (hi_start - code_end):
+        raise ValueError(f'unexpected non-$FF bytes between the diagnostic end and ${OVERRIDES_HI_START:04X}')
+    if data[hi_start:vectors_start] != original[hi_start:vectors_start]:
+        raise ValueError(f'diagnostic ${OVERRIDES_HI_START:04X}-${VECTORS_START - 1:04X} window '
+                         'differs from the DEV ROM')
+
+
 EXIT_OK, EXIT_ERROR, EXIT_BLOCKED = 0, 2, 3  # BLOCKED = expected release refusal, never a build error
 # What the DEV images (bios-dev and the diagnostic probes) actually implement. They link
 # src/overrides/*.s through assemble_api_objects(), so "NONE" would be false. This is one

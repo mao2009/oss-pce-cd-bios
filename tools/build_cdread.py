@@ -12,10 +12,10 @@ import re
 import subprocess
 
 if __package__:
-    from .build_rom import API_IMPLEMENTATION, BANK_BYTES, IMAGE_BYTES, ROOT, assemble_api_objects, verify_dev_rom
+    from .build_rom import API_IMPLEMENTATION, BANK_BYTES, IMAGE_BYTES, ROOT, assemble_api_objects, verify_diagnostic_tail, verify_dev_rom
     from .environment import DEPENDENCIES, executable
 else:
-    from build_rom import API_IMPLEMENTATION, BANK_BYTES, IMAGE_BYTES, ROOT, assemble_api_objects, verify_dev_rom
+    from build_rom import API_IMPLEMENTATION, BANK_BYTES, IMAGE_BYTES, ROOT, assemble_api_objects, verify_diagnostic_tail, verify_dev_rom
     from environment import DEPENDENCIES, executable
 
 BANK_BASE = 0xE000
@@ -82,10 +82,7 @@ def verify_cdread(data: bytes, original: bytes, symbols: dict, code_sha256=None)
     if data[:0x1000] != original[:0x1000]:
         raise ValueError("CD diagnostic changed the API table/fallback/reserved overlay")
     end = symbols["cd_cdb"] + REQUEST_BYTES - BANK_BASE
-    if not 0x1000 < end <= 0x1ff6:
-        raise ValueError("CD diagnostic code does not fit before the vectors")
-    if data[end:0x1ff6] != b"\xff" * (0x1ff6 - end):
-        raise ValueError("unexpected bytes after the CD diagnostic")
+    verify_diagnostic_tail(data, original, end)
     irq = symbols["cd_unexpected_interrupt"].to_bytes(2, "little")
     if data[0x1ff6:0x1ffe] != irq * 4 or data[0x1ffe:0x2000] != symbols["cd_entry"].to_bytes(2, "little"):
         raise ValueError("CD diagnostic IRQ/reset vectors do not match its handlers")
