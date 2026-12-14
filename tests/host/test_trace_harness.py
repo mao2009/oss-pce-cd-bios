@@ -451,3 +451,87 @@ class DoctorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProbeBuildRecordTests(unittest.TestCase):
+    """The probe build record binds a generated probe to the objects that were linked."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.dir = Path(self.temp.name)
+        self.root = self.dir / "geargrafx-debugger"
+        self.object = self.root / "platforms/libretro/core.o"
+        self.object.parent.mkdir(parents=True)
+        self.object.write_bytes(b"debugger object")
+        self.probe = self.dir / "probe"
+        self.probe.write_bytes(b"generated probe")
+        from geargrafx_api import probe_build_record_path
+        self.record_path = probe_build_record_path(self.probe)
+
+    def write_record(self, **overrides):
+        from geargrafx_api import file_sha256
+        record = {"schema": "pce-probe-build-v1", "probe_sha256": file_sha256(self.probe),
+                  "source_root": str(self.root),
+                  "objects": {"platforms/libretro/core.o": file_sha256(self.object)}}
+        record.update(overrides)
+        self.record_path.write_text(json.dumps(record))
+
+    def load(self):
+        from geargrafx_api import load_probe_build_record
+        return load_probe_build_record(self.probe)
+
+    def test_valid_record_returns_the_linked_objects(self):
+        self.write_record()
+        self.assertEqual(self.load(), {"platforms/libretro/core.o": self.object})
+
+    def test_substituted_probe_is_refused(self):
+        self.write_record()
+        self.probe.write_bytes(b"other probe")
+        with self.assertRaisesRegex(ValueError, "substituted"):
+            self.load()
+
+    def test_changed_object_is_refused(self):
+        self.write_record()
+        self.object.write_bytes(b"rebuilt object")
+        with self.assertRaisesRegex(ValueError, "changed after"):
+            self.load()
+
+    def test_missing_or_corrupt_record_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "unreadable"):
+            self.load()
+        self.record_path.write_text("{broken")
+        with self.assertRaisesRegex(ValueError, "unreadable"):
+            self.load()
+        self.record_path.write_text(json.dumps({"schema": "other"}))
+        with self.assertRaisesRegex(ValueError, "schema"):
+            self.load()
+
+    def test_escaping_object_paths_are_refused(self):
+        self.write_record(objects={"../escape.o": "a" * 64})
+        with self.assertRaisesRegex(ValueError, "manifest-relative"):
+            self.load()
+
+    def test_normal_setup_run_evidence_path_is_formal(self):
+        # The manifest is resolved beside the linked inputs (no GEARGRAFX_CORE_MANIFEST) and
+        # the generated probe is identified through them.
+        from core_provenance import (build_manifest, identify_core, required_revision,
+                                     required_source_sha256, write_manifest)
+        from geargrafx_api import file_sha256
+        self.write_record()
+        write_manifest(self.root / ".core-provenance.json",
+                       build_manifest(required_revision(), required_source_sha256(),
+                                      {"platforms/libretro/core.o": file_sha256(self.object)}))
+        prov = identify_core(core_path=self.probe, linked_artifacts=self.load(), environ={})
+        self.assertEqual((prov.status, prov.validation_scope), ("IDENTIFIED", "FORMAL"))
+        self.assertEqual(prov.artifact_role, "generated-probe")
+
+    def test_normal_core_manifest_is_not_formal_for_the_probe(self):
+        from core_provenance import (build_manifest, identify_core, required_revision,
+                                     required_source_sha256, write_manifest)
+        self.write_record()
+        write_manifest(self.root / ".core-provenance.json",
+                       build_manifest(required_revision(), required_source_sha256(),
+                                      {"platforms/libretro/geargrafx_libretro.so": "a" * 64}))
+        prov = identify_core(core_path=self.probe, linked_artifacts=self.load(), environ={})
+        self.assertEqual((prov.status, prov.validation_scope), ("REFUSED", "UNKNOWN"))
