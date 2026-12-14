@@ -20,7 +20,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-365b94.svg)](LICENSE)
 
 ![Experimental](https://img.shields.io/badge/status-EXPERIMENTAL-805ad5.svg)
-![DEV services](https://img.shields.io/badge/DEV%20routines-26%2F81-17a2b8.svg)
+![DEV services](https://img.shields.io/badge/DEV%20routines-27%2F81-17a2b8.svg)
 ![Reference ABI](https://img.shields.io/badge/verified%20ABI-0%2F81-e55364.svg)
 ![Release](https://img.shields.io/badge/release-BLOCKED-c0392b.svg)
 ![G5](https://img.shields.io/badge/G5__OBSERVED-false-6b7280.svg)
@@ -43,7 +43,7 @@
 | できていること | まだできないこと |
 | :-- | :-- |
 | 再現可能なDEV ROMと固定版Geargrafxの検証 | 互換System Card BIOSとしての配布 |
-| 開発用ルーチン **26 / 81**、残り **55スタブ** | 正式ABI検証 **0 / 81** |
+| 開発用ルーチン **27 / 81**、残り **54スタブ** | 正式ABI検証 **0 / 81** |
 | 合成CDでのPUBLIC IPLと実験的CDサービスの結合検証 | 市販タイトル画面到達（**G5_OBSERVED=false**） |
 | 商用CDの最初の停止APIの特定（読取り専用） | 実験コードを真正APIと認定すること |
 

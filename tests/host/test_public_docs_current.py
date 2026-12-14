@@ -491,11 +491,11 @@ class PublicDocsTest(unittest.TestCase):
         self.assertTrue(stale_hits(roadmap.replace("(historical [#174]", "(as merged [#174]")))
 
     def test_historical_note_exempts_only_its_own_count(self):
-        self.assertEqual(stale_hits("Current stubs: 55 (historical #174: 80 stubs)"), [])
+        self.assertEqual(stale_hits("Current stubs: 54 (historical #174: 80 stubs)"), [])
         self.assertEqual(stale_hits("Current DEV implementations: 27/81 (historical 8a136ad: 8 DEV implementations)"), [])
         self.assertTrue(stale_hits("Current stubs: 80 (historical #174)"))
         self.assertTrue(stale_hits("Current stubs: 80 (historical #174: 80 stubs)"))
-        self.assertTrue(stale_hits("Current stubs: 55 (historical #174: 73 stubs)"))
+        self.assertTrue(stale_hits("Current stubs: 54 (historical #174: 73 stubs)"))
         self.assertTrue(stale_hits("Current DEV implementations: 9/81 (historical #174: 80 stubs)"))
         self.assertTrue(stale_hits("Current stubs: 67; historical #174: 80 stubs"))
 
@@ -503,7 +503,7 @@ class PublicDocsTest(unittest.TestCase):
         # #1740 is not #174: a note citing #1740 must not borrow #174's historical value.
         self.assertTrue(stale_hits("Current stubs: 70 (historical #1740: 80 stubs)"))
         self.assertTrue(stale_hits("Current stubs: 70 (historical #17: 80 stubs)"))
-        self.assertEqual(stale_hits("Current stubs: 55 (historical #174: 80 stubs)"), [])
+        self.assertEqual(stale_hits("Current stubs: 54 (historical #174: 80 stubs)"), [])
 
     def test_history_commit_cite_must_be_the_whole_id(self):
         # 8a136ad0 is not 8a136ad (and 86172e25 is not 86172e2): a longer SHA must not borrow the prefix's value.
@@ -638,7 +638,7 @@ class PublicDocsMutationTest(unittest.TestCase):
         self.assertTrue(stale_hits(self.CLEAN, expected))
 
     def test_html_wrapped_count_is_read(self):
-        html = "<div><span>26</span> / 81</div> DEV implemented slots <span>0</span>/81 ABI VERIFIED"
+        html = "<div><span>27</span> / 81</div> DEV implemented slots <span>0</span>/81 ABI VERIFIED"
         self.assertNotIn("DEV implementations", missing_claims(html))
         self.assertTrue(stale_hits("<span>11</span> / 81 DEV implemented"))
 
@@ -646,8 +646,8 @@ class PublicDocsMutationTest(unittest.TestCase):
         slots = json.loads(json.dumps(LEDGER["slots"]))
         slots[1]["implementation"] = {"source": "src/overrides/slot_XX.s"}
         expected = expected_counts(slots, JSR_GATE["slots"])
-        self.assertEqual(expected["dev"], 27)
-        self.assertEqual(expected["stub"], 54)
+        self.assertEqual(expected["dev"], 28)
+        self.assertEqual(expected["stub"], 53)
         self.assertTrue(stale_hits(self.CLEAN, expected))
 
     def test_approval_and_abi_status_are_read_from_ledger(self):
@@ -688,7 +688,7 @@ class PublicDocsMutationTest(unittest.TestCase):
         # 複数の現在値が同じ行に存在するケース：それぞれ個別に判定する。
         self.assertTrue(stale_hits("Current DEV implementations: 11/81; stubs: 70."))
         self.assertTrue(stale_hits("Current DEV implementations: 11/81; current stubs: 70; main f90c16b: 9/81."))
-        self.assertEqual(stale_hits("Current DEV implementations: 27/81; current stubs: 55; main f90c16b: 9/81 and 72 stubs."), [])
+        self.assertEqual(stale_hits("Current DEV implementations: 27/81; current stubs: 54; main f90c16b: 9/81 and 72 stubs."), [])
 
 
 
