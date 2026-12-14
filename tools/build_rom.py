@@ -77,6 +77,11 @@ def slot_may_use_overrides_hi(slot: int) -> bool:
     return int(slot) not in EXISTING_OVERRIDE_SLOTS
 VECTORS_START = 0xFFF6
 OVERRIDES_HI_START = 0xFF7A
+# Explicit G5 loader build contract (Issue #1216): slots the G5 loader
+# requires real bodies for. Any other slot present in src/overrides is treated as
+# a DEV-only OVERRIDES_HI body and is excluded from G5 builds. Excluding a
+# required slot is a fail-closed error.
+G5_REQUIRED_API_SLOTS = frozenset({0x02, 0x03, 0x24, 0x25, 0x2B, 0x2C, 0x33, 0x35, 0x36, 0x4A})
 BANK_BYTES = 8192
 IMAGE_BYTES = 256 * 1024
 EXIT_OK, EXIT_ERROR, EXIT_BLOCKED = 0, 2, 3  # BLOCKED = expected release refusal, never a build error
@@ -143,7 +148,8 @@ API_IMPLEMENTATION = _API_IMPLEMENTATION
 
 
 def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, deadline=None,
-                      exclude_slots: set[int] | None = None) -> list[Path]:
+                      exclude_slots: set[int] | None = None,
+                      required_slots: set[int] | None = None) -> list[Path]:
     """Assemble the generated API table plus every src/overrides/slot_XX.s object.
 
     Shared by the diagnostics that re-link bank0, so their API table and override
@@ -160,6 +166,12 @@ def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, d
     ca65 = executable('ca65')
     chosen = overrides(root)
     excluded = set(exclude_slots or ())
+    required = set(required_slots or ()) | set(G5_REQUIRED_API_SLOTS if required_slots is None and exclude_slots is not None else ())
+    # Fail closed: a required API must never be excluded.
+    conflict = excluded & required
+    if conflict:
+        raise ValueError(f"G5 build contract violation: required API(s) excluded: "
+                         f"{sorted(f'${s:02X}' for s in conflict)}")
     # Drop excluded slots from the DEV override set: their API table entries
     # stay on the fallback stub (no body linked). Used by profiles that must
     # not carry unrelated DEV API bodies in their BOOT/CODE region.
