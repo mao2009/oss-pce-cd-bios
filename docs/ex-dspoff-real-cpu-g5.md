@@ -41,14 +41,20 @@ the test/doc/comment-only edits in this convergence; verified by rebuilding):
 | Source HEAD at measurement | `ecb73ffabea09d7081bc5d8b88bdd4187749caf7` (baseline; convergence edits are test/doc/comment-only and do not change ROM bytes) |
 | `$33` linked body | `$FF7A`, 41 B |
 
-**Real-core execution on this branch: `BLOCKED_ENV`.** The pinned Geargrafx
-debugger source tree (`geargrafx-<rev>-debugger`) is not provisioned in the
-convergence environment, so `compile_probe` reports
-`BLOCKED: official Geargrafx objects missing; run make setup`. No real-core
-run is claimed and no pass is fabricated; the derivation/guard and the host
-contracts run without the core. The pinned real-core execution remains
-`tests/integration/test_ex_dspoff_real_core.py`, to run where the debugger
-objects exist.
+**Real-core execution on this branch: PASS.** With the pinned Geargrafx
+debugger objects provisioned, `tests/integration/test_ex_dspoff_real_core.py`
+ran on the pinned core (`b49ae82a`) at HEAD `119d2da0`:
+
+* ROM `dev-only-not-compatible-syscard3.pce`, profile `dev-multibank`,
+  SHA256 `79aa01f92a7a880e0f71c333ac9c4c0dcec9d8e25b0e86a59374761861e94bed`.
+* Derived entry `api_slot_33 = $FF7A`; `$E099` = `4C 7A FF`; the BOOT copy is
+  never executed (the test fails if the entry resolves there).
+* 9 tests OK (8 real-core runs, 6 mutants rejected, 1 documented skip).
+  Each run checks MPR0 save/restore, MPR1 unchanged, stack balanced,
+  A/X/Y/P preservation, VDC CR low/high and AR, shadow publish/reject and
+  the RAM sentinel through the independent hardware oracle.
+
+This is project-own DEV behavior, not reference ABI or commercial evidence.
 
 ## 2. Historical record (G5 Agent B): experimental BOOT-region copy
 
@@ -111,20 +117,70 @@ Measured with pinned cc65 `71746c8` (`ca65`/`ld65`, `OVERRIDES_HI` at
   **BOOT `$F000-$F86F` (2160 B)**, `OVERRIDES_HI $FF7A-$FFE0` (103 B),
   `VECTORS $FFF6-$FFFF`. Gap from BOOT end `$F86F` to `$FF7A` is **1802
   bytes**: **G5 BOOT does not overlap `$FF7A`** in this configuration.
-* Cross-PR seam (blocker, not decided here): the IPL-loader G5 builders with
-  #1218's exclusion patch exclude `$47` from the G5 link, but their pre-patch
-  identity check compares `$E000-$EFFF` with the normal DEV ROM, whose `$47`
-  table entry is a linked `JMP` once #1204 is in. With `$47` present in the
-  tree the build stops at
-  `G5 pre-patch bank changed the API table/override area`. #1218's exclusion
-  scenario assumes `$47` is *not* a normal DEV override yet; #1204 changes
-  that premise and the identity check needs a follow-up decision.
+* Cross-PR seam: with #1218 HEAD `79452d38` combined (scratch only, never
+  committed into #1193) and #1204's `slot_47.s` present, the IPL-loader G5
+  identity check no longer stops at
+  `G5 pre-patch bank changed the API table/override area`. #1218 compares the
+  pre-patch API area against an API-only reference linked from the same
+  excluded object set, not against the normal DEV ROM, so the excluded `$47`
+  (and `$33`) entries are expected rather than a mismatch. The seam is
+  resolved by that mechanism; it needs the #1218/#1204 merges, not a new
+  decision in #1193.
 
-### BLOCKED_CAPACITY: IPL-loader G5 2base + `cd_2b=experimental`
+### 3.1 IPL-loader G5 + `cd_2b=experimental`: `$33` exclusion formal check
+
+Scratch tree = this branch merged with #1218 HEAD `79452d38` (never committed
+into #1193) plus #1204's `slot_47.s`; pinned cc65 `71746c8`.
+
+| Build | `OVERRIDES_HI` | BOOT | CODE | Result |
+| --- | --- | --- | --- | --- |
+| normal DEV, `$33` only | `$FF7A-$FFA2` (41 B, 83 free) | - | - | link OK, SHA `79aa01f9...` |
+| normal DEV, `$33+$47` | `$FF7A-$FFE0` (103 B, 21 free) | - | - | link OK, SHA `13c69d3b...` |
+| IPL G5 2base + `cd_2b`, no exclusion | would start `$FF97` (29 B past `$FF7A`) | `$F000-$FA65` (2662 B) | `$FA66-$FF96` (1329 B) | **link overflow (BLOCKED_CAPACITY)** |
+| IPL G5 2base + `cd_2b`, `$33` excluded | absent (0 B, 124 free) | `$F000-$FA65` | `$FA66-$FF96` | **link OK; 41 B freed** |
+| same, `$33+$47` excluded | absent (0 B, 124 free) | `$F000-$FA65` | `$FA66-$FF96` | **link OK; 103 B freed** |
+
+`$33`-excluded dispatch and guards:
+
+* Normal DEV: `$E099` = `4C 7A FF` -> `api_slot_33` `$FF7A` (the linked
+  `OVERRIDES_HI` body).
+* G5 pre-patch: `api_slot_33` = `$E1CD` fallback stub (`A2 33 4C 13 E2`),
+  `$E099` = `4C CD E1`. Post-patch: `$E099` = `4C 10 FA` ->
+  `experimental_slot_33` = `$FA10` in BOOT (starts `08 48`).
+* `_redirect_slot33_to_body` DENY paths confirmed: non-stub table, body
+  outside BOOT, stub outside the BIOS window, wrong body prologue. The
+  measured `$E1CD`/`$FA10` pair is the ALLOW case.
+* Pre-patch identity: the G5 bank0 `$E000-$EFFF` is byte-identical to the
+  API-only reference linked from the same excluded set (`cmp` over 4096 B).
+* `$47` present: normal `$47` = `$FFA3` (62 B); G5 `$47` = `$E1E6` stub. G5
+  bank0 bytes are identical to the `$33`-only exclusion (bank SHA
+  `923ce380...`), so the extra excluded body costs nothing in G5.
+* Other APIs: all 81 entries stay `JMP`; every fallback stub encodes its own
+  slot and jumps to the single `api_unimplemented`; non-excluded override
+  body sizes are unchanged from the normal map. #1218's contract stays
+  ALLOW/DENY as before: excluded `{33,47}` allowed, required `$02` conflict
+  denied, unclassified `$10` denied, unknown profile denied.
+
+Re-derivation vs the prior `$E099`/`$FA10` report: the current link map gives
+`experimental_slot_33 = $FA10` and `$E099 = 4C 10 FA`. **Unchanged**, because
+exclusion removes only the `OVERRIDES_HI` body; the BOOT loader/proto/link/CR
+head layout is untouched, so the CR head stays at BOOT offset `$0A10` and the
+stub it replaces is still the `$E099` fallback.
+
+Decision: the minimal mechanism is `G5_EXCLUDABLE_API_SLOTS = {0x33, 0x47}`
+with `$33` removed from `G5_REQUIRED_API_SLOTS`. It belongs to a **#1218
+follow-up**, not #1193: those constants, the contract and its tests live only
+in #1218, and #1193 must not carry a duplicate copy. Pinned #1218
+expectations that the follow-up must update: `test_assemble_33_only_rejected`,
+`test_assemble_both_rejected`, the `test_profile_g5_*_has_slot33_body` cases,
+`test_eighteen_overrides_kept_and_4a_stub`,
+`test_api_area_diff_is_exactly_three_windows`, and the module docstring.
+
+### BLOCKED_CAPACITY before the exclusion
 
 `tests.host.test_ipl_loader_g5_host_800.test_2base_manifest_defines_and_c4_consistency`
 (`python3 -m unittest tests.host.test_ipl_loader_g5_host_800`, pinned cc65)
-fails at the `ld65` link, not at an assertion:
+fails at the `ld65` link on this branch, not at an assertion:
 
 ```
 bank0-ipl-loader-g5.cfg:21: Warning: Segment 'OVERRIDES_HI' start address is too low in 'ROM0' by 29 bytes
@@ -134,27 +190,18 @@ ld65: Error: Cannot generate most of the files due to memory area overflow
 Measured segment map for that exact build: **BOOT `$F000-$FA65`** (2662 B),
 **CODE `$FA66-$FF96`** (1329 B), VECT `$FFF6-$FFFF`. `OVERRIDES_HI` is fixed at
 `$FF7A`, so the linked `$33` body would need to start at **`$FF97`**: **29 B
-past `$FF7A`**. `$47` is absent on this branch, so #1218's `$47` exclusion
-recovers nothing here. The test is left in place (not weakened, deleted or
-skipped); it is the remaining blocker for that module.
-
-Scratch experiment only (option (a), **NOT APPLIED / NOT COMMITTED**): exclude
-`$33` from the G5 IPL-loader API objects while the G5 image keeps its BOOT
-`experimental_slot_33` and redirects `$E099` to it. Result: the G5 link
-succeeds, `OVERRIDES_HI` is empty, BOOT/CODE stay `$F000-$FA65` / `$FA66-$FF96`,
-and `$E099` = `4C 10 FA` -> **`$FA10` = `experimental_slot_33`** (the BOOT copy).
-Freed capacity: **41 B** (the whole `$33` DEV body). This conflicts with
-#1218's current `$33` G5-required classification, so it is an **Owner decision
-item (NOT applied)**, not a change in this branch.
+past `$FF7A`**. In the #1218 scratch with `$33` excluded the same build
+succeeds (table in 3.1); #1193 alone cannot apply that because the contract is
+#1218's. The test is left in place (not weakened, deleted or skipped).
 
 ## 4. Evidence boundaries (kept distinct)
 
 | Kind | Result |
 |------|--------|
 | Host targeted (`tests/host/test_ex_dspoff_wired.py`, 13 tests) | **PASS** with the linked-entry guard: `$E099` → `api_slot_33` in `$FF7A-$FFF5`, never the experimental BOOT copy; normal-ROM probe overlay stays padding; ledger stays 27/54 |
-| IPL-loader G5 2base + `cd_2b` (`test_ipl_loader_g5_host_800`) | **BLOCKED_CAPACITY**: link overflow, `OVERRIDES_HI` would start at `$FF97` (29 B past `$FF7A`); test left in place |
-| Focused integration (`tests/integration/test_ex_dspoff_real_core.py`) | **BLOCKED_ENV** here (Geargrafx debugger objects absent; no run claimed). The derivation/guard runs before the probe; the real-core cases stay unexecuted |
-| Pinned real-core regressions | **NOT_RUN** here (same environment block); no result is claimed |
+| IPL-loader G5 2base + `cd_2b` (`test_ipl_loader_g5_host_800`) | **BLOCKED_CAPACITY on this branch** (link overflow, `OVERRIDES_HI` would start at `$FF97`, 29 B past `$FF7A`); **link OK in the #1218 scratch with `$33` excluded** (41 B freed, 3.1) |
+| Focused integration (`tests/integration/test_ex_dspoff_real_core.py`) | **PASS** on the pinned Geargrafx core: 9 tests OK, 8 runs, 6 mutants rejected, 1 documented skip; entry `$FF7A` from the normal DEV link |
+| Pinned real-core regressions | **PASS** (same run); no commercial or hardware claim |
 | Commercial CD / System Card reference / second emulator / hardware | **NOT_RUN / SKIP**: `./rom/` is absent and no private bytes, hashes, paths, images, or traces were consumed or published. No title-screen or retail-game claim is made |
 | Reference BIOS JSR / ABI VERIFIED / DEV_CALLABLE | 0 / 81 unchanged; `spec/dev_implementations.json` slot EX_DSPOFF stays `implementation` DEV-only, `UNKNOWN`, `NOT_READY`, approval null; counts stay 27 DEV / 54 stubs |
 
@@ -171,7 +218,9 @@ body, so a mutant can no longer be found in the experimental BOOT copy.
   slot is double-counted. `docs/status.md`'s old "EX_DSPOFF remains
   experimental-only" line was stale and is corrected.
 * #1204 (MA_ATNI `$47`) is **not** counted on this branch. When it merges the
-  ledger becomes **28/81 DEV, 53 stubs**. Files that must change together to
+  ledger becomes **28/81 DEV, 53 stubs**. Update condition: change the count
+  only in the #1204 merge (never ahead of it), and update the ledger, public
+  figures and guards together. Files that must change together to
   keep the ledger, public figures and guards consistent:
   `spec/dev_implementations.json`, `src/overrides/slot_47.s` (new),
   `tools/build_rom.py`, `docs/status.md`, `docs/roadmap.md`, `docs/pages.md`,
@@ -205,11 +254,12 @@ body, so a mutant can no longer be found in the experimental BOOT copy.
 * Display-reflection timing (which horizontal period the new BB/SB takes
   effect): **UNKNOWN** — the harness asserts post-halt state only.
 * `SP=$04` and below are out of contract (untested by design).
-* Real-core execution of the linked `OVERRIDES_HI` body is **BLOCKED_ENV**
-  until the pinned Geargrafx debugger objects are provisioned; the host
-  derivation/guard is the only executed check here.
-* The #1204 × #1218 G5 identity-check seam in section 3 needs an owner/reviewer
-  decision before both are merged.
+* Real-core execution of the linked `OVERRIDES_HI` body: **PASS** on the
+  pinned Geargrafx core (see section 1). Hardware, a second emulator and
+  commercial media remain **NOT_RUN**.
+* The #1204 × #1218 G5 identity-check seam is resolved in the scratch by
+  #1218's API-only reference; merging #1204 and #1218 (with the `$33`
+  exclusion follow-up) is still an integration step, not a #1193 change.
 
 ## 7. Provenance / reproduction
 
