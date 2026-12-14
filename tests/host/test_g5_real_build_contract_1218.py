@@ -36,6 +36,15 @@ def _overrides_digest():
     return digest.hexdigest()
 
 
+def _overrides_git_status():
+    """Porcelain status of src/overrides (captured before/after, never assumed empty)."""
+    if not (ROOT / ".git").exists():
+        return None
+    return subprocess.run(
+        ["git", "-C", str(ROOT), "status", "--porcelain", "--", "src/overrides"],
+        check=True, capture_output=True, text=True).stdout
+
+
 def _isolated_root(base):
     """Throwaway project root with the $47 fixture injected; ROOT is only read."""
     root = Path(base) / "root"
@@ -128,9 +137,17 @@ class G5RealBuildContractTests(unittest.TestCase):
                 build_rom.G5_EXCLUDABLE_API_SLOTS = saved
 
     def test_real_override_tree_survives_every_path(self):
-        """Success, contract rejection and exception leave src/overrides untouched."""
-        self.assertFalse((OVERRIDES_DIR / "slot_47.s").exists())
+        """Success, contract rejection and exception leave src/overrides untouched.
+
+        The $47 override may be absent (this branch) or present (#1204 merged):
+        the test records existence and content digest first and requires both to
+        be identical afterwards, so a present file must stay present and
+        unchanged and an absent one must stay absent.
+        """
+        override_path = OVERRIDES_DIR / "slot_47.s"
+        existed_before = override_path.exists()
         before = _overrides_digest()
+        status_before = _overrides_git_status()
         with tempfile.TemporaryDirectory(prefix="pce-g5rb-isolation-") as td, \
                 _no_real_override_writes():
             root = _isolated_root(td)
@@ -154,13 +171,34 @@ class G5RealBuildContractTests(unittest.TestCase):
                         required_slots=set(build_rom.G5_REQUIRED_API_SLOTS))
             finally:
                 build_rom.G5_EXCLUDABLE_API_SLOTS = saved
+        self.assertEqual(override_path.exists(), existed_before)
         self.assertEqual(_overrides_digest(), before)
-        self.assertFalse((OVERRIDES_DIR / "slot_47.s").exists())
-        if (ROOT / ".git").exists():
-            status = subprocess.run(
-                ["git", "-C", str(ROOT), "status", "--porcelain", "--", "src/overrides"],
-                check=True, capture_output=True, text=True).stdout
-            self.assertEqual(status, "")
+        self.assertEqual(_overrides_git_status(), status_before)
+
+    def test_prepatch_api_area_check_rejects_any_mutation(self):
+        """Exclusion-aware identity stays exact: only the reference is accepted."""
+        validate = build_rom.validate_prepatch_api_area
+        original = bytes(0x1000)
+        reference = bytearray(0x1000)
+        at = 3 * 0x47
+        reference[at:at + 3] = b"\x4C\xE6\xE1"  # excluded $47 fallback entry
+        reference = bytes(reference)
+        self.assertTrue(validate(reference, original, excluded_slots={0x47},
+                                 api_reference=reference))
+        # Any corruption, including the excluded entry itself, is rejected.
+        for offset in (0, at, at + 1, at + 2, 0x800, 0xFFF):
+            mutated = bytearray(reference)
+            mutated[offset] ^= 0xFF
+            with self.assertRaises(ValueError, msg=hex(offset)):
+                validate(bytes(mutated), original, excluded_slots={0x47},
+                         api_reference=reference)
+        # Without exclusions the normal DEV identity check is unchanged.
+        self.assertTrue(validate(original, original, excluded_slots=set()))
+        with self.assertRaises(ValueError):
+            validate(reference, original, excluded_slots=set())
+        # Excluded slots require an explicit reference (never a silent pass).
+        with self.assertRaises(ValueError):
+            validate(reference, original, excluded_slots={0x47})
 
     def test_assemble_33_only_rejected(self):
         with tempfile.TemporaryDirectory(prefix="pce-g5rb-asm-") as td:

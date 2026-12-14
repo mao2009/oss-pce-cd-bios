@@ -178,6 +178,33 @@ def validate_g5_build_contract(profile_id=G5_PROFILE_ID, excluded_slots=None, re
     return True
 
 
+def validate_prepatch_api_area(bank_bytes, original, *, excluded_slots,
+                               api_reference=None):
+    """Exact $E000-$EFFF pre-patch identity check for G5-style bank0 images.
+
+    Without exclusions the API table/override area must equal the normal DEV
+    ROM. When the G5 contract excludes a slot (e.g. $47), that body is replaced
+    by its 5-byte fallback stub, which shifts every later stub/override address;
+    the correct expectation is then an API-only reference linked from the same
+    excluded object set, not the normal DEV ROM. Equality stays exact (no
+    masked bytes): a reference is mandatory whenever slots are excluded.
+    """
+    if len(bank_bytes) < 0x1000 or len(original) < 0x1000:
+        raise ValueError("G5 pre-patch API area: bank image is too short")
+    excluded = set(excluded_slots or ())
+    if not excluded:
+        if bank_bytes[:0x1000] != original[:0x1000]:
+            raise ValueError("G5 pre-patch bank changed the API table/override area")
+        return True
+    if api_reference is None:
+        raise ValueError("G5 pre-patch API area: excluded slots require an API reference")
+    if len(api_reference) < 0x1000:
+        raise ValueError("G5 pre-patch API area: API reference is too short")
+    if bank_bytes[:0x1000] != api_reference[:0x1000]:
+        raise ValueError("G5 pre-patch bank changed the API table/override area")
+    return True
+
+
 def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, deadline=None,
                       exclude_slots: set[int] | None = None,
                       required_slots: set[int] | None = None) -> list[Path]:
