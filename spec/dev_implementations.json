@@ -1379,7 +1379,7 @@
         "approved_by": null,
         "review_ref": null
       },
-      "note": "DEV ROM implemented as DEV-only override in OVERRIDES_HI ($F005-$FFF5, 62 B, both profiles); ABI UNVERIFIED; depends on #1216 shared OVERRIDES_HI placement fix. release_eligible false."
+      "note": "DEV ROM implemented as DEV-only override in OVERRIDES_HI ($FF7A-$FFF5, 62 B, both profiles); ABI UNVERIFIED; shared OVERRIDES_HI placement fixed by #1217 (origin/main a9965ce2). release_eligible false."
     },
     {
       "id": 72,

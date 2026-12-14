@@ -1,4 +1,4 @@
-; DEV-only override in OVERRIDES_HI ($F005, 62 B, both profiles) — Issue #81 / #1204.
+; DEV-only override in OVERRIDES_HI ($FF7A, 62 B, both profiles) — Issue #81 / #1204.
 ; Not a compatible System Card BIOS routine; genuine ABI remains UNKNOWN.
 ; MA_ATNI — slot $47, candidate entry $E0D5. DEV ROM only (Issue #81).
 ;
@@ -40,11 +40,11 @@
 ; |err| <= 2 on 65468; max |err| = 3 on 68 inputs (cell 0 top, |slope| in
 ; [0.0614, 0.0625)). Zero, rails, symmetry and magnitude-monotonicity are exact.
 ;
-; Size: 45 bytes of code + 17 bytes of table = 62 bytes total. BLOCKED_CAPACITY:
-; at base 4c169997 the normal DEV bank0 OVERRIDES segment ends at $E7F8 (8 bytes
-; of $E800 headroom) and the net cost of wiring this body is 57 bytes (62 minus
-; the 5-byte fallback stub it replaces), so it cannot be linked. See
-; docs/research/slot-47-multibank-capacity-blocked.md.
+; Size: 45 bytes of code + 17 bytes of table = 62 bytes total. It IS linked in
+; OVERRIDES_HI at $FF7A (normal DEV bank0 OVERRIDES below $E800 cannot hold it:
+; at the historical 4c169997 measurement the bank0 OVERRIDES segment ended at
+; $E7F8 with 8 bytes of $E800 headroom and the 57-byte net cost could not fit).
+; See docs/research/slot-47-multibank-capacity-blocked.md.
 ;
 ; Zero-page layout:
 ;   $F8  m_hi    magnitude high byte (index source)

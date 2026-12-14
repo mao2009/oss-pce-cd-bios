@@ -7,7 +7,7 @@ System Card MA_ATNI ABI (genuine ABI stays UNVERIFIED).** This ROM stays DEV ONL
 The reference contract is fully UNKNOWN (`spec/api_contracts.json`: arguments / returns /
 clobbered are all `UNKNOWN`, entry `HYPOTHESIS`). Nothing below describes the genuine
 System Card behavior; it defines only what the DEV override in `src/overrides/slot_47.s`
-(implemented in the OVERRIDES_HI segment, $F005, 62 B, both profiles) does, mirroring the fixed-point convention of the sibling DEV math overrides MA_SIN
+(implemented in the OVERRIDES_HI segment, $FF7A, 62 B, both profiles) does, mirroring the fixed-point convention of the sibling DEV math overrides MA_SIN
 (slot `$45`, Issue #79) and MA_COS (slot `$46`, Issue #80): binary angle out, Q15 in/out
 where applicable, `Y`/`P` kept, `X = $00` zero-extension for a byte result (as in MA_SQRT,
 slot `$44`).
@@ -26,7 +26,7 @@ slot `$44`).
 | Genuine MPR / RAM / IRQ / errors / synchronization | UNKNOWN | all `UNKNOWN` in `spec/api_contracts.json`. |
 | Reference ABI verification | UNVERIFIED | `verification.status` = `NOT_RUN`, `executed_callee` = false. |
 
-The table below is the **project-own DEV definition** derived from the prepared body, not a
+The table below is the **project-own DEV definition** implemented body, not a
 discovered System Card contract.
 
 ## Contract
@@ -90,8 +90,8 @@ decision, not a silent change.
 - Not the reference MA_ATNI ABI: register placement, rounding, quadrant handling, flags and
   timing of the genuine System Card routine remain UNKNOWN / UNVERIFIED.
 - Real-core evidence: pinned Geargrafx run (`tests/integration/geargrafx_dev_atni.py`) verifies
-  7 slopes, 2 low-SP cases, Q15 input and LIMITED output contract, max error/boundary values,
-  A/X/Y/P/SP contract, existing ZP usage contract, and execution through the public API table.
+  7 slopes plus 2 low-SP cases, the Q15 input / LIMITED output contract, the A/X/Y/P/SP and
+  stack-balance contract, MPR preservation, and execution through the public API table.
   `real_core_evidence` records this observation; genuine ABI stays UNVERIFIED.
 - No second argument / `atan2` form: single-slope `atan` only. A two-argument quadrant form
   would be a separate contract and a separate issue.
@@ -100,7 +100,7 @@ decision, not a silent change.
 
 R3 removed ATNI from the ordinary DEV bank0 OVERRIDES wiring; the slot is now
 implemented as a DEV-only override in the OVERRIDES_HI segment (`src/overrides/slot_47.s`,
-$F005, 62 B, both profiles) via the shared OVERRIDES_HI placement design (Issue #1216).
+$FF7A, 62 B, both profiles) via the shared OVERRIDES_HI placement design (Issue #1216).
 The ledger (`spec/dev_implementations.json` slot 71) records DEV implemented,
 ABI UNKNOWN, approval null, release_eligible false.
 

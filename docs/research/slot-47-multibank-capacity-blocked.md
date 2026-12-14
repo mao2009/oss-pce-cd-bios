@@ -1,6 +1,6 @@
 # Slot $47 MA_ATNI multibank placement: BLOCKED on bank0 capacity
 
-**Status: IMPLEMENTED (DEV only, OVERRIDES_HI).** Slot $47 MA_ATNI is now a real DEV-only override in OVERRIDES_HI ($F005, 62 B, both profiles). Genuine ABI remains UNKNOWN; release_eligible false. Remaining shared-placement dependency: Issue #1216 (OVERRIDES_HI follows BOOT, loader/experimental rebuild shifts it and the API table entry changes).
+**Status: IMPLEMENTED (DEV only, OVERRIDES_HI).** Slot $47 MA_ATNI is now a real DEV-only override in OVERRIDES_HI ($FF7A, 62 B, both profiles). Genuine ABI remains UNKNOWN; release_eligible false. Shared OVERRIDES_HI placement fixed by #1217 (origin/main a9965ce2): fixed absolute start $FF7A in all profiles.
 Genuine reference ABI remains UNKNOWN; this ROM stays DEV only (`release_eligible: false`).
 
 Owner decision: place $47 in the multibank layout, do not accept the 23 B
@@ -20,7 +20,7 @@ is 62 B (net 57 B after replacing the 5-byte fallback stub).
 | normal DEV bank0 `OVERRIDES` | `$E215-$E7F8` | **8 B** |
 | experimental bank4 (slot $42 body) | 288 B used | **7904 B** free |
 | normal DEV bank4 | not linked | n/a |
-| bank0 `OVERRIDES_HI` tail (new APIs only) | `$F005-$FFF5` | **4081 B** (currently unused) |
+| bank0 `OVERRIDES_HI` tail (new APIs only) | `$FF7A-$FFF5` | **124 B** total (62 B used by $47; 62 B free) |
 
 An earlier measurement at `3588f93c` recorded the normal DEV profile as
 `$E21F-$E7B0` (**80 B**); later merged API overrides consumed that space. The
@@ -55,8 +55,9 @@ short. Direct single-bank wiring of the body has the same 57 B net cost.
    own bank (planned bank 4), reusing the prepared body/dispatcher. Bank0
    now has 203 B headroom, so the dispatcher fits; bank4 has 7904 B free.
    Normal DEV remains blocked unless option 2 or 3 is also approved.
-2. Single-bank new-API placement in the `OVERRIDES_HI` tail (`$F005-$FFF5`,
-   4081 B, currently unused). Slot $47 is absent from
+2. Single-bank new-API placement in the `OVERRIDES_HI` tail (`$FF7A-$FFF5`,
+   124 B total). Historical pre-#1217 builds described this tail as `$F005-$FFF5`
+   (4081 B) because OVERRIDES_HI followed BOOT; that era is superseded. Slot $47 is absent from
    `EXISTING_OVERRIDE_SLOTS`, so it is eligible. This uses no bank4 space and
    no bank0 `OVERRIDES` headroom, but it is not additive with the 203 B
    experimental release and needs its own placement/pin decision.
