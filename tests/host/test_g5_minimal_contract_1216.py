@@ -25,6 +25,7 @@ class G5MinimalContractTests(unittest.TestCase):
     def test_actual_sources_exist(self):
         # $47 actual source (committed fixture) and $33 actual source.
         self.assertTrue((ROOT / "tests" / "fixtures" / "slot_47.s").is_file())
+        self.assertTrue((ROOT / "tests" / "fixtures" / "slot_33.s").is_file())
         self.assertTrue((ROOT / "src" / "ex_cr_family.s").is_file())
 
     def test_none_excluded(self):

@@ -42,12 +42,42 @@ class G5RealBuildContractTests(unittest.TestCase):
     def tearDownClass(cls):
         cls._tmp.cleanup()
 
+    def _inject_slot47(self):
+        dst = ROOT / "src" / "overrides" / "slot_47.s"
+        src = ROOT / "tests" / "fixtures" / "slot_47.s"
+        dst.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+        return dst
+
     def test_assemble_47_only_allowed(self):
-        with tempfile.TemporaryDirectory(prefix="pce-g5rb-asm-") as td:
-            objs = build_rom.assemble_api_objects(
-                Path(td), "debug", exclude_slots={0x47},
-                required_slots=set(build_rom.G5_REQUIRED_API_SLOTS))
-            self.assertTrue(len(objs) > 0)
+        dst = self._inject_slot47()
+        try:
+            with tempfile.TemporaryDirectory(prefix="pce-g5rb-asm-") as td:
+                objs = build_rom.assemble_api_objects(
+                    Path(td), "debug", exclude_slots={0x47},
+                    required_slots=set(build_rom.G5_REQUIRED_API_SLOTS))
+                self.assertTrue(len(objs) > 0)
+                # $47 is excluded: no slot_47 object and fallback entry present.
+                self.assertFalse(any(p.name == "slot_47.o" for p in objs))
+                table = (Path(td) / "api_table.s").read_text(encoding="utf-8")
+                self.assertIn("api_slot_47:", table)
+        finally:
+            dst.unlink(missing_ok=True)
+
+    def test_assemble_47_exclusion_disabled_raises(self):
+        dst = self._inject_slot47()
+        try:
+            saved = build_rom.G5_EXCLUDABLE_API_SLOTS
+            build_rom.G5_EXCLUDABLE_API_SLOTS = frozenset()
+            try:
+                with tempfile.TemporaryDirectory(prefix="pce-g5rb-asm-") as td:
+                    with self.assertRaises(ValueError):
+                        build_rom.assemble_api_objects(
+                            Path(td), "debug", exclude_slots={0x47},
+                            required_slots=set(build_rom.G5_REQUIRED_API_SLOTS))
+            finally:
+                build_rom.G5_EXCLUDABLE_API_SLOTS = saved
+        finally:
+            dst.unlink(missing_ok=True)
 
     def test_assemble_33_only_rejected(self):
         with tempfile.TemporaryDirectory(prefix="pce-g5rb-asm-") as td:
