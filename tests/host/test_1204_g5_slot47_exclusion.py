@@ -50,6 +50,7 @@ def _g5_slot47_contract():
 
 
 class G5Slot47ExclusionTests(unittest.TestCase):
+    @requires_cc65
     def setUp(self):
         if not SLOT_OVERRIDE.is_file():
             self.skipTest("requires the #1204 $47 override (src/overrides/slot_47.s)")
@@ -141,19 +142,16 @@ class G5Slot47ExclusionTests(unittest.TestCase):
             build_rom.validate_prepatch_api_area(bank, original, excluded_slots={SLOT},
                                                  api_reference=bytes(corrupted))
 
-    @requires_cc65
     def test_main_builder_excludes_47(self):
         from build_experimental_bios_boot import unified_api_windows
         recorded, rom, symbols = self._run_builder(self.g5_main, "g5-main")
         self._assert_exclusion(recorded, rom, symbols, "g5-main", unified_api_windows)
 
-    @requires_cc65
     def test_2base_builder_excludes_47(self):
         from build_experimental_bios_boot import unified_api_windows
         recorded, rom, symbols = self._run_builder(self.g5_2base, "g5-2base")
         self._assert_exclusion(recorded, rom, symbols, "g5-2base", unified_api_windows)
 
-    @requires_cc65
     def test_2base_combined_experimental_excludes_47(self):
         from build_experimental_bios_boot import unified_api_windows_4a_24
         recorded, rom, symbols = self._run_builder(
@@ -161,7 +159,6 @@ class G5Slot47ExclusionTests(unittest.TestCase):
         self._assert_exclusion(recorded, rom, symbols, "g5-2base-24-4a",
                                unified_api_windows_4a_24)
 
-    @requires_cc65
     def test_allow_deny_contract_unchanged(self):
         with tempfile.TemporaryDirectory(prefix="pce-1204-g5-asm-") as td:
             objects = build_rom.assemble_api_objects(
