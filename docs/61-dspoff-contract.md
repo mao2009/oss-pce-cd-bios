@@ -3,10 +3,13 @@
 **NOT a System Card BIOS. NOT a reference ABI. NOT game compatibility. NOT G5 success.**
 
 Reference mapping: **HYPOTHESIS**. Provenance: **PENDING**. Reference callee
-verification: **NOT_RUN / BLOCKED**. DEV implementation in ROM: **none on this
-branch (BLOCKED by the ROM-layout ceiling)**. Host synthetic model of the
+verification: **NOT_RUN / BLOCKED**. DEV implementation in ROM: **linked in the
+normal DEV ROM at `OVERRIDES_HI $FF7A` (41 B, #1193)** plus the separate
+experimental BOOT copy. Host synthetic model of the
 project-own fragment `src/ex_dspoff.s`: **PASS** (see below). Real-core via DEV
-ROM: **BLOCKED** (no $33 override wired). Commercial media / second emulator /
+ROM: **targets the linked `$FF7A` body; execution is environment-gated
+(`BLOCKED_ENV` when the pinned Geargrafx debugger objects are absent)**.
+Commercial media / second emulator /
 physical hardware: **SKIP / NOT_RUN**. `release_eligible` stays `false`.
 
 ## 1. Target
@@ -76,7 +79,13 @@ write outside the call's own transient stack slots, `C=1`.
 | RAM | owned: STORE record (harness), shadow `$2502`/`$2503`, sentinel, `$21(SP-4)..$21(SP)` transients. No zero-page, VRAM, joypad, CD, ADPCM, BURAM. Reserved `$2504` never written |
 | differs from S1 | DEV writes VDC CR immediately; S1 says the reference does not update VDC reg #5. The difference is intentional and documented — DEV is not the reference |
 
-## 4. ROM-layout ceiling (why no `$33` override on this branch)
+## 4. ROM-layout ceiling (historical: why no `$33` override before #1193/#1217)
+
+**HISTORICAL, kept for the record.** The analysis below predates #1193/#1217 and
+is superseded: `OVERRIDES_HI` now has a fixed `$FF7A-$FFF5` placement, and
+`src/overrides/slot_33.s` is linked there (`$FF7A-$FFA2`, 41 B). The 16 DEV / 65
+stubs figures in this historical section are not current (current: 27 DEV / 54
+stubs).
 
 Measured on base `864d979c` (`make dev-rom`, `build/debug/bios-dev/dev.lbl` /
 `dev.map`): `OVERRIDES` spans `$E292–$E7FB` (`0x56A` bytes), ending 5 bytes below
@@ -100,12 +109,14 @@ contract with no approved relocation on this branch. Therefore:
   of §3.2 (seeded clear keeps other bits, unseeded reject, idempotence, desync
   out-of-contract) plus static checks on `src/ex_dspoff.s` (window discipline,
   absolute VDC form, `AND #$3F` exactly once, no port reads, no `$0003`, single
-  `beq`, 3-push depth, no zero-page/stack writes, `rts` tail, ceiling guard that
-  `slot_33` is absent from `overrides()`). The assembled fragment is not
+  `beq`, 3-push depth, no zero-page/stack writes, `rts` tail, linked-override
+  guard that `slot_33` is present in `overrides()` and resolves in
+  `OVERRIDES_HI`). The assembled fragment is not
   executed; the check is MODEL-ONLY, same scope as `test_api_cr_dev.py`.
-* Real-core DEV ROM (BLOCKED): no `$33` override linked (§4), so
-  `geargrafx_dev_cr`-style runs have no entry to call. The shared harness is
-  reused only as the host-side RAM-diff oracle design, not as a run claim.
+* Real-core DEV ROM (BLOCKED_ENV in this convergence environment): the entry
+  is the linked `$FF7A` body (`$E099` -> `api_slot_33`); the run is blocked only
+  because the pinned Geargrafx debugger objects are absent, and no pass is
+  claimed. `geargrafx_dev_cr` is the shared oracle.
 * Local commercial-disc / System Card reference / second emulator / hardware
   (SKIP / NOT_RUN): `./rom/` was checked per `AGENTS.md`; no applicable local
   input or firmware path is used by this branch, and none is required. No ROM,
@@ -132,8 +143,9 @@ contract with no approved relocation on this branch. Therefore:
 * Residual risks: (1) S1's `$20F3` vs `$20F7` conflict is unresolved —
   reference shadow handling stays UNKNOWN; (2) the DEV immediate-write choice
   contradicts S1's deferred-write line by design — callers must not mix the two
-  disciplines without re-seeding; (3) OVERRIDES ceiling still blocks any future
-  `$2F–$33` ROM wiring until a layout change is approved separately.
+  disciplines without re-seeding; (3) the historical `OVERRIDES` ceiling is
+  superseded; the current constraint is `OVERRIDES_HI` capacity (`$FF7A-$FFF5`,
+  124 B; 83 B free with `$33`, 21 B with `$33`+`$47`).
 
 ## 7. Recommended next step (out of scope here)
 

@@ -7,8 +7,9 @@ discipline (C=0 ok / C=1 reject). This is a project-own DEV contract only.
 NOT a System Card BIOS. NOT a genuine ABI claim. NOT game compatibility.
 No reference JSR ($E099) is executed or asserted. No ROM is built, linked,
 or modified. No ./rom media is accessed (host synthetic model + static
-source checks only). Real-core execution stays BLOCKED (no $33 override is
-wired into the DEV ROM on this branch); the assemble smoke below SKIPs
+source checks only). Real-core execution is environment-gated: the linked
+$33 override exists at OVERRIDES_HI $FF7A, but runs are BLOCKED_ENV where the
+pinned Geargrafx debugger objects are absent; the assemble smoke below SKIPs
 (not PASSes) when the pinned cc65 toolchain is unavailable.
 
 Test-organization note: DevModelTests is a SPEC EXAMPLE ONLY (a labelled
@@ -252,15 +253,19 @@ class DevSourceStaticTests(unittest.TestCase):
 
 
 class DevLedgerGapTests(unittest.TestCase):
-    def test_ledger_stays_unwired_dev_only(self):
+    def test_ledger_entry_is_linked_but_not_ready(self):
         import json
         data = json.loads(SPEC.read_text(encoding="utf-8"))
         entry = next(s for s in data["slots"]
                      if s.get("candidate_name") == "EX_DSPOFF")
-        self.assertIsNone(entry["implementation"])
+        # #1193: the DEV-only override is linked, but nothing is promoted.
+        self.assertEqual(entry["implementation"]["source"],
+                         "src/overrides/slot_33.s")
         self.assertEqual(entry["abi_contract"]["status"], "UNKNOWN")
-        self.assertEqual(entry["host_evidence"], [])
-        self.assertEqual(entry["real_core_evidence"], [])
+        self.assertIn("tests/host/test_ex_dspoff_wired.py", entry["host_evidence"])
+        self.assertEqual(entry["real_core_evidence"],
+                         ["tests/integration/test_ex_dspoff_real_core.py"])
+        self.assertIsNone(entry["approval"]["approved_by"])
         self.assertEqual(entry["state"], "NOT_READY")
 
 

@@ -13,8 +13,8 @@
 ;     TOC. Mismatch between IPL_SEL and this record is refused by the builder.
 ; The experimental_slot_33 REAL EX_DSPOFF processing entry (Issue #61,
 ; project-own, DEV ONLY) is the NEED_CR33 head of src/ex_cr_family.s
-; (single source assembled+linked by the builder). The normal DEV ROM keeps
-; its nonreturning $33 stub.
+; (single source assembled+linked by the builder). The normal DEV ROM links
+; its own $33 override in OVERRIDES_HI ($FF7A, src/overrides/slot_33.s).
 ;
 ; Linked into the BOOT segment (>= $F000) alongside src/cd_base_proto.s and
 ; src/cd_read_link.s. The PUBLIC loader code lives in CODE (also >= $F000).

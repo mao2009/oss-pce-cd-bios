@@ -932,7 +932,7 @@
     "approved_by": null,
     "review_ref": null
    },
-   "note": "DEV ROM implemented and host-tested; real-core evidence runs on the pinned Geargrafx core. NOT_READY until owner approval is recorded."
+   "note": "DEV ROM implemented as a DEV-only override in OVERRIDES_HI ($FF7A, 41 B) and host-tested; the real-core target is the linked body reached via $E099 -> api_slot_33, executed only where the pinned Geargrafx debugger objects exist (BLOCKED_ENV otherwise, never a pass). ABI UNVERIFIED. NOT_READY until owner approval is recorded; release_eligible false."
   },
   {
    "id": 52,

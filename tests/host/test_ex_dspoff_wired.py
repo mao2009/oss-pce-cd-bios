@@ -1,12 +1,12 @@
-"""Build-structure contracts for the experimental slot $33 wiring (Issue #61; G5 Agent B).
+"""Build-structure contracts for slot $33 (Issue #61/#1193).
 
-The normal DEV ROM keeps its nonreturning $33 stub: OVERRIDES ends at $E7FB with
-5 bytes of slack below the $E800 probe-overlay window, so no
-src/overrides/slot_33.s exists (see docs/61-dspoff-contract.md). The experimental
-System-Card-sized DEV image instead links the NEED_CR33 head of the project-own
-DEV CR-family unit (src/ex_cr_family.s, Issue #843 single source) into its BOOT
-region and redirects its own $E099 table entry to that head
-(tools/build_experimental_bios_boot.py).
+$33 EX_DSPOFF is a normal DEV override linked in OVERRIDES_HI ($FF7A-$FFF5,
+src/overrides/slot_33.s), so the normal $E099 table entry resolves to that
+linked body. The experimental System-Card-sized DEV image additionally links
+the NEED_CR33 head of the project-own DEV CR-family unit (src/ex_cr_family.s,
+Issue #843 single source) into its BOOT region and redirects its own $E099 table
+entry to that head (tools/build_experimental_bios_boot.py); the normal linked
+body and the experimental BOOT copy must stay distinct addresses.
 
 No emulator and no real-core run here; the pinned real-core execution lives in
 tests/integration/test_ex_dspoff_real_core.py. NOT the reference System Card ABI:
@@ -72,8 +72,9 @@ class ExperimentalSlot33SourceTests(unittest.TestCase):
         self.assertTrue((ROOT / "src" / "overrides" / "slot_33.s").exists())
 
     def test_spec_ledger_still_describes_the_normal_rom(self):
-        # The ledger tracks the normal DEV ROM (no $33 override there); the
-        # experimental wiring is recorded in the experimental manifest instead.
+        # The ledger tracks the normal DEV ROM, where $33 is now a linked
+        # OVERRIDES_HI override; the experimental BOOT wiring is recorded in
+        # the experimental manifest instead.
         data = json.loads((ROOT / "spec" / "dev_implementations.json").read_text(encoding="utf-8"))
         entry = next(s for s in data["slots"] if s.get("candidate_name") == "EX_DSPOFF")
         self.assertIsNotNone(entry["implementation"])
@@ -134,14 +135,24 @@ class ExperimentalSlot33BuildTests(unittest.TestCase):
         cls.exp_path = build_experimental_bios_boot(cls.normal_path, out, "debug", cue, payload)
         cls.exp = cls.exp_path.read_bytes()
         cls.labels = _parse_labels((out / "experimental-boot.lbl").read_text(encoding="utf-8"))
+        cls.normal_labels = _parse_labels((cls.tmp / "normal" / "dev.lbl").read_text(encoding="utf-8"))
         cls.manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
 
     def test_normal_rom_now_links_the_override(self):
         table = bytes(self.normal[TABLE_AT:TABLE_AT + 3])
         self.assertEqual(table[0], 0x4C)  # JMP absolute
         target = table[1] | (table[2] << 8)
-        # Normal DEV ROM now links the real $33 override in OVERRIDES_HI.
-        self.assertEqual(bytes(self.normal[target - 0xE000:target - 0xE000 + 2]), bytes((0x08, 0x48)))  # PHP, PHA
+        linked = self.normal_labels["api_slot_33"]
+        # The table resolves to the link-map symbol, and that symbol is in the
+        # fixed OVERRIDES_HI tail (never the experimental BOOT copy).
+        self.assertEqual(target, linked)
+        self.assertGreaterEqual(linked, 0xFF7A)
+        self.assertLessEqual(linked, 0xFFF5)
+        boot = self.labels["experimental_slot_33"]
+        self.assertNotEqual(linked, boot)
+        self.assertLess(boot, 0xFF7A)
+        # The linked body is the real override (PHP, PHA prologue), not a stub.
+        self.assertEqual(bytes(self.normal[target - 0xE000:target - 0xE000 + 2]), bytes((0x08, 0x48)))
 
 
     def test_normal_rom_probe_overlay_stays_padding(self):
