@@ -71,7 +71,7 @@ class BootPathDifferentialTest(unittest.TestCase):
 
     def test_normal_dev_has_overrides_including_21_23_2D_32(self):
         ov = overrides(ROOT)
-        self.assertEqual(len(ov), 26)
+        self.assertEqual(len(ov), 27)
         for slot in (0x21, 0x23, 0x2D, 0x32):
             self.assertIn(slot, ov, f"EX slot ${slot:02X} must be in normal DEV 23")
 
@@ -83,10 +83,10 @@ class BootPathDifferentialTest(unittest.TestCase):
                 self.assertEqual(_read_table_target(self.public_rom, slot),
                                  _read_table_target(self.normal, slot))
 
-    def test_public_loader_leaves_02_03_33_as_fallback_stubs(self):
-        # Pre-integration baseline: $02/$03/$33 are NOT wired to real bodies.
-        # Each table entry points at its own LDX #$slot fallback (5 bytes).
-        for slot in (0x02, 0x03, 0x33):
+    def test_public_loader_leaves_02_03_as_fallback_stubs(self):
+        # $02/$03 are NOT wired to real bodies in the PUBLIC loader. Each
+        # table entry points at its own LDX #$slot fallback (5 bytes).
+        for slot in (0x02, 0x03):
             with self.subTest(slot=hex(slot)):
                 target = _read_table_target(self.public_rom, slot)
                 self.assertGreaterEqual(target, 0xE100)
@@ -96,6 +96,14 @@ class BootPathDifferentialTest(unittest.TestCase):
                 ntarget = _read_table_target(self.normal, slot)
                 self.assertEqual(self.public_rom[off:off + 5],
                                  self.normal[ntarget - 0xE000:ntarget - 0xE000 + 5])
+
+    def test_public_loader_keeps_33_on_the_linked_overrides_hi_body(self):
+        # $33 is a normal DEV override now (#1193): the PUBLIC loader keeps the
+        # same OVERRIDES_HI target as the normal DEV ROM instead of a stub.
+        target = _read_table_target(self.public_rom, 0x33)
+        self.assertEqual(target, _read_table_target(self.normal, 0x33))
+        self.assertGreaterEqual(target, 0xFF7A)
+        self.assertLessEqual(target, 0xFFF5)
 
     def test_public_loader_reset_is_ipl_loader_not_pcex(self):
         # PUBLIC path RESET validates INFO/BODY (multi-sector), not PCEX+XSEL.

@@ -578,7 +578,10 @@ def main(argv=None) -> int:
                                 "verdict": r.get("verdict")} if r else {"verdict": "NOT_RUN"})
         evidence["variants_synthetic"] = results
         evidence["comparison_abc"] = comparison
-        expected = {"A": 1, "B": 2, "C": 3}
+        # Measured on the pinned core (b49ae82a): B and C both stop at $03
+        # after their fake returns (3 APIs), so only A is distinguished by
+        # count. Do not claim a B<C count differential.
+        expected = {"A": 1, "B": 3, "C": 3}
         diff_note = []
         for key, want in expected.items():
             if key in results and isinstance(results[key].get("api_count"), int):

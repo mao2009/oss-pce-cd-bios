@@ -120,11 +120,39 @@ Measured with pinned cc65 `71746c8` (`ca65`/`ld65`, `OVERRIDES_HI` at
   scenario assumes `$47` is *not* a normal DEV override yet; #1204 changes
   that premise and the identity check needs a follow-up decision.
 
+### BLOCKED_CAPACITY: IPL-loader G5 2base + `cd_2b=experimental`
+
+`tests.host.test_ipl_loader_g5_host_800.test_2base_manifest_defines_and_c4_consistency`
+(`python3 -m unittest tests.host.test_ipl_loader_g5_host_800`, pinned cc65)
+fails at the `ld65` link, not at an assertion:
+
+```
+bank0-ipl-loader-g5.cfg:21: Warning: Segment 'OVERRIDES_HI' start address is too low in 'ROM0' by 29 bytes
+ld65: Error: Cannot generate most of the files due to memory area overflow
+```
+
+Measured segment map for that exact build: **BOOT `$F000-$FA65`** (2662 B),
+**CODE `$FA66-$FF96`** (1329 B), VECT `$FFF6-$FFFF`. `OVERRIDES_HI` is fixed at
+`$FF7A`, so the linked `$33` body would need to start at **`$FF97`**: **29 B
+past `$FF7A`**. `$47` is absent on this branch, so #1218's `$47` exclusion
+recovers nothing here. The test is left in place (not weakened, deleted or
+skipped); it is the remaining blocker for that module.
+
+Scratch experiment only (option (a), **NOT APPLIED / NOT COMMITTED**): exclude
+`$33` from the G5 IPL-loader API objects while the G5 image keeps its BOOT
+`experimental_slot_33` and redirects `$E099` to it. Result: the G5 link
+succeeds, `OVERRIDES_HI` is empty, BOOT/CODE stay `$F000-$FA65` / `$FA66-$FF96`,
+and `$E099` = `4C 10 FA` -> **`$FA10` = `experimental_slot_33`** (the BOOT copy).
+Freed capacity: **41 B** (the whole `$33` DEV body). This conflicts with
+#1218's current `$33` G5-required classification, so it is an **Owner decision
+item (NOT applied)**, not a change in this branch.
+
 ## 4. Evidence boundaries (kept distinct)
 
 | Kind | Result |
 |------|--------|
 | Host targeted (`tests/host/test_ex_dspoff_wired.py`, 13 tests) | **PASS** with the linked-entry guard: `$E099` → `api_slot_33` in `$FF7A-$FFF5`, never the experimental BOOT copy; normal-ROM probe overlay stays padding; ledger stays 27/54 |
+| IPL-loader G5 2base + `cd_2b` (`test_ipl_loader_g5_host_800`) | **BLOCKED_CAPACITY**: link overflow, `OVERRIDES_HI` would start at `$FF97` (29 B past `$FF7A`); test left in place |
 | Focused integration (`tests/integration/test_ex_dspoff_real_core.py`) | **BLOCKED_ENV** here (Geargrafx debugger objects absent; no run claimed). The derivation/guard runs before the probe; the real-core cases stay unexecuted |
 | Pinned real-core regressions | **NOT_RUN** here (same environment block); no result is claimed |
 | Commercial CD / System Card reference / second emulator / hardware | **NOT_RUN / SKIP**: `./rom/` is absent and no private bytes, hashes, paths, images, or traces were consumed or published. No title-screen or retail-game claim is made |
@@ -155,7 +183,9 @@ body, so a mutant can no longer be found in the experimental BOOT copy.
   `docs/research/slot-47-multibank-capacity-blocked.md`, `README.md`,
   `readme.jp.md`, `assets/readme/overview.svg`, `site/index.html`,
   `site/ja/index.html`, `site/llms.txt`, `spec/c3_static_contracts.json`,
-  `tests/fixtures/slot_47.s`, `tests/host/test_081_ma_atni_dev.py`,
+  `spec/abi1_reference_review.json`, `spec/blackbox_wave0_inventory.json`,
+  `docs/api-inventory.md`, `docs/README.md`, `tests/fixtures/slot_47.s`,
+  `tests/host/test_081_ma_atni_dev.py`,
   `tests/host/test_1020_mb_slot47_prepared.py`,
   `tests/host/test_api_2123_integration.py`, `tests/host/test_api_build.py`,
   `tests/host/test_abi1_reference_review.py`,
@@ -164,6 +194,8 @@ body, so a mutant can no longer be found in the experimental BOOT copy.
   `tests/host/test_ex_dspoff_wired.py`,
   `tests/host/test_overrides_hi_placement_policy.py`,
   `tests/host/test_public_docs_current.py`,
+  `tests/host/test_ipl_loader_g5_host_800.py`,
+  `tests/host/test_dev_g5_host.py`,
   `tests/integration/geargrafx_dev_atni.py`.
 
 ## 6. Remaining unknowns and blockers

@@ -90,7 +90,8 @@ class G5SyntheticMeasurementTests(unittest.TestCase):
         self.assertEqual(evidence["schema"], M.SCHEMA)
         self.assertEqual(evidence["pinned_geargrafx"], M.PINNED_GEARGRAFX)
         abc = evidence.get("comparison_abc", {})
-        # The instrument differential: each fake return advances one more API.
+        # Measured on the pinned core: A reaches 1 API; B and C both reach
+        # 3 APIs ($03) after their fake returns, so B/C are not count-split.
         self.assertEqual((abc.get("A") or {}).get("apis"), 1)
         self.assertEqual((abc.get("B") or {}).get("apis"), 3)
         self.assertEqual((abc.get("C") or {}).get("apis"), 3)
