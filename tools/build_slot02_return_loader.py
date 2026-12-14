@@ -29,17 +29,36 @@ from pathlib import Path
 
 if __package__:
     from .build_dev_ipl_loader_bios import build_ipl_loader_bios, parse_labels
-    from .build_rom import BANK_BYTES, IMAGE_BYTES, OVERRIDES_HI_START, ROOT
+    from .build_rom import BANK_BYTES, IMAGE_BYTES, OVERRIDES_HI_START, ROOT, VECTORS_START
     from .environment import DEPENDENCIES, executable
 else:
     from build_dev_ipl_loader_bios import build_ipl_loader_bios, parse_labels
-    from build_rom import BANK_BYTES, IMAGE_BYTES, OVERRIDES_HI_START, ROOT
+    from build_rom import BANK_BYTES, IMAGE_BYTES, OVERRIDES_HI_START, ROOT, VECTORS_START
     from environment import DEPENDENCIES, executable
 
 STUB_SOURCE = ROOT / "tests" / "integration" / "slot02_return_stub.s"
 PATCH_LEN = 5  # `ldx #slot` (2) + `jmp api_unimplemented` (3)
 RTS, NOP = 0x60, 0xEA
+JMP_ABS = 0x4C
+SLOT_33 = 0x33
+API_TABLE_START = 0xE000
+API_TABLE_ENTRY_LEN = 3
 PUBLIC_DEFINES = ["-D", "IPL_PUBLIC"]
+
+
+def api_table_target(base: bytes, slot: int) -> int:
+    """Address the 3-byte `jmp abs` table entry for `slot` actually jumps to.
+
+    The entry lives at $E000 + slot*3 (so $E099 for slot $33). Fail-closed on
+    a non-JMP opcode or a truncated image.
+    """
+    off = slot * API_TABLE_ENTRY_LEN
+    entry = API_TABLE_START + off
+    if off + API_TABLE_ENTRY_LEN > len(base):
+        raise ValueError(f"API table entry for slot {slot:02X} is outside the image")
+    if base[off] != JMP_ABS:
+        raise ValueError(f"API table entry for slot {slot:02X} at ${entry:04X} is not JMP abs")
+    return base[off + 1] | (base[off + 2] << 8)
 
 
 def resolve_defines(defines) -> list:
@@ -128,14 +147,22 @@ def patch_preview(base: bytes, slot: int, slot_addr: int, unimpl_addr: int,
     fallback_before = bytes((0xA2, slot, 0x4C, unimpl_addr & 0xFF, (unimpl_addr >> 8) & 0xFF))
     # Slot $33 is now a linked project-own override (PR #1193); its body does not
     # carry the unimplemented fallback sequence, so accept its override prologue too.
-    # The prologue is only a 5-byte identity: the linked body lives in the fixed
-    # OVERRIDES_HI tail, so the same bytes elsewhere are not that body.
+    # The prologue is only a 5-byte identity, so the body is identified by the
+    # address the $33 table entry actually links to (not by a fixed $FF7A).
     slot33_override_before = bytes((0x08, 0x48, 0xAD, 0x03, 0x25))
     actual = bytes(base[off:off + PATCH_LEN])
     if actual == fallback_before:
         before = fallback_before
-    elif (slot == 0x33 and actual == slot33_override_before
-          and slot_addr >= OVERRIDES_HI_START):
+    elif slot == SLOT_33 and actual == slot33_override_before:
+        table_target = api_table_target(base, slot)
+        if slot_addr != table_target:
+            raise ValueError(f"api_slot_{slot:02X} target ${slot_addr:04X} is not the "
+                             f"table target ${table_target:04X}")
+        if not (OVERRIDES_HI_START <= slot_addr
+                and slot_addr + PATCH_LEN <= VECTORS_START):
+            raise ValueError(f"api_slot_{slot:02X} ${slot_addr:04X} is outside the "
+                             f"OVERRIDES_HI tail (${OVERRIDES_HI_START:04X}-"
+                             f"${VECTORS_START - 1:04X})")
         before = slot33_override_before
     else:
         raise ValueError(f"pre-patch bytes at ${slot_addr:04X} are not the slot-{slot:02X} fallback sequence")
