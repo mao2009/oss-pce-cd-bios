@@ -87,26 +87,12 @@ G5_REQUIRED_API_SLOTS = frozenset({0x02, 0x03, 0x24, 0x25, 0x2B, 0x2C, 0x33, 0x3
 # NEVER excluded (fail safe): it keeps its real body in G5.
 G5_EXCLUDABLE_API_SLOTS = frozenset({0x47})
 G5_PROFILE_ID = "g5-experimental"
-# Explicit, non-filesystem-derived build contract records.
-G5_BUILD_CONTRACT = [
-    {"profile": "g5-experimental", "slot": s, "classification": "required",
-     "exclusion_reason": "required real body in G5",
-     "applicability_condition": "slot body must be linked in G5",
-     "verification_contract_basis": "G5 identity/overflow contract",
-     "related_issue": "#1216"}
-    for s in sorted(G5_REQUIRED_API_SLOTS)
-] + [
-    {"profile": "g5-experimental", "slot": 0x47, "classification": "excludable",
-     "exclusion_reason": "DEV-only OVERRIDES_HI body not needed by G5 loader",
-     "applicability_condition": "src/overrides/slot_47.s present",
-     "verification_contract_basis": "G5 capacity/identity contract",
-     "related_issue": "#1216"}
-]
-# Aliases for callers/tests that name the contract differently.
-G5_EXCLUSION_CONTRACT = G5_BUILD_CONTRACT
-G5_API_CONTRACT = G5_BUILD_CONTRACT
-G5_SLOT_CONTRACT = G5_BUILD_CONTRACT
-G5_CONTRACT = G5_BUILD_CONTRACT
+# Decision record (#1216):
+#   $47 MA_ATNI: excludable from G5 builds. Dependency evidence: no static/
+#     dynamic/table call or real-core need in the G5 loader path; capacity is
+#     recovered by dropping this DEV-only OVERRIDES_HI body.
+#   $33 EX_DSPOFF: REQUIRED in G5 (variant B passes through $33). It is NOT
+#     excluded; capacity for $33 is handled by keeping its body in place.
 BANK_BYTES = 8192
 IMAGE_BYTES = 256 * 1024
 EXIT_OK, EXIT_ERROR, EXIT_BLOCKED = 0, 2, 3  # BLOCKED = expected release refusal, never a build error
@@ -172,89 +158,29 @@ API_IMPLEMENTATION = _API_IMPLEMENTATION
 
 
 
-def _g5_contract_entries(contract=None):
-    return list(contract if contract is not None else G5_BUILD_CONTRACT)
+def validate_g5_build_contract(profile_id=G5_PROFILE_ID, excluded_slots=None, required_slots=None):
+    """Minimal explicit G5 build/exclusion contract (fail closed).
 
-
-def validate_g5_build_contract(profile_id=G5_PROFILE_ID, excluded_slots=None, required_slots=None,
-                              override_slots=None, contract=None, slots=None):
-    """Validate the explicit G5 build/exclusion contract (fail closed).
-
-    Detects: unknown profile, unknown slot, duplicate slot, invalid classification,
-    missing required fields, required/excludable intersection, classification gaps,
-    and attempts to exclude unclassified APIs.
+    Only two classifications exist: required slots (must keep their body) and
+    excludable slots (DEV-only OVERRIDES_HI bodies that may be dropped). A
+    slot is never classified by scanning the filesystem and an unclassified
+    slot is never excluded.
     """
-    excluded_slots = set(excluded_slots or ())
-    required_slots = set(required_slots or ())
-    entries = _g5_contract_entries(contract)
-    if profile_id != G5_PROFILE_ID and profile_id not in {e.get("profile") for e in entries}:
-        # allow known profile ids from entries
-        if profile_id not in {"g5-experimental", "g5"}:
-            raise ValueError(f"G5 build contract violation: unknown profile {profile_id!r}")
-    if profile_id not in {"g5-experimental", "g5"}:
+    if profile_id not in ("g5-experimental", "g5"):
         raise ValueError(f"G5 build contract violation: unknown profile {profile_id!r}")
-    # Validate entries.
-    seen = set()
-    required_from_contract = set()
-    excludable_from_contract = set()
-    for entry in entries:
-        if not isinstance(entry, dict):
-            raise ValueError("G5 build contract violation: invalid entry")
-        if entry.get("profile") != profile_id and entry.get("profile") not in (None,):
-            # entries may target this profile; unknown profile already handled
-            if entry.get("profile") != G5_PROFILE_ID:
-                raise ValueError(f"G5 build contract violation: unknown profile {entry.get('profile')!r}")
-        slot = entry.get("slot")
-        if not isinstance(slot, int) or isinstance(slot, bool):
-            raise ValueError("G5 build contract violation: invalid slot")
-        if slot < 0 or slot > LAST_SLOT:
-            raise ValueError(f"G5 build contract violation: unknown slot ${slot:02X}")
-        if slot in seen:
-            raise ValueError(f"G5 build contract violation: duplicate slot ${slot:02X}")
-        seen.add(slot)
-        classification = entry.get("classification")
-        if classification not in ("required", "excludable"):
-            raise ValueError(f"G5 build contract violation: invalid classification {classification!r}")
-        for field in ("exclusion_reason", "applicability_condition",
-                      "verification_contract_basis", "related_issue"):
-            if not isinstance(entry.get(field), str) or not entry.get(field):
-                raise ValueError(f"G5 build contract violation: missing {field}")
-        if classification == "required":
-            required_from_contract.add(slot)
-        else:
-            excludable_from_contract.add(slot)
-    if required_from_contract & excludable_from_contract:
-        raise ValueError("G5 build contract violation: required and excludable intersection")
-    # required slots provided must be subset of contract required (no unknown required)
-    if required_slots and not required_slots <= (required_from_contract | G5_REQUIRED_API_SLOTS):
-        extra = required_slots - (required_from_contract | G5_REQUIRED_API_SLOTS)
-        raise ValueError(f"G5 build contract violation: unknown required slot(s) {sorted(extra)}")
-    # excluded slots must be explicitly excludable
-    bad_excluded = excluded_slots - excludable_from_contract - set(G5_EXCLUDABLE_API_SLOTS)
-    if bad_excluded:
-        raise ValueError(f"G5 build contract violation: unclassified API(s) excluded: "
-                         f"{sorted(f'${s:02X}' for s in bad_excluded)}")
-    # classification gaps: any override slot not classified at all is a gap (reported, not excluded)
-    if override_slots is not None:
-        unclassified_overrides = set(override_slots) - required_from_contract - excludable_from_contract - set(G5_REQUIRED_API_SLOTS) - set(G5_EXCLUDABLE_API_SLOTS)
-        if unclassified_overrides:
-            # fail safe: do not exclude; surface as a classification gap error? 
-            # Keep as ValueError to detect gaps.
-            raise ValueError(f"G5 build contract violation: classification gap for slot(s) "
-                             f"{sorted(f'${s:02X}' for s in unclassified_overrides)}")
-    # slots argument alias
-    if slots is not None:
-        validate_g5_build_contract(profile_id=profile_id, excluded_slots=slots,
-                                  required_slots=required_slots, override_slots=override_slots,
-                                  contract=contract)
+    excluded = set(excluded_slots or ())
+    required = set(required_slots or G5_REQUIRED_API_SLOTS)
+    conflict = excluded & required
+    if conflict:
+        raise ValueError("G5 build contract violation: required API(s) excluded: "
+                         f"{sorted(f'${x:02X}' for x in conflict)}")
+    unclassified = excluded - set(G5_EXCLUDABLE_API_SLOTS)
+    if unclassified:
+        raise ValueError("G5 build contract violation: unclassified API(s) excluded: "
+                         f"{sorted(f'${x:02X}' for x in unclassified)}")
     return True
 
 
-# Aliases
-validate_g5_contract = validate_g5_build_contract
-validate_g5_exclusion_contract = validate_g5_build_contract
-check_g5_build_contract = validate_g5_build_contract
-check_g5_contract = validate_g5_build_contract
 def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, deadline=None,
                       exclude_slots: set[int] | None = None,
                       required_slots: set[int] | None = None) -> list[Path]:
@@ -283,19 +209,7 @@ def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, d
     # Explicit contract validation (fail closed).
     validate_g5_build_contract(profile_id=G5_PROFILE_ID,
                                excluded_slots=excluded,
-                               required_slots=required,
-                               override_slots=set(overrides(root).keys()) if False else None)
-    # A required API must never be excluded.
-    conflict = excluded & required
-    if conflict:
-        raise ValueError(f"G5 build contract violation: required API(s) excluded: "
-                         f"{sorted(f'${s:02X}' for s in conflict)}")
-    # Never implicitly exclude an unclassified API: excluded slots must be in
-    # the explicit excludable set.
-    unclassified = excluded - set(G5_EXCLUDABLE_API_SLOTS)
-    if unclassified:
-        raise ValueError(f"G5 build contract violation: unclassified API(s) excluded: "
-                         f"{sorted(f'${s:02X}' for s in unclassified)}")
+                               required_slots=required)
     # Drop excluded slots from the DEV override set: their API table entries
     # stay on the fallback stub (no body linked). Used by profiles that must
     # not carry unrelated DEV API bodies in their BOOT/CODE region.
