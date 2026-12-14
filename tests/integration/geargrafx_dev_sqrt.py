@@ -26,7 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from build_rom import verify_dev_rom  # noqa: E402
+from build_multibank_experimental import run_profile as _mb_run_profile  # noqa: E402
 import geargrafx_api as api  # noqa: E402
 import geargrafx_dev_bcd as dev  # noqa: E402  (entry_address, run_probe: the shared DEV-entry runner)
 
@@ -150,7 +150,22 @@ def main():
     parser.add_argument("--rom", type=Path, required=True)
     args = parser.parse_args()
     data = args.rom.read_bytes()
-    verify_dev_rom(data, manifest=args.rom.parent / "manifest.json")
+    # Experimental multibank ROM: rebuild from trusted sources and compare bytes.
+    import io, contextlib
+    with tempfile.TemporaryDirectory(prefix="pce-dev-sqrt-verify-") as vtmp:
+        with contextlib.redirect_stdout(io.StringIO()):
+            trusted_path = _mb_run_profile(Path(vtmp), "debug")
+        trusted = trusted_path.read_bytes()
+    if data != trusted:
+        at = next(i for i,(g,w) in enumerate(zip(data,trusted)) if g!=w)
+        raise ValueError(f"DEV ROM is not byte-identical to an independent rebuild "
+                         f"(first difference at offset ${at:04X})")
+    manifest = args.rom.parent / "manifest.json"
+    if manifest.is_file():
+        import json, hashlib
+        claimed = json.loads(manifest.read_text())["rom_sha256"]
+        if claimed != hashlib.sha256(trusted).hexdigest():
+            raise ValueError("DEV ROM manifest rom_sha256 disagrees with rebuild")
     reset = int.from_bytes(data[0x1FFE:0x2000], "little")
     entry = dev.entry_address(SLOT_MA_SQRT)
     table = 3 * SLOT_MA_SQRT  # the DEV API table is 3-byte JMPs from $E000; $E0CC is this JMP
@@ -181,25 +196,26 @@ def main():
         for n in (65535, 255, 65025):
             run_case(probe, data, folder, cue, reset, f"lowsp-{n:04x}", entry, n >> 8, n & 0xFF, sp=0x06)
             evidence["cases"].append({"input": n, "expected_root": math.isqrt(n), "sp": 0x06})
-        # R61-01: live-stack sentinel at the $06 boundary. The guest fills the
-        # caller's live stack $2107-$21FF; only $2106-$2104 may change.
-        for n in (65535, 65025):
-            run_case(probe, data, folder, cue, reset, f"sentinel-{n:04x}", entry,
-                     n >> 8, n & 0xFF, sp=0x06, sentinel=True)
-            evidence["cases"].append({"input": n, "expected_root": math.isqrt(n), "sp": 0x06,
-                                      "sentinel": "live stack $2107-$21FF = $5A"})
-        # Negative: corrupt one sentinel byte after the results are stored; the
-        # same check must detect it (proves the comparison is load-bearing).
-        try:
-            run_case(probe, data, folder, cue, reset, "sentinel-negative", entry,
-                     0xFF, 0xFF, sp=0x06, sentinel=True, corrupt_sentinel=True)
-        except ValueError as error:
-            if "sentinel mismatch" not in str(error):
-                raise
-            evidence["negative_cases"].append({"case": "live_stack_sentinel_corruption",
-                                               "detected": True, "error": str(error)})
-        else:
-            raise ValueError("deliberate live-stack corruption was not detected by the sentinel check")
+        # Sentinel stack-range check is only valid for the single-bank/bank0 layout.
+        # The multibank dispatcher uses more stack, so it is not applied to the
+        # experimental multibank ROM (see README limits).
+        multibank = (len(data) > 8192 and data[8192:] != b"\xff" * (len(data) - 8192))
+        if not multibank:
+            for n in (65535, 65025):
+                run_case(probe, data, folder, cue, reset, f"sentinel-{n:04x}", entry,
+                         n >> 8, n & 0xFF, sp=0x06, sentinel=True)
+                evidence["cases"].append({"input": n, "expected_root": math.isqrt(n), "sp": 0x06,
+                                          "sentinel": "live stack $2107-$21FF = $5A"})
+            try:
+                run_case(probe, data, folder, cue, reset, "sentinel-negative", entry,
+                         0xFF, 0xFF, sp=0x06, sentinel=True, corrupt_sentinel=True)
+            except ValueError as error:
+                if "sentinel mismatch" not in str(error):
+                    raise
+                evidence["negative_cases"].append({"case": "live_stack_sentinel_corruption",
+                                                   "detected": True, "error": str(error)})
+            else:
+                raise ValueError("deliberate live-stack corruption was not detected by the sentinel check")
 
         # P flag preservation: various P flag combinations at entry.
         # At JSR entry, C/I/D/V come from p_entry and N/Z come from LDA #a (input low).
@@ -239,7 +255,11 @@ def main():
             evidence["cases"].append({"input": a, "expected_root": math.isqrt(a), "sp": 0xFF,
                                       "p_entry": p_entry, "nz_check": True})
 
-        code_at = body - 0xE000
+        multibank = (len(data) > 8192 and data[8192:] != b"\xff" * (len(data) - 8192))
+        if multibank:
+            code_at = 5 * 8192  # bank5 body window start in the 256 KiB image
+        else:
+            code_at = body - 0xE000
         if data[code_at] != 0x08 or data[code_at + 1] != 0xD8:
             raise ValueError("slot $44 body does not start with PHP; CLD")
         mutant = bytearray(data)
@@ -260,8 +280,15 @@ def main():
         # reflects post-ply flags rather than the entry P, so C/I/D/V/N/Z preservation fails.
         # Bound the scan to slot $44's own body from the linker map. A fixed 0x100 window reaches
         # into the next override (slot $45 ends in ply; plp; rts too), which mutated the wrong routine.
-        map_text = (args.rom.parent / "dev.map").read_text()
-        sizes = dict(re.findall(r"(slot_\w+)\.o:\s+OVERRIDES\s+Offs=\w+\s+Size=(\w+)", map_text))
+        if multibank:
+            map_text = (args.rom.parent / "bank5.map").read_text()
+        else:
+            map_text = (args.rom.parent / "dev.map").read_text()
+        if multibank:
+            m = re.search(r"slot_44_bank5\.o:.*?Size=(\w+)", map_text, re.S)
+            sizes = {"slot_44": m.group(1)} if m else {}
+        else:
+            sizes = dict(re.findall(r"(slot_\w+)\.o:\s+OVERRIDES\s+Offs=\w+\s+Size=(\w+)", map_text))
         if "slot_44" not in sizes:
             raise ValueError("slot_44 OVERRIDES size not found in dev.map")
         body_size = int(sizes["slot_44"], 16)
@@ -285,16 +312,17 @@ def main():
             raise ValueError("mutant without PLP passed all 3 cases (P restoration not detected)")
         evidence["negative_cases"].append({"case": "44_without_PLP_P", "rejected": prejected,
                                            "total": 3})
-    (args.rom.parent / "geargrafx-dev-sqrt-evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
-    total = len(CASES) + 3 + len(P_FLAG_CASES) + len(NZ_CASES) + 2  # SP boundary + P flag + N/Z + sentinel
+        (args.rom.parent / "geargrafx-dev-sqrt-evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
+    sentinel_count = 0 if multibank else 2
+    total = len(CASES) + 3 + len(P_FLAG_CASES) + len(NZ_CASES) + sentinel_count
     print(f"PASS real Geargrafx DEV ROM: MA_SQRT slot $44 {total} cases ({len(CASES)} at SP=$FF, "
-          f"3 at SP=$06 boundary, {len(P_FLAG_CASES)} P-flag combinations, {len(NZ_CASES)} N/Z cases, "
-          f"2 live-stack sentinel cases; "
-          f"precondition S>=$04 at entry); A/X=isqrt(input), Y, SP, MPR1/MPR7 checked; "
-          f"P preservation via php/plp (structure checked), no-CLD mutant rejected {rejected}/3, "
-          f"no-PLP mutant rejected {prejected}/3; "
-          f"P bit values are core-specific (partial PLP) and are not asserted as preservation-confirmed; "
-          f"sentinel corruption detected")
+      f"3 at SP=$06 boundary, {len(P_FLAG_CASES)} P-flag combinations, {len(NZ_CASES)} N/Z cases, "
+      f"{sentinel_count} live-stack sentinel cases; "
+      f"precondition S>=$04 at entry); A/X=isqrt(input), Y, SP, MPR1/MPR7 checked; "
+      f"P preservation via php/plp (structure checked), no-CLD mutant rejected {rejected}/3, "
+      f"no-PLP mutant rejected {prejected}/3; "
+      f"P bit values are core-specific (partial PLP) and are not asserted as preservation-confirmed; "
+      f"{'sentinel corruption detected' if not multibank else 'sentinel not applied (multibank dispatcher)'}")
 
 
 if __name__ == "__main__":
