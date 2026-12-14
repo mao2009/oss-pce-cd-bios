@@ -11,10 +11,10 @@ import re
 import subprocess
 
 if __package__:
-    from .build_rom import API_IMPLEMENTATION, BANK_BYTES, IMAGE_BYTES, ROOT, assemble_api_objects, verify_dev_rom
+    from .build_rom import API_IMPLEMENTATION, BANK_BYTES, IMAGE_BYTES, ROOT, assemble_api_objects, verify_diagnostic_tail, verify_dev_rom
     from .environment import DEPENDENCIES, executable
 else:
-    from build_rom import API_IMPLEMENTATION, BANK_BYTES, IMAGE_BYTES, ROOT, assemble_api_objects, verify_dev_rom
+    from build_rom import API_IMPLEMENTATION, BANK_BYTES, IMAGE_BYTES, ROOT, assemble_api_objects, verify_diagnostic_tail, verify_dev_rom
     from environment import DEPENDENCIES, executable
 
 # SEI CLD; LDA #$FF TAM #1; LDA #$F8 TAM #2; LDX #$FF TXS; BRA self; LDX #$EE BRA self
@@ -33,8 +33,7 @@ def verify_reset_entry(data: bytes, original: bytes) -> str:
         raise ValueError("reset entry changed the API table/fallback/overlay area")
     if data[0x1000:0x1000 + len(RESET_CODE)] != RESET_CODE:
         raise ValueError("reset entry instructions differ")
-    if data[0x1000 + len(RESET_CODE):0x1ff6] != b"\xff" * (0xff6 - len(RESET_CODE)):
-        raise ValueError("unexpected bytes after the reset entry")
+    verify_diagnostic_tail(data, original, 0x1000 + len(RESET_CODE))
     trap = (0xf000 + SYMBOL_OFFSETS["reset_unexpected_interrupt"]).to_bytes(2, "little")
     if data[0x1ff6:0x1ffe] != trap * 4 or data[0x1ffe:0x2000] != b"\x00\xf0":
         raise ValueError("reset entry vectors differ")
