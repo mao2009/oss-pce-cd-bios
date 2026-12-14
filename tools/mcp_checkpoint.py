@@ -5,6 +5,26 @@ Outcomes: PASS / FAIL / TIMEOUT / BLOCKED. A missing binary is BLOCKED (exit 3),
 The tool schema is discovered via tools/list; arguments absent from a tool's inputSchema are
 rejected (schema_mismatch) instead of being guessed. Only an originally built HuCARD fixture is
 loaded; no emulator code is copied here (the GPL emulator stays an external binary).
+
+Trace lifecycle at the pinned Geargrafx revision (b49ae82), derived from source, not assumed:
+- load_media: emu_load_media_async() (platforms/shared/desktop/emu.cpp) calls
+  gui_debug_trace_logger_reset() before loading. That stops tracing (enabled=false,
+  TraceLogger::SetEnabledFlags(0)) and clears the buffer (TraceLogger::Reset: position/count/
+  total_logged = 0). The monotonic sequence counter is NOT reset. RAM is saved before the load and
+  reloaded afterwards (emu_finish_media_loading), and CPU breakpoints are not cleared by
+  HuC6280::Reset. The CPU restarts at the reset vector.
+- debug_reset: emu_reset() calls the same gui_debug_trace_logger_reset(), then ResetMedia(false) and
+  load_ram(); emu_reset defaults save_persistent_data=true, so RAM is saved and reloaded around the
+  reset (it is preserved, not zeroed), breakpoints survive, and tracing is left stopped/cleared.
+- set_trace_log {enabled:true}: restarts tracing and replies with status "started" (or an error).
+- get_trace_log at this pin (mcp_debug_adapter.cpp GetTraceLog) returns lines/total_entries/
+  total_logged/oldest_sequence/start/next_sequence/count/overrun. It does NOT expose an "enabled"
+  or "stopped_by" field (those belong to a later revision), so freshness is established from the
+  monotonic sequence numbers instead of guessed fields.
+- debug_pause/debug_continue only change execution state; set_breakpoint persists across reset;
+  read_memory/write_memory operate on the selected memory area (SYSTEM RAM here).
+Therefore the trace is (re-)enabled after load and after every reset, a sequence baseline is taken
+immediately after the reset, and only entries newer than that baseline count as fresh trace.
 """
 import argparse
 import hashlib
@@ -31,7 +51,9 @@ RAM_AREA = 0
 RAM_CPU_BASE = 0x2000
 CHECKPOINT_OFFSET = f"{CHECKPOINT_ADDR - RAM_CPU_BASE:04X}"
 REQUIRED = ("load_media", "debug_pause", "debug_reset", "debug_continue", "set_breakpoint",
-            "get_huc6280_status", "read_memory", "write_memory", "set_trace_log", "get_trace_log")
+            "debug_get_status", "list_breakpoints", "get_huc6280_status", "read_memory",
+            "write_memory", "set_trace_log", "get_trace_log")
+TRACE_TAIL = 200  # get_trace_log start/count window used for freshness checks
 
 
 class Fail(Exception):
@@ -235,24 +257,65 @@ def parse_bytes(reply):
     return None
 
 
-def checkpoint(c, deadline_s, label):
-    """Reset to $E030 and assert actual PC/MPR1/RAM. Returns observation dict."""
-    # warm run must not see stale RAM; bytes are whitespace-separated (the handler tokenizes on >>)
-    c.call("write_memory", {"area": RAM_AREA, "offset": CHECKPOINT_OFFSET,
-                            "bytes": " ".join(["00"] * CHECKPOINT_SIZE)})
-    c.call("debug_reset")
-    c.call("debug_continue")
-    end = time.monotonic() + deadline_s
-    while True:
-        st = c.call("get_huc6280_status")
-        pc = num(find(st, "pc"))
-        if pc is None:
-            raise Fail("FAIL", "unparsable_status")
-        if pc == CHECKPOINT_PC:
-            break
-        if time.monotonic() > end:
-            raise Fail("TIMEOUT", "checkpoint_not_reached")
-        time.sleep(0.02)
+def require_success(reply, name):
+    """An MCP reply is success only when it explicitly says so; an error/unknown reply fails closed."""
+    if not isinstance(reply, dict) or "error" in reply or reply.get("success") is not True:
+        raise Fail("FAIL", f"{name}_not_success")
+    return reply
+
+
+def _enable_trace(c):
+    """Start tracing and require the upstream acknowledgement (status "started")."""
+    reply = c.call("set_trace_log", {"enabled": True})
+    if not isinstance(reply, dict) or "error" in reply:
+        raise Fail("FAIL", "trace_error")
+    if reply.get("status") != "started":
+        raise Fail("FAIL", "trace_not_started")
+
+
+def _initialize_checkpoint_ram(c):
+    """Overwrite the checkpoint bytes so a stale value from an earlier cycle cannot pass."""
+    # Bytes are whitespace-separated (the handler tokenizes on >>).
+    reply = c.call("write_memory", {"area": RAM_AREA, "offset": CHECKPOINT_OFFSET,
+                                    "bytes": " ".join(["00"] * CHECKPOINT_SIZE)})
+    written = num(reply.get("bytes_written")) if isinstance(reply, dict) else None
+    if not isinstance(reply, dict) or reply.get("success") is not True or written != CHECKPOINT_SIZE:
+        raise Fail("FAIL", "ram_init_failed")
+
+
+def _reset_checkpoint(c):
+    """Reset the core (stopping and clearing the trace) and stop before running again."""
+    require_success(c.call("debug_reset"), "debug_reset")
+    require_success(c.call("debug_pause"), "debug_pause")
+
+
+def _start_checkpoint(c):
+    require_success(c.call("debug_continue"), "debug_continue")
+
+
+def _trace_reply(c):
+    trace = c.call("get_trace_log", {"start": -TRACE_TAIL, "count": TRACE_TAIL})
+    if not isinstance(trace, dict) or "error" in trace:
+        raise Fail("FAIL", "trace_error")  # an error reply is never a trace
+    return trace
+
+
+def _trace_baseline(c):
+    """Sequence position immediately after reset: only later entries are fresh."""
+    baseline = num(_trace_reply(c).get("next_sequence"))
+    if baseline is None:
+        raise Fail("FAIL", "unparsable_trace")
+    return baseline
+
+
+def _verify_checkpoint(c, st, dbg):
+    """Assert PC/stopped state agree and that MPR1 and the checkpoint RAM are the expected ones."""
+    pc = num(find(st, "pc"))
+    dbg_pc = num(dbg.get("pc"))
+    if pc is None or pc != CHECKPOINT_PC or dbg_pc != pc:
+        raise Fail("FAIL", f"pc_mismatch:{pc}:{dbg_pc}")
+    if dbg.get("paused") is not True or dbg.get("at_breakpoint") is not True:
+        raise Fail("FAIL", "not_stopped_at_breakpoint")
     mpr1 = mpr_value(st, 1)
     if mpr1 != 0xF8:
         raise Fail("FAIL", f"mpr1_mismatch:{mpr1}")
@@ -260,15 +323,66 @@ def checkpoint(c, deadline_s, label):
                                              "size": CHECKPOINT_SIZE}))
     if ram != EXPECTED_RAM:
         raise Fail("FAIL", f"ram_mismatch:{ram.hex() if ram else None}")
-    trace = c.call("get_trace_log")
-    if isinstance(trace, dict) and "error" in trace:
-        raise Fail("FAIL", "trace_error")  # an error reply is not a trace, however non-empty it looks
-    # Field name unverified at the pin, but only an explicit non-empty list of entries counts as a trace:
-    # a description string, an error object, {"entries": null} or a missing field must never pass (#103 MAJOR-1).
-    entries = trace if isinstance(trace, list) else find(trace, "entries", "lines", "trace")
-    if not isinstance(entries, list) or not entries or not all(isinstance(e, dict) for e in entries):
+    return mpr1, ram
+
+
+def _verify_trace_fresh(c, baseline):
+    """Require a non-empty trace whose entries are all newer than the post-reset baseline."""
+    trace = _trace_reply(c)
+    lines = trace.get("lines")
+    if not isinstance(lines, list) or not lines or not all(isinstance(x, str) for x in lines):
         raise Fail("FAIL", "empty_trace")
-    return {"label": label, "pc": pc, "mpr1": mpr1, "ram": ram.hex(), "trace_nonempty": True}
+    count, oldest, nxt = num(trace.get("count")), num(trace.get("oldest_sequence")), num(trace.get("next_sequence"))
+    if count is None or oldest is None or nxt is None or count != len(lines):
+        raise Fail("FAIL", "inconsistent_trace")
+    if oldest < baseline or nxt <= baseline:
+        raise Fail("FAIL", "stale_trace")
+    return lines
+
+
+def _wait_checkpoint(c, deadline_s):
+    """Poll until the core is actually stopped at the checkpoint breakpoint (never on PC alone)."""
+    end = time.monotonic() + deadline_s
+    while True:
+        dbg = c.call("debug_get_status")
+        if not isinstance(dbg, dict) or "error" in dbg or not isinstance(dbg.get("paused"), bool):
+            raise Fail("FAIL", "unparsable_status")
+        pc = num(dbg.get("pc")) if dbg.get("paused") else None
+        if dbg["paused"] and pc == CHECKPOINT_PC:
+            st = c.call("get_huc6280_status")
+            if num(find(st, "pc")) is None:
+                raise Fail("FAIL", "unparsable_status")
+            return st, dbg
+        if time.monotonic() > end:
+            raise Fail("TIMEOUT", "checkpoint_not_reached")
+        time.sleep(0.02)
+
+
+def checkpoint(c, deadline_s, label):
+    """Reset to the checkpoint, restart the trace, and assert stopped PC/MPR1/RAM/fresh trace."""
+    _initialize_checkpoint_ram(c)
+    _reset_checkpoint(c)  # upstream stops+clears the trace and preserves RAM here
+    _enable_trace(c)  # the trace must be restarted after the reset, never reused
+    baseline = _trace_baseline(c)
+    _start_checkpoint(c)
+    st, dbg = _wait_checkpoint(c, deadline_s)
+    mpr1, ram = _verify_checkpoint(c, st, dbg)
+    lines = _verify_trace_fresh(c, baseline)
+    return {"label": label, "pc": CHECKPOINT_PC, "mpr1": mpr1, "ram": ram.hex(),
+            "trace_entries": len(lines), "trace_baseline": baseline}
+
+
+def _verify_breakpoint(c):
+    """The breakpoint that defines the checkpoint must really exist and be executable."""
+    listed = c.call("list_breakpoints")
+    bps = listed.get("breakpoints") if isinstance(listed, dict) else None
+    if not isinstance(bps, list):
+        raise Fail("FAIL", "unparsable_breakpoints")
+    for bp in bps:
+        if (isinstance(bp, dict) and num(bp.get("address")) == CHECKPOINT_PC
+                and bp.get("execute") is True and bp.get("enabled", True) is True):
+            return
+    raise Fail("FAIL", "breakpoint_missing")
 
 
 def run_session(binary, rom, per_step=5.0, deadline_s=10.0, cycles=("cold", "warm")):
@@ -292,10 +406,12 @@ def run_session(binary, rom, per_step=5.0, deadline_s=10.0, cycles=("cold", "war
             missing = [t for t in REQUIRED if t not in c.schemas]
             if missing:
                 raise Fail("FAIL", "missing_tools:" + ",".join(missing))
-            c.call("set_trace_log", {"enabled": True})
-            c.call("debug_pause")
-            c.call("load_media", {"file_path": str(Path(rom).resolve())})
-            c.call("set_breakpoint", {"address": "E030"})
+            require_success(c.call("debug_pause"), "debug_pause")
+            require_success(c.call("load_media", {"file_path": str(Path(rom).resolve())}), "load_media")
+            require_success(c.call("debug_pause"), "debug_pause")
+            _enable_trace(c)  # load_media stopped and cleared the trace; restart it explicitly
+            require_success(c.call("set_breakpoint", {"address": f"{CHECKPOINT_PC:04X}"}), "set_breakpoint")
+            _verify_breakpoint(c)
             for label in cycles:
                 evidence["checkpoints"].append(checkpoint(c, deadline_s, label))
             status, reason = "PASS", "ok"
