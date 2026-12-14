@@ -304,5 +304,5 @@ class DevAtniModelTests(unittest.TestCase):
         self.assertIn("Issue #81", source)
         self.assertIn("LIMITED", source)
         self.assertIn("release_eligible: false", source)
-        self.assertIn('.segment "OVERRIDES"', source)
+        self.assertIn('.segment "OVERRIDES_HI"', source)
         self.assertIsNone(re.search(r"\bst[azxy]\s+\$0[0-7]\b", source, re.I))
