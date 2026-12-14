@@ -38,14 +38,14 @@ the test/doc/comment-only edits in this convergence; verified by rebuilding):
 | ROM | `dev-only-not-compatible-syscard3.pce` |
 | Build profile | `dev-multibank` |
 | ROM SHA256 | `79aa01f92a7a880e0f71c333ac9c4c0dcec9d8e25b0e86a59374761861e94bed` |
-| Source HEAD at measurement | `7f34943f` (clean tree, real-core run); the ROM SHA is unchanged from the earlier `119d2da0`/`ecb73ffa` measurements because the intervening commits are docs/tests and G5-only exclusion code, not normal-DEV code generation |
+| Source HEAD at measurement | `9160e187` (clean tree, real-core run); the ROM SHA is unchanged from the earlier `119d2da0`/`ecb73ffa`/`7f34943f` measurements because the intervening commits are docs/tests and G5-only exclusion code, not normal-DEV code generation |
 | `$33` linked body | `$FF7A`, 41 B |
 
 **Real-core execution on this branch: PASS.** With the pinned Geargrafx
 debugger objects provisioned, the exact command
 `python3 -m unittest tests.integration.test_ex_dspoff_real_core -v` ran on the
-pinned core (`b49ae82a`) at clean HEAD `7f34943f` and printed
-`Ran 9 tests in 5.043s` / `OK (skipped=1)` / `evidence: 8 runs, 6 mutants rejected`.
+pinned core (`b49ae82a`) at clean HEAD `9160e187` and printed
+`Ran 9 tests in 4.562s` / `OK (skipped=1)` / `evidence: 8 runs, 6 mutants rejected`.
 This is the canonical real-core statement; other documents reference it
 instead of restating a status.
 
