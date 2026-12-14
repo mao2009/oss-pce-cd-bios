@@ -32,6 +32,7 @@ import geargrafx_api as api  # noqa: E402
 import geargrafx_dev_bcd as dev  # noqa: E402  (entry_address, run_probe: the shared DEV-entry runner)
 
 BLOCKED_EXIT = 3
+MPR6_RESTORED = []
 SLOT_MA_SQRT = 0x44
 STORE = 0x2200  # $2200 A(root lo), $2201 X(root hi=0), $2202 P after, $2203 Y, $2205 SP after
 CASES = [0, 1, 2, 3, 4, 15, 16, 17, 254, 255, 256, 257, 1023, 1024, 1025,
@@ -100,6 +101,7 @@ def check(label, rows, halt, x, a, sp=0xFF, p_entry=None, sentinel=False):
         raise ValueError(f"{label}: stack not balanced (SP ${cold['sp']:02X}, want ${sp:02X})")
     if cold["mpr"][1] != 0xF8 or cold["mpr"][6] != 0x00 or cold["mpr"][7] != 0:
         raise ValueError(f"{label}: MPR changed (mpr={cold['mpr']})")
+    MPR6_RESTORED.append(cold["mpr"][6])
     s = bytes.fromhex(cold["work_ram_0200_hex"])[:6]
     root_lo, root_hi, p_after, y, _, sp_after = s[0], s[1], s[2], s[3], s[4], s[5]
     n = (x << 8) | a
@@ -194,7 +196,7 @@ def main():
     evidence = {"scope": "DEV ROM real-core run of project-own MA_SQRT, NOT System Card ABI compatibility",
                 "sp_meaning": "caller SP before JSR; entry SP = caller SP - 2",
                 "precondition": "S at routine entry >= $04 (caller SP >= $06; JSR return + php = 3 bytes, $06 conservative)",
-                "mpr_checked": "MPR1 and MPR7 only",
+                "mpr_checked": "MPR1, MPR6, and MPR7",
                 "rom_sha256": hashlib.sha256(data).hexdigest(), "geargrafx_revision": None,
                 "cases": [], "negative_cases": []}
     # Geargrafx revision from the pinned dependency.
@@ -330,6 +332,11 @@ def main():
             raise ValueError("mutant without PLP passed all 3 cases (P restoration not detected)")
         evidence["negative_cases"].append({"case": "44_without_PLP_P", "rejected": prejected,
                                            "total": 3})
+        import subprocess as _sp
+        evidence["head_sha"] = _sp.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT).decode().strip()
+        evidence["git_clean"] = (_sp.check_output(["git", "status", "--porcelain"], cwd=ROOT).decode().strip() == "")
+        evidence["mpr6_initial"] = 0
+        evidence["mpr6_restored"] = (MPR6_RESTORED[-1] if MPR6_RESTORED else None)
         (args.rom.parent / "geargrafx-dev-sqrt-evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
     sentinel_count = 2
     total = len(CASES) + 3 + len(P_FLAG_CASES) + len(NZ_CASES) + sentinel_count

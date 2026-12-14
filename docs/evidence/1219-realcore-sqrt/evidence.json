@@ -2,7 +2,7 @@
   "scope": "DEV ROM real-core run of project-own MA_SQRT, NOT System Card ABI compatibility",
   "sp_meaning": "caller SP before JSR; entry SP = caller SP - 2",
   "precondition": "S at routine entry >= $04 (caller SP >= $06; JSR return + php = 3 bytes, $06 conservative)",
-  "mpr_checked": "MPR1 and MPR7 only",
+  "mpr_checked": "MPR1, MPR6, and MPR7",
   "rom_sha256": "27e7d8d73867f5cccbf12d100c97986bf5d13b7762a26cf9cd1d1a5f9f65938e",
   "geargrafx_revision": "b49ae82a012eade566d72e9d61c9d95a5caa4da3",
   "cases": [
@@ -267,5 +267,9 @@
       "rejected": 3,
       "total": 3
     }
-  ]
+  ],
+  "head_sha": "84b04628922c1b0b2777b8918392485629f79693",
+  "git_clean": true,
+  "mpr6_initial": 0,
+  "mpr6_restored": 0
 }

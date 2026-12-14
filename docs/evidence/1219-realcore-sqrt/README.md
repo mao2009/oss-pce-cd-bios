@@ -1,6 +1,6 @@
 # Real-core verification: PR #1219 ($44 MA_SQRT in experimental bank5)
 
-- HEAD SHA: c069194017d184b09e52e10f48c4ab45832e9468
+- HEAD SHA: 84b04628922c1b0b2777b8918392485629f79693
 - Branch: feat/1020-multibank-migration
 - ROM: build/debug/bios-dev-multibank/dev-multibank-experimental-not-compatible.pce
 - ROM SHA-256: 27e7d8d73867f5cccbf12d100c97986bf5d13b7762a26cf9cd1d1a5f9f65938e
