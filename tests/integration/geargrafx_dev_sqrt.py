@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_multibank_experimental import run_profile as _mb_run_profile  # noqa: E402
+from build_rom import build as _normal_build  # noqa: E402
 import geargrafx_api as api  # noqa: E402
 import geargrafx_dev_bcd as dev  # noqa: E402  (entry_address, run_probe: the shared DEV-entry runner)
 
@@ -150,13 +151,26 @@ def main():
     parser.add_argument("--rom", type=Path, required=True)
     args = parser.parse_args()
     data = args.rom.read_bytes()
-    # Experimental multibank ROM: rebuild from trusted sources and compare bytes.
+    # Verify against an independent rebuild (normal DEV ROM or experimental multibank ROM).
     import io, contextlib
-    with tempfile.TemporaryDirectory(prefix="pce-dev-sqrt-verify-") as vtmp:
-        with contextlib.redirect_stdout(io.StringIO()):
-            trusted_path = _mb_run_profile(Path(vtmp), "debug")
-        trusted = trusted_path.read_bytes()
-    if data != trusted:
+    trusted = None
+    for rebuild in ("normal", "experimental"):
+        with tempfile.TemporaryDirectory(prefix="pce-dev-sqrt-verify-") as vtmp:
+            with contextlib.redirect_stdout(io.StringIO()):
+                if rebuild == "normal":
+                    trusted_path = _normal_build(Path(vtmp), "debug")
+                else:
+                    trusted_path = _mb_run_profile(Path(vtmp), "debug")
+            candidate = trusted_path.read_bytes()
+        if candidate == data:
+            trusted = candidate
+            break
+    if trusted is None:
+        # report first diff against normal rebuild
+        with tempfile.TemporaryDirectory(prefix="pce-dev-sqrt-verify-") as vtmp:
+            with contextlib.redirect_stdout(io.StringIO()):
+                trusted_path = _normal_build(Path(vtmp), "debug")
+            trusted = trusted_path.read_bytes()
         at = next(i for i,(g,w) in enumerate(zip(data,trusted)) if g!=w)
         raise ValueError(f"DEV ROM is not byte-identical to an independent rebuild "
                          f"(first difference at offset ${at:04X})")
@@ -199,8 +213,8 @@ def main():
         # Sentinel stack-range check is only valid for the single-bank/bank0 layout.
         # The multibank dispatcher uses more stack, so it is not applied to the
         # experimental multibank ROM (see README limits).
-        multibank = (len(data) > 8192 and data[8192:] != b"\xff" * (len(data) - 8192))
-        if not multibank:
+        experimental = (len(data) > 5*8192 and data[5*8192] == 0x08)
+        if not experimental:
             for n in (65535, 65025):
                 run_case(probe, data, folder, cue, reset, f"sentinel-{n:04x}", entry,
                          n >> 8, n & 0xFF, sp=0x06, sentinel=True)
@@ -255,8 +269,7 @@ def main():
             evidence["cases"].append({"input": a, "expected_root": math.isqrt(a), "sp": 0xFF,
                                       "p_entry": p_entry, "nz_check": True})
 
-        multibank = (len(data) > 8192 and data[8192:] != b"\xff" * (len(data) - 8192))
-        if multibank:
+        if experimental:
             code_at = 5 * 8192  # bank5 body window start in the 256 KiB image
         else:
             code_at = body - 0xE000
@@ -280,11 +293,11 @@ def main():
         # reflects post-ply flags rather than the entry P, so C/I/D/V/N/Z preservation fails.
         # Bound the scan to slot $44's own body from the linker map. A fixed 0x100 window reaches
         # into the next override (slot $45 ends in ply; plp; rts too), which mutated the wrong routine.
-        if multibank:
+        if experimental:
             map_text = (args.rom.parent / "bank5.map").read_text()
         else:
             map_text = (args.rom.parent / "dev.map").read_text()
-        if multibank:
+        if experimental:
             m = re.search(r"slot_44_bank5\.o:.*?Size=(\w+)", map_text, re.S)
             sizes = {"slot_44": m.group(1)} if m else {}
         else:
@@ -313,7 +326,7 @@ def main():
         evidence["negative_cases"].append({"case": "44_without_PLP_P", "rejected": prejected,
                                            "total": 3})
         (args.rom.parent / "geargrafx-dev-sqrt-evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
-    sentinel_count = 0 if multibank else 2
+    sentinel_count = 0 if experimental else 2
     total = len(CASES) + 3 + len(P_FLAG_CASES) + len(NZ_CASES) + sentinel_count
     print(f"PASS real Geargrafx DEV ROM: MA_SQRT slot $44 {total} cases ({len(CASES)} at SP=$FF, "
       f"3 at SP=$06 boundary, {len(P_FLAG_CASES)} P-flag combinations, {len(NZ_CASES)} N/Z cases, "
@@ -322,7 +335,7 @@ def main():
       f"P preservation via php/plp (structure checked), no-CLD mutant rejected {rejected}/3, "
       f"no-PLP mutant rejected {prejected}/3; "
       f"P bit values are core-specific (partial PLP) and are not asserted as preservation-confirmed; "
-      f"{'sentinel corruption detected' if not multibank else 'sentinel not applied (multibank dispatcher)'}")
+      f"{'sentinel corruption detected' if not experimental else 'sentinel not applied (multibank dispatcher)'}")
 
 
 if __name__ == "__main__":
