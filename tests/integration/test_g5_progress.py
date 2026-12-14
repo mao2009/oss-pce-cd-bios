@@ -22,6 +22,13 @@ sys.path.insert(0, str(ROOT / "tests" / "integration"))
 import g5_progress_model as M  # noqa: E402
 
 
+def _entry_target(bank0: bytes) -> int:
+    """Address the $E099 (slot $33) table entry jumps to."""
+    off = 3 * 0x33
+    assert bank0[off] == 0x4C, "$E099 table entry is not a JMP"
+    return bank0[off + 1] | (bank0[off + 2] << 8)
+
+
 class G5HarnessStaticTests(unittest.TestCase):
     def test_list_variants(self):
         specs = {k: M.variant_spec(k) for k in ("A", "B", "C", "D")}
@@ -91,10 +98,24 @@ class G5SyntheticMeasurementTests(unittest.TestCase):
         self.assertEqual(evidence["pinned_geargrafx"], M.PINNED_GEARGRAFX)
         abc = evidence.get("comparison_abc", {})
         # Measured on the pinned core: A reaches 1 API; B and C both reach
-        # 3 APIs ($03) after their fake returns, so B/C are not count-split.
+        # 3 APIs ($03) because $33 is an implemented linked override that
+        # returns (B) or is faked to RTS (C), so B/C are not count-split.
         self.assertEqual((abc.get("A") or {}).get("apis"), 1)
         self.assertEqual((abc.get("B") or {}).get("apis"), 3)
         self.assertEqual((abc.get("C") or {}).get("apis"), 3)
+        # The count split no longer detects an ineffective C patch, so pin it
+        # at the byte level: the $E099 entry must reach the real $33 body in B
+        # and the fake RTS in C. A stub or a patch applied to a bystander
+        # address fails here.
+        harness_dir = out.parent
+        roms = {
+            key: (harness_dir / evidence["variants_synthetic"][key]["rom_name"]).read_bytes()
+            for key in ("B", "C")
+        }
+        target = _entry_target(roms["B"])
+        self.assertEqual(_entry_target(roms["C"]), target)
+        self.assertEqual(roms["B"][target - 0xE000], 0x08)  # PHP: real $33 body
+        self.assertEqual(roms["C"][target - 0xE000], 0x60)  # RTS: fake patch
 
 
 if __name__ == "__main__":

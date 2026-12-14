@@ -115,6 +115,19 @@ class PatchAccountingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             patch_preview(bytes(base), 0x02, 0xE10A, 0xE245, bytes((RTS, 0xEA, 0xEA, 0xEA, 0xEA, 0xEA)))
 
+    def test_slot33_override_prologue_accepted_only_in_overrides_hi(self):
+        # The linked $33 body lives in the fixed OVERRIDES_HI tail. The same
+        # 5-byte prologue elsewhere is not that body and must be refused.
+        from build_rom import OVERRIDES_HI_START
+        prologue = bytes((0x08, 0x48, 0xAD, 0x03, 0x25))
+        base = bytearray(0x2000)
+        for addr in (OVERRIDES_HI_START, 0xE300):
+            base[addr - 0xE000:addr - 0xE000 + 5] = prologue
+        off, before, _after = patch_preview(bytes(base), 0x33, OVERRIDES_HI_START, 0xE245, self.STUB)
+        self.assertEqual((off, before), (OVERRIDES_HI_START - 0xE000, prologue))
+        with self.assertRaises(ValueError):
+            patch_preview(bytes(base), 0x33, 0xE300, 0xE245, self.STUB)
+
 
 class VariantCleanupTests(unittest.TestCase):
     def test_clean_removes_only_this_variant(self):

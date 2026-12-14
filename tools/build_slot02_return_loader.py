@@ -29,11 +29,11 @@ from pathlib import Path
 
 if __package__:
     from .build_dev_ipl_loader_bios import build_ipl_loader_bios, parse_labels
-    from .build_rom import BANK_BYTES, IMAGE_BYTES, ROOT
+    from .build_rom import BANK_BYTES, IMAGE_BYTES, OVERRIDES_HI_START, ROOT
     from .environment import DEPENDENCIES, executable
 else:
     from build_dev_ipl_loader_bios import build_ipl_loader_bios, parse_labels
-    from build_rom import BANK_BYTES, IMAGE_BYTES, ROOT
+    from build_rom import BANK_BYTES, IMAGE_BYTES, OVERRIDES_HI_START, ROOT
     from environment import DEPENDENCIES, executable
 
 STUB_SOURCE = ROOT / "tests" / "integration" / "slot02_return_stub.s"
@@ -128,11 +128,14 @@ def patch_preview(base: bytes, slot: int, slot_addr: int, unimpl_addr: int,
     fallback_before = bytes((0xA2, slot, 0x4C, unimpl_addr & 0xFF, (unimpl_addr >> 8) & 0xFF))
     # Slot $33 is now a linked project-own override (PR #1193); its body does not
     # carry the unimplemented fallback sequence, so accept its override prologue too.
+    # The prologue is only a 5-byte identity: the linked body lives in the fixed
+    # OVERRIDES_HI tail, so the same bytes elsewhere are not that body.
     slot33_override_before = bytes((0x08, 0x48, 0xAD, 0x03, 0x25))
     actual = bytes(base[off:off + PATCH_LEN])
     if actual == fallback_before:
         before = fallback_before
-    elif slot == 0x33 and actual == slot33_override_before:
+    elif (slot == 0x33 and actual == slot33_override_before
+          and slot_addr >= OVERRIDES_HI_START):
         before = slot33_override_before
     else:
         raise ValueError(f"pre-patch bytes at ${slot_addr:04X} are not the slot-{slot:02X} fallback sequence")

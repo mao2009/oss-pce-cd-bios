@@ -417,10 +417,11 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
     _g5_excluded = {s for s in overrides().keys() if s in G5_EXCLUDABLE_API_SLOTS}
     objects = assemble_api_objects(output, mode, exclude_slots=_g5_excluded, required_slots=G5_REQUIRED_API_SLOTS)
     cfg = bank0_cfg_text_g5(output)
-    # With the $47 exclusion active the API area legitimately differs from the
-    # normal DEV ROM (the excluded body becomes its fallback stub and shifts
-    # later stubs/overrides). Link the same API objects alone as the exact
-    # expected image; the full G5 link must match it byte for byte.
+    # With a G5 exclusion active (currently $33; $47 when present) the API
+    # area legitimately differs from the normal DEV ROM (the excluded body
+    # becomes its fallback stub and shifts later stubs/overrides). Link the
+    # same API objects alone as the exact expected image; the full G5 link
+    # must match it byte for byte.
     api_reference = None
     if _g5_excluded:
         api_reference = output / f"api-area-{variant}-g5.bin"
