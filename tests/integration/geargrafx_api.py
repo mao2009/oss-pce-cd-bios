@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 
 class InvalidObservation(ValueError):
@@ -72,6 +72,10 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
 from environment import DEPENDENCIES, dependency_dir
 from build_rom import verify_dev_rom
+from build_inputs import libretro_objects
+
+PROBE_BUILD_SCHEMA = 'pce-probe-build-v1'
+PROBE_BUILD_SUFFIX = '.build.json'
 
 
 class ProbeBuildError(subprocess.CalledProcessError, ValueError):
@@ -97,17 +101,68 @@ def build_command(cmd, **kwargs):
         raise ProbeBuildError(error.returncode, error.cmd, error.stderr) from error
 
 
+def file_sha256(path):
+    """SHA-256 of a file, streamed in bounded chunks (never read whole into memory)."""
+    digest = hashlib.sha256()
+    with open(path, 'rb') as handle:
+        while chunk := handle.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def probe_build_record_path(probe):
+    return Path(str(probe) + PROBE_BUILD_SUFFIX)
+
+
+def load_probe_build_record(probe):
+    """Manifest-relative linked inputs of a probe built by compile_probe, verified now.
+
+    Returns {relative path: object path}. Refuses (ValueError) a missing/corrupt record, a probe
+    whose bytes no longer match the record (substituted), or a linked object that changed after
+    the link. The probe itself is generated, so it is identified through these bound inputs.
+    """
+    probe = Path(probe)
+    record_path = probe_build_record_path(probe)
+    try:
+        record = json.loads(record_path.read_text(encoding='utf-8'))
+    except (OSError, ValueError) as error:
+        raise ValueError(f'probe build record unreadable: {error}') from error
+    if not isinstance(record, dict) or record.get('schema') != PROBE_BUILD_SCHEMA:
+        raise ValueError('probe build record has an unexpected schema')
+    if set(record) != {'schema', 'probe_sha256', 'source_root', 'objects'}:
+        raise ValueError('probe build record has unexpected keys')
+    if not probe.is_file():
+        raise ValueError(f'probe missing: {probe}')
+    if record['probe_sha256'] != file_sha256(probe):
+        raise ValueError('probe sha256 does not match its build record (substituted probe)')
+    source_root = Path(record['source_root'])
+    objects = record['objects']
+    if not isinstance(objects, dict) or not objects:
+        raise ValueError('probe build record lists no linked objects')
+    linked = {}
+    for relative, digest in objects.items():
+        path = PurePosixPath(relative)
+        if path.is_absolute() or any(part in ('', '.', '..') for part in path.parts):
+            raise ValueError(f'linked object path is not manifest-relative: {relative!r}')
+        object_path = source_root / path
+        if not object_path.is_file():
+            raise ValueError(f'linked object missing: {relative}')
+        if file_sha256(object_path) != digest:
+            raise ValueError(f'linked object changed after the probe was built: {relative}')
+        linked[relative] = object_path
+    return linked
+
+
 def compile_probe(output, source_name='geargrafx_api_probe.cpp', target_name='geargrafx-api-probe'):
     if not shutil.which('g++'):
         raise ValueError('BLOCKED: missing g++')
     source = dependency_dir('geargrafx').with_name(dependency_dir('geargrafx').name + '-debugger')
     make_dir = source / 'platforms/libretro'
     # Ask upstream's pinned Makefile for its object list; do not copy core code.
-    objects = build_command(['make', '-s', '--no-print-directory', '-C', str(make_dir),
-                             '--eval', 'probe-objects:;@echo $(OBJECTS)', 'probe-objects']).stdout.split()
-    objects = [(make_dir / p).resolve() for p in objects]
-    if not objects or not all(p.is_file() for p in objects):
-        raise ValueError('BLOCKED: official Geargrafx objects missing; run make setup')
+    try:
+        objects = libretro_objects(source)
+    except subprocess.CalledProcessError as error:
+        raise ProbeBuildError(error.returncode, error.cmd, error.stderr or '') from error
     target = output / target_name
     result = build_command(['g++', '-std=c++11', '-O0', '-fno-rtti', '-D__LIBRETRO__',
                     '-DGG_DISABLE_VGMRECORDER', '-DGG_ENABLE_CDROM_CUEBIN_READAHEAD',
@@ -117,6 +172,13 @@ def compile_probe(output, source_name='geargrafx_api_probe.cpp', target_name='ge
                     *map(str, objects), '-pthread', '-lm', '-o', str(target)])
     if result.stderr:  # compiler warnings on success stay visible
         sys.stderr.write(result.stderr)
+    # Bind the generated probe to the exact objects that were linked, so evidence can name the
+    # executed artifact instead of an unrelated libretro .so.
+    root = source.resolve()
+    record = {'schema': PROBE_BUILD_SCHEMA, 'probe_sha256': file_sha256(target),
+              'source_root': str(root),
+              'objects': {path.relative_to(root).as_posix(): file_sha256(path) for path in objects}}
+    probe_build_record_path(target).write_text(json.dumps(record, sort_keys=True) + '\n', encoding='utf-8')
     return target
 
 
