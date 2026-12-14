@@ -21,8 +21,9 @@ to normal DEV, and nothing here claims ABI VERIFIED (stays UNVERIFIED, 0/81).
   never the API table, boot, or vectors. Banks are the `$C000-$DFFF`
   window under MPR6, linked by `src/bankN.cfg` (`CODE` at `$C000`).
   `spec/multibank_map.json` (experimental) maps `$3F`→bank1, `$34`→bank2,
-  `$45`→bank3; the normal DEV map (`spec/multibank_map_dev.json`) maps
-  `$3F`→bank1 and `$45`→bank3. Further banks follow the same rule:
+  `$45`→bank3, `$42`→bank4 and `$44`→bank5; the normal DEV map
+  (`spec/multibank_map_dev.json`) maps `$3F`→bank1, `$45`→bank3 and
+  `$44`→bank5. Further banks follow the same rule:
   one window, one MPR, bodies only.
 
 ## 2. Slot-to-bank mapping management
@@ -131,10 +132,12 @@ to normal DEV, and nothing here claims ABI VERIFIED (stays UNVERIFIED, 0/81).
 
 ## 5. Invariants this migration must not change
 
-- Normal DEV ROM bytes: this document changes none. The normal DEV image
-  is already multibank (`spec/multibank_map_dev.json`: `$3F` in bank1,
-  `$45` in bank3); promoting any further slot still requires a sub-issue
-  proof and the #1020 review gates.
+- Normal DEV ROM bytes: the base document changes none. The normal DEV
+  image is multibank (`spec/multibank_map_dev.json`: `$3F` in bank1,
+  `$45` in bank3, and since the `$44` MA_SQRT capacity migration `$44` in
+  bank5 -- see `docs/research/mb44-sqrt-bank5-dev-capacity.md`); promoting
+  any further slot still requires a sub-issue proof and the #1020 review
+  gates.
 - Image size 256 KiB fixed; `$E800` overlay floor intact
   (OVERRIDES extent must stay below it).
 - WRAM ALLOW/DENY contract unchanged.
