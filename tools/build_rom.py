@@ -67,9 +67,6 @@ EXISTING_OVERRIDE_SLOTS = frozenset({
     0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x40, 0x41,
     0x42, 0x43, 0x44, 0x45, 0x46, 0x4F,
 })
-# Aliases for callers/tests that name the policy differently.
-EXISTING_API_SLOTS = EXISTING_OVERRIDE_SLOTS
-LEGACY_OVERRIDE_SLOTS = EXISTING_OVERRIDE_SLOTS
 
 
 def slot_may_use_overrides_hi(slot: int) -> bool:
@@ -166,7 +163,7 @@ def validate_g5_build_contract(profile_id=G5_PROFILE_ID, excluded_slots=None, re
     slot is never classified by scanning the filesystem and an unclassified
     slot is never excluded.
     """
-    if profile_id not in ("g5-experimental", "g5"):
+    if profile_id != G5_PROFILE_ID:
         raise ValueError(f"G5 build contract violation: unknown profile {profile_id!r}")
     excluded = set(excluded_slots or ())
     required = set(required_slots or G5_REQUIRED_API_SLOTS)
