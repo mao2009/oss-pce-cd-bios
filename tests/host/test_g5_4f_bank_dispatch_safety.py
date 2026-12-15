@@ -40,6 +40,36 @@ def _entry_target(data, slot):
     return data[at + 1] | (data[at + 2] << 8)
 
 
+def _classify(data, slot, unimpl):
+    """Exact classification of one API table entry.
+
+    Returns (kind, detail):
+      ("fail_closed", stub_addr)  the entry is `LDX #slot; JMP api_unimplemented`
+                                  and `api_unimplemented` is a non-returning loop
+      ("backed", bank)            the entry is a trampoline whose body bank exists
+      ("absent_bank", bank)       the entry is a trampoline into a $FF bank
+      ("wrong_stub", stub_addr)   stub-shaped, but wrong slot, JMP target, or no loop
+      ("other", target)           anything else (e.g. a bank0 wrapper)
+    """
+    target = _entry_target(data, slot)
+    if target < 0xE000:
+        return "other", target
+    off = target - 0xE000
+    if data[off] == 0xA2 and data[off + 2] == 0x4C:
+        stub_target = data[off + 3] | (data[off + 4] << 8)
+        halt = data[unimpl - 0xE000:unimpl - 0xE000 + 2]
+        if data[off + 1] != slot or stub_target != unimpl or halt != b"\x80\xfe":
+            return "wrong_stub", target
+        return "fail_closed", target
+    dispatch = _dispatcher(data, slot)
+    if dispatch is None:
+        return "other", target
+    bank, _body = dispatch
+    if data[bank * 0x2000:(bank + 1) * 0x2000] == b"\xff" * 0x2000:
+        return "absent_bank", bank
+    return "backed", bank
+
+
 def _dispatcher(data, slot):
     """(bank, body_entry) when the slot entry is a bank0 trampoline, else None."""
     target = _entry_target(data, slot)
@@ -71,9 +101,10 @@ class G5BankDispatchSafetyTests(unittest.TestCase):
         out = Path(cls._tmp.name)
         normal = build(out / "normal", root=ROOT)
         cls.normal = normal.read_bytes()
-        rom, _syms = build_ipl_loader_g5_rom(
+        rom, cls.g5_symbols = build_ipl_loader_g5_rom(
             normal, out / "g5", 0x109, "debug", "host", ["-D", "IPL_PUBLIC"], track=2)
         cls.g5 = rom.read_bytes()
+        cls.unimpl = cls.g5_symbols["api_unimplemented"]
 
     @classmethod
     def tearDownClass(cls):
@@ -126,20 +157,47 @@ class G5BankDispatchSafetyTests(unittest.TestCase):
         self.assertNotIn(0x4F, G5_REQUIRED_API_SLOTS)
         self.assertNotIn(0x4F, G5_EXCLUDABLE_API_SLOTS)
 
+    def test_stub_entries_reject_with_the_correct_slot(self):
+        """Normal regression: the real reject path is an exact stub, not "no dispatcher".
+
+        $04 and $47 are un-overridden in G5, so their entries are the generated
+        fallback stub: LDX #slot; JMP api_unimplemented; BRA self. The dynamic
+        trap is covered by the $04 real-core scenario in
+        tests/integration/test_dev_g5_profile.py; this pins its static shape.
+        """
+        for slot in (0x04, 0x47):
+            with self.subTest(slot=f"${slot:02X}"):
+                self.assertEqual(_classify(self.g5, slot, self.unimpl),
+                                 ("fail_closed", _entry_target(self.g5, slot)))
+
+    def test_classifier_rejects_mutated_stubs(self):
+        """The witness is not vacuous: each stub field is checked individually."""
+        slot = 0x47
+        off = _entry_target(self.g5, slot) - 0xE000
+        for field, value in ((1, 0x99),               # wrong slot number
+                             (3, (self.g5[off + 3] + 1) & 0xFF)):  # wrong JMP target
+            with self.subTest(field=field):
+                data = bytearray(self.g5)
+                data[off + field] = value
+                self.assertEqual(_classify(bytes(data), slot, self.unimpl)[0], "wrong_stub")
+        data = bytearray(self.g5)
+        data[self.unimpl - 0xE000] = 0x60  # RTS: reject loop no longer non-returning
+        self.assertEqual(_classify(bytes(data), slot, self.unimpl)[0], "wrong_stub")
+
     @unittest.expectedFailure
     def test_g5_bank_dispatched_apis_fail_closed_or_are_backed(self):
-        """Safety invariant: an entry is fail-closed OR its target bank exists.
+        """Safety invariant: every mapped entry is an exact reject stub or a backed dispatch.
 
-        RED today for every mapped slot. It becomes an unexpected success when
-        the Owner-chosen fix lands, which forces this witness to be updated.
+        RED today for every mapped slot (each dispatches into an absent bank). It
+        becomes an unexpected success when the Owner-chosen fix lands, which
+        forces this witness to be updated.
         """
-        for slot, bank in MAPPED.items():
+        for slot in MAPPED:
             with self.subTest(slot=f"${slot:02X}"):
-                dispatch = _dispatcher(self.g5, slot)
-                fail_closed = dispatch is None
-                backed = self.g5[bank * 0x2000:(bank + 1) * 0x2000] != b"\xff" * 0x2000
-                self.assertTrue(fail_closed or backed,
-                                f"${slot:02X} dispatches into absent bank {bank}")
+                kind, detail = _classify(self.g5, slot, self.unimpl)
+                self.assertIn(kind, ("fail_closed", "backed"),
+                              f"${slot:02X} entry is {kind} ({detail!r}), "
+                              "not an exact reject stub or a backed dispatch")
 
 
 if __name__ == "__main__":
