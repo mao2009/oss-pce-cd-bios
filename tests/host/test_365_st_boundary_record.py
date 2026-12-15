@@ -17,6 +17,11 @@ sys.path.insert(0, str(ROOT / "tests" / "integration"))
 
 import geargrafx_st_boundary as st  # noqa: E402
 
+# The fixtures are immutable records of a real-core run at the pin current when they were
+# captured. A re-pin (Issue #1237) never rewrites them: they stay historical evidence, and
+# the recorded revision is asserted exactly so the record cannot be silently edited.
+RECORDED_CORE_REVISION = "b49ae82a012eade566d72e9d61c9d95a5caa4da3"
+
 FIXTURE = ROOT / "tests" / "fixtures" / "365-st-boundary-evidence.json"
 EXPECTED_CASES = ("st0-entry", "st0-unguarded", "st1-unknown", "st1-unguarded", "st2-unknown", "st2-unguarded")
 ARMED = ("st0-entry", "st1-unknown", "st2-unknown")
@@ -34,7 +39,7 @@ class StBoundaryRecordTests(unittest.TestCase):
 
     def test_provenance_is_real_core_on_synthetic_bios(self):
         self.assertEqual(self.record["observation_kind"], "REAL_CORE_EXECUTION")
-        self.assertEqual(self.record["core_revision"], st.PINNED_CORE_REVISION)
+        self.assertEqual(self.record["core_revision"], RECORDED_CORE_REVISION)
         self.assertEqual(self.record["bios"], "SYNTHETIC")
         self.assertEqual(tuple(sorted(self.rows)), tuple(sorted(EXPECTED_CASES)))
 
@@ -119,7 +124,7 @@ class StHardwarePageClassifierTests(unittest.TestCase):
         record = json.loads((ROOT / "tests" / "fixtures" / "365-st-boundary-v2-evidence.json")
                             .read_text(encoding="utf-8"))
         self.assertEqual(record["observation_kind"], "REAL_CORE_EXECUTION")
-        self.assertEqual(record["core_revision"], st.PINNED_CORE_REVISION)
+        self.assertEqual(record["core_revision"], RECORDED_CORE_REVISION)
         self.assertEqual(record["bios"], "SYNTHETIC")
         rows = {case["case"]: case["row"] for case in record["cases"]}
         self.row = rows["st0-hwpage-fetch-blocked"]
@@ -1527,7 +1532,7 @@ class StV2PositiveControlTests(unittest.TestCase):
 
     def test_provenance_headers(self):
         self.assertEqual(self.record["observation_kind"], "REAL_CORE_EXECUTION")
-        self.assertEqual(self.record["core_revision"], st.PINNED_CORE_REVISION)
+        self.assertEqual(self.record["core_revision"], RECORDED_CORE_REVISION)
         self.assertEqual(self.record["bios"], "SYNTHETIC")
         self.assertEqual(self.record["issue"], 365)
 
@@ -1791,7 +1796,7 @@ class StBlockRemainderArbitraryPcTests(unittest.TestCase):
         record = json.loads((ROOT / "tests" / "fixtures" / "365-st-boundary-v2-evidence.json")
                             .read_text(encoding="utf-8"))
         self.assertEqual(record["observation_kind"], "REAL_CORE_EXECUTION")
-        self.assertEqual(record["core_revision"], st.PINNED_CORE_REVISION)
+        self.assertEqual(record["core_revision"], RECORDED_CORE_REVISION)
         self.assertEqual(record["bios"], "SYNTHETIC")
         return {case["case"]: case["row"] for case in record["cases"]}
 

@@ -77,7 +77,7 @@ MAX_RECORDS = 10000
 # does not verify toolchains, it records what it assumed).
 PINS = {
     "cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
-    "geargrafx": "b49ae82a012eade566d72e9d61c9d95a5caa4da3",
+    "geargrafx": "0a74ecf7398a798f8b426818518ef0147fc6eced",
     "actionlint": "v1.7.7",
 }
 

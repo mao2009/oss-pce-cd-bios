@@ -8,7 +8,7 @@ gate: tools/reference_jsr_gate.py stays BLOCKED, release_eligible stays false, j
 A PASS here means only that one synthetic pre-block check land saw no deny condition; it is not
 ALLOWED and grants no execution. Missing/unknown evidence is BLOCKED, never PASS.
 
-Pinned Geargrafx b49ae82a012eade566d72e9d61c9d95a5caa4da3 identifies the core used by
+Pinned Geargrafx 0a74ecf7398a798f8b426818518ef0147fc6eced identifies the core used by
 real-core probes, but this gate has no mechanical binding to a trusted harness:
 REAL_CORE_EXECUTION provenance is BLOCKED here, never PASS. GPL verification patches
 are never in product.
@@ -18,7 +18,7 @@ are never in product.
 import json
 import sys
 
-PINNED_CORE_REVISION = "b49ae82a012eade566d72e9d61c9d95a5caa4da3"
+PINNED_CORE_REVISION = "0a74ecf7398a798f8b426818518ef0147fc6eced"
 ST_OPCODES = frozenset({0x03, 0x13, 0x23})
 ST_LABELS = {0x03: "ST0", 0x13: "ST1", 0x23: "ST2"}
 VECTORS = {"IRQ2": 0xFFF6, "IRQ1": 0xFFF8, "TIQ": 0xFFFA}

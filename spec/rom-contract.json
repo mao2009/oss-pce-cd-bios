@@ -10,37 +10,37 @@
   ],
   "sources": {
     "gear-loader": {
-      "url": "https://github.com/drhelius/Geargrafx/blob/b49ae82a012eade566d72e9d61c9d95a5caa4da3/src/media.cpp",
-      "revision": "b49ae82a012eade566d72e9d61c9d95a5caa4da3",
+      "url": "https://github.com/drhelius/Geargrafx/blob/0a74ecf7398a798f8b426818518ef0147fc6eced/src/media.cpp",
+      "revision": "0a74ecf7398a798f8b426818518ef0147fc6eced",
       "path": "src/media.cpp",
-      "sha256": "a646df1d9eb00d1c37f95eb2fdf990fae9df9865f43376b5884c2a9a65e27276",
+      "sha256": "a263d14a021e7711a3e060d939f59055e973417f1277d44e234c407ed2ab6255",
       "license_notice": "GPL-3.0-or-later; Ignacio Sanchez, 2024; root LICENSE",
       "reuse_mode": "REFERENCE_ONLY",
       "adoption_status": "PENDING"
     },
     "gear-memory": {
-      "url": "https://github.com/drhelius/Geargrafx/blob/b49ae82a012eade566d72e9d61c9d95a5caa4da3/src/memory.cpp",
-      "revision": "b49ae82a012eade566d72e9d61c9d95a5caa4da3",
+      "url": "https://github.com/drhelius/Geargrafx/blob/0a74ecf7398a798f8b426818518ef0147fc6eced/src/memory.cpp",
+      "revision": "0a74ecf7398a798f8b426818518ef0147fc6eced",
       "path": "src/memory.cpp",
-      "sha256": "71ab4e0f2ddb27eaa3ac7b697a3ccb05a63ad88bfebed5c0a1767aa3245694b7",
+      "sha256": "f6ff6d0da0b7e0bb952eaf88d9d154c819d243dc230a1ab9780e64cf322f0081",
       "license_notice": "GPL-3.0-or-later; Ignacio Sanchez, 2024; root LICENSE",
       "reuse_mode": "REFERENCE_ONLY",
       "adoption_status": "PENDING"
     },
     "gear-io": {
-      "url": "https://github.com/drhelius/Geargrafx/blob/b49ae82a012eade566d72e9d61c9d95a5caa4da3/src/memory_inline.h",
-      "revision": "b49ae82a012eade566d72e9d61c9d95a5caa4da3",
+      "url": "https://github.com/drhelius/Geargrafx/blob/0a74ecf7398a798f8b426818518ef0147fc6eced/src/memory_inline.h",
+      "revision": "0a74ecf7398a798f8b426818518ef0147fc6eced",
       "path": "src/memory_inline.h",
-      "sha256": "2ab2ee4d819f970c61f599dded53d666225588a149190b0a4ed1141e1b8cc241",
+      "sha256": "beec5722809d2b8fd608d87071344d03741ebd1222527ccaf84fdd8c00a0ac87",
       "license_notice": "GPL-3.0-or-later; Ignacio Sanchez, 2024; root LICENSE",
       "reuse_mode": "REFERENCE_ONLY",
       "adoption_status": "PENDING"
     },
     "gear-cpu": {
-      "url": "https://github.com/drhelius/Geargrafx/blob/b49ae82a012eade566d72e9d61c9d95a5caa4da3/src/huc6280.cpp",
-      "revision": "b49ae82a012eade566d72e9d61c9d95a5caa4da3",
+      "url": "https://github.com/drhelius/Geargrafx/blob/0a74ecf7398a798f8b426818518ef0147fc6eced/src/huc6280.cpp",
+      "revision": "0a74ecf7398a798f8b426818518ef0147fc6eced",
       "path": "src/huc6280.cpp",
-      "sha256": "9c26ee768144f52988ea71561b2d3fd4d0dbcb3422fc993b39f6d9de12d119f2",
+      "sha256": "433351dfb19a08849a38bfb2d975a1ad4fc98b5aa3de49042a31c1647927ce5e",
       "license_notice": "GPL-3.0-or-later; Ignacio Sanchez, 2024; root LICENSE",
       "reuse_mode": "REFERENCE_ONLY",
       "adoption_status": "PENDING"
@@ -90,19 +90,19 @@
       "adoption_status": "PENDING"
     },
     "gear-defines": {
-      "url": "https://github.com/drhelius/Geargrafx/blob/b49ae82a012eade566d72e9d61c9d95a5caa4da3/src/defines.h",
-      "revision": "b49ae82a012eade566d72e9d61c9d95a5caa4da3",
+      "url": "https://github.com/drhelius/Geargrafx/blob/0a74ecf7398a798f8b426818518ef0147fc6eced/src/defines.h",
+      "revision": "0a74ecf7398a798f8b426818518ef0147fc6eced",
       "path": "src/defines.h",
-      "sha256": "4f916b9603a98d046310a05552dfb568839a38d0539b7411e62a67656efae4db",
+      "sha256": "e299559cb981b0ad7592d177694f827272b2bffa06654909979dfa17a6e78d1b",
       "license_notice": "Geargrafx GPL-3.0-or-later project; external reference only, root LICENSE",
       "reuse_mode": "REFERENCE_ONLY",
       "adoption_status": "PENDING"
     },
     "gear-libretro-build": {
-      "url": "https://github.com/drhelius/Geargrafx/blob/b49ae82a012eade566d72e9d61c9d95a5caa4da3/platforms/libretro/Makefile",
-      "revision": "b49ae82a012eade566d72e9d61c9d95a5caa4da3",
+      "url": "https://github.com/drhelius/Geargrafx/blob/0a74ecf7398a798f8b426818518ef0147fc6eced/platforms/libretro/Makefile",
+      "revision": "0a74ecf7398a798f8b426818518ef0147fc6eced",
       "path": "platforms/libretro/Makefile",
-      "sha256": "5d5c631d7924f8354dda900611b6ca94ff26cd9ae0d8647aca7d6104501a683a",
+      "sha256": "7ecf7599226196a7822bbf212fe2e748154d3f07f0f6438fa617638e1e23ccef",
       "license_notice": "Geargrafx GPL-3.0-or-later project; external reference only, root LICENSE",
       "reuse_mode": "REFERENCE_ONLY",
       "adoption_status": "PENDING"

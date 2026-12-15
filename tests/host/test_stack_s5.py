@@ -144,7 +144,7 @@ class WiringTests(unittest.TestCase):
         self.assertIn("$(MAKE) caller-stack-contract", recipe)
 
     def test_patch_defers_only_through_the_verification_flag(self):
-        patch = (ROOT / "tests/integration/patches/geargrafx-b49ae82-stack-access-guard.patch").read_text(encoding="utf-8")
+        patch = (ROOT / "tests/integration/patches/geargrafx-0a74ecf-stack-access-guard.patch").read_text(encoding="utf-8")
         self.assertIn("!gg_verify_defer_irq", patch)
         self.assertIn("bool gg_verify_defer_irq = false;", patch)
 

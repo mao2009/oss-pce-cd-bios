@@ -13,7 +13,7 @@ PREREQ_UNAUTHENTICATED_ASSERTION_NOT_PROOF. Single-module PASS is never
 overall PASS. Self-declared deny_flags are never trusted: deny conditions are
 recomputed from block_request/device_rows/build and cross-checked. Missing /
 inconsistent / unimplemented evidence is BLOCKED, never PASS; proven side-effect is
-FAIL. Pinned Geargrafx b49ae82a012eade566d72e9d61c9d95a5caa4da3 only, matching
+FAIL. Pinned Geargrafx 0a74ecf7398a798f8b426818518ef0147fc6eced only, matching
 tools/dependencies.json. Reads no emulatorsource beyond the pinned revision string.
 
   python3 tools/h45_unified_judge.py --check   # synthetic self-check, exits 3
@@ -23,7 +23,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PINNED = "b49ae82a012eade566d72e9d61c9d95a5caa4da3"
+PINNED = "0a74ecf7398a798f8b426818518ef0147fc6eced"
 PASS, FAIL, BLOCKED = "PASS", "FAIL", "BLOCKED"
 EXIT_BLOCKED = 3
 DENY_KEYS = ("same_value_write", "temp_write_restore", "gg_testing", "libretro",

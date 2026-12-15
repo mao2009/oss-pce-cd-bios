@@ -1,6 +1,6 @@
 // Free-running IRQ-entry guard probe for IRQ2 / IRQ1 / TIQ (Issue #366, parent #173).
-// Local-only: links the GPL-3.0 pinned Geargrafx core (b49ae82a012eade566d72e9d61c9d95a5caa4da3)
-// with the VERIFICATION-ONLY patch tests/integration/patches/geargrafx-b49ae82-irq-entry-guard.patch.
+// Local-only: links the GPL-3.0 pinned Geargrafx core (0a74ecf7398a798f8b426818518ef0147fc6eced)
+// with the VERIFICATION-ONLY patch tests/integration/patches/geargrafx-0a74ecf-irq-entry-guard.patch.
 // Never distribute this executable or the linked core. Synthetic BIOS/CD only.
 //
 // The run is free-running (RunToVBlank, no debugger stepping, no breakpoints). The IRQ is injected by
@@ -28,7 +28,7 @@
 #include <string>
 #include <vector>
 
-// Symbols defined only by the VERIFICATION-ONLY core patch (see patches/geargrafx-b49ae82-irq-entry-guard.patch).
+// Symbols defined only by the VERIFICATION-ONLY core patch (see patches/geargrafx-0a74ecf-irq-entry-guard.patch).
 extern bool (*gg_verify_irq_entry_guard)(void* context, unsigned short vector, unsigned short pc, unsigned char p);
 extern void* gg_verify_irq_entry_context;
 

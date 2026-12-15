@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Issue #742: whole-instruction preblock for TII/TDD/TIN/TAI/TIA on the pinned real core.
 
-Pinned real Geargrafx instruction-debugger core (local GPL-3.0 link, b49ae82a012eade566d72e9d61c9d95a5caa4da3;
+Pinned real Geargrafx instruction-debugger core (local GPL-3.0 link, 0a74ecf7398a798f8b426818518ef0147fc6eced;
 no core code copied here), fully synthetic BIOS/CD, MPR0 fixed to $00 (never $FF).
 
 The probe (geargrafx_block_preblock.cpp) single-steps one instruction at a time and resolves the opcode at
@@ -47,7 +47,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from geargrafx_api import compile_probe  # noqa: E402
 from geargrafx_reference_guard import check_pos, run_mode, synthetic_media  # noqa: E402
 
-PINNED_CORE_REVISION = "b49ae82a012eade566d72e9d61c9d95a5caa4da3"
+PINNED_CORE_REVISION = "0a74ecf7398a798f8b426818518ef0147fc6eced"
 POS_CONTROL = 0x3E50
 RESUME_ATTEMPTS = 3
 REFUSED_VERDICT = "refused_at_instruction_boundary_before_side_effect"

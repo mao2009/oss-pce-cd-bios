@@ -16,6 +16,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tests/host")]
 from environment import DEPENDENCIES, core_path, executable  # noqa: E402
+from core_provenance import require_reported_revision  # noqa: E402
 from test_ex_bcdbin import model, oracle  # noqa: E402
 
 ROUTINE = ROOT / "src/ex_bcdbin.s"
@@ -105,9 +106,7 @@ def run_core(core, rom):
         if data["error"].startswith("actual guest marker mismatch"):
             raise Derailed("guest did not reach the end marker (control flow derailed)")
         raise RuntimeError(data["error"])
-    if data["core_version"] != DEPENDENCIES["geargrafx"]["revision"]:
-        raise RuntimeError("core does not report the pinned revision")
-    return data["core_version"], [bytes.fromhex(item) for item in data["cold_and_warm_reset_ram"]]
+    return require_reported_revision(data["core_version"]), [bytes.fromhex(item) for item in data["cold_and_warm_reset_ram"]]
 
 
 def sha(data):
@@ -135,7 +134,8 @@ def main():
         out = Path(tmp)
         rom = assemble(out)
         data = rom.read_bytes()
-        version, dumps = run_core(core, rom)  # unmutated ROM (positive control)
+        selection, dumps = run_core(core, rom)  # unmutated ROM (positive control)
+        version = selection.revision
         positive = mismatches(dumps, args.inject)
         negatives = {
             "wrong expected value (core output)": describe(mismatches(dumps, "expect-value")),
@@ -163,6 +163,7 @@ def main():
         "schema_version": 1, "issue": 416, "status": status, "exit_code": 0 if status == "PASS" else 1,
         "scope": "OSS-only project routine src/ex_bcdbin.s; NOT the reference BIOS EX_BCDBIN; not a BIOS ABI check",
         "geargrafx_revision": DEPENDENCIES["geargrafx"]["revision"], "core_version": version,
+        "core_revision_identity": selection.evidence_fields(),
         "core_sha256": sha(core.read_bytes()), "rom_sha256": sha(data),
         "probe_sha256": sha(HARNESS.read_bytes() + CFG.read_bytes()), "routine_sha256": sha(ROUTINE.read_bytes()),
         "raw_output_sha256": sha(dumps[0] + dumps[1]), "inject": args.inject,

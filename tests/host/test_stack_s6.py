@@ -96,7 +96,7 @@ class WiringTests(unittest.TestCase):
         self.assertIn("$(MAKE) stack-s6", recipe)
 
     def test_patch_adds_only_read_only_transfer_accessors(self):
-        patch = (ROOT / "tests/integration/patches/geargrafx-b49ae82-stack-access-guard.patch").read_text(encoding="utf-8")
+        patch = (ROOT / "tests/integration/patches/geargrafx-0a74ecf-stack-access-guard.patch").read_text(encoding="utf-8")
         for name in ("Source", "Dest", "Length", "Count"):
             self.assertRegex(patch, rf"u32 GG_VerifyTransfer{name}\(\) const \{{ return m_transfer_\w+; \}}")
 
