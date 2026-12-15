@@ -60,6 +60,8 @@ STACK_BOUNDS = {
     0x42: {"dispatcher_entry_min": 0x0D, "body_entry_min": 0x07},
     0x45: {"dispatcher_entry_min": 0x08, "body_entry_min": 0x02},
     0x44: {"dispatcher_entry_min": 0x07, "body_entry_min": 0x01},
+    0x41: {"dispatcher_entry_min": 0x0A, "body_entry_min": 0x04},
+    0x4F: {"dispatcher_entry_min": 0x0E, "body_entry_min": 0x08},
 }
 
 PUSHES = {"php", "pha", "phx", "phy"}
@@ -322,10 +324,15 @@ class TestLaneBStackBounds(unittest.TestCase):
                         if mnemonic == "tsx" and not saw_tsx:
                             saw_tsx = True
                             bdepth = cur
+                    # The no-wrap requirement is max_depth <= body_entry_min.
+                    # Earlier rows had equality; $4F keeps a 2-byte
+                    # conservative margin (Owner ruling 3.A: conservative
+                    # floor $10 while the measured no-wrap floor is $0E), so
+                    # a positive margin is allowed but must stay explicit.
                     if saw_tsx:
-                        self.assertEqual(bdepth, bounds["body_entry_min"])
-                    else:
-                        self.assertEqual(max_depth, bounds["body_entry_min"])
+                        self.assertLessEqual(bdepth, bounds["body_entry_min"])
+                    self.assertLessEqual(max_depth, bounds["body_entry_min"])
+                    self.assertLessEqual(bounds["body_entry_min"] - max_depth, 2)
 
 
 class TestLaneBBodyArgumentFrame(unittest.TestCase):

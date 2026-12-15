@@ -138,3 +138,27 @@ entry `$06`, deepest S = `$00`) versus the conservative `$4F` floor `$10`
 provisionally (Owner ruling 3.A) and is distinguished from the measured `$0E`.
 Below these floors the pushes wrap through `$FF`; rejection is a separate
 API-by-API decision (Owner ruling 4.A) and is not implemented here.
+
+## Measured result (pinned cc65 71746c82, debug profile)
+
+`python3 tools/build_rom.py --mode debug` with both map entries:
+
+| | bank0 used | headroom to `$E800` | bank6 used |
+|---|---|---|---|
+| before | 2107 B | 46 B | 0 B |
+| after | 2016 B | 137 B | 217 B |
+
+Net bank0 release **91 B** (`2107 - 2016`), matching the inventory's
+`215 - 124` estimate for the `$41`+`$4F` pair. Counts stay 28/81.
+
+## Remaining work
+
+- The default-image SHA pin (`tests/host/test_696_default_image_hash.py`) and
+  the `$4F` real-core mutant harness (`tests/integration/geargrafx_dev_mul16s.py`)
+  still assume the direct bank0 body: the harness resolves the `$4F` window
+  with an `$E000` base and its mutant byte patterns name the direct operand
+  offsets. Both need a follow-up update for a bank6 body; they are RED in this
+  change and are reported, not silently re-pinned.
+- No runtime SP guard is added (Owner rulings 3.A/4.A); the recorded floors
+  above are the input to that separate decision.
+- ABI stays UNVERIFIED; no real-core run of the bank6 path was made here.

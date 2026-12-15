@@ -1338,6 +1338,8 @@ _DISPATCHER_ENTRY_MIN = {
     0x42: 0x0D,
     0x45: 0x08,
     0x44: 0x07,
+    0x41: 0x0A,
+    0x4F: 0x0E,
 }
 # Documented generic no-wrap premise for the shared dispatcher template
 # (docs/1020-multibank-formal.md: deepest TSX is D=6). Slots without their
