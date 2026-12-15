@@ -114,8 +114,10 @@ they are documented here rather than suppressed by contract exceptions.
 ## Non-required CI behavior
 
 - Triggers: `pull_request` and `workflow_dispatch` only.
-- `continue-on-error: true` at job level: the job can be red in the checks list
-  but never blocks a merge.
+- Non-required means it is not a protected-branch status check; the workflow
+  is not listed in the merge requirements, so a red job never blocks a merge.
+  It does not suppress failures: diagnostics (exit 1) are summarized as
+  informational, while an execution error (exit 2) fails the job.
 - Base: `git merge-base` of the PR base branch and HEAD, with `fetch-depth: 0`.
 - Trusted contract: `git show <base>:documentation.contract.json` is passed as
   `--trusted-contract`. When the base has no contract (this introducing PR),

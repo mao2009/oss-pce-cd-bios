@@ -27,11 +27,10 @@ env:
 
 jobs:
   documentation-contract:
-    # Non-blocking at the workflow level: a red job stays visible in the PR
-    # checks list, but this workflow never blocks a merge. Diagnostics (exit 1)
-    # are reported without failing the step; execution errors (exit 2) fail
-    # the job so they can never be mistaken for a clean run.
-    continue-on-error: true
+    # Non-required (not a protected branch status check), not non-failing:
+    # diagnostics (exit 1) are reported without failing the step, while
+    # execution errors (exit 2) fail the job so they can never be mistaken
+    # for a clean run. A red non-required job does not block a merge.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
