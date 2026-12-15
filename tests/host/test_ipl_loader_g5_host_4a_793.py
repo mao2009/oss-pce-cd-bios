@@ -70,13 +70,13 @@ class G5FourASimHostTests(unittest.TestCase):
         diffs = [i for i, (a, b) in enumerate(zip(std, diag)) if a != b]
         self.assertEqual(len(diffs), 5)
         # Fallback offset derived from label, table entry $E0DE intact.
-        # `before` tracks api_unimplemented (shifted by OVERRIDES layout changes;
-        # now $E213 after the $42 MA_DIV16S G5 exclusion replaces its bank4
-        # dispatcher with the 5-byte fallback stub). This vector is a
-        # follow-up to the fail-closed $42 exclusion and is pending Owner
-        # review with the rest of PR #1254's G5 pin updates.
+        # `before` tracks api_unimplemented (shifted by OVERRIDES layout
+        # changes). After merging #1254 ($42 MA_DIV16S in bank4) with the
+        # #1241 G5 fail-closed stubs, the target is $E22C. This is a witness
+        # vector, not a pin: the authoritative G5 pin set still needs Owner
+        # re-approval at the merged HEAD.
         self.assertEqual(info["table_entry"], "$E0DE")
-        self.assertEqual(info["before"], "a24a4c13e2")
+        self.assertEqual(info["before"], "a24a4c2ce2")
         self.assertEqual(info["after"], "60eaeaeaea")
         self.assertEqual(info["classification"][:9], "SIMULATED")
         self.assertFalse(info["dev_callable"])

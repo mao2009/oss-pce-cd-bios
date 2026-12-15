@@ -11,7 +11,7 @@ index 9efe4bae..6106b732 100644
 +++ b/tools/build_ipl_loader_g5.py
 @@ -52,7 +52,7 @@ import tempfile
  from pathlib import Path
- 
+
  if __package__:
 -    from .build_rom import BANK_BYTES, EXISTING_OVERRIDE_SLOTS, G5_EXCLUDABLE_API_SLOTS, G5_REQUIRED_API_SLOTS, IMAGE_BYTES, ROOT, assemble_api_objects, overrides, validate_prepatch_api_area, verify_dev_rom
 +    from .build_rom import BANK_BYTES, EXISTING_OVERRIDE_SLOTS, G5_EXCLUDABLE_API_SLOTS, G5_FAIL_CLOSED_API_SLOTS, G5_REQUIRED_API_SLOTS, IMAGE_BYTES, ROOT, assemble_api_objects, overrides, validate_prepatch_api_area, verify_dev_rom
@@ -96,14 +96,14 @@ index 353117fb..4146cca6 100644
  # Decision record (#1216, #1193):
  #   $47 MA_ATNI: excludable from G5 builds. Dependency evidence: no static/
 @@ -199,26 +206,33 @@ API_IMPLEMENTATION = _API_IMPLEMENTATION
- 
- 
- 
+
+
+
 -def validate_g5_build_contract(profile_id=G5_PROFILE_ID, excluded_slots=None, required_slots=None):
 +def validate_g5_build_contract(profile_id=G5_PROFILE_ID, excluded_slots=None,
 +                               required_slots=None, fail_closed_slots=None):
      """Minimal explicit G5 build/exclusion contract (fail closed).
- 
+
 -    Only two classifications exist: required slots (must keep their body) and
 -    excludable slots (DEV-only OVERRIDES_HI bodies that may be dropped). A
 -    slot is never classified by scanning the filesystem and an unclassified
@@ -134,17 +134,17 @@ index 353117fb..4146cca6 100644
 +        raise ValueError("G5 build contract violation: unclassified API(s) fail-closed: "
 +                         f"{sorted(f'${x:02X}' for x in unclassified)}")
      return True
- 
- 
+
+
 @@ -251,7 +265,8 @@ def validate_prepatch_api_area(bank_bytes, original, *, excluded_slots,
- 
+
  def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, deadline=None,
                        exclude_slots: set[int] | None = None,
 -                      required_slots: set[int] | None = None) -> list[Path]:
 +                      required_slots: set[int] | None = None,
 +                      stub_slots: set[int] | None = None) -> list[Path]:
      """Assemble the generated API table plus every src/overrides/slot_XX.s object.
- 
+
      Shared by the diagnostics that re-link bank0, so their API table and override
 @@ -262,12 +277,17 @@ def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, d
      are excluded from direct override assembly and their bank0 dispatchers are

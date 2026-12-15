@@ -38,7 +38,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from environment import requires_cc65  # noqa: E402
 
 # Bank-dispatched in the normal DEV map (spec/multibank_map_dev.json).
-BANK_DISPATCHED = {0x3F: 1, 0x41: 6, 0x44: 5, 0x45: 3, 0x4F: 6}
+BANK_DISPATCHED = {0x3F: 1, 0x41: 6, 0x42: 4, 0x44: 5, 0x45: 3, 0x4F: 6}
 BANK0_RESIDENT = (0x43,)
 TAM6 = bytes((0x53, 0x40))  # HuC6280 TAM #$40 (MPR6)
 TMA6 = bytes((0x43, 0x40))  # HuC6280 TMA #$40 (MPR6)
@@ -261,7 +261,10 @@ class G5BankDispatchSafetyTests(unittest.TestCase):
         # here, and never a bank0-resident API or a G5-required/excluded one.
         self.assertEqual(derived, frozenset(BANK_DISPATCHED))
         self.assertFalse(derived & G5_REQUIRED_API_SLOTS)
-        self.assertFalse(derived & G5_EXCLUDABLE_API_SLOTS)
+        # $42 is bank-dispatched in normal DEV and G5-excludable (#1254):
+        # exclusion keeps its fallback stub, the same safe outcome as
+        # fail-closing it. Any other overlap is a classification conflict.
+        self.assertLessEqual(derived & G5_EXCLUDABLE_API_SLOTS, {0x42})
 
     def test_other_stub_entries_reject_with_the_correct_slot(self):
         """Normal regression: the real reject path is an exact stub, not "no dispatcher".

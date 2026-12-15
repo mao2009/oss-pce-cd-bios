@@ -189,7 +189,7 @@ class DevG5ProfileHostTests(unittest.TestCase):
         derived = build_rom.g5_fail_closed_slots(ROOT)
         self.assertEqual(profile["fail_closed_slots"],
                          [f"${s:02X}" for s in sorted(derived)])
-        self.assertEqual(derived, frozenset({0x3F, 0x41, 0x44, 0x45, 0x4F}))
+        self.assertEqual(derived, frozenset({0x3F, 0x41, 0x42, 0x44, 0x45, 0x4F}))
         self.assertEqual(profile["reference_jsr"], "0/81")
         self.assertEqual(profile["abi_verified"], "0/81")
         self.assertFalse(profile["release_eligible"])
