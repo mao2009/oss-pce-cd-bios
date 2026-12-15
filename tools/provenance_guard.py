@@ -227,6 +227,8 @@ def approval_from_events(events, pr_author, approvers, role_of, before=None):
         latest_at, _, latest = max(stamped)
         if latest_at >= deadline:
             return False
+        if sum(1 for at, _, _ in stamped if at == latest_at) != 1:
+            return False  # same-second labeled/unlabeled events: order is not provable
     else:
         latest = sorted(label_events, key=lambda e: e.get("created_at", ""))[-1]
     actor = (latest.get("actor") or {}).get("login", "")

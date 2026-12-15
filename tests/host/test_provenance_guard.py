@@ -829,6 +829,16 @@ class PushApprovalTests(unittest.TestCase):
         self.assertFalse(self.approved(prs=[self.pr()], comments=[], events=events,
                                       roles={'admin1': 'admin'}))
 
+    def test_same_time_label_events_deny(self):
+        self.write(guard.APPROVERS, b'admin1\n')
+        self.commit()
+        self.main_base = self.git('rev-parse', 'HEAD')
+        self.merge_asset_pr()
+        events = [label_event('unlabeled', 'admin1', at='2026-01-01T00:00:00Z'),
+                  label_event('labeled', 'admin1', at='2026-01-01T00:00:00Z')]
+        self.assertFalse(self.approved(prs=[self.pr()], comments=[], events=events,
+                                      roles={'admin1': 'admin'}))
+
     def test_relabel_after_merge_does_not_revive_denied_approval(self):
         self.write(guard.APPROVERS, b'admin1\n')
         self.commit()
