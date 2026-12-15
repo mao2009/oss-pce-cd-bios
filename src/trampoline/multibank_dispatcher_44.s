@@ -19,14 +19,18 @@
 ; NMI facts kept separate: (a) the pinned Geargrafx core has no NMI execution
 ; path (NOT_APPLICABLE as a path, not a safety proof); (b) real-hardware NMI
 ; is UNKNOWN; (c) $34's "NMI assumed absent" note is $34's own DEV assumption,
-; never reused as a $44 contract; (d) $44 has no Owner-approved formal NMI
-; condition yet -- the minimal DEV-only proposal "NMI absent across the call"
-; is recorded in docs/78-ma-sqrt-reference-prep.md and awaits Owner approval.
+; never reused as a $44 contract; (d) $44 DEV call condition is Owner-approved
+; but DEV-limited: caller SP >= $09, T=0, I=1 and NMI absent across the call.
+; $0B is the NMI-ENTRY-ONLY boundary, $0C the combined normal+NMI-entry
+; no-wrap floor, and the NMI handler's own stack use is UNSETTLED. This is NOT
+; a genuine ABI VERIFIED, DEV_CALLABLE or release approval. Real-hardware NMI
+; stays UNKNOWN and T=1 entry / IRQ-NMI reentry stay UNVERIFIED (#1024).
 ;
 ; IRQ: `sei` follows the entry `php`, so the guard, the MPR6 switch, the body
 ; and the MPR6 restore run masked; the final `plp` restores caller I and only
 ; `rts` follows. For I=0 callers the exposed regions are before `sei` and
-; after that PLP -- both outside this file's protection, and both keep a
+; after that PLP (S = caller_SP-2: the two stashed result bytes stay below) --
+; both outside this file's protection, and both keep a
 ; 3-byte IRQ entry frame below caller SP at caller SP >= $09. Verified domain
 ; is T=0, I=1; T=1 entry and IRQ reentrancy remain UNVERIFIED (#1024).
 ;
@@ -38,8 +42,14 @@
 ; Reject C (#1233): on reject the body does not run; A/X/Y and every other P
 ; bit are the caller's and C=1. C is AUXILIARY only -- the normal path also
 ; restores caller P (C included), so C=1 cannot distinguish a reject from a
-; success for a caller that entered with C=1. Out-of-contract returns (reject
-; or caller_SP < $09) must never be used as sqrt results.
+; success for a caller that entered with C=1. $04-$08 reject safely; $00-$03
+; are out of contract with no live-stack guarantee (only the return contract
+; is asserted). Out-of-contract returns (reject or caller_SP < $09) must never
+; be used as sqrt results.
+; Evidence limits: the real-core run observes the FINAL MPR6 value only; the
+; actual switch to the body bank is proven by the static verifier + host
+; model. P preservation is structural (PHP/PLP); the pinned core's PLP is
+; partial, so P values after the call are evidence only.
 .setcpu "huc6280"
 .segment "OVERRIDES"
 .export api_slot_44

@@ -88,7 +88,7 @@
 |---|---|---|---|
 | caller の JSR と entry `php`（`sei` より前） | caller の I | I=0 なら取り得る | S >= caller_SP-3。3 バイトの IRQ entry は `$09` 以上なら caller SP より下。handler 自身の使用量は契約外。既存の性質 |
 | `sei` から最終 `plp` まで | 1 | マスク | guard、MPR6 save/switch、body、MPR6 restore を含む |
-| 最終 `plp` から `rts` まで | caller の I | I=0 なら取り得る | S = caller_SP-1。entry frame は caller SP より下。既存の性質 |
+| 最終 `plp` から `rts` まで | caller の I | I=0 なら取り得る | S = caller_SP-2（最終 `plp` 後は result X/A の 2 バイトが下に残る）。3 バイトの IRQ entry は caller SP より下（`$09` 以上）。既存の性質 |
 | `rts` 後 | caller の I | caller の責任 | — |
 
 - 検証済みの範囲は **T=0, I=1**（ゲストが SEI で入る）。T=1 entry と IRQ reentrancy は UNVERIFIED（#1024）。本節は #1024 全体を解決しない。
@@ -99,12 +99,18 @@
 1. **pinned Geargrafx に NMI 実行経路が無い**: 実測不能。`NOT_APPLICABLE` は「経路が無い」の意味で、安全の証明ではない。
 2. **実機の NMI は UNKNOWN**: 本リポジトリでは未測定（#473 受入 7）。
 3. **`$34` の「NMI は無い」という設計前提**: `$34` 自身の DEV 前提（`docs/62-ex-dmamod-contract.md` の行 10）。他の API の仮定を `$44` の契約として流用しない。
-4. **`$44` の正式な DEV 呼出し条件**: まだオーナー承認が無い。最小の DEV 限定の適用提案は「呼び出し中 NMI 不在」で、承認待ち。承認までは NMI は契約外（保護されるとは言わない）。
+4. **`$44` の正式な DEV 呼出し条件（オーナー承認済み）**: DEV 限定で「caller SP >= `$09`、T=0、I=1、呼び出し中 NMI 不在」。`$0B` は NMI entry-only 境界、`$0C` は通常 + NMI entry の combined no-wrap 下限、NMI handler 自身のスタック使用量は UNSETTLED。これは本物の ABI VERIFIED、DEV_CALLABLE、リリース承認のいずれでもない。実機 NMI は UNKNOWN のまま、T=1 entry と IRQ/NMI reentry は #1024 で追跡（未検証）。
 
 ### 8.4 reject の C
 
 - `caller SP >= $09` は通常呼び出しの前提。reject 時は body を実行しない。
+- `$04..$08` は安全に reject する（push の wrap は無く、caller SP より上に書かない）。`$00..$03` は契約外で、live stack の保護は保証しない（`$00..$02` は guard 以前に caller SP より上へ書き得る。`$03` は X=`$FF` が大きな SP と区別できないための保守的 reject）。戻り契約（RTS で S が caller_SP に戻る）だけを主張する。
 - reject は `C=1`、A/X/Y と C 以外の P ビットは caller の値。
 - **C は補助信号にすぎない**: 正常経路も caller P をそのまま復元するので、caller が `C=1` で入れば成功しても `C=1` が返る。`C=1` だけでは reject と成功を区別できない。
 - 契約外の戻り値（reject、`caller SP < $09`）を sqrt の結果として使ってはならない。
 - 新しいエラー・プロトコルは導入しない。正常経路の P 保存も変えない。
+
+### 8.5 実コア観測の限界（MPR6 と P）
+
+- **MPR6**: 実コア実行は call 後の最終 MPR6 値（caller の値に戻ったこと）を観測する。MPR6 を一度も切り替えなかった経路でも最終値は同じになるため、この観測だけでは「切り替えた」ことを証明しない。body window 中に MPR6 が body bank であること（no-switch ではないこと）は静的 verifier（`tests/host/test_1233_slot44_sp_guard_verifier.py`）と host model（`tests/host/test_44_sp_boundary.py`）が証明し、実コアは復元の観測を担当する。
+- **P**: pinned Geargrafx core の PLP は部分実装で、P を fully には復元しない。よって call 後の P 値は証拠に留め、preservation-confirmed とはしない。P 保存は構造（entry `php` と最終 `plp` の対応、no-PLP mutant の拒否）で検証する。

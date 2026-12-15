@@ -61,7 +61,8 @@
 ;   final `plp` restores caller P (incl. I) and only `rts` follows it, so
 ;   for an I=0 caller the IRQ-exposed regions are OUTSIDE this file's
 ;   protection: (1) caller JSR + entry PHP before `sei` (S >= caller_SP-3),
-;   (2) after the final PLP, before RTS (S = caller_SP-1). In both, a 3-byte
+;   (2) after the final PLP, before RTS (S = caller_SP-2: the two stashed
+;   result bytes stay below caller SP). In both, a 3-byte
 ;   IRQ entry frame stays below caller SP for caller_SP >= $09; the IRQ
 ;   handler's own stack use is outside this contract. Verified domain is
 ;   T=0, I=1 (guest enters with SEI); this file contains no block-transfer
@@ -119,12 +120,19 @@
     ; (b) Real-hardware NMI is UNKNOWN (unmeasured here).
     ; (c) $34's "NMI assumed absent" design note is $34's own DEV
     ; assumption and is NOT a $44 contract.
-    ; (d) $44 has no Owner-approved formal NMI condition yet. The minimal
-    ; DEV-only proposal is "NMI absent across the call" (docs/78-ma-sqrt-
-    ; reference-prep.md); it awaits Owner approval. Until then NMI during the
-    ; call is out of contract, not protected. MPR6 is held at the body bank
-    ; across the body window, so an NMI handler must be bank-agnostic or
-    ; preserve MPR6.
+    ; (d) $44 DEV call condition (Owner-approved, DEV-limited): caller SP
+    ; >= $09, T=0, I=1, and NMI absent across the call. $0B is the
+    ; NMI-ENTRY-ONLY boundary and $0C the combined normal+NMI-entry
+    ; no-wrap floor; the NMI handler's own stack use is UNSETTLED. MPR6 is
+    ; held at the body bank across the body window, so an NMI handler must
+    ; be bank-agnostic or preserve MPR6. This is
+    ; NOT a genuine ABI VERIFIED, DEV_CALLABLE or release approval. T=1
+    ; entry and IRQ/NMI reentry are UNVERIFIED (#1024).
+    ; Evidence limits: the real-core run observes the FINAL MPR6 value only;
+    ; that MPR6 is actually switched to the body bank is proven by the
+    ; static verifier + host model, not by that observation. P preservation
+    ; is structural (entry PHP / final PLP pairing): the pinned core's PLP is
+    ; partial, so P values after the call are evidence only.
     phx              ; [G1] save X (TSX below clobbers it)
     tsx              ; X = S = caller_SP - 4
     cpx #$05         ; caller_SP - 4 >= 5  <=>  caller_SP >= $09
