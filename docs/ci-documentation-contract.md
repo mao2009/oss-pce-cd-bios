@@ -18,8 +18,9 @@ Promotion to Required CI needs Owner approval.
   `cargo build --locked --release --manifest-path analyzer-src/Cargo.toml`.
   The binary is `target/release/documentation-analyzer` (Rust 1.85+).
 - Exit codes: `0` pass, `1` rule violations, `2` configuration/analysis error.
-  The workflow reports exit 1 as informational diagnostics and fails the job on
-  exit 2, so an execution error is never reported as success.
+  The workflow delegates the exit-code decision to the reviewed helper
+  `tools/doc_contract_ci.py` (see below), so an execution error is never
+  reported as success.
 
 ## Implemented rules observed at the pin
 
@@ -111,13 +112,41 @@ No new violation is introduced by this change. The DOC002 cases are a known
 limit of the flat section model (same class as its container-heading behavior);
 they are documented here rather than suppressed by contract exceptions.
 
+## Exit-code handling
+
+The workflow shell does not read the analyzer status itself: the repository
+artifact guard refuses `$?` (it reads as a glob beside a variable) and array
+expansions in `run:` text, and working around that with obfuscation would defeat
+the guard. Instead, `tools/doc_contract_ci.py` runs the analyzer with
+`subprocess`, keeps the real return code, and branches explicitly:
+
+| Analyzer exit | Condition | Result |
+| --- | --- | --- |
+| `0` | no diagnostics | success |
+| `1` | stdout is a JSON array | informational (non-blocking) |
+| `1` | stdout missing, not JSON, or not an array | job failure |
+| `2` | configuration/analysis error | job failure |
+| other | abnormal termination | job failure |
+
+Exit 1 is therefore informational only with a diagnostics array; a broken run
+that leaves no array fails the job. The helper writes analyzer stdout to
+`$RUNNER_TEMP/diagnostics.json`, passes stderr through, and appends the step
+summary to `GITHUB_STEP_SUMMARY`.
+
+Known limitation (Issue #1245): the pinned analyzer reports some execution
+problems as exit 1 diagnostics rather than exit 2. `DOC102` covers git
+failures and unreadable obligation content, so an unresolvable `--base` commit
+is classified as informational here. Distinguishing those from real rule
+violations needs an analyzer-side change and is tracked in #1245.
+
 ## Non-required CI behavior
 
 - Triggers: `pull_request` and `workflow_dispatch` only.
 - Non-required means it is not a protected-branch status check; the workflow
   is not listed in the merge requirements, so a red job never blocks a merge.
-  It does not suppress failures: diagnostics (exit 1) are summarized as
-  informational, while an execution error (exit 2) fails the job.
+  It does not suppress failures: diagnostics (exit 1 with an array) are
+  summarized as informational, while an execution error (exit 2 or any other
+  code, or exit 1 without an array) fails the job.
 - Base: `git merge-base` of the PR base branch and HEAD, with `fetch-depth: 0`.
 - Trusted contract: `git show <base>:documentation.contract.json` is passed as
   `--trusted-contract`. When the base has no contract (this introducing PR),

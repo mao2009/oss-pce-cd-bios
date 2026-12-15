@@ -22,9 +22,10 @@ concurrency:
 jobs:
   documentation-contract:
     # Non-required (not a protected branch status check), not non-failing:
-    # diagnostics (exit 1) are reported without failing the step, while
-    # execution errors (exit 2) fail the job so they can never be mistaken
-    # for a clean run. A red non-required job does not block a merge.
+    # diagnostics (exit 1 with a diagnostics JSON array) are reported without
+    # failing the step, while execution errors (exit 2 or any other code, and
+    # exit 1 without an array) fail the job so they can never be mistaken for a
+    # clean run. A red non-required job does not block a merge.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -73,10 +74,11 @@ jobs:
           set -euo pipefail
           base="${{ steps.base.outputs.sha }}"
           analyzer=./analyzer-src/target/release/documentation-analyzer
-          run_analyzer() {
-            "$analyzer" check --root . --contract documentation.contract.json \
-              --base "$base" --format json "$@"
-          }
+          # tools/doc_contract_ci.py owns the exit-code semantics: 0 = clean,
+          # 1 = diagnostics only when stdout is a JSON array (informational),
+          # 2 or any other code = job failure. The shell cannot read the
+          # analyzer status directly without tripping the artifact guard, so the
+          # reviewed helper does it and also appends the step summary.
           # Trusted-contract comparison: the merge-base contract is the only
           # trusted copy. On the first PR that adds documentation.contract.json
           # there is no base copy, so the bootstrap run is explicitly announced
@@ -84,39 +86,19 @@ jobs:
           if git cat-file -e "$base:documentation.contract.json" 2>/dev/null; then
             git show "$base:documentation.contract.json" > "$RUNNER_TEMP/trusted-contract.json"
             echo "trusted contract: $base:documentation.contract.json"
-            if run_analyzer --trusted-contract "$RUNNER_TEMP/trusted-contract.json" > "$RUNNER_TEMP/diagnostics.json"; then
-              echo "documentation contract: no diagnostics"
-            elif jq -e 'type == "array"' "$RUNNER_TEMP/diagnostics.json" >/dev/null 2>&1; then
-              echo "documentation contract: diagnostics found (informational, non-blocking)"
-            else
-              echo "::error::documentation-analyzer execution error"
-              exit 2
-            fi
+            python3 tools/doc_contract_ci.py \
+              --analyzer "$analyzer" \
+              --root . \
+              --contract documentation.contract.json \
+              --base "$base" \
+              --trusted-contract "$RUNNER_TEMP/trusted-contract.json" \
+              --diagnostics-out "$RUNNER_TEMP/diagnostics.json"
           else
             echo "::warning::documentation.contract.json is absent at $base; running candidate-only (bootstrap)"
-            if run_analyzer > "$RUNNER_TEMP/diagnostics.json"; then
-              echo "documentation contract: no diagnostics"
-            elif jq -e 'type == "array"' "$RUNNER_TEMP/diagnostics.json" >/dev/null 2>&1; then
-              echo "documentation contract: diagnostics found (informational, non-blocking)"
-            else
-              echo "::error::documentation-analyzer execution error"
-              exit 2
-            fi
-          fi
-
-      - name: Publish diagnostics summary
-        if: always()
-        run: |
-          echo "## Documentation contract (non-required)" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          if [ -s "$RUNNER_TEMP/diagnostics.json" ]; then
-            count="$(jq 'length' "$RUNNER_TEMP/diagnostics.json")"
-            echo "Diagnostics: $count (informational; this check does not gate merges)." >> "$GITHUB_STEP_SUMMARY"
-            echo "" >> "$GITHUB_STEP_SUMMARY"
-            echo "| ID | Path | Line | Message |" >> "$GITHUB_STEP_SUMMARY"
-            echo "| --- | --- | --- | --- |" >> "$GITHUB_STEP_SUMMARY"
-            jq -r '.[] | "| \(.id) | `\(.path)` | \(.line // "") | \(.message | gsub("\\|"; "\\\\|")) |"' \
-              "$RUNNER_TEMP/diagnostics.json" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "No analyzer output (the run did not complete; see the job log)." >> "$GITHUB_STEP_SUMMARY"
+            python3 tools/doc_contract_ci.py \
+              --analyzer "$analyzer" \
+              --root . \
+              --contract documentation.contract.json \
+              --base "$base" \
+              --diagnostics-out "$RUNNER_TEMP/diagnostics.json"
           fi
