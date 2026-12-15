@@ -47,6 +47,7 @@ ENTRY21 = 0xE063
 ENTRY23 = 0xE069
 ENTRY33 = 0xE099
 ENTRY43 = 0xE0C9
+ENTRY4F = 0xE0ED
 ENTRY_UNIMPL = 0xE00C  # slot $04
 P_MASK = 0xCF
 
@@ -263,6 +264,30 @@ payload_done:
     bra payload_done
 """
 
+G5_UNIMPL4F_PUBLIC_ASM = r"""
+.setcpu "huc6280"
+.segment "PAYLOAD"
+.export payload_entry, payload_done
+RESBASE = $3100
+ENTRY4F = $E0ED
+payload_entry:
+    cld
+    lda #$00
+    sta RESBASE+1
+    lda #$AA
+    sta RESBASE
+    tma #$40          ; MPR6 before the call (TMA operand is the MPR bit mask)
+    sta RESBASE+2
+    ldx #$FF
+    txs
+    jsr ENTRY4F
+    lda #$BB          ; must never run: a fail-closed stub does not return
+    sta RESBASE+1
+payload_done:
+    bra payload_done
+"""
+
+
 G5_UNIMPL_PUBLIC_ASM = r"""
 .setcpu "huc6280"
 .segment "PAYLOAD"
@@ -336,6 +361,28 @@ def chain_record(buffer):
     }
 
 
+def assert_fail_closed_entry(rom, slot, unimpl):
+    """Static path proof for one fail-closed entry: table -> exact stub -> BRA self.
+
+    The whole path is `JMP stub`, `LDX #slot`, `JMP api_unimplemented`,
+    `BRA self`: it cannot write MPR6, push, branch away, or return. A dynamic
+    run that halts at api_unimplemented with X=slot therefore executed exactly
+    this path (combined static + dynamic), never a dispatcher into an absent bank.
+    """
+    at = 3 * slot
+    if rom[at] != 0x4C:
+        raise AssertionError(f"${slot:02X} table entry is not JMP: {rom[at]:#04x}")
+    target = rom[at + 1] | (rom[at + 2] << 8)
+    stub = bytes(rom[target - 0xE000:target - 0xE000 + 5])
+    expected = bytes((0xA2, slot, 0x4C, unimpl & 0xFF, unimpl >> 8))
+    if stub != expected:
+        raise AssertionError(
+            f"${slot:02X} static path is not the exact stub: {stub.hex()} != {expected.hex()}")
+    halt = bytes(rom[unimpl - 0xE000:unimpl - 0xE000 + 2])
+    if halt != b"\x80\xfe":
+        raise AssertionError(f"api_unimplemented is not the non-returning loop: {halt.hex()}")
+
+
 def coexist_record(buffer):
     if len(buffer) != 6144:
         raise ValueError(f"RAM dump {len(buffer)} bytes, expected 6144")
@@ -373,10 +420,11 @@ class IplLoaderG5RealCoreTests(unittest.TestCase):
         from geargrafx_cdread import execute
         import geargrafx_ipl_loader as L
         cls.L = L
-        cls.execute = execute
+        cls.execute = staticmethod(execute)
         cls.work = Path(tempfile.mkdtemp(prefix="pce-800-g5-realcore-"))
         cls.addClassCleanup(shutil.rmtree, cls.work, ignore_errors=True)
         normal_path = build(cls.work / "normal", root=ROOT)
+        cls.normal_path = normal_path
         cls.normal = normal_path.read_bytes()
         out = cls.work / "g5rom"
         # Always use the freshly built normal ROM (never a potentially stale
@@ -404,6 +452,7 @@ class IplLoaderG5RealCoreTests(unittest.TestCase):
             "coexist": (G5_COEXIST_PUBLIC_ASM,
                         ["-DSELTRACK=1", "-DIDXLO=9", "-DIDXMID=1", "-DIDXHI=0"]),
             "unimpl": (G5_UNIMPL_PUBLIC_ASM, []),
+            "unimpl4f": (G5_UNIMPL4F_PUBLIC_ASM, []),
         }
         for name, (source, defines) in payload_sources.items():
             code, pay_syms = build_custom_payload(
@@ -585,6 +634,53 @@ class IplLoaderG5RealCoreTests(unittest.TestCase):
                 self.assertEqual(run["pc"], self.syms["api_unimplemented"])
                 self.assertEqual(run["x"], 0x04)
                 self.assertEqual(run["sp"], 0xFD)
+
+    def assert_4f_reject(self, rom, records, unimpl):
+        """Combined static path + dynamic reject witness for the $4F entry."""
+        assert_fail_closed_entry(rom, 0x4F, unimpl)
+        self.assertTrue(records["RUN"], "no $4F run recorded")
+        for run in records["RUN"]:
+            buf = bytes.fromhex(run["buffer_hex"])
+            with self.subTest(cycle=run["cycle"]):
+                self.assertEqual(buf[RES_OFF], 0xAA)      # payload ran
+                self.assertEqual(buf[RES_OFF + 1], 0x00)  # never returned normally
+                # Clear termination and reject criteria: the core reached the
+                # stub's halt loop (halt_confirmed), so this is NOT a timeout.
+                self.assertEqual(run["reason"], "api_unimplemented")
+                self.assertTrue(run["halt_confirmed"])
+                self.assertEqual(run["pc"], unimpl)
+                # The reject executes in the bank0 window; no transfer to the
+                # absent bank6 body window ($C000-$DFFF) happened.
+                self.assertGreaterEqual(run["pc"], 0xE000)
+                self.assertLess(run["pc"], 0x10000)
+                self.assertEqual(run["x"], 0x4F)
+                # Stack contract: only the JSR return frame was pushed and is
+                # still there (SP $FF -> $FD); the stub uses no stack itself.
+                self.assertEqual(run["sp"], 0xFD)
+                # MPR6 is exactly the caller's value: the stub never TAMs.
+                self.assertEqual(run["mpr"][6], buf[RES_OFF + 2])
+
+    def test_bank_dispatched_4f_rejects_fail_closed(self):
+        """IPL-loader G5: $4F must reject in bank0, never transfer into the absent bank6."""
+        case = self.cases["unimpl4f"]
+        self.assert_4f_reject(self.rom, case["records"], self.syms["api_unimplemented"])
+
+    def test_bank_dispatched_4f_rejects_fail_closed_2base(self):
+        """2-base G5 loader: the same $4F reject contract as the single-base image."""
+        from build_ipl_loader_g5_2base import build_ipl_loader_g5_rom as build_2base
+        case = self.cases["unimpl4f"]
+        rom_path, syms = build_2base(
+            self.normal_path, self.work / "g5rom-2base", SEL, MODE, "t800",
+            ["-D", "IPL_PUBLIC"], track=1)
+        labels = self.work / "2base.labels"
+        labels.write_text(
+            f"cd_halt_ok {case['pay_syms']['payload_done']:04x}\n"
+            f"cd_halt_fail {syms['cd_halt_fail']:04x}\n"
+            f"cd_unexpected_interrupt {syms['cd_unexpected_interrupt']:04x}\n"
+            f"api_unimplemented {syms['api_unimplemented']:04x}\n",
+            encoding="ascii")
+        records = self.execute(self.probe, rom_path, case["cue"], labels, STEP_BUDGET)
+        self.assert_4f_reject(rom_path.read_bytes(), records, syms["api_unimplemented"])
 
     def test_bad_ipl_format_rejected(self):
         case = self.cases["badinfo"]
