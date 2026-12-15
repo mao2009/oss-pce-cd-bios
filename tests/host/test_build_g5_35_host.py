@@ -10,6 +10,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+import sys
+sys.path[:0] = [str(ROOT / "tools")]
+from rom_pins import family_pins  # noqa: E402
 
 # B1-analogous preservation-only scaffold bytes: PHP PHA PHX PHY PLY PLX PLA PLP RTS.
 B1_BODY = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28, 0x60))
@@ -78,40 +81,7 @@ PAIR1_STUB35_VECTOR = (0x4C, 0xD2, 0xE1)  # $34 EX_DMAMOD link removes one 5-byt
 # #1236 R1 re-pin: the $34 EX_DMAMOD direct body grew 40 -> 41 B (+1 B) in
 # lower OVERRIDES, shifting later bank0 bodies; same 32-build matrix and
 # pinned cc65 71746c8; regenerated from the builder, not hand-derived.
-PINNED_OVERLAPPING_16_STUB = {
-    "stub-stub-stub-stub":
-        "2b5cd3c3a4b0dceca933caf0fb62d224d6eea74b204e628d07096eeef56e53df",
-    "stub-stub-stub-experimental":
-        "c0e3a86d89df8814a8785045f6b6f110ca768e8e74888d8095dbc9622a20e25a",
-    "stub-stub-experimental-stub":
-        "345ef664e2dad3e009afa6e97d0857be1eb2607fced56a44a0876b43fa0baec9",
-    "stub-stub-experimental-experimental":
-        "ee222661cdea355da6d7472827b372d351a544361f9335b1d42de7be4354ee36",
-    "stub-experimental-stub-stub":
-        "e13f28f9c8cd875f3974b62561dee52a0cf6b7d33a298ff2638b9bec1a956aeb",
-    "stub-experimental-stub-experimental":
-        "f7802cd77dfd0a5b2dc171955c62924b13fbdd6475fb8f84edcb21c3e2bcedbd",
-    "stub-experimental-experimental-stub":
-        "5a1d436490b583f0c551029d0b9162140a8e9e9ce4e56821740d455816c1a1cd",
-    "stub-experimental-experimental-experimental":
-        "c0d9cf49ed31be1e4241b12436c14d183bc85ed0d4fb956b679af8708c9b4e55",
-    "experimental-stub-stub-stub":
-        "6edccbdd1d30997bb6215859a47465ab0de035fd19c9912e44e87225a6779ea8",
-    "experimental-stub-stub-experimental":
-        "13e51f1b051317580f13209db10dd43cdbedf0923f996996d63844255cd96a31",
-    "experimental-stub-experimental-stub":
-        "70f7ac987d9687bdb7ab86dee2711aada482525a02477d1e69e1331944e6e941",
-    "experimental-stub-experimental-experimental":
-        "d3c75a457526d31f0c5ffee113da4e9c723a76ac11571730d0da4ce7d5449cff",
-    "experimental-experimental-stub-stub":
-        "e230ee7d76203db333162ae6c64be139260786414bdebafe55fa22db1dd3356d",
-    "experimental-experimental-stub-experimental":
-        "c2d974d4df4d586076e7461c8f0fbe5c83c637b79cfd2b08de7fb8fa8de20f28",
-    "experimental-experimental-experimental-stub":
-        "379fdfa5d070c560dd7c7e0684a1bb367f514ac395578ae10b353b62e439c844",
-    "experimental-experimental-experimental-experimental":
-        "99b7d6932952c6f18ba142fcc23ec8c633199e8c59e4d9d1cbf05c04a798270e",
-}
+PINNED_OVERLAPPING_16_STUB = family_pins("g5-stub-default")
 
 
 def redirect_window_changed(diff, base, size=3, skip_first=True):
@@ -225,7 +195,7 @@ class BuildSprdma35HostTests(unittest.TestCase):
             self.assertNotIn("ex_sprdma_entry", syms)
             # #1236 R1: $34 body 40 -> 41 B; same matrix value as the
             # all-stub baseline above (cross-checked vs test-reported actual).
-            pinned = "2b5cd3c3a4b0dceca933caf0fb62d224d6eea74b204e628d07096eeef56e53df"  # $2D re-pin (Issue #55); see PINNED_OVERLAPPING_16_STUB note
+            pinned = PINNED_OVERLAPPING_16_STUB["stub-stub-stub-stub"]  # $2D re-pin (Issue #55); see PINNED_OVERLAPPING_16_STUB note
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline")
 
@@ -605,7 +575,7 @@ class BuildSprdma35HostTests(unittest.TestCase):
                          # $3B re-pin (Issue #69, merged): same 7f8487c9 image.
                          # #1236 R1: $34 body 40 -> 41 B (same regenerated
                          # all-stub baseline as PINNED_OVERLAPPING_16_STUB).
-                         "2b5cd3c3a4b0dceca933caf0fb62d224d6eea74b204e628d07096eeef56e53df",
+                         PINNED_OVERLAPPING_16_STUB["stub-stub-stub-stub"],
                          "all-stub default differs from pinned baseline")
 
 
