@@ -33,6 +33,7 @@ import os
 import re
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse
 
@@ -191,16 +192,43 @@ def trusted_approvers(repo, base, author, role_of):
     return {login for login in proposed if login != author and role_of(login) == "admin"}
 
 
-def approval_from_events(events, pr_author, approvers, role_of):
+def parse_github_time(value):
+    """Parse a GitHub ISO-8601 timestamp; missing, naive or malformed values return None."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed.astimezone(timezone.utc) if parsed.tzinfo is not None else None
+
+
+def approval_from_events(events, pr_author, approvers, role_of, before=None):
     """True only if the latest provenance-approved label event is a trusted maintainer's labeling.
 
     events: issue timeline events (oldest first). role_of(login) -> repository role name.
+    before: when set (main push), the approval must be strictly earlier than this merge time;
+    every considered label event needs a valid timestamp, so missing or malformed times deny.
     """
     label_events = [e for e in events if e.get("event") in ("labeled", "unlabeled")
                     and (e.get("label") or {}).get("name") == APPROVAL_LABEL]
     if not label_events:
         return False
-    latest = sorted(label_events, key=lambda e: e.get("created_at", ""))[-1]
+    if before is not None:
+        deadline = parse_github_time(before)
+        if deadline is None:
+            return False
+        stamped = []
+        for order, event in enumerate(label_events):
+            at = parse_github_time(event.get("created_at"))
+            if at is None:
+                return False
+            stamped.append((at, order, event))
+        latest_at, _, latest = max(stamped)
+        if latest_at >= deadline:
+            return False
+    else:
+        latest = sorted(label_events, key=lambda e: e.get("created_at", ""))[-1]
     actor = (latest.get("actor") or {}).get("login", "")
     if latest["event"] != "labeled" or not actor or actor == pr_author or actor not in approvers:
         return False
@@ -441,7 +469,8 @@ def push_approval(event_name, event, repo):
                   if line]
     except (subprocess.CalledProcessError, json.JSONDecodeError, ValueError, OSError, KeyError, TypeError):
         return False
-    return approval_from_events(events, author, approvers, lambda login: role_of(slug, login))
+    return approval_from_events(events, author, approvers, lambda login: role_of(slug, login),
+                                 before=merged_at)
 
 
 def pr_approval(event_name, event, repo, base):
