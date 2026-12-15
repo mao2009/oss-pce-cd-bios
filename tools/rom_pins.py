@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import sys
 import tempfile
@@ -106,6 +107,29 @@ def load_manifest(path=DEFAULT_MANIFEST) -> dict:
         if not isinstance(generation, dict):
             raise PinError(f"{rom_id}: 'generation' is required")
     return data
+
+
+def _same_file(first: Path, second: Path) -> bool:
+    """True when two paths name the same file (symlinks and hardlinks included).
+
+    For a target that does not exist yet, compare the fully resolved path so a
+    not-yet-created output under a symlinked or `..` parent is still recognized.
+    """
+    try:
+        if first.exists() and second.exists():
+            return os.path.samefile(first, second)
+    except OSError:
+        pass
+    return first.resolve() == second.resolve()
+
+
+def refuse_manifest_output(output, manifest_path=DEFAULT_MANIFEST) -> None:
+    """Reject a candidates --output that would overwrite the pin manifest."""
+    target = Path(output)
+    manifest = Path(manifest_path)
+    if _same_file(target, manifest):
+        raise PinError(f"refused: --output {target} is the pin manifest {manifest}; "
+                       "candidate output must be a separate file")
 
 
 def entries_by_id(manifest: dict) -> dict:
@@ -335,7 +359,9 @@ def main(argv=None, builders=None) -> int:
     candidates = sub.add_parser("candidates",
                                 help="emit fresh candidate pins without changing the manifest")
     candidates.add_argument("--id", action="append", dest="ids", default=[])
-    candidates.add_argument("--output", help="write candidates here instead of stdout")
+    candidates.add_argument("--output",
+                            help="write candidates here instead of stdout "
+                                 "(refused when it is the pin manifest)")
     update = sub.add_parser("update", help="record an explicitly approved pin")
     update.add_argument("--id", required=True)
     update.add_argument("--sha256", required=True, help="the Owner-approved SHA256")
@@ -358,6 +384,8 @@ def main(argv=None, builders=None) -> int:
                 print(pin_update_diff(results))
             return 0 if check_passed(results) else 1
         if command == "candidates":
+            if args.output:
+                refuse_manifest_output(args.output, args.manifest)
             results = candidate_report(manifest, args.ids, builders)
             text = candidate_json(results)
             if args.output:

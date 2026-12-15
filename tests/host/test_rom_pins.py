@@ -11,6 +11,7 @@ not cc65. The real builds stay in the per-ROM pin tests.
 """
 import hashlib
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -62,6 +63,10 @@ class RomPinsTest(unittest.TestCase):
     def check(self, path, builders, ids=None, rebuilds=1):
         return rom_pins.check_manifest(rom_pins.load_manifest(path), ids,
                                        builders, rebuilds)
+
+    def candidates(self, manifest, output, builders):
+        return rom_pins.main(["--manifest", str(manifest), "candidates",
+                              "--output", str(output)], builders)
 
     def test_approved_rom_matches(self):
         path = self.manifest(entry("rom-a", sha(b"A"), "a"))
@@ -136,6 +141,52 @@ class RomPinsTest(unittest.TestCase):
         self.assertEqual(candidates[0]["candidate"], sha(b"B"))
         self.assertTrue(candidates[0]["needs_approval"])
         self.assertEqual(path.read_text(encoding="utf-8"), before)
+
+    def assert_candidates_output_refused(self, manifest, output):
+        before = manifest.read_bytes()
+        code = self.candidates(manifest, output, fake_builders({"a": b"A"}))
+        self.assertEqual(code, 1)
+        self.assertEqual(manifest.read_bytes(), before,
+                         "a refused --output must leave the approved manifest unchanged")
+
+    def test_candidates_refuses_manifest_output_absolute(self):
+        path = self.manifest(entry("rom-a", sha(b"A"), "a"))
+        self.assert_candidates_output_refused(path, path)
+
+    def test_candidates_refuses_manifest_output_relative(self):
+        path = self.manifest(entry("rom-a", sha(b"A"), "a"))
+        self.assert_candidates_output_refused(path, os.path.relpath(path, Path.cwd()))
+
+    def test_candidates_refuses_manifest_output_through_symlink(self):
+        path = self.manifest(entry("rom-a", sha(b"A"), "a"))
+        link = self.dir / "manifest-link.json"
+        link.symlink_to(path)
+        self.assert_candidates_output_refused(path, link)
+
+    def test_candidates_refuses_manifest_output_hardlink(self):
+        path = self.manifest(entry("rom-a", sha(b"A"), "a"))
+        link = self.dir / "manifest-hardlink.json"
+        os.link(path, link)
+        before = path.read_bytes()
+        self.assert_candidates_output_refused(path, link)
+        self.assertEqual(link.read_bytes(), before,
+                         "the hardlink must still name the unchanged manifest")
+
+    def test_candidates_refuses_manifest_output_with_unresolved_parent(self):
+        path = self.manifest(entry("rom-a", sha(b"A"), "a"))
+        output = self.dir / "missing" / ".." / "rom_pins.json"
+        self.assertFalse(output.exists())
+        self.assert_candidates_output_refused(path, output)
+
+    def test_candidates_writes_a_non_manifest_output(self):
+        path = self.manifest(entry("rom-a", sha(b"A"), "a"))
+        before = path.read_bytes()
+        output = self.dir / "candidates.json"
+        code = self.candidates(path, output, fake_builders({"a": b"A"}))
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(output.read_text(encoding="utf-8"))["roms"][0]
+                         ["candidate"], sha(b"A"))
+        self.assertEqual(path.read_bytes(), before)
 
     def test_same_config_rebuild_has_the_same_sha256(self):
         calls = {"n": 0}
