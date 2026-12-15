@@ -38,13 +38,16 @@
 ;
 ; FAR_SP_GUARD enables the parameterized runtime caller-SP guard in
 ; far_call.inc; FAR_SP_MIN = $10 is this API's CONTRACT caller-SP floor
-; (= dispatcher entry min $0E + the caller's 2-byte JSR). The linked-byte
+; (= dispatcher entry min $0E + the caller's 2-byte JSR) and FAR_SP_MAX = $FB
+; is its ceiling: the caller's four operand pushes start at caller_SP + 4, so
+; above $FB they wrap through $00 and the 4-byte operand access can cross the
+; $2100-$21FF stack page (Owner ruling: $FC-$FF rejected). The linked-byte
 ; measured floor $0E is tracked separately and is NOT this guard's threshold.
-; The guard rejects caller_SP < $10 before the MPR6 save/switch, with a
-; balanced stub: C = 1 (auxiliary; the normal path also returns caller C),
+; The guard rejects caller_SP < $10 or > $FB before the MPR6 save/switch, with
+; a balanced stub: C = 1 (auxiliary; the normal path also returns caller C),
 ; A/X/Y and every other P bit are the caller's. $0C-$0F reject safely;
-; $00-$03 are out of contract with no live-stack guarantee (only the return
-; contract is asserted).
+; $FC-$FF and the wrapped $00-$03 are rejected with only the return contract
+; asserted (no live-stack guarantee).
 ; Evidence limits: the real-core run observes the FINAL MPR6 value only; the
 ; actual switch to the body bank is proven by the static verifier + host
 ; model. P preservation is structural (PHP/PLP); the pinned core's PLP is
@@ -57,5 +60,6 @@ FAR_BANK  = 6        ; physical bank selected in MPR6 ($C000-$DFFF window)
 FAR_ENTRY = $C04F    ; body entry in the MPR6 window (spec/multibank_map_dev.json; after the $41 body)
 FAR_SP_GUARD = 1     ; #1233 runtime caller-SP guard
 FAR_SP_MIN = $10     ; CONTRACT floor = dispatcher entry min $0E + JSR 2 (measured $0E tracked separately)
+FAR_SP_MAX = $FB     ; caller-SP ceiling: 4-byte operand pushes must not wrap (Owner ruling)
 api_slot_4F:
 .include "far_call.inc"

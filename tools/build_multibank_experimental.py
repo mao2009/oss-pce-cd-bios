@@ -2106,8 +2106,19 @@ _SP_GUARD_SHAPE = ('php', 'sei', 'phx', 'tsx', 'cpx',
                    'bcc', 'cpx', 'bcs', 'plx')
 # Bytes pushed above X by the guard prologue: caller JSR 2 + entry PHP 1 + PHX 1.
 _SP_GUARD_PROBE_BYTES = 4
-# X = $FC..$FF (the 8-bit subtraction wrapped) is exactly caller_SP $00..$03.
-_SP_GUARD_WRAP_X = 0x100 - _SP_GUARD_PROBE_BYTES
+# Caller-SP ceiling per guarded slot (Owner ruling, #1241 R1). $41/$4F push a
+# 4-byte operand block before the JSR, so caller_SP > $FB starts those pushes at
+# caller_SP + 4 > $FF: they wrap through $00 and the 4-byte stack operand access
+# can cross the $2100-$21FF stack page, so $FC-$FF is REJECTED there. $44 has no
+# such operand block and keeps the default $FF, where the upper compare is the
+# WRAP threshold: X = $FC..$FF is exactly caller_SP $00..$03 (the 8-bit
+# subtraction wrapped).
+_SP_GUARD_CALLER_SP_MAX = {0x41: 0xFB, 0x44: 0xFF, 0x4F: 0xFB}
+
+
+def _sp_guard_max_x(slot: int) -> int:
+    """Upper compare immediate: reject X >= this, i.e. caller_SP > the ceiling."""
+    return _SP_GUARD_CALLER_SP_MAX[slot] - _SP_GUARD_PROBE_BYTES + 1
 
 
 def _verify_sp_guard(slot: int, insns, branch_edges, tam_mpr_addrs, jsr_body_addr,
@@ -2122,7 +2133,7 @@ def _verify_sp_guard(slot: int, insns, branch_edges, tam_mpr_addrs, jsr_body_add
         tsx                 ; X = S = caller_SP - 4
         cpx #(entry_min-2)  ; caller_SP >= entry_min + 2 (the API floor)
         bcc reject
-        cpx #$FC            ; $FC..$FF = a wrapped caller_SP < 4
+        cpx #max_x         ; reject caller_SP > ceiling (and the wrapped $00-$03)
         bcs reject
         plx
         ...                 ; normal dispatcher
@@ -2136,7 +2147,9 @@ def _verify_sp_guard(slot: int, insns, branch_edges, tam_mpr_addrs, jsr_body_add
     The expected compares are DERIVED, not hardcoded: the caller JSR pushed 2
     bytes, so caller_SP = entry_min + 2 at the floor; the entry PHP and the
     guard PHX push 2 more, so TSX yields X = caller_SP - 4, hence the lower
-    immediate entry_min - 2 and the wrap immediate $100 - 4 = $FC.
+    immediate entry_min - 2. The upper immediate is max_x =
+    _SP_GUARD_CALLER_SP_MAX[slot] - 4 + 1: $FF - 4 + 1 = $FC for $44 (the wrap
+    threshold) and $FB - 4 + 1 = $F8 for $41/$4F (the operand-push ceiling).
 
     The lower compare is CPX (the probe reads X = S), both branches are at the
     exact pinned positions and target the SAME stub, and the stub is the final
@@ -2186,9 +2199,11 @@ def _verify_sp_guard(slot: int, insns, branch_edges, tam_mpr_addrs, jsr_body_add
                          f'compare {rows[4][2]} != #${expected_low:02X} '
                          '(caller-SP floor)')
     high = _imm8(rows[6][2])
-    if high != _SP_GUARD_WRAP_X:
-        raise ValueError(f'slot ${slot:02X} dispatcher ${bcc_addr:04X}: SP-guard wrap '
-                         f'compare {rows[6][2]} != #${_SP_GUARD_WRAP_X:02X}')
+    expected_high = _sp_guard_max_x(slot)
+    if high != expected_high:
+        raise ValueError(f'slot ${slot:02X} dispatcher ${bcc_addr:04X}: SP-guard upper '
+                         f'compare {rows[6][2]} != #${expected_high:02X} '
+                         f'(caller-SP ceiling ${_SP_GUARD_CALLER_SP_MAX[slot]:02X})')
     stub = [row for row in rows if row[0] == bcc_tgt]
     if len(stub) != 1:
         raise ValueError(f'slot ${slot:02X} dispatcher: SP-guard stub ${bcc_tgt:04X} is '

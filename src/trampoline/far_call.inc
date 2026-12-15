@@ -84,6 +84,11 @@ FAR_ENTRY = $C000
 .ifndef FAR_SP_MIN
 .error "FAR_SP_GUARD requires FAR_SP_MIN (the API's caller-SP floor) in the slot instance"
 .endif
+.ifndef FAR_SP_MAX
+; No ceiling beyond the 8-bit wrap threshold by default ($44). An API whose
+; caller pushes a 4-byte operand block must declare $FB in its slot instance.
+FAR_SP_MAX = $FF
+.endif
     ; Runtime caller-SP guard (#1233), before the MPR6 save/switch and before
     ; any frame push. FAR_SP_MIN is the per-API floor: the caller SP
     ; immediately before the public JSR (slot instance file; = the trusted
@@ -94,10 +99,19 @@ FAR_ENTRY = $C000
     ;   entry PHP (above)   pushes 1             S = caller_SP - 3
     ;   guard PHX           pushes 1             S = caller_SP - 4
     ;   TSX                                      X = S = caller_SP - 4
-    ; in 8-bit arithmetic, so ACCEPT <=> FAR_SP_MIN - 4 <= X <= $FF - 4.
-    ; The upper compare is the WRAP threshold, not a second floor: X =
-    ; $FC..$FF is exactly caller_SP = $00..$03 (the subtraction wrapped),
-    ; which the lower compare alone would accept for any floor <= $FC.
+    ; in 8-bit arithmetic, so ACCEPT <=> FAR_SP_MIN - 4 <= X <= FAR_SP_MAX - 4.
+    ; FAR_SP_MAX (default $FF) is the caller-SP CEILING; the upper compare
+    ; rejects X >= FAR_SP_MAX - 3.
+    ; - $44 (default $FF): the upper compare is the WRAP threshold, not a
+    ;   second floor: X = $FC..$FF is exactly caller_SP = $00..$03 (the
+    ;   subtraction wrapped), which the lower compare alone would accept for
+    ;   any floor <= $FC.
+    ; - $41/$4F (FAR_SP_MAX = $FB): the caller pushes four operand bytes
+    ;   before the JSR, so caller_SP > $FB means those pushes start at
+    ;   caller_SP + 4 > $FF and wrap through $00; the 4-byte stack operand
+    ;   access can then cross the $2100-$21FF stack page. Owner ruling:
+    ;   JSR-before SP $FC-$FF is REJECTED for these APIs. The same compare
+    ;   still rejects the wrapped $00-$03 (X = $FC..$FF >= $F8).
     ;
     ; FAR_SP_MIN-1..FAR_SP_MIN-4 (every floor here exceeds 4): no push wraps;
     ; the guard rejects only because of the floor. The stack is balanced and
@@ -146,12 +160,12 @@ FAR_ENTRY = $C000
     ; partial, so P values after the call are evidence only.
     FAR_SP_PROBE_BYTES = 4          ; JSR 2 + entry PHP 1 + guard PHX 1
     FAR_SP_MIN_X       = FAR_SP_MIN - FAR_SP_PROBE_BYTES
-    FAR_SP_WRAP_X      = $100 - FAR_SP_PROBE_BYTES
+    FAR_SP_MAX_X       = FAR_SP_MAX - FAR_SP_PROBE_BYTES + 1
     phx              ; [G1] save X (TSX below clobbers it)
     tsx              ; X = S = caller_SP - FAR_SP_PROBE_BYTES
     cpx #FAR_SP_MIN_X  ; caller_SP - 4 >= FAR_SP_MIN - 4  <=>  caller_SP >= FAR_SP_MIN
     bcc @far_sp_reject
-    cpx #FAR_SP_WRAP_X  ; $FC..$FF only from a wrapped caller_SP < 4
+    cpx #FAR_SP_MAX_X  ; X >= FAR_SP_MAX - 3  <=>  caller_SP > FAR_SP_MAX (or wrapped)
     bcs @far_sp_reject
     plx              ; restore X
 .endif
