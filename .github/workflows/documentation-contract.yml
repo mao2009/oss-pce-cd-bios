@@ -1,0 +1,117 @@
+name: Documentation contract (non-required)
+
+# Issue #1239: informational documentation-contract analysis.
+#
+# This workflow is deliberately NON-REQUIRED: it is not a required status
+# check and must never gate a merge. Promotion to Required CI needs Owner
+# approval. It runs `documentation-analyzer` from a pinned upstream commit
+# against `documentation.contract.json`, and reports contract violations
+# separately from analyzer execution errors (an execution error is a failed
+# job, never a silent success).
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  ANALYZER_REPOSITORY: https://github.com/mao2009/documentation-analyzer-rs
+  # Full 40-hex commit SHA of the analyzed upstream revision (never a tag or
+  # branch). Changing this pin requires re-validating documentation.contract.json.
+  ANALYZER_SHA: 05576acb7798c5bb6615ec6aeeb4db8ff6013e72
+
+jobs:
+  documentation-contract:
+    # Non-blocking at the workflow level: a red job stays visible in the PR
+    # checks list, but this workflow never blocks a merge. Diagnostics (exit 1)
+    # are reported without failing the step; execution errors (exit 2) fail
+    # the job so they can never be mistaken for a clean run.
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve diff base
+        id: base
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --no-tags --quiet origin "${{ github.base_ref }}"
+            base="$(git merge-base FETCH_HEAD HEAD)"
+          else
+            base="$(git rev-parse HEAD)"
+          fi
+          echo "sha=$base" >> "$GITHUB_OUTPUT"
+          echo "diff base: $base"
+
+      - name: Build pinned analyzer
+        run: |
+          set -euo pipefail
+          git init --quiet analyzer-src
+          git -C analyzer-src remote add origin "$ANALYZER_REPOSITORY"
+          git -C analyzer-src fetch --no-tags --quiet origin
+          git -C analyzer-src checkout --quiet "$ANALYZER_SHA"
+          test "$(git -C analyzer-src rev-parse HEAD)" = "$ANALYZER_SHA"
+          cargo build --locked --release --manifest-path analyzer-src/Cargo.toml
+
+      - name: Validate contract
+        run: |
+          set -euo pipefail
+          ./analyzer-src/target/release/documentation-analyzer \
+            validate-contract --root . --contract documentation.contract.json
+
+      - name: Analyze documentation
+        run: |
+          set -uo pipefail
+          base="${{ steps.base.outputs.sha }}"
+          analyzer=./analyzer-src/target/release/documentation-analyzer
+          args=(check --root . --contract documentation.contract.json --base "$base" --format json)
+          # Trusted-contract comparison: the merge-base contract is the only
+          # trusted copy. On the first PR that adds documentation.contract.json
+          # there is no base copy, so the bootstrap run is explicitly announced
+          # instead of silently skipping the relaxation checks.
+          if git cat-file -e "$base:documentation.contract.json" 2>/dev/null; then
+            git show "$base:documentation.contract.json" > "$RUNNER_TEMP/trusted-contract.json"
+            args+=(--trusted-contract "$RUNNER_TEMP/trusted-contract.json")
+            echo "trusted contract: $base:documentation.contract.json"
+          else
+            echo "::warning::documentation.contract.json is absent at $base; running candidate-only (bootstrap)"
+          fi
+          set +e
+          "$analyzer" "${args[@]}" > "$RUNNER_TEMP/diagnostics.json"
+          code=$?
+          set -e
+          case "$code" in
+            0) echo "documentation contract: no diagnostics" ;;
+            1) echo "documentation contract: diagnostics found (informational, non-blocking)" ;;
+            *) echo "::error::documentation-analyzer execution error (exit $code)"; exit "$code" ;;
+          esac
+
+      - name: Publish diagnostics summary
+        if: always()
+        run: |
+          summary="$GITHUB_STEP_SUMMARY"
+          echo "## Documentation contract (non-required)" >> "$summary"
+          echo "" >> "$summary"
+          if [ -s "$RUNNER_TEMP/diagnostics.json" ]; then
+            count="$(jq 'length' "$RUNNER_TEMP/diagnostics.json")"
+            echo "Diagnostics: **$count** (informational; this check does not gate merges)." >> "$summary"
+            echo "" >> "$summary"
+            echo "| ID | Path | Line | Message |" >> "$summary"
+            echo "| --- | --- | --- | --- |" >> "$summary"
+            jq -r '.[] | "| \(.id) | `\(.path)` | \(.line // "") | \(.message | gsub("\\|"; "\\\\|")) |"' \
+              "$RUNNER_TEMP/diagnostics.json" >> "$summary"
+          else
+            echo "No analyzer output (the run did not complete; see the job log)." >> "$summary"
+          fi
