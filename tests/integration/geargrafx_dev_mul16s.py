@@ -15,9 +15,14 @@ routine may write only the six bytes it pushes below the JSR return address and 
 not write the JSR return bytes, any other stack byte, zero page, BSS, I/O or the ROM window, and may not read zero page,
 BSS, I/O or stack bytes outside its own frame. MPR0-7 are compared after every instruction.
 
+The slot $4F body may be the bank6 body (normal DEV multibank map): the window is then resolved from
+bank6.map (slot_4F_bank6.o), not from the $E000 table JMP target, and the caller-SP floor moves by the
+dispatcher's fixed net cost of 6 bytes.
+
 Suites:
-  default  boundary/edge/random/flag tables at caller SP $0E (entry SP $08), $40 and $FF (entry SP $F9), the write
-           and read traces on those runs, the final work-RAM diff, and the mutants (each must be rejected).
+  default  boundary/edge/random/flag tables at caller SP $14 (the bank6 contract floor), $40 and $FF, the write
+           and read traces on those runs, the final work-RAM diff, the slot $41 unsigned normal path, and the
+           mutants (each must be rejected).
   --full   additionally the large sweeps: every 65,536 multiplier x 6 multiplicands and every 65,536 multiplicand x
            6 multipliers (786,432 calls) at caller SP $FF and again at $0E (1,572,864 calls), with the trace.
            Manual (`make dev-mul16s-sweep`), not part of CI.
@@ -60,7 +65,10 @@ EDGES = (0x0000, 0x0001, 0xFFFF, 0x0002, 0xFFFE, 0x7FFF, 0x8001, 0x8000, 0x00FF,
          0x5555, 0xAAAA, 0x1234, 0xEDCC)
 SWEEP_FIXED = (0x8000, 0x7FFF, 0xFFFF, 0x0001, 0x0000, 0x1234)
 FLAG_BITS = (0x01, 0x02, 0x04, 0x08, 0x40, 0x80)  # C Z I D V N; B (0x10) and T (0x20) are 0 on input
-CALLER_SPS = (0x0E, 0x40, 0xFF)  # caller SP before the pushes; entry SP = caller SP - 2 (JSR return) - 2 (php+phy)
+# Caller SP before the four pushes. Bank6 dispatcher: body entry = caller SP - 12, so the
+# documented conservative floor (caller SP $10 after the pushes, before the JSR) is $14 here;
+# $12 is the measured no-wrap floor and $13 is one below the contract floor.
+CALLER_SPS = (0x14, 0x40, 0xFF)
 RANDOM_PAIRS = 3000  # per default run; the host model checks 20,000 more
 RANDOM_SEED = 494
 # TRAMPOLINE is computed dynamically from the OVERRIDES segment end (see find_trampoline_address).
@@ -444,18 +452,57 @@ class Probe:
         return out
 
 
-def routine_window(data, rom_dir):
-    """(body start, end) of the override body: the table JMP target and the size from the ld65 map."""
-    table = 3 * SLOT
+class RoutineWindow(tuple):
+    """(CPU start, CPU end) of the slot $4F body, plus the bank that holds it.
+
+    tuple keeps the old (start, end) unpacking; bank/file_offset are needed because a
+    bank6 body is not in the $E000 window: $C000-$DFFF maps to ROM file offset
+    bank*$2000 + (cpu - $C000).
+    """
+
+    def __new__(cls, start, end, bank, frame_low):
+        self = super().__new__(cls, (start, end))
+        self.start, self.end, self.bank, self.frame_low = start, end, bank, frame_low
+        return self
+
+    def file_offset(self, cpu):
+        base = 0xE000 if self.bank == 0 else 0xC000
+        return cpu - base + self.bank * 0x2000
+
+
+def routine_window(data, rom_dir, slot=SLOT):
+    """(body start, end) of the override body, resolved in its linked bank.
+
+    Bank6 placement: the slot $4F table entry still points at the bank0 dispatcher,
+    so the body window comes from bank6.map (CODE segment start + slot_4F_bank6.o
+    offset/size), not from the table JMP target. Direct/experimental placement keeps
+    the old $E000 resolution.
+    """
+    table = 3 * slot
     if data[table] != 0x4C:
-        raise ValueError("slot $4F table entry is not a JMP")
+        raise ValueError(f"slot ${slot:02X} table entry is not a JMP")
+    bank6_map = rom_dir / "bank6.map"
+    if bank6_map.is_file():
+        text = bank6_map.read_text()
+        module = re.search(rf"slot_{slot:02X}_bank6\.o:\s*\n\s*CODE\s+Offs=([0-9A-Fa-f]+)\s+Size=([0-9A-Fa-f]+)", text)
+        segment = re.search(r"^CODE\s+([0-9A-Fa-f]+)\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+", text, re.MULTILINE)
+        if module and segment:
+            start = int(segment.group(1), 16) + int(module.group(1), 16)
+            size = int(module.group(2), 16)
+            window = RoutineWindow(start, start + size, 6, 17 if slot == 0x4F else 15)
+            first, last = window.file_offset(start), window.file_offset(start + size - 1)
+            if data[first] != 0x08:  # PHP
+                raise ValueError(f"slot ${slot:02X} bank6 body at ${start:04X} does not start with PHP")
+            if data[last] != 0x60:
+                raise ValueError(f"slot ${slot:02X} bank6 body does not end with RTS")
+            return window
     body = data[table + 1] | data[table + 2] << 8
     text = (rom_dir / "dev.map").read_text()
     sizes = dict(re.findall(r"(slot_\w+)\.o:\s+OVERRIDES\s+Offs=\w+\s+Size=(\w+)", text))
-    size = int(sizes["slot_4F"], 16)
+    size = int(sizes[f"slot_{slot:02X}"], 16)
     if data[body - 0xE000 + size - 1] != 0x60:
         raise ValueError("slot $4F body does not end with RTS")
-    return body, body + size
+    return RoutineWindow(body, body + size, 0, 11 if slot == 0x4F else 9)
 
 
 def trace_config(c, window, extra=0, trampoline_range=None):
@@ -470,10 +517,13 @@ def trace_config(c, window, extra=0, trampoline_range=None):
     base = 0x2100
     lines = [f"window 0x{lo:04X} 0x{end:04X}"]
     w = [(0x0000, 0x20FF), (0x2200, 0xFFFF)]
-    r = [(0x0000, 0x20FF), (0x2200, 0xDFFF)]
-    if c - 12 >= 0:
-        w.append((base, base + c - 12))
-        r.append((base, base + c - 12))
+    # Bank6 code lives at $C000-$DFFF, inside the old forbidden-read span; the
+    # instruction fetch of the body itself must not count as an I/O/BSS read.
+    r = [(0x0000, 0x20FF), (0x2200, 0xBFFF)] if window.bank == 6 else [(0x0000, 0x20FF), (0x2200, 0xDFFF)]
+    low = getattr(window, "frame_low", 11)  # forbidden range ends one below the routine's lowest write
+    if c - low - 1 >= 0:  # AddBreakpoint's upper bound is inclusive: allow the lowest routine byte
+        w.append((base, base + c - low - 1))
+        r.append((base, base + c - low - 1))
     w.append((base + c - 5, base + c - 4))  # the JSR return address belongs to the caller
     if c < 0xFF:
         w.append((base + c + 1, 0x21FF))
@@ -482,7 +532,7 @@ def trace_config(c, window, extra=0, trampoline_range=None):
     return lines
 
 
-def check(label, run, expected_rows, c, halt_pc, errors_by_kind=None):
+def check(label, run, expected_rows, c, halt_pc, errors_by_kind=None, frame_low=9, expected=None):
     """Compare one probe run with the contract. Returns {kind: [message]} (empty dict = PASS).
     expected_rows: list of (a, b, y, p). Kinds: halt, count, product, P, Y, S, mpr, ram, trace."""
     errs = {}
@@ -498,7 +548,7 @@ def check(label, run, expected_rows, c, halt_pc, errors_by_kind=None):
         add("count", f"{len(recs)} records, expected {len(expected_rows)}")
     for (a, b, y, p), rec in zip(expected_rows, recs):
         got, p_after, y_after, s_now, s_end = int.from_bytes(rec[0:4], "little"), rec[4], rec[5], rec[6], rec[7]
-        want = model.expected(a, b)
+        want = (expected or model.expected)(a, b)
         if got != want:
             add("product", f"a={a:04x} b={b:04x} got {got:08x} want {want:08x}")
         if (p_after ^ p) & 0xEF:  # B (bit 4) ignored, T (bit 5) must be 0 like the input
@@ -520,7 +570,7 @@ def check(label, run, expected_rows, c, halt_pc, errors_by_kind=None):
     if final["mpr"][1] != 0xF8 or final["mpr"][7] != 0:
         add("mpr", f"MPR1/MPR7 not absolute ({final['mpr']})")
     pre, post = bytes.fromhex(loaded["work_ram_hex"]), bytes.fromhex(final["work_ram_hex"])
-    stack = range(0x100 + c - 11, 0x100 + c + 1)
+    stack = range(0x100 + c - frame_low, 0x100 + c + 1)
     above = range(0x100 + c + 1, 0x200)
     allowed = set(GUEST_ZP) | set(range(RES - 0x2000, RES - 0x2000 + RES_LEN)) | set(stack) | set(above)
     changed = [i for i in range(0x2000) if pre[i] != post[i]]
@@ -537,13 +587,14 @@ def check(label, run, expected_rows, c, halt_pc, errors_by_kind=None):
 class Rig:
     """Built ROM + probe + helper to run a table or sweep guest with the full trace."""
 
-    def __init__(self, data, rom_dir, folder):
+    def __init__(self, data, rom_dir, folder, slot=SLOT, probe=None):
         self.data = data
+        self.slot = slot
         self.reset = int.from_bytes(data[0x1FFE:0x2000], "little")
-        self.entry = 0xE000 + 3 * SLOT
-        self.window = routine_window(data, rom_dir)
+        self.entry = 0xE000 + 3 * slot
+        self.window = routine_window(data, rom_dir, slot)
         self.folder = folder
-        self.probe = Probe(folder)
+        self.probe = probe or Probe(folder)
         self.n = itertools.count(1)
 
     def variant(self, code, patches=()):
@@ -594,11 +645,25 @@ def chunks(items, size=MAX_ENTRIES):
 
 
 def find_unique(data, pattern, window, name):
-    lo, hi = window[0] - 0xE000, window[1] - 0xE000
+    lo, hi = window.file_offset(window[0]), window.file_offset(window[1])
     hits = [i for i in range(lo, hi - len(pattern) + 1) if data[i:i + len(pattern)] == pattern]
     if len(hits) != 1:
         raise ValueError(f"{name}: pattern {pattern.hex()} found {len(hits)} times in the slot $4F body, want 1")
     return hits[0]
+
+
+# Byte patterns of the body instructions mutated below. The caller-operand window is
+# +6 in the bank6 body (docs/research/mb41-4f-mul16-bank6.md), so these follow the
+# linked placement instead of the direct frame: $4F MC_HI $210B->$2111, product top
+# store $2109->$210F, ROR multiplier lo $210A->$2110. Body temporaries (MULCP) stay.
+def _operand_patterns(window):
+    op = 6 if window.bank == 6 else 0
+    # M2/M9 address the multiplier copies: bank6 keeps MULCP_HI=$2103, MULCP_LO=$2104
+    # (the direct body had lo at $2103 and hi at $2104).
+    if op:
+        return (f"BD{0x0B + op:02X}2110", "BD032110", f"9D{0x09 + op:02X}21", "FD0421",
+                f"7E{0x0A + op:02X}21")
+    return ("BD0B2110", "BD042110", "9D0921", "FD0321", "7E0A21")
 
 
 def mutants(data, window, trampoline_addr):
@@ -610,9 +675,10 @@ def mutants(data, window, trampoline_addr):
     reserved $E800-$EFFF probe overlay) and jump to it from the routine body.
     Trace/PC window coverage is extended to include the trampoline range.
     """
+    CORR_MC_HI, CORR_MULCP_HI, PROD_TOP_STORE, CORR_SBC_LO, ROR_MUL_LO = _operand_patterns(window)
     f = lambda pat, name: find_unique(data, bytes.fromhex(pat), window, name)
     nop_block = lambda head, name: (lambda at: [(at + 5, b"\xEA" * data[at + 4])])(f(head, name))  # BPL n -> n NOPs
-    body_end = window[0] - 0xE000 + 3
+    body_end = window.file_offset(window[0]) + 3
 
     def tr(code, required, extra, c):
         return (
@@ -625,16 +691,16 @@ def mutants(data, window, trampoline_addr):
         )
 
     return {
-        "M1_multiplicand_correction_NOP": (nop_block("BD0B2110", "M1"), {"product"}, 0, 0xFF, None),
-        "M2_multiplier_correction_NOP": (nop_block("BD042110", "M2"), {"product"}, 0, 0xFF, None),
-        "M3_product_top_byte_not_stored": ([(f("9D0921", "M3"), b"\xEA\xEA\xEA")], {"product"}, 0, 0xFF, None),
+        "M1_multiplicand_correction_NOP": (nop_block(CORR_MC_HI, "M1"), {"product"}, 0, 0xFF, None),
+        "M2_multiplier_correction_NOP": (nop_block(CORR_MULCP_HI, "M2"), {"product"}, 0, 0xFF, None),
+        "M3_product_top_byte_not_stored": ([(f(PROD_TOP_STORE, "M3"), b"\xEA\xEA\xEA")], {"product"}, 0, 0xFF, None),
         "M4_Y_not_restored": ([(f("7A2860", "M4"), b"\x68")], {"Y"}, 0, 0xFF, None),
         "M5_stack_restore_broken": ([(f("6868686 87A".replace(" ", ""), "M5"), b"\xEA")], {"halt", "S"}, 0, 0xFF, None),
         "M6_PLP_as_PLA": ([(f("2860", "M6"), b"\x68")], {"P"}, 0, 0xFF, None),
-        "M7_PHP_as_PHA": ([(window[0] - 0xE000, b"\x48")], {"P"}, 0, 0xFF, None),
-        "M8_CLD_as_NOP": ([(window[0] - 0xE000 + 1, b"\xEA")], {"product"}, 0, 0xFF, None),
-        "M9_correction_SBC_as_ADC": ([(f("FD0321", "M9"), b"\x7D")], {"product"}, 0, 0xFF, None),
-        "M10_ROR_as_ROL": ([(f("7E0A21", "M10"), b"\x3E")], {"product"}, 0, 0xFF, None),
+        "M7_PHP_as_PHA": ([(window.file_offset(window[0]), b"\x48")], {"P"}, 0, 0xFF, None),
+        "M8_CLD_as_NOP": ([(window.file_offset(window[0]) + 1, b"\xEA")], {"product"}, 0, 0xFF, None),
+        "M9_correction_SBC_as_ADC": ([(f(CORR_SBC_LO, "M9"), b"\x7D")], {"product"}, 0, 0xFF, None),
+        "M10_ROR_as_ROL": ([(f(ROR_MUL_LO, "M10"), b"\x3E")], {"product"}, 0, 0xFF, None),
         # Value-neutral side effects the final RAM diff cannot see: the product, Y, P (PHP/PLP around the probe) and S stay correct.
         "T1_same_value_zero_page_write": tr(TRAMPOLINE_PAYLOADS[0], {"trace"}, 0x100, 0x40),
         "T2_write_and_restore_bss": tr(TRAMPOLINE_PAYLOADS[1], {"trace"}, 0x100, 0x40),
@@ -696,7 +762,7 @@ def main():
         def do(job):
             label, entries, c = job
             run, halt = rig.run_table(entries, c)
-            return job, run, check(label, run, entries, c, halt)
+            return job, run, check(label, run, entries, c, halt, frame_low=rig.window.frame_low)
 
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             for (label, entries, c), run, errs in pool.map(do, jobs):
@@ -710,18 +776,38 @@ def main():
         evidence["calls"] = calls
         print(f"PASS {calls} calls in {len(jobs)} runs (caller SP {', '.join(f'${c:02X}' for c in CALLER_SPS)}), "
               f"write/read trace clean, {time.time() - started:.0f}s", flush=True)
+        # Slot $41 (MA_MUL16U, unsigned) shares the dispatcher and the probe. Its body has no
+        # sign-correction copy, so the same normal-path contract is checked with the unsigned
+        # product; caller SP $10 is the bank6 floor (body entry $04, X = $00 after 4 pushes).
+        rig41 = Rig(data, args.rom.parent, Path(tmp), slot=0x41, probe=rig.probe)
+        pairs41 = [(0, 0), (0, 0xFFFF), (0xFFFF, 0), (1, 1), (0xFFFF, 0xFFFF), (0x8000, 0x8000),
+                   (0x8000, 2), (2, 0x8000), (0x0100, 0x0100), (0x00FF, 0x0101), (0xAAAA, 0x5555),
+                   (0x1234, 0x5678)]
+        for c in (0x10, 0xFF):
+            entries = table_entries(pairs41)
+            run, halt = rig41.run_table(entries, c)
+            errs = check(f"slot41-sp{c:02x}", run, entries, c, halt, frame_low=rig41.window.frame_low,
+                         expected=lambda a, b: (a * b) & 0xFFFFFFFF)
+            if errs:
+                raise ValueError(f"slot $41 sp ${c:02X}: FAIL {sorted(errs)}: {next(iter(errs.values()))[0]}")
+            evidence["runs"].append({"label": f"slot41-sp{c:02x}", "calls": len(entries),
+                                     "steps": run["summary"]["steps"],
+                                     "routine_steps": run["summary"]["routine_steps"],
+                                     "violations": run["summary"]["violations"],
+                                     "mpr_changes": run["summary"]["mpr_changes"]})
+        print(f"PASS slot $41 unsigned normal path at caller SP $10/$FF ({2 * len(pairs41)} calls)", flush=True)
         # Mutants: reduced table (boundaries + part of EDGES + part of the flag matrix), one patched ROM each.
         tables = build_default_tables()
         reduced = table_entries(tables["boundary"] + tables["edges"][:100], 0) + flag_matrix()[:128]
         control, control_halt = rig.run_table(reduced, 0x40)
-        if check("control", control, reduced, 0x40, control_halt):
+        if check("control", control, reduced, 0x40, control_halt, frame_low=rig.window.frame_low):
             raise ValueError("unmutated control run failed")
         plan = mutants(data, rig.window, trampoline_addr)
 
         def do_mutant(item):
             name, (patches, required, extra, c, trampoline_range) = item
             run, halt = rig.run_table(reduced, c, patches=patches, extra_window=extra, trampoline_range=trampoline_range)
-            return name, required, run, check(name, run, reduced, c, halt)
+            return name, required, run, check(name, run, reduced, c, halt, frame_low=rig.window.frame_low)
 
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             for name, required, run, errs in pool.map(do_mutant, plan.items()):
@@ -746,7 +832,7 @@ def main():
                 fixed, role, c = item
                 run, halt = rig.run_sweep(fixed, role, c, trace=True)
                 rows = [(pair[0], pair[1], y, p) for pair, y, p in sweep_entries(fixed, role)]
-                return item, run, check(f"sweep-{role}-{fixed:04x}-sp{c:02x}", run, rows, c, halt)
+                return item, run, check(f"sweep-{role}-{fixed:04x}-sp{c:02x}", run, rows, c, halt, frame_low=rig.window.frame_low)
 
             with ThreadPoolExecutor(max_workers=args.jobs) as pool:
                 for (fixed, role, c), run, errs in pool.map(do_sweep, [(f, r, c) for c in (0xFF, 0x0E)

@@ -116,3 +116,69 @@ class MapTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# Boundary table in the documented convention: caller SP AFTER the four operand pushes and
+# BEFORE the public JSR. The probe convention (guest TXS before the pushes) is +4, because
+# the JSR and the four pushes are the difference. Floor: $41 caller $0C, $4F caller $10.
+BOUNDARY = {
+    0x41: {"old": 0x0A, "below": (0x0B,), "floor": 0x0C, "safe": (0x0C, 0xFF)},
+    0x4F: {"old": (0x08, 0x0A), "below": (0x0F,), "measured": 0x0E, "floor": 0x10, "safe": (0x10, 0xFF)},
+}
+DISPATCHER_PUSH_BYTES = 4  # php, pha, phx, pha (plus the JSR return)
+BODY_PUSH_BYTES = {0x41: 4, 0x4F: 6}
+
+
+class BoundaryTableTests(unittest.TestCase):
+    """The caller-SP boundary table, and the guard status that decides whether reject cases can run.
+
+    No runtime SP guard is installed in this change (Owner rulings 3.A/4.A): the reject-path
+    real-core cases are therefore SKIPPED, never reported as PASS. When Lane C adds the guard
+    (FAR_SP_GUARD in far_call.inc / the dispatchers), guard_present() turns true and the same
+    table becomes the reject-case input.
+    """
+
+    def guard_present(self):
+        paths = [ROOT / "src" / "trampoline" / "far_call.inc",
+                 ROOT / "src" / "trampoline" / "multibank_dispatcher_41.s",
+                 ROOT / "src" / "trampoline" / "multibank_dispatcher_4F.s"]
+        text = "\n".join(p.read_text(encoding="utf-8") for p in paths if p.is_file())
+        return "FAR_SP_GUARD" in text
+
+    def test_table_matches_the_documented_floors(self):
+        for slot, row in BOUNDARY.items():
+            self.assertLess(row["floor"], 0x100)
+            self.assertEqual(row["floor"], row["safe"][0])
+            self.assertEqual(0xFF, row["safe"][1])
+            for value in row["below"]:
+                self.assertLess(value, row["floor"], (slot, value))
+            olds = row["old"] if isinstance(row["old"], tuple) else (row["old"],)
+            for value in olds:
+                self.assertLess(value, row["floor"], (slot, value))
+        self.assertLess(BOUNDARY[0x4F]["measured"], BOUNDARY[0x4F]["floor"])
+        self.assertEqual(0x0E, BOUNDARY[0x4F]["measured"])
+
+    def test_floor_is_the_body_entry_plus_the_two_push_chains(self):
+        # caller(after pushes) - 2 (caller JSR) - 4 (dispatcher pushes) - 2 (dispatcher JSR)
+        # - body pushes = X >= 0.
+        for slot, row in BOUNDARY.items():
+            body_entry = row["floor"] - 2 - DISPATCHER_PUSH_BYTES - 2
+            x = body_entry - BODY_PUSH_BYTES[slot]
+            self.assertGreaterEqual(x, 0, slot)
+            if slot == 0x41:
+                self.assertEqual(0, x)  # $41 floor reaches S = $00 exactly
+        # $4F measured floor is X = 0; the conservative contract floor leaves two bytes.
+        measured_entry = BOUNDARY[0x4F]["measured"] - 2 - DISPATCHER_PUSH_BYTES - 2
+        self.assertEqual(0, measured_entry - BODY_PUSH_BYTES[0x4F])
+        contract_entry = BOUNDARY[0x4F]["floor"] - 2 - DISPATCHER_PUSH_BYTES - 2
+        self.assertEqual(2, contract_entry - BODY_PUSH_BYTES[0x4F])
+
+    def test_reject_path_runs_only_with_a_guard(self):
+        if not self.guard_present():
+            self.skipTest("SP guard not implemented yet (Lane C): below-floor calls are OUT OF CONTRACT, "
+                          "so a real-core reject run is SKIPPED, not PASS")
+        # Guard present: every below-floor entry must be rejected. The exact return contract
+        # (P/A/X/Y preservation, error indication) is defined by the guard implementation.
+        for slot, row in BOUNDARY.items():
+            self.assertIn(slot, (0x41, 0x4F))
+            self.assertTrue(row["below"])
