@@ -60,9 +60,12 @@ Direct single-bank wiring reclaims only the 2 B table-entry saving (5 B stub ->
 Old-main vs new-main capacity numbers: the original "80 B headroom" predates the
 merged `$30`/`$31` overrides and other work; the measured value at `fbc089d7` is
 8 B. After #1215, experimental frees 203 B (bank0 1847/8192) while normal DEV
-remains 8 B. Neither low-region figure changes the placement chosen here:
-OVERRIDES_HI holds the 69 B body directly in both profiles (4081 B free) without
-any dispatcher or caller-SP-contract change.
+was 8 B in that historical measurement. Those low-region figures are historical
+and do not choose a placement. At origin/main `ce7cb341`, `OVERRIDES_HI` is the
+fixed `$FF7A`-`$FFF5` window (124 B total): `$33` (41 B) + `$47` (62 B) = 103 B
+used, **21 B free**, and the lower `OVERRIDES` region has **10 B free**. The
+4081 B (`$F005`-`$FFF5`) figure is the historical pre-#1217 measurement only.
+`$50` is still unlinked and no placement is chosen.
 
 ## Promotion attempt and revert (Refs #90, #1020)
 
@@ -106,7 +109,7 @@ compatibility claim.
 203 B of bank0 headroom there. Normal DEV still keeps `$42` in bank0, so its
 low-region budget is unchanged.
 
-| Profile | bank0 used/free | headroom to `$E800` | OVERRIDES_HI tail (start/end, remaining) |
+| Profile | bank0 used/free | headroom to `$E800` | OVERRIDES_HI tail at that time (pre-#1217; start/end, remaining) |
 | --- | --- | --- | --- |
 | Normal DEV (`dev-multibank`) | 2042 / 6150 | 8 B | `$F005`-`$FFF5`, 4081 B free |
 | Multibank-experimental | 1847 / 6345 | 203 B | `$F005`-`$FFF5`, 4081 B free |
@@ -117,31 +120,35 @@ low-region budget is unchanged.
 so there is no bank4 conflict.
 
 Outcome:
-- Normal DEV low region (`OVERRIDES` below `$E800`): still BLOCKED (8 B < 69 B).
+- Normal DEV low region (`OVERRIDES` below `$E800`): BLOCKED at that measurement (8 B < 69 B); at origin/main `ce7cb341` it is 10 B free, still < 69 B.
 - Multibank-experimental low region: fits the dispatcher (80 B net <= 203 B),
   but this changes the caller SP contract (dispatcher entry bound), which is
   not approved here.
-- `OVERRIDES_HI` tail: a FUTURE OPTION only. It fits the 69 B body directly in
-  both profiles with no low-region or SP-contract change, because slot `$50` is
-  a genuinely new API slot and may use `OVERRIDES_HI` (Owner ruling 1.A). This
-  is a placement decision needing explicit Owner approval before implementation;
-  it is NOT an approved or implemented placement today.
+- `OVERRIDES_HI` tail: a FUTURE OPTION only, and not currently feasible. When
+  the tail was 4081 B it could have held the 69 B body directly in both profiles
+  with no low-region or SP-contract change, because slot `$50` is a genuinely new
+  API slot and may use `OVERRIDES_HI` (Owner ruling 1.A). At origin/main
+  `ce7cb341` the fixed window has only 21 B free, so the 69 B body does not fit.
+  No placement is chosen; any placement needs explicit Owner approval before
+  implementation and is NOT an approved or implemented placement today.
 
 Measured requirements for the future `OVERRIDES_HI` option (do not add them to
 the low region and do not merge the two budgets):
 - prepared body size: 69 B (`$45`), assembled from `tests/fixtures/div8u/slot_50.s`;
-- `OVERRIDES_HI` tail window: `$F005`-`$FFF5`, 4081 B free in both profiles;
+- `OVERRIDES_HI` fixed window: `$FF7A`-`$FFF5`, 124 B total, 21 B free after `$33` (41 B) + `$47` (62 B);
 - normal DEV bank0 headroom below `$E800`: 8 B (must remain untouched);
 - multibank-experimental bank0 headroom below `$E800`: 203 B (must remain untouched).
 - Ledger stays `NOT_READY` / `UNKNOWN` / `implementation: null`; no source,
   map, or caller-SP change was made.
 
-## Re-evaluation after #1217 (OVERRIDES_HI fixed absolute start, origin/main a9965ce2)
+## Current capacity after #1217 (OVERRIDES_HI fixed absolute start; origin/main `ce7cb341`)
 
 `#1217` fixed `OVERRIDES_HI` to a fixed absolute start `$FF7A` (see
-`src/bank0.cfg`, `tools/build_rom.py` `OVERRIDES_HI_START = 0xFF7A`). The
-tail is no longer the 4081 B `$F005`-`$FFF5` free region; it is now a
-fixed 124 B window.
+`src/bank0.cfg`, `tools/build_rom.py` `OVERRIDES_HI_START = 0xFF7A`). At
+origin/main `ce7cb341` the tail is no longer the 4081 B `$F005`-`$FFF5` free
+region; it is a fixed `$FF7A`-`$FFF5` window of 124 B, with `$33` (41 B) +
+`$47` (62 B) = 103 B used and **21 B free**. The lower `OVERRIDES` region has
+**10 B free**.
 
 | Item | Value |
 | --- | --- |
@@ -150,6 +157,8 @@ fixed 124 B window.
 | $50 MA_DIV8U body | **69 B** |
 | $47 + $50 combined | **131 B** = **7 B over** the 124 B region (BLOCKED_CAPACITY) |
 | $33 EX_DSPOFF body (separate, measured) | **~41 B** |
+| $33 + $47 currently linked | **103 B** used, **21 B free** of 124 B |
+| $50 alone vs current free | **69 B** > **21 B** -> does not fit |
 | $47 + $50 + $33 combined | **172 B** = **48 B over** the 124 B region |
 
 The old 4081 B figure (`$F005`-`$FFF5`) is a **historical measurement

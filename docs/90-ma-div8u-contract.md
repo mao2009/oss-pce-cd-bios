@@ -23,6 +23,26 @@ division (8 iterations), unsigned. Capacity measurements and the unblock conditi
 - Genuine ABI (register placement, flag returns, MPR/stack expectations of the reference BIOS)
   remains UNVERIFIED. The table below is the project's own DEV definition.
 
+## WRAM preferred candidate (UNVERIFIED)
+
+Zeograd's System Card 3.0 notes document a WRAM-call shape for the
+undocumented method at candidate entry `$E0F0` (HYPOTHESIS): input `AL` =
+value, `BL` = base; output `CL` = high digit, `DL` = low digit, with the
+invariant `AL = DL + CL*BL`. Arithmetically that is `CL, DL = divmod(AL, BL)`.
+
+This is the preferred candidate description, not a verified ABI:
+
+- `MA_CBASIS` and `MA_DIV8U` are both **UNOFFICIAL labels** for the same
+  undocumented System Card 2.0+ method at `$E0F0`; neither is an
+  authoritative reference name.
+- The CPU `A`/`X` fixture contract in this document (and
+  `tests/fixtures/div8u/slot_50.s`) is a **project-own DEV contract**. It is
+  **not** proof of the WRAM contract or of the genuine ABI.
+- `BL = 0` (base zero) and quotient >= base are **UNDEFINED / UNKNOWN**; this
+  project does not invent their behaviour.
+
+The genuine ABI therefore remains **UNKNOWN**.
+
 ## Inputs / outputs (register passing, mirrors `MA_MUL8U` slot `$3F` style)
 
 | Item | Definition (project-own, DEV only) |
