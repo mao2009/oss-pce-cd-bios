@@ -21,8 +21,9 @@ dispatcher's fixed net cost of 6 bytes.
 
 Suites:
   default  boundary/edge/random/flag tables at caller SP $14 (the bank6 contract floor), $40 and $FF, the write
-           and read traces on those runs, the final work-RAM diff, the slot $41 unsigned normal path, and the
-           mutants (each must be rejected).
+           and read traces on those runs, the final work-RAM diff, the slot $41 unsigned normal path, the
+           caller-SP guard boundaries of $41/$4F (there caller SP is the pre-JSR S, after the four pushes;
+           the maximum non-wrap value is $FB), and the mutants (each must be rejected).
   --full   additionally the large sweeps: every 65,536 multiplier x 6 multiplicands and every 65,536 multiplicand x
            6 multipliers (786,432 calls) at caller SP $FF and again at $0E (1,572,864 calls), with the trace.
            Manual (`make dev-mul16s-sweep`), not part of CI.
@@ -628,13 +629,33 @@ class Rig:
 
 
 GUARD_BOUNDARY = {
-    0x41: {"reject": (0x06, 0x0B), "accept": (0x0C, 0x10, 0x40, 0xFF)},
-    0x4F: {"reject": (0x08, 0x0A, 0x0E, 0x0F), "accept": (0x10, 0x14, 0x40, 0xFF)},
+    # Caller SP = S immediately before the public JSR (after the four operand pushes),
+    # the same basis as a dispatcher's FAR_SP_MIN. The four pushes start at caller SP + 4,
+    # so the maximum non-wrap value is $FB (pre-push S = $FF); $FF would wrap during the
+    # pushes and is not forced. This is the guard's basis only: CALLER_SPS above is the
+    # arithmetic guest's pre-push S, where $FF is legitimate.
+    0x41: {"reject": (0x06, 0x0B), "accept": (0x0C, 0x10, 0x40, 0xFB)},
+    0x4F: {"reject": (0x08, 0x0A, 0x0E, 0x0F), "accept": (0x10, 0x14, 0x40, 0xFB)},
 }
 GUARD_OPERANDS = (0x00, 0x80, 0x01, 0x00)  # a=$8000, b=$0001 in push order (a lo, a hi, b lo, b hi)
 GUARD_A, GUARD_X, GUARD_Y, GUARD_P = 0xA5, 0x3C, 0x5A, 0x04
-GUARD_P_BEFORE = 0x84  # GUARD_P with I=1, then LDA #$A5 sets N
+GUARD_P_BEFORE = 0x84  # caller P at the JSR: I=1 (sei), N=1 (LDA #$A5), Z=0, C=0 (CLC); only I/T are asserted
 GUARD_DIAG = 0x2210
+
+
+def guard_layout(pre_jsr_sp):
+    """Stack layout of a guarded call at caller SP `pre_jsr_sp`.
+
+    `pre_jsr_sp` is S immediately before the public JSR, i.e. after the guest pushed the
+    four operand bytes (the dispatcher FAR_SP_MIN basis). Returns (pre_push_sp,
+    operand_addrs): the four pushes start at `pre_push_sp` and the operands occupy
+    pre_jsr_sp+1..pre_jsr_sp+4, which is also the pop order v3..v0. Only the non-wrap
+    layout is valid (pre_push_sp <= $FF, so pre_jsr_sp <= $FB).
+    """
+    if not 0 <= pre_jsr_sp <= 0xFB:
+        raise ValueError(f"caller SP ${pre_jsr_sp:02X} is not a non-wrap guard layout (max $FB)")
+    pre_push_sp = pre_jsr_sp + 4
+    return pre_push_sp, [(pre_jsr_sp + 1 + k) & 0xFF for k in range(4)]
 
 
 def dispatcher_window(data, entry):
@@ -661,18 +682,21 @@ def dispatcher_plp_offset(data, entry):
     return at + 1
 
 
-def guard_guest_source(sp, entry):
-    """One guarded call at caller SP `sp` (S after the four pushes, before the JSR).
+def guard_guest_source(pre_jsr_sp, entry):
+    """One guarded call at caller SP `pre_jsr_sp` (S after the four pushes, before the JSR).
 
-    The guest records A/X/Y/P/S after the call and the four bytes popped after it, then
-    parks. Final work RAM carries the operand slots and the sentinel above the stack, so
-    the probe's final dump proves whether the callee consumed or overwrote them.
+    The guest records the actual pre-JSR S, A/X/Y/P/S after the call and the four bytes
+    popped after it, then parks. Final work RAM carries the operand slots and the
+    sentinel above the stack, so the probe's final dump proves whether the callee
+    consumed or overwrote them. P is captured immediately after the call, before TSX
+    (which changes N/Z); the pre-JSR S measurement is followed by a reload of X and A so
+    the caller register and flag state at the JSR is unchanged.
     """
-    txs = 0xFF if sp == 0xFF else sp + 4  # $FF is the top-of-stack case: S = $FF before the pushes
+    pre_push_sp, _ = guard_layout(pre_jsr_sp)
     sentinel = ""
-    if txs < 0xFF:
+    if pre_push_sp < 0xFF:
         sentinel = f"""\
-    ldx #${txs + 1:02X}
+    ldx #${pre_push_sp + 1:02X}
     beq @nosent
 @sent:
     lda #${SENTINEL:02X}
@@ -693,7 +717,7 @@ start:
     tam #$02                 ; MPR1 = work RAM
     lda #$00
     tam #$40                 ; MPR6 = bank 0: a non-bank6 value the dispatcher must restore
-{sentinel}    ldx #${txs:02X}
+{sentinel}    ldx #${pre_push_sp:02X}
     txs
 {pushes}    ldy #${GUARD_Y:02X}
     ldx #${GUARD_X:02X}
@@ -701,15 +725,20 @@ start:
     pha
     plp
     lda #${GUARD_A:02X}
+    tsx                      ; X = S before the JSR (TSX sets N/Z)
+    stx DIAG+11              ; measured pre-JSR S, independent of the requested value
+    ldx #${GUARD_X:02X}               ; restore X (TSX clobbered it)
+    lda #${GUARD_A:02X}               ; restore A and the caller N/Z for the JSR
+    clc                      ; caller C = 0, so the reject stub's SEC is distinguishable
     jsr ${entry:04X}
     sta DIAG+0               ; A after
     stx DIAG+1               ; X after
     sty DIAG+2               ; Y after
-    tsx
-    stx DIAG+3               ; S after the call
     php
     pla
-    sta DIAG+4               ; P after (B set by PHP)
+    sta DIAG+4               ; P after (B set by PHP), captured before TSX changes N/Z
+    tsx
+    stx DIAG+3               ; S after the call
     pla
     sta DIAG+5               ; popped bytes, top first
     pla
@@ -719,7 +748,7 @@ start:
     pla
     sta DIAG+8
     tsx
-    stx DIAG+9               ; S after the four pops
+    stx DIAG+9               ; S after the four pops (= pre-JSR S)
     lda #$5A
     sta DIAG+10              ; reached-post magic
     cld
@@ -728,32 +757,40 @@ halt:
 """
 
 
-def judge_guard(slot, sp, body_run, disp_run, expected=None):
-    """Contract checks for one guarded call. `expected` is the product on the accept path."""
+def judge_guard(slot, pre_jsr_sp, body_run, disp_run, expected=None):
+    """Contract checks for one guarded call at caller SP `pre_jsr_sp` (pre-JSR S).
+
+    `expected` is the product on the accept path. Only the P bits the run can attribute are
+    asserted: I/T on both paths and C on reject (SEC is the last P write before RTS). The
+    pinned core's PLP is partial, so N/Z/V/D preservation is structural (entry PHP / final
+    PLP pairing in far_call.inc), not asserted from the run.
+    """
     final = bytes.fromhex(body_run["obs"]["final"]["work_ram_hex"])
     loaded = body_run["obs"]["loaded"]["mpr"]
     mpr = body_run["obs"]["final"]["mpr"]
-    diag = final[GUARD_DIAG - 0x2000:GUARD_DIAG - 0x2000 + 11]
-    txs = 0xFF if sp == 0xFF else sp + 4
-    guard_sp = (txs - 4) & 0xFF
-    accept = guard_sp >= (0x0C if slot == 0x41 else 0x10)
-    operands = [(txs - 3 + k) & 0xFF for k in range(4)]  # v3..v0, the order popped
+    diag = final[GUARD_DIAG - 0x2000:GUARD_DIAG - 0x2000 + 12]
+    pre_push_sp, operands = guard_layout(pre_jsr_sp)
+    accept = pre_jsr_sp >= (0x0C if slot == 0x41 else 0x10)
     problems = []
     if diag[10] != 0x5A:
         problems.append("return PC: post-call magic not recorded")
-    if diag[3] != ((txs - 4) & 0xFF):
-        problems.append(f"S after call {diag[3]:02X} != caller SP after pushes {((txs - 4) & 0xFF):02X}")
-    if diag[9] != txs:
-        problems.append(f"S after pops {diag[9]:02X} != {txs:02X}")
-    # The pinned core's PLP is partial, so only the I and T bits are asserted; C is the
-    # guard's auxiliary signal and N/Z come from the last instruction, not from PLP.
+    # Check the pre-JSR SP from what the guest measured, not from the requested value:
+    # DIAG+11 is S just before the JSR and DIAG+3 is S just after the RTS returned.
+    if diag[11] != pre_jsr_sp:
+        problems.append(f"measured pre-JSR S {diag[11]:02X} != requested caller SP {pre_jsr_sp:02X}")
+    if diag[3] != diag[11]:
+        problems.append(f"S after call {diag[3]:02X} != measured pre-JSR S {diag[11]:02X}")
+    if diag[9] != pre_push_sp:
+        problems.append(f"S after pops {diag[9]:02X} != pre-push S {pre_push_sp:02X}")
+    if diag[9] != (diag[11] + 4) & 0xFF:
+        problems.append(f"S after pops {diag[9]:02X} != measured pre-JSR S + 4 ({(diag[11] + 4) & 0xFF:02X})")
     if (diag[4] & 0x24) != (GUARD_P_BEFORE & 0x24):
         problems.append(f"P after {diag[4]:02X}: I/T {diag[4] & 0x24:02X} != caller {GUARD_P_BEFORE & 0x24:02X}")
     if mpr[6] != 0:
         problems.append(f"MPR6 not restored to the initial non-bank6 0: {mpr[6]}")
     if mpr[7] != loaded[7]:
         problems.append(f"MPR7 changed {loaded[7]} -> {mpr[7]}")
-    sentinels = [a for a in range(txs + 1, 0x100)]
+    sentinels = [a for a in range(pre_push_sp + 1, 0x100)]
     bad_sent = [a for a in sentinels if final[0x100 + a] != SENTINEL]
     if bad_sent:
         problems.append(f"live-stack sentinel overwritten at {[hex(a) for a in bad_sent[:4]]}")
@@ -768,8 +805,7 @@ def judge_guard(slot, sp, body_run, disp_run, expected=None):
             product = (diag[5] << 24) | (diag[6] << 16) | (diag[7] << 8) | diag[8]
             if product != expected:
                 problems.append(f"product {product:08X} != {expected:08X}")
-        if (diag[0], diag[1], diag[2]) != (GUARD_A, GUARD_X, GUARD_Y):
-            pass  # A/X are declared clobbered on the normal path; Y is checked below
+        # A/X are declared clobbered on the normal path; Y is contract-preserved.
         if diag[2] != GUARD_Y:
             problems.append(f"Y after {diag[2]:02X} != {GUARD_Y:02X}")
     else:
@@ -782,6 +818,11 @@ def judge_guard(slot, sp, body_run, disp_run, expected=None):
         for addr, want in zip(operands, reversed(GUARD_OPERANDS)):
             if final[0x100 + addr] != want:
                 problems.append(f"operand byte ${addr:02X} {final[0x100 + addr]:02X} != {want:02X}")
+        # The caller enters with C=0, so the reject stub's SEC is observable. C=1 is
+        # auxiliary, not a unique reject code: the normal path restores caller C too.
+        if diag[4] & 0x01 != 0x01:
+            problems.append(f"reject C=1 signal missing (P after {diag[4]:02X}, caller C=0); "
+                            "C=1 is auxiliary, not a unique reject code")
     return problems
 
 
@@ -981,9 +1022,9 @@ def main():
             body_win = (slot_rig.window[0], slot_rig.window[1])
             disp_win = dispatcher_window(data, slot_rig.entry)
             for kind, sps in GUARD_BOUNDARY[slot].items():
-                for sp in sps:
-                    code, labels = assemble_guest(guard_guest_source(sp, slot_rig.entry), slot_rig.reset,
-                                                  Path(tmp), f"guard-{slot:02x}-{sp:02x}")
+                for pre_jsr_sp in sps:
+                    code, labels = assemble_guest(guard_guest_source(pre_jsr_sp, slot_rig.entry), slot_rig.reset,
+                                                  Path(tmp), f"guard-{slot:02x}-{pre_jsr_sp:02x}")
                     cfg = [f"halt 0x{labels['halt']:04X}", "max 5000"]
                     body_run = slot_rig.probe.run(slot_rig.variant(code),
                                                   cfg + [f"window 0x{body_win[0]:04X} 0x{body_win[1]:04X}"])
@@ -992,13 +1033,15 @@ def main():
                     expected = None
                     if kind == "accept":
                         expected = model.expected(0x8000, 0x0001) if slot == 0x4F else 0x8000 * 0x0001
-                    problems = judge_guard(slot, sp, body_run, disp_run, expected)
+                    problems = judge_guard(slot, pre_jsr_sp, body_run, disp_run, expected)
                     if problems:
-                        raise ValueError(f"guarded call ${slot:02X} caller SP ${sp:02X}: " + "; ".join(problems))
-                    evidence["runs"].append({"label": f"guard-{slot:02x}-sp{sp:02x}", "kind": kind,
+                        raise ValueError(f"guarded call ${slot:02X} caller SP (pre-JSR) ${pre_jsr_sp:02X}: "
+                                         + "; ".join(problems))
+                    evidence["runs"].append({"label": f"guard-{slot:02x}-prejsr{pre_jsr_sp:02x}", "kind": kind,
+                                             "caller_sp_basis": "pre-JSR (after the four pushes)",
                                              "body_steps": body_run["summary"]["routine_steps"],
                                              "mpr_changes": disp_run["summary"]["mpr_changes"]})
-        print("PASS guard normal/reject boundaries ($41/$4F): "
+        print("PASS guard normal/reject boundaries (caller SP = pre-JSR S, $41/$4F): "
               + ", ".join(f"${slot:02X} " + "/".join(f"${sp:02X}" for sp in GUARD_BOUNDARY[slot][k])
                           for slot in GUARD_BOUNDARY for k in ("reject", "accept")), flush=True)
         # Mutants: reduced table (boundaries + part of EDGES + part of the flag matrix), one patched ROM each.
