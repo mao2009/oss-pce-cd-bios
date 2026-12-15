@@ -78,7 +78,7 @@
 複数管理者向けのラベル経路とは別に、Ownerが管理するオリジナル資産について、個人開発の実態に合った承認経路を設ける。これは二者承認の代替であり、既存の複数管理者経路を置き換えない。
 
 - **信頼起点:** GitHub API が返すリポジトリ所有者のログインと、GitHub が承認コメントに付す `OWNER` 関連付け。PR内のファイルやラベルは信頼起点にしない。Organization所有のリポジトリでは所有者がorganizationログインになりコメント作成者と一致しないため、本経路は適用されない（fail closed）。
-- **承認操作:** Owner本人による、編集されていないPRコメント。マーカー `/provenance-owner-approve` の後に fenced JSON を置く。
+- **承認操作:** Owner本人による、編集されていないPRコメント。マーカー `/provenance-owner-approve` の後に fenced JSON を置く。コメント全体が単一のマーカーと単一のJSONブロックでなければならず（前後の空白のみ許可）、説明・否定・引用・マーカーの接尾辞・複数マーカー・追加JSONブロックは承認とみなさない。
 - **記録:** `pr`（PR番号）、`head_sha`（完全HEAD）、`assets`（`path` と `sha256` の配列）、`review`（`head_sha`、`independent: true`、`evidence` のGitHub URL）。
 - **検証:** PR番号とHEADの完全一致、各資産の実SHA256一致（シンボリックリンクは拒否）、allowlistの差分が承認された資産のピンと正確に一致、denylist該当なし、保護対象（ガード、その試験、CIワークフロー、approvers、denylist、本方針文書）の変更なし（削除・改名を含む）、資産は `assets/branding/` 配下のみ（パス正規化済み）。承認記録が固定するのは allowlist に載る資産である。同じprefix配下の非allowlistファイルは既存の内容検査（署名、禁止拡張子、ライセンス表記）の対象であり、承認記録の対象外である。
 - **無効化:** HEADまたは資産が変わると旧承認は一致しない。編集されたコメントは無視する（削除して再投稿できる）。

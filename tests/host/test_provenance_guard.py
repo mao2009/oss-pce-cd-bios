@@ -627,6 +627,40 @@ class OwnerApprovalTests(unittest.TestCase):
         self.assertTrue(self.approved(comments=[self.comment(self.body(review=review))]))
 
 
+    def test_surrounding_whitespace_is_allowed(self):
+        self.owner_setup()
+        self.assertTrue(self.approved(comments=[self.comment('\n  ' + self.body() + '\n ')]))
+
+    def test_explanation_before_approval_block_denies(self):
+        self.owner_setup()
+        body = 'I do not approve this. Example only:\n' + self.body()
+        self.assertFalse(self.approved(comments=[self.comment(body)]))
+
+    def test_text_after_approval_block_denies(self):
+        self.owner_setup()
+        self.assertFalse(self.approved(comments=[self.comment(self.body() + 'Thanks!\n')]))
+
+    def test_quoted_approval_command_denies(self):
+        self.owner_setup()
+        quoted = '\n'.join('> ' + line for line in self.body().splitlines())
+        self.assertFalse(self.approved(comments=[self.comment(quoted)]))
+
+    def test_marker_suffix_denies(self):
+        self.owner_setup()
+        body = self.body().replace(guard.OWNER_APPROVAL_MARKER,
+                                   guard.OWNER_APPROVAL_MARKER + '-example', 1)
+        self.assertFalse(self.approved(comments=[self.comment(body)]))
+
+    def test_multiple_markers_deny(self):
+        self.owner_setup()
+        body = guard.OWNER_APPROVAL_MARKER + '\n' + self.body()
+        self.assertFalse(self.approved(comments=[self.comment(body)]))
+
+    def test_multiple_json_blocks_deny(self):
+        self.owner_setup()
+        body = self.body() + '\n```json\n' + json.dumps(self.record()) + '\n```\n'
+        self.assertFalse(self.approved(comments=[self.comment(body)]))
+
 class PushApprovalTests(unittest.TestCase):
     """Main-push approval must reconstruct one merged PR and its exact prior approval."""
 
@@ -869,6 +903,8 @@ class PushApprovalTests(unittest.TestCase):
                   label_event('labeled', 'admin1', at='2026-01-01T02:00:00Z')]
         self.assertTrue(self.approved(prs=[self.pr()], comments=[], events=events,
                                       roles={'admin1': 'admin'}))
+
+
 
 
 if __name__ == '__main__':

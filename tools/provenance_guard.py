@@ -254,12 +254,20 @@ def repository_owner(slug):
     return github_api(f"repos/{slug}", "--jq", ".owner.login").strip()
 
 
+OWNER_APPROVAL_PATTERN = re.compile(
+    r"\A\s*" + re.escape(OWNER_APPROVAL_MARKER) + r"\s*```json\s*(\{.*?\})\s*```\s*\Z", re.S)
+
+
 def parse_owner_approval(body):
-    """Return the fenced JSON record after OWNER_APPROVAL_MARKER, or None."""
-    if OWNER_APPROVAL_MARKER not in body:
+    """Return the JSON record only for one whole-comment approval command, or None.
+
+    The comment must be exactly the marker followed by one fenced JSON object,
+    apart from surrounding whitespace. Explanations, quotes, negation, marker
+    suffixes, multiple markers or extra blocks are not approvals.
+    """
+    if not isinstance(body, str):
         return None
-    after = body.split(OWNER_APPROVAL_MARKER, 1)[1]
-    match = re.search(r"```json\s*(\{.*?\})\s*```", after, re.S)
+    match = OWNER_APPROVAL_PATTERN.fullmatch(body)
     if not match:
         return None
     try:
