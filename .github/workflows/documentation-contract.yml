@@ -1,0 +1,104 @@
+name: Documentation contract (non-required)
+
+# Issue #1239: informational documentation-contract analysis.
+#
+# This workflow is deliberately NON-REQUIRED: it is not a required status
+# check and must never gate a merge. Promotion to Required CI needs Owner
+# approval. It runs `documentation-analyzer` from a pinned upstream commit
+# against `documentation.contract.json`, and reports contract violations
+# separately from analyzer execution errors (an execution error is a failed
+# job, never a silent success).
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  documentation-contract:
+    # Non-required (not a protected branch status check), not non-failing:
+    # diagnostics (exit 1 with a diagnostics JSON array) are reported without
+    # failing the step, while execution errors (exit 2 or any other code, and
+    # exit 1 without an array) fail the job so they can never be mistaken for a
+    # clean run. A red non-required job does not block a merge.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve diff base
+        id: base
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --no-tags --quiet origin "${{ github.base_ref }}"
+            base="$(git merge-base FETCH_HEAD HEAD)"
+          else
+            base="$(git rev-parse HEAD)"
+          fi
+          echo "sha=$base" >> "$GITHUB_OUTPUT"
+          echo "diff base: $base"
+
+      - name: Build pinned analyzer
+        run: |
+          set -euo pipefail
+          # Full 40-hex commit SHA (never a tag or branch). Changing this pin
+          # requires re-validating documentation.contract.json.
+          analyzer_repository=https://github.com/mao2009/documentation-analyzer-rs
+          analyzer_sha=05576acb7798c5bb6615ec6aeeb4db8ff6013e72
+          git init --quiet analyzer-src
+          git -C analyzer-src remote add origin "$analyzer_repository"
+          git -C analyzer-src fetch --no-tags --quiet origin
+          git -C analyzer-src checkout --quiet "$analyzer_sha"
+          test "$(git -C analyzer-src rev-parse HEAD)" = "$analyzer_sha"
+          cargo build --locked --release --manifest-path analyzer-src/Cargo.toml
+
+      - name: Validate contract
+        run: |
+          set -euo pipefail
+          ./analyzer-src/target/release/documentation-analyzer \
+            validate-contract --root . --contract documentation.contract.json
+
+      - name: Analyze documentation
+        run: |
+          set -euo pipefail
+          base="${{ steps.base.outputs.sha }}"
+          analyzer=./analyzer-src/target/release/documentation-analyzer
+          # tools/doc_contract_ci.py owns the exit-code semantics: 0 = clean,
+          # 1 = diagnostics only when stdout is a JSON array (informational),
+          # 2 or any other code = job failure. The shell cannot read the
+          # analyzer status directly without tripping the artifact guard, so the
+          # reviewed helper does it and also appends the step summary.
+          # Trusted-contract comparison: the merge-base contract is the only
+          # trusted copy. On the first PR that adds documentation.contract.json
+          # there is no base copy, so the bootstrap run is explicitly announced
+          # instead of silently skipping the relaxation checks.
+          if git cat-file -e "$base:documentation.contract.json" 2>/dev/null; then
+            git show "$base:documentation.contract.json" > "$RUNNER_TEMP/trusted-contract.json"
+            echo "trusted contract: $base:documentation.contract.json"
+            python3 tools/doc_contract_ci.py \
+              --analyzer "$analyzer" \
+              --root . \
+              --contract documentation.contract.json \
+              --base "$base" \
+              --trusted-contract "$RUNNER_TEMP/trusted-contract.json" \
+              --diagnostics-out "$RUNNER_TEMP/diagnostics.json"
+          else
+            echo "::warning::documentation.contract.json is absent at $base; running candidate-only (bootstrap)"
+            python3 tools/doc_contract_ci.py \
+              --analyzer "$analyzer" \
+              --root . \
+              --contract documentation.contract.json \
+              --base "$base" \
+              --diagnostics-out "$RUNNER_TEMP/diagnostics.json"
+          fi

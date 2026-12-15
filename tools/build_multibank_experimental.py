@@ -2549,9 +2549,9 @@ def _verify_slot34_mpr0_shape(insns, switch_addr, restore_addr):
     # Expected full body sequence: (mnemonic, operand_lower_or_None, kind)
     # kind: 'exact' | 'bcs_reject'
     expected = [
-        ('cmp', '#$02', 'exact'),            # 0 validate
-        ('bcs', None, 'bcs_reject'),          # 1 reject branch (only allowed branch)
-        ('php', '', 'exact'),                 # 2
+        ('php', '', 'exact'),                # 0 save caller P before the range CMP
+        ('cmp', '#$02', 'exact'),             # 1 validate
+        ('bcs', None, 'bcs_reject'),          # 2 reject branch (only allowed branch)
         ('sei', '', 'exact'),                 # 3
         ('phy', '', 'exact'),                 # 4
         ('pha', '', 'exact'),                 # 5 save A
@@ -2571,11 +2571,12 @@ def _verify_slot34_mpr0_shape(insns, switch_addr, restore_addr):
         ('tam', '#$01', 'exact'),             # 19 restore (restore_addr)
         ('pla', '', 'exact'),                 # 20 restore A
         ('ply', '', 'exact'),                 # 21
-        ('plp', '', 'exact'),                 # 22
+        ('plp', '', 'exact'),                 # 22 restore caller P (C is result)
         ('clc', '', 'exact'),                 # 23
         ('rts', '', 'exact'),                 # 24 ok return
-        ('sec', '', 'exact'),                 # 25 reject
-        ('rts', '', 'exact'),                 # 26 reject return
+        ('plp', '', 'exact'),                 # 25 reject: restore caller P
+        ('sec', '', 'exact'),                 # 26 reject
+        ('rts', '', 'exact'),                 # 27 reject return
     ]
     if len(insns) != len(expected):
         raise ValueError(f'slot $34 body: expected {len(expected)} instructions, got {len(insns)} '

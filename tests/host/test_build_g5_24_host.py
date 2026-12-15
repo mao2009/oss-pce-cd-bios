@@ -148,7 +148,10 @@ class BuildDotmod24HostTests(unittest.TestCase):
             # shifts +15 B in every G5 stub-default image. Base 671c8a90 (parent
             # 31e27a6a, origin/main 9d485815); pinned cc65 71746c8; cross-checked
             # vs test-reported actuals. Pre-guard pin was af103c4b...
-            pinned = "d16fbcf373caaa6d608d6a6c75cfa3d7c087f10dc2f0e7893adcaa664fd251b4"
+            # #1236 R1 re-pin: the $34 EX_DMAMOD direct body grew 40 -> 41 B
+            # (+1 B) in lower OVERRIDES; all seven stub-default builders still
+            # converge; cross-checked vs test-reported actuals.
+            pinned = "f1df284400b3cab577089f4e3aa4ed32fd9e3b37c80b04596d22dabeb529fbee"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline")
 
