@@ -145,7 +145,25 @@ CR_TAIL = bytes((
 #       cd_36="experimental", cd_35="experimental", cd_2c="experimental",
 #       cd_2b="experimental")
 # This is the ExpG image identity pin, NOT the default-image pin (#696).
-EXPG_IMAGE_SHA256 = "bdfcb7bc7ce51173ec0c518ed1bd68b57cc11c0e01b8654f12acdc63a9f32748"
+# R67 $34 EX_DMAMOD re-pin (this branch, HEAD 4d10ff6b, Issue #62/#1236):
+# linking the $34 direct body replaces its 5-byte FALLBACK stub with a 40 B
+# OVERRIDES body, so every later bank0 stub/body moves -5 B and the $34 table
+# entry $E09C retargets from the stub to the body. Pre-$34 pin was
+# bdfcb7bc7ce51173ec0c518ed1bd68b57cc11c0e01b8654f12acdc63a9f32748; an
+# otherwise identical rebuild of HEAD 4d10ff6b with src/overrides/slot_34.s
+# removed reproduces that old pin exactly, so $34 is the sole cause. Measured
+# (pinned cc65 71746c8, debug, Expg843FullChain builder call above): byte-diff
+# old->new 1560 B, all in file 0x05B-0x7FE (zero at/above 0x800): the $34 table
+# entry plus the -5 link shift of later bank0 stubs/bodies. The G5 contract is
+# unchanged: the builder's pre-patch API-area identity check passed, $35 stays
+# required and still redirects to ex_sprdma_entry ($FA40), $33/$47 stay the only
+# excludable slots, manifest experimental_slots is the same 10-slot list, and
+# release_eligible/dev_callable stay false. New pin:
+# R68 #1236 R1 re-pin (this branch, HEAD 342e1e42, Issue #62): the $34 direct
+# body grew 40 -> 41 B (+1 B) to preserve caller N/Z on both exits, shifting
+# later bank0 bodies by +1. Rebuilt with the ExpG843FullChain builder call
+# above (pinned cc65 71746c8, debug, sel 0x109, track 2); deterministic.
+EXPG_IMAGE_SHA256 = "e8ddf83ed0fe1c3e9ddf3fe9a98e501e82f1800efbe32cdd011b4ec959087877"
 
 # Payload CODE ($3000): seeds the $2502/$2503 shadow, snapshots the $20F3 /
 # $20F7 mirrors pre-chain, calls the 8 ExpG slots through the real table

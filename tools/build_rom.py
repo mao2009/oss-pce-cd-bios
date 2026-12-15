@@ -64,7 +64,7 @@ PROBE_OVERLAY_END = 0xEFFF
 # APIs) may use OVERRIDES_HI (Owner ruling 1.A).
 EXISTING_OVERRIDE_SLOTS = frozenset({
     0x1E, 0x21, 0x22, 0x23, 0x2D, 0x2E, 0x2F, 0x30, 0x31, 0x32,
-    0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x40, 0x41,
+    0x34, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x40, 0x41,
     0x42, 0x43, 0x44, 0x45, 0x46, 0x4F,
 })
 
@@ -177,18 +177,19 @@ def overrides(root: Path = ROOT) -> dict[int, Path]:
         result[num] = path
     return result
 def _dev_override_list() -> str:
-    """Human-readable list of implemented DEV override slots, sorted by slot number."""
+    """Human-readable list of implemented DEV override slots, sorted by slot number.
+
+    Display names come from spec/api_slots.json (the same input the API table
+    is built from), never from a second hand-maintained list: a newly linked
+    override cannot drift into an unnamed `slot_XX slot_XX` entry.
+    """
     ov = overrides()
-    names = {
-        0x1E: "EX_GETVER", 0x21: "EX_JOYSNS", 0x22: "EX_JOYREP", 0x23: "EX_SCRSIZ", 0x2D: "EX_IRQOFF", 0x2E: "EX_BGON", 0x2F: "EX_BGOFF", 0x30: "EX_SPRON", 0x31: "EX_SPROFF", 0x32: "EX_DSPON", 0x33: "EX_DSPOFF", 0x38: "EX_SETRCR", 0x39: "EX_SETRED", 0x3A: "EX_SETWRT", 0x3B: "EX_SETDMA", 0x3C: "EX_BINBCD", 0x3D: "EX_BCDBIN", 0x3E: "EX_RND",
-        0x3F: "MA_MUL8U", 0x40: "MA_MUL8S", 0x41: "MA_MUL16U",
-        0x42: "MA_DIV16S", 0x43: "MA_DIV16U", 0x44: "MA_SQRT", 0x45: "MA_SIN",
-        0x46: "MA_COS", 0x47: "MA_ATNI", 0x4F: "MA_MUL16S",
-    }
+    names = {slot["id"]: slot["candidate_name"] for slot in load_slots()}
     parts = []
     for slot in sorted(ov):
-        name = names.get(slot, f"slot_{slot:02X}")
-        parts.append(f"slot_{slot:02X} {name}")
+        if slot not in names:
+            raise ValueError(f"override slot ${slot:02X} has no spec/api_slots.json entry")
+        parts.append(f"slot_{slot:02X} {names[slot]}")
     return ", ".join(parts) + " (project-own, DEV only)"
 _API_IMPLEMENTATION = f'{_dev_override_list()}; '                       f'{81 - len(set(_DEV_OVERRIDE_SLOTS))} slots unimplemented'
 

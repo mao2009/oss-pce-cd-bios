@@ -62,8 +62,8 @@
     "body_internal_nz": {
       "origin": "CMP #$02",
       "propagated_to_caller": false,
-      "source": "src/bank2/slot_34_bank2.s: CMP #$02 / BCS; PHP follows the CMP and PLP restores its N/Z before CLC",
-      "justification": "N/Z are internal CMP-derived body state, not an API result. The body's own PHP/PLP restores them; the dispatcher PLP restores caller N/Z instead."
+      "source": "src/ex_dmamod_body.inc: PHP precedes the range CMP; PLP restores caller P on both exits (CLC/SEC then define the result C)",
+      "justification": "N/Z from the range CMP are internal body state between CMP and PLP, not an API result. Both body exits restore caller P, and the dispatcher PLP also restores caller N/Z on the multibank-experimental path."
     },
     "caller_p_restore": {
       "mechanism": "src/trampoline/far_call.inc PHP at dispatcher entry / PLP before RTS",
@@ -74,7 +74,7 @@
     }
   },
   "bounds": {
-    "body_max_bytes": 40,
+    "body_max_bytes": 41,
     "max_transient_stack_bytes": 4
   },
   "vectors": [

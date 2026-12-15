@@ -942,13 +942,26 @@
         "status": "UNKNOWN",
         "note": "reference System Card contract not verified; DEV-only project spec"
       },
-      "implementation": null,
-      "host_evidence": [],
-      "real_core_evidence": [],
+      "implementation": {
+        "source": "src/overrides/slot_34.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract, Issue #62 (DMA-mode mirror $2243 plus VDC DCR low byte; public HuC6270/pinned Geargrafx notes; no reference code used)"
+      },
+      "host_evidence": [
+        "tests/host/test_062_ex_dmamod_dev.py",
+        "tests/host/test_62_ex_dmamod_predev.py",
+        "tests/host/test_34_direct_placement.py",
+        "tests/host/test_34_sp_boundary.py",
+        "tests/host/test_wave4_laneB_dispatcher.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/test_multibank_ex_dmamod_carry.py"
+      ],
       "approval": {
         "approved_by": null,
         "review_ref": null
-      }
+      },
+      "note": "DEV ROM implemented as a direct override in lower OVERRIDES (Option C, Owner ruling 3.A) at the $E09C table entry, 41 B, no MPR6 switch, caller SP >= $06; #1233 (main 23a34985) released the capacity. The real-core evidence reaches the same shared algorithm through the multibank-experimental dispatcher, not the linked direct entry. ABI UNVERIFIED; NOT_READY until owner approval is recorded; release_eligible false."
     },
     {
       "id": 53,
