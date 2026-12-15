@@ -1,0 +1,187 @@
+diff --git a/tools/build_ipl_loader_g5.py b/tools/build_ipl_loader_g5.py
+index 9efe4bae..6106b732 100644
+--- a/tools/build_ipl_loader_g5.py
++++ b/tools/build_ipl_loader_g5.py
+@@ -52,7 +52,7 @@ import tempfile
+ from pathlib import Path
+ 
+ if __package__:
+-    from .build_rom import BANK_BYTES, EXISTING_OVERRIDE_SLOTS, G5_EXCLUDABLE_API_SLOTS, G5_REQUIRED_API_SLOTS, IMAGE_BYTES, ROOT, assemble_api_objects, overrides, validate_prepatch_api_area, verify_dev_rom
++    from .build_rom import BANK_BYTES, EXISTING_OVERRIDE_SLOTS, G5_EXCLUDABLE_API_SLOTS, G5_FAIL_CLOSED_API_SLOTS, G5_REQUIRED_API_SLOTS, IMAGE_BYTES, ROOT, assemble_api_objects, overrides, validate_prepatch_api_area, verify_dev_rom
+     from .build_dev_ipl_loader_bios import LOADER_SOURCE, REQUIRED as LOADER_REQUIRED, parse_labels
+     from .build_experimental_bios_boot import (
+         CR_FAMILY_SOURCE,
+@@ -67,7 +67,7 @@ if __package__:
+     )
+     from .environment import DEPENDENCIES, executable
+ else:
+-    from build_rom import BANK_BYTES, EXISTING_OVERRIDE_SLOTS, G5_EXCLUDABLE_API_SLOTS, G5_REQUIRED_API_SLOTS, IMAGE_BYTES, ROOT, assemble_api_objects, overrides, validate_prepatch_api_area, verify_dev_rom
++    from build_rom import BANK_BYTES, EXISTING_OVERRIDE_SLOTS, G5_EXCLUDABLE_API_SLOTS, G5_FAIL_CLOSED_API_SLOTS, G5_REQUIRED_API_SLOTS, IMAGE_BYTES, ROOT, assemble_api_objects, overrides, validate_prepatch_api_area, verify_dev_rom
+     from build_dev_ipl_loader_bios import LOADER_SOURCE, REQUIRED as LOADER_REQUIRED, parse_labels
+     from build_experimental_bios_boot import (
+         CR_FAMILY_SOURCE,
+@@ -415,7 +415,13 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
+     # release image still carries the required symbols (Major review fix).
+     g5_debug_flags = ["-g"]
+     _g5_excluded = {s for s in overrides().keys() if s in G5_EXCLUDABLE_API_SLOTS}
+-    objects = assemble_api_objects(output, mode, exclude_slots=_g5_excluded, required_slots=G5_REQUIRED_API_SLOTS)
++    # G5-only fail-closed classification (#1241): the bank0-only image has no
++    # body bank for these bank-dispatched slots, so their table entries must
++    # stay on the generated stub (X=slot) instead of switching MPR6 to $FF.
++    _g5_fail_closed = set(G5_FAIL_CLOSED_API_SLOTS)
++    objects = assemble_api_objects(output, mode, exclude_slots=_g5_excluded,
++                                   required_slots=G5_REQUIRED_API_SLOTS,
++                                   stub_slots=_g5_fail_closed)
+     cfg = bank0_cfg_text_g5(output)
+     # With a G5 exclusion active (currently $33; $47 when present) the API
+     # area legitimately differs from the normal DEV ROM (the excluded body
+@@ -423,7 +429,7 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
+     # same API objects alone as the exact expected image; the full G5 link
+     # must match it byte for byte.
+     api_reference = None
+-    if _g5_excluded:
++    if _g5_excluded or _g5_fail_closed:
+         api_reference = output / f"api-area-{variant}-g5.bin"
+         subprocess.run([ld65, "-C", str(cfg), "-o", str(api_reference),
+                         *map(str, objects)], check=True)
+@@ -455,7 +461,7 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
+     # contract excludes a slot, it must equal the exact API-only reference
+     # linked from the same excluded object set instead (see the helper).
+     validate_prepatch_api_area(
+-        bank_bytes, original, excluded_slots=_g5_excluded,
++        bank_bytes, original, excluded_slots=_g5_excluded | _g5_fail_closed,
+         api_reference=api_reference.read_bytes() if api_reference else None)
+     # Ordered fail-closed patches: slot-$02 first, then slot-$33, then slot-$03
+     # (same order and checks as tools/build_experimental_bios_boot.py).
+@@ -496,6 +502,16 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
+     if bytes(patched[3 * 0x03:3 * 0x03 + 3]) != \
+             bytes((0x4C, link_entry & 0xFF, (link_entry >> 8) & 0xFF)):
+         raise ValueError("slot-$03 window is not the expected JMP link")
++    # G5-only fail-closed entries (#1241): each table entry must reach the
++    # generated stub with the correct slot number, never a trampoline.
++    unimpl = symbols["api_unimplemented"]
++    for slot in sorted(_g5_fail_closed):
++        at = 3 * slot
++        target = patched[at + 1] | (patched[at + 2] << 8)
++        off = target - 0xE000
++        expected = bytes((0xA2, slot, 0x4C, unimpl & 0xFF, (unimpl >> 8) & 0xFF))
++        if patched[at] != 0x4C or bytes(patched[off:off + len(expected)]) != expected:
++            raise ValueError(f"${slot:02X} G5 entry is not the fail-closed stub (X=slot)")
+     # $4A must stay a stub (SIMULATED control separate, never wired here).
+     at_4a = 3 * 0x4A
+     if bytes(patched[at_4a:at_4a + 3]) != bytes(bank_bytes[at_4a:at_4a + 3]):
+diff --git a/tools/build_rom.py b/tools/build_rom.py
+index 353117fb..4146cca6 100644
+--- a/tools/build_rom.py
++++ b/tools/build_rom.py
+@@ -83,6 +83,13 @@ G5_REQUIRED_API_SLOTS = frozenset({0x02, 0x03, 0x24, 0x25, 0x2B, 0x2C, 0x35, 0x3
+ # A slot present in src/overrides that is neither required nor excludable is
+ # NEVER excluded (fail safe): it keeps its real body in G5.
+ G5_EXCLUDABLE_API_SLOTS = frozenset({0x33, 0x47})
++# G5-only fail-closed classification (#1241): bank-dispatched slots whose body
++# bank does not exist in the bank0-only G5 image. Their API table entries must
++# stay on the generated fallback stub (X=slot; jmp api_unimplemented) instead
++# of a trampoline that switches MPR6 into an absent $FF bank. This is a G5
++# profile classification only: the normal DEV table keeps the multibank
++# dispatch contract.
++G5_FAIL_CLOSED_API_SLOTS = frozenset({0x3F, 0x41, 0x44, 0x45, 0x4F})
+ G5_PROFILE_ID = "g5-experimental"
+ # Decision record (#1216, #1193):
+ #   $47 MA_ATNI: excludable from G5 builds. Dependency evidence: no static/
+@@ -199,26 +206,33 @@ API_IMPLEMENTATION = _API_IMPLEMENTATION
+ 
+ 
+ 
+-def validate_g5_build_contract(profile_id=G5_PROFILE_ID, excluded_slots=None, required_slots=None):
++def validate_g5_build_contract(profile_id=G5_PROFILE_ID, excluded_slots=None,
++                               required_slots=None, fail_closed_slots=None):
+     """Minimal explicit G5 build/exclusion contract (fail closed).
+ 
+-    Only two classifications exist: required slots (must keep their body) and
+-    excludable slots (DEV-only OVERRIDES_HI bodies that may be dropped). A
+-    slot is never classified by scanning the filesystem and an unclassified
+-    slot is never excluded.
++    Three classifications exist: required slots (must keep their body),
++    excludable slots (DEV-only OVERRIDES_HI bodies that may be dropped), and
++    G5-only fail-closed slots (bank-dispatched entries redirected to the
++    generated stub). A slot is never classified by scanning the filesystem and
++    an unclassified slot is never excluded or fail-closed.
+     """
+     if profile_id != G5_PROFILE_ID:
+         raise ValueError(f"G5 build contract violation: unknown profile {profile_id!r}")
+     excluded = set(excluded_slots or ())
+     required = set(required_slots or G5_REQUIRED_API_SLOTS)
+-    conflict = excluded & required
++    fail_closed = set(fail_closed_slots or ())
++    conflict = (excluded | fail_closed) & required
+     if conflict:
+-        raise ValueError("G5 build contract violation: required API(s) excluded: "
++        raise ValueError("G5 build contract violation: required API(s) excluded or fail-closed: "
+                          f"{sorted(f'${x:02X}' for x in conflict)}")
+     unclassified = excluded - set(G5_EXCLUDABLE_API_SLOTS)
+     if unclassified:
+         raise ValueError("G5 build contract violation: unclassified API(s) excluded: "
+                          f"{sorted(f'${x:02X}' for x in unclassified)}")
++    unclassified = fail_closed - set(G5_FAIL_CLOSED_API_SLOTS)
++    if unclassified:
++        raise ValueError("G5 build contract violation: unclassified API(s) fail-closed: "
++                         f"{sorted(f'${x:02X}' for x in unclassified)}")
+     return True
+ 
+ 
+@@ -251,7 +265,8 @@ def validate_prepatch_api_area(bank_bytes, original, *, excluded_slots,
+ 
+ def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, deadline=None,
+                       exclude_slots: set[int] | None = None,
+-                      required_slots: set[int] | None = None) -> list[Path]:
++                      required_slots: set[int] | None = None,
++                      stub_slots: set[int] | None = None) -> list[Path]:
+     """Assemble the generated API table plus every src/overrides/slot_XX.s object.
+ 
+     Shared by the diagnostics that re-link bank0, so their API table and override
+@@ -262,12 +277,17 @@ def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, d
+     are excluded from direct override assembly and their bank0 dispatchers are
+     assembled instead (matching the normal dev-multibank build). The map is loaded
+     via the strict normal-dev loader (fail-closed; no silent fallback).
++
++    `stub_slots` is the G5-only fail-closed classification: those slots keep the
++    generated fallback stub (X=slot) instead of a dispatcher. It is never used by
++    the normal DEV build.
+     """
+     output = Path(output)
+     output.mkdir(parents=True, exist_ok=True)
+     ca65 = executable('ca65')
+     chosen = overrides(root)
+     excluded = set(exclude_slots or ())
++    stubbed = set(stub_slots or ())
+     if required_slots is None:
+         required = set(G5_REQUIRED_API_SLOTS)
+     else:
+@@ -277,11 +297,13 @@ def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, d
+     # Explicit contract validation (fail closed).
+     validate_g5_build_contract(profile_id=G5_PROFILE_ID,
+                                excluded_slots=excluded,
+-                               required_slots=required)
+-    # Drop excluded slots from the DEV override set: their API table entries
+-    # stay on the fallback stub (no body linked). Used by profiles that must
+-    # not carry unrelated DEV API bodies in their BOOT/CODE region.
+-    for slot in excluded:
++                               required_slots=required,
++                               fail_closed_slots=stubbed)
++    # Drop excluded and G5 fail-closed slots from the DEV override set: their
++    # API table entries stay on the fallback stub (no body linked). Exclusions
++    # keep unrelated DEV API bodies out of the G5 BOOT/CODE region; fail-closed
++    # slots must not dispatch into a bank the G5 image does not contain.
++    for slot in excluded | stubbed:
+         chosen.pop(slot, None)
+     # Strict normal-dev map load (R38-B01): no independent parse, no fallback.
+     _map_path, map_dict = _load_dev_multibank_map(root, profile="dev-multibank", required=True)
+@@ -289,7 +311,7 @@ def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, d
+     map_slots: dict[int, dict] = {}
+     for k, v in (raw_slots.items() if isinstance(raw_slots, dict) else []):
+         slot_num = int(k, 16)
+-        if slot_num in excluded:
++        if slot_num in excluded or slot_num in stubbed:
+             continue
+         if slot_num not in chosen:
+             raise ValueError(f"normal DEV multibank map references non-override slot ${k}")

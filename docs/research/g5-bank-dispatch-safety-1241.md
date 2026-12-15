@@ -39,6 +39,12 @@ G5 exclusion/capacity). B changes existing G5 table entries, so it is **not**
 implemented here. The ruling-independent work in this lane is the `$4F`-specific
 test in `tests/host/test_g5_4f_bank_dispatch_safety.py` and this record.
 
+The Owner text received for this lane says B is the **recommended** option
+("recommended option B") but also "do not change G5 table entries or runtime
+contract until explicit Owner approval". A recommendation plus an explicit
+hold is **not** approval, so B remains unimplemented, G5 runtime behavior is
+unchanged, and the exact patch is prepared for later approval in §8.
+
 ## 4. Per-API G5 audit (measured on a built G5 image)
 
 Bank-dispatched in the normal DEV map (`spec/multibank_map_dev.json`):
@@ -70,8 +76,15 @@ accepted as a fix.
 
 Host regression witness (`test_g5_4f_bank_dispatch_safety.py`):
 `$4F` table entry -> `php; sei` trampoline -> `lda #6; tam #$40` -> `jsr $C04F`,
-and bank6 is `$FF`; the safety invariant "fail-closed or target bank present"
-is an `expectedFailure` until the Owner decides.
+and bank6 is `$FF`; the safety invariant is an `expectedFailure` until the
+Owner decides. The invariant now classifies each entry exactly instead of
+treating "no dispatcher" as fail-closed: an entry passes only as
+`LDX #slot; JMP api_unimplemented; BRA self` (checked against the manifest
+`api_unimplemented`) or as a trampoline whose body bank exists. A normal
+regression pins the real stub path (`$04`, `$47`: correct target, correct
+slot, non-returning loop; the `$04` dynamic trap stays covered by the
+real-core G5 profile test), and mutation cases (wrong slot, wrong JMP target,
+RTS at the halt) prove the witness is not vacuous.
 
 Real-core observation on the pinned Geargrafx (temporary probe, not committed
 because it would pin accidental behavior): the G5 `$4F` call with operands
@@ -91,20 +104,81 @@ basis is pre-JSR S. `$41` floor stays `$0C`, `$4F` contract floor `$10`
 
 **None is approved.** The final configuration is not settled, so the default
 pin stays unapproved until the Owner acts. Measured at branch HEAD
-`e261a0d9` (full commit `e261a0d9`), pinned cc65 `71746c8`, deterministic
-(two rebuilds byte-identical).
+`09bc6376`, pinned cc65 `71746c8`, deterministic (two rebuilds byte-identical
+for each row). The Option B row was measured by applying the prepared §8 patch
+in a throwaway worktree; it is **not** applied to this branch. Reproduction
+for every row: build the normal DEV image with `tools/build_rom.py` (or
+`build_rom.build()`), then call `build_ipl_loader_g5_rom(dev, out, 0x109,
+"debug", "host", ["-D", "IPL_PUBLIC"], track=2)` and hash the `.pce`.
 
 | ROM ID | Build config | Old SHA256 | New SHA256 | Reason | Owner |
 |---|---|---|---|---|---|
 | dev-base | `tools/build_rom.py --mode debug` | no pin for this artifact on this branch | `9f6c084bc66def6613eed2fda43deb43db472f28545601fab3e24b782d273b7c` | baseline; unchanged by this test-only lane | UNAPPROVED |
-| g5-loader-host | `build_ipl_loader_g5_rom(dev-base, sel=$0109, debug, variant=host, ["-D","IPL_PUBLIC"], track=2)` | none on this branch | `e0751777c7c0380716df32f4a776f1b29b288657865c4725f832c10174a62252` | current G5 image; still dispatches into absent banks | UNAPPROVED |
-| g5-loader-host-optionB | same with the fail-close classification | - | not determinable (needs the Owner-approved change) | recommended | UNAPPROVED |
+| g5-loader-host | `build_ipl_loader_g5_rom(dev-base, sel=$0109, debug, variant=host, ["-D","IPL_PUBLIC"], track=2)` | `e0751777c7c0380716df32f4a776f1b29b288657865c4725f832c10174a62252` | `e0751777c7c0380716df32f4a776f1b29b288657865c4725f832c10174a62252` | current G5 image; unchanged by this lane; still dispatches into absent banks | UNAPPROVED |
+| g5-loader-host-optionB | same, with the §8 fail-close patch applied | `e0751777c7c0380716df32f4a776f1b29b288657865c4725f832c10174a62252` | `7bd96066d4f10befad84ae077c096e1b5558b6e099246d4e84b3376a3b30b9f3` | candidate only: entries reject with X=slot; patch NOT applied | UNAPPROVED (Owner) |
 | g5-loader-host-optionA | same with bank0 bodies | - | not determinable (capacity-blocked) | rejected | UNAPPROVED |
 | g5-loader-host-optionC | same with banks linked | - | not determinable (large change) | not minimal | UNAPPROVED |
 
 ## 7. Remaining blockers
 
-- Owner decision A/B/C (recommend B).
+- Owner decision A/B/C (recommend B; the received text only recommends and
+  holds, §3).
 - G5 multi-bank or fail-close implementation and re-pin after the decision.
 - Real-hardware NMI and `$FF` behavior remain UNKNOWN; the pinned-core
   observation is not a hardware proof.
+
+## 8. Prepared Option B patch (NOT applied, NOT approved)
+
+`docs/research/g5-bank-dispatch-safety-1241-option-b.patch` is the exact
+patch for option B. It applies cleanly to `09bc6376` and is a G5-profile-only
+change:
+
+- `tools/build_rom.py`: adds `G5_FAIL_CLOSED_API_SLOTS = {$3F,$41,$44,$45,$4F}`;
+  `assemble_api_objects(..., stub_slots=...)` drops those slots from the
+  override/multibank set so `render_table` emits the existing fallback stub
+  (`LDX #slot; JMP api_unimplemented`), and the G5 contract refuses an
+  unclassified or required fail-closed slot.
+- `tools/build_ipl_loader_g5.py`: passes the G5 set, links the API-only
+  reference for the pre-patch identity check, and refuses a final image whose
+  entry is not the exact stub (entry is `JMP`, stub is
+  `LDX #slot; JMP api_unimplemented`).
+
+Redirect table (measured with the patch applied in a throwaway worktree;
+"target" is the table entry target):
+
+| API | Slot | Current target | Option B target | Stub slot (X) |
+|---|---|---|---|---|
+| MA_MUL8U | `$3F` | `$E660` (TAM6 bank 1) | `$E1E1` | `$3F` |
+| MA_MUL16U | `$41` | `$E69E` (TAM6 bank 6) | `$E1E6` | `$41` |
+| MA_SQRT | `$44` | `$E6EB` (TAM6 bank 5) | `$E1EB` | `$44` |
+| MA_SIN | `$45` | `$E738` (TAM6 bank 3) | `$E1F0` | `$45` |
+| MA_MUL16S | `$4F` | `$E776` (TAM6 bank 6) | `$E21D` | `$4F` |
+| MA_COS | `$46` | wrapper `$E657` -> `$E738` | wrapper `$E670` -> `$E1F0` | `$45` (indirect) |
+
+The `$46` row is a remaining decision: its bank0 wrapper tail-jumps to `$45`
+by contract, so it rejects with `X=$45`. If the Owner wants `X=$46`, `$46`
+must be added to the fail-closed set and its wrapper body dropped.
+
+Validation of the patch (throwaway worktree, not committed):
+
+- G5 build passes; banks 1-7 remain `$FF`; the normal DEV image SHA256 is
+  unchanged (`9f6c084b...`).
+- API area end `$E7C3` -> `$E679` (+330 B; headroom to `$E800` 61 B -> 391 B),
+  matching the §2 estimate without redoing the A/B/C comparison.
+- New G5 image SHA256 `7bd96066...`, deterministic (two rebuilds identical).
+- G5 host suites under the patch: 36 failures + 1 unexpected success, all
+  layout/pin expectations that must be updated **with** the approval:
+  `test_ipl_loader_g5_host_800` 29 (18-override table byte identity,
+  three-window API diff), `test_1204_g5_slot47_exclusion` 1 (`$47` pin),
+  `test_g5_4f_bank_dispatch_safety` 6 + 1 (tests that pin the current
+dispatch; the expected failure becomes an unexpected success).
+  `test_dev_g5_host` stays green.
+
+## 9. Remaining decisions
+
+- Owner A/B/C approval. The received text recommends B but explicitly holds
+  changes until approval, so B is not applied.
+- `$46` reject slot number: `X=$45` (wrapper contract) or `X=$46` (own stub).
+- Pin approval for the candidate in §6.
+- Test updates listed in §8 must land together with an approval.
+- Real-hardware NMI and `$FF` behavior remain UNKNOWN.
