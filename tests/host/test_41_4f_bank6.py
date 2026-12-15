@@ -29,12 +29,22 @@ def _code(path):
     return "\n".join(line.split(";")[0] for line in path.read_text(encoding="utf-8").splitlines())
 
 
-def _const(path, name):
-    m = re.search(rf"^{name}\s*=\s*(\$[0-9A-Fa-f]+|\d+)(\s*\+\s*OP)?", _code(path), re.MULTILINE)
-    assert m, (path.name, name)
+def _op(code):
+    m = re.search(r"^OP\s*=\s*(\d+)", code, re.MULTILINE)
+    assert m, "OP"
+    return int(m.group(1))
+
+
+def _const_from(code, name):
+    m = re.search(rf"^{name}\s*=\s*(\$[0-9A-Fa-f]+|\d+)(\s*\+\s*OP)?", code, re.MULTILINE)
+    assert m, name
     value = m.group(1)
     base = int(value[1:], 16) if value.startswith("$") else int(value)
-    return base + OFFSET if m.group(2) else base
+    return base + _op(code) if m.group(2) else base
+
+
+def _const(path, name):
+    return _const_from(_code(path), name)
 
 
 class OperandOffsetTests(unittest.TestCase):
@@ -70,6 +80,14 @@ class OperandOffsetTests(unittest.TestCase):
             code = _code(path)
             used = {int(v, 16) for v in re.findall(r"\$21([0-9A-Fa-f]{2}),x", code)}
             self.assertFalse(used & operands, (path.name, sorted(hex(v) for v in used & operands)))
+
+    def test_wrong_operand_offset_mutation_is_detected(self):
+        # Sensitivity: with OP mutated to 5 the same invariant must fail, so a
+        # real drift away from +6 cannot pass the pin above silently.
+        for path, name in ((SLOT_41, "MUL_HI"), (SLOT_4F, "EARLY_MUL_LO")):
+            with self.subTest(path=path.name, name=name):
+                mutated = _code(path).replace("OP = 6", "OP = 5")
+                self.assertNotEqual(_const_from(mutated, name), _const(path, name))
 
     def test_shared_epilogue_is_in_bank6_and_not_offset(self):
         code = _code(SLOT_4F)

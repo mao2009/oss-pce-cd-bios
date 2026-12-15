@@ -1,6 +1,6 @@
 """#1233 R9: mutation tests for the $44 caller-SP guard shape verifier.
 
-`_verify_slot44_sp_guard` pins the linked guard shape, not the source
+`_verify_sp_guard(0x44, ...)` pins the linked guard shape, not the source
 comments. Each case starts from an ACCEPTED baseline (the nine-instruction
 guard prefix, the normal path RTS and the four-instruction reject stub) and
 mutates exactly one thing. Cases tagged "pre-existing" were already rejected
@@ -26,7 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
-from build_multibank_experimental import _verify_slot44_sp_guard  # noqa: E402
+from build_multibank_experimental import _verify_sp_guard  # noqa: E402
 
 ENTRY_MIN = 0x07
 BASE = [
@@ -57,8 +57,8 @@ def _edges(rows):
 class TestSlot44SpGuardVerifier(unittest.TestCase):
     def _verify(self, entries, edges=None):
         rows = _rows(entries)
-        return _verify_slot44_sp_guard(
-            rows, _edges(rows) if edges is None else edges, [], None, ENTRY_MIN)
+        return _verify_sp_guard(
+            0x44, rows, _edges(rows) if edges is None else edges, [], None, ENTRY_MIN)
 
     def _assert_rejected(self, entries, error):
         with self.assertRaisesRegex(ValueError, error):

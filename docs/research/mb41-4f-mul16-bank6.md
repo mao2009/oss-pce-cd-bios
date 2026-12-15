@@ -59,7 +59,8 @@ operands.
 ## Banked call (this change)
 
 Caller `JSR` to the bank0 dispatcher: return address at `s-4`/`s-5`, entry SP
-= `s-6`. The plain `far_call.inc` instance (no `FAR_SP_GUARD`, no
+= `s-6`. The `far_call.inc` instance (guarded: the entry SP guard is balanced
+on the normal path, `PHX` ... `PLX`, so it changes no net S below; no
 `FAR_RESULT_P`) then, instruction by instruction:
 
 | # | instruction | S after | stack byte written |
@@ -129,15 +130,48 @@ entry `$0A` (`$41`) and `$0E` (`$4F`). With the four operand pushes and the
 caller `JSR`, that is caller SP >= `$0C` / `$10` immediately before the public
 `JSR` (after the operand pushes).
 
-No runtime SP guard is added in this change (no concrete destructive case is
-proven here). Recorded for the separate guard decision, in caller-SP-before-JSR
-terms: `$41` measured `$0C` (dispatcher entry `$0A`, body entry `$04`, deepest
-S = body entry - 4 = `$00`), `$4F` measured `$0E` (dispatcher entry `$0C`, body
-entry `$06`, deepest S = `$00`) versus the conservative `$4F` floor `$10`
-(dispatcher entry `$0E`, body entry `$08`). The conservative `$10` is kept
-provisionally (Owner ruling 3.A) and is distinguished from the measured `$0E`.
-Below these floors the pushes wrap through `$FF`; rejection is a separate
-API-by-API decision (Owner ruling 4.A) and is not implemented here.
+## Runtime guard (Owner rulings 4.A/5.A/6.A)
+
+Both APIs now install the `far_call.inc` caller-SP guard (`FAR_SP_GUARD`), with
+the floor parameterized per API (`FAR_SP_MIN`) instead of the `$44` literals.
+
+Derivation from the actual linked prologue (not hardcoded): the caller `JSR`
+pushes 2 bytes, the entry `PHP` 1 and the guard `PHX` 1, so `TSX` yields
+`X = caller_SP - 4`; with `caller_SP >= FAR_SP_MIN` the accept window is
+`FAR_SP_MIN - 4 <= X <= $FF - 4`. The upper compare (`CPX #$FC`, wrap
+threshold `$100 - 4`) is required, not decorative: `X = $FC..$FF` is exactly
+`caller_SP = $00..$03`, which the lower compare alone would accept.
+
+| API | `FAR_SP_MIN` | lower compare | source of the floor |
+|---|---|---|---|
+| `$41` | `$0C` | `CPX #$08` | dispatcher entry `$0A` + caller `JSR` 2 |
+| `$4F` | `$10` | `CPX #$0C` | dispatcher entry `$0E` + caller `JSR` 2 (contract) |
+| `$44` | `$09` | `CPX #$05` | dispatcher entry `$07` + caller `JSR` 2 |
+
+The `$4F` guard keeps the conservative contract floor `$10`; the linked-byte
+measured no-wrap floor `$0E` (dispatcher entry `$0C`, body entry `$06`, deepest
+S = `$00`) is tracked separately and is NOT the guard threshold. `$41`'s
+contract floor `$0C` equals its measured no-wrap floor (dispatcher entry `$0A`,
+body entry `$04`, deepest S = `$00`).
+
+NMI boundaries re-derived after the guard (normal deepest S = `caller_SP - D`,
+`D` = 2 `JSR` + 6 dispatcher net + body pushes; a 3-byte NMI entry frame is
+assumed). `$41` `D = 12`: `$0C` no-interrupt floor only, `$0D` one byte above,
+`$0E` NMI-entry-only boundary, `$0F` combined normal+NMI-entry no-wrap floor.
+`$4F` `D = 14`: `$0E` no-interrupt floor only (measured), `$0F` one byte above,
+`$10` NMI-entry-only boundary (= the contract floor), `$11` combined floor. The
+handler's own stack use is UNSETTLED, NMI is NOT_APPLICABLE in the pinned core
+(not a safety proof) and UNKNOWN on hardware.
+
+Guard size (instruction-size derivation, ca65 fixed sizes): 11 bytes on the
+normal prefix (`PHX TSX CPX# BCC CPX# BCS PLX` = 1+1+2+2+2+2+1) plus the 4-byte
+reject stub (`PLX PLP SEC RTS`), i.e. 15 bytes per guarded dispatcher, 30 bytes
+for the `$41`+`$4F` pair -- confirmed by the measured bank0 delta below
+(`2016 -> 2046`).
+
+Reject: balanced (`PLX` pops the guard `PHX`, `PLP` the entry `PHP`, `RTS` the
+caller return); `C = 1` is auxiliary, `A/X/Y` and every other P bit are the
+caller's; no MPR write and no caller operand is consumed.
 
 ## Measured result (pinned cc65 71746c82, debug profile)
 
@@ -146,10 +180,12 @@ API-by-API decision (Owner ruling 4.A) and is not implemented here.
 | | bank0 used | headroom to `$E800` | bank6 used |
 |---|---|---|---|
 | before | 2107 B | 46 B | 0 B |
-| after | 2016 B | 137 B | 217 B |
+| after the body migration | 2016 B | 137 B | 217 B |
+| after the runtime guard | 2046 B | 107 B | 217 B |
 
-Net bank0 release **91 B** (`2107 - 2016`), matching the inventory's
-`215 - 124` estimate for the `$41`+`$4F` pair. Counts stay 28/81.
+Net bank0 release **91 B** (`2107 - 2016`) for the body migration, matching
+the inventory's `215 - 124` estimate for the `$41`+`$4F` pair; the guard gives
+30 B back (`2046 - 2016`), leaving **61 B** net. Counts stay 28/81.
 
 ## Remaining work
 
@@ -159,6 +195,8 @@ Net bank0 release **91 B** (`2107 - 2016`), matching the inventory's
   with an `$E000` base and its mutant byte patterns name the direct operand
   offsets. Both need a follow-up update for a bank6 body; they are RED in this
   change and are reported, not silently re-pinned.
-- No runtime SP guard is added (Owner rulings 3.A/4.A); the recorded floors
-  above are the input to that separate decision.
+- The guard's compare values are re-derived from the linked prologue
+  (`CPX #$08`/`#$0C`/`#$FC` for `$41`/`$4F`) and pinned by the host verifier
+  (`_verify_sp_guard`). A real-core run of the guarded path remains RED (no
+  `./rom/`, no emulator run here).
 - ABI stays UNVERIFIED; no real-core run of the bank6 path was made here.
