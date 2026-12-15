@@ -122,21 +122,23 @@ if __name__ == "__main__":
 # Boundary table in the documented convention: caller SP AFTER the four operand pushes and
 # BEFORE the public JSR. The probe convention (guest TXS before the pushes) is +4, because
 # the JSR and the four pushes are the difference. Floor: $41 caller $0C, $4F caller $10.
+# Ceiling: the $41/$4F guard FAR_SP_MAX is $FB (Owner ruling, #1241 R1). $FF is the
+# arithmetic guest's PRE-PUSH S, a different basis: as a guard caller SP it is the wrapped
+# reject, so it must not appear in this table.
 BOUNDARY = {
-    0x41: {"old": 0x0A, "below": (0x0B,), "floor": 0x0C, "safe": (0x0C, 0xFF)},
-    0x4F: {"old": (0x08, 0x0A), "below": (0x0F,), "measured": 0x0E, "floor": 0x10, "safe": (0x10, 0xFF)},
+    0x41: {"old": 0x0A, "below": (0x0B,), "floor": 0x0C, "safe": (0x0C, 0xFB)},
+    0x4F: {"old": (0x08, 0x0A), "below": (0x0F,), "measured": 0x0E, "floor": 0x10, "safe": (0x10, 0xFB)},
 }
 DISPATCHER_PUSH_BYTES = 4  # php, pha, phx, pha (plus the JSR return)
 BODY_PUSH_BYTES = {0x41: 4, 0x4F: 6}
 
 
 class BoundaryTableTests(unittest.TestCase):
-    """The caller-SP boundary table, and the guard status that decides whether reject cases can run.
+    """The caller-SP boundary table, and the guard that decides whether reject cases can run.
 
-    No runtime SP guard is installed in this change (Owner rulings 3.A/4.A): the reject-path
-    real-core cases are therefore SKIPPED, never reported as PASS. When Lane C adds the guard
-    (FAR_SP_GUARD in far_call.inc / the dispatchers), guard_present() turns true and the same
-    table becomes the reject-case input.
+    The runtime SP guard is installed (`FAR_SP_GUARD` in far_call.inc and the
+    $41/$4F dispatchers), so the reject cases are in contract: below-floor and
+    above-ceiling calls must be rejected, never reported as PASS.
     """
 
     def guard_present(self):
@@ -150,7 +152,9 @@ class BoundaryTableTests(unittest.TestCase):
         for slot, row in BOUNDARY.items():
             self.assertLess(row["floor"], 0x100)
             self.assertEqual(row["floor"], row["safe"][0])
-            self.assertEqual(0xFF, row["safe"][1])
+            self.assertEqual(0xFB, row["safe"][1],
+                             "guard caller-SP ceiling is $FB (pre-JSR basis); $FF is the "
+                             "arithmetic guest's pre-push S and must not be mixed in")
             for value in row["below"]:
                 self.assertLess(value, row["floor"], (slot, value))
             olds = row["old"] if isinstance(row["old"], tuple) else (row["old"],)

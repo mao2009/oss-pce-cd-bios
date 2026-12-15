@@ -8,7 +8,7 @@ $2204, Y at $2205 and SP after at $2206, and halts.
 The expectation is this project's own spec (src/overrides/slot_41.s), NOT the reference System Card ABI, which
 stays UNVERIFIED. Every 16-bit pair is a valid input, so there is no invalid-input error path to test. The
 checked cases are edge values, carry-heavy values and a few mixed values, at two caller SP values (the boundary
-$0A, i.e. entry SP $04, and $FF, i.e. entry SP $F9) plus $40.
+$10, i.e. pre-JSR $0C, and $FF, i.e. pre-JSR $FB) plus $40.
 Precondition: caller T (P bit 5) = 0 at entry. T=1 has no defined behaviour for the routine (src/overrides/slot_41.s
 header), and no case runs the routine with T=1. The premise cannot be violated through a JSR on the pinned core: the
 core latches P.T into its memory-to-memory flag and clears P.T at the start of every instruction, so a SET before the
@@ -67,7 +67,7 @@ BLOCKED_EXIT = 3
 SLOT_MA_MUL16U = 0x41
 STORE = 0x2200  # $2200-$2203 product LE, $2204 P after, $2205 Y after, $2206 SP after
 SENTINEL = 0xC3  # caller stack data above SP, written by the guest before the pushes
-# The sentinel loop (up to 245 iterations of 4 instructions at SP=$0A) plus the routine needs more steps than the
+# The sentinel loop (up to 239 iterations of 4 instructions at SP=$10) plus the routine needs more steps than the
 # dev_bcd default of 400; 2048 is the probe's maximum (geargrafx_api_probe.cpp rejects larger counts).
 MAX_PROBE_STEPS = 2048
 WRAM_BASE = 0x2000  # work RAM index i = CPU address $2000 + i (MPR1 = $F8)
@@ -75,7 +75,7 @@ CASES = [(0, 0), (0, 0xFFFF), (0xFFFF, 0), (1, 1), (1, 0xFFFF), (0xFFFF, 1), (0x
          (0x8000, 2), (2, 0x8000), (0x0100, 0x0100), (0x00FF, 0x0101), (0xAAAA, 0x5555),
          (0x1234, 0x5678), (0x8000, 0x8000), (0x7FFF, 0xFFFF), (0x00FF, 0x00FF), (255, 256), (0x0F0F, 0x3C3C)]
 Y_PRESET = 0xA5
-SP_CASES = [0x0A, 0x40, 0xFF]  # caller SP before the 4 pushes; entry SP = caller SP - 6 (must be in $04..$F9)
+SP_CASES = [0x10, 0x40, 0xFF]  # caller SP before the 4 pushes; the $41 guard accepts pre-JSR $0C..$FB = pre-push $10..$FF
 
 
 def guest(reset, entry, m, q, sp, extra=b"", t_set=False):
@@ -132,7 +132,9 @@ def check_work_ram(label, pre, post, sp):
     """Full 8 KiB diff: pre = 'loaded' (before the guest runs), post = 'cold' (halt loop). Raises OutOfSet."""
     if len(pre) != 0x2000 or len(post) != 0x2000:
         raise ValueError(f"{label}: work RAM observation is not 8 KiB (pre {len(pre)}, post {len(post)})")
-    stack = range(0x100 + sp - 9, 0x100 + sp + 1)  # $21(sp-9)..$21(sp), see the module docstring
+    # Callee frame below the caller's pre-push SP: 4 caller operand pushes + 2 caller
+    # JSR + 6 dispatcher net + 4 body pushes = 16 bytes ($21(sp-16)..$21(sp)).
+    stack = range(0x100 + sp - 16, 0x100 + sp + 1)
     store = range(0x200, 0x207)  # $2200-$2206
     above_sp = range(0x100 + sp + 1, 0x200)  # caller data above SP (sentinel)
     allowed = set(stack) | set(store) | set(above_sp)
@@ -409,9 +411,9 @@ def main():
         raise ValueError("slot $41 table entry is not a JMP into the DEV ROM body")
     probe = api.compile_probe(args.rom.parent)
     evidence = {"scope": "DEV ROM real-core run of project-own MA_MUL16U, NOT System Card ABI compatibility",
-                "sp_meaning": "caller SP before the 4 pushes; entry SP = caller SP - 6",
+                "sp_meaning": "caller SP before the 4 pushes; the $41 guard accepts pre-JSR $0C..$FB (pre-push $10..$FF)",
                 "mpr_checked": "MPR1 and MPR7 absolute; MPR0 and MPR2-6 equal to the loaded values",
-                "work_ram_checked": "full 8 KiB work RAM diff, loaded vs halt loop; allowed: $21(sp-9)..$21(sp), "
+                "work_ram_checked": "full 8 KiB work RAM diff, loaded vs halt loop; allowed: $21(sp-16)..$21(sp), "
                                     "$2200-$2206, $21(sp+1)..$21FF must keep the guest's $C3 sentinel",
                 "rom_sha256": hashlib.sha256(data).hexdigest(), "cases": [], "negative_cases": []}
     with tempfile.TemporaryDirectory(prefix="pce-dev-mul16u-") as tmp:
@@ -505,15 +507,16 @@ def main():
                                            "first": rejected[0]})
         # Negative 7 (Issue #456): the guest overwrites one byte of the caller's stack data above SP. That byte is
         # inside the allowed set, so the full diff cannot see it; only the sentinel check can. The rejection must be
-        # the sentinel one, naming the address. It runs at caller SP=$0A because $FF has no data above SP.
-        above_sp = bytes([0xA2, 0x0B, 0xA9, 0x5A, 0x9D, 0x00, 0x21])  # LDX #$0B; LDA #$5A; STA $2100,X
+        # the sentinel one, naming the address. It runs at caller SP=$10 (the guard floor) because $FF has no data
+        # above SP; the sentinel then starts at $2111.
+        above_sp = bytes([0xA2, 0x11, 0xA9, 0x5A, 0x9D, 0x00, 0x21])  # LDX #$11; LDA #$5A; STA $2100,X
         rejected = []
         for m, q in ((0xFFFF, 0xFFFF), (0x1234, 0x5678), (0x00FF, 0x0101)):
             try:
-                run_case(probe, data, folder, cue, reset, f"above-sp-{m:04x}-{q:04x}", entry, m, q, sp=0x0A,
+                run_case(probe, data, folder, cue, reset, f"above-sp-{m:04x}-{q:04x}", entry, m, q, sp=0x10,
                          extra=above_sp)
             except OutOfSet as error:
-                if "above SP overwritten" not in str(error) or "$210B" not in str(error):
+                if "above SP overwritten" not in str(error) or "$2111" not in str(error):
                     raise ValueError(f"above-SP mutant rejected for the wrong reason: {error}") from error
                 rejected.append(str(error))
         if len(rejected) != 3:
@@ -529,12 +532,13 @@ def main():
         print("PASS JSR T-latch check: SET before JSR is consumed; routine entered with T=0; "
               f"{len(latch)} cases (product correct, halt reached, returned P bit 5 = 0)")
     (args.rom.parent / "geargrafx-dev-mul16u-evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
-    total = len(CASES) + 2 * 3  # full table at SP=$FF, plus 3 cases at each of SP=$0A and $40
+    total = len(CASES) + 2 * 3  # full table at SP=$FF, plus 3 cases at each of SP=$10 and $40
     rejections = sum(c["rejected"] for c in evidence["negative_cases"])
-    print(f"PASS real Geargrafx DEV ROM: MA_MUL16U slot $41 {total} cases (SP=$FF full table; SP=$0A boundary "
-          f"and SP=$40 mid-range); entry SP $04..$F9 precondition; caller T=0; 32-bit product, Y, P (C,Z,I,D,V,N "
-          f"with B ignored and T=0 on return), SP, MPR1/MPR7 absolute and MPR0/2-6 unchanged; full 8 KiB work RAM "
-          f"diff (allowed $21(s-9)..$21(s), $2200-$2206, sentinel above SP); mutant rejections: {rejections}/21 "
+    print(f"PASS real Geargrafx DEV ROM: MA_MUL16U slot $41 {total} cases (SP=$FF full table; SP=$10 boundary "
+          f"and SP=$40 mid-range); guard window pre-JSR $0C..$FB (pre-push $10..$FF); caller T=0; 32-bit product, "
+          f"Y, P (C,Z,I,D,V,N with B ignored and T=0 on return), SP, MPR1/MPR7 absolute and MPR0/2-6 unchanged; "
+          f"full 8 KiB work RAM diff (allowed $21(s-16)..$21(s), $2200-$2206, sentinel above SP); mutant "
+          f"rejections: {rejections}/21 "
           f"(CLD->NOP, PHP->PHA, PLP->PLA, ADC->SBC, ROR->ROL, out-of-set $2300 write, above-SP overwrite; "
           f"3 cases each; the reason of each value rejection is recorded)")
 
