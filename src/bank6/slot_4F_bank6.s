@@ -46,8 +46,8 @@ EARLY_MUL_LO = $2106 + OP
 ; Body temporaries (high word and multiplier copies), never offset.
 HIGH_LO = $2101
 HIGH_HI = $2102
-MULCP_HI = $2103
-MULCP_LO = $2104
+MULCP_HI = $2104
+MULCP_LO = $2103
 api_slot_4F:
     php
     cld                  ; ADC/SBC must be binary
