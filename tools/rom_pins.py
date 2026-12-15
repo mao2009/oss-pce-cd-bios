@@ -12,7 +12,9 @@ the value was generated, and where its approval is recorded. This tool:
 
 The default and candidate commands never rewrite approved values. `update`
 is the only writing command and refuses without both arguments, so a changed
-build cannot approve itself.
+build cannot approve itself. `update` records the supplied approval reference
+but does NOT authenticate the Owner: approval authenticity stays with the
+Owner ruling/review/merge process, not with this tool.
 
 Usage:
   python3 tools/rom_pins.py [check] [--id ID ...] [--diff] [--rebuilds N]
@@ -103,6 +105,8 @@ def load_manifest(path=DEFAULT_MANIFEST) -> dict:
         approval = entry.get("approval")
         if not isinstance(approval, dict) or not isinstance(approval.get("reference"), str):
             raise PinError(f"{rom_id}: 'approval.reference' is required")
+        if not approval["reference"].strip():
+            raise PinError(f"{rom_id}: 'approval.reference' must not be empty")
         generation = entry.get("generation")
         if not isinstance(generation, dict):
             raise PinError(f"{rom_id}: 'generation' is required")
@@ -321,8 +325,11 @@ def update_pin(manifest_path, rom_id: str, approved_sha256: str, approval_ref: s
                builders=None) -> dict:
     """Update one pin from an explicitly supplied approved value.
 
-    Refuses without an approval reference (no self-approval) and refuses a
-    value that does not match a fresh build (stale or mistyped approvals).
+    Refuses without a non-blank approval reference (no self-approval) and
+    refuses a value that does not match a fresh build (stale or mistyped
+    approvals). The reference is only recorded: this tool cannot authenticate
+    who approved the value, so approval authenticity remains with the Owner
+    ruling/review/merge process.
     """
     if not isinstance(approval_ref, str) or not approval_ref.strip():
         raise PinError("refused: an Owner approval reference is required (no self-approval)")
@@ -366,7 +373,8 @@ def main(argv=None, builders=None) -> int:
     update.add_argument("--id", required=True)
     update.add_argument("--sha256", required=True, help="the Owner-approved SHA256")
     update.add_argument("--approval-ref", required=True,
-                        help="where the Owner approval is recorded (no self-approval)")
+                        help="where the Owner approval is recorded; recorded but "
+                             "NOT authenticated by this tool (no self-approval)")
     args = parser.parse_args(argv)
     command = args.command or "check"
     try:

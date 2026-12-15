@@ -127,11 +127,29 @@ class RomPinsTest(unittest.TestCase):
 
     def test_update_records_only_the_supplied_approved_value(self):
         path = self.manifest(entry("rom-a", sha(b"A"), "a"))
-        rom_pins.update_pin(path, "rom-a", sha(b"B"), "round ruling 1.A",
+        rom_pins.update_pin(path, "rom-a", sha(b"B"), "  round ruling 1.A  ",
                             fake_builders({"a": b"B"}))
         data = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual(data["roms"][0]["sha256"], sha(b"B"))
         self.assertEqual(data["roms"][0]["approval"]["reference"], "round ruling 1.A")
+
+    def test_manifest_without_approval_reference_is_rejected(self):
+        path = self.manifest(entry("rom-a", sha(b"A"), "a"))
+        data = json.loads(path.read_text(encoding="utf-8"))
+        del data["roms"][0]["approval"]
+        path.write_text(json.dumps(data), encoding="utf-8")
+        with self.assertRaises(rom_pins.PinError):
+            rom_pins.load_manifest(path)
+
+    def test_manifest_with_blank_approval_reference_is_rejected(self):
+        for reference in ("", "   ", "\t\n"):
+            with self.subTest(reference=reference):
+                path = self.manifest(entry("rom-a", sha(b"A"), "a"))
+                data = json.loads(path.read_text(encoding="utf-8"))
+                data["roms"][0]["approval"]["reference"] = reference
+                path.write_text(json.dumps(data), encoding="utf-8")
+                with self.assertRaises(rom_pins.PinError):
+                    rom_pins.load_manifest(path)
 
     def test_candidate_generation_leaves_approved_pins_unchanged(self):
         path = self.manifest(entry("rom-a", sha(b"A"), "a"))
