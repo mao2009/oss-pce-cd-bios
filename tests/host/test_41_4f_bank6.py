@@ -69,8 +69,9 @@ class OperandOffsetTests(unittest.TestCase):
         # Body temporaries keep the direct-frame addresses.
         self.assertEqual(_const(SLOT_4F, "HIGH_LO"), 0x2101)
         self.assertEqual(_const(SLOT_4F, "HIGH_HI"), 0x2102)
-        self.assertEqual(_const(SLOT_4F, "MULCP_HI"), 0x2103)
-        self.assertEqual(_const(SLOT_4F, "MULCP_LO"), 0x2104)
+        # 0f5a5bba: the dispatcher frame puts the multiplier high byte at X+4 and low at X+3.
+        self.assertEqual(_const(SLOT_4F, "MULCP_HI"), 0x2104)
+        self.assertEqual(_const(SLOT_4F, "MULCP_LO"), 0x2103)
 
     def test_no_literal_caller_operand_offset_in_bodies(self):
         # Every indexed access uses a named constant; a literal direct-frame
