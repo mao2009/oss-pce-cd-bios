@@ -35,9 +35,19 @@ and is not reproduced at length. The fields are BIOS work-RAM fields at
 `$F8:20F8-$20FF`, **not** physical CPU registers: `AL` = value, `BL` = base, `CL` =
 high digit, `DL` = low digit, with the reported invariant `AL = DL + CL*BL`.
 
-- The invariant is equivalent to `CL, DL = divmod(AL, BL)` **only while `CL < BL`**.
-  `CL >= BL` is **UNDEFINED / UNKNOWN** (digit clamping is possible); this project
-  does not assert divmod behaviour there.
+- Mathematical content of the reported invariant `AL = DL + CL*BL` (a statement about
+  the equation, independent of any reference claim): for `BL > 0`, the pair `(CL, DL)`
+  is the canonical quotient/remainder `CL, DL = divmod(AL, BL)` **iff** `0 <= DL < BL`.
+  The remainder range together with the invariant makes the pair unique.
+- `0 <= CL < BL` is an **additional high-digit constraint**, not implied by the
+  invariant. It is neither necessary nor sufficient for the remainder range:
+  `AL=7, BL=3, CL=1, DL=4` satisfies `AL = DL + CL*BL` and `CL < BL`, but `DL >= BL`,
+  so it is **not** canonical divmod. With only `AL = DL + CL*BL`, many `(CL, DL)`
+  pairs exist (e.g. `7 = 4 + 1*3 = 1 + 2*3`).
+- Whether the public documentation (Zeograd/Stum) actually constrains `DL < BL`, or
+  only `CL < BL`, is **UNKNOWN / not re-verified here**. `BL = 0`, out-of-range
+  outputs, and digit overflow remain **UNDEFINED / UNKNOWN** (digit clamping is
+  possible); this project does not assert divmod behaviour there.
 - `$E0F0` is a **table-derived address** (confirmed from the dispatch table), but the
   callee identity as `MA_DIV8U`/`MA_CBASIS` remains **HYPOTHESIS**; it is not
   established fact.
