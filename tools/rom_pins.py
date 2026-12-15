@@ -128,12 +128,17 @@ def _same_file(first: Path, second: Path) -> bool:
 
 
 def refuse_manifest_output(output, manifest_path=DEFAULT_MANIFEST) -> None:
-    """Reject a candidates --output that would overwrite the pin manifest."""
+    """Reject a candidates --output that would overwrite a pin manifest.
+
+    Both the selected manifest and the canonical default manifest are
+    protected: pointing --manifest at another file must not make the
+    canonical manifest writable.
+    """
     target = Path(output)
-    manifest = Path(manifest_path)
-    if _same_file(target, manifest):
-        raise PinError(f"refused: --output {target} is the pin manifest {manifest}; "
-                       "candidate output must be a separate file")
+    for manifest in (Path(manifest_path), DEFAULT_MANIFEST):
+        if _same_file(target, Path(manifest)):
+            raise PinError(f"refused: --output {target} is the pin manifest {manifest}; "
+                           "candidate output must be a separate file")
 
 
 def entries_by_id(manifest: dict) -> dict:

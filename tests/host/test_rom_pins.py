@@ -196,6 +196,56 @@ class RomPinsTest(unittest.TestCase):
         self.assertFalse(output.exists())
         self.assert_candidates_output_refused(path, output)
 
+    def canonical_manifest(self):
+        path = self.dir / "canonical" / "rom_pins.json"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps({
+            "schema": "pce-rom-pins-v1",
+            "roms": [entry("canonical-rom", sha(b"C"), "c")]}) + "\n",
+            encoding="utf-8")
+        return path
+
+    def assert_canonical_output_refused(self, make_output):
+        # R4: selecting another manifest must not make the canonical manifest writable.
+        selected = self.manifest(entry("rom-a", sha(b"A"), "a"))
+        canonical = self.canonical_manifest()
+        before = {path: hashlib.sha256(path.read_bytes()).hexdigest()
+                  for path in (selected, canonical)}
+        original = rom_pins.DEFAULT_MANIFEST
+        rom_pins.DEFAULT_MANIFEST = canonical
+        self.addCleanup(setattr, rom_pins, "DEFAULT_MANIFEST", original)
+        output = make_output(canonical)
+        code = self.candidates(selected, output, fake_builders({"a": b"A"}))
+        self.assertEqual(code, 1)
+        for path, digest in before.items():
+            self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), digest,
+                             f"a refused --output must leave {path} unchanged")
+
+    def test_candidates_refuses_canonical_manifest_output_absolute(self):
+        self.assert_canonical_output_refused(lambda canonical: canonical)
+
+    def test_candidates_refuses_canonical_manifest_output_relative(self):
+        self.assert_canonical_output_refused(
+            lambda canonical: os.path.relpath(canonical, Path.cwd()))
+
+    def test_candidates_refuses_canonical_manifest_output_through_symlink(self):
+        def make_output(canonical):
+            link = self.dir / "canonical-link.json"
+            link.symlink_to(canonical)
+            return link
+        self.assert_canonical_output_refused(make_output)
+
+    def test_candidates_refuses_canonical_manifest_output_hardlink(self):
+        def make_output(canonical):
+            link = self.dir / "canonical-hardlink.json"
+            os.link(canonical, link)
+            return link
+        self.assert_canonical_output_refused(make_output)
+
+    def test_candidates_refuses_canonical_manifest_output_with_unresolved_parent(self):
+        self.assert_canonical_output_refused(
+            lambda canonical: canonical.parent / "missing" / ".." / "rom_pins.json")
+
     def test_candidates_writes_a_non_manifest_output(self):
         path = self.manifest(entry("rom-a", sha(b"A"), "a"))
         before = path.read_bytes()
