@@ -281,7 +281,30 @@ guards all future default builds.
 - Owner approval covers this pin only: $34 stays DEV-only, ABI UNKNOWN,
   approval null, release_eligible false; no compatibility claim, and API
   VERIFIED states are untouched.
-- observed value (#1236 R1): f75e53567328fac8657d3f17e0888a0c501c5d1afb1264390cf59511c285bd43.
+- observed value (#1236 R1, history): f75e53567328fac8657d3f17e0888a0c501c5d1afb1264390cf59511c285bd43.
+
+- re-based for the Lane B $42 MA_DIV16S normal-DEV bank4 migration (PR
+  #1254, Refs #1020, #76; Owner-approved independent work).
+  `spec/multibank_map_dev.json` now maps $42 to bank4
+  (`src/bank4/slot_42_bank4.s`) behind the existing $42 bank0 dispatcher,
+  and declares `div16u_finish` as a named bank0 shared routine so the
+  single $43 tail stays reachable from the bank4 body. The profile is
+  unchanged (`dev-multibank`, normal DEV); this is not a promotion of the
+  experimental profile. Procedure unchanged: `python3 tools/build_rom.py
+  --mode debug` then build_ipl_loader_bios(original, out, sel=0x0109,
+  mode='debug', variant='main', defines=()) with the pinned cc65
+  71746c829e77f74c2b601a7d16821170c2610df3 (no extra defines).
+  Deterministic across fresh temporary directories.
+- capacity at the measured HEAD (linked dev.map, debug): bank0 1940/8192 B
+  used (was 2143 B), headroom below the $E800 overlay 213 B (was 10 B);
+  OVERRIDES $E206-$E72A (end-exclusive $E72B), 1317 B (was $E206-$E7F5,
+  1520 B); $42 bank0 dispatcher 85 B; bank4 288/8192 B ($42 body
+  $C000-$C11F). OVERRIDES_HI is unchanged ($FF7A-$FFE0, 103 B).
+- Owner approval covers this pin only: $42 stays DEV-only, ABI
+  UNVERIFIED, approval null, release_eligible false; the dispatcher raises
+  the $42 caller-SP lower bound to S >= $0D at dispatcher entry (caller
+  SP >= $0F) as recorded by the per-slot STACK_BOUNDS row.
+- observed value (PR #1254): 3c0483156a22555652a8198ae275ad4d043c23b9493be4535b9208caf8fe058b.
 """
 import hashlib
 import sys
@@ -301,12 +324,12 @@ SEL = 0x0109
 MODE = "debug"
 VARIANT = "main"
 
-# Owner-approved re-pin (2026-12-15): measured at HEAD 20315ef0 with the
-# 41 B $34 EX_DMAMOD direct body (Option C) linked, and reproduced at the
-# synced HEAD 19b06b37. Old value e9890e3c... was the pre-R1 image. Build
-# conditions as documented above (pinned cc65 71746c8, debug, sel=$0109,
-# variant=main, no defines). The approved value lives once, in
-# spec/rom_pins.json (id: default-ipl-loader).
+# The approved value lives once, in spec/rom_pins.json (id:
+# default-ipl-loader); this module never keeps an inline pin. The latest
+# re-pin is PR #1254 for the $42 MA_DIV16S normal-DEV bank4 migration
+# (#1236 R1 and earlier re-pins above are history). Build conditions as
+# documented above (pinned cc65 71746c8, debug, sel=$0109, variant=main,
+# no defines).
 EXPECTED_DEFAULT_SHA256 = approved_sha("default-ipl-loader")
 
 REBASELINE_HINT = (

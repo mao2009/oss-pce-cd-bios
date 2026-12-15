@@ -1,0 +1,368 @@
+{
+  "scope": "DEV ROM real-core run of project-own MA_DIV16S, NOT the reference BIOS ABI",
+  "sp_meaning": "caller SP before the divisor pushes; entry SP = caller SP - 4",
+  "mpr_checked": "MPR1 and MPR7 only",
+  "rom_sha256": "432246d178cac63230426aa10b94a6605bd0d87faa872f9c372ca0620cad379f",
+  "cases": [
+    {
+      "dividend": 0,
+      "divisor": 1,
+      "caller_sp": 255
+    },
+    {
+      "dividend": 100,
+      "divisor": 7,
+      "caller_sp": 255
+    },
+    {
+      "dividend": 65436,
+      "divisor": 7,
+      "caller_sp": 255
+    },
+    {
+      "dividend": 100,
+      "divisor": 65529,
+      "caller_sp": 255
+    },
+    {
+      "dividend": 65436,
+      "divisor": 65529,
+      "caller_sp": 255
+    },
+    {
+      "dividend": 32767,
+      "divisor": 1,
+      "caller_sp": 255
+    },
+    {
+      "dividend": 32768,
+      "divisor": 2,
+      "caller_sp": 255
+    },
+    {
+      "dividend": 32768,
+      "divisor": 65535,
+      "caller_sp": 255
+    },
+    {
+      "dividend": 5,
+      "divisor": 0,
+      "caller_sp": 255
+    },
+    {
+      "dividend": 65531,
+      "divisor": 0,
+      "caller_sp": 255
+    },
+    {
+      "dividend": 0,
+      "divisor": 0,
+      "caller_sp": 255
+    },
+    {
+      "dividend": 65535,
+      "divisor": 2,
+      "caller_sp": 255
+    },
+    {
+      "dividend": 7,
+      "divisor": 65533,
+      "caller_sp": 255
+    },
+    {
+      "dividend": 1,
+      "divisor": 1,
+      "caller_sp": 255
+    },
+    {
+      "dividend": 65535,
+      "divisor": 65535,
+      "caller_sp": 255
+    },
+    {
+      "dividend": 32767,
+      "divisor": 65535,
+      "caller_sp": 255
+    },
+    {
+      "dividend": 1000,
+      "divisor": 3,
+      "caller_sp": 255
+    },
+    {
+      "dividend": 64536,
+      "divisor": 3,
+      "caller_sp": 255
+    },
+    {
+      "dividend": 4660,
+      "divisor": 256,
+      "caller_sp": 255
+    },
+    {
+      "dividend": 32769,
+      "divisor": 256,
+      "caller_sp": 255
+    },
+    {
+      "dividend": 65436,
+      "divisor": 7,
+      "caller_sp": 17
+    },
+    {
+      "dividend": 32768,
+      "divisor": 65535,
+      "caller_sp": 17
+    }
+  ],
+  "negative_cases": [
+    {
+      "case": "42_without_CLD_D1",
+      "rejected": 3,
+      "fields": [
+        "remainder_hi",
+        "remainder_lo"
+      ],
+      "first": "nocld-ff9c-fff9: A/X/P/Y/remHI/remLO/SP observed (14, 0, 12, 165, 102, 100, 255), expected (14, 0, 12, 165, 255, 254, 255)"
+    }
+  ],
+  "arithmetic_mutants": [
+    {
+      "mutant": "a_restoring_bcc_to_bcs",
+      "rejected": 15,
+      "fields": [
+        "P.N",
+        "P.V",
+        "P.Z",
+        "quotient_hi",
+        "quotient_lo",
+        "remainder_hi",
+        "remainder_lo"
+      ],
+      "rejected_by": [
+        "0064/0007",
+        "FF9C/0007",
+        "0064/FFF9",
+        "FF9C/FFF9",
+        "7FFF/0001",
+        "8000/0002",
+        "8000/FFFF",
+        "0007/FFFD",
+        "0001/0001",
+        "FFFF/FFFF",
+        "7FFF/FFFF",
+        "03E8/0003",
+        "FC18/0003",
+        "1234/0100",
+        "8001/0100"
+      ],
+      "first": "a_restoring_bcc_to_bcs-0064-0007: A/X/P/Y/remHI/remLO/SP observed (0, 0, 14, 165, 0, 100, 255), expected (14, 0, 12, 165, 0, 2, 255)"
+    },
+    {
+      "mutant": "b_quotient_negate_skipped",
+      "rejected": 7,
+      "fields": [
+        "P.N",
+        "quotient_hi",
+        "quotient_lo"
+      ],
+      "rejected_by": [
+        "FF9C/0007",
+        "0064/FFF9",
+        "8000/0002",
+        "0007/FFFD",
+        "7FFF/FFFF",
+        "FC18/0003",
+        "8001/0100"
+      ],
+      "first": "b_quotient_negate_skipped-ff9c-0007: A/X/P/Y/remHI/remLO/SP observed (14, 0, 12, 165, 255, 254, 255), expected (242, 255, 140, 165, 255, 254, 255)"
+    },
+    {
+      "mutant": "c_remainder_negate_skipped",
+      "rejected": 5,
+      "fields": [
+        "remainder_hi",
+        "remainder_lo"
+      ],
+      "rejected_by": [
+        "FF9C/0007",
+        "FF9C/FFF9",
+        "FFFF/0002",
+        "FC18/0003",
+        "8001/0100"
+      ],
+      "first": "c_remainder_negate_skipped-ff9c-0007: A/X/P/Y/remHI/remLO/SP observed (242, 255, 140, 165, 0, 2, 255), expected (242, 255, 140, 165, 255, 254, 255)"
+    },
+    {
+      "mutant": "d_dividend_sign_skipped",
+      "rejected": 7,
+      "fields": [
+        "P.N",
+        "P.V",
+        "P.Z",
+        "quotient_hi",
+        "quotient_lo",
+        "remainder_hi",
+        "remainder_lo"
+      ],
+      "rejected_by": [
+        "FF9C/0007",
+        "FF9C/FFF9",
+        "8000/0002",
+        "8000/FFFF",
+        "FFFF/0002",
+        "FC18/0003",
+        "8001/0100"
+      ],
+      "first": "d_dividend_sign_skipped-ff9c-0007: A/X/P/Y/remHI/remLO/SP observed (132, 36, 12, 165, 0, 0, 255), expected (242, 255, 140, 165, 255, 254, 255)"
+    },
+    {
+      "mutant": "e_overflow_flag_removed",
+      "rejected": 1,
+      "fields": [
+        "P.V"
+      ],
+      "rejected_by": [
+        "8000/FFFF"
+      ],
+      "first": "e_overflow_flag_removed-8000-ffff: A/X/P/Y/remHI/remLO/SP observed (0, 128, 140, 165, 0, 0, 255), expected (0, 128, 204, 165, 0, 0, 255)"
+    },
+    {
+      "mutant": "h_divisor_sign_skipped",
+      "rejected": 6,
+      "fields": [
+        "P.N",
+        "P.V",
+        "P.Z",
+        "quotient_hi",
+        "quotient_lo",
+        "remainder_hi",
+        "remainder_lo"
+      ],
+      "rejected_by": [
+        "0064/FFF9",
+        "FF9C/FFF9",
+        "8000/FFFF",
+        "0007/FFFD",
+        "FFFF/FFFF",
+        "7FFF/FFFF"
+      ],
+      "first": "h_divisor_sign_skipped-0064-fff9: A/X/P/Y/remHI/remLO/SP observed (0, 0, 14, 165, 0, 100, 255), expected (242, 255, 140, 165, 0, 2, 255)"
+    },
+    {
+      "mutant": "i_divisor_sign_not_in_quotient",
+      "rejected": 6,
+      "fields": [
+        "P.N",
+        "P.V",
+        "quotient_hi",
+        "quotient_lo"
+      ],
+      "rejected_by": [
+        "0064/FFF9",
+        "FF9C/FFF9",
+        "8000/FFFF",
+        "0007/FFFD",
+        "FFFF/FFFF",
+        "7FFF/FFFF"
+      ],
+      "first": "i_divisor_sign_not_in_quotient-0064-fff9: A/X/P/Y/remHI/remLO/SP observed (14, 0, 12, 165, 0, 2, 255), expected (242, 255, 140, 165, 0, 2, 255)"
+    },
+    {
+      "mutant": "j_overflow_check_wrong_value",
+      "rejected": 2,
+      "fields": [
+        "P.V"
+      ],
+      "rejected_by": [
+        "0000/0001",
+        "8000/FFFF"
+      ],
+      "first": "j_overflow_check_wrong_value-0000-0001: A/X/P/Y/remHI/remLO/SP observed (0, 0, 78, 165, 0, 0, 255), expected (0, 0, 14, 165, 0, 0, 255)"
+    },
+    {
+      "mutant": "f_divide_by_zero_branch_inverted",
+      "rejected": 20,
+      "fields": [
+        "P.C",
+        "P.N",
+        "P.V",
+        "P.Z",
+        "quotient_hi",
+        "quotient_lo",
+        "remainder_hi",
+        "remainder_lo"
+      ],
+      "rejected_by": [
+        "0000/0001",
+        "0064/0007",
+        "FF9C/0007",
+        "0064/FFF9",
+        "FF9C/FFF9",
+        "7FFF/0001",
+        "8000/0002",
+        "8000/FFFF",
+        "0005/0000",
+        "FFFB/0000",
+        "0000/0000",
+        "FFFF/0002",
+        "0007/FFFD",
+        "0001/0001",
+        "FFFF/FFFF",
+        "7FFF/FFFF",
+        "03E8/0003",
+        "FC18/0003",
+        "1234/0100",
+        "8001/0100"
+      ],
+      "first": "f_divide_by_zero_branch_inverted-0000-0001: A/X/P/Y/remHI/remLO/SP observed (0, 0, 15, 165, 0, 0, 255), expected (0, 0, 14, 165, 0, 0, 255)",
+      "divide_by_zero_rejection": {
+        "case": "0005/0000",
+        "fields": [
+          "quotient_lo",
+          "quotient_hi",
+          "P.N",
+          "P.Z",
+          "P.C"
+        ]
+      }
+    },
+    {
+      "mutant": "g_divide_by_zero_c_flag_cleared",
+      "rejected": 3,
+      "fields": [
+        "P.C"
+      ],
+      "rejected_by": [
+        "0005/0000",
+        "FFFB/0000",
+        "0000/0000"
+      ],
+      "first": "g_divide_by_zero_c_flag_cleared-0005-0000: A/X/P/Y/remHI/remLO/SP observed (0, 0, 14, 165, 0, 5, 255), expected (0, 0, 15, 165, 0, 5, 255)",
+      "divide_by_zero_rejection": {
+        "case": "0005/0000",
+        "fields": [
+          "P.C"
+        ]
+      }
+    },
+    {
+      "mutant": "k_divide_by_zero_remainder_hi_wrong",
+      "rejected": 2,
+      "fields": [
+        "remainder_hi"
+      ],
+      "rejected_by": [
+        "0005/0000",
+        "FFFB/0000"
+      ],
+      "first": "k_divide_by_zero_remainder_hi_wrong-0005-0000: A/X/P/Y/remHI/remLO/SP observed (0, 0, 15, 165, 5, 5, 255), expected (0, 0, 15, 165, 0, 5, 255)",
+      "divide_by_zero_rejection": {
+        "case": "0005/0000",
+        "fields": [
+          "remainder_hi"
+        ]
+      }
+    }
+  ]
+}

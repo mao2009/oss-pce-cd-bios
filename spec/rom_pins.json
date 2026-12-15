@@ -13,14 +13,14 @@
         "variant": "main",
         "defines": []
       },
-      "sha256": "f75e53567328fac8657d3f17e0888a0c501c5d1afb1264390cf59511c285bd43",
+      "sha256": "3c0483156a22555652a8198ae275ad4d043c23b9493be4535b9208caf8fe058b",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "python3 tools/build_rom.py --mode debug; build_ipl_loader_bios(original, out, sel=0x0109, mode='debug', variant='main', defines=())",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 Owner-approved re-pin (2026-12-15); tests/host/test_696_default_image_hash.py"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -48,14 +48,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "f1df284400b3cab577089f4e3aa4ed32fd9e3b37c80b04596d22dabeb529fbee",
+      "sha256": "ab5f3622880ee8b3108ef5a7192314c2a8a7158382809763ba289289f9621df7",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/host/test_build_g5_35_host.py (intentional builder changes require Owner-approved pin updates)"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -83,14 +83,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "fab1f37f1cf0481a6368088f42113ea0fe0fadc3fcfbf66bfc66ebcd2af9ba89",
+      "sha256": "1364c0b0056bf455226ec9e14a77e7aee0a283c17f4bf176fe3f8ac9129a9fc8",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/host/test_build_g5_35_host.py (intentional builder changes require Owner-approved pin updates)"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -118,14 +118,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "73172ac57cbdd221513d33361e8f287ee6bbe20afcfa7a0c203ec2956829eefc",
+      "sha256": "9b17b1cf2179e12d8c4ee3b56f915cdf455ca144f81710ca2cfce41712fafa7f",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/host/test_build_g5_35_host.py (intentional builder changes require Owner-approved pin updates)"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -153,14 +153,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "b5d6d0e383bea1e7be242409334c663e502e0fdb611b8fd7efefa0d003db4004",
+      "sha256": "d24a30df94962af9db74cf443b40e8dfb21aa77d9eb47fb34f06ef7eb68141ca",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/host/test_build_g5_35_host.py (intentional builder changes require Owner-approved pin updates)"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -188,14 +188,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "18521495aab356354590b0b1b646cebb50333465b14a4c54242c8edbad7c50df",
+      "sha256": "1e0398c33e36396378e35b3386448262c8e1d09510067b92070a471674c14dfd",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/host/test_build_g5_35_host.py (intentional builder changes require Owner-approved pin updates)"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -223,14 +223,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "12cb6c7e3d0d29a420f0efff43bfba5012784fdb2d292f48ef191149c361a362",
+      "sha256": "a8156b4a39c493d397fa767f7657bd8fdf93cf31776ddf402ebf9cb41856122e",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/host/test_build_g5_35_host.py (intentional builder changes require Owner-approved pin updates)"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -258,14 +258,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "567e4a652535756cceba76b91ebfcce46fc794f8169a491427a3c2774a65b80c",
+      "sha256": "628865b8fb37803c3fcd54772811bc9718f08e0d8ac852ddf42ba1fd14bc9bc8",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/host/test_build_g5_35_host.py (intentional builder changes require Owner-approved pin updates)"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -293,14 +293,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "9eae3387bfd63c4af1381694d1373b7b0ff6361ed39a7a17a008e2fdb42c6bca",
+      "sha256": "e021f51e676045f9c9689a814fd0b5faeee383b7db94fcb71e22410dc5e1d0ff",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/host/test_build_g5_35_host.py (intentional builder changes require Owner-approved pin updates)"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -328,14 +328,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "f04617378f175eedac53df1486a16359298c5e79779ca3521eca9294ba75ce8e",
+      "sha256": "dfd12ab98e00d6b12df60d21bc7896955283a523d70db0a422339471ec1f5b0a",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/host/test_build_g5_35_host.py (intentional builder changes require Owner-approved pin updates)"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -363,14 +363,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "9f4a012bd33718a614cfe28170f752163ad8349970adf5cb21f3df8c99f8b694",
+      "sha256": "4130455346e85cb4fd12daf65f6a1ef6e35118c093cad2f43e211bb1154fda45",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/host/test_build_g5_35_host.py (intentional builder changes require Owner-approved pin updates)"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -398,14 +398,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "9a74aabc3d4fd021423f20d76a685bc2359d902252da932e8332f1ad7f62e592",
+      "sha256": "5afb4ba097144fd925cd2ae42780bd8e0cdb792b50bae03a9c2175cd765a760f",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/host/test_build_g5_35_host.py (intentional builder changes require Owner-approved pin updates)"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -433,14 +433,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "3333cf72d33cdff735aa1ebdb004041bf3b213b6f474f1451630108bfc5fa23e",
+      "sha256": "8c6a1296cbc2707635b8b48690ed953e746ee0ec75e270b8ae672635cd028308",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/host/test_build_g5_35_host.py (intentional builder changes require Owner-approved pin updates)"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -468,14 +468,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "ba8f533993a8ecededd100d0ffb3211f660f2f95dd27d20067601d3b2923db77",
+      "sha256": "821cb4c8e7df4e6d1b8c44b098a9b9ce6653ae8c3a7b0d579e522cd501307d06",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/host/test_build_g5_35_host.py (intentional builder changes require Owner-approved pin updates)"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -503,14 +503,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "8458fcab4a45eaa2b44a2153238942cf06f82eaa43b57dfc59d92f003981ca4b",
+      "sha256": "1cef094ed441528972d608e828dadcaae4857a4f3eff2c9a3a3f9f63a86631b4",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/host/test_build_g5_35_host.py (intentional builder changes require Owner-approved pin updates)"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -538,14 +538,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "e79bc6a3075afd3023fb0d0739d71cd19acb0535aea9f8a354f371490a07033f",
+      "sha256": "10b8d47b0524fb4042d1a94d93f0f9903d0c341beb44256d5503d726106b1f22",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/host/test_build_g5_35_host.py (intentional builder changes require Owner-approved pin updates)"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -573,14 +573,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "b5c98a1fc335fb8190f199a575ba913e6d5369681aa470c839f4732febae2161",
+      "sha256": "6fa34e3b3f164e23f4336ec19ef78d8be8c69a9b74cf7d88696a89f805cc08d5",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/host/test_build_g5_35_host.py (intentional builder changes require Owner-approved pin updates)"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -608,14 +608,14 @@
           "$2B": "experimental"
         }
       },
-      "sha256": "e8ddf83ed0fe1c3e9ddf3fe9a98e501e82f1800efbe32cdd011b4ec959087877",
+      "sha256": "fe161afa024b216ec320c4a4ede57d28d7dfca6d79b3a3f16185d3c358a82ba1",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, private_input=False, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=experimental, cd_2C=experimental, cd_2B=experimental)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/integration/test_g5_expg_843.py (ExpG image identity pin)"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     }
   ]
