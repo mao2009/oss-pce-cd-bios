@@ -280,8 +280,12 @@ SEL = 0x0109
 MODE = "debug"
 VARIANT = "main"
 
+# Owner-approved re-pin (2026-12-15): measured at HEAD 37e1f438 with
+# $34 EX_DMAMOD linked (Option C). Old value 5e939581... was the pre-$34
+# image. Build conditions as documented above (pinned cc65 71746c8, debug,
+# sel=$0109, variant=main, no defines).
 EXPECTED_DEFAULT_SHA256 = (
-    "5e9395816b761291b0f9a1f89032488ccf61159a7b3936e94c86c22ed93a85fb"
+    "e9890e3cc7c76fad50b9f88a5fd946d52d600f7da2f631a9b89fa092fb34669d"
 )
 
 REBASELINE_HINT = (
