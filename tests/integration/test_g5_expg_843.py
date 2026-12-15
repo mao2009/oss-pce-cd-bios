@@ -378,6 +378,9 @@ class Expg843FullChain(unittest.TestCase):
         sys.path[:0] = [str(ROOT / "tools")]
         import build_experimental_bios_boot as beb
         data = self.rom.read_bytes()
+        # The G5 contract excludes $33 and $47, so the API area legitimately
+        # differs from the normal DEV ROM: diff against the builder's API-only
+        # reference linked from the same excluded object set.
         reference = self.out / "api-area-expg-g5.bin"
         self.assertTrue(reference.is_file(), f"missing {reference.name}")
         base = reference.read_bytes()

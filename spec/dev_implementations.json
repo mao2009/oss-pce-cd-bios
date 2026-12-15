@@ -915,13 +915,24 @@
         "status": "UNKNOWN",
         "note": "reference System Card contract not verified; DEV-only project spec"
       },
-      "implementation": null,
-      "host_evidence": [],
-      "real_core_evidence": [],
+      "implementation": {
+        "source": "src/overrides/slot_33.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract, Issue #61 (VDC CR R05 bits 7/6 BB+SB cleared; public HuC6270 manual + pinned Geargrafx notes; no reference code used)"
+      },
+      "host_evidence": [
+        "tests/host/test_ex_dspoff_dev.py",
+        "tests/host/test_ex_dspoff_prepared_dev.py",
+        "tests/host/test_ex_dspoff_wired.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/test_ex_dspoff_real_core.py"
+      ],
       "approval": {
         "approved_by": null,
         "review_ref": null
-      }
+      },
+      "note": "DEV ROM implemented as a DEV-only override in OVERRIDES_HI ($FF7A, 41 B) and host-tested; the real-core target is the linked body reached via $E099 -> api_slot_33, executed only where the pinned Geargrafx debugger objects exist (BLOCKED_ENV otherwise, never a pass). ABI UNVERIFIED. NOT_READY until owner approval is recorded; release_eligible false."
     },
     {
       "id": 52,
