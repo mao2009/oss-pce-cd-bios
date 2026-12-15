@@ -216,7 +216,8 @@ class BuildIrqon2cHostTests(unittest.TestCase):
             # #1236 R1 re-pin: the $34 EX_DMAMOD direct body grew 40 -> 41 B
             # (+1 B) in lower OVERRIDES; all seven stub-default builders still
             # converge; cross-checked vs test-reported actuals.
-            pinned = "f1df284400b3cab577089f4e3aa4ed32fd9e3b37c80b04596d22dabeb529fbee"
+            from rom_pins import approved_sha
+            pinned = approved_sha("g5-stub-default/stub-stub-stub-stub")
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from pinned baseline")
 
