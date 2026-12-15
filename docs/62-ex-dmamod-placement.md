@@ -274,6 +274,15 @@ The direct caller-SP floor `$06` is already proved from linked bytes by
 applies to C unchanged. It is a zero-margin boundary in both paths: at `$06`
 the deepest S is `$00`.
 
+`tests/host/test_34_direct_placement.py` adds the remaining post-#1233 link
+checks that do not need the link: byte-identical 40 B bodies from both
+wrappers (one algorithm, no wrapper-local instructions), explicit Carry on
+both exits, MPR0-only window (MPR6 never touched), the exact memory writers
+(`$2243` mirror, VDC ST0/ST1, no ST2) plus the exclusive `$2243` writer in
+`src/`, the `$06`/`$05` direct stack floor, the unchanged table entry `$E09C`,
+fail-safe G5 classification (neither required nor excludable), the reference
+JSR gate staying DENY, and the slot staying unlinked/unledgered in normal DEV.
+
 Real-core: **not run for the direct path.** It cannot be linked into the normal
 DEV ROM at the current capacity (8 B in this worktree, 18 B on `9d485815`), so
 there is no direct-path image to execute. The existing multibank-experimental
@@ -320,6 +329,14 @@ dispatcher. Its `$06` floor is equally zero-margin, but it has one component
 fewer, 6 fewer bytes of consumption, and no MPR6 window (the #1024 IRQ
 reentrancy concern does not apply to the direct path; T=1 entry stays
 UNVERIFIED for both).
+
+Re-confirmed on this branch (`test_34_sp_boundary` GREEN, 8 tests): the bank2
+public path still consumes exactly 12 B below caller SP; `$0C` is the exact
+non-wrapping floor (`min S = $00`, margin 0, no write at or above caller SP);
+`$0B` wraps through `$FF`; `$0A` also writes `$FF` above the caller's live
+stack; and neither the dispatcher nor the body contains a runtime stack guard.
+The direct `$06` floor has the same zero margin (`min S = $00`), now re-proved
+from the direct body's own linked bytes.
 
 ### 8.5 A/B/C comparison after #1233
 
