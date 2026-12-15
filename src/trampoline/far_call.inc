@@ -55,11 +55,19 @@
 ;   the PoC precedent only; every new instance MUST declare and re-prove its
 ;   own bound (see tests/host/test_wave4_laneB_dispatcher.py STACK_BOUNDS --
 ;   unlisted slots fail closed). Do NOT blindly apply $0D/$0B/$05 elsewhere.
-; - T-flag/IRQ scope: SEI masks only the MPR6 switch window; the final PLP
-;   restores caller P (incl. I). Verified domain is T=0, I=1 (guest enters
-;   with SEI); this file contains no block-transfer instructions
-;   (TIA/TDD/TII/TIN/TAI -- host-enforced). T=1 entry and IRQ reentrancy
-;   across the switch window are explicitly UNVERIFIED (tracked in #1024).
+; - T-flag/IRQ scope: `sei` runs immediately after the entry `php`, so IRQs
+;   are masked from there through the final `plp`: the guard, the MPR6
+;   save/switch, the body call and the MPR6 restore all run at I=1. The
+;   final `plp` restores caller P (incl. I) and only `rts` follows it, so
+;   for an I=0 caller the IRQ-exposed regions are OUTSIDE this file's
+;   protection: (1) caller JSR + entry PHP before `sei` (S >= caller_SP-3),
+;   (2) after the final PLP, before RTS (S = caller_SP-1). In both, a 3-byte
+;   IRQ entry frame stays below caller SP for caller_SP >= $09; the IRQ
+;   handler's own stack use is outside this contract. Verified domain is
+;   T=0, I=1 (guest enters with SEI); this file contains no block-transfer
+;   instructions (TIA/TDD/TII/TIN/TAI -- host-enforced). T=1 entry and IRQ
+;   reentrancy are UNVERIFIED (tracked in #1024; this file does not settle
+;   all of #1024).
 .ifndef FAR_BANK
 .error "far_call.inc requires FAR_BANK to be defined by the including slot file"
 .endif
@@ -69,22 +77,54 @@
     ; Runtime caller-SP guard (#1233), before the MPR6 save/switch and before
     ; any frame push. The caller JSR has already pushed 2 bytes, so at this
     ; point S = caller_SP - 2; after the guard's own PHP [1] and PHX, X =
-    ; S = caller_SP - 4. The in-contract floor is caller_SP >= $09 (the body
-    ; reaches S = caller_SP - 9 at its PHP), so accept caller_SP - 4 in
-    ; [$05, $FB]. $FC..$FF after two pushes can only come from a wrapped
-    ; caller_SP < 4; those are rejected too instead of being mistaken for a
-    ; large stack pointer. Reject returns normally (RTS) with a DEFINED
-    ; signal: C = 1, A/X/Y preserved, every other P bit = caller P.
+    ; S = caller_SP - 4. caller_SP >= $09 is the normal-call precondition
+    ; (the body reaches S = caller_SP - 9 at its PHP), so accept
+    ; caller_SP - 4 in [$05, $FB].
+    ; $04..$08: no push wraps; the guard rejects only because the floor is
+    ; $09. The stack is balanced and nothing was written above caller SP.
+    ; $00..$03: X is $FC..$FF and the second compare rejects. S has already
+    ; wrapped through $00, and the wrapping push differs per value (it is not
+    ; always the caller's JSR):
+    ;   $00  caller JSR writes $00,$FF (JSR itself wraps; $FF is above SP)
+    ;   $01  caller JSR writes $01,$00 (S $00->$FF); PHP writes $FF
+    ;   $02  caller JSR writes $02,$01; PHP writes $00 (S->$FF); PHX $FF
+    ;   $03  caller JSR writes $03,$02; PHP $01; PHX $00 (S->$FF)
+    ; At $00..$02 a byte above caller SP was written before the guard could
+    ; stop it, and the guard cannot undo it. At $03 no byte above caller SP
+    ; was written, but X=$FF is indistinguishable from a large SP, so the
+    ; reject is conservative. Only the return contract is asserted for
+    ; $00..$03, NOT live-stack protection for arbitrary SP. The reject RTS
+    ; restores S to caller_SP in all four cases.
+    ; Reject returns normally (RTS) with a DEFINED but AUXILIARY signal:
+    ; C = 1, A/X/Y preserved, every other P bit = caller P. C = 1 alone does
+    ; NOT identify a reject: the normal path restores caller P (C included),
+    ; so a caller that entered with C = 1 also returns C = 1 after a
+    ; successful sqrt. The body never runs on reject, so A is not a sqrt
+    ; result there; an out-of-contract return must not be used as one.
     ; IRQs are already masked by the SEI above; the guard restores caller P
     ; (including I) on both paths, so the reject path does not change I.
-    ; NMI is NOT masked: at the $09 floor the deepest S is $00, so a 3-byte
-    ; NMI entry frame would wrap and write $FF/$FE above caller SP. The
-    ; no-interrupt floor is $09; the NMI-entry-safe floor is $09 + 2
-    ; (the 3-byte NMI frame must not wrap). NMI absence across the call is
-    ; the caller contract (docs/497-mpr1-stack-contract.md §4.1,
-    ; docs/62-ex-dmamod). MPR6 is held
-    ; at the body bank across the body window, so an NMI handler must be
-    ; bank-agnostic or preserve MPR6.
+    ; NMI is NOT masked by SEI. Per-API NMI boundary, normal deepest
+    ; S = caller_SP - 9 (a 3-byte interrupt entry frame is assumed):
+    ;   $09  no-interrupt floor only: entry writes $00,$FF,$FE (two bytes
+    ;        above caller SP)
+    ;   $0A  entry writes $01,$00,$FF (one byte above caller SP)
+    ;   $0B  per-API NMI-ENTRY-ONLY boundary: entry writes $02,$01,$00,
+    ;        nothing above caller SP, but S ends at $FF, so the handler's own
+    ;        pushes still overwrite above caller SP. NOT "wrap-free".
+    ;   $0C  per-API combined normal+NMI-entry NO-WRAP floor (ends S = $00)
+    ;   >= $0D per-API: entry stays below caller SP; handler use UNSETTLED
+    ; The NMI handler's own additional stack use is UNSETTLED at every value.
+    ; (a) The pinned Geargrafx core has no NMI execution path: NMI is
+    ; NOT_APPLICABLE as a measurable path, which is NOT a safety proof.
+    ; (b) Real-hardware NMI is UNKNOWN (unmeasured here).
+    ; (c) $34's "NMI assumed absent" design note is $34's own DEV
+    ; assumption and is NOT a $44 contract.
+    ; (d) $44 has no Owner-approved formal NMI condition yet. The minimal
+    ; DEV-only proposal is "NMI absent across the call" (docs/78-ma-sqrt-
+    ; reference-prep.md); it awaits Owner approval. Until then NMI during the
+    ; call is out of contract, not protected. MPR6 is held at the body bank
+    ; across the body window, so an NMI handler must be bank-agnostic or
+    ; preserve MPR6.
     phx              ; [G1] save X (TSX below clobbers it)
     tsx              ; X = S = caller_SP - 4
     cpx #$05         ; caller_SP - 4 >= 5  <=>  caller_SP >= $09

@@ -9,13 +9,19 @@ stack pointer never to wrap through $FF. This module re-proves that boundary
 from the LINKED bytes of a real debug build, not from the source comments:
 
 - caller_SP = $09 (minimum in contract): the guard accepts; no wrap; the
-  deepest S is $00 and the call never writes at or above caller_SP.
-- caller_SP = $08 and below: the guard rejects with C=1 before the MPR6
-  switch, returns with RTS, restores the stack pointer and leaves the live
-  stack (above caller_SP) untouched. Without the guard $08 wraps through $FF
-  at the body php and $06 overwrites two caller bytes.
-- caller_SP < 4: already wrapped by the caller's own JSR; the guard still
-  rejects and balances the stack (only the return contract is asserted).
+  deepest S is $00 and the call never writes above caller_SP (the caller JSR
+  return address is written at caller_SP/caller_SP-1).
+- caller_SP = $04..$08: no push wraps; the guard rejects with C=1 before the
+  MPR6 switch, returns with RTS, restores the stack pointer and writes
+  nothing above caller_SP. Without the guard $08 would wrap through $FF at
+  the body php.
+- caller_SP = $00..$03: S has already wrapped through $00 and exactly which
+  push wraps depends on the value (JSR at $00/$01, PHP at $02, PHX at $03;
+  see the test below). At $00..$02 a byte above caller_SP was written before
+  the guard ran; at $03 nothing above caller_SP was written but X=$FF is
+  indistinguishable from a large SP, so the reject is conservative. The
+  guard still rejects and balances the stack, but only the return contract
+  is asserted -- no live-stack protection for arbitrary SP.
 - a representative larger caller_SP ($FF) behaves identically to $09.
 - the prologue is EXECUTED (guard branches included) from the linked bytes;
   the body and tail remain a linear push/pop walk, not an instruction-level
@@ -23,9 +29,13 @@ from the LINKED bytes of a real debug build, not from the source comments:
   STACK_BOUNDS row ($07 dispatcher entry = $09 caller).
 
 Scope: DEV-only, ABI UNVERIFIED, release_eligible false. This is not a
-System Card compatibility claim. NMI is not masked by SEI: the no-interrupt
-floor is $09, the NMI-entry-safe floor is $0B; NMI absence across the call is
-the documented caller contract (docs/497-mpr1-stack-contract.md).
+System Card compatibility claim. NMI is not masked by SEI: $09 is only the
+no-interrupt floor; $0B is the NMI-ENTRY-ONLY boundary (the entry frame stays
+below caller SP but S ends wrapped) and $0C the combined normal+NMI-entry
+no-wrap floor. The NMI handler's own stack use is UNSETTLED. NMI absence
+across the call is a minimal DEV-only proposal awaiting Owner approval
+(docs/78-ma-sqrt-reference-prep.md section 8.3), NOT an approved contract;
+the pinned core has no NMI path and real-hardware NMI is UNKNOWN.
 """
 import os
 import sys
@@ -94,7 +104,7 @@ def _branch_target(address, raw):
     return address + 2 + offset
 
 
-def _run_prologue(caller_sp, dispatcher):
+def _run_prologue(caller_sp, dispatcher, caller_p=0x20):
     """Execute the linked dispatcher up to its body JSR (or its reject RTS).
 
     Models the subset of HuC6280 used before the body call: the guard's
@@ -106,7 +116,7 @@ def _run_prologue(caller_sp, dispatcher):
     s = caller_sp & 0xFF
     a = x = 0x5A
     y = 0x3C
-    p = 0x20          # caller P: I=0, C=0, Z=0, N=0, V=0
+    p = caller_p      # caller P, e.g. 0x20: I=0, C=0, Z=0, N=0, V=0
     mem = {}
     writes = []
     mpr6 = MPR6_INIT
@@ -224,7 +234,7 @@ def _run_prologue(caller_sp, dispatcher):
     }
 
 
-def _simulate(caller_sp, dispatcher, body):
+def _simulate(caller_sp, dispatcher, body, caller_p=0x20):
     """Walk the linked call at `caller_sp` through the prologue, body and tail.
 
     The prologue is EXECUTED (guard branches included) by `_run_prologue`;
@@ -232,7 +242,7 @@ def _simulate(caller_sp, dispatcher, body):
     instruction-level proof of the body). Returns the prologue state plus the
     whole-call `min_s`, `wrapped` and `final_s`.
     """
-    pro = _run_prologue(caller_sp, dispatcher)
+    pro = _run_prologue(caller_sp, dispatcher, caller_p)
     if pro["result"] == "reject":
         pro.update(min_s=pro["min_s"], wrapped=pro["wrapped"],
                    final_s=pro["s"], plp_reads=[])
@@ -373,6 +383,107 @@ class TestSqrt44CallerSpBoundary(unittest.TestCase):
         self.assertTrue(all(i < first_mpr for i in guard_branches))
         self.assertFalse(any(m in ("tma", "tam") and o == MPR7
                              for _a, m, o in mnemonics))
+
+    def test_nmi_entry_boundary_table(self):
+        # NMI is not masked by SEI. At the normal deepest S a 3-byte NMI entry
+        # frame writes S, S-1, S-2. Derived from the linked bytes:
+        #   $09 no-interrupt floor only (entry overwrites above caller SP)
+        #   $0A still overwrites above caller SP
+        #   $0B NMI-entry-only boundary: entry stays below caller SP but S
+        #       ends wrapped at $FF -- NOT wrap-free (the handler's own
+        #       pushes overwrite above caller SP; handler use is UNSETTLED)
+        #   $0C combined normal+NMI-entry no-wrap floor (S ends at $00)
+        expected = {
+            0x09: {"deepest": 0x00, "overwrites": True, "end_s": 0xFD},
+            0x0A: {"deepest": 0x01, "overwrites": True, "end_s": 0xFE},
+            0x0B: {"deepest": 0x02, "overwrites": False, "end_s": 0xFF},
+            0x0C: {"deepest": 0x03, "overwrites": False, "end_s": 0x00},
+            0x0D: {"deepest": 0x04, "overwrites": False, "end_s": 0x01},
+            0xFF: {"deepest": 0xF6, "overwrites": False, "end_s": 0xF3},
+        }
+        for caller_sp, want in expected.items():
+            with self.subTest(caller_sp=hex(caller_sp)):
+                r = _simulate(caller_sp, self.dispatcher, self.body)
+                self.assertEqual(r["result"], "accept")
+                self.assertEqual(r["min_s"], want["deepest"])
+                writes = [(want["deepest"] - i) & 0xFF for i in range(3)]
+                self.assertEqual(any(address > caller_sp for address in writes),
+                                 want["overwrites"])
+                self.assertEqual((want["deepest"] - 3) & 0xFF, want["end_s"])
+        # $0B is the entry-only boundary (ends wrapped), $0C the no-wrap one.
+        self.assertEqual(expected[0x0B]["end_s"], 0xFF)
+        self.assertEqual(expected[0x0C]["end_s"], 0x00)
+
+    def test_low_sp_wrap_sources(self):
+        # $04..$08: nothing wraps; every write is at or below caller SP.
+        for caller_sp in range(0x04, 0x09):
+            with self.subTest(caller_sp=hex(caller_sp)):
+                r = _simulate(caller_sp, self.dispatcher, self.body)
+                self.assertEqual(r["result"], "reject")
+                self.assertLessEqual(max(r["writes"]), caller_sp)
+                self.assertEqual(r["final_s"], caller_sp)
+        # $00..$03: S has already wrapped through $00. Exactly which push
+        # wraps differs per value (derived from the writes, not assumed) and
+        # only the return contract is asserted: no live-stack protection.
+        #   $00 first write above caller SP is the 2nd JSR push
+        #   $01 it is the entry PHP (JSR wrapped S $00->$FF)
+        #   $02 it is the guard PHX (PHP wrapped S)
+        #   $03 nothing is written above caller SP, but PHX wrapped S to
+        #       $FF, so X=$FF and the guard rejects conservatively
+        first_above = {}
+        for caller_sp in range(0x00, 0x04):
+            with self.subTest(caller_sp=hex(caller_sp)):
+                r = _simulate(caller_sp, self.dispatcher, self.body)
+                self.assertEqual(r["result"], "reject")
+                self.assertEqual(r["final_s"], caller_sp)
+                self.assertEqual(r["mpr_writes"], [])
+                above = [i for i, address in enumerate(r["writes"])
+                         if address > caller_sp]
+                first_above[caller_sp] = above[0] if above else None
+        self.assertEqual(first_above, {0x00: 1, 0x01: 2, 0x02: 3, 0x03: None})
+
+    def test_reject_c_cannot_distinguish_from_success(self):
+        # The normal path restores caller P (C included), so a caller that
+        # entered with C=1 also returns C=1 after a successful sqrt. C=1 is
+        # only an auxiliary reject signal, never an error protocol.
+        for caller_p in (0x20, 0x21, 0x24):
+            with self.subTest(caller_p=hex(caller_p)):
+                reject = _simulate(0x08, self.dispatcher, self.body,
+                                   caller_p=caller_p)
+                self.assertEqual(reject["result"], "reject")
+                self.assertEqual(reject["p"], caller_p | 0x01)
+                self.assertEqual(reject["mpr_writes"], [])
+                self.assertEqual((reject["a"], reject["x"]), (0x5A, 0x5A))
+                accept = _simulate(0xFF, self.dispatcher, self.body,
+                                   caller_p=caller_p)
+                self.assertEqual(accept["result"], "accept")
+                # The single normal-path PLP reads exactly the entry-PHP slot,
+                # so the caller P (C included) is what the caller gets back.
+                self.assertEqual(accept["plp_reads"], [0xFF - 2])
+                self.assertEqual(sum(1 for _a, _l, _r, m, _o in self.dispatcher
+                                     if m == "sec"), 1)
+        # SEC exists only in the reject stub.
+        secs = [i for i, row in enumerate(self.dispatcher) if row[3] == "sec"]
+        rts = sorted(i for i, row in enumerate(self.dispatcher) if row[3] == "rts")
+        self.assertEqual(len(rts), 2)
+        normal_rts = rts[0]
+        self.assertTrue(all(i > normal_rts for i in secs))
+
+    def test_irq_window_covers_guard_switch_and_body(self):
+        # SEI runs immediately after the entry PHP and the final normal-path
+        # PLP is after the MPR6 restore: the guard, the MPR6 switch, the body
+        # call and the MPR6 restore all run at I=1. Only RTS follows that PLP
+        # (the exposed regions for I=0 callers are outside this file).
+        mnemonics = [row[3] for row in self.dispatcher]
+        self.assertEqual(mnemonics[:2], ["php", "sei"])
+        last_tam = max(i for i, m in enumerate(mnemonics) if m == "tam")
+        rts = sorted(i for i, m in enumerate(mnemonics) if m == "rts")
+        self.assertEqual(len(rts), 2)
+        normal_rts = rts[0]
+        self.assertEqual(mnemonics[normal_rts - 1], "plp")
+        self.assertLess(last_tam, normal_rts - 1)
+        guard_branches = [i for i, m in enumerate(mnemonics) if m in ("bcc", "bcs")]
+        self.assertTrue(all(i > 1 for i in guard_branches))
 
     def test_pinned_row_is_entry_bound(self):
         # The $44 row stays $07 (caller $09): the guard enforces the existing

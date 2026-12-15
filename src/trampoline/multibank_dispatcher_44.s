@@ -2,11 +2,44 @@
 ; Wires the map: slot $44 -> bank 5 (MPR6), body at $C000.
 ; Body: src/bank5/slot_44_bank5.s
 ; ABI remains UNVERIFIED and this ROM stays DEV ONLY (release_eligible: false).
-; S>=0x07 dispatcher-entry precondition (body S>=1 + dispatcher 6); caller SP >= $09 before public JSR.
+;
+; Caller-SP boundary (#1233). Normal call: caller JSR (2) + dispatcher net 6
+; + body php (1) = 9 bytes, so the normal deepest S = caller_SP - 9.
+;   precondition  caller SP >= $09 before the public JSR
+;                 (dispatcher entry S >= $07 = body_entry_min $01 + 6)
+;   $09           normal no-wrap floor / NO-INTERRUPT floor only: a 3-byte
+;                 NMI entry frame writes $00,$FF,$FE above caller SP
+;   $0A           NMI entry writes $01,$00,$FF (one byte above caller SP)
+;   $0B           NMI-ENTRY-ONLY boundary: entry writes $02,$01,$00, nothing
+;                 above caller SP, but S ends at $FF so the NMI handler's own
+;                 pushes still overwrite above caller SP -- NOT wrap-free
+;   $0C           combined normal+NMI-entry NO-WRAP floor (entry ends S=$00)
+;   >= $0D        entry stays below caller SP; handler use still UNSETTLED
+; The NMI handler's own additional stack use is UNSETTLED at every value.
+; NMI facts kept separate: (a) the pinned Geargrafx core has no NMI execution
+; path (NOT_APPLICABLE as a path, not a safety proof); (b) real-hardware NMI
+; is UNKNOWN; (c) $34's "NMI assumed absent" note is $34's own DEV assumption,
+; never reused as a $44 contract; (d) $44 has no Owner-approved formal NMI
+; condition yet -- the minimal DEV-only proposal "NMI absent across the call"
+; is recorded in docs/78-ma-sqrt-reference-prep.md and awaits Owner approval.
+;
+; IRQ: `sei` follows the entry `php`, so the guard, the MPR6 switch, the body
+; and the MPR6 restore run masked; the final `plp` restores caller I and only
+; `rts` follows. For I=0 callers the exposed regions are before `sei` and
+; after that PLP -- both outside this file's protection, and both keep a
+; 3-byte IRQ entry frame below caller SP at caller SP >= $09. Verified domain
+; is T=0, I=1; T=1 entry and IRQ reentrancy remain UNVERIFIED (#1024).
+;
 ; #1233: FAR_SP_GUARD enables a runtime caller-SP guard in far_call.inc. It
-; runs before the MPR6 save/switch and rejects caller_SP < $09 with C=1
-; (A/X/Y and the rest of P preserved, RTS back to the caller, no MPR write).
-; The $09 floor is unchanged; the guard makes it enforced instead of assumed.
+; runs before the MPR6 save/switch and rejects caller_SP < $09, with no MPR
+; write. The $09 floor is unchanged; the guard makes it enforced instead of
+; assumed.
+;
+; Reject C (#1233): on reject the body does not run; A/X/Y and every other P
+; bit are the caller's and C=1. C is AUXILIARY only -- the normal path also
+; restores caller P (C included), so C=1 cannot distinguish a reject from a
+; success for a caller that entered with C=1. Out-of-contract returns (reject
+; or caller_SP < $09) must never be used as sqrt results.
 .setcpu "huc6280"
 .segment "OVERRIDES"
 .export api_slot_44
