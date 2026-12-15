@@ -393,8 +393,10 @@ def owner_approval_for(repo, base, slug, number, head, merged_at=None):
         created, updated = comment.get("created_at"), comment.get("updated_at")
         if not (isinstance(created, str) and created and created == updated):
             continue  # missing timestamps or an edited approval are not the reviewed record
-        if merged_at is not None and created >= merged_at:
-            continue  # approval must predate the merge
+        if merged_at is not None:
+            created_at, merge_at = parse_github_time(created), parse_github_time(merged_at)
+            if created_at is None or merge_at is None or created_at >= merge_at:
+                continue  # approval must predate a provable merge time
         record = parse_owner_approval(comment.get("body") or "")
         if record is not None and owner_approval_record_valid(repo, base, slug, record, number, head):
             return True
@@ -456,7 +458,7 @@ def push_approval(event_name, event, repo):
     number = pr.get("number")
     head = (pr.get("head") or {}).get("sha", "")
     merged_at = pr.get("merged_at")
-    if not (number and head and merged_at):
+    if not (number and head and merged_at) or parse_github_time(merged_at) is None:
         return False
     if owner_approval_for(repo, before, slug, number, head, merged_at):
         return True

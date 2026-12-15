@@ -851,5 +851,25 @@ class PushApprovalTests(unittest.TestCase):
                                       roles={'admin1': 'admin'}))
 
 
+    def test_missing_merge_time_denies(self):
+        self.merge_asset_pr()
+        self.assertFalse(self.approved(prs=[self.pr(merged_at=None)], comments=[self.comment()]))
+
+    def test_invalid_merge_time_denies(self):
+        self.merge_asset_pr()
+        self.assertFalse(self.approved(prs=[self.pr(merged_at='not-a-time')], comments=[self.comment()]))
+
+    def test_label_reapplied_before_merge_allows(self):
+        self.write(guard.APPROVERS, b'admin1\n')
+        self.commit()
+        self.main_base = self.git('rev-parse', 'HEAD')
+        self.merge_asset_pr()
+        events = [label_event('labeled', 'admin1', at='2026-01-01T00:00:00Z'),
+                  label_event('unlabeled', 'admin1', at='2026-01-01T01:00:00Z'),
+                  label_event('labeled', 'admin1', at='2026-01-01T02:00:00Z')]
+        self.assertTrue(self.approved(prs=[self.pr()], comments=[], events=events,
+                                      roles={'admin1': 'admin'}))
+
+
 if __name__ == '__main__':
     unittest.main()
