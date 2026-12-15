@@ -96,9 +96,9 @@ placement was reverted.
    unfreeze. It is independent of capacity: even with enough bank0 space, `$50`
    stays frozen until the conflict is resolved.
 
-Neither blocker is resolved by this document. The `OVERRIDES_HI` placement above
-is a future option gated on BOTH (capacity is already satisfied there, but the
-spec/ABI freeze is not).
+Neither blocker is resolved by this document. No `$50` placement is chosen:
+capacity is **NOT** satisfied in `OVERRIDES_HI` (21 B free < 69 B), and the
+spec/ABI freeze also remains. Both the spec/ABI freeze and placement remain.
 
 ## Evidence boundaries
 
