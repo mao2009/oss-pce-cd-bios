@@ -23,7 +23,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
-from environment import DEPENDENCIES, core_path, executable  # noqa: E402
+from environment import core_path, executable  # noqa: E402
+from core_provenance import required_revision, require_reported_revision  # noqa: E402
 from geargrafx_smoke import GameInfo, SystemInfo  # noqa: E402
 
 # (n, d) in the same order as the harness edge tables; the table is shared with the core-free oracle tests
@@ -115,8 +116,7 @@ def run_worker(core, rom):
     if result.returncode:
         raise ValueError(f"Geargrafx worker failed: {result.stderr[-2000:]}")
     run = json.loads(result.stdout)
-    if run["core_version"] != DEPENDENCIES["geargrafx"]["revision"]:
-        raise ValueError("Geargrafx core is not the pinned revision")
+    selection = require_reported_revision(run["core_version"])
     return run, bytes.fromhex(run["block"])
 
 
@@ -156,7 +156,8 @@ def main():
                 raise ValueError(f"mutant at +{offset:#x} was not rejected by the guest")
     evidence = {"scope": "Issue #77 project-internal ma_div16u only; reference MA_DIV16U ABI UNVERIFIED",
                 "status": "PASS", "rom_sha256": hashlib.sha256(data).hexdigest(),
-                "geargrafx_revision": run["core_version"], "frames": run["frames"],
+                "geargrafx_revision": required_revision(), "frames": run["frames"],
+                "core_revision_identity": selection.evidence_fields(),
                 "random_pairs_checked": pairs, "edge_cases_checked": len(EDGES),
                 "divide_by_zero_policy": "project-internal: Q=$FFFF, R=dividend (not a reference contract)",
                 "mutations_rejected": len(mutations), "jump_table": "NOT_CONNECTED", "release_eligible": False}

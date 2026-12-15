@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / "tests" / "integration"))
 
 import geargrafx_stack_access_guard as G  # noqa: E402
 
-PATCH = ROOT / "tests" / "integration" / "patches" / "geargrafx-b49ae82-stack-access-guard.patch"
+PATCH = ROOT / "tests" / "integration" / "patches" / "geargrafx-0a74ecf-stack-access-guard.patch"
 PROBE = ROOT / "tests" / "integration" / "geargrafx_stack_access_guard.cpp"
 
 

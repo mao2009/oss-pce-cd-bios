@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Issue #173: can the $1804 side effect be blocked BEFORE the store runs?
 
-Pinned real core (local GPL-3.0 link, b49ae82a012eade566d72e9d61c9d95a5caa4da3,
+Pinned real core (local GPL-3.0 link, 0a74ecf7398a798f8b426818518ef0147fc6eced,
 no core code copied into this repo), same synthetic BIOS/CD and guest
 ``LDA #$02 / STA $1804 / BRA *`` (MPR0 == $FF) as PR #194.
 

@@ -3,7 +3,7 @@
 
 S5 (#647) and S6 (#648) measured IRQs that were pending BEFORE the instruction started. This driver asserts an IRQ at
 a chosen instruction k and records when it becomes visible and when it is taken, with the same probe and
-verification-only patch (tests/integration/geargrafx_stack_access_guard.cpp, patches/geargrafx-b49ae82-
+verification-only patch (tests/integration/geargrafx_stack_access_guard.cpp, patches/geargrafx-0a74ecf-
 stack-access-guard.patch). The patch adds gg_verify_clock_observer, called at every hardware clock point INSIDE an
 instruction (HuC6280::ClockHardwareCycles: VDC/VCE access, PSG write, VDC stall) after the clock and before its
 CheckIRQs; the cycles left after RunInstruction are clocked by the core loop without CheckIRQs. Sources of the

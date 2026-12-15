@@ -2,7 +2,7 @@
 """Issue #365 (parent #173): free-running pre-write refusal for ST0/ST1/ST2 on the pinned real core.
 
 The refusal is an in-core hook, not a harness single-step: a VERIFICATION-ONLY patch
-(patches/geargrafx-b49ae82-st-write-guard.patch, against b49ae82a012eade566d72e9d61c9d95a5caa4da3)
+(patches/geargrafx-0a74ecf-st-write-guard.patch, against 0a74ecf7398a798f8b426818518ef0147fc6eced)
 makes the ST0/ST1/ST2 handlers call a guard before WriteFromCPU. The probe
 (geargrafx_st_write_guard.cpp) runs the core with RunToVBlank and no debugger stepping.
 
@@ -41,8 +41,8 @@ from environment import DEPENDENCIES, dependency_dir  # noqa: E402
 from setup import debugger_overrides  # noqa: E402  (tools/setup.py: the flags that built the linked objects)
 from geargrafx_reference_guard import synthetic_media  # noqa: E402
 
-PINNED_CORE_REVISION = "b49ae82a012eade566d72e9d61c9d95a5caa4da3"
-PATCH = Path(__file__).resolve().parent / "patches" / "geargrafx-b49ae82-st-write-guard.patch"
+PINNED_CORE_REVISION = "0a74ecf7398a798f8b426818518ef0147fc6eced"
+PATCH = Path(__file__).resolve().parent / "patches" / "geargrafx-0a74ecf-st-write-guard.patch"
 PROBE_SOURCE = "geargrafx_st_write_guard.cpp"
 FRAMES = 3
 GUEST_BASE = 0x3E00

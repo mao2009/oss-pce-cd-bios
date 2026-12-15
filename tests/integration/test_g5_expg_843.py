@@ -45,6 +45,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 import sys
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tests" / "integration")]
+from rom_pins import approved_sha  # noqa: E402
 
 SEL = 0x109
 TRACK_SEL = 2
@@ -163,7 +164,7 @@ CR_TAIL = bytes((
 # body grew 40 -> 41 B (+1 B) to preserve caller N/Z on both exits, shifting
 # later bank0 bodies by +1. Rebuilt with the ExpG843FullChain builder call
 # above (pinned cc65 71746c8, debug, sel 0x109, track 2); deterministic.
-EXPG_IMAGE_SHA256 = "e8ddf83ed0fe1c3e9ddf3fe9a98e501e82f1800efbe32cdd011b4ec959087877"
+EXPG_IMAGE_SHA256 = approved_sha("g5-expg-full")
 
 # Payload CODE ($3000): seeds the $2502/$2503 shadow, snapshots the $20F3 /
 # $20F7 mirrors pre-chain, calls the 8 ExpG slots through the real table

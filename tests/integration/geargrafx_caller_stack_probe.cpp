@@ -1,5 +1,5 @@
 // Caller-stack contract probe (Issue #473, synthetic experiment). Test-only frontend.
-// Local-only: links the pinned GPL-3.0 Geargrafx core (b49ae82a012eade566d72e9d61c9d95a5caa4da3) UNMODIFIED
+// Local-only: links the pinned GPL-3.0 Geargrafx core (0a74ecf7398a798f8b426818518ef0147fc6eced) UNMODIFIED
 // (no verification patch). Never distribute this executable or the linked core. Synthetic HuCARD only.
 //
 // It runs a test-only 8 KiB HuCARD one debugger step at a time and prints one JSON object per line:

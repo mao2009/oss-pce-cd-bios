@@ -26,7 +26,12 @@ the cd-flow buffer.
 
 Harness-D consumption: the pure validators from tools/g5_progress_model.py at
 pinned PR #778 head c4377188 run read-only against this build's
-manifest/ROM/medium (validate_experimental_manifest, derive_native_slots,
+manifest/ROM/medium. That blob is immutable and predates the #1237 re-pin, so
+it baked the superseded Geargrafx revision; the test supplies the canonical
+pin from tools/dependencies.json as one explicit, verified input (never the
+manifest's own claim, never a silent constant patch) and keeps the blob's own
+value to prove it is still denied. Validators used:
+validate_experimental_manifest, derive_native_slots,
 verify_d_rom_bytes, check_embedded_selection_vs_executed with the MEASURED
 medium identity, per-slot table-target checks via parse_slot_table_target
 and the explicit-expected verifiers for BOTH wiring stages, plus the
@@ -66,7 +71,12 @@ BUFFER_BASE = 0x2800
 RES_OFF = 0x3100 - BUFFER_BASE
 SEQ02 = 0xE006
 ENTRY33 = 0xE099
-HARNESS_REF = "c43771886330cca50c11bea62c5f890b22bc7782"  # pinned PR #778 head (full 40-hex SHA); read-only D-consumption, never a moving ref
+# Immutable historical harness (PR #778 head, full 40-hex SHA), read-only
+# D-consumption, never a moving ref. No reviewed immutable commit carries the
+# #1237 pin: the only commit that does is this branch's own moving HEAD, which
+# would make the harness self-referential. So the pin is supplied explicitly
+# by _harness_with_trusted_pin() instead of moving this ref.
+HARNESS_REF = "c43771886330cca50c11bea62c5f890b22bc7782"
 P_MASK = 0xCF  # PHP pushes B=1/bit5=1; PLP ignores them (same mask as the $33 oracle)
 
 SEQ_PAYLOAD_ASM = r"""
@@ -247,6 +257,25 @@ def seq_record(buffer):
     }
 
 
+def _formal_pin_problem(legacy_revision, identity, required):
+    """Why recorded pin evidence is not formal, or None (mirrors the smoke gate).
+
+    Same two-part rule as tools/ci_sharding.py::_check_smoke_evidence: the
+    identity must be PIN mode with exactly ``required`` (core_provenance owns
+    that decision), and the legacy pin field must agree with the identity's
+    selection. Candidate, auxiliary, unknown, missing and contradictory
+    evidence is refused; nothing is inferred from the legacy field alone.
+    """
+    from core_provenance import pin_identity_problem
+    problem = pin_identity_problem(identity, required)
+    if problem:
+        return problem
+    if legacy_revision != identity.get("selected_revision"):
+        return (f"legacy pin {legacy_revision!r} contradicts identity selected "
+                f"revision {identity.get('selected_revision')!r}")
+    return None
+
+
 @requires_cc65
 class UnifiedRealCoreTests(unittest.TestCase):
     """Real Geargrafx runs of the unified $02+$33 experimental image."""
@@ -424,18 +453,11 @@ class UnifiedRealCoreTests(unittest.TestCase):
         return "UNKNOWN"
 
     def test_harness_d_validators_accept_manifest(self):
-        model_path = self._materialize_harness_model()
-        if model_path is None:
-            self.fail("BLOCKED: pinned harness ref " + HARNESS_REF[:12] +
-                        " not materializable; D validation unmeasured (never SKIP-pass)")
-        # Sanity: the materialized blob is the two-stage-aware #778 spec
-        # (guards against a wrong-ref mixup with the stale da0fa4bc pin).
-        blob = model_path.read_bytes().decode("utf-8", errors="strict")
-        self.assertIn("def verify_d_rom_slot_targets", blob)
-        self.assertIn("_verify_native_slot02_two_stage", blob)
-        spec = importlib.util.spec_from_file_location("g5_progress_model_pinned", model_path)
-        model = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(model)
+        model, trusted_pin, historical_pin = self._harness_with_trusted_pin()
+        # The manifest may only declare the canonical pin; the historical
+        # harness pin is the superseded one and is never accepted.
+        self.assertEqual(self.manifest.get("pinned_geargrafx"), trusted_pin)
+        self.assertNotEqual(self.manifest.get("pinned_geargrafx"), historical_pin)
         checked = model.validate_experimental_manifest(self.manifest)
         self.assertEqual(tuple(checked["slots"]), (0x02, 0x33))
         self.assertTrue(checked["native"])
@@ -474,18 +496,108 @@ class UnifiedRealCoreTests(unittest.TestCase):
         # expectation for slot $02).
         model.verify_d_rom_slot_targets(self.exp, self.manifest)
 
-    def _pinned_model(self):
+    def _harness_with_trusted_pin(self):
+        """Materialize the immutable #778 harness with one verified pin input.
+
+        Returns ``(model, trusted_pin, historical_pin)``.
+
+        HARNESS_REF is immutable and the blob exposes no pin parameter, so its
+        module constant is the only input seam. The substitution is explicit,
+        never silent: the blob's own value is read first (never assumed), the
+        supplied value is the canonical dependency pin from
+        tools/dependencies.json (never the manifest's self-declared pin), both
+        must be distinct 40-hex revisions, and nothing else in the blob is
+        changed. Callers keep ``historical_pin`` to prove it is still denied;
+        when a future HARNESS_REF already carries the canonical pin this
+        refuses instead of keeping a no-op patch.
+        """
         model_path = self._materialize_harness_model()
         if model_path is None:
             self.fail("BLOCKED: pinned harness ref " + HARNESS_REF[:12] +
                         " not materializable; D validation unmeasured (never SKIP-pass)")
-        spec = importlib.util.spec_from_file_location("g5_progress_model_pinned_neg", model_path)
+        # Sanity: the materialized blob is the two-stage-aware #778 spec
+        # (guards against a wrong-ref mixup with the stale da0fa4bc pin).
+        blob = model_path.read_bytes().decode("utf-8", errors="strict")
+        self.assertIn("def verify_d_rom_slot_targets", blob)
+        self.assertIn("_verify_native_slot02_two_stage", blob)
+        spec = importlib.util.spec_from_file_location("g5_progress_model_pinned", model_path)
         model = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(model)
-        return model
+        historical_pin = model.PINNED_GEARGRAFX
+        trusted_pin = self._trusted_formal_pin()
+        self.assertRegex(historical_pin, r"\A[0-9a-f]{40}\Z")
+        self.assertNotEqual(historical_pin, trusted_pin,
+                            "historical harness already carries the canonical pin; "
+                            "drop the explicit pin input instead of keeping a no-op")
+        model.PINNED_GEARGRAFX = trusted_pin
+        return model, trusted_pin, historical_pin
+
+    def _trusted_formal_pin(self):
+        """The canonical Geargrafx pin, from tools/dependencies.json only.
+
+        Independent of both the manifest's self-declared pin and the
+        historical harness constant. A pin is never an auxiliary or candidate
+        core (core_provenance owns that taxonomy).
+        """
+        from core_provenance import AUXILIARY_CORES, CANDIDATE_CORES, required_revision
+        pin = required_revision()
+        self.assertRegex(pin, r"\A[0-9a-f]{40}\Z")
+        self.assertNotIn(pin, AUXILIARY_CORES)
+        self.assertNotIn(pin, CANDIDATE_CORES)
+        return pin
+
+    def test_harness_d_pin_gate_is_formal_only(self):
+        model, trusted_pin, historical_pin = self._harness_with_trusted_pin()
+        pin_identity = {"mode": "PIN", "selected_revision": trusted_pin,
+                        "label": None, "selector": None}
+        # ALLOW: the canonical pin, declared by the manifest and recorded as PIN.
+        self.assertEqual(self.manifest.get("pinned_geargrafx"), trusted_pin)
+        self.assertIsNone(_formal_pin_problem(trusted_pin, pin_identity, trusted_pin))
+        # DENY: the superseded pin, even when identity and legacy field agree.
+        old_identity = dict(pin_identity, selected_revision=historical_pin)
+        self.assertIn("not the required pin",
+                      _formal_pin_problem(historical_pin, old_identity, trusted_pin))
+        # DENY: an arbitrary/unknown revision.
+        unknown = "f" * 40
+        self.assertIn("not the required pin",
+                      _formal_pin_problem(unknown, dict(pin_identity,
+                                                       selected_revision=unknown),
+                                          trusted_pin))
+        # DENY: candidate evidence, even when it names the canonical pin.
+        candidate = {"mode": "CANDIDATE", "selected_revision": trusted_pin,
+                     "label": "candidate",
+                     "selector": "GEARGRAFX_CORE_REVISION=" + trusted_pin}
+        self.assertIn("candidate identity",
+                      _formal_pin_problem(trusted_pin, candidate, trusted_pin))
+        # DENY: missing identity (never inferred from the legacy pin field).
+        self.assertIn("missing", _formal_pin_problem(trusted_pin, None, trusted_pin))
+        # DENY: the legacy field contradicts the identity's selection.
+        self.assertIn("contradicts",
+                      _formal_pin_problem(historical_pin, pin_identity, trusted_pin))
+        # The harness manifest validator refuses every non-canonical pin.
+        for bad in (historical_pin, unknown, "", None):
+            tampered = dict(self.manifest)
+            tampered["pinned_geargrafx"] = bad
+            with self.assertRaisesRegex(ValueError, "BLOCKED"):
+                model.validate_experimental_manifest(tampered)
+        missing = dict(self.manifest)
+        missing.pop("pinned_geargrafx", None)
+        with self.assertRaisesRegex(ValueError, "BLOCKED"):
+            model.validate_experimental_manifest(missing)
+
+    def test_harness_d_rejects_rom_digest_mismatch(self):
+        model, _, _ = self._harness_with_trusted_pin()
+        mismatched = dict(self.manifest)
+        mismatched["rom_sha256"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "BLOCKED"):
+            model.verify_d_rom_bytes(self.exp, mismatched)
+        missing = dict(self.manifest)
+        missing.pop("rom_sha256", None)
+        with self.assertRaisesRegex(ValueError, "BLOCKED"):
+            model.verify_d_rom_bytes(self.exp, missing)
 
     def test_harness_d_rejects_fake_rts_body(self):
-        model = self._pinned_model()
+        model, _, _ = self._harness_with_trusted_pin()
         proto = self.manifest["labels"]["cd_base_proto_entry"]
         tampered = bytearray(self.exp)
         tampered[proto - 0xE000] = 0x60  # fabricated immediate return
@@ -493,7 +605,7 @@ class UnifiedRealCoreTests(unittest.TestCase):
             model.verify_d_rom_slot_targets(bytes(tampered), self.manifest)
 
     def test_harness_d_rejects_stub_tamper(self):
-        model = self._pinned_model()
+        model, _, _ = self._harness_with_trusted_pin()
         api_slot_02 = self.manifest["labels"]["api_slot_02"]
         tampered = bytearray(self.exp)
         tampered[api_slot_02 - 0xE000 + 1] ^= 0xFF  # wrong 2nd-hop dest
@@ -502,7 +614,7 @@ class UnifiedRealCoreTests(unittest.TestCase):
 
     def test_harness_d_rejects_missing_target(self):
         import copy
-        model = self._pinned_model()
+        model, _, _ = self._harness_with_trusted_pin()
         manifest = copy.deepcopy(self.manifest)
         manifest["cd_base_proto"].pop("proto_entry", None)
         manifest.get("labels", {}).pop("cd_base_proto_entry", None)
@@ -511,7 +623,7 @@ class UnifiedRealCoreTests(unittest.TestCase):
 
     def test_harness_d_rejects_manifest_mismatch(self):
         import copy
-        model = self._pinned_model()
+        model, _, _ = self._harness_with_trusted_pin()
         manifest = copy.deepcopy(self.manifest)
         proto = manifest["labels"]["cd_base_proto_entry"]
         wrong = proto + 0x10 if proto + 0x10 <= 0xFFFF else proto - 0x10

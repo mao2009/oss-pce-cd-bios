@@ -151,7 +151,8 @@ class BuildScrmod25HostTests(unittest.TestCase):
             # #1236 R1 re-pin: the $34 EX_DMAMOD direct body grew 40 -> 41 B
             # (+1 B) in lower OVERRIDES; all seven stub-default builders still
             # converge; cross-checked vs test-reported actuals.
-            pinned = "cef0fd1ef47567922272d8a33372f025f40fae9e677272631c0dd7f5f6adfcb3"
+            from rom_pins import approved_sha
+            pinned = approved_sha("g5-stub-default/stub-stub-stub-stub")
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline")
 
