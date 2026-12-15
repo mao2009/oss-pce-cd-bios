@@ -18,7 +18,8 @@ with `implementation: null`.
 
 Direct single-bank wiring would need 69 B minus the 2 B table-entry saving (the fallback
 `ldx #slot; jmp api_unimplemented` is 5 B, the override `jmp` is 3 B), i.e. ~67 B against
-8 B of headroom. Multibank placement does not help by itself: the dispatcher nets ~57 B.
+8 B of headroom at that historical measurement (origin/main `ce7cb341` currently has
+10 B). Multibank placement does not help by itself: the dispatcher nets ~57 B.
 Neither path fits without eroding the `$E800` overlay floor.
 
 The earlier "80 B headroom" figure in the task material predates the current main
@@ -32,7 +33,7 @@ measured value at `fbc089d7`.
 - A capacity-companion migration (moving another bank0 override into its own bank) is a
   separate approved work unit that depends on #1202 and is not part of this lane.
 - A bank0 budget change is not approved.
-- Byte-shrinking the body to fit 8 B is neither possible for a real 8-bit division nor
+- Byte-shrinking the body to fit 10 B is neither possible for a real 8-bit division nor
   the project's preferred response (AGENTS.md: resolve capacity by bank placement).
 
 ## Unblock condition
@@ -55,7 +56,8 @@ contradictory, they describe different dispatcher kinds:
   netting **80 B** in bank0.
 
 Direct single-bank wiring reclaims only the 2 B table-entry saving (5 B stub ->
-3 B `jmp`), so a 69 B body needs ~67 B against 8 B of headroom.
+3 B `jmp`), so a 69 B body needs ~67 B against 10 B of headroom at origin/main
+`ce7cb341` (8 B at the historical `fbc089d7` measurement).
 
 Old-main vs new-main capacity numbers: the original "80 B headroom" predates the
 merged `$30`/`$31` overrides and other work; the measured value at `fbc089d7` is
@@ -83,7 +85,8 @@ placement was reverted.
 ## Blocker taxonomy (keep distinct)
 
 1. **Capacity problem (BLOCKED_CAPACITY):** the prepared 69 B body does not fit
-   the normal DEV bank0 low region below `$E800` (8 B headroom), and the
+   the normal DEV bank0 low region below `$E800` (10 B headroom at origin/main
+   `ce7cb341`; 8 B at the historical `fbc089d7` measurement), and the
    multibank dispatcher does not fit either. This is a *placement/capacity*
    blocker only. It says nothing about the function's identity or ABI.
 2. **DIV8U/CBASIS spec conflict (frozen slot, BLOCKED_SPEC / BLOCKED_ABI):**
@@ -136,7 +139,7 @@ Measured requirements for the future `OVERRIDES_HI` option (do not add them to
 the low region and do not merge the two budgets):
 - prepared body size: 69 B (`$45`), assembled from `tests/fixtures/div8u/slot_50.s`;
 - `OVERRIDES_HI` fixed window: `$FF7A`-`$FFF5`, 124 B total, 21 B free after `$33` (41 B) + `$47` (62 B);
-- normal DEV bank0 headroom below `$E800`: 8 B (must remain untouched);
+- normal DEV bank0 headroom below `$E800`: 10 B at origin/main `ce7cb341` (historical `fbc089d7`: 8 B; must remain untouched);
 - multibank-experimental bank0 headroom below `$E800`: 203 B (must remain untouched).
 - Ledger stays `NOT_READY` / `UNKNOWN` / `implementation: null`; no source,
   map, or caller-SP change was made.

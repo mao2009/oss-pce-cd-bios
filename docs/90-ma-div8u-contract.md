@@ -2,15 +2,18 @@
 
 **Status: PREPARED, UNLINKED. BLOCKED_CAPACITY (placement) / BLOCKED_SPEC (frozen $50 DIV8U-vs-CBASIS conflict). ABI UNKNOWN.**
 
-DEV API candidate MA_DIV8U (slot `$50`, candidate entry `0xE0F0` = HYPOTHESIS) **project-own contract**.
+DEV API candidate MA_DIV8U (slot `$50`, candidate entry `0xE0F0` derived from the dispatch table; callee identity HYPOTHESIS) **project-own contract**.
 The reference System Card calling convention is **UNVERIFIED** (`spec/dev_implementations.json` slot 80
 `abi_contract.status` stays `UNKNOWN`; this file never asserts VERIFIED). The ROM stays DEV ONLY
 (`release_eligible: false`). No reference BIOS code is used and no reference JSR is executed
 (the reference-JSR gate stays 0/81).
 
 Implementation: `tests/fixtures/div8u/slot_50.s` (an unlinked fixture, **not** `src/overrides/slot_50.s`:
-`tools/build_rom.py` links only `src/overrides/slot_*.s`). Algorithm is original 8-bit restoring
-division (8 iterations), unsigned. Capacity measurements and the unblock condition are in
+`tools/build_rom.py` links only `src/overrides/slot_*.s`). The fixture declares
+`.segment "OVERRIDES"`; it is unlinked only because it lives under `tests/fixtures/`.
+Moving it to `src/overrides/` would link it, so **moving it is forbidden** while slot `$50`
+is frozen. Algorithm is original 8-bit restoring division (8 iterations), unsigned.
+Capacity measurements and the unblock condition are in
 `docs/research/90-ma-div8u-capacity-blocked.md`.
 
 ## Scope
@@ -25,23 +28,33 @@ division (8 iterations), unsigned. Capacity measurements and the unblock conditi
 
 ## WRAM preferred candidate (UNVERIFIED)
 
-Zeograd's System Card 3.0 notes document a WRAM-call shape for the
-undocumented method at candidate entry `$E0F0` (HYPOTHESIS): input `AL` =
-value, `BL` = base; output `CL` = high digit, `DL` = low digit, with the
-invariant `AL = DL + CL*BL`. Arithmetically that is `CL, DL = divmod(AL, BL)`.
+Reference-only, not archived here: Zeograd's and Stum's System Card notes describe a
+WRAM-call shape for the method whose table-derived address is `$E0F0`. Their text is
+**REFERENCE_ONLY** with **provenance PENDING**: it is not archived in this repository
+and is not reproduced at length. The fields are BIOS work-RAM fields at
+`$F8:20F8-$20FF`, **not** physical CPU registers: `AL` = value, `BL` = base, `CL` =
+high digit, `DL` = low digit, with the reported invariant `AL = DL + CL*BL`.
 
-This is the preferred candidate description, not a verified ABI:
-
-- `MA_CBASIS` and `MA_DIV8U` are both **UNOFFICIAL labels** for the same
-  undocumented System Card 2.0+ method at `$E0F0`; neither is an
-  authoritative reference name.
+- The invariant is equivalent to `CL, DL = divmod(AL, BL)` **only while `CL < BL`**.
+  `CL >= BL` is **UNDEFINED / UNKNOWN** (digit clamping is possible); this project
+  does not assert divmod behaviour there.
+- `$E0F0` is a **table-derived address** (confirmed from the dispatch table), but the
+  callee identity as `MA_DIV8U`/`MA_CBASIS` remains **HYPOTHESIS**; it is not
+  established fact.
+- `MA_CBASIS` and `MA_DIV8U` are both **UNOFFICIAL labels** for the same undocumented
+  method; neither is an authoritative reference name.
+- The claimed System Card **2.0+** existence range is **UNKNOWN** here: it depends on
+  a prior-session reading that is not independently re-verified in this repository.
 - The CPU `A`/`X` fixture contract in this document (and
   `tests/fixtures/div8u/slot_50.s`) is a **project-own DEV contract**. It is
   **not** proof of the WRAM contract or of the genuine ABI.
 - `BL = 0` (base zero) and quotient >= base are **UNDEFINED / UNKNOWN**; this
   project does not invent their behaviour.
 
-The genuine ABI therefore remains **UNKNOWN**.
+This is only a preferred candidate: the genuine ABI remains **UNKNOWN**
+(`NOT_READY`, `implementation: null`, `approval: null`; reference-JSR gate and
+release gate unchanged, no DEV_CALLABLE approval). Items not re-verified in this
+repository are marked unverified.
 
 ## Inputs / outputs (register passing, mirrors `MA_MUL8U` slot `$3F` style)
 
