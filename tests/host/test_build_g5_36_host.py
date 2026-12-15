@@ -153,7 +153,8 @@ class BuildSatclr36HostTests(unittest.TestCase):
             # #1236 R1 re-pin: the $34 EX_DMAMOD direct body grew 40 -> 41 B
             # (+1 B) in lower OVERRIDES; all seven stub-default builders still
             # converge; cross-checked vs test-reported actuals.
-            pinned = "f1df284400b3cab577089f4e3aa4ed32fd9e3b37c80b04596d22dabeb529fbee"
+            from rom_pins import approved_sha
+            pinned = approved_sha("g5-stub-default/stub-stub-stub-stub")
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline")
 
@@ -330,6 +331,7 @@ class BuildSatclr36HostTests(unittest.TestCase):
         import json
         import struct
         sys.path[:0] = [str(ROOT / "tools")]
+        from rom_pins import approved_sha
         import build_ipl_loader_g5_2base as b2
         normal = bytes(self.normal)
         normal_excluded = bytes(self.normal_excluded)
@@ -443,7 +445,7 @@ class BuildSatclr36HostTests(unittest.TestCase):
                          # vs test-reported actuals.
                          # #1236 R1: $34 body 40 -> 41 B (same regenerated
                          # all-stub baseline as the pin above).
-                         "f1df284400b3cab577089f4e3aa4ed32fd9e3b37c80b04596d22dabeb529fbee",
+                         approved_sha("g5-stub-default/stub-stub-stub-stub"),
                          "all-stub default differs from pinned baseline")
 
     def test_redirect_operand_change_one_byte_match(self):
