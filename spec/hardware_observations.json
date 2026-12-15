@@ -10,7 +10,7 @@
       "source": {
         "kind": "EMULATOR_SOURCE",
         "name": "Geargrafx src/cdrom.cpp register $04 (SCSI RST); #5/#10/#121 diagnostics",
-        "revision": "b49ae82a012eade566d72e9d61c9d95a5caa4da3",
+        "revision": "0a74ecf7398a798f8b426818518ef0147fc6eced",
         "reference": "docs/cd-reset-contract.md"
       },
       "environment": {

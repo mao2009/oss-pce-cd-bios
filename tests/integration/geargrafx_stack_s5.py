@@ -5,7 +5,7 @@ The #498/#500 measurements left one UNSAFE/BLOCKED hole for method A: IRQ-in-TAM
 maps MPR1 to a forbidden bank and, in the same call, takes a pending IRQ whose entry pushes land on the hardware
 page. Two independent test policies are measured here, each on top of method A, on the same fixtures and with the
 same observations (probe tests/integration/geargrafx_stack_access_guard.cpp, verification-only patch
-patches/geargrafx-b49ae82-stack-access-guard.patch):
+patches/geargrafx-0a74ecf-stack-access-guard.patch):
 
   D  decode-time refusal (probe-side, in the pre-instruction hook): the opcode and TAM operand are peeked without
      a bus read (Memory::TryPeek); a TAM whose operand has bit 1 (MPR1) set while A is not $F8 is refused before

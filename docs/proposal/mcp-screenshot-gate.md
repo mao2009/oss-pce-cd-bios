@@ -29,7 +29,7 @@ not made here. This PR stays OPEN until the owner directs.
 
 ## 1. Pin and sources (no build attempted)
 
-- Geargrafx pin: `b49ae82a012eade566d72e9d61c9d95a5caa4da3` per
+- Geargrafx pin: `0a74ecf7398a798f8b426818518ef0147fc6eced` per
   `tools/dependencies.json` (GPL-3.0 upstream; no emulator source copied
   into this repo). Desktop and libretro trees are separate
   (`scripts/setup-geargrafx.sh --desktop`).

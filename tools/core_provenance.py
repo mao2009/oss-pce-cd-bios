@@ -83,12 +83,9 @@ CANDIDATE = "CANDIDATE"  # validation scope of an explicitly selected candidate 
 # Deliberately selectable non-default cores (Issue #1237 re-pin evaluation). These are NOT
 # pins: the default remains the dependency pin, and a candidate can never satisfy a formal
 # gate. Selection is exact-match only, so a typo or an arbitrary SHA is refused.
-CANDIDATE_CORES = {
-    "0a74ecf7398a798f8b426818518ef0147fc6eced": {
-        "label": "1.8.10-31",
-        "source_archive_sha256": "fba332ad5cb37362d5936dd3100a774c0b839b672da06aa8e283d5c5250414d2",
-    },
-}
+# Empty since the #1237 re-pin: the only candidate (0a74ecf7) became the pin, and a pin must
+# never also be named a candidate. The state machine is kept for a future candidate.
+CANDIDATE_CORES = {}
 
 HEX40 = re.compile(r"[0-9a-f]{40}\Z")
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")

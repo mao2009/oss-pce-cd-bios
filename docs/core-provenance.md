@@ -104,8 +104,10 @@ select a known candidate instead, for re-pin evaluation (Issue #1237):
 | a key of `CANDIDATE_CORES` | `CANDIDATE` | exactly that candidate |
 | anything else | refused (`ManifestError`) | — |
 
-`CANDIDATE_CORES` currently maps `0a74ecf7…` (1.8.10-31) to its source archive
-SHA-256. Candidate mode is strict in every direction: the pin, an auxiliary core,
+`CANDIDATE_CORES` is currently empty: the only candidate (`0a74ecf7…`, 1.8.10-31)
+became the pin in the Issue #1237 re-pin, and a pin is never also named a candidate.
+The table and this selection mechanism are kept for a future candidate. Candidate mode is
+strict in every direction: the pin, an auxiliary core,
 an unknown revision, the pinned source archive (conflation), or an unrecorded
 archive is refused. The selection is recorded additively in evidence as
 `core_provenance.selected_revision`, `selection_mode` and `selection_selector`;

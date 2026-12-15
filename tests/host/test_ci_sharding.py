@@ -9,6 +9,7 @@ import copy
 import os
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -862,12 +863,15 @@ class SmokeHandoffTests(unittest.TestCase):
 
     # --- A-01: candidate evidence must never satisfy the formal pin consumer -----
 
-    CANDIDATE = "0a74ecf7398a798f8b426818518ef0147fc6eced"
+    # The candidate table is empty at the #1237 pin (the former candidate became the pin), so
+    # this synthetic revision is installed with mock.patch.dict where the CANDIDATE branch is
+    # exercised. It is never a real core.
+    CANDIDATE = "a" * 40
 
     def _candidate_identity(self, selected=None):
         selected = selected or self.CANDIDATE
         return {"mode": "CANDIDATE", "selected_revision": selected,
-                "label": "1.8.10-31",
+                "label": "synthetic-candidate",
                 "selector": "GEARGRAFX_CORE_REVISION=" + selected}
 
     def test_smoke_valid_pin_identity_green(self):
@@ -894,11 +898,15 @@ class SmokeHandoffTests(unittest.TestCase):
 
     def test_smoke_identity_mismatch_red(self):
         import hashlib
+        import core_provenance
         smoke = self._good_smoke(hashlib.sha256(b"ROMBYTES").hexdigest())
         smoke["core_revision_identity"] = {"mode": "PIN",
                                            "selected_revision": self.CANDIDATE,
                                            "label": None, "selector": None}
-        problems = self._smoke_problems(smoke)
+        with mock.patch.dict(core_provenance.CANDIDATE_CORES,
+                             {self.CANDIDATE: {"label": "synthetic-candidate",
+                                               "source_archive_sha256": "b" * 64}}):
+            problems = self._smoke_problems(smoke)
         self.assertTrue(any("PIN mode for the candidate revision" in p for p in problems),
                         problems)
 

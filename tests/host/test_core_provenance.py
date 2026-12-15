@@ -16,6 +16,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -345,21 +346,29 @@ class LinkedArtifactProvenanceTest(unittest.TestCase):
         self.assertEqual(prov.validation_scope, cp.FORMAL)
 
 
-CANDIDATE_REVISION = next(iter(cp.CANDIDATE_CORES))
-CANDIDATE_ARCHIVE = cp.CANDIDATE_CORES[CANDIDATE_REVISION]["source_archive_sha256"]
+# Issue #1237 re-pin: the only candidate (0a74ecf7) became the pin, so CANDIDATE_CORES is
+# empty - a pin is never also named a candidate. These tests install a synthetic candidate
+# entry so the CANDIDATE state machine stays covered; it is never a real core.
+CANDIDATE_REVISION = "a" * 40
+CANDIDATE_ARCHIVE = "b" * 64
 CANDIDATE_ENV = {cp.SELECTION_ENV: CANDIDATE_REVISION}
+CANDIDATE_TABLE = {CANDIDATE_REVISION: {"label": "synthetic-candidate",
+                                       "source_archive_sha256": CANDIDATE_ARCHIVE}}
 
 
 class CandidateSelectionTest(unittest.TestCase):
     """Issue #1237: an explicitly selected candidate core, never a weaker default check."""
 
     def setUp(self):
+        self._candidate = mock.patch.dict(cp.CANDIDATE_CORES, CANDIDATE_TABLE)
+        self._candidate.start()
         self._dir = tempfile.TemporaryDirectory()
         self.dir = Path(self._dir.name)
         self.core = self.dir / "geargrafx_libretro.so"
         self.core.write_bytes(CORE_BYTES)
 
     def tearDown(self):
+        self._candidate.stop()
         self._dir.cleanup()
 
     def identify(self, doc, environ):

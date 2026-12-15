@@ -52,7 +52,8 @@ FORBIDDEN_MARKERS = (
     "VerifyMpr",
     "VerifyBlockWrite",
     "VerifyTransfer",
-    "geargrafx-b49ae82",
+    "geargrafx-b49ae82",  # historical pin patches, kept for rollback
+    "geargrafx-0a74ecf",  # formal pin patches
     _GPL_A,
     _GPL_B,
     _SPDX,
@@ -986,7 +987,7 @@ def build_report(root: Path = ROOT) -> dict:
             "cc65_revision": artifact_evidence.get("cc65_revision"),
             "rebuild_status": artifact_evidence.get("rebuild_status"),
         },
-        "provenance": "synthetic fixtures/media only; pinned cc65; pinned Geargrafx b49ae82 reference only; "
+        "provenance": "synthetic fixtures/media only; pinned cc65; pinned Geargrafx 0a74ecf reference only; "
                       "no private ./rom/ inputs used or required.",
     }
 

@@ -1,9 +1,15 @@
 # #1237 Re-pin readiness: candidate archive provenance and pin-switch inventory
 
 Date: 2026-12-15
-Status: **DOCUMENTATION ONLY.** The pin is unchanged. This document does not change
+Status: **DOCUMENTATION ONLY.** This document does not change
 `tools/dependencies.json`, Required CI, the verification environment, any ABI
 verification state, any ALLOW/DENY decision or any release gate.
+
+> Pin-switch note (later lane): the pin has since moved to `0a74ecf7…` on the
+> round-9 re-pin branch. The candidate archive verified in section 1 is now the
+> formal pin, and the four candidate patches are its formal patch set. The
+> inventory and blocker list below are kept as written (they describe the state
+> before the switch); the `b49ae82` measurements stay historical.
 
 Scope: (1) independently verify the SHA-256 of the candidate Geargrafx archive
 `0a74ecf7398a798f8b426818518ef0147fc6eced`, and (2) enumerate every location that

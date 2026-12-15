@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Issue #294: ADPCM reset device-layer diagnostic on the pinned real core (diagnostic only).
 
-Pinned Geargrafx instruction-debugger core (local GPL-3.0 link, b49ae82a012eade566d72e9d61c9d95a5caa4da3;
+Pinned Geargrafx instruction-debugger core (local GPL-3.0 link, 0a74ecf7398a798f8b426818518ef0147fc6eced;
 no core code copied here). Synthetic BIOS/CD and a project-owned BRA-* guest only. No System Card
 AD_RESET is executed, so this is NOT a BIOS API result and NOT a System Card compatibility claim.
 

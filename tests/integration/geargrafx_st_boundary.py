@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Issue #365: instruction-boundary opcode monitor for ST0/ST1/ST2 on the pinned real core.
 
-Pinned real Geargrafx instruction-debugger core (local GPL-3.0 link, b49ae82a012eade566d72e9d61c9d95a5caa4da3;
+Pinned real Geargrafx instruction-debugger core (local GPL-3.0 link, 0a74ecf7398a798f8b426818518ef0147fc6eced;
 no core code copied here), fully synthetic BIOS/CD, MPR0 fixed to $00 (never $FF).
 
 The probe (geargrafx_st_boundary.cpp) single-steps one instruction at a time and resolves the opcode at
@@ -71,7 +71,7 @@ from geargrafx_api import compile_probe  # noqa: E402
 from geargrafx_reference_guard import check_pos, run_mode, synthetic_media  # noqa: E402
 import jsr_observation  # noqa: E402
 
-PINNED_CORE_REVISION = "b49ae82a012eade566d72e9d61c9d95a5caa4da3"
+PINNED_CORE_REVISION = "0a74ecf7398a798f8b426818518ef0147fc6eced"
 ST_OPCODE = {"st0": 0x03, "st1": 0x13, "st2": 0x23}
 POS_CONTROL = 0x3E50
 # Positive-control expectations (deterministic synthetic guest LDA #$5A / STA $3E50 / BRA *

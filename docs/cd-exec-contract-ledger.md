@@ -38,7 +38,7 @@
 | H1c | `include/hucc/hucc-baselib.asm` 75–83（`cd_execoverlay` マクロ。79 行に「does not return」） | BSL-1.0（John Brandwood 2024–2025） | 同上 |
 | H1d | `include/hucc/core-stage1.asm` 117、171 行（`jmp exec_overlay`）。`include/huc/cdrom.asm` 312–329 行（`_cd_execoverlay`、失敗時の戻り）。`include/huc/system.inc` 70 行（`cd_exec = $E00F`） | `core-stage1.asm` は BSL-1.0 表示を確認していない。`cdrom.asm` と `system.inc` は表示未確認。両者は参照のみで、ライセンス未確認 | 同上 |
 | H1e | `doc/huc/overlays.txt` 35–40 行（オーバーレイは「subroutine でも自動復帰機構もない」） | 文書。ライセンス未確認 | 同上 |
-| G1 | `drhelius/Geargrafx` commit `b49ae82a012eade566d72e9d61c9d95a5caa4da3`、SHA-256 `a80a3eae26a8efcd994350e84bbe73c975e406ced41f8f2404c88b00d4217f68`、`LICENSE` は GPL-3.0 | GPL-3.0 | 参照のみ（否定検索。内容は採用しない） |
+| G1 | `drhelius/Geargrafx` commit `0a74ecf7398a798f8b426818518ef0147fc6eced`、SHA-256 `fba332ad5cb37362d5936dd3100a774c0b839b672da06aa8e283d5c5250414d2`、`LICENSE` は GPL-3.0 | GPL-3.0 | 参照のみ（否定検索。内容は採用しない） |
 | X1 | Hu-Go `bios.c`、`examples/asm/elmer/kickc/bios.h`（該当定義を含むが、値・行の内容は引用しない） | 不明 | **除外**。`docs/cd-base-abi-ledger.md` §2 と同じ方針で、内容を根拠にしない |
 
 ## 4. 呼出側の調査（固定版 H1 のアーカイブ全体、`grep -rIn -E '\bcd_exec\b|\bCD_EXEC\b|E00F'`）

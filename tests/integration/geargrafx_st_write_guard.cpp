@@ -1,10 +1,10 @@
 // Free-running pre-write guard probe for ST0/ST1/ST2 (Issue #365, parent #173).
-// Local-only: links the GPL-3.0 pinned Geargrafx core (b49ae82a012eade566d72e9d61c9d95a5caa4da3).
+// Local-only: links the GPL-3.0 pinned Geargrafx core (0a74ecf7398a798f8b426818518ef0147fc6eced).
 // Never distribute this executable or the linked core. Synthetic BIOS/CD only.
 //
 // Unlike geargrafx_st_boundary.cpp (single-stepped debugger), this probe runs the core with
 // RunToVBlank and no debugger stepping. The refusal happens INSIDE the core: the patched
-// ST0/ST1/ST2 handlers (tests/integration/patches/geargrafx-b49ae82-st-write-guard.patch)
+// ST0/ST1/ST2 handlers (tests/integration/patches/geargrafx-0a74ecf-st-write-guard.patch)
 // call gg_verify_st_write_guard before WriteFromCPU. This probe records the VDC AR/R
 // values seen at the moment of the call, so "refused before side effect" is observed at the
 // point of refusal, and again after the frame.

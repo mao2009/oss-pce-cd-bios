@@ -1,55 +1,58 @@
 # Verification-only patches for the pinned Geargrafx core
 
 Upstream: https://github.com/drhelius/Geargrafx, pinned commit
-`b49ae82a012eade566d72e9d61c9d95a5caa4da3` (archive sha256
-`a80a3eae26a8efcd994350e84bbe73c975e406ced41f8f2404c88b00d4217f68`, see `tools/dependencies.json`).
+`0a74ecf7398a798f8b426818518ef0147fc6eced` (archive sha256
+`fba332ad5cb37362d5936dd3100a774c0b839b672da06aa8e283d5c5250414d2`, see `tools/dependencies.json`).
+The former pin `b49ae82a012eade566d72e9d61c9d95a5caa4da3` (archive sha256
+`a80a3eae26a8efcd994350e84bbe73c975e406ced41f8f2404c88b00d4217f68`) is kept only as an
+auxiliary/rollback comparand (Issue #1237 re-pin).
 
 ## What is here
 
 | File | Purpose | Issue |
 | --- | --- | --- |
-| `geargrafx-b49ae82-st-write-guard.patch` | Unified diff against `src/huc6280_opcodes.cpp` only. Adds a null-by-default guard hook that the ST0 ($03), ST1 ($13) and ST2 ($23) handlers call before `WriteFromCPU`. | #365 (parent #173) |
-| `geargrafx-b49ae82-block-write-guard.patch` | Diff against `src/huc6280_opcodes.cpp` and `src/huc6280_opcodes_inline.h`. Adds null-by-default hooks: a pre-write guard for the TII/TIN/TIA/TDD/TAI byte stores, and a pre-push guard for the TransferStart A/X/Y stack pushes (pushes only). | #367 (parent #173), #459 |
+| `geargrafx-0a74ecf-st-write-guard.patch` | Unified diff against `src/huc6280_opcodes.cpp` only. Adds a null-by-default guard hook that the ST0 ($03), ST1 ($13) and ST2 ($23) handlers call before `WriteFromCPU`. | #365 (parent #173) |
+| `geargrafx-0a74ecf-block-write-guard.patch` | Diff against `src/huc6280_opcodes.cpp` and `src/huc6280_opcodes_inline.h`. Adds null-by-default hooks: a pre-write guard for the TII/TIN/TIA/TDD/TAI byte stores, and a pre-push guard for the TransferStart A/X/Y stack pushes (pushes only). | #367 (parent #173), #459 |
 
-## Candidate verification ports (Geargrafx `0a74ecf`)
+The same four hooks exist as `geargrafx-0a74ecf-irq-entry-guard.patch` and
+`geargrafx-0a74ecf-stack-access-guard.patch`; together these four files are the formal patch set
+of the current pin.
 
-The four verification-only patches were also ported to candidate commit
-`0a74ecf7398a798f8b426818518ef0147fc6eced` (`1.8.10-31-g0a74ecf`) so the same
-real-core harnesses can run against it. **The pin above is unchanged**: these
-are additional files, and the `geargrafx-b49ae82-*` patches remain the ones used
-for the pinned build. Nothing here changes an ALLOW/DENY decision, a stack
-safety gate, an ABI state or a release gate; the hooks are null by default and
-are for verification only.
+## Formal patch set (Geargrafx `0a74ecf`)
 
-| Pinned patch | Candidate port | Harnesses that use it |
-| --- | --- | --- |
-| `geargrafx-b49ae82-st-write-guard.patch` | `geargrafx-0a74ecf-st-write-guard.patch` | `geargrafx_st_write_guard.py` |
-| `geargrafx-b49ae82-block-write-guard.patch` | `geargrafx-0a74ecf-block-write-guard.patch` | `geargrafx_block_write_guard.py`, `geargrafx_block_midrefusal.py` |
-| `geargrafx-b49ae82-irq-entry-guard.patch` | `geargrafx-0a74ecf-irq-entry-guard.patch` | `geargrafx_irq_entry_guard.py` |
-| `geargrafx-b49ae82-stack-access-guard.patch` | `geargrafx-0a74ecf-stack-access-guard.patch` | `geargrafx_stack_access_guard.py`, `geargrafx_stack_methods.py`, `geargrafx_stack_s5.py`, `geargrafx_stack_s6.py` |
+These four patches are the formal set for the pin above; the harnesses name them.
+The `geargrafx-b49ae82-*` files are kept as auxiliary/rollback copies for the former pin
+(they do not apply cleanly to `0a74ecf` for the block-write and stack-access guards).
+Nothing here changes an ALLOW/DENY decision, a stack safety gate, an ABI state or a release
+gate; the hooks are null by default and are for verification only.
 
-Each port applies to the candidate tree with `patch -p1 --batch --forward -F0`
+| Formal patch | Harnesses that use it |
+| --- | --- |
+| `geargrafx-0a74ecf-st-write-guard.patch` | `geargrafx_st_write_guard.py` |
+| `geargrafx-0a74ecf-block-write-guard.patch` | `geargrafx_block_write_guard.py`, `geargrafx_block_midrefusal.py` |
+| `geargrafx-0a74ecf-irq-entry-guard.patch` | `geargrafx_irq_entry_guard.py` |
+| `geargrafx-0a74ecf-stack-access-guard.patch` | `geargrafx_stack_access_guard.py`, `geargrafx_stack_methods.py`, `geargrafx_stack_s5.py`, `geargrafx_stack_s6.py` |
+
+Each patch applies to the pinned tree with `patch -p1 --batch --forward -F0`
 (no fuzz, no offsets) and preserves every hook, assertion and mutation the
-pinned patch defines:
+earlier `b49ae82` patch defined:
 
-- The `st-write-guard` and `irq-entry-guard` ports are the pinned diffs; only
-  line offsets differ in the candidate tree.
-- The `block-write-guard` port re-anchors the five whole-instruction preflight
-  hunks because the candidate's `OPCodes_TransferStart` takes the opcode as an
+- The `st-write-guard` and `irq-entry-guard` patches are the earlier diffs; only
+  line offsets differ in the new tree.
+- The `block-write-guard` patch re-anchors the five whole-instruction preflight
+  hunks because `0a74ecf`'s `OPCodes_TransferStart` takes the opcode as an
   argument (`OPCodes_TransferStart(0xF3)` and so on). The `block_op` indices
   (0=TII, 1=TIN, 2=TIA, 3=TDD, 4=TAI), the peek-only preflight and the
   TransferStart push guard are unchanged; the latter is re-anchored after
   `m_transfer_opcode = opcode;`.
-- The `stack-access-guard` port re-anchors the `RunInstruction` hunk because the
-  candidate reuses `m_transfer_opcode` instead of fetching when
+- The `stack-access-guard` patch re-anchors the `RunInstruction` hunk because
+  `0a74ecf` reuses `m_transfer_opcode` instead of fetching when
   `m_transfer_state != 0`. The pre-instruction hook, refusal return, mutant 6/7
   placement, IRQ deferral and all stack-access guards are unchanged; the cycle
   resets are moved above the hook exactly as the pinned patch does.
 
-The harnesses still name the pinned patch paths. Selecting a candidate patch is
-a revision-identity change and is not part of these files; run a harness against
-the candidate only by pointing its patch path at the port (the harness source is
-not modified). Candidate runs are recorded in the #1237 thread.
+The harnesses name these formal patch paths. The `b49ae82` copies are auxiliary only: a
+harness may be pointed at them for historical comparison, but they are not the pin's set.
 
 ## License and distribution
 
@@ -99,7 +102,7 @@ not modified). Candidate runs are recorded in the #1237 thread.
 
 ```sh
 # from a clean copy of the pinned tree, e.g. the tool cache source
-patch -p1 --dry-run -i tests/integration/patches/geargrafx-b49ae82-st-write-guard.patch
+patch -p1 --dry-run -i tests/integration/patches/geargrafx-0a74ecf-st-write-guard.patch
 ```
 
 ## Status
