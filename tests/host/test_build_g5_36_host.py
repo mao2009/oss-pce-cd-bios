@@ -153,7 +153,7 @@ class BuildSatclr36HostTests(unittest.TestCase):
             # #1236 R1 re-pin: the $34 EX_DMAMOD direct body grew 40 -> 41 B
             # (+1 B) in lower OVERRIDES; all seven stub-default builders still
             # converge; cross-checked vs test-reported actuals.
-            pinned = "f1df284400b3cab577089f4e3aa4ed32fd9e3b37c80b04596d22dabeb529fbee"
+            pinned = "2b5cd3c3a4b0dceca933caf0fb62d224d6eea74b204e628d07096eeef56e53df"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline")
 
@@ -443,7 +443,7 @@ class BuildSatclr36HostTests(unittest.TestCase):
                          # vs test-reported actuals.
                          # #1236 R1: $34 body 40 -> 41 B (same regenerated
                          # all-stub baseline as the pin above).
-                         "f1df284400b3cab577089f4e3aa4ed32fd9e3b37c80b04596d22dabeb529fbee",
+                         "2b5cd3c3a4b0dceca933caf0fb62d224d6eea74b204e628d07096eeef56e53df",
                          "all-stub default differs from pinned baseline")
 
     def test_redirect_operand_change_one_byte_match(self):

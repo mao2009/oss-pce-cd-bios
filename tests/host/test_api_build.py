@@ -167,7 +167,7 @@ class ApiBuildTests(unittest.TestCase):
         (root / 'src/overrides').mkdir(parents=True)
         (root / 'src/trampoline').mkdir(parents=True)
         (root / 'spec').mkdir(parents=True)
-        for item in ('boot.s', 'bank0.cfg', 'bank1.cfg', 'bank3.cfg', 'bank5.cfg'):
+        for item in ('boot.s', 'bank0.cfg', 'bank1.cfg', 'bank3.cfg', 'bank4.cfg', 'bank5.cfg'):
             src = ROOT / 'src' / item
             if src.exists():
                 shutil.copy(src, root / 'src' / item)
@@ -176,7 +176,7 @@ class ApiBuildTests(unittest.TestCase):
             if tf.is_file():
                 shutil.copy(tf, root / 'src' / 'trampoline' / tf.name)
         # Copy bank body sources referenced by maps/build inputs.
-        for bank_dir in ('bank1', 'bank3', 'bank5'):
+        for bank_dir in ('bank1', 'bank3', 'bank4', 'bank5'):
             bdir = ROOT / 'src' / bank_dir
             if bdir.is_dir():
                 shutil.copytree(bdir, root / 'src' / bank_dir)
@@ -198,14 +198,34 @@ class ApiBuildTests(unittest.TestCase):
                 src = ROOT / 'src' / 'overrides' / f'slot_{slot_hex.lower()}.s'
             if src.exists():
                 shutil.copy(src, root / 'src' / 'overrides' / src.name)
+        # Named bank0 shared routines must have their exporting override present,
+        # otherwise the shared-symbol resolution fails closed.
+        shared = json.loads((ROOT / 'spec' / 'multibank_map_dev.json').read_text()).get(
+            'shared_routines', {}).get('bank0', [])
+        for name in shared:
+            for src in sorted((ROOT / 'src' / 'overrides').glob('slot_*.s')):
+                if re.search(rf'\.export\s+{re.escape(name)}\b', src.read_text(encoding='utf-8')):
+                    shutil.copy(src, root / 'src' / 'overrides' / src.name)
+                    break
         for slot, body in slots.items():
             header = f'.setcpu "huc6280"\n.import api_slot_00\n.segment "OVERRIDES"\n.export api_{slot}\napi_{slot}:\n'
             (root / f'src/overrides/{slot}.s').write_text(header + body)
         return root
 
-    def _dev_mapped_slots(self):
-        mapped = json.loads((ROOT / 'spec' / 'multibank_map_dev.json').read_text()).get('slots', {})
-        return {int(k, 16) for k in mapped}
+    def _dev_linked_slots(self):
+        """Slots whose override sources the normal DEV profile links into bank0.
+
+        Map-declared slots plus the overrides that export a named bank0 shared
+        routine (e.g. $43 exports div16u_finish for the bank4 $42 body).
+        """
+        spec = json.loads((ROOT / 'spec' / 'multibank_map_dev.json').read_text())
+        slots = {int(k, 16) for k in spec.get('slots', {})}
+        for name in spec.get('shared_routines', {}).get('bank0', []):
+            for src in sorted((ROOT / 'src' / 'overrides').glob('slot_*.s')):
+                if re.search(rf'\.export\s+{re.escape(name)}\b', src.read_text(encoding='utf-8')):
+                    slots.add(int(src.stem.removeprefix('slot_'), 16))
+                    break
+        return slots
 
     def _extra_bank_dbgs(self, out_dir):
         dbgs = {}
@@ -215,8 +235,8 @@ class ApiBuildTests(unittest.TestCase):
                 dbgs[int(m.group(1))] = parse_dbg(p.read_text())
         return dbgs
 
-    def _mapped_override_names(self):
-        return {f"SLOT_{k.upper()}" for k in json.loads((ROOT / 'spec' / 'multibank_map_dev.json').read_text()).get('slots', {})}
+    def _dev_linked_override_names(self):
+        return {f"SLOT_{k:02X}" for k in self._dev_linked_slots()}
 
     GOOD = ' ldx #$03\n bra @skip\n nop\n@skip: jsr helper\n jmp api_slot_00\n.byte $12,$34\nhelper: rts\n'
 
@@ -226,7 +246,7 @@ class ApiBuildTests(unittest.TestCase):
         data = build(out, root=root).read_bytes()
         dbg = parse_dbg((out/'dev.dbg').read_text())
         extra = self._extra_bank_dbgs(out)
-        ov = {3} | self._dev_mapped_slots()
+        ov = {3} | self._dev_linked_slots()
         verify_image(data, ov, dbg, extra_bank_dbgs=extra)
         self.assertEqual(int.from_bytes(data[10:12], 'little'), _overrides_file_offset(root, data) + 0xe000)
         # Valid structure is a mechanism test, not an implemented API or approval.
@@ -244,7 +264,7 @@ class ApiBuildTests(unittest.TestCase):
     def test_override_without_link_info_is_rejected(self):
         data = build(self.folder/'override-nodbg', root=self.make_root('nodbg-root', slot_03=self.GOOD)).read_bytes()
         with self.assertRaisesRegex(ValueError, 'without ld65 debug info'):
-            verify_image(data, {3} | self._dev_mapped_slots())
+            verify_image(data, {3} | self._dev_linked_slots())
 
     def test_bad_overrides_are_rejected(self):
         cases = {
@@ -268,14 +288,14 @@ class ApiBuildTests(unittest.TestCase):
         (root/'src/overrides/slot_03.s').write_text(text)
         out = self.folder/'two-out'
         data = build(out, root=root).read_bytes()
-        verify_image(data, {3, 4} | self._dev_mapped_slots(), parse_dbg((out/'dev.dbg').read_text()),
+        verify_image(data, {3, 4} | self._dev_linked_slots(), parse_dbg((out/'dev.dbg').read_text()),
                      extra_bank_dbgs=self._extra_bank_dbgs(out))
 
     def test_conditional_branches_and_loops_are_accepted(self):
         body = ' ldx #$03\nagain: dex\n bne again\n beq done\n nop\ndone: bbr0 $10, done2\ndone2: rts\n'
         out = self.folder/'cond-out'
         data = build(out, root=self.make_root('cond-root', slot_03=body)).read_bytes()
-        verify_image(data, {3} | self._dev_mapped_slots(), parse_dbg((out/'dev.dbg').read_text()),
+        verify_image(data, {3} | self._dev_linked_slots(), parse_dbg((out/'dev.dbg').read_text()),
                      extra_bank_dbgs=self._extra_bank_dbgs(out))
 
     def tampered(self, name, offset, value, body=None):
@@ -285,7 +305,7 @@ class ApiBuildTests(unittest.TestCase):
         data = bytearray(build(out, root=root).read_bytes())
         dbg = parse_dbg((out/'dev.dbg').read_text())
         extra = self._extra_bank_dbgs(out)
-        ov = {3} | self._dev_mapped_slots()
+        ov = {3} | self._dev_linked_slots()
         verify_image(bytes(data), ov, dbg, extra_bank_dbgs=extra)  # untampered baseline must pass
         data[_overrides_file_offset(root, bytes(data)) + offset] = value
         return bytes(data), dbg, extra, ov
@@ -321,7 +341,7 @@ class ApiBuildTests(unittest.TestCase):
         data = bytearray(build(out, root=root).read_bytes())
         dbg = parse_dbg((out/'dev.dbg').read_text())
         extra = self._extra_bank_dbgs(out)
-        ov = {3} | self._dev_mapped_slots()
+        ov = {3} | self._dev_linked_slots()
         base = _overrides_file_offset(root, bytes(data))
         at = base + data[base:base + 0x20].index(0x4C)       # the override's JMP api_slot_00
         data[at+1:at+3] = bytes((0x00, 0xE9))               # ...retargeted into padding
@@ -382,7 +402,7 @@ class ApiBuildTests(unittest.TestCase):
         root = self.folder / f'slot1e-{suffix}-root'
         shutil.copytree(ROOT / 'src', root / 'src')
         ov = root / 'src' / 'overrides'
-        mapped = self._mapped_override_names()
+        mapped = self._dev_linked_override_names()
         for f in ov.glob('slot_*.s'):
             if f.stem.upper() not in mapped:
                 f.unlink()
@@ -516,7 +536,7 @@ class ApiBuildTests(unittest.TestCase):
         from tools.diagnostics import build_probe_images
         root = self.folder / 'overlay-root'
         shutil.copytree(ROOT / 'src', root / 'src')
-        mapped = self._mapped_override_names()
+        mapped = self._dev_linked_override_names()
         for f in (root / 'src' / 'overrides').glob('slot_*.s'):
             if f.stem.upper() not in mapped:
                 f.unlink()

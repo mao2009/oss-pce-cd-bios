@@ -330,7 +330,7 @@ class TestCapacityBlocked(unittest.TestCase):
             self.assertNotIn("47", ledger["slots"])
 
     @requires_cc65
-    def test_normal_dev_bank0_headroom_is_smaller_than_the_net_body_cost(self):
+    def test_normal_dev_bank0_headroom_can_hold_47_but_slot_stays_unplaced(self):
         from build_multibank_experimental import _overrides_extent
         from build_rom import parse_dbg
         with tempfile.TemporaryDirectory() as td:
@@ -344,10 +344,13 @@ class TestCapacityBlocked(unittest.TestCase):
             _start, end = _overrides_extent(dbg)
             headroom = 0xE800 - end
             self.assertGreaterEqual(headroom, 0)
-            self.assertLess(headroom, NORMAL_NET_BANK0_COST,
-                            "normal DEV bank0 now has room for the $47 body/"
-                            "dispatcher: unblock the slot with an Owner-approved "
-                            "capacity decision")
+            # The $42 normal-DEV bank4 migration released capacity, so the
+            # headroom now exceeds the $47 body/dispatcher cost. Placement is
+            # still an Owner decision: the slot must stay undeclared until an
+            # explicit unfreeze, and this test pins that it was not slipped in.
+            self.assertGreaterEqual(headroom, NORMAL_NET_BANK0_COST)
+            ledger = json.loads((ROOT / "spec" / "multibank_map_dev.json").read_text())
+            self.assertNotIn("47", ledger["slots"])
 
 
 if __name__ == "__main__":

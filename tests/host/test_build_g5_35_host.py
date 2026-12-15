@@ -80,37 +80,37 @@ PAIR1_STUB35_VECTOR = (0x4C, 0xD2, 0xE1)  # $34 EX_DMAMOD link removes one 5-byt
 # pinned cc65 71746c8; regenerated from the builder, not hand-derived.
 PINNED_OVERLAPPING_16_STUB = {
     "stub-stub-stub-stub":
-        "f1df284400b3cab577089f4e3aa4ed32fd9e3b37c80b04596d22dabeb529fbee",
+        "2b5cd3c3a4b0dceca933caf0fb62d224d6eea74b204e628d07096eeef56e53df",
     "stub-stub-stub-experimental":
-        "fab1f37f1cf0481a6368088f42113ea0fe0fadc3fcfbf66bfc66ebcd2af9ba89",
+        "c0e3a86d89df8814a8785045f6b6f110ca768e8e74888d8095dbc9622a20e25a",
     "stub-stub-experimental-stub":
-        "73172ac57cbdd221513d33361e8f287ee6bbe20afcfa7a0c203ec2956829eefc",
+        "345ef664e2dad3e009afa6e97d0857be1eb2607fced56a44a0876b43fa0baec9",
     "stub-stub-experimental-experimental":
-        "b5d6d0e383bea1e7be242409334c663e502e0fdb611b8fd7efefa0d003db4004",
+        "ee222661cdea355da6d7472827b372d351a544361f9335b1d42de7be4354ee36",
     "stub-experimental-stub-stub":
-        "18521495aab356354590b0b1b646cebb50333465b14a4c54242c8edbad7c50df",
+        "e13f28f9c8cd875f3974b62561dee52a0cf6b7d33a298ff2638b9bec1a956aeb",
     "stub-experimental-stub-experimental":
-        "12cb6c7e3d0d29a420f0efff43bfba5012784fdb2d292f48ef191149c361a362",
+        "f7802cd77dfd0a5b2dc171955c62924b13fbdd6475fb8f84edcb21c3e2bcedbd",
     "stub-experimental-experimental-stub":
-        "567e4a652535756cceba76b91ebfcce46fc794f8169a491427a3c2774a65b80c",
+        "5a1d436490b583f0c551029d0b9162140a8e9e9ce4e56821740d455816c1a1cd",
     "stub-experimental-experimental-experimental":
-        "9eae3387bfd63c4af1381694d1373b7b0ff6361ed39a7a17a008e2fdb42c6bca",
+        "c0d9cf49ed31be1e4241b12436c14d183bc85ed0d4fb956b679af8708c9b4e55",
     "experimental-stub-stub-stub":
-        "f04617378f175eedac53df1486a16359298c5e79779ca3521eca9294ba75ce8e",
+        "6edccbdd1d30997bb6215859a47465ab0de035fd19c9912e44e87225a6779ea8",
     "experimental-stub-stub-experimental":
-        "9f4a012bd33718a614cfe28170f752163ad8349970adf5cb21f3df8c99f8b694",
+        "13e51f1b051317580f13209db10dd43cdbedf0923f996996d63844255cd96a31",
     "experimental-stub-experimental-stub":
-        "9a74aabc3d4fd021423f20d76a685bc2359d902252da932e8332f1ad7f62e592",
+        "70f7ac987d9687bdb7ab86dee2711aada482525a02477d1e69e1331944e6e941",
     "experimental-stub-experimental-experimental":
-        "3333cf72d33cdff735aa1ebdb004041bf3b213b6f474f1451630108bfc5fa23e",
+        "d3c75a457526d31f0c5ffee113da4e9c723a76ac11571730d0da4ce7d5449cff",
     "experimental-experimental-stub-stub":
-        "ba8f533993a8ecededd100d0ffb3211f660f2f95dd27d20067601d3b2923db77",
+        "e230ee7d76203db333162ae6c64be139260786414bdebafe55fa22db1dd3356d",
     "experimental-experimental-stub-experimental":
-        "8458fcab4a45eaa2b44a2153238942cf06f82eaa43b57dfc59d92f003981ca4b",
+        "c2d974d4df4d586076e7461c8f0fbe5c83c637b79cfd2b08de7fb8fa8de20f28",
     "experimental-experimental-experimental-stub":
-        "e79bc6a3075afd3023fb0d0739d71cd19acb0535aea9f8a354f371490a07033f",
+        "379fdfa5d070c560dd7c7e0684a1bb367f514ac395578ae10b353b62e439c844",
     "experimental-experimental-experimental-experimental":
-        "b5c98a1fc335fb8190f199a575ba913e6d5369681aa470c839f4732febae2161",
+        "99b7d6932952c6f18ba142fcc23ec8c633199e8c59e4d9d1cbf05c04a798270e",
 }
 
 
@@ -225,7 +225,7 @@ class BuildSprdma35HostTests(unittest.TestCase):
             self.assertNotIn("ex_sprdma_entry", syms)
             # #1236 R1: $34 body 40 -> 41 B; same matrix value as the
             # all-stub baseline above (cross-checked vs test-reported actual).
-            pinned = "f1df284400b3cab577089f4e3aa4ed32fd9e3b37c80b04596d22dabeb529fbee"  # $2D re-pin (Issue #55); see PINNED_OVERLAPPING_16_STUB note
+            pinned = "2b5cd3c3a4b0dceca933caf0fb62d224d6eea74b204e628d07096eeef56e53df"  # $2D re-pin (Issue #55); see PINNED_OVERLAPPING_16_STUB note
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline")
 
@@ -605,7 +605,7 @@ class BuildSprdma35HostTests(unittest.TestCase):
                          # $3B re-pin (Issue #69, merged): same 7f8487c9 image.
                          # #1236 R1: $34 body 40 -> 41 B (same regenerated
                          # all-stub baseline as PINNED_OVERLAPPING_16_STUB).
-                         "f1df284400b3cab577089f4e3aa4ed32fd9e3b37c80b04596d22dabeb529fbee",
+                         "2b5cd3c3a4b0dceca933caf0fb62d224d6eea74b204e628d07096eeef56e53df",
                          "all-stub default differs from pinned baseline")
 
 

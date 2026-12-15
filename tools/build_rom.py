@@ -758,11 +758,36 @@ def verify_image(data: bytes, overridden: set[int] | None = None, dbg: dict | No
 
     # Structural verification for declared extra banks using the multibank verifier.
     if __package__:
-        from .build_multibank_experimental import verify_multibank as _verify_multibank, load_multibank_map as _load_mb_map
+        from .build_multibank_experimental import (verify_multibank as _verify_multibank,
+                                                   load_multibank_map as _load_mb_map,
+                                                   resolve_shared_routines as _resolve_shared)
     else:
-        from build_multibank_experimental import verify_multibank as _verify_multibank, load_multibank_map as _load_mb_map
+        from build_multibank_experimental import (verify_multibank as _verify_multibank,
+                                                  load_multibank_map as _load_mb_map,
+                                                  resolve_shared_routines as _resolve_shared)
     # Load map with expected profile for fail-closed check.
-    _load_mb_map(map_path, expected_profile=profile)
+    ledger = _load_mb_map(map_path, expected_profile=profile)
+    # Named shared routines are resolved from the linked bank0 debug symbols,
+    # exactly as the build resolves them from the -Ln label file. The map
+    # never pins an address.
+    shared_resolved = None
+    if ledger['shared_names']:
+        wanted = set(ledger['shared_names'])
+        labels: dict[str, int] = {}
+        for record in dbg.get('sym', []):
+            name = record.get('name')
+            if name not in wanted or record.get('addrsize') != 'absolute':
+                continue
+            try:
+                value = int(record.get('val', ''), 16)
+            except ValueError:
+                continue
+            if name in labels and labels[name] != value:
+                raise ValueError(f'duplicate bank0 symbol definition: {name} '
+                                 f'(${labels[name]:04X} and ${value:04X})')
+            labels.setdefault(name, value)
+        window = (ledger['banks'][0]['window_start'], ledger['banks'][0]['window_end'])
+        shared_resolved = _resolve_shared(ledger['shared_names'], labels, window)
     extra = {}
     for i in sorted(declared - {0}):
         bb = bytes(data[i * BANK_BYTES:(i + 1) * BANK_BYTES])
@@ -773,7 +798,8 @@ def verify_image(data: bytes, overridden: set[int] | None = None, dbg: dict | No
             raise ValueError(f"multibank DEV ROM structural verification requires per-bank debug info for bank{i}")
         extra[i] = (bb, bank_dbg)
     _verify_multibank(bytes(data[:BANK_BYTES]), bytes(data), dbg, set(overridden or []),
-                      extra_banks=extra, deadline=deadline, map_path=map_path)
+                      extra_banks=extra, deadline=deadline, map_path=map_path,
+                      shared_resolved=shared_resolved)
 
 
 def release_gate(overridden: set[int]) -> None:
