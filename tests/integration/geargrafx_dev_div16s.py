@@ -3,10 +3,15 @@
 A guest program replaces the reset code of the built DEV ROM. It sets MPR1 to work RAM, sets the caller SP, pushes the
 divisor (low, then high), sets D=1 and C=1 on purpose, preloads Y=$A5, JSRs $E0C6 with X:A = dividend, then stores
 X:A, P, Y and the remainder bytes (popped from the divisor slots) and SP at $2200-$2206 and halts.
-The expectation is this project's own spec (src/overrides/slot_42.s and tools/ma_div16s_model.py), NOT the reference
+The expectation is this project's own spec (src/bank4/slot_42_bank4.s behind the $42 bank0 dispatcher and
+tools/ma_div16s_model.py), NOT the reference
 BIOS MA_DIV16S ABI, which stays UNVERIFIED. Every 16-bit pair is a valid input; the divide-by-zero and -32768/-1 cases are
 defined by the project contract and are checked as such.
-Preconditions under test: (1) S at routine entry >= $07. The two boundary cases run last at caller SP=$0B (entry S=$07).
+Preconditions under test: (1) S at the $42 dispatcher entry >= $0D (body entry >= $07). The two boundary cases
+run last at caller SP=$11 (after the two divisor pushes S=$0F, dispatcher entry S=$0D). The pre-migration $42 was
+called directly, so its caller floor was $0B; caller SP $0B..$10 is now OUT OF CONTRACT (the dispatcher frame wraps
+above the caller's SP). It is not backward compatible and is not executed here; the static/model proof is
+TestLaneBCallerSpContract in tests/host/test_wave4_laneB_dispatcher.py.
 (2) Caller T=0 at entry. The routine copies the caller's T bit into the restored P (the $2C mask at @finish), so a
 caller that could raise T would get T=1 back; T=1 is therefore OUT OF CONTRACT. On the pinned core (Geargrafx
 b49ae82) the T flag is consumed by the instruction that follows SET: the core samples P.T into its memory-to-memory
@@ -26,6 +31,7 @@ Needs the pinned cc65 and Geargrafx core (make setup, TOOLS_DIR on Linux). Missi
 import argparse
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -58,18 +64,18 @@ MUTANT_CASES = [(0xFF9C, 0xFFF9), (0xFFFF, 0xFFFF), (0x9999, 0x0001)]
 # (the comment names the source lines). The pattern must occur exactly once in the ROM; the listed byte is replaced by a
 # same-length value (a branch opcode or an immediate), so the body layout does not change.
 ARITH_MUTANTS = [  # (name, pattern, index of the byte to change in the pattern, new byte)
-    ("a_restoring_bcc_to_bcs", bytes.fromhex("BD0221DD0A2190"), 6, 0xB0),   # lda $2102,x; cmp $210A,x; bcc @no_sub
+    ("a_restoring_bcc_to_bcs", bytes.fromhex("BD0221DD102190"), 6, 0xB0),   # lda $2102,x; cmp DIV_HI,x; bcc @no_sub
     ("b_quotient_negate_skipped", bytes.fromhex("BD04212902F0"), 5, 0x80),  # lda $2104,x; and #$02; beq @qpos
     ("c_remainder_negate_skipped", bytes.fromhex("BD04212904F0"), 5, 0x80),  # lda $2104,x; and #$04; beq @rpos
     ("d_dividend_sign_skipped", bytes.fromhex("BD052110"), 3, 0x80),        # lda $2105,x; bpl @dividend_pos
     ("e_overflow_flag_removed", bytes.fromhex("BD042109409D0421"), 4, 0x00),  # lda $2104,x; ora #$40 -> ora #$00
-    ("h_divisor_sign_skipped", bytes.fromhex("BD0A2110"), 3, 0x80),  # lda $210A,x; bpl @divisor_pos -> bra (no negate)
+    ("h_divisor_sign_skipped", bytes.fromhex("BD102110"), 3, 0x80),  # lda DIV_HI,x; bpl @divisor_pos -> bra (no negate)
     ("i_divisor_sign_not_in_quotient", bytes.fromhex("BD042149029D0421"), 4, 0x00),  # lda $2104,x; eor #$02 -> eor #$00
     ("j_overflow_check_wrong_value", bytes.fromhex("BD0521C980"), 4, 0x00),  # lda $2105,x; cmp #$80 -> cmp #$00
     # Divide-by-zero mutants (the contract: divisor 0 -> quotient 0, remainder = dividend, C = 1).
-    ("f_divide_by_zero_branch_inverted", bytes.fromhex("BD0A211D0B21D0"), 6, 0xF0),  # bne @divide -> beq @divide
+    ("f_divide_by_zero_branch_inverted", bytes.fromhex("BD10211D1121D0"), 6, 0xF0),  # lda DIV_HI,x; ora DIV_LO,x; bne @divide -> beq @divide
     ("g_divide_by_zero_c_flag_cleared", bytes.fromhex("BD042109019D0421"), 4, 0x00),  # ora #$01 -> ora #$00
-    ("k_divide_by_zero_remainder_hi_wrong", bytes.fromhex("BD05219D0A21"), 1, 0x06),  # lda $2105,x -> lda $2106,x
+    ("k_divide_by_zero_remainder_hi_wrong", bytes.fromhex("BD05219D1021"), 1, 0x06),  # lda $2105,x -> lda $2106,x (writes N lo to DIV_HI)
 ]
 # What a divide-by-zero mutant must show, so that the divide-by-zero handling is really observed: the required fields
 # (all of them) and a group of which at least one must appear.
@@ -84,15 +90,25 @@ DIVZERO_MUTANTS = {
 }
 Y_PRESET = 0xA5
 CALLER_SP = 0xFF
-BOUNDARY_SP = 0x0B  # caller SP such that entry S = $0B - 4 = $07 (2 divisor pushes, then JSR pushes 2)
+BOUNDARY_SP = 0x11  # caller SP such that dispatcher entry S = $11 - 4 = $0D (2 divisor pushes, then JSR pushes 2);
+# the old direct-body boundary $0B..$10 is OUT OF CONTRACT now (frame wraps above caller SP), not backward compatible
 
 
-def body_span(data, slot):
-    """ROM offsets [start, end) of the routine body for `slot`: its table JMP target up to the next table target."""
-    targets = sorted({data[3 * i + 1] | data[3 * i + 2] << 8 for i in range(81) if data[3 * i] == 0x4C})
-    start = data[3 * slot + 1] | data[3 * slot + 2] << 8
-    end = next((t for t in targets if t > start), 0xFFF6)
-    return start - 0xE000, end - 0xE000
+def bank4_body_span(rom_dir):
+    """ROM offsets [start, end) of the $42 body in the bank4 window.
+
+    $42 is bank4-dispatched in the normal DEV profile, so the API table JMP
+    target is the bank0 dispatcher, not the body. The bank4 linker map next to
+    the ROM gives the body's CPU window and size; bank4 starts at file offset
+    4 * 8192 in the 256 KiB image.
+    """
+    text = (Path(rom_dir) / "bank4.map").read_text(encoding="utf-8")
+    module = re.search(r"slot_42_bank4\.o:\s*\n\s*CODE\s+Offs=\w+\s+Size=(\w+)", text)
+    segment = re.search(r"^CODE\s+(\w+)\s+(\w+)\s+(\w+)", text, re.M)
+    if not module or not segment:
+        raise ValueError("slot_42_bank4.o CODE segment not found in bank4.map")
+    start = 4 * 8192 + (int(segment.group(1), 16) - 0xC000)
+    return start, start + int(module.group(1), 16)
 
 
 class Mismatch(ValueError):
@@ -201,9 +217,10 @@ def main():
     reset = int.from_bytes(data[0x1FFE:0x2000], "little")
     entry = dev.entry_address(SLOT_MA_DIV16S)
     table = 3 * SLOT_MA_DIV16S  # the DEV API table is 3-byte JMPs from $E000
-    body = data[table + 1] | data[table + 2] << 8  # target of the JMP = the override body (api_slot_42)
+    body = data[table + 1] | data[table + 2] << 8  # target of the JMP = the bank0 dispatcher (api_slot_42)
     if data[table] != 0x4C or not 0xE000 <= body < 0xFFF6:
         raise ValueError("slot $42 table entry is not a JMP into the DEV ROM body")
+    body_start, body_end = bank4_body_span(args.rom.parent)
     probe = api.compile_probe(args.rom.parent)
     evidence = {"scope": "DEV ROM real-core run of project-own MA_DIV16S, NOT the reference BIOS ABI",
                 "sp_meaning": "caller SP before the divisor pushes; entry SP = caller SP - 4",
@@ -217,14 +234,15 @@ def main():
         for dividend, divisor in CASES:
             run_case(probe, data, folder, cue, reset, f"div-{dividend:04x}-{divisor:04x}", entry, dividend, divisor)
             evidence["cases"].append({"dividend": dividend, "divisor": divisor, "caller_sp": CALLER_SP})
-        # Precondition boundary: caller SP=$0B gives entry S=$07, the lowest value that does not wrap the 7 pushes.
+        # Precondition boundary: caller SP=$11 gives dispatcher entry S=$0D (body entry $07), the documented
+        # per-slot STACK_BOUNDS floor for the $42 bank0 dispatcher.
         for dividend, divisor in ((0xFF9C, 0x0007), (0x8000, 0xFFFF)):
             run_case(probe, data, folder, cue, reset, f"lowsp-{dividend:04x}-{divisor:04x}", entry, dividend, divisor,
                      sp=BOUNDARY_SP)
             evidence["cases"].append({"dividend": dividend, "divisor": divisor, "caller_sp": BOUNDARY_SP})
         # Negative: the routine's CLD (second byte of the entry) replaced by NOP. With D=1 the SBC/ADC run in BCD, so
         # every mutant case must differ from the spec; a case that still matches means the D=1 check is weak.
-        code_at = body - 0xE000
+        code_at = body_start
         if data[code_at] != 0x08 or data[code_at + 1] != 0xD8:
             raise ValueError("slot $42 body does not start with PHP; CLD")
         mutant = bytearray(data)
@@ -246,7 +264,7 @@ def main():
         # and the rejection reason (which field differed) is recorded for every case.
         for name, pattern, index, new in ARITH_MUTANTS:
             mutant = bytearray(data)
-            mutant[find_one(data, pattern, name, body_span(data, SLOT_MA_DIV16S)) + index] = new
+            mutant[find_one(data, pattern, name, (body_start, body_end)) + index] = new
             catching = []
             for dividend, divisor in CASES:
                 try:
@@ -276,9 +294,9 @@ def main():
                 record["divide_by_zero_rejection"] = {"case": divzero[0]["case"], "fields": divzero[0]["fields"]}
             evidence.setdefault("arithmetic_mutants", []).append(record)
     (args.rom.parent / "geargrafx-dev-div16s-evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
-    total = len(CASES) + 2  # two boundary cases at caller SP=$0B (entry S=$07)
+    total = len(CASES) + 2  # two boundary cases at caller SP=$11 (dispatcher entry S=$0D)
     print(f"PASS real Geargrafx DEV ROM: MA_DIV16S slot $42 {total} cases ({len(CASES)} at caller SP=$FF, 2 at caller "
-          f"SP=$0B boundary; preconditions S>=$07 and T=0 at entry); quotient, remainder, P (C/Z/I/D/V/N and T=0 exact; "
+          f"SP=$11 boundary; preconditions dispatcher S>=$0D and T=0 at entry); quotient, remainder, P (C/Z/I/D/V/N and T=0 exact; "
           f"B ignored), Y, SP, MPR1/MPR7 checked; a SET before the JSR is characterised only (out of contract: the core "
           f"consumes T in the JSR, so the routine is unchanged); "
           f"no-CLD mutant rejected {len(rejected)}/{len(MUTANT_CASES)}; "

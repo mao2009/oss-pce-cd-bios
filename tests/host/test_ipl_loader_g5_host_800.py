@@ -116,16 +116,16 @@ class NormalDevExcludedMapTest(unittest.TestCase):
     def test_mapped_banks_parses_the_real_map_schema(self):
         # `bank` is an int; `dispatcher`/`body` are "bankN" strings. Reading
         # all three with one int(x, 0) is a TypeError/ValueError on the real map.
-        self.assertEqual(_mapped_banks(self._real_map()), {0, 1, 3, 5, 6})
+        self.assertEqual(_mapped_banks(self._real_map()), {0, 1, 3, 4, 5, 6})
 
     def test_partial_removal_keeps_banks_still_referenced(self):
         # The all-removed set used by the G5 builder test leaves an empty slot
         # table, which never exercises the bankN reference parsing.
         m = self._real_map()
         del m["slots"]["41"]
-        self.assertEqual(_mapped_banks(m), {0, 1, 3, 5, 6})  # $4F still uses bank6
+        self.assertEqual(_mapped_banks(m), {0, 1, 3, 4, 5, 6})  # $42 uses bank4; $4F still bank6
         del m["slots"]["4F"]
-        self.assertEqual(_mapped_banks(m), {0, 1, 3, 5})
+        self.assertEqual(_mapped_banks(m), {0, 1, 3, 4, 5})
 
     def test_malformed_bank_reference_is_rejected(self):
         m = self._real_map()
@@ -588,6 +588,22 @@ class IplLoaderG5BuilderTest(unittest.TestCase):
         self.assertEqual(len(self.g5), IMAGE_BYTES)
         # Bank0 layout: first 8 KiB + 248 KiB FF padding (same as other loaders).
         self.assertEqual(self.g5[8192:], b"\xff" * (IMAGE_BYTES - 8192))
+
+    def test_42_is_excluded_from_bank0_only_g5(self):
+        # $42 is a bank0 dispatcher to bank4 in the normal DEV map. A G5 image
+        # is bank0 plus $FF padding in every other bank, so linking that
+        # dispatcher would JSR $C000 into $FF with no return guarantee. The G5
+        # contract excludes $42: its table entry is the fallback stub and the
+        # bank4 window stays padding.
+        target = _read_table_target(self.g5, 0x42)
+        off = target - 0xE000
+        self.assertEqual(self.g5[off:off + 3], bytes((0xA2, 0x42, 0x4C)))
+        normal = _read_table_target(self.normal, 0x42)
+        self.assertNotEqual(self.g5[off:off + 3],
+                            self.normal[normal - 0xE000:normal - 0xE000 + 3],
+                            "normal DEV $42 must not be a fallback stub")
+        bank4 = 4 * 8192  # bank4 file offset in the 256 KiB image
+        self.assertEqual(self.g5[bank4:bank4 + 8192], b"\xff" * 8192)
 
     def test_normal_dev_rom_untouched(self):
         # The profile build must not mutate its normal input: verify the

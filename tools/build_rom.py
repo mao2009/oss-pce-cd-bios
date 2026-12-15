@@ -76,15 +76,22 @@ VECTORS_START = 0xFFF6
 OVERRIDES_HI_START = 0xFF7A
 # Explicit G5 loader build contract (Issue #1216): slots the G5 loader
 # requires real bodies for. Any other slot present in src/overrides that is
-# classified as excludable is a DEV-only OVERRIDES_HI body and is excluded
+# classified as excludable is a DEV-only body/dispatcher and is excluded
 # from G5 builds. Excluding a required slot is a fail-closed error.
 G5_REQUIRED_API_SLOTS = frozenset({0x02, 0x03, 0x24, 0x25, 0x2B, 0x2C, 0x35, 0x36, 0x4A})
-# Slots that may be excluded from G5 builds (DEV-only OVERRIDES_HI bodies).
-# A slot present in src/overrides that is neither required nor excludable is
-# NEVER excluded (fail safe): it keeps its real body in G5.
-G5_EXCLUDABLE_API_SLOTS = frozenset({0x33, 0x47})
+# Slots that may be excluded from G5 builds (DEV-only API bodies or
+# dispatchers that a bank0-only G5 image must not link). A slot present in
+# src/overrides that is neither required nor excludable is NEVER excluded
+# (fail safe): it keeps its real body in G5.
+G5_EXCLUDABLE_API_SLOTS = frozenset({0x33, 0x42, 0x47})
 G5_PROFILE_ID = "g5-experimental"
-# Decision record (#1216, #1193):
+# Decision record (#1216, #1193, #1254):
+#   $42 MA_DIV16S: excludable from G5 builds. In the normal DEV multibank map
+#     $42 is a bank0 dispatcher that switches MPR6 to bank4 and JSRs $C000, but
+#     G5 images are bank0 plus $FF padding in every other bank. Linking it
+#     would execute $FF from the bank4 window with no return guarantee. G5
+#     therefore keeps the fallback stub for $42 (no dispatcher, bank4 stays
+#     $FF). This is a fail-closed safety exclusion, not an ABI change.
 #   $47 MA_ATNI: excludable from G5 builds. Dependency evidence: no static/
 #     dynamic/table call or real-core need in the G5 loader path; capacity is
 #     recovered by dropping this DEV-only OVERRIDES_HI body.
@@ -794,11 +801,36 @@ def verify_image(data: bytes, overridden: set[int] | None = None, dbg: dict | No
 
     # Structural verification for declared extra banks using the multibank verifier.
     if __package__:
-        from .build_multibank_experimental import verify_multibank as _verify_multibank, load_multibank_map as _load_mb_map
+        from .build_multibank_experimental import (verify_multibank as _verify_multibank,
+                                                   load_multibank_map as _load_mb_map,
+                                                   resolve_shared_routines as _resolve_shared)
     else:
-        from build_multibank_experimental import verify_multibank as _verify_multibank, load_multibank_map as _load_mb_map
+        from build_multibank_experimental import (verify_multibank as _verify_multibank,
+                                                  load_multibank_map as _load_mb_map,
+                                                  resolve_shared_routines as _resolve_shared)
     # Load map with expected profile for fail-closed check.
-    _load_mb_map(map_path, expected_profile=profile)
+    ledger = _load_mb_map(map_path, expected_profile=profile)
+    # Named shared routines are resolved from the linked bank0 debug symbols,
+    # exactly as the build resolves them from the -Ln label file. The map
+    # never pins an address.
+    shared_resolved = None
+    if ledger['shared_names']:
+        wanted = set(ledger['shared_names'])
+        labels: dict[str, int] = {}
+        for record in dbg.get('sym', []):
+            name = record.get('name')
+            if name not in wanted or record.get('addrsize') != 'absolute':
+                continue
+            try:
+                value = int(record.get('val', ''), 16)
+            except ValueError:
+                continue
+            if name in labels and labels[name] != value:
+                raise ValueError(f'duplicate bank0 symbol definition: {name} '
+                                 f'(${labels[name]:04X} and ${value:04X})')
+            labels.setdefault(name, value)
+        window = (ledger['banks'][0]['window_start'], ledger['banks'][0]['window_end'])
+        shared_resolved = _resolve_shared(ledger['shared_names'], labels, window)
     extra = {}
     for i in sorted(declared - {0}):
         bb = bytes(data[i * BANK_BYTES:(i + 1) * BANK_BYTES])
@@ -809,7 +841,8 @@ def verify_image(data: bytes, overridden: set[int] | None = None, dbg: dict | No
             raise ValueError(f"multibank DEV ROM structural verification requires per-bank debug info for bank{i}")
         extra[i] = (bb, bank_dbg)
     _verify_multibank(bytes(data[:BANK_BYTES]), bytes(data), dbg, set(overridden or []),
-                      extra_banks=extra, deadline=deadline, map_path=map_path)
+                      extra_banks=extra, deadline=deadline, map_path=map_path,
+                      shared_resolved=shared_resolved)
 
 
 def release_gate(overridden: set[int]) -> None:

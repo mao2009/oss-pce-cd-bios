@@ -22,8 +22,10 @@ to normal DEV, and nothing here claims ABI VERIFIED (stays UNVERIFIED, 0/81).
   window under MPR6, linked by `src/bankN.cfg` (`CODE` at `$C000`).
   `spec/multibank_map.json` (experimental) maps `$3F`→bank1, `$34`→bank2,
   `$45`→bank3, `$42`→bank4 and `$44`→bank5; the normal DEV map
-  (`spec/multibank_map_dev.json`) maps `$3F`→bank1, `$45`→bank3 and
-  `$44`→bank5. Further banks follow the same rule:
+  (`spec/multibank_map_dev.json`) maps `$3F`→bank1, `$42`→bank4,
+  `$44`→bank5 and `$45`→bank3, and declares `div16u_finish` (the `$43`
+  tail) as a named bank0 shared routine for the bank4 `$42` body. Further
+  banks follow the same rule:
   one window, one MPR, bodies only.
 
 ## 2. Slot-to-bank mapping management
@@ -74,8 +76,15 @@ to normal DEV, and nothing here claims ABI VERIFIED (stays UNVERIFIED, 0/81).
   a sub-issue re-proves a tighter bound. Future APIs must re-prove their
   own stack bounds; these levels are not unconditional. The `$0D`/`$0B`
   figures above are the `$3F` dispatcher's; per-slot dispatchers differ
-  (for example `$34` is `$0A` dispatcher / `$04` body and `$45` is `$08`
-  dispatcher / `$02` body). See `src/trampoline/multibank_dispatcher_*.s`.
+  (for example `$34` is `$0A` dispatcher / `$04` body, `$45` is `$08`
+  dispatcher / `$02` body, and `$42` is `$0D` dispatcher / `$07` body).
+- `$42` caller-SP floor (Owner-approved DEV bound): Owner ruling
+  2026-12-15 (PR #1254) approves `$11` as the development-stage caller-SP
+  floor for `$42`; caller SP `$0B..$10` is out of contract with no
+  backward compatibility. This is a development-stage bound, **not
+  genuine-ABI verification**: `$42` ABI stays UNVERIFIED and the ruling
+  changes no code behavior or verification state.
+  See `src/trampoline/multibank_dispatcher_*.s`.
 - Stack-page operand bound (#1173): the dispatcher's indexed stack
   reads are all `$21xx,X` in the `$2100-$21FF` page, which lives in
   `MPR1` (work RAM), never in the `MPR6`-switched `$C000-$DFFF` window.
@@ -134,8 +143,11 @@ to normal DEV, and nothing here claims ABI VERIFIED (stays UNVERIFIED, 0/81).
 
 - Normal DEV ROM bytes: the base document changes none. The normal DEV
   image is multibank (`spec/multibank_map_dev.json`: `$3F` in bank1,
-  `$45` in bank3, and since the `$44` MA_SQRT capacity migration `$44` in
-  bank5 -- see `docs/research/mb44-sqrt-bank5-dev-capacity.md`);
+  `$45` in bank3, since the `$44` MA_SQRT capacity migration `$44` in
+  bank5 -- see `docs/research/mb44-sqrt-bank5-dev-capacity.md` -- and
+  since the Lane B `$42` MA_DIV16S migration `$42` in bank4 with
+  `div16u_finish` declared shared from bank0 -- see
+  `docs/research/mb42-normal-dev-bank4-capacity.md`);
   promoting any further slot still requires a sub-issue proof and the #1020
   review gates.
 - Image size 256 KiB fixed; `$E800` overlay floor intact

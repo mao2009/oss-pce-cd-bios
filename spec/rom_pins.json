@@ -13,14 +13,14 @@
         "variant": "main",
         "defines": []
       },
-      "sha256": "8576cd09c42df9425366d4d6d403c36105eb0ee73e4a65ccef0855f885628405",
+      "sha256": "3c0483156a22555652a8198ae275ad4d043c23b9493be4535b9208caf8fe058b",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "python3 tools/build_rom.py --mode debug; build_ipl_loader_bios(original, out, sel=0x0109, mode='debug', variant='main', defines=())",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1241 Owner-approved conditional re-pin (Lane A): regenerated at HEAD after main sync and matched the 18 candidates in PR #1241 comment 7740991950"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -48,14 +48,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "7f07fb5150ab349e8d5d7c3a2515a2484502287d15148826204ce8465cb7bc94",
+      "sha256": "ab5f3622880ee8b3108ef5a7192314c2a8a7158382809763ba289289f9621df7",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1241 Owner-approved conditional re-pin (Lane A): regenerated at HEAD after main sync and matched the 18 candidates in PR #1241 comment 7740991950"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -83,14 +83,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "abb0f460f324475873761a8300e837e03a0a2b5595d99cb07be439b6fa47563a",
+      "sha256": "1364c0b0056bf455226ec9e14a77e7aee0a283c17f4bf176fe3f8ac9129a9fc8",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1241 Owner-approved conditional re-pin (Lane A): regenerated at HEAD after main sync and matched the 18 candidates in PR #1241 comment 7740991950"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -118,14 +118,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "9d4dfe4b74d00e860e83c75a998bcc57ce556b0d5aa813edce1be9095a9f9595",
+      "sha256": "9b17b1cf2179e12d8c4ee3b56f915cdf455ca144f81710ca2cfce41712fafa7f",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1241 Owner-approved conditional re-pin (Lane A): regenerated at HEAD after main sync and matched the 18 candidates in PR #1241 comment 7740991950"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -153,14 +153,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "b154f98e530c6de3709e77f8d91c1b391c8e3151a333d397115e1847312e04a9",
+      "sha256": "d24a30df94962af9db74cf443b40e8dfb21aa77d9eb47fb34f06ef7eb68141ca",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1241 Owner-approved conditional re-pin (Lane A): regenerated at HEAD after main sync and matched the 18 candidates in PR #1241 comment 7740991950"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -188,14 +188,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "0934f091ed8b7c7018e49a6bee72cf3f4e097865480ee98c668adf66521711e6",
+      "sha256": "1e0398c33e36396378e35b3386448262c8e1d09510067b92070a471674c14dfd",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1241 Owner-approved conditional re-pin (Lane A): regenerated at HEAD after main sync and matched the 18 candidates in PR #1241 comment 7740991950"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -223,14 +223,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "bc30106e918cdd00623e6b068e55f8a5cd26332486ac519b7204bb36aa7744c2",
+      "sha256": "a8156b4a39c493d397fa767f7657bd8fdf93cf31776ddf402ebf9cb41856122e",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1241 Owner-approved conditional re-pin (Lane A): regenerated at HEAD after main sync and matched the 18 candidates in PR #1241 comment 7740991950"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -258,14 +258,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "3c955728b45c1553cff4bf3ca2856a67255d7ad859fd126eb998e5d3d30f0f4c",
+      "sha256": "628865b8fb37803c3fcd54772811bc9718f08e0d8ac852ddf42ba1fd14bc9bc8",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1241 Owner-approved conditional re-pin (Lane A): regenerated at HEAD after main sync and matched the 18 candidates in PR #1241 comment 7740991950"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -293,14 +293,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "35e790c543b067de70b3e87fdf326c9eff87961b980f9136778ab971be68207d",
+      "sha256": "e021f51e676045f9c9689a814fd0b5faeee383b7db94fcb71e22410dc5e1d0ff",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1241 Owner-approved conditional re-pin (Lane A): regenerated at HEAD after main sync and matched the 18 candidates in PR #1241 comment 7740991950"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -328,14 +328,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "4d75b51c21112fd092a5e1a92fce787c0573ec5e02b375c9f55bb65d690ce475",
+      "sha256": "dfd12ab98e00d6b12df60d21bc7896955283a523d70db0a422339471ec1f5b0a",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1241 Owner-approved conditional re-pin (Lane A): regenerated at HEAD after main sync and matched the 18 candidates in PR #1241 comment 7740991950"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -363,14 +363,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "12edb7330327123c4844b06e8b38cb1fadabc8efbb339ac5989196203a8e5842",
+      "sha256": "4130455346e85cb4fd12daf65f6a1ef6e35118c093cad2f43e211bb1154fda45",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1241 Owner-approved conditional re-pin (Lane A): regenerated at HEAD after main sync and matched the 18 candidates in PR #1241 comment 7740991950"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -398,14 +398,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "cf14ad00263ad12f10a14970fbce76d75e79b567f83b119a677ccc901ca7d457",
+      "sha256": "5afb4ba097144fd925cd2ae42780bd8e0cdb792b50bae03a9c2175cd765a760f",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1241 Owner-approved conditional re-pin (Lane A): regenerated at HEAD after main sync and matched the 18 candidates in PR #1241 comment 7740991950"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -433,14 +433,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "a95083193dc007e5747b9dc715ad1efdf98127f0a35a4357f8b3db058b1346c1",
+      "sha256": "8c6a1296cbc2707635b8b48690ed953e746ee0ec75e270b8ae672635cd028308",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1241 Owner-approved conditional re-pin (Lane A): regenerated at HEAD after main sync and matched the 18 candidates in PR #1241 comment 7740991950"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -468,14 +468,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "a4a44f2642d6a08af83d62ce16ba732f976ada1c0c1c6c57c1f67c27330aac98",
+      "sha256": "821cb4c8e7df4e6d1b8c44b098a9b9ce6653ae8c3a7b0d579e522cd501307d06",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1241 Owner-approved conditional re-pin (Lane A): regenerated at HEAD after main sync and matched the 18 candidates in PR #1241 comment 7740991950"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -503,14 +503,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "495f87bc7fa752a9a400276aa6994f594ecba7df0ae347b90c7fbe71937ec987",
+      "sha256": "1cef094ed441528972d608e828dadcaae4857a4f3eff2c9a3a3f9f63a86631b4",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1241 Owner-approved conditional re-pin (Lane A): regenerated at HEAD after main sync and matched the 18 candidates in PR #1241 comment 7740991950"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -538,14 +538,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "106f5c1bb8dd6693a6d85f1a81cc31703ccea41af1fba001cd6eb4f8ba08fc21",
+      "sha256": "10b8d47b0524fb4042d1a94d93f0f9903d0c341beb44256d5503d726106b1f22",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1241 Owner-approved conditional re-pin (Lane A): regenerated at HEAD after main sync and matched the 18 candidates in PR #1241 comment 7740991950"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -573,14 +573,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "e11d5551e4527e0b71be3ad485d7d49379a18417087ba3e3f0e73ba580e372cb",
+      "sha256": "6fa34e3b3f164e23f4336ec19ef78d8be8c69a9b74cf7d88696a89f805cc08d5",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1241 Owner-approved conditional re-pin (Lane A): regenerated at HEAD after main sync and matched the 18 candidates in PR #1241 comment 7740991950"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     },
     {
@@ -608,14 +608,14 @@
           "$2B": "experimental"
         }
       },
-      "sha256": "3fefd921f3efa0ea56e0ec3360f6910b9e71a95618c64fb2e6743beb65de7c91",
+      "sha256": "fe161afa024b216ec320c4a4ede57d28d7dfca6d79b3a3f16185d3c358a82ba1",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, private_input=False, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=experimental, cd_2C=experimental, cd_2B=experimental)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1241 Owner-approved conditional re-pin (Lane A): regenerated at HEAD after main sync and matched the 18 candidates in PR #1241 comment 7740991950"
+        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
       }
     }
   ]
