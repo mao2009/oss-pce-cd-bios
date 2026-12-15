@@ -139,6 +139,7 @@ class G5BankDispatchSafetyTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from build_ipl_loader_g5 import build_ipl_loader_g5_rom
+        from build_ipl_loader_g5_2base import build_ipl_loader_g5_rom as build_2base
         from build_rom import build
         cls._tmp = tempfile.TemporaryDirectory(prefix="pce-g5-4f-safety-")
         out = Path(cls._tmp.name)
@@ -148,6 +149,12 @@ class G5BankDispatchSafetyTests(unittest.TestCase):
             normal, out / "g5", 0x109, "debug", "host", ["-D", "IPL_PUBLIC"], track=2)
         cls.g5 = rom.read_bytes()
         cls.unimpl = cls.g5_symbols["api_unimplemented"]
+        # The 2-base loader is the third G5 builder and must make the same
+        # G5-wide guarantee (same bank0-only image shape).
+        rom2, cls.g5_2base_symbols = build_2base(
+            normal, out / "g5-2base", 0x109, "debug", "host", ["-D", "IPL_PUBLIC"], track=2)
+        cls.g5_2base = rom2.read_bytes()
+        cls.unimpl_2base = cls.g5_2base_symbols["api_unimplemented"]
 
     @classmethod
     def tearDownClass(cls):
@@ -203,6 +210,20 @@ class G5BankDispatchSafetyTests(unittest.TestCase):
                 self.assertNotIn(TMA6, self.g5[off:off + 5])
         halt = self.g5[self.unimpl - 0xE000:self.unimpl - 0xE000 + 2]
         self.assertEqual(halt, b"\x80\xfe")  # BRA self: never an RTS
+
+    def test_2base_builder_fail_closes_the_same_class(self):
+        """The 2-base G5 builder applies the same derived Option B set."""
+        for slot, bank in BANK_DISPATCHED.items():
+            with self.subTest(slot=f"${slot:02X}"):
+                target = _reject_stub(self.g5_2base, slot, self.unimpl_2base)
+                self.assertEqual(_classify(self.g5_2base, slot, self.unimpl_2base),
+                                 ("fail_closed", target))
+                self.assertEqual(self.g5_2base[bank * 0x2000:(bank + 1) * 0x2000],
+                                 b"\xff" * 0x2000)
+        target, jmp_target, wrapper = _wrapper_tail_jump(self.g5_2base, 0x46)
+        self.assertEqual(jmp_target, _entry_target(self.g5_2base, 0x45))
+        self.assertNotIn(TAM6, wrapper)
+        self.assertNotIn(TMA6, wrapper)
 
     def test_normal_dev_still_dispatches_to_present_body_banks(self):
         # The fail-close is G5-profile only: in normal DEV every bank-dispatched

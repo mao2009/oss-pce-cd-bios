@@ -146,6 +146,21 @@ class DevG5ProfileHostTests(unittest.TestCase):
                              self.normal[old - 0xE000:old - 0xE000 + 8],
                              f"override slot ${slot:02X} body changed")
 
+    def test_bank_dispatched_entries_are_fail_closed_stubs(self):
+        """Option B in the G5 DEV profile: exact stub, X=slot, non-returning."""
+        from test_g5_4f_bank_dispatch_safety import (_classify, _entry_target,
+                                                    _reject_stub, _wrapper_tail_jump)
+        unimpl = self.manifest["labels"]["api_unimplemented"]
+        slots = build_rom.g5_fail_closed_slots(ROOT)
+        for slot in sorted(slots):
+            with self.subTest(slot=f"${slot:02X}"):
+                target = _reject_stub(self.g5, slot, unimpl)
+                self.assertEqual(_classify(self.g5, slot, unimpl), ("fail_closed", target))
+        # $46 is a bank0 wrapper by contract: it tail-jumps to the $45 stub,
+        # so the reject carries X=$45. X=$46 remains an Owner decision.
+        _target, jmp_target, _wrapper = _wrapper_tail_jump(self.g5, 0x46)
+        self.assertEqual(jmp_target, _entry_target(self.g5, 0x45))
+
     def test_vectors_and_probe_overlay(self):
         reset = int.from_bytes(self.g5[0x1FFE:0x2000], "little")
         self.assertEqual(reset, self.manifest["symbols"]["experimental_bios_reset"])
@@ -168,6 +183,13 @@ class DevG5ProfileHostTests(unittest.TestCase):
         # 26 pre-#1204 overrides + $33 EX_DSPOFF and $47 MA_ATNI (OVERRIDES_HI).
         self.assertEqual(profile["normal_dev_overrides"], 29)
         self.assertEqual(profile["experimental_slots"], ["$02", "$03", "$33"])
+        # The G5 entry point always passes the derived fail-closed set to the
+        # generic experimental builder (whose fail_closed_slots=None path is
+        # intentionally not G5: see the #1241 research record).
+        derived = build_rom.g5_fail_closed_slots(ROOT)
+        self.assertEqual(profile["fail_closed_slots"],
+                         [f"${s:02X}" for s in sorted(derived)])
+        self.assertEqual(derived, frozenset({0x3F, 0x41, 0x44, 0x45, 0x4F}))
         self.assertEqual(profile["reference_jsr"], "0/81")
         self.assertEqual(profile["abi_verified"], "0/81")
         self.assertFalse(profile["release_eligible"])

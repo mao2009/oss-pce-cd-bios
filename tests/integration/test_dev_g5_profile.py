@@ -1,6 +1,7 @@
 """G5 DEV profile real-core tests (Issue #798): one profile ROM boots every scenario disc.
 
-Pinned cc65 71746c8 + pinned Geargrafx b49ae82a. Synthetic media only.
+Pinned cc65 71746c8 + the Geargrafx core pinned in tools/dependencies.json.
+Synthetic media only.
 Runs in `make test-real-core` / `make integration-test`, never in the host stage.
 
 The profile ROM is built through tools/build_dev_g5.py (thin wrapper over
@@ -256,6 +257,29 @@ payload_entry:
 payload_done:
     jmp (RETVEC)
 """
+
+
+def stub_witness(rom, slot, unimpl):
+    """Static path proof for one fail-closed entry: table -> exact stub -> BRA self.
+
+    Returns the entry target. The whole path is `JMP stub`, `LDX #slot`,
+    `JMP api_unimplemented`, `BRA self`: it cannot write MPR6, push, branch
+    away, or return. A dynamic run that halts at api_unimplemented with
+    X=slot therefore executed exactly this path (combined static + dynamic).
+    """
+    at = 3 * slot
+    if rom[at] != 0x4C:
+        raise AssertionError(f"${slot:02X} table entry is not JMP: {rom[at]:#04x}")
+    target = rom[at + 1] | (rom[at + 2] << 8)
+    stub = bytes(rom[target - 0xE000:target - 0xE000 + 5])
+    expected = bytes((0xA2, slot, 0x4C, unimpl & 0xFF, unimpl >> 8))
+    if stub != expected:
+        raise AssertionError(
+            f"${slot:02X} static path is not the exact stub: {stub.hex()} != {expected.hex()}")
+    halt = bytes(rom[unimpl - 0xE000:unimpl - 0xE000 + 2])
+    if halt != b"\x80\xfe":
+        raise AssertionError(f"api_unimplemented is not the non-returning loop: {halt.hex()}")
+    return target
 
 
 def coexist_record(buffer):
@@ -592,6 +616,11 @@ class DevG5ProfileRealCoreTests(unittest.TestCase):
         """$4F must reject in bank0, never transfer into the absent bank6."""
         case = self.cases["unimpl4f"]
         labels = case["manifest"]["labels"]
+        # Static instruction verification of the exact path in THIS image:
+        # $4F entry -> LDX #$4F; JMP api_unimplemented -> BRA self. The dynamic
+        # assertions below then confirm that this path (not a dispatcher that
+        # happened to end in bank0) is what actually executed.
+        stub_witness(case["rom"], 0x4F, labels["api_unimplemented"])
         self.assertTrue(case["records"]["RUN"], "no $4F run recorded")
         for run in case["records"]["RUN"]:
             buf = bytes.fromhex(run["buffer_hex"])
@@ -623,13 +652,8 @@ class DevG5ProfileRealCoreTests(unittest.TestCase):
         slots = set(g5_fail_closed_slots(ROOT))
         self.assertEqual(slots, {0x3F, 0x41, 0x44, 0x45, 0x4F})
         for slot in sorted(slots):
-            at = 3 * slot
-            target = rom[at + 1] | (rom[at + 2] << 8)
-            expected = bytes((0xA2, slot, 0x4C, unimpl & 0xFF, (unimpl >> 8) & 0xFF))
             with self.subTest(slot=hex(slot)):
-                self.assertEqual(rom[at], 0x4C)
-                self.assertEqual(rom[target - 0xE000:target - 0xE000 + len(expected)],
-                                 expected)
+                stub_witness(rom, slot, unimpl)
         # $46 is a bank0 wrapper by contract: it tail-jumps to the $45 stub,
         # so it rejects with X=$45 (never its own slot number).
         at = 3 * 0x46
