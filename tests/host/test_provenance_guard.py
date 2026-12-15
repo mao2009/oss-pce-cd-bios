@@ -361,5 +361,187 @@ class ProvenanceGuardTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {'GITHUB_REPOSITORY': ''}):
             self.assertFalse(guard.pr_approval('pull_request', event, self.repo, self.base))
 
+
+class OwnerApprovalTests(unittest.TestCase):
+    """Personal-development Owner path: GitHub owner identity, exact record, fail closed."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.repo = Path(self.directory.name) / 'repo'
+        self.repo.mkdir()
+        self.git('init', '-b', 'main')
+        self.git('config', 'user.name', 'Fixture Author')
+        self.git('config', 'user.email', 'fixture@example.invalid')
+        self.write('fixtures/original.s', ORIGINAL_ASM)
+        self.commit()
+        self.base = self.git('rev-parse', 'HEAD')
+
+    def git(self, *args):
+        return subprocess.run(['git', *args], cwd=self.repo, check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    def commit(self):
+        self.git('add', '.')
+        self.git('commit', '-m', 'synthetic fixture')
+
+    def write(self, rel, data):
+        path = self.repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+    def owner_setup(self, asset=b'\x89PNG\r\n\x1a\n\x00synthetic owner asset'):
+        self.asset = asset
+        self.write('assets/branding/logo-pce.png', self.asset)
+        self.write(guard.ALLOWLIST, f'{sha(self.asset)}\tassets/branding/logo-pce.png\n'.encode())
+        self.commit()
+        self.head = self.git('rev-parse', 'HEAD')
+        self.event = {'pull_request': {'number': 7, 'head': {'sha': self.head}, 'user': {'login': 'author'}}}
+
+    def record(self, **overrides):
+        record = {
+            'pr': 7,
+            'head_sha': self.head,
+            'assets': [{'path': 'assets/branding/logo-pce.png', 'sha256': sha(self.asset)}],
+            'review': {'head_sha': self.head, 'independent': True,
+                       'evidence': 'https://github.com/owner/repo/pull/7#issuecomment-1'},
+        }
+        record.update(overrides)
+        return record
+
+    def body(self, **overrides):
+        return guard.OWNER_APPROVAL_MARKER + '\n```json\n' + json.dumps(self.record(**overrides)) + '\n```\n'
+
+    def comment(self, body=None, login='owner', edited=False, association='OWNER'):
+        return {'user': {'login': login}, 'body': body if body is not None else self.body(),
+                'author_association': association,
+                'created_at': '2026-12-15T01:00:00Z',
+                'updated_at': '2026-12-15T02:00:00Z' if edited else '2026-12-15T01:00:00Z'}
+
+    def owner_github(self, comments=(), roles=None, fail=()):
+        roles = roles if roles is not None else {'owner': 'admin'}
+
+        def fake(*arguments):
+            target = arguments[0]
+            if any(marker in target for marker in fail):
+                raise subprocess.CalledProcessError(1, ['gh', 'api', target])
+            if target == 'repos/owner/repo':
+                return 'owner\n'
+            if '/collaborators/' in target:
+                return f"{roles.get(target.rsplit('/', 2)[-2], 'none')}\n"
+            if target.endswith('/comments'):
+                return '\n'.join(json.dumps(comment) for comment in comments)
+            raise subprocess.CalledProcessError(1, ['gh', 'api', target])
+
+        return mock.patch.dict(os.environ, {'GITHUB_REPOSITORY': 'owner/repo'}), \
+            mock.patch.object(guard, 'github_api', side_effect=fake)
+
+    def approved(self, **kwargs):
+        env, api = self.owner_github(**kwargs)
+        with env, api:
+            return guard.owner_approval('pull_request', self.event, self.repo, self.base)
+
+    def test_valid_owner_record_allows(self):
+        self.owner_setup()
+        self.assertTrue(self.approved(comments=[self.comment()]))
+
+    def test_pr_approval_uses_owner_path_when_label_path_is_closed(self):
+        self.owner_setup()
+        env, api = self.owner_github(comments=[self.comment()])
+        with env, api:
+            self.assertTrue(guard.pr_approval('pull_request', self.event, self.repo, self.base))
+
+    def test_comment_from_non_owner_denies(self):
+        self.owner_setup()
+        self.assertFalse(self.approved(comments=[self.comment(login='stranger')]))
+
+    def test_owner_without_owner_association_denies(self):
+        self.owner_setup()
+        self.assertFalse(self.approved(comments=[self.comment(association='MEMBER')]))
+
+    def test_head_mismatch_denies(self):
+        self.owner_setup()
+        self.assertFalse(self.approved(comments=[self.comment(self.body(head_sha='0' * 40))]))
+
+    def test_asset_hash_mismatch_denies(self):
+        self.owner_setup()
+        bad = [{'path': 'assets/branding/logo-pce.png', 'sha256': '0' * 64}]
+        self.assertFalse(self.approved(comments=[self.comment(self.body(assets=bad))]))
+
+    def test_missing_independent_review_denies(self):
+        self.owner_setup()
+        review = {'head_sha': self.head, 'independent': False,
+                  'evidence': 'https://github.com/owner/repo/pull/7#issuecomment-1'}
+        self.assertFalse(self.approved(comments=[self.comment(self.body(review=review))]))
+
+    def test_label_only_is_not_owner_approval(self):
+        self.owner_setup()
+        self.assertFalse(self.approved(comments=[]))
+
+    def test_edited_approval_denies(self):
+        self.owner_setup()
+        self.assertFalse(self.approved(comments=[self.comment(edited=True)]))
+
+    def test_guard_change_cannot_self_approve(self):
+        self.owner_setup()
+        self.write('tools/provenance_guard.py', b'# changed\n')
+        self.commit()
+        self.head = self.git('rev-parse', 'HEAD')
+        self.event['pull_request']['head']['sha'] = self.head
+        self.assertFalse(self.approved(comments=[self.comment()]))
+
+    def test_approver_self_add_denies(self):
+        self.owner_setup()
+        self.write(guard.APPROVERS, b'owner\n')
+        self.commit()
+        self.head = self.git('rev-parse', 'HEAD')
+        self.event['pull_request']['head']['sha'] = self.head
+        self.assertFalse(self.approved(comments=[self.comment()]))
+
+    def test_disallowed_asset_path_denies(self):
+        self.owner_setup()
+        self.write('src/sneaky.png', self.asset)
+        self.write(guard.ALLOWLIST, f'{sha(self.asset)}\tassets/branding/logo-pce.png\n{sha(self.asset)}\tsrc/sneaky.png\n'.encode())
+        self.commit()
+        self.head = self.git('rev-parse', 'HEAD')
+        self.event['pull_request']['head']['sha'] = self.head
+        assets = [{'path': 'assets/branding/logo-pce.png', 'sha256': sha(self.asset)},
+                  {'path': 'src/sneaky.png', 'sha256': sha(self.asset)}]
+        self.assertFalse(self.approved(comments=[self.comment(self.body(assets=assets))]))
+
+    def test_permission_api_unavailable_denies(self):
+        self.owner_setup()
+        self.assertFalse(self.approved(comments=[self.comment()], fail=('repos/owner/repo',)))
+
+    def test_denylisted_asset_denies(self):
+        self.owner_setup()
+        self.write(guard.DENYLIST, f'{sha(self.asset)}\n'.encode())
+        self.commit()
+        self.head = self.git('rev-parse', 'HEAD')
+        self.event['pull_request']['head']['sha'] = self.head
+        self.assertFalse(self.approved(comments=[self.comment()]))
+
+    def test_commit_after_approval_denies(self):
+        self.owner_setup()
+        old = self.head
+        self.write('docs/note.md', b'note\n')
+        self.commit()
+        self.head = self.git('rev-parse', 'HEAD')
+        self.event['pull_request']['head']['sha'] = self.head
+        record = self.record(head_sha=old)
+        body = guard.OWNER_APPROVAL_MARKER + '\n```json\n' + json.dumps(record) + '\n```\n'
+        self.assertFalse(self.approved(comments=[self.comment(body)]))
+
+    def test_extra_allowlist_entry_denies(self):
+        self.owner_setup()
+        extra = b'extra original binary\x00'
+        self.write('fixtures/extra.dat', extra)
+        with open(self.repo / guard.ALLOWLIST, 'ab') as stream:
+            stream.write(f'{sha(extra)}\tfixtures/extra.dat\n'.encode())
+        self.commit()
+        self.head = self.git('rev-parse', 'HEAD')
+        self.event['pull_request']['head']['sha'] = self.head
+        self.assertFalse(self.approved(comments=[self.comment()]))
+
 if __name__ == '__main__':
     unittest.main()

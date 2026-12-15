@@ -17,6 +17,14 @@ used instead, limited to non-author admins. An empty list at the base is closed.
 The label is never trusted on its own, and the approval only unlocks list edits;
 it never overrides rules 1-2. Editing this guard itself is not gated here: human
 review is the control for that.
+
+A separate personal-development Owner path (owner_approval) is available for
+Owner-managed original assets. It trusts the GitHub repository owner identity
+and admin role, not a file in the PR, and requires an unedited PR comment that
+fixes the PR number, HEAD, asset paths and SHA-256 values plus an independent
+review attestation. It is limited to declared asset prefixes and never covers
+changes to this guard, its tests, the CI workflow, the approver list or the
+denylist.
 """
 import argparse
 import hashlib
@@ -37,6 +45,16 @@ APPROVERS = "provenance/approvers.txt"
 GATED = {ALLOWLIST, DENYLIST, APPROVERS}
 APPROVAL_LABEL = "provenance-approved"
 APPROVER_ROLES = {"admin", "maintain"}
+OWNER_APPROVAL_MARKER = "/provenance-owner-approve"
+OWNER_ASSET_PREFIXES = ("assets/branding/",)
+PERSONAL_APPROVAL_PROTECTED = {
+    "tools/provenance_guard.py",
+    "tests/host/test_provenance_guard.py",
+    ".github/workflows/ci.yml",
+    APPROVERS,
+    DENYLIST,
+    "docs/provenance.md",
+}
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 CHUNK_SIZE = 1 << 20  # bounded reads: large media is never loaded whole
@@ -192,6 +210,143 @@ def github_api(*arguments):
     return subprocess.run(["gh", "api", *arguments], check=True, capture_output=True, text=True).stdout
 
 
+def role_of(slug, login):
+    """Repository role for login from GitHub, or '' when unknown (fail closed)."""
+    try:
+        return github_api(f"repos/{slug}/collaborators/{login}/permission", "--jq", ".role_name").strip()
+    except subprocess.CalledProcessError:
+        return ""  # not a collaborator: no role, so no approval
+
+
+def repository_owner(slug):
+    """GitHub's owner login for the repository; this is the personal-path trust anchor."""
+    return github_api(f"repos/{slug}", "--jq", ".owner.login").strip()
+
+
+def parse_owner_approval(body):
+    """Return the fenced JSON record after OWNER_APPROVAL_MARKER, or None."""
+    if OWNER_APPROVAL_MARKER not in body:
+        return None
+    after = body.split(OWNER_APPROVAL_MARKER, 1)[1]
+    match = re.search(r"```json\s*(\{.*?\})\s*```", after, re.S)
+    if not match:
+        return None
+    try:
+        record = json.loads(match.group(1))
+    except json.JSONDecodeError:
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def allowlist_entries_at(repo, ref):
+    """Allowlist entries at ref, or an empty set when the file is absent."""
+    result = subprocess.run(["git", "show", f"{ref}:{ALLOWLIST}"], cwd=repo, capture_output=True, text=True)
+    if result.returncode != 0:
+        return set()
+    entries = set()
+    for number, line in enumerate(result.stdout.splitlines(), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        digest, _, rel = line.partition("\t")
+        if not re.fullmatch(r"[0-9a-f]{64}", digest) or not rel:
+            raise ProvenanceViolation(f"{ALLOWLIST}@{ref}:{number}: expected '<sha256>\\t<path>'")
+        entries.add((digest, rel))
+    return entries
+
+
+def owner_approval_record_valid(repo, base, record, number, head):
+    """Validate one personal-development Owner approval record against this PR."""
+    if not isinstance(record, dict):
+        return False
+    if record.get("pr") != number or record.get("head_sha") != head:
+        return False
+    review = record.get("review")
+    if not isinstance(review, dict):
+        return False
+    if review.get("head_sha") != head or review.get("independent") is not True:
+        return False
+    evidence = review.get("evidence")
+    if not isinstance(evidence, str) or not evidence.startswith("https://github.com/"):
+        return False
+    assets = record.get("assets")
+    if not isinstance(assets, list) or not assets:
+        return False
+    denylist = load_denylist(repo)
+    approved = {}
+    for asset in assets:
+        if not isinstance(asset, dict):
+            return False
+        path, digest = asset.get("path"), asset.get("sha256")
+        if not isinstance(path, str) or not isinstance(digest, str):
+            return False
+        if not path.startswith(OWNER_ASSET_PREFIXES) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            return False
+        if digest in denylist or path in approved:
+            return False
+        file = repo / path
+        if not file.is_file() or hashlib.sha256(file.read_bytes()).hexdigest() != digest:
+            return False
+        approved[path] = digest
+    entries = changed_entries(repo, base)
+    changed = {rel for status, rel in entries if status != "D"}
+    if changed & PERSONAL_APPROVAL_PROTECTED:
+        return False
+    head_allowlist = load_allowlist(repo)
+    changed_assets = {rel for rel in changed
+                      if rel.startswith(OWNER_ASSET_PREFIXES) and any(path == rel for _, path in head_allowlist)}
+    if changed_assets != set(approved):
+        return False
+    gated = changed & GATED
+    if gated - {ALLOWLIST}:
+        return False
+    if ALLOWLIST in changed:
+        before = allowlist_entries_at(repo, base)
+        expected = {(digest, path) for path, digest in approved.items()}
+        if head_allowlist - before != expected or before - head_allowlist:
+            return False
+    return True
+
+
+def owner_approval(event_name, event, repo, base):
+    """Personal-development Owner approval from an exact, auditable PR comment.
+
+    The trust anchor is GitHub's repository owner identity plus an admin role, not a
+    file in the PR. The unedited comment fixes the PR number, HEAD, asset paths and
+    hashes, and the independent-review attestation. Missing or unavailable pieces deny.
+    """
+    if event_name != "pull_request":
+        return False
+    pr = (event or {}).get("pull_request", {})
+    slug = os.environ.get("GITHUB_REPOSITORY", "")
+    number = pr.get("number")
+    head = (pr.get("head") or {}).get("sha", "")
+    if not (slug and number and head):
+        return False
+    try:
+        entries = changed_entries(repo, base)
+        if not any(rel.startswith(OWNER_ASSET_PREFIXES) for _, rel in entries):
+            return False
+        owner = repository_owner(slug)
+        if not owner:
+            return False
+        comments = [json.loads(line) for line in
+                    github_api(f"repos/{slug}/issues/{number}/comments", "--paginate", "--jq", ".[]").splitlines()
+                    if line]
+    except (subprocess.CalledProcessError, json.JSONDecodeError, ValueError, OSError, KeyError, TypeError):
+        return False
+    for comment in comments:
+        if (comment.get("user") or {}).get("login") != owner:
+            continue
+        if comment.get("author_association") != "OWNER":
+            continue  # GitHub-side authority: the repository owner, not a PR-side claim
+        if comment.get("created_at") != comment.get("updated_at"):
+            continue  # an edited approval is not the record that was reviewed
+        record = parse_owner_approval(comment.get("body") or "")
+        if record is not None and owner_approval_record_valid(repo, base, record, number, head):
+            return True
+    return False
+
+
 def pr_approval(event_name, event, repo, base):
     """Query GitHub for a verified approval of the list edits. Any missing piece means no approval."""
     if event_name != "pull_request":
@@ -201,19 +356,14 @@ def pr_approval(event_name, event, repo, base):
     number, author = pr.get("number"), (pr.get("user") or {}).get("login", "")
     if not (slug and number and author):
         return False
-
-    def role_of(login):
-        try:
-            return github_api(f"repos/{slug}/collaborators/{login}/permission", "--jq", ".role_name").strip()
-        except subprocess.CalledProcessError:
-            return ""  # not a collaborator: no role, so no approval
-
-    approvers = trusted_approvers(repo, base, author, role_of)
-    if not approvers:
-        return False
-    events = [json.loads(line) for line in
-              github_api(f"repos/{slug}/issues/{number}/events", "--paginate", "--jq", ".[]").splitlines() if line]
-    return approval_from_events(events, author, approvers, role_of)
+    role = lambda login: role_of(slug, login)
+    approvers = trusted_approvers(repo, base, author, role)
+    if approvers:
+        events = [json.loads(line) for line in
+                  github_api(f"repos/{slug}/issues/{number}/events", "--paginate", "--jq", ".[]").splitlines() if line]
+        if approval_from_events(events, author, approvers, role):
+            return True
+    return owner_approval(event_name, event, repo, base)
 
 
 def check_repo(repo, base=None, approve=lambda: False):
