@@ -135,9 +135,9 @@ to normal DEV, and nothing here claims ABI VERIFIED (stays UNVERIFIED, 0/81).
 - Normal DEV ROM bytes: the base document changes none. The normal DEV
   image is multibank (`spec/multibank_map_dev.json`: `$3F` in bank1,
   `$45` in bank3, and since the `$44` MA_SQRT capacity migration `$44` in
-  bank5 -- see `docs/research/mb44-sqrt-bank5-dev-capacity.md`); promoting
-  any further slot still requires a sub-issue proof and the #1020 review
-  gates.
+  bank5 -- see `docs/research/mb44-sqrt-bank5-dev-capacity.md`);
+  promoting any further slot still requires a sub-issue proof and the #1020
+  review gates.
 - Image size 256 KiB fixed; `$E800` overlay floor intact
   (OVERRIDES extent must stay below it).
 - WRAM ALLOW/DENY contract unchanged.

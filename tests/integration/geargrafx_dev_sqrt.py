@@ -7,8 +7,10 @@ stores A, X, P, Y and SP at $2200-$2205 and halts.
 The expectation is this project's own spec (src/overrides/slot_44.s), NOT the reference
 System Card ABI, which stays UNVERIFIED. Every input 0..65535 is valid; there is no
 invalid-input error path.
-Scope: real-core cases at caller SP=$FF plus SP=$06 boundary (entry S=$04; the
-routine now uses JSR return + php = 3 bytes, so $06 stays conservative). This is NOT an exhaustive test of the
+Scope: real-core cases at caller SP=$FF plus the caller SP=$09 boundary. $44 is
+bank5-dispatched in both profiles (dispatcher net 6 + body php 1), so $09 is the
+minimum non-wrapping caller SP (dispatcher entry S=$07, deepest S=$00); $08 and
+below are out of contract. This is NOT an exhaustive test of the
 assembled routine; the 65,536-input check is the Python model
 (tests/host/test_ma_sqrt_dev.py).
 Run: python3 tests/integration/geargrafx_dev_sqrt.py --rom build/debug/bios-dev/dev-only-not-compatible-syscard3.pce
@@ -195,7 +197,7 @@ def main():
     probe = api.compile_probe(args.rom.parent)
     evidence = {"scope": "DEV ROM real-core run of project-own MA_SQRT, NOT System Card ABI compatibility",
                 "sp_meaning": "caller SP before JSR; entry SP = caller SP - 2",
-                "precondition": "S at routine entry >= $04 (caller SP >= $06; JSR return + php = 3 bytes, $06 conservative)",
+                "precondition": "dispatcher entry S >= $07 (caller SP >= $09; dispatcher net 6 + body php 1, deepest S=$00)",
                 "mpr_checked": "MPR1, MPR6, and MPR7",
                 "rom_sha256": hashlib.sha256(data).hexdigest(), "geargrafx_revision": None,
                 "cases": [], "negative_cases": []}
@@ -343,7 +345,7 @@ def main():
     print(f"PASS real Geargrafx DEV ROM: MA_SQRT slot $44 {total} cases ({len(CASES)} at SP=$FF, "
       f"3 at SP=${boundary_sp:02X} boundary, {len(P_FLAG_CASES)} P-flag combinations, {len(NZ_CASES)} N/Z cases, "
       f"{sentinel_count} live-stack sentinel cases; "
-      f"precondition S>=$04 at entry); A/X=isqrt(input), Y, SP, MPR1/MPR7 checked; "
+      f"precondition caller SP>=$09); A/X=isqrt(input), Y, SP, MPR1/MPR7 checked; "
       f"P preservation via php/plp (structure checked), no-CLD mutant rejected {rejected}/3, "
       f"no-PLP mutant rejected {prejected}/3; "
       f"P bit values are core-specific (partial PLP) and are not asserted as preservation-confirmed; "

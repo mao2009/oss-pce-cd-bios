@@ -118,3 +118,81 @@ does not at 51 B; the bindiff confinement; the full host gate.
 - Real-core execution of the banked `$44` path in the normal DEV image.
 - `$44` ABI against a System Card reference stays `UNVERIFIED`.
 - T=1 entry / IRQ reentrancy across the MPR6 window stays in #1024.
+
+## Round 6 re-measurement on latest main (#1233)
+
+`origin/main` was `a2a3735b` (#1204, `$47` MA_ATNI, merged after the numbers
+above). The branch merged it as `49d0d076` (no conflicts) and every number
+below was re-measured from the linked `dev.map` of pinned-cc65 debug builds.
+The earlier table in this note is the pre-#1204 state and is kept only as
+history; `8e05e39f...` is likewise a pre-#1204 measurement and is NOT final.
+`./rom/` was never accessed.
+
+| metric | main `a2a3735b` | branch `49d0d076` |
+|---|---|---|
+| bank0 used / free | 2099 B / 6093 B | 2056 B / 6136 B |
+| `OVERRIDES` extent | `$E210-$E7F2` (1507 B) | `$E210-$E7C7` (1464 B) |
+| headroom to `$E800` | **13 B** | **56 B** |
+| `OVERRIDES_HI` extent | `$FF7A-$FFB7` (62 B) | `$FF7A-$FFB7` (62 B) |
+| `$44` dispatcher | — | 62 B (`$E74C-$E789`, 46 instructions) |
+| `$44` bank5 body | — | 105 B (`$C000-$C068`) |
+| bank5 used / free | 0 / 8192 B | 105 B / 8087 B |
+| net bank0 gain | — | **43 B** (`1507 - 1464`) |
+
+- `$34` EX_DMAMOD feasibility at 56 B headroom: body 40 B, net 35 B
+  (`40 - 5` fallback stub) -> **fits with 21 B left**.
+- `$50` MA_DIV8U feasibility: body 69 B, net 64 B -> **does not fit (8 B short)**.
+- Protected regions: `$E800-$EFFF` is all `$FF`; `BOOT` (`$F000-$F004`) and
+  `VECTORS` (`$FFF6-$FFFF`) are byte-identical to main; image size is 262144 B.
+  No protected-region erosion (the `OVERRIDES` end moved 43 B away from `$E800`).
+- Bindiff main vs branch: 474 differing file bytes, bank0 372 (all below file
+  offset `0x7FF`, i.e. CPU `$E800`), bank5 102 (the `$44` body), all other banks 0.
+
+### Caller-SP boundary (Owner ruling 3.A)
+
+`$44` is dispatched through `far_call.inc` in the normal DEV profile:
+dispatcher net cost 6 stack bytes + body `php` 1 byte, so caller SP `$09`
+(JSR already pushed 2 -> dispatcher entry `$07`) reaches deepest `S=$00`
+exactly, without wrapping. Re-proved from linked bytes by
+`tests/host/test_44_sp_boundary.py` and on the real Geargrafx core at
+SP=`$09` by `tests/integration/geargrafx_dev_sqrt.py`.
+
+| caller SP | dispatcher entry | deepest S | wraps via `$FF`? | verdict |
+|---|---|---|---|---|
+| `$FF` (representative) | `$FD` | `$F6` | no | works (real-core PASS) |
+| `$09` | `$07` | `$00` | no | **minimum in contract** (real-core PASS) |
+| `$08` | `$06` | `$FF` | **yes** (body `php` at `$00`) | out of contract; **no runtime guard, so not "safely rejected"** |
+| `$07` | `$05` | `$FE` | yes | out of contract |
+| `$06` (old single-bank floor) | `$04` | `$FF` | yes | the dispatcher `JSR` also writes `$FF/$FE`, **above caller SP** -> corrupts the caller's live stack |
+
+Impact on the old `$06-$08` range: all of it is below the new floor. `$06`
+is actively corrupting; `$07/$08` complete only while no IRQ/NMI is taken
+during the transient `S=$FF` window. There is no runtime SP check in the
+dispatcher or body, so `$08` is not rejected at run time -- it is only out
+of contract. Making it fail closed would need a runtime guard (new bytes,
+new ABI/reject convention), which is not approved here.
+
+Maximum stack consumption below caller SP at the in-contract floor:
+**9 bytes** = caller `JSR` 2 + dispatcher net 6 + body `php` 1.
+
+Contracts: MPR6 is saved (`tma6`/`pha`) and restored (`tam6`) before the
+single return `rts`; MPR7 is never touched. `Y` passes through, `A/X` are the
+body result, and the final `PLP` restores caller `P` (including `I`). `SEI`
+masks only the MPR6 window; at deepest `S=$00` an NMI can still push through
+`$FF` above the caller SP, so IRQ/NMI reentrancy stays UNVERIFIED (#1024).
+No in-ROM caller `JSR`s `$E0CC`; external callers are outside the ROM's
+control and now face the documented `$09` floor (Owner ruling 1.A applies).
+
+### Default-image SHA256
+
+| | value |
+|---|---|
+| OLD (main `a2a3735b` pin, #1204) | `9a90ea9b673b9387c7574af9dbf4fe63c6787aa2d8c6e552ce584eab1df062f9` |
+| NEW (`0d39c5ac` measured at `49d0d076`) | `0d39c5acbb8c201f1ed35ff268c04ef3dbbbc578b95f50ea48ae085c4e208948` |
+
+Classification: expected DEV-only layout change (bank0 link shift after the
+`$44` dispatcher relocation plus the bank5 body); not an ABI, compatibility,
+or reference-BIOS claim. Measured twice in fresh directories with the pinned
+cc65 (`71746c82`) and identical. `test_696_default_image_hash` is **RED by
+design**: the pin was not updated, because re-baselining needs Owner
+approval. Updating it is a MERGE_BLOCKER for Required CI.
