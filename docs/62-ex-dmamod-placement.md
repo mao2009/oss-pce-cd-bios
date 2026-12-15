@@ -151,3 +151,66 @@ Only if the Owner selects a normal-DEV placement (option C), in this order:
 
 Not planned: any ABI field promotion, `release_eligible` change, reference
 JSR change, DEV_CALLABLE approval, or #1024 T=1/IRQ claim.
+
+## 7. Re-confirmation on `origin/main` `9d485815` (#1193 merged)
+
+Every number below is measured from the linked `dev.map` of a pinned-cc65
+debug build of `origin/main` `9d485815` (the branch basis of §3 is older
+`06edc14a`; the §3 table is historical where it differs). No reference BIOS
+and no `./rom/` input was involved.
+
+| Metric | `9d485815` |
+|--------|-----------|
+| bank0 used / free | 2135 B / 6057 B |
+| `OVERRIDES` extent | `$E20B-$E7ED` (1507 B), **18 B** headroom to `$E800` |
+| `OVERRIDES_HI` extent | `$FF7A-$FFE0` (103 B = `$33` 41 B + `$47` 62 B), **21 B** free to `VECTORS` `$FFF6` |
+| Normal-DEV multibank map | `$3F` and `$45` only (`spec/multibank_map_dev.json`); `$34` is absent |
+| `$34` dispatcher (mb-exp) | 85 B (`$E5A6-$E5FA`, 59 instructions) |
+| `$34` bank2 body (mb-exp) | 40 B (`$C000-$C027`), bank0 headroom 246 B |
+
+A direct new API removes its 5-byte `FALLBACK` stub (`ldx #slot; jmp
+api_unimplemented`), so its **net** bank0 cost is `body - 5`; a dispatcher
+placement removes the same stub. The `OVERRIDES_HI` window has no such net
+effect: the body itself must fit in the 21 B free tail.
+
+| Option | Gross bank0 | Net bank0 | Window capacity at `9d485815` | After #1233 (+43 B lower `OVERRIDES`) |
+|--------|------------:|----------:|-------------------------------|---------------------------------------|
+| A. bank2 body + `$34` dispatcher | 85 B | 80 B | lower 18 B, tail 21 B -> **infeasible** | lower 61 B -> **still infeasible** (80 B) |
+| B. direct body in `OVERRIDES_HI` | 40 B | 35 B | tail 21 B -> **infeasible** (19 B short) | unchanged -> **infeasible** |
+| C. direct body in lower `OVERRIDES` | 40 B | 35 B | lower 18 B -> **infeasible** (17 B short net) | lower 61 B -> **fits**, 26 B net (21 B gross) left |
+
+`#1233` is **not merged** in `9d485815`; the +43 B column is the projection
+from its branch (`$44` bank5 migration, `105 - 62 = 43 B`). That branch also
+proposes raising the existing `$44` caller-SP floor `$06 -> $09`, which needs
+its own Owner confirmation (ruling 1.A), so it is not free capacity.
+
+Impact on later APIs: option A or B leaves no spare capacity; option C after
+#1233 leaves 26 B, still short of `$50` MA_DIV8U (64 B net) and of any further
+new API. Option C also duplicates the `$34` algorithm while the bank2 body
+stays in mb-exp, so it needs an explicit Owner decision on single-source
+sharing before implementation.
+
+### Caller-SP boundary of the bank2 path (same class as #1233)
+
+The public `$34` floor `$0C` is re-proved here from the linked mb-exp bytes,
+not from the fact that the existing tests pass. Below the caller's pre-JSR SP
+the call consumes **12 B**: caller JSR 2 + dispatcher net 6 + body transient
+pushes 4 (`php`, `phy`, `pha`, `pha`-MPR0).
+
+| Caller SP | Deepest S | Wraps via `$FF`? | Verdict |
+|----------:|----------:|------------------|---------|
+| `$FF` | `$F3` | no | works |
+| `$0C` | `$00` | no | **minimum non-wrapping = documented floor**, zero margin |
+| `$0B` | `$FF` | yes | out of contract; no runtime guard |
+| `$0A` | `$FE` | yes, and writes `$FF` **above caller SP** | out of contract; corrupts caller stack |
+
+Finding: unlike the pre-#1233 `$44` floor `$06`, `$0C` is not understated --
+it is exactly the non-wrapping boundary, and `STACK_BOUNDS[$34]
+.dispatcher_entry_min = $0A` equals `$0C - 2`. But it has **zero margin** and
+no runtime guard: any later dispatcher growth or body push silently wraps.
+`tests/host/test_34_sp_boundary.py` pins the boundary from linked bytes
+(`$0C` no wrap, `$0B` wrap, `$0A` write above caller SP, row consistency) and
+the prepared direct-body floor (`$06` no wrap, `$05` wraps) for options B/C.
+At the deepest `S=$00` the body has already executed `SEI`, so an IRQ cannot
+push through `$FF` there; an NMI has no source on PCE. T=1 entry and IRQ
+reentrancy across the MPR6 window remain UNVERIFIED (#1024).
