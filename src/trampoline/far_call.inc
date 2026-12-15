@@ -65,6 +65,34 @@
 .endif
     php              ; [1] save caller P (I/D/C/N/Z incl. T via PLP)
     sei              ; IRQs off across the MPR6 switch window
+.ifdef FAR_SP_GUARD
+    ; Runtime caller-SP guard (#1233), before the MPR6 save/switch and before
+    ; any frame push. The caller JSR has already pushed 2 bytes, so at this
+    ; point S = caller_SP - 2; after the guard's own PHP [1] and PHX, X =
+    ; S = caller_SP - 4. The in-contract floor is caller_SP >= $09 (the body
+    ; reaches S = caller_SP - 9 at its PHP), so accept caller_SP - 4 in
+    ; [$05, $FB]. $FC..$FF after two pushes can only come from a wrapped
+    ; caller_SP < 4; those are rejected too instead of being mistaken for a
+    ; large stack pointer. Reject returns normally (RTS) with a DEFINED
+    ; signal: C = 1, A/X/Y preserved, every other P bit = caller P.
+    ; IRQs are already masked by the SEI above; the guard restores caller P
+    ; (including I) on both paths, so the reject path does not change I.
+    ; NMI is NOT masked: at the $09 floor the deepest S is $00, so a 3-byte
+    ; NMI entry frame would wrap and write $FF/$FE above caller SP. The
+    ; no-interrupt floor is $09; the NMI-entry-safe floor is $09 + 2
+    ; (the 3-byte NMI frame must not wrap). NMI absence across the call is
+    ; the caller contract (docs/497-mpr1-stack-contract.md §4.1,
+    ; docs/62-ex-dmamod). MPR6 is held
+    ; at the body bank across the body window, so an NMI handler must be
+    ; bank-agnostic or preserve MPR6.
+    phx              ; [G1] save X (TSX below clobbers it)
+    tsx              ; X = S = caller_SP - 4
+    cpx #$05         ; caller_SP - 4 >= 5  <=>  caller_SP >= $09
+    bcc @far_sp_reject
+    cpx #$FC         ; $FC..$FF only from a wrapped caller_SP < 4
+    bcs @far_sp_reject
+    plx              ; restore X
+.endif
     pha              ; [2] save A (TMA6 below clobbers A)
     phx              ; [3] save X (Y passes through untouched)
     tma6             ; A = current MPR6
@@ -191,3 +219,13 @@
     plx              ; X = parked result X
     plp              ; restore caller P (incl. I from SEI window)
     rts
+.ifdef FAR_SP_GUARD
+@far_sp_reject:
+    ; Defined reject convention (#1233): C = 1; A, X, Y and every other P
+    ; bit are the caller's. The stack is balanced: PLX pops the guard PHX,
+    ; PLP pops the entry PHP, RTS pops the caller JSR return address.
+    plx
+    plp
+    sec
+    rts
+.endif

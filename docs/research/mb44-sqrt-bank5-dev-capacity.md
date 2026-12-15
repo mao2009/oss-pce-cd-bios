@@ -34,6 +34,30 @@ new assembler source, no new dispatcher, no new bank.
   `docs/1020-multibank-formal.md` §7). The full-tree state "`$47` (62) + `$33`
   (41) in `OVERRIDES_HI` leaves 21 B" is not affected by this change.
 
+## Re-measurement for #1233 (caller-SP runtime guard)
+
+Historical numbers above are kept unchanged. Re-measured on
+`round6/laneC-capacity` after merging `origin/main 9d485815` (base
+`b6a25174`) with the #1233 guard enabled, pinned cc65, debug profile:
+
+| | bank0 used | headroom to `$E800` | `OVERRIDES` extent | `$44` dispatcher |
+|---|---|---|---|---|
+| before the guard (this head) | 2092 B | 61 B | `$E20B-$E7C3`, 1465 B | 62 B |
+| with the #1233 guard | 2107 B | 46 B | `$E20B-$E7D2`, 1480 B | 77 B |
+
+- Guard cost: **15 B** (`$44` dispatcher 62 -> 77; bank0 +15).
+- `$44` body in bank5: unchanged **105 B**; bank5 `$C000-$DFFF` used 105,
+  free 8087. Net bank0 release is now `105 - 77 = 28 B` (was 43 B).
+- `OVERRIDES_HI` (`$FF7A-$FFF5`, 124 B): **103 B used** (`$47` 62 + `$33`
+  41, segment size `0x67`), **21 B free**, unchanged by this change.
+- At 46 B headroom, `$34` EX_DMAMOD (net 35 B) still fits with 11 B left;
+  `$50` MA_DIV8U (net 64 B) does not fit (18 B short).
+- Fresh default 256 KiB image SHA-256 (not pinned; the #696 pin is left
+  alone): `5e9395816b761291b0f9a1f89032488ccf61159a7b3936e94c86c22ed93a85fb`,
+  from `python3 tools/build_rom.py --mode debug` followed by
+  `build_ipl_loader_bios(original, out, sel=0x0109, mode="debug",
+  variant="main", defines=())` in this worktree with the pinned cc65.
+
 ## Which prepared API becomes feasible
 
 At the measured 51 B headroom, a prepared body with net cost `body - 5`

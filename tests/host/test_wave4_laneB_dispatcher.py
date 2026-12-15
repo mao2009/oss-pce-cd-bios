@@ -386,7 +386,12 @@ class TestLaneBDispatcherSafety(unittest.TestCase):
         # FAR_RESULT_P ($42) merges the body result flags into saved caller P
         # branchlessly: stack-page eor/and/sta, no control flow.
         allowed_result_p = allowed_base | {"eor", "and", "sta"}
-        allowed_by_slot = {0x34: allowed_carry, 0x42: allowed_result_p}
+        # #1233: slot 44's entry SP guard adds a bounded forward-only probe
+        # (CPX/BCC/BCS) and a SEC reject signal; its stub PLP restores the
+        # caller P after the MPR6 restore.
+        allowed_sp_guard = allowed_base | {"bcc", "bcs", "cpx", "sec"}
+        allowed_by_slot = {0x34: allowed_carry, 0x42: allowed_result_p,
+                           0x44: allowed_sp_guard}
         forbidden_base = {"sta", "stx", "sty", "cli", "brk", "rti",
                           "tia", "tdd", "tii", "tin", "tai"}
         forbidden_carry = {"stx", "sty", "cli", "brk", "rti",
@@ -420,7 +425,8 @@ class TestLaneBDispatcherSafety(unittest.TestCase):
                     self.assertEqual(counts.get("tma"), 1)
                     self.assertEqual(counts.get("tam"), 2)
                     self.assertEqual(counts.get("sei"), 1)
-                    self.assertEqual(counts.get("plp"), 1)
+                    # Slot 44 has the entry PLP plus the guard reject-stub PLP.
+                    self.assertEqual(counts.get("plp"), 2 if slot == 0x44 else 1)
                     # #1173: the real dispatcher must pass the production
                     # stack-page operand bound ($2102/$2103,X after the switch).
                     tams = [insn[0] for insn in insns if insn[3] == "tam"]
