@@ -27,15 +27,19 @@ class BuildMemopen4AHostTests(unittest.TestCase):
         cls.orig = out / "dev-only-not-compatible-syscard3.pce"
         assert cls.orig.is_file()
         cls.normal = cls.orig.read_bytes()
-        # G5 excludes the DEV-only $33 OVERRIDES_HI body: pins on the
-        # fallback/override layout use the excluded-layout baseline.
+        # The G5 build excludes the DEV-only OVERRIDES_HI bodies ($33 EX_DSPOFF,
+        # $47 MA_ATNI), which restore their fallback stubs and shift the later
+        # API area. This baseline links the normal DEV ROM without them, i.e.
+        # the exact excluded layout (byte-identical to the builder's API-only
+        # reference).
         import shutil
-        root = Path(cls._tmp.name) / "root-excl33"
+        root = Path(cls._tmp.name) / "root-excluded"
         shutil.copytree(ROOT / "src", root / "src")
         shutil.copytree(ROOT / "spec", root / "spec")
-        (root / "src" / "overrides" / "slot_33.s").unlink()
+        for _slot in ("slot_33.s", "slot_47.s"):
+            (root / "src" / "overrides" / _slot).unlink()
         cls.normal_excluded = build_rom.build(
-            Path(cls._tmp.name) / "excl33", root=root).read_bytes()
+            Path(cls._tmp.name) / "excluded", root=root).read_bytes()
 
     @classmethod
     def tearDownClass(cls):

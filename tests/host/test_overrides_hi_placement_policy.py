@@ -41,6 +41,9 @@ class TestOverridesHiPlacementPolicy(unittest.TestCase):
         self.assertTrue(EXISTING_OVERRIDE_SLOTS <= implemented)
         self.assertFalse(EXISTING_OVERRIDE_SLOTS & hi_slots)
         self.assertEqual(implemented, EXISTING_OVERRIDE_SLOTS | hi_slots)
+        # New APIs may be implemented in OVERRIDES_HI; those are not "existing"
+        # bodies and must stay out of EXISTING_OVERRIDE_SLOTS.
+        self.assertEqual(EXISTING_OVERRIDE_SLOTS, implemented - hi_slots)
 
     def test_existing_slot_in_overrides_hi_rejected(self):
         # An existing API body (slot $1E is in the baseline) must not move.

@@ -369,7 +369,11 @@ class Expg843FullChain(unittest.TestCase):
     def test_expg_allowlist_is_the_11_window_union(self):
         # The API-area diff of a full-ExpG image is exactly the
         # $4A/$25/$24/$36/$35/$2C/$2B table windows on top of the base
-        # three windows (same helper the host suite pins).
+        # three windows (same helper the host suite pins). The baseline is
+        # the $47-excluded API reference the G5 builder links from the same
+        # excluded object set (#1204): the normal DEV ROM carries the $47
+        # body at $FF7A, while G5 excludes $47 and keeps its fallback stub,
+        # so the whole override tail is +5 versus normal.
         import sys
         sys.path[:0] = [str(ROOT / "tools")]
         import build_experimental_bios_boot as beb
@@ -377,8 +381,10 @@ class Expg843FullChain(unittest.TestCase):
         # The G5 contract excludes $33 and $47, so the API area legitimately
         # differs from the normal DEV ROM: diff against the builder's API-only
         # reference linked from the same excluded object set.
-        reference = (self.out / "api-area-expg-g5.bin").read_bytes()
-        api_diff = {i for i in range(0x1000) if data[i] != reference[i]}
+        reference = self.out / "api-area-expg-g5.bin"
+        self.assertTrue(reference.is_file(), f"missing {reference.name}")
+        base = reference.read_bytes()
+        api_diff = {i for i in range(0x1000) if data[i] != base[i]}
         wall = beb.unified_api_windows_4a_25_24_36_35_2c_2b(
             self.syms["api_slot_02"])
         # The diff must stay inside the allowlist (some allowed windows

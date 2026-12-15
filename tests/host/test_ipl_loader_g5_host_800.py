@@ -90,7 +90,9 @@ class BootPathDifferentialTest(unittest.TestCase):
 
     def test_normal_dev_has_overrides_including_21_23_2D_32(self):
         ov = overrides(ROOT)
-        self.assertEqual(len(ov), 27)
+        # 26 pre-#1204 overrides + $33 EX_DSPOFF and $47 MA_ATNI (DEV-only
+        # OVERRIDES_HI bodies).
+        self.assertEqual(len(ov), 28)
         for slot in (0x21, 0x23, 0x2D, 0x32):
             self.assertIn(slot, ov, f"EX slot ${slot:02X} must be in normal DEV 23")
 
@@ -498,9 +500,11 @@ class IplLoaderG5BuilderTest(unittest.TestCase):
 
     def test_api_area_diff_is_exactly_three_windows(self):
         from build_ipl_loader_g5 import api_windows_for  # noqa: E402
-        # Baseline is the DEV ROM linked without the G5-excluded slots. It is
-        # byte-identical to the builder's API-only reference; that equality is
-        # asserted here so the pin cannot drift to a different layout.
+        # G5 excludes the DEV-only OVERRIDES_HI bodies ($33, $47), so the
+        # no-wiring baseline is the DEV ROM linked without them (the same
+        # excluded layout the builder pins as its API-only reference), not the
+        # PUBLIC loader's $33/$47-present layout. The equality is asserted
+        # here so the pin cannot drift to a different layout.
         reference = (self.out / "g5" / "api-area-t800-g5.bin").read_bytes()
         self.assertEqual(self.normal_excluded[:0x1000], reference[:0x1000])
         base = self.normal_excluded
@@ -536,7 +540,8 @@ class IplLoaderG5BuilderTest(unittest.TestCase):
 
     def test_eighteen_overrides_kept_and_4a_stub(self):
         # Baseline excludes the same slots as the G5 build: every other
-        # override keeps its table entry, and excluded slots keep stubs.
+        # override keeps its table entry, and excluded slots ($33, $47) keep
+        # their fallback stubs.
         for slot in sorted(overrides(ROOT)):
             if slot in (0x02, 0x03, 0x33):
                 continue

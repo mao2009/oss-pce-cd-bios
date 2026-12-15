@@ -1,1542 +1,1550 @@
 {
- "schema_version": 1,
- "release_eligible": false,
- "scope": "DEV ROM implementation ledger; separate from the reference BIOS ABI axis (VERIFIED is never set here)",
- "slots": [
-  {
-   "id": 0,
-   "candidate_name": "CD_BOOT",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 1,
-   "candidate_name": "CD_RESET",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 2,
-   "candidate_name": "CD_BASE",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 3,
-   "candidate_name": "CD_READ",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 4,
-   "candidate_name": "CD_SEEK",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 5,
-   "candidate_name": "CD_EXEC",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 6,
-   "candidate_name": "CD_PLAY",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 7,
-   "candidate_name": "CD_SEARCH",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 8,
-   "candidate_name": "CD_PAUSE",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 9,
-   "candidate_name": "CD_STAT",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 10,
-   "candidate_name": "CD_SUBQ",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 11,
-   "candidate_name": "CD_DINFO",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 12,
-   "candidate_name": "CD_CONTNTS",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 13,
-   "candidate_name": "CD_SUBRQ / CD_SUBRD",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 14,
-   "candidate_name": "CD_PCMRD",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 15,
-   "candidate_name": "CD_FADE",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 16,
-   "candidate_name": "AD_RESET",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 17,
-   "candidate_name": "AD_TRANS",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 18,
-   "candidate_name": "AD_READ",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 19,
-   "candidate_name": "AD_WRITE",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 20,
-   "candidate_name": "AD_PLAY",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 21,
-   "candidate_name": "AD_CPLAY",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 22,
-   "candidate_name": "AD_STOP",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 23,
-   "candidate_name": "AD_STAT",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 24,
-   "candidate_name": "BM_FORMAT",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 25,
-   "candidate_name": "BM_FREE",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 26,
-   "candidate_name": "BM_READ",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 27,
-   "candidate_name": "BM_WRITE",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 28,
-   "candidate_name": "BM_DELETE",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 29,
-   "candidate_name": "BM_FILES",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 30,
-   "candidate_name": "EX_GETVER",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "PROJECT_SPEC_ONLY",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": {
-    "source": "src/overrides/slot_1E.s",
-    "license": "MIT (repository LICENSE)",
-    "provenance": "project-own contract defined for this DEV ROM (Issue #40); no reference contract is asserted"
-   },
-   "host_evidence": [
-    "tests/host/test_api_build.py"
-   ],
-   "real_core_evidence": [
-    "tests/integration/geargrafx_api.py"
-   ],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   },
-   "note": "DEV ROM implemented and real-core tested; NOT_READY until owner approval is recorded"
-  },
-  {
-   "id": 31,
-   "candidate_name": "EX_SETVEC",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 32,
-   "candidate_name": "EX_GETFNT",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 33,
-   "candidate_name": "EX_JOYSNS",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "PROJECT_SPEC_ONLY",
-    "note": "reference System Card EX_JOYSNS ABI not verified; DEV-only project contract (Issue #43, real pad-1 I/O read via $1000, DEV_EXPERIMENTAL)"
-   },
-   "implementation": {
-    "source": "src/overrides/slot_21.s",
-    "license": "MIT (repository LICENSE)",
-    "provenance": "project-own DEV_EXPERIMENTAL contract, Issue #43 (real joypad I/O read; no reference code, no ABI claim)"
-   },
-   "host_evidence": [
-    "tests/host/test_api_joysns_dev.py"
-   ],
-   "real_core_evidence": [
-    "tests/integration/geargrafx_dev_joysns.py"
-   ],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   },
-   "note": "DEV ROM implemented (real $1000 joypad I/O) and real-core tested on pinned Geargrafx. NOT_READY until owner approval. NOT reference ABI/compatibility."
-  },
-  {
-   "id": 34,
-   "candidate_name": "EX_JOYREP",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "PROJECT_SPEC_ONLY",
-    "note": "reference System Card contract not verified; DEV-only project spec (Issue #44: literature describes a plain RTS; DEV contract preserves A/X/Y/P/SP/MPR with no RAM or I/O side effects)"
-   },
-   "implementation": {
-    "source": "src/overrides/slot_22.s",
-    "license": "MIT (repository LICENSE)",
-    "provenance": "project-own contract, Issue #44 (plain-RTS description from the published literature; no reference code used)"
-   },
-   "host_evidence": [
-    "tests/host/test_api_joyrep_dev.py"
-   ],
-   "real_core_evidence": [
-    "tests/integration/geargrafx_dev_joyrep.py"
-   ],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   },
-   "note": "DEV ROM implemented and host-tested; real-core evidence runs on the pinned Geargrafx core via make dev-integration (CI/Linux gate). NOT_READY until owner approval is recorded"
-  },
-  {
-   "id": 35,
-   "candidate_name": "EX_SCRSIZ",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "PROJECT_SPEC_ONLY",
-    "note": "reference System Card EX_SCRSIZ ABI not verified; DEV-only project contract (Issue #45, programs VDC MWR R09 low byte from A with high byte $00; X preserved/unused, DEV_EXPERIMENTAL)"
-   },
-   "implementation": {
-    "source": "src/overrides/slot_23.s",
-    "license": "MIT (repository LICENSE)",
-    "provenance": "project-own DEV_EXPERIMENTAL contract, Issue #45 (real VDC MWR I/O write; no reference code, no ABI claim)"
-   },
-   "host_evidence": [
-    "tests/host/test_api_scrsiz_dev.py"
-   ],
-   "real_core_evidence": [
-    "tests/integration/geargrafx_dev_scrsiz.py"
-   ],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   },
-   "note": "DEV_EXPERIMENTAL: programs VDC MWR (R09) low byte from A; high byte written $00 (0x00FF writable mask), X/Y preserved/unused. No VBlank wait. NOT the reference System Card EX_SCRSIZ ABI; genuine ABI unknown (0/81). No ref-BIOS JSR; release_eligible false."
-  },
-  {
-   "id": 36,
-   "candidate_name": "EX_DOTMOD",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 37,
-   "candidate_name": "EX_SCRMOD",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 38,
-   "candidate_name": "EX_IMODE",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 39,
-   "candidate_name": "EX_VMODE",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 40,
-   "candidate_name": "EX_HMODE",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 41,
-   "candidate_name": "EX_VSYNC",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 42,
-   "candidate_name": "EX_RCRON",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 43,
-   "candidate_name": "EX_RCROFF",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 44,
-   "candidate_name": "EX_IRQON",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 45,
-   "candidate_name": "EX_IRQOFF",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "PROJECT_SPEC_ONLY",
-    "note": "reference System Card contract not verified; DEV-only project spec. project-own contract, Issue #55 (SEI mask-only: I := 1, all other P bits/A/X/Y/MPRs/SP preserved, no RAM or I/O side effects; no reference code used)"
-   },
-   "implementation": {
-    "source": "src/overrides/slot_2D.s",
-    "license": "MIT (repository LICENSE)",
-    "provenance": "project-own contract, Issue #55 (SEI mask-only; no reference code used)"
-   },
-   "host_evidence": [
-    "tests/host/test_055_ex_irqoff_dev.py"
-   ],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   },
-   "note": "DEV ROM implemented and host-tested; NOT_READY until owner approval is recorded. Genuine ABI UNKNOWN/UNVERIFIED per docs/55-ex-irqoff-contract.md; no VDC/IDR/IRR/SR/handler claim."
-  },
-  {
-   "id": 46,
-   "candidate_name": "EX_BGON",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "PROJECT_SPEC_ONLY",
-    "note": "reference System Card contract not verified; DEV-only project spec. project-own contract, Issue #56 (VDC CR R05 bit 7 BB set; public HuC6270 manual + pinned Geargrafx notes; no reference code used)"
-   },
-   "implementation": {
-    "source": "src/overrides/slot_2E.s",
-    "license": "MIT (repository LICENSE)",
-    "provenance": "project-own contract, Issue #56 (VDC CR R05 bit 7 BB set; public HuC6270 manual + pinned Geargrafx notes; no reference code used)"
-   },
-   "host_evidence": [
-    "tests/host/test_api_cr_dev.py"
-   ],
-   "real_core_evidence": [
-    "tests/integration/geargrafx_dev_bgon.py"
-   ],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   },
-   "note": "DEV ROM implemented and host-tested; real-core evidence runs on the pinned Geargrafx core via make dev-integration (CI/Linux gate). NOT_READY until owner approval is recorded. Sync discipline (MEDIUM-2): $2503==$A5 is an initialization marker only, not a CR-match guarantee; the caller must not write VDC CR directly while using this family and must re-seed $2502/$2503 after any bypassing CR write; desync is out of contract (stale shadow is applied without error). EX_SETWRT (slot $3A) touches only MAWR and never CR; no other in-tree routine writes CR. Stack: the call's own transient pushes (JSR+PHP+PHA[+MPR0]) write only $21(SP-4)..$21(SP), balanced before RTS. The only other RAM write is the owned $2502 CR-low shadow publish on the ok path; the reject path writes no RAM outside those stack slots, and $2503 is never written."
-  },
-  {
-   "id": 47,
-   "candidate_name": "EX_BGOFF",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "PROJECT_SPEC_ONLY",
-    "note": "reference System Card contract not verified; DEV-only project spec. project-own contract, Issue #57 (VDC CR R05 bit 7 BB cleared; public HuC6270 manual + pinned Geargrafx notes; no reference code used)"
-   },
-   "implementation": {
-    "source": "src/overrides/slot_2F.s",
-    "license": "MIT (repository LICENSE)",
-    "provenance": "project-own contract, Issue #57 (VDC CR R05 bit 7 BB cleared; public HuC6270 manual + pinned Geargrafx notes; no reference code used)"
-   },
-   "host_evidence": [
-    "tests/host/test_ex_bgoff_dev.py"
-   ],
-   "real_core_evidence": [
-    "tests/integration/geargrafx_dev_bgoff.py"
-   ],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   },
-   "note": "DEV ROM implemented and host-tested; real-core evidence runs on the pinned Geargrafx core. NOT_READY until owner approval is recorded. Sync discipline (same as EX_BGON/EX_DSPON family): $2503==$A5 is an initialization marker only, not a CR-match guarantee; the caller must not write VDC CR directly while using this family and must re-seed $2502/$2503 after any bypassing CR write; desync is out of contract (stale shadow is applied without error). EX_SETWRT (slot $3A) touches only MAWR and never CR; no other in-tree routine writes CR. Stack: the call's own transient pushes (JSR+PHP+PHA[+MPR0]) write only $21(SP-4)..$21(SP), balanced before RTS. The only other RAM write is the owned $2502 CR-low shadow publish on the ok path; the reject path writes no RAM outside those stack slots, and $2503 is never written. Genuine ABI UNKNOWN/UNVERIFIED per docs/57-ex-bgoff-contract.md."
-  },
-  {
-   "id": 48,
-   "candidate_name": "EX_SPRON",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "PROJECT_SPEC_ONLY",
-    "note": "reference System Card contract not verified; DEV-only project spec. project-own contract, Issue #58 (VDC CR R05 bit 6 SB set; public HuC6270 manual + pinned Geargrafx notes; no reference code used)"
-   },
-   "implementation": {
-    "source": "src/overrides/slot_30.s",
-    "license": "MIT (repository LICENSE)",
-    "provenance": "project-own contract, Issue #58 (VDC CR R05 bit 6 SB set; public HuC6270 manual + pinned Geargrafx notes; no reference code used)"
-   },
-   "host_evidence": [
-    "tests/host/test_ex_spron_sproff_dev.py"
-   ],
-   "real_core_evidence": [
-    "tests/integration/geargrafx_dev_spr.py"
-   ],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   },
-   "note": "DEV ROM implemented and host-tested; real-core evidence runs on the pinned Geargrafx core. NOT_READY until owner approval is recorded. Sync discipline (same as EX_BGON/EX_DSPON family): $2503==$A5 is an initialization marker only, not a CR-match guarantee; the caller must not write VDC CR directly while using this family and must re-seed $2502/$2503 after any bypassing CR write; desync is out of contract (stale shadow is applied without error). EX_SETWRT (slot $3A) touches only MAWR and never CR; no other in-tree routine writes CR. Stack: the call's own transient pushes (JSR+PHP+PHA[+MPR0]) write only $21(SP-4)..$21(SP), balanced before RTS. The only other RAM write is the owned $2502 CR-low shadow publish on the ok path; the reject path writes no RAM outside those stack slots, and $2503 is never written. Genuine ABI UNKNOWN/UNVERIFIED per docs/58-ex-spron-contract.md."
-  },
-  {
-   "id": 49,
-   "candidate_name": "EX_SPROFF",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "PROJECT_SPEC_ONLY",
-    "note": "reference System Card contract not verified; DEV-only project spec. project-own contract, Issue #59 (VDC CR R05 bit 6 SB cleared; public HuC6270 manual + pinned Geargrafx notes; no reference code used)"
-   },
-   "implementation": {
-    "source": "src/overrides/slot_31.s",
-    "license": "MIT (repository LICENSE)",
-    "provenance": "project-own contract, Issue #59 (VDC CR R05 bit 6 SB cleared; public HuC6270 manual + pinned Geargrafx notes; no reference code used)"
-   },
-   "host_evidence": [
-    "tests/host/test_ex_spron_sproff_dev.py"
-   ],
-   "real_core_evidence": [
-    "tests/integration/geargrafx_dev_spr.py"
-   ],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   },
-   "note": "DEV ROM implemented and host-tested; real-core evidence runs on the pinned Geargrafx core. NOT_READY until owner approval is recorded. Sync discipline (same as EX_BGON/EX_DSPON family): $2503==$A5 is an initialization marker only, not a CR-match guarantee; the caller must not write VDC CR directly while using this family and must re-seed $2502/$2503 after any bypassing CR write; desync is out of contract (stale shadow is applied without error). EX_SETWRT (slot $3A) touches only MAWR and never CR; no other in-tree routine writes CR. Stack: the call's own transient pushes (JSR+PHP+PHA[+MPR0]) write only $21(SP-4)..$21(SP), balanced before RTS. The only other RAM write is the owned $2502 CR-low shadow publish on the ok path; the reject path writes no RAM outside those stack slots, and $2503 is never written. Genuine ABI UNKNOWN/UNVERIFIED per docs/59-ex-sproff-contract.md."
-  },
-  {
-   "id": 50,
-   "candidate_name": "EX_DSPON",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "PROJECT_SPEC_ONLY",
-    "note": "reference System Card contract not verified; DEV-only project spec. project-own contract, Issue #60 (VDC CR R05 bits 7/6 BB+SB set; public HuC6270 manual + pinned Geargrafx notes; no reference code used)"
-   },
-   "implementation": {
-    "source": "src/overrides/slot_32.s",
-    "license": "MIT (repository LICENSE)",
-    "provenance": "project-own contract, Issue #60 (VDC CR R05 bits 7/6 BB+SB set; public HuC6270 manual + pinned Geargrafx notes; no reference code used)"
-   },
-   "host_evidence": [
-    "tests/host/test_api_cr_dev.py"
-   ],
-   "real_core_evidence": [
-    "tests/integration/geargrafx_dev_dspon.py"
-   ],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   },
-   "note": "DEV ROM implemented and host-tested; real-core execution evidence not yet recorded. NOT_READY until owner approval is recorded. Sync discipline (same as EX_BGON/EX_DSPOFF family): $2503==$A5 is an initialization marker only, not a CR-match guarantee; the caller must not write VDC CR directly while using this family and must re-seed $2502/$2503 after any bypassing CR write; desync is out of contract (stale shadow is applied without error). EX_SETWRT (slot $3A) touches only MAWR and never CR; no other in-tree routine writes CR. Stack: the call's own transient pushes (JSR+PHP+PHA[+MPR0]) write only $21(SP-4)..$21(SP), balanced before RTS. The only other RAM write is the owned $2502 CR-low shadow publish on the ok path; the reject path writes no RAM outside those stack slots, and $2503 is never written."
-  },
-  {
-   "id": 51,
-   "candidate_name": "EX_DSPOFF",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": {
-    "source": "src/overrides/slot_33.s",
-    "license": "MIT (repository LICENSE)",
-    "provenance": "project-own contract, Issue #61 (VDC CR R05 bits 7/6 BB+SB cleared; public HuC6270 manual + pinned Geargrafx notes; no reference code used)"
-   },
-   "host_evidence": [
-    "tests/host/test_ex_dspoff_dev.py",
-    "tests/host/test_ex_dspoff_prepared_dev.py",
-    "tests/host/test_ex_dspoff_wired.py"
-   ],
-   "real_core_evidence": [
-    "tests/integration/test_ex_dspoff_real_core.py"
-   ],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   },
-   "note": "DEV ROM implemented as a DEV-only override in OVERRIDES_HI ($FF7A, 41 B) and host-tested; the real-core target is the linked body reached via $E099 -> api_slot_33, executed only where the pinned Geargrafx debugger objects exist (BLOCKED_ENV otherwise, never a pass). ABI UNVERIFIED. NOT_READY until owner approval is recorded; release_eligible false."
-  },
-  {
-   "id": 52,
-   "candidate_name": "EX_DMAMOD",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 53,
-   "candidate_name": "EX_SPRDMA",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 54,
-   "candidate_name": "EX_SATCLR",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 55,
-   "candidate_name": "EX_SPRPUT",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 56,
-   "candidate_name": "EX_SETRCR",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "PROJECT_SPEC_ONLY",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": {
-    "source": "src/overrides/slot_38.s",
-    "license": "MIT (repository LICENSE)",
-    "provenance": "project-own contract in docs/66-ex-setrcr-contract.md (Issue #66)"
-   },
-   "host_evidence": [
-    "tests/host/test_066_ex_setrcr_dev.py"
-   ],
-   "real_core_evidence": [],
-   "real_core_gate": "tests/integration/geargrafx_dev_vdc_addr.py (pinned Geargrafx; run by make dev-integration; output not committed). A gate, NOT recorded evidence; real_core_evidence stays empty until an owner-approved observation is committed.",
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 57,
-   "candidate_name": "EX_SETRED",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "PROJECT_SPEC_ONLY",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": {
-    "source": "src/overrides/slot_39.s",
-    "license": "MIT (repository LICENSE)",
-    "provenance": "project-own contract in docs/67-ex-setred-contract.md (Issue #67)"
-   },
-   "host_evidence": [
-    "tests/host/test_067_ex_setred_dev.py"
-   ],
-   "real_core_evidence": [],
-   "real_core_gate": "tests/integration/geargrafx_dev_vdc_addr.py (pinned Geargrafx; run by make dev-integration; output not committed). A gate, NOT recorded evidence; real_core_evidence stays empty until an owner-approved observation is committed.",
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 58,
-   "candidate_name": "EX_SETWRT",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "PROJECT_SPEC_ONLY",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": {
-    "source": "src/overrides/slot_3A.s",
-    "license": "MIT (repository LICENSE)",
-    "provenance": "project-own contract in slot_3A.s header (Issue #68)"
-   },
-   "host_evidence": [
-    "tests/host/test_ex_setwrt.py"
-   ],
-   "real_core_evidence": [],
-   "real_core_gate": "tests/integration/geargrafx_dev_ex_setwrt.py (pinned Geargrafx; run by make dev-integration; output not committed). A gate, NOT recorded evidence; real_core_evidence stays empty until an owner-approved observation is committed.",
-   "note": "DEV ROM implementation; the Geargrafx E2E probe observes A/X/Y/P, SP, MPR, RAM and HuC6270 MAWR. This is project-contract evidence only; NOT_READY until owner approval is recorded",
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 59,
-   "candidate_name": "EX_SETDMA",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "PROJECT_SPEC_ONLY",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": {
-    "source": "src/overrides/slot_3B.s",
-    "license": "MIT (repository LICENSE)",
-    "provenance": "project-own contract in docs/69-ex-setdma-contract.md (Issue #69)"
-   },
-   "host_evidence": [
-    "tests/host/test_069_ex_setdma_dev.py"
-   ],
-   "real_core_evidence": [],
-   "real_core_gate": "tests/integration/geargrafx_dev_vdc_addr.py (pinned Geargrafx; run by make dev-integration; output not committed). A gate, NOT recorded evidence; real_core_evidence stays empty until an owner-approved observation is committed.",
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 60,
-   "candidate_name": "EX_BINBCD",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "PROJECT_SPEC_ONLY",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": {
-    "source": "src/overrides/slot_3C.s",
-    "license": "MIT (repository LICENSE)",
-    "provenance": "project-own spec docs/ex-binbcd-internal.md (Issue #70)"
-   },
-   "host_evidence": [
-    "tests/host/test_ex_binbcd.py"
-   ],
-   "real_core_evidence": [
-    "tests/integration/geargrafx_ex_binbcd.py",
-    "tests/integration/geargrafx_dev_bcd.py"
-   ],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   },
-   "note": "DEV ROM implemented and real-core tested; NOT_READY until owner approval is recorded"
-  },
-  {
-   "id": 61,
-   "candidate_name": "EX_BCDBIN",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "PROJECT_SPEC_ONLY",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": {
-    "source": "src/overrides/slot_3D.s",
-    "license": "MIT (repository LICENSE)",
-    "provenance": "project-own spec docs/ex-bcdbin.md (Issue #71)"
-   },
-   "host_evidence": [
-    "tests/host/test_ex_bcdbin.py"
-   ],
-   "real_core_evidence": [
-    "tests/integration/geargrafx_bcdbin.py",
-    "tests/integration/geargrafx_dev_bcd.py"
-   ],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   },
-   "note": "DEV ROM implemented and real-core tested; NOT_READY until owner approval is recorded"
-  },
-  {
-   "id": 62,
-   "candidate_name": "EX_RND",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "PROJECT_SPEC_ONLY",
-    "note": "reference System Card contract not verified; DEV-only project spec (Y=1 seed with X:A, other Y next -> A; state $2500/$2501)"
-   },
-   "implementation": {
-    "source": "src/overrides/slot_3E.s",
-    "license": "MIT (repository LICENSE)",
-    "provenance": "project-own spec, Issue #72 (16-bit Galois LFSR, taps $B400; not the System Card EX_RND)"
-   },
-   "host_evidence": [
-    "tests/host/test_ex_rnd_dev.py"
-   ],
-   "real_core_evidence": [
-    "tests/integration/geargrafx_dev_ex_rnd.py"
-   ],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   },
-   "note": "real-core PASS on pinned Geargrafx b49ae82 (debug DEV ROM, sha256 08214d17...): zero-RAM, seed $0000/$1234/$A5C3 runs, X/Y preservation, SP=$06 boundary, state RAM; DEV-only, NOT_READY until owner approval is recorded"
-  },
-  {
-   "id": 63,
-   "candidate_name": "MA_MUL8U",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "PROJECT_SPEC_ONLY",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": {
-    "source": "src/overrides/slot_3F.s",
-    "license": "MIT (repository LICENSE)",
-    "provenance": "project-own spec, Issue #436 (same shift-add as src/math/ma_mul8u.s, state on stack)"
-   },
-   "host_evidence": [
-    "tests/host/test_ma_mul8u_dev.py"
-   ],
-   "real_core_evidence": [
-    "tests/integration/geargrafx_dev_mul8u.py"
-   ],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   },
-   "note": "DEV ROM implemented and real-core tested; NOT_READY until owner approval is recorded"
-  },
-  {
-   "id": 64,
-   "candidate_name": "MA_MUL8S",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "PROJECT_SPEC_ONLY",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": {
-    "source": "src/overrides/slot_40.s",
-    "license": "MIT (repository LICENSE)",
-    "provenance": "project-own spec, Issue #461 (same shift-add as src/math/ma_mul8s.s, MATHLIB segment replaced by OVERRIDES, contract in docs/ma-mul8s.md)"
-   },
-   "host_evidence": [
-    "tests/host/test_ma_mul8s.py"
-   ],
-   "real_core_evidence": [
-    "tests/integration/geargrafx_dev_mul8s.py"
-   ],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   },
-   "note": "DEV ROM implemented and real-core tested; NOT_READY until owner approval is recorded"
-  },
-  {
-   "id": 65,
-   "candidate_name": "MA_MUL16U",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "PROJECT_SPEC_ONLY",
-    "note": "reference System Card contract not verified; DEV-only project spec (stack-based ABI, Issue #448)"
-   },
-   "implementation": {
-    "source": "src/overrides/slot_41.s",
-    "license": "MIT (repository LICENSE)",
-    "provenance": "project-own spec, Issue #448 (shift-add on the 32-bit register, operands and product on the stack)"
-   },
-   "host_evidence": [
-    "tests/host/test_ma_mul16u_dev.py"
-   ],
-   "real_core_evidence": [
-    "tests/integration/geargrafx_dev_mul16u.py"
-   ],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   },
-   "note": "DEV ROM implemented and real-core tested; NOT_READY until owner approval is recorded"
-  },
-  {
-   "id": 66,
-   "candidate_name": "MA_DIV16S",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "PROJECT_SPEC_ONLY",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": {
-    "source": "src/overrides/slot_42.s",
-    "license": "MIT (repository LICENSE)",
-    "provenance": "project-own spec, Issue #447 (same restoring division as src/math/ma_div16s.s, MATHLIB segment replaced by OVERRIDES)"
-   },
-   "host_evidence": [
-    "tests/host/test_ma_div16s.py"
-   ],
-   "real_core_evidence": [
-    "tests/integration/geargrafx_dev_div16s.py"
-   ],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   },
-   "note": "DEV ROM implemented and real-core tested; NOT_READY until owner approval is recorded"
-  },
-  {
-   "id": 67,
-   "candidate_name": "MA_DIV16U",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "PROJECT_SPEC_ONLY",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": {
-    "source": "src/overrides/slot_43.s",
-    "license": "MIT (repository LICENSE)",
-    "provenance": "project-own spec, Issue #478 (same restoring division layout as src/overrides/slot_42.s, unsigned, with the 17th-bit forced subtraction of src/math/ma_div16u.s)"
-   },
-   "host_evidence": [
-    "tests/host/test_ma_div16u_dev.py"
-   ],
-   "real_core_evidence": [
-    "tests/integration/geargrafx_dev_div16u.py"
-   ],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   },
-   "note": "DEV ROM implemented and real-core tested; NOT_READY until owner approval is recorded"
-  },
-  {
-   "id": 68,
-   "candidate_name": "MA_SQRT",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": {
-    "source": "src/overrides/slot_44.s",
-    "license": "MIT (repository LICENSE)",
-    "provenance": "project-own bit-by-bit restoring algorithm (Issue #78)"
-   },
-   "host_evidence": [
-    "tests/host/test_ma_sqrt_dev.py"
-   ],
-   "real_core_evidence": [
-    "tests/integration/geargrafx_dev_sqrt.py"
-   ],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 69,
-   "candidate_name": "MA_SIN",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": {
-    "source": "src/overrides/slot_45.s",
-    "license": "MIT (repository LICENSE)",
-    "provenance": "project-own quarter-wave Q15 table with quadrant folding (Issue #79); DEV contract: binary angle in A, signed 16-bit Q15 sine in X:A (X high, A low), round half up, same rule as MA_COS"
-   },
-   "host_evidence": [
-    "tests/host/test_ma_sin_dev.py"
-   ],
-   "real_core_evidence": [
-    "tests/integration/geargrafx_dev_sin.py"
-   ],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 70,
-   "candidate_name": "MA_COS",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": {
-    "source": "src/overrides/slot_46.s",
-    "license": "MIT (repository LICENSE)",
-    "provenance": "project-own wrapper: cos(a) = sin((a+64)&0xFF) as a tail jump into the MA_SIN (slot $45) quarter-wave table, angle index in A, X:A result (Issue #80)"
-   },
-   "host_evidence": [
-    "tests/host/test_ma_cos_dev.py"
-   ],
-   "real_core_evidence": [
-    "tests/integration/geargrafx_dev_cos.py"
-   ],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 71,
-   "candidate_name": "MA_ATNI",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [
-    "tests/host/test_1020_mb_slot47_prepared.py"
-   ],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   },
-   "note": "BLOCKED_CAPACITY: multibank placement prepared but unlinked (bank4 body + dispatcher staged; bank0 has no room below $E800). ABI UNVERIFIED. See docs/research/slot-47-multibank-capacity-blocked.md"
-  },
-  {
-   "id": 72,
-   "candidate_name": "PSG_BIOS",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 73,
-   "candidate_name": "GRP_BIOS",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 74,
-   "candidate_name": "KEY_BIOS / EX_MEMOPEN",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 75,
-   "candidate_name": "PSG_DRIVE / PSG_DRIVER",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 76,
-   "candidate_name": "EX_COLORC / EX_COLORCMD",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 77,
-   "candidate_name": "AD_STREAM_START",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 78,
-   "candidate_name": "AD_STREAM_POLL",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  },
-  {
-   "id": 79,
-   "candidate_name": "MA_MUL16S",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "PROJECT_SPEC_ONLY",
-    "note": "reference System Card contract not verified; DEV-only project spec (stack-based ABI, docs/ma-mul16s.md, Issue #479/#494)"
-   },
-   "implementation": {
-    "source": "src/overrides/slot_4F.s",
-    "license": "MIT (repository LICENSE)",
-    "provenance": "project-own spec, Issue #494 (unsigned shift-add as MA_MUL16U, then a mod 2^16 sign correction of the high word; operands and product on the stack)"
-   },
-   "host_evidence": [
-    "tests/host/test_ma_mul16s_model.py",
-    "tests/host/test_ma_mul16s_dev.py"
-   ],
-   "real_core_evidence": [
-    "tests/integration/geargrafx_dev_mul16s.py"
-   ],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   },
-   "note": "DEV ROM implemented and real-core tested; NOT_READY until owner approval is recorded"
-  },
-  {
-   "id": 80,
-   "candidate_name": "MA_DIV8U / MA_CBASIS",
-   "state": "NOT_READY",
-   "abi_contract": {
-    "status": "UNKNOWN",
-    "note": "reference System Card contract not verified; DEV-only project spec"
-   },
-   "implementation": null,
-   "host_evidence": [],
-   "real_core_evidence": [],
-   "approval": {
-    "approved_by": null,
-    "review_ref": null
-   }
-  }
- ]
+  "schema_version": 1,
+  "release_eligible": false,
+  "scope": "DEV ROM implementation ledger; separate from the reference BIOS ABI axis (VERIFIED is never set here)",
+  "slots": [
+    {
+      "id": 0,
+      "candidate_name": "CD_BOOT",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 1,
+      "candidate_name": "CD_RESET",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 2,
+      "candidate_name": "CD_BASE",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 3,
+      "candidate_name": "CD_READ",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 4,
+      "candidate_name": "CD_SEEK",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 5,
+      "candidate_name": "CD_EXEC",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 6,
+      "candidate_name": "CD_PLAY",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 7,
+      "candidate_name": "CD_SEARCH",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 8,
+      "candidate_name": "CD_PAUSE",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 9,
+      "candidate_name": "CD_STAT",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 10,
+      "candidate_name": "CD_SUBQ",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 11,
+      "candidate_name": "CD_DINFO",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 12,
+      "candidate_name": "CD_CONTNTS",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 13,
+      "candidate_name": "CD_SUBRQ / CD_SUBRD",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 14,
+      "candidate_name": "CD_PCMRD",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 15,
+      "candidate_name": "CD_FADE",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 16,
+      "candidate_name": "AD_RESET",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 17,
+      "candidate_name": "AD_TRANS",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 18,
+      "candidate_name": "AD_READ",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 19,
+      "candidate_name": "AD_WRITE",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 20,
+      "candidate_name": "AD_PLAY",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 21,
+      "candidate_name": "AD_CPLAY",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 22,
+      "candidate_name": "AD_STOP",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 23,
+      "candidate_name": "AD_STAT",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 24,
+      "candidate_name": "BM_FORMAT",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 25,
+      "candidate_name": "BM_FREE",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 26,
+      "candidate_name": "BM_READ",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 27,
+      "candidate_name": "BM_WRITE",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 28,
+      "candidate_name": "BM_DELETE",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 29,
+      "candidate_name": "BM_FILES",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 30,
+      "candidate_name": "EX_GETVER",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "PROJECT_SPEC_ONLY",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": {
+        "source": "src/overrides/slot_1E.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract defined for this DEV ROM (Issue #40); no reference contract is asserted"
+      },
+      "host_evidence": [
+        "tests/host/test_api_build.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/geargrafx_api.py"
+      ],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "note": "DEV ROM implemented and real-core tested; NOT_READY until owner approval is recorded"
+    },
+    {
+      "id": 31,
+      "candidate_name": "EX_SETVEC",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 32,
+      "candidate_name": "EX_GETFNT",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 33,
+      "candidate_name": "EX_JOYSNS",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "PROJECT_SPEC_ONLY",
+        "note": "reference System Card EX_JOYSNS ABI not verified; DEV-only project contract (Issue #43, real pad-1 I/O read via $1000, DEV_EXPERIMENTAL)"
+      },
+      "implementation": {
+        "source": "src/overrides/slot_21.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own DEV_EXPERIMENTAL contract, Issue #43 (real joypad I/O read; no reference code, no ABI claim)"
+      },
+      "host_evidence": [
+        "tests/host/test_api_joysns_dev.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_joysns.py"
+      ],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "note": "DEV ROM implemented (real $1000 joypad I/O) and real-core tested on pinned Geargrafx. NOT_READY until owner approval. NOT reference ABI/compatibility."
+    },
+    {
+      "id": 34,
+      "candidate_name": "EX_JOYREP",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "PROJECT_SPEC_ONLY",
+        "note": "reference System Card contract not verified; DEV-only project spec (Issue #44: literature describes a plain RTS; DEV contract preserves A/X/Y/P/SP/MPR with no RAM or I/O side effects)"
+      },
+      "implementation": {
+        "source": "src/overrides/slot_22.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract, Issue #44 (plain-RTS description from the published literature; no reference code used)"
+      },
+      "host_evidence": [
+        "tests/host/test_api_joyrep_dev.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_joyrep.py"
+      ],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "note": "DEV ROM implemented and host-tested; real-core evidence runs on the pinned Geargrafx core via make dev-integration (CI/Linux gate). NOT_READY until owner approval is recorded"
+    },
+    {
+      "id": 35,
+      "candidate_name": "EX_SCRSIZ",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "PROJECT_SPEC_ONLY",
+        "note": "reference System Card EX_SCRSIZ ABI not verified; DEV-only project contract (Issue #45, programs VDC MWR R09 low byte from A with high byte $00; X preserved/unused, DEV_EXPERIMENTAL)"
+      },
+      "implementation": {
+        "source": "src/overrides/slot_23.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own DEV_EXPERIMENTAL contract, Issue #45 (real VDC MWR I/O write; no reference code, no ABI claim)"
+      },
+      "host_evidence": [
+        "tests/host/test_api_scrsiz_dev.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_scrsiz.py"
+      ],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "note": "DEV_EXPERIMENTAL: programs VDC MWR (R09) low byte from A; high byte written $00 (0x00FF writable mask), X/Y preserved/unused. No VBlank wait. NOT the reference System Card EX_SCRSIZ ABI; genuine ABI unknown (0/81). No ref-BIOS JSR; release_eligible false."
+    },
+    {
+      "id": 36,
+      "candidate_name": "EX_DOTMOD",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 37,
+      "candidate_name": "EX_SCRMOD",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 38,
+      "candidate_name": "EX_IMODE",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 39,
+      "candidate_name": "EX_VMODE",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 40,
+      "candidate_name": "EX_HMODE",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 41,
+      "candidate_name": "EX_VSYNC",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 42,
+      "candidate_name": "EX_RCRON",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 43,
+      "candidate_name": "EX_RCROFF",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 44,
+      "candidate_name": "EX_IRQON",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 45,
+      "candidate_name": "EX_IRQOFF",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "PROJECT_SPEC_ONLY",
+        "note": "reference System Card contract not verified; DEV-only project spec. project-own contract, Issue #55 (SEI mask-only: I := 1, all other P bits/A/X/Y/MPRs/SP preserved, no RAM or I/O side effects; no reference code used)"
+      },
+      "implementation": {
+        "source": "src/overrides/slot_2D.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract, Issue #55 (SEI mask-only; no reference code used)"
+      },
+      "host_evidence": [
+        "tests/host/test_055_ex_irqoff_dev.py"
+      ],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "note": "DEV ROM implemented and host-tested; NOT_READY until owner approval is recorded. Genuine ABI UNKNOWN/UNVERIFIED per docs/55-ex-irqoff-contract.md; no VDC/IDR/IRR/SR/handler claim."
+    },
+    {
+      "id": 46,
+      "candidate_name": "EX_BGON",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "PROJECT_SPEC_ONLY",
+        "note": "reference System Card contract not verified; DEV-only project spec. project-own contract, Issue #56 (VDC CR R05 bit 7 BB set; public HuC6270 manual + pinned Geargrafx notes; no reference code used)"
+      },
+      "implementation": {
+        "source": "src/overrides/slot_2E.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract, Issue #56 (VDC CR R05 bit 7 BB set; public HuC6270 manual + pinned Geargrafx notes; no reference code used)"
+      },
+      "host_evidence": [
+        "tests/host/test_api_cr_dev.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_bgon.py"
+      ],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "note": "DEV ROM implemented and host-tested; real-core evidence runs on the pinned Geargrafx core via make dev-integration (CI/Linux gate). NOT_READY until owner approval is recorded. Sync discipline (MEDIUM-2): $2503==$A5 is an initialization marker only, not a CR-match guarantee; the caller must not write VDC CR directly while using this family and must re-seed $2502/$2503 after any bypassing CR write; desync is out of contract (stale shadow is applied without error). EX_SETWRT (slot $3A) touches only MAWR and never CR; no other in-tree routine writes CR. Stack: the call's own transient pushes (JSR+PHP+PHA[+MPR0]) write only $21(SP-4)..$21(SP), balanced before RTS. The only other RAM write is the owned $2502 CR-low shadow publish on the ok path; the reject path writes no RAM outside those stack slots, and $2503 is never written."
+    },
+    {
+      "id": 47,
+      "candidate_name": "EX_BGOFF",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "PROJECT_SPEC_ONLY",
+        "note": "reference System Card contract not verified; DEV-only project spec. project-own contract, Issue #57 (VDC CR R05 bit 7 BB cleared; public HuC6270 manual + pinned Geargrafx notes; no reference code used)"
+      },
+      "implementation": {
+        "source": "src/overrides/slot_2F.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract, Issue #57 (VDC CR R05 bit 7 BB cleared; public HuC6270 manual + pinned Geargrafx notes; no reference code used)"
+      },
+      "host_evidence": [
+        "tests/host/test_ex_bgoff_dev.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_bgoff.py"
+      ],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "note": "DEV ROM implemented and host-tested; real-core evidence runs on the pinned Geargrafx core. NOT_READY until owner approval is recorded. Sync discipline (same as EX_BGON/EX_DSPON family): $2503==$A5 is an initialization marker only, not a CR-match guarantee; the caller must not write VDC CR directly while using this family and must re-seed $2502/$2503 after any bypassing CR write; desync is out of contract (stale shadow is applied without error). EX_SETWRT (slot $3A) touches only MAWR and never CR; no other in-tree routine writes CR. Stack: the call's own transient pushes (JSR+PHP+PHA[+MPR0]) write only $21(SP-4)..$21(SP), balanced before RTS. The only other RAM write is the owned $2502 CR-low shadow publish on the ok path; the reject path writes no RAM outside those stack slots, and $2503 is never written. Genuine ABI UNKNOWN/UNVERIFIED per docs/57-ex-bgoff-contract.md."
+    },
+    {
+      "id": 48,
+      "candidate_name": "EX_SPRON",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "PROJECT_SPEC_ONLY",
+        "note": "reference System Card contract not verified; DEV-only project spec. project-own contract, Issue #58 (VDC CR R05 bit 6 SB set; public HuC6270 manual + pinned Geargrafx notes; no reference code used)"
+      },
+      "implementation": {
+        "source": "src/overrides/slot_30.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract, Issue #58 (VDC CR R05 bit 6 SB set; public HuC6270 manual + pinned Geargrafx notes; no reference code used)"
+      },
+      "host_evidence": [
+        "tests/host/test_ex_spron_sproff_dev.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_spr.py"
+      ],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "note": "DEV ROM implemented and host-tested; real-core evidence runs on the pinned Geargrafx core. NOT_READY until owner approval is recorded. Sync discipline (same as EX_BGON/EX_DSPON family): $2503==$A5 is an initialization marker only, not a CR-match guarantee; the caller must not write VDC CR directly while using this family and must re-seed $2502/$2503 after any bypassing CR write; desync is out of contract (stale shadow is applied without error). EX_SETWRT (slot $3A) touches only MAWR and never CR; no other in-tree routine writes CR. Stack: the call's own transient pushes (JSR+PHP+PHA[+MPR0]) write only $21(SP-4)..$21(SP), balanced before RTS. The only other RAM write is the owned $2502 CR-low shadow publish on the ok path; the reject path writes no RAM outside those stack slots, and $2503 is never written. Genuine ABI UNKNOWN/UNVERIFIED per docs/58-ex-spron-contract.md."
+    },
+    {
+      "id": 49,
+      "candidate_name": "EX_SPROFF",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "PROJECT_SPEC_ONLY",
+        "note": "reference System Card contract not verified; DEV-only project spec. project-own contract, Issue #59 (VDC CR R05 bit 6 SB cleared; public HuC6270 manual + pinned Geargrafx notes; no reference code used)"
+      },
+      "implementation": {
+        "source": "src/overrides/slot_31.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract, Issue #59 (VDC CR R05 bit 6 SB cleared; public HuC6270 manual + pinned Geargrafx notes; no reference code used)"
+      },
+      "host_evidence": [
+        "tests/host/test_ex_spron_sproff_dev.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_spr.py"
+      ],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "note": "DEV ROM implemented and host-tested; real-core evidence runs on the pinned Geargrafx core. NOT_READY until owner approval is recorded. Sync discipline (same as EX_BGON/EX_DSPON family): $2503==$A5 is an initialization marker only, not a CR-match guarantee; the caller must not write VDC CR directly while using this family and must re-seed $2502/$2503 after any bypassing CR write; desync is out of contract (stale shadow is applied without error). EX_SETWRT (slot $3A) touches only MAWR and never CR; no other in-tree routine writes CR. Stack: the call's own transient pushes (JSR+PHP+PHA[+MPR0]) write only $21(SP-4)..$21(SP), balanced before RTS. The only other RAM write is the owned $2502 CR-low shadow publish on the ok path; the reject path writes no RAM outside those stack slots, and $2503 is never written. Genuine ABI UNKNOWN/UNVERIFIED per docs/59-ex-sproff-contract.md."
+    },
+    {
+      "id": 50,
+      "candidate_name": "EX_DSPON",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "PROJECT_SPEC_ONLY",
+        "note": "reference System Card contract not verified; DEV-only project spec. project-own contract, Issue #60 (VDC CR R05 bits 7/6 BB+SB set; public HuC6270 manual + pinned Geargrafx notes; no reference code used)"
+      },
+      "implementation": {
+        "source": "src/overrides/slot_32.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract, Issue #60 (VDC CR R05 bits 7/6 BB+SB set; public HuC6270 manual + pinned Geargrafx notes; no reference code used)"
+      },
+      "host_evidence": [
+        "tests/host/test_api_cr_dev.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_dspon.py"
+      ],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "note": "DEV ROM implemented and host-tested; real-core execution evidence not yet recorded. NOT_READY until owner approval is recorded. Sync discipline (same as EX_BGON/EX_DSPOFF family): $2503==$A5 is an initialization marker only, not a CR-match guarantee; the caller must not write VDC CR directly while using this family and must re-seed $2502/$2503 after any bypassing CR write; desync is out of contract (stale shadow is applied without error). EX_SETWRT (slot $3A) touches only MAWR and never CR; no other in-tree routine writes CR. Stack: the call's own transient pushes (JSR+PHP+PHA[+MPR0]) write only $21(SP-4)..$21(SP), balanced before RTS. The only other RAM write is the owned $2502 CR-low shadow publish on the ok path; the reject path writes no RAM outside those stack slots, and $2503 is never written."
+    },
+    {
+      "id": 51,
+      "candidate_name": "EX_DSPOFF",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": {
+        "source": "src/overrides/slot_33.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract, Issue #61 (VDC CR R05 bits 7/6 BB+SB cleared; public HuC6270 manual + pinned Geargrafx notes; no reference code used)"
+      },
+      "host_evidence": [
+        "tests/host/test_ex_dspoff_dev.py",
+        "tests/host/test_ex_dspoff_prepared_dev.py",
+        "tests/host/test_ex_dspoff_wired.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/test_ex_dspoff_real_core.py"
+      ],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "note": "DEV ROM implemented as a DEV-only override in OVERRIDES_HI ($FF7A, 41 B) and host-tested; the real-core target is the linked body reached via $E099 -> api_slot_33, executed only where the pinned Geargrafx debugger objects exist (BLOCKED_ENV otherwise, never a pass). ABI UNVERIFIED. NOT_READY until owner approval is recorded; release_eligible false."
+    },
+    {
+      "id": 52,
+      "candidate_name": "EX_DMAMOD",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 53,
+      "candidate_name": "EX_SPRDMA",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 54,
+      "candidate_name": "EX_SATCLR",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 55,
+      "candidate_name": "EX_SPRPUT",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 56,
+      "candidate_name": "EX_SETRCR",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "PROJECT_SPEC_ONLY",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": {
+        "source": "src/overrides/slot_38.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract in docs/66-ex-setrcr-contract.md (Issue #66)"
+      },
+      "host_evidence": [
+        "tests/host/test_066_ex_setrcr_dev.py"
+      ],
+      "real_core_evidence": [],
+      "real_core_gate": "tests/integration/geargrafx_dev_vdc_addr.py (pinned Geargrafx; run by make dev-integration; output not committed). A gate, NOT recorded evidence; real_core_evidence stays empty until an owner-approved observation is committed.",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 57,
+      "candidate_name": "EX_SETRED",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "PROJECT_SPEC_ONLY",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": {
+        "source": "src/overrides/slot_39.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract in docs/67-ex-setred-contract.md (Issue #67)"
+      },
+      "host_evidence": [
+        "tests/host/test_067_ex_setred_dev.py"
+      ],
+      "real_core_evidence": [],
+      "real_core_gate": "tests/integration/geargrafx_dev_vdc_addr.py (pinned Geargrafx; run by make dev-integration; output not committed). A gate, NOT recorded evidence; real_core_evidence stays empty until an owner-approved observation is committed.",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 58,
+      "candidate_name": "EX_SETWRT",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "PROJECT_SPEC_ONLY",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": {
+        "source": "src/overrides/slot_3A.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract in slot_3A.s header (Issue #68)"
+      },
+      "host_evidence": [
+        "tests/host/test_ex_setwrt.py"
+      ],
+      "real_core_evidence": [],
+      "real_core_gate": "tests/integration/geargrafx_dev_ex_setwrt.py (pinned Geargrafx; run by make dev-integration; output not committed). A gate, NOT recorded evidence; real_core_evidence stays empty until an owner-approved observation is committed.",
+      "note": "DEV ROM implementation; the Geargrafx E2E probe observes A/X/Y/P, SP, MPR, RAM and HuC6270 MAWR. This is project-contract evidence only; NOT_READY until owner approval is recorded",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 59,
+      "candidate_name": "EX_SETDMA",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "PROJECT_SPEC_ONLY",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": {
+        "source": "src/overrides/slot_3B.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract in docs/69-ex-setdma-contract.md (Issue #69)"
+      },
+      "host_evidence": [
+        "tests/host/test_069_ex_setdma_dev.py"
+      ],
+      "real_core_evidence": [],
+      "real_core_gate": "tests/integration/geargrafx_dev_vdc_addr.py (pinned Geargrafx; run by make dev-integration; output not committed). A gate, NOT recorded evidence; real_core_evidence stays empty until an owner-approved observation is committed.",
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 60,
+      "candidate_name": "EX_BINBCD",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "PROJECT_SPEC_ONLY",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": {
+        "source": "src/overrides/slot_3C.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own spec docs/ex-binbcd-internal.md (Issue #70)"
+      },
+      "host_evidence": [
+        "tests/host/test_ex_binbcd.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/geargrafx_ex_binbcd.py",
+        "tests/integration/geargrafx_dev_bcd.py"
+      ],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "note": "DEV ROM implemented and real-core tested; NOT_READY until owner approval is recorded"
+    },
+    {
+      "id": 61,
+      "candidate_name": "EX_BCDBIN",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "PROJECT_SPEC_ONLY",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": {
+        "source": "src/overrides/slot_3D.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own spec docs/ex-bcdbin.md (Issue #71)"
+      },
+      "host_evidence": [
+        "tests/host/test_ex_bcdbin.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/geargrafx_bcdbin.py",
+        "tests/integration/geargrafx_dev_bcd.py"
+      ],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "note": "DEV ROM implemented and real-core tested; NOT_READY until owner approval is recorded"
+    },
+    {
+      "id": 62,
+      "candidate_name": "EX_RND",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "PROJECT_SPEC_ONLY",
+        "note": "reference System Card contract not verified; DEV-only project spec (Y=1 seed with X:A, other Y next -> A; state $2500/$2501)"
+      },
+      "implementation": {
+        "source": "src/overrides/slot_3E.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own spec, Issue #72 (16-bit Galois LFSR, taps $B400; not the System Card EX_RND)"
+      },
+      "host_evidence": [
+        "tests/host/test_ex_rnd_dev.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_ex_rnd.py"
+      ],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "note": "real-core PASS on pinned Geargrafx b49ae82 (debug DEV ROM, sha256 08214d17...): zero-RAM, seed $0000/$1234/$A5C3 runs, X/Y preservation, SP=$06 boundary, state RAM; DEV-only, NOT_READY until owner approval is recorded"
+    },
+    {
+      "id": 63,
+      "candidate_name": "MA_MUL8U",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "PROJECT_SPEC_ONLY",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": {
+        "source": "src/overrides/slot_3F.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own spec, Issue #436 (same shift-add as src/math/ma_mul8u.s, state on stack)"
+      },
+      "host_evidence": [
+        "tests/host/test_ma_mul8u_dev.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_mul8u.py"
+      ],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "note": "DEV ROM implemented and real-core tested; NOT_READY until owner approval is recorded"
+    },
+    {
+      "id": 64,
+      "candidate_name": "MA_MUL8S",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "PROJECT_SPEC_ONLY",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": {
+        "source": "src/overrides/slot_40.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own spec, Issue #461 (same shift-add as src/math/ma_mul8s.s, MATHLIB segment replaced by OVERRIDES, contract in docs/ma-mul8s.md)"
+      },
+      "host_evidence": [
+        "tests/host/test_ma_mul8s.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_mul8s.py"
+      ],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "note": "DEV ROM implemented and real-core tested; NOT_READY until owner approval is recorded"
+    },
+    {
+      "id": 65,
+      "candidate_name": "MA_MUL16U",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "PROJECT_SPEC_ONLY",
+        "note": "reference System Card contract not verified; DEV-only project spec (stack-based ABI, Issue #448)"
+      },
+      "implementation": {
+        "source": "src/overrides/slot_41.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own spec, Issue #448 (shift-add on the 32-bit register, operands and product on the stack)"
+      },
+      "host_evidence": [
+        "tests/host/test_ma_mul16u_dev.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_mul16u.py"
+      ],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "note": "DEV ROM implemented and real-core tested; NOT_READY until owner approval is recorded"
+    },
+    {
+      "id": 66,
+      "candidate_name": "MA_DIV16S",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "PROJECT_SPEC_ONLY",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": {
+        "source": "src/overrides/slot_42.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own spec, Issue #447 (same restoring division as src/math/ma_div16s.s, MATHLIB segment replaced by OVERRIDES)"
+      },
+      "host_evidence": [
+        "tests/host/test_ma_div16s.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_div16s.py"
+      ],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "note": "DEV ROM implemented and real-core tested; NOT_READY until owner approval is recorded"
+    },
+    {
+      "id": 67,
+      "candidate_name": "MA_DIV16U",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "PROJECT_SPEC_ONLY",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": {
+        "source": "src/overrides/slot_43.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own spec, Issue #478 (same restoring division layout as src/overrides/slot_42.s, unsigned, with the 17th-bit forced subtraction of src/math/ma_div16u.s)"
+      },
+      "host_evidence": [
+        "tests/host/test_ma_div16u_dev.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_div16u.py"
+      ],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "note": "DEV ROM implemented and real-core tested; NOT_READY until owner approval is recorded"
+    },
+    {
+      "id": 68,
+      "candidate_name": "MA_SQRT",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": {
+        "source": "src/overrides/slot_44.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own bit-by-bit restoring algorithm (Issue #78)"
+      },
+      "host_evidence": [
+        "tests/host/test_ma_sqrt_dev.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_sqrt.py"
+      ],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 69,
+      "candidate_name": "MA_SIN",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": {
+        "source": "src/overrides/slot_45.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own quarter-wave Q15 table with quadrant folding (Issue #79); DEV contract: binary angle in A, signed 16-bit Q15 sine in X:A (X high, A low), round half up, same rule as MA_COS"
+      },
+      "host_evidence": [
+        "tests/host/test_ma_sin_dev.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_sin.py"
+      ],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 70,
+      "candidate_name": "MA_COS",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": {
+        "source": "src/overrides/slot_46.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own wrapper: cos(a) = sin((a+64)&0xFF) as a tail jump into the MA_SIN (slot $45) quarter-wave table, angle index in A, X:A result (Issue #80)"
+      },
+      "host_evidence": [
+        "tests/host/test_ma_cos_dev.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_cos.py"
+      ],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 71,
+      "candidate_name": "MA_ATNI",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": {
+        "source": "src/overrides/slot_47.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract, Issue #81 (MA_ATNI LIMITED; OVERRIDES_HI DEV-only placement per Owner ruling)"
+      },
+      "host_evidence": [
+        "tests/host/test_081_ma_atni_dev.py",
+        "tests/host/test_081b_ma_atni_staleN_red.py",
+        "tests/host/test_1020_mb_slot47_prepared.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_atni.py"
+      ],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "note": "DEV ROM implemented as DEV-only override in OVERRIDES_HI ($FF7A-$FFF5, 62 B, both profiles); ABI UNVERIFIED; shared OVERRIDES_HI placement fixed by #1217 (origin/main a9965ce2). release_eligible false."
+    },
+    {
+      "id": 72,
+      "candidate_name": "PSG_BIOS",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 73,
+      "candidate_name": "GRP_BIOS",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 74,
+      "candidate_name": "KEY_BIOS / EX_MEMOPEN",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 75,
+      "candidate_name": "PSG_DRIVE / PSG_DRIVER",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 76,
+      "candidate_name": "EX_COLORC / EX_COLORCMD",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 77,
+      "candidate_name": "AD_STREAM_START",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 78,
+      "candidate_name": "AD_STREAM_POLL",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    },
+    {
+      "id": 79,
+      "candidate_name": "MA_MUL16S",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "PROJECT_SPEC_ONLY",
+        "note": "reference System Card contract not verified; DEV-only project spec (stack-based ABI, docs/ma-mul16s.md, Issue #479/#494)"
+      },
+      "implementation": {
+        "source": "src/overrides/slot_4F.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own spec, Issue #494 (unsigned shift-add as MA_MUL16U, then a mod 2^16 sign correction of the high word; operands and product on the stack)"
+      },
+      "host_evidence": [
+        "tests/host/test_ma_mul16s_model.py",
+        "tests/host/test_ma_mul16s_dev.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_mul16s.py"
+      ],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      },
+      "note": "DEV ROM implemented and real-core tested; NOT_READY until owner approval is recorded"
+    },
+    {
+      "id": 80,
+      "candidate_name": "MA_DIV8U / MA_CBASIS",
+      "state": "NOT_READY",
+      "abi_contract": {
+        "status": "UNKNOWN",
+        "note": "reference System Card contract not verified; DEV-only project spec"
+      },
+      "implementation": null,
+      "host_evidence": [],
+      "real_core_evidence": [],
+      "approval": {
+        "approved_by": null,
+        "review_ref": null
+      }
+    }
+  ]
 }

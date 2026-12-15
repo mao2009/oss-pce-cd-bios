@@ -416,7 +416,7 @@ class PublicDocsTest(unittest.TestCase):
     def test_candidate_wording_for_implemented_slot_is_flagged(self):
         # Injected slot sets: no dependence on which slots happen to be implemented today.
         dspon = [{"id": 0x32, "candidate_name": "EX_DSPON"}]
-        self.assertTrue(stale_hits("This PR candidate (unmerged, not on main) adds EX_DSPON ($32): 26/81 DEV, 55 stubs.",
+        self.assertTrue(stale_hits("This PR candidate (unmerged, not on main) adds EX_DSPON ($32): 27/81 DEV, 54 stubs.",
                                    implemented_slots=dspon))
         self.assertTrue(stale_hits("このPR候補（未マージ、mainには未反映）は EX_DSPON ($32) を追加します。",
                                    implemented_slots=dspon))
@@ -495,7 +495,7 @@ class PublicDocsTest(unittest.TestCase):
         self.assertEqual(stale_hits("Current DEV implementations: 27/81 (historical 8a136ad: 8 DEV implementations)"), [])
         self.assertTrue(stale_hits("Current stubs: 80 (historical #174)"))
         self.assertTrue(stale_hits("Current stubs: 80 (historical #174: 80 stubs)"))
-        self.assertTrue(stale_hits("Current stubs: 55 (historical #174: 73 stubs)"))
+        self.assertTrue(stale_hits("Current stubs: 54 (historical #174: 73 stubs)"))
         self.assertTrue(stale_hits("Current DEV implementations: 9/81 (historical #174: 80 stubs)"))
         self.assertTrue(stale_hits("Current stubs: 67; historical #174: 80 stubs"))
 

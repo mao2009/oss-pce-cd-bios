@@ -296,9 +296,16 @@ class DevAtniModelTests(unittest.TestCase):
             self.assertNotEqual(text, good, name)
             self.assertTrue(source_problems(text), name)
 
+    def test_exhaustive_fixture_matches_shipped_source(self):
+        """The oracle/structural checks must judge the shipped routine text."""
+        shipped = ROOT / "src" / "overrides" / "slot_47.s"
+        self.assertEqual(
+            SOURCE.read_text(encoding="utf-8"), shipped.read_text(encoding="utf-8"),
+            "tests/fixtures/slot_47.s drifted from src/overrides/slot_47.s")
+
     def test_slot_47_is_a_dev_override(self):
-        self.assertNotIn(0x47, overrides())  # R3: stripped from ordinary DEV ROM wiring
-        source = SOURCE.read_text(encoding="utf-8")
+        self.assertIn(0x47, overrides())  # promoted: DEV-only override in OVERRIDES_HI
+        source = (ROOT / "src" / "overrides" / "slot_47.s").read_text(encoding="utf-8")
         self.assertIn("api_slot_47:", source)
         self.assertIn("MA_ATNI", source)
         self.assertIn("Issue #81", source)
