@@ -262,6 +262,26 @@ guards all future default builds.
 - Owner approval covers this pin only: $44 stays DEV-only, ABI
   UNVERIFIED, approval null, release_eligible false.
 - observed value (#1233): 5e9395816b761291b0f9a1f89032488ccf61159a7b3936e94c86c22ed93a85fb.
+
+- re-based for #1236 R1 ($34 EX_DMAMOD direct body, Option C in the lower
+  OVERRIDES region): Owner approval: formally approved for #1236 in this
+  round. Measured HEAD 20315ef0 (PR #1236 head, round7/laneD-exdmamod);
+  synced HEAD 19b06b37 (normal merge of origin/main ce07a50a, which adds
+  only docs/dev-tooling-knowledge-base.md, so the ROM is unchanged). Old
+  pin e9890e3c... (the #1233-era image at 37e1f438); new pin f75e5356....
+  Procedure unchanged: `python3 tools/build_rom.py --mode debug` then
+  build_ipl_loader_bios(original, out, sel=0x0109, mode='debug',
+  variant='main', defines=()) with the pinned cc65
+  71746c829e77f74c2b601a7d16821170c2610df3 (no extra defines).
+  Deterministic across fresh temporary directories.
+- R1 body and capacity at the synced HEAD (linked dev.map, debug): the
+  $34 body is 41 B (slot_34.o OVERRIDES 0x29) replacing the 5-byte
+  FALLBACK stub (net +36 B); bank0 2143/8192 B used, 10 B headroom below
+  the $E800 overlay, $E800 floor intact.
+- Owner approval covers this pin only: $34 stays DEV-only, ABI UNKNOWN,
+  approval null, release_eligible false; no compatibility claim, and API
+  VERIFIED states are untouched.
+- observed value (#1236 R1): f75e53567328fac8657d3f17e0888a0c501c5d1afb1264390cf59511c285bd43.
 """
 import hashlib
 import sys
@@ -280,12 +300,13 @@ SEL = 0x0109
 MODE = "debug"
 VARIANT = "main"
 
-# Owner-approved re-pin (2026-12-15): measured at HEAD 37e1f438 with
-# $34 EX_DMAMOD linked (Option C). Old value 5e939581... was the pre-$34
-# image. Build conditions as documented above (pinned cc65 71746c8, debug,
-# sel=$0109, variant=main, no defines).
+# Owner-approved re-pin (2026-12-15): measured at HEAD 20315ef0 with the
+# 41 B $34 EX_DMAMOD direct body (Option C) linked, and reproduced at the
+# synced HEAD 19b06b37. Old value e9890e3c... was the pre-R1 image. Build
+# conditions as documented above (pinned cc65 71746c8, debug, sel=$0109,
+# variant=main, no defines).
 EXPECTED_DEFAULT_SHA256 = (
-    "e9890e3cc7c76fad50b9f88a5fd946d52d600f7da2f631a9b89fa092fb34669d"
+    "f75e53567328fac8657d3f17e0888a0c501c5d1afb1264390cf59511c285bd43"
 )
 
 REBASELINE_HINT = (
