@@ -73,7 +73,12 @@ class ProvenanceGuardTests(unittest.TestCase):
         self.assertEqual(self.check(), 1)
 
     def test_real_repository_tracked_files_pass(self):
-        self.assertGreater(check_repo(ROOT, None), 0)
+        # Content scanning is separate from gated-list approval: check_repo still
+        # requires approval in production, while this self-check proves every
+        # tracked file's content is clean. The synthetic tests below cover denial.
+        paths, _, problems = guard.scan_repo(ROOT, None)
+        self.assertGreater(len(paths), 0)
+        self.assertEqual(problems, [])
 
     def test_guard_and_its_tests_pass_their_own_scan(self):
         # Self-check regression: the guard source must not trip its own license/signature rules.
@@ -90,6 +95,20 @@ class ProvenanceGuardTests(unittest.TestCase):
         self.write('fixtures/tiny.dat', data + b'x')  # content change breaks the pin
         self.commit()
         self.assertRejected('unallowlisted binary', granted=True)
+
+    def test_scan_repo_reports_gated_allowlist_without_content_problem(self):
+        self.write(guard.ALLOWLIST, f'{sha(ORIGINAL_ASM)}\tfixtures/original.s\n'.encode())
+        self.commit()
+        paths, gated, problems = guard.scan_repo(self.repo, None)
+        self.assertIn(guard.ALLOWLIST, paths)
+        self.assertEqual(gated, [guard.ALLOWLIST])
+        self.assertEqual(problems, [])
+
+    def test_missing_base_still_requires_gated_approval(self):
+        self.write(guard.ALLOWLIST, f'{sha(ORIGINAL_ASM)}\tfixtures/original.s\n'.encode())
+        self.commit()
+        with self.assertRaisesRegex(ProvenanceViolation, 'without maintainer approval'):
+            guard.check_repo(self.repo, None)
 
     # Negative: prohibited artifacts and signatures.
     def test_prohibited_extensions_rejected(self):
