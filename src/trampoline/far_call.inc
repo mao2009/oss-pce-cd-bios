@@ -72,6 +72,12 @@
 .ifndef FAR_BANK
 .error "far_call.inc requires FAR_BANK to be defined by the including slot file"
 .endif
+.ifndef FAR_ENTRY
+; Historical default: one body per bank at the window start. An instance may
+; override it when a bank holds more than one body (the map's body_start must
+; agree; the build verifies the linked label against it).
+FAR_ENTRY = $C000
+.endif
     php              ; [1] save caller P (I/D/C/N/Z incl. T via PLP)
     sei              ; IRQs off across the MPR6 switch window
 .ifdef FAR_SP_GUARD
@@ -156,7 +162,7 @@
     lda $2102,x      ; A = body input X
     tax              ; X = body input X
     pla              ; A = body input A
-    jsr $C000        ; body bank entry: Y/P per body contract, results per body contract
+    jsr FAR_ENTRY    ; body bank entry: Y/P per body contract, results per body contract
 .ifdef FAR_RESULT_P
     php              ; [6] save body P (result C/V/N/Z, I=1 from the SEI window)
 .endif
