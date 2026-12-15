@@ -13,8 +13,8 @@ WITHOUT mapping the slot:
   only the FAR_BANK immediate changed, and its stack bound is re-derived from
   the assembled bytes ($47 body max push depth 1 + dispatcher net 6 = $07
   dispatcher entry, caller SP >= $09);
-- capacity: the slot stays unmapped and the measured experimental bank0
-  headroom is smaller than one dispatcher.
+- capacity: the slot stays unmapped; the experimental profile has room for one
+  dispatcher and the normal DEV headroom covers the Owner-approved real cost.
 
 Host-only. No real core, no boot, no ABI verification, no compatibility claim.
 """
@@ -46,9 +46,9 @@ DISPATCHER_ENTRY_MIN = 0x07
 BODY_ENTRY_MIN = 0x01
 CALLER_SP_MIN = 0x09
 DISPATCHER_SIZE = 62
-# Net bank0 cost of wiring $47: the 62-byte body/dispatcher replaces the 5-byte
-# fallback stub (`LDX #slot; JMP api_unimplemented`).
-NORMAL_NET_BANK0_COST = 57
+# Real bank0 cost of wiring $47: the full 62-byte body/dispatcher. The 5-byte
+# fallback stub is NOT credited: the Owner-approved budget covers the real cost.
+NORMAL_BANK0_COST = DISPATCHER_SIZE
 
 # Decoded instruction sequence of the prepared body linked at $C000. This is a
 # project-own regression pin, NOT an ABI: it catches same-length substitutions
@@ -123,7 +123,7 @@ class TestPreparedArtifactsNotMapped(unittest.TestCase):
     def test_disposition_records_measured_capacity(self):
         text = DISPOSITION.read_text(encoding="utf-8")
         for phrase in ("IMPLEMENTED (DEV only, OVERRIDES_HI)", "$E21A-$E735",
-                       "$E215-$E7F8", "203 B", "8 B", "Owner-approved capacity",
+                       "$E206-$E7B9", "203 B", "71 B", "Owner-approved capacity",
                        "$FF7A-$FFF5", "62 B used by $47"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, text)
@@ -305,7 +305,7 @@ class TestDispatcherStackBound(unittest.TestCase):
             self.assertEqual(max_depth, BODY_ENTRY_MIN)
 
 
-class TestCapacityBlocked(unittest.TestCase):
+class TestCapacityBudget(unittest.TestCase):
     @requires_cc65
     def test_experimental_bank0_headroom_is_smaller_than_a_dispatcher(self):
         from build_multibank_experimental import _overrides_extent
@@ -330,7 +330,7 @@ class TestCapacityBlocked(unittest.TestCase):
             self.assertNotIn("47", ledger["slots"])
 
     @requires_cc65
-    def test_normal_dev_bank0_headroom_is_smaller_than_the_net_body_cost(self):
+    def test_normal_dev_bank0_headroom_covers_the_body_dispatcher_cost(self):
         from build_multibank_experimental import _overrides_extent
         from build_rom import parse_dbg
         with tempfile.TemporaryDirectory() as td:
@@ -343,11 +343,14 @@ class TestCapacityBlocked(unittest.TestCase):
             dbg = parse_dbg((out / "dev.dbg").read_text(encoding="utf-8"))
             _start, end = _overrides_extent(dbg)
             headroom = 0xE800 - end
+            # $E800 overlay floor: the linked OVERRIDES extent may never cross it.
             self.assertGreaterEqual(headroom, 0)
-            self.assertLess(headroom, NORMAL_NET_BANK0_COST,
-                            "normal DEV bank0 now has room for the $47 body/"
-                            "dispatcher: unblock the slot with an Owner-approved "
-                            "capacity decision")
+            # Owner-approved capacity: the measured normal DEV headroom must hold
+            # the real 62 B body/dispatcher, not the historical 57 B net lower
+            # bound. $47 stays unlinked here; this is the budget tripwire only.
+            self.assertGreaterEqual(headroom, NORMAL_BANK0_COST,
+                                    "normal DEV bank0 headroom is below the real "
+                                    "$47 body/dispatcher cost")
 
 
 if __name__ == "__main__":
