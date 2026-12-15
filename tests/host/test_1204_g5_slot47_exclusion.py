@@ -32,7 +32,6 @@ from environment import requires_cc65  # noqa: E402
 SLOT = 0x47
 SLOT_OVERRIDE = ROOT / "src" / "overrides" / "slot_47.s"
 SLOT_ENTRY = 3 * SLOT
-OVERRIDES_HI_OFFSET = 0xFF7A - 0xE000
 SLOT_BODY_BYTES = 62
 
 
@@ -92,23 +91,32 @@ class G5Slot47ExclusionTests(unittest.TestCase):
 
     def _assert_exclusion(self, recorded, rom, symbols, tag, windows_for):
         reference, bank, original = recorded["reference"], recorded["bank"], recorded["original"]
-        # The exclusion contract, not a no-op: $47 excluded with a reference.
-        self.assertEqual(recorded["excluded"], {SLOT}, tag)
+        # The exclusion contract, not a no-op: every excludable linked slot
+        # (#1204's $47 and #1193's $33) is excluded, with a reference.
+        self.assertEqual(recorded["excluded"],
+                         {s for s in build_rom.overrides(ROOT)
+                          if s in build_rom.G5_EXCLUDABLE_API_SLOTS}, tag)
+        self.assertIn(SLOT, recorded["excluded"], tag)
         self.assertIsNotNone(reference, f"{tag}: excluded build without an API reference")
         # Pre-patch $E000-$EFFF identity is against the API-only reference ...
         self.assertEqual(bank[:0x1000], reference[:0x1000], tag)
         # ... which really is the excluded layout, not the normal DEV ROM.
         self.assertNotEqual(bank[:0x1000], original[:0x1000], tag)
-        self.assertEqual(original[SLOT_ENTRY:SLOT_ENTRY + 3],
-                         bytes((0x4C, 0x7A, 0xFF)),
-                         f"{tag}: $47 is not the $FF7A body in the normal DEV ROM")
-        self.assertNotEqual(original[OVERRIDES_HI_OFFSET:OVERRIDES_HI_OFFSET + SLOT_BODY_BYTES],
+        # $47 lives in the OVERRIDES_HI tail; its exact address comes from the
+        # normal DEV ROM's table entry (it moved when #1193 linked $33 there).
+        entry_47 = original[SLOT_ENTRY:SLOT_ENTRY + 3]
+        self.assertEqual(entry_47[0], 0x4C, f"{tag}: $47 is not a JMP in the normal DEV ROM")
+        body_47 = entry_47[1] | (entry_47[2] << 8)
+        self.assertGreaterEqual(body_47, 0xFF7A,
+                                f"{tag}: $47 is not an OVERRIDES_HI body")
+        body_offset = body_47 - 0xE000
+        self.assertNotEqual(original[body_offset:body_offset + SLOT_BODY_BYTES],
                             b"\xff" * SLOT_BODY_BYTES,
                             f"{tag}: no $47 body in the normal DEV ROM tail")
-        # The body must not survive in the G5 bank ($FF7A is padding in a lean
-        # variant and BOOT code in a BOOT-heavy one, so compare the body bytes).
-        self.assertNotEqual(bank[OVERRIDES_HI_OFFSET:OVERRIDES_HI_OFFSET + SLOT_BODY_BYTES],
-                            original[OVERRIDES_HI_OFFSET:OVERRIDES_HI_OFFSET + SLOT_BODY_BYTES],
+        # The body must not survive in the G5 bank ($FF7A onward is padding in a
+        # lean variant and BOOT code in a BOOT-heavy one, so compare body bytes).
+        self.assertNotEqual(bank[body_offset:body_offset + SLOT_BODY_BYTES],
+                            original[body_offset:body_offset + SLOT_BODY_BYTES],
                             f"{tag}: $47 body was not excluded from OVERRIDES_HI")
         # The reference renders $47 as its fallback stub (LDX #$47; JMP ...).
         entry = reference[SLOT_ENTRY:SLOT_ENTRY + 3]
@@ -118,8 +126,8 @@ class G5Slot47ExclusionTests(unittest.TestCase):
                          bytes((0xA2, SLOT, 0x4C)), tag)
         # The G5 image keeps the stub (the $47 body is never linked).
         self.assertEqual(rom[SLOT_ENTRY:SLOT_ENTRY + 3], entry, tag)
-        self.assertNotEqual(rom[OVERRIDES_HI_OFFSET:OVERRIDES_HI_OFFSET + SLOT_BODY_BYTES],
-                            original[OVERRIDES_HI_OFFSET:OVERRIDES_HI_OFFSET + SLOT_BODY_BYTES],
+        self.assertNotEqual(rom[body_offset:body_offset + SLOT_BODY_BYTES],
+                            original[body_offset:body_offset + SLOT_BODY_BYTES],
                             tag)
         # Patch-window baseline: only the documented windows differ from the
         # pinned pre-patch bank, and every window is actually patched.
@@ -168,7 +176,7 @@ class G5Slot47ExclusionTests(unittest.TestCase):
             table = (Path(td) / "allow" / "api_table.s").read_text(encoding="utf-8")
             self.assertIn("api_slot_47:", table)
             self.assertIn("ldx #$47", table)
-            for denied in ({0x33}, {SLOT, 0x33}):
+            for denied in ({0x21}, {SLOT, 0x21}):
                 with self.subTest(denied=sorted(denied)), self.assertRaises(ValueError):
                     build_rom.assemble_api_objects(
                         Path(td) / "deny", "debug", exclude_slots=denied,

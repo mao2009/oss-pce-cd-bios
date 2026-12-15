@@ -85,7 +85,7 @@ write outside the call's own transient stack slots, `C=1`.
 **HISTORICAL, kept for the record.** The analysis below predates #1193/#1217 and
 is superseded: `OVERRIDES_HI` now has a fixed `$FF7A-$FFF5` placement, and
 `src/overrides/slot_33.s` is linked there (`$FF7A-$FFA2`, 41 B). The 16 DEV / 65
-stubs figures in this historical section are not current (current: 27 DEV / 54
+stubs figures in this historical section are not current (current: 28 DEV / 53
 stubs).
 
 Measured on base `864d979c` (`make dev-rom`, `build/debug/bios-dev/dev.lbl` /
@@ -101,7 +101,8 @@ contract with no approved relocation on this branch. Therefore:
   fragment, not the normal DEV body.
 * `spec/dev_implementations.json` slot 51 records the DEV-only implementation
   source, `abi_contract.status: UNKNOWN`, `state: NOT_READY`, approval null.
-  Counts are 27 DEV / 54 stubs (not 16/65); #1193 did not change them.
+  Counts are 28 DEV / 53 stubs (not 16/65); #1193 itself did not change
+  them (the #1204 $47 body did, after the sync).
 * Real-core execution through the DEV ROM: **PASS** at the measured HEAD
   (canonical record `docs/ex-dspoff-real-cpu-g5.md` §1). Host synthetic
   verification below is a separate PASS.

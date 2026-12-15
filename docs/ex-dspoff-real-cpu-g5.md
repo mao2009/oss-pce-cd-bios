@@ -217,15 +217,16 @@ body, so a mutant can no longer be found in the experimental BOOT copy.
 
 ## 5. Counts and ledger reconciliation
 
-* Current branch: **27/81 DEV implementations, 54 stubs**. `$33` was already
-  counted in the ledger (`spec/dev_implementations.json` lists
-  `src/overrides/slot_33.s`), so #1193 does **not** change the count and no
-  slot is double-counted. `docs/status.md`'s old "EX_DSPOFF remains
-  experimental-only" line was stale and is corrected.
-* #1204 (MA_ATNI `$47`) is **not** counted on this branch. When it merges the
-  ledger becomes **28/81 DEV, 53 stubs**. Update condition: change the count
-  only in the #1204 merge (never ahead of it), and update the ledger, public
-  figures and guards together. Files that must change together to
+* Current branch (after the #1204 sync): **28/81 DEV implementations,
+  53 stubs**. `$33` was already counted in the ledger
+  (`spec/dev_implementations.json` lists `src/overrides/slot_33.s`), so #1193
+  does **not** change the count and no slot is double-counted.
+  `docs/status.md`'s old "EX_DSPOFF remains experimental-only" line was stale
+  and is corrected.
+* #1204 (MA_ATNI `$47`) merged as origin/main `a2a3735b`; the branch was
+  merged with it (Owner ruling 2.A), so the ledger is now **28/81 DEV,
+  53 stubs** and the count changed only in that merge, never ahead of it.
+  Update condition: keep the ledger, public figures and guards together. Files that must change together to
   keep the ledger, public figures and guards consistent:
   `spec/dev_implementations.json`, `src/overrides/slot_47.s` (new),
   `tools/build_rom.py`, `docs/status.md`, `docs/roadmap.md`, `docs/pages.md`,
