@@ -40,17 +40,19 @@ class BuildSatclr36HostTests(unittest.TestCase):
         cls.orig = out / "dev-only-not-compatible-syscard3.pce"
         assert cls.orig.is_file()
         cls.normal = cls.orig.read_bytes()
-        # The G5 build excludes the DEV-only $47 OVERRIDES_HI body, which
-        # restores its 5-byte fallback stub and shifts the later API area.
-        # This baseline links the normal DEV ROM without $47, i.e. the exact
-        # excluded layout (byte-identical to the builder's API-only reference).
+        # The G5 build excludes the DEV-only OVERRIDES_HI bodies ($33 EX_DSPOFF,
+        # $47 MA_ATNI), which restore their fallback stubs and shift the later
+        # API area. This baseline links the normal DEV ROM without them, i.e.
+        # the exact excluded layout (byte-identical to the builder's API-only
+        # reference).
         import shutil
-        root = Path(cls._tmp.name) / "root-no47"
+        root = Path(cls._tmp.name) / "root-excluded"
         shutil.copytree(ROOT / "src", root / "src")
         shutil.copytree(ROOT / "spec", root / "spec")
-        (root / "src" / "overrides" / "slot_47.s").unlink()
+        for _slot in ("slot_33.s", "slot_47.s"):
+            (root / "src" / "overrides" / _slot).unlink()
         cls.normal_excluded = build_rom.build(
-            Path(cls._tmp.name) / "no47", root=root).read_bytes()
+            Path(cls._tmp.name) / "excluded", root=root).read_bytes()
 
     @classmethod
     def tearDownClass(cls):
@@ -78,7 +80,7 @@ class BuildSatclr36HostTests(unittest.TestCase):
             fb = syms["api_slot_36"]
             self.assertEqual(tuple(tab), (0x4C, fb & 0xFF, (fb >> 8) & 0xFF))
             self.assertEqual(data[3 * 0x36:3 * 0x36 + 3],
-                             self.normal[3 * 0x36:3 * 0x36 + 3])
+                             self.normal_excluded[3 * 0x36:3 * 0x36 + 3])
             # Stub default must not link the experimental body.
             self.assertNotIn("ex_satclr_entry", syms)
             self.assertNotIn(B1_BODY, data,
@@ -188,7 +190,7 @@ class BuildSatclr36HostTests(unittest.TestCase):
             data = rom.read_bytes()
             self.assertNotIn("ex_satclr_entry", syms)
             at_36 = 3 * 0x36
-            self.assertEqual(data[at_36:at_36 + 3], self.normal[at_36:at_36 + 3])
+            self.assertEqual(data[at_36:at_36 + 3], self.normal_excluded[at_36:at_36 + 3])
             import json
             man = json.loads((Path(td) / "manifest-host-others-g5.json").read_text())
             self.assertIn("$4A", man["experimental_slots"])
@@ -322,7 +324,7 @@ class BuildSatclr36HostTests(unittest.TestCase):
         sys.path[:0] = [str(ROOT / "tools")]
         import build_ipl_loader_g5_2base as b2
         normal = bytes(self.normal)
-        baseline = bytes(self.normal_excluded)
+        normal_excluded = bytes(self.normal_excluded)
         slots = ((0x4A, "cd_4a", "$4A", "ex_memopen_entry", "src/ex_memopen.s", None),
                  (0x25, "cd_25", "$25", "ex_scrmod_entry", "src/ex_scrmod.s", B1_BODY),
                  (0x24, "cd_24", "$24", "ex_dotmod_entry", "src/ex_dotmod.s", B1_BODY),
@@ -364,7 +366,7 @@ class BuildSatclr36HostTests(unittest.TestCase):
                                 self.assertEqual(data[body - 0xE000:body - 0xE000 + 9], pin)
                         else:
                             self.assertNotIn(entry, syms)
-                            self.assertEqual(data[at:at + 3], baseline[at:at + 3])
+                            self.assertEqual(data[at:at + 3], normal_excluded[at:at + 3])
                             self.assertNotIn(src, man["experimental_sources"])
                     # API-area discipline: the $02 fallback sequence becomes
                     # JMP proto+NOPs; $33/$03 tables become JMP to the linked
@@ -390,7 +392,7 @@ class BuildSatclr36HostTests(unittest.TestCase):
                         if val == "experimental":
                             windows |= set(range(3 * slot, 3 * slot + 3))
                     self.assertEqual(len(windows), 11 + 3 * sum(v == "experimental" for v in combo))
-                    diff = {i for i in range(0x1000) if data[i] != baseline[i]}
+                    diff = {i for i in range(0x1000) if data[i] != normal_excluded[i]}
                     self.assertLessEqual(diff, windows)
                     # $02 fallback sequence: all 5 bytes must change (kept).
                     must_change = [slot02 - 0xE000 + i for i in range(5)]

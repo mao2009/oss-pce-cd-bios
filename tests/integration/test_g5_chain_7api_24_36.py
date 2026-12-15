@@ -152,26 +152,29 @@ _APICALL_FIELDS = ("cycle", "slot", "entry_pc", "in_table", "sp_delta",
                    "stack_check", "mpr")
 
 
-def prove_7api_wiring_mutant_applied(exp_bytes, mutant_bytes, normal_bytes, slot):
+def prove_7api_wiring_mutant_applied(exp_bytes, mutant_bytes, reference_bytes, slot):
     """HARNESS_FAILURE unless the mutant ROM equals the experimental ROM
     except in exactly the target slot's 3-byte table window, which must now
-    match the normal fallback stub. Guards against crediting an unapplied
+    match the reference fallback stub. Guards against crediting an unapplied
     mutant (identical ROM), a size change, a wrong stub, an off-window edit,
-    or an inapplicable (already-stub) table."""
+    or an inapplicable (already-stub) table. The reference is the builder's
+    API-only image, never the normal DEV ROM (G5 excludes $33/$47 and shifts
+    the stub layout)."""
     for name, blob in (("experimental", exp_bytes), ("mutant", mutant_bytes),
-                       ("normal", normal_bytes)):
+                       ("reference", reference_bytes)):
         if not isinstance(blob, (bytes, bytearray)):
-            raise AssertionError(f"HARNESS_FAILURE: {name} ROM is not bytes")
-        if len(blob) != 262144:
-            raise AssertionError(f"HARNESS_FAILURE: {name} ROM size {len(blob)} != 262144")
+            raise AssertionError(f"HARNESS_FAILURE: {name} image is not bytes")
+        # The API-only reference is bank 0 (8 KiB); full ROMs are 256 KiB.
+        if len(blob) < 0x1000 or (name != "reference" and len(blob) != 262144):
+            raise AssertionError(f"HARNESS_FAILURE: {name} image size {len(blob)} is invalid")
     if slot not in (0x24, 0x36):
         raise AssertionError(f"HARNESS_FAILURE: slot {slot:#04x} is not $24/$36")
     at = 3 * slot
-    want = bytes(normal_bytes[at:at + 3])
+    want = bytes(reference_bytes[at:at + 3])
     if bytes(exp_bytes[at:at + 3]) == want:
         raise AssertionError(f"HARNESS_FAILURE: ${slot:02X} table already stub (mutant not applicable)")
     if bytes(mutant_bytes[at:at + 3]) != want:
-        raise AssertionError("HARNESS_FAILURE: mutant window is not the normal fallback stub")
+        raise AssertionError("HARNESS_FAILURE: mutant window is not the reference fallback stub")
     if bytes(exp_bytes[:at]) != bytes(mutant_bytes[:at]) or \
             bytes(exp_bytes[at + 3:]) != bytes(mutant_bytes[at + 3:]):
         raise AssertionError("HARNESS_FAILURE: mutant changed bytes outside the target window")
@@ -528,14 +531,16 @@ class Chain7Api2436Synthetic(unittest.TestCase):
 
     def _prove_7api_wiring_mutant(self, slot):
         exp = self.rom.read_bytes()
-        normal = self.normal
+        # G5 excludes $33/$47, so the fallback stub address comes from the
+        # builder's API-only reference, never the normal DEV ROM.
+        ref = (self.out / "api-area-m7api-g5.bin").read_bytes()
         at = 3 * slot
-        want = bytes(normal[at:at + 3])
+        want = bytes(ref[at:at + 3])
         if bytes(exp[at:at + 3]) == want:
             self.fail(f"HARNESS_FAILURE: ${slot:02X} table already stub (mutant not applicable)")
         mutant = bytearray(exp)
         mutant[at:at + 3] = want
-        prove_7api_wiring_mutant_applied(exp, bytes(mutant), normal, slot)
+        prove_7api_wiring_mutant_applied(exp, bytes(mutant), ref, slot)
         return bytes(mutant)
 
     def test_mutant_24_wiring_missing_red(self):

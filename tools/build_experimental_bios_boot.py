@@ -1211,6 +1211,8 @@ def build_experimental_bios_boot(original_path: Path, output: Path, mode="debug"
     # Unified wiring: ALL THREE callees are linked into the experimental BOOT region,
     # so the pre-patch bank must still match the normal DEV ROM across the whole
     # API table/override area. Only this experimental image diverges.
+    # With #1217 merged, OVERRIDES_HI starts at the same fixed $FF7A in both
+    # builds, so the slot-$33 table entry is identical too.
     if bank_bytes[:0x1000] != original[:0x1000]:
         raise ValueError("experimental pre-patch bank changed the API table/override area")
     patch_addrs = parse_needed_labels(labels, _PROTO_PATCH_LABELS)
