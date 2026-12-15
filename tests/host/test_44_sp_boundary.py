@@ -36,6 +36,25 @@ no-wrap floor. The NMI handler's own stack use is UNSETTLED. NMI absence
 across the call is a minimal DEV-only proposal awaiting Owner approval
 (docs/78-ma-sqrt-reference-prep.md section 8.3), NOT an approved contract;
 the pinned core has no NMI path and real-hardware NMI is UNKNOWN.
+
+Guarantee limits of this host model (what it proves and what it does NOT):
+
+- Proved: the linked dispatcher prologue is executed instruction by
+  instruction (guard branches included) over a byte-accurate stack memory
+  that is NOT erased by pops (a real 6502 pop only increments S and reads),
+  with the caller's live stack pre-filled by a sentinel and checked strictly
+  (a missing sentinel byte is a failure, never silently OK). The reject RTS
+  reconstructs the caller return address and the model asserts it.
+- NOT proved here: the accept-path return PC and the MPR6 restore. After the
+  body JSR the dispatcher tail rewinds the stack (TSX/INX/TXS) and reloads
+  the saved MPR6 with `lda $2100,x; tam6`; this model walks the tail as a
+  linear push/pop depth only, it does not execute its data flow. MPR6 is
+  therefore asserted to be the BODY BANK at the body entry, and its restore
+  is only checked structurally (a TAM6 exists after the JSR, MPR7 is never
+  touched) plus by the real-core reject/normal run
+  (tests/integration/geargrafx_dev_sqrt.py), whose guest proves the return
+  address by reaching its halt loop and observes MPR6 after the call.
+- The body itself is a linear push/pop walk, not an instruction-level proof.
 """
 import os
 import sys
@@ -81,7 +100,11 @@ PUSHES = {"php", "pha", "phx", "phy"}
 POPS = {"plp", "pla", "plx", "ply"}
 SLOT = 0x44
 LIVE_SENTINEL = 0xA5
-MPR6_INIT = 0x05
+# Caller MPR6 is deliberately NOT the destination bank: otherwise a "restored"
+# assertion would also pass when MPR6 was never switched or never restored.
+MPR6_INIT = 0x03
+FAR_BANK = 0x05
+CALLER_RETURN = 0x1234
 MPR6, MPR7 = "#$40", "#$80"
 
 
@@ -136,17 +159,22 @@ def _run_prologue(caller_sp, dispatcher, caller_p=0x20):
         min_s = min(min_s, s)
 
     def pop():
+        # Real HuC6280/6502: increment S and READ; the byte is not erased.
+        # Keeping it makes the live-stack sentinel check meaningful (a byte
+        # overwritten and later popped still shows the overwrite).
         nonlocal s
         s = (s + 1) & 0xFF
-        return mem.pop(s, None)
+        return mem.get(s)
 
-    # Caller JSR to the dispatcher entry (2 return bytes).
-    push(0x12)
-    push(0x34)
+    # Caller JSR to the dispatcher entry: the CPU stacks the address of the
+    # JSR's last byte (return address - 1); RTS pops low then high and adds 1.
+    push((CALLER_RETURN - 1) >> 8)
+    push((CALLER_RETURN - 1) & 0xFF)
 
     index_of = {row[0]: i for i, row in enumerate(dispatcher)}
     i = 0
     result = None
+    return_pc = None
     while i < len(dispatcher):
         address, _length, raw, mnemonic, operand = dispatcher[i]
         if mnemonic == "php":
@@ -209,7 +237,9 @@ def _run_prologue(caller_sp, dispatcher, caller_p=0x20):
             i += 1
             break
         elif mnemonic == "rts":
-            s = (s + 2) & 0xFF
+            low = pop()
+            high = pop()
+            return_pc = (((high or 0) << 8) | (low or 0)) + 1
             result = "reject"
             i += 1
             break
@@ -230,6 +260,7 @@ def _run_prologue(caller_sp, dispatcher, caller_p=0x20):
         "p": p,
         "mem": mem,
         "protected": protected,
+        "return_pc": return_pc,
         "jsr_index": i - 1 if result == "accept" else None,
     }
 
@@ -316,8 +347,12 @@ class TestSqrt44CallerSpBoundary(unittest.TestCase):
         self.assertTrue(all(address <= 0x09 for address in r["writes"]))
         # Body inputs A/X survive the guard's probe.
         self.assertEqual((r["a"], r["x"]), (0x5A, 0x5A))
-        # MPR6 is saved and restored; MPR7 is never touched.
-        self.assertEqual(r["mpr6"], MPR6_INIT)
+        # MPR6 is SWITCHED to the body bank before the body JSR (initial value
+        # deliberately differs from the destination bank). Its restore happens
+        # in the tail, which this model does not execute; see the module
+        # docstring and test_mpr6_restore_is_tail_structural_only.
+        self.assertEqual(r["mpr6"], FAR_BANK)
+        self.assertEqual(r["mpr_writes"], [("mpr6", FAR_BANK)])
         self.assertEqual(r["plp_reads"], [0x09 - 2])
 
     def test_guard_rejects_08_and_below(self):
@@ -331,9 +366,15 @@ class TestSqrt44CallerSpBoundary(unittest.TestCase):
                 self.assertEqual(r["result"], "reject")
                 self.assertFalse(r["wrapped"])
                 self.assertEqual(r["final_s"], caller_sp)
+                self.assertEqual(r["return_pc"], CALLER_RETURN)
                 self.assertEqual(r["mpr_writes"], [])
+                self.assertEqual(r["mpr6"], MPR6_INIT)
                 for address, value in r["protected"].items():
-                    self.assertEqual(r["mem"].get(address, value), value,
+                    # Strict: a popped byte is not erased, and a missing byte
+                    # is a failure (never defaulted to the sentinel as OK).
+                    self.assertIn(address, r["mem"],
+                                  f"live stack ${address:02X} was erased")
+                    self.assertEqual(r["mem"][address], value,
                                      f"live stack ${address:02X} changed")
                 # Defined reject signal: C=1, everything else from caller P.
                 self.assertEqual(r["p"], 0x21)
@@ -348,6 +389,7 @@ class TestSqrt44CallerSpBoundary(unittest.TestCase):
                 r = _simulate(caller_sp, self.dispatcher, self.body)
                 self.assertEqual(r["result"], "reject")
                 self.assertEqual(r["final_s"], caller_sp)
+                self.assertEqual(r["return_pc"], CALLER_RETURN)
                 self.assertEqual(r["mpr_writes"], [])
 
     def test_guard_wrapped_caller_sp_still_returns(self):
@@ -360,6 +402,7 @@ class TestSqrt44CallerSpBoundary(unittest.TestCase):
                 r = _simulate(caller_sp, self.dispatcher, self.body)
                 self.assertEqual(r["result"], "reject")
                 self.assertEqual(r["final_s"], caller_sp)
+                self.assertEqual(r["return_pc"], CALLER_RETURN)
                 self.assertEqual(r["mpr_writes"], [])
 
     def test_representative_larger_caller_sp(self):
@@ -369,7 +412,7 @@ class TestSqrt44CallerSpBoundary(unittest.TestCase):
         self.assertEqual(r["min_s"], 0xF6)
         self.assertEqual(r["final_s"], 0xFF)
         self.assertTrue(all(address <= 0xFF for address in r["writes"]))
-        self.assertEqual(r["mpr6"], MPR6_INIT)
+        self.assertEqual(r["mpr6"], FAR_BANK)
 
     def test_guard_shape_is_before_mpr_switch(self):
         # Static ordering: both guard branches and the guard's TSX precede the
@@ -484,6 +527,17 @@ class TestSqrt44CallerSpBoundary(unittest.TestCase):
         self.assertLess(last_tam, normal_rts - 1)
         guard_branches = [i for i, m in enumerate(mnemonics) if m in ("bcc", "bcs")]
         self.assertTrue(all(i > 1 for i in guard_branches))
+    def test_mpr6_restore_is_tail_structural_only(self):
+        # The host prologue model stops at the body JSR, so MPR6 restore is
+        # NOT proven by execution here. It is asserted structurally: exactly
+        # one TAM6 after the JSR, and MPR7 never accessed anywhere. The
+        # observable restore is proven by the real-core integration run.
+        jsr = next(i for i, row in enumerate(self.dispatcher) if row[3] == "jsr")
+        after = [(row[3], row[4]) for row in self.dispatcher[jsr + 1:]]
+        self.assertEqual([entry for entry in after if entry[0] == "tam"],
+                         [("tam", MPR6)])
+        self.assertFalse(any(m in ("tma", "tam") and o == MPR7
+                             for m, o in after))
 
     def test_pinned_row_is_entry_bound(self):
         # The $44 row stays $07 (caller $09): the guard enforces the existing
