@@ -78,6 +78,12 @@ to normal DEV, and nothing here claims ABI VERIFIED (stays UNVERIFIED, 0/81).
   figures above are the `$3F` dispatcher's; per-slot dispatchers differ
   (for example `$34` is `$0A` dispatcher / `$04` body, `$45` is `$08`
   dispatcher / `$02` body, and `$42` is `$0D` dispatcher / `$07` body).
+- `$42` caller-SP floor (Owner-approved DEV bound): Owner ruling
+  2026-12-15 (PR #1254) approves `$11` as the development-stage caller-SP
+  floor for `$42`; caller SP `$0B..$10` is out of contract with no
+  backward compatibility. This is a development-stage bound, **not
+  genuine-ABI verification**: `$42` ABI stays UNVERIFIED and the ruling
+  changes no code behavior or verification state.
   See `src/trampoline/multibank_dispatcher_*.s`.
 - Stack-page operand bound (#1173): the dispatcher's indexed stack
   reads are all `$21xx,X` in the `$2100-$21FF` page, which lives in

@@ -129,6 +129,19 @@ ordinary cases and `$11` for the boundary. `src/math/ma_div16s.s` is the
 direct routine, not the `$42` public entry, and the API table's `JMP` is the
 only `src/` reference to `api_slot_42`.
 
+### Owner approval: caller-SP floor `$11`
+
+**Owner ruling (2026-12-15, PR #1254): `$11` is the approved
+development-stage caller-SP floor for `$42`.** This approves the floor the
+dispatcher migration already produced. Caller SP `$0B..$10` is **out of
+contract, with no backward compatibility**: the pre-migration `$0B` floor is
+not preserved. The ruling approves a development-stage bound only, and is
+**NOT genuine-ABI verification** -- `$42` ABI stays `UNVERIFIED`,
+`DEV_CALLABLE` stays 0 and `release_eligible` stays false. The bounds behind
+the floor are `STACK_BOUNDS[$42]` (`dispatcher_entry_min 0x0D`,
+`body_entry_min 0x07`), exercised by `TestLaneBCallerSpContract` in
+`tests/host/test_wave4_laneB_dispatcher.py`.
+
 ## Contract notes
 
 - Arithmetic, result registers, and flags are the existing verified
