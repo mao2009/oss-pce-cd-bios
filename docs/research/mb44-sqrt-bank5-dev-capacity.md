@@ -42,8 +42,8 @@ Historical numbers above are kept unchanged. Re-measured on
 
 | | bank0 used | headroom to `$E800` | `OVERRIDES` extent | `$44` dispatcher |
 |---|---|---|---|---|
-| before the guard (this head) | 2092 B | 61 B | `$E20B-$E7C3`, 1465 B | 62 B |
-| with the #1233 guard | 2107 B | 46 B | `$E20B-$E7D2`, 1480 B | 77 B |
+| before the guard (this head) | 2092 B | 61 B | `$E20B-$E7C3` (end-exclusive), 1464 B | 62 B |
+| with the #1233 guard | 2107 B | 46 B | `$E20B-$E7D2` (end-exclusive), 1479 B | 77 B |
 
 - Guard cost: **15 B** (`$44` dispatcher 62 -> 77; bank0 +15).
 - `$44` body in bank5: unchanged **105 B**; bank5 `$C000-$DFFF` used 105,

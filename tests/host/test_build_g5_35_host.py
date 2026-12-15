@@ -70,39 +70,44 @@ PAIR1_STUB35_VECTOR = (0x4C, 0xD7, 0xE1)  # R62 #1146 sync: $2F EX_BGOFF DEV ove
 # later stubs/overrides shift -5/-3; OVERRIDES end $E7FE, $E800 floor intact.
 # 16 fresh SHAs below (same matrix, pinned cc65 71746c8, debug); cross-checked
 # vs test-reported actuals; stub-$35 == all-stub-baseline invariant unchanged.
+# R66 #1233 re-pin: the $44 bank5 dispatcher gained a 15 B runtime caller-SP
+# guard (caller SP < $09 now rejected), so bank0 OVERRIDES shifts +15 B in
+# every G5 stub-default image. Base 671c8a90 (parent 31e27a6a, origin/main
+# 9d485815); pinned cc65 71746c8; cross-checked vs test-reported actuals.
+# Pre-guard values started at af103c4b...
 PINNED_OVERLAPPING_16_STUB = {
     "stub-stub-stub-stub":
-        "af103c4b1916c66cdbf3ed190150f740b3107926522050b7729521bf449bfbf0",
+        "d16fbcf373caaa6d608d6a6c75cfa3d7c087f10dc2f0e7893adcaa664fd251b4",
     "stub-stub-stub-experimental":
-        "0af70a8fa7d157e2c96c15e1df6d06095a2f303bd7fc2d8c09ab30123fc73467",
+        "7ecc4f0451cd430f3219b0b401700db6b480fed5e08e5f4c5d00b2fa06b913c0",
     "stub-stub-experimental-stub":
-        "60846f65ee10eeadfcbe0c30d7eaba065da799be6935ceffdc13b2bcc401e61d",
+        "f30a83376e81a1889d50b6483874ac996d1a324e81bef33b176e444921a4ea7f",
     "stub-stub-experimental-experimental":
-        "38e9bd431e7f0d52497c06c14926a085e80e3b1154fed7dd3e471c2e382eaee2",
+        "861c9e3e428a2dd72fe9324cf153856e24c39dcb9c3835685303162368166de2",
     "stub-experimental-stub-stub":
-        "c01b1e6f14ccd6fca8aab1c8a7dc57c81f2d81f01d9b61bd6c30fc8187defc3f",
+        "716f493c41630ffe3b6c15fcb404bf2f6486a1e229427428a21f551bc5227177",
     "stub-experimental-stub-experimental":
-        "533bbc8268923351bd9890447ef5a6051f6dd6c4221a916938f83d9595aba6af",
+        "91427d1655bdf03249aa2d753d8336759b93ee88114af551ac2a1406fe609cdf",
     "stub-experimental-experimental-stub":
-        "d0996f8482d9968c41575b6b1012da74949d2b67ba79350f39981cefe9292c8e",
+        "66ee6138ee3517939e2e296a4d2e755e9398b9aa5718f2bd5a4319093030059c",
     "stub-experimental-experimental-experimental":
-        "0520e6d671229b199f907c751d165f6847e6e701a30870e4a0220e28fb2b8cdc",
+        "d215897df68933a1bf577cb65b5a443ce7ba490089d09431ec8205e4d16bf212",
     "experimental-stub-stub-stub":
-        "0f34fea5fc21f84561068d0dc5711fa16e1bf40d6803b8f809410efb23a4307c",
+        "b2a38dd30005e8621cd9cc20d1aa239196e90186cef5bd784b102b26dae006e2",
     "experimental-stub-stub-experimental":
-        "fb5baa361efecb6c12d598d4c132dfaf27f87cd87b9e61c778bc9e8bf704ed56",
+        "f326859d806ff730821e98245b88b5cf02d8ff5cf16600a193bdc3faba057b13",
     "experimental-stub-experimental-stub":
-        "b96f44c9d1b54c99fc66a0ddee2d39abf418b8e1cd7fcfe7f40937d1774c8b50",
+        "3738e26b57fcfe3667f7c3dc144e54540aeab675f97d7d09f63240dead9e9c68",
     "experimental-stub-experimental-experimental":
-        "41b51f830c903493e824af0c7a9cd1817e5506f543a96df2dd508fd8425dcdbd",
+        "ed4e305aaa14b4dfddc608c6194779c20503eb460a190b210e69feb91d9a4103",
     "experimental-experimental-stub-stub":
-        "c47bec5d447992e5eb996c27ea562ed3589323bc09116e02e73c70696230075f",
+        "8d5897961b5f99242d7e588bedca0a76295a50721285fe15c74893202709ed03",
     "experimental-experimental-stub-experimental":
-        "1755bcb40a9cdd60f742c1d781f836664da77d9805deb7450fa9266dc63d2f69",
+        "314d52ecf724d5bf996dd2895fdfa12021b1c3cf0bd89759b4edbf434c1d6067",
     "experimental-experimental-experimental-stub":
-        "6aa36376d4819fdac098a1c0625f9ceead2631a5da69a1da9c1ff9e9774dc990",
+        "75dd00ff1ee374482e526e59facdafc540219099a0cadf1d67c051b6ced43e88",
     "experimental-experimental-experimental-experimental":
-        "06010dae8e26f25ce214db7d04ba14661618b6942ec1009e8bbde851f067c206",
+        "613cfcd741cd34e4ff7ffa5be8af2347b53f1ec8311a3a74d402cd571e239a36",
 }
 
 
@@ -215,7 +220,7 @@ class BuildSprdma35HostTests(unittest.TestCase):
             data = rom.read_bytes()
             self.assertEqual(len(data), 262144)
             self.assertNotIn("ex_sprdma_entry", syms)
-            pinned = "af103c4b1916c66cdbf3ed190150f740b3107926522050b7729521bf449bfbf0"  # $2D re-pin (Issue #55); see PINNED_OVERLAPPING_16_STUB note
+            pinned = "d16fbcf373caaa6d608d6a6c75cfa3d7c087f10dc2f0e7893adcaa664fd251b4"  # $2D re-pin (Issue #55); see PINNED_OVERLAPPING_16_STUB note
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline")
 
@@ -593,7 +598,7 @@ class BuildSprdma35HostTests(unittest.TestCase):
                          # PINNED_OVERLAPPING_16_STUB note).
                          # $2D re-pin (Issue #55): same 4b19e48a image.
                          # $3B re-pin (Issue #69, merged): same 7f8487c9 image.
-                         "af103c4b1916c66cdbf3ed190150f740b3107926522050b7729521bf449bfbf0",
+                         "d16fbcf373caaa6d608d6a6c75cfa3d7c087f10dc2f0e7893adcaa664fd251b4",
                          "all-stub default differs from pinned baseline")
 
 

@@ -208,7 +208,12 @@ class BuildIrqon2cHostTests(unittest.TestCase):
 # (slot_44.o 0x80->0x7D, OVERRIDES 0x5C2->0x5BF end $E7E7, headroom 0x18 below $E800);
 # all seven stub-default builders still converge to the same image; cross-checked
 # vs test-reported actuals.
-            pinned = "af103c4b1916c66cdbf3ed190150f740b3107926522050b7729521bf449bfbf0"
+            # R66 #1233 re-pin: the $44 bank5 dispatcher gained a 15 B runtime
+            # caller-SP guard (caller SP < $09 now rejected), so bank0 OVERRIDES
+            # shifts +15 B in every G5 stub-default image. Base 671c8a90 (parent
+            # 31e27a6a, origin/main 9d485815); pinned cc65 71746c8; cross-checked
+            # vs test-reported actuals. Pre-guard pin was af103c4b...
+            pinned = "d16fbcf373caaa6d608d6a6c75cfa3d7c087f10dc2f0e7893adcaa664fd251b4"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from pinned baseline")
 
