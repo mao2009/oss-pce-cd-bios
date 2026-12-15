@@ -1,9 +1,11 @@
 # Geargrafx standard validation environment
 
 Official project: [drhelius/Geargrafx](https://github.com/drhelius/Geargrafx).
-Tested pin: `b49ae82a012eade566d72e9d61c9d95a5caa4da3` (2026-10-08,
-upstream describes itself as 1.8.2 plus subsequent commits). We reviewed its
-README, MCP documentation, Linux/libretro Makefiles and loader/debug source.
+Tested pin: `0a74ecf7398a798f8b426818518ef0147fc6eced` (upstream `1.8.10-31-g0a74ecf`; re-pinned from
+`b49ae82a012eade566d72e9d61c9d95a5caa4da3` in Issue #1237). The README, MCP
+documentation, Linux/libretro Makefiles and loader/debug source were reviewed at
+`b49ae82a012eade566d72e9d61c9d95a5caa4da3`; the #1237 candidate review re-read the MCP
+surface and the build at the current pin (`docs/research/1237-*.md`).
 The archive checksum and GPL-3.0 license are recorded in
 [`tools/dependencies.json`](../tools/dependencies.json). Bundled libraries retain
 their individual licenses. No emulator source is copied into this repository or
@@ -93,11 +95,11 @@ It fails nonzero when SDL3 is absent and never installs packages using sudo.
 | Logs / traces | MCP `set_trace_log` / `get_trace_log` expose memory/disk traces with CPU, IRQ, system.mpr, CD control, SCSI and ADPCM filters and sequence pagination. The libretro build disables the disassembler and exposes no public PC/trace tools. |
 | CLI automation | Standalone documents `--headless --mcp-stdio`, or local HTTP MCP, plus `--portable`, `--version`, game path. Bounded MCP lifecycle/checkpoints remain #103. Current automation uses bounded libretro worker subprocesses, unload/deinit and no GUI. |
 
-Sources: [README / build and CLI](https://github.com/drhelius/Geargrafx/blob/b49ae82a012eade566d72e9d61c9d95a5caa4da3/README.md),
-[MCP catalog](https://github.com/drhelius/Geargrafx/blob/b49ae82a012eade566d72e9d61c9d95a5caa4da3/MCP_README.md),
-[BIOS loader](https://github.com/drhelius/Geargrafx/blob/b49ae82a012eade566d72e9d61c9d95a5caa4da3/src/media.cpp),
-[libretro frontend](https://github.com/drhelius/Geargrafx/blob/b49ae82a012eade566d72e9d61c9d95a5caa4da3/platforms/libretro/libretro.cpp),
-[MCP schemas](https://github.com/drhelius/Geargrafx/blob/b49ae82a012eade566d72e9d61c9d95a5caa4da3/platforms/shared/desktop/mcp/mcp_server.cpp).
+Sources: [README / build and CLI](https://github.com/drhelius/Geargrafx/blob/0a74ecf7398a798f8b426818518ef0147fc6eced/README.md),
+[MCP catalog](https://github.com/drhelius/Geargrafx/blob/0a74ecf7398a798f8b426818518ef0147fc6eced/MCP_README.md),
+[BIOS loader](https://github.com/drhelius/Geargrafx/blob/0a74ecf7398a798f8b426818518ef0147fc6eced/src/media.cpp),
+[libretro frontend](https://github.com/drhelius/Geargrafx/blob/0a74ecf7398a798f8b426818518ef0147fc6eced/platforms/libretro/libretro.cpp),
+[MCP schemas](https://github.com/drhelius/Geargrafx/blob/0a74ecf7398a798f8b426818518ef0147fc6eced/platforms/shared/desktop/mcp/mcp_server.cpp).
 
 ## Manual debug procedure (not executed locally)
 

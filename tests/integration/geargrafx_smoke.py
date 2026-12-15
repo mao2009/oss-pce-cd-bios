@@ -17,6 +17,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 from build import verify_fixture  # noqa: E402
 from environment import DEPENDENCIES, core_path  # noqa: E402
+from core_provenance import PIN_MODE, require_reported_revision  # noqa: E402
 
 EXPECTED = b"PCE!\xf8\x5a"
 
@@ -163,8 +164,8 @@ def main():
         if result.returncode:
             raise ValueError(f"Geargrafx execution failed ({result.returncode}): {result.stderr[-3000:]}")
         observations.append(json.loads(result.stdout))
-    if any(item["core_version"] != DEPENDENCIES["geargrafx"]["revision"] for item in observations):
-        raise ValueError("Geargrafx core does not report the pinned revision; rebuild with make setup")
+    selections = [require_reported_revision(item["core_version"]) for item in observations]
+    selection = selections[0]
     if observations[0] != observations[1]:
         raise ValueError("normalized cold/warm observations are not repeatable")
     # The real-core assertion must reject a ROM that never writes PCE!.
@@ -177,7 +178,9 @@ def main():
     evidence = {"schema_version": 1, "status": "PASS", "scope": "hucard-smoke-only",
                 "rom_sha256": digest, "geargrafx_revision": DEPENDENCIES["geargrafx"]["revision"],
                 "core_sha256": hashlib.sha256(core.read_bytes()).hexdigest(),
-                "core_revision_source": "pinned setup; override core must be independently reviewed",
+                "core_revision_source": ("pinned setup" if selection.mode == PIN_MODE else
+                                         "explicit candidate selection; not a pinned core"),
+                "core_revision_identity": selection.evidence_fields(),
                 "observations": observations, "missing_marker_negative": "PASS (expected failure)",
                 "system_card_boot": "NOT_TESTED", "cd_read": "NOT_TESTED",
                 "bios_api": "NOT_IMPLEMENTED", "cpu_pc_trace": "NOT_CAPTURED (libretro interface)"}

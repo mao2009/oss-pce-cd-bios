@@ -25,7 +25,7 @@ REAL = {'gear:src/cdrom.cpp': 'EMULATOR_SOURCE'}
 CALLER = {'huc:include/hucc/pcengine.inc': 'CALLER_SOURCE'}
 EVIDENCE_ENTRY = {
     'execution_conditions': 'REAL-CORE cd-read probe run on the pinned Geargrafx core',
-    'core_revision': 'b49ae82a012eade566d72e9d61c9d95a5caa4da3',
+    'core_revision': '0a74ecf7398a798f8b426818518ef0147fc6eced',
     'input_type': 'cd-read probe sector',
     'verification_result': 'probe observation matches the stored artifact',
     'evidence_hash': hashlib.sha256(b'real-core cd-read probe artifact (correspondence fixture)\n').hexdigest(),

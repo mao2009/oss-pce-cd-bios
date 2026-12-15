@@ -59,7 +59,7 @@ class ProposalScopeTests(unittest.TestCase):
         """Proposal doc exists and records pin, BLOCKED, and no-live-evidence."""
         self.assertTrue(PROPOSAL_DOC.is_file(), f"missing {PROPOSAL_DOC}")
         text = PROPOSAL_DOC.read_text(encoding="utf-8")
-        for marker in ("b49ae82a012eade566d72e9d61c9d95a5caa4da3",
+        for marker in ("0a74ecf7398a798f8b426818518ef0147fc6eced",
                        "BLOCKED_ENV",
                        "PROPOSAL ONLY",
                        "schema_mismatch",

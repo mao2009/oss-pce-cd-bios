@@ -2,7 +2,9 @@
 
 ## 目的と状態
 
-slot `$1E`（EX_GETVER 仮説）の参照JSR実行で、pinned Geargrafx（`b49ae82a012eade566d72e9d61c9d95a5caa4da3`）上の
+slot `$1E`（EX_GETVER 仮説）の参照JSR実行で、pinned Geargrafx（各行の導出時点は `b49ae82a012eade566d72e9d61c9d95a5caa4da3`。Issue #1237 で pin は
+`0a74ecf7398a798f8b426818518ef0147fc6eced` に更新され、インベントリは `row_evidence_revision` に導出時の版を保持したまま
+`NOT_REDERIVED_AFTER_REPIN` を記録している）上の
 CPU/デバイス書込み経路のうち、**監視されていないもの・副作用の後にしか検出されないもの**を機械可読な表にまとめた。
 この文書はゲートを開けない。`slot $01` と全スロットは引き続き **BLOCKED / release_eligible=false**。
 

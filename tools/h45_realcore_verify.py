@@ -28,7 +28,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PINNED = "b49ae82a012eade566d72e9d61c9d95a5caa4da3"
+PINNED = "0a74ecf7398a798f8b426818518ef0147fc6eced"
 
 PROBES = {
     "st": "tests/integration/geargrafx_st_boundary.py",

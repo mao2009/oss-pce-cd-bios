@@ -76,7 +76,7 @@ class VariantSpecTests(unittest.TestCase):
             self.assertEqual(M.return_kind_for_variant("D", man), "REAL_SERVICE")
 
     def test_pins(self):
-        self.assertTrue(M.PINNED_GEARGRAFX.startswith("b49ae82a"))
+        self.assertTrue(M.PINNED_GEARGRAFX.startswith("0a74ecf7"))
         self.assertTrue(M.PINNED_CC65.startswith("71746c8"))
 
 
@@ -109,6 +109,12 @@ class ManifestTests(unittest.TestCase):
     def test_valid_manifest(self):
         out = M.validate_experimental_manifest(self.good())
         self.assertEqual(out["slots"], (0x02,))
+
+    def test_pin_matches_canonical_dependency_pin(self):
+        # One source of truth: the harness pin is the repository dependency pin,
+        # never a separately edited constant (the #1237 immutable-harness drift).
+        import core_provenance
+        self.assertEqual(M.PINNED_GEARGRAFX, core_provenance.required_revision())
 
     def test_fake_wiring_refused(self):
         m = self.good()
@@ -640,7 +646,7 @@ class SafetyTests(unittest.TestCase):
 
     def test_skeleton_pins(self):
         e = M.evidence_skeleton(head="b" * 40, mode="debug")
-        self.assertEqual(e["pinned_geargrafx_short"], "b49ae82a")
+        self.assertEqual(e["pinned_geargrafx_short"], "0a74ecf7")
         self.assertEqual(e["pinned_cc65_short"], "71746c8")
         self.assertEqual(e["schema"], M.SCHEMA)
 

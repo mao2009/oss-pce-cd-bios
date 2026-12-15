@@ -1,6 +1,6 @@
 // Stack access pre-guard probe (Issue #499, method C of #473; parents #459 / #367 / #173).
-// Local-only: links the GPL-3.0 pinned Geargrafx core (b49ae82a012eade566d72e9d61c9d95a5caa4da3)
-// rebuilt with the VERIFICATION-ONLY patch tests/integration/patches/geargrafx-b49ae82-stack-access-guard.patch.
+// Local-only: links the GPL-3.0 pinned Geargrafx core (0a74ecf7398a798f8b426818518ef0147fc6eced)
+// rebuilt with the VERIFICATION-ONLY patch tests/integration/patches/geargrafx-0a74ecf-stack-access-guard.patch.
 // Never distribute this executable or the linked core. Synthetic BIOS/CD only; no reference BIOS is read.
 //
 // The patch makes StackPush8/16 and StackPop8/16 ask gg_verify_stack_guard BEFORE any stack memory access

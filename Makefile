@@ -149,13 +149,13 @@ stack-access-guard:
 block-write-guard:
 	$(PYTHON) tests/integration/geargrafx_block_write_guard.py
 
-# Issue #367: pinned multi-byte block transfer preflight matrix on Geargrafx b49ae82. Runs in `integration`.
+# Issue #367: pinned multi-byte block transfer preflight matrix on Geargrafx 0a74ecf. Runs in `integration`.
 .PHONY: block-transfer-matrix
 block-transfer-matrix:
 	$(PYTHON) tests/integration/geargrafx_block_transfer_matrix.py
 
 # Issue #367: per-byte mid-transfer refusal (method B) and transfer-source read side effects on Geargrafx
-# b49ae82, reusing the block-write-guard verification-only patch. Runs in `integration`.
+# 0a74ecf, reusing the block-write-guard verification-only patch. Runs in `integration`.
 .PHONY: block-mid-refusal
 block-mid-refusal:
 	$(PYTHON) tests/integration/geargrafx_block_midrefusal.py

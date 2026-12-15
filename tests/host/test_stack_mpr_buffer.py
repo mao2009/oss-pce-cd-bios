@@ -79,7 +79,7 @@ class WiringTests(unittest.TestCase):
         self.assertIn("$(MAKE) stack-mpr-buffer", recipe)
 
     def test_patch_accessor_is_read_only(self):
-        patch = (ROOT / "tests/integration/patches/geargrafx-b49ae82-stack-access-guard.patch").read_text(encoding="utf-8")
+        patch = (ROOT / "tests/integration/patches/geargrafx-0a74ecf-stack-access-guard.patch").read_text(encoding="utf-8")
         self.assertIn("+    u8 GG_VerifyMprBuffer() const { return m_mpr_buffer; }", patch)
 
 
