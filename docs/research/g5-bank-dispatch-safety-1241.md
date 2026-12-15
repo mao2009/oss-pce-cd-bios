@@ -148,34 +148,38 @@ one for another.
 
 ### 4.1 Caller-SP guard (normal DEV only)
 
-- `$41` floor `$0C`, `$4F` floor `$10` (provisional Owner decision), common
+- `$41` floor `$0C`, `$4F` contract floor `$10` (provisional Owner decision
+  3.A; the linked measured no-wrap floor `$0E` is tracked separately), common
   ceiling `$FB`.
-- Status: implemented in the bank6 bodies; host-verified by the guard judge
-  and covered at both ends by the real-core boundary suite.
+- Status: implemented in the bank0 dispatchers; host-verified by the guard
+  judge and covered at both ends by the real-core boundary suite. The reject
+  path restores caller SP/PC and A/X/Y, leaves MPR6 unchanged, and consumes no
+  caller operand.
 - In G5 the guard is never reached: the entries reject in bank0 before any
   bank6 body is entered.
 
-## 5. ROM pin candidates (NONE APPROVED)
+## 5. ROM pins (Owner-approved re-pin)
 
-`python3 tools/rom_pins.py check --diff` at this SHA reports **0/18 pins
-match**; every row is `NEEDS_APPROVAL`. `spec/rom_pins.json` is not rewritten.
-The G5 pin family is built by `tools/rom_pins.py` through
-`build_ipl_loader_g5_2base` (2-base), so its SHAs must be attributed to that
-builder, not to the single-base loader:
+`python3 tools/rom_pins.py check --rebuilds 2` at the post-sync HEAD reports
+**18/18 pins match** (none CHANGED, FLAKY, MISSING, or ERROR). The 18 entries in
+`spec/rom_pins.json` were updated from the candidates in PR #1241 comment
+7740991950 only after every regenerated ROM ID and full 64-hex SHA256 matched
+that posted list; each entry records the approval reference. The Owner
+approval covers the pin updates only, not merging. The G5 pin family is built
+by `tools/rom_pins.py` through `build_ipl_loader_g5_2base` (2-base), so its
+SHAs are attributed to that builder, not to the single-base loader:
 
-| ROM ID / builder | Approved SHA256 | Candidate SHA256 | State |
-|---|---|---|---|
-| g5-stub-default/stub-stub-stub-stub (2-base) | `f1df284400b3cab577089f4e3aa4ed32fd9e3b37c80b04596d22dabeb529fbee` | `7f07fb5150ab349e8d5d7c3a2515a2484502287d15148826204ce8465cb7bc94` | UNAPPROVED |
-| g5-expg-full (2-base) | `e8ddf83ed0fe1c3e9ddf3fe9a98e501e82f1800efbe32cdd011b4ec959087877` | `3fefd921f3efa0ea56e0ec3360f6910b9e71a95618c64fb2e6743beb65de7c91` | UNAPPROVED |
-| default-ipl-loader | `f75e53567328fac8657d3f17e0888a0c501c5d1afb1264390cf59511c285bd43` | `8576cd09c42df9425366d4d6d403c36105eb0ee73e4a65ccef0855f885628405` | UNAPPROVED (pre-existing drift, not a G5 artifact) |
+| ROM ID / builder | Approved SHA256 | State |
+|---|---|---|
+| g5-stub-default/stub-stub-stub-stub (2-base) | `7f07fb5150ab349e8d5d7c3a2515a2484502287d15148826204ce8465cb7bc94` | APPROVED |
+| g5-expg-full (2-base) | `3fefd921f3efa0ea56e0ec3360f6910b9e71a95618c64fb2e6743beb65de7c91` | APPROVED |
+| default-ipl-loader | `8576cd09c42df9425366d4d6d403c36105eb0ee73e4a65ccef0855f885628405` | APPROVED (not a G5 artifact) |
 
-Additional measured images at this SHA (none approved, not pin rows):
-single-base IPL-loader G5 `7bd96066d4f10befad84ae077c096e1b5558b6e099246d4e84b3376a3b30b9f3`;
-G5 DEV profile `fdd6fc36378ef4bcb0df95c8e4344098a2343fb38c1e1a57877a78195b3cbe41`.
-The single-base figure was previously mislabelled "historical" in this
-document; it is the current single-base image and must not be used as the
-2-base pin (or vice versa). Reproducibility of the G5 DEV profile figure is a
-single measurement at this SHA; a rebuild comparison is unmeasured.
+Additional measured images at `53e50e11` (no manifest pin row): single-base
+IPL-loader G5 `7bd96066d4f10befad84ae077c096e1b5558b6e099246d4e84b3376a3b30b9f3`;
+G5 DEV profile `fdd6fc36378ef4bcb0df95c8e4344098a2343fb38c1e1a57877a78195b3cbe41`
+(rebuilt 2/2). The single-base figure is the current single-base image and
+must not be used as the 2-base pin (or vice versa). Neither figure is approved.
 
 ## 6. Historical record (superseded - do not treat as current)
 
@@ -194,19 +198,19 @@ The following was true before the Owner decision and is kept only as history:
 - `$46` reject slot number: `X=$45` (current wrapper contract) or `X=$46`
   (own stub) remains an Owner decision; no new ruling was invented here.
 - `$4F` caller-SP floor `$10` is provisional; the measured entry is `$0E`.
-- Pin approval for all candidates in section 5 (Owner); 0/18 currently match.
+- ROM pins: resolved by the Owner-approved re-pin (18/18 match; section 5).
 - Real-hardware NMI and `$FF` behavior remain unverified; pinned-core
   observations are not hardware proof.
-- Pre-existing RED pin suites stay RED until an Owner-approved re-pin.
+- The pin suites are green after the re-pin; they are DEV pin identities,
+  not a compatibility claim.
 - Dynamic rejects for `$3F`/`$41`/`$44`/`$45`/`$46` in G5 images are not-run;
   only `$4F` and `$04` have dynamic G5 reject evidence.
 
 ## 8. Evidence attribution
 
-- Target implementation SHA: `53e50e11` (this branch before the docs/test sync
-  commit). Every executed result above was run at that SHA.
-- The docs/test sync commit changes no ROM-producing source or tool, so it
-  does not change the measured images; its SHA is reported with the task
-  result and is not used to relabel the evidence.
+- Target implementation SHA: `53e50e11` for the executed results above.
+  Later commits `28b3f3c5` (tests), `02b5de15` (docs), the `origin/main` sync,
+  and the ROM-pin manifest update change no ROM-producing source or tool; the
+  18 pins regenerated at the post-sync HEAD still match the posted candidates.
 - Evidence from other HEADs (for example the `09bc6376` throwaway-worktree
-  measurement) is historical and is never attributed to this SHA.
+  measurement) is historical and is never attributed to that SHA.

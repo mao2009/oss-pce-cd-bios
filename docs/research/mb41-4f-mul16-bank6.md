@@ -189,13 +189,20 @@ caller's; no MPR write and no caller operand is consumed.
 
 | | bank0 used | headroom to `$E800` | bank6 used |
 |---|---|---|---|
-| before | 2107 B | 46 B | 0 B |
-| after the body migration | 2016 B | 137 B | 217 B |
-| after the runtime guard | 2046 B | 107 B | 217 B |
+| before this migration (after the earlier `$44` guard) | 2107 B | 46 B | 0 B |
+| after the `$41`/`$4F` body migration (gross) | 2016 B | 137 B | 217 B |
+| after the `$41`/`$4F` runtime guard | 2046 B | 107 B | 217 B |
+| current HEAD (after later branch changes) | 2082 B | 71 B | 217 B |
 
-Net bank0 release **91 B** (`2107 - 2016`) for the body migration, matching
-the inventory's `215 - 124` estimate for the `$41`+`$4F` pair; the guard gives
-30 B back (`2046 - 2016`), leaving **61 B** net. Counts stay 28/81.
+The `$41`/`$4F` body migration released **91 B gross** (`2107 - 2016`),
+matching the inventory's `215 - 124` estimate for that pair. The caller-SP
+guard then consumes **30 B = 15 B x 2** (one 15-byte guard per dispatcher;
+`2016 -> 2046`), so the **net** release at that measurement is **61 B**
+(`2107 - 2046 = 91 - 30`). At the current HEAD bank0 uses 2082 B and has
+**71 B free** to `$E800`: later branch changes consumed a further 36 B after
+the guard measurement (`2046 -> 2082`). Keep the three figures distinct:
+**91 B gross, 61 B net, 71 B current free** - they are not interchangeable.
+Counts stay 28/81.
 
 ## Remaining work
 
@@ -209,12 +216,10 @@ the inventory's `215 - 124` estimate for the `$41`+`$4F` pair; the guard gives
   suite now covers both ends: `$41` `$0B`/`$0C`/`$FA`/`$FB`/`$FC`, `$4F`
   `$0E`/`$0F`/`$10`/`$FA`/`$FB`/`$FC`, the explicit `$FC-$FF` and wrapped
   `$00-$03` rejects, and the `$44` normal/reject regression (MA_SQRT).
-- The G5 stub-default SHA pins and the default-image SHA pin
-  (`tests/host/test_696_default_image_hash.py`) encode pre-#1241 layouts; at
-  HEAD `tools/rom_pins.py check` reports 0/18 pins matching (all NEEDS_APPROVAL,
-  no pin rewritten). This is a pin-expectation RED, not an algorithm
-  regression; candidates are presented in
-  `docs/research/g5-bank-dispatch-safety-1241.md` and must not be treated as
-  approved.
+- The 18 ROM pins (G5 stub-default family, `g5-expg-full`, and
+  `default-ipl-loader`) were re-pinned to the Owner-approved candidates in
+  PR #1241 comment 7740991950; `tools/rom_pins.py check --rebuilds 2` now
+  reports 18/18 match. The default-image SHA pin
+  (`tests/host/test_696_default_image_hash.py`) passes at the same HEAD.
 - ABI stays UNVERIFIED; the bank6 path has synthetic pinned-core coverage only
   (no hardware run).
