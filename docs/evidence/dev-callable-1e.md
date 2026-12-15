@@ -48,7 +48,7 @@ api_slot_1E:
 | E13 | CI | `CI`（verify, guard-verify）と `BIOS DEV diagnostics`（bios-dev, guard-bios-dev）、`core-harness`、`bcdbin-core` と各 guard が success。CDREAD attestation 系は本 PR の差分に触れないため SKIPPED | 4.1 節の run 番号参照 | PASS |
 | E14 | DEV ROM 画像のハッシュ | `make dev-rom`（本 PR のブランチ、Linux、pinned cc65）で生成 | 値と大きさは記録しない（DEV ROM 画像の生成物。公開管理出力には載せない） | PASS |
 | E15 | マニフェストのハッシュ | 同上のビルドで生成 | 値は記録しない（DEV ビルドの生成物。コミットに依存して変わるため、この文書では扱わない） | PASS |
-| E16 | Geargrafx 固定 SHA | `tools/dependencies.json`: revision `b49ae82a012eade566d72e9d61c9d95a5caa4da3`、archive sha256 `a80a3eae26a8efcd994350e84bbe73c975e406ced41f8f2404c88b00d4217f68` | 記録のみ | INFO |
+| E16 | Geargrafx 固定 SHA | `tools/dependencies.json`（当時）: revision `b49ae82a012eade566d72e9d61c9d95a5caa4da3`、archive sha256 `a80a3eae26a8efcd994350e84bbe73c975e406ced41f8f2404c88b00d4217f68` | 記録のみ。当時の値であり、以降 Issue #1237 で pin は更新されている | INFO |
 | E17 | 承認フィールド不変 | `spec/dev_implementations.json` slot 30 の `approval` は null のまま | 本 PR は当該ファイルを変更しない | PASS |
 | E18 | 多入力の実コア確認（独立レビュー指摘 3 への対応） | `tests/integration/dev_getver_multi_input.py`（`make dev-integration` から実行、CI でも再現）。DEV ROM エントリ `$E05A`（slot $1E のテーブル JMP 先は `$E2A0`）を、A 入力 8 値（`$00` `$01` `$11` `$42` `$7F` `$80` `$AA` `$FF`）× 呼出時 C 2 値 × 呼出時 (X,Y) 2 組 × 呼出時 SP 3 値 の 96 条件で呼び、cold と warm の両方で A 保持・X=3・Y=0・P（C/Z/I/D/N）・SP 均衡・MPR1/MPR7 を検査 | `PASS real Geargrafx DEV ROM: EX_GETVER slot $1E entry $E05A 96 cases (8 A values x 2 carry x 2 X/Y x 3 SP; cold and warm); A preserved, X=3, Y=0, P (C/Z/I/D/N), SP, MPR1/MPR7 checked` | PASS |
 

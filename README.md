@@ -20,7 +20,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-365b94.svg)](LICENSE)
 
 ![Experimental](https://img.shields.io/badge/status-EXPERIMENTAL-805ad5.svg)
-![DEV services](https://img.shields.io/badge/DEV%20routines-26%2F81-17a2b8.svg)
+![DEV services](https://img.shields.io/badge/DEV%20routines-29%2F81-17a2b8.svg)
 ![Reference ABI](https://img.shields.io/badge/verified%20ABI-0%2F81-e55364.svg)
 ![Release](https://img.shields.io/badge/release-BLOCKED-c0392b.svg)
 ![G5](https://img.shields.io/badge/G5__OBSERVED-false-6b7280.svg)
@@ -40,13 +40,13 @@
 | What works today | What is not established |
 | :-- | :-- |
 | Reproducible DEV ROM and pinned Geargrafx diagnostics | A distributable, compatible System Card BIOS |
-| **26 of 81** project-defined DEV routines; **55** nonreturning stubs | Reference-BIOS ABI verification: **0 of 81** |
+| **29 of 81** project-defined DEV routines; **52** nonreturning stubs | Reference-BIOS ABI verification: **0 of 81** |
 | PUBLIC IPL and experimental CD-service integration on synthetic media | Retail title-screen success (**G5_OBSERVED=false**) |
 | Read-only commercial-CD tracing to the first blocking API | Approval of experimental routines as genuine BIOS services |
 
-<sub>Historical main `233bd189` (2026-12-01) snapshot: 22/81 DEV, 59 stubs. Snapshot: main `d00af136` (2026-12-10). This revision implements EX_SPRON ($30, Issue #58) and EX_SPROFF ($31, Issue #59). EX_BGOFF ($2F) and EX_DSPON ($32) were previously merged: 26/81 DEV, 55 stubs. The commercial observation diagrams retain the dated **2026-11-18** evidence tied to experimental commit `fa694281`; these are not live compatibility statistics. CI workflow badges reflect current GitHub Actions status. Historical reference: `f90c16b` (2026-10-22).</sub>
+<sub>Historical main `233bd189` (2026-12-01) snapshot: 22/81 DEV, 59 stubs. Snapshot: main `d00af136` (2026-12-10). This revision implements EX_SPRON ($30, Issue #58) and EX_SPROFF ($31, Issue #59). EX_BGOFF ($2F) and EX_DSPON ($32) were previously merged: 29/81 DEV, 52 stubs. The commercial observation diagrams retain the dated **2026-11-18** evidence tied to experimental commit `fa694281`; these are not live compatibility statistics. CI workflow badges reflect current GitHub Actions status. Historical reference: `f90c16b` (2026-10-22).</sub>
 
-Current revision DEV implementation count: **26/81**; current stubs: **55/81**; owner-approved **DEV_CALLABLE: 0**; reference **ABI VERIFIED: 0/81**; reference **JSR permitted: 0/81**. (Historical main `233bd189`: 22/81 DEV, 59 stubs; main `d00af136`.) These are distinct metrics; see [implementation status](docs/status.md).
+Current revision DEV implementation count: **29/81**; current stubs: **52/81**; owner-approved **DEV_CALLABLE: 0**; reference **ABI VERIFIED: 0/81**; reference **JSR permitted: 0/81**. (Historical main `233bd189`: 22/81 DEV, 59 stubs; main `d00af136`.) These are distinct metrics; see [implementation status](docs/status.md).
 
 ## Commercial CD observations
 
@@ -101,6 +101,15 @@ See [Building](docs/building.md), [Testing](docs/testing.md), and [Geargrafx](do
 | **Commercial CD / G5 evidence** | [2026-11-18 observations](docs/g5-commercial-reobservation-2026-11-18.md) · [Evidence history](docs/g5-evidence-2026-11-18.md) |
 | **Compatibility and provenance** | [Compatibility](docs/compatibility.md) · [Provenance](docs/provenance.md) |
 | **All technical documents** | **[Documentation index](docs/README.md)** |
+
+## Support the project
+
+If you find this research useful:
+
+- **[Sponsor the project on GitHub Sponsors](https://github.com/sponsors/mao2009)** — sponsorship helps cover AI usage costs, the development environment, compatibility research, and verification costs.
+- **Star the repository** — stars help other PC Engine CD researchers and developers discover the project.
+
+Sponsorship does not guarantee the implementation of any specific feature or a completion date. Development status and compatibility remain as described above.
 
 ---
 

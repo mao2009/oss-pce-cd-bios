@@ -27,6 +27,19 @@ class BuildMemopen4AHostTests(unittest.TestCase):
         cls.orig = out / "dev-only-not-compatible-syscard3.pce"
         assert cls.orig.is_file()
         cls.normal = cls.orig.read_bytes()
+        # The G5 build excludes the DEV-only OVERRIDES_HI bodies ($33 EX_DSPOFF,
+        # $47 MA_ATNI), which restore their fallback stubs and shift the later
+        # API area. This baseline links the normal DEV ROM without them, i.e.
+        # the exact excluded layout (byte-identical to the builder's API-only
+        # reference).
+        import shutil
+        root = Path(cls._tmp.name) / "root-excluded"
+        shutil.copytree(ROOT / "src", root / "src")
+        shutil.copytree(ROOT / "spec", root / "spec")
+        for _slot in ("slot_33.s", "slot_47.s"):
+            (root / "src" / "overrides" / _slot).unlink()
+        cls.normal_excluded = build_rom.build(
+            Path(cls._tmp.name) / "excluded", root=root).read_bytes()
 
     @classmethod
     def tearDownClass(cls):
@@ -53,7 +66,7 @@ class BuildMemopen4AHostTests(unittest.TestCase):
             fb = syms["api_slot_4A"]
             self.assertEqual(tuple(tab), (0x4C, fb & 0xFF, (fb >> 8) & 0xFF))
             self.assertEqual(data[3 * 0x4A:3 * 0x4A + 3],
-                             self.normal[3 * 0x4A:3 * 0x4A + 3])
+                             self.normal_excluded[3 * 0x4A:3 * 0x4A + 3])
             # MAJOR-1: stub default must not link the experimental body.
             # Table identity alone is insufficient; check the whole ROM.
             self.assertNotIn("ex_memopen_entry", syms)
@@ -152,7 +165,15 @@ class BuildMemopen4AHostTests(unittest.TestCase):
 # (slot_44.o 0x80->0x7D, OVERRIDES 0x5C2->0x5BF end $E7E7, headroom 0x18 below $E800);
 # all seven stub-default builders still converge to the same image; cross-checked
 # vs test-reported actuals.
-            pinned = "4dd2cefbd2a98c86e7516fa24fc20c0f77c47e7b28cb8df7d767c13ab39397a9"
+            # R66 #1233 re-pin: the $44 bank5 dispatcher gained a 15 B runtime
+            # caller-SP guard (caller SP < $09 now rejected), so bank0 OVERRIDES
+            # shifts +15 B in every G5 stub-default image. Base 671c8a90 (parent
+            # 31e27a6a, origin/main 9d485815); pinned cc65 71746c8; cross-checked
+            # vs test-reported actuals. Pre-guard pin was af103c4b...
+            # #1236 R1 re-pin: the $34 EX_DMAMOD direct body grew 40 -> 41 B
+            # (+1 B) in lower OVERRIDES; all seven stub-default builders still
+            # converge; cross-checked vs test-reported actuals.
+            pinned = "f1df284400b3cab577089f4e3aa4ed32fd9e3b37c80b04596d22dabeb529fbee"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline fa694281")
 

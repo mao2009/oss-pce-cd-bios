@@ -88,7 +88,7 @@ class ApiBuildTests(unittest.TestCase):
         Z=1/N=0/I=1 with carry preserved) is verified on the real Geargrafx core in
         tests/integration/geargrafx_contracts.py; the absolute P byte is not fixed.
         """
-        self.assertEqual(set(overrides()), {0x1E, 0x21, 0x22, 0x23, 0x2D, 0x2E, 0x2F, 0x30, 0x31, 0x32, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x4F})  # 1E measured; 21/22/23/2D/2E/32/38/39/3A/3B/3C/3D/3E/3F/40/41/42/43/44/45/46/4F project-own DEV routines
+        self.assertEqual(set(overrides()), {0x1E, 0x21, 0x22, 0x23, 0x2D, 0x2E, 0x2F, 0x30, 0x31, 0x32, 0x33, 0x34, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x4F})  # 1E measured; 21/22/23/2D/2E/32/38/39/3A/3B/3C/3D/3E/3F/40/41/42/43/44/45/46/4F project-own DEV routines
         at = 0x1E * 3
         entry = int.from_bytes(self.rom[at+1:at+3], 'little')
         self.assertEqual(self.rom[entry-0xe000:entry-0xe000+5], bytes.fromhex('a2 03 a0 00 60'))
@@ -157,8 +157,8 @@ class ApiBuildTests(unittest.TestCase):
     def test_manifest_never_claims_release(self):
         manifest = json.loads((self.folder/'debug/manifest.json').read_text())
         self.assertFalse(manifest['release_eligible'])
-        self.assertEqual(manifest["overridden_slots"], [0x1E, 0x21, 0x22, 0x23, 0x2D, 0x2E, 0x2F, 0x30, 0x31, 0x32, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x4F])
-        self.assertEqual(len(manifest["unimplemented_slots"]), 55)
+        self.assertEqual(manifest["overridden_slots"], [0x1E, 0x21, 0x22, 0x23, 0x2D, 0x2E, 0x2F, 0x30, 0x31, 0x32, 0x33, 0x34, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x4F])
+        self.assertEqual(len(manifest["unimplemented_slots"]), 52)
         self.assertEqual(manifest['abi'], 'UNVERIFIED')
 
     def make_root(self, name, **slots):
@@ -167,7 +167,7 @@ class ApiBuildTests(unittest.TestCase):
         (root / 'src/overrides').mkdir(parents=True)
         (root / 'src/trampoline').mkdir(parents=True)
         (root / 'spec').mkdir(parents=True)
-        for item in ('boot.s', 'bank0.cfg', 'bank1.cfg', 'bank3.cfg'):
+        for item in ('boot.s', 'bank0.cfg', 'bank1.cfg', 'bank3.cfg', 'bank5.cfg'):
             src = ROOT / 'src' / item
             if src.exists():
                 shutil.copy(src, root / 'src' / item)
@@ -176,7 +176,7 @@ class ApiBuildTests(unittest.TestCase):
             if tf.is_file():
                 shutil.copy(tf, root / 'src' / 'trampoline' / tf.name)
         # Copy bank body sources referenced by maps/build inputs.
-        for bank_dir in ('bank1', 'bank3'):
+        for bank_dir in ('bank1', 'bank3', 'bank5'):
             bdir = ROOT / 'src' / bank_dir
             if bdir.is_dir():
                 shutil.copytree(bdir, root / 'src' / bank_dir)
@@ -304,7 +304,11 @@ class ApiBuildTests(unittest.TestCase):
 
     def test_tampered_branch_displacement_is_rejected(self):
         body = ' ldx #$03\n bra done\n nop\ndone: rts\n'
-        data, dbg, extra, ov = self.tampered('tamper-rel', 3, 0x7F, body)  # BRA +127 -> beyond the override, into padding
+        # BRA -3 from the operand lands on api_slot_03+1, the LDX operand byte:
+        # a mid-instruction target the verifier must refuse. (A forward +127
+        # used to land in padding, but the mapped-slot dispatchers now follow
+        # the override, so the layout-independent backward case is used.)
+        data, dbg, extra, ov = self.tampered('tamper-rel', 3, 0xFD, body)
         with self.assertRaisesRegex(ValueError, 'jumps to'):
             verify_image(data, ov, dbg, extra_bank_dbgs=extra)
         data, dbg, extra, ov = self.tampered('tamper-rel2', 3, 0xFF, body)  # BRA -1 -> into its own operand byte

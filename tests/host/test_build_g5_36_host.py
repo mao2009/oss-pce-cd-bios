@@ -40,6 +40,19 @@ class BuildSatclr36HostTests(unittest.TestCase):
         cls.orig = out / "dev-only-not-compatible-syscard3.pce"
         assert cls.orig.is_file()
         cls.normal = cls.orig.read_bytes()
+        # The G5 build excludes the DEV-only OVERRIDES_HI bodies ($33 EX_DSPOFF,
+        # $47 MA_ATNI), which restore their fallback stubs and shift the later
+        # API area. This baseline links the normal DEV ROM without them, i.e.
+        # the exact excluded layout (byte-identical to the builder's API-only
+        # reference).
+        import shutil
+        root = Path(cls._tmp.name) / "root-excluded"
+        shutil.copytree(ROOT / "src", root / "src")
+        shutil.copytree(ROOT / "spec", root / "spec")
+        for _slot in ("slot_33.s", "slot_47.s"):
+            (root / "src" / "overrides" / _slot).unlink()
+        cls.normal_excluded = build_rom.build(
+            Path(cls._tmp.name) / "excluded", root=root).read_bytes()
 
     @classmethod
     def tearDownClass(cls):
@@ -67,7 +80,7 @@ class BuildSatclr36HostTests(unittest.TestCase):
             fb = syms["api_slot_36"]
             self.assertEqual(tuple(tab), (0x4C, fb & 0xFF, (fb >> 8) & 0xFF))
             self.assertEqual(data[3 * 0x36:3 * 0x36 + 3],
-                             self.normal[3 * 0x36:3 * 0x36 + 3])
+                             self.normal_excluded[3 * 0x36:3 * 0x36 + 3])
             # Stub default must not link the experimental body.
             self.assertNotIn("ex_satclr_entry", syms)
             self.assertNotIn(B1_BODY, data,
@@ -132,7 +145,15 @@ class BuildSatclr36HostTests(unittest.TestCase):
 # slot_44 trial_hi ROL diet re-pin (agent/mb-diet-B-20261202, Issues #926/#1020): -3B
 # (slot_44.o 0x80->0x7D, OVERRIDES 0x5C2->0x5BF end $E7E7, headroom 0x18 below $E800);
 # same stub image as the other builders; cross-checked vs test-reported actuals.
-            pinned = "4dd2cefbd2a98c86e7516fa24fc20c0f77c47e7b28cb8df7d767c13ab39397a9"
+            # R66 #1233 re-pin: the $44 bank5 dispatcher gained a 15 B runtime
+            # caller-SP guard (caller SP < $09 now rejected), so bank0 OVERRIDES
+            # shifts +15 B in every G5 stub-default image. Base 671c8a90 (parent
+            # 31e27a6a, origin/main 9d485815); pinned cc65 71746c8; cross-checked
+            # vs test-reported actuals. Pre-guard pin was af103c4b...
+            # #1236 R1 re-pin: the $34 EX_DMAMOD direct body grew 40 -> 41 B
+            # (+1 B) in lower OVERRIDES; all seven stub-default builders still
+            # converge; cross-checked vs test-reported actuals.
+            pinned = "f1df284400b3cab577089f4e3aa4ed32fd9e3b37c80b04596d22dabeb529fbee"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline")
 
@@ -177,7 +198,7 @@ class BuildSatclr36HostTests(unittest.TestCase):
             data = rom.read_bytes()
             self.assertNotIn("ex_satclr_entry", syms)
             at_36 = 3 * 0x36
-            self.assertEqual(data[at_36:at_36 + 3], self.normal[at_36:at_36 + 3])
+            self.assertEqual(data[at_36:at_36 + 3], self.normal_excluded[at_36:at_36 + 3])
             import json
             man = json.loads((Path(td) / "manifest-host-others-g5.json").read_text())
             self.assertIn("$4A", man["experimental_slots"])
@@ -311,6 +332,7 @@ class BuildSatclr36HostTests(unittest.TestCase):
         sys.path[:0] = [str(ROOT / "tools")]
         import build_ipl_loader_g5_2base as b2
         normal = bytes(self.normal)
+        normal_excluded = bytes(self.normal_excluded)
         slots = ((0x4A, "cd_4a", "$4A", "ex_memopen_entry", "src/ex_memopen.s", None),
                  (0x25, "cd_25", "$25", "ex_scrmod_entry", "src/ex_scrmod.s", B1_BODY),
                  (0x24, "cd_24", "$24", "ex_dotmod_entry", "src/ex_dotmod.s", B1_BODY),
@@ -352,7 +374,7 @@ class BuildSatclr36HostTests(unittest.TestCase):
                                 self.assertEqual(data[body - 0xE000:body - 0xE000 + 9], pin)
                         else:
                             self.assertNotIn(entry, syms)
-                            self.assertEqual(data[at:at + 3], normal[at:at + 3])
+                            self.assertEqual(data[at:at + 3], normal_excluded[at:at + 3])
                             self.assertNotIn(src, man["experimental_sources"])
                     # API-area discipline: the $02 fallback sequence becomes
                     # JMP proto+NOPs; $33/$03 tables become JMP to the linked
@@ -378,7 +400,7 @@ class BuildSatclr36HostTests(unittest.TestCase):
                         if val == "experimental":
                             windows |= set(range(3 * slot, 3 * slot + 3))
                     self.assertEqual(len(windows), 11 + 3 * sum(v == "experimental" for v in combo))
-                    diff = {i for i in range(0x1000) if data[i] != normal[i]}
+                    diff = {i for i in range(0x1000) if data[i] != normal_excluded[i]}
                     self.assertLessEqual(diff, windows)
                     # $02 fallback sequence: all 5 bytes must change (kept).
                     must_change = [slot02 - 0xE000 + i for i in range(5)]
@@ -419,7 +441,9 @@ class BuildSatclr36HostTests(unittest.TestCase):
                          # $E7EA (FALLBACK 60->59, +24B slot_38 body, net +19B);
                          # stub image as the other builders; cross-checked
                          # vs test-reported actuals.
-                         "4dd2cefbd2a98c86e7516fa24fc20c0f77c47e7b28cb8df7d767c13ab39397a9",
+                         # #1236 R1: $34 body 40 -> 41 B (same regenerated
+                         # all-stub baseline as the pin above).
+                         "f1df284400b3cab577089f4e3aa4ed32fd9e3b37c80b04596d22dabeb529fbee",
                          "all-stub default differs from pinned baseline")
 
     def test_redirect_operand_change_one_byte_match(self):

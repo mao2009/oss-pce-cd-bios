@@ -64,45 +64,53 @@ B1_BODY = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28, 0x60))
 # OVERRIDES/FALLBACK layout; $35 FALLBACK stub moved $E1E6->$E1EB (+5). The 16
 # overlapping SHAs below were refreshed in 2293d0ec; this vector is refreshed to
 # the actual deterministic all-stub multibank-dev value.
-PAIR1_STUB35_VECTOR = (0x4C, 0xD7, 0xE1)  # R62 #1146 sync: $2F EX_BGOFF DEV override removes one 5-byte stub, so the linked $35 FALLBACK stub moved $E1E6 -> $E1E1 (after #1160 diet + #1146); within-tree stub-$35 == baseline invariant unchanged
+PAIR1_STUB35_VECTOR = (0x4C, 0xD2, 0xE1)  # $34 EX_DMAMOD link removes one 5-byte FALLBACK stub: $35 stub $E1D7 -> $E1D2
 # $32 EX_DSPON re-pin (Issue #60): +35B slot_32 body (shared publish tail with
 # slot_2E); FALLBACK 59->58 stubs so api_unimplemented $E229->$E226 and all
 # later stubs/overrides shift -5/-3; OVERRIDES end $E7FE, $E800 floor intact.
 # 16 fresh SHAs below (same matrix, pinned cc65 71746c8, debug); cross-checked
 # vs test-reported actuals; stub-$35 == all-stub-baseline invariant unchanged.
+# R66 #1233 re-pin: the $44 bank5 dispatcher gained a 15 B runtime caller-SP
+# guard (caller SP < $09 now rejected), so bank0 OVERRIDES shifts +15 B in
+# every G5 stub-default image. Base 671c8a90 (parent 31e27a6a, origin/main
+# 9d485815); pinned cc65 71746c8; cross-checked vs test-reported actuals.
+# Pre-guard values started at af103c4b...
+# #1236 R1 re-pin: the $34 EX_DMAMOD direct body grew 40 -> 41 B (+1 B) in
+# lower OVERRIDES, shifting later bank0 bodies; same 32-build matrix and
+# pinned cc65 71746c8; regenerated from the builder, not hand-derived.
 PINNED_OVERLAPPING_16_STUB = {
     "stub-stub-stub-stub":
-        "4dd2cefbd2a98c86e7516fa24fc20c0f77c47e7b28cb8df7d767c13ab39397a9",
+        "f1df284400b3cab577089f4e3aa4ed32fd9e3b37c80b04596d22dabeb529fbee",
     "stub-stub-stub-experimental":
-        "f766047cb46aa20c81f77e97aefc7f41b2c80c29200b75617b02fd1ad78fbfca",
+        "fab1f37f1cf0481a6368088f42113ea0fe0fadc3fcfbf66bfc66ebcd2af9ba89",
     "stub-stub-experimental-stub":
-        "105c12efb0489b3b0fabfecdfee22719bbc46745d8ce38629d86b12f2f5d9a14",
+        "73172ac57cbdd221513d33361e8f287ee6bbe20afcfa7a0c203ec2956829eefc",
     "stub-stub-experimental-experimental":
-        "085e06909fc98f6d19a8afb7586cc8893aeb9ba02a569d49321a5e85e3de6384",
+        "b5d6d0e383bea1e7be242409334c663e502e0fdb611b8fd7efefa0d003db4004",
     "stub-experimental-stub-stub":
-        "28c99f8a50aa6b7c0d7c6b57963eef6781218c1223abd8b26358437fc7676846",
+        "18521495aab356354590b0b1b646cebb50333465b14a4c54242c8edbad7c50df",
     "stub-experimental-stub-experimental":
-        "e5de1ee8e6124268804e5407f1a8bacb91060bb6bb0ff3204f746a7a96aaec19",
+        "12cb6c7e3d0d29a420f0efff43bfba5012784fdb2d292f48ef191149c361a362",
     "stub-experimental-experimental-stub":
-        "4018cc8b938d704e0cc9c98b95daed5a3afe4de73633f5d5827ea157072ea941",
+        "567e4a652535756cceba76b91ebfcce46fc794f8169a491427a3c2774a65b80c",
     "stub-experimental-experimental-experimental":
-        "9daed500beb21b4788953dcee2946fcdfcde8e4ec1158cab00879280af0a5f24",
+        "9eae3387bfd63c4af1381694d1373b7b0ff6361ed39a7a17a008e2fdb42c6bca",
     "experimental-stub-stub-stub":
-        "e882b37e0285003b61bcef5b3bd349d013c57c44dda3f1636874dcab7d5432b1",
+        "f04617378f175eedac53df1486a16359298c5e79779ca3521eca9294ba75ce8e",
     "experimental-stub-stub-experimental":
-        "20e6bc4545a1a0afe8a5936699df45d1d1fc5c788c77199c938238639d2a0f56",
+        "9f4a012bd33718a614cfe28170f752163ad8349970adf5cb21f3df8c99f8b694",
     "experimental-stub-experimental-stub":
-        "679fb783fca65b2b74aae0aa3b7b09e0134516b7a924ef2f011ecf0bf4b74530",
+        "9a74aabc3d4fd021423f20d76a685bc2359d902252da932e8332f1ad7f62e592",
     "experimental-stub-experimental-experimental":
-        "5f400c95aad1ee40d96d1601b465e925c2981ea2dcc913bb95430341d4ba23e9",
+        "3333cf72d33cdff735aa1ebdb004041bf3b213b6f474f1451630108bfc5fa23e",
     "experimental-experimental-stub-stub":
-        "3986263d7d4ac5016643d5254f554fc9ef26ec3ecf3c386b7a40c5eb44af89b9",
+        "ba8f533993a8ecededd100d0ffb3211f660f2f95dd27d20067601d3b2923db77",
     "experimental-experimental-stub-experimental":
-        "c9f56a1e54456882454d00c8587fe6492e1ef812212baec7fa7c70137d5184e1",
+        "8458fcab4a45eaa2b44a2153238942cf06f82eaa43b57dfc59d92f003981ca4b",
     "experimental-experimental-experimental-stub":
-        "df93e9445c8debde56806caf83207dc4a20db90670ec9b47ec60ff63dbfba34c",
+        "e79bc6a3075afd3023fb0d0739d71cd19acb0535aea9f8a354f371490a07033f",
     "experimental-experimental-experimental-experimental":
-        "27d0b4933e8ef57c3cc7f959a86cdc8330dffff16da658cf917087baa7762128",
+        "b5c98a1fc335fb8190f199a575ba913e6d5369681aa470c839f4732febae2161",
 }
 
 
@@ -146,6 +154,19 @@ class BuildSprdma35HostTests(unittest.TestCase):
         cls.orig = out / "dev-only-not-compatible-syscard3.pce"
         assert cls.orig.is_file()
         cls.normal = cls.orig.read_bytes()
+        # The G5 build excludes the DEV-only OVERRIDES_HI bodies ($33 EX_DSPOFF,
+        # $47 MA_ATNI), which restore their fallback stubs and shift the later
+        # API area. This baseline links the normal DEV ROM without them, i.e.
+        # the exact excluded layout (byte-identical to the builder's API-only
+        # reference).
+        import shutil
+        root = Path(cls._tmp.name) / "root-excluded"
+        shutil.copytree(ROOT / "src", root / "src")
+        shutil.copytree(ROOT / "spec", root / "spec")
+        for _slot in ("slot_33.s", "slot_47.s"):
+            (root / "src" / "overrides" / _slot).unlink()
+        cls.normal_excluded = build_rom.build(
+            Path(cls._tmp.name) / "excluded", root=root).read_bytes()
 
     @classmethod
     def tearDownClass(cls):
@@ -173,7 +194,7 @@ class BuildSprdma35HostTests(unittest.TestCase):
             fb = syms["api_slot_35"]
             self.assertEqual(tuple(tab), (0x4C, fb & 0xFF, (fb >> 8) & 0xFF))
             self.assertEqual(data[3 * 0x35:3 * 0x35 + 3],
-                             self.normal[3 * 0x35:3 * 0x35 + 3])
+                             self.normal_excluded[3 * 0x35:3 * 0x35 + 3])
             # Stub default must not link the experimental body.
             self.assertNotIn("ex_sprdma_entry", syms)
             self.assertNotIn(B1_BODY, data,
@@ -202,7 +223,9 @@ class BuildSprdma35HostTests(unittest.TestCase):
             data = rom.read_bytes()
             self.assertEqual(len(data), 262144)
             self.assertNotIn("ex_sprdma_entry", syms)
-            pinned = "4dd2cefbd2a98c86e7516fa24fc20c0f77c47e7b28cb8df7d767c13ab39397a9"  # $2D re-pin (Issue #55); see PINNED_OVERLAPPING_16_STUB note
+            # #1236 R1: $34 body 40 -> 41 B; same matrix value as the
+            # all-stub baseline above (cross-checked vs test-reported actual).
+            pinned = "f1df284400b3cab577089f4e3aa4ed32fd9e3b37c80b04596d22dabeb529fbee"  # $2D re-pin (Issue #55); see PINNED_OVERLAPPING_16_STUB note
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline")
 
@@ -247,7 +270,7 @@ class BuildSprdma35HostTests(unittest.TestCase):
             data = rom.read_bytes()
             self.assertNotIn("ex_sprdma_entry", syms)
             at_35 = 3 * 0x35
-            self.assertEqual(data[at_35:at_35 + 3], self.normal[at_35:at_35 + 3])
+            self.assertEqual(data[at_35:at_35 + 3], self.normal_excluded[at_35:at_35 + 3])
             import json
             man = json.loads((Path(td) / "manifest-host-others-g5.json").read_text())
             self.assertIn("$4A", man["experimental_slots"])
@@ -459,6 +482,7 @@ class BuildSprdma35HostTests(unittest.TestCase):
         sys.path[:0] = [str(ROOT / "tools")]
         import build_ipl_loader_g5_2base as b2
         normal = bytes(self.normal)
+        normal_excluded = bytes(self.normal_excluded)
         slots = ((0x4A, "cd_4a", "$4A", "ex_memopen_entry", "src/ex_memopen.s", None),
                  (0x25, "cd_25", "$25", "ex_scrmod_entry", "src/ex_scrmod.s", B1_BODY),
                  (0x24, "cd_24", "$24", "ex_dotmod_entry", "src/ex_dotmod.s", B1_BODY),
@@ -502,7 +526,7 @@ class BuildSprdma35HostTests(unittest.TestCase):
                                 self.assertEqual(data[body - 0xE000:body - 0xE000 + 9], pin)
                         else:
                             self.assertNotIn(entry, syms)
-                            self.assertEqual(data[at:at + 3], normal[at:at + 3])
+                            self.assertEqual(data[at:at + 3], normal_excluded[at:at + 3])
                             self.assertNotIn(src, man["experimental_sources"])
                     # API-area discipline: the $02 fallback sequence becomes
                     # JMP proto+NOPs; $33/$03 tables become JMP to the linked
@@ -528,7 +552,7 @@ class BuildSprdma35HostTests(unittest.TestCase):
                         if val == "experimental":
                             windows |= set(range(3 * slot, 3 * slot + 3))
                     self.assertEqual(len(windows), 11 + 3 * sum(v == "experimental" for v in combo))
-                    diff = {i for i in range(0x1000) if data[i] != normal[i]}
+                    diff = {i for i in range(0x1000) if data[i] != normal_excluded[i]}
                     self.assertLessEqual(diff, windows)
                     # Issue #835 item 4: per selected redirect window,
                     # at least one operand byte changed (a legal redirect
@@ -579,7 +603,9 @@ class BuildSprdma35HostTests(unittest.TestCase):
                          # PINNED_OVERLAPPING_16_STUB note).
                          # $2D re-pin (Issue #55): same 4b19e48a image.
                          # $3B re-pin (Issue #69, merged): same 7f8487c9 image.
-                         "4dd2cefbd2a98c86e7516fa24fc20c0f77c47e7b28cb8df7d767c13ab39397a9",
+                         # #1236 R1: $34 body 40 -> 41 B (same regenerated
+                         # all-stub baseline as PINNED_OVERLAPPING_16_STUB).
+                         "f1df284400b3cab577089f4e3aa4ed32fd9e3b37c80b04596d22dabeb529fbee",
                          "all-stub default differs from pinned baseline")
 
 

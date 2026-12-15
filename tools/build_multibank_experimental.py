@@ -1298,8 +1298,14 @@ _DISPATCHER_ALLOWED_34 = _DISPATCHER_ALLOWED | {'bcc', 'bra', 'ora', 'and', 'sta
 # branchlessly on the stack page (no control flow), so it needs the same
 # stack-page read/modify/write mnemonics but no branches.
 _DISPATCHER_ALLOWED_42 = _DISPATCHER_ALLOWED | {'eor', 'and', 'sta'}
+# $44 FAR_SP_GUARD (#1233) adds a bounded forward-only SP probe at entry:
+# CPX immediates, BCC/BCS to the local reject stub, and SEC for the C=1
+# reject signal. The stub's PLP sits after the MPR6 restore, so the existing
+# PLP-before-restore rule still holds.
+_DISPATCHER_ALLOWED_44 = _DISPATCHER_ALLOWED | {'bcc', 'bcs', 'cpx', 'sec'}
 _DISPATCHER_ALLOWED_BY_SLOT = {0x34: _DISPATCHER_ALLOWED_34,
-                               0x42: _DISPATCHER_ALLOWED_42}
+                               0x42: _DISPATCHER_ALLOWED_42,
+                               0x44: _DISPATCHER_ALLOWED_44}
 # Stack-page operands (#1081, #1173). `$2100,X` is in-page for every 8-bit X
 # ($2100 + $FF = $21FF). A nonzero base is in-page only while X has a proven
 # offset from S. After TSX, X = S; a later push/pop changes S but not X, so
@@ -1318,7 +1324,7 @@ _DISPATCHER_ALLOWED_BY_SLOT = {0x34: _DISPATCHER_ALLOWED_34,
 _DISPATCHER_LDA_STACK_RE = re.compile(r'^\$21([0-9a-f]{2}),x$')
 _DISPATCHER_PUSHES = frozenset({'php', 'pha', 'phx', 'phy'})
 _DISPATCHER_POPS = frozenset({'plp', 'pla', 'plx', 'ply'})
-_DISPATCHER_BRANCHES = frozenset({'bcc', 'bra'})
+_DISPATCHER_BRANCHES = frozenset({'bcc', 'bcs', 'bra'})
 
 # Trusted per-slot dispatcher entry SP bounds mirrored from the STACK_BOUNDS
 # contract in tests/host/test_wave4_laneB_dispatcher.py. These are the ONLY
@@ -1331,6 +1337,7 @@ _DISPATCHER_ENTRY_MIN = {
     0x3F: 0x0B,
     0x42: 0x0D,
     0x45: 0x08,
+    0x44: 0x07,
 }
 # Documented generic no-wrap premise for the shared dispatcher template
 # (docs/1020-multibank-formal.md: deepest TSX is D=6). Slots without their
@@ -1944,7 +1951,8 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
         # any branch/jump/call/return edge (other than the single allowed JSR
         # to body_start and a terminal RTS) invalidates the ordering proof.
         if mnemonic == 'rts':
-            if (address, size) != last_span:
+            guard_stub = any(t == address + size for _a, t in branch_edges)
+            if (address, size) != last_span and not (slot == 0x44 and guard_stub):
                 raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
                                  'non-terminal RTS breaks straight-line ordering proof')
             prev = (mnemonic, operand)
@@ -1974,19 +1982,33 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
                     raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
                                      f'JMP to body ${target:04X} (must be JSR)')
             elif mnemonic in REL2 or mnemonic.startswith(('bbr', 'bbs')):
-                # R3-02: only slot $34 may have forward branches, and only the exact
-                # carry-merge diamond. 3F/45 remain straight-line.
-                if slot != 0x34:
+                # R3-02: slot $34's carry-merge diamond and #1233's slot-$44
+                # entry SP guard are the only permitted forward branches.
+                # 3F/42/45 remain straight-line.
+                if slot == 0x44 and mnemonic in ('bcc', 'bcs'):
+                    if tam_mpr_addrs or jsr_body:
+                        raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                                         f'{mnemonic.upper()} after the MPR switch or '
+                                         'body call (SP guard must be at entry)')
+                    if target < address + size:
+                        raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                                         f'backward {mnemonic.upper()} breaks ordering proof')
+                    if target not in {a for a, _s in spans}:
+                        raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                                         f'{mnemonic.upper()} ${target:04X} outside dispatcher spans')
+                    branch_edges.append((address, target))
+                elif slot != 0x34:
                     raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
                                      f'{mnemonic.upper()} breaks straight-line ordering proof')
-                if target < address + size:
-                    raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
-                                     f'backward {mnemonic.upper()} breaks ordering proof')
-                disp_addrs = {a for a, _s in spans}
-                if target not in disp_addrs:
-                    raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
-                                     f'{mnemonic.upper()} ${target:04X} outside dispatcher spans')
-                branch_edges.append((address, target))
+                else:
+                    if target < address + size:
+                        raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                                         f'backward {mnemonic.upper()} breaks ordering proof')
+                    disp_addrs = {a for a, _s in spans}
+                    if target not in disp_addrs:
+                        raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
+                                         f'{mnemonic.upper()} ${target:04X} outside dispatcher spans')
+                    branch_edges.append((address, target))
             elif FIRST_ENTRY <= target < 0xFFF6:
                 if mnemonic == 'jsr':
                     raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
@@ -2003,7 +2025,7 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
         prev = (mnemonic, operand)
     # R3-02: only the exact slot-$34 carry-merge diamond is allowed.
     _verify_dispatcher_branches(slot, insns, branch_edges, tam_mpr_addrs,
-                                jsr_body_addr)
+                                jsr_body_addr, entry_min)
     # #1081/#1083: positive instruction allowlist and the exact restore
     # epilogue. Positional checks use the first/last TAM (switch/restore).
     switch_addr = min(tam_mpr_addrs) if tam_mpr_addrs else 0x10000
@@ -2034,7 +2056,8 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
 
 
 def _verify_dispatcher_branches(slot: int, insns, branch_edges,
-                                tam_mpr_addrs, jsr_body_addr) -> None:
+                                tam_mpr_addrs, jsr_body_addr,
+                                entry_min=None) -> None:
     """R3-02/#1186: only the exact slot-$34 carry-merge diamond may branch.
 
     Slot $34's FAR_RESULT_CARRY contract IS the diamond, so its absence is a
@@ -2047,9 +2070,122 @@ def _verify_dispatcher_branches(slot: int, insns, branch_edges,
             raise ValueError('slot $34 dispatcher: carry-merge diamond required '
                              '(FAR_RESULT_CARRY contract) but no branches found')
         _verify_slot34_carry_diamond(insns, branch_edges, tam_mpr_addrs, jsr_body_addr)
+    elif slot == 0x44:
+        _verify_slot44_sp_guard(insns, branch_edges, tam_mpr_addrs, jsr_body_addr,
+                                entry_min)
     elif branch_edges:
         raise ValueError(f'slot ${slot:02X} dispatcher has branches but only slot $34 '
-                         'carry-merge diamond is allowed')
+                         'carry-merge diamond and slot $44 SP guard are allowed')
+
+
+def _imm8(operand: str):
+    """Immediate byte from a decoded `#$XX` operand, else None."""
+    op = operand.strip().lower()
+    if not op.startswith('#$'):
+        return None
+    try:
+        return int(op[2:], 16)
+    except ValueError:
+        return None
+
+
+# #1233: the $44 SP guard is the first nine dispatcher instructions after
+# the entry php/sei. Pinning the whole prefix (not just the neighbourhood of
+# the first branch) makes the guard's position and its branch positions part
+# of the proof: an inserted instruction, a moved probe or a swapped
+# compare/branch cannot keep the same neighbourhood checks satisfied.
+_SLOT44_SP_GUARD_SHAPE = ('php', 'sei', 'phx', 'tsx', 'cpx',
+                          'bcc', 'cpx', 'bcs', 'plx')
+
+
+def _verify_slot44_sp_guard(insns, branch_edges, tam_mpr_addrs, jsr_body_addr,
+                            entry_min=None) -> None:
+    """#1233: exact caller-SP guard shape at the $44 dispatcher entry.
+
+    Required shape (the first nine instructions, before the MPR6 save/switch
+    and the frame pushes):
+        php
+        sei
+        phx                 ; save X across the probe
+        tsx                 ; X = S = caller_SP - 4
+        cpx #(entry_min-2)  ; caller_SP >= entry_min + 2 (the $09 floor)
+        bcc reject
+        cpx #$FC            ; $FC..$FF = a wrapped caller_SP < 4
+        bcs reject
+        plx
+        ...                 ; normal dispatcher
+        rts
+    reject:
+        plx
+        plp                 ; caller P restored (I included)
+        sec                 ; defined reject signal: C = 1
+        rts
+
+    The lower compare is CPX (the probe reads X = S), both branches are at the
+    exact pinned positions and target the SAME stub, and the stub is the final
+    four instructions after the normal RTS. The stub is after the MPR6
+    restore, so its PLP is not a mid-dispatcher PLP. Exactly two RTS exist
+    (normal, then stub) and SEC appears only in the stub, so the normal and
+    reject paths cannot be confused for one another.
+    """
+    if entry_min is None:
+        entry_min = _DISPATCHER_ENTRY_MIN.get(0x44, _DISPATCHER_ENTRY_MIN_DEFAULT)
+    rows = [(a, m, o) for a, _s, _r, m, o in insns]
+    prefix = tuple(row[1] for row in rows[:len(_SLOT44_SP_GUARD_SHAPE)])
+    if prefix != _SLOT44_SP_GUARD_SHAPE:
+        raise ValueError(
+            'slot $44 dispatcher: SP guard must be the exact entry sequence '
+            f'{" ".join(_SLOT44_SP_GUARD_SHAPE)}, got '
+            f'{" ".join(prefix) or "<empty>"}')
+    if len(branch_edges) != 2:
+        raise ValueError(f'slot $44 dispatcher: expected exactly 2 SP-guard '
+                         f'branches, got {len(branch_edges)}')
+    (bcc_addr, bcc_tgt), (bcs_addr, bcs_tgt) = branch_edges
+    if (bcc_addr, bcs_addr) != (rows[5][0], rows[7][0]):
+        raise ValueError(f'slot $44 dispatcher: SP-guard branches at '
+                         f'${bcc_addr:04X}/${bcs_addr:04X} != expected '
+                         f'${rows[5][0]:04X}/${rows[7][0]:04X} (BCC then BCS)')
+    if bcc_tgt != bcs_tgt:
+        raise ValueError(f'slot $44 dispatcher: SP-guard branches target '
+                         f'${bcc_tgt:04X} and ${bcs_tgt:04X}, must be one stub')
+    if bcc_tgt <= rows[8][0]:
+        raise ValueError(f'slot $44 dispatcher: SP-guard branch target '
+                         f'${bcc_tgt:04X} is inside the guard (<= PLX at '
+                         f'${rows[8][0]:04X}); reject stub must follow the '
+                         'normal path')
+    if tam_mpr_addrs and bcc_addr >= min(tam_mpr_addrs):
+        raise ValueError(f'slot $44 dispatcher ${bcc_addr:04X}: SP guard after '
+                         'the MPR switch')
+    if jsr_body_addr is not None and bcc_addr >= jsr_body_addr:
+        raise ValueError(f'slot $44 dispatcher ${bcc_addr:04X}: SP guard after '
+                         'the body call')
+    low = _imm8(rows[4][2])
+    if low != entry_min - 2:
+        raise ValueError(f'slot $44 dispatcher ${bcc_addr:04X}: SP-guard low '
+                         f'compare {rows[4][2]} != #${entry_min - 2:02X} '
+                         '(caller-SP floor)')
+    high = _imm8(rows[6][2])
+    if high != 0xFC:
+        raise ValueError(f'slot $44 dispatcher ${bcc_addr:04X}: SP-guard wrap '
+                         f'compare {rows[6][2]} != #$FC')
+    stub = [row for row in rows if row[0] == bcc_tgt]
+    if len(stub) != 1:
+        raise ValueError(f'slot $44 dispatcher: SP-guard stub ${bcc_tgt:04X} is '
+                         'not an instruction boundary')
+    stub_index = next(i for i, row in enumerate(rows) if row[0] == bcc_tgt)
+    if [row[1] for row in rows[stub_index:]] != ['plx', 'plp', 'sec', 'rts']:
+        raise ValueError(f'slot $44 dispatcher ${bcc_tgt:04X}: SP-guard stub must '
+                         'be exactly plx/plp/sec/rts')
+    rts_indexes = [i for i, row in enumerate(rows) if row[1] == 'rts']
+    if rts_indexes != [stub_index - 1, len(rows) - 1]:
+        raise ValueError(
+            'slot $44 dispatcher: normal and reject paths are confused: '
+            'expected the normal RTS immediately before the stub and the stub '
+            f'RTS last, got RTS at '
+            f'{[f"${rows[i][0]:04X}" for i in rts_indexes]}')
+    if any(row[1] == 'sec' for row in rows[:stub_index]):
+        raise ValueError('slot $44 dispatcher: SEC is the reject signal and '
+                         'must appear only in the reject stub')
 
 
 def _verify_slot34_carry_diamond(insns, branch_edges, tam_mpr_addrs, jsr_body_addr):
@@ -2392,9 +2528,9 @@ def _verify_slot34_mpr0_shape(insns, switch_addr, restore_addr):
     # Expected full body sequence: (mnemonic, operand_lower_or_None, kind)
     # kind: 'exact' | 'bcs_reject'
     expected = [
-        ('cmp', '#$02', 'exact'),            # 0 validate
-        ('bcs', None, 'bcs_reject'),          # 1 reject branch (only allowed branch)
-        ('php', '', 'exact'),                 # 2
+        ('php', '', 'exact'),                # 0 save caller P before the range CMP
+        ('cmp', '#$02', 'exact'),             # 1 validate
+        ('bcs', None, 'bcs_reject'),          # 2 reject branch (only allowed branch)
         ('sei', '', 'exact'),                 # 3
         ('phy', '', 'exact'),                 # 4
         ('pha', '', 'exact'),                 # 5 save A
@@ -2414,11 +2550,12 @@ def _verify_slot34_mpr0_shape(insns, switch_addr, restore_addr):
         ('tam', '#$01', 'exact'),             # 19 restore (restore_addr)
         ('pla', '', 'exact'),                 # 20 restore A
         ('ply', '', 'exact'),                 # 21
-        ('plp', '', 'exact'),                 # 22
+        ('plp', '', 'exact'),                 # 22 restore caller P (C is result)
         ('clc', '', 'exact'),                 # 23
         ('rts', '', 'exact'),                 # 24 ok return
-        ('sec', '', 'exact'),                 # 25 reject
-        ('rts', '', 'exact'),                 # 26 reject return
+        ('plp', '', 'exact'),                 # 25 reject: restore caller P
+        ('sec', '', 'exact'),                 # 26 reject
+        ('rts', '', 'exact'),                 # 27 reject return
     ]
     if len(insns) != len(expected):
         raise ValueError(f'slot $34 body: expected {len(expected)} instructions, got {len(insns)} '

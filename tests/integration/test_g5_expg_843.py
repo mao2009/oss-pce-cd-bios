@@ -134,7 +134,36 @@ CR_TAIL = bytes((
 # R65 EX_SPRON $30 / EX_SPROFF $31 re-pin (Issues #58/#59): two 41-byte bodies
 # replace two 5-byte stubs (+72 B net) in bank0. ExpG image rebuilt with pinned
 # cc65 71746c829 (debug); deterministic.
-EXPG_IMAGE_SHA256 = "2ebd8cf9dc03807b80e721e74fd90c6a0bd0346a8b5af95caa5abd414f4ec8f5"
+# R66 #1233 re-pin: the $44 bank5 dispatcher gained a 15 B runtime caller-SP
+# guard (caller SP < $09 now rejected), shifting bank0 OVERRIDES by +15 B and
+# every derived G5/ExpG image hash. Base 31e27a6a (origin/main 9d485815), #1233
+# change 671c8a90; the pre-guard ExpG image was 99bdd0da...
+# Measured (pinned cc65 71746c8, debug) with the Expg843FullChain builder call:
+#   build_ipl_loader_g5_rom(orig, out, 0x109, "debug", "expg",
+#       ["-D", "IPL_PUBLIC"], track=2, private_input=False,
+#       cd_4a="experimental", cd_25="experimental", cd_24="experimental",
+#       cd_36="experimental", cd_35="experimental", cd_2c="experimental",
+#       cd_2b="experimental")
+# This is the ExpG image identity pin, NOT the default-image pin (#696).
+# R67 $34 EX_DMAMOD re-pin (this branch, HEAD 4d10ff6b, Issue #62/#1236):
+# linking the $34 direct body replaces its 5-byte FALLBACK stub with a 40 B
+# OVERRIDES body, so every later bank0 stub/body moves -5 B and the $34 table
+# entry $E09C retargets from the stub to the body. Pre-$34 pin was
+# bdfcb7bc7ce51173ec0c518ed1bd68b57cc11c0e01b8654f12acdc63a9f32748; an
+# otherwise identical rebuild of HEAD 4d10ff6b with src/overrides/slot_34.s
+# removed reproduces that old pin exactly, so $34 is the sole cause. Measured
+# (pinned cc65 71746c8, debug, Expg843FullChain builder call above): byte-diff
+# old->new 1560 B, all in file 0x05B-0x7FE (zero at/above 0x800): the $34 table
+# entry plus the -5 link shift of later bank0 stubs/bodies. The G5 contract is
+# unchanged: the builder's pre-patch API-area identity check passed, $35 stays
+# required and still redirects to ex_sprdma_entry ($FA40), $33/$47 stay the only
+# excludable slots, manifest experimental_slots is the same 10-slot list, and
+# release_eligible/dev_callable stay false. New pin:
+# R68 #1236 R1 re-pin (this branch, HEAD 342e1e42, Issue #62): the $34 direct
+# body grew 40 -> 41 B (+1 B) to preserve caller N/Z on both exits, shifting
+# later bank0 bodies by +1. Rebuilt with the ExpG843FullChain builder call
+# above (pinned cc65 71746c8, debug, sel 0x109, track 2); deterministic.
+EXPG_IMAGE_SHA256 = "e8ddf83ed0fe1c3e9ddf3fe9a98e501e82f1800efbe32cdd011b4ec959087877"
 
 # Payload CODE ($3000): seeds the $2502/$2503 shadow, snapshots the $20F3 /
 # $20F7 mirrors pre-chain, calls the 8 ExpG slots through the real table
@@ -369,12 +398,22 @@ class Expg843FullChain(unittest.TestCase):
     def test_expg_allowlist_is_the_11_window_union(self):
         # The API-area diff of a full-ExpG image is exactly the
         # $4A/$25/$24/$36/$35/$2C/$2B table windows on top of the base
-        # three windows (same helper the host suite pins).
+        # three windows (same helper the host suite pins). The baseline is
+        # the $47-excluded API reference the G5 builder links from the same
+        # excluded object set (#1204): the normal DEV ROM carries the $47
+        # body at $FF7A, while G5 excludes $47 and keeps its fallback stub,
+        # so the whole override tail is +5 versus normal.
         import sys
         sys.path[:0] = [str(ROOT / "tools")]
         import build_experimental_bios_boot as beb
         data = self.rom.read_bytes()
-        api_diff = {i for i in range(0x1000) if data[i] != self.normal[i]}
+        # The G5 contract excludes $33 and $47, so the API area legitimately
+        # differs from the normal DEV ROM: diff against the builder's API-only
+        # reference linked from the same excluded object set.
+        reference = self.out / "api-area-expg-g5.bin"
+        self.assertTrue(reference.is_file(), f"missing {reference.name}")
+        base = reference.read_bytes()
+        api_diff = {i for i in range(0x1000) if data[i] != base[i]}
         wall = beb.unified_api_windows_4a_25_24_36_35_2c_2b(
             self.syms["api_slot_02"])
         # The diff must stay inside the allowlist (some allowed windows

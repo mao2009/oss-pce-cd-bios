@@ -15,6 +15,8 @@ the project-own slot `$34` routine. Current DEV implementation lives at
 profile via `src/trampoline/multibank_dispatcher_34.s` (map: slot $34 -> bank 2,
 MPR6, body $C000). It is **not** wired in the normal single-bank DEV ROM
 (OVERRIDES capacity). It changes no gate, grants no verification, and closes no issue by itself.
+Placement options and post-capacity verification are in
+`docs/62-ex-dmamod-placement.md`.
 
 ## 1. Purpose and scope
 
@@ -68,27 +70,35 @@ PROJECT_SPEC_ONLY. Genuine ABI stays UNVERIFIED/HYPOTHESIS.
 | 1 | Name/slot/entry | `EX_DMAMOD` / `$34` / `$E09C` candidate | same labels as slot address only | S1/S2 HYPOTHESIS. Layout fact, not ABI proof |
 | 2 | Input A | UNKNOWN | DMA-mode byte, legal `$00`/`$01` only (bit 0). Bits 7-1 reserved, must be zero | S1 gives no value domain; `$00`/`$01` is the smallest domain covering an off/on mode bit. Everything else DENY |
 | 3 | Inputs X/Y | UNKNOWN | not read, never written | Minimal scope; no register contract claimed |
-| 4 | OK path (`A <= $01`) | UNKNOWN | mirror `$2243 := A`; VDC AR := 15, DCR-low := A (ST0+ST1 only; high byte never touched, no ST2 write); `C=0`; A/X/Y preserved. Public dispatcher (R2-01) returns body result C while restoring caller I/D/T/N/V/Z from saved caller P (C merged). Body-only PHP follows CMP so body N/Z are CMP-derived; public caller N/Z are restored from caller P. MPR0 restored; MPR6/MPR7 restored by dispatcher. | S1 hint shape only. `C=0/C=1` follows S4 sibling convention, never genuine proof. R2-01: carry preserved at public entry. |
-| 5 | Reject path (`A >= $02`) | UNKNOWN | `C=1`; no VDC access; `$2243` unchanged. Body-only reject executes no pushes (only JSR return address). Public multibank-experimental dispatcher still performs its transient stack saves and MPR6 switch/restore even on reject (allowed transient footprint per dispatcher contract); caller-observable SP/MPR0/MPR6/MPR7/A/X/Y are restored. Public caller N/Z/V/I/D/T restored from caller P; C=result (SEC). | Fail-closed. Reserved modes stay unimplemented. R2-01: body vs public effects separated. |
+| 4 | OK path (`A <= $01`) | UNKNOWN | mirror `$2243 := A`; VDC AR := 15, DCR-low := A (ST0+ST1 only; high byte never touched, no ST2 write); `C=0`; A/X/Y preserved; caller I/D/T/N/V/Z restored by the body's entry PHP / exit PLP. On the multibank-experimental public entry the dispatcher (R2-01) also merges body result C into the saved caller P. The entry PHP precedes the range CMP, so the CMP's N/Z are never propagated. MPR0 restored; MPR6/MPR7 restored by dispatcher. | S1 hint shape only. `C=0/C=1` follows S4 sibling convention, never genuine proof. R2-01: carry preserved at public entry. |
+| 5 | Reject path (`A >= $02`) | UNKNOWN | `C=1`; no VDC access; `$2243` unchanged. Body-only reject saves/restores caller P (one PHP/PLP pair; PLP precedes SEC), so caller N/Z/V/I/D/T are restored and C is the result. Public multibank-experimental dispatcher still performs its transient stack saves and MPR6 switch/restore even on reject (allowed transient footprint per dispatcher contract); caller-observable SP/MPR0/MPR6/MPR7/A/X/Y are restored. Public caller N/Z/V/I/D/T restored from caller P; C=result (SEC). | Fail-closed. Reserved modes stay unimplemented. R2-01: body vs public effects separated. |
 | 6 | VDC side effects | UNKNOWN | AR left at 15 (documented, cf. `$3A` leaves AR=0 and `$2E` leaves AR=5). DCR-low = accepted mode from the next horizontal display period onward (same effectiveness wording as `$2E`) | Only ST0+ST1. No VRAM/SATB/VCE/status claim |
 | 7 | Mirror `$2243` | S1 names `$2243` as updated; direction/owner/timing UNKNOWN genuine | DEV-owned mirror: written on ok path only, published before the ST1 write; never read back (plain write, no RMW, so no init marker is needed — unlike the `$2E` shadow) | S5: exclusive in-tree owner. Caller must not write VDC DCR or `$2243` outside this routine while relying on the mirror |
 | 8 | MPR precondition | UNKNOWN | MPR1 must map work RAM (`$F8`) at call time; the routine never remaps MPR1. MPR0 is windowed to `$FF` under `SEI` and restored (S4 discipline) | Caller precondition, harness-checked, never probed in-body |
 | 9 | Stack / public entry precondition | UNKNOWN | Multibank-experimental public entry is `api_slot_34` in bank0 OVERRIDES (dispatcher `src/trampoline/multibank_dispatcher_34.s` via `far_call.inc`); dispatcher adds 6 bytes overhead before JSR to bank2 body. Dispatcher-entry precondition: `S >= $0A` at dispatcher entry (after caller JSR), i.e. caller SP >= `$0C` before JSR to public entry. Body precondition: `S >= $04` at body entry. Max body transient pushes 4 (`PHP/PHY/PHA/PHA-MPR0`); JSR pushes 2 bytes, so caller SP before JSR must be >= `$06` for body-only entry and >= `$0C` for public dispatcher entry. Balanced before RTS. **Out of contract:** if the precondition is not satisfied, behavior is undefined and not guaranteed to fail closed (dispatcher/body may corrupt stack memory); callers must satisfy the precondition. | R1-04: precondition/undefined out-of-contract behavior made explicit; laneB-proved bounds (dispatcher 0x0A/body 0x04). |
-| 10 | IRQ/NMI/timing | UNKNOWN | IRQs masked across the MPR0 window by design (SEI in body); NMI assumed absent (PCE has no NMI source in use). No VBlank wait (timing not constrained). Validated public-API domain (Geargrafx synthetic): T=0, I=1 only; T=1/IRQ reentrancy unverified. | Design contract stated; validated domain narrower than contract. |
-| 11 | Flags (public entry) | UNKNOWN | C is result: ok `C=0`, reject `C=1`. I/D/T/N/V/Z restored to caller values by dispatcher PLP (R2-01 merges body C into saved caller P bit 0). A/X/Y preserved. T=1 entry and IRQ reentrancy across MPR6 switch window remain UNVERIFIED (#1024). | R2-01 public flag contract. Body-only N/Z differ from public restored N/Z. |
+| 10 | IRQ/NMI/timing | UNKNOWN | IRQs masked across the MPR0 window by design (SEI in body). NMI assumed absent for `$34` only ("PCE has no NMI source in use") -- this is `$34`'s own DEV design assumption, not a general or `$44` contract. Kept separate: the pinned Geargrafx core has no NMI execution path (`NOT_APPLICABLE` as a path, not a safety proof); real-hardware NMI is UNKNOWN. No VBlank wait (timing not constrained). Validated public-API domain (Geargrafx synthetic): T=0, I=1 only; T=1/IRQ reentrancy unverified. | Design contract stated; validated domain narrower than contract. NMI absence for `$34` is not evidence for any other API. |
+| 11 | Flags (public entry) | UNKNOWN | C is result: ok `C=0`, reject `C=1`. I/D/T/N/V/Z restored to caller values by the body's exit PLP on both paths; on the multibank-experimental public entry the dispatcher PLP also restores caller P (R2-01 merges body C into saved caller P bit 0). A/X/Y preserved. T=1 entry and IRQ reentrancy across MPR6 switch window remain UNVERIFIED (#1024). | R2-01 public flag contract. Body and public entry now agree on N/Z restoration. |
 | 12 | Errors beyond range | UNKNOWN | none defined. Range is the only check; every other misuse class is out of contract, not reported | No public error codes exist to report |
 
 ## 4. Body budget and static-shape contract
 
-Linked body target `<= 40` bytes (sibling class: `$23`/`$2E`/`$3A` shapes).
-`src/bank2/slot_34_bank2.s` is 40 bytes: `CMP/BCS` validate-first (window
-stays one straight-line run), `PHP/SEI/PHY/PHA/TMA/PHA/LDA/TAM`, `LDA #$0F` +
+Linked body target `<= 41` bytes (sibling class: `$23`/`$2E`/`$3A` shapes,
+plus one byte for caller-P restore on the reject exit). The algorithm is one
+source, `src/ex_dmamod_body.inc` (41 bytes), included by
+`src/bank2/slot_34_bank2.s` (multibank-experimental body) and by the linked
+direct normal-DEV body `src/overrides/slot_34.s` (option C, linked after
+#1233; see `docs/62-ex-dmamod-placement.md`). It is
+41 bytes: `PHP` saves caller P first, `CMP/BCS` validate (window
+stays one straight-line run), `SEI/PHY/PHA/TMA/PHA/LDA/TAM`, `LDA #$0F` +
 `STA a:$0000`, `PLA/TAY/PLA`, `STA $2243` + `STA a:$0002`, `PHA/TYA/TAM/PLA/PLY/PLP/CLC/RTS`,
-`SEC/RTS` reject. `PHY` follows `SEI` and `PLY` precedes `PLP` (`PLY` sets N/Z,
+`PLP/SEC/RTS` reject. Saving P before the range `CMP` is what keeps caller
+N/Z on the direct path (there is no dispatcher PLP behind it, #1236 R1).
+`PHY` follows `SEI` and `PLY` precedes `PLP` (`PLY` sets N/Z,
 same discipline as `$3A`). Static checks in `tests/host/test_062_ex_dmamod_dev.py`
 pin the exact instruction sequence, the absolute (`a:`) VDC forms (zero-page
 form would hit `$20xx`), the absence of any ST2/high-byte write, MPR0
-save/restore pairing, and the no-reference-code header markers
+save/restore pairing, the single shared algorithm (no divergent copy), and
+the no-reference-code header markers
 (DEV ONLY / PROJECT_SPEC_ONLY / UNVERIFIED).
 
 ## 5. Acceptance

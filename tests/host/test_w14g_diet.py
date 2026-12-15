@@ -307,7 +307,11 @@ class W14GDietBuildTests(unittest.TestCase):
         # RED: the removed exact pins cannot survive another diet's shift.
         self.assertFalse(old_global_pins_hold(shifted["start"], shifted["end"], shifted["size"]))
         self.assertNotEqual((shifted["start"], shifted["size"]), (OLD_PIN_START, OLD_PIN_SIZE))
-        self.assertNotEqual(shifted["end"], OLD_PIN_END)
+        # The size pin is the independent RED signal: end = start + size - 1,
+        # so a lone end comparison can coincide with the frozen OLD_PIN_END
+        # (#1233 +15 B made the +1-shifted end land exactly on $E7D2). Assert
+        # the size instead of the derived end.
+        self.assertNotEqual(shifted["size"], OLD_PIN_SIZE)
         self.assertNotEqual((shifted["end"] + 1) % 2, (live["end"] + 1) % 2,
                             "the odd +7B shift flips next-free parity: the old parity pin is RED")
         # GREEN: W14-G's local proof is untouched by other slots' growth ...

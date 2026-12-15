@@ -214,13 +214,19 @@ class SpecContractConsistencyTests(unittest.TestCase):
         self.assertEqual(entry["state"], "NOT_READY")
         self.assertIsNone(entry["approval"]["approved_by"])
 
-    def test_sibling_display_slots_remain_stubs(self):
+    def test_sibling_display_slot_is_linked_dev_only(self):
         data = json.loads(SPEC.read_text(encoding="utf-8"))
         by_name = {s["candidate_name"]: s for s in data["slots"]}
         for name in ("EX_DSPOFF",):
             with self.subTest(name=name):
-                self.assertIsNone(by_name[name]["implementation"])
+                # $33 is a linked DEV override (#1193); it is still NOT a
+                # verified reference ABI, not approved and not release-ready.
+                self.assertEqual(by_name[name]["implementation"]["source"],
+                                 "src/overrides/slot_33.s")
                 self.assertEqual(by_name[name]["abi_contract"]["status"], "UNKNOWN")
+                self.assertEqual(by_name[name]["state"], "NOT_READY")
+                self.assertIsNone(by_name[name]["approval"]["approved_by"])
+                self.assertIsNone(by_name[name]["approval"]["review_ref"])
 
 
 

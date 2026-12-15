@@ -12,10 +12,10 @@ import re
 import subprocess
 
 if __package__:
-    from .build_rom import API_IMPLEMENTATION, BANK_BYTES, IMAGE_BYTES, ROOT, assemble_api_objects, verify_dev_rom
+    from .build_rom import API_IMPLEMENTATION, BANK_BYTES, IMAGE_BYTES, ROOT, assemble_api_objects, verify_diagnostic_tail, verify_dev_rom
     from .environment import DEPENDENCIES, executable
 else:
-    from build_rom import API_IMPLEMENTATION, BANK_BYTES, IMAGE_BYTES, ROOT, assemble_api_objects, verify_dev_rom
+    from build_rom import API_IMPLEMENTATION, BANK_BYTES, IMAGE_BYTES, ROOT, assemble_api_objects, verify_diagnostic_tail, verify_dev_rom
     from environment import DEPENDENCIES, executable
 
 # Exact independently authored fixture bytes; intentionally not a generic BIOS verifier.
@@ -52,8 +52,7 @@ def verify_startup(data: bytes, original: bytes) -> str:
     code = data[0x1000:0x1000 + len(STARTUP_CODE)]
     if code != STARTUP_CODE:
         raise ValueError("startup reset/MPR/stack/marker/stop instructions differ")
-    if data[0x1000 + len(STARTUP_CODE):0x1ff6] != b"\xff" * (0xff6 - len(STARTUP_CODE)):
-        raise ValueError("unexpected bytes after the startup checkpoint")
+    verify_diagnostic_tail(data, original, 0x1000 + len(STARTUP_CODE))
     irq = (0xf000 + SYMBOL_OFFSETS["startup_unexpected_interrupt"]).to_bytes(2, "little")
     if data[0x1ff6:0x1ffe] != irq * 4 or data[0x1ffe:0x2000] != b"\x00\xf0":
         raise ValueError("startup IRQ/reset vectors do not match isolated diagnostic handlers")

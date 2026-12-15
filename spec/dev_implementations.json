@@ -915,13 +915,24 @@
         "status": "UNKNOWN",
         "note": "reference System Card contract not verified; DEV-only project spec"
       },
-      "implementation": null,
-      "host_evidence": [],
-      "real_core_evidence": [],
+      "implementation": {
+        "source": "src/overrides/slot_33.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract, Issue #61 (VDC CR R05 bits 7/6 BB+SB cleared; public HuC6270 manual + pinned Geargrafx notes; no reference code used)"
+      },
+      "host_evidence": [
+        "tests/host/test_ex_dspoff_dev.py",
+        "tests/host/test_ex_dspoff_prepared_dev.py",
+        "tests/host/test_ex_dspoff_wired.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/test_ex_dspoff_real_core.py"
+      ],
       "approval": {
         "approved_by": null,
         "review_ref": null
-      }
+      },
+      "note": "DEV ROM implemented as a DEV-only override in OVERRIDES_HI ($FF7A, 41 B) and host-tested; the real-core target is the linked body reached via $E099 -> api_slot_33, executed only where the pinned Geargrafx debugger objects exist (BLOCKED_ENV otherwise, never a pass). ABI UNVERIFIED. NOT_READY until owner approval is recorded; release_eligible false."
     },
     {
       "id": 52,
@@ -931,13 +942,26 @@
         "status": "UNKNOWN",
         "note": "reference System Card contract not verified; DEV-only project spec"
       },
-      "implementation": null,
-      "host_evidence": [],
-      "real_core_evidence": [],
+      "implementation": {
+        "source": "src/overrides/slot_34.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract, Issue #62 (DMA-mode mirror $2243 plus VDC DCR low byte; public HuC6270/pinned Geargrafx notes; no reference code used)"
+      },
+      "host_evidence": [
+        "tests/host/test_062_ex_dmamod_dev.py",
+        "tests/host/test_62_ex_dmamod_predev.py",
+        "tests/host/test_34_direct_placement.py",
+        "tests/host/test_34_sp_boundary.py",
+        "tests/host/test_wave4_laneB_dispatcher.py"
+      ],
+      "real_core_evidence": [
+        "tests/integration/test_multibank_ex_dmamod_carry.py"
+      ],
       "approval": {
         "approved_by": null,
         "review_ref": null
-      }
+      },
+      "note": "DEV ROM implemented as a direct override in lower OVERRIDES (Option C, Owner ruling 3.A) at the $E09C table entry, 41 B, no MPR6 switch, caller SP >= $06; #1233 (main 23a34985) released the capacity. The real-core evidence reaches the same shared algorithm through the multibank-experimental dispatcher, not the linked direct entry. ABI UNVERIFIED; NOT_READY until owner approval is recorded; release_eligible false."
     },
     {
       "id": 53,
@@ -1362,16 +1386,24 @@
         "status": "UNKNOWN",
         "note": "reference System Card contract not verified; DEV-only project spec"
       },
-      "implementation": null,
+      "implementation": {
+        "source": "src/overrides/slot_47.s",
+        "license": "MIT (repository LICENSE)",
+        "provenance": "project-own contract, Issue #81 (MA_ATNI LIMITED; OVERRIDES_HI DEV-only placement per Owner ruling)"
+      },
       "host_evidence": [
+        "tests/host/test_081_ma_atni_dev.py",
+        "tests/host/test_081b_ma_atni_staleN_red.py",
         "tests/host/test_1020_mb_slot47_prepared.py"
       ],
-      "real_core_evidence": [],
+      "real_core_evidence": [
+        "tests/integration/geargrafx_dev_atni.py"
+      ],
       "approval": {
         "approved_by": null,
         "review_ref": null
       },
-      "note": "BLOCKED_CAPACITY: multibank placement prepared but unlinked (bank4 body + dispatcher staged; bank0 has no room below $E800). ABI UNVERIFIED. See docs/research/slot-47-multibank-capacity-blocked.md"
+      "note": "DEV ROM implemented as DEV-only override in OVERRIDES_HI ($FF7A-$FFF5, 62 B, both profiles); ABI UNVERIFIED; shared OVERRIDES_HI placement fixed by #1217 (origin/main a9965ce2). release_eligible false."
     },
     {
       "id": 72,

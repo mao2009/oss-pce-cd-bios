@@ -36,11 +36,30 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from environment import requires_cc65  # noqa: E402
 from build_dev_ipl_loader_bios import build_ipl_loader_bios  # noqa: E402
-from build_rom import IMAGE_BYTES, build, overrides, verify_dev_rom  # noqa: E402
+from build_rom import G5_EXCLUDABLE_API_SLOTS, IMAGE_BYTES, build, overrides, verify_dev_rom  # noqa: E402
 
 
 ORIGINAL = ROOT / "build" / "debug" / "bios-dev" / "dev-only-not-compatible-syscard3.pce"
 SEL = 0x0109  # synthetic INDEX 01 used by geargrafx_ipl_loader (265)
+
+
+def _normal_dev_rom_with_excluded(output: Path, excluded) -> bytes:
+    """Normal DEV ROM linked as if the G5-excluded slots were not implemented.
+
+    The G5 builders exclude DEV-only OVERRIDES_HI bodies, which restores their
+    5-byte fallback stubs and shifts the later API area. Pins compared against
+    the normal DEV ROM must use this excluded layout (byte-identical to the
+    builder's API-only reference), or they silently encode the pre-exclusion
+    layout.
+    """
+    import shutil
+    excluded = sorted(set(excluded))
+    root = Path(output).parent / ("root-excl-" + "-".join(f"{s:02X}" for s in excluded))
+    shutil.copytree(ROOT / "src", root / "src")
+    shutil.copytree(ROOT / "spec", root / "spec")
+    for slot in excluded:
+        (root / "src" / "overrides" / f"slot_{slot:02X}.s").unlink(missing_ok=True)
+    return build(Path(output), root=root).read_bytes()
 
 
 def _read_table_target(data: bytes, slot: int) -> int:
@@ -71,7 +90,9 @@ class BootPathDifferentialTest(unittest.TestCase):
 
     def test_normal_dev_has_overrides_including_21_23_2D_32(self):
         ov = overrides(ROOT)
-        self.assertEqual(len(ov), 26)
+        # 26 pre-#1204 overrides + $33 EX_DSPOFF and $47 MA_ATNI (DEV-only
+        # OVERRIDES_HI bodies).
+        self.assertEqual(len(ov), 29)
         for slot in (0x21, 0x23, 0x2D, 0x32):
             self.assertIn(slot, ov, f"EX slot ${slot:02X} must be in normal DEV 23")
 
@@ -83,10 +104,10 @@ class BootPathDifferentialTest(unittest.TestCase):
                 self.assertEqual(_read_table_target(self.public_rom, slot),
                                  _read_table_target(self.normal, slot))
 
-    def test_public_loader_leaves_02_03_33_as_fallback_stubs(self):
-        # Pre-integration baseline: $02/$03/$33 are NOT wired to real bodies.
-        # Each table entry points at its own LDX #$slot fallback (5 bytes).
-        for slot in (0x02, 0x03, 0x33):
+    def test_public_loader_leaves_02_03_as_fallback_stubs(self):
+        # $02/$03 are NOT wired to real bodies in the PUBLIC loader. Each
+        # table entry points at its own LDX #$slot fallback (5 bytes).
+        for slot in (0x02, 0x03):
             with self.subTest(slot=hex(slot)):
                 target = _read_table_target(self.public_rom, slot)
                 self.assertGreaterEqual(target, 0xE100)
@@ -96,6 +117,14 @@ class BootPathDifferentialTest(unittest.TestCase):
                 ntarget = _read_table_target(self.normal, slot)
                 self.assertEqual(self.public_rom[off:off + 5],
                                  self.normal[ntarget - 0xE000:ntarget - 0xE000 + 5])
+
+    def test_public_loader_keeps_33_on_the_linked_overrides_hi_body(self):
+        # $33 is a normal DEV override now (#1193): the PUBLIC loader keeps the
+        # same OVERRIDES_HI target as the normal DEV ROM instead of a stub.
+        target = _read_table_target(self.public_rom, 0x33)
+        self.assertEqual(target, _read_table_target(self.normal, 0x33))
+        self.assertGreaterEqual(target, 0xFF7A)
+        self.assertLessEqual(target, 0xFFF5)
 
     def test_public_loader_reset_is_ipl_loader_not_pcex(self):
         # PUBLIC path RESET validates INFO/BODY (multi-sector), not PCEX+XSEL.
@@ -445,6 +474,8 @@ class IplLoaderG5BuilderTest(unittest.TestCase):
         cls.out = Path(tmp.name)
         cls.base = build(cls.out / "base", root=ROOT)
         cls.normal = cls.base.read_bytes()
+        cls.normal_excluded = _normal_dev_rom_with_excluded(
+            cls.out / "noexcl", {s for s in overrides(ROOT) if s in G5_EXCLUDABLE_API_SLOTS})
         cls.build = build_ipl_loader_g5_rom
         rom, syms = cls.build(ORIGINAL, cls.out / "g5", SEL, "debug", "t800")
         cls.rom_path = rom
@@ -469,12 +500,14 @@ class IplLoaderG5BuilderTest(unittest.TestCase):
 
     def test_api_area_diff_is_exactly_three_windows(self):
         from build_ipl_loader_g5 import api_windows_for  # noqa: E402
-        normal = self.normal
-        # Rebuild the baseline PUBLIC loader with identical SEL/variant to get
-        # the pre-patch bytes (same pipeline, no experimental wiring).
-        rom0, _ = build_ipl_loader_bios(
-            ORIGINAL, self.out / "baseline", SEL, "debug", "t800")
-        base = rom0.read_bytes()
+        # G5 excludes the DEV-only OVERRIDES_HI bodies ($33, $47), so the
+        # no-wiring baseline is the DEV ROM linked without them (the same
+        # excluded layout the builder pins as its API-only reference), not the
+        # PUBLIC loader's $33/$47-present layout. The equality is asserted
+        # here so the pin cannot drift to a different layout.
+        reference = (self.out / "g5" / "api-area-t800-g5.bin").read_bytes()
+        self.assertEqual(self.normal_excluded[:0x1000], reference[:0x1000])
+        base = self.normal_excluded
         windows = api_windows_for(self.manifest["labels"]["api_slot_02"])
         diff = [i for i in range(0x1000) if base[i] != self.g5[i]]
         self.assertTrue(diff, "experimental wiring must take effect (no silent no-op)")
@@ -506,12 +539,15 @@ class IplLoaderG5BuilderTest(unittest.TestCase):
         self.assertEqual(second, bytes((0x4C, proto & 0xFF, (proto >> 8) & 0xFF, 0xEA, 0xEA)))
 
     def test_eighteen_overrides_kept_and_4a_stub(self):
+        # Baseline excludes the same slots as the G5 build: every other
+        # override keeps its table entry, and excluded slots ($33, $47) keep
+        # their fallback stubs.
         for slot in sorted(overrides(ROOT)):
             if slot in (0x02, 0x03, 0x33):
                 continue
             with self.subTest(slot=hex(slot)):
                 self.assertEqual(self.g5[3 * slot:3 * slot + 3],
-                                 self.normal[3 * slot:3 * slot + 3])
+                                 self.normal_excluded[3 * slot:3 * slot + 3])
         # $4A must NOT be patched (SIMULATED control stays separate).
         target = _read_table_target(self.g5, 0x4A)
         off = target - 0xE000

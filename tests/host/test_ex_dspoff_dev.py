@@ -243,13 +243,13 @@ class AssemblyStaticTests(unittest.TestCase):
         self.assertEqual(sum(1 for tok in code.split() if tok == "bra"), 1)
         self.assertEqual(sum(1 for tok in code.split() if tok == "beq"), 0)
 
-    def test_fragment_is_not_linked_into_the_dev_rom(self):
-        # The ceiling guard: no src/overrides/slot_33.s may exist on this
-        # branch, so tools/build_rom.py must not list $33 as overridden.
+    def test_slot_33_override_is_linked_into_the_dev_rom(self):
+        # The linked-override guard: src/overrides/slot_33.s is in
+        # OVERRIDES_HI, so tools/build_rom.py must list $33 as overridden.
         sys.path.insert(0, str(ROOT / "tools"))
         from build_rom import overrides
-        self.assertNotIn(0x33, set(overrides()))
-        self.assertFalse((ROOT / "src" / "overrides" / "slot_33.s").exists())
+        self.assertIn(0x33, set(overrides()))
+        self.assertTrue((ROOT / "src" / "overrides" / "slot_33.s").exists())
 
 
 class SpecContractConsistencyTests(unittest.TestCase):
@@ -257,20 +257,18 @@ class SpecContractConsistencyTests(unittest.TestCase):
         data = json.loads(SPEC.read_text(encoding="utf-8"))
         return next(s for s in data["slots"] if s.get("candidate_name") == "EX_DSPOFF")
 
-    def test_ledger_entry_stays_unwired(self):
+    def test_ledger_entry_stays_not_ready(self):
         entry = self._entry()
-        self.assertIsNone(entry["implementation"])
+        self.assertIsNotNone(entry["implementation"])
         self.assertEqual(entry["abi_contract"]["status"], "UNKNOWN")
-        self.assertEqual(entry["host_evidence"], [])
-        self.assertEqual(entry["real_core_evidence"], [])
         self.assertEqual(entry["state"], "NOT_READY")
         self.assertIsNone(entry["approval"]["approved_by"])
 
     def test_implementation_counts_match_spec(self):
         data = json.loads(SPEC.read_text(encoding="utf-8"))
         implemented = [s for s in data["slots"] if s.get("implementation")]
-        self.assertEqual(len(implemented), 26)
-        self.assertEqual(len(data["slots"]) - len(implemented), 55)
+        self.assertEqual(len(implemented), 29)
+        self.assertEqual(len(data["slots"]) - len(implemented), 52)
 
 
 if __name__ == "__main__":

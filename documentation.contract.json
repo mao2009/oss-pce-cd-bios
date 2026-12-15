@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "documentTypes": [
+    {
+      "name": "readme",
+      "paths": ["README.md"],
+      "requiredSections": ["At a glance", "Architecture", "Quick start", "Explore the docs"],
+      "bannedPlaceholders": []
+    },
+    {
+      "name": "readme-ja",
+      "paths": ["readme.jp.md"],
+      "bannedPlaceholders": []
+    },
+    {
+      "name": "status",
+      "paths": ["docs/status.md"],
+      "requiredSections": [
+        "Distinct status metrics (this revision)",
+        "Current blockers",
+        "History"
+      ],
+      "bannedPlaceholders": []
+    },
+    {
+      "name": "doc",
+      "paths": ["docs/**/*.md"],
+      "bannedPlaceholders": []
+    }
+  ],
+  "changeRequirements": [
+    {
+      "id": "dev-ledger-doc-update",
+      "when": { "paths": ["spec/dev_implementations.json"] },
+      "require": { "documentType": "status", "change": "added-or-modified" }
+    }
+  ],
+  "protected": { "paths": ["documentation.contract.json"] },
+  "overDocumentation": {
+    "maxBytesPerDocument": 262144,
+    "maxSectionsPerDocument": 80,
+    "maxAddedDocuments": 10,
+    "allowedDocumentTypes": ["readme", "readme-ja", "status", "doc"]
+  },
+  "valueAssertions": [
+    {
+      "id": "dev-implemented-count",
+      "source": {
+        "file": "spec/abi1_reference_review.json",
+        "pointer": "/summary/dev_rom_implemented_apis"
+      },
+      "claim": {
+        "documentType": "readme",
+        "pattern": "(\\d+)\\s+of\\s+81\\s+project-defined DEV routines"
+      }
+    },
+    {
+      "id": "abi-verified-count",
+      "source": {
+        "file": "spec/abi1_reference_review.json",
+        "pointer": "/summary/reference_abi_verified"
+      },
+      "claim": {
+        "documentType": "readme",
+        "pattern": "Reference-BIOS ABI verification:\\s+(\\d+)\\s+of\\s+81"
+      }
+    }
+  ]
+}
