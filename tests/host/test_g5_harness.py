@@ -110,6 +110,12 @@ class ManifestTests(unittest.TestCase):
         out = M.validate_experimental_manifest(self.good())
         self.assertEqual(out["slots"], (0x02,))
 
+    def test_pin_matches_canonical_dependency_pin(self):
+        # One source of truth: the harness pin is the repository dependency pin,
+        # never a separately edited constant (the #1237 immutable-harness drift).
+        import core_provenance
+        self.assertEqual(M.PINNED_GEARGRAFX, core_provenance.required_revision())
+
     def test_fake_wiring_refused(self):
         m = self.good()
         m["slot_wiring"] = {"02": {"kind": "fake", "description": "RTS"}}
