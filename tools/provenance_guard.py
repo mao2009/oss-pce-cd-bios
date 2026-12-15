@@ -17,6 +17,14 @@ used instead, limited to non-author admins. An empty list at the base is closed.
 The label is never trusted on its own, and the approval only unlocks list edits;
 it never overrides rules 1-2. Editing this guard itself is not gated here: human
 review is the control for that.
+
+A separate personal-development Owner path (owner_approval) is available for
+Owner-managed original assets. It trusts the GitHub repository owner identity
+and admin role, not a file in the PR, and requires an unedited PR comment that
+fixes the PR number, HEAD, asset paths and SHA-256 values plus an independent
+review attestation. It is limited to declared asset prefixes and never covers
+changes to this guard, its tests, the CI workflow, the approver list or the
+denylist.
 """
 import argparse
 import hashlib
@@ -25,7 +33,9 @@ import os
 import re
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
+from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check import git_output, resolve_commit  # noqa: E402  (shared Git helpers)
@@ -37,6 +47,16 @@ APPROVERS = "provenance/approvers.txt"
 GATED = {ALLOWLIST, DENYLIST, APPROVERS}
 APPROVAL_LABEL = "provenance-approved"
 APPROVER_ROLES = {"admin", "maintain"}
+OWNER_APPROVAL_MARKER = "/provenance-owner-approve"
+OWNER_ASSET_PREFIXES = ("assets/branding/",)
+PERSONAL_APPROVAL_PROTECTED = {
+    "tools/provenance_guard.py",
+    "tests/host/test_provenance_guard.py",
+    ".github/workflows/ci.yml",
+    APPROVERS,
+    DENYLIST,
+    "docs/provenance.md",
+}
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 CHUNK_SIZE = 1 << 20  # bounded reads: large media is never loaded whole
@@ -172,16 +192,45 @@ def trusted_approvers(repo, base, author, role_of):
     return {login for login in proposed if login != author and role_of(login) == "admin"}
 
 
-def approval_from_events(events, pr_author, approvers, role_of):
+def parse_github_time(value):
+    """Parse a GitHub ISO-8601 timestamp; missing, naive or malformed values return None."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed.astimezone(timezone.utc) if parsed.tzinfo is not None else None
+
+
+def approval_from_events(events, pr_author, approvers, role_of, before=None):
     """True only if the latest provenance-approved label event is a trusted maintainer's labeling.
 
     events: issue timeline events (oldest first). role_of(login) -> repository role name.
+    before: when set (main push), the approval must be strictly earlier than this merge time;
+    every considered label event needs a valid timestamp, so missing or malformed times deny.
     """
     label_events = [e for e in events if e.get("event") in ("labeled", "unlabeled")
                     and (e.get("label") or {}).get("name") == APPROVAL_LABEL]
     if not label_events:
         return False
-    latest = sorted(label_events, key=lambda e: e.get("created_at", ""))[-1]
+    if before is not None:
+        deadline = parse_github_time(before)
+        if deadline is None:
+            return False
+        stamped = []
+        for order, event in enumerate(label_events):
+            at = parse_github_time(event.get("created_at"))
+            if at is None:
+                return False
+            stamped.append((at, order, event))
+        latest_at, _, latest = max(stamped)
+        if latest_at >= deadline:
+            return False
+        if sum(1 for at, _, _ in stamped if at == latest_at) != 1:
+            return False  # same-second labeled/unlabeled events: order is not provable
+    else:
+        latest = sorted(label_events, key=lambda e: e.get("created_at", ""))[-1]
     actor = (latest.get("actor") or {}).get("login", "")
     if latest["event"] != "labeled" or not actor or actor == pr_author or actor not in approvers:
         return False
@@ -190,6 +239,250 @@ def approval_from_events(events, pr_author, approvers, role_of):
 
 def github_api(*arguments):
     return subprocess.run(["gh", "api", *arguments], check=True, capture_output=True, text=True).stdout
+
+
+def role_of(slug, login):
+    """Repository role for login from GitHub, or '' when unknown (fail closed)."""
+    try:
+        return github_api(f"repos/{slug}/collaborators/{login}/permission", "--jq", ".role_name").strip()
+    except subprocess.CalledProcessError:
+        return ""  # not a collaborator: no role, so no approval
+
+
+def repository_owner(slug):
+    """GitHub's owner login for the repository; this is the personal-path trust anchor."""
+    return github_api(f"repos/{slug}", "--jq", ".owner.login").strip()
+
+
+OWNER_APPROVAL_PATTERN = re.compile(
+    r"\A\s*" + re.escape(OWNER_APPROVAL_MARKER) + r"\s*```json\s*(\{.*?\})\s*```\s*\Z", re.S)
+
+
+def parse_owner_approval(body):
+    """Return the JSON record only for one whole-comment approval command, or None.
+
+    The comment must be exactly the marker followed by one fenced JSON object,
+    apart from surrounding whitespace. Explanations, quotes, negation, marker
+    suffixes, multiple markers or extra blocks are not approvals.
+    """
+    if not isinstance(body, str):
+        return None
+    match = OWNER_APPROVAL_PATTERN.fullmatch(body)
+    if not match:
+        return None
+    try:
+        record = json.loads(match.group(1))
+    except json.JSONDecodeError:
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def allowlist_entries_at(repo, ref):
+    """Allowlist entries at ref, or an empty set when the file is absent."""
+    result = subprocess.run(["git", "show", f"{ref}:{ALLOWLIST}"], cwd=repo, capture_output=True, text=True)
+    if result.returncode != 0:
+        return set()
+    entries = set()
+    for number, line in enumerate(result.stdout.splitlines(), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        digest, _, rel = line.partition("\t")
+        if not re.fullmatch(r"[0-9a-f]{64}", digest) or not rel:
+            raise ProvenanceViolation(f"{ALLOWLIST}@{ref}:{number}: expected '<sha256>\\t<path>'")
+        entries.add((digest, rel))
+    return entries
+
+
+def review_evidence_valid(slug, number, evidence):
+    """Check the evidence URL shape and target, not that the review exists or covered HEAD.
+
+    The Owner and Supervisor must still verify the actual review evidence and the latest
+    HEAD before merging. The guard does not claim to authenticate review quality.
+    """
+    if not isinstance(evidence, str):
+        return False
+    parsed = urlparse(evidence)
+    if parsed.scheme != "https" or parsed.netloc != "github.com":
+        return False
+    parts = [part for part in parsed.path.split("/") if part]
+    owner_repo = slug.split("/")
+    if len(owner_repo) != 2 or parts[:4] != [owner_repo[0], owner_repo[1], "pull", str(number)]:
+        return False
+    for kind in ("issuecomment-", "pullrequestreview-", "discussion_r"):
+        if parsed.fragment.startswith(kind) and parsed.fragment[len(kind):].isdigit():
+            return True
+    return False
+
+
+def owner_approval_record_valid(repo, base, slug, record, number, head):
+    """Validate one personal-development Owner approval record against this PR."""
+    if not isinstance(record, dict):
+        return False
+    if record.get("pr") != number or record.get("head_sha") != head:
+        return False
+    review = record.get("review")
+    if not isinstance(review, dict):
+        return False
+    if review.get("head_sha") != head or review.get("independent") is not True:
+        return False
+    if not review_evidence_valid(slug, number, review.get("evidence")):
+        return False
+    assets = record.get("assets")
+    if not isinstance(assets, list) or not assets:
+        return False
+    denylist = load_denylist(repo)
+    approved = {}
+    for asset in assets:
+        if not isinstance(asset, dict):
+            return False
+        path, digest = asset.get("path"), asset.get("sha256")
+        if not isinstance(path, str) or not isinstance(digest, str):
+            return False
+        pure = PurePosixPath(path)
+        if (not path.startswith(OWNER_ASSET_PREFIXES) or pure.is_absolute()
+                or ".." in pure.parts or str(pure) != path):
+            return False
+        if not re.fullmatch(r"[0-9a-f]{64}", digest):
+            return False
+        if digest in denylist or path in approved:
+            return False
+        file = repo / path
+        if not file.is_file() or file.is_symlink():
+            return False
+        computed = hashlib.sha256()
+        with file.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(CHUNK_SIZE), b""):
+                computed.update(chunk)
+        if computed.hexdigest() != digest:
+            return False
+        approved[path] = digest
+    entries = changed_entries(repo, base)
+    touched = {rel for _, rel in entries}
+    changed = {rel for status, rel in entries if status != "D"}
+    if touched & PERSONAL_APPROVAL_PROTECTED:
+        return False
+    head_allowlist = load_allowlist(repo)
+    changed_assets = {rel for rel in changed
+                      if rel.startswith(OWNER_ASSET_PREFIXES) and any(path == rel for _, path in head_allowlist)}
+    if changed_assets != set(approved):
+        return False
+    expected = {(digest, path) for path, digest in approved.items()}
+    if not expected <= head_allowlist:
+        return False  # the asset must stay pinned to the approved hash even without an allowlist edit
+    gated = touched & GATED
+    if gated - {ALLOWLIST}:
+        return False
+    if ALLOWLIST in touched:
+        before = allowlist_entries_at(repo, base)
+        if head_allowlist - before != expected or before - head_allowlist:
+            return False
+    return True
+
+
+def owner_approval_for(repo, base, slug, number, head, merged_at=None):
+    """Find a valid Owner approval comment for an exact PR and HEAD."""
+    try:
+        entries = changed_entries(repo, base)
+        if not any(rel.startswith(OWNER_ASSET_PREFIXES) for _, rel in entries):
+            return False
+        owner = repository_owner(slug)
+        if not owner:
+            return False
+        comments = [json.loads(line) for line in
+                    github_api(f"repos/{slug}/issues/{number}/comments", "--paginate", "--jq", ".[]").splitlines()
+                    if line]
+    except (subprocess.CalledProcessError, json.JSONDecodeError, ValueError, OSError, KeyError, TypeError):
+        return False
+    for comment in comments:
+        if (comment.get("user") or {}).get("login") != owner:
+            continue
+        if comment.get("author_association") != "OWNER":
+            continue  # GitHub-side authority: the repository owner, not a PR-side claim
+        created, updated = comment.get("created_at"), comment.get("updated_at")
+        if not (isinstance(created, str) and created and created == updated):
+            continue  # missing timestamps or an edited approval are not the reviewed record
+        if merged_at is not None:
+            created_at, merge_at = parse_github_time(created), parse_github_time(merged_at)
+            if created_at is None or merge_at is None or created_at >= merge_at:
+                continue  # approval must predate a provable merge time
+        record = parse_owner_approval(comment.get("body") or "")
+        if record is not None and owner_approval_record_valid(repo, base, slug, record, number, head):
+            return True
+    return False
+
+
+def owner_approval(event_name, event, repo, base):
+    """Personal-development Owner approval from an exact, auditable PR comment.
+
+    The trust anchor is GitHub's repository owner identity and OWNER association, not a
+    file in the PR. The unedited comment fixes the PR number, HEAD, asset paths and
+    hashes, and the independent-review attestation. Missing or unavailable pieces deny.
+    """
+    if event_name != "pull_request":
+        return False
+    pr = (event or {}).get("pull_request", {})
+    slug = os.environ.get("GITHUB_REPOSITORY", "")
+    number = pr.get("number")
+    head = (pr.get("head") or {}).get("sha", "")
+    if not (slug and number and head):
+        return False
+    return owner_approval_for(repo, base, slug, number, head)
+
+
+def push_approval(event_name, event, repo):
+    """Reconstruct one merged PR for a main push and require its exact prior approval.
+
+    The PR identity and HEAD come from GitHub's commit-to-PR API, never from the push
+    payload or commit message. A push with multiple first-parent commits, multiple
+    candidate PRs or a mismatched merge commit is ambiguous and denied.
+    """
+    if event_name != "push":
+        return False
+    slug = os.environ.get("GITHUB_REPOSITORY", "")
+    before, after, ref = event.get("before", ""), event.get("after", ""), event.get("ref", "")
+    if not (slug and ref == "refs/heads/main" and before and after
+            and before != "0" * 40 and after != "0" * 40):
+        return False
+    try:
+        if git_output(repo, "rev-parse", "HEAD") != after:
+            return False
+        if subprocess.run(["git", "merge-base", "--is-ancestor", before, after], cwd=repo).returncode != 0:
+            return False
+        commits = git_output(repo, "rev-list", "--first-parent", f"{before}..{after}").split()
+        if len(commits) != 1 or commits[0] != after:
+            return False
+        prs = [json.loads(line) for line in
+               github_api(f"repos/{slug}/commits/{after}/pulls", "--paginate", "--jq", ".[]").splitlines()
+               if line]
+    except (subprocess.CalledProcessError, json.JSONDecodeError, ValueError, OSError, KeyError, TypeError):
+        return False
+    candidates = [pr for pr in prs
+                  if pr.get("state") == "closed" and pr.get("merged_at")
+                  and (pr.get("base") or {}).get("ref") == "main"
+                  and pr.get("merge_commit_sha") == after]
+    if len(candidates) != 1:
+        return False
+    pr = candidates[0]
+    number = pr.get("number")
+    head = (pr.get("head") or {}).get("sha", "")
+    merged_at = pr.get("merged_at")
+    if not (number and head and merged_at) or parse_github_time(merged_at) is None:
+        return False
+    if owner_approval_for(repo, before, slug, number, head, merged_at):
+        return True
+    # Preserve an existing valid multi-admin label approval for the same merged PR.
+    author = (pr.get("user") or {}).get("login", "")
+    try:
+        approvers = approvers_at(repo, before)
+        if not author or not approvers:
+            return False
+        events = [json.loads(line) for line in
+                  github_api(f"repos/{slug}/issues/{number}/events", "--paginate", "--jq", ".[]").splitlines()
+                  if line]
+    except (subprocess.CalledProcessError, json.JSONDecodeError, ValueError, OSError, KeyError, TypeError):
+        return False
+    return approval_from_events(events, author, approvers, lambda login: role_of(slug, login),
+                                 before=merged_at)
 
 
 def pr_approval(event_name, event, repo, base):
@@ -201,19 +494,14 @@ def pr_approval(event_name, event, repo, base):
     number, author = pr.get("number"), (pr.get("user") or {}).get("login", "")
     if not (slug and number and author):
         return False
-
-    def role_of(login):
-        try:
-            return github_api(f"repos/{slug}/collaborators/{login}/permission", "--jq", ".role_name").strip()
-        except subprocess.CalledProcessError:
-            return ""  # not a collaborator: no role, so no approval
-
-    approvers = trusted_approvers(repo, base, author, role_of)
-    if not approvers:
-        return False
-    events = [json.loads(line) for line in
-              github_api(f"repos/{slug}/issues/{number}/events", "--paginate", "--jq", ".[]").splitlines() if line]
-    return approval_from_events(events, author, approvers, role_of)
+    role = lambda login: role_of(slug, login)
+    approvers = trusted_approvers(repo, base, author, role)
+    if approvers:
+        events = [json.loads(line) for line in
+                  github_api(f"repos/{slug}/issues/{number}/events", "--paginate", "--jq", ".[]").splitlines() if line]
+        if approval_from_events(events, author, approvers, role):
+            return True
+    return owner_approval(event_name, event, repo, base)
 
 
 def check_repo(repo, base=None, approve=lambda: False):
@@ -252,7 +540,7 @@ def main(argv=None):
     event = json.loads(Path(event_path).read_text()) if event_path else {}
     try:
         base = resolve_base(ROOT, event_name, event, args.base or os.environ.get("CHECK_BASE"))
-        count = check_repo(ROOT, base, approve=lambda: pr_approval(event_name, event, ROOT, base))
+        count = check_repo(ROOT, base, approve=lambda: pr_approval(event_name, event, ROOT, base) or push_approval(event_name, event, ROOT))
     except (ProvenanceViolation, ValueError, OSError, subprocess.CalledProcessError) as error:
         raise SystemExit(f"provenance-guard FAIL: {error}") from error
     print(f"PASS provenance guard: {count} files scanned against {base or 'all tracked files'}")
