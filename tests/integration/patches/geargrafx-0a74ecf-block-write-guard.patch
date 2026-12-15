@@ -1,0 +1,229 @@
+--- a/src/huc6280_opcodes.cpp
++++ b/src/huc6280_opcodes.cpp
+@@ -20,6 +20,15 @@
+ #include "huc6280.h"
+ #include "memory.h"
+ 
++// VERIFICATION-ONLY pre-write guard definitions (Issue #367 / #173). See huc6280_opcodes_inline.h.
++bool (*gg_verify_block_write_guard)(void* context, unsigned block_op, unsigned dest) = nullptr;
++bool (*gg_verify_transfer_start_guard)(void* context, unsigned stack_pointer) = nullptr;
++bool (*gg_verify_transfer_abort_guard)(void* context, unsigned block_op,
++                                      unsigned source, unsigned dest, unsigned length) = nullptr;
++void (*gg_verify_block_byte_observer)(void* context, unsigned block_op,
++                                      unsigned source, unsigned dest) = nullptr;
++void* gg_verify_block_write_context = nullptr;
++
+ void HuC6280::OPCode0x00()
+ {
+     // BRK
+--- a/src/huc6280_opcodes_inline.h
++++ b/src/huc6280_opcodes_inline.h
+@@ -25,6 +25,55 @@
+ #include "memory.h"
+ #include "huc6280_names.h"
+ 
++// VERIFICATION-ONLY pre-write guard for TII/TIN/TIA/TDD/TAI byte stores (Issue #367 / #173).
++// NOT upstream code. Null hook = upstream behaviour. block_op: 0=TII 1=TIN 2=TIA 3=TDD 4=TAI.
++// Defined in huc6280_opcodes.cpp. The guard runs BEFORE the byte read and Memory::Write.
++extern bool (*gg_verify_block_write_guard)(void* context, unsigned block_op, unsigned dest);
++extern bool (*gg_verify_transfer_start_guard)(void* context, unsigned stack_pointer);
++extern bool (*gg_verify_transfer_abort_guard)(void* context, unsigned block_op,
++                                              unsigned source, unsigned dest, unsigned length);
++extern void (*gg_verify_block_byte_observer)(void* context, unsigned block_op,
++                                              unsigned source, unsigned dest);
++extern void* gg_verify_block_write_context;
++
++// VERIFICATION-ONLY pre-push guard for TransferStart A/X/Y stack pushes (Issue #459 / #367 / #173).
++// Null hook = upstream behaviour. stack_pointer = S before the three pushes (page 1 holds $2100|S).
++INLINE bool GG_VerifyTransferStart_Allowed(unsigned stack_pointer)
++{
++    return !gg_verify_transfer_start_guard || gg_verify_transfer_start_guard(gg_verify_block_write_context, stack_pointer);
++}
++
++INLINE bool GG_VerifyBlockWrite_Allowed(unsigned block_op, unsigned dest)
++{
++    return !gg_verify_block_write_guard || gg_verify_block_write_guard(gg_verify_block_write_context, block_op, dest);
++}
++
++// VERIFICATION-ONLY safe preflight: operands are peeked without bus reads, and
++// only from ordinary WRAM banks. Any unpeekable/MMIO/code-mapped case fails closed.
++INLINE bool GG_VerifyTransferPreflight_Allowed(Memory* memory, u16 operand_pc, unsigned block_op)
++{
++    if (!gg_verify_transfer_abort_guard)
++        return true;
++    u8 operand[6];
++    for (unsigned i = 0; i < 6; ++i) {
++        u16 address = (u16)(operand_pc + i);
++        u8 bank = memory->GetMpr((u8)(address >> 13));
++        if (memory->GetBankType(bank) != Memory::MEMORY_BANK_TYPE_WRAM ||
++            !memory->TryPeek(address, &operand[i]))
++            return false;
++    }
++    unsigned source = operand[0] | (operand[1] << 8);
++    unsigned dest = operand[2] | (operand[3] << 8);
++    unsigned length = operand[4] | (operand[5] << 8);
++    return gg_verify_transfer_abort_guard(gg_verify_block_write_context, block_op, source, dest, length);
++}
++
++INLINE void GG_ObserveBlockByte(unsigned block_op, unsigned source, unsigned dest)
++{
++    if (gg_verify_block_byte_observer)
++        gg_verify_block_byte_observer(gg_verify_block_write_context, block_op, source, dest);
++}
++
+ INLINE void HuC6280::OPCodes_ADC(u8 value)
+ {
+     u8 a;
+@@ -518,6 +567,11 @@
+ {
+     if (m_transfer_state == 0)
+     {
++        if (!GG_VerifyTransferPreflight_Allowed(m_memory, m_PC.GetValue(), 4))
++        {
++            m_PC.SetValue(m_PC.GetValue() + 6);
++            return;
++        }
+         OPCodes_TransferStart(0xF3);
+         return;
+     }
+@@ -525,7 +579,11 @@
+     if (m_transfer_state == 2)
+     {
+         m_cycles += 6;
+-        m_memory->Write(m_transfer_dest, m_memory->Read(m_transfer_source, true), true);
++        if (GG_VerifyBlockWrite_Allowed(4, m_transfer_dest))
++        {
++            GG_ObserveBlockByte(4, m_transfer_source, m_transfer_dest);
++            m_memory->Write(m_transfer_dest, m_memory->Read(m_transfer_source, true), true);
++        }
+         m_transfer_source += (m_transfer_count & 1) ? -1 : 1;
+         m_transfer_dest++;
+         m_transfer_count++;
+@@ -548,6 +606,11 @@
+ {
+     if (m_transfer_state == 0)
+     {
++        if (!GG_VerifyTransferPreflight_Allowed(m_memory, m_PC.GetValue(), 3))
++        {
++            m_PC.SetValue(m_PC.GetValue() + 6);
++            return;
++        }
+         OPCodes_TransferStart(0xC3);
+         return;
+     }
+@@ -555,7 +618,11 @@
+     if (m_transfer_state == 2)
+     {
+         m_cycles += 6;
+-        m_memory->Write(m_transfer_dest, m_memory->Read(m_transfer_source, true), true);
++        if (GG_VerifyBlockWrite_Allowed(3, m_transfer_dest))
++        {
++            GG_ObserveBlockByte(3, m_transfer_source, m_transfer_dest);
++            m_memory->Write(m_transfer_dest, m_memory->Read(m_transfer_source, true), true);
++        }
+         m_transfer_source--;
+         m_transfer_dest--;
+         m_transfer_length--;
+@@ -577,6 +644,11 @@
+ {
+     if (m_transfer_state == 0)
+     {
++        if (!GG_VerifyTransferPreflight_Allowed(m_memory, m_PC.GetValue(), 2))
++        {
++            m_PC.SetValue(m_PC.GetValue() + 6);
++            return;
++        }
+         OPCodes_TransferStart(0xE3);
+         return;
+     }
+@@ -584,7 +656,11 @@
+     if (m_transfer_state == 2)
+     {
+         m_cycles += 6;
+-        m_memory->Write(m_transfer_dest, m_memory->Read(m_transfer_source, true), true);
++        if (GG_VerifyBlockWrite_Allowed(2, m_transfer_dest))
++        {
++            GG_ObserveBlockByte(2, m_transfer_source, m_transfer_dest);
++            m_memory->Write(m_transfer_dest, m_memory->Read(m_transfer_source, true), true);
++        }
+         m_transfer_source++;
+         m_transfer_dest += (m_transfer_count & 1) ? -1 : 1;
+         m_transfer_count++;
+@@ -607,6 +683,11 @@
+ {
+     if (m_transfer_state == 0)
+     {
++        if (!GG_VerifyTransferPreflight_Allowed(m_memory, m_PC.GetValue(), 0))
++        {
++            m_PC.SetValue(m_PC.GetValue() + 6);
++            return;
++        }
+         OPCodes_TransferStart(0x73);
+         return;
+     }
+@@ -614,7 +695,11 @@
+     if (m_transfer_state == 2)
+     {
+         m_cycles += 6;
+-        m_memory->Write(m_transfer_dest, m_memory->Read(m_transfer_source, true), true);
++        if (GG_VerifyBlockWrite_Allowed(0, m_transfer_dest))
++        {
++            GG_ObserveBlockByte(0, m_transfer_source, m_transfer_dest);
++            m_memory->Write(m_transfer_dest, m_memory->Read(m_transfer_source, true), true);
++        }
+         m_transfer_source++;
+         m_transfer_dest++;
+         m_transfer_length--;
+@@ -636,6 +721,11 @@
+ {
+     if (m_transfer_state == 0)
+     {
++        if (!GG_VerifyTransferPreflight_Allowed(m_memory, m_PC.GetValue(), 1))
++        {
++            m_PC.SetValue(m_PC.GetValue() + 6);
++            return;
++        }
+         OPCodes_TransferStart(0xD3);
+         return;
+     }
+@@ -643,7 +733,11 @@
+     if (m_transfer_state == 2)
+     {
+         m_cycles += 6;
+-        m_memory->Write(m_transfer_dest, m_memory->Read(m_transfer_source, true), true);
++        if (GG_VerifyBlockWrite_Allowed(1, m_transfer_dest))
++        {
++            GG_ObserveBlockByte(1, m_transfer_source, m_transfer_dest);
++            m_memory->Write(m_transfer_dest, m_memory->Read(m_transfer_source, true), true);
++        }
+         m_transfer_source++;
+         m_transfer_length--;
+ 
+@@ -665,9 +759,24 @@
+     m_transfer_state = 2;
+     m_transfer_opcode = opcode;
+ 
+-    StackPush8(m_Y.GetValue());
+-    StackPush8(m_A.GetValue());
+-    StackPush8(m_X.GetValue());
++    // VERIFICATION-ONLY (Issue #459): a refused push writes nothing but still moves S. The three
++    // stack slots are then NEVER written, so the unconditional TransferEnd pops read three
++    // never-stored bytes. With the stack page mapped to $FF those bytes are VDC registers: $2102
++    // (data read buffer LSB), $2103 (MSB) and $2104 (status register, cleared by the read). The
++    // refusal therefore prevents the WRITE side effect only; it does not preserve A/X/Y and it is
++    // not a safe termination. This hook is a measurement aid, NOT a production safety mechanism.
++    if (GG_VerifyTransferStart_Allowed(m_S.GetValue()))
++    {
++        StackPush8(m_Y.GetValue());
++        StackPush8(m_A.GetValue());
++        StackPush8(m_X.GetValue());
++    }
++    else
++    {
++        m_S.Decrement();
++        m_S.Decrement();
++        m_S.Decrement();
++    }
+ 
+     m_transfer_source = Fetch16();
+     m_transfer_dest = Fetch16();

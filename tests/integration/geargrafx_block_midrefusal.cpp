@@ -1,8 +1,8 @@
 // Per-byte mid-transfer refusal and transfer-source read side effect probe (Issue #367, parent #173).
-// Local-only: links the GPL-3.0 pinned Geargrafx core (b49ae82a012eade566d72e9d61c9d95a5caa4da3).
+// Local-only: links the GPL-3.0 pinned Geargrafx core (0a74ecf7398a798f8b426818518ef0147fc6eced).
 // Never distribute this executable or the linked core. Synthetic BIOS/CD only.
 //
-// Verification-only patch (tests/integration/patches/geargrafx-b49ae82-block-write-guard.patch):
+// Verification-only patch (tests/integration/patches/geargrafx-0a74ecf-block-write-guard.patch):
 //   - gg_verify_block_write_guard: called before each byte Read/Write. Returning false skips that one
 //     byte's Read and Write, but the core still advances source/destination/length and still runs
 //     TransferEnd. This probe measures exactly that behaviour for multi-byte transfers; it is NOT a

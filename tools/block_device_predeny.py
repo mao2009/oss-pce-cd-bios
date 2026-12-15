@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """E4 block/device pre-deny, deny-by-default (Issue #737, child of #173/#367).
 
-Synthetic only, pinned Geargrafx b49ae82a012eade566d72e9d61c9d95a5caa4da3.
+Synthetic only, pinned Geargrafx 0a74ecf7398a798f8b426818518ef0147fc6eced.
 Reads no emulator source, BIOS or ROM byte; installs no genuine callee; makes no
 hardware claim. Production allowlist is UNDECIDED, so even a fully in-window
 transfer is PERMITTED_STATIC_ONLY with gate BLOCKED, mid-instruction halt is
@@ -23,7 +23,7 @@ post-detection observation would have been a pre-block, and no verdict here is a
 detection-after-side-effect result.
 """
 BLOCKED = "BLOCKED"
-PINNED_REVISION = "b49ae82a012eade566d72e9d61c9d95a5caa4da3"
+PINNED_REVISION = "0a74ecf7398a798f8b426818518ef0147fc6eced"
 OPS = ("TII", "TIN", "TDD", "TIA", "TAI")
 HARDWARE_BANK = 0xFF
 MAX_BYTES = 0x10000

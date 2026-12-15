@@ -2,7 +2,7 @@
 """Issue #366 (parent #173): free-running IRQ-entry refusal for IRQ2 / IRQ1 / TIQ on the pinned real core.
 
 The refusal is an in-core hook, not a harness single-step: a VERIFICATION-ONLY patch
-(patches/geargrafx-b49ae82-irq-entry-guard.patch, against b49ae82a012eade566d72e9d61c9d95a5caa4da3)
+(patches/geargrafx-0a74ecf-irq-entry-guard.patch, against 0a74ecf7398a798f8b426818518ef0147fc6eced)
 makes HuC6280::HandleIRQ call gg_verify_irq_entry_guard after the vector is selected and before the
 entry stack pushes and the PC change. The probe (geargrafx_irq_entry_guard.cpp) runs the core with
 RunToVBlank and no debugger stepping.
@@ -42,8 +42,8 @@ from geargrafx_api import build_command  # noqa: E402  (also puts tools/ on sys.
 from environment import dependency_dir  # noqa: E402
 from geargrafx_reference_guard import synthetic_media  # noqa: E402
 
-PINNED_CORE_REVISION = "b49ae82a012eade566d72e9d61c9d95a5caa4da3"
-PATCH = Path(__file__).resolve().parent / "patches" / "geargrafx-b49ae82-irq-entry-guard.patch"
+PINNED_CORE_REVISION = "0a74ecf7398a798f8b426818518ef0147fc6eced"
+PATCH = Path(__file__).resolve().parent / "patches" / "geargrafx-0a74ecf-irq-entry-guard.patch"
 PROBE_SOURCE = "geargrafx_irq_entry_guard.cpp"
 FRAMES = 2
 GUEST_LOOP_PC = 0x3E01        # BRA * after CLI (the entry pushes this PC)

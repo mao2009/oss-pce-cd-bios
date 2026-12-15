@@ -295,6 +295,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from build_dev_ipl_loader_bios import build_ipl_loader_bios  # noqa: E402
 from build_rom import build as build_dev_rom  # noqa: E402
 from environment import requires_cc65  # noqa: E402
+from rom_pins import approved_sha  # noqa: E402
 
 SEL = 0x0109
 MODE = "debug"
@@ -304,10 +305,9 @@ VARIANT = "main"
 # 41 B $34 EX_DMAMOD direct body (Option C) linked, and reproduced at the
 # synced HEAD 19b06b37. Old value e9890e3c... was the pre-R1 image. Build
 # conditions as documented above (pinned cc65 71746c8, debug, sel=$0109,
-# variant=main, no defines).
-EXPECTED_DEFAULT_SHA256 = (
-    "f75e53567328fac8657d3f17e0888a0c501c5d1afb1264390cf59511c285bd43"
-)
+# variant=main, no defines). The approved value lives once, in
+# spec/rom_pins.json (id: default-ipl-loader).
+EXPECTED_DEFAULT_SHA256 = approved_sha("default-ipl-loader")
 
 REBASELINE_HINT = (
     "default 256 KiB image hash moved; refusing to pass silently (Issue #696). "

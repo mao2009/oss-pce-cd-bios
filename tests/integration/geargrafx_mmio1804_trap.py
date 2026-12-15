@@ -2,7 +2,7 @@
 """Issue #179: can a guest `STA $1804` be rejected BEFORE its CD-ROM side effect?
 
 Runs the pinned real Geargrafx instruction-debugger core (local GPL-3.0 link,
-revision b49ae82a012eade566d72e9d61c9d95a5caa4da3; no code copied into this
+revision 0a74ecf7398a798f8b426818518ef0147fc6eced; no code copied into this
 repo) with a fully synthetic BIOS/CD. The synthetic guest executes
 ``LDA #$02 / STA $1804 / BRA *`` from page-1 work RAM with MPR0 == $FF, so CPU
 address $1804 reaches the CD-ROM reset register while the CPU-address write
@@ -126,7 +126,7 @@ def main():
           f"instruction boundary; verdict={verdict}; allowlisted ${POS_CONTROL:04X} control "
           "store landed; no gate change (slot $01 BLOCKED)")
     if verdict == "blocked_side_effect_before_stop":
-        print("BLOCKED: pre-side-effect rejection is impossible on pinned core b49ae82a "
+        print("BLOCKED: pre-side-effect rejection is impossible on pinned core 0a74ecf7 "
               "(Memory::Write completes the device write; the stop happens only at the "
               "instruction boundary). Detection alone is not acceptance.")
     else:

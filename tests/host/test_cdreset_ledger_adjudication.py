@@ -40,7 +40,7 @@ HYPOTHESIS = {
 # support any particular contract field, and its hash resolves to nothing.
 EVIDENCE_ENTRY = {
     'execution_conditions': 'SYNTHETIC test fixture; no real execution took place',
-    'core_revision': 'b49ae82a012eade566d72e9d61c9d95a5caa4da3',
+    'core_revision': '0a74ecf7398a798f8b426818518ef0147fc6eced',
     'input_type': 'SYNTHETIC placeholder input',
     'verification_result': 'SYNTHETIC placeholder result',
     'evidence_hash': 'd1a2f529224a70666ede15c4cf774da484bf1b96495a53e08d474f09f8ff5a50',
@@ -60,7 +60,7 @@ BLOCKED = {'status': 'BLOCKED', 'value': 'UNKNOWN', 'sources': [], 'confidence':
 REAL_ARTIFACT_BYTES = b'real-core cd-read probe artifact (test fixture bytes)\n'
 REAL_ENTRY = {
     'execution_conditions': 'REAL-CORE cd-read probe run on the pinned Geargrafx core',
-    'core_revision': 'b49ae82a012eade566d72e9d61c9d95a5caa4da3',
+    'core_revision': '0a74ecf7398a798f8b426818518ef0147fc6eced',
     'input_type': 'cd-read probe sector',
     'verification_result': 'probe observation matches the stored artifact',
     'evidence_hash': hashlib.sha256(REAL_ARTIFACT_BYTES).hexdigest(),

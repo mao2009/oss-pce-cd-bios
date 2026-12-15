@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Issue #499 (S3 of #473, method C): stack push/pop refused before the side effect, on the pinned real core.
 
-A VERIFICATION-ONLY patch (patches/geargrafx-b49ae82-stack-access-guard.patch, against
-b49ae82a012eade566d72e9d61c9d95a5caa4da3) makes HuC6280::StackPush8/16 and StackPop8/16 ask a guard BEFORE
+A VERIFICATION-ONLY patch (patches/geargrafx-0a74ecf-stack-access-guard.patch, against
+0a74ecf7398a798f8b426818518ef0147fc6eced) makes HuC6280::StackPush8/16 and StackPop8/16 ask a guard BEFORE
 any stack memory access and BEFORE S changes, and observes every CPU access of the hardware page through
 an observation-only hook in Memory::Read/Write. A refusal latches, performs no access, leaves S, and asks
 the debugger run loop to stop after the current instruction; the probe never resumes the guest. The
@@ -49,8 +49,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-PINNED_CORE_REVISION = "b49ae82a012eade566d72e9d61c9d95a5caa4da3"
-PATCH = Path(__file__).resolve().parent / "patches" / "geargrafx-b49ae82-stack-access-guard.patch"
+PINNED_CORE_REVISION = "0a74ecf7398a798f8b426818518ef0147fc6eced"
+PATCH = Path(__file__).resolve().parent / "patches" / "geargrafx-0a74ecf-stack-access-guard.patch"
 PROBE_SOURCE = "geargrafx_stack_access_guard.cpp"
 FRAMES = 2
 GUEST = 0x1E00

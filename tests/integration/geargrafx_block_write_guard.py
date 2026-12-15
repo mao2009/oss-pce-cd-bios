@@ -2,7 +2,7 @@
 """Issue #367 (parent #173): free-running pre-write refusal for TII/TIN/TIA/TDD/TAI byte stores.
 
 The refusal is an in-core hook, not a harness single-step: a VERIFICATION-ONLY patch
-(patches/geargrafx-b49ae82-block-write-guard.patch, against b49ae82a012eade566d72e9d61c9d95a5caa4da3)
+(patches/geargrafx-0a74ecf-block-write-guard.patch, against 0a74ecf7398a798f8b426818518ef0147fc6eced)
 makes the five block-transfer handlers call a guard before the per-byte read and Memory::Write.
 The probe (geargrafx_block_write_guard.cpp) runs the core with RunToVBlank and no debugger stepping.
 
@@ -62,8 +62,8 @@ from geargrafx_api import build_command  # noqa: E402  (also puts tools/ on sys.
 from environment import dependency_dir  # noqa: E402
 from geargrafx_reference_guard import synthetic_media  # noqa: E402
 
-PINNED_CORE_REVISION = "b49ae82a012eade566d72e9d61c9d95a5caa4da3"
-PATCH = Path(__file__).resolve().parent / "patches" / "geargrafx-b49ae82-block-write-guard.patch"
+PINNED_CORE_REVISION = "0a74ecf7398a798f8b426818518ef0147fc6eced"
+PATCH = Path(__file__).resolve().parent / "patches" / "geargrafx-0a74ecf-block-write-guard.patch"
 PROBE_SOURCE = "geargrafx_block_write_guard.cpp"
 FRAMES = 3
 GUEST_BASE = 0x3E00

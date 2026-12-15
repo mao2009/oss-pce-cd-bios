@@ -361,5 +361,551 @@ class ProvenanceGuardTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {'GITHUB_REPOSITORY': ''}):
             self.assertFalse(guard.pr_approval('pull_request', event, self.repo, self.base))
 
+
+class OwnerApprovalTests(unittest.TestCase):
+    """Personal-development Owner path: GitHub owner identity, exact record, fail closed."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.repo = Path(self.directory.name) / 'repo'
+        self.repo.mkdir()
+        self.git('init', '-b', 'main')
+        self.git('config', 'user.name', 'Fixture Author')
+        self.git('config', 'user.email', 'fixture@example.invalid')
+        self.write('fixtures/original.s', ORIGINAL_ASM)
+        self.commit()
+        self.base = self.git('rev-parse', 'HEAD')
+
+    def git(self, *args):
+        return subprocess.run(['git', *args], cwd=self.repo, check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    def commit(self):
+        self.git('add', '.')
+        self.git('commit', '-m', 'synthetic fixture')
+
+    def write(self, rel, data):
+        path = self.repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+    def owner_setup(self, asset=b'\x89PNG\r\n\x1a\n\x00synthetic owner asset'):
+        self.asset = asset
+        self.write('assets/branding/logo-pce.png', self.asset)
+        self.write(guard.ALLOWLIST, f'{sha(self.asset)}\tassets/branding/logo-pce.png\n'.encode())
+        self.commit()
+        self.head = self.git('rev-parse', 'HEAD')
+        self.event = {'pull_request': {'number': 7, 'head': {'sha': self.head}, 'user': {'login': 'author'}}}
+
+    def record(self, **overrides):
+        record = {
+            'pr': 7,
+            'head_sha': self.head,
+            'assets': [{'path': 'assets/branding/logo-pce.png', 'sha256': sha(self.asset)}],
+            'review': {'head_sha': self.head, 'independent': True,
+                       'evidence': 'https://github.com/owner/repo/pull/7#issuecomment-1'},
+        }
+        record.update(overrides)
+        return record
+
+    def body(self, **overrides):
+        return guard.OWNER_APPROVAL_MARKER + '\n```json\n' + json.dumps(self.record(**overrides)) + '\n```\n'
+
+    def comment(self, body=None, login='owner', edited=False, association='OWNER'):
+        return {'user': {'login': login}, 'body': body if body is not None else self.body(),
+                'author_association': association,
+                'created_at': '2026-12-15T01:00:00Z',
+                'updated_at': '2026-12-15T02:00:00Z' if edited else '2026-12-15T01:00:00Z'}
+
+    def owner_github(self, comments=(), roles=None, fail=()):
+        roles = roles if roles is not None else {'owner': 'admin'}
+
+        def fake(*arguments):
+            target = arguments[0]
+            if any(marker in target for marker in fail):
+                raise subprocess.CalledProcessError(1, ['gh', 'api', target])
+            if target == 'repos/owner/repo':
+                return 'owner\n'
+            if '/collaborators/' in target:
+                return f"{roles.get(target.rsplit('/', 2)[-2], 'none')}\n"
+            if target.endswith('/comments'):
+                return '\n'.join(json.dumps(comment) for comment in comments)
+            raise subprocess.CalledProcessError(1, ['gh', 'api', target])
+
+        return mock.patch.dict(os.environ, {'GITHUB_REPOSITORY': 'owner/repo'}), \
+            mock.patch.object(guard, 'github_api', side_effect=fake)
+
+    def approved(self, **kwargs):
+        env, api = self.owner_github(**kwargs)
+        with env, api:
+            return guard.owner_approval('pull_request', self.event, self.repo, self.base)
+
+    def test_valid_owner_record_allows(self):
+        self.owner_setup()
+        self.assertTrue(self.approved(comments=[self.comment()]))
+
+    def test_pr_approval_uses_owner_path_when_label_path_is_closed(self):
+        self.owner_setup()
+        env, api = self.owner_github(comments=[self.comment()])
+        with env, api:
+            self.assertTrue(guard.pr_approval('pull_request', self.event, self.repo, self.base))
+
+    def test_comment_from_non_owner_denies(self):
+        self.owner_setup()
+        self.assertFalse(self.approved(comments=[self.comment(login='stranger')]))
+
+    def test_owner_without_owner_association_denies(self):
+        self.owner_setup()
+        self.assertFalse(self.approved(comments=[self.comment(association='MEMBER')]))
+
+    def test_head_mismatch_denies(self):
+        self.owner_setup()
+        self.assertFalse(self.approved(comments=[self.comment(self.body(head_sha='0' * 40))]))
+
+    def test_asset_hash_mismatch_denies(self):
+        self.owner_setup()
+        bad = [{'path': 'assets/branding/logo-pce.png', 'sha256': '0' * 64}]
+        self.assertFalse(self.approved(comments=[self.comment(self.body(assets=bad))]))
+
+    def test_missing_independent_review_denies(self):
+        self.owner_setup()
+        review = {'head_sha': self.head, 'independent': False,
+                  'evidence': 'https://github.com/owner/repo/pull/7#issuecomment-1'}
+        self.assertFalse(self.approved(comments=[self.comment(self.body(review=review))]))
+
+    def test_label_only_is_not_owner_approval(self):
+        self.owner_setup()
+        self.assertFalse(self.approved(comments=[]))
+
+    def test_edited_approval_denies(self):
+        self.owner_setup()
+        self.assertFalse(self.approved(comments=[self.comment(edited=True)]))
+
+    def test_guard_change_cannot_self_approve(self):
+        self.owner_setup()
+        self.write('tools/provenance_guard.py', b'# changed\n')
+        self.commit()
+        self.head = self.git('rev-parse', 'HEAD')
+        self.event['pull_request']['head']['sha'] = self.head
+        self.assertFalse(self.approved(comments=[self.comment()]))
+
+    def test_approver_self_add_denies(self):
+        self.owner_setup()
+        self.write(guard.APPROVERS, b'owner\n')
+        self.commit()
+        self.head = self.git('rev-parse', 'HEAD')
+        self.event['pull_request']['head']['sha'] = self.head
+        self.assertFalse(self.approved(comments=[self.comment()]))
+
+    def test_disallowed_asset_path_denies(self):
+        self.owner_setup()
+        self.write('src/sneaky.png', self.asset)
+        self.write(guard.ALLOWLIST, f'{sha(self.asset)}\tassets/branding/logo-pce.png\n{sha(self.asset)}\tsrc/sneaky.png\n'.encode())
+        self.commit()
+        self.head = self.git('rev-parse', 'HEAD')
+        self.event['pull_request']['head']['sha'] = self.head
+        assets = [{'path': 'assets/branding/logo-pce.png', 'sha256': sha(self.asset)},
+                  {'path': 'src/sneaky.png', 'sha256': sha(self.asset)}]
+        self.assertFalse(self.approved(comments=[self.comment(self.body(assets=assets))]))
+
+    def test_permission_api_unavailable_denies(self):
+        self.owner_setup()
+        self.assertFalse(self.approved(comments=[self.comment()], fail=('repos/owner/repo',)))
+
+    def test_denylisted_asset_denies(self):
+        self.owner_setup()
+        self.write(guard.DENYLIST, f'{sha(self.asset)}\n'.encode())
+        self.commit()
+        self.head = self.git('rev-parse', 'HEAD')
+        self.event['pull_request']['head']['sha'] = self.head
+        self.assertFalse(self.approved(comments=[self.comment()]))
+
+    def test_commit_after_approval_denies(self):
+        self.owner_setup()
+        old = self.head
+        self.write('docs/note.md', b'note\n')
+        self.commit()
+        self.head = self.git('rev-parse', 'HEAD')
+        self.event['pull_request']['head']['sha'] = self.head
+        record = self.record(head_sha=old)
+        body = guard.OWNER_APPROVAL_MARKER + '\n```json\n' + json.dumps(record) + '\n```\n'
+        self.assertFalse(self.approved(comments=[self.comment(body)]))
+
+    def test_stale_allowlist_pin_denies(self):
+        self.owner_setup()
+        self.write('assets/branding/logo-pce.png', self.asset + b'changed')
+        self.commit()
+        self.head = self.git('rev-parse', 'HEAD')
+        self.event['pull_request']['head']['sha'] = self.head
+        assets = [{'path': 'assets/branding/logo-pce.png', 'sha256': sha(self.asset + b'changed')}]
+        self.assertFalse(self.approved(comments=[self.comment(self.body(assets=assets))]))
+
+    def test_extra_allowlist_entry_denies(self):
+        self.owner_setup()
+        extra = b'extra original binary\x00'
+        self.write('fixtures/extra.dat', extra)
+        with open(self.repo / guard.ALLOWLIST, 'ab') as stream:
+            stream.write(f'{sha(extra)}\tfixtures/extra.dat\n'.encode())
+        self.commit()
+        self.head = self.git('rev-parse', 'HEAD')
+        self.event['pull_request']['head']['sha'] = self.head
+        self.assertFalse(self.approved(comments=[self.comment()]))
+
+    def test_deleting_protected_file_denies(self):
+        self.write(guard.DENYLIST, b'0' * 64 + b'\n')
+        self.commit()
+        self.base = self.git('rev-parse', 'HEAD')
+        self.owner_setup()
+        self.git('rm', '-q', guard.DENYLIST)
+        self.commit()
+        self.head = self.git('rev-parse', 'HEAD')
+        self.event['pull_request']['head']['sha'] = self.head
+        self.assertFalse(self.approved(comments=[self.comment()]))
+
+    def test_removing_allowlist_entry_denies(self):
+        self.owner_setup()
+        self.write(guard.ALLOWLIST, b'# empty\n')
+        self.commit()
+        self.head = self.git('rev-parse', 'HEAD')
+        self.event['pull_request']['head']['sha'] = self.head
+        self.assertFalse(self.approved(comments=[self.comment()]))
+
+    def test_malformed_record_denies(self):
+        self.owner_setup()
+        body = guard.OWNER_APPROVAL_MARKER + '\n```json\n{not json}\n```\n'
+        self.assertFalse(self.approved(comments=[self.comment(body)]))
+
+    def test_comments_api_failure_denies(self):
+        self.owner_setup()
+        self.assertFalse(self.approved(comments=[self.comment()], fail=('/comments',)))
+
+    def test_non_github_review_evidence_denies(self):
+        self.owner_setup()
+        review = {'head_sha': self.head, 'independent': True, 'evidence': 'https://example.com/review'}
+        self.assertFalse(self.approved(comments=[self.comment(self.body(review=review))]))
+
+    def test_pr_number_mismatch_denies(self):
+        self.owner_setup()
+        self.assertFalse(self.approved(comments=[self.comment(self.body(pr=8))]))
+
+    def test_path_traversal_denies(self):
+        self.owner_setup()
+        self.write('assets/logo.png', self.asset)
+        assets = [{'path': 'assets/branding/../logo.png', 'sha256': sha(self.asset)}]
+        self.assertFalse(self.approved(comments=[self.comment(self.body(assets=assets))]))
+
+
+    def test_review_evidence_wrong_repository_denies(self):
+        self.owner_setup()
+        review = {'head_sha': self.head, 'independent': True,
+                  'evidence': 'https://github.com/other/repo/pull/7#issuecomment-1'}
+        self.assertFalse(self.approved(comments=[self.comment(self.body(review=review))]))
+
+    def test_review_evidence_wrong_pr_denies(self):
+        self.owner_setup()
+        review = {'head_sha': self.head, 'independent': True,
+                  'evidence': 'https://github.com/owner/repo/pull/8#issuecomment-1'}
+        self.assertFalse(self.approved(comments=[self.comment(self.body(review=review))]))
+
+    def test_review_evidence_without_artifact_fragment_denies(self):
+        self.owner_setup()
+        review = {'head_sha': self.head, 'independent': True,
+                  'evidence': 'https://github.com/owner/repo/pull/7'}
+        self.assertFalse(self.approved(comments=[self.comment(self.body(review=review))]))
+
+    def test_review_evidence_unknown_fragment_denies(self):
+        self.owner_setup()
+        review = {'head_sha': self.head, 'independent': True,
+                  'evidence': 'https://github.com/owner/repo/pull/7#discussion'}
+        self.assertFalse(self.approved(comments=[self.comment(self.body(review=review))]))
+
+    def test_review_evidence_review_fragment_is_accepted(self):
+        self.owner_setup()
+        review = {'head_sha': self.head, 'independent': True,
+                  'evidence': 'https://github.com/owner/repo/pull/7#pullrequestreview-123'}
+        self.assertTrue(self.approved(comments=[self.comment(self.body(review=review))]))
+
+
+    def test_surrounding_whitespace_is_allowed(self):
+        self.owner_setup()
+        self.assertTrue(self.approved(comments=[self.comment('\n  ' + self.body() + '\n ')]))
+
+    def test_explanation_before_approval_block_denies(self):
+        self.owner_setup()
+        body = 'I do not approve this. Example only:\n' + self.body()
+        self.assertFalse(self.approved(comments=[self.comment(body)]))
+
+    def test_text_after_approval_block_denies(self):
+        self.owner_setup()
+        self.assertFalse(self.approved(comments=[self.comment(self.body() + 'Thanks!\n')]))
+
+    def test_quoted_approval_command_denies(self):
+        self.owner_setup()
+        quoted = '\n'.join('> ' + line for line in self.body().splitlines())
+        self.assertFalse(self.approved(comments=[self.comment(quoted)]))
+
+    def test_marker_suffix_denies(self):
+        self.owner_setup()
+        body = self.body().replace(guard.OWNER_APPROVAL_MARKER,
+                                   guard.OWNER_APPROVAL_MARKER + '-example', 1)
+        self.assertFalse(self.approved(comments=[self.comment(body)]))
+
+    def test_multiple_markers_deny(self):
+        self.owner_setup()
+        body = guard.OWNER_APPROVAL_MARKER + '\n' + self.body()
+        self.assertFalse(self.approved(comments=[self.comment(body)]))
+
+    def test_multiple_json_blocks_deny(self):
+        self.owner_setup()
+        body = self.body() + '\n```json\n' + json.dumps(self.record()) + '\n```\n'
+        self.assertFalse(self.approved(comments=[self.comment(body)]))
+
+class PushApprovalTests(unittest.TestCase):
+    """Main-push approval must reconstruct one merged PR and its exact prior approval."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.repo = Path(self.directory.name) / 'repo'
+        self.repo.mkdir()
+        self.git('init', '-b', 'main')
+        self.git('config', 'user.name', 'Fixture Author')
+        self.git('config', 'user.email', 'fixture@example.invalid')
+        self.write('fixtures/original.s', ORIGINAL_ASM)
+        self.commit()
+        self.main_base = self.git('rev-parse', 'HEAD')
+
+    def git(self, *args):
+        return subprocess.run(['git', *args], cwd=self.repo, check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    def commit(self):
+        self.git('add', '.')
+        self.git('commit', '-m', 'synthetic fixture')
+
+    def write(self, rel, data):
+        path = self.repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+    def merge_asset_pr(self):
+        self.git('checkout', '-b', 'feature')
+        self.asset = b'\x89PNG\r\n\x1a\n\x00synthetic push asset'
+        self.write('assets/branding/logo-pce.png', self.asset)
+        self.write(guard.ALLOWLIST, f'{sha(self.asset)}\tassets/branding/logo-pce.png\n'.encode())
+        self.commit()
+        self.pr_head = self.git('rev-parse', 'HEAD')
+        self.git('checkout', 'main')
+        self.git('merge', '--no-ff', 'feature', '-m', 'merge approved asset PR')
+        self.after = self.git('rev-parse', 'HEAD')
+        self.event = {'before': self.main_base, 'after': self.after, 'ref': 'refs/heads/main'}
+
+    def record_body(self, **overrides):
+        record = {
+            'pr': 7,
+            'head_sha': self.pr_head,
+            'assets': [{'path': 'assets/branding/logo-pce.png', 'sha256': sha(self.asset)}],
+            'review': {'head_sha': self.pr_head, 'independent': True,
+                       'evidence': 'https://github.com/owner/repo/pull/7#issuecomment-1'},
+        }
+        record.update(overrides)
+        return guard.OWNER_APPROVAL_MARKER + '\n```json\n' + json.dumps(record) + '\n```\n'
+
+    def comment(self, body=None, created='2026-01-01T00:00:00Z', updated=None):
+        return {'user': {'login': 'owner'}, 'author_association': 'OWNER',
+                'created_at': created, 'updated_at': updated or created,
+                'body': body if body is not None else self.record_body()}
+
+    def pr(self, **overrides):
+        data = {'number': 7, 'state': 'closed', 'merged_at': '2026-01-02T00:00:00Z',
+                'merge_commit_sha': self.after, 'base': {'ref': 'main'},
+                'head': {'sha': self.pr_head}, 'user': {'login': 'author'}}
+        data.update(overrides)
+        return data
+
+    def push_github(self, prs=(), comments=(), events=(), roles=None, fail=()):
+        roles = roles or {}
+
+        def fake(*arguments):
+            target = arguments[0]
+            if any(marker in target for marker in fail):
+                raise subprocess.CalledProcessError(1, ['gh', 'api', target])
+            if target == 'repos/owner/repo':
+                return 'owner\n'
+            if '/commits/' in target and target.endswith('/pulls'):
+                return '\n'.join(json.dumps(pr) for pr in prs)
+            if target.endswith('/comments'):
+                return '\n'.join(json.dumps(comment) for comment in comments)
+            if target.endswith('/events'):
+                return '\n'.join(json.dumps(event) for event in events)
+            if '/collaborators/' in target:
+                return f"{roles.get(target.rsplit('/', 2)[-2], 'none')}\n"
+            raise subprocess.CalledProcessError(1, ['gh', 'api', target])
+
+        return mock.patch.dict(os.environ, {'GITHUB_REPOSITORY': 'owner/repo'}), \
+            mock.patch.object(guard, 'github_api', side_effect=fake)
+
+    def approved(self, **kwargs):
+        env, api = self.push_github(**kwargs)
+        with env, api:
+            return guard.push_approval('push', self.event, self.repo)
+
+    def test_merged_approved_pr_allows(self):
+        self.merge_asset_pr()
+        self.assertTrue(self.approved(prs=[self.pr()], comments=[self.comment()]))
+
+    def test_unapproved_push_denies(self):
+        self.merge_asset_pr()
+        self.assertFalse(self.approved(prs=[self.pr()], comments=[]))
+
+    def test_approval_after_merge_denies(self):
+        self.merge_asset_pr()
+        self.assertFalse(self.approved(prs=[self.pr()], comments=[self.comment(created='2026-01-03T00:00:00Z')]))
+
+    def test_head_mismatch_denies(self):
+        self.merge_asset_pr()
+        self.assertFalse(self.approved(prs=[self.pr()], comments=[self.comment(self.record_body(head_sha='0' * 40))]))
+
+    def test_asset_hash_mismatch_denies(self):
+        self.merge_asset_pr()
+        assets = [{'path': 'assets/branding/logo-pce.png', 'sha256': '0' * 64}]
+        self.assertFalse(self.approved(prs=[self.pr()], comments=[self.comment(self.record_body(assets=assets))]))
+
+    def test_direct_push_without_pr_denies(self):
+        self.write('docs/note.md', b'note\n')
+        self.commit()
+        self.event = {'before': self.main_base, 'after': self.git('rev-parse', 'HEAD'), 'ref': 'refs/heads/main'}
+        self.assertFalse(self.approved(prs=[]))
+
+    def test_multiple_candidate_prs_denies(self):
+        self.merge_asset_pr()
+        self.assertFalse(self.approved(prs=[self.pr(), self.pr(number=8)],
+                                      comments=[self.comment()]))
+
+    def test_multiple_first_parent_commits_denies(self):
+        self.merge_asset_pr()
+        self.write('docs/note.md', b'note\n')
+        self.commit()
+        self.event['after'] = self.git('rev-parse', 'HEAD')
+        self.assertFalse(self.approved(prs=[self.pr(merge_commit_sha=self.event['after'])],
+                                      comments=[self.comment()]))
+
+    def test_api_failure_denies(self):
+        self.merge_asset_pr()
+        self.assertFalse(self.approved(prs=[self.pr()], comments=[self.comment()], fail=('/commits/',)))
+
+    def test_check_repo_with_push_approval_passes(self):
+        self.merge_asset_pr()
+        env, api = self.push_github(prs=[self.pr()], comments=[self.comment()])
+        with env, api:
+            self.assertEqual(guard.check_repo(self.repo, self.main_base,
+                                              approve=lambda: guard.push_approval('push', self.event, self.repo)), 2)
+
+    def test_check_repo_without_push_approval_fails(self):
+        self.merge_asset_pr()
+        with self.assertRaisesRegex(ProvenanceViolation, 'without maintainer approval'):
+            guard.check_repo(self.repo, self.main_base, approve=lambda: False)
+
+    def test_existing_label_approval_on_push_is_preserved(self):
+        self.write(guard.APPROVERS, b'admin1\n')
+        self.commit()
+        self.main_base = self.git('rev-parse', 'HEAD')
+        self.merge_asset_pr()
+        events = [label_event('labeled', 'admin1', at='2025-12-31T00:00:00Z')]
+        self.assertTrue(self.approved(prs=[self.pr()], comments=[], events=events,
+                                      roles={'admin1': 'admin'}))
+
+
+    def test_label_after_merge_denies(self):
+        self.write(guard.APPROVERS, b'admin1\n')
+        self.commit()
+        self.main_base = self.git('rev-parse', 'HEAD')
+        self.merge_asset_pr()
+        self.assertFalse(self.approved(prs=[self.pr()], comments=[],
+                                      events=[label_event('labeled', 'admin1', at='2026-01-03T00:00:00Z')],
+                                      roles={'admin1': 'admin'}))
+
+    def test_label_at_merge_time_denies(self):
+        self.write(guard.APPROVERS, b'admin1\n')
+        self.commit()
+        self.main_base = self.git('rev-parse', 'HEAD')
+        self.merge_asset_pr()
+        self.assertFalse(self.approved(prs=[self.pr()], comments=[],
+                                      events=[label_event('labeled', 'admin1', at='2026-01-02T00:00:00Z')],
+                                      roles={'admin1': 'admin'}))
+
+    def test_label_without_timestamp_denies(self):
+        self.write(guard.APPROVERS, b'admin1\n')
+        self.commit()
+        self.main_base = self.git('rev-parse', 'HEAD')
+        self.merge_asset_pr()
+        self.assertFalse(self.approved(prs=[self.pr()], comments=[],
+                                      events=[label_event('labeled', 'admin1', at=None)],
+                                      roles={'admin1': 'admin'}))
+
+    def test_label_with_invalid_timestamp_denies(self):
+        self.write(guard.APPROVERS, b'admin1\n')
+        self.commit()
+        self.main_base = self.git('rev-parse', 'HEAD')
+        self.merge_asset_pr()
+        self.assertFalse(self.approved(prs=[self.pr()], comments=[],
+                                      events=[label_event('labeled', 'admin1', at='not-a-time')],
+                                      roles={'admin1': 'admin'}))
+
+    def test_label_removed_before_merge_denies(self):
+        self.write(guard.APPROVERS, b'admin1\n')
+        self.commit()
+        self.main_base = self.git('rev-parse', 'HEAD')
+        self.merge_asset_pr()
+        events = [label_event('labeled', 'admin1', at='2026-01-01T00:00:00Z'),
+                  label_event('unlabeled', 'admin1', at='2026-01-01T01:00:00Z')]
+        self.assertFalse(self.approved(prs=[self.pr()], comments=[], events=events,
+                                      roles={'admin1': 'admin'}))
+
+    def test_same_time_label_events_deny(self):
+        self.write(guard.APPROVERS, b'admin1\n')
+        self.commit()
+        self.main_base = self.git('rev-parse', 'HEAD')
+        self.merge_asset_pr()
+        events = [label_event('unlabeled', 'admin1', at='2026-01-01T00:00:00Z'),
+                  label_event('labeled', 'admin1', at='2026-01-01T00:00:00Z')]
+        self.assertFalse(self.approved(prs=[self.pr()], comments=[], events=events,
+                                      roles={'admin1': 'admin'}))
+
+    def test_relabel_after_merge_does_not_revive_denied_approval(self):
+        self.write(guard.APPROVERS, b'admin1\n')
+        self.commit()
+        self.main_base = self.git('rev-parse', 'HEAD')
+        self.merge_asset_pr()
+        events = [label_event('labeled', 'admin1', at='2026-01-01T00:00:00Z'),
+                  label_event('unlabeled', 'admin1', at='2026-01-01T01:00:00Z'),
+                  label_event('labeled', 'admin1', at='2026-01-03T00:00:00Z')]
+        self.assertFalse(self.approved(prs=[self.pr()], comments=[], events=events,
+                                      roles={'admin1': 'admin'}))
+
+
+    def test_missing_merge_time_denies(self):
+        self.merge_asset_pr()
+        self.assertFalse(self.approved(prs=[self.pr(merged_at=None)], comments=[self.comment()]))
+
+    def test_invalid_merge_time_denies(self):
+        self.merge_asset_pr()
+        self.assertFalse(self.approved(prs=[self.pr(merged_at='not-a-time')], comments=[self.comment()]))
+
+    def test_label_reapplied_before_merge_allows(self):
+        self.write(guard.APPROVERS, b'admin1\n')
+        self.commit()
+        self.main_base = self.git('rev-parse', 'HEAD')
+        self.merge_asset_pr()
+        events = [label_event('labeled', 'admin1', at='2026-01-01T00:00:00Z'),
+                  label_event('unlabeled', 'admin1', at='2026-01-01T01:00:00Z'),
+                  label_event('labeled', 'admin1', at='2026-01-01T02:00:00Z')]
+        self.assertTrue(self.approved(prs=[self.pr()], comments=[], events=events,
+                                      roles={'admin1': 'admin'}))
+
+
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -1,9 +1,9 @@
 // Free-running pre-write guard probe for TII/TIN/TIA/TDD/TAI byte stores (Issue #367, parent #173).
-// Local-only: links the GPL-3.0 pinned Geargrafx core (b49ae82a012eade566d72e9d61c9d95a5caa4da3).
+// Local-only: links the GPL-3.0 pinned Geargrafx core (0a74ecf7398a798f8b426818518ef0147fc6eced).
 // Never distribute this executable or the linked core. Synthetic BIOS/CD only.
 //
 // The refusal happens INSIDE the core: the patched block-transfer handlers
-// (tests/integration/patches/geargrafx-b49ae82-block-write-guard.patch) call
+// (tests/integration/patches/geargrafx-0a74ecf-block-write-guard.patch) call
 // gg_verify_block_write_guard before the byte read and Memory::Write. RunToVBlank runs free,
 // with no debugger stepping.
 //
