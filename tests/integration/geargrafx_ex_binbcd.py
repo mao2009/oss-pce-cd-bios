@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from environment import core_path  # noqa: E402
-from core_provenance import require_reported_revision  # noqa: E402
+from core_provenance import required_revision, require_reported_revision  # noqa: E402
 from ex_binbcd import binbcd_packed, build_probe  # noqa: E402
 from geargrafx_smoke import GameInfo, SystemInfo  # noqa: E402
 
@@ -108,7 +108,7 @@ def main():
     out = ROOT / "build" / args.mode / "ex-binbcd"
     rom, symbols = build_probe(out)
     observed = run_worker(core, rom)
-    require_reported_revision(observed["core_version"])
+    selection = require_reported_revision(observed["core_version"])
     bad = mismatches(bytes.fromhex(observed["ram_hex"]))
     if bad:
         raise ValueError("guest/model mismatch: " + "; ".join(bad[:8]))
@@ -128,7 +128,8 @@ def main():
         "status": "PASS", "inputs": "0..255", "frames": FRAMES,
         "rom_sha256": hashlib.sha256(rom.read_bytes()).hexdigest(),
         "core_sha256": hashlib.sha256(core.read_bytes()).hexdigest(),
-        "geargrafx_revision": observed["core_version"], "mutation_negative": "PASS_EXPECTED_FAILURE",
+        "geargrafx_revision": required_revision(), "mutation_negative": "PASS_EXPECTED_FAILURE",
+        "core_revision_identity": selection.evidence_fields(),
         "samples": {str(v): {"a": ram[0x100 + v], "p": ram[0x200 + v]} for v in (0, 9, 10, 99, 100, 255)},
     }, indent=2, sort_keys=True) + "\n")
     print("PASS real Geargrafx EX_BINBCD (project-own packed spec): inputs 0..255 match host model; mutation rejected")

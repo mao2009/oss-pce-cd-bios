@@ -735,7 +735,20 @@ class SmokeHandoffTests(unittest.TestCase):
     def _good_smoke(self, digest):
         return {"schema_version": 1, "status": "PASS", "scope": "hucard-smoke-only",
                 "rom_sha256": digest, "geargrafx_revision": "rev-pin",
-                "core_sha256": "x" * 64, "observations": []}
+                "core_sha256": "x" * 64, "observations": [],
+                "core_revision_identity": {"mode": "PIN", "selected_revision": "rev-pin",
+                                           "label": None, "selector": None}}
+
+    def _smoke_problems(self, smoke, rom_bytes=b"ROMBYTES"):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            evs, shards, live, live_host, direct_path, rom = self._world(
+                td, smoke=smoke, rom_bytes=rom_bytes)
+            return shard.aggregate(
+                evs, shards=shards, live_integration_ids=live, live_host_ids=live_host,
+                identity=self._identity(),
+                smoke_evidence_path=os.path.join(td, "direct", "evidence.json"),
+                smoke_rom_path=rom)
 
     def test_smoke_ok_green(self):
         import tempfile, hashlib
@@ -847,6 +860,82 @@ class SmokeHandoffTests(unittest.TestCase):
                 smoke_rom_path=rom)
             self.assertTrue(any("schema_version" in p for p in problems), problems)
 
+    # --- A-01: candidate evidence must never satisfy the formal pin consumer -----
+
+    CANDIDATE = "0a74ecf7398a798f8b426818518ef0147fc6eced"
+
+    def _candidate_identity(self, selected=None):
+        selected = selected or self.CANDIDATE
+        return {"mode": "CANDIDATE", "selected_revision": selected,
+                "label": "1.8.10-31",
+                "selector": "GEARGRAFX_CORE_REVISION=" + selected}
+
+    def test_smoke_valid_pin_identity_green(self):
+        import hashlib
+        problems = self._smoke_problems(self._good_smoke(hashlib.sha256(b"ROMBYTES").hexdigest()))
+        self.assertEqual([], problems, problems)
+
+    def test_smoke_explicit_candidate_identity_red(self):
+        import hashlib
+        smoke = self._good_smoke(hashlib.sha256(b"ROMBYTES").hexdigest())
+        smoke["geargrafx_revision"] = self.CANDIDATE
+        smoke["core_revision_identity"] = self._candidate_identity()
+        problems = self._smoke_problems(smoke)
+        self.assertTrue(any("candidate identity" in p for p in problems), problems)
+
+    def test_smoke_candidate_claiming_the_old_pin_red(self):
+        # The A-01 leak: geargraf_revision stays at the pin while the candidate ran.
+        import hashlib
+        smoke = self._good_smoke(hashlib.sha256(b"ROMBYTES").hexdigest())
+        self.assertEqual("rev-pin", smoke["geargrafx_revision"])
+        smoke["core_revision_identity"] = self._candidate_identity()
+        problems = self._smoke_problems(smoke)
+        self.assertTrue(any("candidate identity" in p for p in problems), problems)
+
+    def test_smoke_identity_mismatch_red(self):
+        import hashlib
+        smoke = self._good_smoke(hashlib.sha256(b"ROMBYTES").hexdigest())
+        smoke["core_revision_identity"] = {"mode": "PIN",
+                                           "selected_revision": self.CANDIDATE,
+                                           "label": None, "selector": None}
+        problems = self._smoke_problems(smoke)
+        self.assertTrue(any("PIN mode for the candidate revision" in p for p in problems),
+                        problems)
+
+    def test_smoke_identity_contradiction_red(self):
+        import hashlib
+        smoke = self._good_smoke(hashlib.sha256(b"ROMBYTES").hexdigest())
+        smoke["core_revision_identity"]["selector"] = (
+            "GEARGRAFX_CORE_REVISION=" + self.CANDIDATE)
+        problems = self._smoke_problems(smoke)
+        self.assertTrue(any("selector" in p and "contradicts" in p for p in problems),
+                        problems)
+
+    def test_smoke_unknown_identity_revision_red(self):
+        import hashlib
+        smoke = self._good_smoke(hashlib.sha256(b"ROMBYTES").hexdigest())
+        smoke["core_revision_identity"] = {"mode": "PIN", "selected_revision": "f" * 40,
+                                           "label": None, "selector": None}
+        problems = self._smoke_problems(smoke)
+        self.assertTrue(any("not the required pin" in p for p in problems), problems)
+
+    def test_smoke_missing_identity_red(self):
+        import hashlib
+        smoke = self._good_smoke(hashlib.sha256(b"ROMBYTES").hexdigest())
+        del smoke["core_revision_identity"]
+        problems = self._smoke_problems(smoke)
+        self.assertTrue(any("identity is missing" in p for p in problems), problems)
+
+    def test_smoke_invalid_identity_red(self):
+        import hashlib
+        for bad in ("PIN", {"mode": "PIN"}, {"mode": "OTHER", "selected_revision": "rev-pin"},
+                    {"mode": "PIN", "selected_revision": 7}, []):
+            smoke = self._good_smoke(hashlib.sha256(b"ROMBYTES").hexdigest())
+            smoke["core_revision_identity"] = bad
+            problems = self._smoke_problems(smoke)
+            self.assertTrue(any("core identity is not the formal pin" in p for p in problems),
+                            (bad, problems))
+
 
 class StaticHandoffBindingTests(unittest.TestCase):
     """MAJOR 1: the published handoff tree must be the static-verified tree.
@@ -914,7 +1003,9 @@ class StaticHandoffBindingTests(unittest.TestCase):
                  "scope": "hucard-smoke-only",
                  "rom_sha256": hashlib.sha256(handoff_rom).hexdigest(),
                  "geargrafx_revision": "rev-pin", "core_sha256": "x" * 64,
-                 "observations": []}
+                 "observations": [],
+                 "core_revision_identity": {"mode": "PIN", "selected_revision": "rev-pin",
+                                            "label": None, "selector": None}}
         direct_dir = os.path.join(os.path.dirname(kw["static_rom_path"]), "direct")
         os.makedirs(direct_dir)
         direct_path = os.path.join(direct_dir, "evidence.json")

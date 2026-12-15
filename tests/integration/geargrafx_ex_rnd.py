@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from environment import core_path  # noqa: E402
-from core_provenance import require_reported_revision  # noqa: E402
+from core_provenance import required_revision, require_reported_revision  # noqa: E402
 from ex_rnd import build_probe, rnd_sequence  # noqa: E402
 from geargrafx_ex_binbcd import run_worker  # noqa: E402  (shared real-core worker, RAM $2200-$25FF)
 
@@ -47,7 +47,7 @@ def main():
     out = ROOT / "build" / args.mode / "ex-rnd"
     rom, symbols = build_probe(out)
     observed = run_worker(core, rom)
-    require_reported_revision(observed["core_version"])
+    selection = require_reported_revision(observed["core_version"])
     ram = bytes.fromhex(observed["ram_hex"])
     bad = mismatches(ram)
     if bad:
@@ -68,7 +68,8 @@ def main():
         "phases": {name: {"seed": seed, "ram_offset": offset} for name, seed, offset, _ in PHASES},
         "rom_sha256": hashlib.sha256(rom.read_bytes()).hexdigest(),
         "core_sha256": hashlib.sha256(core.read_bytes()).hexdigest(),
-        "geargrafx_revision": observed["core_version"], "mutation_negative": "PASS_EXPECTED_FAILURE",
+        "geargrafx_revision": required_revision(), "mutation_negative": "PASS_EXPECTED_FAILURE",
+        "core_revision_identity": selection.evidence_fields(),
     }, indent=2, sort_keys=True) + "\n")
     print("PASS real Geargrafx EX_RND (project-own LFSR): 3 phases x 256 calls match host model; mutation rejected")
 

@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from environment import DEPENDENCIES, core_path, executable  # noqa: E402
-from core_provenance import require_reported_revision, select_core  # noqa: E402
+from core_provenance import required_revision, require_reported_revision  # noqa: E402
 from geargrafx_smoke import GameInfo, SystemInfo  # noqa: E402
 from ma_mul8s_model import check_row, expected_row  # noqa: E402
 
@@ -129,7 +129,7 @@ def run(output):
     core = core_path()
     rom = build(output)
     observed = run_worker(core, rom)
-    require_reported_revision(observed["core_version"])
+    selection = require_reported_revision(observed["core_version"])
     errors = judge(observed)
     if errors:
         raise ValueError(f"{len(errors)} MA_MUL8S mismatches on real core, first: {errors[:5]}")
@@ -151,8 +151,8 @@ def run(output):
             "contract only, reference BIOS ABI UNVERIFIED", "pairs_checked": 65536, "mismatches": 0,
             "rom_sha256": hashlib.sha256(data).hexdigest(),
             "core_sha256": hashlib.sha256(core.read_bytes()).hexdigest(),
-            "geargrafx_revision": observed["core_version"],
-            "core_revision_identity": select_core().evidence_fields(),
+            "geargrafx_revision": required_revision(),
+            "core_revision_identity": selection.evidence_fields(),
             "cc65_revision": DEPENDENCIES["cc65"]["revision"],
             "max_frames_per_row": observed["max_frames_per_row"], "edge_products_hex": edges,
             "negative_control": {name: f"FAIL as expected ({n} mismatches without {name} fix)" for name, n in negatives.items()},

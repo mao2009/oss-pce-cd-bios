@@ -228,6 +228,47 @@ def require_reported_revision(reported, environ=None):
     return selection
 
 
+def pin_identity_problem(identity, required=None):
+    """Why a recorded ``core_revision_identity`` is not formal pin identity, or None.
+
+    ``identity`` is the additive mapping real-core harnesses record
+    (``CoreSelection.evidence_fields()``): ``mode``, ``selected_revision`` and the optional
+    ``label``/``selector``. A pin-bound consumer may accept only mode ``PIN`` with exactly
+    the required revision: candidate, auxiliary, unknown, missing, malformed and
+    self-contradictory identities are refused with a reason. ``required`` defaults to the
+    dependency pin. This checks the identity mapping alone; a consumer that also reads the
+    legacy pin field must additionally require it to equal ``selected_revision``.
+    """
+    pin = required_revision() if required is None else required
+    if not isinstance(identity, dict):
+        return "identity is missing or not a mapping"
+    mode = identity.get("mode")
+    selected = identity.get("selected_revision")
+    if mode not in (PIN_MODE, CANDIDATE_MODE):
+        return f"identity mode {mode!r} is neither {PIN_MODE!r} nor {CANDIDATE_MODE!r}"
+    if not isinstance(selected, str) or not selected:
+        return "identity selected_revision is missing or not a non-empty string"
+    if mode == CANDIDATE_MODE:
+        return (f"candidate identity (mode {CANDIDATE_MODE}, selected {selected}) is never "
+                "formal pin evidence")
+    if selected != pin:
+        if selected in CANDIDATE_CORES:
+            return f"identity claims PIN mode for the candidate revision {selected}"
+        if selected in AUXILIARY_CORES:
+            return f"identity claims PIN mode for the auxiliary revision {selected}"
+        return f"identity selected revision {selected} is not the required pin {pin}"
+    label = identity.get("label")
+    if label is not None:
+        return f"identity claims PIN mode with a core label {label!r}"
+    selector = identity.get("selector")
+    if selector is not None:
+        if not isinstance(selector, str) or not selector.startswith(SELECTION_ENV + "="):
+            return f"identity selector {selector!r} is malformed"
+        if selector.split("=", 1)[1].strip().lower() != selected:
+            return f"identity selector {selector!r} contradicts selected revision {selected}"
+    return None
+
+
 def _artifact_path(value):
     if not isinstance(value, str) or not value or "\\" in value:
         raise ManifestError(f"artifact path must be a non-empty POSIX relative path: {value!r}")

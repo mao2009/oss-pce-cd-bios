@@ -23,7 +23,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 from environment import core_path, executable  # noqa: E402
-from core_provenance import require_reported_revision, select_core  # noqa: E402
+from core_provenance import required_revision, require_reported_revision  # noqa: E402
 from geargrafx_smoke import GameInfo, SystemInfo  # noqa: E402
 
 EDGES = [(0, 0), (0, 0xFFFF), (0xFFFF, 0), (1, 1), (1, 0xFFFF), (0xFFFF, 1), (0xFFFF, 0xFFFF),
@@ -129,7 +129,7 @@ def run_worker(core, rom):
     if result.returncode:
         raise ValueError(f"Geargrafx worker failed: {result.stderr[-2000:]}")
     run = json.loads(result.stdout)
-    require_reported_revision(run["core_version"])
+    selection = require_reported_revision(run["core_version"])
     return run, bytes.fromhex(run["block"])
 
 
@@ -172,8 +172,8 @@ def main():
                 raise ValueError(f"mutant at ROM offset {offset:#x} was not rejected")
     evidence = {"scope": "Issue #75 project-internal ma_mul16u only; reference MA_MUL16U ABI UNVERIFIED",
                 "status": "PASS", "rom_sha256": hashlib.sha256(data).hexdigest(),
-                "geargrafx_revision": run["core_version"], "frames": run["frames"], "cases_checked": len(CASES),
-                "core_revision_identity": select_core().evidence_fields(),
+                "geargrafx_revision": required_revision(), "frames": run["frames"], "cases_checked": len(CASES),
+                "core_revision_identity": selection.evidence_fields(),
                 "mutations_rejected": len(mutations), "jump_table": "NOT_CONNECTED", "release_eligible": False}
     if args.output:
         args.output.write_text(json.dumps(evidence, indent=2, sort_keys=True) + "\n")

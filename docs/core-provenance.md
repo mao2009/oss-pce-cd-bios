@@ -11,8 +11,10 @@ build-time manifest it consumes.
 | `required_revision` | the revision this repository pins | `tools/dependencies.json` |
 | `executed_revision` | the revision bound to the executable that ran | build-time manifest |
 
-`geargrafx_revision` in older evidence is the **required** pin. It is kept for
-backward compatibility and is never reinterpreted as executed identity.
+`geargrafx_revision` in evidence is the **required** pin. It has that single
+meaning everywhere: it is never executed identity and is never reinterpreted as
+such. A harness that runs a candidate core still records the pin there and puts
+the executed selection in the additive `core_revision_identity` field.
 
 A path or directory name never decides the revision. An isolated `TOOLS_DIR` can
 make `geargrafx-<pin>/` point at another build; provenance is read from the
@@ -107,10 +109,29 @@ SHA-256. Candidate mode is strict in every direction: the pin, an auxiliary core
 an unknown revision, the pinned source archive (conflation), or an unrecorded
 archive is refused. The selection is recorded additively in evidence as
 `core_provenance.selected_revision`, `selection_mode` and `selection_selector`;
-`geargrafx_revision` keeps its historical pin-only meaning. `CANDIDATE` scope
+`geargrafx_revision` keeps its pin-only meaning. `CANDIDATE` scope
 never satisfies a formal gate, and `tools/dependencies.json` is not changed by a
 selection. `require_reported_revision()` applies the same rule to a core's
 runtime version string in real-core harnesses.
+
+## Pin-bound consumers
+
+A pin-bound consumer must not accept the legacy pin field alone. It must require
+both:
+
+1. `geargrafx_revision` equals the expected pin, and
+2. `core_revision_identity` is `PIN` mode with `selected_revision` equal to that
+   pin.
+
+`core_provenance.pin_identity_problem(identity, required)` returns why a recorded
+identity is not formal pin identity, or `None` when it is. `CANDIDATE` mode is
+always refused, even when the legacy field claims the pin. Auxiliary, unknown,
+missing, malformed and self-contradictory identities are refused as well: PIN mode
+with a candidate revision, a non-pin label, or a selector naming another revision.
+Evidence without the identity field fails closed (it is never inferred from
+`geargrafx_revision`). `tools/ci_sharding.py::_check_smoke_evidence` applies this
+to the transferred smoke evidence, together with the ROM digest binding, so
+candidate smoke evidence can never satisfy the formal pin gate.
 
 ## Evidence compatibility
 

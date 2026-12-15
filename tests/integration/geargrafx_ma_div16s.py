@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from environment import DEPENDENCIES, core_path, executable  # noqa: E402
-from core_provenance import require_reported_revision, select_core  # noqa: E402
+from core_provenance import required_revision, require_reported_revision  # noqa: E402
 from geargrafx_smoke import GameInfo, SystemInfo  # noqa: E402
 from ma_div16s_model import check_case  # noqa: E402
 
@@ -163,7 +163,7 @@ def run(output):
     cases_ = cases()
     batches = [cases_[i:i + 256] for i in range(0, len(cases_), 256)]
     observed = run_worker(core, rom, batches)
-    require_reported_revision(observed["core_version"])
+    selection = require_reported_revision(observed["core_version"])
     errors = judge(batches, observed)
     if errors:
         raise ValueError(f"{len(errors)} MA_DIV16S mismatches on real core, first: {errors[:5]}")
@@ -175,8 +175,8 @@ def run(output):
             "overflow_cases": sum(1 for a, b in cases_ if (a, b) == (0x8000, 0xFFFF)),
             "rom_sha256": hashlib.sha256(data).hexdigest(),
             "core_sha256": hashlib.sha256(core.read_bytes()).hexdigest(),
-            "geargrafx_revision": observed["core_version"],
-            "core_revision_identity": select_core().evidence_fields(),
+            "geargrafx_revision": required_revision(),
+            "core_revision_identity": selection.evidence_fields(),
             "cc65_revision": DEPENDENCIES["cc65"]["revision"],
             "max_frames_per_batch": observed["max_frames_per_batch"],
             "jump_table": "NOT_CONNECTED", "release_eligible": False}
