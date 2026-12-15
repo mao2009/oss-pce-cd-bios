@@ -159,7 +159,11 @@ CR_TAIL = bytes((
 # required and still redirects to ex_sprdma_entry ($FA40), $33/$47 stay the only
 # excludable slots, manifest experimental_slots is the same 10-slot list, and
 # release_eligible/dev_callable stay false. New pin:
-EXPG_IMAGE_SHA256 = "b54a558a6f537ea7f262219b91cd32b2f7ef0171b9f0763f6973cd878bac5510"
+# R68 #1236 R1 re-pin (this branch, HEAD 342e1e42, Issue #62): the $34 direct
+# body grew 40 -> 41 B (+1 B) to preserve caller N/Z on both exits, shifting
+# later bank0 bodies by +1. Rebuilt with the ExpG843FullChain builder call
+# above (pinned cc65 71746c8, debug, sel 0x109, track 2); deterministic.
+EXPG_IMAGE_SHA256 = "e8ddf83ed0fe1c3e9ddf3fe9a98e501e82f1800efbe32cdd011b4ec959087877"
 
 # Payload CODE ($3000): seeds the $2502/$2503 shadow, snapshots the $20F3 /
 # $20F7 mirrors pre-chain, calls the 8 ExpG slots through the real table
