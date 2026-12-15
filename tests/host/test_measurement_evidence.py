@@ -3,6 +3,7 @@
 Nothing here runs the real core. A synthetic record that binds correctly is UNKNOWN, never OBSERVED.
 """
 import hashlib
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -172,6 +173,54 @@ class MeasurementEvidenceTest(unittest.TestCase):
                 check_pin_review(marker)
             with self.assertRaisesRegex(ValueError, 'missing'):
                 check_pin_review(Path(d) / 'absent.json')
+
+    def test_pin_reuse_keeps_the_reviewed_revision_and_names_the_current_pin(self):
+        # A re-pin must not re-attribute the PR 371 review to the new pin: the reviewed revision stays,
+        # and the current pin is carried by an explicit reuse record instead.
+        marker = json.loads(REVIEW_MARKER_PATH.read_bytes())
+        self.assertNotEqual(marker['core_revision'], PINNED_CORE_REVISION)
+        self.assertEqual(marker['pin_reuse']['core_revision'], PINNED_CORE_REVISION)
+        self.assertEqual(marker['reviewed_in_pr'], 371)
+        self.assertIsNone(check_pin_review())
+
+    def test_pin_reuse_is_not_a_review(self):
+        good = json.loads(REVIEW_MARKER_PATH.read_bytes())
+
+        def write(doc):
+            marker.write_text(json.dumps(doc), encoding='utf-8')
+
+        with tempfile.TemporaryDirectory() as d:
+            marker = Path(d) / 'review.json'
+            doc = json.loads(json.dumps(good))
+            doc['pin_reuse']['core_revision'] = '0' * 40
+            write(doc)
+            with self.assertRaisesRegex(ValueError, 'core_revision pin changed'):
+                check_pin_review(marker)
+            doc = json.loads(json.dumps(good))
+            del doc['pin_reuse']
+            write(doc)
+            with self.assertRaisesRegex(ValueError, 'malformed'):
+                check_pin_review(marker)
+            doc = json.loads(json.dumps(good))
+            doc['core_revision'] = PINNED_CORE_REVISION
+            write(doc)
+            with self.assertRaisesRegex(ValueError, 'pin_reuse is only for a pin'):
+                check_pin_review(marker)
+            doc = json.loads(json.dumps(good))
+            doc['pin_reuse']['pr'] = 0
+            write(doc)
+            with self.assertRaisesRegex(ValueError, 'pin_reuse pr'):
+                check_pin_review(marker)
+            doc = json.loads(json.dumps(good))
+            doc['pin_reuse']['rationale'] = 'short'
+            write(doc)
+            with self.assertRaisesRegex(ValueError, 'rationale'):
+                check_pin_review(marker)
+            doc = json.loads(json.dumps(good))
+            doc['core_revision'] = 'not-a-revision'
+            write(doc)
+            with self.assertRaisesRegex(ValueError, '40-hex'):
+                check_pin_review(marker)
 
     def test_review_marker_pr_number_is_self_declared_not_approval(self):
         # Audit (#515): reviewed_in_pr is a self-declared number. The gate checks its shape only, so the refusal
