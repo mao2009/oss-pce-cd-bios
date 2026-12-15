@@ -10,10 +10,17 @@ artwork, logo or trademark.
 
 - Original symbol provided by the project Owner.
 - AI-assisted image generation/conversion, adopted by the Owner as the project
-  branding asset.
+  branding asset. The specific AI tool is intentionally not named in this
+  public record.
+- Source commit: `3217dc6ce178e2b531a01a8c806294f55927bc42` (Owner re-upload on
+  `feature/original-branding`).
 - No proprietary System Card firmware, game artwork or third-party logo was
   used as source material.
 - Do not modify, shrink or regenerate the image without Owner approval.
+
+This record states what is known. It does not claim that copyright is
+registered, that no third-party rights exist, or that the symbol is a
+registered trademark. Those remain unconfirmed.
 
 ## File and measured specifications
 
@@ -53,6 +60,14 @@ unchanged.
 The repository's MIT license applies to this asset. No additional trademark
 usage restriction is recorded at this time. Any future change to the asset
 license or trademark policy requires Owner approval.
+
+## Approval
+
+This asset uses the personal-development Owner approval path defined in
+`docs/provenance.md` (implemented by PR #1252). The Owner approval comment must
+name this PR's exact HEAD SHA and the asset SHA-256 above. It is not approved by
+the multi-admin label bootstrap. The approval state is recorded on the PR
+timeline, not in this file.
 
 ## BIOS integration policy
 
