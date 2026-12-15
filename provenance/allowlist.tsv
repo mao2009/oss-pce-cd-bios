@@ -1,0 +1,3 @@
+# Hash-pinned assets. Format: <sha256>\t<path>
+# Owner-provided original branding asset; see assets/branding/README.md.
+14f6345580c3603589a77c5c6259b36100404451c6a2b1e4191912824d2fa581	assets/branding/logo-pce.png
