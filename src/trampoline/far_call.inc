@@ -121,7 +121,7 @@
     ; (c) $34's "NMI assumed absent" design note is $34's own DEV
     ; assumption and is NOT a $44 contract.
     ; (d) $44 DEV call condition (Owner-approved, DEV-limited): caller SP
-    ; >= $09, T=0, I=1, and NMI absent across the call. $0B is the
+    ; >= $09, T=0, I=1, and NMI absent across the call (per-API). $0B is the
     ; NMI-ENTRY-ONLY boundary and $0C the combined normal+NMI-entry
     ; no-wrap floor; the NMI handler's own stack use is UNSETTLED. MPR6 is
     ; held at the body bank across the body window, so an NMI handler must
