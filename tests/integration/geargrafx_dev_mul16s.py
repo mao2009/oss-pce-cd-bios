@@ -91,7 +91,7 @@ TRAMPOLINE_PAYLOADS = (
     bytes.fromhex("08AD3B218D3B212860"), # T9: same-value JSR return low byte    (9 bytes)
     bytes.fromhex("08AD00222860"),     # T10: BSS read                           (6 bytes)
 )
-MAX_TRAMPOLINE_PAYLOAD = max(len(p) for p in TRAMPOLINE_PAYLOADS)  # 9 bytes
+MAX_TRAMPOLINE_PAYLOAD = max(len(p) for p in TRAMPOLINE_PAYLOADS) + 5  # bank6 wraps a payload with 3 displaced bytes + JMP
 
 
 PROBE_OVERLAY_START = 0xE800
@@ -626,6 +626,165 @@ class Rig:
         return run, labels["halt"]
 
 
+
+GUARD_BOUNDARY = {
+    0x41: {"reject": (0x06, 0x0B), "accept": (0x0C, 0x10, 0x40, 0xFF)},
+    0x4F: {"reject": (0x08, 0x0A, 0x0E, 0x0F), "accept": (0x10, 0x14, 0x40, 0xFF)},
+}
+GUARD_OPERANDS = (0x00, 0x80, 0x01, 0x00)  # a=$8000, b=$0001 in push order (a lo, a hi, b lo, b hi)
+GUARD_A, GUARD_X, GUARD_Y, GUARD_P = 0xA5, 0x3C, 0x5A, 0x04
+GUARD_P_BEFORE = 0x84  # GUARD_P with I=1, then LDA #$A5 sets N
+GUARD_DIAG = 0x2210
+
+
+def dispatcher_window(data, entry):
+    """(start, end) of the dispatcher code, from the slot's JMP target through its reject stub."""
+    off = entry - 0xE000
+    if data[off] != 0x4C:
+        raise ValueError(f"slot entry ${entry:04X} is not a JMP")
+    target = data[off + 1] | data[off + 2] << 8
+    stub = bytes.fromhex("FA283860")  # PLX PLP SEC RTS
+    at = data.find(stub, target - 0xE000)
+    if at < 0:
+        raise ValueError(f"no reject stub after ${target:04X}")
+    return target, at + 0xE000 + len(stub)
+
+
+def dispatcher_plp_offset(data, entry):
+    """File offset of the dispatcher's final PLP (the one that restores caller P)."""
+    target, end = dispatcher_window(data, entry)
+    base, stop = target - 0xE000, end - 0xE000
+    stub = data.rfind(bytes.fromhex("FA283860"), base, stop)
+    at = data.rfind(bytes.fromhex("FA2860"), base, stub)
+    if at < 0:
+        raise ValueError("dispatcher final PLP/RTS not found")
+    return at + 1
+
+
+def guard_guest_source(sp, entry):
+    """One guarded call at caller SP `sp` (S after the four pushes, before the JSR).
+
+    The guest records A/X/Y/P/S after the call and the four bytes popped after it, then
+    parks. Final work RAM carries the operand slots and the sentinel above the stack, so
+    the probe's final dump proves whether the callee consumed or overwrote them.
+    """
+    txs = 0xFF if sp == 0xFF else sp + 4  # $FF is the top-of-stack case: S = $FF before the pushes
+    sentinel = ""
+    if txs < 0xFF:
+        sentinel = f"""\
+    ldx #${txs + 1:02X}
+    beq @nosent
+@sent:
+    lda #${SENTINEL:02X}
+    sta $2100,x
+    inx
+    bne @sent
+@nosent:
+"""
+    pushes = "".join(f"    lda #${v:02X}\n    pha\n" for v in GUARD_OPERANDS)
+    return f"""\
+.setcpu "huc6280"
+.segment "CODE"
+DIAG = ${GUARD_DIAG:04X}
+.export start, halt
+start:
+    sei
+    lda #$F8
+    tam #$02                 ; MPR1 = work RAM
+    lda #$00
+    tam #$40                 ; MPR6 = bank 0: a non-bank6 value the dispatcher must restore
+{sentinel}    ldx #${txs:02X}
+    txs
+{pushes}    ldy #${GUARD_Y:02X}
+    ldx #${GUARD_X:02X}
+    lda #${GUARD_P:02X}
+    pha
+    plp
+    lda #${GUARD_A:02X}
+    jsr ${entry:04X}
+    sta DIAG+0               ; A after
+    stx DIAG+1               ; X after
+    sty DIAG+2               ; Y after
+    tsx
+    stx DIAG+3               ; S after the call
+    php
+    pla
+    sta DIAG+4               ; P after (B set by PHP)
+    pla
+    sta DIAG+5               ; popped bytes, top first
+    pla
+    sta DIAG+6
+    pla
+    sta DIAG+7
+    pla
+    sta DIAG+8
+    tsx
+    stx DIAG+9               ; S after the four pops
+    lda #$5A
+    sta DIAG+10              ; reached-post magic
+    cld
+halt:
+    bra halt
+"""
+
+
+def judge_guard(slot, sp, body_run, disp_run, expected=None):
+    """Contract checks for one guarded call. `expected` is the product on the accept path."""
+    final = bytes.fromhex(body_run["obs"]["final"]["work_ram_hex"])
+    loaded = body_run["obs"]["loaded"]["mpr"]
+    mpr = body_run["obs"]["final"]["mpr"]
+    diag = final[GUARD_DIAG - 0x2000:GUARD_DIAG - 0x2000 + 11]
+    txs = 0xFF if sp == 0xFF else sp + 4
+    guard_sp = (txs - 4) & 0xFF
+    accept = guard_sp >= (0x0C if slot == 0x41 else 0x10)
+    operands = [(txs - 3 + k) & 0xFF for k in range(4)]  # v3..v0, the order popped
+    problems = []
+    if diag[10] != 0x5A:
+        problems.append("return PC: post-call magic not recorded")
+    if diag[3] != ((txs - 4) & 0xFF):
+        problems.append(f"S after call {diag[3]:02X} != caller SP after pushes {((txs - 4) & 0xFF):02X}")
+    if diag[9] != txs:
+        problems.append(f"S after pops {diag[9]:02X} != {txs:02X}")
+    # The pinned core's PLP is partial, so only the I and T bits are asserted; C is the
+    # guard's auxiliary signal and N/Z come from the last instruction, not from PLP.
+    if (diag[4] & 0x24) != (GUARD_P_BEFORE & 0x24):
+        problems.append(f"P after {diag[4]:02X}: I/T {diag[4] & 0x24:02X} != caller {GUARD_P_BEFORE & 0x24:02X}")
+    if mpr[6] != 0:
+        problems.append(f"MPR6 not restored to the initial non-bank6 0: {mpr[6]}")
+    if mpr[7] != loaded[7]:
+        problems.append(f"MPR7 changed {loaded[7]} -> {mpr[7]}")
+    sentinels = [a for a in range(txs + 1, 0x100)]
+    bad_sent = [a for a in sentinels if final[0x100 + a] != SENTINEL]
+    if bad_sent:
+        problems.append(f"live-stack sentinel overwritten at {[hex(a) for a in bad_sent[:4]]}")
+    body_steps = body_run["summary"]["routine_steps"]
+    mpr_changes = disp_run["summary"]["mpr_changes"]
+    if accept:
+        if body_steps == 0:
+            problems.append("body not executed on an accept case")
+        if mpr_changes == 0:
+            problems.append("no MPR6 switch observed on an accept case")
+        if expected is not None:
+            product = (diag[5] << 24) | (diag[6] << 16) | (diag[7] << 8) | diag[8]
+            if product != expected:
+                problems.append(f"product {product:08X} != {expected:08X}")
+        if (diag[0], diag[1], diag[2]) != (GUARD_A, GUARD_X, GUARD_Y):
+            pass  # A/X are declared clobbered on the normal path; Y is checked below
+        if diag[2] != GUARD_Y:
+            problems.append(f"Y after {diag[2]:02X} != {GUARD_Y:02X}")
+    else:
+        if body_steps != 0:
+            problems.append(f"body executed on a reject case ({body_steps} steps)")
+        if mpr_changes != 0:
+            problems.append(f"MPR switch on a reject case ({mpr_changes})")
+        if (diag[0], diag[1], diag[2]) != (GUARD_A, GUARD_X, GUARD_Y):
+            problems.append(f"A/X/Y after {(diag[0], diag[1], diag[2])} != {(GUARD_A, GUARD_X, GUARD_Y)}")
+        for addr, want in zip(operands, reversed(GUARD_OPERANDS)):
+            if final[0x100 + addr] != want:
+                problems.append(f"operand byte ${addr:02X} {final[0x100 + addr]:02X} != {want:02X}")
+    return problems
+
+
 def build_default_tables():
     """name -> list of (a, b): boundaries, signed combinations, all EDGES x EDGES, commuted pairs, seeded random."""
     rng = random.Random(RANDOM_SEED)
@@ -658,10 +817,11 @@ def find_unique(data, pattern, window, name):
 # store $2109->$210F, ROR multiplier lo $210A->$2110. Body temporaries (MULCP) stay.
 def _operand_patterns(window):
     op = 6 if window.bank == 6 else 0
-    # M2/M9 address the multiplier copies: bank6 keeps MULCP_HI=$2103, MULCP_LO=$2104
-    # (the direct body had lo at $2103 and hi at $2104).
+    # M2/M9 address the multiplier copies. MULCP_HI=$2104, MULCP_LO=$2103 in both
+    # placements (the $4F byte order is fixed by 0f5a5bba), so only the caller
+    # operand patterns move with OP.
     if op:
-        return (f"BD{0x0B + op:02X}2110", "BD032110", f"9D{0x09 + op:02X}21", "FD0421",
+        return (f"BD{0x0B + op:02X}2110", "BD042110", f"9D{0x09 + op:02X}21", "FD0321",
                 f"7E{0x0A + op:02X}21")
     return ("BD0B2110", "BD042110", "9D0921", "FD0321", "7E0A21")
 
@@ -681,6 +841,21 @@ def mutants(data, window, trampoline_addr):
     body_end = window.file_offset(window[0]) + 3
 
     def tr(code, required, extra, c):
+        if window.bank == 6:
+            # Resume at an instruction boundary: displace the first three 1-byte
+            # instructions (php cld phy), replay them in the trampoline, run the
+            # payload, then JMP back to the TSX at +3. The payload's own PHP/PLP
+            # stays balanced; the entry PHP remains for the body's final PLP.
+            resume = window.file_offset(window[0]) + 3
+            payload = bytes([0x08, 0xD8, 0x5A]) + code[:-1] + bytes([0x4C, resume & 0xFF, resume >> 8])
+            return (
+                [(window.file_offset(window[0]), bytes([0x4C, trampoline_addr & 0xFF, trampoline_addr >> 8])),
+                 (trampoline_addr - 0xE000, payload)],
+                required,
+                extra,
+                c,
+                (trampoline_addr, trampoline_addr + len(payload)),
+            )
         return (
             [(body_end, bytes([0x4C, trampoline_addr & 0xFF, trampoline_addr >> 8])),
              (trampoline_addr - 0xE000, code)],
@@ -696,8 +871,11 @@ def mutants(data, window, trampoline_addr):
         "M3_product_top_byte_not_stored": ([(f(PROD_TOP_STORE, "M3"), b"\xEA\xEA\xEA")], {"product"}, 0, 0xFF, None),
         "M4_Y_not_restored": ([(f("7A2860", "M4"), b"\x68")], {"Y"}, 0, 0xFF, None),
         "M5_stack_restore_broken": ([(f("6868686 87A".replace(" ", ""), "M5"), b"\xEA")], {"halt", "S"}, 0, 0xFF, None),
-        "M6_PLP_as_PLA": ([(f("2860", "M6"), b"\x68")], {"P"}, 0, 0xFF, None),
-        "M7_PHP_as_PHA": ([(window.file_offset(window[0]), b"\x48")], {"P"}, 0, 0xFF, None),
+        # The body PLP is masked by the dispatcher PLP that restores caller P afterwards, so
+        # M6 targets the dispatcher's final PLP (bank0, outside the body window).
+        "M6_PLP_as_PLA": ([(dispatcher_plp_offset(data, 0xE000 + 3 * SLOT), b"\x68")], {"P"}, 0, 0xFF, None),
+        # The body PHP/PLP pair is masked by the dispatcher PLP too: M7 targets the dispatcher entry PHP.
+        "M7_PHP_as_PHA": ([(dispatcher_window(data, 0xE000 + 3 * SLOT)[0] - 0xE000, b"\x48")], {"P"}, 0, 0xFF, None),
         "M8_CLD_as_NOP": ([(window.file_offset(window[0]) + 1, b"\xEA")], {"product"}, 0, 0xFF, None),
         "M9_correction_SBC_as_ADC": ([(f(CORR_SBC_LO, "M9"), b"\x7D")], {"product"}, 0, 0xFF, None),
         "M10_ROR_as_ROL": ([(f(ROR_MUL_LO, "M10"), b"\x3E")], {"product"}, 0, 0xFF, None),
@@ -707,7 +885,10 @@ def mutants(data, window, trampoline_addr):
         "T3_io_read": tr(TRAMPOLINE_PAYLOADS[2], {"trace"}, 0x100, 0x40),
         "T4_same_value_stack_below_frame": tr(TRAMPOLINE_PAYLOADS[3], {"trace"}, 0x100, 0x40),
         # c = $40: $2134 is the byte just below the routine's lowest push, $213C a JSR return byte, $2141 the first byte above the frame.
-        "T6_same_value_below_lowest_push": tr(TRAMPOLINE_PAYLOADS[5], {"trace"}, 0x100, 0x40),
+        # Below the lowest push moves with frame_low (bank6: $17): $2134 was the direct-frame address.
+        "T6_same_value_below_lowest_push": tr(bytes.fromhex(f"08AD{0x40 - window.frame_low - 1:02X}21"
+                                                           f"8D{0x40 - window.frame_low - 1:02X}212860"),
+                                              {"trace"}, 0x100, 0x40),
         "T7_same_value_jsr_return_byte": tr(TRAMPOLINE_PAYLOADS[6], {"trace"}, 0x100, 0x40),
         "T8_same_value_above_frame": tr(TRAMPOLINE_PAYLOADS[7], {"trace"}, 0x100, 0x40),
         "T9_same_value_jsr_return_low_byte": tr(TRAMPOLINE_PAYLOADS[8], {"trace"}, 0x100, 0x40),
@@ -796,6 +977,30 @@ def main():
                                      "violations": run["summary"]["violations"],
                                      "mpr_changes": run["summary"]["mpr_changes"]})
         print(f"PASS slot $41 unsigned normal path at caller SP $10/$FF ({2 * len(pairs41)} calls)", flush=True)
+        for slot, slot_rig in ((0x41, rig41), (0x4F, rig)):
+            body_win = (slot_rig.window[0], slot_rig.window[1])
+            disp_win = dispatcher_window(data, slot_rig.entry)
+            for kind, sps in GUARD_BOUNDARY[slot].items():
+                for sp in sps:
+                    code, labels = assemble_guest(guard_guest_source(sp, slot_rig.entry), slot_rig.reset,
+                                                  Path(tmp), f"guard-{slot:02x}-{sp:02x}")
+                    cfg = [f"halt 0x{labels['halt']:04X}", "max 5000"]
+                    body_run = slot_rig.probe.run(slot_rig.variant(code),
+                                                  cfg + [f"window 0x{body_win[0]:04X} 0x{body_win[1]:04X}"])
+                    disp_run = slot_rig.probe.run(slot_rig.variant(code),
+                                                  cfg + [f"window 0x{disp_win[0]:04X} 0x{disp_win[1]:04X}"])
+                    expected = None
+                    if kind == "accept":
+                        expected = model.expected(0x8000, 0x0001) if slot == 0x4F else 0x8000 * 0x0001
+                    problems = judge_guard(slot, sp, body_run, disp_run, expected)
+                    if problems:
+                        raise ValueError(f"guarded call ${slot:02X} caller SP ${sp:02X}: " + "; ".join(problems))
+                    evidence["runs"].append({"label": f"guard-{slot:02x}-sp{sp:02x}", "kind": kind,
+                                             "body_steps": body_run["summary"]["routine_steps"],
+                                             "mpr_changes": disp_run["summary"]["mpr_changes"]})
+        print("PASS guard normal/reject boundaries ($41/$4F): "
+              + ", ".join(f"${slot:02X} " + "/".join(f"${sp:02X}" for sp in GUARD_BOUNDARY[slot][k])
+                          for slot in GUARD_BOUNDARY for k in ("reject", "accept")), flush=True)
         # Mutants: reduced table (boundaries + part of EDGES + part of the flag matrix), one patched ROM each.
         tables = build_default_tables()
         reduced = table_entries(tables["boundary"] + tables["edges"][:100], 0) + flag_matrix()[:128]
@@ -807,6 +1012,14 @@ def main():
         def do_mutant(item):
             name, (patches, required, extra, c, trampoline_range) = item
             run, halt = rig.run_table(reduced, c, patches=patches, extra_window=extra, trampoline_range=trampoline_range)
+            if trampoline_range is not None:
+                # The PC window spans body..trampoline, so the dispatcher's own
+                # MPR6 switch is inside it. A T mutant is about the trampoline's
+                # side effect: keep only MPR changes that happened there.
+                lo, hi = trampoline_range
+                run = dict(run)
+                run["mprchg"] = [e for e in run["mprchg"] if lo <= e["pc"] < hi]
+                run["summary"] = dict(run["summary"], mpr_changes=len(run["mprchg"]))
             return name, required, run, check(name, run, reduced, c, halt, frame_low=rig.window.frame_low)
 
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
