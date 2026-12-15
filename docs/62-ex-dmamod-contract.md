@@ -83,14 +83,19 @@ PROJECT_SPEC_ONLY. Genuine ABI stays UNVERIFIED/HYPOTHESIS.
 ## 4. Body budget and static-shape contract
 
 Linked body target `<= 40` bytes (sibling class: `$23`/`$2E`/`$3A` shapes).
-`src/bank2/slot_34_bank2.s` is 40 bytes: `CMP/BCS` validate-first (window
+The algorithm is one source, `src/ex_dmamod_body.inc` (40 bytes), included by
+`src/bank2/slot_34_bank2.s` (multibank-experimental body) and by the prepared
+direct normal-DEV body `src/overrides_pending/slot_34.s` (option C, not linked
+until the #1233 capacity release; see `docs/62-ex-dmamod-placement.md`). It is
+40 bytes: `CMP/BCS` validate-first (window
 stays one straight-line run), `PHP/SEI/PHY/PHA/TMA/PHA/LDA/TAM`, `LDA #$0F` +
 `STA a:$0000`, `PLA/TAY/PLA`, `STA $2243` + `STA a:$0002`, `PHA/TYA/TAM/PLA/PLY/PLP/CLC/RTS`,
 `SEC/RTS` reject. `PHY` follows `SEI` and `PLY` precedes `PLP` (`PLY` sets N/Z,
 same discipline as `$3A`). Static checks in `tests/host/test_062_ex_dmamod_dev.py`
 pin the exact instruction sequence, the absolute (`a:`) VDC forms (zero-page
 form would hit `$20xx`), the absence of any ST2/high-byte write, MPR0
-save/restore pairing, and the no-reference-code header markers
+save/restore pairing, the single shared algorithm (no divergent copy), and
+the no-reference-code header markers
 (DEV ONLY / PROJECT_SPEC_ONLY / UNVERIFIED).
 
 ## 5. Acceptance

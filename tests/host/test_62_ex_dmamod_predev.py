@@ -19,6 +19,19 @@ ROOT = Path(__file__).resolve().parents[2]
 CONTRACT = json.loads(
     (ROOT / "tests" / "fixtures" / "ex_dmamod_contract.json").read_text(encoding="utf-8"))
 SOURCE = ROOT / CONTRACT["source"]
+
+
+def _source_text():
+    """SOURCE with .include lines expanded (the algorithm lives in src/ex_dmamod_body.inc)."""
+    lines = []
+    for line in SOURCE.read_text(encoding="utf-8").splitlines():
+        stripped = line.split(";")[0].strip()
+        if stripped.startswith(".include "):
+            target = SOURCE.parent / stripped.split("\"", 2)[1]
+            lines.append(target.read_text(encoding="utf-8"))
+        else:
+            lines.append(line)
+    return "\n".join(lines) + "\n"
 PRE_DEV_DOC = ROOT / "docs" / "62-ex-dmamod-predev.md"
 
 # --- Stack/flag contract consistency -----------------------------------------
@@ -432,7 +445,7 @@ def violations(text):
 
 
 def _mutant(transform):
-    return transform(SOURCE.read_text(encoding="utf-8"))
+    return transform(_source_text())
 
 
 def _replace_once(old, new):
@@ -659,7 +672,7 @@ class DmamodContractModelTests(unittest.TestCase):
 
 class DmamodSourceContractTests(unittest.TestCase):
     def test_real_source_conforms(self):
-        self.assertEqual(violations(SOURCE.read_text(encoding="utf-8")), [])
+        self.assertEqual(violations(_source_text()), [])
 
     def test_checker_rejects_every_contract_mutant(self):
         for name, transform in MUTANTS.items():
@@ -669,7 +682,7 @@ class DmamodSourceContractTests(unittest.TestCase):
 
     def test_checker_accepts_comment_and_whitespace_changes(self):
         # Contract-level checking must not be a hidden exact-text check.
-        text = SOURCE.read_text(encoding="utf-8").replace(
+        text = _source_text().replace(
             "    cmp #$02                  ; legal modes are $00/$01 only (bits 7-1 reserved)",
             "    cmp #$02 ; reserved modes are rejected")
         self.assertEqual(violations(text), [])

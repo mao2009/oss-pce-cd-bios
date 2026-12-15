@@ -214,3 +214,136 @@ the prepared direct-body floor (`$06` no wrap, `$05` wraps) for options B/C.
 At the deepest `S=$00` the body has already executed `SEI`, so an IRQ cannot
 push through `$FF` there; an NMI has no source on PCE. T=1 entry and IRQ
 reentrancy across the MPR6 window remain UNVERIFIED (#1024).
+
+## 8. Option C preparation (Lane D)
+
+Status: **DEV ONLY. PROJECT_SPEC_ONLY. Genuine ABI UNKNOWN/HYPOTHESIS.
+`release_eligible: false`. No approval recorded (`approval` stays null).**
+No reference firmware was read, disassembled, executed, or copied. `./rom/`
+was not accessed. This section prepares Option C; it does not link it, does not
+change any count, and does not approve the placement.
+
+### 8.1 Algorithm reuse (single source, no API refactor)
+
+The bank2 body and the prepared direct body now share one algorithm source,
+`src/ex_dmamod_body.inc` (40 B, 27 instructions). Each body file is a thin
+wrapper that owns `.setcpu`/`.segment`/`.export` and includes the algorithm:
+
+| Wrapper | Segment | Entry path | MPR6 |
+|---------|---------|------------|------|
+| `src/bank2/slot_34_bank2.s` | `CODE` (bank2, `$C000`) | dispatcher `far_call.inc` | switched by `multibank_dispatcher_34.s` |
+| `src/overrides_pending/slot_34.s` | `OVERRIDES` (bank0) | direct JSR, no dispatcher | never touched |
+
+A plain include (not a `.macro`) is deliberate for the same reason as
+`src/trampoline/far_call.inc`: macro-expanded bytes collapse into one ld65 line
+span, which would break the instruction-by-instruction structural verifiers.
+
+This is a source-only refactor: no ABI, gate, ledger, segment, or linked byte
+changes. Evidence: a pinned-cc65 debug build of the multibank-experimental
+profile is byte-identical before and after for every bank image
+(`bank0 03fff9f7…`, `bank2 a7696faf…`, and the other banks); only `dev.dbg`
+line spans move. The normal DEV build is unchanged (8 B headroom in this
+worktree). Duplication cost avoided: the 40 B algorithm would otherwise be
+maintained twice, with the real risk that the experimental and normal-DEV
+bodies silently diverge. Reuse cost: one tracked include
+(`include:src/ex_dmamod_body.inc`, recorded automatically from `--create-dep`
+in the multibank provenance manifest). The two wrappers never co-link: the
+multibank-experimental profile skips `src/overrides/slot_34.s` because `$34`
+is a mapped dispatcher slot, and the normal DEV map does not map `$34`.
+
+### 8.2 Prepared C source and test status
+
+`src/overrides_pending/slot_34.s` is staged outside `src/overrides/`, so no
+build matches it (`src/overrides/slot_*.s` is the only override glob). It is
+declared as a non-BIOS fixture in `spec/c3_static_contracts.json` so the C-3
+static scope check stays fail-closed instead of treating it as linked firmware.
+
+Host checks in `tests/host/test_062_ex_dmamod_dev.py`:
+- both wrappers include the one algorithm and contain no duplicated
+  instruction copy;
+- the direct wrapper is `OVERRIDES` and contains no MPR6 switch
+  (`tam6`/`tma6`/`tam #$06`/`tma #$06`);
+- its header records the `NOT LINKED` / `#1233` dependency and the `$06`
+  caller floor;
+- with pinned cc65 it assembles and links standalone to an `OVERRIDES`
+  segment of exactly **40 B**.
+
+The direct caller-SP floor `$06` is already proved from linked bytes by
+`tests/host/test_34_sp_boundary.py::test_direct_body_caller_floor_is_06`
+(`$06` no wrap, `$05` wraps). That proof uses the same shared body bytes, so it
+applies to C unchanged. It is a zero-margin boundary in both paths: at `$06`
+the deepest S is `$00`.
+
+Real-core: **not run for the direct path.** It cannot be linked into the normal
+DEV ROM at the current capacity (8 B in this worktree, 18 B on `9d485815`), so
+there is no direct-path image to execute. The existing multibank-experimental
+real-core test (`tests/integration/test_multibank_ex_dmamod_carry.py`) remains
+the only real-core evidence and it exercises the same algorithm through the
+dispatcher, not the direct entry.
+
+Counts stay at main's **28 implemented / 81 entries**: slot `$34` is not
+linked in normal DEV, so no ledger is updated.
+
+### 8.3 Capacity dependency (#1233, not merged here)
+
+| State | Lower `OVERRIDES` headroom | C (net 35 B) |
+|-------|--------------------------:|--------------|
+| this worktree (branch basis before #1204) | 8 B | does not fit |
+| `origin/main 9d485815` | 18 B | does not fit |
+| after #1233 with its `$44` SP guard | **46 B** (measured by #1233) | **fits, 11 B net left** (6 B gross after the 40 B body) |
+
+`OVERRIDES_HI` is not involved: it has 21 B free and C is a lower-`OVERRIDES`
+placement. #1233 is not merged in this branch, and its `$44` caller-SP raise
+`$06 -> $09` needs its own Owner confirmation (ruling 1.A). The 46 B is
+therefore a dependency on an unmerged, unapproved change, not available
+capacity today.
+
+Apply step after #1233 (Owner approval first): move
+`src/overrides_pending/slot_34.s` to `src/overrides/slot_34.s`, move its C-3
+classification from fixture to BIOS scope, update the DEV implementation
+ledger and counts by exactly one, classify it for G5, add the direct path to
+the stack-bound tests, run the normal-DEV real-core matrix from step 6 of
+§6, and
+re-pin hashes in a separate approved change.
+
+### 8.4 Bank2 route `SP $0C` risk vs C
+
+The public bank2 route consumes 12 B below caller SP (caller JSR 2 +
+dispatcher net 6 + body 4). `$0C` is the exact non-wrapping floor -- not an
+understated bound -- with **zero margin and no runtime guard**: any later
+dispatcher or body growth silently wraps into caller stack. A #1233-style
+runtime guard would add bytes to an already infeasible 85 B dispatcher
+(net 80 B), making A less feasible, and it only converts a wrap into a
+rejection. Option C removes the dispatcher and the MPR6 switch, so the normal
+DEV path depends on one 40 B body instead of a 40 B body plus an 85 B
+dispatcher. Its `$06` floor is equally zero-margin, but it has one component
+fewer, 6 fewer bytes of consumption, and no MPR6 window (the #1024 IRQ
+reentrancy concern does not apply to the direct path; T=1 entry stays
+UNVERIFIED for both).
+
+### 8.5 A/B/C comparison after #1233
+
+| Option | Gross bank0 | Net | Placement capacity | Fit after #1233 | Caller SP |
+|--------|------------:|----:|--------------------|-----------------|----------:|
+| A. bank2 body + `$34` dispatcher | 85 B | 80 B | lower 46 B | **no** (34 B short net) | `$0C` |
+| B. direct body in `OVERRIDES_HI` | 40 B | 35 B | tail 21 B | **no** (19 B short gross) | `$06` |
+| C. direct body in lower `OVERRIDES` | 40 B | 35 B | lower 46 B | **yes, 11 B net left** | `$06` |
+
+A keeps the multibank-first shape and is already fully validated in mb-exp,
+but normal DEV cannot hold its dispatcher. B is blocked by the `$47`/`$33`
+tail. C is the only capacity-feasible normal-DEV route, at the cost of a
+second body placement for the same API (mitigated by the shared include) and
+without the MPR6 window.
+
+### 8.6 Owner decision (none recorded)
+
+1. Approve or reject Option C as the normal-DEV placement after #1233. It is
+   feasible only there, and it is a placement/duplication decision that #1233
+   does not make.
+2. Approve or reject #1233's own `$44` caller-SP floor raise (`$06 -> $09`),
+   which ruling 1.A treats as needing explicit confirmation.
+3. If C is approved, decide whether to land it together with the #1233
+   integration or as a separate change after it.
+
+Until those are decided: ABI stays UNKNOWN, `release_eligible` stays false,
+counts stay 28/81, and no `$34` body is linked in normal DEV.
