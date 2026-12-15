@@ -961,7 +961,7 @@
         "approved_by": null,
         "review_ref": null
       },
-      "note": "DEV ROM implemented as a direct override in lower OVERRIDES (Option C, Owner ruling 3.A) at the $E09C table entry, 40 B, no MPR6 switch, caller SP >= $06; #1233 (main 23a34985) released the capacity. The real-core evidence reaches the same shared algorithm through the multibank-experimental dispatcher, not the linked direct entry. ABI UNVERIFIED; NOT_READY until owner approval is recorded; release_eligible false."
+      "note": "DEV ROM implemented as a direct override in lower OVERRIDES (Option C, Owner ruling 3.A) at the $E09C table entry, 41 B, no MPR6 switch, caller SP >= $06; #1233 (main 23a34985) released the capacity. The real-core evidence reaches the same shared algorithm through the multibank-experimental dispatcher, not the linked direct entry. ABI UNVERIFIED; NOT_READY until owner approval is recorded; release_eligible false."
     },
     {
       "id": 53,

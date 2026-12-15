@@ -6,7 +6,7 @@ lower-OVERRIDES capacity. This module proves from the direct body's OWN
 assembled and linked bytes:
 
   - one algorithm source: both wrappers contribute zero instructions and link
-    to byte-identical 40-byte bodies;
+    to byte-identical 41-byte bodies;
   - result Carry is written explicitly on both exits (never inherited);
   - only MPR0 is switched (VDC window) and MPR6 is never touched;
   - only the expected memory writers exist ($2243 mirror + VDC ST0/ST1, no ST2)
@@ -153,10 +153,10 @@ class SharedAlgorithmTests(unittest.TestCase):
                                  "a wrapper must add no instruction of its own")
 
     @requires_cc65
-    def test_both_wrappers_link_to_identical_40_byte_bodies(self):
+    def test_both_wrappers_link_to_identical_41_byte_bodies(self):
         bank2 = _assemble(BANK2_BODY, "CODE", 0xC000)
         direct = _assemble(DIRECT_BODY, "OVERRIDES", 0xE000)
-        self.assertEqual(len(bank2), 40)
+        self.assertEqual(len(bank2), 41)
         self.assertEqual(bank2, direct,
                          "the bank2 body and the prepared direct body must be byte-identical")
 
@@ -177,14 +177,16 @@ class DirectPathBodyTests(unittest.TestCase):
         ok_rts, ng_rts = rts
         # Ok path: PLP restores caller flags, then CLC defines the result C=0.
         self.assertEqual(rows[ok_rts - 1]["mnemonic"], "clc")
-        self.assertLess(rows.index(next(r for r in rows if r["mnemonic"] == "plp")), ok_rts - 1,
-                        "PLP must precede the explicit CLC")
-        # Reject path: SEC defines C=1 immediately before RTS.
-        self.assertEqual(rows[ng_rts - 1]["mnemonic"], "sec")
-        # The range check branches exactly to the reject path's SEC.
+        plps = [i for i, row in enumerate(rows) if row["mnemonic"] == "plp"]
+        self.assertEqual(len(plps), 2, "one caller-P restore per exit")
+        self.assertLess(plps[0], ok_rts - 1, "PLP must precede the explicit CLC")
+        # Reject path: PLP restores caller N/Z, then SEC defines C=1 before RTS.
+        self.assertEqual([rows[ng_rts - 2]["mnemonic"], rows[ng_rts - 1]["mnemonic"]],
+                         ["plp", "sec"])
+        # The range check branches exactly to the reject path's PLP.
         bcs = next(row for row in rows if row["mnemonic"] == "bcs")
         target = bcs["address"] + 2 + (bcs["raw"][1] - 256 if bcs["raw"][1] & 0x80 else bcs["raw"][1])
-        self.assertEqual(target, rows[ng_rts - 1]["address"])
+        self.assertEqual(target, rows[ng_rts - 2]["address"])
 
     def test_registers_a_x_y_p_are_preserved(self):
         ops = [row["mnemonic"] for row in self.rows]
@@ -204,10 +206,15 @@ class DirectPathBodyTests(unittest.TestCase):
         self.assertEqual(ops.count("pla"), 3)
         last_pla = max(i for i, op in enumerate(ops) if op == "pla")
         self.assertEqual(ops[last_pla + 1:last_pla + 3], ["ply", "plp"])
-        # P is saved once and restored once; the result Carry is written after PLP.
+        # P is saved once, before the range CMP, and restored once per exit;
+        # the result Carry is written after each PLP.
         self.assertEqual(ops.count("php"), 1)
-        self.assertEqual(ops.count("plp"), 1)
+        self.assertEqual(ops.count("plp"), 2)
+        self.assertLess(ops.index("php"), ops.index("cmp"),
+                        "PHP must precede the range CMP or N/Z are CMP-derived")
         self.assertEqual(ops[ops.index("plp") + 1], "clc")
+        self.assertEqual(ops[-2:], ["sec", "rts"])
+        self.assertEqual(ops[-3], "plp")
 
     def test_only_mpr0_is_switched_and_mpr6_is_never_touched(self):
         mpr = [(row["mnemonic"], row["operand"]) for row in self.rows

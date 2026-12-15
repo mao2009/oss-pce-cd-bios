@@ -8,10 +8,14 @@
 ; MPR7, so this is the whole public entry. Owner ruling 3.A approved this
 ; placement, and #1233 (main 23a34985) released the lower-OVERRIDES capacity.
 ;
-; Capacity: after #1233 the normal DEV build has 46 B headroom below $E800.
-; The 40 B gross body replaces the 5-byte FALLBACK stub, so the net cost is
-; 35 B and about 11 B net (6 B gross) remains. See
+; Capacity: after #1233 the normal DEV build had 46 B headroom below $E800.
+; The 41 B gross body replaces the 5-byte FALLBACK stub, so the net cost is
+; 36 B and about 10 B net (5 B gross) remains. See
 ; docs/62-ex-dmamod-placement.md for the measured comparison of options A/B/C.
+;
+; Flags: the shared body's entry PHP precedes the range CMP, so both exits
+; restore caller I/D/T/N/V/Z from caller P; C is the result (0 ok / 1 reject).
+; This is the whole public entry here: there is no dispatcher PLP behind it.
 ;
 ; Stack: direct caller path, no dispatcher. Body entry S >= $04 and caller
 ; SP >= $06 before JSR (4 transient pushes + 2 JSR bytes). This is lower than

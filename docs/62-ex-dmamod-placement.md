@@ -20,7 +20,7 @@ where it differs.
 |------|-------------------|-------|
 | DEV contract (registers, flags, stack, MPR, IRQ, RAM, VDC window, fail-closed) | `docs/62-ex-dmamod-contract.md` §3 rows 1-12 | Normative, complete |
 | Four stack bounds and P/flag layers | `docs/62-ex-dmamod-predev.md` §3.1/§3.2, `tests/fixtures/ex_dmamod_contract.json` | Normative, fixture-checked |
-| Bank2 body | `src/bank2/slot_34_bank2.s` (40 B) | Implemented, mb-exp only |
+| Bank2 body | `src/bank2/slot_34_bank2.s` (41 B) | Implemented, mb-exp only |
 | Bank0 dispatcher | `src/trampoline/multibank_dispatcher_34.s` + `far_call.inc` | Implemented, mb-exp only |
 | Static/host contract checker | `tests/host/test_062_ex_dmamod_dev.py`, `tests/host/test_62_ex_dmamod_predev.py` | GREEN |
 | Dispatcher/stack verifier | `tests/host/test_wave4_laneB_dispatcher.py` (`STACK_BOUNDS[$34]`) | GREEN |
@@ -228,7 +228,7 @@ was not accessed. Counts move by exactly one to **29 implemented / 81 entries
 ### 8.1 Algorithm reuse (single source, no API refactor)
 
 The bank2 body and the prepared direct body now share one algorithm source,
-`src/ex_dmamod_body.inc` (40 B, 27 instructions). Each body file is a thin
+`src/ex_dmamod_body.inc` (41 B, 28 instructions). Each body file is a thin
 wrapper that owns `.setcpu`/`.segment`/`.export` and includes the algorithm:
 
 | Wrapper | Segment | Entry path | MPR6 |
@@ -269,14 +269,14 @@ Host checks in `tests/host/test_062_ex_dmamod_dev.py`:
 - its header records the `#1233`/`23a34985` link, Owner ruling 3.A and the
   `$06` caller floor;
 - with pinned cc65 it assembles and links standalone to an `OVERRIDES`
-  segment of exactly **40 B**.
+  segment of exactly **41 B** (40 B algorithm + 1 B reject-exit PLP, #1236 R1).
 
 The direct caller-SP floor `$06` is proved from linked bytes by
 `tests/host/test_34_sp_boundary.py::test_direct_body_caller_floor_is_06`
 (`$06` no wrap, `$05` wraps). That proof uses the same shared body bytes. It is
 a zero-margin boundary in both paths: at `$06` the deepest S is `$00`.
 
-`tests/host/test_34_direct_placement.py` proves: byte-identical 40 B bodies
+`tests/host/test_34_direct_placement.py` proves: byte-identical 41 B bodies
 from both wrappers (one algorithm, no wrapper-local instructions), explicit
 Carry on both exits, MPR0-only window (MPR6/MPR7 never touched), the exact
 memory writers (`$2243` mirror, VDC ST0/ST1, no ST2) plus the exclusive
@@ -295,7 +295,7 @@ the same shared algorithm through the dispatcher, not the direct entry.
 | State | Lower `OVERRIDES` headroom | C (net 35 B) |
 |-------|--------------------------:|--------------|
 | `origin/main` `23a34985` before the link (measured) | **46 B** | fits |
-| this branch after the link (measured) | **11 B** | linked; 40 B gross, 35 B net |
+| this branch after the link (measured) | **10 B** | linked; 41 B gross, 36 B net |
 | historical `3be78adc` (before #1233) | 18 B | did not fit |
 | historical `06edc14a` branch basis | 8 B | did not fit |
 
@@ -312,7 +312,7 @@ dispatcher or body growth silently wraps into caller stack. A #1233-style
 runtime guard would add bytes to an already infeasible 85 B dispatcher
 (net 80 B), making A less feasible, and it only converts a wrap into a
 rejection. Option C removes the dispatcher and the MPR6 switch, so the normal
-DEV path depends on one 40 B body instead of a 40 B body plus an 85 B
+DEV path depends on one 41 B body instead of a 41 B body plus an 85 B
 dispatcher. Its `$06` floor is equally zero-margin, but it has one component
 fewer, 6 fewer bytes of consumption, and no MPR6 window (the #1024 IRQ
 reentrancy concern does not apply to the direct path; T=1 entry stays
@@ -332,7 +332,7 @@ from the direct body's own linked bytes.
 |--------|------------:|----:|--------------------|-----------------|----------:|
 | A. bank2 body + `$34` dispatcher | 85 B | 80 B | lower 46 B | **no** (34 B short net) | `$0C` |
 | B. direct body in `OVERRIDES_HI` | 40 B | 35 B | tail 21 B | **no** (19 B short gross) | `$06` |
-| C. direct body in lower `OVERRIDES` | 40 B | 35 B | lower 46 B | **yes, 11 B net left** | `$06` |
+| C. direct body in lower `OVERRIDES` | 41 B | 36 B | lower 46 B | **yes, 10 B net left** | `$06` |
 
 A keeps the multibank-first shape and is already fully validated in mb-exp,
 but normal DEV cannot hold its dispatcher. B is blocked by the `$47`/`$33`
@@ -343,7 +343,7 @@ without the MPR6 window.
 ### 8.6 Owner decision and link status
 
 **Recorded: Owner ruling 3.A approves Option C** as the normal-DEV placement
-(lower `OVERRIDES`, direct entry, 40 B body, net 35 B, caller-SP floor `$06`, no
+(lower `OVERRIDES`, direct entry, 41 B body, net 36 B, caller-SP floor `$06`, no
 MPR6 switch, shared algorithm include with bank2). This approves the placement;
 it is not an ABI verification and it does not approve the bank2 body's removal.
 
@@ -354,8 +354,8 @@ Still open:
 
 **Link status: LINKED.** The branch merged #1233 (`origin/main` `23a34985`) and
 `src/overrides/slot_34.s` is in the normal DEV build. Measured lower
-`OVERRIDES`: **46 B** headroom before the link, `$E206-$E7F4` (1511 B) with
-**11 B** headroom after it. The `$E09C` table entry jumps to `api_slot_34` at
+`OVERRIDES`: **46 B** headroom before the link, `$E206-$E7F5` (0x5F0 = 1520 B)
+with **10 B** headroom after it. The `$E09C` table entry jumps to `api_slot_34` at
 `$E331`; the ROM is 262144 B with `VECTORS` `$FFF6-$FFFF` intact and the probe
 overlay at `$E800` untouched. ABI stays UNKNOWN, `approval` stays null,
 `release_eligible` stays false, and counts are **29/81 (52 stubs)**.

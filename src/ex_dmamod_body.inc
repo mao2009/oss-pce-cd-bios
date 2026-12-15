@@ -18,21 +18,23 @@
 ;
 ; in : A = DMA-mode byte, legal $00/$01 only (bit 0; bits 7-1 reserved).
 ; ok : mirror $2243 := A; VDC ST0 selects register 15 (DCR), ST1 := A (low byte
-;      only; ST2/high byte never written); C=0; A/X/Y/MPRs preserved.
-; ng : A >= $02 -> C=1, no VDC access, no $2243 write, no pushes.
+;      only; ST2/high byte never written); C=0; A/X/Y/MPRs preserved and
+;      caller I/D/T/N/V/Z restored from the entry PHP.
+; ng : A >= $02 -> C=1, no VDC access, no $2243 write; one P save/restore
+;      (PHP/PLP) so caller I/D/T/N/V/Z are restored too.
 ; MPR1 must map work RAM ($F8) at call time; this file never remaps MPR1.
 ; MPR0 is windowed to $FF under SEI and restored before RTS.
 ;
 ; Stack: at most 4 transient pushes (PHP/PHY/PHA/PHA-MPR0), balanced before
-; RTS. Body entry S >= $04. A direct caller (no dispatcher) therefore needs
-; caller SP >= $06 before JSR. The multibank-experimental public entry goes
+; RTS; the reject exit pushes only PHP and pops it with PLP. Body entry S >= $04.
+; A direct caller (no dispatcher) therefore needs caller SP >= $06 before JSR. The multibank-experimental public entry goes
 ; through the dispatcher (net 6) and keeps its own caller floor $0C.
 ;
 ; No reference firmware was read, disassembled, executed, or copied.
 api_slot_34:
+    php                       ; save caller P first: the range CMP below sets N/Z
     cmp #$02                  ; legal modes are $00/$01 only (bits 7-1 reserved)
     bcs dmamod_reject         ; A >= $02: reject with nothing touched
-    php
     sei                       ; no IRQ while MPR0 points at the I/O page
     phy                       ; save caller Y (ok path clobber fix; restored by ply)
     pha                       ; caller A (mode byte; restored below)
@@ -52,9 +54,10 @@ api_slot_34:
     tam #$01                  ; restore MPR0
     pla                       ; A = caller A
     ply                       ; Y = caller Y (must precede PLP: PLY sets N/Z)
-    plp                       ; restores caller flags incl. C
+    plp                       ; restores caller N/Z/V/I/D/T (C is the result)
     clc                       ; ok: C=0 (same result convention as EX_SETWRT)
     rts
 dmamod_reject:
+    plp                       ; discard the range CMP's N/Z: restore caller P
     sec                       ; rejected range: C=1 (CMP already set C; made explicit)
     rts

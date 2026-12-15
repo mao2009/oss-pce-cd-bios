@@ -12,10 +12,10 @@ DEV contract (PROJECT_SPEC_ONLY):
   in : A = DMA-mode byte, legal $00/$01 only (bit 0). X/Y are not inputs and never written.
   ok : A <= $01 -> mirror $2243 := A; VDC AR := 15 (DCR), DCR-low := A via ST0+ST1 only
        (high byte never touched, no ST2 write); C=0. A, X, Y, MPRs and I/D/T preserved.
-  ng : A >= $02 -> C=1, no VDC access; the routine executes no pushes on the
-       reject path, so only the caller's JSR return address is written (balanced
-       by RTS). A, X, Y, MPRs and other flags preserved (N/Z are the CMP result,
-       not a contract).
+  ng : A >= $02 -> C=1, no VDC access; the routine saves/restores caller P
+       (one PHP/PLP pair) so only the caller's JSR return address and that one
+       transient byte are written (balanced by RTS). A, X, Y, MPRs and
+       I/D/T/N/V/Z preserved (C is the result).
   MPR1 must map work RAM ($F8) at call time; the routine never remaps MPR1.
   Window: MPR0 = $FF with IRQs masked (SEI); MPR0 restored before RTS (same as slot $2E/$3A).
   Stack: max 4 bytes simultaneous below the JSR return (PHP, PHY Y, PHA A, PHA MPR0);
@@ -54,12 +54,12 @@ def _expand(path):
 
 # Exact instruction sequence (comments and directives stripped). Any change must update this on purpose.
 EXPECTED = [
-    "cmp #$02", "bcs dmamod_reject",
-    "php", "sei", "phy", "pha", "tma #$01", "pha", "lda #$ff", "tam #$01",
+    "php", "cmp #$02", "bcs dmamod_reject",
+    "sei", "phy", "pha", "tma #$01", "pha", "lda #$ff", "tam #$01",
     "lda #$0f", "sta a:$0000", "pla", "tay", "pla",
     "sta $2243", "sta a:$0002",
     "pha", "tya", "tam #$01", "pla", "ply", "plp", "clc", "rts",
-    "sec", "rts",
+    "plp", "sec", "rts",
 ]
 
 
@@ -128,7 +128,7 @@ class DmamodSourceTests(unittest.TestCase):
     def test_exact_instruction_sequence(self):
         self.assertEqual(_instructions(), EXPECTED)
 
-    def test_body_is_at_most_40_bytes(self):
+    def test_body_is_at_most_41_bytes(self):
         sizes = {"cmp": 2, "bcs": 2, "php": 1, "sei": 1, "phy": 1, "pha": 1, "tma": 2, "tam": 2,
                  "lda": 2, "sta": 3, "pla": 1, "tay": 1, "tya": 1, "ply": 1, "plp": 1, "clc": 1,
                  "sec": 1, "rts": 1}
@@ -139,7 +139,9 @@ class DmamodSourceTests(unittest.TestCase):
             if mnemonic in ("lda", "sta"):
                 size = 3 if re.search(r"(a:\$|\$[0-9a-f]{3,4})", op) else 2
             total += size
-        self.assertLessEqual(total, 40, f"body is {total} bytes, budget is 40")
+        # 40 B algorithm + 1 B for the reject exit's PLP: the entry PHP must
+        # precede the range CMP so both exits restore caller P (issue #1236 R1).
+        self.assertLessEqual(total, 41, f"body is {total} bytes, budget is 41")
 
     def test_vdc_access_uses_absolute_form_only(self):
         ops = _instructions()
@@ -191,10 +193,10 @@ class DmamodStackTests(unittest.TestCase):
     def test_ok_path_max_pushes_is_4(self):
         self.assertEqual(4 + 2, 6)
 
-    def test_reject_path_max_pushes_is_0(self):
-        # Reject path: cmp #$02 / bcs dmamod_reject / sec / rts, no pushes inside routine.
-        # Only the caller's JSR return address (2 bytes) is written, by the caller.
-        self.assertEqual(0 + 2, 2)
+    def test_reject_path_max_pushes_is_1(self):
+        # Reject path: php / cmp / bcs / plp / sec / rts: one transient P byte,
+        # popped before SEC so the caller's N/Z are restored and C is the result.
+        self.assertEqual(1 + 2, 3)
 
     def test_sp_06_is_contract_lower_bound(self):
         # SP=$06: JSR uses $05/$04 (SP -> $04), then 4 pushes use $04/$03/$02/$01 (SP -> $00).
@@ -237,7 +239,7 @@ class DmamodDirectBodyPreparationTests(unittest.TestCase):
             self.assertIn(marker, text)
 
     @requires_cc65
-    def test_direct_body_assembles_to_40_bytes(self):
+    def test_direct_body_assembles_to_41_bytes(self):
         cfg = ('MEMORY { BANK0: start = $E000, size = $2000, file = %O, fill = yes, fillval = $FF; }\n'
                'SEGMENTS { OVERRIDES: load = BANK0, type = ro; }\n')
         with tempfile.TemporaryDirectory() as td:
@@ -253,7 +255,7 @@ class DmamodDirectBodyPreparationTests(unittest.TestCase):
             image = (td / "bank0.bin").read_bytes()
         match = re.search(r"OVERRIDES\s+Offs=000000\s+Size=([0-9A-Fa-f]+)", map_text)
         self.assertIsNotNone(match, "linked map must record the OVERRIDES segment")
-        self.assertEqual(int(match.group(1), 16), 40)
+        self.assertEqual(int(match.group(1), 16), 41)
         self.assertEqual(len(image), 0x2000)
 
 
