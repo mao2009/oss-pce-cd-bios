@@ -84,6 +84,51 @@ explicit Owner unfreeze** (commit `95422920` reverted its DEV override);
 this change does not implement it, and its ABI/caller-SP contract would
 need its own proof.
 
+## ROM pin regeneration
+
+Every image in `spec/rom_pins.json` was re-measured with
+`tools/rom_pins.py check` (18/18 match). The G5 `$42` exclusion changes the
+17 G5-derived pins; the default IPL-loader pin (which keeps the original
+extra banks) is unchanged by that exclusion. The values are candidates:
+**hash-specific Owner approval is NOT obtained** and each manifest entry
+is marked `OWNER-APPROVAL-PENDING` (Owner-approved work on #76/#1020
+approves the migration, not an individual hash). `generation.origin_commit`
+stays `62726951`: the manifest schema and `tools/rom_pins.py` do not define
+it as the build-source commit and the tool never updates it, so it records
+the #1236 lineage the manifest was seeded from. It is not hand-edited on a
+guess.
+
+## Caller-SP contract (audit)
+
+`$42` is entered through the bank0 dispatcher at `$E0C6`; the dispatcher
+net cost is 6 bytes (P/A/X/MPR6 saves = 4 pushes, a transient A push balanced
+by `PLA`, and the 2-byte `JSR $C000`). The body then pushes 7 bytes before
+its first `TSX`.
+
+| point | minimum S | derivation |
+|---|---|---|
+| dispatcher entry (`$E0C6`) | `$0D` | `STACK_BOUNDS[$42].dispatcher_entry_min` |
+| body entry (`$C000`) | `$07` | `$0D - 6` = `STACK_BOUNDS[$42].body_entry_min` |
+| caller after pushing divisor low/high | `$0F` | dispatcher entry + 2 |
+| caller before divisor pushes / before `JSR` | `$11` | dispatcher entry + 2 divisor bytes + 2-byte `JSR` |
+
+Before this migration `$42` was called directly at `$E0C6` (no dispatcher),
+so the caller floor was body entry `$07` + the same 4-byte caller frame =
+`$0B`. **Caller SP `$0B..$10` is now OUT OF CONTRACT.** The total frame is
+17 bytes, so for those values the pushes wrap through `$00` and write above
+the caller's SP (one byte at `$10`, six bytes `$FF-$FA` at `$0B`). There is
+no backward compatibility and no runtime case is executed there; the pure
+SP model is `TestLaneBCallerSpContract` in
+`tests/host/test_wave4_laneB_dispatcher.py`. The real-core probe keeps its
+boundary at caller SP `$11`.
+
+In-repo callers: none in `src/`. The only call sites are the real-core
+guests in `tests/integration/geargrafx_dev_div16s.py` and
+`tests/integration/geargrafx_multibank_42.py`; both use caller SP `$FF` for
+ordinary cases and `$11` for the boundary. `src/math/ma_div16s.s` is the
+direct routine, not the `$42` public entry, and the API table's `JMP` is the
+only `src/` reference to `api_slot_42`.
+
 ## Contract notes
 
 - Arithmetic, result registers, and flags are the existing verified
@@ -98,11 +143,16 @@ need its own proof.
   (`STACK_BOUNDS`: `dispatcher_entry_min 0x0D`, `body_entry_min 0x07`),
   i.e. caller SP `>= $0F` after pushing the two divisor bytes (`>= $11`
   before them) and before the public `JSR`. This raise is recorded, not
-  hidden.
+  hidden; caller SP `$0B..$10` is out of contract (see the audit above).
 - T=0 entry remains a precondition (T=1 is out of contract), unchanged.
   IRQ reentrancy across the MPR switch window remains UNVERIFIED
   (#1024), unchanged.
-- Real-core verification of this normal-DEV image is BLOCKED here: no
-  Geargrafx/mednafen executable is available in this environment. The
-  structural verifier, host stack model, and host arithmetic tests are
-  the evidence produced; ABI stays UNVERIFIED.
+- When this note was first written, real-core verification of this
+  normal-DEV image was BLOCKED by the environment (no Geargrafx/mednafen
+  executable). That was a historical environment constraint, not a code
+  limit. Final evidence: `tests/integration/geargrafx_dev_div16s.py` PASS
+  (22 cases: 20 at caller SP `$FF`, 2 at the `$11` boundary; 11 arithmetic
+  mutants and the no-CLD mutant rejected), recorded in
+  `docs/evidence/mb42-normal-dev-bank4/div16s-evidence.json` (the same
+  folder records the `$43` shared-tail/MPR6-restore run). ABI stays
+  UNVERIFIED.

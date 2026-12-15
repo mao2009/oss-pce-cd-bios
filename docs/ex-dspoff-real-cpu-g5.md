@@ -161,7 +161,7 @@ the classification was applied here in `7f34943f`. Pinned cc65 `71746c8`.
 * Other APIs: all 81 entries stay `JMP`; every fallback stub encodes its own
   slot and jumps to the single `api_unimplemented`; non-excluded override
   body sizes are unchanged from the normal map. #1218's contract stays
-  ALLOW/DENY as before: excluded `{33,47}` allowed, required `$02` conflict
+  ALLOW/DENY as before: excluded `{33,42,47}` allowed ($42 added by PR #1254), required `$02` conflict
   denied, unclassified `$10` denied, unknown profile denied.
 
 Re-derivation vs the prior `$E099`/`$FA10` report: the current link map gives
@@ -171,7 +171,8 @@ head layout is untouched, so the CR head stays at BOOT offset `$0A10` and the
 stub it replaces is still the `$E099` fallback.
 
 Applied mechanism (`7f34943f`): `G5_EXCLUDABLE_API_SLOTS = {0x33, 0x47}`
-with `$33` removed from `G5_REQUIRED_API_SLOTS`. The pinning tests were updated
+with `$33` removed from `G5_REQUIRED_API_SLOTS`. PR #1254 added `$42` to the
+excludable set (bank0 dispatcher to bank4; a G5 image has no bank4 body). The pinning tests were updated
 rather than weakened: `test_assemble_33_only_allowed`,
 `test_assemble_both_allowed`, the `test_profile_g5_*_dispatches_slot33_to_boot`
 cases (plus a stub-vs-BOOT assertion), and the `$47`/`$33` baselines in

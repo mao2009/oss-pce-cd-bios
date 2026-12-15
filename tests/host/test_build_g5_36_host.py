@@ -45,12 +45,22 @@ class BuildSatclr36HostTests(unittest.TestCase):
         # API area. This baseline links the normal DEV ROM without them, i.e.
         # the exact excluded layout (byte-identical to the builder's API-only
         # reference).
+        import json
         import shutil
         root = Path(cls._tmp.name) / "root-excluded"
         shutil.copytree(ROOT / "src", root / "src")
         shutil.copytree(ROOT / "spec", root / "spec")
-        for _slot in ("slot_33.s", "slot_47.s"):
+        for _slot in ("slot_33.s", "slot_42.s", "slot_47.s"):
             (root / "src" / "overrides" / _slot).unlink()
+        # $42 is multibank-mapped: an excluded slot must also leave the map,
+        # and its bank must go when no other slot uses it.
+        map_path = root / "spec" / "multibank_map_dev.json"
+        data = json.loads(map_path.read_text(encoding="utf-8"))
+        entry = data["slots"].pop("42", None)
+        if entry is not None and not any(
+                s["bank"] == entry["bank"] for s in data["slots"].values()):
+            data["banks"].pop(str(entry["bank"]), None)
+        map_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
         cls.normal_excluded = build_rom.build(
             Path(cls._tmp.name) / "excluded", root=root).read_bytes()
 

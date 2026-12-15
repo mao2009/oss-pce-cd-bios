@@ -20,7 +20,7 @@
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
+        "reference": "OWNER-APPROVAL-PENDING: PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; not hash-specific Owner approval (work refs #76, #1020)"
       }
     },
     {
@@ -48,14 +48,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "2b5cd3c3a4b0dceca933caf0fb62d224d6eea74b204e628d07096eeef56e53df",
+      "sha256": "ab5f3622880ee8b3108ef5a7192314c2a8a7158382809763ba289289f9621df7",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
+        "reference": "OWNER-APPROVAL-PENDING: PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; not hash-specific Owner approval (work refs #76, #1020)"
       }
     },
     {
@@ -83,14 +83,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "c0e3a86d89df8814a8785045f6b6f110ca768e8e74888d8095dbc9622a20e25a",
+      "sha256": "1364c0b0056bf455226ec9e14a77e7aee0a283c17f4bf176fe3f8ac9129a9fc8",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
+        "reference": "OWNER-APPROVAL-PENDING: PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; not hash-specific Owner approval (work refs #76, #1020)"
       }
     },
     {
@@ -118,14 +118,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "345ef664e2dad3e009afa6e97d0857be1eb2607fced56a44a0876b43fa0baec9",
+      "sha256": "9b17b1cf2179e12d8c4ee3b56f915cdf455ca144f81710ca2cfce41712fafa7f",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
+        "reference": "OWNER-APPROVAL-PENDING: PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; not hash-specific Owner approval (work refs #76, #1020)"
       }
     },
     {
@@ -153,14 +153,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "ee222661cdea355da6d7472827b372d351a544361f9335b1d42de7be4354ee36",
+      "sha256": "d24a30df94962af9db74cf443b40e8dfb21aa77d9eb47fb34f06ef7eb68141ca",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
+        "reference": "OWNER-APPROVAL-PENDING: PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; not hash-specific Owner approval (work refs #76, #1020)"
       }
     },
     {
@@ -188,14 +188,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "e13f28f9c8cd875f3974b62561dee52a0cf6b7d33a298ff2638b9bec1a956aeb",
+      "sha256": "1e0398c33e36396378e35b3386448262c8e1d09510067b92070a471674c14dfd",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
+        "reference": "OWNER-APPROVAL-PENDING: PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; not hash-specific Owner approval (work refs #76, #1020)"
       }
     },
     {
@@ -223,14 +223,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "f7802cd77dfd0a5b2dc171955c62924b13fbdd6475fb8f84edcb21c3e2bcedbd",
+      "sha256": "a8156b4a39c493d397fa767f7657bd8fdf93cf31776ddf402ebf9cb41856122e",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
+        "reference": "OWNER-APPROVAL-PENDING: PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; not hash-specific Owner approval (work refs #76, #1020)"
       }
     },
     {
@@ -258,14 +258,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "5a1d436490b583f0c551029d0b9162140a8e9e9ce4e56821740d455816c1a1cd",
+      "sha256": "628865b8fb37803c3fcd54772811bc9718f08e0d8ac852ddf42ba1fd14bc9bc8",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
+        "reference": "OWNER-APPROVAL-PENDING: PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; not hash-specific Owner approval (work refs #76, #1020)"
       }
     },
     {
@@ -293,14 +293,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "c0d9cf49ed31be1e4241b12436c14d183bc85ed0d4fb956b679af8708c9b4e55",
+      "sha256": "e021f51e676045f9c9689a814fd0b5faeee383b7db94fcb71e22410dc5e1d0ff",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
+        "reference": "OWNER-APPROVAL-PENDING: PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; not hash-specific Owner approval (work refs #76, #1020)"
       }
     },
     {
@@ -328,14 +328,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "6edccbdd1d30997bb6215859a47465ab0de035fd19c9912e44e87225a6779ea8",
+      "sha256": "dfd12ab98e00d6b12df60d21bc7896955283a523d70db0a422339471ec1f5b0a",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
+        "reference": "OWNER-APPROVAL-PENDING: PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; not hash-specific Owner approval (work refs #76, #1020)"
       }
     },
     {
@@ -363,14 +363,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "13e51f1b051317580f13209db10dd43cdbedf0923f996996d63844255cd96a31",
+      "sha256": "4130455346e85cb4fd12daf65f6a1ef6e35118c093cad2f43e211bb1154fda45",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
+        "reference": "OWNER-APPROVAL-PENDING: PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; not hash-specific Owner approval (work refs #76, #1020)"
       }
     },
     {
@@ -398,14 +398,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "70f7ac987d9687bdb7ab86dee2711aada482525a02477d1e69e1331944e6e941",
+      "sha256": "5afb4ba097144fd925cd2ae42780bd8e0cdb792b50bae03a9c2175cd765a760f",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
+        "reference": "OWNER-APPROVAL-PENDING: PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; not hash-specific Owner approval (work refs #76, #1020)"
       }
     },
     {
@@ -433,14 +433,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "d3c75a457526d31f0c5ffee113da4e9c723a76ac11571730d0da4ce7d5449cff",
+      "sha256": "8c6a1296cbc2707635b8b48690ed953e746ee0ec75e270b8ae672635cd028308",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
+        "reference": "OWNER-APPROVAL-PENDING: PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; not hash-specific Owner approval (work refs #76, #1020)"
       }
     },
     {
@@ -468,14 +468,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "e230ee7d76203db333162ae6c64be139260786414bdebafe55fa22db1dd3356d",
+      "sha256": "821cb4c8e7df4e6d1b8c44b098a9b9ce6653ae8c3a7b0d579e522cd501307d06",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
+        "reference": "OWNER-APPROVAL-PENDING: PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; not hash-specific Owner approval (work refs #76, #1020)"
       }
     },
     {
@@ -503,14 +503,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "c2d974d4df4d586076e7461c8f0fbe5c83c637b79cfd2b08de7fb8fa8de20f28",
+      "sha256": "1cef094ed441528972d608e828dadcaae4857a4f3eff2c9a3a3f9f63a86631b4",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
+        "reference": "OWNER-APPROVAL-PENDING: PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; not hash-specific Owner approval (work refs #76, #1020)"
       }
     },
     {
@@ -538,14 +538,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "379fdfa5d070c560dd7c7e0684a1bb367f514ac395578ae10b353b62e439c844",
+      "sha256": "10b8d47b0524fb4042d1a94d93f0f9903d0c341beb44256d5503d726106b1f22",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
+        "reference": "OWNER-APPROVAL-PENDING: PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; not hash-specific Owner approval (work refs #76, #1020)"
       }
     },
     {
@@ -573,14 +573,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "99b7d6932952c6f18ba142fcc23ec8c633199e8c59e4d9d1cbf05c04a798270e",
+      "sha256": "6fa34e3b3f164e23f4336ec19ef78d8be8c69a9b74cf7d88696a89f805cc08d5",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
+        "reference": "OWNER-APPROVAL-PENDING: PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; not hash-specific Owner approval (work refs #76, #1020)"
       }
     },
     {
@@ -608,14 +608,14 @@
           "$2B": "experimental"
         }
       },
-      "sha256": "9b3db05002620b5c5f8b926d48d5e224e884e4f5ca5120d1a629a4f4fb498087",
+      "sha256": "fe161afa024b216ec320c4a4ede57d28d7dfca6d79b3a3f16185d3c358a82ba1",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, private_input=False, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=experimental, cd_2C=experimental, cd_2B=experimental)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
+        "reference": "OWNER-APPROVAL-PENDING: PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; not hash-specific Owner approval (work refs #76, #1020)"
       }
     }
   ]

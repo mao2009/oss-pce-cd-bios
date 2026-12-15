@@ -8,7 +8,10 @@ tools/ma_div16s_model.py), NOT the reference
 BIOS MA_DIV16S ABI, which stays UNVERIFIED. Every 16-bit pair is a valid input; the divide-by-zero and -32768/-1 cases are
 defined by the project contract and are checked as such.
 Preconditions under test: (1) S at the $42 dispatcher entry >= $0D (body entry >= $07). The two boundary cases
-run last at caller SP=$11 (after the two divisor pushes S=$0F, dispatcher entry S=$0D).
+run last at caller SP=$11 (after the two divisor pushes S=$0F, dispatcher entry S=$0D). The pre-migration $42 was
+called directly, so its caller floor was $0B; caller SP $0B..$10 is now OUT OF CONTRACT (the dispatcher frame wraps
+above the caller's SP). It is not backward compatible and is not executed here; the static/model proof is
+TestLaneBCallerSpContract in tests/host/test_wave4_laneB_dispatcher.py.
 (2) Caller T=0 at entry. The routine copies the caller's T bit into the restored P (the $2C mask at @finish), so a
 caller that could raise T would get T=1 back; T=1 is therefore OUT OF CONTRACT. On the pinned core (Geargrafx
 b49ae82) the T flag is consumed by the instruction that follows SET: the core samples P.T into its memory-to-memory
@@ -87,7 +90,8 @@ DIVZERO_MUTANTS = {
 }
 Y_PRESET = 0xA5
 CALLER_SP = 0xFF
-BOUNDARY_SP = 0x11  # caller SP such that dispatcher entry S = $11 - 4 = $0D (2 divisor pushes, then JSR pushes 2)
+BOUNDARY_SP = 0x11  # caller SP such that dispatcher entry S = $11 - 4 = $0D (2 divisor pushes, then JSR pushes 2);
+# the old direct-body boundary $0B..$10 is OUT OF CONTRACT now (frame wraps above caller SP), not backward compatible
 
 
 def bank4_body_span(rom_dir):
