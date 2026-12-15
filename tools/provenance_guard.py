@@ -504,28 +504,39 @@ def pr_approval(event_name, event, repo, base):
     return owner_approval(event_name, event, repo, base)
 
 
-def check_repo(repo, base=None, approve=lambda: False):
-    """Raise ProvenanceViolation listing every failing path; return the number of files scanned.
+def scan_repo(repo, base=None):
+    """Return (paths, gated, problems) for changed content without deciding approval.
 
-    approve() is consulted only when gated list files changed, so unrelated PRs never call the API.
+    The caller still owns the gated-list approval decision. This helper never treats an
+    unapproved allowlist as trusted; it only reports what the content scan found.
     """
     allowlist = load_allowlist(repo)
     denylist = load_denylist(repo)
     entries = changed_entries(repo, base)
     paths = sorted({rel for _, rel in entries})
-    gated = sorted(p for p in paths if p in GATED)
-    failures = []
-    if gated and not approve():
-        failures.append(f"gated files changed without maintainer approval ({APPROVAL_LABEL} label from a trusted maintainer): {', '.join(gated)}")
+    gated = sorted(path for path in paths if path in GATED)
+    problems = []
     for status, rel in entries:
-        if status == "D":  # deleted: never opened; a protected path is already gated above
+        if status == "D":  # deleted: never opened; a protected path is already gated
             continue
         file = repo / rel
         if not file.is_file():
             continue
         with file.open("rb") as stream:
-            for problem in scan_stream(rel, stream, allowlist, denylist):
-                failures.append(f"{rel}: {problem}")
+            problems.extend(f"{rel}: {problem}" for problem in scan_stream(rel, stream, allowlist, denylist))
+    return paths, gated, problems
+
+
+def check_repo(repo, base=None, approve=lambda: False):
+    """Raise ProvenanceViolation listing every failing path; return the number of files scanned.
+
+    approve() is consulted only when gated list files changed, so unrelated PRs never call the API.
+    """
+    paths, gated, problems = scan_repo(repo, base)
+    failures = []
+    if gated and not approve():
+        failures.append(f"gated files changed without maintainer approval ({APPROVAL_LABEL} label from a trusted maintainer): {', '.join(gated)}")
+    failures.extend(problems)
     if failures:
         raise ProvenanceViolation("\n".join(failures))
     return len(paths)
