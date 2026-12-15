@@ -102,6 +102,15 @@ See [Building](docs/building.md), [Testing](docs/testing.md), and [Geargrafx](do
 | **Compatibility and provenance** | [Compatibility](docs/compatibility.md) · [Provenance](docs/provenance.md) |
 | **All technical documents** | **[Documentation index](docs/README.md)** |
 
+## Support the project
+
+If you find this research useful:
+
+- **[Sponsor the project on GitHub Sponsors](https://github.com/sponsors/mao2009)** — sponsorship helps cover AI usage costs, the development environment, compatibility research, and verification costs.
+- **Star the repository** — stars help other PC Engine CD researchers and developers discover the project.
+
+Sponsorship does not guarantee the implementation of any specific feature or a completion date. Development status and compatibility remain as described above.
+
 ---
 
 Original project code and documentation are [MIT-licensed](LICENSE); third-party contributions retain their respective license terms. This project is not affiliated with NEC, Hudson Soft, Konami, or other trademark holders.
