@@ -9,10 +9,10 @@ No reference BIOS was read, disassembled, executed, or copied. No commercial
 media was accessed. `./rom/` was not touched (no existence check, listing, or
 read).
 
-Branch basis: `round7/laneD-exdmamod`, now synced with `origin/main`
-`3be78adc` by a normal merge. Counts are therefore main's **28 implemented /
-81 entries (53 stubs)**; §3's older capacity table remains historical where it
-differs. `$34` is still not linked, so these counts do not move.
+Branch basis: `round7/laneD-exdmamod`, synced with `origin/main` `23a34985`
+(the #1233 merge) by a normal merge. Counts are **29 implemented / 81 entries
+(52 stubs)** after linking `$34`; §3's older capacity table remains historical
+where it differs.
 
 ## 1. Existing artifacts (reuse map)
 
@@ -97,8 +97,8 @@ already fully validated in mb-exp.** Wiring it into normal DEV is capacity-
 infeasible even after #1233 (85 B dispatcher vs 51 B lower + 21 B tail,
 split). **Option C is the only capacity-feasible normal-DEV route after
 #1233.** Option B is blocked after #1204/#1193. **Owner ruling 3.A now approves
-option C** (recorded in §8.6); the placement is approved, but it is still not
-linked because #1233 is not merged and lower `OVERRIDES` has only 18 B.
+option C** (recorded in §8.6); the placement is approved and, after #1233, the
+body is linked. Lower `OVERRIDES` had 46 B before the link and 11 B after.
 
 ## 5. Bring-up in this worktree
 
@@ -128,8 +128,8 @@ Only if the Owner selects a normal-DEV placement (option C), in this order:
 2. **Placement test:** linked body at `$E800`-boundary-safe address, no
    overlap with the probe overlay, `OVERRIDES_HI` untouched, 262144 B image.
 3. **Count/ledger update:** slot `$34` stub -> DEV implementation in
-   `spec/dev_implementations.json` and the generated inventory; counts move
-   by exactly one (27/81 after #1204; never re-count #1204 here).
+   `spec/dev_implementations.json` and the generated inventory; counts are
+   **29/81 (52 stubs)**. `$47` (#1204) and `$33` (#1193) stay counted once.
    `release_eligible` stays false, ABI stays UNKNOWN.
 4. **G5 classification:** `$34` is neither in `G5_REQUIRED_API_SLOTS` nor
    `G5_EXCLUDABLE_API_SLOTS`; a new bank0 body is therefore kept in G5 builds
@@ -215,14 +215,15 @@ At the deepest `S=$00` the body has already executed `SEI`, so an IRQ cannot
 push through `$FF` there; an NMI has no source on PCE. T=1 entry and IRQ
 reentrancy across the MPR6 window remain UNVERIFIED (#1024).
 
-## 8. Option C preparation (Lane D)
+## 8. Option C placement (Lane D)
 
 Status: **DEV ONLY. PROJECT_SPEC_ONLY. Genuine ABI UNKNOWN/HYPOTHESIS.
 `release_eligible: false`. Owner ruling 3.A approves the Option C placement
-(§8.6); the ledger `approval` stays null because the slot is not linked.**
+(§8.6), and #1233 (main `23a34985`) released the capacity. The slot is linked
+in normal DEV; the ledger `approval` stays null.**
 No reference firmware was read, disassembled, executed, or copied. `./rom/`
-was not accessed. This section prepares Option C; the link is **BLOCKED on
-#1233**, so it changes no count and the direct body stays staged.
+was not accessed. Counts move by exactly one to **29 implemented / 81 entries
+(52 stubs)**.
 
 ### 8.1 Algorithm reuse (single source, no API refactor)
 
@@ -233,7 +234,7 @@ wrapper that owns `.setcpu`/`.segment`/`.export` and includes the algorithm:
 | Wrapper | Segment | Entry path | MPR6 |
 |---------|---------|------------|------|
 | `src/bank2/slot_34_bank2.s` | `CODE` (bank2, `$C000`) | dispatcher `far_call.inc` | switched by `multibank_dispatcher_34.s` |
-| `src/overrides_pending/slot_34.s` | `OVERRIDES` (bank0) | direct JSR, no dispatcher | never touched |
+| `src/overrides/slot_34.s` | `OVERRIDES` (bank0) | direct JSR, no dispatcher | never touched |
 
 A plain include (not a `.macro`) is deliberate for the same reason as
 `src/trampoline/far_call.inc`: macro-expanded bytes collapse into one ld65 line
@@ -243,8 +244,9 @@ This is a source-only refactor: no ABI, gate, ledger, segment, or linked byte
 changes. Evidence: a pinned-cc65 debug build of the multibank-experimental
 profile is byte-identical before and after for every bank image
 (`bank0 03fff9f7…`, `bank2 a7696faf…`, and the other banks); only `dev.dbg`
-line spans move. The normal DEV build is unchanged (8 B headroom in this
-worktree). Duplication cost avoided: the 40 B algorithm would otherwise be
+line spans move. At the time of that refactor the normal DEV build was
+unchanged (8 B headroom then); after the #1233 link it has 11 B. Duplication
+cost avoided: the 40 B algorithm would otherwise be
 maintained twice, with the real risk that the experimental and normal-DEV
 bodies silently diverge. Reuse cost: one tracked include
 (`include:src/ex_dmamod_body.inc`, recorded automatically from `--create-dep`
@@ -252,73 +254,54 @@ in the multibank provenance manifest). The two wrappers never co-link: the
 multibank-experimental profile skips `src/overrides/slot_34.s` because `$34`
 is a mapped dispatcher slot, and the normal DEV map does not map `$34`.
 
-### 8.2 Prepared C source and test status
+### 8.2 Linked C source and test status
 
-`src/overrides_pending/slot_34.s` is staged outside `src/overrides/`, so no
-build matches it (`src/overrides/slot_*.s` is the only override glob). It is
-declared as a non-BIOS fixture in `spec/c3_static_contracts.json` so the C-3
-static scope check stays fail-closed instead of treating it as linked firmware.
+`src/overrides/slot_34.s` is in the linked override glob and is declared as a
+BIOS source in `spec/c3_static_contracts.json`. The DEV ledger (slot 52) records
+its implementation source and host evidence; state stays `NOT_READY` and
+`approval` stays null.
 
 Host checks in `tests/host/test_062_ex_dmamod_dev.py`:
 - both wrappers include the one algorithm and contain no duplicated
   instruction copy;
 - the direct wrapper is `OVERRIDES` and contains no MPR6 switch
   (`tam6`/`tma6`/`tam #$06`/`tma #$06`);
-- its header records the `NOT LINKED` / `#1233` dependency and the `$06`
-  caller floor;
+- its header records the `#1233`/`23a34985` link, Owner ruling 3.A and the
+  `$06` caller floor;
 - with pinned cc65 it assembles and links standalone to an `OVERRIDES`
   segment of exactly **40 B**.
 
-The direct caller-SP floor `$06` is already proved from linked bytes by
+The direct caller-SP floor `$06` is proved from linked bytes by
 `tests/host/test_34_sp_boundary.py::test_direct_body_caller_floor_is_06`
-(`$06` no wrap, `$05` wraps). That proof uses the same shared body bytes, so it
-applies to C unchanged. It is a zero-margin boundary in both paths: at `$06`
-the deepest S is `$00`.
+(`$06` no wrap, `$05` wraps). That proof uses the same shared body bytes. It is
+a zero-margin boundary in both paths: at `$06` the deepest S is `$00`.
 
-`tests/host/test_34_direct_placement.py` adds the remaining post-#1233 link
-checks that do not need the link: byte-identical 40 B bodies from both
-wrappers (one algorithm, no wrapper-local instructions), explicit Carry on
-both exits, MPR0-only window (MPR6 never touched), the exact memory writers
-(`$2243` mirror, VDC ST0/ST1, no ST2) plus the exclusive `$2243` writer in
-`src/`, the `$06`/`$05` direct stack floor, the unchanged table entry `$E09C`,
-fail-safe G5 classification (neither required nor excludable), the reference
-JSR gate staying DENY, and the slot staying unlinked/unledgered in normal DEV.
+`tests/host/test_34_direct_placement.py` proves: byte-identical 40 B bodies
+from both wrappers (one algorithm, no wrapper-local instructions), explicit
+Carry on both exits, MPR0-only window (MPR6/MPR7 never touched), the exact
+memory writers (`$2243` mirror, VDC ST0/ST1, no ST2) plus the exclusive
+`$2243` writer in `src/`, A/X/Y/P preservation, the `$06`/`$05` direct stack
+floor, the unchanged table entry `$E09C`, fail-safe G5 classification (neither
+required nor excludable), the reference JSR gate staying DENY, and the slot
+being linked/ledgered (29/81) with approval still null.
 
-Real-core: **not run for the direct path.** It cannot be linked into the normal
-DEV ROM at the current capacity (8 B in this worktree, 18 B on `9d485815`), so
-there is no direct-path image to execute. The existing multibank-experimental
-real-core test (`tests/integration/test_multibank_ex_dmamod_carry.py`) remains
-the only real-core evidence and it exercises the same algorithm through the
-dispatcher, not the direct entry.
+Real-core: the linked direct entry has no separate real-core harness yet. The
+existing multibank-experimental `$E09C` test
+(`tests/integration/test_multibank_ex_dmamod_carry.py`, 5 tests GREEN) exercises
+the same shared algorithm through the dispatcher, not the direct entry.
 
-Counts stay at main's **28 implemented / 81 entries**: slot `$34` is not
-linked in normal DEV, so no ledger is updated.
-
-### 8.3 Capacity dependency (#1233, not merged here)
+### 8.3 Capacity after #1233
 
 | State | Lower `OVERRIDES` headroom | C (net 35 B) |
 |-------|--------------------------:|--------------|
-| `origin/main` `3be78adc` (this worktree after the normal sync) | 18 B | does not fit |
-| historical `06edc14a` branch basis (before #1204/#1193) | 8 B | does not fit |
-| after #1233 with its `$44` SP guard | **46 B** (measured by #1233) | **fits, 11 B net left** (6 B gross after the 40 B body) |
+| `origin/main` `23a34985` before the link (measured) | **46 B** | fits |
+| this branch after the link (measured) | **11 B** | linked; 40 B gross, 35 B net |
+| historical `3be78adc` (before #1233) | 18 B | did not fit |
+| historical `06edc14a` branch basis | 8 B | did not fit |
 
-`OVERRIDES_HI` is not involved: it has 21 B free and C is a lower-`OVERRIDES`
-placement. #1233 is not merged in this branch, and its `$44` caller-SP raise
-`$06 -> $09` needs its own Owner confirmation (ruling 1.A). The 46 B is
-therefore a dependency on an unmerged, unapproved change, not available
-capacity today.
-
-Link status: **BLOCKED**. Owner ruling 3.A approves the placement, but #1233
-is not merged in `3be78adc`; the measured 18 B lower-`OVERRIDES` headroom cannot
-hold the 40 B gross / 35 B net body. Do not fake capacity or move the file into
-the linked glob early.
-
-Apply step after #1233 merges: move `src/overrides_pending/slot_34.s` to
-`src/overrides/slot_34.s`, move its C-3 classification from fixture to BIOS
-scope, update the DEV implementation ledger and counts by exactly one, classify
-it for G5, add the direct path to the stack-bound tests, run the normal-DEV
-real-core matrix from step 6 of §6, and re-pin hashes in a separate approved
-change.
+`OVERRIDES_HI` is not involved: C is a lower-`OVERRIDES` placement. #1233's
+`$44` caller-SP raise `$06 -> $09` remains a separate question under ruling
+1.A; 3.A did not decide it.
 
 ### 8.4 Bank2 route `SP $0C` risk vs C
 
@@ -368,12 +351,11 @@ Still open:
 
 1. #1233's own `$44` caller-SP floor raise (`$06 -> $09`) is a separate question
    under ruling 1.A; 3.A does not decide it.
-2. Whether to land C together with the #1233 integration or as a separate
-   change after it.
 
-**Link status: BLOCKED on #1233.** At `origin/main` `3be78adc` the pinned-cc65
-normal-DEV debug build has `OVERRIDES` `$E20B-$E7ED` (1507 B) with **18 B**
-headroom to `$E800`; C needs 40 B gross. #1233's projected 46 B headroom is not
-merged capacity. Until it lands: ABI stays UNKNOWN, `approval` stays null,
-`release_eligible` stays false, counts stay **28/81 (53 stubs)**, and no `$34`
-body is linked in normal DEV.
+**Link status: LINKED.** The branch merged #1233 (`origin/main` `23a34985`) and
+`src/overrides/slot_34.s` is in the normal DEV build. Measured lower
+`OVERRIDES`: **46 B** headroom before the link, `$E206-$E7F4` (1511 B) with
+**11 B** headroom after it. The `$E09C` table entry jumps to `api_slot_34` at
+`$E331`; the ROM is 262144 B with `VECTORS` `$FFF6-$FFFF` intact and the probe
+overlay at `$E800` untouched. ABI stays UNKNOWN, `approval` stays null,
+`release_eligible` stays false, and counts are **29/81 (52 stubs)**.

@@ -10,8 +10,8 @@
 ;
 ;   src/bank2/slot_34_bank2.s       multibank-experimental body (bank2/MPR6
 ;                                  switched by src/trampoline/multibank_dispatcher_34.s)
-;   src/overrides_pending/slot_34.s prepared direct normal-DEV body (Option C;
-;                                  not linked until the #1233 capacity release)
+;   src/overrides/slot_34.s direct normal-DEV body (Option C; linked
+;                                  after the #1233 capacity release)
 ;
 ; MPR6 is never touched here: the experimental dispatcher switches it before
 ; this body runs, and the direct path runs in bank0 (MPR7 fixed) with no switch.

@@ -2,8 +2,8 @@
 
 Scope: a Python model of the documented contract (not the assembly) plus an exact instruction-sequence
 check of the one shared algorithm, src/ex_dmamod_body.inc, as included by
-src/bank2/slot_34_bank2.s (multibank-experimental body) and by the prepared direct
-normal-DEV body src/overrides_pending/slot_34.s (option C, not linked until #1233).
+src/bank2/slot_34_bank2.s (multibank-experimental body) and by the linked direct
+normal-DEV body src/overrides/slot_34.s (option C, linked after #1233).
 No HuC6280 execution happens here. These checks are NOT evidence of
 behaviour on hardware or on the Geargrafx core; the genuine System Card EX_DMAMOD ABI stays
 UNVERIFIED/HYPOTHESIS (see docs/62-ex-dmamod-contract.md).
@@ -35,7 +35,7 @@ from environment import executable, requires_cc65  # noqa: E402
 
 ALGORITHM = ROOT / "src" / "ex_dmamod_body.inc"
 BANK2_BODY = ROOT / "src" / "bank2" / "slot_34_bank2.s"
-DIRECT_BODY = ROOT / "src" / "overrides_pending" / "slot_34.s"
+DIRECT_BODY = ROOT / "src" / "overrides" / "slot_34.s"
 INCLUDE_LINE = '.include "../ex_dmamod_body.inc"'
 SOURCE = BANK2_BODY
 
@@ -232,8 +232,8 @@ class DmamodDirectBodyPreparationTests(unittest.TestCase):
 
     def test_direct_body_documents_stack_floor_and_capacity_dependency(self):
         text = DIRECT_BODY.read_text(encoding="utf-8")
-        for marker in ("NOT LINKED", "#1233", "$06", "No MPR6 switch",
-                       "Owner ruling 3.A", "BLOCKED"):
+        for marker in ("LINKED", "#1233", "23a34985", "$06", "No MPR6 switch",
+                       "Owner ruling 3.A"):
             self.assertIn(marker, text)
 
     @requires_cc65

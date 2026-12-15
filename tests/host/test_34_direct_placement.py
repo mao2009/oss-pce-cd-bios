@@ -1,10 +1,9 @@
-"""Option C readiness checks for a direct $34 EX_DMAMOD body (Issue #62, DEV only).
+"""Option C checks for a direct $34 EX_DMAMOD body (Issue #62, DEV only).
 
-The prepared direct body src/overrides_pending/slot_34.s is NOT linked into the
-normal DEV ROM: Owner ruling 3.A approves the placement, but its lower-OVERRIDES
-capacity depends on #1233, which is not merged. This module therefore proves
-from the direct body's OWN assembled and linked bytes the properties a
-post-#1233 link test will rely on, without linking it into any build:
+The direct body src/overrides/slot_34.s is linked into the normal DEV ROM:
+Owner ruling 3.A approves the placement and #1233 (main 23a34985) released the
+lower-OVERRIDES capacity. This module proves from the direct body's OWN
+assembled and linked bytes:
 
   - one algorithm source: both wrappers contribute zero instructions and link
     to byte-identical 40-byte bodies;
@@ -16,7 +15,7 @@ post-#1233 link test will rely on, without linking it into any build:
   - the API table entry ($E09C = $E000 + 3*$34) is unchanged;
   - G5 classification stays fail-safe (neither required nor excludable);
   - the reference-JSR gate stays DENY (never ALLOWED);
-  - the slot stays unlinked/unledgered in normal DEV.
+  - the slot is linked and ledgered in normal DEV with approval still null.
 
 No HuC6280 execution happens here. These checks are NOT hardware or Geargrafx
 evidence; the genuine System Card EX_DMAMOD ABI stays UNKNOWN/HYPOTHESIS
@@ -37,7 +36,7 @@ from environment import executable, requires_cc65  # noqa: E402
 
 ALGORITHM = ROOT / "src" / "ex_dmamod_body.inc"
 BANK2_BODY = ROOT / "src" / "bank2" / "slot_34_bank2.s"
-DIRECT_BODY = ROOT / "src" / "overrides_pending" / "slot_34.s"
+DIRECT_BODY = ROOT / "src" / "overrides" / "slot_34.s"
 INCLUDE_LINE = '.include "../ex_dmamod_body.inc"'
 SLOT = 0x34
 
@@ -284,28 +283,31 @@ class DirectPlacementContractTests(unittest.TestCase):
         self.assertNotIn("apitable", code)
         self.assertNotIn("fallback", code)
 
-    def test_slot_stays_unlinked_and_unledgered_in_normal_dev(self):
-        self.assertFalse((ROOT / "src" / "overrides" / "slot_34.s").exists(),
-                         "the direct body must not be in the linked override glob yet")
-        for path in sorted((ROOT / "tools").glob("*.py")):
-            self.assertNotIn("overrides_pending", path.read_text(encoding="utf-8"),
-                             f"{path.name} must not link the prepared body")
+    def test_slot_is_linked_and_ledgered_in_normal_dev(self):
+        self.assertTrue((ROOT / "src" / "overrides" / "slot_34.s").exists(),
+                        "the direct body must be in the linked override glob")
+        # $34 is a direct override, not a dispatcher slot: the multibank map stays unchanged.
         dev_map = json.loads((ROOT / "spec" / "multibank_map_dev.json").read_text(encoding="utf-8"))
         self.assertNotIn(f"{SLOT:02X}", dev_map["slots"])
         ledger = json.loads((ROOT / "spec" / "dev_implementations.json").read_text(encoding="utf-8"))
         entry = ledger["slots"][SLOT]
         self.assertEqual(entry["candidate_name"], "EX_DMAMOD")
-        self.assertIsNone(entry["implementation"])
+        self.assertEqual(entry["implementation"]["source"], "src/overrides/slot_34.s")
+        self.assertIn("tests/host/test_34_direct_placement.py", entry["host_evidence"])
         self.assertEqual(entry["state"], "NOT_READY")
         self.assertEqual(entry["approval"], {"approved_by": None, "review_ref": None})
+        implemented = sum(1 for slot in ledger["slots"] if slot["implementation"])
+        self.assertEqual((implemented, len(ledger["slots"]) - implemented), (29, 52))
 
-    def test_owner_ruling_recorded_but_link_stays_blocked(self):
+    def test_owner_ruling_recorded_and_link_landed(self):
         doc = (ROOT / "docs" / "62-ex-dmamod-placement.md").read_text(encoding="utf-8")
         header = DIRECT_BODY.read_text(encoding="utf-8")
-        for text, label in ((doc, "placement note"), (header, "prepared body header")):
+        for text, label in ((doc, "placement note"), (header, "linked body header")):
             self.assertIn("Owner ruling 3.A", text, f"{label} must record the approval")
-            self.assertIn("BLOCKED", text, f"{label} must mark the link blocked")
             self.assertIn("#1233", text, f"{label} must name the capacity dependency")
+        self.assertIn("23a34985", doc)
+        self.assertIn("LINKED", header)
+        self.assertNotIn("BLOCKED", header)
 
     def test_g5_classification_is_fail_safe(self):
         import build_rom

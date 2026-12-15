@@ -85,8 +85,8 @@ PROJECT_SPEC_ONLY. Genuine ABI stays UNVERIFIED/HYPOTHESIS.
 Linked body target `<= 40` bytes (sibling class: `$23`/`$2E`/`$3A` shapes).
 The algorithm is one source, `src/ex_dmamod_body.inc` (40 bytes), included by
 `src/bank2/slot_34_bank2.s` (multibank-experimental body) and by the prepared
-direct normal-DEV body `src/overrides_pending/slot_34.s` (option C, not linked
-until the #1233 capacity release; see `docs/62-ex-dmamod-placement.md`). It is
+direct normal-DEV body `src/overrides/slot_34.s` (option C, linked after
+#1233; see `docs/62-ex-dmamod-placement.md`). It is
 40 bytes: `CMP/BCS` validate-first (window
 stays one straight-line run), `PHP/SEI/PHY/PHA/TMA/PHA/LDA/TAM`, `LDA #$0F` +
 `STA a:$0000`, `PLA/TAY/PLA`, `STA $2243` + `STA a:$0002`, `PHA/TYA/TAM/PLA/PLY/PLP/CLC/RTS`,
