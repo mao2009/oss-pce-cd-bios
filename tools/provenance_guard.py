@@ -34,6 +34,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath
+from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check import git_output, resolve_commit  # noqa: E402  (shared Git helpers)
@@ -254,7 +255,28 @@ def allowlist_entries_at(repo, ref):
     return entries
 
 
-def owner_approval_record_valid(repo, base, record, number, head):
+def review_evidence_valid(slug, number, evidence):
+    """Check the evidence URL shape and target, not that the review exists or covered HEAD.
+
+    The Owner and Supervisor must still verify the actual review evidence and the latest
+    HEAD before merging. The guard does not claim to authenticate review quality.
+    """
+    if not isinstance(evidence, str):
+        return False
+    parsed = urlparse(evidence)
+    if parsed.scheme != "https" or parsed.netloc != "github.com":
+        return False
+    parts = [part for part in parsed.path.split("/") if part]
+    owner_repo = slug.split("/")
+    if len(owner_repo) != 2 or parts[:4] != [owner_repo[0], owner_repo[1], "pull", str(number)]:
+        return False
+    for kind in ("issuecomment-", "pullrequestreview-", "discussion_r"):
+        if parsed.fragment.startswith(kind) and parsed.fragment[len(kind):].isdigit():
+            return True
+    return False
+
+
+def owner_approval_record_valid(repo, base, slug, record, number, head):
     """Validate one personal-development Owner approval record against this PR."""
     if not isinstance(record, dict):
         return False
@@ -265,8 +287,7 @@ def owner_approval_record_valid(repo, base, record, number, head):
         return False
     if review.get("head_sha") != head or review.get("independent") is not True:
         return False
-    evidence = review.get("evidence")
-    if not isinstance(evidence, str) or not evidence.startswith("https://github.com/"):
+    if not review_evidence_valid(slug, number, review.get("evidence")):
         return False
     assets = record.get("assets")
     if not isinstance(assets, list) or not assets:
@@ -320,21 +341,8 @@ def owner_approval_record_valid(repo, base, record, number, head):
     return True
 
 
-def owner_approval(event_name, event, repo, base):
-    """Personal-development Owner approval from an exact, auditable PR comment.
-
-    The trust anchor is GitHub's repository owner identity plus an admin role, not a
-    file in the PR. The unedited comment fixes the PR number, HEAD, asset paths and
-    hashes, and the independent-review attestation. Missing or unavailable pieces deny.
-    """
-    if event_name != "pull_request":
-        return False
-    pr = (event or {}).get("pull_request", {})
-    slug = os.environ.get("GITHUB_REPOSITORY", "")
-    number = pr.get("number")
-    head = (pr.get("head") or {}).get("sha", "")
-    if not (slug and number and head):
-        return False
+def owner_approval_for(repo, base, slug, number, head, merged_at=None):
+    """Find a valid Owner approval comment for an exact PR and HEAD."""
     try:
         entries = changed_entries(repo, base)
         if not any(rel.startswith(OWNER_ASSET_PREFIXES) for _, rel in entries):
@@ -352,12 +360,88 @@ def owner_approval(event_name, event, repo, base):
             continue
         if comment.get("author_association") != "OWNER":
             continue  # GitHub-side authority: the repository owner, not a PR-side claim
-        if comment.get("created_at") != comment.get("updated_at"):
-            continue  # an edited approval is not the record that was reviewed
+        created, updated = comment.get("created_at"), comment.get("updated_at")
+        if not (isinstance(created, str) and created and created == updated):
+            continue  # missing timestamps or an edited approval are not the reviewed record
+        if merged_at is not None and created >= merged_at:
+            continue  # approval must predate the merge
         record = parse_owner_approval(comment.get("body") or "")
-        if record is not None and owner_approval_record_valid(repo, base, record, number, head):
+        if record is not None and owner_approval_record_valid(repo, base, slug, record, number, head):
             return True
     return False
+
+
+def owner_approval(event_name, event, repo, base):
+    """Personal-development Owner approval from an exact, auditable PR comment.
+
+    The trust anchor is GitHub's repository owner identity and OWNER association, not a
+    file in the PR. The unedited comment fixes the PR number, HEAD, asset paths and
+    hashes, and the independent-review attestation. Missing or unavailable pieces deny.
+    """
+    if event_name != "pull_request":
+        return False
+    pr = (event or {}).get("pull_request", {})
+    slug = os.environ.get("GITHUB_REPOSITORY", "")
+    number = pr.get("number")
+    head = (pr.get("head") or {}).get("sha", "")
+    if not (slug and number and head):
+        return False
+    return owner_approval_for(repo, base, slug, number, head)
+
+
+def push_approval(event_name, event, repo):
+    """Reconstruct one merged PR for a main push and require its exact prior approval.
+
+    The PR identity and HEAD come from GitHub's commit-to-PR API, never from the push
+    payload or commit message. A push with multiple first-parent commits, multiple
+    candidate PRs or a mismatched merge commit is ambiguous and denied.
+    """
+    if event_name != "push":
+        return False
+    slug = os.environ.get("GITHUB_REPOSITORY", "")
+    before, after, ref = event.get("before", ""), event.get("after", ""), event.get("ref", "")
+    if not (slug and ref == "refs/heads/main" and before and after
+            and before != "0" * 40 and after != "0" * 40):
+        return False
+    try:
+        if git_output(repo, "rev-parse", "HEAD") != after:
+            return False
+        if subprocess.run(["git", "merge-base", "--is-ancestor", before, after], cwd=repo).returncode != 0:
+            return False
+        commits = git_output(repo, "rev-list", "--first-parent", f"{before}..{after}").split()
+        if len(commits) != 1 or commits[0] != after:
+            return False
+        prs = [json.loads(line) for line in
+               github_api(f"repos/{slug}/commits/{after}/pulls", "--paginate", "--jq", ".[]").splitlines()
+               if line]
+    except (subprocess.CalledProcessError, json.JSONDecodeError, ValueError, OSError, KeyError, TypeError):
+        return False
+    candidates = [pr for pr in prs
+                  if pr.get("state") == "closed" and pr.get("merged_at")
+                  and (pr.get("base") or {}).get("ref") == "main"
+                  and pr.get("merge_commit_sha") == after]
+    if len(candidates) != 1:
+        return False
+    pr = candidates[0]
+    number = pr.get("number")
+    head = (pr.get("head") or {}).get("sha", "")
+    merged_at = pr.get("merged_at")
+    if not (number and head and merged_at):
+        return False
+    if owner_approval_for(repo, before, slug, number, head, merged_at):
+        return True
+    # Preserve an existing valid multi-admin label approval for the same merged PR.
+    author = (pr.get("user") or {}).get("login", "")
+    try:
+        approvers = approvers_at(repo, before)
+        if not author or not approvers:
+            return False
+        events = [json.loads(line) for line in
+                  github_api(f"repos/{slug}/issues/{number}/events", "--paginate", "--jq", ".[]").splitlines()
+                  if line]
+    except (subprocess.CalledProcessError, json.JSONDecodeError, ValueError, OSError, KeyError, TypeError):
+        return False
+    return approval_from_events(events, author, approvers, lambda login: role_of(slug, login))
 
 
 def pr_approval(event_name, event, repo, base):
@@ -415,7 +499,7 @@ def main(argv=None):
     event = json.loads(Path(event_path).read_text()) if event_path else {}
     try:
         base = resolve_base(ROOT, event_name, event, args.base or os.environ.get("CHECK_BASE"))
-        count = check_repo(ROOT, base, approve=lambda: pr_approval(event_name, event, ROOT, base))
+        count = check_repo(ROOT, base, approve=lambda: pr_approval(event_name, event, ROOT, base) or push_approval(event_name, event, ROOT))
     except (ProvenanceViolation, ValueError, OSError, subprocess.CalledProcessError) as error:
         raise SystemExit(f"provenance-guard FAIL: {error}") from error
     print(f"PASS provenance guard: {count} files scanned against {base or 'all tracked files'}")

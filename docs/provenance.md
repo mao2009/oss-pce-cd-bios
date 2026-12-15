@@ -82,9 +82,11 @@
 - **記録:** `pr`（PR番号）、`head_sha`（完全HEAD）、`assets`（`path` と `sha256` の配列）、`review`（`head_sha`、`independent: true`、`evidence` のGitHub URL）。
 - **検証:** PR番号とHEADの完全一致、各資産の実SHA256一致（シンボリックリンクは拒否）、allowlistの差分が承認された資産のピンと正確に一致、denylist該当なし、保護対象（ガード、その試験、CIワークフロー、approvers、denylist、本方針文書）の変更なし（削除・改名を含む）、資産は `assets/branding/` 配下のみ（パス正規化済み）。承認記録が固定するのは allowlist に載る資産である。同じprefix配下の非allowlistファイルは既存の内容検査（署名、禁止拡張子、ライセンス表記）の対象であり、承認記録の対象外である。
 - **無効化:** HEADまたは資産が変わると旧承認は一致しない。編集されたコメントは無視する（削除して再投稿できる）。
+- **main push後の承認:** 承認済みPRの統合後も同じ検査を通す。pushイベントでは、GitHubのcommit-to-PR APIから統合コミットに対応するPRを引き、単一のfirst-parentコミット、merge commitの一致、PR HEADおよび資産SHA256の一致、`before..after` のallowlist差分が承認内容と一致することを要求する。複数コミット、複数候補PR、曖昧な対応、API取得失敗は拒否する。rebase mergeで複数コミットになる場合は承認しない。統合後のmain CIが最終受入条件である。
+- **レビュー証跡の保証範囲:** ガードが検査するのはURLの形式、同一リポジトリ・同一PRであること、具体的なレビュー成果物のfragment（`issuecomment-`、`pullrequestreview-`、`discussion_r`）だけである。URLの存在、内容、レビュー品質、対象HEADの網羅は機械的に保証しない。マージ前にOwnerまたはSupervisorが実際の証跡と最新HEADを照合することを必須とし、証跡がない・対象HEADと一致しない場合はマージしない。
 - **fail-closed:** API権限、コメント、JSON、SHA、レビュー証跡のいずれかが欠落・不一致・取得不能なら拒否する。
 - **適用しない対象:** 商用BIOS由来資産、未確認の第三者資産、ABI VERIFIED、参照JSR許可、DEV_CALLABLE、release_eligible、その他の安全ゲート。denylistと署名検査は常に優先する。
-- **残存リスク:** OwnerがPR作成者でもあるため、本経路は二者承認をOwnerの明示承認と独立Agentレビューに置き換える。独立Agentレビューは人間の二者承認と同等ではない。ガード自体を変更するPRに対する検査はガード内にあり、最終的には人間のレビューに依存する。GitHubアカウントの侵害、およびOwnerによる承認コメントの削除・再投稿は防げない。
+- **残存リスク:** OwnerがPR作成者でもあるため、本経路は二者承認をOwnerの明示承認と独立Agentレビューに置き換える。独立Agentレビューは人間の二者承認と同等ではない。ガード自体を変更するPRに対する検査はガード内にあり、最終的には人間のレビューに依存する。GitHubアカウントの侵害、およびOwnerによる承認コメントの削除・再投稿は防げない。main push側の対応付けはGitHub APIとGITHUB_TOKENの環境に依存する。
 - **bootstrap:** 本経路を導入するPRはゲート対象ファイルを変更しないため、通常のRequired CIと人間レビューで統合できる。統合後、対象資産PRは本経路で承認できる。
 - 試験: `python3 -m unittest discover -s tests/host -p 'test_provenance_guard.py' -v`。
 
