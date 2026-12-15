@@ -15,6 +15,8 @@ the project-own slot `$34` routine. Current DEV implementation lives at
 profile via `src/trampoline/multibank_dispatcher_34.s` (map: slot $34 -> bank 2,
 MPR6, body $C000). It is **not** wired in the normal single-bank DEV ROM
 (OVERRIDES capacity). It changes no gate, grants no verification, and closes no issue by itself.
+Placement options and post-capacity verification are in
+`docs/62-ex-dmamod-placement.md`.
 
 ## 1. Purpose and scope
 
