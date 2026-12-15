@@ -256,6 +256,74 @@ def _dev_map_segments(dev_map_text):
     return segments
 
 
+def _dispatcher_body(data, code_at, dev_map_text, object_name):
+    """Bank6 body address called by one bank0 dispatcher module.
+
+    The dispatcher's module bounds come from the dev.map Modules list. Exactly one
+    JSR absolute in the module may target the bank6 window $C000-$DFFF; anything
+    else (none, several) is refused rather than guessed.
+    """
+    size = _dev_map_module_size(dev_map_text, object_name)
+    end = code_at + size
+    if code_at < 0 or code_at >= end or end > len(data):
+        raise ValueError(f"{object_name} module end out of ROM (code_at {code_at:#x}, size {size:#x})")
+    hits = []
+    for at in range(code_at, end - 2):
+        if data[at] == 0x20:  # JSR absolute
+            target = data[at + 1] | (data[at + 2] << 8)
+            if 0xC000 <= target < 0xE000:
+                hits.append(target)
+    if len(hits) != 1:
+        raise ValueError(f"{object_name} must call exactly one bank6 body, found {hits!r}")
+    return hits[0]
+
+
+def resolve_slot41_body(data, code_at, dev_map_text):
+    """File offset of the slot $41 implementation body.
+
+    `code_at` is the bank0 entry the API table points at (the api_slot_41 export,
+    $E000-based offset). A direct OVERRIDES body (module ends with the inline tail
+    or a shared-epilogue JMP) is returned unchanged. After the #1241 bank6
+    migration the bank0 entry is a dispatcher: its single bank6 JSR target is
+    followed (bank6 occupies file bytes $C000-$DFFF, so CPU address == file
+    offset). Fail-closed on a missing/drifting export or an ambiguous call.
+    """
+    size = _dev_map_module_size(dev_map_text, "slot_41.o")
+    end = code_at + size
+    if code_at < 0 or code_at >= end or end > len(data):
+        raise ValueError(f"slot $41 module end out of ROM (code_at {code_at:#x}, size {size:#x})")
+    exports = _dev_map_exports(dev_map_text)
+    if "api_slot_41" not in exports:
+        raise ValueError("dev.map has no api_slot_41 export: cannot pin the slot $41 body")
+    if exports["api_slot_41"] - 0xE000 != code_at:
+        raise ValueError("slot $41 entry disagrees with the dev.map api_slot_41 export")
+    if bytes(data[end - len(EPILOGUE_TAIL):end]) == EPILOGUE_TAIL or data[end - 3] == 0x4C:
+        return code_at  # direct OVERRIDES body (plain or shared-tail layout)
+    return _dispatcher_body(data, code_at, dev_map_text, "slot_41.o")
+
+
+def _resolve_bank6_inline(data, body_at, dev_map_text):
+    """Inline slot $41 tail in bank6, bounded by the next bank6 body.
+
+    The bank6 bodies have no per-module size in dev.map, so the next body start
+    (the slot $4F dispatcher's target) is the exact end of the $41 module. The
+    module must start with PHP; CLD and end with pla,pla,ply,plp,rts.
+    """
+    exports = _dev_map_exports(dev_map_text)
+    if "api_slot_4F" not in exports:
+        raise ValueError("bank6 slot $41 bound needs the api_slot_4F export")
+    next_body = _dispatcher_body(data, exports["api_slot_4F"] - 0xE000, dev_map_text, "slot_4F.o")
+    if not body_at < next_body <= 0xE000:
+        raise ValueError(f"bank6 slot $41 body ${body_at:04X} has no following $4F body (${next_body:04X})")
+    if data[body_at:body_at + 2] != b"\x08\xD8":
+        raise ValueError(f"bank6 slot $41 body ${body_at:04X} does not start with PHP; CLD")
+    tail = bytes(data[next_body - len(EPILOGUE_TAIL):next_body])
+    if tail != EPILOGUE_TAIL:
+        raise ValueError(f"bank6 slot $41 body ${body_at:04X}-${next_body - 1:04X} does not end with "
+                         f"pla,pla,ply,plp,rts: {tail.hex()}")
+    return next_body - 2
+
+
 def resolve_plp_rts(data, code_at, dev_map_text):
     """File offset of the PLP; RTS pair that ends the slot $41 return path.
 
@@ -274,6 +342,9 @@ def resolve_plp_rts(data, code_at, dev_map_text):
     (fail-closed: bad maps, boundary-crossing tails, interior decoys), so the PLP-as-PLA mutant
     always patches the executed PLP.
     """
+    body_at = resolve_slot41_body(data, code_at, dev_map_text)
+    if body_at != code_at:
+        return _resolve_bank6_inline(data, body_at, dev_map_text)
     size = _dev_map_module_size(dev_map_text, "slot_41.o")
     if size < len(EPILOGUE_TAIL):
         raise ValueError(f"slot $41 module size ${size:04X} is below the 5-byte tail floor")
@@ -355,10 +426,12 @@ def main():
         # Negative mutants: exactly one instruction changed, same byte length and same stack effect, so the
         # routine's stack offsets ($2100+X+n) do not move. A NOP for PHP/PLP would shift SP by one byte and the guest
         # would never reach its halt loop (a harness error, not a value mismatch), so PHP/PLP become PHA/PLA instead.
-        code_at = body - 0xE000
+        dispatcher_at = body - 0xE000
+        dev_map_text = (args.rom.parent / "dev.map").read_text()
+        code_at = resolve_slot41_body(data, dispatcher_at, dev_map_text)
         if data[code_at:code_at + 2] != b"\x08\xD8":
             raise ValueError("slot $41 body does not start with PHP; CLD")
-        plp_at = resolve_plp_rts(data, code_at, (args.rom.parent / "dev.map").read_text())
+        plp_at = resolve_plp_rts(data, dispatcher_at, dev_map_text)
         def one(pattern, name):
             """The file offset of `pattern` inside the routine body; exactly one occurrence is required."""
             hits = [i for i in range(code_at, code_at + 120 - len(pattern) + 1) if data[i:i + len(pattern)] == pattern]
@@ -373,8 +446,8 @@ def main():
             "41_PLP_as_PLA": ([(plp_at, 0x68)], "P"),                 # the caller's P is not restored (D=0 on exit), SP unchanged
             # Arithmetic mutants: they break the multiply itself, so the product check is exercised and not only the
             # flag save/restore. Both keep the instruction length and the stack effect.
-            "41_ADC_as_SBC": ([(one(bytes.fromhex("7D0A21"), "41_ADC_as_SBC"), 0xFD)], "product"),  # adc $210A,x -> sbc $210A,x
-            "41_ROR_as_ROL": ([(one(bytes.fromhex("7E0821"), "41_ROR_as_ROL"), 0x3E)], "product"),  # ror $2108,x -> rol $2108,x
+            "41_ADC_as_SBC": ([(one(bytes.fromhex("7D1021"), "41_ADC_as_SBC"), 0xFD)], "product"),  # adc $210A,x -> sbc $210A,x
+            "41_ROR_as_ROL": ([(one(bytes.fromhex("7E0E21"), "41_ROR_as_ROL"), 0x3E)], "product"),  # ror $2108,x -> rol $2108,x
         }
         seen_mutants = set()
         for name, (patches, required) in mutants.items():

@@ -73,7 +73,7 @@ class TestPlanBanks(unittest.TestCase):
     def test_poc_plan_single_slot_single_bank(self):
         plan = plan_banks(_poc_map())
         # Map now contains 3F+34+45+42 (experimental expansion); verify all mapped slots.
-        self.assertEqual(plan, {1: [0x3F], 2: [0x34], 3: [0x45], 4: [0x42], 5: [0x44]})
+        self.assertEqual(plan, {1: [0x3F], 2: [0x34], 3: [0x45], 4: [0x42], 5: [0x44], 6: [0x41, 0x4F]})
 
     def test_plan_multi_api_multi_bank(self):
         multi = {
@@ -350,7 +350,7 @@ class TestExperimentalLinkerBuild(unittest.TestCase):
             self.assertEqual(manifest.get("profile"), "multibank-experimental")
             usage = manifest.get("bank_usage")
             self.assertIsInstance(usage, list)
-            self.assertEqual(sorted(u["bank"] for u in usage), [0, 1, 2, 3, 4, 5])
+            self.assertEqual(sorted(u["bank"] for u in usage), [0, 1, 2, 3, 4, 5, 6])
             by_bank = {u["bank"]: u for u in usage}
             for b in (1, 2, 3, 4):
                 self.assertEqual(by_bank[b]["capacity"], BANK_BYTES)

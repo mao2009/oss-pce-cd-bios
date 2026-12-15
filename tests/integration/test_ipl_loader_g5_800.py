@@ -46,7 +46,7 @@ ENTRY03 = 0xE009
 ENTRY21 = 0xE063
 ENTRY23 = 0xE069
 ENTRY33 = 0xE099
-ENTRY4F = 0xE0ED
+ENTRY43 = 0xE0C9
 ENTRY_UNIMPL = 0xE00C  # slot $04
 P_MASK = 0xCF
 
@@ -176,7 +176,7 @@ RESBASE = $3100
 SEQ02 = $E006
 ENTRY21 = $E063
 ENTRY23 = $E069
-ENTRY4F = $E0ED
+ENTRY43 = $E0C9
 payload_entry:
     cld
     lda #$00
@@ -229,15 +229,16 @@ payload_entry:
     sta RESBASE+16
     lda #$23
     sta RESBASE+17
-    lda #$02
+    lda #$02          ; divisor low
     pha
-    lda #$00
+    lda #$00          ; divisor high
     pha
-    lda #$03
-    pha
-    lda #$00
-    pha
-    jsr ENTRY4F
+    lda #$10          ; dividend low (16)
+    ldx #$00          ; dividend high
+    jsr ENTRY43       ; MA_DIV16U: bank0-resident, same 4-byte caller frame
+    pha               ; quotient low
+    txa
+    pha               ; quotient high
     pla
     sta RESBASE+18
     pla
@@ -249,7 +250,7 @@ payload_entry:
     php
     pla
     sta RESBASE+22
-    lda #$4F
+    lda #$43
     sta RESBASE+23
     tma #$02
     sta RESBASE+24
@@ -346,7 +347,7 @@ def coexist_record(buffer):
         "a21": res[12], "p21": res[13], "order21": res[14],
         "a23": res[15], "p23": res[16], "order23": res[17],
         "product": list(res[18:22]),
-        "p4f": res[22], "order4f": res[23],
+        "p43": res[22], "order43": res[23],
         "mpr1": res[24], "sp": res[25],
     }
 
@@ -564,8 +565,8 @@ class IplLoaderG5RealCoreTests(unittest.TestCase):
                 self.assertEqual(rec["order21"], 0x21)
                 self.assertEqual(rec["a23"], 0x11)
                 self.assertEqual(rec["order23"], 0x23)
-                self.assertEqual(rec["product"], [0, 0, 0, 6])
-                self.assertEqual(rec["order4f"], 0x4F)
+                self.assertEqual(rec["product"], [0, 8, 0, 0])  # 16 / 2: quotient 8, remainder 0
+                self.assertEqual(rec["order43"], 0x43)
                 self.assertEqual(rec["mpr1"], 0xF8)
                 self.assertEqual(rec["sp"], 0xFF)
         recs = [coexist_record(bytes.fromhex(r["buffer_hex"]))

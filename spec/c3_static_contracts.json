@@ -40,6 +40,8 @@
     "bios": [
       "src/ad_reset_idle.s",
       "src/adt_dma_routine.s",
+      "src/bank6/slot_41_bank6.s",
+      "src/bank6/slot_4F_bank6.s",
       "src/boot.s",
       "src/cd_media_state.s",
       "src/dev_boot_internal.s",
@@ -82,6 +84,8 @@
       "src/overrides/slot_46.s",
       "src/overrides/slot_47.s",
       "src/overrides/slot_4F.s",
+      "src/trampoline/multibank_dispatcher_41.s",
+      "src/trampoline/multibank_dispatcher_4F.s",
       "src/reset_entry.s"
     ],
     "fixture": [
@@ -745,6 +749,26 @@
       "transfers": []
     },
     "src/overrides/slot_47.s": {
+      "role": "api",
+      "tam": [],
+      "transfers": []
+    },
+    "src/bank6/slot_41_bank6.s": {
+      "role": "api",
+      "tam": [],
+      "transfers": []
+    },
+    "src/bank6/slot_4F_bank6.s": {
+      "role": "api",
+      "tam": [],
+      "transfers": []
+    },
+    "src/trampoline/multibank_dispatcher_41.s": {
+      "role": "api",
+      "tam": [],
+      "transfers": []
+    },
+    "src/trampoline/multibank_dispatcher_4F.s": {
       "role": "api",
       "tam": [],
       "transfers": []
