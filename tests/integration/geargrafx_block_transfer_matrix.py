@@ -417,7 +417,7 @@ def main():
                 assert_core_row(row, case)
             executed.append(case)
             print(f"REAL_CORE_PASS {case}: calls={row['preflight_calls']} deny={row['preflight_deny']} bytes={row['byte_guard_calls']}")
-            print("EVIDENCE " + json.dumps({"observation_kind":"REAL_CORE_EXECUTION","core_revision":"b49ae82a012eade566d72e9d61c9d95a5caa4da3","case":case,"row":row},sort_keys=True))
+            print("EVIDENCE " + json.dumps({"observation_kind":"REAL_CORE_EXECUTION","core_revision":"0a74ecf7398a798f8b426818518ef0147fc6eced","case":case,"row":row},sort_keys=True))
             mutation_results.append(mutation_test(row,case,deny=deny))
     if executed != CASES:
         raise ValueError(f"case execution order mismatch: executed {len(executed)} vs expected {len(CASES)}")

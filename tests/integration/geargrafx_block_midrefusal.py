@@ -2,7 +2,7 @@
 """Issue #367 (parent #173): per-byte mid-transfer refusal (method B) and transfer-source read
 side effects, measured on the pinned real core with a verification-only patch.
 
-Method B is the per-byte guard of patches/geargrafx-b49ae82-block-write-guard.patch
+Method B is the per-byte guard of patches/geargrafx-0a74ecf-block-write-guard.patch
 (gg_verify_block_write_guard): it is called before each byte's Read/Write, and returning false
 skips that one byte's Read and Write. The core still advances source/destination/length and still
 runs TransferEnd, so a refusal does NOT stop the instruction and does NOT make the transfer atomic.
@@ -45,7 +45,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from geargrafx_block_write_guard import build_probes
 from geargrafx_reference_guard import synthetic_media
 
-PINNED_CORE_REVISION = "b49ae82a012eade566d72e9d61c9d95a5caa4da3"
+PINNED_CORE_REVISION = "0a74ecf7398a798f8b426818518ef0147fc6eced"
 OPS = {"tii": (0, 0x73), "tin": (1, 0xD3), "tia": (2, 0xE3), "tdd": (3, 0xC3), "tai": (4, 0xF3)}
 PATTERN = (0x13, 0x27, 0x3B)  # WRAM $1E80, $1E81, $1E82
 CC = 0xCC  # destination-area preset

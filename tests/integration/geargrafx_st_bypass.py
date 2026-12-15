@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Issue #198: ST0/ST1/ST2 ($03/$13/$23) ``WriteFromCPU`` bypass - real-core measurement.
 
-Pinned real Geargrafx core (local GPL-3.0 link, b49ae82a012eade566d72e9d61c9d95a5caa4da3;
+Pinned real Geargrafx core (local GPL-3.0 link, 0a74ecf7398a798f8b426818518ef0147fc6eced;
 no core code copied into this repo), fully synthetic BIOS/CD. The synthetic guest
 runs one ST opcode path per mode from page-1 work RAM:
 

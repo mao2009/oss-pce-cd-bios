@@ -2,7 +2,7 @@
 """Issue #296: project-own ad_reset_idle caller-observable preservation pre-step (opt-in, local).
 
 Extends the Issue #295 fixture (placed $3E00, synthetic BIOS/CD, pinned Geargrafx
-b49ae82a012eade566d72e9d61c9d95a5caa4da3) to record the full caller-observable
+0a74ecf7398a798f8b426818518ef0147fc6eced) to record the full caller-observable
 frame around an INTERNAL JSR ad_reset_idle (NOT via slot-$10 vector/jump-table):
 pre/post A/X/Y/P/SP/MPR plus a WRAM result block plus the authoritative
 post-reset ADPCM snapshot (playing/status/dma/address/length/irq), for idle $80

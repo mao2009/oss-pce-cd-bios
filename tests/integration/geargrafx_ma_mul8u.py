@@ -20,7 +20,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
-from environment import DEPENDENCIES, core_path, executable  # noqa: E402
+from environment import core_path, executable  # noqa: E402
+from core_provenance import required_revision, require_reported_revision  # noqa: E402
 from geargrafx_smoke import GameInfo, SystemInfo  # noqa: E402
 
 EDGES = [(0, 0), (0, 255), (255, 0), (1, 1), (1, 255), (255, 1), (255, 255),
@@ -102,8 +103,7 @@ def run_worker(core, rom):
     if result.returncode:
         raise ValueError(f"Geargrafx worker failed: {result.stderr[-2000:]}")
     run = json.loads(result.stdout)
-    if run["core_version"] != DEPENDENCIES["geargrafx"]["revision"]:
-        raise ValueError("Geargrafx core is not the pinned revision")
+    selection = require_reported_revision(run["core_version"])
     return run, bytes.fromhex(run["block"])
 
 
@@ -134,7 +134,8 @@ def main():
                 raise ValueError(f"mutant at +{offset:#x} was not rejected by the guest")
     evidence = {"scope": "Issue #73 project-internal ma_mul8u only; reference MA_MUL8U ABI UNVERIFIED",
                 "status": "PASS", "rom_sha256": hashlib.sha256(data).hexdigest(),
-                "geargrafx_revision": run["core_version"], "frames": run["frames"], "pairs_checked": pairs,
+                "geargrafx_revision": required_revision(), "frames": run["frames"], "pairs_checked": pairs,
+                "core_revision_identity": selection.evidence_fields(),
                 "edge_products": {f"{a}*{b}": p for (a, b), p in zip(EDGES, edges)},
                 "mutations_rejected": len(mutations), "mutation_fail_block": negative[:12].hex(),
                 "jump_table": "NOT_CONNECTED", "release_eligible": False}
