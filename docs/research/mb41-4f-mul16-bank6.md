@@ -138,15 +138,25 @@ the floor parameterized per API (`FAR_SP_MIN`) instead of the `$44` literals.
 Derivation from the actual linked prologue (not hardcoded): the caller `JSR`
 pushes 2 bytes, the entry `PHP` 1 and the guard `PHX` 1, so `TSX` yields
 `X = caller_SP - 4`; with `caller_SP >= FAR_SP_MIN` the accept window is
-`FAR_SP_MIN - 4 <= X <= $FF - 4`. The upper compare (`CPX #$FC`, wrap
-threshold `$100 - 4`) is required, not decorative: `X = $FC..$FF` is exactly
-`caller_SP = $00..$03`, which the lower compare alone would accept.
+`FAR_SP_MIN - 4 <= X <= FAR_SP_MAX - 4` (the upper compare rejects
+`X >= FAR_SP_MAX - 3`).
 
-| API | `FAR_SP_MIN` | lower compare | source of the floor |
-|---|---|---|---|
-| `$41` | `$0C` | `CPX #$08` | dispatcher entry `$0A` + caller `JSR` 2 |
-| `$4F` | `$10` | `CPX #$0C` | dispatcher entry `$0E` + caller `JSR` 2 (contract) |
-| `$44` | `$09` | `CPX #$05` | dispatcher entry `$07` + caller `JSR` 2 |
+`FAR_SP_MAX` is the caller-SP ceiling. For `$41`/`$4F` it is `$FB` (Owner
+ruling, #1241 R1): the caller pushes four operand bytes before the `JSR`, so
+`caller_SP > $FB` starts those pushes at `caller_SP + 4 > $FF`; they wrap
+through `$00` and the 4-byte stack operand access can cross the
+`$2100-$21FF` stack page. `$FC-$FF` is therefore REJECTED for these APIs.
+For `$44` the default `FAR_SP_MAX = $FF` keeps the old range: there the upper
+compare is the wrap threshold (`CPX #$FC`), and `X = $FC..$FF` is exactly
+`caller_SP = $00..$03`, which the lower compare alone would accept. For
+`$41`/`$4F` the same compare (`CPX #$F8`) still rejects that wrapped range
+(`X = $FC..$FF >= $F8`).
+
+| API | `FAR_SP_MIN` | `FAR_SP_MAX` | lower / upper compare | source of the bounds |
+|---|---|---|---|---|
+| `$41` | `$0C` | `$FB` | `CPX #$08` / `CPX #$F8` | dispatcher entry `$0A` + caller `JSR` 2; ceiling = `$FF` pre-push - 4 operand pushes |
+| `$4F` | `$10` | `$FB` | `CPX #$0C` / `CPX #$F8` | dispatcher entry `$0E` + caller `JSR` 2 (contract); same ceiling |
+| `$44` | `$09` | `$FF` | `CPX #$05` / `CPX #$FC` | dispatcher entry `$07` + caller `JSR` 2; default ceiling = wrap threshold |
 
 The `$4F` guard keeps the conservative contract floor `$10`; the linked-byte
 measured no-wrap floor `$0E` (dispatcher entry `$0C`, body entry `$06`, deepest
@@ -196,7 +206,13 @@ the inventory's `215 - 124` estimate for the `$41`+`$4F` pair; the guard gives
   offsets. Both need a follow-up update for a bank6 body; they are RED in this
   change and are reported, not silently re-pinned.
 - The guard's compare values are re-derived from the linked prologue
-  (`CPX #$08`/`#$0C`/`#$FC` for `$41`/`$4F`) and pinned by the host verifier
-  (`_verify_sp_guard`). A real-core run of the guarded path remains RED (no
-  `./rom/`, no emulator run here).
+  (`CPX #$08`/`#$0C`/`#$F8` for `$41`/`$4F`; `$44` keeps `#$05`/`#$FC`) and
+  pinned by the host verifier (`_verify_sp_guard`). The real-core boundary
+  suite now covers both ends: `$41` `$0B`/`$0C`/`$FA`/`$FB`/`$FC`, `$4F`
+  `$0E`/`$0F`/`$10`/`$FA`/`$FB`/`$FC`, the explicit `$FC-$FF` and wrapped
+  `$00-$03` rejects, and the `$44` normal/reject regression (MA_SQRT).
+- The G5 stub-default SHA pins and the default-image SHA pin
+  (`tests/host/test_696_default_image_hash.py`) encode the byte before the
+  ceiling compare changed (`$FC` -> `$F8`); they are RED and are reported,
+  not silently re-pinned.
 - ABI stays UNVERIFIED; no real-core run of the bank6 path was made here.

@@ -26,7 +26,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from build_multibank_experimental import (  # noqa: E402
     _DISPATCHER_ENTRY_MIN,
-    _SP_GUARD_WRAP_X,
+    _SP_GUARD_CALLER_SP_MAX,
+    _sp_guard_max_x,
     _verify_dispatcher_restore_epilogue,
     _verify_sp_guard,
 )
@@ -45,7 +46,7 @@ def _low(slot):
 def _base(slot):
     return [("php", ""), ("sei", ""), ("phx", ""), ("tsx", ""),
             ("cpx", _low(slot)), ("bcc", "@reject"),
-            ("cpx", f"#${_SP_GUARD_WRAP_X:02X}"), ("bcs", "@reject"),
+            ("cpx", f"#${_sp_guard_max_x(slot):02X}"), ("bcs", "@reject"),
             ("plx", ""), ("rts", ""),
             ("plx", ""), ("plp", ""), ("sec", ""), ("rts", "")]
 
@@ -100,11 +101,39 @@ class TestBank6SpGuardVerifier(unittest.TestCase):
                 self._assert_rejected(slot, entries, "low compare")
 
     def test_rejects_upper_immediate(self):
+        # One above the ceiling compare: this would accept caller_SP = ceiling+1.
         for slot in SLOTS:
             with self.subTest(slot=hex(slot)):
                 entries = [list(row) for row in _base(slot)]
-                entries[6][1] = f"#${_SP_GUARD_WRAP_X + 1:02X}"
-                self._assert_rejected(slot, entries, "wrap compare")
+                entries[6][1] = f"#${_sp_guard_max_x(slot) + 1:02X}"
+                self._assert_rejected(slot, entries, "upper compare")
+
+    def test_rejects_wrap_only_upper_immediate(self):
+        # R1 mutation: the pre-R1 $FC compare (still correct for $44) accepts
+        # caller_SP $FC-$FF, whose 4-byte operand pushes wrap past the stack
+        # page. It must be RED for $41/$4F.
+        for slot in SLOTS:
+            with self.subTest(slot=hex(slot)):
+                entries = [list(row) for row in _base(slot)]
+                entries[6][1] = "#$FC"
+                self._assert_rejected(slot, entries, "upper compare")
+
+    def test_rejects_over_strict_upper_immediate(self):
+        # One below: caller_SP = the ceiling would be rejected (over-reject).
+        for slot in SLOTS:
+            with self.subTest(slot=hex(slot)):
+                entries = [list(row) for row in _base(slot)]
+                entries[6][1] = f"#${_sp_guard_max_x(slot) - 1:02X}"
+                self._assert_rejected(slot, entries, "upper compare")
+
+    def test_upper_is_per_slot(self):
+        # $41/$4F carry the operand-push ceiling; $44 keeps the $FF default.
+        self.assertEqual(_sp_guard_max_x(0x41), 0xF8)
+        self.assertEqual(_sp_guard_max_x(0x4F), 0xF8)
+        self.assertEqual(_sp_guard_max_x(0x44), 0xFC)
+        self.assertEqual(_SP_GUARD_CALLER_SP_MAX[0x41], 0xFB)
+        self.assertEqual(_SP_GUARD_CALLER_SP_MAX[0x4F], 0xFB)
+        self.assertEqual(_SP_GUARD_CALLER_SP_MAX[0x44], 0xFF)
 
     def test_rejects_lower_compare_non_cpx(self):
         for slot in SLOTS:
@@ -169,10 +198,22 @@ class TestGuardSources(unittest.TestCase):
         code = "\n".join(line.split(";")[0] for line in
                          (TRAMP / "far_call.inc").read_text(encoding="utf-8").splitlines())
         self.assertIn("cpx #FAR_SP_MIN_X", code)
-        self.assertIn("cpx #FAR_SP_WRAP_X", code)
+        self.assertIn("cpx #FAR_SP_MAX_X", code)
         self.assertNotRegex(code, r"cpx\s+#\$[0-9A-Fa-f]{2}")
         self.assertIn("FAR_SP_MIN_X       = FAR_SP_MIN - FAR_SP_PROBE_BYTES", code)
-        self.assertIn("FAR_SP_WRAP_X      = $100 - FAR_SP_PROBE_BYTES", code)
+        self.assertIn("FAR_SP_MAX_X       = FAR_SP_MAX - FAR_SP_PROBE_BYTES + 1", code)
+        self.assertIn("FAR_SP_MAX = $FF", code)  # default for slots without an operand block
+
+    def test_instance_ceiling_is_operand_push_bound(self):
+        # $41/$4F push four operand bytes before the JSR: the ceiling is $FB
+        # (pre-push S = $FF). Owner ruling: $FC-$FF rejected.
+        for slot in SLOTS:
+            with self.subTest(slot=hex(slot)):
+                text = self._instance(slot)
+                m = re.search(r"^FAR_SP_MAX\s*=\s*\$([0-9A-Fa-f]+)", text, re.MULTILINE)
+                self.assertIsNotNone(m)
+                self.assertEqual(int(m.group(1), 16),
+                                 _SP_GUARD_CALLER_SP_MAX[slot])
 
 
 if __name__ == "__main__":

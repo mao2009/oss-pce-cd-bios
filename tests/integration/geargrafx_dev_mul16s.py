@@ -23,7 +23,9 @@ Suites:
   default  boundary/edge/random/flag tables at caller SP $14 (the bank6 contract floor), $40 and $FF, the write
            and read traces on those runs, the final work-RAM diff, the slot $41 unsigned normal path, the
            caller-SP guard boundaries of $41/$4F (there caller SP is the pre-JSR S, after the four pushes;
-           the maximum non-wrap value is $FB), and the mutants (each must be rejected).
+           $0C/$10..$FB is the accepted window and $FC-$FF is rejected because the four operand pushes
+           would wrap past the stack page; $00-$03 are the wrapped reject with only the return contract
+           asserted), and the mutants (each must be rejected).
   --full   additionally the large sweeps: every 65,536 multiplier x 6 multiplicands and every 65,536 multiplicand x
            6 multipliers (786,432 calls) at caller SP $FF and again at $14 (1,572,864 calls), with the trace.
            Manual (`make dev-mul16s-sweep`), not part of CI.
@@ -633,11 +635,17 @@ class Rig:
 GUARD_BOUNDARY = {
     # Caller SP = S immediately before the public JSR (after the four operand pushes),
     # the same basis as a dispatcher's FAR_SP_MIN. The four pushes start at caller SP + 4,
-    # so the maximum non-wrap value is $FB (pre-push S = $FF); $FF would wrap during the
-    # pushes and is not forced. This is the guard's basis only: CALLER_SPS above is the
-    # arithmetic guest's pre-push S, where $FF is legitimate.
-    0x41: {"reject": (0x06, 0x0B), "accept": (0x0C, 0x10, 0x40, 0xFB)},
-    0x4F: {"reject": (0x08, 0x0A, 0x0E, 0x0F), "accept": (0x10, 0x14, 0x40, 0xFB)},
+    # so the maximum non-wrap value is $FB (pre-push S = $FF): $FC-$FF start those pushes
+    # at > $FF, they wrap through $00 and the 4-byte operand access can cross the
+    # $2100-$21FF stack page, so the guard rejects them (Owner ruling, #1241 R1).
+    # $00-$03 are the wrapped reject ($FC-$FF as seen by the guard's TSX): only the
+    # return contract is asserted there, never live-stack protection. This is the
+    # guard's basis only: CALLER_SPS above is the arithmetic guest's pre-push S, where
+    # $FF is legitimate (it is caller SP $FB at the JSR).
+    0x41: {"reject": (0x00, 0x01, 0x02, 0x03, 0x06, 0x0B, 0xFC, 0xFD, 0xFE, 0xFF),
+           "accept": (0x0C, 0x10, 0x40, 0xFA, 0xFB)},
+    0x4F: {"reject": (0x00, 0x01, 0x02, 0x03, 0x08, 0x0A, 0x0E, 0x0F, 0xFC, 0xFD, 0xFE, 0xFF),
+           "accept": (0x10, 0x14, 0x40, 0xFA, 0xFB)},
 }
 GUARD_OPERANDS = (0x00, 0x80, 0x01, 0x00)  # a=$8000, b=$0001 in push order (a lo, a hi, b lo, b hi)
 GUARD_A, GUARD_X, GUARD_Y, GUARD_P = 0xA5, 0x3C, 0x5A, 0x04
@@ -651,12 +659,13 @@ def guard_layout(pre_jsr_sp):
     `pre_jsr_sp` is S immediately before the public JSR, i.e. after the guest pushed the
     four operand bytes (the dispatcher FAR_SP_MIN basis). Returns (pre_push_sp,
     operand_addrs): the four pushes start at `pre_push_sp` and the operands occupy
-    pre_jsr_sp+1..pre_jsr_sp+4, which is also the pop order v3..v0. Only the non-wrap
-    layout is valid (pre_push_sp <= $FF, so pre_jsr_sp <= $FB).
+    pre_jsr_sp+1..pre_jsr_sp+4 (mod 256), which is also the pop order v3..v0.
+    All arithmetic is 8-bit: for caller SP $FC-$FF (and $00-$03) the pushes and the
+    callee frame wrap through $00. That layout is real, but it is the out-of-contract
+    region, so only the return contract is judged there (see judge_guard).
     """
-    if not 0 <= pre_jsr_sp <= 0xFB:
-        raise ValueError(f"caller SP ${pre_jsr_sp:02X} is not a non-wrap guard layout (max $FB)")
-    pre_push_sp = pre_jsr_sp + 4
+    pre_jsr_sp &= 0xFF
+    pre_push_sp = (pre_jsr_sp + 4) & 0xFF
     return pre_push_sp, [(pre_jsr_sp + 1 + k) & 0xFF for k in range(4)]
 
 
@@ -772,7 +781,14 @@ def judge_guard(slot, pre_jsr_sp, body_run, disp_run, expected=None):
     mpr = body_run["obs"]["final"]["mpr"]
     diag = final[GUARD_DIAG - 0x2000:GUARD_DIAG - 0x2000 + 12]
     pre_push_sp, operands = guard_layout(pre_jsr_sp)
-    accept = pre_jsr_sp >= (0x0C if slot == 0x41 else 0x10)
+    floor = 0x0C if slot == 0x41 else 0x10
+    accept = floor <= pre_jsr_sp <= 0xFB
+    # Caller SP $00-$03 or $FC-$FF: the pushes and the frame wrap through $00, bytes
+    # above caller SP are written before the guard can stop it and the JSR/PHP/PHX
+    # frame overlaps the operand block. Only the return contract is asserted
+    # (balanced SP, return PC, A/X/Y, defined P, no body, no MPR switch), never
+    # live-stack or operand preservation.
+    wrapped = pre_jsr_sp > 0xFB or pre_jsr_sp < 0x04
     problems = []
     if diag[10] != 0x5A:
         problems.append("return PC: post-call magic not recorded")
@@ -792,10 +808,11 @@ def judge_guard(slot, pre_jsr_sp, body_run, disp_run, expected=None):
         problems.append(f"MPR6 not restored to the initial non-bank6 0: {mpr[6]}")
     if mpr[7] != loaded[7]:
         problems.append(f"MPR7 changed {loaded[7]} -> {mpr[7]}")
-    sentinels = [a for a in range(pre_push_sp + 1, 0x100)]
-    bad_sent = [a for a in sentinels if final[0x100 + a] != SENTINEL]
-    if bad_sent:
-        problems.append(f"live-stack sentinel overwritten at {[hex(a) for a in bad_sent[:4]]}")
+    if not wrapped:
+        sentinels = [a for a in range(pre_push_sp + 1, 0x100)]
+        bad_sent = [a for a in sentinels if final[0x100 + a] != SENTINEL]
+        if bad_sent:
+            problems.append(f"live-stack sentinel overwritten at {[hex(a) for a in bad_sent[:4]]}")
     body_steps = body_run["summary"]["routine_steps"]
     mpr_changes = disp_run["summary"]["mpr_changes"]
     if accept:
@@ -817,9 +834,10 @@ def judge_guard(slot, pre_jsr_sp, body_run, disp_run, expected=None):
             problems.append(f"MPR switch on a reject case ({mpr_changes})")
         if (diag[0], diag[1], diag[2]) != (GUARD_A, GUARD_X, GUARD_Y):
             problems.append(f"A/X/Y after {(diag[0], diag[1], diag[2])} != {(GUARD_A, GUARD_X, GUARD_Y)}")
-        for addr, want in zip(operands, reversed(GUARD_OPERANDS)):
-            if final[0x100 + addr] != want:
-                problems.append(f"operand byte ${addr:02X} {final[0x100 + addr]:02X} != {want:02X}")
+        if not wrapped:
+            for addr, want in zip(operands, reversed(GUARD_OPERANDS)):
+                if final[0x100 + addr] != want:
+                    problems.append(f"operand byte ${addr:02X} {final[0x100 + addr]:02X} != {want:02X}")
         # The caller enters with C=0, so the reject stub's SEC is observable. C=1 is
         # auxiliary, not a unique reject code: the normal path restores caller C too.
         if diag[4] & 0x01 != 0x01:

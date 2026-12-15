@@ -50,7 +50,7 @@ def diag_frame(slot, pre_jsr_sp, p_after, body_steps=0, mpr_changes=0, product=0
 
 
 class GuardLayoutTests(unittest.TestCase):
-    def test_boundary_values_are_pre_jsr_and_non_wrapping(self):
+    def test_boundary_values_are_pre_jsr_8bit(self):
         for slot, kinds in g.GUARD_BOUNDARY.items():
             for kind, sps in kinds.items():
                 for sp in sps:
@@ -58,10 +58,11 @@ class GuardLayoutTests(unittest.TestCase):
                     self.assertLessEqual(pre_push_sp, 0xFF, (slot, kind, sp))
                     self.assertEqual(operands, [(sp + 1 + k) & 0xFF for k in range(4)])
 
-    def test_max_non_wrap_is_fb_not_ff(self):
+    def test_ceiling_is_fb_and_above_wraps(self):
+        # $FB (pre-push $FF) is the last accepted caller SP; $FC-$FF are still
+        # constructible layouts, they just wrap the pushes through $00.
         self.assertEqual(g.guard_layout(0xFB), (0xFF, [0xFC, 0xFD, 0xFE, 0xFF]))
-        with self.assertRaises(ValueError):
-            g.guard_layout(0xFF)  # the four pushes would wrap
+        self.assertEqual(g.guard_layout(0xFF), (0x03, [0x00, 0x01, 0x02, 0x03]))
 
     def test_arithmetic_caller_sps_still_use_pre_push_ff(self):
         # CALLER_SPS is the arithmetic guest's S before the pushes; $FF is legitimate there and is
@@ -92,12 +93,15 @@ class GuardJudgeTests(unittest.TestCase):
         problems = g.judge_guard(0x4F, 0x0E, body_run, disp_run)
         self.assertTrue(any(p.startswith("reject C=1 signal missing") for p in problems), problems)
 
-    def test_ff_caller_sp_is_refused_not_relabelled(self):
-        # R1: $FF is the pre-push value. As a pre-JSR caller SP it would wrap, so it must not be
-        # silently reinterpreted as $FF before the pushes (the old txs special case).
-        body_run, disp_run = diag_frame(0x4F, 0xFB, g.GUARD_P_BEFORE | 0x10 | 0x01)
-        with self.assertRaises(ValueError):
-            g.judge_guard(0x4F, 0xFF, body_run, disp_run)
+    def test_ff_caller_sp_is_a_reject_not_relabelled(self):
+        # R1: $FF is the pre-push value. As a pre-JSR caller SP it wraps, so it must not be
+        # silently reinterpreted as $FF before the pushes (the old txs special case). It is
+        # judged as the wrapped reject: a reject trace passes, an accept trace fails.
+        body_run, disp_run = diag_frame(0x4F, 0xFF, g.GUARD_P_BEFORE | 0x10 | 0x01)
+        self.assertEqual(g.judge_guard(0x4F, 0xFF, body_run, disp_run), [])
+        body_run, disp_run = diag_frame(0x4F, 0xFF, g.GUARD_P_BEFORE | 0x10, body_steps=40, mpr_changes=1)
+        problems = g.judge_guard(0x4F, 0xFF, body_run, disp_run)
+        self.assertTrue(any(p.startswith("body executed on a reject case") for p in problems), problems)
 
 
 if __name__ == "__main__":
