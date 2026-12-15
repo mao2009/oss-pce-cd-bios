@@ -44,6 +44,39 @@ ORIGINAL = ROOT / "build" / "debug" / "bios-dev" / "dev-only-not-compatible-sysc
 SEL = 0x0109  # synthetic INDEX 01 used by geargrafx_ipl_loader (265)
 
 
+def _mapped_banks(m: dict) -> set:
+    """Banks the map actually references (bank0 is always linked).
+
+    `bank` is a decimal int but `dispatcher`/`body` are `bankN` strings, so
+    each field is parsed by its own schema instead of one shared int().
+    """
+    used = {0}
+    for slot, spec in m["slots"].items():
+        used.add(int(spec["bank"]))
+        for role in ("dispatcher", "body"):
+            ref = spec[role]
+            match = re.fullmatch(r"bank(\d+)", str(ref))
+            if match is None:
+                raise ValueError(
+                    f"multibank map slot ${slot} {role} reference {ref!r} is not 'bankN'")
+            used.add(int(match.group(1)))
+    return used
+
+
+def _map_without_excluded(m: dict, excluded) -> dict:
+    """Map copy with excluded slots (and then unreferenced banks) removed.
+
+    The multibank map must not reference a slot whose body was just removed
+    (fail-closed means a stub, not a bank-dispatched entry). A bank is kept
+    only while a remaining slot still references it.
+    """
+    excluded = sorted(set(excluded))
+    slots = {k: v for k, v in m["slots"].items() if int(k, 16) not in excluded}
+    used = _mapped_banks({"slots": slots})
+    banks = {k: v for k, v in m["banks"].items() if int(k, 10) in used}
+    return {**m, "slots": slots, "banks": banks}
+
+
 def _normal_dev_rom_with_excluded(output: Path, excluded) -> bytes:
     """Normal DEV ROM linked as if the G5-excluded slots were not implemented.
 
@@ -60,21 +93,10 @@ def _normal_dev_rom_with_excluded(output: Path, excluded) -> bytes:
     shutil.copytree(ROOT / "spec", root / "spec")
     for slot in excluded:
         (root / "src" / "overrides" / f"slot_{slot:02X}.s").unlink(missing_ok=True)
-    # The multibank map must not reference a slot whose body was just removed
-    # (fail-closed means a stub, not a bank-dispatched entry). Unused bank
-    # records are harmless; the strict loader only checks slot -> bank refs.
     map_path = root / "spec" / "multibank_map_dev.json"
     m = json.loads(map_path.read_text(encoding="utf-8"))
-    for key in list(m["slots"]):
-        if int(key, 16) in excluded:
-            del m["slots"][key]
-    used = {0}
-    for spec in m["slots"].values():
-        used.update(int(spec[k], 0) for k in ("bank", "dispatcher", "body"))
-    for key in list(m["banks"]):
-        if int(key, 10) not in used:
-            del m["banks"][key]
-    map_path.write_text(json.dumps(m, indent=2), encoding="utf-8")
+    map_path.write_text(json.dumps(_map_without_excluded(m, excluded), indent=2),
+                        encoding="utf-8")
     return build(Path(output), root=root).read_bytes()
 
 
@@ -82,6 +104,50 @@ def _read_table_target(data: bytes, slot: int) -> int:
     at = 3 * slot
     assert data[at] == 0x4C, f"slot ${slot:02X} entry is not JMP"
     return data[at + 1] | (data[at + 2] << 8)
+
+
+class NormalDevExcludedMapTest(unittest.TestCase):
+    """The excluded-slot reference map keeps a strict-loader-valid schema."""
+
+    @staticmethod
+    def _real_map() -> dict:
+        return json.loads((ROOT / "spec" / "multibank_map_dev.json").read_text(encoding="utf-8"))
+
+    def test_mapped_banks_parses_the_real_map_schema(self):
+        # `bank` is an int; `dispatcher`/`body` are "bankN" strings. Reading
+        # all three with one int(x, 0) is a TypeError/ValueError on the real map.
+        self.assertEqual(_mapped_banks(self._real_map()), {0, 1, 3, 5, 6})
+
+    def test_partial_removal_keeps_banks_still_referenced(self):
+        # The all-removed set used by the G5 builder test leaves an empty slot
+        # table, which never exercises the bankN reference parsing.
+        m = self._real_map()
+        del m["slots"]["41"]
+        self.assertEqual(_mapped_banks(m), {0, 1, 3, 5, 6})  # $4F still uses bank6
+        del m["slots"]["4F"]
+        self.assertEqual(_mapped_banks(m), {0, 1, 3, 5})
+
+    def test_malformed_bank_reference_is_rejected(self):
+        m = self._real_map()
+        m["slots"]["41"]["body"] = 6  # int instead of "bank6"
+        with self.assertRaises(ValueError):
+            _mapped_banks(m)
+
+    def test_pruned_maps_pass_the_strict_loader(self):
+        from build_multibank_experimental import load_multibank_map  # noqa: E402
+        real = self._real_map()
+        variants = [(), (0x33,), (0x41,), (0x41, 0x4F), tuple(int(k, 16) for k in real["slots"])]
+        for excluded in variants:
+            with self.subTest(excluded=sorted(excluded)):
+                m = _map_without_excluded(real, excluded)
+                # Strict loader: slot -> bank refs, MPR/window pairing,
+                # shared_routines bank0 must stay declared.
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = Path(tmp) / "multibank_map_dev.json"
+                    path.write_text(json.dumps(m), encoding="utf-8")
+                    loaded = load_multibank_map(path, expected_profile="dev-multibank")
+                self.assertEqual(set(loaded["banks"]), _mapped_banks(m))
+                self.assertEqual(set(loaded["slots"]), {int(k, 16) for k in m["slots"]})
 
 
 @requires_cc65
@@ -501,6 +567,18 @@ class IplLoaderG5BuilderTest(unittest.TestCase):
         cls.syms = syms
         cls.manifest = json.loads(
             (cls.out / "g5" / "manifest-t800-g5.json").read_text(encoding="utf-8"))
+
+    def test_partial_exclusion_keeps_still_referenced_banks(self):
+        # The all-removed set above leaves an empty slot table, so the bankN
+        # reference pruning is never exercised there. With {0x33, 0x41} the
+        # remaining $4F still maps to bank6 and bank6 must survive (the strict
+        # loader rejects a slot naming an undeclared bank). {0x33, 0x41, 0x4F}
+        # drops the last bank6 slot, so bank6 is pruned instead.
+        for excluded in ({0x33, 0x41}, {0x33, 0x41, 0x4F}):
+            with self.subTest(excluded=sorted(excluded)):
+                name = "partial-" + "-".join(f"{s:02X}" for s in sorted(excluded))
+                data = _normal_dev_rom_with_excluded(self.out / name, excluded)
+                self.assertEqual(len(data), IMAGE_BYTES)
 
     def test_output_files(self):
         self.assertTrue(self.rom_path.name.endswith(".pce"))
