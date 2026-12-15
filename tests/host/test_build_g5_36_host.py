@@ -150,7 +150,7 @@ class BuildSatclr36HostTests(unittest.TestCase):
             # shifts +15 B in every G5 stub-default image. Base 671c8a90 (parent
             # 31e27a6a, origin/main 9d485815); pinned cc65 71746c8; cross-checked
             # vs test-reported actuals. Pre-guard pin was af103c4b...
-            pinned = "d16fbcf373caaa6d608d6a6c75cfa3d7c087f10dc2f0e7893adcaa664fd251b4"
+            pinned = "09dbfde8ad04e1fc20e08f95fd04e95af5eb973a7da0c0a5f905327eada5cf74"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline")
 
@@ -438,7 +438,7 @@ class BuildSatclr36HostTests(unittest.TestCase):
                          # $E7EA (FALLBACK 60->59, +24B slot_38 body, net +19B);
                          # stub image as the other builders; cross-checked
                          # vs test-reported actuals.
-                         "d16fbcf373caaa6d608d6a6c75cfa3d7c087f10dc2f0e7893adcaa664fd251b4",
+                         "09dbfde8ad04e1fc20e08f95fd04e95af5eb973a7da0c0a5f905327eada5cf74",
                          "all-stub default differs from pinned baseline")
 
     def test_redirect_operand_change_one_byte_match(self):
