@@ -77,6 +77,7 @@ digests, absolute or `..` artifact paths, and an empty artifact map are refused.
 | --- | --- | --- |
 | `FORMAL` | manifest revision **and** source archive equal the pin | may pass |
 | `AUXILIARY` | known non-pin core (1.8.10 today), different source archive | **never** |
+| `CANDIDATE` | the explicitly selected candidate core and its recorded archive | **never** |
 | `UNKNOWN` | missing, unreadable, or contradictory | **never** |
 
 `AUXILIARY_CORES` maps `76f526f6…` to `1.8.10`. This repository does not pin
@@ -88,6 +89,28 @@ as a mismatch.
 `satisfies_formal_gate()` / `require_formal()` reject anything that is not an
 identified pinned core with the pinned source archive. Auxiliary and unknown
 results cannot pass.
+
+## Selectable core revisions (opt-in candidate)
+
+By default the only accepted revision is the pin. `GEARGRAFX_CORE_REVISION` may
+select a known candidate instead, for re-pin evaluation (Issue #1237):
+
+| Value | Mode | Required revision |
+| --- | --- | --- |
+| unset / empty | `PIN` | the pin |
+| the pin | `PIN` (explicit default) | the pin |
+| a key of `CANDIDATE_CORES` | `CANDIDATE` | exactly that candidate |
+| anything else | refused (`ManifestError`) | — |
+
+`CANDIDATE_CORES` currently maps `0a74ecf7…` (1.8.10-31) to its source archive
+SHA-256. Candidate mode is strict in every direction: the pin, an auxiliary core,
+an unknown revision, the pinned source archive (conflation), or an unrecorded
+archive is refused. The selection is recorded additively in evidence as
+`core_provenance.selected_revision`, `selection_mode` and `selection_selector`;
+`geargrafx_revision` keeps its historical pin-only meaning. `CANDIDATE` scope
+never satisfies a formal gate, and `tools/dependencies.json` is not changed by a
+selection. `require_reported_revision()` applies the same rule to a core's
+runtime version string in real-core harnesses.
 
 ## Evidence compatibility
 

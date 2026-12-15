@@ -15,7 +15,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from environment import DEPENDENCIES, core_path  # noqa: E402
+from environment import core_path  # noqa: E402
+from core_provenance import require_reported_revision  # noqa: E402
 from ex_binbcd import binbcd_packed, build_probe  # noqa: E402
 from geargrafx_smoke import GameInfo, SystemInfo  # noqa: E402
 
@@ -107,8 +108,7 @@ def main():
     out = ROOT / "build" / args.mode / "ex-binbcd"
     rom, symbols = build_probe(out)
     observed = run_worker(core, rom)
-    if observed["core_version"] != DEPENDENCIES["geargrafx"]["revision"]:
-        raise ValueError("Geargrafx core does not report the pinned revision")
+    require_reported_revision(observed["core_version"])
     bad = mismatches(bytes.fromhex(observed["ram_hex"]))
     if bad:
         raise ValueError("guest/model mismatch: " + "; ".join(bad[:8]))
