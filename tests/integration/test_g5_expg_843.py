@@ -134,7 +134,18 @@ CR_TAIL = bytes((
 # R65 EX_SPRON $30 / EX_SPROFF $31 re-pin (Issues #58/#59): two 41-byte bodies
 # replace two 5-byte stubs (+72 B net) in bank0. ExpG image rebuilt with pinned
 # cc65 71746c829 (debug); deterministic.
-EXPG_IMAGE_SHA256 = "2ebd8cf9dc03807b80e721e74fd90c6a0bd0346a8b5af95caa5abd414f4ec8f5"
+# R66 #1233 re-pin: the $44 bank5 dispatcher gained a 15 B runtime caller-SP
+# guard (caller SP < $09 now rejected), shifting bank0 OVERRIDES by +15 B and
+# every derived G5/ExpG image hash. Base 31e27a6a (origin/main 9d485815), #1233
+# change 671c8a90; the pre-guard ExpG image was 99bdd0da...
+# Measured (pinned cc65 71746c8, debug) with the Expg843FullChain builder call:
+#   build_ipl_loader_g5_rom(orig, out, 0x109, "debug", "expg",
+#       ["-D", "IPL_PUBLIC"], track=2, private_input=False,
+#       cd_4a="experimental", cd_25="experimental", cd_24="experimental",
+#       cd_36="experimental", cd_35="experimental", cd_2c="experimental",
+#       cd_2b="experimental")
+# This is the ExpG image identity pin, NOT the default-image pin (#696).
+EXPG_IMAGE_SHA256 = "bdfcb7bc7ce51173ec0c518ed1bd68b57cc11c0e01b8654f12acdc63a9f32748"
 
 # Payload CODE ($3000): seeds the $2502/$2503 shadow, snapshots the $20F3 /
 # $20F7 mirrors pre-chain, calls the 8 ExpG slots through the real table

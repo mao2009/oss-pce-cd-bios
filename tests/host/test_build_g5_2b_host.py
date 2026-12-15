@@ -226,7 +226,12 @@ class BuildRcroff2bHostTests(unittest.TestCase):
 # later overrides shift -3 more; OVERRIDES end $E7FE, $E800 floor intact
 # (headroom 0x01); all seven stub-default builders converge. Cross-checked
 # vs test-reported actual.
-            pinned = "4dd2cefbd2a98c86e7516fa24fc20c0f77c47e7b28cb8df7d767c13ab39397a9"
+            # R66 #1233 re-pin: the $44 bank5 dispatcher gained a 15 B runtime
+            # caller-SP guard (caller SP < $09 now rejected), so bank0 OVERRIDES
+            # shifts +15 B in every G5 stub-default image. Base 671c8a90 (parent
+            # 31e27a6a, origin/main 9d485815); pinned cc65 71746c8; cross-checked
+            # vs test-reported actuals. Pre-guard pin was af103c4b...
+            pinned = "d16fbcf373caaa6d608d6a6c75cfa3d7c087f10dc2f0e7893adcaa664fd251b4"
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from pinned baseline")
 
