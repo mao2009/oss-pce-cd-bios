@@ -532,6 +532,15 @@ class OwnerApprovalTests(unittest.TestCase):
         body = guard.OWNER_APPROVAL_MARKER + '\n```json\n' + json.dumps(record) + '\n```\n'
         self.assertFalse(self.approved(comments=[self.comment(body)]))
 
+    def test_stale_allowlist_pin_denies(self):
+        self.owner_setup()
+        self.write('assets/branding/logo-pce.png', self.asset + b'changed')
+        self.commit()
+        self.head = self.git('rev-parse', 'HEAD')
+        self.event['pull_request']['head']['sha'] = self.head
+        assets = [{'path': 'assets/branding/logo-pce.png', 'sha256': sha(self.asset + b'changed')}]
+        self.assertFalse(self.approved(comments=[self.comment(self.body(assets=assets))]))
+
     def test_extra_allowlist_entry_denies(self):
         self.owner_setup()
         extra = b'extra original binary\x00'
@@ -542,6 +551,50 @@ class OwnerApprovalTests(unittest.TestCase):
         self.head = self.git('rev-parse', 'HEAD')
         self.event['pull_request']['head']['sha'] = self.head
         self.assertFalse(self.approved(comments=[self.comment()]))
+
+    def test_deleting_protected_file_denies(self):
+        self.write(guard.DENYLIST, b'0' * 64 + b'\n')
+        self.commit()
+        self.base = self.git('rev-parse', 'HEAD')
+        self.owner_setup()
+        self.git('rm', '-q', guard.DENYLIST)
+        self.commit()
+        self.head = self.git('rev-parse', 'HEAD')
+        self.event['pull_request']['head']['sha'] = self.head
+        self.assertFalse(self.approved(comments=[self.comment()]))
+
+    def test_removing_allowlist_entry_denies(self):
+        self.owner_setup()
+        self.write(guard.ALLOWLIST, b'# empty\n')
+        self.commit()
+        self.head = self.git('rev-parse', 'HEAD')
+        self.event['pull_request']['head']['sha'] = self.head
+        self.assertFalse(self.approved(comments=[self.comment()]))
+
+    def test_malformed_record_denies(self):
+        self.owner_setup()
+        body = guard.OWNER_APPROVAL_MARKER + '\n```json\n{not json}\n```\n'
+        self.assertFalse(self.approved(comments=[self.comment(body)]))
+
+    def test_comments_api_failure_denies(self):
+        self.owner_setup()
+        self.assertFalse(self.approved(comments=[self.comment()], fail=('/comments',)))
+
+    def test_non_github_review_evidence_denies(self):
+        self.owner_setup()
+        review = {'head_sha': self.head, 'independent': True, 'evidence': 'https://example.com/review'}
+        self.assertFalse(self.approved(comments=[self.comment(self.body(review=review))]))
+
+    def test_pr_number_mismatch_denies(self):
+        self.owner_setup()
+        self.assertFalse(self.approved(comments=[self.comment(self.body(pr=8))]))
+
+    def test_path_traversal_denies(self):
+        self.owner_setup()
+        self.write('assets/logo.png', self.asset)
+        assets = [{'path': 'assets/branding/../logo.png', 'sha256': sha(self.asset)}]
+        self.assertFalse(self.approved(comments=[self.comment(self.body(assets=assets))]))
+
 
 if __name__ == '__main__':
     unittest.main()

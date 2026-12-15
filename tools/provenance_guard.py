@@ -279,29 +279,42 @@ def owner_approval_record_valid(repo, base, record, number, head):
         path, digest = asset.get("path"), asset.get("sha256")
         if not isinstance(path, str) or not isinstance(digest, str):
             return False
-        if not path.startswith(OWNER_ASSET_PREFIXES) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        pure = PurePosixPath(path)
+        if (not path.startswith(OWNER_ASSET_PREFIXES) or pure.is_absolute()
+                or ".." in pure.parts or str(pure) != path):
+            return False
+        if not re.fullmatch(r"[0-9a-f]{64}", digest):
             return False
         if digest in denylist or path in approved:
             return False
         file = repo / path
-        if not file.is_file() or hashlib.sha256(file.read_bytes()).hexdigest() != digest:
+        if not file.is_file() or file.is_symlink():
+            return False
+        computed = hashlib.sha256()
+        with file.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(CHUNK_SIZE), b""):
+                computed.update(chunk)
+        if computed.hexdigest() != digest:
             return False
         approved[path] = digest
     entries = changed_entries(repo, base)
+    touched = {rel for _, rel in entries}
     changed = {rel for status, rel in entries if status != "D"}
-    if changed & PERSONAL_APPROVAL_PROTECTED:
+    if touched & PERSONAL_APPROVAL_PROTECTED:
         return False
     head_allowlist = load_allowlist(repo)
     changed_assets = {rel for rel in changed
                       if rel.startswith(OWNER_ASSET_PREFIXES) and any(path == rel for _, path in head_allowlist)}
     if changed_assets != set(approved):
         return False
-    gated = changed & GATED
+    expected = {(digest, path) for path, digest in approved.items()}
+    if not expected <= head_allowlist:
+        return False  # the asset must stay pinned to the approved hash even without an allowlist edit
+    gated = touched & GATED
     if gated - {ALLOWLIST}:
         return False
-    if ALLOWLIST in changed:
+    if ALLOWLIST in touched:
         before = allowlist_entries_at(repo, base)
-        expected = {(digest, path) for path, digest in approved.items()}
         if head_allowlist - before != expected or before - head_allowlist:
             return False
     return True
