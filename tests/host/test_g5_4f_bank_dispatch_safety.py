@@ -1,19 +1,29 @@
-"""G5 bank-dispatched API safety: the $4F entry reaches an absent bank (#1241).
+"""G5 bank-dispatched API safety: fail-closed reject entries (#1241, Option B).
 
 The G5 loader image is bank0-only by design: every non-bank0 bank is $FF
 (build_ipl_loader_g5.py pads the image after bank0). The normal DEV API table
-still routes the multibank-mapped slots ($3F/$41/$44/$45/$4F) to their bank0
-trampolines, and each trampoline switches MPR6 to a body bank and `jsr`s into
-the $C000-$DFFF window. In G5 that window is $FF, so a call to $4F executes
-core-specific $FF bytes instead of either running a body or rejecting.
+routes the multibank-mapped slots ($3F/$41/$44/$45/$4F) to bank0 trampolines
+that switch MPR6 to a body bank and `jsr` into $C000-$DFFF. In G5 that window
+is $FF, so the pre-Option-B call executed core-specific $FF bytes instead of a
+body or a defined reject.
 
-This file owns the $4F-specific evidence. The $43 test in
+Owner ruling: Option B. The G5 profile classifies those slots fail-closed
+(g5_fail_closed_slots()): their table entries are the generated fallback stub
+`LDX #slot; JMP api_unimplemented`, whose target is the non-returning reject
+loop. $46 MA_COS is a bank0 wrapper that tail-jumps to $45, so it rejects
+indirectly with X=$45. The normal DEV image keeps the multibank dispatch.
+
+This file owns the G5 fail-closed evidence for the whole class (the $4F case
+is the one that exposed it). The $43 test in
 tests/integration/test_dev_g5_profile.py stays as independent evidence:
-$43 is bank0-resident and proves nothing about $4F, so it cannot stand in
-for this test. Nothing here changes the G5 build; the current dispatch is
-recorded, and the safety invariant is an expected failure until the Owner
-chooses between keeping bank0 bodies, fail-closing the entries, or adding
-the banks.
+$43 is bank0-resident and proves nothing about the dispatched slots.
+
+The normal-DEV dispatcher's MPR6 save/restore and per-API stack bounds are
+proven in tests/host/test_wave4_laneB_dispatcher.py; the $41/$4F caller-SP
+guard ($41 floor $0C, $4F contract floor $10, ceiling $FB) in
+tests/host/test_mul16s_guard_judge.py and the real-core mul16s run. This file
+adds only what is G5-specific: the reject path touches neither MPR6 nor the
+stack, and normal DEV still dispatches into present banks.
 
 NOT a compatible System Card BIOS, NOT an ABI claim. Synthetic only.
 """
@@ -28,9 +38,10 @@ sys.path.insert(0, str(ROOT / "tools"))
 from environment import requires_cc65  # noqa: E402
 
 # Bank-dispatched in the normal DEV map (spec/multibank_map_dev.json).
-MAPPED = {0x3F: 1, 0x41: 6, 0x44: 5, 0x45: 3, 0x4F: 6}
+BANK_DISPATCHED = {0x3F: 1, 0x41: 6, 0x44: 5, 0x45: 3, 0x4F: 6}
 BANK0_RESIDENT = (0x43,)
 TAM6 = bytes((0x53, 0x40))  # HuC6280 TAM #$40 (MPR6)
+TMA6 = bytes((0x43, 0x40))  # HuC6280 TMA #$40 (MPR6)
 
 
 def _entry_target(data, slot):
@@ -38,6 +49,59 @@ def _entry_target(data, slot):
     if data[at] != 0x4C:
         raise AssertionError(f"slot ${slot:02X} table entry is not JMP: {data[at]:#04x}")
     return data[at + 1] | (data[at + 2] << 8)
+
+
+def _dispatcher(data, slot):
+    """(bank, body_entry) when the slot entry is a bank0 trampoline, else None."""
+    target = _entry_target(data, slot)
+    if target < 0xE000:
+        return None
+    window = data[target - 0xE000:target - 0xE000 + 0x60]
+    # Every far_call dispatcher starts `php; sei`; a bank0 wrapper (e.g. $46)
+    # starts differently and must not be classified by a later dispatcher
+    # that happens to fall inside the scan window.
+    if window[:2] != bytes((0x08, 0x78)):
+        return None
+    for i in range(len(window) - 3):
+        if window[i] == 0xA9 and window[i + 2:i + 4] == TAM6:
+            bank = window[i + 1]
+            jsr = window.find(0x20, i + 4)
+            if jsr < 0:
+                raise AssertionError(f"slot ${slot:02X} dispatcher has no JSR after TAM6")
+            return bank, window[jsr + 1] | (window[jsr + 2] << 8)
+    return None
+
+
+def _reject_stub(data, slot, unimpl):
+    """Exact fail-closed entry: JMP -> `LDX #slot; JMP api_unimplemented`.
+
+    The stub is exactly two instructions (5 bytes), so the reject path performs
+    no MPR6 access and no stack push. `api_unimplemented` must be the
+    non-returning `BRA self` loop: the call never returns to the caller.
+    Returns the entry target.
+    """
+    target = _entry_target(data, slot)
+    off = target - 0xE000
+    stub = bytes(data[off:off + 5])
+    expected = bytes((0xA2, slot, 0x4C, unimpl & 0xFF, unimpl >> 8))
+    if stub != expected:
+        raise AssertionError(
+            f"slot ${slot:02X} entry {target:#06X} is not the exact fail-closed stub "
+            f"(X=${slot:02X}): {stub.hex()} != {expected.hex()}")
+    halt = bytes(data[unimpl - 0xE000:unimpl - 0xE000 + 2])
+    if halt != b"\x80\xfe":
+        raise AssertionError(f"api_unimplemented is not the non-returning loop: {halt.hex()}")
+    return target
+
+
+def _wrapper_tail_jump(data, slot, limit=0x20):
+    """(wrapper_target, jmp_target, wrapper_bytes) for a bank0 wrapper entry."""
+    target = _entry_target(data, slot)
+    off = target - 0xE000
+    for i in range(limit):
+        if data[off + i] == 0x4C:  # JMP abs terminates the wrapper
+            return target, data[off + i + 1] | (data[off + i + 2] << 8), bytes(data[off:off + i + 3])
+    raise AssertionError(f"slot ${slot:02X} wrapper has no terminal JMP within {limit} bytes")
 
 
 def _classify(data, slot, unimpl):
@@ -70,27 +134,6 @@ def _classify(data, slot, unimpl):
     return "backed", bank
 
 
-def _dispatcher(data, slot):
-    """(bank, body_entry) when the slot entry is a bank0 trampoline, else None."""
-    target = _entry_target(data, slot)
-    if target < 0xE000:
-        return None
-    window = data[target - 0xE000:target - 0xE000 + 0x60]
-    # Every far_call dispatcher starts `php; sei`; a bank0 wrapper (e.g. $46)
-    # starts differently and must not be classified by a later dispatcher
-    # that happens to fall inside the scan window.
-    if window[:2] != bytes((0x08, 0x78)):
-        return None
-    for i in range(len(window) - 3):
-        if window[i] == 0xA9 and window[i + 2:i + 4] == TAM6:
-            bank = window[i + 1]
-            jsr = window.find(0x20, i + 4)
-            if jsr < 0:
-                raise AssertionError(f"slot ${slot:02X} dispatcher has no JSR after TAM6")
-            return bank, window[jsr + 1] | (window[jsr + 2] << 8)
-    return None
-
-
 @requires_cc65
 class G5BankDispatchSafetyTests(unittest.TestCase):
     @classmethod
@@ -116,48 +159,90 @@ class G5BankDispatchSafetyTests(unittest.TestCase):
             chunk = self.g5[bank * 0x2000:(bank + 1) * 0x2000]
             self.assertEqual(chunk, b"\xff" * 0x2000, f"G5 bank {bank} is not $FF")
 
-    def test_g5_4f_entry_dispatches_into_absent_bank6(self):
-        self.assertEqual(_dispatcher(self.g5, 0x4F), (6, 0xC04F))
-        # The dispatcher's JSR target is inside the absent bank6 window.
-        self.assertEqual(self.g5[0xC000:0xE000], b"\xff" * 0x2000)
-
-    def test_g5_bank_dispatched_api_audit(self):
-        for slot, bank in MAPPED.items():
+    def test_each_bank_dispatched_api_rejects_with_its_own_slot(self):
+        """Option B: every direct entry is the exact stub, X=slot, non-returning."""
+        for slot, bank in BANK_DISPATCHED.items():
             with self.subTest(slot=f"${slot:02X}"):
-                self.assertEqual(_dispatcher(self.g5, slot), (bank, 0xC04F if slot == 0x4F else 0xC000))
-                # Classified as dispatching into an absent bank, not as runnable.
-                self.assertEqual(self.g5[bank * 0x2000:(bank + 1) * 0x2000], b"\xff" * 0x2000)
-        for slot in BANK0_RESIDENT:
+                target = _reject_stub(self.g5, slot, self.unimpl)
+                self.assertEqual(_classify(self.g5, slot, self.unimpl), ("fail_closed", target))
+                # The redirect replaced a trampoline into an absent bank: the
+                # body bank is still $FF, so this is a reject, not a working API.
+                self.assertEqual(self.g5[bank * 0x2000:(bank + 1) * 0x2000],
+                                 b"\xff" * 0x2000)
+
+    def test_46_wrapper_rejects_indirectly_through_45(self):
+        # $46 MA_COS carries no body: it tail-jumps to the $45 stub, so it
+        # rejects with X=$45 (the wrapper's own slot number never reaches the stub).
+        target, jmp_target, wrapper = _wrapper_tail_jump(self.g5, 0x46)
+        self.assertEqual(jmp_target, _entry_target(self.g5, 0x45))
+        self.assertEqual(wrapper[-3], 0x4C)
+        _reject_stub(self.g5, 0x45, self.unimpl)
+        # The wrapper is bank0 code: it never touches MPR6, and its PHP is
+        # matched by a PLP before the tail JMP (the caller's P and the JSR
+        # return address are preserved; the tail JMP keeps the stack frame).
+        self.assertNotIn(TAM6, wrapper)
+        self.assertNotIn(TMA6, wrapper)
+        self.assertEqual(wrapper.count(0x08), wrapper.count(0x28))  # PHP / PLP balanced
+
+    def test_reject_path_is_mpr6_and_stack_neutral(self):
+        """The stub is two instructions: no TAM/TMA, no push, no RTS.
+
+        MPR6 therefore keeps the caller's value (nothing to restore) and the
+        only stack bytes consumed are the caller JSR return address. This is
+        the G5 half of the MPR6/stack contract; the normal-DEV dispatcher's
+        save/restore and stack bounds are owned by
+        tests/host/test_wave4_laneB_dispatcher.py.
+        """
+        for slot in BANK_DISPATCHED:
             with self.subTest(slot=f"${slot:02X}"):
-                self.assertIsNone(_dispatcher(self.g5, slot))
-                self.assertGreaterEqual(_entry_target(self.g5, slot), 0xE000)
+                target = _reject_stub(self.g5, slot, self.unimpl)
+                off = target - 0xE000
+                self.assertEqual(self.g5[off], 0xA2)      # LDX #imm
+                self.assertEqual(self.g5[off + 2], 0x4C)  # JMP abs
+                self.assertNotIn(TAM6, self.g5[off:off + 5])
+                self.assertNotIn(TMA6, self.g5[off:off + 5])
+        halt = self.g5[self.unimpl - 0xE000:self.unimpl - 0xE000 + 2]
+        self.assertEqual(halt, b"\x80\xfe")  # BRA self: never an RTS
 
-    def test_normal_dev_4f_targets_a_present_bank6_body(self):
-        # The defect is G5-specific: in normal DEV bank6 carries the body.
-        self.assertEqual(_dispatcher(self.normal, 0x4F), (6, 0xC04F))
-        self.assertNotEqual(self.normal[0xC000:0xE000], b"\xff" * 0x2000)
+    def test_normal_dev_still_dispatches_to_present_body_banks(self):
+        # The fail-close is G5-profile only: in normal DEV every bank-dispatched
+        # slot keeps its trampoline and its body bank is populated.
+        for slot, bank in BANK_DISPATCHED.items():
+            with self.subTest(slot=f"${slot:02X}"):
+                dispatch = _dispatcher(self.normal, slot)
+                self.assertIsNotNone(dispatch, f"${slot:02X} lost its normal DEV dispatcher")
+                got_bank, _body = dispatch
+                self.assertEqual(got_bank, bank)
+                self.assertNotEqual(self.normal[bank * 0x2000:(bank + 1) * 0x2000],
+                                    b"\xff" * 0x2000)
+        # $46 keeps its bank0 wrapper and follows the $45 dispatcher in normal DEV.
+        _target, jmp_target, _wrapper = _wrapper_tail_jump(self.normal, 0x46)
+        self.assertEqual(jmp_target, _entry_target(self.normal, 0x45))
+        self.assertIsNotNone(_dispatcher(self.normal, 0x45))
 
-    def test_46_wrapper_is_transitively_exposed_through_45(self):
-        # $46 MA_COS carries no body: it tail-jumps to the $45 dispatcher, so it
-        # inherits $45's absent-bank dispatch even though its own entry is bank0.
-        self.assertIsNone(_dispatcher(self.g5, 0x46))
-        target = _entry_target(self.g5, 0x46)
-        wrapper = self.g5[target - 0xE000:target - 0xE000 + 0x10]
-        disp45 = _entry_target(self.g5, 0x45)
-        self.assertIn(bytes((0x4C, disp45 & 0xFF, disp45 >> 8)), wrapper)
+    def test_43_is_independent_evidence_not_a_dispatched_substitute(self):
+        # $43 is bank0-resident in both images: it cannot witness the dispatched
+        # class. Its entry is a real bank0 body, not a stub and not padding.
+        self.assertNotIn(0x43, BANK_DISPATCHED)
+        for data, name in ((self.g5, "g5"), (self.normal, "normal")):
+            with self.subTest(image=name):
+                target = _entry_target(data, 0x43)
+                self.assertGreaterEqual(target, 0xE000)
+                off = target - 0xE000
+                self.assertNotEqual(data[off], 0xA2, "not a fallback stub")
+                self.assertNotEqual(bytes(data[off:off + 16]), b"\xff" * 16)
 
-    def test_43_is_independent_evidence_not_a_4f_substitute(self):
-        # $43 is not bank-dispatched in either image: it cannot witness $4F.
-        self.assertNotIn(0x43, MAPPED)
-        self.assertIsNone(_dispatcher(self.g5, 0x43))
-        self.assertIsNone(_dispatcher(self.normal, 0x43))
+    def test_classification_is_g5_only_and_disjoint(self):
+        from build_rom import (G5_EXCLUDABLE_API_SLOTS, G5_REQUIRED_API_SLOTS,
+                               g5_fail_closed_slots)
+        derived = g5_fail_closed_slots(ROOT)
+        # Derived from spec/multibank_map_dev.json: exactly the mapped slots
+        # here, and never a bank0-resident API or a G5-required/excluded one.
+        self.assertEqual(derived, frozenset(BANK_DISPATCHED))
+        self.assertFalse(derived & G5_REQUIRED_API_SLOTS)
+        self.assertFalse(derived & G5_EXCLUDABLE_API_SLOTS)
 
-    def test_4f_is_neither_g5_required_nor_excludable(self):
-        from build_rom import G5_EXCLUDABLE_API_SLOTS, G5_REQUIRED_API_SLOTS
-        self.assertNotIn(0x4F, G5_REQUIRED_API_SLOTS)
-        self.assertNotIn(0x4F, G5_EXCLUDABLE_API_SLOTS)
-
-    def test_stub_entries_reject_with_the_correct_slot(self):
+    def test_other_stub_entries_reject_with_the_correct_slot(self):
         """Normal regression: the real reject path is an exact stub, not "no dispatcher".
 
         $04 and $47 are un-overridden in G5, so their entries are the generated
@@ -167,12 +252,12 @@ class G5BankDispatchSafetyTests(unittest.TestCase):
         """
         for slot in (0x04, 0x47):
             with self.subTest(slot=f"${slot:02X}"):
-                self.assertEqual(_classify(self.g5, slot, self.unimpl),
-                                 ("fail_closed", _entry_target(self.g5, slot)))
+                target = _reject_stub(self.g5, slot, self.unimpl)
+                self.assertEqual(_classify(self.g5, slot, self.unimpl), ("fail_closed", target))
 
     def test_classifier_rejects_mutated_stubs(self):
         """The witness is not vacuous: each stub field is checked individually."""
-        slot = 0x47
+        slot = 0x4F
         off = _entry_target(self.g5, slot) - 0xE000
         for field, value in ((1, 0x99),               # wrong slot number
                              (3, (self.g5[off + 3] + 1) & 0xFF)):  # wrong JMP target
@@ -184,15 +269,9 @@ class G5BankDispatchSafetyTests(unittest.TestCase):
         data[self.unimpl - 0xE000] = 0x60  # RTS: reject loop no longer non-returning
         self.assertEqual(_classify(bytes(data), slot, self.unimpl)[0], "wrong_stub")
 
-    @unittest.expectedFailure
-    def test_g5_bank_dispatched_apis_fail_closed_or_are_backed(self):
-        """Safety invariant: every mapped entry is an exact reject stub or a backed dispatch.
-
-        RED today for every mapped slot (each dispatches into an absent bank). It
-        becomes an unexpected success when the Owner-chosen fix lands, which
-        forces this witness to be updated.
-        """
-        for slot in MAPPED:
+    def test_every_dispatched_entry_is_an_exact_reject_stub_or_backed(self):
+        """Safety invariant (was an expected failure before Option B)."""
+        for slot in BANK_DISPATCHED:
             with self.subTest(slot=f"${slot:02X}"):
                 kind, detail = _classify(self.g5, slot, self.unimpl)
                 self.assertIn(kind, ("fail_closed", "backed"),

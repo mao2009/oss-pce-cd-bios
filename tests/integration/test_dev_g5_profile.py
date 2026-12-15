@@ -16,8 +16,12 @@ assembled at test time with the pinned ca65 (no repo fixtures):
             (C=0 ok) -> MARK halt. Mirrors the triple-link CHAIN (imported,
             not duplicated).
   coexist:  JSR $E006 (sanity) -> JSR $E063 ($21 EX_JOYSNS) -> JSR $E069
-            ($23 EX_SCRSIZ, A=$11) -> MA_MUL16S $E0ED (2*3) -> MARK halt.
-            Proves the normal DEV 18 APIs work in the SAME image.
+            ($23 EX_SCRSIZ, A=$11) -> MA_DIV16U $E0C9 (16/2) -> MARK halt.
+            Proves the normal DEV APIs work in the SAME image. $43 is
+            bank0-resident, so it is callable in a bank0-only G5 image and
+            stands as independent evidence; the bank-dispatched APIs
+            ($3F/$41/$44/$45/$4F) are not exercised here (see
+            tests/host/test_g5_4f_bank_dispatch_safety.py for their contract).
   refuse:   $03 INVALID_STATE/OVER_CAP/BEFORE/AFTER refusals with no SCSI.
             Mirrors the triple-link REFUSE (imported, not duplicated).
   unimpl:   JSR $E00C (slot $04 stub) traps with X=$04 at api_unimplemented.

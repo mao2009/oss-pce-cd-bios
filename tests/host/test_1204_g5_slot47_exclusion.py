@@ -92,10 +92,17 @@ class G5Slot47ExclusionTests(unittest.TestCase):
     def _assert_exclusion(self, recorded, rom, symbols, tag, windows_for):
         reference, bank, original = recorded["reference"], recorded["bank"], recorded["original"]
         # The exclusion contract, not a no-op: every excludable linked slot
-        # (#1204's $47 and #1193's $33) is excluded, with a reference.
-        self.assertEqual(recorded["excluded"],
-                         {s for s in build_rom.overrides(ROOT)
-                          if s in build_rom.G5_EXCLUDABLE_API_SLOTS}, tag)
+        # (#1204's $47 and #1193's $33) is excluded, with a reference, and
+        # nothing outside the excludable/bank-dispatched classification is.
+        # The #1241 Option B builder also records the fail-closed slots
+        # (derived from the normal DEV multibank map, not hardcoded); the
+        # 2-base builder does not fail-close yet, so the upper bound is the
+        # union rather than an exact equality.
+        linked = {s for s in build_rom.overrides(ROOT)}
+        excludable = {s for s in linked if s in build_rom.G5_EXCLUDABLE_API_SLOTS}
+        allowed = excludable | {s for s in linked if s in build_rom.g5_fail_closed_slots(ROOT)}
+        self.assertLessEqual(excludable, recorded["excluded"], tag)
+        self.assertLessEqual(recorded["excluded"], allowed, tag)
         self.assertIn(SLOT, recorded["excluded"], tag)
         self.assertIsNotNone(reference, f"{tag}: excluded build without an API reference")
         # Pre-patch $E000-$EFFF identity is against the API-only reference ...

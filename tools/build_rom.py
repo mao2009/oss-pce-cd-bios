@@ -199,26 +199,53 @@ API_IMPLEMENTATION = _API_IMPLEMENTATION
 
 
 
-def validate_g5_build_contract(profile_id=G5_PROFILE_ID, excluded_slots=None, required_slots=None):
+def g5_fail_closed_slots(root: Path = ROOT) -> frozenset[int]:
+    """Bank-dispatched API slots a bank0-only G5 image cannot serve (#1241).
+
+    Derived from the normal DEV multibank map, never hardcoded: a slot is
+    fail-closed in G5 exactly when the map routes it through a bank0
+    dispatcher into a non-bank0 body bank (an MPR6 switch into a window the
+    bank0-only G5 image pads with $FF). A slot that is bank0-resident (absent
+    from the map) is not classified, so the set shrinks automatically when an
+    API moves back to bank0 instead of turning a working API into a reject.
+    """
+    _path, map_dict = _load_dev_multibank_map(root, profile="dev-multibank", required=True)
+    slots = (map_dict or {}).get("slots", {})
+    return frozenset(int(k, 16) for k, v in slots.items()
+                     if v.get("dispatcher") == "bank0" and int(v.get("bank", 0)) != 0)
+
+
+def validate_g5_build_contract(profile_id=G5_PROFILE_ID, excluded_slots=None,
+                               required_slots=None, fail_closed_slots=None,
+                               root: Path = ROOT):
     """Minimal explicit G5 build/exclusion contract (fail closed).
 
-    Only two classifications exist: required slots (must keep their body) and
-    excludable slots (DEV-only OVERRIDES_HI bodies that may be dropped). A
-    slot is never classified by scanning the filesystem and an unclassified
-    slot is never excluded.
+    Three classifications exist: required slots (must keep their body),
+    excludable slots (DEV-only OVERRIDES_HI bodies that may be dropped), and
+    G5-only fail-closed slots (bank-dispatched entries redirected to the
+    generated stub, see g5_fail_closed_slots). A slot is never classified by
+    scanning the filesystem and an unclassified slot is never excluded or
+    fail-closed.
     """
     if profile_id != G5_PROFILE_ID:
         raise ValueError(f"G5 build contract violation: unknown profile {profile_id!r}")
     excluded = set(excluded_slots or ())
     required = set(required_slots or G5_REQUIRED_API_SLOTS)
-    conflict = excluded & required
+    fail_closed = set(fail_closed_slots or ())
+    conflict = (excluded | fail_closed) & required
     if conflict:
-        raise ValueError("G5 build contract violation: required API(s) excluded: "
+        raise ValueError("G5 build contract violation: required API(s) excluded or fail-closed: "
                          f"{sorted(f'${x:02X}' for x in conflict)}")
     unclassified = excluded - set(G5_EXCLUDABLE_API_SLOTS)
     if unclassified:
         raise ValueError("G5 build contract violation: unclassified API(s) excluded: "
                          f"{sorted(f'${x:02X}' for x in unclassified)}")
+    if fail_closed:
+        unclassified = fail_closed - g5_fail_closed_slots(root)
+        if unclassified:
+            raise ValueError("G5 build contract violation: API(s) fail-closed but not "
+                             "bank-dispatched in the DEV multibank map: "
+                             f"{sorted(f'${x:02X}' for x in unclassified)}")
     return True
 
 
@@ -251,7 +278,8 @@ def validate_prepatch_api_area(bank_bytes, original, *, excluded_slots,
 
 def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, deadline=None,
                       exclude_slots: set[int] | None = None,
-                      required_slots: set[int] | None = None) -> list[Path]:
+                      required_slots: set[int] | None = None,
+                      stub_slots: set[int] | None = None) -> list[Path]:
     """Assemble the generated API table plus every src/overrides/slot_XX.s object.
 
     Shared by the diagnostics that re-link bank0, so their API table and override
@@ -262,12 +290,17 @@ def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, d
     are excluded from direct override assembly and their bank0 dispatchers are
     assembled instead (matching the normal dev-multibank build). The map is loaded
     via the strict normal-dev loader (fail-closed; no silent fallback).
+
+    `stub_slots` is the G5-only fail-closed classification: those slots keep the
+    generated fallback stub (X=slot) instead of a dispatcher. It is never used by
+    the normal DEV build.
     """
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     ca65 = executable('ca65')
     chosen = overrides(root)
     excluded = set(exclude_slots or ())
+    stubbed = set(stub_slots or ())
     if required_slots is None:
         required = set(G5_REQUIRED_API_SLOTS)
     else:
@@ -277,11 +310,14 @@ def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, d
     # Explicit contract validation (fail closed).
     validate_g5_build_contract(profile_id=G5_PROFILE_ID,
                                excluded_slots=excluded,
-                               required_slots=required)
-    # Drop excluded slots from the DEV override set: their API table entries
-    # stay on the fallback stub (no body linked). Used by profiles that must
-    # not carry unrelated DEV API bodies in their BOOT/CODE region.
-    for slot in excluded:
+                               required_slots=required,
+                               fail_closed_slots=stubbed,
+                               root=root)
+    # Drop excluded and G5 fail-closed slots from the DEV override set: their
+    # API table entries stay on the fallback stub (no body linked). Exclusions
+    # keep unrelated DEV API bodies out of the G5 BOOT/CODE region; fail-closed
+    # slots must not dispatch into a bank the G5 image does not contain.
+    for slot in excluded | stubbed:
         chosen.pop(slot, None)
     # Strict normal-dev map load (R38-B01): no independent parse, no fallback.
     _map_path, map_dict = _load_dev_multibank_map(root, profile="dev-multibank", required=True)
@@ -289,7 +325,7 @@ def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, d
     map_slots: dict[int, dict] = {}
     for k, v in (raw_slots.items() if isinstance(raw_slots, dict) else []):
         slot_num = int(k, 16)
-        if slot_num in excluded:
+        if slot_num in excluded or slot_num in stubbed:
             continue
         if slot_num not in chosen:
             raise ValueError(f"normal DEV multibank map references non-override slot ${k}")

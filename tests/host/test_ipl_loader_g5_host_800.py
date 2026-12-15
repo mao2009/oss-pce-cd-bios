@@ -36,7 +36,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from environment import requires_cc65  # noqa: E402
 from build_dev_ipl_loader_bios import build_ipl_loader_bios  # noqa: E402
-from build_rom import G5_EXCLUDABLE_API_SLOTS, IMAGE_BYTES, build, overrides, verify_dev_rom  # noqa: E402
+from build_rom import (G5_EXCLUDABLE_API_SLOTS, IMAGE_BYTES, build, g5_fail_closed_slots,
+                       overrides, verify_dev_rom)  # noqa: E402
 
 
 ORIGINAL = ROOT / "build" / "debug" / "bios-dev" / "dev-only-not-compatible-syscard3.pce"
@@ -59,6 +60,21 @@ def _normal_dev_rom_with_excluded(output: Path, excluded) -> bytes:
     shutil.copytree(ROOT / "spec", root / "spec")
     for slot in excluded:
         (root / "src" / "overrides" / f"slot_{slot:02X}.s").unlink(missing_ok=True)
+    # The multibank map must not reference a slot whose body was just removed
+    # (fail-closed means a stub, not a bank-dispatched entry). Unused bank
+    # records are harmless; the strict loader only checks slot -> bank refs.
+    map_path = root / "spec" / "multibank_map_dev.json"
+    m = json.loads(map_path.read_text(encoding="utf-8"))
+    for key in list(m["slots"]):
+        if int(key, 16) in excluded:
+            del m["slots"][key]
+    used = {0}
+    for spec in m["slots"].values():
+        used.update(int(spec[k], 0) for k in ("bank", "dispatcher", "body"))
+    for key in list(m["banks"]):
+        if int(key, 10) not in used:
+            del m["banks"][key]
+    map_path.write_text(json.dumps(m, indent=2), encoding="utf-8")
     return build(Path(output), root=root).read_bytes()
 
 
@@ -475,7 +491,9 @@ class IplLoaderG5BuilderTest(unittest.TestCase):
         cls.base = build(cls.out / "base", root=ROOT)
         cls.normal = cls.base.read_bytes()
         cls.normal_excluded = _normal_dev_rom_with_excluded(
-            cls.out / "noexcl", {s for s in overrides(ROOT) if s in G5_EXCLUDABLE_API_SLOTS})
+            cls.out / "noexcl",
+            {s for s in overrides(ROOT)
+             if s in (G5_EXCLUDABLE_API_SLOTS | g5_fail_closed_slots(ROOT))})
         cls.build = build_ipl_loader_g5_rom
         rom, syms = cls.build(ORIGINAL, cls.out / "g5", SEL, "debug", "t800")
         cls.rom_path = rom
