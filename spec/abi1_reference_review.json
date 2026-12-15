@@ -114,7 +114,7 @@
     }
   ],
   "method": {
-    "core_revision": "0a74ecf7398a798f8b426818518ef0147fc6eced",
+    "core_revision": "b49ae82a012eade566d72e9d61c9d95a5caa4da3",
     "decoder": "pinned cc65 da65, HuC6280 CPU description",
     "evidence_classes": {
       "HYPOTHESIS": "plausible but not established",

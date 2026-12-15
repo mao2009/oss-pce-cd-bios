@@ -54,9 +54,12 @@ obligation review; test frontend linkage does not relicense Geargrafx as MIT.
 
 ## Measurement scope
 
-Official Geargrafx revision: `0a74ecf7398a798f8b426818518ef0147fc6eced`.
+Official Geargrafx revision at measurement time: `b49ae82a012eade566d72e9d61c9d95a5caa4da3`.
 Archive SHA-256:
-`fba332ad5cb37362d5936dd3100a774c0b839b672da06aa8e283d5c5250414d2`.
+`a80a3eae26a8efcd994350e84bbe73c975e406ced41f8f2404c88b00d4217f68`.
+The pin has since moved to `0a74ecf7398a798f8b426818518ef0147fc6eced`
+(Issue #1237); the measurements above were not re-run at the new pin and are
+reported as recorded at the revision shown.
 Every executed ROM and loader input has its own SHA-256 in the evidence. The
 loader is `LoadBiosFromBuffer(syscard=true)` followed by `LoadMedia` of an
 original 32-sector, zero-filled MODE1/2352 CUE/BIN. This is **System Card/CD

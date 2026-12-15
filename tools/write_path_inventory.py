@@ -100,6 +100,10 @@ MEASURED_PREVENTED_STATUS = "PREVENTED_MEASURED"
 PRE_SIDE_EFFECT_POINTS = ("BEFORE_RUN", "BEFORE_STORE", "INSTRUCTION_BOUNDARY")
 NO_MONITOR_STATUSES = ("UNMONITORED", "PERMITTED_UNISOLATED")
 PIN_KEY = "geargrafx"
+# The rows are evidence derived at one core revision. A re-pin (Issue #1237) moves the dependency pin but does
+# not re-derive them, so the two revisions are recorded separately instead of rewriting the rows' provenance.
+ROW_EVIDENCE_STATUSES = ("CURRENT", "NOT_REDERIVED_AFTER_REPIN")
+HEX40 = re.compile(r"[0-9a-f]{40}\Z")
 
 
 def _prevention_proven(row):
@@ -128,6 +132,18 @@ def validate(inventory, pinned_revision, root=ROOT):
     require(inventory.get("schema") == SCHEMA, "schema mismatch")
     require(inventory.get("pinned_core_revision") == pinned_revision,
             "pinned_core_revision drift from tools/dependencies.json")
+    row_evidence_revision = inventory.get("row_evidence_revision")
+    require(isinstance(row_evidence_revision, str) and HEX40.fullmatch(row_evidence_revision) is not None,
+            "row_evidence_revision must be a 40-hex revision")
+    row_evidence_status = inventory.get("row_evidence_status")
+    require(row_evidence_status in ROW_EVIDENCE_STATUSES,
+            "row_evidence_status must be CURRENT or NOT_REDERIVED_AFTER_REPIN")
+    if row_evidence_status == "CURRENT":
+        require(row_evidence_revision == pinned_revision,
+                "row_evidence_status CURRENT requires row_evidence_revision to be the pin")
+    else:
+        require(row_evidence_revision != pinned_revision,
+                "NOT_REDERIVED_AFTER_REPIN requires row_evidence_revision to differ from the pin")
     require(inventory.get("gate_ledger") == GATE_LEDGER, "gate_ledger reference mismatch")
     require(inventory.get("gate_status_default") == "BLOCKED", "gate_status_default must be BLOCKED")
     for key, pinned, message in (
@@ -247,7 +263,8 @@ def validate(inventory, pinned_revision, root=ROOT):
     # Monitoring-state count (kept for compatibility) plus the proof count: every row whose prevention is not proven.
     prevention_unproven = sum(1 for r in rows if not _prevention_proven(r))
     return {"rows": len(rows), "unresolved": unresolved, "prevention_unproven": prevention_unproven,
-            "status_counts": dict(sorted(counts.items())), "gate_status": "BLOCKED"}
+            "status_counts": dict(sorted(counts.items())), "gate_status": "BLOCKED",
+            "row_evidence_revision": row_evidence_revision, "row_evidence_status": row_evidence_status}
 
 
 def load(path=INVENTORY_PATH):
@@ -266,7 +283,8 @@ def main(argv=None):
         print(f"FAIL: write-path inventory invalid: {error}")
         return 1
     print(f"PASS: write-path inventory valid; rows={summary['rows']} unresolved={summary['unresolved']} "
-          f"prevention_unproven={summary['prevention_unproven']} gate={summary['gate_status']}")
+          f"prevention_unproven={summary['prevention_unproven']} gate={summary['gate_status']} "
+          f"row_evidence={summary['row_evidence_revision'][:12]}/{summary['row_evidence_status']}")
     print(json.dumps(summary["status_counts"], ensure_ascii=False, indent=2, sort_keys=True))
     return 0
 

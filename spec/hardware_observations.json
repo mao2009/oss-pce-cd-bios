@@ -10,7 +10,7 @@
       "source": {
         "kind": "EMULATOR_SOURCE",
         "name": "Geargrafx src/cdrom.cpp register $04 (SCSI RST); #5/#10/#121 diagnostics",
-        "revision": "0a74ecf7398a798f8b426818518ef0147fc6eced",
+        "revision": "b49ae82a012eade566d72e9d61c9d95a5caa4da3",
         "reference": "docs/cd-reset-contract.md"
       },
       "environment": {
@@ -26,7 +26,7 @@
         "real System Card hardware behavior (#7 NOT_TESTED)",
         "BIOS API compatibility"
       ],
-      "notes": "Register/bus fact only. Downgraded from OBSERVED: the run artifact is not stored or hash-pinned and the executing principal is not authenticated (#124), so no OBSERVED entry is accepted. Recorded as BLOCKED with no run: a real-core run must be re-recorded with an authenticated producer before it can be OBSERVED."
+      "notes": "Register/bus fact only. Downgraded from OBSERVED: the run artifact is not stored or hash-pinned and the executing principal is not authenticated (#124), so no OBSERVED entry is accepted. Recorded as BLOCKED with no run: a real-core run must be re-recorded with an authenticated producer before it can be OBSERVED. The source revision is the one the fact was read at; Issue #1237 moved the pin to 0a74ecf7, and src/cdrom.cpp $1804 register $04 handling is unchanged between the two revisions (the only cdrom.cpp diff is save-state version handling), so the fact carries over without re-labelling it as a new-pin observation."
     }
   ]
 }

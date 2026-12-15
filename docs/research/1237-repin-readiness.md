@@ -291,3 +291,48 @@ done
 grep -rl b49ae82 --exclude-dir=.git docs | wc -l
 grep -rl b49ae82 --exclude-dir=.git tests | wc -l
 ```
+
+## 6. Post-switch record (new pin)
+
+This section is the **new-pin** record of the Issue #1237 re-pin. It is separate
+from every `b49ae82` measurement above; none of those is re-labelled here.
+
+Pin identity: `0a74ecf7398a798f8b426818518ef0147fc6eced` (`1.8.10-31-g0a74ecf`),
+codeload URL `https://codeload.github.com/drhelius/Geargrafx/tar.gz/0a74ecf7398a798f8b426818518ef0147fc6eced`,
+archive SHA-256 `fba332ad5cb37362d5936dd3100a774c0b839b672da06aa8e283d5c5250414d2`
+(MATCH: recomputed over the downloaded archive; the same value is recorded in
+`tools/dependencies.json`).
+
+Per-file source digests re-verified **at this pin** against the digest-checked
+archive (each value below was recomputed from the archive bytes):
+
+| Contract | Entries checked | Result |
+| --- | --- | --- |
+| `spec/api_contracts.json` | `src/huc6280.cpp`, `src/huc6280_opcodes_inline.h`, `src/huc6280.h`, `src/memory.cpp`, `src/cdrom.cpp`, `src/geargrafx_core.cpp`, `LICENSE`, `platforms/libretro/Makefile` | 8/8 MATCH |
+| `spec/rom-contract.json` | `src/media.cpp`, `src/memory.cpp`, `src/memory_inline.h`, `src/huc6280.cpp`, `src/defines.h`, `platforms/libretro/Makefile` | 6/6 MATCH |
+
+Round-9 pin regression, as recorded by the pin-switch commit
+`91d3f01fd8c59fbd07682aef32cacbe365b536c8`: `make check` PASS, `make test`
+9694 tests OK, `make integration` PASS, `make dev-boot-internal-integration`
+PASS, the patched `st-write-guard`, `block-write-guard` and
+`stack-access-guard` suites PASS; `irq-entry-guard` is BLOCKED by design (no
+libretro driver).
+
+Review reference: PR #1242 / Issue #1237.
+
+What this record does **not** establish, and how each site was treated:
+
+| Site | Class | Treatment |
+| --- | --- | --- |
+| `spec/api_contracts.json`, `spec/rom-contract.json` source entries | Re-verified at the new pin | Updated to the new revision, URL and per-file digest (table above). |
+| `tools/dependencies.json` | Current dependency setting | New revision, URL and digest; license text kept. |
+| `docs/emulator-geargrafx.md` tested pin and source links | Current dependency setting | New pin and links; the source review is attributed to `b49ae82` and the candidate review to this pin. |
+| `docs/proposal/mcp-screenshot-gate.md` pin reference | Current dependency setting | New pin (it cites `tools/dependencies.json`). |
+| `docs/core-provenance.md` candidate table | Current state | `CANDIDATE_CORES` is empty because a pin is never also a candidate. |
+| `docs/evidence/dev-callable-1e.md` E16 | Past evidence table | Restored to `b49ae82` and its archive digest, marked as the value at that time. |
+| `docs/geargrafx-contract-evidence.md` measurement scope | Past measurement evidence | Restored to `b49ae82` and its digest; the measurements were not re-run at the new pin. |
+| `docs/cd-exec-contract-ledger.md` G1 | Past investigation source | Restored to `b49ae82` (the archive the negative search ran on). |
+| `spec/abi1_reference_review.json` `method.core_revision` | Past review record | Restored to `b49ae82`; the static audit was not re-read at the new pin. |
+| `spec/measurement_points.review.json` | Past review record | `core_revision`/`reviewed_in_pr` restored (`b49ae82`/371); the current pin is carried by an explicit `pin_reuse` record, which is not a review and never makes an old-pin execution record acceptable. |
+| `spec/hardware_observations.json` source revision | Past observation | Restored to `b49ae82`; `src/cdrom.cpp` register `$04` handling is unchanged between the pins (the only `cdrom.cpp` diff is save-state version handling), so the fact is reused with that rationale, not re-measured. |
+| `spec/write_path_inventory.json` | Current contract + past row evidence | `pinned_core_revision` stays the pin; `row_evidence_revision` keeps `b49ae82` with status `NOT_REDERIVED_AFTER_REPIN`. The rows were not re-derived at the new pin and every row stays BLOCKED. |

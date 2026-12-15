@@ -199,6 +199,30 @@ class WritePathInventoryTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "drift"):
             W.validate(inv, PINNED)
 
+    def test_row_evidence_revision_is_kept_separate_from_the_pin(self):
+        # A re-pin moves the contract pin but must not re-label the rows' evidence as derived at the new pin.
+        summary, _ = W.load()
+        self.assertEqual(summary["row_evidence_status"], "NOT_REDERIVED_AFTER_REPIN")
+        self.assertNotEqual(summary["row_evidence_revision"], PINNED)
+
+    def test_mutation_row_evidence_revision_shape_and_status_are_enforced(self):
+        inv = fresh()
+        inv["row_evidence_revision"] = "not-a-revision"
+        with self.assertRaisesRegex(ValueError, "row_evidence_revision must be a 40-hex revision"):
+            W.validate(inv, PINNED)
+        inv = fresh()
+        inv["row_evidence_status"] = "SOMETIMES"
+        with self.assertRaisesRegex(ValueError, "row_evidence_status must be"):
+            W.validate(inv, PINNED)
+        inv = fresh()
+        inv["row_evidence_status"] = "CURRENT"
+        with self.assertRaisesRegex(ValueError, "CURRENT requires row_evidence_revision to be the pin"):
+            W.validate(inv, PINNED)
+        inv = fresh()
+        inv["row_evidence_revision"] = PINNED
+        with self.assertRaisesRegex(ValueError, "NOT_REDERIVED_AFTER_REPIN requires row_evidence_revision to differ"):
+            W.validate(inv, PINNED)
+
     def test_mutation_duplicate_id_and_unknown_enum_are_rejected(self):
         inv = fresh()
         inv["rows"].append(copy.deepcopy(inv["rows"][0]))

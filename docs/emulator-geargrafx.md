@@ -2,8 +2,10 @@
 
 Official project: [drhelius/Geargrafx](https://github.com/drhelius/Geargrafx).
 Tested pin: `0a74ecf7398a798f8b426818518ef0147fc6eced` (upstream `1.8.10-31-g0a74ecf`; re-pinned from
-`b49ae82a012eade566d72e9d61c9d95a5caa4da3` in Issue #1237). We reviewed its
-README, MCP documentation, Linux/libretro Makefiles and loader/debug source.
+`b49ae82a012eade566d72e9d61c9d95a5caa4da3` in Issue #1237). The README, MCP
+documentation, Linux/libretro Makefiles and loader/debug source were reviewed at
+`b49ae82a012eade566d72e9d61c9d95a5caa4da3`; the #1237 candidate review re-read the MCP
+surface and the build at the current pin (`docs/research/1237-*.md`).
 The archive checksum and GPL-3.0 license are recorded in
 [`tools/dependencies.json`](../tools/dependencies.json). Bundled libraries retain
 their individual licenses. No emulator source is copied into this repository or

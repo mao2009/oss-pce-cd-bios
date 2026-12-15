@@ -25,10 +25,12 @@ PINNED_CORE_REVISION = json.loads((ROOT / 'tools/dependencies.json').read_text()
 PROVENANCES = frozenset({'SYNTHETIC', 'REAL_CORE'})
 RECORD_KEYS = frozenset({'provenance', 'core_revision', 'binary_sha256', 'measurement_point_id', 'log_sha256'})
 POINT_KEYS = frozenset({'id', 'kind', 'covers_fields', 'hook'})
-REVIEW_MARKER_KEYS = frozenset({'registry_sha256', 'core_revision', 'reviewed_in_pr'})
+REVIEW_MARKER_KEYS = frozenset({'registry_sha256', 'core_revision', 'reviewed_in_pr', 'pin_reuse'})
+PIN_REUSE_KEYS = frozenset({'core_revision', 'issue', 'pr', 'rationale'})
 KINDS = frozenset({'HW_BUS_READBACK', 'CALLEE_EXECUTION'})
 POINT_ID = re.compile(r'[A-Z0-9_]+\Z')
 HEX64 = re.compile(r'[0-9a-f]{64}\Z')
+HEX40 = re.compile(r'[0-9a-f]{40}\Z')
 MARKER = re.compile(rb'^MEASUREMENT_POINT (\S+)\r?$', re.MULTILINE)
 EXECUTED = re.compile(rb'^EXECUTED_CALLEE 1\r?$', re.MULTILINE)
 
@@ -63,11 +65,19 @@ def load_registry(path=REGISTRY_PATH):
 
 def check_pin_review(marker_path=REVIEW_MARKER_PATH, *, registry_sha256=REGISTRY_SHA256,
                      core_revision=PINNED_CORE_REVISION):
-    """Fail closed unless the committed review marker names the current registry and core pins.
+    """Fail closed unless the committed review marker is consistent with the registry and core pins.
 
-    Changing either pin without updating this marker in the same change is rejected. The marker is a
-    consistency gate for review, not authentication. reviewed_in_pr is a self-declared number: only its
-    shape is checked here, and nothing verifies that the named PR approved the change.
+    The marker keeps the review that actually happened: ``core_revision`` is the revision the
+    registry was reviewed at and ``reviewed_in_pr`` the PR that reviewed it. They are history and
+    a re-pin never rewrites them. When the dependency pin moves away from that revision,
+    ``pin_reuse`` must name the current pin, the issue and PR carrying the move, and why the
+    registry review carries over (the registry defines core-independent measurement points).
+    A reuse is not a review: it never re-attributes the old review to the new pin, and it never
+    makes an old-pin execution record acceptable (``verify_record`` still returns UNKNOWN).
+
+    The marker is a consistency gate for review, not authentication. reviewed_in_pr and the
+    pin_reuse fields are self-declared: only their shape is checked here, and nothing verifies
+    that the named PR approved the change.
     """
     try:
         marker = json.loads(Path(marker_path).read_bytes())
@@ -77,11 +87,25 @@ def check_pin_review(marker_path=REVIEW_MARKER_PATH, *, registry_sha256=REGISTRY
         raise ValueError('pin review marker malformed')
     if marker['registry_sha256'] != registry_sha256:
         raise ValueError('registry pin changed without updated review marker')
-    if marker['core_revision'] != core_revision:
-        raise ValueError('core_revision pin changed without updated review marker')
+    if not (isinstance(marker['core_revision'], str) and HEX40.fullmatch(marker['core_revision'])):
+        raise ValueError('pin review marker core_revision must be a 40-hex revision')
     if not (isinstance(marker['reviewed_in_pr'], int) and not isinstance(marker['reviewed_in_pr'], bool)
             and marker['reviewed_in_pr'] > 0):
         raise ValueError('pin review marker must name a PR number (self-declared, not verified as an approval)')
+    reuse = marker['pin_reuse']
+    if marker['core_revision'] == core_revision:
+        if reuse is not None:
+            raise ValueError('pin_reuse is only for a pin the registry review did not cover')
+        return
+    if not (isinstance(reuse, dict) and set(reuse) == PIN_REUSE_KEYS):
+        raise ValueError('core_revision pin changed without updated review marker')
+    if reuse['core_revision'] != core_revision:
+        raise ValueError('core_revision pin changed without updated review marker')
+    for key in ('issue', 'pr'):
+        if not (isinstance(reuse[key], int) and not isinstance(reuse[key], bool) and reuse[key] > 0):
+            raise ValueError(f'pin_reuse {key} must be a positive number')
+    if not (isinstance(reuse['rationale'], str) and len(reuse['rationale'].strip()) >= 40):
+        raise ValueError('pin_reuse rationale must explain why the registry review carries over')
 
 
 def verify_record(record, log_path, *, field, binary_sha256, declared_kind=None):
