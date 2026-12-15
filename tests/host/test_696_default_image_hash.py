@@ -229,6 +229,39 @@ guards all future default builds.
   $FFA3 (62 B), DEV counts 28 implemented / 53 stubs, ABI UNKNOWN,
   approval null, release_eligible false.
 - observed value (#1193 after #1204): 565115a2de9170ab50d7b2cd6522248b3bab1f991c785aff8f6fb086db6319a7.
+
+- re-based for #1233 ($44 MA_SQRT normal-DEV bank5 dispatcher + caller-SP
+  guard): Owner approval: formally approved in this round for #1233.
+  Approved HEAD 30db58b1 (round6/laneC-capacity, the PR #1233 head);
+  measured HEAD 30db58b1 (latest main at approval 3be78adc, merged here as
+  a4b5c31d; later main-only docs do not change the ROM). Old pin
+  565115a2... (the #1193 pin above); new pin 5e939581.... Procedure
+  unchanged: `python3 tools/build_rom.py --mode debug` then
+  build_ipl_loader_bios(original, out, sel=0x0109, mode='debug',
+  variant='main', defines=()) with the pinned cc65
+  71746c829e77f74c2b601a7d16821170c2610df3 (no extra defines).
+  Deterministic across fresh temporary directories.
+- byte-diff evidence vs the old pin (rebuilt at bf99a77f in a detached
+  worktree with fresh temporary directories; it reproduced 565115a2...
+  exactly): 477 differing file bytes in 17 runs -- bank0 375 (file
+  0xBE-0x7ED, all below file 0x800 = CPU $E800), bank5 102 (the $44 body
+  span file 0xA000-0xA068, 105 B with 3 coincidentally equal bytes), all
+  other banks 0. Classification (the existing DEV-only layout
+  classification in docs/research/mb44-sqrt-bank5-dev-capacity.md,
+  extended by the guard): 6 APITABLE JMP operand retargets (file
+  0xBE-0xEE) plus the $44 relocation -- the 105 B bank0 body moves to
+  bank5 and a 77 B bank0 dispatcher (62 B far-call + 15 B #1233
+  caller-SP guard) takes its place, link-shifting the following override
+  bodies and FALLBACK stub operands. Zero diff bytes at/above file 0x800
+  in bank0 ($E800-$EFFF, BOOT, VECTORS) and zero in banks 1-31. No
+  unexplained delta (STOP rule satisfied).
+- capacity summary at the measured HEAD (linked dev.map, debug): bank0
+  2107/8192 B used (headroom to $E800 46 B); OVERRIDES $E20B-$E7D1
+  (end-exclusive $E7D2), 1479 B; $44 bank0 dispatcher 77 B; bank5
+  105/8192 B ($44 body $C000-$C068); OVERRIDES_HI 103 B used / 21 B free.
+- Owner approval covers this pin only: $44 stays DEV-only, ABI
+  UNVERIFIED, approval null, release_eligible false.
+- observed value (#1233): 5e9395816b761291b0f9a1f89032488ccf61159a7b3936e94c86c22ed93a85fb.
 """
 import hashlib
 import sys
@@ -248,7 +281,7 @@ MODE = "debug"
 VARIANT = "main"
 
 EXPECTED_DEFAULT_SHA256 = (
-    "565115a2de9170ab50d7b2cd6522248b3bab1f991c785aff8f6fb086db6319a7"
+    "5e9395816b761291b0f9a1f89032488ccf61159a7b3936e94c86c22ed93a85fb"
 )
 
 REBASELINE_HINT = (

@@ -94,7 +94,7 @@
 - 判定: MPR1 の変更と（新規 assert または pending）が重なる → **UNMEASURED**（PASS にしない。穴として保持する）。
 - MPR1 の変更が無い場合は PASS（命令境界の比較で足りる範囲）。pending で MPR1 が変わらない場合も PASS（push 先は命令境界で判定済みの MPR1 のまま）。ただし **IRQ の観測自体**が無い場合は §4.2 のとおり BLOCKED とする。
 - 出典の限定: 473 実験の結果 3 は、8 バイト TII の 1 例の単一観測である。転送の途中（TII 中）では IRQ は受理されず、最後の転送ステップの中でベクタ分岐が起きた。この挙動はソース `huc6280_inline.h:90` の予測と一致したが、一般化はしない。合成コアのもので、実機は未確認。
-- NMI: pinned コアに実行経路が無いため NOT_APPLICABLE。実機の NMI は UNKNOWN（#473 受入 7 のまま、オーナー確認が必要）。
+- NMI: 次の 4 つを区別する。(a) pinned Geargrafx には NMI の実行経路が無い（`NOT_APPLICABLE` は経路が無いという意味で、安全の証明ではない）。(b) 実機の NMI は UNKNOWN（#473 受入 7 のまま、オーナー確認が必要）。(c) `$34` の「NMI は無い」という設計前提は `$34` 自身の DEV 前提であり、他の API の契約として流用しない。(d) `$44` MA_SQRT の正式な DEV 呼出し条件はまだオーナー承認が無い（最小の適用提案「呼び出し中 NMI 不在」は `docs/78-ma-sqrt-reference-prep.md` §8.3、承認待ち）。NMI entry の 3 バイトを前提にした `$44` の境界（`$09` = no-interrupt 下限のみ、`$0B` = NMI entry-only 境界、`$0C` = 通常 + NMI entry の no-wrap 下限、handler 自身の使用量は未確定）は同 §8.1。
 
 ### 4.2 IRQ 状態は 3 値（観測あり / 観測なし）
 
