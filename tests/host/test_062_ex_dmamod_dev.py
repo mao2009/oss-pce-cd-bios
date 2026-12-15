@@ -232,7 +232,8 @@ class DmamodDirectBodyPreparationTests(unittest.TestCase):
 
     def test_direct_body_documents_stack_floor_and_capacity_dependency(self):
         text = DIRECT_BODY.read_text(encoding="utf-8")
-        for marker in ("NOT LINKED", "#1233", "$06", "No MPR6 switch"):
+        for marker in ("NOT LINKED", "#1233", "$06", "No MPR6 switch",
+                       "Owner ruling 3.A", "BLOCKED"):
             self.assertIn(marker, text)
 
     @requires_cc65

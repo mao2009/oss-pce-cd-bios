@@ -9,10 +9,10 @@ No reference BIOS was read, disassembled, executed, or copied. No commercial
 media was accessed. `./rom/` was not touched (no existence check, listing, or
 read).
 
-Branch basis: `round7/laneD-exdmamod` from `origin/main` `06edc14a` (PR #1204
-`a2a3735b` is not merged in this branch). Counts here are therefore the
-pre-#1204 normal-DEV counts (26 implemented / 81 entries); do not duplicate
-#1204's `$47` work or #1193's `$33` work.
+Branch basis: `round7/laneD-exdmamod`, now synced with `origin/main`
+`3be78adc` by a normal merge. Counts are therefore main's **28 implemented /
+81 entries (53 stubs)**; §3's older capacity table remains historical where it
+differs. `$34` is still not linked, so these counts do not move.
 
 ## 1. Existing artifacts (reuse map)
 
@@ -96,9 +96,9 @@ Conclusion: **option A remains the ruling-consistent implementation and is
 already fully validated in mb-exp.** Wiring it into normal DEV is capacity-
 infeasible even after #1233 (85 B dispatcher vs 51 B lower + 21 B tail,
 split). **Option C is the only capacity-feasible normal-DEV route after
-#1233, but it is a placement/duplication decision that #1233 does not
-approve by itself.** Option B is blocked after #1204/#1193. Do not select a
-normal-DEV placement without an Owner decision.
+#1233.** Option B is blocked after #1204/#1193. **Owner ruling 3.A now approves
+option C** (recorded in §8.6); the placement is approved, but it is still not
+linked because #1233 is not merged and lower `OVERRIDES` has only 18 B.
 
 ## 5. Bring-up in this worktree
 
@@ -218,10 +218,11 @@ reentrancy across the MPR6 window remain UNVERIFIED (#1024).
 ## 8. Option C preparation (Lane D)
 
 Status: **DEV ONLY. PROJECT_SPEC_ONLY. Genuine ABI UNKNOWN/HYPOTHESIS.
-`release_eligible: false`. No approval recorded (`approval` stays null).**
+`release_eligible: false`. Owner ruling 3.A approves the Option C placement
+(§8.6); the ledger `approval` stays null because the slot is not linked.**
 No reference firmware was read, disassembled, executed, or copied. `./rom/`
-was not accessed. This section prepares Option C; it does not link it, does not
-change any count, and does not approve the placement.
+was not accessed. This section prepares Option C; the link is **BLOCKED on
+#1233**, so it changes no count and the direct body stays staged.
 
 ### 8.1 Algorithm reuse (single source, no API refactor)
 
@@ -297,8 +298,8 @@ linked in normal DEV, so no ledger is updated.
 
 | State | Lower `OVERRIDES` headroom | C (net 35 B) |
 |-------|--------------------------:|--------------|
-| this worktree (branch basis before #1204) | 8 B | does not fit |
-| `origin/main 9d485815` | 18 B | does not fit |
+| `origin/main` `3be78adc` (this worktree after the normal sync) | 18 B | does not fit |
+| historical `06edc14a` branch basis (before #1204/#1193) | 8 B | does not fit |
 | after #1233 with its `$44` SP guard | **46 B** (measured by #1233) | **fits, 11 B net left** (6 B gross after the 40 B body) |
 
 `OVERRIDES_HI` is not involved: it has 21 B free and C is a lower-`OVERRIDES`
@@ -307,13 +308,17 @@ placement. #1233 is not merged in this branch, and its `$44` caller-SP raise
 therefore a dependency on an unmerged, unapproved change, not available
 capacity today.
 
-Apply step after #1233 (Owner approval first): move
-`src/overrides_pending/slot_34.s` to `src/overrides/slot_34.s`, move its C-3
-classification from fixture to BIOS scope, update the DEV implementation
-ledger and counts by exactly one, classify it for G5, add the direct path to
-the stack-bound tests, run the normal-DEV real-core matrix from step 6 of
-§6, and
-re-pin hashes in a separate approved change.
+Link status: **BLOCKED**. Owner ruling 3.A approves the placement, but #1233
+is not merged in `3be78adc`; the measured 18 B lower-`OVERRIDES` headroom cannot
+hold the 40 B gross / 35 B net body. Do not fake capacity or move the file into
+the linked glob early.
+
+Apply step after #1233 merges: move `src/overrides_pending/slot_34.s` to
+`src/overrides/slot_34.s`, move its C-3 classification from fixture to BIOS
+scope, update the DEV implementation ledger and counts by exactly one, classify
+it for G5, add the direct path to the stack-bound tests, run the normal-DEV
+real-core matrix from step 6 of §6, and re-pin hashes in a separate approved
+change.
 
 ### 8.4 Bank2 route `SP $0C` risk vs C
 
@@ -352,15 +357,23 @@ tail. C is the only capacity-feasible normal-DEV route, at the cost of a
 second body placement for the same API (mitigated by the shared include) and
 without the MPR6 window.
 
-### 8.6 Owner decision (none recorded)
+### 8.6 Owner decision and link status
 
-1. Approve or reject Option C as the normal-DEV placement after #1233. It is
-   feasible only there, and it is a placement/duplication decision that #1233
-   does not make.
-2. Approve or reject #1233's own `$44` caller-SP floor raise (`$06 -> $09`),
-   which ruling 1.A treats as needing explicit confirmation.
-3. If C is approved, decide whether to land it together with the #1233
-   integration or as a separate change after it.
+**Recorded: Owner ruling 3.A approves Option C** as the normal-DEV placement
+(lower `OVERRIDES`, direct entry, 40 B body, net 35 B, caller-SP floor `$06`, no
+MPR6 switch, shared algorithm include with bank2). This approves the placement;
+it is not an ABI verification and it does not approve the bank2 body's removal.
 
-Until those are decided: ABI stays UNKNOWN, `release_eligible` stays false,
-counts stay 28/81, and no `$34` body is linked in normal DEV.
+Still open:
+
+1. #1233's own `$44` caller-SP floor raise (`$06 -> $09`) is a separate question
+   under ruling 1.A; 3.A does not decide it.
+2. Whether to land C together with the #1233 integration or as a separate
+   change after it.
+
+**Link status: BLOCKED on #1233.** At `origin/main` `3be78adc` the pinned-cc65
+normal-DEV debug build has `OVERRIDES` `$E20B-$E7ED` (1507 B) with **18 B**
+headroom to `$E800`; C needs 40 B gross. #1233's projected 46 B headroom is not
+merged capacity. Until it lands: ABI stays UNKNOWN, `approval` stays null,
+`release_eligible` stays false, counts stay **28/81 (53 stubs)**, and no `$34`
+body is linked in normal DEV.

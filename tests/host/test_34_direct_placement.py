@@ -1,10 +1,10 @@
 """Option C readiness checks for a direct $34 EX_DMAMOD body (Issue #62, DEV only).
 
 The prepared direct body src/overrides_pending/slot_34.s is NOT linked into the
-normal DEV ROM: its lower-OVERRIDES placement depends on #1233, which is not
-merged. This module therefore proves from the direct body's OWN assembled and
-linked bytes the properties a post-#1233 link test will rely on, without
-linking it into any build:
+normal DEV ROM: Owner ruling 3.A approves the placement, but its lower-OVERRIDES
+capacity depends on #1233, which is not merged. This module therefore proves
+from the direct body's OWN assembled and linked bytes the properties a
+post-#1233 link test will rely on, without linking it into any build:
 
   - one algorithm source: both wrappers contribute zero instructions and link
     to byte-identical 40-byte bodies;
@@ -187,6 +187,29 @@ class DirectPathBodyTests(unittest.TestCase):
         target = bcs["address"] + 2 + (bcs["raw"][1] - 256 if bcs["raw"][1] & 0x80 else bcs["raw"][1])
         self.assertEqual(target, rows[ng_rts - 1]["address"])
 
+    def test_registers_a_x_y_p_are_preserved(self):
+        ops = [row["mnemonic"] for row in self.rows]
+        # X is never an input, destination, or index: no X transfer or X-indexed access.
+        x_ops = {"tax", "txa", "tsx", "txs", "ldx", "stx", "inx", "dex", "phx", "plx"}
+        self.assertFalse(x_ops & set(ops), "X must never be touched")
+        self.assertFalse(any(",x" in row["operand"].lower() for row in self.rows),
+                         "no X-indexed access")
+        # Y is parked before TAY and restored before PLP (PLY sets N/Z).
+        self.assertEqual(ops.count("phy"), 1)
+        self.assertEqual(ops.count("ply"), 1)
+        self.assertLess(ops.index("phy"), ops.index("tay"))
+        self.assertLess(ops.index("tay"), ops.index("ply"))
+        self.assertLess(ops.index("ply"), ops.index("plp"))
+        # A (mode byte) is saved at entry, re-saved around the window, and restored last.
+        self.assertEqual(ops.count("pha"), 3)
+        self.assertEqual(ops.count("pla"), 3)
+        last_pla = max(i for i, op in enumerate(ops) if op == "pla")
+        self.assertEqual(ops[last_pla + 1:last_pla + 3], ["ply", "plp"])
+        # P is saved once and restored once; the result Carry is written after PLP.
+        self.assertEqual(ops.count("php"), 1)
+        self.assertEqual(ops.count("plp"), 1)
+        self.assertEqual(ops[ops.index("plp") + 1], "clc")
+
     def test_only_mpr0_is_switched_and_mpr6_is_never_touched(self):
         mpr = [(row["mnemonic"], row["operand"]) for row in self.rows
                if row["mnemonic"] in ("tam", "tma")]
@@ -275,6 +298,14 @@ class DirectPlacementContractTests(unittest.TestCase):
         self.assertIsNone(entry["implementation"])
         self.assertEqual(entry["state"], "NOT_READY")
         self.assertEqual(entry["approval"], {"approved_by": None, "review_ref": None})
+
+    def test_owner_ruling_recorded_but_link_stays_blocked(self):
+        doc = (ROOT / "docs" / "62-ex-dmamod-placement.md").read_text(encoding="utf-8")
+        header = DIRECT_BODY.read_text(encoding="utf-8")
+        for text, label in ((doc, "placement note"), (header, "prepared body header")):
+            self.assertIn("Owner ruling 3.A", text, f"{label} must record the approval")
+            self.assertIn("BLOCKED", text, f"{label} must mark the link blocked")
+            self.assertIn("#1233", text, f"{label} must name the capacity dependency")
 
     def test_g5_classification_is_fail_safe(self):
         import build_rom
