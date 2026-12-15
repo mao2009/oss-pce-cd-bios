@@ -1,3 +1,10 @@
+SUPERSEDED by a4fbb175 (and the G5-wide extension in this branch).
+This patch targets 09bc6376 and references the old hardcoded
+G5_FAIL_CLOSED_API_SLOTS set that no longer exists; it must not be applied.
+The current implementation is documented in g5-bank-dispatch-safety-1241.md.
+Kept only as a historical record of the preparation that preceded the
+Owner-approved Option B implementation.
+
 diff --git a/tools/build_ipl_loader_g5.py b/tools/build_ipl_loader_g5.py
 index 9efe4bae..6106b732 100644
 --- a/tools/build_ipl_loader_g5.py

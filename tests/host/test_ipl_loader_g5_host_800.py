@@ -570,11 +570,14 @@ class IplLoaderG5BuilderTest(unittest.TestCase):
 
     def test_partial_exclusion_keeps_still_referenced_banks(self):
         # The all-removed set above leaves an empty slot table, so the bankN
-        # reference pruning is never exercised there. With {0x33, 0x41} the
+        # reference pruning is never exercised there. With {0x33, 0x3F} the
         # remaining $4F still maps to bank6 and bank6 must survive (the strict
-        # loader rejects a slot naming an undeclared bank). {0x33, 0x41, 0x4F}
-        # drops the last bank6 slot, so bank6 is pruned instead.
-        for excluded in ({0x33, 0x41}, {0x33, 0x41, 0x4F}):
+        # loader rejects a slot naming an undeclared bank). The second set
+        # removes both bank6 slots ($41, $4F), so bank6 is pruned instead.
+        # Only a slot alone in its bank is removed: $41 and $4F share bank6,
+        # and dropping one body would shift the other out of its map
+        # body_start (strict verifier refusal).
+        for excluded in ({0x33, 0x3F}, {0x33, 0x3F, 0x41, 0x4F}):
             with self.subTest(excluded=sorted(excluded)):
                 name = "partial-" + "-".join(f"{s:02X}" for s in sorted(excluded))
                 data = _normal_dev_rom_with_excluded(self.out / name, excluded)

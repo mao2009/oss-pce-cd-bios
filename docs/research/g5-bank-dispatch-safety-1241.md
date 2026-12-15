@@ -1,184 +1,128 @@
 # G5 bank-dispatched API safety (#1241 G5)
 
-Status: **OPEN, Owner decision required**. DEV ONLY, synthetic evidence.
+Status: **Owner-approved Option B, implemented**. DEV ONLY, synthetic evidence.
 Not a compatible System Card BIOS, not an ABI claim, `release_eligible=false`.
 No `./rom` input was used.
 
 ## 1. Problem
 
-The G5 loader image is bank0-only by design: `build_ipl_loader_g5.py` writes
-bank0 and pads the rest of the 256 KiB image with `$FF`. The normal DEV API
-table still routes the multibank-mapped slots to their bank0 trampolines
+The G5 image is bank0-only by design: bank0 is linked and the rest of the
+256 KiB image is `$FF` padding. The normal DEV API table routes the
+multibank-mapped slots to bank0 trampolines
 (`src/trampoline/multibank_dispatcher*.s`, shared `far_call.inc`). Each
-trampoline switches MPR6 to a body bank and `jsr`s into `$C000-$DFFF`. In G5
-that window is `$FF`, so a call executes core-specific `$FF` bytes instead of a
-body or a defined reject.
+trampoline switches MPR6 to a body bank and `jsr`s into `$C000-$DFFF`. In a
+bank0-only G5 image that window is `$FF`, so a call executes core-specific
+`$FF` bytes instead of a body or a defined reject.
 
 `$4F` entry `$E0ED` -> dispatcher -> `jsr $C04F` (bank6). On the pinned
-Geargrafx core `$FF` decodes as `BBS7 $FF,$FF` (3-byte bit branch), which is
-not a defined reject. The path is core-specific and not a contract.
+Geargrafx core `$FF` decoded as `BBS7 $FF,$FF` (3-byte bit branch) and the
+call **returned a silently wrong result** (measured, historical witness - see
+§5). The path is core-specific and not a contract.
 
-## 2. Options
+## 2. Decision and implementation
 
-| | A: keep bank0 bodies in G5 | B: fail-close the entries | C: add the banks to G5 |
-|---|---|---|---|
-| Contract | Restores pre-#1241 bank0 behavior in G5 only; two implementations of the same API depending on build; bank6 `+6` operand frame does not apply | Uses the existing fallback stub (`X=slot; jmp api_unimplemented`), the documented unimplemented-API behavior | All APIs callable through the same bank6 bodies as normal DEV |
-| Safety | Safe if it fits, but diverges from normal DEV | Fail-closed; no silent wrong result; removes dead trampolines | Safe only after bank linking and MPR6/boot-path verification |
-| Capacity | Direct bodies total 543 B vs 355 B of trampolines = **+188 B**. G5 `OVERRIDES` is `$E210-$E7C2` (headroom 61 B to `$E800`); `$4F` alone is +61 B (zero margin). `OVERRIDES_HI` is reserved for new slots (Owner ruling 1.A), so A does not fit cleanly | **-330 B** net (355 B trampolines out, 25 B of already-generated stubs in); headroom grows | Bank bodies 545 B across banks 1/3/5/6 plus a multi-bank cfg/link path |
-| Cost | Medium; needs per-slot capacity decision | **Lowest**: table/exclusion classification only | High: bank linking, boot path, verification |
-| Other PRs | Changes G5 pins and capacity tests; conflicts with #1020/#1192 capacity work | Localized G5 table pin changes only | Broad layout/pin impact; conflicts with multibank work |
+The Owner approved **Option B: fail-close the entries**. It is a G5-wide
+guarantee: a bank0-only G5 image must never transfer to an unpopulated body
+bank.
 
-**Recommendation: B.** It is the only option that is safe, minimal and does not
-pretend the APIs work. G5 does not require any of these slots
-(`G5_REQUIRED_API_SLOTS`), and the G5 loader path never calls them.
+Implemented at `a4fbb175` for the IPL-loader G5 image
+(`tools/build_ipl_loader_g5.py`). This branch extends the same classification
+to the other two G5 builders:
 
-## 3. Owner ruling need
-
-No existing Owner ruling decides this (searched `docs/`, `spec/`, rulings on
-G5 exclusion/capacity). B changes existing G5 table entries, so it is **not**
-implemented here. The ruling-independent work in this lane is the `$4F`-specific
-test in `tests/host/test_g5_4f_bank_dispatch_safety.py` and this record.
-
-The Owner text received for this lane says B is the **recommended** option
-("recommended option B") but also "do not change G5 table entries or runtime
-contract until explicit Owner approval". A recommendation plus an explicit
-hold is **not** approval, so B remains unimplemented, G5 runtime behavior is
-unchanged, and the exact patch is prepared for later approval in §8.
-
-## 4. Per-API G5 audit (measured on a built G5 image)
-
-Bank-dispatched in the normal DEV map (`spec/multibank_map_dev.json`):
-
-| API | Body bank | G5 bank | Classification |
-|---|---|---|---|
-| `$3F` MA_MUL8U | 1 | `$FF` | DISPATCHES_TO_ABSENT_BANK |
-| `$41` MA_MUL16U | 6 | `$FF` | DISPATCHES_TO_ABSENT_BANK |
-| `$44` MA_SQRT | 5 | `$FF` | DISPATCHES_TO_ABSENT_BANK |
-| `$45` MA_SIN | 3 | `$FF` | DISPATCHES_TO_ABSENT_BANK |
-| `$4F` MA_MUL16S | 6 | `$FF` | DISPATCHES_TO_ABSENT_BANK |
-
-Other relevant slots:
-
-| API | G5 entry | Classification |
+| Builder | Artifact | State |
 |---|---|---|
-| `$46` MA_COS | bank0 wrapper, tail-jumps to `$45` | TRANSITIVELY_EXPOSED through `$45` |
-| `$43` MA_DIV16U | bank0 body | BANK0_RESIDENT (safe; independent evidence, not `$4F` evidence) |
-| `$42` MA_DIV16S | bank0 body | BANK0_RESIDENT |
-| `$34` EX_DMAMOD | bank0 body | BANK0_RESIDENT |
-| `$33`, `$47` | G5-excluded | Not linked (stub / BOOT redirect) |
+| `tools/build_ipl_loader_g5.py` | IPL-loader G5 | implemented at `a4fbb175` |
+| `tools/build_dev_g5.py` -> `build_experimental_bios_boot` | G5 DEV profile (real-core tests) | implemented in this branch |
+| `tools/build_ipl_loader_g5_2base.py` | 2-base G5 loader | implemented in this branch |
 
-## 5. `$4F` regression evidence
+The set is **derived from the DEV multibank map, never hardcoded**:
+`build_rom.g5_fail_closed_slots()` reads `spec/multibank_map_dev.json` and
+returns every slot whose `dispatcher` is `bank0` and whose `bank` is not 0.
+At this HEAD that is `$3F $41 $44 $45 $4F`. A bank0-resident API (for example
+`$43`) is not classified, and the set shrinks automatically when an API moves
+back to bank0. G5-required APIs are never fail-closed (contract check).
 
-The `$43` coexist test in `tests/integration/test_dev_g5_profile.py` is kept
-(it passes on the pinned core) but it is not `$4F` evidence. The old `$4F`
-coexist check was replaced by `$43` in a WIP commit; that replacement is not
-accepted as a fix.
+Each fail-closed table entry must be the exact generated stub
+`LDX #slot; JMP api_unimplemented` (non-returning). The builders refuse any
+final image whose entry is a trampoline or a stub with the wrong slot number.
+Normal DEV builds are unchanged (`stub_slots` is only passed by G5 builders).
 
-Host regression witness (`test_g5_4f_bank_dispatch_safety.py`):
-`$4F` table entry -> `php; sei` trampoline -> `lda #6; tam #$40` -> `jsr $C04F`,
-and bank6 is `$FF`; the safety invariant is an `expectedFailure` until the
-Owner decides. The invariant now classifies each entry exactly instead of
-treating "no dispatcher" as fail-closed: an entry passes only as
-`LDX #slot; JMP api_unimplemented; BRA self` (checked against the manifest
-`api_unimplemented`) or as a trampoline whose body bank exists. A normal
-regression pins the real stub path (`$04`, `$47`: correct target, correct
-slot, non-returning loop; the `$04` dynamic trap stays covered by the
-real-core G5 profile test), and mutation cases (wrong slot, wrong JMP target,
-RTS at the halt) prove the witness is not vacuous.
+`$46` MA_COS is a bank0 wrapper by contract: it tail-jumps to the `$45` stub,
+so it rejects with `X=$45`, not `X=$46`.
 
-Real-core observation on the pinned Geargrafx (temporary probe, not committed
-because it would pin accidental behavior): the G5 `$4F` call with operands
-`2*3` **returned** to the payload (`cd_halt_ok`, SP `$FF`, MPR1 `$F8`) but
-produced `[00,03,00,02]` instead of the expected product bytes and returned
-P `$15`. It is a silent wrong result, not a reject, and it depends on
-core-specific `$FF` execution. Real hardware is UNKNOWN.
+## 3. Evidence
 
-Normal-DEV `$4F`/`$41` guard boundaries were re-verified on the pinned core:
-accept `$4F` caller SP `$10/$14/$40/$FA/$FB`, reject
-`$00/$01/$02/$03/$08/$0A/$0E/$0F/$FC-$FF`; `$41` accept `$0C/$10/$40/$FA/$FB`,
-reject `$00/$01/$02/$03/$06/$0B/$FC-$FF`; 20/20 mutants rejected. Caller-SP
-basis is pre-JSR S. `$41` floor stays `$0C`, `$4F` contract floor `$10`
-(measured `$0E` separate), ceiling `$FB`. NMI on real hardware stays UNSETTLED.
+- Host static checks (`tests/host/test_g5_4f_bank_dispatch_safety.py`,
+  `tests/host/test_ipl_loader_g5_host_800.py`,
+  `tests/integration/test_dev_g5_profile.py`): exact stub target, `X=slot`,
+  non-returning loop for all five derived slots plus the `$46` wrapper; a
+  normal-DEV dispatch regression keeps the mapped slots callable there.
+- The old `$4F` witness is no longer an `expectedFailure`: it is a normal
+  assertion over the fail-closed contract.
+- Real-core `$4F` reject (`test_dev_g5_profile.py`,
+  `test_bank_dispatched_4f_rejects_fail_closed`): the call reaches
+  `api_unimplemented` with `halt_confirmed` (clear termination, **not** a
+  timeout), `X=$4F`, MPR6 equal to the caller's value (the stub never TAMs),
+  PC inside the bank0 window (no transfer to the absent `$C000-$DFFF` bank),
+  `SP=$FD` (only the caller `JSR` frame; the stub uses no stack) and it never
+  returns to the caller. `$43` MA_DIV16U stays in the same image as
+  **independent bank0 evidence only** - it is never `$4F` evidence.
 
-## 6. ROM pin candidates
+## 4. ROM pin candidates (NONE APPROVED)
 
-**None is approved.** The final configuration is not settled, so the default
-pin stays unapproved until the Owner acts. Measured at branch HEAD
-`09bc6376`, pinned cc65 `71746c8`, deterministic (two rebuilds byte-identical
-for each row). The Option B row was measured by applying the prepared §8 patch
-in a throwaway worktree; it is **not** applied to this branch. Reproduction
-for every row: build the normal DEV image with `tools/build_rom.py` (or
-`build_rom.build()`), then call `build_ipl_loader_g5_rom(dev, out, 0x109,
-"debug", "host", ["-D", "IPL_PUBLIC"], track=2)` and hash the `.pce`.
+Measured on this branch with the pinned cc65
+`71746c829e77f74c2b601a7d16821170c2610df3`. Pins are **candidates only**;
+`spec/rom_pins.json` is not rewritten and no row is Owner-approved.
 
-| ROM ID | Build config | Old SHA256 | New SHA256 | Reason | Owner |
-|---|---|---|---|---|---|
-| dev-base | `tools/build_rom.py --mode debug` | no pin for this artifact on this branch | `9f6c084bc66def6613eed2fda43deb43db472f28545601fab3e24b782d273b7c` | baseline; unchanged by this test-only lane | UNAPPROVED |
-| g5-loader-host | `build_ipl_loader_g5_rom(dev-base, sel=$0109, debug, variant=host, ["-D","IPL_PUBLIC"], track=2)` | `e0751777c7c0380716df32f4a776f1b29b288657865c4725f832c10174a62252` | `e0751777c7c0380716df32f4a776f1b29b288657865c4725f832c10174a62252` | current G5 image; unchanged by this lane; still dispatches into absent banks | UNAPPROVED |
-| g5-loader-host-optionB | same, with the §8 fail-close patch applied | `e0751777c7c0380716df32f4a776f1b29b288657865c4725f832c10174a62252` | `7bd96066d4f10befad84ae077c096e1b5558b6e099246d4e84b3376a3b30b9f3` | candidate only: entries reject with X=slot; patch NOT applied | UNAPPROVED (Owner) |
-| g5-loader-host-optionA | same with bank0 bodies | - | not determinable (capacity-blocked) | rejected | UNAPPROVED |
-| g5-loader-host-optionC | same with banks linked | - | not determinable (large change) | not minimal | UNAPPROVED |
+The current IPL-loader G5 image (g5-stub-default, all slots stub) is
+`7f07fb5150ab349e8d5d7c3a2515a2484502287d15148826204ce8465cb7bc94`.
+An earlier historical Option-B candidate measured in a throwaway worktree at
+`09bc6376` plus the prepared patch was
+`7bd96066d4f10befad84ae077c096e1b5558b6e099246d4e84b3376a3b30b9f3`; it is
+**historical, not the current image**, and must not be used as a pin.
+At `09bc6376` the Option-B validation measured the API area end `$E679`
+(391 B headroom to `$E800`).
 
-## 7. Remaining blockers
+G5 DEV profile ROM (`build_g5_dev_rom`, deterministic synthetic media,
+measured once at HEAD of this branch):
+`fdd6fc36378ef4bcb0df95c8e4344098a2343fb38c1e1a57877a78195b3cbe41`
+(UNAPPROVED; reproducibility: single measurement, rebuild comparison
+UNMEASURED).
 
-- Owner decision A/B/C (recommend B; the received text only recommends and
-  holds, §3).
-- G5 multi-bank or fail-close implementation and re-pin after the decision.
-- Real-hardware NMI and `$FF` behavior remain UNKNOWN; the pinned-core
-  observation is not a hardware proof.
+`python3 tools/rom_pins.py check --diff` at this HEAD reports **0/18 pins
+match**. Every row is `NEEDS_APPROVAL`; default-ipl-loader and several G5
+variant rows changed for reasons that predate this branch's fail-closed work
+(merged builder changes). Full old/new SHA256 for all 18 rows is in the
+`rom_pins.py` candidate output; the two representative G5 rows are:
 
-## 8. Prepared Option B patch (NOT applied, NOT approved)
-
-`docs/research/g5-bank-dispatch-safety-1241-option-b.patch` is the exact
-patch for option B. It applies cleanly to `09bc6376` and is a G5-profile-only
-change:
-
-- `tools/build_rom.py`: adds `G5_FAIL_CLOSED_API_SLOTS = {$3F,$41,$44,$45,$4F}`;
-  `assemble_api_objects(..., stub_slots=...)` drops those slots from the
-  override/multibank set so `render_table` emits the existing fallback stub
-  (`LDX #slot; JMP api_unimplemented`), and the G5 contract refuses an
-  unclassified or required fail-closed slot.
-- `tools/build_ipl_loader_g5.py`: passes the G5 set, links the API-only
-  reference for the pre-patch identity check, and refuses a final image whose
-  entry is not the exact stub (entry is `JMP`, stub is
-  `LDX #slot; JMP api_unimplemented`).
-
-Redirect table (measured with the patch applied in a throwaway worktree;
-"target" is the table entry target):
-
-| API | Slot | Current target | Option B target | Stub slot (X) |
+| ROM ID | Old (approved) SHA256 | New candidate SHA256 | Reason | Owner |
 |---|---|---|---|---|
-| MA_MUL8U | `$3F` | `$E660` (TAM6 bank 1) | `$E1E1` | `$3F` |
-| MA_MUL16U | `$41` | `$E69E` (TAM6 bank 6) | `$E1E6` | `$41` |
-| MA_SQRT | `$44` | `$E6EB` (TAM6 bank 5) | `$E1EB` | `$44` |
-| MA_SIN | `$45` | `$E738` (TAM6 bank 3) | `$E1F0` | `$45` |
-| MA_MUL16S | `$4F` | `$E776` (TAM6 bank 6) | `$E21D` | `$4F` |
-| MA_COS | `$46` | wrapper `$E657` -> `$E738` | wrapper `$E670` -> `$E1F0` | `$45` (indirect) |
+| g5-stub-default/stub-stub-stub-stub | `f1df284400b3cab577089f4e3aa4ed32fd9e3b37c80b04596d22dabeb529fbee` | `7f07fb5150ab349e8d5d7c3a2515a2484502287d15148826204ce8465cb7bc94` | Option B fail-closed entries | UNAPPROVED |
+| g5-expg-full | `e8ddf83ed0fe1c3e9ddf3fe9a98e501e82f1800efbe32cdd011b4ec959087877` | `3fefd921f3efa0ea56e0ec3360f6910b9e71a95618c64fb2e6743beb65de7c91` | combined G5 builder changes | UNAPPROVED |
 
-The `$46` row is a remaining decision: its bank0 wrapper tail-jumps to `$45`
-by contract, so it rejects with `X=$45`. If the Owner wants `X=$46`, `$46`
-must be added to the fail-closed set and its wrapper body dropped.
+Other rows: `default-ipl-loader` approved
+`f75e53567328fac8657d3f17e0888a0c501c5d1afb1264390cf59511c285bd43` ->
+candidate `8576cd09c42df9425366d4d6d403c36105eb0ee73e4a65ccef0855f885628405`
+(not a G5 artifact; pre-existing drift).
 
-Validation of the patch (throwaway worktree, not committed):
+## 5. Historical record (superseded - do not treat as current)
 
-- G5 build passes; banks 1-7 remain `$FF`; the normal DEV image SHA256 is
-  unchanged (`9f6c084b...`).
-- API area end `$E7C3` -> `$E679` (+330 B; headroom to `$E800` 61 B -> 391 B),
-  matching the §2 estimate without redoing the A/B/C comparison.
-- New G5 image SHA256 `7bd96066...`, deterministic (two rebuilds identical).
-- G5 host suites under the patch: 36 failures + 1 unexpected success, all
-  layout/pin expectations that must be updated **with** the approval:
-  `test_ipl_loader_g5_host_800` 29 (18-override table byte identity,
-  three-window API diff), `test_1204_g5_slot47_exclusion` 1 (`$47` pin),
-  `test_g5_4f_bank_dispatch_safety` 6 + 1 (tests that pin the current
-dispatch; the expected failure becomes an unexpected success).
-  `test_dev_g5_host` stays green.
+The following was true before the Owner decision and is kept only as history:
 
-## 9. Remaining decisions
+- Option B was described as "recommended, NOT approved, NOT implemented".
+- The `$4F` host witness was an `expectedFailure`.
+- The real-core `$4F` call returned to the payload with `[00,03,00,02]`
+  instead of the product and returned `P=$15` - a silent wrong result, not a
+  reject.
+- A hardcoded `G5_FAIL_CLOSED_API_SLOTS = {$3F,$41,$44,$45,$4F}` was proposed
+  in a patch. It no longer exists: the classification is derived (section 2).
 
-- Owner A/B/C approval. The received text recommends B but explicitly holds
-  changes until approval, so B is not applied.
-- `$46` reject slot number: `X=$45` (wrapper contract) or `X=$46` (own stub).
-- Pin approval for the candidate in §6.
-- Test updates listed in §8 must land together with an approval.
-- Real-hardware NMI and `$FF` behavior remain UNKNOWN.
+## 6. Remaining blockers
+
+- Pin approval for the candidates in section 4 (Owner).
+- `$46` reject slot number: `X=$45` (wrapper contract) or `X=$46` (own stub)
+  remains an Owner decision; the current contract is `X=$45`.
+- Real-hardware NMI and `$FF` behavior remain UNKNOWN; pinned-core
+  observations are not hardware proof.
+- Pre-existing RED pin suites (`rom_pins.py`: 0/18 match) stay RED until an
+  Owner-approved re-pin.

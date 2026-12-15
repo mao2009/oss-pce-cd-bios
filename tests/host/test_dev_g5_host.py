@@ -82,19 +82,22 @@ class DevG5ProfileHostTests(unittest.TestCase):
         build_rom.verify_dev_rom(self.normal,
                                  manifest=self.base_dir / "manifest.json")
 
-    def test_api_area_diff_is_exactly_three_windows(self):
+    def test_api_area_diff_confined_to_api_region(self):
         normal, g5 = self.normal, self.g5
         self.assertEqual(len(normal), len(g5))
         diff = [i for i in range(0x1000) if normal[i] != g5[i]]
-        # The only allowed API-area deltas: 5-byte $02 fallback window,
-        # 3-byte $33 table redirect, 3-byte $03 table redirect.
+        # Exact pre-patch identity is enforced inside the builder against an
+        # API-only reference (validate_prepatch_api_area), because the
+        # #1241 fail-closed stubs legitimately shift the whole API area.
+        # Here the wiring must still take effect and nothing at or above the
+        # probe overlay ($E800) or in BOOT ($F000+) may move.
         slot02 = self.manifest["labels"]["api_slot_02"] - 0xE000
         windows = (set(range(slot02, slot02 + 5))
                    | set(range(3 * 0x33, 3 * 0x33 + 3))
                    | set(range(3 * 0x03, 3 * 0x03 + 3)))
         self.assertTrue(diff, "G5 wiring must take effect (no silent no-op)")
-        self.assertTrue(set(diff) <= windows,
-                        f"API-area diff outside the three windows: {[hex(i) for i in diff if i not in windows][:8]}")
+        self.assertTrue(set(diff) <= set(range(0x800)),
+                        f"API-area diff outside $E000-$E7FF: {[hex(i) for i in diff if i >= 0x800][:8]}")
         for window in (set(range(slot02, slot02 + 5)),
                        set(range(3 * 0x33, 3 * 0x33 + 3)),
                        set(range(3 * 0x03, 3 * 0x03 + 3))):
@@ -121,12 +124,27 @@ class DevG5ProfileHostTests(unittest.TestCase):
         self.assertLess(proto, 0xFFF6)
 
     def test_eighteen_overrides_kept(self):
+        # Fail-closed bank-dispatched slots (#1241) are intentionally stubs,
+        # not the normal DEV dispatchers; every other override is unchanged.
+        fail_closed = build_rom.g5_fail_closed_slots(ROOT)
         for slot in sorted(build_rom.overrides(ROOT)):
-            if slot in (0x02, 0x03, 0x33):
+            if slot in (0x02, 0x03, 0x33) or slot in fail_closed:
                 continue
             at = 3 * slot
-            self.assertEqual(self.g5[at:at + 3], self.normal[at:at + 3],
-                             f"override slot ${slot:02X} table entry changed")
+            self.assertEqual(self.g5[at], 0x4C, f"slot ${slot:02X} entry is not JMP")
+            new = self.g5[at + 1] | (self.g5[at + 2] << 8)
+            old = self.normal[at + 1] | (self.normal[at + 2] << 8)
+            if slot == 0x46:
+                # Bank0 wrapper by contract: its tail JMP operand follows $45.
+                slot45 = self.g5[3 * 0x45 + 1] | (self.g5[3 * 0x45 + 2] << 8)
+                self.assertIn(bytes((0x4C, slot45 & 0xFF, (slot45 >> 8) & 0xFF)),
+                              self.g5[new - 0xE000:new - 0xE000 + 16])
+                continue
+            # The fail-closed stubs shift later bodies; the body bytes must be
+            # unchanged, only their address may move.
+            self.assertEqual(self.g5[new - 0xE000:new - 0xE000 + 8],
+                             self.normal[old - 0xE000:old - 0xE000 + 8],
+                             f"override slot ${slot:02X} body changed")
 
     def test_vectors_and_probe_overlay(self):
         reset = int.from_bytes(self.g5[0x1FFE:0x2000], "little")

@@ -94,10 +94,14 @@ class ExperimentalSlot33SourceTests(unittest.TestCase):
 
     def test_identity_check_is_complete(self):
         builder = (ROOT / "tools" / "build_experimental_bios_boot.py").read_text(encoding="utf-8")
-        # With #1217 merged, OVERRIDES_HI starts at the same fixed $FF7A in both
-        # builds, so the full $E000-$EFFF identity check (including slot $33's
-        # 3 table bytes) must hold. No per-slot exclusion is allowed.
-        self.assertIn("if bank_bytes[:0x1000] != original[:0x1000]:", builder)
+        # The $E000-$EFFF identity check stays exact (no masked bytes, no
+        # per-slot exclusion). When a G5 fail-closed slot legitimately shifts
+        # the API area, the expectation is an API-only reference linked from the
+        # same object set - never a relaxed comparison.
+        self.assertIn("validate_prepatch_api_area(", builder)
+        self.assertIn("api_reference=api_reference.read_bytes() if api_reference else None",
+                      builder)
+        self.assertNotIn("if bank_bytes[:0x1000] != original[:0x1000]:", builder)
         self.assertNotIn("if i in range(3 * 0x33, 3 * 0x33 + 3):", builder)
 
 

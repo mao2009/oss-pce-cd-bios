@@ -199,12 +199,10 @@ the inventory's `215 - 124` estimate for the `$41`+`$4F` pair; the guard gives
 
 ## Remaining work
 
-- The default-image SHA pin (`tests/host/test_696_default_image_hash.py`) and
-  the `$4F` real-core mutant harness (`tests/integration/geargrafx_dev_mul16s.py`)
-  still assume the direct bank0 body: the harness resolves the `$4F` window
-  with an `$E000` base and its mutant byte patterns name the direct operand
-  offsets. Both need a follow-up update for a bank6 body; they are RED in this
-  change and are reported, not silently re-pinned.
+- The `$4F` real-core mutant harness (`tests/integration/geargrafx_dev_mul16s.py`)
+  is bank6-aware at this HEAD and passes (27/27 mutants rejected, including the
+  body-layer P mutants and the external dispatcher P contract; see its module
+  doc). The earlier note that it still assumed a direct bank0 body is historical.
 - The guard's compare values are re-derived from the linked prologue
   (`CPX #$08`/`#$0C`/`#$F8` for `$41`/`$4F`; `$44` keeps `#$05`/`#$FC`) and
   pinned by the host verifier (`_verify_sp_guard`). The real-core boundary
@@ -212,7 +210,11 @@ the inventory's `215 - 124` estimate for the `$41`+`$4F` pair; the guard gives
   `$0E`/`$0F`/`$10`/`$FA`/`$FB`/`$FC`, the explicit `$FC-$FF` and wrapped
   `$00-$03` rejects, and the `$44` normal/reject regression (MA_SQRT).
 - The G5 stub-default SHA pins and the default-image SHA pin
-  (`tests/host/test_696_default_image_hash.py`) encode the byte before the
-  ceiling compare changed (`$FC` -> `$F8`); they are RED and are reported,
-  not silently re-pinned.
-- ABI stays UNVERIFIED; no real-core run of the bank6 path was made here.
+  (`tests/host/test_696_default_image_hash.py`) encode pre-#1241 layouts; at
+  HEAD `tools/rom_pins.py check` reports 0/18 pins matching (all NEEDS_APPROVAL,
+  no pin rewritten). This is a pin-expectation RED, not an algorithm
+  regression; candidates are presented in
+  `docs/research/g5-bank-dispatch-safety-1241.md` and must not be treated as
+  approved.
+- ABI stays UNVERIFIED; the bank6 path has synthetic pinned-core coverage only
+  (no hardware run).
