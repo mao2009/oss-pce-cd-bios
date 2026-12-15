@@ -880,12 +880,18 @@ class MemopenSynthetic(unittest.TestCase):
         self.assertGreaterEqual(body, 0xF000)
         self.assertEqual(exp[body - 0xE000:body - 0xE000 + 2], bytes((0x08, 0x48)))
         # Stub default: $E0DE -> JMP api_slot_4A fallback; fallback bytes are
-        # LDX #$4A; JMP api_unimplemented; table bytes equal the normal DEV ROM.
+        # LDX #$4A; JMP api_unimplemented. The normal DEV ROM is not the
+        # baseline: it carries the $47 body at $FF7A while G5 excludes $47
+        # (#1204), so G5 keeps the $47 fallback stub and this stub sits +5.
         tab_s = stub[0xE0DE - 0xE000:0xE0DE - 0xE000 + 3]
         fb = self.syms_stub["api_slot_4A"]
         self.assertEqual(tuple(tab_s), (0x4C, fb & 0xFF, (fb >> 8) & 0xFF))
-        at_4a = 3 * 0x4A
-        self.assertEqual(stub[at_4a:at_4a + 3], self.normal[at_4a:at_4a + 3])
+        # The G5 exclusion of $33/$47 shifts the stub layout, so the normal DEV
+        # ROM is not the reference: pin the exact stub body shape instead.
+        off_4a = fb - 0xE000
+        self.assertEqual(stub[off_4a:off_4a + 3], bytes((0xA2, 0x4A, 0x4C)))
+        self.assertEqual(stub[off_4a + 3] | (stub[off_4a + 4] << 8),
+                         self.syms_stub["api_unimplemented"])
         # $02/$03/$33 wiring untouched on both images.
         for rom_bytes, syms in ((exp, self.syms), (stub, self.syms_stub)):
             self.assertEqual(rom_bytes[0xE006 - 0xE000], 0x4C)

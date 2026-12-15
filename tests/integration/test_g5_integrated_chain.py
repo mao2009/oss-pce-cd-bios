@@ -651,10 +651,24 @@ class G5IntegratedChainSynthetic(unittest.TestCase, G5ChainGateMixin):
             tab33 = rom_bytes[0xE099 - 0xE000:0xE099 - 0xE000 + 3]
             self.assertEqual(tab33[0], 0x4C, name)  # $33 is JMP, never fake RTS
         # $4A ($E0DE) stays the untouched stub on both G5 ROMs (SIMULATED
-        # control lives in a separate builder; never mixed in here).
+        # control lives in a separate builder; never mixed in here). The G5
+        # exclusion of $33/$47 shifts the stub layout, so the normal DEV ROM is
+        # not the reference: pin the exact stub shape against the builder's
+        # API-only reference (JMP table entry, LDX #$4A, own api_unimplemented).
         at_4a = 3 * 0x4A
-        self.assertEqual(exp[at_4a:at_4a + 3], self.normal[at_4a:at_4a + 3])
-        self.assertEqual(ctrl[at_4a:at_4a + 3], self.normal[at_4a:at_4a + 3])
+        for rom_bytes, syms, ref_name, name in (
+                (exp, self.syms, "api-area-vch-g5.bin", "exp"),
+                (ctrl, self.syms_ctrl, "api-area-vch-ctrl-g5.bin", "ctrl")):
+            ref = (self.out / ref_name).read_bytes()
+            self.assertEqual(rom_bytes[at_4a:at_4a + 3], ref[at_4a:at_4a + 3], name)
+            self.assertEqual(rom_bytes[at_4a], 0x4C, name)
+            fb = syms["api_slot_4A"]
+            self.assertEqual(tuple(rom_bytes[at_4a:at_4a + 3]),
+                             (0x4C, fb & 0xFF, (fb >> 8) & 0xFF), name)
+            off = fb - 0xE000
+            self.assertEqual(rom_bytes[off:off + 3], bytes((0xA2, 0x4A, 0x4C)), name)
+            self.assertEqual(rom_bytes[off + 3] | (rom_bytes[off + 4] << 8),
+                             syms["api_unimplemented"], name)
 
 
 class G5ChainGateChecks(unittest.TestCase, G5ChainGateMixin):

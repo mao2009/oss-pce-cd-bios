@@ -127,9 +127,9 @@ class ExpDNextProbeSynthetic(unittest.TestCase):
             raise ValueError("BLOCKED: G5 build mutated the normal DEV ROM input")
         # Table routing: ExpD wires $36 to BOOT body; ExpC keeps $36 stub.
         # $37 stays stub on both (stand-in NEXT, never wired).
-        for rom, syms, expect_36_exp in (
-                (cls.rom_expd, cls.syms_expd, True),
-                (cls.rom_expc, cls.syms_expc, False)):
+        for rom, syms, ref_name, expect_36_exp in (
+                (cls.rom_expd, cls.syms_expd, "api-area-mexpd-g5.bin", True),
+                (cls.rom_expc, cls.syms_expc, "api-area-mexpc-g5.bin", False)):
             data = rom.read_bytes()
             assert len(data) == 262144
             for slot, entry in ((0x4A, "ex_memopen_entry"),
@@ -147,11 +147,17 @@ class ExpDNextProbeSynthetic(unittest.TestCase):
             else:
                 fb36 = syms["api_slot_36"]
                 assert tuple(tab36) == (0x4C, fb36 & 0xFF, (fb36 >> 8) & 0xFF)
-            # $37 stub on both (stand-in NEXT never wired; $37 not in G5
-            # loader syms, so compare against untouched normal DEV ROM).
+            # $37 stub on both (stand-in NEXT never wired; the G5 exclusion of
+            # $33/$47 shifts the stub layout, so compare against the builder's
+            # API-only reference and pin the exact stub shape).
+            ref = (cls.out / ref_name).read_bytes()
             tab37 = data[3 * 0x37:3 * 0x37 + 3]
-            assert tuple(tab37) == tuple(cls.normal[3 * 0x37:3 * 0x37 + 3]), (tab37,)
+            assert tuple(tab37) == tuple(ref[3 * 0x37:3 * 0x37 + 3]), (tab37,)
             assert tab37[0] == 0x4C
+            target37 = tab37[1] | (tab37[2] << 8)
+            off37 = target37 - 0xE000
+            assert data[off37:off37 + 3] == bytes((0xA2, 0x37, 0x4C)), (hex(target37),)
+            assert data[off37 + 3] | (data[off37 + 4] << 8) == syms["api_unimplemented"]
         import json
         man_expd = json.loads((cls.out / "manifest-mexpd-g5.json").read_text())
         assert man_expd["cd_36"] == "experimental"

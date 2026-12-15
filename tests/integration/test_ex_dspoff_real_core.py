@@ -1,15 +1,19 @@
-"""Pinned real-core execution of the experimental slot $33 body (Issue #61; G5 Agent B).
+"""Pinned real-core execution of the LINKED OVERRIDES_HI slot $33 body (Issue #61/#1193).
 
-The experimental System-Card-sized DEV image redirects its $E099 table entry to a
-BOOT-region copy of the project-own DEV EX_DSPOFF fragment (single source:
-the NEED_CR33 head of src/ex_cr_family.s, Issue #843). The guest below is placed in the $E800-$EFFF probe-overlay
-window with the reset vector redirected at it (the BOOT region holds the $33
-body, so the reset-overwrite pattern cannot be used) and JSRs the REAL $E099
-table entry -- not a stub, not an immediate-RTS fabrication.
+$33 EX_DSPOFF is a normal DEV override linked at OVERRIDES_HI ($FF7A-$FFF5,
+src/overrides/slot_33.s). This module derives the entry from the normal DEV
+link (dev.lbl symbol `api_slot_33`), requires the $E099 API table entry to be
+the JMP that resolves to it, and requires the resolved entry to lie inside
+$FF7A-$FFF5. The experimental System-Card-sized image still keeps its own
+BOOT-region copy of the CR-family head (src/ex_cr_family.s, NEED_CR33); the
+guard below FAILS if the derived entry is that BOOT copy, because the BOOT copy
+is not the body the normal DEV ROM links. The guest runs in the $E800-$EFFF
+probe-overlay window (padding) with the reset vector redirected at it and JSRs
+the derived linked entry -- not a stub, not an immediate-RTS fabrication.
 
-Each run checks the project-own contract (the NEED_CR33 head) through the shared
-geargrafx_dev_cr oracle: VDC CR low gains cleared BB+SB via the work-RAM shadow
-($2502/$2503, magic $A5), CR high untouched, A/X/Y/P preserved (C=0 ok, C=1 on
+Each run checks the project-own contract through the shared geargrafx_dev_cr
+oracle: VDC CR low gains cleared BB+SB via the work-RAM shadow ($2502/$2503,
+magic $A5), CR high untouched, A/X/Y/P preserved (C=0 ok, C=1 on
 uninitialized-shadow reject), VDC AR left at 5, stack balanced, MPRs intact, RAM
 sentinel untouched. The authoritative VDC oracle is the probe's independent
 vdc_cr observation (GetState()->R[5]).
@@ -37,8 +41,12 @@ import geargrafx_dev_cr as cr  # noqa: E402
 
 BLOCKED_EXIT = 3
 SLOT = 0x33
-ENTRY = 0xE000 + 3 * SLOT  # the real $E099 table entry (redirected in this image)
+TABLE_ENTRY = 0xE000 + 3 * SLOT  # the public $E099 table entry
+TABLE_OFFSET = 3 * SLOT  # bank0 file offset of that entry (bank0 window starts at $E000)
 ENTRY02 = 0xE000 + 3 * 0x02
+# Fixed OVERRIDES_HI placement (src/bank0.cfg, #1217): NEW API bodies grow from
+# $FF7A toward VECTORS at $FFF6. The linked $33 body must resolve inside it.
+OVERRIDES_HI_START, OVERRIDES_HI_END = 0xFF7A, 0xFFF5
 GUEST_ADDR = 0xE800  # probe-overlay window (padding in the built image)
 SET_MASK, CLEAR_MASK = 0x00, 0xC0
 REGS = (0x12, 0x34, 0x56, 0x34, 0xFF)
@@ -94,18 +102,37 @@ class ExperimentalSlot33RealCpuTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        if not sys.platform.startswith("linux"):
+            raise unittest.SkipTest("real-core needs Linux-pinned Geargrafx")
         reason = cc65_skip_reason()
         if reason is not None:
             if cc65_required():
                 raise AssertionError(f"REQUIRED tool missing: {reason}")
             raise unittest.SkipTest(f"SKIP cc65-dependent: {reason}")
         from build_rom import build
-        from build_experimental_bios_boot import (ROM_NAME, build_experimental_bios_boot,
-                                                  build_experimental_payload)
+        from build_cdload_exec import parse_labels
+        from build_experimental_bios_boot import build_experimental_bios_boot, build_experimental_payload
         cls.work = Path(tempfile.mkdtemp(prefix="pce-dspoff-real-core-"))
         cls.addClassCleanup(shutil.rmtree, cls.work, ignore_errors=True)
         normal_path = build(cls.work / "normal", root=ROOT)
         cls.normal = normal_path.read_bytes()
+        profile = json.loads((normal_path.parent / "manifest.json").read_text(encoding="utf-8"))
+        # C1: the entry comes from the normal DEV link, not a hard-coded address
+        # and not the experimental BOOT-region copy.
+        labels = parse_labels(normal_path.parent / "dev.lbl")
+        if "api_slot_33" not in labels:
+            raise AssertionError("normal DEV link has no api_slot_33 symbol")
+        cls.entry = labels["api_slot_33"]
+        table = bytes(cls.normal[TABLE_OFFSET:TABLE_OFFSET + 3])
+        table_target = table[1] | (table[2] << 8)
+        if table[0] != 0x4C or table_target != cls.entry:
+            raise AssertionError(
+                f"$E099 API table does not resolve to api_slot_33 "
+                f"(table {table.hex()}, api_slot_33 ${cls.entry:04X})")
+        if not OVERRIDES_HI_START <= cls.entry <= OVERRIDES_HI_END:
+            raise AssertionError(
+                f"api_slot_33 ${cls.entry:04X} is outside OVERRIDES_HI "
+                f"${OVERRIDES_HI_START:04X}-${OVERRIDES_HI_END:04X}")
         import make_cd_image
         from build_cdload_exec import USER_OFFSET, encode_sector
         from experimental_track_selection import selection_from_cue, snapshot_media
@@ -121,19 +148,38 @@ class ExperimentalSlot33RealCpuTests(unittest.TestCase):
         cls.exp_path = build_experimental_bios_boot(normal_path, out, "debug", cue, payload)
         cls.exp = cls.exp_path.read_bytes()
         manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
-        cls.body = manifest["symbols"]["experimental_slot_33"]
-        cls.stub33 = manifest["experimental_slot_33"]["fallback_stub"]
+        cls.boot_copy = manifest["symbols"]["experimental_slot_33"]
+        if cls.boot_copy >= OVERRIDES_HI_START:
+            raise AssertionError(
+                f"experimental BOOT copy ${cls.boot_copy:04X} is not below OVERRIDES_HI "
+                f"${OVERRIDES_HI_START:04X}; the guard cannot distinguish it from the linked body")
+        if cls.entry == cls.boot_copy:
+            raise AssertionError(
+                f"$33 entry resolved to the experimental BOOT copy ${cls.boot_copy:04X}, "
+                "not the linked OVERRIDES_HI body")
         # Pinned probe (instruction-debugger objects at the pinned Geargrafx revision).
         probe_dir = cls.work / "probe"
         probe_dir.mkdir(parents=True, exist_ok=True)
-        cls.probe = api.compile_probe(probe_dir)
+        try:
+            cls.probe = api.compile_probe(probe_dir)
+        except ValueError as error:
+            if cc65_required():
+                raise
+            raise unittest.SkipTest(f"BLOCKED_ENV: real-core probe unavailable: {error}")
         cls.cue = cls.work / "blank.cue"
         cls.cue.write_text('FILE "blank.bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n')
         (cls.work / "blank.bin").write_bytes(bytes(2352 * 4))
-        cls.evidence = {"scope": "experimental DEV ROM real-core run of project-own EX_DSPOFF, "
-                                 "NOT System Card ABI compatibility",
-                        "rom_sha256": hashlib.sha256(cls.exp).hexdigest(),
-                        "experimental_slot_33_body": f"{cls.body:#06x}",
+        cls.evidence = {"scope": "normal DEV ROM real-core run of the linked OVERRIDES_HI "
+                                 "EX_DSPOFF body, NOT System Card ABI compatibility",
+                        "rom": "dev-only-not-compatible-syscard3.pce",
+                        "build_profile": profile.get("profile"),
+                        "source_sha": profile.get("source_sha"),
+                        "working_tree_dirty": profile.get("working_tree_dirty"),
+                        "rom_sha256": hashlib.sha256(cls.normal).hexdigest(),
+                        "api_table_entry": f"{TABLE_ENTRY:#06x}",
+                        "linked_slot_33_body": f"{cls.entry:#06x}",
+                        "overrides_hi": f"{OVERRIDES_HI_START:#06x}-{OVERRIDES_HI_END:#06x}",
+                        "experimental_boot_copy_not_executed": f"{cls.boot_copy:#06x}",
                         "runs": [], "negative_cases": [],
                         "commercial": {"status": "NOT_RUN",
                                        "reason": "./rom not consumed; synthetic media only"}}
@@ -147,7 +193,7 @@ class ExperimentalSlot33RealCpuTests(unittest.TestCase):
               f"{len(cls.evidence['negative_cases'])} mutants rejected")
 
     def _variant(self, code, label, patch02_rts=False, base=None):
-        base = self.exp if base is None else base
+        base = self.normal if base is None else base
         if base[0x800:0x800 + len(code)] != b"\xff" * len(code):
             raise ValueError(f"{label}: overlay window not free for the guest")
         variant = bytearray(base)
@@ -170,7 +216,7 @@ class ExperimentalSlot33RealCpuTests(unittest.TestCase):
 
     def _run(self, label, cr_low, cr_high, regs, seed_shadow=True):
         a, x, y, p, sp = regs
-        code, halt = cr.guest(GUEST_ADDR, ENTRY, cr_low, cr_high, a, x, y, p, sp,
+        code, halt = cr.guest(GUEST_ADDR, self.entry, cr_low, cr_high, a, x, y, p, sp,
                               seed_shadow=seed_shadow)
         rows = dev.run_probe(self.probe, self._variant(code, label), self.cue, count=cr.RUN_STEPS)
         result = cr.check(label, rows, halt, a, x, y, p, sp, cr_low, cr_high,
@@ -203,16 +249,16 @@ class ExperimentalSlot33RealCpuTests(unittest.TestCase):
         self._run("reject-uninit", 0x00, 0x00, REGS, seed_shadow=False)
 
     def test_mutants_are_rejected(self):
-        body_off = self.body - 0xE000
+        body_off = self.entry - 0xE000
         (mname, mlo, mhi), mregs = ("all-set", 0xF2, 0x00), REGS
         for name, find, replace in MUTANTS:
             with self.subTest(mutant=name):
-                at = self.exp.find(find, body_off, body_off + 0x60)
+                at = self.normal.find(find, body_off, OVERRIDES_HI_END - 0xE000 + 1)
                 if at < 0:
                     raise ValueError(f"mutant {name}: pattern {find.hex()} not in slot $33 body")
-                mutant = bytearray(self.exp)
+                mutant = bytearray(self.normal)
                 mutant[at:at + len(replace)] = replace
-                code, halt = cr.guest(GUEST_ADDR, ENTRY, mlo, mhi, *mregs)
+                code, halt = cr.guest(GUEST_ADDR, self.entry, mlo, mhi, *mregs)
                 rows = dev.run_probe(self.probe, self._variant(code, f"mut-{name}", base=bytes(mutant)),
                                      self.cue, count=cr.RUN_STEPS)
                 with self.assertRaises(ValueError) as caught:
@@ -225,16 +271,16 @@ class ExperimentalSlot33RealCpuTests(unittest.TestCase):
                                                         "rejected_by": str(caught.exception)})
 
     def test_reject_bypass_mutant_is_rejected(self):
-        body_off = self.body - 0xE000
+        body_off = self.entry - 0xE000
         for name, find, replace in REJECT_MUTANTS:
             with self.subTest(mutant=name):
-                at = self.exp.find(find, body_off, body_off + 0x60)
+                at = self.normal.find(find, body_off, OVERRIDES_HI_END - 0xE000 + 1)
                 if at < 0:
                     raise ValueError(f"mutant {name}: pattern {find.hex()} not in slot $33 body")
-                mutant = bytearray(self.exp)
+                mutant = bytearray(self.normal)
                 mutant[at:at + len(replace)] = replace
                 a, x, y, p, sp = REGS
-                code, halt = cr.guest(GUEST_ADDR, ENTRY, 0x00, 0x00, a, x, y, p, sp,
+                code, halt = cr.guest(GUEST_ADDR, self.entry, 0x00, 0x00, a, x, y, p, sp,
                                       seed_shadow=False)
                 rows = dev.run_probe(self.probe, self._variant(code, f"mut-{name}", base=bytes(mutant)),
                                      self.cue, count=cr.RUN_STEPS)
@@ -259,11 +305,18 @@ class ExperimentalSlot33RealCpuTests(unittest.TestCase):
         raise unittest.SkipTest("superseded by the union real-$02 SEQ; "
                                 "fake-RTS scaffolding inapplicable")
 
-    def test_wired_table_points_at_boot_body(self):
-        table = bytes(self.exp[3 * SLOT:3 * SLOT + 3])
-        self.assertEqual(table, bytes((0x4C, self.body & 0xFF, self.body >> 8)))
-        normal_target = self.normal[3 * SLOT + 1] | (self.normal[3 * SLOT + 2] << 8)
-        self.assertEqual(normal_target, int(self.stub33, 16))
+    def test_linked_entry_is_overrides_hi_not_boot_copy(self):
+        # The entry derived in setUpClass is the linked OVERRIDES_HI body; the
+        # $E099 table resolves to it and the experimental BOOT copy is distinct.
+        self.assertGreaterEqual(self.entry, OVERRIDES_HI_START)
+        self.assertLessEqual(self.entry, OVERRIDES_HI_END)
+        self.assertNotEqual(self.entry, self.boot_copy)
+        self.assertLess(self.boot_copy, OVERRIDES_HI_START)
+        table = bytes(self.normal[TABLE_OFFSET:TABLE_OFFSET + 3])
+        self.assertEqual(table, bytes((0x4C, self.entry & 0xFF, self.entry >> 8)))
+        # The experimental image keeps its separate BOOT-copy redirect.
+        exp_table = bytes(self.exp[TABLE_OFFSET:TABLE_OFFSET + 3])
+        self.assertEqual(exp_table, bytes((0x4C, self.boot_copy & 0xFF, self.boot_copy >> 8)))
 
     def test_commercial_media_is_not_run(self):
         self.assertEqual(self.evidence["commercial"]["status"], "NOT_RUN")

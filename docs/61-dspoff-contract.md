@@ -3,10 +3,14 @@
 **NOT a System Card BIOS. NOT a reference ABI. NOT game compatibility. NOT G5 success.**
 
 Reference mapping: **HYPOTHESIS**. Provenance: **PENDING**. Reference callee
-verification: **NOT_RUN / BLOCKED**. DEV implementation in ROM: **none on this
-branch (BLOCKED by the ROM-layout ceiling)**. Host synthetic model of the
+verification: **NOT_RUN / BLOCKED**. DEV implementation in ROM: **linked in the
+normal DEV ROM at `OVERRIDES_HI $FF7A` (41 B, #1193)** plus the separate
+experimental BOOT copy. Host synthetic model of the
 project-own fragment `src/ex_dspoff.s`: **PASS** (see below). Real-core via DEV
-ROM: **BLOCKED** (no $33 override wired). Commercial media / second emulator /
+ROM: **PASS at the measured HEAD** (canonical record and exact command:
+`docs/ex-dspoff-real-cpu-g5.md` §1; when the pinned Geargrafx debugger objects
+are absent the test reports `BLOCKED_ENV`/SKIP, never PASS).
+Commercial media / second emulator /
 physical hardware: **SKIP / NOT_RUN**. `release_eligible` stays `false`.
 
 ## 1. Target
@@ -76,7 +80,13 @@ write outside the call's own transient stack slots, `C=1`.
 | RAM | owned: STORE record (harness), shadow `$2502`/`$2503`, sentinel, `$21(SP-4)..$21(SP)` transients. No zero-page, VRAM, joypad, CD, ADPCM, BURAM. Reserved `$2504` never written |
 | differs from S1 | DEV writes VDC CR immediately; S1 says the reference does not update VDC reg #5. The difference is intentional and documented — DEV is not the reference |
 
-## 4. ROM-layout ceiling (why no `$33` override on this branch)
+## 4. ROM-layout ceiling (historical: why no `$33` override before #1193/#1217)
+
+**HISTORICAL, kept for the record.** The analysis below predates #1193/#1217 and
+is superseded: `OVERRIDES_HI` now has a fixed `$FF7A-$FFF5` placement, and
+`src/overrides/slot_33.s` is linked there (`$FF7A-$FFA2`, 41 B). The 16 DEV / 65
+stubs figures in this historical section are not current (current: 28 DEV / 53
+stubs).
 
 Measured on base `864d979c` (`make dev-rom`, `build/debug/bios-dev/dev.lbl` /
 `dev.map`): `OVERRIDES` spans `$E292–$E7FB` (`0x56A` bytes), ending 5 bytes below
@@ -85,14 +95,17 @@ occupies `0x2C` (44) bytes; the DSPOFF fragment is the same size class. Wiring a
 `src/overrides/slot_33.s` would push OVERRIDES past `$E800` and break the layout
 contract with no approved relocation on this branch. Therefore:
 
-* `src/ex_dspoff.s` is **not** linked (only `src/overrides/slot_*.s` are linked
-  by `tools/build_rom.py:overrides()`); the `$E099` table entry keeps its
-  nonreturning stub (`LDX #$33; JMP api_unimplemented`).
-* `spec/dev_implementations.json` slot 51 stays `implementation: null`,
-  `abi_contract.status: UNKNOWN`, `state: NOT_READY`, approval null. Counts stay
-  16 DEV / 65 stubs (no ledger, docs, or gate churn on this branch).
-* Real-core execution through the DEV ROM is **BLOCKED** (no executable `$33`
-  callee exists). Host synthetic verification below is the only PASS claimed.
+* `src/overrides/slot_33.s` **is** linked by `tools/build_rom.py:overrides()`;
+  the `$E099` table entry resolves to `api_slot_33` in `OVERRIDES_HI`
+  (`$FF7A`, 41 B). `src/ex_dspoff.s` remains the experimental G5 CR-family
+  fragment, not the normal DEV body.
+* `spec/dev_implementations.json` slot 51 records the DEV-only implementation
+  source, `abi_contract.status: UNKNOWN`, `state: NOT_READY`, approval null.
+  Counts are 28 DEV / 53 stubs (not 16/65); #1193 itself did not change
+  them (the #1204 $47 body did, after the sync).
+* Real-core execution through the DEV ROM: **PASS** at the measured HEAD
+  (canonical record `docs/ex-dspoff-real-cpu-g5.md` §1). Host synthetic
+  verification below is a separate PASS.
 
 ## 5. Evidence (boundaries kept distinct)
 
@@ -100,12 +113,16 @@ contract with no approved relocation on this branch. Therefore:
   of §3.2 (seeded clear keeps other bits, unseeded reject, idempotence, desync
   out-of-contract) plus static checks on `src/ex_dspoff.s` (window discipline,
   absolute VDC form, `AND #$3F` exactly once, no port reads, no `$0003`, single
-  `beq`, 3-push depth, no zero-page/stack writes, `rts` tail, ceiling guard that
-  `slot_33` is absent from `overrides()`). The assembled fragment is not
+  `beq`, 3-push depth, no zero-page/stack writes, `rts` tail, linked-override
+  guard that `slot_33` is present in `overrides()` and resolves in
+  `OVERRIDES_HI`). The assembled fragment is not
   executed; the check is MODEL-ONLY, same scope as `test_api_cr_dev.py`.
-* Real-core DEV ROM (BLOCKED): no `$33` override linked (§4), so
-  `geargrafx_dev_cr`-style runs have no entry to call. The shared harness is
-  reused only as the host-side RAM-diff oracle design, not as a run claim.
+* Real-core DEV ROM (**PASS** at the measured HEAD): the entry is the linked
+  `$FF7A` body (`$E099` -> `api_slot_33`). Exact command:
+  `python3 -m unittest tests.integration.test_ex_dspoff_real_core -v`;
+  observed `Ran 9 tests ... OK (skipped=1)` and `evidence: 8 runs, 6 mutants
+  rejected`. ROM SHA and HEAD binding are in `docs/ex-dspoff-real-cpu-g5.md`
+  §1. `geargrafx_dev_cr` is the shared oracle.
 * Local commercial-disc / System Card reference / second emulator / hardware
   (SKIP / NOT_RUN): `./rom/` was checked per `AGENTS.md`; no applicable local
   input or firmware path is used by this branch, and none is required. No ROM,
@@ -132,8 +149,9 @@ contract with no approved relocation on this branch. Therefore:
 * Residual risks: (1) S1's `$20F3` vs `$20F7` conflict is unresolved —
   reference shadow handling stays UNKNOWN; (2) the DEV immediate-write choice
   contradicts S1's deferred-write line by design — callers must not mix the two
-  disciplines without re-seeding; (3) OVERRIDES ceiling still blocks any future
-  `$2F–$33` ROM wiring until a layout change is approved separately.
+  disciplines without re-seeding; (3) the historical `OVERRIDES` ceiling is
+  superseded; the current constraint is `OVERRIDES_HI` capacity (`$FF7A-$FFF5`,
+  124 B; 83 B free with `$33`, 21 B with `$33`+`$47`).
 
 ## 7. Recommended next step (out of scope here)
 

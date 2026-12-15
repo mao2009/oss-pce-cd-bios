@@ -6,12 +6,28 @@ System Card MA_ATNI ABI (genuine ABI stays UNVERIFIED).** This ROM stays DEV ONL
 
 The reference contract is fully UNKNOWN (`spec/api_contracts.json`: arguments / returns /
 clobbered are all `UNKNOWN`, entry `HYPOTHESIS`). Nothing below describes the genuine
-System Card behavior; it defines only what the DEV override formerly in `src/overrides/slot_47.s`
-(now stored as the experimental fixture `tests/fixtures/slot_47.s`, NOT auto-assembled into any ROM)
-does, mirroring the fixed-point convention of the sibling DEV math overrides MA_SIN
+System Card behavior; it defines only what the DEV override in `src/overrides/slot_47.s`
+(implemented in the OVERRIDES_HI segment, $FF7A, 62 B, both profiles) does, mirroring the fixed-point convention of the sibling DEV math overrides MA_SIN
 (slot `$45`, Issue #79) and MA_COS (slot `$46`, Issue #80): binary angle out, Q15 in/out
 where applicable, `Y`/`P` kept, `X = $00` zero-extension for a byte result (as in MA_SQRT,
 slot `$44`).
+
+## Evidence status: grounded vs UNKNOWN
+
+| Item | Status | Basis |
+| --- | --- | --- |
+| Slot number `$47` (= jump-table index 71) | GROUNDED as a mapping HYPOTHESIS | `spec/api_contracts.json` / `spec/api_slots.json`: HuC `pcengine.inc` equate list. A table index is not executable proof. |
+| Candidate entry `$E0D5` | HYPOTHESIS | `$E000 + 3 * 71`. No reference callee has been executed. |
+| Name `MA_ATNI` | GROUNDED as a name only | HuC equates plus the Hugo HLE selector list (a selector is not entry proof). |
+| Genuine input registers / format | UNKNOWN | `spec/api_contracts.json` `arguments` = UNKNOWN. |
+| Genuine output registers / range | UNKNOWN | `returns` = UNKNOWN. |
+| Genuine flags / `Y` / `P` preservation | UNKNOWN | `flags` / `preserved` = UNKNOWN. |
+| Genuine stack requirement | UNKNOWN | `stack` = UNKNOWN. |
+| Genuine MPR / RAM / IRQ / errors / synchronization | UNKNOWN | all `UNKNOWN` in `spec/api_contracts.json`. |
+| Reference ABI verification | UNVERIFIED | `verification.status` = `NOT_RUN`, `executed_callee` = false. |
+
+The table below is the **project-own DEV definition** implemented body, not a
+discovered System Card contract.
 
 ## Contract
 
@@ -57,33 +73,36 @@ and `atni(0) == 0`.
 
 An exact round-half-up `atan` over all 65536 Q15 inputs needs at minimum the 32
 round-tie boundary thresholds as 16-bit words (64 bytes of table) plus a 16-bit binary
-search (~70 bytes of code) — about 140 bytes total. The OVERRIDES segment at base has
-only `$4C` (76) bytes of headroom below the `$E800` diagnostic probe overlay, and
-reclaiming layout space is an owner decision (same ceiling cited by the EX_BGON change:
-`src/bank0.cfg` must keep OVERRIDES below `$E800`). The 17-entry minimax table
-(17 bytes table + 43 bytes code = 60 bytes, ending at or below `$E7F0`) fits with
-16 bytes of headroom. The accuracy cost is bounded and machine-checked (see Rounding
-row); exactness is future work requiring a layout decision, not a silent change.
+search (~70 bytes of code) — about 140 bytes total. Capacity is the binding constraint
+for even the LIMITED version: at base `4c169997` the normal DEV bank0 OVERRIDES segment
+ends at `$E7F8`, leaving **8 bytes** below the `$E800` diagnostic probe overlay, while
+linking the body has a **57-byte net cost** (62-byte body minus the 5-byte fallback stub
+it replaces) — a **49-byte shortfall**. Reclaiming layout space is an owner decision
+(`src/bank0.cfg` must keep OVERRIDES below `$E800`; see
+[slot-47-multibank-capacity-blocked](research/slot-47-multibank-capacity-blocked.md)).
+The 17-entry minimax table (45 bytes of code + 17 bytes of table = 62 bytes) is the
+smaller-accuracy version of the same routine; the accuracy cost is bounded and
+machine-checked (see Rounding row), and exactness is future work requiring a layout
+decision, not a silent change.
 
 ## Non-goals
 
 - Not the reference MA_ATNI ABI: register placement, rounding, quadrant handling, flags and
   timing of the genuine System Card routine remain UNKNOWN / UNVERIFIED.
-- No real-core evidence yet: the assembled bytes are exercised only by the host model test.
-  A pinned-Geargrafx run (`tests/integration/geargrafx_dev_atni.py`, mirroring
-  `geargrafx_dev_sin.py` / `geargrafx_dev_cos.py`) is future work; `real_core_evidence` stays
-  empty until an owner-approved observation is committed.
+- Real-core evidence: pinned Geargrafx run (`tests/integration/geargrafx_dev_atni.py`) verifies
+  7 slopes plus 2 low-SP cases, the Q15 input / LIMITED output contract, the A/X/Y/P/SP and
+  stack-balance contract, MPR preservation, and execution through the public API table.
+  `real_core_evidence` records this observation; genuine ABI stays UNVERIFIED.
 - No second argument / `atan2` form: single-slope `atan` only. A two-argument quadrant form
   would be a separate contract and a separate issue.
 
 ## R3 Lane C strip (PR #1028) — #1010 takeover note
 
-R3 removed ATNI from the ordinary DEV ROM wiring: `src/overrides/slot_47.s` is no
-longer auto-discovered by `tools/build_rom.py` (the `src/overrides` glob and the
-`0x47` entry in `_dev_override_list`) and the file is retained only as an
-experimental fixture at `tests/fixtures/slot_47.s` (never assembled into a ROM).
-The ledger (`spec/dev_implementations.json` slot 71) already records
-`implementation: null` / `state: NOT_READY`, and the genuine ABI remains UNKNOWN.
+R3 removed ATNI from the ordinary DEV bank0 OVERRIDES wiring; the slot is now
+implemented as a DEV-only override in the OVERRIDES_HI segment (`src/overrides/slot_47.s`,
+$FF7A, 62 B, both profiles) via the shared OVERRIDES_HI placement design (Issue #1216).
+The ledger (`spec/dev_implementations.json` slot 71) records DEV implemented,
+ABI UNKNOWN, approval null, release_eligible false.
 
 Pieces #1010 should absorb (do NOT edit #1010 branch from here):
 - Contract + oracle: `docs/81-ma-atni-contract.md`, `tests/host/test_081_ma_atni_dev.py`,

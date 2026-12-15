@@ -78,18 +78,25 @@ OVERRIDES_HI_START = 0xFF7A
 # requires real bodies for. Any other slot present in src/overrides that is
 # classified as excludable is a DEV-only OVERRIDES_HI body and is excluded
 # from G5 builds. Excluding a required slot is a fail-closed error.
-G5_REQUIRED_API_SLOTS = frozenset({0x02, 0x03, 0x24, 0x25, 0x2B, 0x2C, 0x33, 0x35, 0x36, 0x4A})
+G5_REQUIRED_API_SLOTS = frozenset({0x02, 0x03, 0x24, 0x25, 0x2B, 0x2C, 0x35, 0x36, 0x4A})
 # Slots that may be excluded from G5 builds (DEV-only OVERRIDES_HI bodies).
 # A slot present in src/overrides that is neither required nor excludable is
 # NEVER excluded (fail safe): it keeps its real body in G5.
-G5_EXCLUDABLE_API_SLOTS = frozenset({0x47})
+G5_EXCLUDABLE_API_SLOTS = frozenset({0x33, 0x47})
 G5_PROFILE_ID = "g5-experimental"
-# Decision record (#1216):
+# Decision record (#1216, #1193):
 #   $47 MA_ATNI: excludable from G5 builds. Dependency evidence: no static/
 #     dynamic/table call or real-core need in the G5 loader path; capacity is
 #     recovered by dropping this DEV-only OVERRIDES_HI body.
-#   $33 EX_DSPOFF: REQUIRED in G5 (variant B passes through $33). It is NOT
-#     excluded; capacity for $33 is handled by keeping its body in place.
+#   $33 EX_DSPOFF: excludable from G5 builds (Owner ruling 2.A, this
+#     round; DEV-limited). The G5 image keeps its experimental BOOT
+#     implementation and redirects the $E099 table entry to it
+#     (experimental_slot_33), so the linked OVERRIDES_HI body is not the
+#     executed copy. Excluding it frees 41 B and was formally verified (link
+#     OK, pre-patch identity exact, dispatch to BOOT, other APIs unchanged)
+#     before this classification changed. The approval covers only this G5
+#     exclusion: it does not promote the ABI/JSR/DEV_CALLABLE status or
+#     release readiness.
 BANK_BYTES = 8192
 IMAGE_BYTES = 256 * 1024
 
@@ -173,10 +180,10 @@ def _dev_override_list() -> str:
     """Human-readable list of implemented DEV override slots, sorted by slot number."""
     ov = overrides()
     names = {
-        0x1E: "EX_GETVER", 0x21: "EX_JOYSNS", 0x22: "EX_JOYREP", 0x23: "EX_SCRSIZ", 0x2D: "EX_IRQOFF", 0x2E: "EX_BGON", 0x2F: "EX_BGOFF", 0x30: "EX_SPRON", 0x31: "EX_SPROFF", 0x32: "EX_DSPON", 0x38: "EX_SETRCR", 0x39: "EX_SETRED", 0x3A: "EX_SETWRT", 0x3B: "EX_SETDMA", 0x3C: "EX_BINBCD", 0x3D: "EX_BCDBIN", 0x3E: "EX_RND",
+        0x1E: "EX_GETVER", 0x21: "EX_JOYSNS", 0x22: "EX_JOYREP", 0x23: "EX_SCRSIZ", 0x2D: "EX_IRQOFF", 0x2E: "EX_BGON", 0x2F: "EX_BGOFF", 0x30: "EX_SPRON", 0x31: "EX_SPROFF", 0x32: "EX_DSPON", 0x33: "EX_DSPOFF", 0x38: "EX_SETRCR", 0x39: "EX_SETRED", 0x3A: "EX_SETWRT", 0x3B: "EX_SETDMA", 0x3C: "EX_BINBCD", 0x3D: "EX_BCDBIN", 0x3E: "EX_RND",
         0x3F: "MA_MUL8U", 0x40: "MA_MUL8S", 0x41: "MA_MUL16U",
         0x42: "MA_DIV16S", 0x43: "MA_DIV16U", 0x44: "MA_SQRT", 0x45: "MA_SIN",
-        0x46: "MA_COS", 0x4F: "MA_MUL16S",
+        0x46: "MA_COS", 0x47: "MA_ATNI", 0x4F: "MA_MUL16S",
     }
     parts = []
     for slot in sorted(ov):

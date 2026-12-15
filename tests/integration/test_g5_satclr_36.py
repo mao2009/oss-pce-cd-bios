@@ -1531,8 +1531,12 @@ class Satclr36Synthetic(unittest.TestCase):
         tab_s = stub[0xE0A2 - 0xE000:0xE0A2 - 0xE000 + 3]
         fb = self.syms_stub["api_slot_36"]
         self.assertEqual(tuple(tab_s), (0x4C, fb & 0xFF, (fb >> 8) & 0xFF))
-        at_25 = 3 * 0x36
-        self.assertEqual(stub[at_25:at_25 + 3], self.normal[at_25:at_25 + 3])
+        # The G5 exclusion of $33/$47 shifts the stub layout, so the normal DEV
+        # ROM is not the reference: pin the exact stub body shape instead.
+        off_36 = fb - 0xE000
+        self.assertEqual(stub[off_36:off_36 + 3], bytes((0xA2, 0x36, 0x4C)))
+        self.assertEqual(stub[off_36 + 3] | (stub[off_36 + 4] << 8),
+                         self.syms_stub["api_unimplemented"])
         # $02/$03/$33 wiring untouched on both images; $4A experimental on
         # the exp image (cd_4a="experimental"), stub on the stub image.
         for rom_bytes, syms in ((exp, self.syms), (stub, self.syms_stub)):
