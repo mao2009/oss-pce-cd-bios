@@ -2089,11 +2089,21 @@ def _imm8(operand: str):
         return None
 
 
+# #1233: the $44 SP guard is the first nine dispatcher instructions after
+# the entry php/sei. Pinning the whole prefix (not just the neighbourhood of
+# the first branch) makes the guard's position and its branch positions part
+# of the proof: an inserted instruction, a moved probe or a swapped
+# compare/branch cannot keep the same neighbourhood checks satisfied.
+_SLOT44_SP_GUARD_SHAPE = ('php', 'sei', 'phx', 'tsx', 'cpx',
+                          'bcc', 'cpx', 'bcs', 'plx')
+
+
 def _verify_slot44_sp_guard(insns, branch_edges, tam_mpr_addrs, jsr_body_addr,
                             entry_min=None) -> None:
     """#1233: exact caller-SP guard shape at the $44 dispatcher entry.
 
-    Required shape (before the MPR6 save/switch and the frame pushes):
+    Required shape (the first nine instructions, before the MPR6 save/switch
+    and the frame pushes):
         php
         sei
         phx                 ; save X across the probe
@@ -2111,52 +2121,53 @@ def _verify_slot44_sp_guard(insns, branch_edges, tam_mpr_addrs, jsr_body_addr,
         sec                 ; defined reject signal: C = 1
         rts
 
-    Both branches must target the same stub, the stub must be the final four
-    instructions, and the normal RTS must immediately precede it. The stub is
-    after the MPR6 restore, so its PLP is not a mid-dispatcher PLP.
+    The lower compare is CPX (the probe reads X = S), both branches are at the
+    exact pinned positions and target the SAME stub, and the stub is the final
+    four instructions after the normal RTS. The stub is after the MPR6
+    restore, so its PLP is not a mid-dispatcher PLP. Exactly two RTS exist
+    (normal, then stub) and SEC appears only in the stub, so the normal and
+    reject paths cannot be confused for one another.
     """
     if entry_min is None:
         entry_min = _DISPATCHER_ENTRY_MIN.get(0x44, _DISPATCHER_ENTRY_MIN_DEFAULT)
+    rows = [(a, m, o) for a, _s, _r, m, o in insns]
+    prefix = tuple(row[1] for row in rows[:len(_SLOT44_SP_GUARD_SHAPE)])
+    if prefix != _SLOT44_SP_GUARD_SHAPE:
+        raise ValueError(
+            'slot $44 dispatcher: SP guard must be the exact entry sequence '
+            f'{" ".join(_SLOT44_SP_GUARD_SHAPE)}, got '
+            f'{" ".join(prefix) or "<empty>"}')
     if len(branch_edges) != 2:
         raise ValueError(f'slot $44 dispatcher: expected exactly 2 SP-guard '
                          f'branches, got {len(branch_edges)}')
     (bcc_addr, bcc_tgt), (bcs_addr, bcs_tgt) = branch_edges
+    if (bcc_addr, bcs_addr) != (rows[5][0], rows[7][0]):
+        raise ValueError(f'slot $44 dispatcher: SP-guard branches at '
+                         f'${bcc_addr:04X}/${bcs_addr:04X} != expected '
+                         f'${rows[5][0]:04X}/${rows[7][0]:04X} (BCC then BCS)')
     if bcc_tgt != bcs_tgt:
         raise ValueError(f'slot $44 dispatcher: SP-guard branches target '
                          f'${bcc_tgt:04X} and ${bcs_tgt:04X}, must be one stub')
+    if bcc_tgt <= rows[8][0]:
+        raise ValueError(f'slot $44 dispatcher: SP-guard branch target '
+                         f'${bcc_tgt:04X} is inside the guard (<= PLX at '
+                         f'${rows[8][0]:04X}); reject stub must follow the '
+                         'normal path')
     if tam_mpr_addrs and bcc_addr >= min(tam_mpr_addrs):
         raise ValueError(f'slot $44 dispatcher ${bcc_addr:04X}: SP guard after '
                          'the MPR switch')
     if jsr_body_addr is not None and bcc_addr >= jsr_body_addr:
         raise ValueError(f'slot $44 dispatcher ${bcc_addr:04X}: SP guard after '
                          'the body call')
-    rows = [(a, m, o) for a, _s, _r, m, o in insns]
-    index = next(i for i, row in enumerate(rows) if row[0] == bcc_addr)
-    if index < 3 or index + 4 > len(rows):
-        raise ValueError(f'slot $44 dispatcher ${bcc_addr:04X}: malformed SP guard')
-    if rows[0][1:3] != ('php', '') or rows[1][1:3] != ('sei', ''):
-        raise ValueError('slot $44 dispatcher: SP guard must follow php/sei')
-    if rows[index - 3][1] != 'phx' or rows[index - 2][1] != 'tsx':
-        raise ValueError(f'slot $44 dispatcher ${bcc_addr:04X}: SP guard must '
-                         'be phx/tsx/cpx before the first branch')
-    if rows[index][1] != 'bcc':
-        raise ValueError(f'slot $44 dispatcher ${bcc_addr:04X}: first SP-guard '
-                         'branch must be BCC')
-    if rows[index + 1][1] != 'cpx' or rows[index + 2][1] != 'bcs':
-        raise ValueError(f'slot $44 dispatcher ${bcc_addr:04X}: SP guard must '
-                         'be cpx/bcs after the first branch')
-    if rows[index + 3][1] != 'plx':
-        raise ValueError(f'slot $44 dispatcher ${bcc_addr:04X}: SP guard must '
-                         'restore X with plx after the branches')
-    low = _imm8(rows[index - 1][2])
-    high = _imm8(rows[index + 1][2])
+    low = _imm8(rows[4][2])
     if low != entry_min - 2:
         raise ValueError(f'slot $44 dispatcher ${bcc_addr:04X}: SP-guard low '
-                         f'compare {rows[index - 1][2]} != #${entry_min - 2:02X} '
+                         f'compare {rows[4][2]} != #${entry_min - 2:02X} '
                          '(caller-SP floor)')
+    high = _imm8(rows[6][2])
     if high != 0xFC:
         raise ValueError(f'slot $44 dispatcher ${bcc_addr:04X}: SP-guard wrap '
-                         f'compare {rows[index + 2][2]} != #$FC')
+                         f'compare {rows[6][2]} != #$FC')
     stub = [row for row in rows if row[0] == bcc_tgt]
     if len(stub) != 1:
         raise ValueError(f'slot $44 dispatcher: SP-guard stub ${bcc_tgt:04X} is '
@@ -2165,9 +2176,16 @@ def _verify_slot44_sp_guard(insns, branch_edges, tam_mpr_addrs, jsr_body_addr,
     if [row[1] for row in rows[stub_index:]] != ['plx', 'plp', 'sec', 'rts']:
         raise ValueError(f'slot $44 dispatcher ${bcc_tgt:04X}: SP-guard stub must '
                          'be exactly plx/plp/sec/rts')
-    if stub_index == 0 or rows[stub_index - 1][1] != 'rts':
-        raise ValueError(f'slot $44 dispatcher ${bcc_tgt:04X}: SP-guard stub must '
-                         'follow the normal RTS')
+    rts_indexes = [i for i, row in enumerate(rows) if row[1] == 'rts']
+    if rts_indexes != [stub_index - 1, len(rows) - 1]:
+        raise ValueError(
+            'slot $44 dispatcher: normal and reject paths are confused: '
+            'expected the normal RTS immediately before the stub and the stub '
+            f'RTS last, got RTS at '
+            f'{[f"${rows[i][0]:04X}" for i in rts_indexes]}')
+    if any(row[1] == 'sec' for row in rows[:stub_index]):
+        raise ValueError('slot $44 dispatcher: SEC is the reject signal and '
+                         'must appear only in the reject stub')
 
 
 def _verify_slot34_carry_diamond(insns, branch_edges, tam_mpr_addrs, jsr_body_addr):
