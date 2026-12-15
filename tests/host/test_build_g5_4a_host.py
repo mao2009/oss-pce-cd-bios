@@ -170,9 +170,10 @@ class BuildMemopen4AHostTests(unittest.TestCase):
             # shifts +15 B in every G5 stub-default image. Base 671c8a90 (parent
             # 31e27a6a, origin/main 9d485815); pinned cc65 71746c8; cross-checked
             # vs test-reported actuals. Pre-guard pin was af103c4b...
-            # #1236 R1 re-pin: the $34 EX_DMAMOD direct body grew 40 -> 41 B
-            # (+1 B) in lower OVERRIDES; all seven stub-default builders still
-            # converge; cross-checked vs test-reported actuals.
+            # #1236 R1 (history): the $34 EX_DMAMOD direct body grew 40 -> 41 B
+            # (+1 B) in lower OVERRIDES. The current pin is not a local value:
+            # spec/rom_pins.json holds it, and PR #1254 re-pinned it for the
+            # $42 MA_DIV16S normal-DEV bank4 migration.
             from rom_pins import approved_sha
             pinned = approved_sha("g5-stub-default/stub-stub-stub-stub")
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,

@@ -443,8 +443,9 @@ class BuildSatclr36HostTests(unittest.TestCase):
                          # $E7EA (FALLBACK 60->59, +24B slot_38 body, net +19B);
                          # stub image as the other builders; cross-checked
                          # vs test-reported actuals.
-                         # #1236 R1: $34 body 40 -> 41 B (same regenerated
+                         # #1236 R1 (history): $34 body 40 -> 41 B (same regenerated
                          # all-stub baseline as the pin above).
+                         # PR #1254: current value from spec/rom_pins.json.
                          approved_sha("g5-stub-default/stub-stub-stub-stub"),
                          "all-stub default differs from pinned baseline")
 

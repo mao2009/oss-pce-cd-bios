@@ -13,14 +13,14 @@
         "variant": "main",
         "defines": []
       },
-      "sha256": "f75e53567328fac8657d3f17e0888a0c501c5d1afb1264390cf59511c285bd43",
+      "sha256": "3c0483156a22555652a8198ae275ad4d043c23b9493be4535b9208caf8fe058b",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "python3 tools/build_rom.py --mode debug; build_ipl_loader_bios(original, out, sel=0x0109, mode='debug', variant='main', defines=())",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 Owner-approved re-pin (2026-12-15); tests/host/test_696_default_image_hash.py"
+        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
       }
     },
     {
@@ -48,14 +48,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "f1df284400b3cab577089f4e3aa4ed32fd9e3b37c80b04596d22dabeb529fbee",
+      "sha256": "2b5cd3c3a4b0dceca933caf0fb62d224d6eea74b204e628d07096eeef56e53df",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/host/test_build_g5_35_host.py (intentional builder changes require Owner-approved pin updates)"
+        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
       }
     },
     {
@@ -83,14 +83,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "fab1f37f1cf0481a6368088f42113ea0fe0fadc3fcfbf66bfc66ebcd2af9ba89",
+      "sha256": "c0e3a86d89df8814a8785045f6b6f110ca768e8e74888d8095dbc9622a20e25a",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/host/test_build_g5_35_host.py (intentional builder changes require Owner-approved pin updates)"
+        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
       }
     },
     {
@@ -118,14 +118,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "73172ac57cbdd221513d33361e8f287ee6bbe20afcfa7a0c203ec2956829eefc",
+      "sha256": "345ef664e2dad3e009afa6e97d0857be1eb2607fced56a44a0876b43fa0baec9",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/host/test_build_g5_35_host.py (intentional builder changes require Owner-approved pin updates)"
+        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
       }
     },
     {
@@ -153,14 +153,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "b5d6d0e383bea1e7be242409334c663e502e0fdb611b8fd7efefa0d003db4004",
+      "sha256": "ee222661cdea355da6d7472827b372d351a544361f9335b1d42de7be4354ee36",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/host/test_build_g5_35_host.py (intentional builder changes require Owner-approved pin updates)"
+        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
       }
     },
     {
@@ -188,14 +188,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "18521495aab356354590b0b1b646cebb50333465b14a4c54242c8edbad7c50df",
+      "sha256": "e13f28f9c8cd875f3974b62561dee52a0cf6b7d33a298ff2638b9bec1a956aeb",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/host/test_build_g5_35_host.py (intentional builder changes require Owner-approved pin updates)"
+        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
       }
     },
     {
@@ -223,14 +223,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "12cb6c7e3d0d29a420f0efff43bfba5012784fdb2d292f48ef191149c361a362",
+      "sha256": "f7802cd77dfd0a5b2dc171955c62924b13fbdd6475fb8f84edcb21c3e2bcedbd",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/host/test_build_g5_35_host.py (intentional builder changes require Owner-approved pin updates)"
+        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
       }
     },
     {
@@ -258,14 +258,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "567e4a652535756cceba76b91ebfcce46fc794f8169a491427a3c2774a65b80c",
+      "sha256": "5a1d436490b583f0c551029d0b9162140a8e9e9ce4e56821740d455816c1a1cd",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/host/test_build_g5_35_host.py (intentional builder changes require Owner-approved pin updates)"
+        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
       }
     },
     {
@@ -293,14 +293,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "9eae3387bfd63c4af1381694d1373b7b0ff6361ed39a7a17a008e2fdb42c6bca",
+      "sha256": "c0d9cf49ed31be1e4241b12436c14d183bc85ed0d4fb956b679af8708c9b4e55",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/host/test_build_g5_35_host.py (intentional builder changes require Owner-approved pin updates)"
+        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
       }
     },
     {
@@ -328,14 +328,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "f04617378f175eedac53df1486a16359298c5e79779ca3521eca9294ba75ce8e",
+      "sha256": "6edccbdd1d30997bb6215859a47465ab0de035fd19c9912e44e87225a6779ea8",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/host/test_build_g5_35_host.py (intentional builder changes require Owner-approved pin updates)"
+        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
       }
     },
     {
@@ -363,14 +363,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "9f4a012bd33718a614cfe28170f752163ad8349970adf5cb21f3df8c99f8b694",
+      "sha256": "13e51f1b051317580f13209db10dd43cdbedf0923f996996d63844255cd96a31",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/host/test_build_g5_35_host.py (intentional builder changes require Owner-approved pin updates)"
+        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
       }
     },
     {
@@ -398,14 +398,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "9a74aabc3d4fd021423f20d76a685bc2359d902252da932e8332f1ad7f62e592",
+      "sha256": "70f7ac987d9687bdb7ab86dee2711aada482525a02477d1e69e1331944e6e941",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/host/test_build_g5_35_host.py (intentional builder changes require Owner-approved pin updates)"
+        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
       }
     },
     {
@@ -433,14 +433,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "3333cf72d33cdff735aa1ebdb004041bf3b213b6f474f1451630108bfc5fa23e",
+      "sha256": "d3c75a457526d31f0c5ffee113da4e9c723a76ac11571730d0da4ce7d5449cff",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/host/test_build_g5_35_host.py (intentional builder changes require Owner-approved pin updates)"
+        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
       }
     },
     {
@@ -468,14 +468,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "ba8f533993a8ecededd100d0ffb3211f660f2f95dd27d20067601d3b2923db77",
+      "sha256": "e230ee7d76203db333162ae6c64be139260786414bdebafe55fa22db1dd3356d",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/host/test_build_g5_35_host.py (intentional builder changes require Owner-approved pin updates)"
+        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
       }
     },
     {
@@ -503,14 +503,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "8458fcab4a45eaa2b44a2153238942cf06f82eaa43b57dfc59d92f003981ca4b",
+      "sha256": "c2d974d4df4d586076e7461c8f0fbe5c83c637b79cfd2b08de7fb8fa8de20f28",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/host/test_build_g5_35_host.py (intentional builder changes require Owner-approved pin updates)"
+        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
       }
     },
     {
@@ -538,14 +538,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "e79bc6a3075afd3023fb0d0739d71cd19acb0535aea9f8a354f371490a07033f",
+      "sha256": "379fdfa5d070c560dd7c7e0684a1bb367f514ac395578ae10b353b62e439c844",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/host/test_build_g5_35_host.py (intentional builder changes require Owner-approved pin updates)"
+        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
       }
     },
     {
@@ -573,14 +573,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "b5c98a1fc335fb8190f199a575ba913e6d5369681aa470c839f4732febae2161",
+      "sha256": "99b7d6932952c6f18ba142fcc23ec8c633199e8c59e4d9d1cbf05c04a798270e",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/host/test_build_g5_35_host.py (intentional builder changes require Owner-approved pin updates)"
+        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
       }
     },
     {
@@ -608,14 +608,14 @@
           "$2B": "experimental"
         }
       },
-      "sha256": "e8ddf83ed0fe1c3e9ddf3fe9a98e501e82f1800efbe32cdd011b4ec959087877",
+      "sha256": "9b3db05002620b5c5f8b926d48d5e224e884e4f5ca5120d1a629a4f4fb498087",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, private_input=False, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=experimental, cd_2C=experimental, cd_2B=experimental)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "#1236 R1 re-pin; tests/integration/test_g5_expg_843.py (ExpG image identity pin)"
+        "reference": "PR #1254 $42 MA_DIV16S normal-DEV bank4 migration; Owner-approved work (#76, #1020)"
       }
     }
   ]

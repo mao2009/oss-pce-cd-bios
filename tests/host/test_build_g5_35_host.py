@@ -78,9 +78,11 @@ PAIR1_STUB35_VECTOR = (0x4C, 0xD2, 0xE1)  # $34 EX_DMAMOD link removes one 5-byt
 # every G5 stub-default image. Base 671c8a90 (parent 31e27a6a, origin/main
 # 9d485815); pinned cc65 71746c8; cross-checked vs test-reported actuals.
 # Pre-guard values started at af103c4b...
-# #1236 R1 re-pin: the $34 EX_DMAMOD direct body grew 40 -> 41 B (+1 B) in
+# #1236 R1 (history): the $34 EX_DMAMOD direct body grew 40 -> 41 B (+1 B) in
 # lower OVERRIDES, shifting later bank0 bodies; same 32-build matrix and
 # pinned cc65 71746c8; regenerated from the builder, not hand-derived.
+# PR #1254 re-pinned this family for the $42 MA_DIV16S normal-DEV bank4
+# migration; the approved values live in spec/rom_pins.json.
 PINNED_OVERLAPPING_16_STUB = family_pins("g5-stub-default")
 
 
@@ -193,8 +195,9 @@ class BuildSprdma35HostTests(unittest.TestCase):
             data = rom.read_bytes()
             self.assertEqual(len(data), 262144)
             self.assertNotIn("ex_sprdma_entry", syms)
-            # #1236 R1: $34 body 40 -> 41 B; same matrix value as the
+            # #1236 R1 (history): $34 body 40 -> 41 B; same matrix value as the
             # all-stub baseline above (cross-checked vs test-reported actual).
+            # PR #1254: current value from spec/rom_pins.json ($42 bank4 migration).
             pinned = PINNED_OVERLAPPING_16_STUB["stub-stub-stub-stub"]  # $2D re-pin (Issue #55); see PINNED_OVERLAPPING_16_STUB note
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline")
@@ -573,8 +576,9 @@ class BuildSprdma35HostTests(unittest.TestCase):
                          # PINNED_OVERLAPPING_16_STUB note).
                          # $2D re-pin (Issue #55): same 4b19e48a image.
                          # $3B re-pin (Issue #69, merged): same 7f8487c9 image.
-                         # #1236 R1: $34 body 40 -> 41 B (same regenerated
+                         # #1236 R1 (history): $34 body 40 -> 41 B (same regenerated
                          # all-stub baseline as PINNED_OVERLAPPING_16_STUB).
+                         # PR #1254: current value from spec/rom_pins.json.
                          PINNED_OVERLAPPING_16_STUB["stub-stub-stub-stub"],
                          "all-stub default differs from pinned baseline")
 
