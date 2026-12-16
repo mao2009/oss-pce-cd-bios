@@ -156,8 +156,10 @@ class SourceShapeTests(unittest.TestCase):
         self.assertEqual(2, pushes)
         self.assertEqual(2, pulls)
         doc = CONTRACT_DOC.read_text(encoding="utf-8")
-        self.assertIn("caller SP >= $04", doc)
-        self.assertIn("entry SP >= $02", doc)
+        self.assertIn("caller SP >= $07", doc)
+        self.assertIn("entry SP >= $05", doc)
+        # 2 JSR return + 2 callee pushes + one 3-byte IRQ/NMI frame
+        self.assertEqual(2 + 2 + 3, 7)
 
     def test_capacity_and_placement_documented(self):
         doc = CONTRACT_DOC.read_text(encoding="utf-8")

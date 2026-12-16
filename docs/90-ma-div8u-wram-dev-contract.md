@@ -115,15 +115,18 @@ does not return a carry status for divide-by-zero; the WRAM encoding carries it.
 | Caller `JSR` return | 2 bytes |
 | Callee pushes | `PHP` + `PHY` = 2 bytes |
 | Maximum extra push depth | 2 |
-| Entry `S` floor (after the JSR push) | `$02` |
-| Caller `S` floor (before the JSR) | `$04` |
-| Post-push `S` floor | `$00` (no wrap) |
+| Entry `S` floor (after the JSR push) | `$05` |
+| Caller `S` floor (before the JSR) | `$07` |
+| Post-push `S` floor | `$03`; one 3-byte IRQ/NMI frame may then use `S=$00` without wrapping |
 | Pulls | Balanced on both exits before `RTS` |
 
 Per-slot stack-bound row for verification: `slot $50; max push depth 2;
-caller SP >= $04; entry SP >= $02; boundary cases S=$04 (accept) and S=$03
-(reject/out of contract)`. Host verification is by source/decode shape; real-core
-boundary execution is not claimed in this lane.
+interrupt reserve 3; caller SP >= $07; entry SP >= $05; boundary cases S=$07
+(accept) and S=$06 (reject/out of contract)`. The floor reserves one IRQ or
+NMI frame (both 3 bytes) while the routine keeps interrupts enabled and restores
+`P` exactly. Deeper interrupt-handler stack use is the handler's own contract.
+Host verification is by source/decode shape; real-core boundary execution is
+not claimed in this lane.
 
 ## 6. IRQ / NMI and reentrancy
 
@@ -140,7 +143,7 @@ boundary execution is not claimed in this lane.
 A caller may use this routine only when all of the following hold:
 
 1. MPR1 maps WRAM (`$F8`); `$FF` or another mapping is DENY.
-2. Caller `S >= $04` and the stack page is RAM.
+2. Caller `S >= $07` and the stack page is RAM (2 JSR + 2 callee + 3 interrupt frame).
 3. Caller `T = 0`. `T = 1` is out of contract (the pinned core may consume a
    preceding `SET` at the `JSR`; no `CLT` is executed here).
 4. No interrupt handler reenters this routine or writes `$20F8-$20FF` during it.
@@ -154,7 +157,7 @@ A caller may use this routine only when all of the following hold:
 | WRAM mapping (#719) | MPR1=`$F8` | MPR1=`$FF` (I/O) or other |
 | Arithmetic domain | `BL > 0` (canonical divmod) | `BL = 0` (fail-closed encoding only) |
 | CPU mode | `T = 0` | `T = 1` |
-| Stack | caller `S >= $04`, stack page RAM | `S < $04` (wrap) |
+| Stack | caller `S >= $07`, stack page RAM | `S < $07` (interrupt frame may wrap) |
 | Reentrancy | no concurrent user of `$20F8-$20FF` | interrupt reentry / concurrent writer |
 
 `DENY` here is a contract statement, not a runtime check: the routine does not
@@ -207,9 +210,17 @@ instruction shape (pushes/pulls, register and flag preservation, WRAM address
 allowlist, no MPR/TAM/TMA), stack row, ALLOW/DENY mapping via
 `tools/mpr1_stack_contract.py`, G5 classification, and ledger consistency.
 
-Not claimed: genuine ABI, reference JSR, real-core execution, boot, commercial
-compatibility, `DEV_CALLABLE`, release readiness. Geargrafx observations, where
-they exist elsewhere, are not proof of physical hardware behavior.
+Real-core evidence: `tests/integration/geargrafx_api.py` (`make dev-integration`)
+sets `MPR1=$F8`, seeds `AL/BL`, calls the linked `$50` body on the pinned
+Geargrafx core, and checks the returned `CL/DL`, `S`/`Y`/`P`/MPR preservation,
+and the RAM write set. It also runs mutated bodies (wrong `CMP` operand and wrong
+loop branch displacement) and requires each mutation to be detected. The DEV
+ledger keeps `real_core_evidence: []` (no dedicated per-slot driver) and
+`DEV_CALLABLE: 0`; this is not an ABI or release claim.
+
+Not claimed: genuine ABI, reference JSR, boot, commercial compatibility,
+`DEV_CALLABLE`, release readiness. Geargrafx observations are not proof of
+physical hardware behavior.
 
 ## Provenance
 

@@ -1564,7 +1564,7 @@
         "approved_by": null,
         "review_ref": null
       },
-      "note": "DEV ROM implemented (WRAM method, 78 B in lower OVERRIDES; normal DEV bank0 headroom 213 B -> 140 B, $E800 floor intact). Genuine ABI remains UNKNOWN; reference JSR 0/81; DEV_CALLABLE 0; NOT_READY until owner approval is recorded. The CPU A/X fixture tests/fixtures/div8u/slot_50.s is NOT this contract. ROM pin candidates for the changed DEV/G5 images are OWNER-APPROVAL-PENDING and are not approved in this lane. MA_CBASIS radix conversion remains out of scope."
+      "note": "DEV ROM implemented (WRAM method, 78 B in lower OVERRIDES; normal DEV bank0 headroom 213 B -> 140 B, $E800 floor intact). Genuine ABI remains UNKNOWN; reference JSR 0/81; DEV_CALLABLE 0; NOT_READY until owner approval is recorded. The CPU A/X fixture tests/fixtures/div8u/slot_50.s is NOT this contract. ROM pin candidates for the changed DEV/G5 images are OWNER-APPROVAL-PENDING and are not approved in this lane. MA_CBASIS radix conversion remains out of scope. Stack: caller SP >= $07 (2 JSR + 2 callee + one 3-byte IRQ/NMI frame); P is restored exactly."
     }
   ]
 }

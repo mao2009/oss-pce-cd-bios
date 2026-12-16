@@ -182,10 +182,16 @@ def compile_probe(output, source_name='geargrafx_api_probe.cpp', target_name='ge
     return target
 
 
-def run_probe(probe, rom, cue):
-    result = subprocess.run([str(probe), str(rom), str(cue)], timeout=30,
+def run_probe(probe, rom, cue, count=None, labels=None, traces=False):
+    command = [str(probe), str(rom), str(cue)]
+    if count is not None:
+        command.append(str(count))
+        if labels is not None:
+            command.append(str(labels))
+    result = subprocess.run(command, timeout=30,
                             check=True, capture_output=True, text=True)
     observations = [json.loads(line[4:]) for line in result.stdout.splitlines() if line.startswith('OBS ')]
+    trace_rows = [json.loads(line[6:]) for line in result.stdout.splitlines() if line.startswith('TRACE ')]
     caps = [json.loads(line[4:]) for line in result.stdout.splitlines() if line.startswith('CAP ')]
     if len(caps) != 1 or caps[0].get('instruction_step') is not True or caps[0].get('cdrom_hardware') is not True or caps[0].get('cdrom_media') is not True:
         raise ValueError('instruction debugger/System Card capability missing')
@@ -194,7 +200,104 @@ def run_probe(probe, rom, cue):
         raise ValueError('reset I/D flags do not match source-backed CPU contract')
     if [r['phase'] for r in observations] != ['loaded', 'cold', 'nonreturning', 'warm'] or len(banks) != 1:
         raise ValueError('missing real core observations')
-    return observations, banks[0]
+    return (observations, banks[0], trace_rows) if traces else (observations, banks[0])
+
+
+SLOT50 = 0x50
+WRAM_AL, WRAM_BL, WRAM_CL, WRAM_DL = 0x20F8, 0x20FA, 0x20FC, 0x20FE
+
+
+def slot50_wrapper(data, reset_at, al, bl):
+    """Reset-time wrapper that seeds AL/BL, calls the linked $50 body, and stops.
+
+    Returns (code, labels). `before_jsr`/`after_jsr` bracket the JSR so a real-core
+    checkpoint can compare S/Y/P/MPR before and after the call.
+    """
+    entry = int.from_bytes(data[SLOT50 * 3 + 1:SLOT50 * 3 + 3], 'little')
+    code = bytearray((0x78, 0xA9, 0xF8, 0x53, 0x02))  # SEI; LDA #$F8; TAM #$02 (MPR1 = WRAM)
+    for address, value in ((WRAM_AL, al), (WRAM_BL, bl), (WRAM_CL, 0xAA), (WRAM_DL, 0x55)):
+        code += bytes((0xA9, value, 0x8D, address & 0xFF, address >> 8))
+    before = 0xE000 + reset_at + len(code)
+    code += bytes((0x20, entry & 0xFF, entry >> 8))  # JSR api_slot_50
+    after = 0xE000 + reset_at + len(code)
+    code += bytes((0x80, 0xFE))  # BRA self
+    return bytes(code), {'before_jsr': before, 'after_jsr': after}
+
+
+def check_slot50_wram_execution(probe, data, output, cue, cases, tag_prefix="slot50"):
+    """Execute the linked $50 WRAM body on the real core and judge its observable contract.
+
+    RED before: $50 was called as if it were a nonreturning stub. This path seeds
+    AL/BL, waits for the return, and checks the WRAM result plus S/Y/P/MPR
+    preservation and the RAM write set.
+    """
+    reset = int.from_bytes(data[0x1ffe:0x2000], 'little')
+    reset_at = reset - 0xe000
+    evidence = []
+    for al, bl in cases:
+        code, labels = slot50_wrapper(data, reset_at, al, bl)
+        variant = bytearray(data)
+        variant[reset_at:reset_at + len(code)] = code
+        tag = f'{tag_prefix}-{al:02x}-{bl:02x}'
+        rom = output / f'{tag}.pce'
+        rom.write_bytes(variant)
+        labels_path = output / f'{tag}.lbl'
+        labels_path.write_text(''.join(f'{name} {value:04x}\n' for name, value in labels.items()),
+                               encoding='ascii')
+        rows, _bank, trace_rows = run_probe(probe, rom, cue, count=400, labels=labels_path, traces=True)
+        trace = {}
+        for row in trace_rows:
+            if row.get('phase') in labels:
+                trace.setdefault(row['phase'], row)
+        if set(trace) != set(labels):
+            raise ValueError(f'{tag}: wrapper checkpoint not reached: {sorted(trace)}')
+        before, after = trace['before_jsr'], trace['after_jsr']
+        if after['pc'] != labels['after_jsr']:
+            raise ValueError(f'{tag}: returned to ${after["pc"]:04X}, not ${labels["after_jsr"]:04X}')
+        if (after['sp'], after['y'], after['p'], after['mpr']) != (before['sp'], before['y'], before['p'], before['mpr']):
+            raise ValueError(f'{tag}: S/Y/P/MPR not preserved across $50: {before} -> {after}')
+        cl, dl = (0xFF, al) if bl == 0 else divmod(al, bl)
+        if (after['a'], after['x']) != (cl, dl):
+            raise ValueError(f'{tag}: A/X {after["a"]:02X}/{after["x"]:02X} != CL/DL {cl:02X}/{dl:02X}')
+        loaded = next(row for row in rows if row['phase'] == 'loaded')
+        cold = next(row for row in rows if row['phase'] == 'cold')
+        before_ram = bytes.fromhex(loaded['work_ram_hex'])
+        after_ram = bytes.fromhex(cold['work_ram_hex'])
+        changed = {i for i, (a, b) in enumerate(zip(before_ram, after_ram)) if a != b}
+        allowed = {WRAM_AL - 0x2000, WRAM_BL - 0x2000, WRAM_CL - 0x2000, WRAM_DL - 0x2000}
+        unexpected = changed - allowed - set(range(0x100, 0x200))  # stack page is transient
+        if unexpected:
+            raise ValueError(f'{tag}: unexpected WRAM writes at {sorted(unexpected)[:8]}')
+        for address, value in ((WRAM_AL, al), (WRAM_BL, bl), (WRAM_CL, cl), (WRAM_DL, dl)):
+            if after_ram[address - 0x2000] != value:
+                raise ValueError(f'{tag}: WRAM ${address:04X} != ${value:02X}')
+        evidence.append({'case': tag, 'al': al, 'bl': bl, 'cl': cl, 'dl': dl,
+                         'sp': after['sp'], 'y': after['y'], 'p': after['p'],
+                         'mpr': after['mpr'], 'changed_wram': sorted(changed)})
+    return evidence
+
+
+def check_slot50_mutations(probe, data, output, cue):
+    """RED proof for the real-core check: a wrong operand or branch target is detected."""
+    entry = int.from_bytes(data[SLOT50 * 3 + 1:SLOT50 * 3 + 3], 'little')
+    body_at = entry - 0xE000
+    body = data[body_at:body_at + 0x4E]
+    mutations = {
+        'cmp_operand': (body.index(bytes.fromhex('cd fa 20')), bytes.fromhex('cd fa 20'), bytes.fromhex('cd fb 20')),
+        'loop_branch': (body.index(bytes.fromhex('d0 db')), bytes.fromhex('d0 db'), bytes.fromhex('d0 00')),
+    }
+    detected = []
+    for name, (offset, old, new) in mutations.items():
+        mutated = bytearray(data)
+        mutated[body_at + offset:body_at + offset + len(old)] = new
+        try:
+            check_slot50_wram_execution(probe, bytes(mutated), output, cue, ((0x07, 0x03),),
+                                        tag_prefix=f'slot50-mutant-{name}')
+        except ValueError as error:
+            detected.append({'mutation': name, 'detected': str(error)[:120]})
+        else:
+            raise ValueError(f'slot50 mutation {name} was not detected')
+    return detected
 
 
 def assert_execution(observations, expected_pc, expected_x):
@@ -220,8 +323,8 @@ def main():
                                'disc': '32 MODE1/2352 zero-filled sectors', 'instruction_debugger': True,
                                'geargrafx_profile': 'separate debugger-enabled source-identical build',
                                'source_archive_sha256': DEPENDENCIES['geargrafx']['sha256']},
-                'api_exit': {'status': 'OBSERVED_ONE_SLOT',
-                             'reason': 'slot $1E EX_GETVER returns the DEV-defined contract; the other 80 slots are nonreturning stubs'},
+                'api_exit': {'status': 'OBSERVED_ONE_SLOT_ONE_DEV_BODY',
+                             'reason': 'slot $1E EX_GETVER returns the DEV-defined contract; slot $50 runs its WRAM DEV body; the other 79 slots are nonreturning stubs'},
                 'nmi': {'status': 'NOT_TESTED', 'reason': 'pinned Geargrafx HuC6280 has no NMI input or $FFFC dispatch'}}
     with tempfile.TemporaryDirectory(prefix='pce-api-probe-') as tmp:
         folder = Path(tmp)
@@ -239,7 +342,7 @@ def main():
             raise ValueError('reset vector or bank1 mapping mismatch')
         evidence['observations']['reset'] = rows
         evidence['bank1'] = bank
-        for slot in (0, 0x48, 0x50):
+        for slot in (0, 0x48, 0x4A):
             target = int.from_bytes(data[slot*3+1:slot*3+3], 'little')
             handler = int.from_bytes(data[target-0xe000+3:target-0xe000+5], 'little')
             variant = bytearray(data)
@@ -263,6 +366,10 @@ def main():
                 evidence['negative_cases'].append({'case': f'wrong_slot_target_{slot:02X}', 'observations': rows})
             else:
                 raise ValueError('negative wrong-entry ROM unexpectedly passed')
+        evidence['slot_50_wram_execution'] = check_slot50_wram_execution(
+            probe, data, output, cue,
+            ((0x07, 0x03), (0xFF, 0x01), (0xFF, 0x02), (0x00, 0xFF), (0xFF, 0x00)))
+        evidence['slot_50_wram_mutations'] = check_slot50_mutations(probe, data, output, cue)
         # Map candidate entry to bank1 FF padding via guest TAM, then bounded real stepping.
         bad = bytearray(data)
         bad[reset_at:reset_at+7] = bytes.fromhex('78 a9 01 53 80 80 fe')
@@ -279,7 +386,7 @@ def main():
         from geargrafx_contracts import run_contracts
         evidence['cpu_contract_experiments'] = run_contracts(probe, data, output, cue)
     (output / 'geargrafx-api-evidence.json').write_text(json.dumps(evidence, indent=2) + '\n')
-    print('PASS real Geargrafx System Card diagnostic: reset/cold/warm, slots 00/48/50, original 4 negatives; '
+    print('PASS real Geargrafx System Card diagnostic: reset/cold/warm, stub slots 00/48/4A + $50 WRAM body, original 4 negatives; '
           '9 CPU/RAM/IRQ1/IRQ2/timer/JSR-slot experiments, 9 loader cases, 2 procedure + 3 interrupt negatives; '
           'slot 1E EX_GETVER returned its DEV-defined contract; A/X/Y/P/SP/MPR/RAM observed; NMI NOT_TESTED')
 

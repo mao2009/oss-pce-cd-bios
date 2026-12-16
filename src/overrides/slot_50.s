@@ -23,8 +23,9 @@
 ;        performs no TAM/TMA, so it neither changes nor saves/restores MPR1.
 ;        MPR1=$FF (I/O) or any other mapping is DENY / out of contract.
 ;   precondition: caller T = 0. T = 1 is out of contract (as for slots $42/$43).
-;   stack: JSR return (2) + PHP + PHY (2). Balanced before RTS. Entry S >= $02,
-;        caller S >= $04 (no stack-page wrap).
+;   stack: JSR return (2) + PHP + PHY (2). Balanced before RTS. The floor also
+;        reserves one 3-byte IRQ/NMI frame: caller S >= $07, entry S >= $05.
+;        Deeper handler use is the handler's own stack contract.
 ;   IRQ/NMI: not masked (I preserved); the routine is NOT reentrant because it owns
 ;        the shared WRAM fields $20F8-$20FF. An interrupt handler that calls it or
 ;        writes those fields corrupts the operation.
