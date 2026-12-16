@@ -6,6 +6,8 @@
 ; BAT entries are row-major image columns; the VDC BAT row stride is at
 ; least 32 tiles, so a display routine must place row r at VRAM + r*32.
 ; VCE color words: bits 8-6 Green, 5-3 Red, 2-0 Blue. Do not edit by hand.
+; UNLINKED data unit: do not .include it from a bank before the #1248
+; placement decision (tools/build_rom.py fingerprints src/**/*.inc).
 
 logo_tile_count = 88
 logo_bat_columns = 16
