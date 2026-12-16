@@ -17,7 +17,7 @@ to normal DEV, and nothing here claims ABI VERIFIED (stays UNVERIFIED, 0/81).
   per-slot trampoline dispatcher under `src/trampoline/`.
   Linked by `src/bank0.cfg` (`ROM0`, OVERRIDES below the `$E800`
   diagnostic probe overlay floor).
-- **Extra banks — API bodies or data-only.** An API-body bank owns slot bodies only,
+- **Extra banks — API bodies, data-only, or code+data.** An API-body bank owns slot bodies only,
   never the API table, boot, or vectors. Banks are the `$C000-$DFFF`
   window under MPR6, linked by `src/bankN.cfg` (`CODE` at `$C000`).
   `spec/multibank_map.json` (experimental) maps `$3F`→bank1, `$34`→bank2,
@@ -26,8 +26,9 @@ to normal DEV, and nothing here claims ABI VERIFIED (stays UNVERIFIED, 0/81).
   `$44`→bank5 and `$45`→bank3, and declares `div16u_finish` (the `$43`
   tail) as a named bank0 shared routine for the bank4 `$42` body. A bank
   explicitly declared `data_only` (§9) carries non-API data instead and is
-  never an execution target. Further banks follow the same rule:
-  one window, one MPR, bodies or declared data only.
+  never an execution target; a bank declared `code_data` (§10) carries
+  non-API code and data together with declared entry names. Further banks
+  follow the same rule: one window, one MPR, bodies or declared content only.
 
 ## 2. Slot-to-bank mapping management
 
@@ -249,3 +250,58 @@ never treated as proof that a bank contains no executable code.
 
 This is not "any empty or unknown bank is allowed": undeclared banks stay
 `$FF` padding, and a map-named data bank without a built image is refused.
+
+## 10. Code+data banks
+
+A bank can be declared as **code+data** when it carries non-API executable
+code and data together, distinct from an API body bank and from a data-only
+bank (Issue #1266). The concrete user is the logo display unit: display code
+and the logo data share one bank, so the display needs no MPR switch between
+them. The declaration is explicit in the map:
+
+```json
+"banks": {
+  "7": {
+    "role": "code_data",
+    "window": "0xC000-0xDFFF",
+    "mpr": 6,
+    "sources": {
+      "code": "src/bank7/code_logo.s",
+      "data": "src/bank7/data_logo.s"
+    },
+    "entries": ["logo_entry"]
+  }
+}
+```
+
+Rules (fail-closed, `tools/build_multibank_experimental.py`):
+
+- Bank0 is the common bank and can never be code+data.
+- Only the exact role `code_data` may carry `sources`/`entries`; those fields
+  on any other role are refused, and a data-only bank may not add them (the
+  data-only contract is not relaxed).
+- The sources are `src/bank<N>/code_<name>.s` and `src/bank<N>/data_<name>.s`,
+  both in the declared bank's own directory and distinct. `entries` is a
+  non-empty list of unique ca65 symbol names: the bank's formal execution
+  targets.
+- Any slot `bank`, `dispatcher` or `body` reference to a code+data bank is
+  refused (it is never an API slot, dispatcher or API-body target), and it
+  cannot be a `shared_routines` entry. It is also never bank0, so a bank0-only
+  G5 image has no dispatcher into it: G5 keeps its bank0-only contract and the
+  safe path is logo omission/refusal, not execution of `$FF` padding.
+- Both linked objects are resolved from ld65 debug records (module -> file ->
+  line -> span -> segment) and each content kind must lie inside the declared
+  window at its actual logical address; the first linked byte must be at the
+  window base so the 8 KiB file offset maps one-to-one onto the window. Code
+  and data regions may not overlap, and the data object may not contain
+  assembled instruction spans.
+- Every declared entry must be a linked label in that bank, an instruction
+  boundary inside the code region (never the data region), and must not
+  collide with a bank0 API/dispatcher/body symbol. An entry that only exists
+  in another bank is refused as undeclared.
+- The bank is linked self-contained (no shared-routine or external imports)
+  with its own `bankN.cfg`. Provenance tracks both sources, and the existing
+  per-bank SHA-256 binding and promotion gate apply unchanged.
+
+Guarantee scope matches §9: structural verification of the declaration, the
+link and the declared entries, not a CPU-execution monitor or a disassembler.

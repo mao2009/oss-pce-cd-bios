@@ -26,6 +26,10 @@ else:
 PROFILE_ID = "multibank-experimental"
 # Banks with this role carry data only: no API slot, dispatcher or execution target.
 DATA_ONLY_ROLE = "data_only"
+# Banks with this role carry non-API executable code and data in one bank. The
+# declared entries are formal execution targets; the bank is never an API slot,
+# dispatcher or body target.
+CODE_DATA_ROLE = "code_data"
 ROM_NAME = "dev-multibank-experimental-not-compatible.pce"
 EXIT_OK, EXIT_ERROR = 0, 2
 
@@ -82,6 +86,8 @@ _BANK_CFG_KEY_RE = re.compile(r'^src/bank(\d+)\.cfg$')
 _BANK_BODY_KEY_RE = re.compile(r'^src/bank(\d+)/slot_[0-9A-Fa-f]{2}_bank\d+\.s$')
 # Data-only bank source: the bank number in the directory must match the map entry.
 _BANK_DATA_KEY_RE = re.compile(r'^src/bank(\d+)/data_[A-Za-z0-9_]+\.s$')
+# Code+data bank code source: same directory-bank rule as the data source.
+_BANK_CODE_KEY_RE = re.compile(r'^src/bank(\d+)/code_[A-Za-z0-9_]+\.s$')
 _DISPATCHER_KEY_RE = re.compile(r'^src/trampoline/multibank_dispatcher(?:_[0-9A-Fa-f]{2})?\.s$')
 
 # R1-01: per-slot explicit MPR operation allow contract. Default DENY.
@@ -133,6 +139,9 @@ def _data_only_source(bank: int, spec: dict) -> str | None:
             raise ValueError(f'multibank map bank {bank} has a source but role is not '
                              f'{DATA_ONLY_ROLE!r}')
         return None
+    if 'sources' in spec or 'entries' in spec:
+        raise ValueError(f'multibank map data-only bank {bank} may not declare '
+                         'code+data sources/entries')
     if bank == 0:
         raise ValueError('multibank map bank0 cannot be data-only (common bank)')
     source = spec.get('source')
@@ -146,6 +155,59 @@ def _data_only_source(bank: int, spec: dict) -> str | None:
         raise ValueError(f'multibank map data-only bank {bank} source {source!r} '
                          'belongs to another bank')
     return source
+
+
+def _code_data_sources(bank: int, spec: dict) -> tuple[str, str, tuple[str, ...]] | None:
+    """Validated (code, data, entries) for an explicitly declared code+data bank.
+
+    Returns None for a non-code+data bank (which may not carry `sources` or
+    `entries`). Both sources must live in that bank's own directory and use the
+    `code_<name>.s` / `data_<name>.s` naming. `entries` are ca65 symbol names
+    declared as the bank's formal execution targets; the linked address checks
+    happen in `_verify_code_data_bank`.
+    """
+    if not isinstance(spec, dict):
+        raise ValueError(f'multibank map bank {bank} spec is not an object')
+    if spec.get('role') != CODE_DATA_ROLE:
+        if 'sources' in spec or 'entries' in spec:
+            raise ValueError(f'multibank map bank {bank} has code+data sources/entries '
+                             f'but role is not {CODE_DATA_ROLE!r}')
+        return None
+    if bank == 0:
+        raise ValueError('multibank map bank0 cannot be code+data (common bank)')
+    sources = spec.get('sources')
+    if not isinstance(sources, dict) or set(sources) != {'code', 'data'}:
+        raise ValueError(f'multibank map code+data bank {bank} sources must declare '
+                         'exactly code and data')
+    resolved = {}
+    for kind, pattern, naming in (('code', _BANK_CODE_KEY_RE, 'code_<name>.s'),
+                                  ('data', _BANK_DATA_KEY_RE, 'data_<name>.s')):
+        source = sources[kind]
+        if not isinstance(source, str) or not source:
+            raise ValueError(f'multibank map code+data bank {bank} {kind} source missing')
+        match = pattern.fullmatch(source)
+        if match is None:
+            raise ValueError(f'multibank map code+data bank {bank} {kind} source '
+                             f'{source!r} is not src/bank<N>/{naming}')
+        if int(match.group(1)) != bank:
+            raise ValueError(f'multibank map code+data bank {bank} {kind} source '
+                             f'{source!r} belongs to another bank')
+        resolved[kind] = source
+    if resolved['code'] == resolved['data']:
+        raise ValueError(f'multibank map code+data bank {bank} code and data sources '
+                         'must be distinct')
+    entries = spec.get('entries')
+    if not isinstance(entries, list) or not entries:
+        raise ValueError(f'multibank map code+data bank {bank} entries missing or empty')
+    seen = set()
+    for entry in entries:
+        if not isinstance(entry, str) or not _SHARED_ROUTINE_NAME_RE.fullmatch(entry):
+            raise ValueError(f'multibank map code+data bank {bank} entry {entry!r} is '
+                             'not a symbol name')
+        if entry in seen:
+            raise ValueError(f'multibank map code+data bank {bank} duplicate entry {entry!r}')
+        seen.add(entry)
+    return resolved['code'], resolved['data'], tuple(entries)
 
 
 def _linked_segment_extents(bank_dbg: dict, what: str) -> list[tuple[str, int, int]]:
@@ -226,6 +288,135 @@ def _verify_data_bank(bank: int, bank_dbg: dict, banks: dict) -> None:
     _verify_data_only_spans(bank, bank_dbg)
 
 
+def _code_data_obj_name(bank: int, source: str) -> str:
+    """Deterministic object name for a code+data bank source (build and verify agree)."""
+    return f'bank{bank}_{Path(source).stem}.o'
+
+
+def _module_extents(bank_dbg: dict, module: str, what: str) -> list[tuple[str, int, int, bool]]:
+    """(segment, start, size) of every linked span belonging to object `module`.
+
+    ld65 debug info ties a span to a segment and a line to a source file, and a
+    file to its module. This is how code and data from two objects linked into
+    the same bank are told apart without relying on segment names.
+    """
+    mods = {m['id'] for m in bank_dbg.get('mod', [])
+            if isinstance(m, dict) and Path(str(m.get('name', ''))).name == module}
+    if not mods:
+        raise ValueError(f'{what}: module {module} missing from debug info')
+    files = {f['id'] for f in bank_dbg.get('file', []) if isinstance(f, dict)
+             and any(x in mods for x in str(f.get('mod', '')).split('+'))}
+    segs = {s['id']: s for s in bank_dbg.get('seg', []) if isinstance(s, dict) and 'id' in s}
+    spans = {s['id']: s for s in bank_dbg.get('span', []) if isinstance(s, dict) and 'id' in s}
+    extents = []
+    for line in bank_dbg.get('line', []):
+        if not isinstance(line, dict) or line.get('file') not in files:
+            continue
+        for sid in filter(None, str(line.get('span') or '').split('+')):
+            span = spans.get(sid)
+            if span is None:
+                raise ValueError(f'{what}: debug span {sid!r} missing')
+            seg = segs.get(span.get('seg'))
+            if seg is None:
+                raise ValueError(f'{what}: debug span {sid!r} has no segment')
+            try:
+                start = int(seg.get('start', '0'), 0) + int(span.get('start', '0'), 0)
+                size = int(span.get('size', '0'), 0)
+            except (TypeError, ValueError) as e:
+                raise ValueError(f'{what}: span metadata malformed: {e}')
+            if size:
+                extents.append((str(seg.get('name', '')), start, size, 'type' in span))
+    if not extents:
+        raise ValueError(f'{what}: module {module} links no content')
+    return extents
+
+
+def _merge_ranges(extents) -> list[tuple[int, int]]:
+    """Merged [start, end) ranges from (name, start, size, ...) extent records."""
+    ranges = sorted((start, start + size) for _name, start, size, *_rest in extents)
+    merged = []
+    for start, end in ranges:
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _verify_code_data_bank(bank: int, bank_dbg: dict, banks: dict,
+                           code_source: str, data_source: str,
+                           entries: tuple[str, ...], bank0_dbg: dict) -> None:
+    """Structural placement/entry check for a declared code+data bank.
+
+    Both the code and the data object are resolved from the ld65 debug records
+    (module -> file -> line -> span -> segment), so each content kind is checked
+    against the declared window at its actual logical address. The declared
+    entries must be instruction-boundary labels in the code region, never in the
+    data region or in an undeclared/foreign bank, and may not collide with a
+    bank0 API/dispatcher symbol. Guarantee scope matches the data-only bank: this
+    is structural verification of declaration, link and declared entries, not a
+    CPU-execution monitor or a disassembler.
+    """
+    wstart, wend = banks[bank]['window_start'], banks[bank]['window_end']
+    code_extents = _module_extents(
+        bank_dbg, _code_data_obj_name(bank, code_source),
+        f'code+data bank{bank} code')
+    data_extents = _module_extents(
+        bank_dbg, _code_data_obj_name(bank, data_source),
+        f'code+data bank{bank} data')
+    for what, extents in (('code', code_extents), ('data', data_extents)):
+        for name, start, size, _is_data in extents:
+            if start < wstart or start + size > wend:
+                raise ValueError(
+                    f'code+data bank{bank} {what} segment {name} ${start:04X}+${size:X} '
+                    f'outside declared window ${wstart:04X}-${wend:04X} '
+                    '(logical-physical mismatch)')
+    all_extents = code_extents + data_extents
+    base = min(start for _name, start, _size, _d in all_extents)
+    if base != wstart:
+        raise ValueError(
+            f'code+data bank{bank} linked content starts ${base:04X} != declared window '
+            f'${wstart:04X} (file offset does not map to the window base)')
+    code_ranges = _merge_ranges(code_extents)
+    data_ranges = _merge_ranges(data_extents)
+    for cstart, cend in code_ranges:
+        for dstart, dend in data_ranges:
+            if cstart < dend and dstart < cend:
+                raise ValueError(f'code+data bank{bank} code and data regions overlap '
+                                 f'(${max(cstart, dstart):04X})')
+    # The data object must be data only; the code object may contain both.
+    for _name, _start, _size, is_data in data_extents:
+        if not is_data:
+            raise ValueError(f'code+data bank{bank} data source contains an assembled '
+                             'instruction span (executable code); data must link data only')
+    instruction_starts = {start for _name, start, _size, is_data in code_extents
+                          if not is_data}
+    symbols: dict[str, set[int]] = {}
+    for s in bank_dbg.get('sym', []):
+        if isinstance(s, dict) and s.get('type') == 'lab' \
+                and 'name' in s and 'val' in s:
+            symbols.setdefault(s['name'], set()).add(int(s['val'], 0))
+    bank0_names = {s.get('name') for s in bank0_dbg.get('sym', []) if isinstance(s, dict)}
+    for entry in entries:
+        addresses = symbols.get(entry)
+        if not addresses:
+            raise ValueError(f'code+data bank{bank} entry {entry!r} is not a linked label '
+                             'in this bank (undeclared bank or missing entry)')
+        if len(addresses) != 1:
+            raise ValueError(f'code+data bank{bank} entry {entry!r} is ambiguous: '
+                             f'{sorted(addresses)}')
+        address = next(iter(addresses))
+        if not any(start <= address < end for start, end in code_ranges):
+            raise ValueError(f'code+data bank{bank} entry {entry!r} ${address:04X} is not '
+                             'in the code region (data-region entry refused)')
+        if address not in instruction_starts:
+            raise ValueError(f'code+data bank{bank} entry {entry!r} ${address:04X} is not '
+                             'an instruction boundary')
+        if entry in bank0_names:
+            raise ValueError(f'code+data bank{bank} entry {entry!r} collides with a '
+                             'bank0 API/dispatcher/body symbol')
+
+
 def map_required_multibank_input_keys(map_dict: dict, *, map_key: str = 'spec/multibank_map.json', profile: str | None = None) -> tuple:
     """Required multibank provenance keys derived from the actual map/profile.
 
@@ -251,6 +442,11 @@ def map_required_multibank_input_keys(map_dict: dict, *, map_key: str = 'spec/mu
         if isinstance(bspec, dict) and bspec.get('role') == DATA_ONLY_ROLE \
                 and isinstance(bspec.get('source'), str):
             keys.add(bspec['source'])
+        if isinstance(bspec, dict) and bspec.get('role') == CODE_DATA_ROLE \
+                and isinstance(bspec.get('sources'), dict):
+            for kind in ('code', 'data'):
+                if isinstance(bspec['sources'].get(kind), str):
+                    keys.add(bspec['sources'][kind])
     for sk, spec in slots.items():
         try:
             slot = int(sk, 16) if isinstance(sk, str) else int(sk)
@@ -310,6 +506,12 @@ def multibank_inputs(overrides_dict: dict, includes: frozenset = frozenset(), ro
         if isinstance(bspec, dict) and bspec.get('role') == DATA_ONLY_ROLE \
                 and isinstance(bspec.get('source'), str):
             tracked[bspec['source']] = root / bspec['source']
+        if isinstance(bspec, dict) and bspec.get('role') == CODE_DATA_ROLE \
+                and isinstance(bspec.get('sources'), dict):
+            for kind in ('code', 'data'):
+                source = bspec['sources'].get(kind)
+                if isinstance(source, str):
+                    tracked[source] = root / source
     for sk, spec in sorted(slots.items()):
         try:
             slot = int(sk, 16) if isinstance(sk, str) else int(sk)
@@ -361,7 +563,8 @@ def _validate_multibank_key(key: str) -> str | None:
     if key in _KNOWN_MAP_KEYS:
         return 'required'
     if _BANK_CFG_KEY_RE.match(key) or _BANK_BODY_KEY_RE.match(key) \
-            or _BANK_DATA_KEY_RE.match(key) or _DISPATCHER_KEY_RE.match(key):
+            or _BANK_DATA_KEY_RE.match(key) or _BANK_CODE_KEY_RE.match(key) \
+            or _DISPATCHER_KEY_RE.match(key):
         return 'required'
     if _OVERRIDE_KEY_RE.match(key):
         return 'override'
@@ -470,6 +673,7 @@ def verify_multibank_map(map_dict: dict) -> dict:
         if not isinstance(bank['mpr'], int) or not (0 <= bank['mpr'] <= 7):
             raise ValueError(f'multibank map bank {bank_key} mpr invalid')
     data_banks = set()
+    code_data_banks = set()
     for bank_key, bank in banks.items():
         try:
             bank_num = int(bank_key)
@@ -477,6 +681,8 @@ def verify_multibank_map(map_dict: dict) -> dict:
             continue
         if _data_only_source(bank_num, bank) is not None:
             data_banks.add(bank_num)
+        if _code_data_sources(bank_num, bank) is not None:
+            code_data_banks.add(bank_num)
     for slot_key, entry in slots.items():
         targets = [entry.get('bank')]
         for field in ('dispatcher', 'body'):
@@ -489,6 +695,9 @@ def verify_multibank_map(map_dict: dict) -> dict:
         for target in targets:
             if isinstance(target, int) and target in data_banks:
                 raise ValueError(f'multibank map slot {slot_key} targets data-only bank {target}')
+            if isinstance(target, int) and target in code_data_banks:
+                raise ValueError(f'multibank map slot {slot_key} targets code+data bank {target} '
+                                 '(no API/dispatcher semantics)')
     return map_dict
 
 
@@ -1065,6 +1274,7 @@ def load_multibank_map(map_path=None, expected_profile=None) -> dict:
     logical-physical consistency, and shared-routine refs.
 
     Returns `{'slots': {slot: {...}}, 'banks': {bank: {...}}, 'data_banks': {bank: source},
+    'code_data_banks': {bank: {'code': source, 'data': source, 'entries': (...)}},
     'shared_bank0': [...], 'shared_names': [...]}`. Named shared routines are resolved
     from the linked bank0 labels by the caller (resolve_shared_routines); the loader only
     checks their syntax and uniqueness.
@@ -1093,6 +1303,7 @@ def load_multibank_map(map_path=None, expected_profile=None) -> dict:
         raise ValueError('multibank map banks missing or empty')
     banks: dict[int, dict] = {}
     data_banks: dict[int, str] = {}
+    code_data_banks: dict[int, dict] = {}
     for key, spec in raw_banks.items():
         if not isinstance(key, str):
             raise ValueError(f'multibank map bank key {key!r} is not a string')
@@ -1121,6 +1332,14 @@ def load_multibank_map(map_path=None, expected_profile=None) -> dict:
         if data_source is not None:
             data_banks[bank] = data_source
             record['data_source'] = data_source
+        code_data = _code_data_sources(bank, spec)
+        if code_data is not None:
+            code_source, data_source, entries = code_data
+            code_data_banks[bank] = {'code': code_source, 'data': data_source,
+                                     'entries': entries}
+            record['code_source'] = code_source
+            record['data_source'] = data_source
+            record['entries'] = entries
         banks[bank] = record
     if 0 not in banks:
         raise ValueError('multibank map declares no bank0 common bank')
@@ -1185,6 +1404,9 @@ def load_multibank_map(map_path=None, expected_profile=None) -> dict:
             if target in data_banks:
                 raise ValueError(f'multibank map slot ${slot:02X} targets data-only bank '
                                  f'{target} (no API/dispatcher semantics)')
+            if target in code_data_banks:
+                raise ValueError(f'multibank map slot ${slot:02X} targets code+data bank '
+                                 f'{target} (no API/dispatcher semantics)')
         entry = _parse_hex_int(spec.get('entry'), f'slot ${slot:02X} entry')
         want_entry = FIRST_ENTRY + 3 * slot
         if entry != want_entry:
@@ -1240,6 +1462,7 @@ def load_multibank_map(map_path=None, expected_profile=None) -> dict:
                 raise ValueError(f'multibank map shared_routines bank0 entry {entry!r} '
                                  'is neither a 0x address nor a symbol name')
     return {'slots': slots, 'banks': banks, 'data_banks': data_banks,
+            'code_data_banks': code_data_banks,
             'shared_bank0': sorted(shared_bank0),
             'shared_names': sorted(shared_names), 'raw': m}
 
@@ -2822,6 +3045,7 @@ def verify_multibank(bank0, bank1_or_data, data_or_dbg=None, dbg_or_overridden=N
     slots = ledger['slots']
     banks = ledger['banks']
     data_banks = ledger['data_banks']
+    code_data_banks = ledger['code_data_banks']
     shared_bank0 = ledger['shared_bank0']
     shared_names = ledger['shared_names']
     # Named shared routines: the map never pins an address. The caller must
@@ -2848,12 +3072,15 @@ def verify_multibank(bank0, bank1_or_data, data_or_dbg=None, dbg_or_overridden=N
     for slot in sorted(slots):
         if slot not in overridden_set:
             raise ValueError(f'map slot ${slot:02X} is not a built override (undeclared slot)')
-    # A data-only bank is never an API/dispatcher execution target, even if a
-    # caller-side verifier is given a hand-built slot record.
+    # A data-only or code+data bank is never an API/dispatcher execution target,
+    # even if a caller-side verifier is given a hand-built slot record.
     for slot, spec in sorted(slots.items()):
         for target in (spec['bank'], spec['dispatcher_bank'], spec['body_bank']):
             if target in data_banks:
                 raise ValueError(f'map slot ${slot:02X} targets data-only bank {target} '
+                                 '(no API/dispatcher semantics)')
+            if target in code_data_banks:
+                raise ValueError(f'map slot ${slot:02X} targets code+data bank {target} '
                                  '(no API/dispatcher semantics)')
     # Image coverage: bank0 and every declared extra bank must match; undeclared padding.
     if bytes(data[:BANK_BYTES]) != bytes(bank0):
@@ -2891,6 +3118,15 @@ def verify_multibank(bank0, bank1_or_data, data_or_dbg=None, dbg_or_overridden=N
         if bb == b'\xFF' * BANK_BYTES:
             raise ValueError(f'data-only bank{bank} is all padding (no data linked)')
         _verify_data_bank(bank, bd, banks)
+    # A code+data bank carries both objects; each kind's linked extents and the
+    # declared execution entries are checked against the declared window.
+    for bank in sorted(code_data_banks):
+        bb, bd = extra[bank]
+        if bb == b'\xFF' * BANK_BYTES:
+            raise ValueError(f'code+data bank{bank} is all padding (no content linked)')
+        declaration = code_data_banks[bank]
+        _verify_code_data_bank(bank, bd, banks, declaration['code'],
+                               declaration['data'], declaration['entries'], dbg)
     # Shared-routine actual placement.
     bank0_starts = _instruction_starts(dbg)
     for addr in shared_bank0:
@@ -2954,6 +3190,7 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
     map_dict = load_multibank_map(map_file, expected_profile=profile_id)
     slots_info = map_dict['slots']  # int slot -> spec
     data_banks = map_dict['data_banks']  # int bank -> repo-relative data source
+    code_data_banks = map_dict['code_data_banks']  # int bank -> {code, data, entries}
     map_slots = sorted(slots_info.keys())
 
     slots = load_slots()
@@ -3113,6 +3350,45 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
                                bank_num, deadline=deadline)
             bbytes = bank_bin.read_bytes()
             # Data-only means no API/shared-routine imports either.
+            check_bank_linked_imports(
+                (output / f"bank{bank_num}.map").read_text(encoding="utf-8"), set(), {})
+            bdbg = parse_dbg((output / f"bank{bank_num}.dbg").read_text(encoding="utf-8"))
+            extra_banks[bank_num] = (bbytes, bdbg)
+            continue
+        if bank_num in code_data_banks:
+            # Code+data bank: non-API executable code and data in one window.
+            # The ledger already refused any slot/API reference; link both
+            # declared objects here and keep the bank self-contained (no
+            # shared-routine or external imports).
+            if bank_slots:
+                raise ValueError(f'code+data bank{bank_num} owns API slots')
+            declaration = code_data_banks[bank_num]
+            cfg = _bank_cfg_src(bank_num, src_root)
+            bank_objs = []
+            for kind in ('code', 'data'):
+                source = declaration[kind]
+                src = src_root / source
+                if not src.is_file():
+                    raise ValueError(f'code+data bank{bank_num} {kind} source missing: '
+                                     f'{source}')
+                o = output / _code_data_obj_name(bank_num, source)
+                dep = o.with_suffix('.d')
+                _bounded_run([ca65, str(src), '-o', str(o), '--create-dep', str(dep), '-g'],
+                             deadline=deadline, check=True)
+                dep_lines = dep.read_text(encoding='utf-8').splitlines()
+                if dep_lines:
+                    includes.update(
+                        Path(d).resolve()
+                        for d in dep_lines[0].partition(':')[2].split()[1:]
+                    )
+                bank_objs.append(o)
+            bank_bin = output / f"bank{bank_num}.bin"
+            _run_ld65_for_bank([ld65, "-C", str(cfg), "-o", str(bank_bin),
+                                "-m", str(output / f"bank{bank_num}.map"),
+                                "--dbgfile", str(output / f"bank{bank_num}.dbg"),
+                                *map(str, bank_objs)],
+                               bank_num, deadline=deadline)
+            bbytes = bank_bin.read_bytes()
             check_bank_linked_imports(
                 (output / f"bank{bank_num}.map").read_text(encoding="utf-8"), set(), {})
             bdbg = parse_dbg((output / f"bank{bank_num}.dbg").read_text(encoding="utf-8"))
