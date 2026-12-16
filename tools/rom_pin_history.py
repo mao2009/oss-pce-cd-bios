@@ -13,7 +13,7 @@ one another; a value that cannot be established is `null` with an
 `unknown_reasons` entry instead of a guess.
 
 Usage:
-  python3 tools/rom_pin_history.py [validate] [--history PATH] [--manifest PATH]
+  python3 tools/rom_pin_history.py [--history PATH] [--manifest PATH]
 
 Exit status: 0 when the history is structurally valid (inconsistencies with
 the manifest are reported as warnings), 1 when it is invalid.
@@ -21,15 +21,18 @@ the manifest are reported as warnings), 1 when it is invalid.
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import re
 import sys
 from pathlib import Path
+from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_HISTORY = ROOT / "spec" / "rom_pin_history.json"
 DEFAULT_MANIFEST = ROOT / "spec" / "rom_pins.json"
 SCHEMA = "pce-rom-pin-history-v1"
+MANIFEST_SCHEMA = "pce-rom-pins-v1"
 
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -91,6 +94,23 @@ def is_sha256(value) -> bool:
 
 def is_commit(value) -> bool:
     return isinstance(value, str) and COMMIT_RE.match(value) is not None
+
+
+def is_date(value) -> bool:
+    if not isinstance(value, str) or DATE_RE.match(value) is None:
+        return False
+    try:
+        datetime.date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def is_https_url(value) -> bool:
+    if not isinstance(value, str):
+        return False
+    parsed = urlparse(value)
+    return parsed.scheme == "https" and bool(parsed.netloc)
 
 
 def _fail(message: str):
@@ -187,11 +207,9 @@ def _validate_approval(rom_id: str, where: str, approval, pin: str) -> None:
     _check_optional(approval["target_head"], f"{rom_id}{where}: owner_approval.target_head",
                     is_commit, "a full 40-hex commit")
     _check_optional(approval["comment_url"], f"{rom_id}{where}: owner_approval.comment_url",
-                    lambda value: isinstance(value, str) and value.startswith("https://"),
-                    "an https:// URL")
+                    is_https_url, "an https:// URL with a host")
     _check_optional(approval["ruling_date"], f"{rom_id}{where}: owner_approval.ruling_date",
-                    lambda value: isinstance(value, str) and DATE_RE.match(value) is not None,
-                    "a YYYY-MM-DD date")
+                    is_date, "a YYYY-MM-DD calendar date")
 
 
 def _validate_reasons(rom_id: str, where: str, record: dict) -> None:
@@ -257,10 +275,9 @@ def _validate_record(rom_id: str, index: int, record) -> None:
 
 
 def _manifest_entries(manifest: dict) -> dict:
-    try:
-        entries = manifest["roms"]
-    except (TypeError, KeyError) as exc:
-        raise PinHistoryError("manifest must contain a 'roms' list") from exc
+    if not isinstance(manifest, dict) or manifest.get("schema") != MANIFEST_SCHEMA:
+        raise PinHistoryError(f"manifest schema must be {MANIFEST_SCHEMA!r}")
+    entries = manifest.get("roms")
     if not isinstance(entries, list):
         raise PinHistoryError("manifest 'roms' must be a list")
     result = {}

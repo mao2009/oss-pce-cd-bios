@@ -151,6 +151,26 @@ class RomPinHistoryTest(unittest.TestCase):
         self.assert_invalid(history(("rom-a", []), ("rom-b", [])),
                             manifest(manifest_entry("rom-a", pin)))
 
+    def test_manifest_schema_is_required(self):
+        pin = sha(b"A")
+        wrong = manifest(manifest_entry("rom-a", pin))
+        wrong["schema"] = "not-pce-rom-pins-v1"
+        self.assert_invalid(history(("rom-a", [])), wrong)
+
+    def test_impossible_calendar_date_is_rejected(self):
+        pin = sha(b"A")
+        bad = record(pin)
+        bad["owner_approval"]["ruling_date"] = "2026-13-99"
+        self.assert_invalid(history(("rom-a", [bad])),
+                            manifest(manifest_entry("rom-a", pin)))
+
+    def test_approval_url_needs_an_https_host(self):
+        pin = sha(b"A")
+        bad = record(pin)
+        bad["owner_approval"]["comment_url"] = "https://"
+        self.assert_invalid(history(("rom-a", [bad])),
+                            manifest(manifest_entry("rom-a", pin)))
+
     def test_history_cannot_change_approval(self):
         approved, candidate = sha(b"A"), sha(b"B")
         manifest_path = self.dir / "rom_pins.json"
@@ -172,6 +192,13 @@ class RomPinHistoryTest(unittest.TestCase):
         self.assertTrue(results[0]["needs_approval"])
         self.assertEqual(manifest_path.read_bytes(), before,
                          "history must never rewrite the pin manifest")
+
+    def test_origin_commit_matches_the_pre_change_baseline(self):
+        # Captured at 96754168 (origin/main before #1261): every entry carries
+        # the opaque #1236 manifest-lineage token. It is never a build source.
+        manifest = json.loads((ROOT / "spec" / "rom_pins.json").read_text(encoding="utf-8"))
+        self.assertEqual({e["generation"]["origin_commit"] for e in manifest["roms"]},
+                         {"62726951"})
 
     def test_origin_commit_is_never_rewritten(self):
         manifest_path = ROOT / "spec" / "rom_pins.json"
@@ -195,6 +222,11 @@ class RomPinHistoryTest(unittest.TestCase):
 
     def test_cli_reports_valid_history(self):
         self.assertEqual(rom_pin_history.main([]), 0)
+
+    def test_cli_reports_invalid_history(self):
+        path = self.dir / "history.json"
+        path.write_text("{}\n", encoding="utf-8")
+        self.assertEqual(rom_pin_history.main(["--history", str(path)]), 1)
 
 
 if __name__ == "__main__":

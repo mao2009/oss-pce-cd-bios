@@ -16,7 +16,7 @@ file.
 
 | Concept | Field | Rule |
 |---|---|---|
-| Initial manifest lineage | `initial_manifest_lineage` | Read-only mirror of `generation.origin_commit`. Opaque token; never resolved, expanded, or compared with a build source. |
+| Initial manifest lineage | `initial_manifest_lineage` | Read-only mirror of `generation.origin_commit`: the initial lineage, **not** the build source. Opaque token that may be a short SHA; never resolved, expanded, or compared with `build_source_commit`. |
 | Current build source | `build_source_commit` | Full 40-hex `git rev-parse HEAD` of the checkout actually built, including dirty state. Not the approval head and not the merge commit. |
 | Generation conditions | `generation_conditions` | `config`, `procedure`, `pinned_cc65`, `cc65_revision`, `working_tree_dirty`. Reuses the manifest's `config`/`procedure`/`pinned_cc65` meanings instead of redefining them. |
 | Pin registration commit | `pin_registration_commit` | Commit that first wrote this approved `sha256` for this id into the manifest (`git log -S<sha>` / blame). Distinct from measurement source and integration. |
@@ -67,8 +67,10 @@ name.
 }
 ```
 
-`generation_conditions` itself may be `null`. Commits are always full 40-hex
-values; short SHAs are recorded as `null` with a reason.
+`generation_conditions` itself may be `null`. All commit fields except
+`initial_manifest_lineage` are full 40-hex values; a short SHA is recorded as
+`null` with a reason. `initial_manifest_lineage` is an opaque token and may
+legitimately be a short SHA.
 
 ## Operational rules
 
