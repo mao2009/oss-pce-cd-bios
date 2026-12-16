@@ -103,6 +103,30 @@ class RomPinHistoryTest(unittest.TestCase):
         data = history(("rom-a", [record(first), record(second)]))
         rom_pin_history.validate_history(data, manifest(manifest_entry("rom-a", second)))
 
+    def test_superseded_generation_is_not_an_inconsistency(self):
+        # A was approved in an earlier generation; B is current and in the manifest.
+        first, second = sha(b"A"), sha(b"B")
+        data = history(("rom-a", [record(first), record(second)]))
+        manifest_data = manifest(manifest_entry("rom-a", second))
+        rom_pin_history.validate_history(data, manifest_data)
+        self.assertEqual(rom_pin_history.history_inconsistencies(data, manifest_data), [])
+
+    def test_only_the_latest_generation_is_compared(self):
+        first, second = sha(b"A"), sha(b"B")
+        data = history(("rom-a", [record(first), record(second)]))
+        findings = rom_pin_history.history_inconsistencies(
+            data, manifest(manifest_entry("rom-a", first)))
+        self.assertEqual([(f["id"], f["index"], f["field"]) for f in findings],
+                         [("rom-a", 1, "pin_sha256")])
+
+    def test_approval_without_recorded_history_is_not_an_inconsistency(self):
+        # The manifest may be updated before the generation is registered.
+        pin = sha(b"A")
+        data = history(("rom-a", []))
+        manifest_data = manifest(manifest_entry("rom-a", pin))
+        rom_pin_history.validate_history(data, manifest_data)
+        self.assertEqual(rom_pin_history.history_inconsistencies(data, manifest_data), [])
+
     def test_null_concept_with_reason_is_accepted(self):
         pin = sha(b"A")
         data = history(("rom-a", [record(
@@ -131,6 +155,33 @@ class RomPinHistoryTest(unittest.TestCase):
         pin = sha(b"A")
         self.assert_invalid(history(("rom-a", [record(pin, build_source_commit="abcd1234")])),
                             manifest(manifest_entry("rom-a", pin)))
+
+    def test_sha256_with_trailing_newline_is_rejected(self):
+        pin = sha(b"A")
+        self.assert_invalid(history(("rom-a", [record(pin + "\n")])),
+                            manifest(manifest_entry("rom-a", pin)))
+
+    def test_commit_with_trailing_newline_is_rejected(self):
+        pin = sha(b"A")
+        self.assert_invalid(
+            history(("rom-a", [record(pin, build_source_commit="a" * 40 + "\n")])),
+            manifest(manifest_entry("rom-a", pin)))
+
+    def test_history_schema_is_required(self):
+        pin = sha(b"A")
+        data = history(("rom-a", []))
+        data["schema"] = "not-pce-rom-pin-history-v1"
+        self.assert_invalid(data, manifest(manifest_entry("rom-a", pin)))
+
+    def test_manifest_and_history_cover_all_18_pins(self):
+        loaded = rom_pin_history.load_history()
+        canonical_manifest = json.loads(
+            (ROOT / "spec" / "rom_pins.json").read_text(encoding="utf-8"))
+        rom_pin_history.validate_history(loaded, canonical_manifest)
+        self.assertEqual(len(canonical_manifest["roms"]), 18)
+        self.assertEqual(len(loaded["roms"]), 18)
+        self.assertEqual(set(loaded["roms"]),
+                         {entry["id"] for entry in canonical_manifest["roms"]})
 
     def test_duplicate_generation_is_rejected(self):
         pin = sha(b"A")

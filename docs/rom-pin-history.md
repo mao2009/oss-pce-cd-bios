@@ -29,7 +29,9 @@ file.
 `owner_approval` also carries `approved_sha256` (must equal the record's
 `pin_sha256`) and `ruling_date` (`YYYY-MM-DD`). Equality between any two fields
 is allowed only when independently measured; it is never assumed from a field
-name.
+name. `owner_approval.comment_url` is format-checked only (https scheme and
+host): this sidecar is not an approval authority and does not authenticate the
+reference.
 
 ## Schema
 
@@ -74,30 +76,41 @@ legitimately be a short SHA.
 
 ## Operational rules
 
-* **Append only.** Add one record per measured/approved pin identity. Never edit
-  or remove an earlier record, even after a later generation supersedes it.
+* **Append only.** A record is a *finalized* description of one approved pin
+  identity (`pin_sha256`). Add it after the generation is integrated and never
+  edit or remove it, even after a later generation supersedes it.
   `pin_sha256` is unique within a pin id's list.
+* **One identity, one record.** Re-approving or regenerating the same hash is
+  the same pin identity, so it does not add a second record. Multiple
+  generations of the same hash are not needed: record the event in the
+  manifest's approval reference or the PR, not here. A different hash is a new
+  generation and gets a new appended record.
 * **No null without a reason.** Every `null` concept needs an
   `unknown_reasons` entry keyed by its field path (for example
   `owner_approval.comment_url`). A reason on a field that has a value is
   rejected as a contradiction. Never guess to avoid a reason.
 * **Exact coverage.** The set of pin ids in the history equals the set in the
   manifest. A new manifest pin starts as an empty list; an id is never removed.
-* **Manifest wins.** If history and manifest disagree, the record is reported
-  as inconsistent for review and the manifest value stays untouched.
+* **Manifest wins.** If the latest record and the manifest disagree, the record
+  is reported as inconsistent for review and the manifest value stays
+  untouched. A superseded older record is normal past history, not a
+  disagreement; an empty list (approval exists, generation not recorded yet) is
+  not a disagreement either.
 * **No authority.** The history has no approval field that the pin tools accept.
   A record alone can never pass `check` or authorize `update`.
 
-### Adding a record
+### Recording a generation
 
-1. Measure the candidate and record `pin_sha256`, `build_source_commit`,
-   `generation_conditions`, and `pin_registration_commit` when known.
-2. Append the Owner approval (`approved_sha256`, `target_head`,
-   `comment_url`, `ruling_date`) only from the actual ruling text.
-3. Append `main_sync_commits` as merges happen, then the
-   `actual_merge_target_head` and, after merge, `integration_commit`.
-4. Run `python3 tools/rom_pin_history.py`. Unknown values stay `null` with a
-   reason; they are not backfilled later by assumption.
+1. While the generation is in progress, keep its measurements, Owner approval
+   references, main syncs and merge target in the PR body/comments and the
+   linked Issue. Do not add a partial record to `spec/rom_pin_history.json`.
+2. After integration, append exactly one complete record with the measured
+   values. Anything that cannot be established stays `null` with an
+   `unknown_reasons` entry; it is never backfilled later by assumption.
+3. Never edit an existing record. If a finalized record turns out to be wrong
+   or incomplete, report it in the PR/Issue for review; the file is evidence
+   only and is not rewritten.
+4. Run `python3 tools/rom_pin_history.py`.
 5. Run `python3 tools/rom_pins.py check` to confirm pin behavior is unchanged.
 
 ## Referencing this in PR bodies
@@ -122,3 +135,11 @@ python3 tools/rom_pin_history.py [--history PATH] [--manifest PATH]
 
 Exit status is 0 for a structurally valid history (manifest inconsistencies are
 printed as warnings) and 1 for an invalid one. The command is read-only.
+
+The validator checks **one snapshot**: schema and field shapes, `null` with a
+reason, unique `pin_sha256` within a pin id's list, and exact pin-id coverage
+when a manifest is supplied. Append-only across revisions (that earlier records
+are unchanged and new ones are only appended) is an **operational rule**
+enforced by review; the stateless validator performs no Git-history analysis.
+Against the manifest it reports only the latest record's `pin_sha256` and any
+`initial_manifest_lineage` mismatch, never a superseded generation.

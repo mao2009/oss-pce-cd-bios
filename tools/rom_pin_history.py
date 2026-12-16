@@ -89,11 +89,11 @@ class PinHistoryError(Exception):
 
 
 def is_sha256(value) -> bool:
-    return isinstance(value, str) and SHA256_RE.match(value) is not None
+    return isinstance(value, str) and SHA256_RE.fullmatch(value) is not None
 
 
 def is_commit(value) -> bool:
-    return isinstance(value, str) and COMMIT_RE.match(value) is not None
+    return isinstance(value, str) and COMMIT_RE.fullmatch(value) is not None
 
 
 def is_date(value) -> bool:
@@ -106,7 +106,8 @@ def is_date(value) -> bool:
     return True
 
 
-def is_https_url(value) -> bool:
+def is_https_url_format(value) -> bool:
+    """Check the URL shape only; this tool never authenticates the reference."""
     if not isinstance(value, str):
         return False
     parsed = urlparse(value)
@@ -207,7 +208,7 @@ def _validate_approval(rom_id: str, where: str, approval, pin: str) -> None:
     _check_optional(approval["target_head"], f"{rom_id}{where}: owner_approval.target_head",
                     is_commit, "a full 40-hex commit")
     _check_optional(approval["comment_url"], f"{rom_id}{where}: owner_approval.comment_url",
-                    is_https_url, "an https:// URL with a host")
+                    is_https_url_format, "an https:// URL with a host (format only)")
     _check_optional(approval["ruling_date"], f"{rom_id}{where}: owner_approval.ruling_date",
                     is_date, "a YYYY-MM-DD calendar date")
 
@@ -291,11 +292,15 @@ def _manifest_entries(manifest: dict) -> dict:
 
 
 def validate_history(history, manifest=None) -> None:
-    """Validate structure, append-only uniqueness, and (optionally) pin-id coverage.
+    """Validate one snapshot: structure, record uniqueness, and pin-id coverage.
 
     `manifest` is an already-parsed `spec/rom_pins.json` object. Passing it only
     checks that the history names exactly the manifest's pin ids; it never
     compares or changes approved values.
+
+    Append-only across revisions (records are only added at the end and earlier
+    records are unchanged) is an operational rule enforced by review; this
+    stateless function sees one snapshot and cannot detect it.
     """
     if not isinstance(history, dict) or history.get("schema") != SCHEMA:
         _fail(f"history schema must be {SCHEMA!r}")
@@ -319,7 +324,7 @@ def validate_history(history, manifest=None) -> None:
             pin = record["pin_sha256"]
             if pin in seen:
                 _fail(f"{rom_id}[{index}]: duplicate pin_sha256 {pin} "
-                      "(history is append-only; a generation is recorded once)")
+                      "(one record per pin identity; see docs/rom-pin-history.md)")
             seen.add(pin)
 
     if manifest is not None:
@@ -336,10 +341,17 @@ def validate_history(history, manifest=None) -> None:
 
 
 def history_inconsistencies(history: dict, manifest: dict) -> list:
-    """Report records that disagree with the manifest; never authorizes anything.
+    """Report the latest generation's disagreement with the manifest.
 
     The manifest wins. An inconsistency is evidence for review, not a reason to
     change an approved pin.
+
+    History is append-only, so an older record whose `pin_sha256` differs from
+    the current manifest value is normal superseded history, not a finding. Only
+    the latest record per pin id is compared. An empty list means the pin is
+    approved but its generation is not recorded yet; that is not a finding
+    either. `initial_manifest_lineage` is never rewritten, so every record is
+    still checked against `generation.origin_commit`.
     """
     entries = _manifest_entries(manifest)
     findings = []
@@ -352,10 +364,6 @@ def history_inconsistencies(history: dict, manifest: dict) -> list:
         approved = entry.get("sha256")
         lineage = (entry.get("generation") or {}).get("origin_commit")
         for index, record in enumerate(records):
-            if record["pin_sha256"] != approved:
-                findings.append({"id": rom_id, "index": index, "field": "pin_sha256",
-                                 "detail": f"history {record['pin_sha256']} is not the "
-                                           f"manifest-approved value {approved}"})
             if (record["initial_manifest_lineage"] is not None
                     and lineage is not None
                     and record["initial_manifest_lineage"] != lineage):
@@ -363,6 +371,14 @@ def history_inconsistencies(history: dict, manifest: dict) -> list:
                                  "field": "initial_manifest_lineage",
                                  "detail": "history lineage differs from "
                                            "generation.origin_commit (opaque; never rewritten)"})
+        if not records:
+            continue
+        latest = len(records) - 1
+        if records[latest]["pin_sha256"] != approved:
+            findings.append({"id": rom_id, "index": latest, "field": "pin_sha256",
+                             "detail": f"latest history {records[latest]['pin_sha256']} is "
+                                       f"not the manifest-approved value {approved} "
+                                       "(earlier records are superseded history)"})
     return findings
 
 
