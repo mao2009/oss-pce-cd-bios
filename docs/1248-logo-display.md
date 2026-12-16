@@ -1,9 +1,11 @@
 # Logo display: multibank placement and staged display unit (Issue #1248)
 
 Status: **linked into the experimental multibank ROM as a bank7 code+data unit
-(#1266 contract, code+data role). Not enabled in normal DEV boot; no bank0 boot
-call; no ROM pin/manifest update. DEV ONLY.** Geargrafx display verification
-(#1249) is **not run**; see §5. `release_eligible: false`, ABI `UNVERIFIED`,
+(#1266/#1267 merged contract, code+data role). Not enabled in normal DEV boot; no bank0 boot
+call; no ROM pin/manifest update. DEV ONLY.** Geargrafx real-core execution of the handoff ROM
+(boot call not enabled) shows no crash/hang (black DEV-stub screen expected). A separate
+verification-only ROM (local, call wired, not committed) confirmed logo rendering; see §5/#1249
+for evidence boundaries. `release_eligible: false`, ABI `UNVERIFIED`,
 reference JSR permitted 0/81, `DEV_CALLABLE 0`.
 
 Inputs read for this record (read-only): Issue #1248/#1249 records, Issue
@@ -14,8 +16,9 @@ Inputs read for this record (read-only): Issue #1248/#1249 records, Issue
 `docs/1247-logo-conversion.md`, and the unmerged branches at
 `origin/r25/1241-converge` and `origin/r25/50-wram-dev` (#1260). `./rom/` was
 never accessed. The data-only bank work previously cited here as #1263 is on
-`main` through PR #1262 (commit `4897a689`); **#1266 is not merged**, and its
-interface is not treated as a confirmed spec.
+`main` through PR #1262 (commit `4897a689`); code+data bank support is on
+`main` through PR #1267 (Issue #1266, merged). This record uses that merged
+contract; it does not change the contract.
 
 ## 1. Capacity evidence
 
@@ -51,10 +54,10 @@ Measured from linked maps on this branch with the pinned cc65 (not estimates):
 | normal DEV bank5 | 105 / 8192 | 8087 | `CODE $C000-$C068` |
 | experimental bank0 | 1912 / 8192 | 6280 | 241 B to `$E800` |
 | experimental bank2 | 41 / 8192 | 8151 | `$34` body |
-| bank7 `LOGO_MAIN` (unlinked, test link) | 241 / 4096 code area | 3855 | `LOGO_MAIN $C000-$C0F0`; the `$C0F1-$CFFF` gap is reserved before the fixed data base |
-| bank7 `LOGO_DATA` (unlinked, test link) | 3360 / 8192 data window | 736 tail | `LOGO_DATA $D000-$DD1F`; `$DD20-$DFFF` is contiguous free tail |
-| bank7 total (unlinked, test link) | 3601 / 8192 | 4591 non-contiguous | 241 code + 3360 data; the 4591 is 3855 reserved gap + 736 tail, not one free block |
-| bank0 wrapper (unlinked, test link) | 19 B | - | `LOGO_CALL $E000-$E012`; fits the 213 B row and the 140 B #1260 row |
+| bank7 `LOGO_MAIN` (linked, experimental map / no boot call) | 241 / 4096 code area | 3855 | `LOGO_MAIN $C000-$C0F0`; the `$C0F1-$CFFF` gap is reserved before the fixed data base |
+| bank7 `LOGO_DATA` (linked, experimental map / no boot call) | 3360 / 8192 data window | 736 tail | `LOGO_DATA $D000-$DD1F`; `$DD20-$DFFF` is contiguous free tail |
+| bank7 total (linked, experimental map / no boot call) | 3601 / 8192 | 4591 non-contiguous | 241 code + 3360 data; the 4591 is 3855 reserved gap + 736 tail, not one free block |
+| bank0 wrapper (unlinked, test link only) | 19 B | - | `LOGO_CALL $E000-$E012`; fits the 213 B row and the 140 B #1260 row |
 
 **The earlier 3600 B figure included code.** It is 241 B `LOGO_MAIN` plus
 3360 B `LOGO_DATA`; the data alone is 3360 B. Both segments use alignment 1, so
@@ -65,8 +68,9 @@ before they collide with the window end.
 
 Bank2 in normal DEV, bank6, bank7 and banks 8-31 are undeclared and therefore
 entirely `$FF` in the linked images (8192 B window each); #1241 claims bank6.
-Bank7's pure data-only role is on `main` (#1262); hosting code there as well
-waits on #1266.
+Bank7's pure data-only role is on `main` (#1262); code+data hosting is now on
+`main` (#1266/#1267) and this branch links the logo as a bank7 code_data unit in
+the experimental map only (no boot call).
 
 Related evidence:
 
@@ -92,7 +96,7 @@ non-API: no slot, dispatcher, API body or shared-routine reference.**
 | #1241 (bank6) | `origin/r25/1241-converge` maps `$41`/`$4F` to bank6 and adds `src/bank6.cfg`; no bank7 reference | no conflict |
 | #1260 (bank0) | `origin/r25/50-wram-dev` adds `$50` to bank0 `OVERRIDES` (78 B body); no bank7 reference | no conflict |
 | #1262 data-only (merged) | `4897a689` adds role `data_only`; the verifier refuses assembled instruction spans in such a bank | data-only alone cannot host `LOGO_MAIN` |
-| #1266 code+data bank | not merged; the interface is not on `main` | **required; its schema must not be described as confirmed** |
+| #1266 code+data bank | merged on `main` (PR #1267) | **used by this linked experimental unit; no contract change** |
 | G5 | G5 image is 256 KiB; non-bank0 banks may be `$FF` padding. `LOGO_DATA_PRESENT = 0` makes the call a no-op and the main routine refuses before any MPR/VDC/VCE access | must stay excluded |
 
 Bank7 is free in every map checked. The alternatives considered before the
@@ -190,7 +194,7 @@ Lane B verification ROM (handoff artifact):
 - Build command: `PATH=/tmp/oss-pce-cd-bios-tools-1000/cc65-71746c829e77f74c2b601a7d16821170c2610df3/bin:$PATH python3 -m tools.build_multibank_experimental --output /tmp/r25-logo-display-stage2-build --mode debug`
 - Map/profile: `spec/multibank_map.json` (`multibank-experimental`, includes bank7 code_data)
 - ROM path: `/tmp/r25-logo-display-stage2-build/dev-multibank-experimental-not-compatible.pce`
-- ROM SHA256: `f04c1c6a005229afeed4260005be8e8c115d05465bf420429e8827ed890b302d`
+- ROM SHA256 (post-CR-02 rebuild, boot call NOT enabled): `069108233ee6a30f6043ab5d69aa1d65703a760bb50950768b446d52edd4261a`
 - bank7.bin SHA256: `f10abcfbc8bde38d84dd780a069762fbef9fe32cd2f9a60580a3e7968ee7a2b7`
 - bank7 usage: 3601/8192 (free 4591; 241 code + 3360 data)
 
@@ -273,9 +277,10 @@ handler's MPR behavior is outside this unit's contract.
 | `tests/host/test_1248_logo_display.py` | synthetic-data host model + static unit checks (23 tests) |
 | `tests/host/test_1248_logo_bank7.py` | real-data model, bank7 scaffold, assembly contracts (15 tests) |
 
-`LOGO_CALL` / `LOGO_MAIN` are declared by no bank cfg, and no map references
-bank7 or `data_logo.s`, so an accidental link fails closed. No bank0 or
-`OVERRIDES_HI` layout is changed and no ROM is built with this code.
+`LOGO_CALL` (bank0 wrapper) remains declared by no bank cfg and is not linked.
+`LOGO_MAIN`/`LOGO_DATA` are linked only in `spec/multibank_map.json`
+(multibank-experimental, code_data role). No normal DEV boot call is enabled and
+no ROM pin/manifest is updated.
 
 ## 5. Verification
 
@@ -283,6 +288,7 @@ bank7 or `data_logo.s`, so an accidental link fails closed. No bank0 or
 | --- | --- |
 | Host tests `test_1248_logo_display.py` | PASS (23) |
 | Host tests `test_1248_logo_bank7.py` | PASS (15) |
+| Host tests `test_1248_logo_r2_code_data.py` | PASS (6, includes CR-01 regressions) |
 | Real #1247 data shape and VRAM/VCE upload model | PASS (host model, not hardware) |
 | BAT padding word count / VDC instruction use / mnemonic set | PASS (static) |
 | MPR6, MPR0, CPU-register and stack-floor contracts | PASS (static) |
@@ -290,30 +296,29 @@ bank7 or `data_logo.s`, so an accidental link fails closed. No bank0 or
 | IRQ masking window | PASS (static design; §3.1) |
 | NMI-safe stack floor (`$11`) | **NOT PROVEN**; current floor `$0E` assumes NMI absent |
 | ca65 assembly of main/call/data | PASS (pinned cc65 revision) |
-| Unlinked bank7 link | PASS (`LOGO_MAIN $C000-$C0F0` 241 B + `LOGO_DATA $D000-$DD1F` 3360 B = 3601 B; gap `$F0F`; tail `$2E0`) |
+| Linked bank7 (experimental map, no boot call) | PASS (`LOGO_MAIN $C000-$C0F0` 241 B + `LOGO_DATA $D000-$DD1F` 3360 B = 3601 B; gap `$F0F`; tail `$2E0`) |
 | Bank0 wrapper link size | PASS (19 B, `$E000-$E012`; fits 213 B and the 140 B #1260 row) |
-| Full DEV/G5 ROM build with this unit | not linked, so not applicable |
-| Geargrafx logo display (#1249) | **SKIP** |
+| CR-01 same-basename different-dir / wrong-dir oname | PASS (rejected) |
+| CR-02 D=0/D=1 Geargrafx (verification-only ROM, local, call wired, not committed) | PASS (same image at 600/900 frames); no-CLD mutant differs under D=1 |
+| Geargrafx handoff ROM execution (boot call NOT enabled) | PASS (no crash/hang; black DEV-stub screen expected) |
 
-**Geargrafx: SKIP, and #1249 is BLOCKED.** Nothing is linked or enabled, there
-is no boot path that calls the display, and no ROM can be observed. The VCE
-palette is write-only on the pinned core, so palette checks stay static even
-when display exists. Geargrafx findings are emulator evidence, never proof of
-physical-hardware behaviour.
-
-When a linked unit exists, #1249 should check: logo after reset; BAT row stride
-(no shear); tile/palette shape and position; transition to normal boot; VDC and
-VRAM snapshots non-invasively; VCE palette statically; existing ALLOW/DENY
-regressions; and the recorded ROM size and bank placement. No check may be
-reported PASS before it runs.
+**Geargrafx evidence boundary:** The handoff ROM is linked but does not call
+`logo_display_main` from normal boot, so it does not display the logo. A
+verification-only ROM (local throwaway boot, not committed, no normal-boot
+enablement) wired the call and produced the logo on pinned Geargrafx
+`0a74ecf7398a798f8b426818518ef0147fc6eced`; D=0 and D=1 (CR-02 CLD fix)
+matched at stable frames, while a D=1 no-CLD mutant differed. This is emulator
+evidence, not physical-hardware proof. VCE palette is write-only on the pinned
+core. Normal boot remains unchanged.
 
 ## 6. Remaining work and dependencies
 
-1. **#1266** (code+data bank contract) must merge. It owns
-   `tools/build_multibank_experimental.py`, `tools/multibank_link.py`, the spec
-   maps and the ROM pin files; this lane must not edit or preempt them.
-2. After #1266, declare bank7 with both `LOGO_MAIN` at `$C000` and `LOGO_DATA`
-   at `$D000`, link, and remeasure. Until then, only the local scaffold link is
+1. **#1266/#1267** (code+data bank contract) — merged on `main`. This branch
+   uses the merged contract and links bank7 as `code_data` in
+   `spec/multibank_map.json` (experimental only, no boot call).
+2. Independent review / merge of PR #1268. After merge, remeasure on main. The
+   remaining normal-boot wiring decision is separate (Owner decision / #1249
+   follow-up) and must not be treated as approved by display success.
    used (no live map).
 3. Boot-path integration, G5 build exclusion (the define is not wired yet), and
    a logo-disable path if needed.

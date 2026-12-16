@@ -1,6 +1,7 @@
-; Staged logo display unit for Issue #1248. UNLINKED: no bank cfg declares a
-; LOGO_CALL or LOGO_MAIN segment, so an accidental link fails closed instead of
-; placing this code in a bank. DEV ONLY / PROJECT_SPEC_ONLY / ABI UNVERIFIED.
+; Logo display unit for Issue #1248. The display main routine + data are linked
+; as a bank7 code_data unit in the multibank-experimental profile only (no normal
+; DEV boot call). The bank0 wrapper (src/display/logo_display_call.s, LOGO_CALL)
+; remains UNLINKED. DEV ONLY / PROJECT_SPEC_ONLY / ABI UNVERIFIED.
 ;
 ; Data interface (provided by the #1247 converter as src/branding/logo_data.inc,
 ; merged in PR #1258). The display unit never includes the data file itself; the
@@ -16,12 +17,10 @@
 ; count symbols may be constants or labels; the host model pins them against
 ; the measured #1247 output shape.
 ;
-; Placement: LOGO_DATA_BANK = 7 is adopted for the data-only unit recorded in
-; docs/1248-logo-display.md. It is a project constant, not a hardware fact.
-; The bank map does not declare bank7 yet: unmerged PR #1263 is the required
-; data-only map/verifier support. The execution placement of the display main
-; routine is still undecided (see the design record); do not enable the call
-; before that decision.
+; Placement: LOGO_DATA_BANK = 7 is adopted for the linked bank7 code_data unit
+; recorded in docs/1248-logo-display.md (project constant, not a hardware fact).
+; Bank7 is declared in spec/multibank_map.json (experimental only). Do not enable
+; the bank0 call in normal operation before verification/Owner decision.
 
 .ifndef LOGO_DISPLAY_INC
 LOGO_DISPLAY_INC = 1
