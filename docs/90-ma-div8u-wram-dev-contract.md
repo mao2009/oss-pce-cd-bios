@@ -69,6 +69,7 @@ reference invariant, not this DEV contract. Incoming `CL`/`DL` values (including
 | `$FF` | `$01` | `$FF` | `$00` | maximum quotient |
 | `$FF` | `$FF` | `$01` | `$00` | exact |
 | `$FF` | `$02` | `$7F` | `$01` | maximum dividend |
+| `$FF` | `$81` | `$01` | `$7E` | wide divisor, maximum remainder |
 | `$07` | `$03` | `$02` | `$01` | `2*3+1 == 7` |
 | `$FF` | `$00` | `$FF` | `$FF` | fail-closed |
 | `$7B` | `$00` | `$FF` | `$7B` | fail-closed |
@@ -125,8 +126,12 @@ interrupt reserve 3; caller SP >= $07; entry SP >= $05; boundary cases S=$07
 (accept) and S=$06 (reject/out of contract)`. The floor reserves one IRQ or
 NMI frame (both 3 bytes) while the routine keeps interrupts enabled and restores
 `P` exactly. Deeper interrupt-handler stack use is the handler's own contract.
-Host verification is by source/decode shape; real-core boundary execution is
-not claimed in this lane.
+Host verification is by source/decode shape. The real-core case with caller
+`S=$07` executes the body at the boundary: it asserts `S=$07` immediately before
+the `JSR` and `$07` after the return, and checks that the body's four pushed
+bytes occupy `S=$04..$07`, leaving `S=$03..$01` for one 3-byte IRQ/NMI frame.
+`S=$06` remains out of contract and is not executed: after the four pushes the
+frame would take `S` below `$00` (wrap).
 
 ## 6. IRQ / NMI and reentrancy
 
@@ -213,10 +218,25 @@ allowlist, no MPR/TAM/TMA), stack row, ALLOW/DENY mapping via
 Real-core evidence: `tests/integration/geargrafx_api.py` (`make dev-integration`)
 sets `MPR1=$F8`, seeds `AL/BL`, calls the linked `$50` body on the pinned
 Geargrafx core, and checks the returned `CL/DL`, `S`/`Y`/`P`/MPR preservation,
-and the RAM write set. It also runs mutated bodies (wrong `CMP` operand and wrong
-loop branch displacement) and requires each mutation to be detected. The DEV
-ledger keeps `real_core_evidence: []` (no dedicated per-slot driver) and
-`DEV_CALLABLE: 0`; this is not an ABI or release claim.
+and the final `AL/BL/CL/DL` bytes. Cases include `$FF/$81 -> $01/$7E`, a caller
+with `D=1` (the body must operate binary and restore `D`), a caller with `I=0`
+(the body must restore `I`, not mask interrupts), and a caller `S=$07` boundary
+run. The checkpoint state is asserted before the call (MPR1, `Y` sentinel, `D`,
+`I`, `S`), so an unset precondition fails instead of passing silently. It also
+runs mutated bodies (wrong `CMP` operand and wrong loop branch displacement) and
+requires each mutation to be detected. The DEV ledger keeps
+`real_core_evidence: []` (no dedicated per-slot driver) and `DEV_CALLABLE: 0`;
+this is not an ABI or release claim.
+
+Evidence kinds in that real-core check are kept distinct:
+
+| Kind | What it proves | What it does not prove |
+| --- | --- | --- |
+| Actual write events | Bounded statically: the source address allowlist (host test) shows only `$20FC`/`$20FE` are stored and `$20F8`/`$20FA` are read; mutation cases show the execution check detects a wrong operand or branch | No dynamic write-event log is recorded |
+| Net changed bytes | The loaded->cold snapshot delta contains only the wrapper's four input seeds and the transient stack page | Not a write log: a write that restored the original byte is invisible |
+| Wrapper input writes | `AL`, `BL`, `CL=$AA`, `DL=$55` are seeded by the wrapper before the call | Not writes of the routine |
+| Transient stack writes | The push bytes in the stack page (`$0100-$01FF`) after the balanced pulls | Not part of the routine's data contract |
+| Static instruction/address evidence | Register/flag shape, push/pull balance, MPR/TAM/TMA absence, WRAM address allowlist | Not execution |
 
 Not claimed: genuine ABI, reference JSR, boot, commercial compatibility,
 `DEV_CALLABLE`, release readiness. Geargrafx observations are not proof of

@@ -207,19 +207,47 @@ SLOT50 = 0x50
 WRAM_AL, WRAM_BL, WRAM_CL, WRAM_DL = 0x20F8, 0x20FA, 0x20FC, 0x20FE
 
 
-def slot50_wrapper(data, reset_at, al, bl):
+Y_SEED = 0xA5  # nonzero sentinel: a successful PLY restore is visible, not just "unchanged"
+
+
+def slot50_case(case):
+    """Normalize a case: (al, bl) or a dict with optional caller_d/caller_i/caller_sp."""
+    if isinstance(case, dict):
+        return case['al'], case['bl'], case.get('caller_d', False), case.get('caller_i', True), case.get('caller_sp')
+    al, bl = case
+    return al, bl, False, True, None
+
+
+def slot50_wrapper(data, reset_at, al, bl, caller_d=False, caller_i=True, caller_sp=None):
     """Reset-time wrapper that seeds AL/BL, calls the linked $50 body, and stops.
 
     Returns (code, labels). `before_jsr`/`after_jsr` bracket the JSR so a real-core
-    checkpoint can compare S/Y/P/MPR before and after the call.
+    checkpoint compares the caller state immediately before the call with the state
+    immediately after the return.
+
+    caller_d/caller_i set the caller's D/I flags for the call; caller_sp sets the
+    guest S at the JSR. The wrapper is entered by the reset-vector JMP, not by a
+    call, so there is no harness return address on the guest stack: the only return
+    address is the 2-byte push of the JSR being tested.
     """
     entry = int.from_bytes(data[SLOT50 * 3 + 1:SLOT50 * 3 + 3], 'little')
     code = bytearray((0x78, 0xA9, 0xF8, 0x53, 0x02))  # SEI; LDA #$F8; TAM #$02 (MPR1 = WRAM)
     for address, value in ((WRAM_AL, al), (WRAM_BL, bl), (WRAM_CL, 0xAA), (WRAM_DL, 0x55)):
         code += bytes((0xA9, value, 0x8D, address & 0xFF, address >> 8))
+    code += bytes((0xA0, Y_SEED))  # LDY #$A5: the body must return this exact Y
+    if caller_sp is not None:
+        code += bytes((0xA2, caller_sp, 0x9A))  # LDX #caller_sp; TXS
+    if caller_d:
+        code += bytes((0xF8,))  # SED: caller D=1 (the body must CLD internally and restore D)
+    if not caller_i:
+        code += bytes((0x58,))  # CLI: caller I=0 window (no interrupt source is enabled here)
     before = 0xE000 + reset_at + len(code)
     code += bytes((0x20, entry & 0xFF, entry >> 8))  # JSR api_slot_50
     after = 0xE000 + reset_at + len(code)
+    if not caller_i:
+        code += bytes((0x78,))  # SEI
+    if caller_d:
+        code += bytes((0xD8,))  # CLD
     code += bytes((0x80, 0xFE))  # BRA self
     return bytes(code), {'before_jsr': before, 'after_jsr': after}
 
@@ -227,18 +255,34 @@ def slot50_wrapper(data, reset_at, al, bl):
 def check_slot50_wram_execution(probe, data, output, cue, cases, tag_prefix="slot50"):
     """Execute the linked $50 WRAM body on the real core and judge its observable contract.
 
-    RED before: $50 was called as if it were a nonreturning stub. This path seeds
-    AL/BL, waits for the return, and checks the WRAM result plus S/Y/P/MPR
-    preservation and the RAM write set.
+    Per case the real core proves: the caller S/Y/P/MPR state was actually established
+    before the JSR (asserted, not assumed), it is exactly restored after the return,
+    A/X hold the expected CL/DL, and the final AL/BL/CL/DL values are correct.
+
+    The RAM judgement is deliberately split by evidence kind:
+    - actual write events: bounded statically, not traced here. The source address
+      allowlist (tests/host/test_90_ma_div8u_wram_dev.py) shows only $20FC/$20FE are
+      stored and $20F8/$20FA are read, and the mutation cases prove a wrong operand or
+      branch is detected by the execution check.
+    - net changed bytes: the loaded->cold snapshot difference. It is NOT a write-event
+      log: a write that restored the original byte is invisible, and it mixes the
+      wrapper's own input seeding with the body's output writes.
+    - wrapper input writes: the four seeds at AL/BL/CL/DL, known by construction.
+    - transient stack writes: push bytes in the stack page ($0100-$01FF), left behind
+      after the balanced pulls. They are not part of the routine's data contract.
     """
     reset = int.from_bytes(data[0x1ffe:0x2000], 'little')
     reset_at = reset - 0xe000
     evidence = []
-    for al, bl in cases:
-        code, labels = slot50_wrapper(data, reset_at, al, bl)
+    for case in cases:
+        al, bl, caller_d, caller_i, caller_sp = slot50_case(case)
+        code, labels = slot50_wrapper(data, reset_at, al, bl,
+                                      caller_d=caller_d, caller_i=caller_i, caller_sp=caller_sp)
         variant = bytearray(data)
         variant[reset_at:reset_at + len(code)] = code
-        tag = f'{tag_prefix}-{al:02x}-{bl:02x}'
+        variant_name = ''.join(filter(None, ('d1' if caller_d else '', 'i0' if not caller_i else '',
+                                            f'sp{caller_sp:02x}' if caller_sp is not None else '')))
+        tag = '-'.join(filter(None, (tag_prefix, variant_name or 'base', f'{al:02x}', f'{bl:02x}')))
         rom = output / f'{tag}.pce'
         rom.write_bytes(variant)
         labels_path = output / f'{tag}.lbl'
@@ -252,8 +296,20 @@ def check_slot50_wram_execution(probe, data, output, cue, cases, tag_prefix="slo
         if set(trace) != set(labels):
             raise ValueError(f'{tag}: wrapper checkpoint not reached: {sorted(trace)}')
         before, after = trace['before_jsr'], trace['after_jsr']
-        if after['pc'] != labels['after_jsr']:
-            raise ValueError(f'{tag}: returned to ${after["pc"]:04X}, not ${labels["after_jsr"]:04X}')
+        # The requested caller state must really be in effect at the checkpoint.
+        if before['pc'] != labels['before_jsr'] or after['pc'] != labels['after_jsr']:
+            raise ValueError(f'{tag}: checkpoint PC mismatch: {before["pc"]:04X} / {after["pc"]:04X}')
+        if before['mpr'][1] != 0xF8:
+            raise ValueError(f'{tag}: MPR1 is ${before["mpr"][1]:02X}, not $F8')
+        if before['y'] != Y_SEED:
+            raise ValueError(f'{tag}: Y seed $A5 was not set: ${before["y"]:02X}')
+        if caller_sp is not None and before['sp'] != caller_sp:
+            raise ValueError(f'{tag}: caller SP is ${before["sp"]:02X}, not ${caller_sp:02X}')
+        if (before['p'] & 0x08) != (0x08 if caller_d else 0):
+            raise ValueError(f'{tag}: caller D was not set to {int(caller_d)}: P=${before["p"]:02X}')
+        if (before['p'] & 0x04) != (0x04 if caller_i else 0):
+            raise ValueError(f'{tag}: caller I was not set to {int(caller_i)}: P=${before["p"]:02X}')
+        # Immediate before/after comparison: nothing may leak through the call.
         if (after['sp'], after['y'], after['p'], after['mpr']) != (before['sp'], before['y'], before['p'], before['mpr']):
             raise ValueError(f'{tag}: S/Y/P/MPR not preserved across $50: {before} -> {after}')
         cl, dl = (0xFF, al) if bl == 0 else divmod(al, bl)
@@ -263,17 +319,41 @@ def check_slot50_wram_execution(probe, data, output, cue, cases, tag_prefix="slo
         cold = next(row for row in rows if row['phase'] == 'cold')
         before_ram = bytes.fromhex(loaded['work_ram_hex'])
         after_ram = bytes.fromhex(cold['work_ram_hex'])
-        changed = {i for i, (a, b) in enumerate(zip(before_ram, after_ram)) if a != b}
-        allowed = {WRAM_AL - 0x2000, WRAM_BL - 0x2000, WRAM_CL - 0x2000, WRAM_DL - 0x2000}
-        unexpected = changed - allowed - set(range(0x100, 0x200))  # stack page is transient
+        # Net snapshot delta, NOT write events (see the docstring).
+        net_changed = sorted(i for i, (a, b) in enumerate(zip(before_ram, after_ram)) if a != b)
+        seed_offsets = {WRAM_AL - 0x2000, WRAM_BL - 0x2000, WRAM_CL - 0x2000, WRAM_DL - 0x2000}
+        stack_page = sorted(i for i in net_changed if 0x100 <= i < 0x200)
+        unexpected = [i for i in net_changed if i not in seed_offsets and i not in stack_page]
         if unexpected:
-            raise ValueError(f'{tag}: unexpected WRAM writes at {sorted(unexpected)[:8]}')
+            raise ValueError(f'{tag}: unexpected net WRAM changes at {unexpected[:8]}')
+        final = {f'${address:04X}': after_ram[address - 0x2000]
+                 for address in (WRAM_AL, WRAM_BL, WRAM_CL, WRAM_DL)}
         for address, value in ((WRAM_AL, al), (WRAM_BL, bl), (WRAM_CL, cl), (WRAM_DL, dl)):
             if after_ram[address - 0x2000] != value:
                 raise ValueError(f'{tag}: WRAM ${address:04X} != ${value:02X}')
-        evidence.append({'case': tag, 'al': al, 'bl': bl, 'cl': cl, 'dl': dl,
-                         'sp': after['sp'], 'y': after['y'], 'p': after['p'],
-                         'mpr': after['mpr'], 'changed_wram': sorted(changed)})
+        if caller_sp is not None:
+            # S values used by the routine's own pushes: 2 JSR return + PHP + PHY.
+            used_s = sorted(i - 0x100 for i in stack_page)
+            if any(s < 4 or s > caller_sp for s in used_s):
+                raise ValueError(f'{tag}: routine pushes used S={used_s}, outside $04..${caller_sp:02X}')
+            if caller_sp == 0x07 and min(used_s, default=0x07) < 0x04:
+                raise ValueError(f'{tag}: caller SP=$07 left no 3-byte IRQ frame room: S={used_s}')
+        evidence.append({
+            'case': tag, 'al': al, 'bl': bl, 'cl': cl, 'dl': dl,
+            'caller_d': caller_d, 'caller_i': caller_i,
+            'caller_sp': before['sp'], 'returned_sp': after['sp'],
+            'y_before': before['y'], 'y_after': after['y'],
+            'p_before': before['p'], 'p_after': after['p'],
+            'mpr1_before': before['mpr'][1], 'mpr_after': after['mpr'],
+            'final_wram': final,
+            'net_changed_wram_offsets': net_changed,
+            'net_changed_by_kind': {
+                'wrapper_seeded_inputs': sorted(seed_offsets.intersection(net_changed)),
+                'transient_stack_page': stack_page,
+                'other': unexpected,
+            },
+            'write_events_evidence': 'static instruction/address allowlist (host test); snapshot delta is net bytes',
+        })
     return evidence
 
 
@@ -368,7 +448,11 @@ def main():
                 raise ValueError('negative wrong-entry ROM unexpectedly passed')
         evidence['slot_50_wram_execution'] = check_slot50_wram_execution(
             probe, data, output, cue,
-            ((0x07, 0x03), (0xFF, 0x01), (0xFF, 0x02), (0x00, 0xFF), (0xFF, 0x00)))
+            ((0x07, 0x03), (0xFF, 0x01), (0xFF, 0x02), (0x00, 0xFF), (0xFF, 0x00),
+             (0xFF, 0x81),                              # wide divisor, maximum remainder
+             {'al': 0xFF, 'bl': 0x81, 'caller_d': True}, # D=1 caller: binary body, D restored
+             {'al': 0x07, 'bl': 0x03, 'caller_i': False},  # I=0 caller: I restored, no masking
+             {'al': 0xFF, 'bl': 0x81, 'caller_sp': 0x07}))  # caller SP boundary: 4 pushes + 3-byte IRQ room
         evidence['slot_50_wram_mutations'] = check_slot50_mutations(probe, data, output, cue)
         # Map candidate entry to bank1 FF padding via guest TAM, then bounded real stepping.
         bad = bytearray(data)
