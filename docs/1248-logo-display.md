@@ -1,31 +1,34 @@
 # Logo display: multibank placement and staged display unit (Issue #1248)
 
-Status: **staged, unlinked unit. Bank7 is adopted for the data-only scaffold;
-the unit is still not enabled. DEV ONLY. No ROM byte changes, no boot-path
-change, no ABI/safety/release-gate change.** Geargrafx display verification
-(#1249) is **not run**; see §5. `release_eligible: false`, ABI `UNVERIFIED`,
-reference JSR permitted 0/81, `DEV_CALLABLE 0`.
+Status: **staged, unlinked unit. Bank7 is adopted for the logo DATA unit, and
+the Owner has ruled that bank7 also hosts the display CODE under a new explicit
+code+data bank contract (#1266, unmerged). The unit is still not enabled. DEV
+ONLY. No ROM byte changes, no boot-path change, no ABI/safety/release-gate
+change.** Geargrafx display verification (#1249) is **not run**; see §5.
+`release_eligible: false`, ABI `UNVERIFIED`, reference JSR permitted 0/81,
+`DEV_CALLABLE 0`.
 
-Inputs read for this record (read-only): Issue #1248/#1249 bodies, Issue
-#1241/#1260/#1263 records, `docs/1020-multibank-formal.md`,
+Inputs read for this record (read-only): Issue #1248/#1249 records, Issue
+#1241/#1260/#1266 records, `docs/1020-multibank-formal.md`,
 `docs/1020-multibank-promotion-conditions.md`, `spec/multibank_map.json`,
 `spec/multibank_map_dev.json`, `src/bank*.cfg`,
 `docs/research/r52-bank-32-table.md`, `docs/research/r49-bank0-api-inventory.md`,
 `docs/1247-logo-conversion.md`, and the unmerged branches at
-`origin/r25/1241-converge`, `origin/r25/50-wram-dev` (#1260) and
-`4897a689` (#1263). `./rom/` was never accessed. #1263 is **not** treated as
-merged.
+`origin/r25/1241-converge` and `origin/r25/50-wram-dev` (#1260). `./rom/` was
+never accessed. The data-only bank work previously cited here as #1263 is on
+`main` through PR #1262 (commit `4897a689`); **#1266 is not merged**, and its
+interface is not treated as a confirmed spec.
 
 ## 1. Capacity evidence
 
 The #1247 conversion data is **3360 B** (tiles 2816 + BAT 512 + palette 32).
-Display code is additional. Bank0 figures are the recorded linked measurements
-from `docs/1247-logo-conversion.md` (this environment has no cc65, so the ROM
-was not rebuilt here; see §5).
+Display code is additional. The linked figures below were measured in this
+checkout after syncing `origin/main`, with the pinned cc65 revision from an
+external tool cache (`ca65`/`ld65`); no ROM is built with the logo unit.
 
 | Region | Current use | Free | Why it is not the display placement |
 | --- | --- | --- | --- |
-| bank0 `OVERRIDES` | API bodies below the `$E800` probe overlay | 213 B; 140 B if unmerged #1260 ($50, 78 B body) lands | 3360 B data cannot fit; bank0 is contested by #1260 and must not be consumed |
+| bank0 `OVERRIDES` | API bodies below the `$E800` probe overlay | 213 B (measured `dev.map`); 140 B only if unmerged #1260 ($50, 78 B body) lands | 3360 B data cannot fit; bank0 is contested by #1260 and must not be consumed |
 | bank0 `OVERRIDES_HI` | new-API tail `$F005-$FFF5` | 21 B | 3360 B cannot fit |
 | bank1 | `$3F` body | several KiB | declared `api_slot_3F`; API-body bank, not a data bank |
 | bank2 | experimental `$34` body only (40 B) | 8192 B in normal DEV (undeclared padding) | policy-claimed by the experimental profile; reuse needs an Owner decision |
@@ -33,10 +36,11 @@ was not rebuilt here; see §5).
 | bank6 | unclaimed on `origin/main` | 8192 B | **unmerged #1241 claims it** for `$41`/`$4F`; do not take it |
 | bank7..31 | undeclared `$FF` padding | 8192 B each | no documented role; bank7 is the lowest wholly unclaimed bank |
 
-The bank0 wrapper in `src/display/logo_display_call.s` is a few dozen bytes and
-is the only bank0 part; even the 140 B row is enough for it. The display main
-routine (roughly 250 B by instruction count) does **not** fit either bank0 row,
-which is why the main routine was staged in the data bank instead.
+The bank0 wrapper in `src/display/logo_display_call.s` is **19 B**
+(`$E000-$E012` in its test link) and is the only bank0 part; even the 140 B row
+is enough for it. The display main routine is **240 B** (`$C000-$C0EF`,
+measured), not an instruction-count estimate, so it does not fit either bank0
+row; that is why the main routine is staged in bank7.
 
 Measured from linked maps on this branch with the pinned cc65 (not estimates):
 
@@ -49,12 +53,22 @@ Measured from linked maps on this branch with the pinned cc65 (not estimates):
 | normal DEV bank5 | 105 / 8192 | 8087 | `CODE $C000-$C068` |
 | experimental bank0 | 1912 / 8192 | 6280 | 241 B to `$E800` |
 | experimental bank2 | 41 / 8192 | 8151 | `$34` body |
-| bank7 scaffold (unlinked, test link) | 3600 / 8192 | 4592 | `LOGO_MAIN $C000-$C0EF` 240 B + `LOGO_DATA $D000-$DD1F` 3360 B |
-| bank0 wrapper (unlinked, test link) | 19 B | - | fits the 213 B row and the 140 B #1260 row |
+| bank7 `LOGO_MAIN` (unlinked, test link) | 240 / 4096 code area | 3856 | `LOGO_MAIN $C000-$C0EF`; the `$C0F0-$CFFF` gap is reserved before the fixed data base |
+| bank7 `LOGO_DATA` (unlinked, test link) | 3360 / 8192 data window | 736 tail | `LOGO_DATA $D000-$DD1F`; `$DD20-$DFFF` is contiguous free tail |
+| bank7 total (unlinked, test link) | 3600 / 8192 | 4592 non-contiguous | 240 code + 3360 data; the 4592 is 3856 reserved gap + 736 tail, not one free block |
+| bank0 wrapper (unlinked, test link) | 19 B | - | `LOGO_CALL $E000-$E012`; fits the 213 B row and the 140 B #1260 row |
+
+**The earlier 3600 B figure included code.** It is 240 B `LOGO_MAIN` plus
+3360 B `LOGO_DATA`; the data alone is 3360 B. Both segments use alignment 1, so
+the linker adds no alignment padding: the 3856 B between code end and `$D000`
+is the fixed layout reservation, and the 736 B after `$DD1F` is the remaining
+tail. Code can grow up to `$CFFF` (3856 B) and data up to `$DFFF` (736 B)
+before they collide with the window end.
 
 Bank2 in normal DEV, bank6, bank7 and banks 8-31 are undeclared and therefore
-entirely `$FF` in the linked images (8192 B window each); #1241 claims bank6 and
-#1263 proposes bank7 as data-only.
+entirely `$FF` in the linked images (8192 B window each); #1241 claims bank6.
+Bank7's pure data-only role is on `main` (#1262); hosting code there as well
+waits on #1266.
 
 Related evidence:
 
@@ -63,14 +77,15 @@ Related evidence:
   document assigns bank 7 or any bank 8-31.
 - `docs/research/r49-bank0-api-inventory.md` §13: bank2 reuse is an **Owner
   decision**.
-- The current multibank verifier refuses a declared bank with no built slot
-  image (`map declares bank{bank} with no built image`). A data-only bank needs
-  the #1263 map/verifier extension.
+- The merged data-only contract (`docs/1020-multibank-formal.md` §9) refuses
+  assembled instruction spans in a data-only bank, so `LOGO_MAIN` cannot be
+  linked into bank7 under it. The code+data role is #1266.
 
 ## 2. Bank7 adoption verdict
 
-**Adopted for the logo DATA unit; NOT yet adopted as the execution location of
-the display main routine.**
+**Owner ruling: bank7 hosts the display CODE and the logo DATA together under a
+new explicit code+data bank contract (Issue #1266, unmerged). Bank7 remains
+non-API: no slot, dispatcher, API body or shared-routine reference.**
 
 | Contract | Evidence | Verdict |
 | --- | --- | --- |
@@ -78,25 +93,14 @@ the display main routine.**
 | Experimental map | `spec/multibank_map.json` declares banks 0,1,2,3,4,5; no bank7 | free |
 | #1241 (bank6) | `origin/r25/1241-converge` maps `$41`/`$4F` to bank6 and adds `src/bank6.cfg`; no bank7 reference | no conflict |
 | #1260 (bank0) | `origin/r25/50-wram-dev` adds `$50` to bank0 `OVERRIDES` (78 B body); no bank7 reference | no conflict |
-| #1263 (data-only bank) | `4897a689` adds role `data_only`; its tests use bank7 and `src/bank7/data_logo.s`; a slot may never target it | interface match |
+| #1262 data-only (merged) | `4897a689` adds role `data_only`; the verifier refuses assembled instruction spans in such a bank | data-only alone cannot host `LOGO_MAIN` |
+| #1266 code+data bank | not merged; the interface is not on `main` | **required; its schema must not be described as confirmed** |
 | G5 | G5 image is 256 KiB; non-bank0 banks may be `$FF` padding. `LOGO_DATA_PRESENT = 0` makes the call a no-op and the main routine refuses before any MPR/VDC/VCE access | must stay excluded |
 
-Bank7 is therefore free in every map and every open PR checked, and #1263
-already names it as the data-only example. The remaining conflict is semantic:
-#1263 documents a data-only bank as "never an execution target", while the
-staged wrapper calls `$C000` to run `logo_display_main` from that bank. A
-private bank0 `JSR` is not an API slot, but it is still execution from the
-window. That execution placement needs an explicit decision; it is not forced
-here. Alternatives with evidence:
-
-1. **Bank7 data-only + display main elsewhere.** Cleanest for #1263, but bank0
-   has no room for the main routine (above), so it needs an API bank (widens a
-   declared role) or the experimental bank2 (Owner decision).
-2. **Extend the #1020 bank role** to allow a declared, non-API service bank that
-   carries data and private code. This is the architecture already staged; it
-   needs a #1020 review, not just the #1263 data-only change.
-3. **Use bank2 for both.** It has 8192 B free in normal DEV, but the
-   experimental profile owns it for `$34`; this needs an Owner decision.
+Bank7 is free in every map checked. The alternatives considered before the
+ruling (move `logo_display_main` to an API bank, use experimental bank2, or keep
+bank7 data-only and put the code elsewhere) are superseded by the Owner ruling;
+they are recorded only as history, not as open options.
 
 ## 3. Display unit design
 
@@ -127,26 +131,96 @@ logo_tiles        88 x 32 B                  logo_bat       256 words (compact 1
 - **MPR6 save/restore.** `logo_display_call.s` is the bank0-side wrapper:
   `PHP/PHA`, `TMA #$40`, `PHA`, `SEI`, `TAM #$40`, `JSR $C000`,
   `PLA/TAM #$40`, `PLA/PLP`, `RTS`. `logo_display_main.s` never switches MPR6.
+  The full mapping flow, stack and IRQ/NMI exposure are analysed in §3.1.
 - **CPU state.** The main routine saves `P/A/X/Y`, its two zero-page pointer
   bytes and MPR0, and restores them in reverse order. `SEI` is window-local; the
   final `PLP` restores the caller I. No block-transfer instruction is used.
-  Caller SP floor is `$0E`; NMI is assumed absent inside the window, as in the
-  VDC family.
+  Caller SP floor is `$0E` for the exact push count; that floor has no NMI
+  margin (NMI-safe floor is `$11`, §3.1).
 - **VDC/VCE sequence.** Display off; MWR 32x32; BXR/BYR 0; staged 256x224 timing
   values; tiles; BAT; palette; then CR `$0080` (background on, sprite off, IRQ
   off). The timing values are project-defined staging values (HYPOTHESIS), not
   hardware-verified facts.
 - **Safe return to boot.** The routine returns with all MPRs and CPU registers
   as on entry and with VDC/VCE in the documented display state. It never jumps
-  to boot code; the normal boot path owns any later VDC re-initialization.
-- **G5.** G5 images are bank0 plus `$FF` padding in every other bank. G5 builds
-  pass `-D LOGO_DATA_PRESENT=0` (the include defaults it to 1): the wrapper is a
-  plain `RTS` and the main routine refuses before any MPR/VDC/VCE access, and it
-  imports no logo data symbols. G5 must also exclude the call at build time.
-  Nothing in G5 may execute `$FF` from the data-bank window.
+  to boot code; the normal boot path owns any later VDC re-initialization. The
+  return is an ordinary `RTS` through the bank0 wrapper (§3.1).
+- **G5 (proven vs unproven).** With `-D LOGO_DATA_PRESENT=0` (the include
+  defaults it to 1) the wrapper and the main routine each assemble to a single
+  `RTS`: no `TAM`, no `JSR $C000`, no VDC/VCE write, and no logo data imports.
+  That is proven statically. It is **not** proven that the G5 build passes the
+  define: no build file currently does, and nothing links this unit. A runtime
+  bank-existence guard is not sufficient, because a 256 KiB G5 image has all 32
+  banks physically present and MPR6=7 maps `$FF` padding rather than failing.
+  G5 exclusion must be build-time (pass the define and exclude the call).
 - **IPL/startup interaction.** DEV boot only, not an IPL or API-table change. It
   must run after reset MPR0/MPR1/SP setup and before any CD read, and never in
   G5.
+
+### 3.1 MPR6 mapping flow for executing `logo_display_main` from bank7
+
+Preconditions at entry to `logo_display_call`: MPR7 = bank0 (the wrapper is
+linked in `$E000-$FFFF`), MPR1 = `$F8` (work RAM: stack and zero page), MPR6
+holds any caller value, MPR0 is whatever the caller had, IRQs may be enabled,
+and the caller SP before its `JSR logo_display_call` is at least `$0E`.
+
+| Step | Code | MPR state |
+| --- | --- | --- |
+| 1 | caller `JSR logo_display_call` | MPR6 = caller |
+| 2 | `PHP`, `PHA`, `TMA #$40`, `PHA` | saves P, A, MPR6; MPR6 still caller |
+| 3 | `SEI`, `LDA #7`, `TAM #$40` | I=1 **before** the switch; MPR6 = 7 |
+| 4 | `JSR $C000` | executes bank7 code at the window base |
+| 5 | main saves P/A/X/Y, ZP `$F0/$F1`, MPR0; `SEI`; `TMA #$01`; `LDA #$FF`; `TAM #$01` | MPR6 = 7 unchanged; MPR0 = `$FF` (I/O page) |
+| 6 | main uploads tiles/BAT/palette and enables the background | MPR6 = 7 |
+| 7 | main restores MPR0, ZP, Y/X/A/P; `RTS` | MPR6 = 7 |
+| 8 | wrapper `PLA`, `TAM #$40`, `PLA`, `PLP`, `RTS` | MPR6 = caller; A and P restored; I = caller |
+
+- **Exactly two MPR6 writes.** Both `TAM #$40` instructions are in the bank0
+  wrapper: the switch in step 3 and the restore in step 8. The main routine
+  never switches MPR6, and the wrapper never switches MPR0, MPR1 or MPR7.
+- **Why switching in bank0 is safe.** The wrapper executes from the MPR7 window,
+  so changing MPR6 cannot change the wrapper's own instruction fetch. The `JSR`
+  return address is a bank0 address; `RTS` from bank7 therefore resumes in
+  bank0 before MPR6 is restored. No far-call trampoline or relocation is
+  involved, but this is also **not** an API slot: there is no dispatcher or
+  table entry.
+- **P and registers.** P is saved twice (wrapper and main) and restored in
+  reverse order; the final `PLP` reinstates the caller's I and D. A is saved by
+  both routines, X/Y only by the main routine. MPR0 is saved/restored by main,
+  MPR6 by the wrapper, MPR1 is never changed. SP is balanced (no `JMP`/`RTI`).
+- **Stack usage.** The floor is the exact push count, not a margin:
+
+  | Frame below caller SP `S` | Bytes |
+  | --- | --- |
+  | caller `JSR` to wrapper | 2 |
+  | wrapper `PHP`, `PHA` (A), `PHA` (MPR6) | 3 |
+  | wrapper `JSR $C000` | 2 |
+  | main `PHP`, `PHA`, `PHX`, `PHY` | 4 |
+  | main ZP saves (2) + MPR0 save (1) | 3 |
+  | **total** | **14 = `$0E`** |
+
+  At `S = $0E` the deepest SP is `0`, so an NMI at that point would wrap the
+  stack. The NMI-safe floor is `$11` (14 + the 3-byte NMI frame), before the NMI
+  handler's own stack use.
+- **IRQ exposure.** IRQs are masked by `SEI` from before the MPR6 switch until
+after the restore (`I` stays 1 through `PLP`). Before `SEI` MPR6 is still the
+caller's value, so an IRQ there is harmless. A pending level IRQ is serviced
+only after `PLP`, with MPR6 already restored. There is no IRQ frame inside the
+MPR6 window.
+- **NMI exposure (not proven).** NMI is non-maskable and can preempt any step,
+including while MPR6 = 7 and MPR0 = `$FF`. If it does, the NMI handler must
+preserve MPR6 and MPR0 (and the shared ZP `$F0/$F1` if it uses them) and needs
+its 3-byte frame. The current contract only assumes NMI is absent inside the
+window, as in the VDC family; nothing here proves that assumption, and the
+handler's MPR behavior is outside this unit's contract.
+- **Shared zero page.** `$F0/$F1` are saved and restored for the caller, but an
+  interrupt handler that uses the same bytes would corrupt the copy loops;
+  this is covered only by the NMI/IRQ-masking assumptions above.
+- **Return path to boot.** Main `RTS` returns to the wrapper in bank0; the
+  wrapper restores MPR6/A/P and `RTS` returns to the boot caller. VDC is left in
+  the documented background-on state, so the boot path owns any later VDC
+  re-initialization. There is no jump to boot code and no MPR switch after
+  return.
 
 ## 4. Implemented in this branch (unlinked)
 
@@ -155,10 +229,10 @@ logo_tiles        88 x 32 B                  logo_bat       256 words (compact 1
 | `src/display/logo_display.inc` | interface constants, VDC port macros, bank7 layout, G5 flag |
 | `src/display/logo_display_call.s` | bank0-side MPR6 save/switch/restore wrapper |
 | `src/display/logo_display_main.s` | data-bank tile/BAT/palette upload and VDC setup |
-| `src/bank7.cfg` | unlinked bank7 window; data at `$D000`, `$C000-$CFFF` reserved |
+| `src/bank7.cfg` | unlinked bank7 window; data at `$D000`, `$C000-$CFFF` reserved for the main entry. It deliberately does not declare `LOGO_MAIN`: the code+data declaration is #1266's |
 | `src/bank7/data_logo.s` | data-only unit: includes the merged #1247 data and exports the three symbols |
 | `tests/host/test_1248_logo_display.py` | synthetic-data host model + static unit checks (23 tests) |
-| `tests/host/test_1248_logo_bank7.py` | real-data model, bank7 scaffold, assembly contracts (12 tests) |
+| `tests/host/test_1248_logo_bank7.py` | real-data model, bank7 scaffold, assembly contracts (15 tests) |
 
 `LOGO_CALL` / `LOGO_MAIN` are declared by no bank cfg, and no map references
 bank7 or `data_logo.s`, so an accidental link fails closed. No bank0 or
@@ -169,13 +243,16 @@ bank7 or `data_logo.s`, so an accidental link fails closed. No bank0 or
 | Check | Result |
 | --- | --- |
 | Host tests `test_1248_logo_display.py` | PASS (23) |
-| Host tests `test_1248_logo_bank7.py` | PASS (14) |
+| Host tests `test_1248_logo_bank7.py` | PASS (15) |
 | Real #1247 data shape and VRAM/VCE upload model | PASS (host model, not hardware) |
 | BAT padding word count / VDC instruction use / mnemonic set | PASS (static) |
 | MPR6, MPR0, CPU-register and stack-floor contracts | PASS (static) |
+| MPR6 switch bracketed by `SEI` and restore | PASS (static) |
+| IRQ masking window | PASS (static design; §3.1) |
+| NMI-safe stack floor (`$11`) | **NOT PROVEN**; current floor `$0E` assumes NMI absent |
 | ca65 assembly of main/call/data | PASS (pinned cc65 revision) |
-| Unlinked bank7 link (main `$C000-$C0EF` 240 B + data `$D000-$DD1F` 3360 B) | PASS |
-| Bank0 wrapper link size | PASS (19 B, fits 213 B and the 140 B #1260 row) |
+| Unlinked bank7 link | PASS (`LOGO_MAIN $C000-$C0EF` 240 B + `LOGO_DATA $D000-$DD1F` 3360 B = 3600 B; gap `$F10`; tail `$2E0`) |
+| Bank0 wrapper link size | PASS (19 B, `$E000-$E012`; fits 213 B and the 140 B #1260 row) |
 | Full DEV/G5 ROM build with this unit | not linked, so not applicable |
 | Geargrafx logo display (#1249) | **SKIP** |
 
@@ -193,18 +270,32 @@ reported PASS before it runs.
 
 ## 6. Remaining work and dependencies
 
-1. **#1263** must merge and its data-only map/verifier support must be used; do
-   not duplicate its verifier changes here.
-2. **Execution placement decision** for `logo_display_main` (§2): extend the
-   bank role, move the routine, or use bank2.
-3. Add the bank7 map entry only after 1-2, then assemble/link and measure the
-   real bank7 and bank0 usage.
-4. Boot-path integration, G5 build exclusion, and a logo-disable path if needed.
-5. #1249 Geargrafx verification after 1-4.
+1. **#1266** (code+data bank contract) must merge. It owns
+   `tools/build_multibank_experimental.py`, `tools/multibank_link.py`, the spec
+   maps and the ROM pin files; this lane must not edit or preempt them.
+2. After #1266, declare bank7 with both `LOGO_MAIN` at `$C000` and `LOGO_DATA`
+   at `$D000`, link, and remeasure. Until then, only the local scaffold link is
+   used (no live map).
+3. Boot-path integration, G5 build exclusion (the define is not wired yet), and
+   a logo-disable path if needed.
+4. #1249 Geargrafx verification after 1-3.
 
-### Exact #1263 dependency
+### Exact #1266 dependency (UNMERGED INTERFACE)
 
-When #1263 is merged, the intended map entry is:
+The code+data bank interface is being implemented separately in #1266 and is
+**not** on `main`. This record does not define its role name, map schema or
+verifier behavior, and nothing here may be quoted as `main`'s confirmed spec.
+The requirements this lane needs from it are:
+
+- bank7 may carry an executable segment starting at the window base `$C000`
+  and a data segment at `$D000`;
+- it stays non-API: no slot, dispatcher, API body or shared-routine reference;
+- both segments must lie inside `$C000-$DFFF` and the 8 KiB file offset must map
+  one-to-one onto the window;
+- the pure `data_only` contract keeps refusing instruction spans; the new role
+  is an explicit code+data declaration, not a relaxation of `data_only`.
+
+The data-only map entry that is already legal on `main` is:
 
 ```json
 "7": {
@@ -215,14 +306,14 @@ When #1263 is merged, the intended map entry is:
 }
 ```
 
-with `src/bank7.cfg` linking `LOGO_DATA` at `$D000`. That links the **data only**.
-The wrapper must stay disabled until the display main routine has an approved
-execution location; enabling it now would call `$C000`, which the data-only path
-leaves as `$FF` padding.
+That links the **data only** (`src/bank7.cfg` places `LOGO_DATA` at `$D000`).
+It cannot host `LOGO_MAIN`: the merged verifier refuses assembled instruction
+spans in a data-only bank. The wrapper must stay disabled until #1266 provides
+an approved code+data declaration.
 
 ## 7. Owner decisions
 
-- Execution placement: extend #1020's bank role for a private service bank,
-  move the display main to an API bank, or use experimental bank2?
+- Execution placement is **resolved by Owner ruling**: bank7 hosts the display
+  code and the logo data under #1266.
 - Is the logo default-on in DEV boot, and is a disable path required?
-- Sequencing of #1263 (data-only bank), #1260 (bank0 capacity) and #1248.
+- Sequencing of #1266 (code+data bank), #1260 (bank0 capacity) and #1248.

@@ -211,6 +211,19 @@ class LinkedScaffoldTests(unittest.TestCase):
             self.assertEqual(segments["LOGO_DATA"][0], C["LOGO_DATA_BASE"])
             self.assertLess(segments["LOGO_MAIN"][1], segments["LOGO_DATA"][0])
             self.assertEqual(segments["LOGO_DATA"][1], C["LOGO_DATA_BASE"] + 3360 - 1)
+            main_start, main_end = segments["LOGO_MAIN"]
+            data_start, data_end = segments["LOGO_DATA"]
+            self.assertEqual((main_start, main_end), (0xC000, 0xC0EF))
+            self.assertEqual((data_start, data_end), (0xD000, 0xDD1F))
+            main_size = main_end - main_start + 1
+            data_size = data_end - data_start + 1
+            self.assertEqual(main_size, 240)
+            self.assertEqual(data_size, 3360)
+            self.assertEqual(main_size + data_size, 3600)
+            # The 3600 B figure includes code; the gap is reserved, not free.
+            self.assertEqual(data_start - main_end - 1, 0xF10)
+            self.assertEqual(0xE000 - data_end - 1, 0x2E0)
+            self.assertEqual(0x2000 - (main_size + data_size), 4592)
             offset = C["LOGO_DATA_BASE"] - 0xC000
             self.assertEqual(image[offset:offset + 2],
                              bytes((data.palette[0] & 0xFF, data.palette[0] >> 8)))
@@ -234,6 +247,7 @@ class LinkedScaffoldTests(unittest.TestCase):
                 self.fail("LOGO_CALL segment missing from the link map")
             # 140 B is bank0's recorded headroom when unmerged #1260 lands.
             self.assertLessEqual(wrapper_size, 140)
+            self.assertEqual(wrapper_size, 0x13)
 
 
 class AssemblyContractTests(unittest.TestCase):
@@ -266,6 +280,26 @@ class AssemblyContractTests(unittest.TestCase):
         first_hw = next(i for i, line in enumerate(main_lines)
                         if line.strip().startswith(("st0 ", "tam #$01")))
         self.assertLess(guard, first_hw)
+
+    def test_mpr6_switch_is_bracketed_by_sei_and_restore(self):
+        # Exactly two MPR6 writes: switch after SEI, restore after the bank7
+        # call and before the final PLP. The bank7 code never switches MPR6.
+        lines = code_lines(CALL)
+        sei = lines.index("sei")
+        switches = [i for i, line in enumerate(lines) if line == "tam #$40"]
+        self.assertEqual(len(switches), 2, lines)
+        switch, restore = switches
+        jsr = lines.index("jsr $c000")
+        plp = lines.index("plp")
+        self.assertLess(sei, switch)
+        self.assertLess(switch, jsr)
+        self.assertLess(jsr, restore)
+        self.assertLess(restore, plp)
+        self.assertNotIn("tam #$40", code_lines(MAIN))
+        # The design record carries the NMI headroom and the #1266 dependency.
+        doc = DOC.read_text(encoding="utf-8")
+        for token in ("#1266", "$11", "NMI", "IRQ"):
+            self.assertIn(token, doc)
 
     @requires_cc65
     def test_g5_override_assembles_to_plain_rts_without_data_imports(self):
