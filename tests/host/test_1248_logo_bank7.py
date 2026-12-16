@@ -1,0 +1,292 @@
+"""Issue #1248: bank7 placement scaffold for the staged logo display unit.
+
+MODEL-ONLY / STATIC: no assembly, no ROM build and no Geargrafx run. These tests
+pin the bank7 data-only scaffold (src/bank7.cfg, src/bank7/data_logo.s) against
+the merged #1247 conversion data, check that it stays unlinked, and re-check the
+assembly-level contracts the host model in test_1248_logo_display.py cannot see
+(BAT padding word count, VDC port macros, mnemonic set, write targets).
+
+ABI UNVERIFIED, DEV ONLY, release_eligible false. No reference BIOS code is
+used or copied. `./rom/` is never accessed.
+"""
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(ROOT / "tools"))
+
+from environment import executable, requires_cc65  # noqa: E402
+from test_1248_logo_display import C, Vdc, Vce, upload  # noqa: E402
+
+MAIN = ROOT / "src" / "display" / "logo_display_main.s"
+CALL = ROOT / "src" / "display" / "logo_display_call.s"
+INCLUDE = ROOT / "src" / "display" / "logo_display.inc"
+BANK7_CFG = ROOT / "src" / "bank7.cfg"
+DATA_SOURCE = ROOT / "src" / "bank7" / "data_logo.s"
+DATA_INC = ROOT / "src" / "branding" / "logo_data.inc"
+DOC = ROOT / "docs" / "1248-logo-display.md"
+
+# Mnemonics already used by the project on the HuC6280 core (subset check).
+KNOWN_MNEMONICS = frozenset("""
+adc and asl bcc bcs beq bit bmi bne bpl bra brk bvc bvs cla clc cld cli clv cmp
+cpx cpy dec dex dey eor inc inx iny jmp jsr lda ldx ldy lsr nop ora pha php phx
+phy pla plp plx ply rol ror rti rts sbc sec sed sei sta st0 st1 st2 stx sty stz
+tax tay tsx txa txs tya bsr tam tma
+""".split())
+
+
+def code_lines(path):
+    lines = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        code = line.split(";", 1)[0].strip()
+        if not code or code.startswith(".") or code.endswith(":"):
+            continue
+        lines.append(code.lower())
+    return lines
+
+
+def mnemonics(path):
+    return {line.split()[0] for line in code_lines(path)}
+
+
+def macro_names():
+    text = INCLUDE.read_text(encoding="utf-8")
+    return {m.group(1).lower() for m in re.finditer(r"^\.macro\s+(\w+)", text, re.M)}
+
+
+def parse_values(text, label, directive):
+    """Read one labelled run of `.word`/`.byte` values from logo_data.inc."""
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        if line.split(";", 1)[0].strip() != f"{label}:":
+            continue
+        values = []
+        for following in lines[index + 1:]:
+            code = following.split(";", 1)[0].strip()
+            if not code:
+                continue
+            match = re.match(rf"^{directive}\s+(.+)$", code)
+            if not match:
+                break
+            values.extend(int(token.strip().replace("$", "0x"), 16)
+                          for token in match.group(1).split(","))
+        return values
+    raise AssertionError(f"{label}: {directive} run not found")
+
+
+class RealLogoData:
+    """The merged #1247 conversion output, in the host model's shape."""
+
+    def __init__(self):
+        text = DATA_INC.read_text(encoding="utf-8")
+        self.palette = parse_values(text, "logo_palette", ".word")
+        raw_tiles = parse_values(text, "logo_tiles", ".byte")
+        self.bat = parse_values(text, "logo_bat", ".word")
+        self.tiles = [bytes(raw_tiles[i:i + 32]) for i in range(0, len(raw_tiles), 32)]
+        self.raw_tile_bytes = raw_tiles
+
+
+class Bank7DataUnitTests(unittest.TestCase):
+    def setUp(self):
+        self.data = RealLogoData()
+
+    def test_merged_conversion_data_has_the_measured_shape(self):
+        self.assertEqual(len(self.data.tiles), 88)
+        self.assertEqual(len(self.data.raw_tile_bytes), 2816)
+        self.assertEqual(len(self.data.bat), 256)
+        self.assertEqual(len(self.data.palette), 16)
+        self.assertEqual(2816 + 512 + 32, 3360)
+        self.assertLess(max(self.data.bat), 88, "BAT pattern index must be a real tile")
+        self.assertEqual(C["LOGO_BAT_COLUMNS"] * C["LOGO_BAT_ROWS"], len(self.data.bat))
+
+    def test_real_data_uploads_to_the_documented_vram_and_vce_addresses(self):
+        vdc, vce = Vdc(), Vce()
+        upload(vdc, vce, self.data)
+        base = C["LOGO_VDC_TILE_VRAM_WORD"]
+        for index, tile in enumerate(self.data.tiles):
+            for word in range(16):
+                expected = tile[word * 2] | (tile[word * 2 + 1] << 8)
+                self.assertEqual(vdc.vram[base + index * 16 + word], expected,
+                                 (index, word))
+        stride = C["LOGO_BAT_STRIDE_WORDS"]
+        for row in range(C["LOGO_BAT_ROWS"]):
+            for col in range(C["LOGO_BAT_COLUMNS"]):
+                self.assertEqual(vdc.vram[row * stride + col],
+                                 self.data.bat[row * C["LOGO_BAT_COLUMNS"] + col],
+                                 (row, col))
+        start = C["LOGO_VCE_PALETTE_WORD"]
+        self.assertEqual(vce.table[start:start + 16], self.data.palette)
+        self.assertEqual(vdc.mawr, 32 * stride)
+
+    def test_bank7_layout_fits_and_keeps_main_reserved(self):
+        self.assertGreater(C["LOGO_DATA_BASE"], C["LOGO_MAIN_ENTRY"])
+        self.assertGreaterEqual(C["LOGO_DATA_BASE"] - C["LOGO_MAIN_ENTRY"], 0x1000)
+        self.assertLessEqual(C["LOGO_DATA_BASE"] + 3360, 0xE000)
+        self.assertEqual(C["LOGO_DATA_BANK"], 7)
+
+    def test_bank7_cfg_window_and_segment(self):
+        text = BANK7_CFG.read_text(encoding="utf-8")
+        self.assertRegex(text, r"ROM7:\s*start = \$C000,\s*size = \$2000")
+        self.assertRegex(text, r"LOGO_DATA:\s*load = ROM7, type = ro, start = \$D000")
+        self.assertNotIn("LOGO_MAIN", text)
+        self.assertNotIn("LOGO_CALL", text)
+
+    def test_data_source_is_data_only(self):
+        text = DATA_SOURCE.read_text(encoding="utf-8")
+        self.assertIn('.include "../branding/logo_data.inc"', text)
+        self.assertIn('.segment "LOGO_DATA"', text)
+        exports = re.findall(r"^\.export\s+(.+)$", text, re.M)
+        self.assertEqual(len(exports), 1)
+        self.assertEqual(sorted(name.strip() for name in exports[0].split(",")),
+                         ["logo_bat", "logo_palette", "logo_tiles"])
+        for line in code_lines(DATA_SOURCE):
+            self.fail(f"data-only source contains executable line: {line!r}")
+
+    def test_bank7_is_undeclared_in_both_maps_and_unreferenced(self):
+        for name in ("multibank_map.json", "multibank_map_dev.json"):
+            path = ROOT / "spec" / name
+            text = path.read_text(encoding="utf-8")
+            ledger = json.loads(text)
+            self.assertNotIn("7", ledger["banks"], name)
+            for slot, spec in ledger["slots"].items():
+                self.assertNotEqual(spec["bank"], 7, (name, slot))
+            self.assertNotIn("data_logo", text, name)
+            self.assertNotIn("bank7", text, name)
+        for path in (ROOT / "tools").glob("*.py"):
+            self.assertNotIn("data_logo", path.read_text(encoding="utf-8"), path)
+
+    def test_no_bank0_or_overrides_hi_change(self):
+        bank0 = (ROOT / "src" / "bank0.cfg").read_text(encoding="utf-8")
+        self.assertNotIn("LOGO", bank0)
+        for path in (ROOT / "src" / "overrides").glob("*.s"):
+            self.assertNotIn("logo", path.read_text(encoding="utf-8").lower(), path)
+        doc = DOC.read_text(encoding="utf-8")
+        for token in ("213", "140", "21"):
+            self.assertIn(token, doc)
+
+
+class LinkedScaffoldTests(unittest.TestCase):
+    @requires_cc65
+    def test_sources_assemble_and_fit_bank7_and_bank0_limits(self):
+        ca65, ld65 = executable("ca65"), executable("ld65")
+        data = RealLogoData()
+        with tempfile.TemporaryDirectory(prefix="logo-bank7-") as tmp:
+            tmp = Path(tmp)
+            objects = {}
+            for name, source in (("main", MAIN), ("call", CALL), ("data", DATA_SOURCE)):
+                obj = tmp / f"{name}.o"
+                subprocess.run([ca65, "-o", str(obj), str(source)], cwd=ROOT,
+                               check=True, capture_output=True, text=True)
+                objects[name] = obj
+
+            both_cfg = tmp / "bank7_both.cfg"
+            both_cfg.write_text(
+                "MEMORY {\n"
+                "    ROM7: start = $C000, size = $2000, file = %O, fill = yes, fillval = $FF;\n"
+                "}\n"
+                "SEGMENTS {\n"
+                "    LOGO_MAIN: load = ROM7, type = ro, start = $C000;\n"
+                "    LOGO_DATA: load = ROM7, type = ro, start = $D000;\n"
+                "}\n", encoding="utf-8")
+            bank7_bin, bank7_map = tmp / "bank7.bin", tmp / "bank7.map"
+            subprocess.run([ld65, "-C", str(both_cfg), "-o", str(bank7_bin),
+                            "-m", str(bank7_map), str(objects["main"]),
+                            str(objects["data"])],
+                           cwd=ROOT, check=True, capture_output=True, text=True)
+            image = bank7_bin.read_bytes()
+            self.assertEqual(len(image), 0x2000)
+            segments = {}
+            for line in bank7_map.read_text(encoding="utf-8").splitlines():
+                fields = line.split()
+                if (len(fields) == 5 and fields[0] in ("LOGO_MAIN", "LOGO_DATA")
+                        and re.fullmatch(r"[0-9A-Fa-f]{6}", fields[1])):
+                    segments[fields[0]] = (int(fields[1], 16), int(fields[2], 16))
+            self.assertEqual(segments["LOGO_MAIN"][0], C["LOGO_MAIN_ENTRY"])
+            self.assertEqual(segments["LOGO_DATA"][0], C["LOGO_DATA_BASE"])
+            self.assertLess(segments["LOGO_MAIN"][1], segments["LOGO_DATA"][0])
+            self.assertEqual(segments["LOGO_DATA"][1], C["LOGO_DATA_BASE"] + 3360 - 1)
+            offset = C["LOGO_DATA_BASE"] - 0xC000
+            self.assertEqual(image[offset:offset + 2],
+                             bytes((data.palette[0] & 0xFF, data.palette[0] >> 8)))
+
+            call_cfg = tmp / "call.cfg"
+            call_cfg.write_text(
+                "MEMORY { ROM0: start = $E000, size = $2000, file = %O, fill = yes, fillval = $FF; }\n"
+                "SEGMENTS { LOGO_CALL: load = ROM0, type = ro, start = $E000; }\n",
+                encoding="utf-8")
+            call_map = tmp / "call.map"
+            subprocess.run([ld65, "-C", str(call_cfg), "-o", str(tmp / "call.bin"),
+                            "-m", str(call_map), str(objects["call"])],
+                           cwd=ROOT, check=True, capture_output=True, text=True)
+            for line in call_map.read_text(encoding="utf-8").splitlines():
+                fields = line.split()
+                if (len(fields) == 5 and fields[0] == "LOGO_CALL"
+                        and re.fullmatch(r"[0-9A-Fa-f]{6}", fields[1])):
+                    wrapper_size = int(fields[3], 16)
+                    break
+            else:
+                self.fail("LOGO_CALL segment missing from the link map")
+            # 140 B is bank0's recorded headroom when unmerged #1260 lands.
+            self.assertLessEqual(wrapper_size, 140)
+
+
+class AssemblyContractTests(unittest.TestCase):
+    def test_vdc_ports_use_cpu_instructions_not_shadowing_macros(self):
+        # ST0/ST1/ST2 are HuC6280 instructions. Defining project macros with
+        # those names is an assembly error, so the include must not do it.
+        self.assertEqual(macro_names() & {"st0", "st1", "st2"}, set())
+        for path in (MAIN, CALL):
+            unknown = mnemonics(path) - KNOWN_MNEMONICS
+            self.assertEqual(unknown, set(), path)
+
+    def test_bat_padding_writes_exactly_sixteen_words_per_row(self):
+        text = MAIN.read_text(encoding="utf-8")
+        self.assertIn("ldy #LOGO_BAT_PADDING_WORDS\n", text)
+        self.assertNotIn("LOGO_BAT_PADDING_WORDS*2", text)
+        words_per_row = C["LOGO_BAT_COLUMNS"] + C["LOGO_BAT_PADDING_WORDS"]
+        self.assertEqual(words_per_row, C["LOGO_BAT_STRIDE_WORDS"])
+        self.assertEqual(C["LOGO_BAT_ROWS"] * words_per_row
+                         + C["LOGO_BAT_CLEAR_WORDS"], 32 * 32)
+        self.assertIn("ldx #LOGO_BAT_CLEAR_WORDS / 128", text)
+
+    def test_g5_flag_defaults_present_and_guards_all_hardware_access(self):
+        self.assertEqual(C["LOGO_DATA_PRESENT"], 1)
+        self.assertNotEqual(C["LOGO_DATA_BANK"], 0)
+        for path in (MAIN, CALL):
+            self.assertIn(".if LOGO_DATA_PRESENT", path.read_text(encoding="utf-8"))
+        main_lines = MAIN.read_text(encoding="utf-8").splitlines()
+        guard = next(i for i, line in enumerate(main_lines)
+                     if line.strip() == ".if LOGO_DATA_PRESENT")
+        first_hw = next(i for i, line in enumerate(main_lines)
+                        if line.strip().startswith(("st0 ", "tam #$01")))
+        self.assertLess(guard, first_hw)
+
+    def test_safe_return_and_write_targets(self):
+        lines = code_lines(MAIN)
+        self.assertEqual(lines[-1], "rts")
+        for forbidden in ("jmp", "rti", "brk"):
+            self.assertFalse(any(line.startswith(forbidden) for line in lines), forbidden)
+        writes = re.findall(r"\b(?:sta|stz)\s+(\S+)", "\n".join(lines))
+        allowed = {"a:$0002", "a:$0003", "$0402", "$0403", "$0404", "$0405",
+                   "LOGO_ZP_SOURCE", "LOGO_ZP_SOURCE+1"}
+        self.assertEqual(set(writes) - {w.lower() for w in allowed}, set())
+        call_lines = code_lines(CALL)
+        self.assertEqual([line for line in call_lines if line.startswith("jsr ")],
+                         ["jsr $c000"])
+
+    def test_doc_records_bank7_verdict_and_1263_dependency(self):
+        text = DOC.read_text(encoding="utf-8")
+        for token in ("bank7", "#1263", "data_only", "#1241", "#1260", "3360",
+                      "Geargrafx", "SKIP", "BLOCKED"):
+            self.assertIn(token, text)
+        self.assertNotIn("Geargrafx verification: PASS", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

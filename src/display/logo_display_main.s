@@ -1,7 +1,8 @@
 ; Logo display uploader (Issue #1248), data-bank side. UNLINKED / DEV ONLY.
 ;
-; This routine runs in the bank that holds the #1247 logo data (candidate bank7,
-; see docs/1248-logo-display.md). It is entered through
+; This routine runs in the bank that holds the #1247 logo data (bank7 adopted for
+; the data unit; execution placement is recorded in docs/1248-logo-display.md).
+; It is entered through
 ; src/display/logo_display_call.s, which saves MPR6, switches it to the data
 ; bank and restores it afterwards. This routine therefore NEVER switches MPR6;
 ; it may only run with MPR6 already selecting the data bank.
@@ -124,7 +125,7 @@ logo_display_main:
     bcc @bat_no_carry
     inc LOGO_ZP_SOURCE+1
 @bat_no_carry:
-    ldy #LOGO_BAT_PADDING_WORDS*2
+    ldy #LOGO_BAT_PADDING_WORDS
     lda #0
 @bat_pad:
     sta a:$0002

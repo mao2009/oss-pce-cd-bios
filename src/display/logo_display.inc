@@ -3,8 +3,8 @@
 ; placing this code in a bank. DEV ONLY / PROJECT_SPEC_ONLY / ABI UNVERIFIED.
 ;
 ; Data interface (provided by the #1247 converter as src/branding/logo_data.inc,
-; unmerged PR #1258). This unit NEVER includes the data file; the names below are
-; the interface contract only:
+; merged in PR #1258). The display unit never includes the data file itself; the
+; bank7 data unit (src/bank7/data_logo.s) is the single include site. Names:
 ;   logo_tile_count    88  (16x16 image, duplicate tiles removed)
 ;   logo_bat_columns   16
 ;   logo_bat_rows      16
@@ -16,15 +16,25 @@
 ; count symbols may be constants or labels; the host model pins them against
 ; the measured #1247 output shape.
 ;
-; Placement is NOT fixed. LOGO_DATA_BANK = 7 is the ranked candidate recorded in
-; docs/1248-logo-display.md; it is a project constant, not a hardware fact and
-; not an approved placement. Change it only with the #1020 placement review.
+; Placement: LOGO_DATA_BANK = 7 is adopted for the data-only unit recorded in
+; docs/1248-logo-display.md. It is a project constant, not a hardware fact.
+; The bank map does not declare bank7 yet: unmerged PR #1263 is the required
+; data-only map/verifier support. The execution placement of the display main
+; routine is still undecided (see the design record); do not enable the call
+; before that decision.
 
 .ifndef LOGO_DISPLAY_INC
 LOGO_DISPLAY_INC = 1
 
-; Candidate data bank (MPR6 window $C000-$DFFF). See docs/1248-logo-display.md.
+; Adopted logo data bank (MPR6 window $C000-$DFFF). See docs/1248-logo-display.md.
 LOGO_DATA_BANK = 7
+
+; HuC6270 register ports under MPR0 = $FF. The HuC6280 ST0/ST1/ST2
+; instructions write these ports: ST0 selects a VDC register, ST1/ST2 write its
+; data low/high byte. They are CPU instructions, not project macros.
+LOGO_VDC_ADDR = $0000
+LOGO_VDC_DATA_L = $0002
+LOGO_VDC_DATA_H = $0003
 
 ; HuC6270 VRAM word addresses (VRAM is word-addressed through $0002/$0003).
 ; The background map is fixed at VRAM word 0 by the HuC6270; tile patterns are
@@ -34,6 +44,11 @@ LOGO_VDC_TILE_VRAM_WORD = $1000
 
 ; VCE color-table word address (palette block 0 used by the BAT entries).
 LOGO_VCE_PALETTE_WORD = $0000
+
+; Bank7 window layout (src/bank7.cfg): the display main entry is $C000 and the
+; data-only segment starts at $D000. The data source is src/bank7/data_logo.s.
+LOGO_MAIN_ENTRY = $C000
+LOGO_DATA_BASE = $D000
 
 ; Measured #1247 data shape: 88 tiles x 32 B = 2816 B = 11 x 256 B pages.
 LOGO_TILE_PAGES = 11

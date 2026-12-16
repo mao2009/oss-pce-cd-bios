@@ -1,73 +1,88 @@
 # Logo display: multibank placement and staged display unit (Issue #1248)
 
-Status: **staged, unlinked unit only. DEV ONLY. No bank placement is fixed, no
-ROM byte changes, no boot-path change, no ABI/safety/release-gate change.**
-Geargrafx display verification (#1249) is **not run** in this unit; see §5 for
-the actual reason and the prepared plan. `release_eligible: false`, ABI
-`UNVERIFIED`, reference JSR permitted 0/81, `DEV_CALLABLE 0`.
+Status: **staged, unlinked unit. Bank7 is adopted for the data-only scaffold;
+the unit is still not enabled. DEV ONLY. No ROM byte changes, no boot-path
+change, no ABI/safety/release-gate change.** Geargrafx display verification
+(#1249) is **not run**; see §5. `release_eligible: false`, ABI `UNVERIFIED`,
+reference JSR permitted 0/81, `DEV_CALLABLE 0`.
 
-Inputs read for this record (read-only): Issue #1248/#1249 bodies, Issue #1241
-and PR #1258/#1260 descriptions, `docs/1020-multibank-formal.md`,
+Inputs read for this record (read-only): Issue #1248/#1249 bodies, Issue
+#1241/#1260/#1263 records, `docs/1020-multibank-formal.md`,
 `docs/1020-multibank-promotion-conditions.md`, `spec/multibank_map.json`,
 `spec/multibank_map_dev.json`, `src/bank*.cfg`,
 `docs/research/r52-bank-32-table.md`, `docs/research/r49-bank0-api-inventory.md`,
-and PR #1258's design doc `docs/1247-logo-conversion.md` via
-`git show b2a3da16:docs/1247-logo-conversion.md`. PR #1258 was not merged or
-pulled into this branch, and `./rom/` was never accessed.
+`docs/1247-logo-conversion.md`, and the unmerged branches at
+`origin/r25/1241-converge`, `origin/r25/50-wram-dev` (#1260) and
+`4897a689` (#1263). `./rom/` was never accessed. #1263 is **not** treated as
+merged.
 
-## 1. Capacity evidence at `bdd97dd4`
+## 1. Capacity evidence
 
 The #1247 conversion data is **3360 B** (tiles 2816 + BAT 512 + palette 32).
-Display code is additional.
+Display code is additional. Bank0 figures are the recorded linked measurements
+from `docs/1247-logo-conversion.md` (this environment has no cc65, so the ROM
+was not rebuilt here; see §5).
 
-| Region | Current use | Free | Why it is not a placement |
+| Region | Current use | Free | Why it is not the display placement |
 | --- | --- | --- | --- |
 | bank0 `OVERRIDES` | API bodies below the `$E800` probe overlay | 213 B; 140 B if unmerged #1260 ($50, 78 B body) lands | 3360 B data cannot fit; bank0 is contested by #1260 and must not be consumed |
 | bank0 `OVERRIDES_HI` | new-API tail `$F005-$FFF5` | 21 B | 3360 B cannot fit |
 | bank1 | `$3F` body | several KiB | declared `api_slot_3F`; API-body bank, not a data bank |
-| bank2 | experimental `$34` body only (40 B) | 8192 B in normal DEV (undeclared padding) | policy-claimed by the experimental profile; see §2 |
+| bank2 | experimental `$34` body only (40 B) | 8192 B in normal DEV (undeclared padding) | policy-claimed by the experimental profile; reuse needs an Owner decision |
 | bank3/4/5 | `$45`/`$42`/`$44` bodies | several KiB each | declared API-body banks |
-| bank6 | unclaimed on main | 8192 B | **PR #1241 claims it** for `$41`/`$4F` (217 B measured); do not take it |
+| bank6 | unclaimed on `origin/main` | 8192 B | **unmerged #1241 claims it** for `$41`/`$4F`; do not take it |
 | bank7..31 | undeclared `$FF` padding | 8192 B each | no documented role; bank7 is the lowest wholly unclaimed bank |
+
+The bank0 wrapper in `src/display/logo_display_call.s` is a few dozen bytes and
+is the only bank0 part; even the 140 B row is enough for it. The display main
+routine (roughly 250 B by instruction count) does **not** fit either bank0 row,
+which is why the main routine was staged in the data bank instead.
 
 Related evidence:
 
-- `docs/research/r52-bank-32-table.md` §7: "Bank2 is already claimed by the
-  experimental `$34` map; the documented recommendation is to use bank 4+ for
-  normal-DEV placements unless the profiles are deliberately merged"; §8: "No
-  document assigns bank 7 or any bank 8-31."
-- `docs/research/r49-bank0-api-inventory.md` §13: whether bank2 stays reserved
-  for the experimental `$34` or is reused by normal DEV is an **Owner decision**.
-- The multibank verifier refuses a declared bank with no built slot image:
-  `tools/build_multibank_experimental.py` `verify_multibank()` raises
-  `map declares bank{bank} with no built image`. A data-only bank therefore
-  needs a #1020-reviewed map/verifier extension (or must share a bank that
-  already hosts a slot body).
+- `docs/research/r52-bank-32-table.md` §7: bank2 is claimed by the experimental
+  `$34` map; use bank 4+ for normal DEV unless the profiles are merged. §8: no
+  document assigns bank 7 or any bank 8-31.
+- `docs/research/r49-bank0-api-inventory.md` §13: bank2 reuse is an **Owner
+  decision**.
+- The current multibank verifier refuses a declared bank with no built slot
+  image (`map declares bank{bank} with no built image`). A data-only bank needs
+  the #1263 map/verifier extension.
 
-## 2. Candidate placement (ranked, not fixed)
+## 2. Bank7 adoption verdict
 
-No bank number is approved by this unit. The ranked candidates are:
+**Adopted for the logo DATA unit; NOT yet adopted as the execution location of
+the display main routine.**
 
-1. **bank7 - preferred technical candidate.** Lowest bank that is unclaimed by
-   every profile, every merged map and every open multibank PR. It needs a new
-   `src/bank7.cfg` and a #1020-reviewed way to declare a data-only bank (the
-   current verifier only builds banks that own a slot body). Risk: the map
-   schema/verifier change is the actual gate, not the bank number.
-2. **bank2 - only with an explicit Owner decision.** It is physically free in
-   normal DEV and already has a cfg, but the experimental profile owns it for
-   `$34`. Sharing it across profiles needs per-profile segment control and a
-   ruling on the r52 §7 policy question; if `$34` is later promoted to normal
-   DEV, the two uses collide.
-3. **bank1/3/4/5 - no new bank, but widens an API bank.** These banks already
-   have dispatchers and free space. Putting display data there mixes data with
-   API bodies and changes their declared role, which also needs #1020 review.
-4. **bank6 - rejected here.** It is the target of unmerged PR #1241
-   (`$41` MA_MUL16U + `$4F` MA_MUL16S); taking it would create an unmerged-PR
-   collision.
+| Contract | Evidence | Verdict |
+| --- | --- | --- |
+| Normal DEV map | `spec/multibank_map_dev.json` declares banks 0,1,3,4,5; no bank7 | free |
+| Experimental map | `spec/multibank_map.json` declares banks 0,1,2,3,4,5; no bank7 | free |
+| #1241 (bank6) | `origin/r25/1241-converge` maps `$41`/`$4F` to bank6 and adds `src/bank6.cfg`; no bank7 reference | no conflict |
+| #1260 (bank0) | `origin/r25/50-wram-dev` adds `$50` to bank0 `OVERRIDES` (78 B body); no bank7 reference | no conflict |
+| #1263 (data-only bank) | `4897a689` adds role `data_only`; its tests use bank7 and `src/bank7/data_logo.s`; a slot may never target it | interface match |
+| G5 | G5 image is 256 KiB; non-bank0 banks may be `$FF` padding. `LOGO_DATA_PRESENT = 0` makes the call a no-op and the main routine refuses before any MPR/VDC/VCE access | must stay excluded |
+
+Bank7 is therefore free in every map and every open PR checked, and #1263
+already names it as the data-only example. The remaining conflict is semantic:
+#1263 documents a data-only bank as "never an execution target", while the
+staged wrapper calls `$C000` to run `logo_display_main` from that bank. A
+private bank0 `JSR` is not an API slot, but it is still execution from the
+window. That execution placement needs an explicit decision; it is not forced
+here. Alternatives with evidence:
+
+1. **Bank7 data-only + display main elsewhere.** Cleanest for #1263, but bank0
+   has no room for the main routine (above), so it needs an API bank (widens a
+   declared role) or the experimental bank2 (Owner decision).
+2. **Extend the #1020 bank role** to allow a declared, non-API service bank that
+   carries data and private code. This is the architecture already staged; it
+   needs a #1020 review, not just the #1263 data-only change.
+3. **Use bank2 for both.** It has 8192 B free in normal DEV, but the
+   experimental profile owns it for `$34`; this needs an Owner decision.
 
 ## 3. Display unit design
 
-Data interface (from #1247; this unit never includes the data file):
+Data interface (from merged #1247; only `src/bank7/data_logo.s` includes it):
 
 ```text
 logo_tile_count   88      logo_bat_columns  16
@@ -75,86 +90,120 @@ logo_palette      16 words (RGB333)          logo_bat_rows  16
 logo_tiles        88 x 32 B                  logo_bat       256 words (compact 16-column)
 ```
 
-The display consumes `logo_tiles`, `logo_bat`, `logo_palette`; the count symbols
-are documented but not imported because their ca65 symbol kind (constant vs
-label) is not fixed by the unmerged converter.
-
-- **VRAM map.** The HuC6270 background map is fixed at VRAM word 0 (the pinned
-  core computes `bat_address = bat_offset + tile_col` with no BAT base
-  register). Tile patterns go to VRAM word `$1000` (pattern index * 16 words).
-  The VCE palette uses block 0 at `$0000`.
+- **Bank7 window layout.** `src/bank7.cfg` maps the 8 KiB MPR6 window at
+  `$C000-$DFFF`. `$C000-$CFFF` is reserved for the display main entry
+  (`LOGO_MAIN_ENTRY = $C000`); `LOGO_DATA` starts at `$D000` and the 3360 B data
+  ends at `$DD1F`. The display main is **not** declared in any cfg yet.
+- **VRAM map.** The HuC6270 background map is fixed at VRAM word 0; tile
+  patterns go to VRAM word `$1000` (pattern index * 16 words). The VCE palette
+  uses block 0 at `$0000`.
 - **BAT upload, row-strided.** The VDC has no 16-column background map; the
   minimum stride is 32 tiles. Row `r` of the compact map is written at
-  `VRAM_BAT + r*32`, followed by 16 zero words of padding. Rows 16-31 are
-  cleared (512 words). A contiguous 256-entry copy would shear the image.
-- **MPR6 save/restore.** `src/display/logo_display_call.s` is the bank0-side
-  wrapper: `PHP/PHA`, `TMA #$40`, `PHA`, `SEI`, `TAM #$40`, `JSR $C000`,
-  `PLA/TAM #$40`, `PLA/PLP`, `RTS`. The data-bank routine
-  (`logo_display_main.s`) never switches MPR6.
+  `VRAM_BAT + r*32`, followed by exactly 16 zero words of padding. Rows 16-31
+  are cleared (512 words). A contiguous 256-entry copy would shear the image.
+  The padding loop previously wrote 32 words per row (a real stride bug); it now
+  writes one word per `dey`.
+- **VDC port macros.** `st0`/`st1`/`st2` in `logo_display.inc` now expand to the
+  real `$0000`/`$0002`/`$0003` stores. They were used by the staged source but
+  never defined, so the source could not assemble.
+- **MPR6 save/restore.** `logo_display_call.s` is the bank0-side wrapper:
+  `PHP/PHA`, `TMA #$40`, `PHA`, `SEI`, `TAM #$40`, `JSR $C000`,
+  `PLA/TAM #$40`, `PLA/PLP`, `RTS`. `logo_display_main.s` never switches MPR6.
 - **CPU state.** The main routine saves `P/A/X/Y`, its two zero-page pointer
-  bytes and MPR0 on the stack, and restores them in reverse order. `SEI` is
-  window-local; the final `PLP` restores the caller I. No block-transfer
-  instruction is used. Caller SP floor is `$0E` (wrapper 3 pushes + JSR, main
-  4 register pushes + 2 zero-page saves + MPR0 save + the two JSR return
-  addresses); NMI is assumed absent inside the window, as in the VDC family.
-- **VDC/VCE sequence.** Display off; MWR 32x32; BXR/BYR 0; staged 256x224
-  timing values; tiles; BAT; palette; then CR `$0080` (background on, sprite
-  off, IRQ off). The timing values are project-defined staging values
-  (HYPOTHESIS), not hardware-verified facts.
+  bytes and MPR0, and restores them in reverse order. `SEI` is window-local; the
+  final `PLP` restores the caller I. No block-transfer instruction is used.
+  Caller SP floor is `$0E`; NMI is assumed absent inside the window, as in the
+  VDC family.
+- **VDC/VCE sequence.** Display off; MWR 32x32; BXR/BYR 0; staged 256x224 timing
+  values; tiles; BAT; palette; then CR `$0080` (background on, sprite off, IRQ
+  off). The timing values are project-defined staging values (HYPOTHESIS), not
+  hardware-verified facts.
 - **Safe return to boot.** The routine returns with all MPRs and CPU registers
-  as on entry and with VDC/VCE in the documented display state. The normal boot
-  path owns any later VDC re-initialization; this unit does not jump to it.
+  as on entry and with VDC/VCE in the documented display state. It never jumps
+  to boot code; the normal boot path owns any later VDC re-initialization.
 - **G5.** G5 images are bank0 plus `$FF` padding in every other bank. G5 builds
-  set `LOGO_DATA_PRESENT = 0`: the wrapper is a plain `RTS` and the main
-  routine refuses before any MPR/VDC/VCE access. G5 must also exclude the call
-  at build time. Nothing in G5 may execute `$FF` from the data-bank window.
-- **IPL/startup interaction.** This is DEV boot only, not an IPL change and not
-  an API table change. It must run after the reset MPR0/MPR1/SP setup and before
-  any CD read, and must not run in G5.
+  set `LOGO_DATA_PRESENT = 0`: the wrapper is a plain `RTS` and the main routine
+  refuses before any MPR/VDC/VCE access. G5 must also exclude the call at build
+  time. Nothing in G5 may execute `$FF` from the data-bank window.
+- **IPL/startup interaction.** DEV boot only, not an IPL or API-table change. It
+  must run after reset MPR0/MPR1/SP setup and before any CD read, and never in
+  G5.
 
 ## 4. Implemented in this branch (unlinked)
 
 | File | Purpose |
 | --- | --- |
-| `src/display/logo_display.inc` | interface constants, VRAM/VCE map, candidate bank, G5 flag |
+| `src/display/logo_display.inc` | interface constants, VDC port macros, bank7 layout, G5 flag |
 | `src/display/logo_display_call.s` | bank0-side MPR6 save/switch/restore wrapper |
 | `src/display/logo_display_main.s` | data-bank tile/BAT/palette upload and VDC setup |
-| `tests/host/test_1248_logo_display.py` | synthetic-data host model + static unit checks |
+| `src/bank7.cfg` | unlinked bank7 window; data at `$D000`, `$C000-$CFFF` reserved |
+| `src/bank7/data_logo.s` | data-only unit: includes the merged #1247 data and exports the three symbols |
+| `tests/host/test_1248_logo_display.py` | synthetic-data host model + static unit checks (23 tests) |
+| `tests/host/test_1248_logo_bank7.py` | real-data model, bank7 scaffold, assembly contracts (12 tests) |
 
-The segments are `LOGO_CALL` / `LOGO_MAIN`, which no bank cfg declares, so an
-accidental link fails closed. No bank0 or `OVERRIDES_HI` layout is changed and
-no ROM is built with this code.
+`LOGO_CALL` / `LOGO_MAIN` are declared by no bank cfg, and no map references
+bank7 or `data_logo.s`, so an accidental link fails closed. No bank0 or
+`OVERRIDES_HI` layout is changed and no ROM is built with this code.
 
-## 5. Geargrafx verification plan (#1249)
+## 5. Verification
 
-**Geargrafx logo display: SKIP in this unit, and #1249 is BLOCKED on #1248
-placement/link and on #1258 data merge.** Nothing is linked, there is no boot
-path that calls the display, and this unit cannot produce a ROM to observe.
-The VCE palette is write-only on the pinned core, so palette checks stay static
-(source/data) even when display exists. Geargrafx findings are emulator
-evidence, never proof of physical-hardware behaviour.
+| Check | Result |
+| --- | --- |
+| Host tests `test_1248_logo_display.py` | PASS (23) |
+| Host tests `test_1248_logo_bank7.py` | PASS (13) |
+| Real #1247 data shape and VRAM/VCE upload model | PASS (host model, not hardware) |
+| BAT padding word count / VDC instruction use / mnemonic set | PASS (static) |
+| MPR6, MPR0, CPU-register and stack-floor contracts | PASS (static) |
+| ca65 assembly of main/call/data | PASS (pinned cc65 revision) |
+| Unlinked bank7 link (main `$C000-$C0EF` 240 B + data `$D000-$DD1F` 3360 B) | PASS |
+| Bank0 wrapper link size | PASS (19 B, fits 213 B and the 140 B #1260 row) |
+| Full DEV/G5 ROM build with this unit | not linked, so not applicable |
+| Geargrafx logo display (#1249) | **SKIP** |
 
-When a linked unit exists, #1249 should check: logo appears after reset; BAT
-row stride (no shear); tile/palette shape and position; transition to the normal
-boot path; VDC register and VRAM snapshots non-invasively; VCE palette only
-statically; existing ALLOW/DENY regressions; and the recorded ROM size and bank
-placement. Each check needs a named test and a stated limitation; no check may
-be reported as PASS before it runs.
+**Geargrafx: SKIP, and #1249 is BLOCKED.** Nothing is linked or enabled, there
+is no boot path that calls the display, and no ROM can be observed. The VCE
+palette is write-only on the pinned core, so palette checks stay static even
+when display exists. Geargrafx findings are emulator evidence, never proof of
+physical-hardware behaviour.
 
-## 6. Remaining work
+When a linked unit exists, #1249 should check: logo after reset; BAT row stride
+(no shear); tile/palette shape and position; transition to normal boot; VDC and
+VRAM snapshots non-invasively; VCE palette statically; existing ALLOW/DENY
+regressions; and the recorded ROM size and bank placement. No check may be
+reported PASS before it runs.
 
-1. #1020 review: how to declare a data-only bank (or approve sharing an API
-   bank), and the map/verifier extension that goes with it.
-2. Owner bank decision (bank2 reuse vs a new data-only bank7).
-3. Merge #1258 (logo data) before linking; keep #1260's bank0 claim in mind.
-4. Boot-path integration, G5 build exclusion and a logo-disable path if needed.
+## 6. Remaining work and dependencies
+
+1. **#1263** must merge and its data-only map/verifier support must be used; do
+   not duplicate its verifier changes here.
+2. **Execution placement decision** for `logo_display_main` (§2): extend the
+   bank role, move the routine, or use bank2.
+3. Add the bank7 map entry only after 1-2, then assemble/link and measure the
+   real bank7 and bank0 usage.
+4. Boot-path integration, G5 build exclusion, and a logo-disable path if needed.
 5. #1249 Geargrafx verification after 1-4.
+
+### Exact #1263 dependency
+
+When #1263 is merged, the intended map entry is:
+
+```json
+"7": {
+  "role": "data_only",
+  "window": "0xC000-0xDFFF",
+  "mpr": 6,
+  "source": "src/bank7/data_logo.s"
+}
+```
+
+with `src/bank7.cfg` linking `LOGO_DATA` at `$D000`. That links the **data only**.
+The wrapper must stay disabled until the display main routine has an approved
+execution location; enabling it now would call `$C000`, which the data-only path
+leaves as `$FF` padding.
 
 ## 7. Owner decisions
 
-- Bank placement: reuse experimental bank2, or approve a new data-only bank
-  (bank7 candidate)?
-- Should the display code live in a bank0 wrapper + data bank (as designed
-  here), or entirely in one bank?
+- Execution placement: extend #1020's bank role for a private service bank,
+  move the display main to an API bank, or use experimental bank2?
 - Is the logo default-on in DEV boot, and is a disable path required?
-- Sequencing of #1258 (data), #1260 (bank0 capacity) and #1248 (display).
+- Sequencing of #1263 (data-only bank), #1260 (bank0 capacity) and #1248.
