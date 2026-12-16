@@ -385,8 +385,8 @@ class AssemblyContractTests(unittest.TestCase):
 
     def test_doc_records_bank7_verdict_and_1263_dependency(self):
         text = DOC.read_text(encoding="utf-8")
-        for token in ("bank7", "#1263", "data_only", "#1241", "#1260", "3360",
-                      "Geargrafx", "SKIP", "BLOCKED"):
+        for token in ("bank7", "#1267", "data_only", "#1241", "#1260", "3360",
+                      "Geargrafx", "verification-only", "Not enabled in normal DEV boot"):
             self.assertIn(token, text)
         self.assertNotIn("Geargrafx verification: PASS", text)
 

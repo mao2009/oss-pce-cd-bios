@@ -25,7 +25,7 @@ contract; it does not change the contract.
 The #1247 conversion data is **3360 B** (tiles 2816 + BAT 512 + palette 32).
 Display code is additional. The linked figures below were measured in this
 checkout after syncing `origin/main`, with the pinned cc65 revision from an
-external tool cache (`ca65`/`ld65`); no ROM is built with the logo unit.
+external tool cache (`ca65`/`ld65`); normal DEV ROM does not include the logo unit.
 
 | Region | Current use | Free | Why it is not the display placement |
 | --- | --- | --- | --- |
@@ -86,7 +86,7 @@ Related evidence:
 ## 2. Bank7 adoption verdict
 
 **Owner ruling: bank7 hosts the display CODE and the logo DATA together under a
-new explicit code+data bank contract (Issue #1266, unmerged). Bank7 remains
+explicit code+data bank contract (Issue #1266, merged via PR #1267). Bank7 remains
 non-API: no slot, dispatcher, API body or shared-routine reference.**
 
 | Contract | Evidence | Verdict |
@@ -265,17 +265,18 @@ handler's MPR behavior is outside this unit's contract.
   re-initialization. There is no jump to boot code and no MPR switch after
   return.
 
-## 4. Implemented in this branch (unlinked)
+## 4. Implemented in this branch
 
 | File | Purpose |
 | --- | --- |
 | `src/display/logo_display.inc` | interface constants, VDC port macros, bank7 layout, G5 flag |
 | `src/display/logo_display_call.s` | bank0-side MPR6 save/switch/restore wrapper |
 | `src/bank7/code_logo_display.s` | bank7 code+data upload entry (`logo_display_main`) |
-| `src/bank7.cfg` | unlinked bank7 window; data at `$D000`, `$C000-$CFFF` reserved for the main entry. It deliberately does not declare `LOGO_MAIN`: the code+data declaration is #1266's |
-| `src/bank7/data_logo.s` | data-only unit: includes the merged #1247 data and exports the three symbols |
+| `src/bank7.cfg` | single-output identity-mapped bank7 window; `LOGO_MAIN` at `$C000` and `LOGO_DATA` at `$D000` in the same memory |
+| `src/bank7/data_logo.s` | data unit: includes the merged #1247 data and exports the three symbols |
 | `tests/host/test_1248_logo_display.py` | synthetic-data host model + static unit checks (23 tests) |
 | `tests/host/test_1248_logo_bank7.py` | real-data model, bank7 scaffold, assembly contracts (15 tests) |
+| `tests/host/test_1248_logo_r2_code_data.py` | R2 output-file identity and split-output rejection (6 tests) |
 
 `LOGO_CALL` (bank0 wrapper) remains declared by no bank cfg and is not linked.
 `LOGO_MAIN`/`LOGO_DATA` are linked only in `spec/multibank_map.json`
@@ -319,17 +320,15 @@ core. Normal boot remains unchanged.
 2. Independent review / merge of PR #1268. After merge, remeasure on main. The
    remaining normal-boot wiring decision is separate (Owner decision / #1249
    follow-up) and must not be treated as approved by display success.
-   used (no live map).
 3. Boot-path integration, G5 build exclusion (the define is not wired yet), and
    a logo-disable path if needed.
-4. #1249 Geargrafx verification after 1-3.
+4. #1249 evidence boundaries are recorded in §5; remaining normal-boot wiring is separate.
 
-### Exact #1266 dependency (UNMERGED INTERFACE)
+### #1266 requirements (history; interface now merged)
 
-The code+data bank interface is being implemented separately in #1266 and is
-**not** on `main`. This record does not define its role name, map schema or
-verifier behavior, and nothing here may be quoted as `main`'s confirmed spec.
-The requirements this lane needs from it are:
+The code+data bank interface was implemented in #1266 (merged via PR #1267).
+This record does not define its role name, map schema or verifier behavior.
+The requirements this lane needed from it were:
 
 - bank7 may carry an executable segment starting at the window base `$C000`
   and a data segment at `$D000`;
@@ -339,7 +338,8 @@ The requirements this lane needs from it are:
 - the pure `data_only` contract keeps refusing instruction spans; the new role
   is an explicit code+data declaration, not a relaxation of `data_only`.
 
-The data-only map entry that is already legal on `main` is:
+The data-only map entry that was legal before the code+data declaration is
+(kept as history):
 
 ```json
 "7": {
@@ -350,10 +350,9 @@ The data-only map entry that is already legal on `main` is:
 }
 ```
 
-That links the **data only** (`src/bank7.cfg` places `LOGO_DATA` at `$D000`).
-It cannot host `LOGO_MAIN`: the merged verifier refuses assembled instruction
-spans in a data-only bank. The wrapper must stay disabled until #1266 provides
-an approved code+data declaration.
+That entry linked the **data only**. It could not host `LOGO_MAIN`: the merged
+verifier refuses assembled instruction spans in a data-only bank. The current
+branch uses the merged #1266 code_data declaration instead.
 
 ## 7. Owner decisions
 

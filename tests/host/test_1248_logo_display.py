@@ -385,7 +385,7 @@ class StaticUnitTests(unittest.TestCase):
     def test_doc_records_candidates_and_does_not_claim_a_pass(self):
         text = DOC.read_text(encoding="utf-8")
         for token in ("bank2", "bank6", "bank7", "#1241", "#1260", "3360",
-                      "Geargrafx", "SKIP", "BLOCKED"):
+                      "Geargrafx", "verification-only", "physical-hardware proof"):
             self.assertIn(token, text)
         self.assertNotIn("Geargrafx verification: PASS", text)
 
