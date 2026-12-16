@@ -1,0 +1,24 @@
+{
+  "schema": "pce-rom-pin-history-v1",
+  "description": "Append-only ROM pin generation history. spec/rom_pins.json remains the sole approval authority; this file is evidence and navigation only. Each pin id maps to an ordered list of records, one per measured/approved pin identity. Empty lists mean no generation has been recorded yet (no backfill). A concept that cannot be established from git/GitHub/prose evidence is null with an unknown_reasons entry; values are never inferred from one another. Validate with tools/rom_pin_history.py.",
+  "roms": {
+    "default-ipl-loader": [],
+    "g5-stub-default/stub-stub-stub-stub": [],
+    "g5-stub-default/stub-stub-stub-experimental": [],
+    "g5-stub-default/stub-stub-experimental-stub": [],
+    "g5-stub-default/stub-stub-experimental-experimental": [],
+    "g5-stub-default/stub-experimental-stub-stub": [],
+    "g5-stub-default/stub-experimental-stub-experimental": [],
+    "g5-stub-default/stub-experimental-experimental-stub": [],
+    "g5-stub-default/stub-experimental-experimental-experimental": [],
+    "g5-stub-default/experimental-stub-stub-stub": [],
+    "g5-stub-default/experimental-stub-stub-experimental": [],
+    "g5-stub-default/experimental-stub-experimental-stub": [],
+    "g5-stub-default/experimental-stub-experimental-experimental": [],
+    "g5-stub-default/experimental-experimental-stub-stub": [],
+    "g5-stub-default/experimental-experimental-stub-experimental": [],
+    "g5-stub-default/experimental-experimental-experimental-stub": [],
+    "g5-stub-default/experimental-experimental-experimental-experimental": [],
+    "g5-expg-full": []
+  }
+}
