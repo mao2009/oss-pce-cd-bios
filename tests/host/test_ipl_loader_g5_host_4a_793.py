@@ -71,12 +71,11 @@ class G5FourASimHostTests(unittest.TestCase):
         self.assertEqual(len(diffs), 5)
         # Fallback offset derived from label, table entry $E0DE intact.
         # `before` tracks api_unimplemented (shifted by OVERRIDES layout changes;
-        # now $E213 after the $42 MA_DIV16S G5 exclusion replaces its bank4
-        # dispatcher with the 5-byte fallback stub). This vector is a
-        # follow-up to the fail-closed $42 exclusion and is pending Owner
-        # review with the rest of PR #1254's G5 pin updates.
+        # now $E222 after the $3F/$44/$45 API-unit fail-closed G5 exclusions
+        # replaced their bank0 dispatchers with 5-byte fallback stubs). This
+        # vector is a candidate pending Owner approval, like the G5 ROM pins.
         self.assertEqual(info["table_entry"], "$E0DE")
-        self.assertEqual(info["before"], "a24a4c13e2")
+        self.assertEqual(info["before"], "a24a4c22e2")
         self.assertEqual(info["after"], "60eaeaeaea")
         self.assertEqual(info["classification"][:9], "SIMULATED")
         self.assertFalse(info["dev_callable"])

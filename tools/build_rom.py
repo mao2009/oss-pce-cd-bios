@@ -83,15 +83,24 @@ G5_REQUIRED_API_SLOTS = frozenset({0x02, 0x03, 0x24, 0x25, 0x2B, 0x2C, 0x35, 0x3
 # dispatchers that a bank0-only G5 image must not link). A slot present in
 # src/overrides that is neither required nor excludable is NEVER excluded
 # (fail safe): it keeps its real body in G5.
-G5_EXCLUDABLE_API_SLOTS = frozenset({0x33, 0x42, 0x47})
+G5_EXCLUDABLE_API_SLOTS = frozenset({0x33, 0x3F, 0x42, 0x44, 0x45, 0x47})
 G5_PROFILE_ID = "g5-experimental"
-# Decision record (#1216, #1193, #1254):
+# Decision record (#1216, #1193, #1254, #1020):
 #   $42 MA_DIV16S: excludable from G5 builds. In the normal DEV multibank map
 #     $42 is a bank0 dispatcher that switches MPR6 to bank4 and JSRs $C000, but
 #     G5 images are bank0 plus $FF padding in every other bank. Linking it
 #     would execute $FF from the bank4 window with no return guarantee. G5
 #     therefore keeps the fallback stub for $42 (no dispatcher, bank4 stays
 #     $FF). This is a fail-closed safety exclusion, not an ABI change.
+#   $3F MA_MUL8U, $44 MA_SQRT, $45 MA_SIN: same fail-closed reason (Owner
+#     ruling, API-unit fail-closed). The normal DEV multibank map dispatches
+#     each to a bank that a G5 image leaves $FF, so G5 keeps their fallback
+#     stubs and drops their bank0 dispatchers. $46 MA_COS is deliberately NOT
+#     excluded: it is a bank0 body whose only external transfer is the tail
+#     `jmp api_slot_45`, so excluding $45 already resolves that jump to the
+#     $45 fallback stub (proved by tests/host/test_g5_api_failclosed.py).
+#     Excluding $46 as well would remove a working bank0 body for no safety
+#     gain.
 #   $47 MA_ATNI: excludable from G5 builds. Dependency evidence: no static/
 #     dynamic/table call or real-core need in the G5 loader path; capacity is
 #     recovered by dropping this DEV-only OVERRIDES_HI body.
