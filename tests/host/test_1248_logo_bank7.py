@@ -249,17 +249,17 @@ class LinkedScaffoldTests(unittest.TestCase):
             self.assertEqual(segments["LOGO_DATA"][1], C["LOGO_DATA_BASE"] + 3360 - 1)
             main_start, main_end = segments["LOGO_MAIN"]
             data_start, data_end = segments["LOGO_DATA"]
-            self.assertEqual((main_start, main_end), (0xC000, 0xC0EF))
+            self.assertEqual((main_start, main_end), (0xC000, 0xC0F0))
             self.assertEqual((data_start, data_end), (0xD000, 0xDD1F))
             main_size = main_end - main_start + 1
             data_size = data_end - data_start + 1
-            self.assertEqual(main_size, 240)
+            self.assertEqual(main_size, 241)
             self.assertEqual(data_size, 3360)
-            self.assertEqual(main_size + data_size, 3600)
-            # The 3600 B figure includes code; the gap is reserved, not free.
-            self.assertEqual(data_start - main_end - 1, 0xF10)
+            self.assertEqual(main_size + data_size, 3601)
+            # The 3601 B figure includes code; the gap is reserved, not free.
+            self.assertEqual(data_start - main_end - 1, 0xF0F)
             self.assertEqual(0xE000 - data_end - 1, 0x2E0)
-            self.assertEqual(0x2000 - (main_size + data_size), 4592)
+            self.assertEqual(0x2000 - (main_size + data_size), 4591)
             offset = C["LOGO_DATA_BASE"] - 0xC000
             self.assertEqual(image[offset:offset + 2],
                              bytes((data.palette[0] & 0xFF, data.palette[0] >> 8)))

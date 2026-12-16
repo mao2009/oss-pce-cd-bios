@@ -237,7 +237,8 @@ def _linked_segment_extents(bank_dbg: dict, what: str) -> list[tuple[str, int, i
     return extents
 
 
-def _verify_single_output_file(bank: int, bank_dbg: dict, expected_output: Path, what: str) -> None:
+def _verify_single_output_file(bank: int, bank_dbg: dict, expected_output: Path, what: str,
+                               linker_cwd: Path | None = None) -> None:
     """Refuse split-output/different-output-file: non-empty segments must map to
     the single bank binary the builder reads (R2, first live code+data use)."""
     onames = []
@@ -259,18 +260,23 @@ def _verify_single_output_file(bank: int, bank_dbg: dict, expected_output: Path,
     if len(unique) != 1:
         raise ValueError(
             f'{what} split-output: segments map to multiple output files {unique!r}')
-    actual = Path(unique[0])
-    expected = Path(expected_output)
-    if actual.is_absolute():
-        try:
-            same = actual.resolve() == expected.resolve()
-        except OSError:
-            same = actual.name == expected.name
-    else:
-        same = actual.name == expected.name
-    if not same:
+    base = Path.cwd() if linker_cwd is None else Path(linker_cwd)
+    actual_path = Path(unique[0])
+    if not actual_path.is_absolute():
+        actual_path = base / actual_path
+    expected_path = Path(expected_output)
+    if not expected_path.is_absolute():
+        expected_path = base / expected_path
+    try:
+        actual_resolved = actual_path.resolve(strict=True)
+        expected_resolved = expected_path.resolve(strict=True)
+    except (OSError, RuntimeError, ValueError) as exc:
         raise ValueError(
-            f'{what} output file {unique[0]!r} != expected {str(expected)!r}; '
+            f'{what}: cannot establish output file identity for {unique[0]!r} '
+            f'(expected {str(expected_path)!r})') from exc
+    if actual_resolved != expected_resolved:
+        raise ValueError(
+            f'{what} output file {unique[0]!r} != expected {str(expected_path)!r}; '
             'different-output-file is not allowed')
 
 

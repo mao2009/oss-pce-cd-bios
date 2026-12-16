@@ -36,7 +36,7 @@ external tool cache (`ca65`/`ld65`); no ROM is built with the logo unit.
 
 The bank0 wrapper in `src/display/logo_display_call.s` is **19 B**
 (`$E000-$E012` in its test link) and is the only bank0 part; even the 140 B row
-is enough for it. The display main routine is **240 B** (`$C000-$C0EF`,
+is enough for it. The display main routine is **241 B** (`$C000-$C0F0`,
 measured), not an instruction-count estimate, so it does not fit either bank0
 row; that is why the main routine is staged in bank7.
 
@@ -51,12 +51,12 @@ Measured from linked maps on this branch with the pinned cc65 (not estimates):
 | normal DEV bank5 | 105 / 8192 | 8087 | `CODE $C000-$C068` |
 | experimental bank0 | 1912 / 8192 | 6280 | 241 B to `$E800` |
 | experimental bank2 | 41 / 8192 | 8151 | `$34` body |
-| bank7 `LOGO_MAIN` (unlinked, test link) | 240 / 4096 code area | 3856 | `LOGO_MAIN $C000-$C0EF`; the `$C0F0-$CFFF` gap is reserved before the fixed data base |
+| bank7 `LOGO_MAIN` (unlinked, test link) | 241 / 4096 code area | 3855 | `LOGO_MAIN $C000-$C0F0`; the `$C0F1-$CFFF` gap is reserved before the fixed data base |
 | bank7 `LOGO_DATA` (unlinked, test link) | 3360 / 8192 data window | 736 tail | `LOGO_DATA $D000-$DD1F`; `$DD20-$DFFF` is contiguous free tail |
-| bank7 total (unlinked, test link) | 3600 / 8192 | 4592 non-contiguous | 240 code + 3360 data; the 4592 is 3856 reserved gap + 736 tail, not one free block |
+| bank7 total (unlinked, test link) | 3601 / 8192 | 4591 non-contiguous | 241 code + 3360 data; the 4591 is 3855 reserved gap + 736 tail, not one free block |
 | bank0 wrapper (unlinked, test link) | 19 B | - | `LOGO_CALL $E000-$E012`; fits the 213 B row and the 140 B #1260 row |
 
-**The earlier 3600 B figure included code.** It is 240 B `LOGO_MAIN` plus
+**The earlier 3600 B figure included code.** It is 241 B `LOGO_MAIN` plus
 3360 B `LOGO_DATA`; the data alone is 3360 B. Both segments use alignment 1, so
 the linker adds no alignment padding: the 3856 B between code end and `$D000`
 is the fixed layout reservation, and the 736 B after `$DD1F` is the remaining
@@ -192,7 +192,7 @@ Lane B verification ROM (handoff artifact):
 - ROM path: `/tmp/r25-logo-display-stage2-build/dev-multibank-experimental-not-compatible.pce`
 - ROM SHA256: `f04c1c6a005229afeed4260005be8e8c115d05465bf420429e8827ed890b302d`
 - bank7.bin SHA256: `f10abcfbc8bde38d84dd780a069762fbef9fe32cd2f9a60580a3e7968ee7a2b7`
-- bank7 usage: 3600/8192 (free 4592; 240 code + 3360 data)
+- bank7 usage: 3601/8192 (free 4591; 241 code + 3360 data)
 
 The boot call is **NOT** enabled. This ROM is for Lane B verification only.
 
@@ -290,7 +290,7 @@ bank7 or `data_logo.s`, so an accidental link fails closed. No bank0 or
 | IRQ masking window | PASS (static design; §3.1) |
 | NMI-safe stack floor (`$11`) | **NOT PROVEN**; current floor `$0E` assumes NMI absent |
 | ca65 assembly of main/call/data | PASS (pinned cc65 revision) |
-| Unlinked bank7 link | PASS (`LOGO_MAIN $C000-$C0EF` 240 B + `LOGO_DATA $D000-$DD1F` 3360 B = 3600 B; gap `$F10`; tail `$2E0`) |
+| Unlinked bank7 link | PASS (`LOGO_MAIN $C000-$C0F0` 241 B + `LOGO_DATA $D000-$DD1F` 3360 B = 3601 B; gap `$F0F`; tail `$2E0`) |
 | Bank0 wrapper link size | PASS (19 B, `$E000-$E012`; fits 213 B and the 140 B #1260 row) |
 | Full DEV/G5 ROM build with this unit | not linked, so not applicable |
 | Geargrafx logo display (#1249) | **SKIP** |

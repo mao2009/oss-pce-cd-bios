@@ -128,5 +128,56 @@ class LogoBank7R2Tests(unittest.TestCase):
                             map_path=root / "spec" / "multibank_map.json")
 
 
+    def test_different_dir_same_basename_rejected(self):
+        # CR-01: basename-only fallback must not accept a different file.
+        from build_multibank_experimental import _verify_single_output_file
+        with tempfile.TemporaryDirectory(prefix="cr01-") as tmp:
+            root = Path(tmp)
+            (root / "output").mkdir()
+            (root / "other").mkdir()
+            expected = root / "output" / "bank7.bin"
+            actual = root / "other" / "bank7.bin"
+            expected.write_bytes(b"\x00" * 8)
+            actual.write_bytes(b"\xFF" * 8)  # different content
+            dbg = {"seg": [{"name": "LOGO_MAIN", "start": "0xC000", "size": "0x10",
+                            "ooffs": "0", "oname": str(actual)}]}
+            with self.assertRaisesRegex(ValueError,
+                                        r"different-output-file|cannot establish output file identity"):
+                _verify_single_output_file(7, dbg, expected, "code+data bank7",
+                                           linker_cwd=root)
+
+    def test_relative_oname_resolved_against_linker_cwd(self):
+        # CR-01: relative oname is resolved against linker cwd, not basename-compared.
+        from build_multibank_experimental import _verify_single_output_file
+        with tempfile.TemporaryDirectory(prefix="cr01-rel-") as tmp:
+            root = Path(tmp)
+            (root / "output").mkdir()
+            expected = root / "output" / "bank7.bin"
+            expected.write_bytes(b"\x00" * 8)
+            # oname is relative to linker cwd -> resolves to the same file.
+            dbg = {"seg": [{"name": "LOGO_MAIN", "start": "0xC000", "size": "0x10",
+                            "ooffs": "0", "oname": "output/bank7.bin"}]}
+            _verify_single_output_file(7, dbg, expected, "code+data bank7",
+                                       linker_cwd=root)
+
+    def test_relative_oname_wrong_dir_rejected(self):
+        # CR-01: relative oname pointing to same basename in wrong dir is rejected.
+        from build_multibank_experimental import _verify_single_output_file
+        with tempfile.TemporaryDirectory(prefix="cr01-relbad-") as tmp:
+            root = Path(tmp)
+            (root / "output").mkdir()
+            (root / "other").mkdir()
+            expected = root / "output" / "bank7.bin"
+            actual = root / "other" / "bank7.bin"
+            expected.write_bytes(b"\x00" * 8)
+            actual.write_bytes(b"\xFF" * 8)
+            dbg = {"seg": [{"name": "LOGO_MAIN", "start": "0xC000", "size": "0x10",
+                            "ooffs": "0", "oname": "other/bank7.bin"}]}
+            with self.assertRaisesRegex(ValueError,
+                                        r"different-output-file|cannot establish output file identity"):
+                _verify_single_output_file(7, dbg, expected, "code+data bank7",
+                                           linker_cwd=root)
+
+
 if __name__ == "__main__":
     unittest.main()
