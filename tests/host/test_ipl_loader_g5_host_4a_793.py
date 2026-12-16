@@ -71,9 +71,12 @@ class G5FourASimHostTests(unittest.TestCase):
         self.assertEqual(len(diffs), 5)
         # Fallback offset derived from label, table entry $E0DE intact.
         # `before` tracks api_unimplemented (shifted by OVERRIDES layout changes;
-        # now $E21D after the $34 EX_DMAMOD link removes one 5-byte FALLBACK stub).
+        # $E22C on this merged layout: map-derived G5 fail-closed stubs for the
+        # bank-dispatched slots, including $41/$4F from #1241, replaced their
+        # bank0 dispatchers with 5-byte fallback stubs). This vector is a
+        # candidate pending Owner approval, like the G5 ROM pins.
         self.assertEqual(info["table_entry"], "$E0DE")
-        self.assertEqual(info["before"], "a24a4c0ee2")
+        self.assertEqual(info["before"], "a24a4c2ce2")
         self.assertEqual(info["after"], "60eaeaeaea")
         self.assertEqual(info["classification"][:9], "SIMULATED")
         self.assertFalse(info["dev_callable"])

@@ -2,7 +2,7 @@
 
 The G5 loader image is bank0-only by design: every non-bank0 bank is $FF
 (build_ipl_loader_g5.py pads the image after bank0). The normal DEV API table
-routes the multibank-mapped slots ($3F/$41/$44/$45/$4F) to bank0 trampolines
+routes the multibank-mapped slots ($3F/$41/$42/$44/$45/$4F) to bank0 trampolines
 that switch MPR6 to a body bank and `jsr` into $C000-$DFFF. In G5 that window
 is $FF, so the pre-Option-B call executed core-specific $FF bytes instead of a
 body or a defined reject.
@@ -38,7 +38,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from environment import requires_cc65  # noqa: E402
 
 # Bank-dispatched in the normal DEV map (spec/multibank_map_dev.json).
-BANK_DISPATCHED = {0x3F: 1, 0x41: 6, 0x44: 5, 0x45: 3, 0x4F: 6}
+BANK_DISPATCHED = {0x3F: 1, 0x41: 6, 0x42: 4, 0x44: 5, 0x45: 3, 0x4F: 6}
 BANK0_RESIDENT = (0x43,)
 TAM6 = bytes((0x53, 0x40))  # HuC6280 TAM #$40 (MPR6)
 TMA6 = bytes((0x43, 0x40))  # HuC6280 TMA #$40 (MPR6)
@@ -258,10 +258,17 @@ class G5BankDispatchSafetyTests(unittest.TestCase):
                                g5_fail_closed_slots)
         derived = g5_fail_closed_slots(ROOT)
         # Derived from spec/multibank_map_dev.json: exactly the mapped slots
-        # here, and never a bank0-resident API or a G5-required/excluded one.
+        # here, and never a bank0-resident API or a G5-required one.
         self.assertEqual(derived, frozenset(BANK_DISPATCHED))
         self.assertFalse(derived & G5_REQUIRED_API_SLOTS)
-        self.assertFalse(derived & G5_EXCLUDABLE_API_SLOTS)
+        # Main #1259 also lists $3F/$42/$44/$45 in G5_EXCLUDABLE_API_SLOTS as a
+        # belt-and-suspenders (they are bank-dispatched, so the map-derived
+        # fail-closed already covers them). $41/$4F are map-derived only.
+        # Pin the overlap exactly so no unexpected slot drifts into either set.
+        self.assertEqual(derived & G5_EXCLUDABLE_API_SLOTS,
+                         frozenset({0x3F, 0x42, 0x44, 0x45}))
+        self.assertEqual(G5_EXCLUDABLE_API_SLOTS - derived,
+                         frozenset({0x33, 0x47}))
 
     def test_other_stub_entries_reject_with_the_correct_slot(self):
         """Normal regression: the real reject path is an exact stub, not "no dispatcher".

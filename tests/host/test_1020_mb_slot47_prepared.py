@@ -351,6 +351,8 @@ class TestCapacityBudget(unittest.TestCase):
             self.assertGreaterEqual(headroom, NORMAL_BANK0_COST,
                                     "normal DEV bank0 headroom is below the real "
                                     "$47 body/dispatcher cost")
+            ledger = json.loads((ROOT / "spec" / "multibank_map_dev.json").read_text())
+            self.assertNotIn("47", ledger["slots"])
 
 
 if __name__ == "__main__":

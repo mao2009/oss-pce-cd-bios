@@ -10,7 +10,8 @@ Scope: experimental profile only (``tools/build_multibank_experimental.py``).
 The normal DEV ROM path (``tools/build_rom.py`` ``build()``) is untouched.
 Image geometry is fixed: 32 banks x 8 KiB = 256 KiB, ``$FF`` padding for
 undeclared banks. Bank0 keeps the API table, BOOT and VECTORS; extra
-banks hold API bodies only (see ``docs/1020-multibank-formal.md``).
+banks hold API bodies or explicitly declared data-only banks (see
+``docs/1020-multibank-formal.md``).
 
 No ``assert`` in this module: every violation raises ``ValueError`` so the
 gates survive ``python -O``.
