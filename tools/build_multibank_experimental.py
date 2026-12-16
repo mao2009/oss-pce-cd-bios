@@ -148,6 +148,84 @@ def _data_only_source(bank: int, spec: dict) -> str | None:
     return source
 
 
+def _linked_segment_extents(bank_dbg: dict, what: str) -> list[tuple[str, int, int]]:
+    """(name, start, size) of every non-empty linked segment in debug info.
+
+    Reuses the ld65 `seg` records that the API-body checks read. Zero-size
+    default segments (CODE/RODATA/BSS/DATA/...) are listed at address 0 by
+    ld65 even when unused, so only segments with linked bytes count.
+    """
+    if not isinstance(bank_dbg, dict):
+        raise ValueError(f'{what} debug info is not an object')
+    extents = []
+    for seg in bank_dbg.get('seg', []):
+        if not isinstance(seg, dict):
+            raise ValueError(f'{what} segment record is not an object')
+        try:
+            start = int(seg.get('start', '0'), 0)
+            size = int(seg.get('size', '0'), 0)
+        except (TypeError, ValueError) as e:
+            raise ValueError(f'{what} segment metadata malformed: {e}')
+        if size == 0:
+            continue
+        name = seg.get('name')
+        if not isinstance(name, str) or not name:
+            raise ValueError(f'{what} segment has no name')
+        extents.append((name, start, size))
+    return extents
+
+
+def _verify_data_only_spans(bank: int, bank_dbg: dict) -> None:
+    """Refuse assembled instruction spans in a data-only bank.
+
+    ld65 marks data spans with a `type` field; instruction spans have none.
+    This is a structural content check from link metadata, not disassembly:
+    it cannot prove that arbitrary data bytes are never executed.
+    """
+    spans = {s['id']: s for s in bank_dbg.get('span', [])
+             if isinstance(s, dict) and 'id' in s}
+    for line in bank_dbg.get('line', []):
+        if not isinstance(line, dict):
+            raise ValueError('data-only bank debug line record is not an object')
+        for sid in filter(None, str(line.get('span') or '').split('+')):
+            span = spans.get(sid)
+            if span is None:
+                raise ValueError(f'data-only bank{bank} debug span {sid!r} missing')
+            if 'type' not in span:
+                raise ValueError(
+                    f'data-only bank{bank} contains an assembled instruction span '
+                    '(executable code); a data-only bank must link data only')
+
+
+def _verify_data_bank(bank: int, bank_dbg: dict, banks: dict) -> None:
+    """Structural placement/content check for a declared data-only bank.
+
+    Guarantee scope: verification of the declaration, the link and the
+    existing execution paths. It proves the bank is not a declared API slot,
+    dispatcher or body target, that every linked segment lies inside the
+    declared window, that the first linked byte is at the window base (so the
+    8 KiB file offset maps one-to-one onto the window), and that the linked
+    content is data spans. It is NOT a CPU-execution monitor: arbitrary bytes
+    can still be reached by a wild jump, which only a runtime monitor could
+    observe.
+    """
+    wstart, wend = banks[bank]['window_start'], banks[bank]['window_end']
+    extents = _linked_segment_extents(bank_dbg, f'data-only bank{bank}')
+    if not extents:
+        raise ValueError(f'data-only bank{bank} links no data segment')
+    for name, start, size in extents:
+        if start < wstart or start + size > wend:
+            raise ValueError(
+                f'data-only bank{bank} segment {name} ${start:04X}+${size:X} outside '
+                f'declared window ${wstart:04X}-${wend:04X} (logical-physical mismatch)')
+    base = min(start for _name, start, _size in extents)
+    if base != wstart:
+        raise ValueError(
+            f'data-only bank{bank} linked data starts ${base:04X} != declared window '
+            f'${wstart:04X} (file offset does not map to the window base)')
+    _verify_data_only_spans(bank, bank_dbg)
+
+
 def map_required_multibank_input_keys(map_dict: dict, *, map_key: str = 'spec/multibank_map.json', profile: str | None = None) -> tuple:
     """Required multibank provenance keys derived from the actual map/profile.
 
@@ -2806,11 +2884,13 @@ def verify_multibank(bank0, bank1_or_data, data_or_dbg=None, dbg_or_overridden=N
             raise ValueError(f'bank{bank} is all padding (no code linked)')
         if bb[0] == 0xFF:
             raise ValueError(f'bank{bank} entry is padding, not linked code')
-    # A data-only bank must carry real data (never an empty/unknown bank).
+    # A data-only bank must carry real data (never an empty/unknown bank), and
+    # its linked segments must match the declared window (never just 8 KiB).
     for bank in sorted(data_banks):
-        bb = extra[bank][0]
+        bb, bd = extra[bank]
         if bb == b'\xFF' * BANK_BYTES:
             raise ValueError(f'data-only bank{bank} is all padding (no data linked)')
+        _verify_data_bank(bank, bd, banks)
     # Shared-routine actual placement.
     bank0_starts = _instruction_starts(dbg)
     for addr in shared_bank0:

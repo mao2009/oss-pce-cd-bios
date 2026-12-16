@@ -141,11 +141,64 @@ class TestDataOnlyBankLedger(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify_multibank_map(m)
 
+    def test_slot_dispatcher_may_not_target_data_bank(self):
+        # D2: the dispatcher field is an execution-target reference.
+        from build_multibank_experimental import verify_multibank_map
+        m = _exp_map()
+        m["banks"][str(DATA_BANK)] = _data_bank()
+        m["slots"]["3F"]["dispatcher"] = f"bank{DATA_BANK}"
+        with self.assertRaises(ValueError):
+            verify_multibank_map(m)
+
+    def test_data_bank_may_not_be_shared_routine(self):
+        # D2: a shared routine is an executable entry reference.
+        from build_multibank_experimental import load_multibank_map
+        m = _exp_map()
+        m["banks"][str(DATA_BANK)] = _data_bank()
+        m["shared_routines"][f"bank{DATA_BANK}"] = ["data_entry"]
+        p = _write_map(m)
+        try:
+            with self.assertRaises(ValueError):
+                load_multibank_map(p)
+        finally:
+            p.unlink(missing_ok=True)
+
+    def test_strict_loader_rejects_malformed_target_refs(self):
+        # D3: verify_multibank_map's normalization `continue` is not the
+        # authoritative gate; the strict loader must reject these maps.
+        from build_multibank_experimental import load_multibank_map
+        for field in ("bank", "dispatcher", "body"):
+            with self.subTest(field=field):
+                m = _exp_map()
+                m["banks"][str(DATA_BANK)] = _data_bank()
+                m["slots"]["3F"][field] = f"bank{DATA_BANK}x"
+                p = _write_map(m)
+                try:
+                    with self.assertRaises(ValueError):
+                        load_multibank_map(p)
+                finally:
+                    p.unlink(missing_ok=True)
+
+    def test_promotion_gate_blocks_map_the_verifier_skips(self):
+        # D3 reachability: verify_multibank_map accepts a malformed target ref
+        # (it cannot normalize it), but the promotion gate requires the caller
+        # map to equal the canonical map, so no invalid declaration reaches
+        # promotion. The strict loader is what produced that canonical map.
+        from multibank_promotion_gate import assess_promotion
+        m = _exp_map()
+        m["banks"][str(DATA_BANK)] = _data_bank()
+        m["slots"]["3F"]["body"] = f"bank{DATA_BANK}x"
+        result = assess_promotion({}, m)
+        self.assertFalse(result["ready"])
+        self.assertTrue(any("caller map differs from canonical" in b
+                            for b in result["blockers"]), result["blockers"])
+
 
 class TestDataOnlyBankBuild(unittest.TestCase):
     """Builder + verify_multibank path (needs cc65)."""
 
-    def _make_root(self, data_asm=".byte $11, $22, $33, $44\n"):
+    def _make_root(self, data_asm=".byte $11, $22, $33, $44\n",
+                   cfg_start=0xC000, segment_start=None, segment="DATA"):
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp, True)
         root = Path(tmp) / "root"
@@ -158,10 +211,17 @@ class TestDataOnlyBankBuild(unittest.TestCase):
                     "src/trampoline/multibank_dispatcher.s",
                     "src/trampoline/far_call.inc"):
             shutil.copy2(ROOT / rel, root / rel)
-        # Same 8 KiB geometry as the existing API bank cfgs.
-        shutil.copy2(ROOT / "src" / "bank1.cfg", root / "src" / f"bank{DATA_BANK}.cfg")
+        # Explicit data segment: the bank cfg is the placement contract, so a
+        # data unit cannot silently reuse an API body cfg.
+        seg_start = cfg_start if segment_start is None else segment_start
+        (root / "src" / f"bank{DATA_BANK}.cfg").write_text(
+            "MEMORY {\n"
+            f"    ROM1: start = ${cfg_start:04X}, size = $2000, file = %O, fill = yes, fillval = $FF;\n"
+            "}\nSEGMENTS {\n"
+            f"    {segment}: load = ROM1, type = ro, start = ${seg_start:04X};\n"
+            "}\n", encoding="utf-8")
         (root / "src" / f"bank{DATA_BANK}" / "data_logo.s").write_text(
-            '.setcpu "huc6280"\n.segment "CODE"\n' + data_asm, encoding="utf-8")
+            f'.setcpu "huc6280"\n.segment "{segment}"\n' + data_asm, encoding="utf-8")
         m = {
             "schema_version": 1,
             "profile": "multibank-experimental",
@@ -197,6 +257,31 @@ class TestDataOnlyBankBuild(unittest.TestCase):
         self.assertIn(f"bank{DATA_BANK}_sha256", manifest)
         # Data-only bank is never an API slot: existing slot set is unchanged.
         self.assertEqual(manifest["overridden_slots"], [0x3F])
+
+    @requires_cc65
+    def test_data_bank_linked_outside_declared_window_rejected(self):
+        # D1: a cfg linking the bank at $A000 while the map declares
+        # $C000-$DFFF still produces an 8 KiB physical image; the linked
+        # address, not just the byte count, must be validated.
+        root = self._make_root(cfg_start=0xA000)
+        with self.assertRaisesRegex(ValueError, "outside declared window"):
+            self._build(root)
+
+    @requires_cc65
+    def test_data_bank_linked_below_window_base_rejected(self):
+        # The file offset maps onto the window from its base; a segment placed
+        # higher would be image-shifted even though it is inside the window.
+        root = self._make_root(cfg_start=0xC000, segment_start=0xC100)
+        with self.assertRaisesRegex(ValueError, "window base"):
+            self._build(root)
+
+    @requires_cc65
+    def test_data_bank_instruction_span_rejected(self):
+        # Structural content check from ld65 spans, not a disassembler: an
+        # assembled instruction in the data bank is refused.
+        root = self._make_root(data_asm="    lda #1\n")
+        with self.assertRaisesRegex(ValueError, "instruction span"):
+            self._build(root)
 
     @requires_cc65
     def test_capacity_overflow_rejected(self):

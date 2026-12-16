@@ -221,15 +221,31 @@ Rules (fail-closed, `tools/build_multibank_experimental.py`):
   bank is refused.
 - The source is `src/bank<N>/data_<name>.s` and the directory bank must equal the
   declared bank.
-- Any slot, dispatcher or body reference to a data-only bank is refused, so a
-  data-only bank is never treated as a dispatcher/API execution target.
-- Its window is exactly one 8 KiB bank below the bank0 table window (MPR6
-  `$C000-$DFFF` in the current layout). The bank cfg linker area enforces the
-  same boundary, so a data unit larger than the bank fails the link.
+- Any slot `bank`, `dispatcher` or `body` reference to a data-only bank is
+  refused, and a data-only bank cannot be a `shared_routines` entry: these are
+  the executable entry references the map can declare, so a data-only bank is
+  never an API slot, dispatcher or API-body target.
+- Its window is a full 8 KiB bank below the bank0 table window (MPR6
+  `$C000-$DFFF` in the current layout). The bank cfg memory area is the
+  placement contract: the verifier reads the ld65 debug records and requires
+  every non-empty linked segment to lie inside the declared window and the
+  first linked byte to be at the window base, so the 8 KiB file offset maps
+  one-to-one onto the window. A matching 8192-byte image whose segment is
+  linked elsewhere (for example `$A000` while the map declares `$C000`) is
+  refused. The tests use an explicit `DATA` segment, but the check is
+  address/span based, not segment-name based.
 - The builder links the data bank with its own `bankN.cfg`, without the
   shared-routine object, and the verifier requires the image to be present,
-  map-consistent and non-padding. API-body banks keep all existing
+  map-consistent and non-padding. It also refuses assembled instruction spans
+  in the data bank (ld65 span metadata), so a data unit that emits
+  instructions is not treated as data-only. API-body banks keep all existing
   dispatcher/body checks.
+
+Guarantee scope: this is structural verification of the declaration, the link
+and the existing execution paths. It does not prove that arbitrary data bytes
+can never be executed (a wild jump could still reach them), and there is no
+general byte disassembly or CPU execution monitor here. A segment name alone is
+never treated as proof that a bank contains no executable code.
 
 This is not "any empty or unknown bank is allowed": undeclared banks stay
 `$FF` padding, and a map-named data bank without a built image is refused.
