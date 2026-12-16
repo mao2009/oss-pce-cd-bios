@@ -7,11 +7,11 @@ Sources:
 - [Stum 2025 System Card method offsets](https://www.stum.de/2025/pcenginebiosoffsets/) — jump table and revision-specific addresses; four additional named slots are the author's **unofficial labels**, not verified official API names.
 
 Calls are conventionally located at candidate CPU-visible `$E000 + 3*slot`, with MPR requirements; **verify memory mapping** in #1. The entry is not a fixed implementation address. For PSG child services, `48/NN` denotes candidate selector NN in the `PSG_BIOS` dispatcher, **not** a separate jump-table location. The **reference-ABI research** status remains hypothesis / provenance pending / independently unverified. Separately, Snapshot: main `d00af136` (2026-12-10).json` (JSR axis per `spec/reference_jsr_gate.json`), owner-approved DEV_CALLABLE **0**, reference ABI VERIFIED **0/81**, reference JSR permitted **0/81**; all 81 ledger rows keep `state: NOT_READY` pending owner approval.
-This revision implements EX_SPRON ($30) and EX_SPROFF ($31) for **29/81 project-defined DEV implementations** and **52 stubs** in its branch ledger. Historical main `233bd189` (2026-12-01) had 22/81 and 59 stubs.
+This revision implements EX_SPRON ($30) and EX_SPROFF ($31) for **30/81 project-defined DEV implementations** and **51 stubs** in its branch ledger. Historical main `233bd189` (2026-12-01) had 22/81 and 59 stubs.
 Historical main `5a8dc5a` (2026-11-06) had 14 DEV implementations and 67 stubs. Historical main `f90c16b` had 9 DEV implementations and 72 stubs.
 The candidate inventory does not replace the actual `spec/dev_implementations.json` ledger; see [status](status.md).
 
-this revision: DEV implementation count 29/81, 52 stubs.
+this revision: DEV implementation count 30/81, 51 stubs.
 
 ### Known conflicts
 
@@ -19,7 +19,7 @@ this revision: DEV implementation count 29/81, 52 stubs.
 - `$4A`: Stum identifies `KEY_BIOS` / `EX_MEMOPEN` depending on System Card generation. System Card 3.0 target requires independent confirmation.
 - `$4C`: `EX_COLORC` vs `EX_COLORCMD` naming difference.
 - `$4D` and `$4E`: Stum provides `AD_STREAM_START` / `AD_STREAM_POLL` as provisional names; Zeograd omits these entries.
-- `$50`: Zeograd calls `MA_CBASIS` (base conversion); Stum calls `MA_DIV8U` (8-bit division). **Conflicting behavior; block implementation until resolved.**
+- `$50`: Zeograd calls `MA_CBASIS` (base conversion); Stum calls `MA_DIV8U` (8-bit division). **Conflicting behavior; block the genuine ABI implementation until resolved.** A DEV-only WRAM method (`AL/BL -> CL/DL`) is implemented in `src/overrides/slot_50.s` under the project contract, not as genuine ABI.
 - `$42/$43`: Stum/Zeograd order signed then unsigned 16-bit division. Compare additional third-party code cautiously; independently verify before treating ABI as authoritative.
 - Low-level register labels `al/ah/bl/bh/cl/ch/dl/dh` are *BIOS work-RAM slots*, **not eight physical HuC6280 registers**. See #3 for ABI definitions.
 
@@ -107,7 +107,7 @@ this revision: DEV implementation count 29/81, 52 stubs.
 | `$4D` | `$E0E7` | `AD_STREAM_START` | EXT | P2 | System Card 2.x以降のCD→ADPCM非同期転送開始。独自命名、ABI未検証。 | [#87](https://github.com/mao2009/oss-pce-cd-bios/issues/87) |
 | `$4E` | `$E0EA` | `AD_STREAM_POLL` | EXT | P2 | System Card 2.x以降のCD→ADPCM非同期転送ポーリング。独自命名、ABI未検証。 | [#88](https://github.com/mao2009/oss-pce-cd-bios/issues/88) |
 | `$4F` | `$E0ED` | `MA_MUL16S` | EXT | P2 | 16-bit符号付き乗算。結果32-bitの配置・演算符号/境界を調べる。 | [#89](https://github.com/mao2009/oss-pce-cd-bios/issues/89) |
-| `$50` | `$E0F0` | `MA_DIV8U / MA_CBASIS` | EXT | P2 | 文献でMA_DIV8U（8-bit除算）とMA_CBASIS（基数変換）が競合。まず命名/機能/世代差を調査し、実装は検証後。 | [#90](https://github.com/mao2009/oss-pce-cd-bios/issues/90) |
+| `$50` | `$E0F0` | `MA_DIV8U / MA_CBASIS` | EXT | P2 | 文献でMA_DIV8U（8-bit除算）とMA_CBASIS（基数変換）が競合。DEV専用のWRAM方式はプロジェクト契約として実装済み（`src/overrides/slot_50.s`）だが、真正ABIは未検証。命名/機能/世代差の調査は継続。 | [#90](https://github.com/mao2009/oss-pce-cd-bios/issues/90) |
 
 ### PSG_BIOS subfunction candidates (9)
 

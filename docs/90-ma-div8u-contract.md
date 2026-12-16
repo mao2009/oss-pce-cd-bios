@@ -1,5 +1,10 @@
 # MA_DIV8U project-DEV contract (Issue #90, slot `$50`)
 
+> **Lane C note:** slot `$50` now has a separate DEV-only WRAM-method body
+> (`src/overrides/slot_50.s`, contract `docs/90-ma-div8u-wram-dev-contract.md`).
+> This document remains the contract for the unlinked CPU `A`/`X` fixture only;
+> it is not the WRAM contract. Genuine ABI is still UNKNOWN.
+
 **Status: PREPARED, UNLINKED. BLOCKED_CAPACITY (placement) / BLOCKED_SPEC (frozen $50 DIV8U-vs-CBASIS conflict). ABI UNKNOWN.**
 
 DEV API candidate MA_DIV8U (slot `$50`, candidate entry `0xE0F0` derived from the dispatch table; callee identity HYPOTHESIS) **project-own contract**.

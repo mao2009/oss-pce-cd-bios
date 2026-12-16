@@ -1,0 +1,124 @@
+{
+  "schema": "pce-rom-pin-candidates-v1",
+  "status": "OWNER-APPROVAL-PENDING",
+  "approval": {
+    "approved_by": null,
+    "review_ref": null,
+    "note": "Candidates only. spec/rom_pins.json is NOT updated in this lane; these hashes are not approved."
+  },
+  "generation": {
+    "origin_commit": "bdd97dd4 + r25/50-wram-dev working tree",
+    "procedure": "python3 tools/rom_pins.py candidates",
+    "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
+  },
+  "roms": [
+    {
+      "id": "default-ipl-loader",
+      "approved_sha256": "3c0483156a22555652a8198ae275ad4d043c23b9493be4535b9208caf8fe058b",
+      "candidate_sha256": "5033410f3ac3c260573eec245a3e56127adf40d068a80064a190bc042baa60ac",
+      "status": "OWNER-APPROVAL-PENDING"
+    },
+    {
+      "id": "g5-stub-default/stub-stub-stub-stub",
+      "approved_sha256": "ab5f3622880ee8b3108ef5a7192314c2a8a7158382809763ba289289f9621df7",
+      "candidate_sha256": "4fe498340a7e1f6213c7f506e328bae93677071c2946ca40b5a630d47a0d2583",
+      "status": "OWNER-APPROVAL-PENDING"
+    },
+    {
+      "id": "g5-stub-default/stub-stub-stub-experimental",
+      "approved_sha256": "1364c0b0056bf455226ec9e14a77e7aee0a283c17f4bf176fe3f8ac9129a9fc8",
+      "candidate_sha256": "be4afe4ace07689dd68cee252ac4dc43b3ea0b92e93ebeccf6e0ff227bd3890c",
+      "status": "OWNER-APPROVAL-PENDING"
+    },
+    {
+      "id": "g5-stub-default/stub-stub-experimental-stub",
+      "approved_sha256": "9b17b1cf2179e12d8c4ee3b56f915cdf455ca144f81710ca2cfce41712fafa7f",
+      "candidate_sha256": "8880ba686217738e7fbbefa8f9afb060bd0e0687c1722c9ab76f3d89c82cdd83",
+      "status": "OWNER-APPROVAL-PENDING"
+    },
+    {
+      "id": "g5-stub-default/stub-stub-experimental-experimental",
+      "approved_sha256": "d24a30df94962af9db74cf443b40e8dfb21aa77d9eb47fb34f06ef7eb68141ca",
+      "candidate_sha256": "b432feb791fc26ffd69c1aa48f0fc7b850bb1c155e8a6a0ba08dda702eea4264",
+      "status": "OWNER-APPROVAL-PENDING"
+    },
+    {
+      "id": "g5-stub-default/stub-experimental-stub-stub",
+      "approved_sha256": "1e0398c33e36396378e35b3386448262c8e1d09510067b92070a471674c14dfd",
+      "candidate_sha256": "1c15f5642c0fff4743d51d277cbb62e58c4f29a2c18007f3b2ecaeb8d530a0f1",
+      "status": "OWNER-APPROVAL-PENDING"
+    },
+    {
+      "id": "g5-stub-default/stub-experimental-stub-experimental",
+      "approved_sha256": "a8156b4a39c493d397fa767f7657bd8fdf93cf31776ddf402ebf9cb41856122e",
+      "candidate_sha256": "129544b59663bf014dfff19072f02a00c9f44af6f6f8601c9fc196c047cb8fde",
+      "status": "OWNER-APPROVAL-PENDING"
+    },
+    {
+      "id": "g5-stub-default/stub-experimental-experimental-stub",
+      "approved_sha256": "628865b8fb37803c3fcd54772811bc9718f08e0d8ac852ddf42ba1fd14bc9bc8",
+      "candidate_sha256": "346a8686e8097c177ed47a3fb00d9b8427e37b33a25bf8879f5b80b7011a7dd9",
+      "status": "OWNER-APPROVAL-PENDING"
+    },
+    {
+      "id": "g5-stub-default/stub-experimental-experimental-experimental",
+      "approved_sha256": "e021f51e676045f9c9689a814fd0b5faeee383b7db94fcb71e22410dc5e1d0ff",
+      "candidate_sha256": "cbb196c8322136c64d450858159732ce26cae2ec62f7987abe2dcd5516dfd425",
+      "status": "OWNER-APPROVAL-PENDING"
+    },
+    {
+      "id": "g5-stub-default/experimental-stub-stub-stub",
+      "approved_sha256": "dfd12ab98e00d6b12df60d21bc7896955283a523d70db0a422339471ec1f5b0a",
+      "candidate_sha256": "77ae9b73263fcfb9470e4045f44532fb3eae58dbdd417638bcb8fb6989337146",
+      "status": "OWNER-APPROVAL-PENDING"
+    },
+    {
+      "id": "g5-stub-default/experimental-stub-stub-experimental",
+      "approved_sha256": "4130455346e85cb4fd12daf65f6a1ef6e35118c093cad2f43e211bb1154fda45",
+      "candidate_sha256": "d44bf0d681ab9913e7f0bfbbae64b3d98e6699cd739d6f376093c9ed95241a2a",
+      "status": "OWNER-APPROVAL-PENDING"
+    },
+    {
+      "id": "g5-stub-default/experimental-stub-experimental-stub",
+      "approved_sha256": "5afb4ba097144fd925cd2ae42780bd8e0cdb792b50bae03a9c2175cd765a760f",
+      "candidate_sha256": "dbff3084679184d7aeda4e4b350c5bbb8139b341dd75fd774719c8ce874f0af9",
+      "status": "OWNER-APPROVAL-PENDING"
+    },
+    {
+      "id": "g5-stub-default/experimental-stub-experimental-experimental",
+      "approved_sha256": "8c6a1296cbc2707635b8b48690ed953e746ee0ec75e270b8ae672635cd028308",
+      "candidate_sha256": "b81aea295c70adda6f9029966356073e914172f11d1f14b114714da8566a0ba7",
+      "status": "OWNER-APPROVAL-PENDING"
+    },
+    {
+      "id": "g5-stub-default/experimental-experimental-stub-stub",
+      "approved_sha256": "821cb4c8e7df4e6d1b8c44b098a9b9ce6653ae8c3a7b0d579e522cd501307d06",
+      "candidate_sha256": "7a817b2c95745fdc67866b81356809855ae5525871511842ab77f73838bad5cc",
+      "status": "OWNER-APPROVAL-PENDING"
+    },
+    {
+      "id": "g5-stub-default/experimental-experimental-stub-experimental",
+      "approved_sha256": "1cef094ed441528972d608e828dadcaae4857a4f3eff2c9a3a3f9f63a86631b4",
+      "candidate_sha256": "9eca65d7cbf22b66f32e7e7a9353d65f5bdc4020ce2411ebe1a01cb4147ba73e",
+      "status": "OWNER-APPROVAL-PENDING"
+    },
+    {
+      "id": "g5-stub-default/experimental-experimental-experimental-stub",
+      "approved_sha256": "10b8d47b0524fb4042d1a94d93f0f9903d0c341beb44256d5503d726106b1f22",
+      "candidate_sha256": "23d475145523d62a2afdc2385e82dc366df6af80e07ccc733baa52b6ac535494",
+      "status": "OWNER-APPROVAL-PENDING"
+    },
+    {
+      "id": "g5-stub-default/experimental-experimental-experimental-experimental",
+      "approved_sha256": "6fa34e3b3f164e23f4336ec19ef78d8be8c69a9b74cf7d88696a89f805cc08d5",
+      "candidate_sha256": "8a9b3d9a6dc2c8da1f3fb14840e4fc3778501a39d259c3ef4b84bee3b36117fd",
+      "status": "OWNER-APPROVAL-PENDING"
+    },
+    {
+      "id": "g5-expg-full",
+      "approved_sha256": "fe161afa024b216ec320c4a4ede57d28d7dfca6d79b3a3f16185d3c358a82ba1",
+      "candidate_sha256": "14ce4c6a57c69bca2bcb6e6dac6cacf6e91ea5469656b2de3c887940f41befe6",
+      "status": "OWNER-APPROVAL-PENDING"
+    }
+  ]
+}
