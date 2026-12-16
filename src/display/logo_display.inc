@@ -81,9 +81,13 @@ LOGO_VDC_CR_ON_H = $00
 LOGO_ZP_SOURCE = $F0
 LOGO_ZP_DEST = $F2
 
-; 1 = data bank is present (normal DEV staged image). G5 builds set 0: the
-; wrapper becomes a no-op and the main routine refuses before any MPR/VDC/VCE
-; access, because G5 images are bank0 plus $FF padding in every other bank.
+; 1 = data bank is present (normal DEV staged image). G5 builds pass
+; -D LOGO_DATA_PRESENT=0: the wrapper becomes a no-op and the main routine
+; refuses before any MPR/VDC/VCE access, because G5 images are bank0 plus $FF
+; padding in every other bank. The default stays 1, so an ordinary build is
+; unchanged; the .ifndef is what makes the documented G5 override possible.
+.ifndef LOGO_DATA_PRESENT
 LOGO_DATA_PRESENT = 1
+.endif
 
 .endif

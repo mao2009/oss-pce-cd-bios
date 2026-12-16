@@ -267,6 +267,39 @@ class AssemblyContractTests(unittest.TestCase):
                         if line.strip().startswith(("st0 ", "tam #$01")))
         self.assertLess(guard, first_hw)
 
+    @requires_cc65
+    def test_g5_override_assembles_to_plain_rts_without_data_imports(self):
+        # The documented G5 mechanism is -D LOGO_DATA_PRESENT=0. It must really
+        # override the include default and remove both the hardware access and
+        # the logo-data imports (G5 has no logo data bank to satisfy them).
+        ca65, ld65 = executable("ca65"), executable("ld65")
+        with tempfile.TemporaryDirectory(prefix="logo-g5-") as tmp:
+            tmp = Path(tmp)
+            for name, source, segment, start in (
+                    ("main", MAIN, "LOGO_MAIN", 0xC000),
+                    ("call", CALL, "LOGO_CALL", 0xE000)):
+                obj = tmp / f"{name}.o"
+                subprocess.run([ca65, "-D", "LOGO_DATA_PRESENT=0", "-o", str(obj), str(source)],
+                               cwd=ROOT, check=True, capture_output=True, text=True)
+                cfg = tmp / f"{name}.cfg"
+                cfg.write_text(
+                    "MEMORY { ROM: start = $%04X, size = $2000, file = %%O, "
+                    "fill = yes, fillval = $FF; }\n"
+                    "SEGMENTS { %s: load = ROM, type = ro, start = $%04X; }\n"
+                    % (start, segment, start), encoding="utf-8")
+                image, link_map = tmp / f"{name}.bin", tmp / f"{name}.map"
+                subprocess.run([ld65, "-C", str(cfg), "-o", str(image),
+                                "-m", str(link_map), str(obj)],
+                               cwd=ROOT, check=True, capture_output=True, text=True)
+                fields = next(line.split() for line in link_map.read_text(encoding="utf-8").splitlines()
+                              if len(line.split()) == 5 and line.split()[0] == segment
+                              and re.fullmatch(r"[0-9A-Fa-f]{6}", line.split()[1]))
+                self.assertEqual(int(fields[3], 16), 1, (name, fields))
+                self.assertEqual(image.read_bytes()[0], 0x60, name)  # RTS only
+                map_text = link_map.read_text(encoding="utf-8")
+                for symbol in ("logo_tiles", "logo_bat", "logo_palette"):
+                    self.assertNotIn(symbol, map_text, name)
+
     def test_safe_return_and_write_targets(self):
         lines = code_lines(MAIN)
         self.assertEqual(lines[-1], "rts")

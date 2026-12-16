@@ -26,10 +26,12 @@
 
 .segment "LOGO_MAIN"
 .export logo_display_main
-.import logo_tiles, logo_bat, logo_palette
 
 logo_display_main:
 .if LOGO_DATA_PRESENT
+    ; Kept inside the guard: the G5 refusal build must not import the data
+    ; symbols, since G5 images have no logo data bank to satisfy them.
+    .import logo_tiles, logo_bat, logo_palette
     php
     pha
     phx

@@ -38,6 +38,24 @@ is the only bank0 part; even the 140 B row is enough for it. The display main
 routine (roughly 250 B by instruction count) does **not** fit either bank0 row,
 which is why the main routine was staged in the data bank instead.
 
+Measured from linked maps on this branch with the pinned cc65 (not estimates):
+
+| Linked image | Used / window | Free | Detail |
+| --- | --- | --- | --- |
+| normal DEV bank0 (`dev.map`) | 1940 / 8192 | 6252 | `OVERRIDES` ends `$E72A`; 213 B to `$E800`; `OVERRIDES_HI` `$FF7A-$FFE0`, 21 B to `VECTORS` |
+| normal DEV bank1 | 42 / 8192 | 8150 | `CODE $C000-$C029` |
+| normal DEV bank3 | 181 / 8192 | 8011 | `CODE $C000-$C0B4` |
+| normal DEV bank4 | 288 / 8192 | 7904 | `CODE $C000-$C11F` |
+| normal DEV bank5 | 105 / 8192 | 8087 | `CODE $C000-$C068` |
+| experimental bank0 | 1912 / 8192 | 6280 | 241 B to `$E800` |
+| experimental bank2 | 41 / 8192 | 8151 | `$34` body |
+| bank7 scaffold (unlinked, test link) | 3600 / 8192 | 4592 | `LOGO_MAIN $C000-$C0EF` 240 B + `LOGO_DATA $D000-$DD1F` 3360 B |
+| bank0 wrapper (unlinked, test link) | 19 B | - | fits the 213 B row and the 140 B #1260 row |
+
+Bank2 in normal DEV, bank6, bank7 and banks 8-31 are undeclared and therefore
+entirely `$FF` in the linked images (8192 B window each); #1241 claims bank6 and
+#1263 proposes bank7 as data-only.
+
 Related evidence:
 
 - `docs/research/r52-bank-32-table.md` §7: bank2 is claimed by the experimental
@@ -122,9 +140,10 @@ logo_tiles        88 x 32 B                  logo_bat       256 words (compact 1
   as on entry and with VDC/VCE in the documented display state. It never jumps
   to boot code; the normal boot path owns any later VDC re-initialization.
 - **G5.** G5 images are bank0 plus `$FF` padding in every other bank. G5 builds
-  set `LOGO_DATA_PRESENT = 0`: the wrapper is a plain `RTS` and the main routine
-  refuses before any MPR/VDC/VCE access. G5 must also exclude the call at build
-  time. Nothing in G5 may execute `$FF` from the data-bank window.
+  pass `-D LOGO_DATA_PRESENT=0` (the include defaults it to 1): the wrapper is a
+  plain `RTS` and the main routine refuses before any MPR/VDC/VCE access, and it
+  imports no logo data symbols. G5 must also exclude the call at build time.
+  Nothing in G5 may execute `$FF` from the data-bank window.
 - **IPL/startup interaction.** DEV boot only, not an IPL or API-table change. It
   must run after reset MPR0/MPR1/SP setup and before any CD read, and never in
   G5.
@@ -150,7 +169,7 @@ bank7 or `data_logo.s`, so an accidental link fails closed. No bank0 or
 | Check | Result |
 | --- | --- |
 | Host tests `test_1248_logo_display.py` | PASS (23) |
-| Host tests `test_1248_logo_bank7.py` | PASS (13) |
+| Host tests `test_1248_logo_bank7.py` | PASS (14) |
 | Real #1247 data shape and VRAM/VCE upload model | PASS (host model, not hardware) |
 | BAT padding word count / VDC instruction use / mnemonic set | PASS (static) |
 | MPR6, MPR0, CPU-register and stack-floor contracts | PASS (static) |
