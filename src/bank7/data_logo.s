@@ -1,16 +1,15 @@
-; Logo data unit for bank7 (Issue #1248). UNLINKED / DEV ONLY.
+; Logo data unit for bank7 (Issue #1248). DEV ONLY / UNVERIFIED.
 ;
-; This is the exact data source that unmerged PR #1263 expects for a map entry
-;   "7": {"role": "data_only", "window": "0xC000-0xDFFF", "mpr": 6,
-;         "source": "src/bank7/data_logo.s"}
-; linked with src/bank7.cfg. It carries data only: the display code lives in
-; src/display/logo_display_main.s and is not linked here. No map declares bank7
-; on this branch, so this file is not part of any ROM.
+; Data side of the bank7 code+data unit (Issue #1266 contract). Linked together
+; with src/bank7/code_logo_display.s by src/bank7.cfg; the experimental multibank
+; map (spec/multibank_map.json) declares bank7 as role code_data with entry
+; logo_display_main. Not linked into normal DEV boot and not enabled in normal
+; operation.
 ;
 ; The merged #1247 conversion output is the only content: 3360 B (tiles 2816,
 ; BAT 512, palette 32). The segment starts at $D000 (bank7.cfg), leaving
-; $C000-$CFFF reserved for the display main entry. ABI UNVERIFIED; no reference
-; BIOS code is used or copied.
+; $C000-$CFFF for the display main entry. ABI UNVERIFIED; no reference BIOS code
+; is used or copied.
 .setcpu "huc6280"
 .segment "LOGO_DATA"
 .include "../branding/logo_data.inc"

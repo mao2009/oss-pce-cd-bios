@@ -24,13 +24,14 @@ sys.path.insert(0, str(ROOT / "tools"))
 from environment import executable, requires_cc65  # noqa: E402
 from test_1248_logo_display import C, Vdc, Vce, upload  # noqa: E402
 
-MAIN = ROOT / "src" / "display" / "logo_display_main.s"
+MAIN = ROOT / "src" / "bank7" / "code_logo_display.s"
 CALL = ROOT / "src" / "display" / "logo_display_call.s"
 INCLUDE = ROOT / "src" / "display" / "logo_display.inc"
 BANK7_CFG = ROOT / "src" / "bank7.cfg"
 DATA_SOURCE = ROOT / "src" / "bank7" / "data_logo.s"
 DATA_INC = ROOT / "src" / "branding" / "logo_data.inc"
 DOC = ROOT / "docs" / "1248-logo-display.md"
+LEGACY_MAIN = ROOT / "src" / "display" / "logo_display_main.s"
 
 # Mnemonics already used by the project on the HuC6280 core (subset check).
 KNOWN_MNEMONICS = frozenset("""
@@ -130,12 +131,20 @@ class Bank7DataUnitTests(unittest.TestCase):
         self.assertLessEqual(C["LOGO_DATA_BASE"] + 3360, 0xE000)
         self.assertEqual(C["LOGO_DATA_BANK"], 7)
 
-    def test_bank7_cfg_window_and_segment(self):
+    def test_bank7_cfg_is_single_output_identity_mapped_code_data(self):
+        # R2: single MEMORY, single output (%O), identity-mapped window $C000-$DFFF.
+        # Both LOGO_MAIN and LOGO_DATA in the same ROM7 memory; no split output /
+        # no second file / no load!=run.
         text = BANK7_CFG.read_text(encoding="utf-8")
-        self.assertRegex(text, r"ROM7:\s*start = \$C000,\s*size = \$2000")
-        self.assertRegex(text, r"LOGO_DATA:\s*load = ROM7, type = ro, start = \$D000")
-        self.assertNotIn("LOGO_MAIN", text)
+        self.assertRegex(text, r"ROM7:\s*start = \$C000,\s*size = \$2000,\s*file = %O")
+        self.assertRegex(text, r"LOGO_MAIN:\s*load = ROM7,\s*type = ro,\s*start = \$C000")
+        self.assertRegex(text, r"LOGO_DATA:\s*load = ROM7,\s*type = ro,\s*start = \$D000")
         self.assertNotIn("LOGO_CALL", text)
+        self.assertNotIn("file =", text.replace("file = %O", ""))  # no other output file
+        self.assertNotIn("load =", text.replace("load = ROM7", ""))  # no other memory
+        for line in text.splitlines():
+            if line.lstrip().startswith("LOGO_"):
+                self.assertNotIn("run", line.lower(), line)  # no load!=run dir(args)
 
     def test_data_source_is_data_only(self):
         text = DATA_SOURCE.read_text(encoding="utf-8")
@@ -148,18 +157,45 @@ class Bank7DataUnitTests(unittest.TestCase):
         for line in code_lines(DATA_SOURCE):
             self.fail(f"data-only source contains executable line: {line!r}")
 
-    def test_bank7_is_undeclared_in_both_maps_and_unreferenced(self):
-        for name in ("multibank_map.json", "multibank_map_dev.json"):
-            path = ROOT / "spec" / name
-            text = path.read_text(encoding="utf-8")
-            ledger = json.loads(text)
-            self.assertNotIn("7", ledger["banks"], name)
-            for slot, spec in ledger["slots"].items():
-                self.assertNotEqual(spec["bank"], 7, (name, slot))
-            self.assertNotIn("data_logo", text, name)
-            self.assertNotIn("bank7", text, name)
-        for path in (ROOT / "tools").glob("*.py"):
-            self.assertNotIn("data_logo", path.read_text(encoding="utf-8"), path)
+    def test_code_source_is_compliant_code_data_layout(self):
+        # Code lives at src/bank7/code_logo_display.s (code_<name>.s, same bank dir).
+        self.assertTrue(MAIN.is_file(), MAIN)
+        self.assertFalse(LEGACY_MAIN.exists(), "legacy src/display/logo_display_main.s should be moved")
+        text = MAIN.read_text(encoding="utf-8")
+        self.assertIn('.segment "LOGO_MAIN"', text)
+        self.assertIn('.export logo_display_main', text)
+        self.assertIn('.include "../display/logo_display.inc"', text)
+        imports = []
+        for line in text.splitlines():
+            m = re.match(r"^\.import\s+(.+)$", line.split(";", 1)[0].strip())
+            if m:
+                imports.extend(name.strip() for name in m.group(1).split(","))
+        self.assertEqual(sorted(imports), ["logo_bat", "logo_palette", "logo_tiles"])
+
+    def test_bank7_declared_only_in_experimental_map_not_normal_dev(self):
+        dev = json.loads((ROOT / "spec" / "multibank_map_dev.json").read_text(encoding="utf-8"))
+        self.assertNotIn("7", dev["banks"])
+        for slot, spec in dev["slots"].items():
+            self.assertNotEqual(spec["bank"], 7, ("dev", slot))
+        self.assertNotIn("data_logo", json.dumps(dev))
+        self.assertNotIn("logo_display", json.dumps(dev))
+
+        exp = json.loads((ROOT / "spec" / "multibank_map.json").read_text(encoding="utf-8"))
+        bank7 = exp["banks"]["7"]
+        self.assertEqual(bank7["role"], "code_data")
+        self.assertEqual(bank7["window"], "0xC000-0xDFFF")
+        self.assertEqual(bank7["mpr"], 6)
+        self.assertEqual(bank7["sources"]["code"], "src/bank7/code_logo_display.s")
+        self.assertEqual(bank7["sources"]["data"], "src/bank7/data_logo.s")
+        self.assertEqual(bank7["entries"], ["logo_display_main"])
+        for slot, spec in exp["slots"].items():
+            self.assertNotEqual(spec["bank"], 7, ("exp slot targets bank7", slot))
+            self.assertNotEqual(spec.get("dispatcher"), "bank7")
+            self.assertNotEqual(spec.get("body"), "bank7")
+        # Not wired into normal-dev bank0 boot / rom pins.
+        self.assertNotIn("bank7", (ROOT / "spec" / "rom_pins.json").read_text(encoding="utf-8"))
+        bank0_cfg = (ROOT / "src" / "bank0.cfg").read_text(encoding="utf-8")
+        self.assertNotIn("LOGO", bank0_cfg)
 
     def test_no_bank0_or_overrides_hi_change(self):
         bank0 = (ROOT / "src" / "bank0.cfg").read_text(encoding="utf-8")

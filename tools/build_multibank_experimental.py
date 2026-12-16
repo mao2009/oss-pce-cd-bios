@@ -237,6 +237,43 @@ def _linked_segment_extents(bank_dbg: dict, what: str) -> list[tuple[str, int, i
     return extents
 
 
+def _verify_single_output_file(bank: int, bank_dbg: dict, expected_output: Path, what: str) -> None:
+    """Refuse split-output/different-output-file: non-empty segments must map to
+    the single bank binary the builder reads (R2, first live code+data use)."""
+    onames = []
+    for seg in bank_dbg.get('seg', []):
+        if not isinstance(seg, dict):
+            continue
+        try:
+            size = int(seg.get('size', '0'), 0)
+        except (TypeError, ValueError):
+            continue
+        if size == 0:
+            continue
+        oname = seg.get('oname')
+        if isinstance(oname, str) and oname.strip('"'):
+            onames.append(oname.strip('"'))
+    if not onames:
+        return  # _verify_segment_file_mapping reports missing output
+    unique = sorted(set(onames))
+    if len(unique) != 1:
+        raise ValueError(
+            f'{what} split-output: segments map to multiple output files {unique!r}')
+    actual = Path(unique[0])
+    expected = Path(expected_output)
+    if actual.is_absolute():
+        try:
+            same = actual.resolve() == expected.resolve()
+        except OSError:
+            same = actual.name == expected.name
+    else:
+        same = actual.name == expected.name
+    if not same:
+        raise ValueError(
+            f'{what} output file {unique[0]!r} != expected {str(expected)!r}; '
+            'different-output-file is not allowed')
+
+
 def _verify_segment_file_mapping(bank: int, bank_dbg: dict, banks: dict, what: str) -> None:
     """Reject non-empty segments whose file offset does not identity-map to the window.
 
@@ -246,11 +283,17 @@ def _verify_segment_file_mapping(bank: int, bank_dbg: dict, banks: dict, what: s
     offset `k`. Require `ooffs == start - wstart` for every output segment. This
     rejects reversed MEMORY-region output order, load/run address mismatches, and
     any cfg geometry that preserves logical extents but misplaces bytes (CDB-3).
+
+    R2 (first live code+data use): also refuse split-output / mismatched oname.
+    Every non-empty output segment must declare the same output-file name, so a
+    cfg cannot route bytes to a different output file while keeping ooffs/start
+    identity at the window base.
     """
     wstart, wend = banks[bank]['window_start'], banks[bank]['window_end']
     if not isinstance(bank_dbg, dict):
         raise ValueError(f'{what} debug info is not an object')
     saw_output = False
+    output_name = None
     for seg in bank_dbg.get('seg', []):
         if not isinstance(seg, dict):
             raise ValueError(f'{what} segment record is not an object')
@@ -264,6 +307,22 @@ def _verify_segment_file_mapping(bank: int, bank_dbg: dict, banks: dict, what: s
         name = seg.get('name')
         if not isinstance(name, str) or not name:
             raise ValueError(f'{what} segment has no name')
+        oname_raw = seg.get('oname')
+        if not isinstance(oname_raw, str) or not oname_raw:
+            raise ValueError(
+                f'{what} segment {name} has no output-file name (cannot prove '
+                'single-output mapping)')
+        oname = oname_raw.strip('"')
+        if not oname:
+            raise ValueError(
+                f'{what} segment {name} has empty output-file name (cannot prove '
+                'single-output mapping)')
+        if output_name is None:
+            output_name = oname
+        elif oname != output_name:
+            raise ValueError(
+                f'{what} segment {name} output file {oname!r} != {output_name!r}; '
+                'split-output / mismatched oname is not allowed')
         ooffs_raw = seg.get('ooffs')
         if ooffs_raw is None:
             raise ValueError(
@@ -3459,11 +3518,16 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
                                 "--dbgfile", str(output / f"bank{bank_num}.dbg"),
                                 str(o)],
                                bank_num, deadline=deadline)
+            if not bank_bin.is_file():
+                raise ValueError(f'data-only bank{bank_num} link did not produce '
+                                 f'expected output {bank_bin.name} (split-output/different-output-file?)')
             bbytes = bank_bin.read_bytes()
             # Data-only means no API/shared-routine imports either.
             check_bank_linked_imports(
                 (output / f"bank{bank_num}.map").read_text(encoding="utf-8"), set(), {})
             bdbg = parse_dbg((output / f"bank{bank_num}.dbg").read_text(encoding="utf-8"))
+            _verify_single_output_file(bank_num, bdbg, bank_bin,
+                                       f'data-only bank{bank_num}')
             extra_banks[bank_num] = (bbytes, bdbg)
             continue
         if bank_num in code_data_banks:
@@ -3500,8 +3564,13 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
                                 "--dbgfile", str(output / f"bank{bank_num}.dbg"),
                                 *map(str, bank_objs)],
                                bank_num, deadline=deadline)
+            if not bank_bin.is_file():
+                raise ValueError(f'code+data bank{bank_num} link did not produce '
+                                 f'expected output {bank_bin.name} (split-output/different-output-file?)')
             bbytes = bank_bin.read_bytes()
             bdbg = parse_dbg((output / f"bank{bank_num}.dbg").read_text(encoding="utf-8"))
+            _verify_single_output_file(bank_num, bdbg, bank_bin,
+                                       f'code+data bank{bank_num}')
             check_code_data_bank_linked_imports(
                 (output / f"bank{bank_num}.map").read_text(encoding="utf-8"),
                 bank_num, declaration['code'], declaration['data'],

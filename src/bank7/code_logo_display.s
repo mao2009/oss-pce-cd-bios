@@ -1,11 +1,11 @@
-; Logo display uploader (Issue #1248), data-bank side. UNLINKED / DEV ONLY.
+; Logo display uploader (Issue #1248), code+data bank7 side. DEV ONLY.
 ;
-; This routine runs in the bank that holds the #1247 logo data (bank7 adopted for
-; the data unit; execution placement is recorded in docs/1248-logo-display.md).
-; It is entered through
-; src/display/logo_display_call.s, which saves MPR6, switches it to the data
-; bank and restores it afterwards. This routine therefore NEVER switches MPR6;
-; it may only run with MPR6 already selecting the data bank.
+; This routine runs in bank7, which also holds the logo data (code+data bank,
+; Issue #1266). It is entered through src/display/logo_display_call.s, which
+; saves MPR6, switches it to bank7 and restores it afterwards. This routine
+; therefore NEVER switches MPR6; it may only run with MPR6 already selecting the
+; logo bank. Both code and data share the same bank, so no MPR switch is needed
+; between them.
 ;
 ; Entry contract:
 ;   MPR6 = logo data bank, MPR1 = $F8 (work RAM / stack page), IRQs may be on.
@@ -19,10 +19,10 @@
 ; Refusal: when LOGO_DATA_PRESENT = 0 (G5 profile), the routine is a plain RTS:
 ;   no MPR switch, no VDC/VCE access, no state change.
 ;
-; ABI remains UNVERIFIED; this is not a System Card routine and it is not
-; linked into any ROM by this unit. No reference BIOS code is used or copied.
+; ABI remains UNVERIFIED; this is not a System Card routine. No reference BIOS
+; code is used or copied.
 .setcpu "huc6280"
-.include "logo_display.inc"
+.include "../display/logo_display.inc"
 
 .segment "LOGO_MAIN"
 .export logo_display_main

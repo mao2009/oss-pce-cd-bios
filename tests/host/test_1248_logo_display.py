@@ -10,12 +10,13 @@ data has the measured shape only. ABI UNVERIFIED, DEV ONLY, release_eligible
 false. No reference BIOS code is used or copied.
 """
 import copy
+import json
 import re
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-MAIN = ROOT / "src" / "display" / "logo_display_main.s"
+MAIN = ROOT / "src" / "bank7" / "code_logo_display.s"
 CALL = ROOT / "src" / "display" / "logo_display_call.s"
 INCLUDE = ROOT / "src" / "display" / "logo_display.inc"
 DOC = ROOT / "docs" / "1248-logo-display.md"
@@ -301,12 +302,24 @@ class StaticUnitTests(unittest.TestCase):
             for forbidden in ("OVERRIDES", "OVERRIDES_HI", "BOOT", "APITABLE", "VECTORS"):
                 self.assertNotIn(f'.segment "{forbidden}"', text)
 
-    def test_unit_is_unlinked_from_every_cfg_and_map(self):
-        for path in list((ROOT / "src").glob("*.cfg")) + list((ROOT / "spec").glob("multibank_map*.json")):
-            text = path.read_text(encoding="utf-8")
-            self.assertNotIn("LOGO_MAIN", text, path)
-            self.assertNotIn("LOGO_CALL", text, path)
-            self.assertNotIn("logo_display", text, path)
+    def test_unit_not_linked_into_normal_dev_or_boot(self):
+        # Linked in experimental code_data bank7 (spec/multibank_map.json + src/bank7.cfg).
+        # NOT linked into normal-dev map, bank0, overrides, rom pins, or boot path.
+        dev_map = (ROOT / "spec" / "multibank_map_dev.json").read_text(encoding="utf-8")
+        self.assertNotIn("logo_display", dev_map)
+        self.assertNotIn("bank7", dev_map)
+        for path in [ROOT / "src" / "bank0.cfg", ROOT / "spec" / "rom_pins.json"]:
+            self.assertNotIn("logo_display", path.read_text(encoding="utf-8"), path)
+            self.assertNotIn("LOGO_CALL", path.read_text(encoding="utf-8"), path)
+        for path in (ROOT / "src" / "overrides").glob("*.s"):
+            self.assertNotIn("logo_display", path.read_text(encoding="utf-8").lower(), path)
+        # Bank0 boot must not call the logo display.
+        boot = (ROOT / "src" / "boot.s").read_text(encoding="utf-8").lower()
+        self.assertNotIn("logo_display", boot)
+        # Experimental map declares it as code_data (verification artifact only).
+        exp = json.loads((ROOT / "spec" / "multibank_map.json").read_text(encoding="utf-8"))
+        self.assertEqual(exp["banks"]["7"]["role"], "code_data")
+        self.assertEqual(exp["banks"]["7"]["entries"], ["logo_display_main"])
 
     def test_no_logo_data_include(self):
         for path in (MAIN, CALL):

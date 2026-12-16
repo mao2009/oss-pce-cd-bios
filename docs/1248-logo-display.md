@@ -1,12 +1,10 @@
 # Logo display: multibank placement and staged display unit (Issue #1248)
 
-Status: **staged, unlinked unit. Bank7 is adopted for the logo DATA unit, and
-the Owner has ruled that bank7 also hosts the display CODE under a new explicit
-code+data bank contract (#1266, unmerged). The unit is still not enabled. DEV
-ONLY. No ROM byte changes, no boot-path change, no ABI/safety/release-gate
-change.** Geargrafx display verification (#1249) is **not run**; see §5.
-`release_eligible: false`, ABI `UNVERIFIED`, reference JSR permitted 0/81,
-`DEV_CALLABLE 0`.
+Status: **linked into the experimental multibank ROM as a bank7 code+data unit
+(#1266 contract, code+data role). Not enabled in normal DEV boot; no bank0 boot
+call; no ROM pin/manifest update. DEV ONLY.** Geargrafx display verification
+(#1249) is **not run**; see §5. `release_eligible: false`, ABI `UNVERIFIED`,
+reference JSR permitted 0/81, `DEV_CALLABLE 0`.
 
 Inputs read for this record (read-only): Issue #1248/#1249 records, Issue
 #1241/#1260/#1266 records, `docs/1020-multibank-formal.md`,
@@ -112,10 +110,18 @@ logo_palette      16 words (RGB333)          logo_bat_rows  16
 logo_tiles        88 x 32 B                  logo_bat       256 words (compact 16-column)
 ```
 
-- **Bank7 window layout.** `src/bank7.cfg` maps the 8 KiB MPR6 window at
-  `$C000-$DFFF`. `$C000-$CFFF` is reserved for the display main entry
-  (`LOGO_MAIN_ENTRY = $C000`); `LOGO_DATA` starts at `$D000` and the 3360 B data
-  ends at `$DD1F`. The display main is **not** declared in any cfg yet.
+- **Bank7 window layout (R2-confirmed).** `src/bank7.cfg` is a single-MEMORY,
+  single-output (`file = %O`), identity-mapped code+data cfg for the 8 KiB MPR6
+  window at `$C000-$DFFF`: `LOGO_MAIN` starts at `$C000` and `LOGO_DATA` starts
+  at `$D000` in the same `ROM7` memory. No split output, no second file, no
+  load!=run. The linked ld65 debug records show both segments with the same
+  oname and identity-mapped ooffs (`LOGO_MAIN` ooffs 0 / start $C000,
+  `LOGO_DATA` ooffs $1000 / start $D000).
+- **Code+data layout.** Code is `src/bank7/code_logo_display.s` (entry
+  `logo_display_main`, segment `LOGO_MAIN`); data is `src/bank7/data_logo.s`
+  (segment `LOGO_DATA`). The experimental map declares bank7 as `code_data`
+  with these sources and entry; bank7 is not in the normal-dev map, not in
+  bank0, and the boot call is **not** enabled.
 - **VRAM map.** The HuC6270 background map is fixed at VRAM word 0; tile
   patterns go to VRAM word `$1000` (pattern index * 16 words). The VCE palette
   uses block 0 at `$0000`.
@@ -130,7 +136,7 @@ logo_tiles        88 x 32 B                  logo_bat       256 words (compact 1
   never defined, so the source could not assemble.
 - **MPR6 save/restore.** `logo_display_call.s` is the bank0-side wrapper:
   `PHP/PHA`, `TMA #$40`, `PHA`, `SEI`, `TAM #$40`, `JSR $C000`,
-  `PLA/TAM #$40`, `PLA/PLP`, `RTS`. `logo_display_main.s` never switches MPR6.
+  `PLA/TAM #$40`, `PLA/PLP`, `RTS`. `logo_display_main` (code_logo_display.s) never switches MPR6.
   The full mapping flow, stack and IRQ/NMI exposure are analysed in §3.1.
 - **CPU state.** The main routine saves `P/A/X/Y`, its two zero-page pointer
   bytes and MPR0, and restores them in reverse order. `SEI` is window-local; the
@@ -156,6 +162,39 @@ logo_tiles        88 x 32 B                  logo_bat       256 words (compact 1
 - **IPL/startup interaction.** DEV boot only, not an IPL or API-table change. It
   must run after reset MPR0/MPR1/SP setup and before any CD read, and never in
   G5.
+
+## 4. R2 safety confirmation and Lane B handoff (this change)
+
+R2 is the first live code+data use (Issue #1020 follow-up). Confirmed:
+
+- `src/bank7.cfg` is single-MEMORY (`ROM7` only), single-output (`file = %O`),
+  identity-mapped (`$C000-$DFFF`), with `LOGO_MAIN` at `$C000` and `LOGO_DATA`
+  at `$D000` in the same memory. No split output, no second file, no load!=run.
+- The actual builder/verifier (`tools/build_multibank_experimental.py`) links
+  the real bank7 code+data unit and `verify_multibank` accepts it. The linked
+  bank7 dbg records show single-output correspondence and identity mapping:
+  `LOGO_MAIN` start `$C000` ooffs `$0000` oname `bank7.bin`; `LOGO_DATA` start
+  `$D000` ooffs `$1000` oname `bank7.bin`.
+- A split-output / different-output-file cfg (CODE routed to a different output
+  file while DATA goes to `%O`, including the window-base case where
+  `ooffs == start-window` would otherwise match) is rejected. A mismatched-oname
+  two-file cfg is rejected. The reproduced mis-acceptance was fixed minimally by
+  requiring single-output oname consistency and expected-output-file
+  correspondence in the builder/verifier.
+- Normal DEV boot is unchanged: no bank0 call, no override, no rom pin/manifest
+  update, no dev-multibank map entry. Bank7 is declared only in
+  `spec/multibank_map.json` (experimental profile, `code_data` role).
+
+Lane B verification ROM (handoff artifact):
+
+- Build command: `PATH=/tmp/oss-pce-cd-bios-tools-1000/cc65-71746c829e77f74c2b601a7d16821170c2610df3/bin:$PATH python3 -m tools.build_multibank_experimental --output /tmp/r25-logo-display-stage2-build --mode debug`
+- Map/profile: `spec/multibank_map.json` (`multibank-experimental`, includes bank7 code_data)
+- ROM path: `/tmp/r25-logo-display-stage2-build/dev-multibank-experimental-not-compatible.pce`
+- ROM SHA256: `f04c1c6a005229afeed4260005be8e8c115d05465bf420429e8827ed890b302d`
+- bank7.bin SHA256: `f10abcfbc8bde38d84dd780a069762fbef9fe32cd2f9a60580a3e7968ee7a2b7`
+- bank7 usage: 3600/8192 (free 4592; 240 code + 3360 data)
+
+The boot call is **NOT** enabled. This ROM is for Lane B verification only.
 
 ### 3.1 MPR6 mapping flow for executing `logo_display_main` from bank7
 
@@ -228,7 +267,7 @@ handler's MPR behavior is outside this unit's contract.
 | --- | --- |
 | `src/display/logo_display.inc` | interface constants, VDC port macros, bank7 layout, G5 flag |
 | `src/display/logo_display_call.s` | bank0-side MPR6 save/switch/restore wrapper |
-| `src/display/logo_display_main.s` | data-bank tile/BAT/palette upload and VDC setup |
+| `src/bank7/code_logo_display.s` | bank7 code+data upload entry (`logo_display_main`) |
 | `src/bank7.cfg` | unlinked bank7 window; data at `$D000`, `$C000-$CFFF` reserved for the main entry. It deliberately does not declare `LOGO_MAIN`: the code+data declaration is #1266's |
 | `src/bank7/data_logo.s` | data-only unit: includes the merged #1247 data and exports the three symbols |
 | `tests/host/test_1248_logo_display.py` | synthetic-data host model + static unit checks (23 tests) |
