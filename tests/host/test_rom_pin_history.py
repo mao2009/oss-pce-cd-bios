@@ -84,14 +84,26 @@ class RomPinHistoryTest(unittest.TestCase):
         with self.assertRaises(rom_pin_history.PinHistoryError):
             rom_pin_history.validate_history(data, manifest_data)
 
-    def test_canonical_history_is_valid_and_has_no_backfill(self):
+    def test_canonical_history_is_valid_and_covers_the_manifest(self):
         loaded = rom_pin_history.load_history()
         canonical_manifest = json.loads(
             (ROOT / "spec" / "rom_pins.json").read_text(encoding="utf-8"))
         rom_pin_history.validate_history(loaded, canonical_manifest)
         self.assertEqual(set(loaded["roms"]), {e["id"] for e in canonical_manifest["roms"]})
-        self.assertTrue(all(records == [] for records in loaded["roms"].values()),
-                        "no generation history is backfilled")
+
+    def test_valid_non_empty_history_for_a_canonical_pin_is_accepted(self):
+        # The first legitimate append must not be blocked. Work on an in-memory
+        # copy so the canonical sidecar stays unbackfilled.
+        loaded = rom_pin_history.load_history()
+        canonical_manifest = json.loads(
+            (ROOT / "spec" / "rom_pins.json").read_text(encoding="utf-8"))
+        rom_id = canonical_manifest["roms"][0]["id"]
+        pin = canonical_manifest["roms"][0]["sha256"]
+        data = {"schema": loaded["schema"],
+                "roms": {key: list(value) for key, value in loaded["roms"].items()}}
+        data["roms"][rom_id] = [record(pin)]
+        rom_pin_history.validate_history(data, canonical_manifest)
+        self.assertEqual(rom_pin_history.history_inconsistencies(data, canonical_manifest), [])
 
     def test_valid_record_is_accepted(self):
         pin = sha(b"A")
