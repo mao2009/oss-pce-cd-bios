@@ -91,7 +91,7 @@ class LogoBank7R2Tests(unittest.TestCase):
             # Malicious split-output cfg: CODE goes to a different file, DATA to %O.
             (root / "src" / "bank7.cfg").write_text(
                 "MEMORY {\n"
-                "    SIDE: start = $C000, size = $1000, file = \"side.bin\", fill = yes, fillval = $FF;\n"
+                f"    SIDE: start = $C000, size = $1000, file = \"{root / 'side.bin'}\", fill = yes, fillval = $FF;\n"
                 "    ROM7: start = $C000, size = $2000, file = %O, fill = yes, fillval = $FF;\n"
                 "}\n"
                 "SEGMENTS {\n"
@@ -114,8 +114,8 @@ class LogoBank7R2Tests(unittest.TestCase):
             # Both segments go to different explicit files (split output).
             (root / "src" / "bank7.cfg").write_text(
                 "MEMORY {\n"
-                "    A: start = $C000, size = $1000, file = \"a.bin\", fill = yes, fillval = $FF;\n"
-                "    B: start = $D000, size = $1000, file = \"b.bin\", fill = yes, fillval = $FF;\n"
+                f"    A: start = $C000, size = $1000, file = \"{root / 'a.bin'}\", fill = yes, fillval = $FF;\n"
+                f"    B: start = $D000, size = $1000, file = \"{root / 'b.bin'}\", fill = yes, fillval = $FF;\n"
                 "}\n"
                 "SEGMENTS {\n"
                 "    LOGO_MAIN: load = A, type = ro, start = $C000;\n"
