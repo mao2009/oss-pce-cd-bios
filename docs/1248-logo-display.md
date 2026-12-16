@@ -66,11 +66,11 @@ is the fixed layout reservation, and the 736 B after `$DD1F` is the remaining
 tail. Code can grow up to `$CFFF` (3856 B) and data up to `$DFFF` (736 B)
 before they collide with the window end.
 
-Bank2 in normal DEV, bank6, bank7 and banks 8-31 are undeclared and therefore
+Bank2 in normal DEV, bank6 and banks 8-31 are undeclared and therefore
 entirely `$FF` in the linked images (8192 B window each); #1241 claims bank6.
-Bank7's pure data-only role is on `main` (#1262); code+data hosting is now on
-`main` (#1266/#1267) and this branch links the logo as a bank7 code_data unit in
-the experimental map only (no boot call).
+Bank7 is undeclared in the normal DEV map and is declared only in the
+experimental map as this logo code_data unit (no boot call); code+data hosting
+is on `main` (#1266/#1267) and the pure data-only role is #1262.
 
 Related evidence:
 
@@ -92,7 +92,7 @@ non-API: no slot, dispatcher, API body or shared-routine reference.**
 | Contract | Evidence | Verdict |
 | --- | --- | --- |
 | Normal DEV map | `spec/multibank_map_dev.json` declares banks 0,1,3,4,5; no bank7 | free |
-| Experimental map | `spec/multibank_map.json` declares banks 0,1,2,3,4,5; no bank7 | free |
+| Experimental map | `spec/multibank_map.json` declares banks 0,1,2,3,4,5 and now bank7 as the logo `code_data` unit | used by this unit |
 | #1241 (bank6) | `origin/r25/1241-converge` maps `$41`/`$4F` to bank6 and adds `src/bank6.cfg`; no bank7 reference | no conflict |
 | #1260 (bank0) | `origin/r25/50-wram-dev` adds `$50` to bank0 `OVERRIDES` (78 B body); no bank7 reference | no conflict |
 | #1262 data-only (merged) | `4897a689` adds role `data_only`; the verifier refuses assembled instruction spans in such a bank | data-only alone cannot host `LOGO_MAIN` |
@@ -135,18 +135,19 @@ logo_tiles        88 x 32 B                  logo_bat       256 words (compact 1
   are cleared (512 words). A contiguous 256-entry copy would shear the image.
   The padding loop previously wrote 32 words per row (a real stride bug); it now
   writes one word per `dey`.
-- **VDC port macros.** `st0`/`st1`/`st2` in `logo_display.inc` now expand to the
-  real `$0000`/`$0002`/`$0003` stores. They were used by the staged source but
-  never defined, so the source could not assemble.
+- **VDC port addresses.** `st0`/`st1`/`st2` are HuC6280 CPU instructions that
+  store to `$0000`/`$0002`/`$0003`; `logo_display.inc` defines those port
+  addresses (and the VDC/VCE layout) only, and the source uses the instructions
+  directly.
 - **MPR6 save/restore.** `logo_display_call.s` is the bank0-side wrapper:
   `PHP/PHA`, `TMA #$40`, `PHA`, `SEI`, `TAM #$40`, `JSR $C000`,
   `PLA/TAM #$40`, `PLA/PLP`, `RTS`. `logo_display_main` (code_logo_display.s) never switches MPR6.
-  The full mapping flow, stack and IRQ/NMI exposure are analysed in §3.1.
+  The full mapping flow, stack and IRQ/NMI exposure are analysed in §3.3.
 - **CPU state.** The main routine saves `P/A/X/Y`, its two zero-page pointer
   bytes and MPR0, and restores them in reverse order. `SEI` is window-local; the
   final `PLP` restores the caller I. No block-transfer instruction is used.
   Caller SP floor is `$0E` for the exact push count; that floor has no NMI
-  margin (NMI-safe floor is `$11`, §3.1).
+  margin (NMI-safe floor is `$11`, §3.3).
 - **VDC/VCE sequence.** Display off; MWR 32x32; BXR/BYR 0; staged 256x224 timing
   values; tiles; BAT; palette; then CR `$0080` (background on, sprite off, IRQ
   off). The timing values are project-defined staging values (HYPOTHESIS), not
@@ -154,7 +155,7 @@ logo_tiles        88 x 32 B                  logo_bat       256 words (compact 1
 - **Safe return to boot.** The routine returns with all MPRs and CPU registers
   as on entry and with VDC/VCE in the documented display state. It never jumps
   to boot code; the normal boot path owns any later VDC re-initialization. The
-  return is an ordinary `RTS` through the bank0 wrapper (§3.1).
+  return is an ordinary `RTS` through the bank0 wrapper (§3.3).
 - **G5 (proven vs unproven).** With `-D LOGO_DATA_PRESENT=0` (the include
   defaults it to 1) the wrapper and the main routine each assemble to a single
   `RTS`: no `TAM`, no `JSR $C000`, no VDC/VCE write, and no logo data imports.
@@ -167,7 +168,7 @@ logo_tiles        88 x 32 B                  logo_bat       256 words (compact 1
   must run after reset MPR0/MPR1/SP setup and before any CD read, and never in
   G5.
 
-## 4. R2 safety confirmation and Lane B handoff (this change)
+## 3.2 R2 safety confirmation and Lane B handoff
 
 R2 is the first live code+data use (Issue #1020 follow-up). Confirmed:
 
@@ -200,7 +201,7 @@ Lane B verification ROM (handoff artifact):
 
 The boot call is **NOT** enabled. This ROM is for Lane B verification only.
 
-### 3.1 MPR6 mapping flow for executing `logo_display_main` from bank7
+### 3.3 MPR6 mapping flow for executing `logo_display_main` from bank7
 
 Preconditions at entry to `logo_display_call`: MPR7 = bank0 (the wrapper is
 linked in `$E000-$FFFF`), MPR1 = `$F8` (work RAM: stack and zero page), MPR6
@@ -275,7 +276,7 @@ handler's MPR behavior is outside this unit's contract.
 | `src/bank7.cfg` | single-output identity-mapped bank7 window; `LOGO_MAIN` at `$C000` and `LOGO_DATA` at `$D000` in the same memory |
 | `src/bank7/data_logo.s` | data unit: includes the merged #1247 data and exports the three symbols |
 | `tests/host/test_1248_logo_display.py` | synthetic-data host model + static unit checks (23 tests) |
-| `tests/host/test_1248_logo_bank7.py` | real-data model, bank7 scaffold, assembly contracts (15 tests) |
+| `tests/host/test_1248_logo_bank7.py` | real-data model, bank7 scaffold, assembly contracts (16 tests) |
 | `tests/host/test_1248_logo_r2_code_data.py` | R2 output-file identity and split-output rejection (6 tests) |
 
 `LOGO_CALL` (bank0 wrapper) remains declared by no bank cfg and is not linked.
@@ -294,7 +295,7 @@ no ROM pin/manifest is updated.
 | BAT padding word count / VDC instruction use / mnemonic set | PASS (static) |
 | MPR6, MPR0, CPU-register and stack-floor contracts | PASS (static) |
 | MPR6 switch bracketed by `SEI` and restore | PASS (static) |
-| IRQ masking window | PASS (static design; §3.1) |
+| IRQ masking window | PASS (static design; §3.3) |
 | NMI-safe stack floor (`$11`) | **NOT PROVEN**; current floor `$0E` assumes NMI absent |
 | ca65 assembly of main/call/data | PASS (pinned cc65 revision) |
 | Linked bank7 (experimental map, no boot call) | PASS (`LOGO_MAIN $C000-$C0F0` 241 B + `LOGO_DATA $D000-$DD1F` 3360 B = 3601 B; gap `$F0F`; tail `$2E0`) |

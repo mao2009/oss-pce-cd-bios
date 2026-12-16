@@ -6,8 +6,8 @@
 ; import is needed (bank0 and the data bank are separate ld65 links).
 ;
 ; Contract:
-;   in : nothing read. Caller SP before JSR must be >= $0E (see
-;        logo_display_main.s); MPR1 = $F8.
+;   in : nothing read. Caller SP before JSR must be >= $0E (see the main
+;        routine in src/bank7/code_logo_display.s); MPR1 = $F8.
 ;   out: A, X, Y, P, SP, MPR0 and MPR6 preserved. VDC/VCE state is changed by
 ;        the callee as documented there.
 ;   G5 / LOGO_DATA_PRESENT = 0: plain RTS, no MPR switch and no VDC/VCE access

@@ -1,13 +1,14 @@
-"""Issue #1248: staged logo display unit (host model + static checks).
+"""Issue #1248: logo display unit (host model + static checks).
 
-MODEL-ONLY: this test does not assemble or execute the assembly sources and does
-not run Geargrafx. It models the documented VDC/VCE upload sequence with
-synthetic tile/palette/BAT data, checks the CPU/MPR preservation contract, and
-statically checks that the unit stays unlinked and out of bank0/OVERRIDES_HI.
+MODEL-ONLY: this test does not execute the assembly sources and does not run
+Geargrafx. It models the documented VDC/VCE upload sequence with synthetic
+tile/palette/BAT data, checks the CPU/MPR preservation contract, and statically
+checks that the unit is not wired into normal boot and stays out of
+bank0/OVERRIDES_HI.
 
-The real #1247 logo data (unmerged PR #1258) is NOT read here; the synthetic
-data has the measured shape only. ABI UNVERIFIED, DEV ONLY, release_eligible
-false. No reference BIOS code is used or copied.
+The real #1247 logo data (merged PR #1258) is NOT read here; the synthetic data
+has the measured shape only. ABI UNVERIFIED, DEV ONLY, release_eligible false.
+No reference BIOS code is used or copied.
 """
 import copy
 import json
@@ -132,7 +133,7 @@ class Vce:
 
 
 def upload(vdc, vce, data):
-    """Model of logo_display_main.s: same order, same VDC/VCE operations."""
+    """Model of logo_display_main: same order, same VDC/VCE operations."""
     for reg, value in ((5, 0x0000), (9, C["LOGO_VDC_MWR"]), (7, 0), (8, 0),
                        (10, (C["LOGO_VDC_HSR_H"] << 8) | C["LOGO_VDC_HSR_L"]),
                        (11, (C["LOGO_VDC_HDR_H"] << 8) | C["LOGO_VDC_HDR_L"]),

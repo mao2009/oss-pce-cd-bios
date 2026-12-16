@@ -1,10 +1,10 @@
-"""Issue #1248: bank7 placement scaffold for the staged logo display unit.
+"""Issue #1248: bank7 placement tests for the logo display unit.
 
-MODEL-ONLY / STATIC: no assembly, no ROM build and no Geargrafx run. These tests
-pin the bank7 data-only scaffold (src/bank7.cfg, src/bank7/data_logo.s) against
-the merged #1247 conversion data, check that it stays unlinked, and re-check the
-assembly-level contracts the host model in test_1248_logo_display.py cannot see
-(BAT padding word count, VDC port macros, mnemonic set, write targets).
+MODEL-ONLY / STATIC: no Geargrafx run here. These tests pin the bank7
+code+data layout (src/bank7.cfg, src/bank7/code_logo_display.s,
+src/bank7/data_logo.s) against the merged #1247 conversion data, and re-check
+the assembly-level contracts the host model in test_1248_logo_display.py cannot
+see (BAT padding word count, VDC port use, mnemonic set, write targets).
 
 ABI UNVERIFIED, DEV ONLY, release_eligible false. No reference BIOS code is
 used or copied. `./rom/` is never accessed.
