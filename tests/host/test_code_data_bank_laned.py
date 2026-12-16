@@ -245,8 +245,9 @@ class TestCodeDataBankExtents(unittest.TestCase):
                     {'id': '1', 'name': 'bank7_data_logo.o', 'file': '1'}],
             'file': [{'id': '0', 'name': 'code_logo.s', 'mod': '0'},
                      {'id': '1', 'name': 'data_logo.s', 'mod': '1'}],
-            'seg': [{'id': '0', 'name': 'CODE', 'start': '0xC000', 'size': '2'},
-                    {'id': '1', 'name': 'DATA', 'start': hex(data_start), 'size': '4'}],
+            'seg': [{'id': '0', 'name': 'CODE', 'start': '0xC000', 'size': '2', 'ooffs': '0'},
+                    {'id': '1', 'name': 'DATA', 'start': hex(data_start), 'size': '4',
+                     'ooffs': str(data_start - 0xC000)}],
             'span': [{'id': '0', 'seg': '0', 'start': '0', 'size': '2'},
                      {'id': '1', 'seg': '1', 'start': '0', 'size': '4', 'type': '0'}],
             'line': [{'id': '0', 'file': '0', 'line': '1', 'span': '0'},
@@ -257,7 +258,7 @@ class TestCodeDataBankExtents(unittest.TestCase):
     def test_data_extent_outside_window_rejected(self):
         from build_multibank_experimental import _verify_code_data_bank
         banks = {BANK: {'window_start': 0xC000, 'window_end': 0xE000}}
-        with self.assertRaisesRegex(ValueError, "data segment DATA.*outside declared window"):
+        with self.assertRaisesRegex(ValueError, "outside declared window|outside .* bank image|logical-physical mapping"):
             _verify_code_data_bank(BANK, self._dbg(data_start=0xE000), banks,
                                     CODE_SOURCE, DATA_SOURCE, (ENTRY,), {})
 
@@ -266,6 +267,59 @@ class TestCodeDataBankExtents(unittest.TestCase):
         banks = {BANK: {'window_start': 0xC000, 'window_end': 0xE000}}
         _verify_code_data_bank(BANK, self._dbg(), banks,
                                CODE_SOURCE, DATA_SOURCE, (ENTRY,), {})
+
+    def _import_map(self, definer_module):
+        return (
+            "Exports list by name:\n"
+            "---------------------\n"
+            "logo_data                 00C100 RLA    \n"
+            "\n"
+            "Imports list:\n"
+            "-------------\n"
+            f"logo_data ({definer_module}):\n"
+            "    bank7_code_logo.o         code_logo.s:3\n"
+        )
+
+    def _import_dbg(self):
+        return {
+            'mod': [{'id': '0', 'name': 'bank7_code_logo.o', 'file': '0'},
+                    {'id': '1', 'name': 'bank7_data_logo.o', 'file': '1'}],
+            'file': [{'id': '0', 'name': 'code_logo.s', 'mod': '0'},
+                     {'id': '1', 'name': 'data_logo.s', 'mod': '1'}],
+            'seg': [{'id': '0', 'name': 'CODE', 'start': '0xC000', 'size': '0x0004'},
+                    {'id': '1', 'name': 'DATA', 'start': '0xC100', 'size': '0x0004'}],
+            'span': [{'id': '0', 'seg': '0', 'start': '0', 'size': '4'},
+                     {'id': '1', 'seg': '1', 'start': '0', 'size': '4', 'type': '0'}],
+            'line': [{'id': '0', 'file': '0', 'line': '1', 'span': '0'},
+                     {'id': '1', 'file': '1', 'line': '1', 'span': '1'}],
+            'sym': [{'name': 'logo_data', 'val': '0xC100', 'type': 'lab', 'seg': '1'}],
+        }
+
+    def test_import_checker_accepts_declared_same_bank_reference(self):
+        # CDB-4: code->data reference defined by the declared same-bank data object.
+        from build_multibank_experimental import check_code_data_bank_linked_imports
+        got = check_code_data_bank_linked_imports(
+            self._import_map('bank7_data_logo.o'), BANK,
+            CODE_SOURCE, DATA_SOURCE, (0xC000, 0xE000), self._import_dbg())
+        self.assertEqual(got, {'logo_data'})
+
+    def test_import_checker_rejects_external_definer(self):
+        # CDB-4: external/shared/other-object definer is refused.
+        from build_multibank_experimental import check_code_data_bank_linked_imports
+        with self.assertRaisesRegex(ValueError, "not a declared same-bank"):
+            check_code_data_bank_linked_imports(
+                self._import_map('evil.o'), BANK,
+                CODE_SOURCE, DATA_SOURCE, (0xC000, 0xE000), self._import_dbg())
+
+    def test_import_checker_rejects_address_outside_window(self):
+        # CDB-4: linked address must be inside the declared bank window.
+        from build_multibank_experimental import check_code_data_bank_linked_imports
+        dbg = self._import_dbg()
+        dbg['sym'] = [{'name': 'logo_data', 'val': '0xE100', 'type': 'lab', 'seg': '1'}]
+        map_text = self._import_map('bank7_data_logo.o').replace('00C100', '00E100')
+        with self.assertRaisesRegex(ValueError, "outside declared window"):
+            check_code_data_bank_linked_imports(
+                map_text, BANK, CODE_SOURCE, DATA_SOURCE, (0xC000, 0xE000), dbg)
 
 
 class TestCodeDataBankBuild(unittest.TestCase):
@@ -346,7 +400,7 @@ class TestCodeDataBankBuild(unittest.TestCase):
     def test_code_data_bank_linked_outside_declared_window_rejected(self):
         # The linked logical address, not just the 8 KiB byte count, is checked.
         root = self._make_root(cfg_start=0xA000)
-        with self.assertRaisesRegex(ValueError, "outside declared window"):
+        with self.assertRaisesRegex(ValueError, "outside declared window|logical-physical mapping"):
             self._build(root)
 
     @requires_cc65
@@ -354,6 +408,69 @@ class TestCodeDataBankBuild(unittest.TestCase):
         # A gap before the first linked byte breaks the file-offset mapping.
         root = self._make_root(code_start=0xC100, data_start=0xC800)
         with self.assertRaisesRegex(ValueError, "window base"):
+            self._build(root)
+
+    @requires_cc65
+    def test_code_data_bank_reversed_memory_file_order_rejected(self):
+        # CDB-3 case (1)+(3): two MEMORY regions in reversed output-file order keep
+        # 8192 B total and valid logical extents/base, but code/data land at wrong
+        # physical file offsets. Must be rejected (real ld65 negative fixture).
+        root = self._make_root()
+        (root / "src" / f"bank{BANK}.cfg").write_text(
+            "MEMORY {\n"
+            "    ROMA: start = $C100, size = $1F00, file = %O, fill = yes, fillval = $FF;\n"
+            "    ROMB: start = $C000, size = $0100, file = %O, fill = yes, fillval = $FF;\n"
+            "}\nSEGMENTS {\n"
+            "    CODE: load = ROMA, type = ro;\n"
+            "    DATA: load = ROMB, type = ro;\n"
+            "}\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "logical-physical mapping is not identity-mapped"):
+            self._build(root)
+
+    @requires_cc65
+    def test_code_data_bank_load_run_mismatch_rejected(self):
+        # CDB-3 case (2)+(3): CODE runs at $C000 but loads at $D000 (file offset
+        # 0x1000); total is 8192 B and logical base is $C000, but the physical
+        # bytes are at the wrong offset. Must be rejected (real ld65 negative).
+        root = self._make_root()
+        (root / "src" / f"bank{BANK}.cfg").write_text(
+            "MEMORY {\n"
+            "    PAD:  start = $C000, size = $1000, file = %O, fill = yes, fillval = $FF;\n"
+            "    LOAD: start = $D000, size = $1000, file = %O, fill = yes, fillval = $FF;\n"
+            "    RUN:  start = $C000, size = $1000, file = \"\";\n"
+            "}\nSEGMENTS {\n"
+            "    CODE: load = LOAD, type = ro, run = RUN;\n"
+            "    DATA: load = PAD,  type = ro, start = $C800;\n"
+            "}\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "logical-physical mapping is not identity-mapped"):
+            self._build(root)
+
+    @requires_cc65
+    def test_code_data_bank_same_bank_code_imports_data_label(self):
+        # CDB-4: normal case where code imports an exported data label in the same
+        # declared code+data bank (real ld65). Allowed only as a declared same-bank
+        # code/data-object reference with verified linked address.
+        root = self._make_root(
+            code_asm=('.setcpu "huc6280"\n.segment "CODE"\n'
+                      '.import logo_data\n'
+                      '.export logo_entry\nlogo_entry:\n    lda logo_data\n    rts\n'),
+            data_asm=('.setcpu "huc6280"\n.segment "DATA"\n'
+                      '.export logo_data\n'
+                      'logo_data:\n.byte $11, $22, $33, $44\n'))
+        target = self._build(root)
+        bank = Path(target).read_bytes()[BANK * 8192:(BANK + 1) * 8192]
+        # lda abs $C100, rts (logo_data linked at $C100 by the declared layout)
+        self.assertEqual(bank[0:4], bytes([0xAD, 0x00, 0xC1, 0x60]))
+        self.assertEqual(bank[0x100:0x104], bytes([0x11, 0x22, 0x33, 0x44]))
+
+    @requires_cc65
+    def test_code_data_bank_external_import_still_rejected(self):
+        # CDB-4: external/bank0 imports remain refused (self-contained bank).
+        root = self._make_root(
+            code_asm=('.setcpu "huc6280"\n.segment "CODE"\n'
+                      '.import api_slot_3F\n'
+                      '.export logo_entry\nlogo_entry:\n    jmp api_slot_3F\n'))
+        with self.assertRaisesRegex(ValueError, "unresolved external|not a declared same-bank"):
             self._build(root)
 
     @requires_cc65

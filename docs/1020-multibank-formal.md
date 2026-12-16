@@ -229,10 +229,12 @@ Rules (fail-closed, `tools/build_multibank_experimental.py`):
 - Its window is a full 8 KiB bank below the bank0 table window (MPR6
   `$C000-$DFFF` in the current layout). The bank cfg memory area is the
   placement contract: the verifier reads the ld65 debug records and requires
-  every non-empty linked segment to lie inside the declared window and the
-  first linked byte to be at the window base, so the 8 KiB file offset maps
-  one-to-one onto the window. A matching 8192-byte image whose segment is
-  linked elsewhere (for example `$A000` while the map declares `$C000`) is
+  every non-empty linked segment to lie inside the declared window, the
+  first linked byte to be at the window base, and every segment's output-file
+  offset (`ooffs`) to identity-map to the window (`ooffs == start - window_start`),
+  so the 8 KiB file offset maps one-to-one onto the window. A matching 8192-byte
+  image whose segment is linked elsewhere (for example `$A000` while the map
+  declares `$C000`) or whose file offsets are reordered/load-run split is
   refused. The tests use an explicit `DATA` segment, but the check is
   address/span based, not segment-name based.
 - The builder links the data bank with its own `bankN.cfg`, without the
@@ -292,16 +294,20 @@ Rules (fail-closed, `tools/build_multibank_experimental.py`):
 - Both linked objects are resolved from ld65 debug records (module -> file ->
   line -> span -> segment) and each content kind must lie inside the declared
   window at its actual logical address; the first linked byte must be at the
-  window base so the 8 KiB file offset maps one-to-one onto the window. Code
-  and data regions may not overlap, and the data object may not contain
-  assembled instruction spans.
+  window base and every non-empty segment's output-file offset (`ooffs`) must
+  identity-map to the window (`ooffs == start - window_start`), so the 8 KiB
+  file offset maps one-to-one onto the window (rejecting reversed file order or
+  load/run mismatches). Code and data regions may not overlap, and the data
+  object may not contain assembled instruction spans.
 - Every declared entry must be a linked label in that bank, an instruction
   boundary inside the code region (never the data region), and must not
   collide with a bank0 API/dispatcher/body symbol. An entry that only exists
   in another bank is refused as undeclared.
-- The bank is linked self-contained (no shared-routine or external imports)
-  with its own `bankN.cfg`. Provenance tracks both sources, and the existing
-  per-bank SHA-256 binding and promotion gate apply unchanged.
+- The bank is linked self-contained (no shared-routine or external/bank
+  imports) with its own `bankN.cfg`; only declared same-bank code/data-object
+  references are allowed, and each imported symbol's linked address is verified
+  against the definer object's extents. Provenance tracks both sources, and the
+  existing per-bank SHA-256 binding and promotion gate apply unchanged.
 
 Guarantee scope matches §9: structural verification of the declaration, the
 link and the declared entries, not a CPU-execution monitor or a disassembler.

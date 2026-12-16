@@ -237,6 +237,57 @@ def _linked_segment_extents(bank_dbg: dict, what: str) -> list[tuple[str, int, i
     return extents
 
 
+def _verify_segment_file_mapping(bank: int, bank_dbg: dict, banks: dict, what: str) -> None:
+    """Reject non-empty segments whose file offset does not identity-map to the window.
+
+    ld65 `ooffs` is the segment offset inside the linked output file; `start` is
+    the segment run/start address. A bank binary is placed at `bank * BANK_BYTES`
+    in the final image, so logical address `wstart + k` must correspond to file
+    offset `k`. Require `ooffs == start - wstart` for every output segment. This
+    rejects reversed MEMORY-region output order, load/run address mismatches, and
+    any cfg geometry that preserves logical extents but misplaces bytes (CDB-3).
+    """
+    wstart, wend = banks[bank]['window_start'], banks[bank]['window_end']
+    if not isinstance(bank_dbg, dict):
+        raise ValueError(f'{what} debug info is not an object')
+    saw_output = False
+    for seg in bank_dbg.get('seg', []):
+        if not isinstance(seg, dict):
+            raise ValueError(f'{what} segment record is not an object')
+        try:
+            start = int(seg.get('start', '0'), 0)
+            size = int(seg.get('size', '0'), 0)
+        except (TypeError, ValueError) as e:
+            raise ValueError(f'{what} segment metadata malformed: {e}')
+        if size == 0:
+            continue
+        name = seg.get('name')
+        if not isinstance(name, str) or not name:
+            raise ValueError(f'{what} segment has no name')
+        ooffs_raw = seg.get('ooffs')
+        if ooffs_raw is None:
+            raise ValueError(
+                f'{what} segment {name} has no output-file offset (cannot prove '
+                'logical-physical mapping)')
+        try:
+            ooffs = int(ooffs_raw, 0)
+        except (TypeError, ValueError) as e:
+            raise ValueError(f'{what} segment {name} ooffs malformed: {e}')
+        expected = start - wstart
+        if ooffs != expected:
+            raise ValueError(
+                f'{what} segment {name} file offset ${ooffs:X} != start-window '
+                f'${expected:X} (start ${start:04X}, window ${wstart:04X}); '
+                'logical-physical mapping is not identity-mapped')
+        if ooffs < 0 or ooffs + size > BANK_BYTES:
+            raise ValueError(
+                f'{what} segment {name} file offset ${ooffs:X}+${size:X} outside '
+                f'{BANK_BYTES}-byte bank image')
+        saw_output = True
+    if not saw_output:
+        raise ValueError(f'{what} links no output segment')
+
+
 def _verify_data_only_spans(bank: int, bank_dbg: dict) -> None:
     """Refuse assembled instruction spans in a data-only bank.
 
@@ -285,6 +336,7 @@ def _verify_data_bank(bank: int, bank_dbg: dict, banks: dict) -> None:
         raise ValueError(
             f'data-only bank{bank} linked data starts ${base:04X} != declared window '
             f'${wstart:04X} (file offset does not map to the window base)')
+    _verify_segment_file_mapping(bank, bank_dbg, banks, f'data-only bank{bank}')
     _verify_data_only_spans(bank, bank_dbg)
 
 
@@ -377,6 +429,7 @@ def _verify_code_data_bank(bank: int, bank_dbg: dict, banks: dict,
         raise ValueError(
             f'code+data bank{bank} linked content starts ${base:04X} != declared window '
             f'${wstart:04X} (file offset does not map to the window base)')
+    _verify_segment_file_mapping(bank, bank_dbg, banks, f'code+data bank{bank}')
     code_ranges = _merge_ranges(code_extents)
     data_ranges = _merge_ranges(data_extents)
     for cstart, cend in code_ranges:
@@ -1253,6 +1306,64 @@ def check_bank_linked_imports(map_text: str, allowed_names, shared_resolved,
             raise ValueError(
                 f'bank linked {name} at ${address:04X}, not the bank0 address '
                 f'${resolved[name]:04X}')
+    return set(imports)
+
+
+def check_code_data_bank_linked_imports(map_text: str, bank: int,
+                                        code_source: str, data_source: str,
+                                        window: tuple[int, int],
+                                        bank_dbg: dict) -> set[str]:
+    """Refuse externals that are not declared same-bank code/data references.
+
+    A code+data bank is self-contained: no bank0 shared routines and no other
+    bank/object symbols. The only allowed imports are symbols defined by a
+    declared same-bank code/data object. Each imported symbol's linked address
+    must match the ld65 export, lie inside the declared window, and resolve to
+    a linked label within the definer module's extents (CDB-4).
+    """
+    if not isinstance(bank_dbg, dict):
+        raise ValueError(f'code+data bank{bank} debug info is not an object')
+    wstart, wend = window
+    allowed_modules = {
+        _ld65_module_name(_code_data_obj_name(bank, code_source)),
+        _ld65_module_name(_code_data_obj_name(bank, data_source)),
+    }
+    exports = parse_ld65_map_exports(map_text)
+    imports = parse_ld65_map_imports(map_text)
+    symbols = {}
+    for s in bank_dbg.get('sym', []):
+        if isinstance(s, dict) and s.get('type') == 'lab' and 'name' in s and 'val' in s:
+            symbols.setdefault(s['name'], set()).add(int(s['val'], 0))
+    extents_by_module = {}
+    for module in sorted(allowed_modules):
+        extents_by_module[module] = _module_extents(
+            bank_dbg, module, f'code+data bank{bank} import verification')
+    for name, info in imports.items():
+        definer = _ld65_module_name(info['defined_by'])
+        if definer not in allowed_modules:
+            raise ValueError(
+                f'code+data bank{bank} imports non-shared symbol {name!r} '
+                f'(defined by {info["defined_by"]}; not a declared same-bank '
+                'code/data object)')
+        address = exports.get(name)
+        if address is None:
+            raise ValueError(
+                f'code+data bank{bank} imports {name} but the ld65 map exports no address')
+        if not (wstart <= address < wend):
+            raise ValueError(
+                f'code+data bank{bank} imports {name} at ${address:04X}, outside declared '
+                f'window ${wstart:04X}-${wend:04X}')
+        dbg_addresses = symbols.get(name)
+        if not dbg_addresses or address not in dbg_addresses:
+            raise ValueError(
+                f'code+data bank{bank} imports {name} at ${address:04X} but no matching '
+                'linked label exists in bank debug info')
+        in_definer = any(start <= address < start + size
+                         for _seg, start, size, _is_data in extents_by_module[definer])
+        if not in_definer:
+            raise ValueError(
+                f'code+data bank{bank} imports {name} at ${address:04X} but address is '
+                f'not within declared definer object {definer}')
     return set(imports)
 
 
@@ -3357,9 +3468,10 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
             continue
         if bank_num in code_data_banks:
             # Code+data bank: non-API executable code and data in one window.
-            # The ledger already refused any slot/API reference; link both
-            # declared objects here and keep the bank self-contained (no
-            # shared-routine or external imports).
+            # The ledger already refused any slot/API reference; link both declared
+            # objects here. The bank is self-contained: only same-bank code/data
+            # object references are allowed (CDB-4), never shared-routine or other
+            # external/bank imports.
             if bank_slots:
                 raise ValueError(f'code+data bank{bank_num} owns API slots')
             declaration = code_data_banks[bank_num]
@@ -3389,9 +3501,13 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
                                 *map(str, bank_objs)],
                                bank_num, deadline=deadline)
             bbytes = bank_bin.read_bytes()
-            check_bank_linked_imports(
-                (output / f"bank{bank_num}.map").read_text(encoding="utf-8"), set(), {})
             bdbg = parse_dbg((output / f"bank{bank_num}.dbg").read_text(encoding="utf-8"))
+            check_code_data_bank_linked_imports(
+                (output / f"bank{bank_num}.map").read_text(encoding="utf-8"),
+                bank_num, declaration['code'], declaration['data'],
+                (map_dict['banks'][bank_num]['window_start'],
+                 map_dict['banks'][bank_num]['window_end']),
+                bdbg)
             extra_banks[bank_num] = (bbytes, bdbg)
             continue
         if not bank_slots:
