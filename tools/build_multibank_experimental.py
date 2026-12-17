@@ -3474,9 +3474,9 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
     gen.write_text(render_table(slots, overridden_set), encoding="utf-8")
     objs, includes = [], set()
 
-    def _asm(src: Path, obj: Path, debug: bool = True):
+    def _asm(src: Path, obj: Path, debug: bool = True, defines=()):
         dep = obj.with_suffix('.d')
-        _bounded_run([ca65, str(src), '-o', str(obj), '--create-dep', str(dep),
+        _bounded_run([ca65, str(src), *defines, '-o', str(obj), '--create-dep', str(dep),
                       *(['-g'] if debug else [])], deadline=deadline, check=True)
         dep_lines = dep.read_text(encoding='utf-8').splitlines()
         if dep_lines:
@@ -3487,7 +3487,18 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
         objs.append(obj)
 
     _asm(gen, output / "api_table.o")
-    _asm(src_root / "src" / "boot.s", output / "boot.o")
+    # Normal DEV boot logo (Issue #1248): link the bank0 LOGO_CALL wrapper
+    # only when the selected map declares the bank7 code_data logo bank and
+    # the wrapper source is present. Otherwise assemble boot.s with
+    # LOGO_DATA_PRESENT=0 so the reset path contains no logo call (synthetic
+    # roots / maps without bank7). G5 builders never route through here:
+    # they link bank0 API objects only and pad every other bank with $FF.
+    _logo_call_src = src_root / "src" / "display" / "logo_display_call.s"
+    _logo_enabled = 7 in code_data_banks and _logo_call_src.is_file()
+    _asm(src_root / "src" / "boot.s", output / "boot.o",
+         defines=() if _logo_enabled else ('-D', 'LOGO_DATA_PRESENT=0'))
+    if _logo_enabled:
+        _asm(_logo_call_src, output / "logo_display_call.o")
     for i in sorted(ov):
         _asm(ov[i], output / (ov[i].stem + ".o"))
 

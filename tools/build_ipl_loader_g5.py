@@ -419,9 +419,11 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
     # body bank for these bank-dispatched slots, so their table entries must
     # stay on the generated stub (X=slot) instead of switching MPR6 to $FF.
     _g5_fail_closed = set(g5_fail_closed_slots(ROOT))
+    # G5 exclusion (Issue #1248): never link the LOGO_CALL wrapper here.
     objects = assemble_api_objects(output, mode, exclude_slots=_g5_excluded,
                                    required_slots=G5_REQUIRED_API_SLOTS,
-                                   stub_slots=_g5_fail_closed)
+                                   stub_slots=_g5_fail_closed,
+                                   include_logo_wrapper=False)
     cfg = bank0_cfg_text_g5(output)
     # With a G5 exclusion active (currently $33; $47 when present) the API
     # area legitimately differs from the normal DEV ROM (the excluded body

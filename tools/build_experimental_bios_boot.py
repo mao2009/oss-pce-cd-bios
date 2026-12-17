@@ -1210,9 +1210,11 @@ def build_experimental_bios_boot(original_path: Path, output: Path, mode="debug"
     debug_flags = ["-g"] if mode == "debug" else []
     fail_closed = set(fail_closed_slots or ())
     if fail_closed:
-        objects = assemble_api_objects(output, mode, stub_slots=fail_closed)
+        # G5 exclusion (Issue #1248): never link the LOGO_CALL wrapper here.
+        objects = assemble_api_objects(output, mode, stub_slots=fail_closed,
+                                         include_logo_wrapper=False)
     else:
-        objects = assemble_api_objects(output, mode)
+        objects = assemble_api_objects(output, mode, include_logo_wrapper=False)
     for source, defines in _experimental_boot_units(selected):
         obj = output / (source.stem + ".o")
         subprocess.run([ca65, str(source), *defines, "-o", str(obj), *debug_flags], check=True)
@@ -1235,14 +1237,17 @@ def build_experimental_bios_boot(original_path: Path, output: Path, mode="debug"
     # A G5 fail-closed slot (stub instead of dispatcher) legitimately shifts the
     # API area, so compare against an API-only reference linked from the same
     # object set, exactly like the IPL-loader G5 path (no masked bytes).
-    api_reference = None
-    if fail_closed:
-        api_reference = output / "api-area-reference.bin"
-        subprocess.run([ld65, "-C", str(_api_only_cfg(output)), "-o", str(api_reference),
-                        *map(str, objects)], check=True)
+    # The API-only reference is always built: this G5-style link never links
+    # the normal-DEV LOGO_CALL wrapper (Issue #1248 G5 exclusion), so its
+    # $E000-$EFFF area legitimately differs from the normal DEV ROM there
+    # even when no API slot is fail-closed. The reference (same object set)
+    # is therefore the authoritative pre-patch baseline.
+    api_reference = output / "api-area-reference.bin"
+    subprocess.run([ld65, "-C", str(_api_only_cfg(output)), "-o", str(api_reference),
+                    *map(str, objects)], check=True)
     validate_prepatch_api_area(
         bank_bytes, original, excluded_slots=fail_closed,
-        api_reference=api_reference.read_bytes() if api_reference else None)
+        api_reference=api_reference.read_bytes())
     patch_addrs = parse_needed_labels(labels, _PROTO_PATCH_LABELS)
     if any(n not in patch_addrs for n in _PROTO_PATCH_LABELS):
         raise ValueError(f"experimental slot-02 patch symbols missing: {_PROTO_PATCH_LABELS}")
@@ -1292,9 +1297,11 @@ def build_experimental_bios_boot(original_path: Path, output: Path, mode="debug"
     # BOOT divergence (>= $F000, offset >= 0x1000) is expected (experimental
     # reset/loader/proto/dspoff/link) and covered by the vector/SEI checks that follow.
     allowed = unified_api_windows(slot02_addr)
-    # Baseline is the validated pre-patch bank when a G5 fail-closed slot
-    # legitimately shifts the API area; otherwise the normal DEV ROM.
-    baseline = bank_bytes if fail_closed else original
+    # Baseline is the validated pre-patch bank: a G5 fail-closed slot and/or
+    # the excluded LOGO_CALL wrapper legitimately shift the API area vs the
+    # normal DEV ROM, and the pre-patch bank was just verified against the
+    # same-object-set API reference above.
+    baseline = bank_bytes
     api_diff = [i for i in range(0x1000) if data[i] != baseline[i]]
     if not set(api_diff) <= allowed:
         raise ValueError("experimental image changed the API area outside the "

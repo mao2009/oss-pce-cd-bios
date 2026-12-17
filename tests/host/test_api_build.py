@@ -59,6 +59,10 @@ class ApiBuildTests(unittest.TestCase):
         declared = {0}
         for spec in mb_map.get("slots", {}).values():
             declared.add(int(spec.get("bank", 0)))
+        # Declared banks without slots (e.g. bank7 code_data logo, Issue #1248)
+        # are linked banks too, not undeclared padding.
+        for bank_key in mb_map.get("banks", {}):
+            declared.add(int(bank_key))
         for i in range(1, IMAGE_BYTES // BANK_BYTES):
             seg = self.rom[i * BANK_BYTES:(i + 1) * BANK_BYTES]
             if i in declared:
@@ -182,6 +186,13 @@ class ApiBuildTests(unittest.TestCase):
             bdir = ROOT / 'src' / f'bank{bank}'
             if bdir.is_dir():
                 shutil.copytree(bdir, root / 'src' / f'bank{bank}')
+        # Bank7 code includes ../display/logo_display.inc and its data unit
+        # includes ../branding/logo_data.inc; copy both units the normal DEV
+        # boot now links (bank7 code_data + bank0 LOGO_CALL wrapper).
+        for unit in ('display', 'branding'):
+            unit_dir = ROOT / 'src' / unit
+            if unit_dir.is_dir():
+                shutil.copytree(unit_dir, root / 'src' / unit)
         # Normal DEV build requires the formal dev multibank map.
         shutil.copy(ROOT / 'spec' / 'multibank_map_dev.json', root / 'spec' / 'multibank_map_dev.json')
         # Keep experimental map available for provenance/input compatibility when referenced.

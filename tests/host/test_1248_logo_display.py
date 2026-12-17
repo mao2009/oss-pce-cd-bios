@@ -3,8 +3,8 @@
 MODEL-ONLY: this test does not execute the assembly sources and does not run
 Geargrafx. It models the documented VDC/VCE upload sequence with synthetic
 tile/palette/BAT data, checks the CPU/MPR preservation contract, and statically
-checks that the unit is not wired into normal boot and stays out of
-bank0/OVERRIDES_HI.
+checks the normal DEV boot wiring (bank7 code_data + bank0 LOGO_CALL below
+$E800 + one guarded boot call) and that the unit stays out of OVERRIDES_HI.
 
 The real #1247 logo data (merged PR #1258) is NOT read here; the synthetic data
 has the measured shape only. ABI UNVERIFIED, DEV ONLY, release_eligible false.
@@ -36,11 +36,18 @@ def include_constants():
         if not match:
             continue
         name, expr = match.group(1), match.group(2).strip().replace("$", "0x")
-        values[name] = eval(expr, {"__builtins__": {}}, dict(values))
+        value = eval(expr, {"__builtins__": {}}, dict(values))
+        values[name] = int(value) if isinstance(value, float) and value.is_integer() else value
     return values
 
 
 C = include_constants()
+
+
+def biased_bat_word(entry):
+    """BAT word as written by the display routine: pattern field biased to the tile upload base."""
+    bias = C["LOGO_VDC_TILE_PATTERN"]
+    return (entry & 0xF800) | ((entry & 0x07FF) + bias)
 
 
 class SyntheticLogoData:
@@ -152,11 +159,11 @@ def upload(vdc, vce, data):
     vdc.select_register(2)      # VWR
     for row in range(C["LOGO_BAT_ROWS"]):
         for col in range(C["LOGO_BAT_COLUMNS"]):
-            vdc.write_vram_word(data.bat[row * C["LOGO_BAT_COLUMNS"] + col])
+            vdc.write_vram_word(biased_bat_word(data.bat[row * C["LOGO_BAT_COLUMNS"] + col]))
         for _ in range(C["LOGO_BAT_PADDING_WORDS"]):
-            vdc.write_vram_word(0)
+            vdc.write_vram_word(C["LOGO_VDC_TILE_PATTERN"])  # blank tile 0, biased
     for _ in range(C["LOGO_BAT_CLEAR_WORDS"]):
-        vdc.write_vram_word(0)
+        vdc.write_vram_word(C["LOGO_VDC_TILE_PATTERN"])  # blank tile 0, biased
 
     vce.write_address_low(C["LOGO_VCE_PALETTE_WORD"] & 0xFF)
     vce.write_address_high((C["LOGO_VCE_PALETTE_WORD"] >> 8) & 0x01)
@@ -200,15 +207,15 @@ class UploadModelTests(unittest.TestCase):
         for row in range(C["LOGO_BAT_ROWS"]):
             for col in range(columns):
                 self.assertEqual(self.vdc.vram[row * stride + col],
-                                 self.data.bat[row * columns + col],
+                                 biased_bat_word(self.data.bat[row * columns + col]),
                                  (row, col))
             for col in range(columns, stride):
-                self.assertEqual(self.vdc.vram[row * stride + col], 0, (row, col))
+                self.assertEqual(self.vdc.vram[row * stride + col], C["LOGO_VDC_TILE_PATTERN"], (row, col))
 
     def test_rows_below_logo_are_blank(self):
         start = C["LOGO_BAT_ROWS"] * C["LOGO_BAT_STRIDE_WORDS"]
         end = 32 * C["LOGO_BAT_STRIDE_WORDS"]
-        self.assertEqual(self.vdc.vram[start:end], [0] * (end - start))
+        self.assertEqual(self.vdc.vram[start:end], [C["LOGO_VDC_TILE_PATTERN"]] * (end - start))
 
     def test_tiles_land_at_tile_base(self):
         base = C["LOGO_VDC_TILE_VRAM_WORD"]
@@ -235,7 +242,7 @@ class UploadModelTests(unittest.TestCase):
         # Semantic order check: BAT base is written before tile patterns only
         # through MAWR values; the final MAWR proves the BAT was written last
         # to VRAM. The model records the last VRAM word as BAT end.
-        self.assertEqual(self.vdc.vram[0], self.data.bat[0])
+        self.assertEqual(self.vdc.vram[0], biased_bat_word(self.data.bat[0]))
 
 
 class CallBoundaryTests(unittest.TestCase):
@@ -303,21 +310,31 @@ class StaticUnitTests(unittest.TestCase):
             for forbidden in ("OVERRIDES", "OVERRIDES_HI", "BOOT", "APITABLE", "VECTORS"):
                 self.assertNotIn(f'.segment "{forbidden}"', text)
 
-    def test_unit_not_linked_into_normal_dev_or_boot(self):
-        # Linked in experimental code_data bank7 (spec/multibank_map.json + src/bank7.cfg).
-        # NOT linked into normal-dev map, bank0, overrides, rom pins, or boot path.
-        dev_map = (ROOT / "spec" / "multibank_map_dev.json").read_text(encoding="utf-8")
-        self.assertNotIn("logo_display", dev_map)
-        self.assertNotIn("bank7", dev_map)
-        for path in [ROOT / "src" / "bank0.cfg", ROOT / "spec" / "rom_pins.json"]:
-            self.assertNotIn("logo_display", path.read_text(encoding="utf-8"), path)
-            self.assertNotIn("LOGO_CALL", path.read_text(encoding="utf-8"), path)
+    def test_unit_linked_into_normal_dev_boot(self):
+        # Issue #1248 normal DEV boot: bank7 code_data in the normal dev map
+        # (mirroring the experimental map), LOGO_CALL in bank0.cfg below
+        # $E800, and exactly one boot call before the idle loop. Rom pins are
+        # NOT updated by this unit (pin impact is reported separately).
+        dev = json.loads((ROOT / "spec" / "multibank_map_dev.json").read_text(encoding="utf-8"))
+        self.assertEqual(dev["banks"]["7"]["role"], "code_data")
+        self.assertEqual(dev["banks"]["7"]["entries"], ["logo_display_main"])
+        self.assertEqual(dev["banks"]["7"]["window"], "0xC000-0xDFFF")
+        self.assertEqual(dev["banks"]["7"]["mpr"], 6)
+        self.assertEqual(dev["banks"]["7"]["sources"],
+                         {"code": "src/bank7/code_logo_display.s",
+                          "data": "src/bank7/data_logo.s"})
         for path in (ROOT / "src" / "overrides").glob("*.s"):
             self.assertNotIn("logo_display", path.read_text(encoding="utf-8").lower(), path)
-        # Bank0 boot must not call the logo display.
-        boot = (ROOT / "src" / "boot.s").read_text(encoding="utf-8").lower()
-        self.assertNotIn("logo_display", boot)
-        # Experimental map declares it as code_data (verification artifact only).
+        self.assertNotIn("LOGO_CALL", (ROOT / "spec" / "rom_pins.json").read_text(encoding="utf-8"))
+        bank0_cfg = (ROOT / "src" / "bank0.cfg").read_text(encoding="utf-8")
+        self.assertIn("LOGO_CALL: load = ROM0, type = ro, optional = yes;", bank0_cfg)
+        self.assertLess(bank0_cfg.index("OVERRIDES:"), bank0_cfg.index("LOGO_CALL:"))
+        self.assertLess(bank0_cfg.index("LOGO_CALL:"), bank0_cfg.index("BOOT:"))
+        # Boot calls the wrapper exactly once, before the idle loop.
+        boot = (ROOT / "src" / "boot.s").read_text(encoding="utf-8")
+        self.assertEqual(boot.count("jsr logo_display_call"), 1)
+        self.assertLess(boot.index("jsr logo_display_call"), boot.index("@loop:"))
+        # Experimental map still declares it as code_data.
         exp = json.loads((ROOT / "spec" / "multibank_map.json").read_text(encoding="utf-8"))
         self.assertEqual(exp["banks"]["7"]["role"], "code_data")
         self.assertEqual(exp["banks"]["7"]["entries"], ["logo_display_main"])
