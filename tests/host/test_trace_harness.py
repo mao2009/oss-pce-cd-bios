@@ -450,6 +450,52 @@ class DoctorTests(unittest.TestCase):
                                                   forbid=[], steps=steps, timeout=1, keep_job=False)
                 self.assertEqual(harness.trace(args)["status"], "FAIL", (steps, kind))
 
+    def test_trace_never_attributes_the_selected_normal_core_version_to_the_probe(self):
+        # CR-04: the executed artifact is the generated probe. The selected normal libretro
+        # core is a different artifact: its version claim must not be attributed to the probe,
+        # and it must not be loaded in-process (no bounded/crash-isolated query).
+        import ctypes
+        rom, cue, labels = self.dir / "r.pce", self.dir / "d.cue", self.dir / "l.txt"
+        rom.write_bytes(bytes(8192))
+        (self.dir / "track.bin").write_bytes(b"track")
+        cue.write_text('FILE "track.bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n')
+        labels.write_text("x 1")
+        normal = self.dir / "unrelated-normal-core.so"
+        normal.write_bytes(b"not the probe")
+        probe = self.dir / "probe"
+        probe.write_bytes(b"generated probe")
+        calls = []
+
+        class Provenance:
+            def evidence_fields(self):
+                return {}
+
+        def fake_identify(**kwargs):
+            calls.append(kwargs)
+            return Provenance()
+
+        completed = {"status": None, "reason": None, "exit_code": 0, "stdout": "",
+                     "stderr": "", "elapsed_s": 0.0}
+        args = harness.argparse.Namespace(rom=rom, cue=cue, labels=labels, kind="cdread",
+                                          expect="x", forbid=[], steps=10, timeout=1, keep_job=False)
+        report = {"status": "PASS", "rom": {"sha256": "a" * 64},
+                  "libretro_core": {"status": "READY", "path": str(normal)}}
+        with patch.object(harness, "doctor", return_value=report), \
+                patch("geargrafx_api.compile_probe", return_value=probe), \
+                patch("geargrafx_api.load_probe_build_identity",
+                      return_value=(object(), {"platforms/libretro/core.o": self.dir / "core.o"})), \
+                patch("geargrafx_api.reload_probe_build_record"), \
+                patch.object(harness, "run_job", return_value=completed), \
+                patch.object(harness, "classify", return_value=("PASS", "ok", [])), \
+                patch.object(harness, "identify_core", side_effect=fake_identify), \
+                patch.object(ctypes, "CDLL", side_effect=AssertionError("loaded a core in-process")):
+            log = harness.trace(args)
+        probe_calls = [call for call in calls if call.get("core_path") == probe]
+        self.assertEqual(len(probe_calls), 1)
+        self.assertIsNone(probe_calls[0].get("runtime_version"))
+        self.assertNotIn("core_runtime_version", log)
+        self.assertEqual(log["status"], "PASS")
+
 
 
 class ProbeBuildRecordTests(unittest.TestCase):
@@ -459,7 +505,8 @@ class ProbeBuildRecordTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.dir = Path(self.temp.name)
-        self.root = self.dir / "geargrafx-debugger"
+        self.dependency = self.dir / ("geargrafx-" + "1" * 40)
+        self.root = self.dependency.with_name(self.dependency.name + "-debugger")
         self.object = self.root / "platforms/libretro/core.o"
         self.object.parent.mkdir(parents=True)
         self.object.write_bytes(b"debugger object")
@@ -468,6 +515,12 @@ class ProbeBuildRecordTests(unittest.TestCase):
         self.probe.write_bytes(b"generated probe")
         from geargrafx_api import probe_build_record_path
         self.record_path = probe_build_record_path(self.probe)
+        # The loader requires the trusted instruction-debugger root; these cases own a
+        # synthetic tree, so the dependency lookup is pointed at it (the root check itself is
+        # still exercised: see test_record_cannot_choose_its_own_makefile_root).
+        trusted = patch("geargrafx_api.dependency_dir", return_value=self.dependency)
+        trusted.start()
+        self.addCleanup(trusted.stop)
 
     def write_record(self, **overrides):
         from geargrafx_api import PROBE_BUILD_SCHEMA, file_sha256
@@ -563,6 +616,42 @@ class ProbeBuildRecordTests(unittest.TestCase):
                           objects_order=["platforms/libretro/escape.o"])
         with self.assertRaisesRegex(ValueError, "symlink|escapes"):
             self.load()
+
+    def test_replacement_at_the_same_paths_is_refused_after_execution(self):
+        # CR-01: a concurrent build can install a new probe and a new internally consistent
+        # record at the same paths. The path mapping is then equal, but the verified identity
+        # (probe digest, ordered object digests, root) is not, so the post-run check refuses.
+        from geargrafx_api import load_probe_build_identity, reload_probe_build_record
+        self.write_record()
+        identity, linked = load_probe_build_identity(self.probe)
+        self.probe.write_bytes(b"rebuilt probe")
+        self.write_record()  # consistent with the new probe: same paths, different bytes
+        new_identity, new_linked = load_probe_build_identity(self.probe)
+        self.assertEqual(linked, new_linked)  # path equality alone would accept this
+        self.assertNotEqual(identity, new_identity)
+        with self.assertRaisesRegex(ValueError, "identity changed"):
+            reload_probe_build_record(self.probe, identity)
+
+    def test_record_cannot_choose_its_own_makefile_root(self):
+        # CR-02: the record's source_root is not the trusted debugger root. An alternate tree
+        # with a copied legitimate object and a subset Makefile is rejected even though the
+        # genuine manifest exists, and before the alternate Makefile is ever invoked.
+        from core_provenance import (build_manifest, required_revision,
+                                     required_source_sha256, write_manifest)
+        from geargrafx_api import file_sha256
+        alternate = self.dir / "alternate-tree"
+        (alternate / "platforms/libretro").mkdir(parents=True)
+        copied = alternate / "platforms/libretro/core.o"
+        copied.write_bytes(self.object.read_bytes())
+        (alternate / "platforms/libretro/Makefile").write_text("OBJECTS = core.o\n")
+        write_manifest(self.root / ".core-provenance.json",
+                       build_manifest(required_revision(), required_source_sha256(),
+                                      {"platforms/libretro/core.o": file_sha256(self.object)}))
+        self.write_record(source_root=str(alternate.resolve()))
+        with patch("geargrafx_api.libretro_objects",
+                   side_effect=AssertionError("make was invoked on the record-selected root")):
+            with self.assertRaisesRegex(ValueError, "trusted instruction-debugger dependency root"):
+                self.load()
 
     def test_partial_extra_reordered_and_duplicate_sets_are_refused(self):
         from geargrafx_api import file_sha256
@@ -737,6 +826,41 @@ class ProbeBuildTests(unittest.TestCase):
                           side_effect=subprocess.TimeoutExpired(["make"], 1)):
             with self.assertRaisesRegex(ga.ProbeBuildTimeout, "TIMEOUT"):
                 ga.compile_probe(self.dir)
+
+    def test_failed_preflight_invalidates_the_previous_managed_pair(self):
+        # CR-03: the stale probe/record is removed before fallible preflight, so a missing
+        # compiler, a failed/timed-out canonical query or an invalid canonical set can never
+        # leave the previous pair reusable as valid output.
+        import geargrafx_api as ga
+
+        def seed():
+            self.target.write_bytes(b"old probe")
+            Path(str(self.target) + ".build.json").write_text('{"old": true}')
+
+        cases = [
+            ("missing compiler",
+             lambda: patch.object(ga.shutil, "which", return_value=None),
+             ValueError, "missing g++"),
+            ("canonical query failed",
+             lambda: patch.object(ga, "libretro_objects",
+                                  side_effect=subprocess.CalledProcessError(2, ["make"], stderr="boom")),
+             ga.ProbeBuildError, "probe build failed"),
+            ("canonical query timed out",
+             lambda: patch.object(ga, "libretro_objects",
+                                  side_effect=subprocess.TimeoutExpired(["make"], 1)),
+             ga.ProbeBuildTimeout, "TIMEOUT"),
+            ("invalid canonical set",
+             lambda: patch.object(ga, "libretro_objects", return_value=[]),
+             ValueError, "object"),
+        ]
+        for name, setup_case, error, message in cases:
+            with self.subTest(name):
+                seed()
+                with setup_case():
+                    with self.assertRaisesRegex(error, message):
+                        ga.compile_probe(self.dir)
+                self.assertFalse(self.target.exists(), name)
+                self.assertFalse(Path(str(self.target) + ".build.json").exists(), name)
 
     def test_build_command_timeout_kills_the_process_group(self):
         import geargrafx_api as ga

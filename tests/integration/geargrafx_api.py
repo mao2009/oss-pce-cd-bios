@@ -5,6 +5,7 @@ stepping reads PC/X/MPR; synthetic reset JMPs exercise candidate API entries.
 The GPL-linked probe executable is local-only and excluded from CI artifacts.
 """
 import argparse
+from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -221,14 +222,35 @@ def probe_build_record_path(probe):
     return Path(str(probe) + PROBE_BUILD_SUFFIX)
 
 
-def load_probe_build_record(probe, canonical_objects=None):
-    """Manifest-relative linked inputs of a probe built by compile_probe, verified now.
+def debugger_root():
+    """The trusted instruction-debugger source root: the pinned dependency, resolved."""
+    source = dependency_dir('geargrafx')
+    return source.with_name(source.name + '-debugger').resolve()
 
-    Returns {relative path: object path}. Refuses (ValueError) a missing/corrupt/malformed
-    record, a probe or object whose bytes no longer match, a linked-input set that is not
-    exactly the canonical Makefile ``$(OBJECTS)`` (order included), an escaping or symlinked
-    path, or a canonical object query that fails or times out. The probe is generated, so it
-    is identified through these bound inputs and never as a normal core binary.
+
+@dataclass(frozen=True)
+class ProbeBuildIdentity:
+    """The identity load_probe_build_identity actually verified for a generated probe.
+
+    Paths are not identity: a concurrent build can replace the probe and its internally
+    consistent build record at the same paths. The probe digest, the ordered linked-object
+    digests and the trusted source root are what was verified, so a post-execution check
+    compares these, not the path mapping.
+    """
+    probe_sha256: str
+    source_root: str
+    objects: tuple  # ((relative posix path, sha256), ...) in canonical Makefile order
+
+
+def load_probe_build_identity(probe, canonical_objects=None):
+    """(ProbeBuildIdentity, {relative path: object path}) of a probe built by compile_probe.
+
+    Refuses (ValueError) a missing/corrupt/malformed record, a probe or object whose bytes no
+    longer match, a record source root that is not the trusted instruction-debugger dependency
+    root (checked before ``make`` is invoked on it), a linked-input set that is not exactly the
+    canonical Makefile ``$(OBJECTS)`` (order included), an escaping or symlinked path, or a
+    canonical object query that fails or times out. The probe is generated, so it is identified
+    through these bound inputs and never as a normal core binary.
     """
     probe = Path(probe)
     record_path = probe_build_record_path(probe)
@@ -249,6 +271,12 @@ def load_probe_build_record(probe, canonical_objects=None):
     except ManifestError as error:
         raise ValueError(str(error)) from error
     root = _source_root(record['source_root'])
+    expected_root = debugger_root()
+    if root != expected_root:
+        # The record must not choose the tree whose Makefile defines the canonical set: a
+        # different tree with a subset Makefile could otherwise validate a subset of inputs.
+        raise ValueError(f'probe build record source_root {root} is not the trusted '
+                         f'instruction-debugger dependency root {expected_root}')
     objects = record['objects']
     if type(objects) is not dict or not objects:
         raise ValueError('probe build record lists no linked objects')
@@ -296,6 +324,29 @@ def load_probe_build_record(probe, canonical_objects=None):
     if expected != order:
         raise ValueError('probe build record linked-input set does not exactly match the canonical '
                          'Makefile $(OBJECTS) (subset, extra, duplicate or reordered input)')
+    identity = ProbeBuildIdentity(probe_digest, str(root),
+                                  tuple((relative, objects[relative]) for relative in order))
+    return identity, linked
+
+
+def load_probe_build_record(probe, canonical_objects=None):
+    """Manifest-relative linked inputs of a probe built by compile_probe, verified now."""
+    return load_probe_build_identity(probe, canonical_objects)[1]
+
+
+def reload_probe_build_record(probe, identity, canonical_objects=None):
+    """Re-verify a probe after execution and refuse a changed identity, not just changed paths.
+
+    ``identity`` is the ProbeBuildIdentity retained from the pre-execution load. A concurrent
+    rebuild can install a new probe and a new internally consistent record at the same paths,
+    leaving the path mapping equal; comparing the verified identity detects that.
+    """
+    if not isinstance(identity, ProbeBuildIdentity):
+        raise ValueError('probe build identity was never established')
+    current, linked = load_probe_build_identity(probe, canonical_objects)
+    if current != identity:
+        raise ValueError('probe build identity changed during execution (same paths, different '
+                         'verified probe or linked-object bytes)')
     return linked
 
 
@@ -332,10 +383,16 @@ def _snapshot_object(source, destination):
 
 
 def compile_probe(output, source_name='geargrafx_api_probe.cpp', target_name='geargrafx-api-probe'):
+    target = output / target_name
+    record_path = probe_build_record_path(target)
+    # A failed or aborted build must never leave an older record/probe reusable under this name.
+    # Invalidate before the fallible preflight (compiler lookup, canonical object query): a
+    # preflight failure produced no probe, so the previous managed pair is stale, not valid.
+    _remove(record_path)
+    _remove(target)
     if not shutil.which('g++'):
         raise ValueError('BLOCKED: missing g++')
-    source = dependency_dir('geargrafx').with_name(dependency_dir('geargrafx').name + '-debugger')
-    root = source.resolve()
+    root = debugger_root()
     make_dir = root / 'platforms/libretro'
     # Ask upstream's pinned Makefile for its object list; do not copy core code.
     try:
@@ -345,11 +402,6 @@ def compile_probe(output, source_name='geargrafx_api_probe.cpp', target_name='ge
     except subprocess.CalledProcessError as error:
         raise ProbeBuildError(error.returncode, error.cmd, error.stderr or '') from error
     ordered = _object_relative_paths(canonical, root)
-    target = output / target_name
-    record_path = probe_build_record_path(target)
-    # A failed or aborted build must never leave an older record/probe reusable under this name.
-    _remove(record_path)
-    _remove(target)
     snapshot_dir = Path(tempfile.mkdtemp(prefix='pce-probe-inputs-'))
     try:
         # Link only from a private snapshot: the record describes the exact bytes handed to the
@@ -388,30 +440,6 @@ def compile_probe(output, source_name='geargrafx_api_probe.cpp', target_name='ge
     finally:
         shutil.rmtree(snapshot_dir, ignore_errors=True)
     return target
-
-
-def core_runtime_version(core):
-    """The libretro core's own version string (a claim), or None when it cannot be read.
-
-    Contradiction-only: callers pass it to core_provenance.identify_core, which refuses a
-    claim that disagrees with the manifest. It never establishes a revision by itself.
-    """
-    import ctypes
-
-    class SystemInfo(ctypes.Structure):
-        _fields_ = [("name", ctypes.c_char_p), ("version", ctypes.c_char_p),
-                    ("extensions", ctypes.c_char_p), ("need_fullpath", ctypes.c_bool),
-                    ("block_extract", ctypes.c_bool)]
-
-    try:
-        library = ctypes.CDLL(str(core))
-        library.retro_get_system_info.argtypes = [ctypes.POINTER(SystemInfo)]
-        library.retro_get_system_info.restype = None
-        info = SystemInfo()
-        library.retro_get_system_info(ctypes.byref(info))
-        return info.version.decode("utf-8") if info.version else None
-    except (OSError, AttributeError, UnicodeDecodeError):
-        return None
 
 
 def run_probe(probe, rom, cue, count=None, labels=None, traces=False, idle=None):

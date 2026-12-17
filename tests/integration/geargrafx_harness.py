@@ -347,7 +347,7 @@ def trace(args):
     if not 1 <= args.steps <= STEP_LIMIT[args.kind]:
         log.update(status="FAIL", reason=f"steps outside 1..{STEP_LIMIT[args.kind]}", evidence="NOT_RUN")
         return log
-    from geargrafx_api import compile_probe, load_probe_build_record, core_runtime_version
+    from geargrafx_api import compile_probe, load_probe_build_identity, reload_probe_build_record
     job_dir = Path(tempfile.mkdtemp(prefix=f"pce-gg-job-{os.getpid()}-"))
     try:
         source, argv = KINDS[args.kind]
@@ -357,18 +357,15 @@ def trace(args):
             log.update(status="BLOCKED", reason=f"probe build: {error}", evidence="NOT_RUN")
             return log
         try:
-            linked = load_probe_build_record(probe)
+            identity, linked = load_probe_build_identity(probe)
         except (OSError, ValueError):
-            linked = None  # unbound probe: identify_core refuses it rather than guessing
+            identity, linked = None, None  # unbound probe: identify_core refuses it rather than guessing
         # The executed artifact is the generated probe, linked from the debugger objects --
-        # not the libretro .so the doctor hashes. Its manifest is resolved beside those inputs.
-        # The core's own version string is a contradiction-only claim (never an identity).
-        core = report.get("libretro_core", {})
-        claim = core_runtime_version(core["path"]) if core.get("status") == "READY" else None
-        log["core_runtime_version"] = claim
+        # not the libretro .so the doctor hashes. No runtime version is queried: loading the
+        # selected normal core in-process would attribute another artifact's claim to the
+        # probe, and it is neither bounded nor isolated. An absent claim never elevates identity.
         # generated_probe=True: a failed build record can never fall back to core-binary identity.
-        provenance = identify_core(core_path=probe, linked_artifacts=linked, generated_probe=True,
-                                   runtime_version=claim)
+        provenance = identify_core(core_path=probe, linked_artifacts=linked, generated_probe=True)
         log["core_provenance"] = provenance.evidence_fields()
         rom = job_dir / "input.pce"
         shutil.copyfile(args.rom, rom)
@@ -387,14 +384,12 @@ def trace(args):
         result = run_job([str(probe), *argv(str(rom), str(disc / Path(args.cue).name), str(labels), args.steps)],
                          job_dir, args.timeout)
         # Re-verify after execution: the provenance above must still describe the bytes that ran.
+        # The verified identity is compared, not the path mapping: a concurrent rebuild can
+        # replace the probe and its self-consistent record at the same paths.
         try:
-            after = load_probe_build_record(probe)
+            reload_probe_build_record(probe, identity)
         except (OSError, ValueError) as error:
             log.update(status="BLOCKED", reason=f"probe identity changed during execution: {error}",
-                       evidence="NOT_RUN")
-            return log
-        if after != linked:
-            log.update(status="BLOCKED", reason="probe identity changed during execution",
                        evidence="NOT_RUN")
             return log
         status, reason, events = classify(result, args.expect, args.forbid, args.steps, args.kind)
