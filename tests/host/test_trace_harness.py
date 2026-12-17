@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import signal
 import sys
 import subprocess
 import tempfile
@@ -17,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests/integration"
 import geargrafx_harness as harness  # noqa: E402
 
 CAP = 'CAP {"instruction_step":true,"cdrom_hardware":true,"cdrom_media":true,"disc_given":true}'
+POSIX_PROCESS_GROUP = unittest.skipUnless(os.name == "posix", "POSIX process groups are required")
 HALT = 64  # tools/build_cdread.py HALT_CONFIRM_STEPS
 CHUNK = 1024 * 1024  # streaming read size the harness must use
 
@@ -867,19 +869,99 @@ class ProbeBuildTests(unittest.TestCase):
         class Process:
             pid = 4242
             returncode = None
+            stdout = stderr = None
 
             def communicate(self, timeout=None):
-                if timeout is not None:
+                if timeout is not None and self.returncode is None:
                     raise subprocess.TimeoutExpired(["g++"], timeout)
                 self.returncode = -9
                 return ("partial", "partial error")
 
+            def wait(self, timeout=None):
+                self.returncode = -9
+                return -9
+
         with patch.object(ga.subprocess, "Popen", return_value=Process()), \
-                patch.object(ga.os, "getpgid", return_value=4242), \
                 patch.object(ga.os, "killpg") as kill:
             with self.assertRaisesRegex(ga.ProbeBuildTimeout, "TIMEOUT"):
                 ga.build_command(["g++"], timeout=7)
         kill.assert_called_once_with(4242, ga.signal.SIGKILL)
+
+    def test_build_command_returns_output_and_raises_on_ordinary_failure(self):
+        import geargrafx_api as ga
+        done = ga.build_command([sys.executable, "-c",
+                                 "import sys; print('out'); print('err', file=sys.stderr)"], timeout=60)
+        self.assertEqual((done.returncode, done.stdout.strip(), done.stderr.strip()), (0, "out", "err"))
+        with self.assertRaises(ga.ProbeBuildError) as caught:
+            ga.build_command([sys.executable, "-c",
+                              "import sys; sys.stderr.write('boom'); sys.exit(3)"], timeout=60)
+        self.assertEqual(caught.exception.returncode, 3)
+        self.assertIn("boom", str(caught.exception))
+
+    # A grandchild that inherits the captured stdout/stderr pipes outlives the direct child:
+    # the leader is gone (and reaped) while the pipes stay open, so a getpgid()-based kill misses it.
+    GRANDCHILD_KEEPS_PIPES = textwrap.dedent("""
+        import subprocess, sys
+        grandchild = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+        open(sys.argv[1], "w").write(str(grandchild.pid))
+    """)
+
+    # The grandchild escapes the build's session/process group with setsid(), so killing that
+    # group can never reach it; only a bounded drain keeps the caller from blocking forever.
+    ESCAPED_GRANDCHILD_KEEPS_PIPES = textwrap.dedent("""
+        import subprocess, sys
+        inner = "import os, sys, time; os.setsid(); open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(120)"
+        subprocess.Popen([sys.executable, "-c", inner, sys.argv[1]])
+    """)
+
+    def _kill_pidfile(self, pidfile):
+        try:
+            os.kill(int(Path(pidfile).read_text()), signal.SIGKILL)
+        except (OSError, ValueError):
+            pass
+
+    def _run_with_hang_guard(self, call, pidfile, guard_s):
+        """Run call() in a thread; on a hang kill the descendant so the suite is never stuck."""
+        outcome = {}
+
+        def run():
+            try:
+                call()
+            except BaseException as error:  # noqa: BLE001 - recorded for the assertion
+                outcome["error"] = error
+
+        worker = threading.Thread(target=run)
+        worker.start()
+        worker.join(guard_s)
+        hung = worker.is_alive()
+        self._kill_pidfile(pidfile)  # unblocks a leaked pipe on the unfixed code
+        worker.join(5)
+        return hung, outcome
+
+    @POSIX_PROCESS_GROUP
+    def test_build_command_timeout_kills_a_descendant_that_keeps_the_pipes(self):
+        # The leader is gone and already reaped (getpgid would fail) while a descendant still
+        # holds the captured pipes: the reaped-leader state is forced because CPython keeps the
+        # exited leader a zombie until someone waits on it.
+        import geargrafx_api as ga
+        pidfile = self.dir / "grandchild.pid"
+        command = [sys.executable, "-c", self.GRANDCHILD_KEEPS_PIPES, str(pidfile)]
+        with patch.object(ga.os, "getpgid", side_effect=ProcessLookupError):
+            hung, outcome = self._run_with_hang_guard(lambda: ga.build_command(command, timeout=1),
+                                                      pidfile, guard_s=5)
+        self.assertFalse(hung, "build_command hung after the leader exited and a descendant kept the pipes")
+        self.assertIsInstance(outcome.get("error"), ga.ProbeBuildTimeout)
+
+    @POSIX_PROCESS_GROUP
+    def test_build_command_timeout_drain_is_bounded_when_a_descendant_escapes(self):
+        import geargrafx_api as ga
+        pidfile = self.dir / "escaped.pid"
+        command = [sys.executable, "-c", self.ESCAPED_GRANDCHILD_KEEPS_PIPES, str(pidfile)]
+        with patch.object(ga, "FINAL_DRAIN_TIMEOUT_S", 0.5, create=True):
+            hung, outcome = self._run_with_hang_guard(lambda: ga.build_command(command, timeout=1),
+                                                      pidfile, guard_s=5)
+        self.assertFalse(hung, "build_command blocked forever on a descendant that escaped the group")
+        self.assertIsInstance(outcome.get("error"), ga.ProbeBuildTimeout)
 
     def test_shared_streaming_hash_implementation(self):
         import core_provenance as cp

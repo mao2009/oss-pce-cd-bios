@@ -81,6 +81,7 @@ from core_provenance import (ManifestError, PROBE_BUILD_SUFFIX, reject_duplicate
 
 PROBE_BUILD_SCHEMA = 'pce-probe-build-v2'
 PROBE_BUILD_TIMEOUT_S = 900
+FINAL_DRAIN_TIMEOUT_S = 10  # bounded drain after the timeout kill: a leaked pipe must never block forever
 PROBE_BUILD_RECORD_LIMIT = 1 << 20
 PROBE_RECORD_KEYS = frozenset({'schema', 'probe_sha256', 'source_root', 'objects', 'objects_order'})
 
@@ -113,21 +114,48 @@ class ProbeBuildTimeout(ProbeBuildError):
 
 
 def _kill_process_group(process):
-    """Kill the build and every child it started (the build runs in its own session)."""
+    """Kill the build and every child it started (the build runs in its own session).
+
+    Popen(start_new_session=True) makes the direct child the session and process-group
+    leader, so its pid *is* the PGID. Never re-query getpgid() here: the leader may already
+    have exited and been reaped while a descendant still holds the pipes.
+    """
     try:
-        os.killpg(os.getpgid(process.pid), signal.SIGKILL)
-    except (AttributeError, OSError):
+        os.killpg(process.pid, signal.SIGKILL)
+        return
+    except AttributeError:  # no process groups on this platform
+        pass
+    except OSError:  # the group is already gone (or not ours): fall back to the leader
+        pass
+    try:
+        process.kill()
+    except OSError:  # already-reaped leader: nothing left to kill
+        pass
+
+
+def _drain_after_kill(process):
+    """Collect the post-kill output with a finite bound; never block on a leaked pipe."""
+    try:
+        return process.communicate(timeout=FINAL_DRAIN_TIMEOUT_S)[1]
+    except subprocess.TimeoutExpired:
+        # A descendant escaped the process group and still holds stdout/stderr.
+        for stream in (process.stdout, process.stderr):
+            try:
+                stream.close()
+            except (AttributeError, OSError):
+                pass
         try:
-            process.kill()
-        except OSError:
+            process.wait(timeout=FINAL_DRAIN_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
             pass
+        return ''
 
 
 def build_command(cmd, timeout=PROBE_BUILD_TIMEOUT_S, **kwargs):
     """Run one build command with captured output and a finite timeout.
 
     A non-zero exit raises ProbeBuildError; a timeout kills the whole process group and
-    raises ProbeBuildTimeout (never a partial success).
+    raises ProbeBuildTimeout (never a partial success), after a bounded drain.
     """
     process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                start_new_session=(os.name == 'posix'), **kwargs)
@@ -135,7 +163,7 @@ def build_command(cmd, timeout=PROBE_BUILD_TIMEOUT_S, **kwargs):
         stdout, stderr = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         _kill_process_group(process)
-        _, stderr = process.communicate()
+        stderr = _drain_after_kill(process)
         raise ProbeBuildTimeout(cmd, timeout, stderr) from None
     if process.returncode:
         raise ProbeBuildError(process.returncode, cmd, stderr)
