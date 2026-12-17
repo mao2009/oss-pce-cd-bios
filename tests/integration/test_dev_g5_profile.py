@@ -650,7 +650,8 @@ class DevG5ProfileRealCoreTests(unittest.TestCase):
         labels = self.cases["chain"]["manifest"]["labels"]
         unimpl = labels["api_unimplemented"]
         slots = set(g5_fail_closed_slots(ROOT))
-        self.assertEqual(slots, {0x3F, 0x41, 0x44, 0x45, 0x4F})
+        # $42 is bank4-dispatched after #1254, so it is fail-closed too.
+        self.assertEqual(slots, {0x3F, 0x41, 0x42, 0x44, 0x45, 0x4F})
         for slot in sorted(slots):
             with self.subTest(slot=hex(slot)):
                 stub_witness(rom, slot, unimpl)
