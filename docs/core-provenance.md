@@ -82,10 +82,12 @@ digests, absolute or `..` artifact paths, and an empty artifact map are refused.
   `GEARGRAFX_CORE_MANIFEST` or an adjacent manifest. A manifest for the normal
   core cannot identify a debugger probe, even if it registers the probe's own
   digest, and a substituted probe or object is refused.
-- The libretro core's own version string is passed as a **contradiction-only**
-  runtime claim where a harness can read it. It never establishes identity; a
-  claim that disagrees with the manifest (for example `1.8.10` against a
-  pin-declaring manifest) is REFUSED.
+- The libretro core's own version string is a **contradiction-only** runtime
+  claim: it never establishes identity, and a claim that disagrees with the
+  manifest (for example `1.8.10` against a pin-declaring manifest) is REFUSED.
+  It is only used when it provably belongs to the artifact being identified;
+  the harnesses currently record it as unavailable rather than loading a
+  different (normal-core) artifact in-process to read its version.
 - Discovery of a manifest by path is never identification: a manifest placed
   beside a tree it does not describe is refused because the linked-input hashes
   do not match.
