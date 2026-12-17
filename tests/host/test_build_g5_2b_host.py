@@ -366,9 +366,15 @@ class BuildRcroff2bHostTests(unittest.TestCase):
             # The API-area diff is exactly the 11-window ExpG union.
             import build_experimental_bios_boot as beb
             api_diff = {i for i in range(0x1000) if data[i] != self.normal_excluded[i]}
-            self.assertLessEqual(
-                api_diff, beb.unified_api_windows_4a_25_24_36_35_2c_2b(
-                    syms["api_slot_02"]))
+            # Issue #1248: the G5 link excludes the LOGO_CALL wrapper that
+            # the excluded-layout normal reference links; allow that
+            # documented 19 B region as an extra diff window.
+            _wrapper = bytes.fromhex("08 48 43 40 48 78 a9 07 53 40 20 00 c0 68 53 40 68 28 60")
+            _logo_at = self.normal_excluded[:0x1000].find(_wrapper)
+            self.assertGreaterEqual(_logo_at, 0)
+            _allowed = beb.unified_api_windows_4a_25_24_36_35_2c_2b(
+                syms["api_slot_02"]) | set(range(_logo_at, _logo_at + len(_wrapper)))
+            self.assertLessEqual(api_diff, _allowed)
             # BOOT+CODE must end at or before $FFF6 (link-budget proof).
             import re
             map_text = (Path(td) / "ipl-loader-g5-host-expg.map").read_text()

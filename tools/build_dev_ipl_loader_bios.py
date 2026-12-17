@@ -18,10 +18,10 @@ import subprocess
 from pathlib import Path
 
 if __package__:
-    from .build_rom import BANK_BYTES, IMAGE_BYTES, ROOT, assemble_api_objects, verify_dev_rom
+    from .build_rom import BANK_BYTES, IMAGE_BYTES, ROOT, assemble_api_objects, validate_prepatch_api_area, verify_dev_rom
     from .environment import DEPENDENCIES, executable
 else:
-    from build_rom import BANK_BYTES, IMAGE_BYTES, ROOT, assemble_api_objects, verify_dev_rom
+    from build_rom import BANK_BYTES, IMAGE_BYTES, ROOT, assemble_api_objects, validate_prepatch_api_area, verify_dev_rom
     from environment import DEPENDENCIES, executable
 
 LOADER_SOURCE = ROOT / "tests/integration/ipl_loader_rom.s"
@@ -114,6 +114,7 @@ def build_ipl_loader_bios(original_path: Path, output: Path, sel: int, mode="deb
     output.mkdir(parents=True, exist_ok=True)
     debug_flags = ["-g"] if mode == "debug" else []
     objects = assemble_api_objects(output, mode)
+    api_objects = list(objects)
     loader_obj = output / f"ipl_loader_{variant}.o"
     subprocess.run([ca65, str(LOADER_SOURCE), "-D", f"IPL_SEL=${sel:04X}", *defines, "-o", str(loader_obj),
                     *debug_flags], check=True)
@@ -136,8 +137,24 @@ def build_ipl_loader_bios(original_path: Path, output: Path, sel: int, mode="deb
     data = rom.read_bytes()
     if len(data) != IMAGE_BYTES:
         raise ValueError("loader BIOS image is not 256 KiB")
-    if data[:0x1000] != original[:0x1000]:
-        raise ValueError("loader BIOS changed the API table/override area ($E000-$EFFF)")
+    # API-area identity vs an API-only reference linked from the same object
+    # set: this loader link deliberately excludes the normal-DEV LOGO_CALL
+    # wrapper (Issue #1248), so its $E000-$EFFF area legitimately differs
+    # from the normal DEV ROM in that region only.
+    _ref_cfg_text = cfg.read_text(encoding="utf-8")
+    for _seg in ("CODE", "VECT"):
+        _needle = f"    {_seg}: load = ROM0, type = ro,"
+        if _ref_cfg_text.count(_needle) != 1:
+            raise ValueError(f"loader reference cfg layout changed: expected exactly one {_seg} segment line")
+        _ref_cfg_text = _ref_cfg_text.replace(_needle, f"    {_seg}: load = ROM0, type = ro, optional = yes,")
+    _ref_cfg = output / f"bank0-{variant}-api-reference.cfg"
+    _ref_cfg.write_text(_ref_cfg_text, encoding="utf-8")
+    _ref_bin = output / f"api-area-{variant}-loader.bin"
+    subprocess.run([ld65, "-C", str(_ref_cfg), "-o", str(_ref_bin),
+                    *map(str, api_objects)], check=True)
+    validate_prepatch_api_area(
+        bank_bytes, original, excluded_slots=(),
+        api_reference=_ref_bin.read_bytes())
     if data[BANK_BYTES:] != original[BANK_BYTES:]:
         raise ValueError("loader BIOS changed extra-bank content ($02000-$3FFFF)")
     for name in REQUIRED:

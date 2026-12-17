@@ -279,6 +279,15 @@ def validate_prepatch_api_area(bank_bytes, original, *, excluded_slots,
     if len(bank_bytes) < 0x1000 or len(original) < 0x1000:
         raise ValueError("G5 pre-patch API area: bank image is too short")
     excluded = set(excluded_slots or ())
+    if api_reference is not None:
+        # An explicit reference (e.g. a link that legitimately excludes the
+        # normal-DEV LOGO_CALL wrapper) is authoritative even when no API
+        # slot is excluded: compare against the same-object-set link.
+        if len(api_reference) < 0x1000:
+            raise ValueError("G5 pre-patch API area: API reference is too short")
+        if bank_bytes[:0x1000] != api_reference[:0x1000]:
+            raise ValueError("G5 pre-patch bank changed the API table/override area")
+        return True
     if not excluded:
         if bank_bytes[:0x1000] != original[:0x1000]:
             raise ValueError("G5 pre-patch bank changed the API table/override area")
@@ -295,7 +304,8 @@ def validate_prepatch_api_area(bank_bytes, original, *, excluded_slots,
 def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, deadline=None,
                       exclude_slots: set[int] | None = None,
                       required_slots: set[int] | None = None,
-                      stub_slots: set[int] | None = None) -> list[Path]:
+                      stub_slots: set[int] | None = None,
+                      include_logo_wrapper: bool = True) -> list[Path]:
     """Assemble the generated API table plus every src/overrides/slot_XX.s object.
 
     Shared by the diagnostics that re-link bank0, so their API table and override
@@ -310,6 +320,13 @@ def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, d
     `stub_slots` is the G5-only fail-closed classification: those slots keep the
     generated fallback stub (X=slot) instead of a dispatcher. It is never used by
     the normal DEV build.
+
+    `include_logo_wrapper` (Issue #1248): when True (default) the bank0
+    LOGO_CALL wrapper object is assembled and appended, so diagnostic
+    re-links keep the normal DEV $E000-$EFFF area byte-identical. G5
+    builders pass False: their bank0-only images must not link the logo
+    wrapper (bank7 stays $FF padding there). The wrapper is skipped when
+    its source is absent from `root` (synthetic roots).
     """
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
@@ -363,6 +380,13 @@ def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, d
         obj = output / (f"slot_{slot:02X}.o")
         _bounded_run([ca65, str(disp), '-o', str(obj), '-g'], deadline=deadline, check=True)
         objects.append(obj)
+    if include_logo_wrapper:
+        logo_src = root / 'src' / 'display' / 'logo_display_call.s'
+        if logo_src.is_file():
+            obj = output / 'logo_display_call.o'
+            debug = mode == 'debug'
+            _bounded_run([ca65, str(logo_src), '-o', str(obj), *(['-g'] if debug else [])], deadline=deadline, check=True)
+            objects.append(obj)
     return objects
 
 
@@ -573,13 +597,30 @@ def verify_bank(bank: bytes, overridden: set[int] | None = None, dbg: dict | Non
     if any(int.from_bytes(bank[p:p+2], 'little') != reset for p in range(0x1ff6, 0x2000, 2)):
         raise ValueError('all development interrupt vectors must reach diagnostic reset')
     at = reset - FIRST_ENTRY
-    if bank[at:at+5] != bytes.fromhex('78 a2 ff 80 fe'):
-        raise ValueError('Reset diagnostic must SEI, LDX FF, BRA self')
+    # Two accepted reset shapes: the legacy SEI/LDX #$FF/BRA-self stop loop
+    # (builds without the logo bank) and the normal DEV logo shape
+    # (SEI/LDX #$FF/TXS/LDA #$F8/TAM #$02/JSR logo/BRA-self, Issue #1248).
+    # Byte-identical rebuild (verify_dev_rom) pins which shape a DEV ROM has.
+    logo_target = None
+    if bank[at:at+5] == bytes.fromhex('78 a2 ff 80 fe'):
+        pass
+    elif (bank[at] == 0x78 and bank[at+1:at+3] == bytes.fromhex('a2 ff')
+          and bank[at+3] == 0x9A and bank[at+4:at+6] == bytes.fromhex('a9 f8')
+          and bank[at+6:at+8] == bytes.fromhex('53 02')
+          and bank[at+8] == 0x20 and bank[at+11:at+13] == bytes.fromhex('80 fe')):
+        logo_target = bank[at+9] | (bank[at+10] << 8)
+    else:
+        raise ValueError('Reset diagnostic must SEI, LDX FF, BRA self (with optional logo setup/call before the loop)')
     # Reserved overlay region $E800-$EFFF must remain FF (no hidden payload).
+    # Checked before the logo target range so an overlay intrusion (e.g. a
+    # displaced OVERRIDES pushing LOGO_CALL into the window) is reported as
+    # the overlay violation it is.
     reserved = bank[0x800:0x1000]  # offsets $0800-$0FFF within the $E000-based bank
     if reserved != b'\xFF' * len(reserved):
         off = next(i for i, b in enumerate(reserved) if b != 0xFF)
         raise ValueError(f'reserved $E800-$EFFF region not all padding at ${0xE800 + off:04X}')
+    if logo_target is not None and not (0xE100 <= logo_target < 0xE800):
+        raise ValueError(f'logo call target ${logo_target:04X} outside LOGO_CALL window $E100-$E7FF')
     if overridden:  # stubs and table are sound; now the override bodies (structure only)
         if dbg is not None:
             verify_overrides(bank, overridden, dbg, deadline=deadline)

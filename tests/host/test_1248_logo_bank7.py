@@ -172,15 +172,16 @@ class Bank7DataUnitTests(unittest.TestCase):
                 imports.extend(name.strip() for name in m.group(1).split(","))
         self.assertEqual(sorted(imports), ["logo_bat", "logo_palette", "logo_tiles"])
 
-    def test_bank7_declared_only_in_experimental_map_not_normal_dev(self):
+    def test_bank7_declared_in_both_maps_not_an_api_slot(self):
+        # Issue #1248 normal DEV boot: bank7 code_data is declared in the
+        # normal dev map identically to the experimental map, but no API
+        # slot targets it in either map. Rom pins are unchanged by this unit.
         dev = json.loads((ROOT / "spec" / "multibank_map_dev.json").read_text(encoding="utf-8"))
-        self.assertNotIn("7", dev["banks"])
+        exp = json.loads((ROOT / "spec" / "multibank_map.json").read_text(encoding="utf-8"))
+        self.assertEqual(dev["banks"]["7"], exp["banks"]["7"])
         for slot, spec in dev["slots"].items():
             self.assertNotEqual(spec["bank"], 7, ("dev", slot))
-        self.assertNotIn("data_logo", json.dumps(dev))
-        self.assertNotIn("logo_display", json.dumps(dev))
 
-        exp = json.loads((ROOT / "spec" / "multibank_map.json").read_text(encoding="utf-8"))
         bank7 = exp["banks"]["7"]
         self.assertEqual(bank7["role"], "code_data")
         self.assertEqual(bank7["window"], "0xC000-0xDFFF")
@@ -192,14 +193,17 @@ class Bank7DataUnitTests(unittest.TestCase):
             self.assertNotEqual(spec["bank"], 7, ("exp slot targets bank7", slot))
             self.assertNotEqual(spec.get("dispatcher"), "bank7")
             self.assertNotEqual(spec.get("body"), "bank7")
-        # Not wired into normal-dev bank0 boot / rom pins.
         self.assertNotIn("bank7", (ROOT / "spec" / "rom_pins.json").read_text(encoding="utf-8"))
         bank0_cfg = (ROOT / "src" / "bank0.cfg").read_text(encoding="utf-8")
-        self.assertNotIn("LOGO", bank0_cfg)
+        self.assertIn("LOGO_CALL:", bank0_cfg)
 
-    def test_no_bank0_or_overrides_hi_change(self):
+    def test_bank0_logo_call_below_e800_no_overrides_hi_change(self):
         bank0 = (ROOT / "src" / "bank0.cfg").read_text(encoding="utf-8")
-        self.assertNotIn("LOGO", bank0)
+        # LOGO_CALL sits between OVERRIDES and the fixed BOOT segment (so it
+        # links below $E800); OVERRIDES_HI placement is unchanged.
+        self.assertLess(bank0.index("OVERRIDES:"), bank0.index("LOGO_CALL:"))
+        self.assertLess(bank0.index("LOGO_CALL:"), bank0.index("BOOT:"))
+        self.assertIn("OVERRIDES_HI: load = ROM0, type = ro, optional = yes, start = $FF7A;", bank0)
         for path in (ROOT / "src" / "overrides").glob("*.s"):
             self.assertNotIn("logo", path.read_text(encoding="utf-8").lower(), path)
         doc = DOC.read_text(encoding="utf-8")
