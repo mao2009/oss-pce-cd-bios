@@ -182,13 +182,17 @@ def compile_probe(output, source_name='geargrafx_api_probe.cpp', target_name='ge
     return target
 
 
-def run_probe(probe, rom, cue, count=None, labels=None, traces=False):
+def run_probe(probe, rom, cue, count=None, labels=None, traces=False, idle=None):
     command = [str(probe), str(rom), str(cue)]
-    if count is not None:
+    if idle is not None:
+        # `count` is then a finite step budget: the probe stops cold/warm stepping
+        # as soon as PC reaches `idle` (argv[6]); "-" labels means no label file.
+        command += [str(count), str(labels) if labels is not None else '-', 'none', str(idle)]
+    elif count is not None:
         command.append(str(count))
         if labels is not None:
             command.append(str(labels))
-    result = subprocess.run(command, timeout=30,
+    result = subprocess.run(command, timeout=300 if idle is not None else 30,
                             check=True, capture_output=True, text=True)
     observations = [json.loads(line[4:]) for line in result.stdout.splitlines() if line.startswith('OBS ')]
     trace_rows = [json.loads(line[6:]) for line in result.stdout.splitlines() if line.startswith('TRACE ')]
@@ -202,6 +206,16 @@ def run_probe(probe, rom, cue, count=None, labels=None, traces=False):
         raise ValueError('missing real core observations')
     return (observations, banks[0], trace_rows) if traces else (observations, banks[0])
 
+
+# Finite budget for the normal-DEV reset run: the logo call and rendering take
+# ~18k instructions to reach the idle loop (geargrafx_1248_normal_boot.py uses
+# the same 400k cap); the probe stops at the idle PC, so this bounds only a
+# run that never idles.
+RESET_IDLE_STEP_BUDGET = 400_000
+# Linked logo wrapper (src/display/logo_display_call.s): PHP PHA TMA #$40 PHA SEI
+# LDA #7 TAM #$40 JSR $C000 PLA TAM #$40 PLA PLP RTS. The JSR $C000 operand is
+# part of the byte string, so a retargeted call fails this contract.
+LOGO_WRAPPER_BYTES = bytes.fromhex('08 48 43 40 48 78 a9 07 53 40 20 00 c0 68 53 40 68 28 60')
 
 SLOT50 = 0x50
 WRAM_AL, WRAM_BL, WRAM_CL, WRAM_DL = 0x20F8, 0x20FA, 0x20FC, 0x20FE
@@ -413,10 +427,41 @@ def main():
         cue.write_text('FILE "original.bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n')
         reset = int.from_bytes(data[0x1ffe:0x2000], 'little')
         reset_at = reset - 0xe000
-        if data[reset_at:reset_at+5] != bytes.fromhex('78 a2 ff 80 fe'):
+        # Normal DEV reset (Issue #1248): SEI LDX #$FF TXS LDA #$F8 TAM #$02
+        # JSR logo_display_call BRA-self. Resolve the linked wrapper from the
+        # JSR operand (never a hard-coded address) and derive the idle loop as
+        # the BRA immediately after that JSR: reset+11 for this instruction shape.
+        if data[reset_at:reset_at + 9] != bytes.fromhex('78 a2 ff 9a a9 f8 53 02 20'):
             raise ValueError('reset diagnostic instruction contract mismatch')
-        rows, bank = run_probe(probe, args.rom.resolve(), cue)
-        assert_execution(rows, reset + 3, 255)
+        wrapper = int.from_bytes(data[reset_at + 9:reset_at + 11], 'little')
+        idle = reset + 11
+        if data[reset_at + 11:reset_at + 13] != bytes.fromhex('80 fe'):
+            raise ValueError('reset diagnostic instruction contract mismatch')
+        wrapper_at = wrapper - 0xe000
+        if not 0 <= wrapper_at <= len(data) - len(LOGO_WRAPPER_BYTES) \
+                or data[wrapper_at:wrapper_at + len(LOGO_WRAPPER_BYTES)] != LOGO_WRAPPER_BYTES:
+            raise ValueError('reset diagnostic instruction contract mismatch')
+        evidence['reset_contract'] = {'wrapper': wrapper, 'idle': idle,
+                                      'step_budget': RESET_IDLE_STEP_BUDGET}
+        reset_labels = folder / 'reset-wrapper.lbl'
+        reset_labels.write_text(f'wrapper {wrapper:04x}\n', encoding='ascii')
+        rows, bank, reset_traces = run_probe(probe, args.rom.resolve(), cue,
+                                             count=RESET_IDLE_STEP_BUDGET, labels=reset_labels,
+                                             traces=True, idle=idle)
+        assert_execution(rows, idle, 255)
+        # Boot-setup contract survives the logo call on the real core: TXS left
+        # SP=$FF and TAM #$02 left MPR1=$F8 in every cycle. The wrapper must
+        # also restore MPR6 to its value at wrapper entry in the same cycle
+        # (ResetMedia re-seeds the MPRs, so cycles cannot be compared to the
+        # loaded row).
+        for row in rows[1:]:
+            if row['sp'] != 255 or row['mpr'][1] != 0xF8:
+                raise ValueError(f'reset idle SP/MPR1 contract mismatch: {row}')
+        for cycle in ('cold', 'warm'):
+            entry = [r for r in reset_traces if r['phase'] == 'wrapper' and r['cycle'] == cycle]
+            idle_rows = [r for r in rows[1:] if r['cycle'] == cycle]
+            if len(entry) != 1 or any(r['mpr'][6] != entry[0]['mpr'][6] for r in idle_rows):
+                raise ValueError(f'reset wrapper did not restore MPR6 in the {cycle} cycle')
         expected_bank1_byte = data[1 * 0x2000]
         if rows[0]['pc'] != reset or bank != {'mpr7': 1, 'physical_e000': 8192, 'byte_e000': expected_bank1_byte}:
             raise ValueError('reset vector or bank1 mapping mismatch')
@@ -462,7 +507,7 @@ def main():
         if any(row['mpr'][7] != 1 for row in rows[1:]):
             raise ValueError('negative guest TAM did not select bank1')
         try:
-            assert_execution(rows, reset + 3, 255)
+            assert_execution(rows, idle, 255)
         except ValueError:
             evidence['negative_cases'].append({'case': 'wrong_guest_mpr7', 'observations': rows})
         else:

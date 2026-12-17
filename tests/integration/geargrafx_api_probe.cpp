@@ -16,7 +16,7 @@
 #include <cstdlib>
 
 int main(int argc, char** argv) {
-    if (argc < 3 || argc > 6) return 2;
+    if (argc < 3 || argc > 7) return 2;
     std::ifstream input(argv[1], std::ios::binary);
     if (!input) return 2;
     std::vector<u8> rom((std::istreambuf_iterator<char>(input)), {});
@@ -40,9 +40,15 @@ int main(int argc, char** argv) {
         if (!core.GetMedia()->IsCDROMHardwareEnabled() || core.GetMedia()->IsCDROM()) return 7;
     }
     int count = argc > 3 ? std::atoi(argv[3]) : 16;
-    if (count < 1 || count > 2048) return 2;
+    // Optional argv[6]: stop the cold/warm step counts as soon as PC reaches this
+    // idle-loop address (0 = disabled, the historical fixed-count behaviour). In
+    // this mode `count` is a finite budget rather than an exact instruction count,
+    // so it may exceed the legacy 2048 cap that fixed-count callers rely on.
+    const unsigned idle_pc = argc > 6 ? (unsigned)std::atoi(argv[6]) : 0;
+    if (idle_pc > 0xFFFF) return 2;
+    if (count < 1 || count > (idle_pc ? 1000000 : 2048)) return 2;
     std::map<std::string, unsigned> labels;
-    if (argc > 4) {
+    if (argc > 4 && std::string(argv[4]) != "-") {
         std::ifstream file(argv[4]);
         if (!file) return 2;
         std::string name; unsigned address;
@@ -93,7 +99,7 @@ int main(int argc, char** argv) {
     };
     std::set<std::string> seen;
     bool injected=false, entered=false;
-    auto steps = [&](int amount) {
+    auto steps = [&](int amount, unsigned stop_pc = 0) {
         for (int i=0;i<amount;i++) {
             unsigned pc = cpu->PC->GetValue();
             for (const auto& item : labels) {
@@ -101,6 +107,7 @@ int main(int argc, char** argv) {
                     observe("TRACE", item.first.c_str()); seen.insert(item.first);
                 }
             }
+            if (stop_pc && pc == stop_pc) break; // idle reached: do not execute the BRA
             if (irq != "none" && labels.count("irq_wait") && pc == labels["irq_wait"]) {
                 if (!injected) {
                     // timer: nothing is injected; the guest already armed its own timer before CLI.
@@ -131,12 +138,12 @@ int main(int argc, char** argv) {
                 core.GetMedia()->IsCDROM() ? "true" : "false", core.GetMedia()->GetCardRAMSize(),
                 (int)*core.GetScsiController()->GetState()->PHASE, (unsigned)*core.GetCDROM()->GetState()->ACTIVE_IRQS);
     if (!stepping) return 6;
-    steps(count); observe("OBS", "cold");
+    steps(count, idle_pc); observe("OBS", "cold");
     steps(32); observe("OBS", "nonreturning");
     const bool cold_entered = entered, cold_resumed = seen.count("irq_resumed") > 0; // cold-run IRQ outcome, before warm reset
     core.ResetMedia(true);
     cycle = "warm"; seen.clear(); injected=false; entered=false;
-    steps(count); observe("OBS", "warm");
+    steps(count, idle_pc); observe("OBS", "warm");
     memory->SetMpr(7,1);
     // diagnostic stop reason; exit code and judge unchanged. irq_not_entered = an IRQ run never reached its entry.
     const bool irq_missed = irq != "none" && !cold_entered;
