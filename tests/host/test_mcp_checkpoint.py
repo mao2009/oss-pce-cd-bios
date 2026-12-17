@@ -220,9 +220,22 @@ FAKE = textwrap.dedent('''\
                         st["bps"].append(0xE030)
                     res = txt({"success": True, "address": a["address"], "memory_area": "cpu_addr"})
             elif n == "list_breakpoints":
-                res = txt({"breakpoints": [{"enabled": True, "type": "CPU", "address": "E030",
-                                            "read": False, "write": False, "execute": True}
-                                           for _ in st["bps"]]})
+                bps = [{"enabled": True, "type": "CPU", "address": "E030",
+                        "read": False, "write": False, "execute": True}
+                       for _ in st["bps"]]
+                if mode == "list_bp_mixed_error":
+                    res = txt({"error": "listing failed", "breakpoints": bps})
+                elif mode == "bp_missing_enabled":
+                    res = txt({"breakpoints": [{k: v for k, v in bp.items() if k != "enabled"}
+                                               for bp in bps]})
+                elif mode == "bp_bad_address_type":
+                    res = txt({"breakpoints": [dict(bp, address=0xE030) for bp in bps]})
+                elif mode == "bp_bad_execute_type":
+                    res = txt({"breakpoints": [dict(bp, execute="true") for bp in bps]})
+                elif mode == "bp_bad_enabled_type":
+                    res = txt({"breakpoints": [dict(bp, enabled="true") for bp in bps]})
+                else:
+                    res = txt({"breakpoints": bps})
             elif n == "debug_get_status":
                 o = {"paused": st["paused"], "at_breakpoint": st["at_bp"]}
                 if st["paused"]:
@@ -238,7 +251,11 @@ FAKE = textwrap.dedent('''\
             elif n == "read_memory":
                 off = int(a["offset"], 16)
                 size = a["size"]
-                if mode == "read_error" or a["area"] != 0 or off + size > len(st["ram"]):
+                if mode == "read_mixed_error" or (mode == "read_mixed_error_warm" and st["runs"] >= 2):
+                    # The data would parse to the expected RAM contents; only the error makes it invalid.
+                    res = txt({"error": "read failed", "area": a["area"], "offset": a["offset"],
+                               "data": "50 43 45 21 F8 5A"})
+                elif mode == "read_error" or a["area"] != 0 or off + size > len(st["ram"]):
                     res = err("invalid memory range")
                 else:
                     data = st["ram"][off:off + size]
@@ -247,7 +264,12 @@ FAKE = textwrap.dedent('''\
             elif n == "write_memory":
                 off = int(a["offset"], 16)
                 data = bytes(int(x, 16) for x in a["bytes"].split())
-                if mode == "write_error" or a["area"] != 0 or off + len(data) > len(st["ram"]):
+                if mode == "write_mixed_error":
+                    # success, the right count, and the bytes are applied: only the error is wrong.
+                    st["ram"][off:off + len(data)] = data
+                    res = txt({"success": True, "error": "write failed", "area": a["area"],
+                               "offset": a["offset"], "bytes_written": len(data)})
+                elif mode == "write_error" or a["area"] != 0 or off + len(data) > len(st["ram"]):
                     res = err("invalid memory range")
                 else:
                     st["ram"][off:off + len(data)] = data
@@ -542,6 +564,51 @@ class McpCheckpoint(unittest.TestCase):
         ):
             with self.subTest(mode):
                 self.assertEqual(self.run_mode(mode)[:2], ("FAIL", why))
+
+    @POSIX_FAKE
+    def test_read_memory_error_with_valid_data_is_rejected(self):
+        # CR-01: parse_bytes() recursively finds "data" even inside an explicit error object.
+        # Cold: the first checkpoint read is a mixed error reply.
+        self.assertEqual(self.run_mode("read_mixed_error", per_step=3)[:2],
+                         ("FAIL", "read_memory_error"))
+        # Warm: the cold cycle succeeds and only the warm read is mixed.
+        status, reason, ev = self.run_mode("read_mixed_error_warm", per_step=3)
+        self.assertEqual((status, reason), ("FAIL", "read_memory_error"))
+        self.assertEqual([c["label"] for c in ev["checkpoints"]], ["cold"])
+
+    @POSIX_FAKE
+    def test_write_memory_error_with_success_and_count_is_rejected(self):
+        # success=true and bytes_written=6 are not enough when the reply also says error.
+        self.assertEqual(self.run_mode("write_mixed_error")[:2], ("FAIL", "write_memory_error"))
+
+    @POSIX_FAKE
+    def test_list_breakpoints_error_with_valid_list_is_rejected(self):
+        self.assertEqual(self.run_mode("list_bp_mixed_error")[:2],
+                         ("FAIL", "list_breakpoints_error"))
+
+    @POSIX_FAKE
+    def test_breakpoint_missing_enabled_is_not_defaulted_true(self):
+        # mcp_server.cpp always emits "enabled"; a missing field must not be read as True.
+        self.assertEqual(self.run_mode("bp_missing_enabled")[:2],
+                         ("FAIL", "unparsable_breakpoints"))
+
+    @POSIX_FAKE
+    def test_breakpoint_field_types_are_validated(self):
+        for mode in ("bp_bad_address_type", "bp_bad_execute_type", "bp_bad_enabled_type"):
+            with self.subTest(mode):
+                self.assertEqual(self.run_mode(mode)[:2], ("FAIL", "unparsable_breakpoints"))
+
+    def test_valid_upstream_shaped_breakpoint_is_accepted(self):
+        # No false rejection: the exact shape mcp_server.cpp emits for a CPU execute breakpoint.
+        stub = mock.Mock()
+        stub.call.return_value = {"breakpoints": [
+            {"enabled": True, "type": "CPU", "address": "E030",
+             "read": False, "write": False, "execute": True}]}
+        self.assertIsNone(m._verify_breakpoint(stub))
+
+    def test_parse_bytes_rejects_explicit_error_object(self):
+        self.assertIsNone(m.parse_bytes({"error": "read failed", "data": "50434521F85A"}))
+        self.assertEqual(m.parse_bytes({"data": "50 43 45 21 F8 5A"}), m.EXPECTED_RAM)
 
     @POSIX_FAKE
     def test_stdout_flood_is_bounded_and_fails_explicitly(self):

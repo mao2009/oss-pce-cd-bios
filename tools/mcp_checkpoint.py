@@ -251,6 +251,8 @@ def mpr_value(status, index):
 
 
 def parse_bytes(reply):
+    if isinstance(reply, dict) and "error" in reply:
+        return None  # an explicit error object is never memory contents, whatever else it carries
     v = reply if isinstance(reply, (list, str)) else find(reply, "data", "bytes", "hex", "values")
     if isinstance(v, str):
         try:
@@ -269,6 +271,17 @@ def require_success(reply, name):
     return reply
 
 
+def reject_error(reply, name):
+    """An explicit inner error is a failure even when the reply also carries usable-looking values.
+
+    Not every MCP tool has a "success" field (read_memory and list_breakpoints do not), so this
+    rejects only an explicit error; each caller still validates that tool's own reply shape.
+    """
+    if isinstance(reply, dict) and "error" in reply:
+        raise Fail("FAIL", f"{name}_error")
+    return reply
+
+
 def _enable_trace(c):
     """Start tracing and require the upstream acknowledgement (status "started")."""
     reply = c.call("set_trace_log", {"enabled": True})
@@ -281,11 +294,12 @@ def _enable_trace(c):
 def _initialize_checkpoint_ram(c):
     """Overwrite the checkpoint bytes so a stale value from an earlier cycle cannot pass."""
     # Bytes are whitespace-separated (the handler tokenizes on >>).
-    reply = c.call("write_memory", {"area": RAM_AREA, "offset": CHECKPOINT_OFFSET,
-                                    "bytes": " ".join(["00"] * CHECKPOINT_SIZE)})
-    written = num(reply.get("bytes_written")) if isinstance(reply, dict) else None
-    if not isinstance(reply, dict) or reply.get("success") is not True or written != CHECKPOINT_SIZE:
-        raise Fail("FAIL", "ram_init_failed")
+    reply = reject_error(c.call("write_memory", {"area": RAM_AREA, "offset": CHECKPOINT_OFFSET,
+                                                 "bytes": " ".join(["00"] * CHECKPOINT_SIZE)}),
+                         "write_memory")
+    require_success(reply, "write_memory")  # write_memory really reports success
+    if num(reply.get("bytes_written")) != CHECKPOINT_SIZE:
+        raise Fail("FAIL", "ram_init_failed")  # a partial write is not an initialized checkpoint
 
 
 def _reset_checkpoint(c):
@@ -324,8 +338,9 @@ def _verify_checkpoint(c, st, dbg):
     mpr1 = mpr_value(st, 1)
     if mpr1 != 0xF8:
         raise Fail("FAIL", f"mpr1_mismatch:{mpr1}")
-    ram = parse_bytes(c.call("read_memory", {"area": RAM_AREA, "offset": CHECKPOINT_OFFSET,
-                                             "size": CHECKPOINT_SIZE}))
+    read = reject_error(c.call("read_memory", {"area": RAM_AREA, "offset": CHECKPOINT_OFFSET,
+                                               "size": CHECKPOINT_SIZE}), "read_memory")
+    ram = parse_bytes(read)
     if ram != EXPECTED_RAM:
         raise Fail("FAIL", f"ram_mismatch:{ram.hex() if ram else None}")
     return mpr1, ram
@@ -386,15 +401,30 @@ def checkpoint(c, deadline_s, label):
             "trace_entries": len(lines), "trace_baseline": baseline}
 
 
+BREAKPOINT_FIELDS = (("enabled", bool), ("type", str), ("address", str), ("read", bool),
+                     ("write", bool), ("execute", bool))
+
+
+def _valid_breakpoint(bp):
+    """One list_breakpoints entry, validated against the pinned MCP server schema.
+
+    mcp_server.cpp at the 0a74ecf pin always emits enabled(bool), type(string), address(string hex),
+    read(bool), write(bool) and execute(bool) (address2(string) only for range breakpoints), from a
+    BreakpointInfo with no optional members. A missing field is therefore malformed, not a default.
+    """
+    return isinstance(bp, dict) and all(type(bp.get(k)) is t for k, t in BREAKPOINT_FIELDS)
+
+
 def _verify_breakpoint(c):
     """The breakpoint that defines the checkpoint must really exist and be executable."""
-    listed = c.call("list_breakpoints")
+    listed = reject_error(c.call("list_breakpoints"), "list_breakpoints")
     bps = listed.get("breakpoints") if isinstance(listed, dict) else None
     if not isinstance(bps, list):
         raise Fail("FAIL", "unparsable_breakpoints")
     for bp in bps:
-        if (isinstance(bp, dict) and num(bp.get("address")) == CHECKPOINT_PC
-                and bp.get("execute") is True and bp.get("enabled", True) is True):
+        if not _valid_breakpoint(bp):
+            raise Fail("FAIL", "unparsable_breakpoints")
+        if num(bp["address"]) == CHECKPOINT_PC and bp["execute"] is True and bp["enabled"] is True:
             return
     raise Fail("FAIL", "breakpoint_missing")
 
