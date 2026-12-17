@@ -17,13 +17,18 @@ to normal DEV, and nothing here claims ABI VERIFIED (stays UNVERIFIED, 0/81).
   per-slot trampoline dispatcher under `src/trampoline/`.
   Linked by `src/bank0.cfg` (`ROM0`, OVERRIDES below the `$E800`
   diagnostic probe overlay floor).
-- **Extra banks — API bodies.** Each extra bank owns slot bodies only,
+- **Extra banks — API bodies, data-only, or code+data.** An API-body bank owns slot bodies only,
   never the API table, boot, or vectors. Banks are the `$C000-$DFFF`
   window under MPR6, linked by `src/bankN.cfg` (`CODE` at `$C000`).
   `spec/multibank_map.json` (experimental) maps `$3F`→bank1, `$34`→bank2,
-  `$45`→bank3; the normal DEV map (`spec/multibank_map_dev.json`) maps
-  `$3F`→bank1 and `$45`→bank3. Further banks follow the same rule:
-  one window, one MPR, bodies only.
+  `$45`→bank3, `$42`→bank4 and `$44`→bank5; the normal DEV map
+  (`spec/multibank_map_dev.json`) maps `$3F`→bank1, `$42`→bank4,
+  `$44`→bank5 and `$45`→bank3, and declares `div16u_finish` (the `$43`
+  tail) as a named bank0 shared routine for the bank4 `$42` body. A bank
+  explicitly declared `data_only` (§9) carries non-API data instead and is
+  never an execution target; a bank declared `code_data` (§10) carries
+  non-API code and data together with declared entry names. Further banks
+  follow the same rule: one window, one MPR, bodies or declared content only.
 
 ## 2. Slot-to-bank mapping management
 
@@ -73,8 +78,15 @@ to normal DEV, and nothing here claims ABI VERIFIED (stays UNVERIFIED, 0/81).
   a sub-issue re-proves a tighter bound. Future APIs must re-prove their
   own stack bounds; these levels are not unconditional. The `$0D`/`$0B`
   figures above are the `$3F` dispatcher's; per-slot dispatchers differ
-  (for example `$34` is `$0A` dispatcher / `$04` body and `$45` is `$08`
-  dispatcher / `$02` body). See `src/trampoline/multibank_dispatcher_*.s`.
+  (for example `$34` is `$0A` dispatcher / `$04` body, `$45` is `$08`
+  dispatcher / `$02` body, and `$42` is `$0D` dispatcher / `$07` body).
+- `$42` caller-SP floor (Owner-approved DEV bound): Owner ruling
+  2026-12-15 (PR #1254) approves `$11` as the development-stage caller-SP
+  floor for `$42`; caller SP `$0B..$10` is out of contract with no
+  backward compatibility. This is a development-stage bound, **not
+  genuine-ABI verification**: `$42` ABI stays UNVERIFIED and the ruling
+  changes no code behavior or verification state.
+  See `src/trampoline/multibank_dispatcher_*.s`.
 - Stack-page operand bound (#1173): the dispatcher's indexed stack
   reads are all `$21xx,X` in the `$2100-$21FF` page, which lives in
   `MPR1` (work RAM), never in the `MPR6`-switched `$C000-$DFFF` window.
@@ -131,10 +143,15 @@ to normal DEV, and nothing here claims ABI VERIFIED (stays UNVERIFIED, 0/81).
 
 ## 5. Invariants this migration must not change
 
-- Normal DEV ROM bytes: this document changes none. The normal DEV image
-  is already multibank (`spec/multibank_map_dev.json`: `$3F` in bank1,
-  `$45` in bank3); promoting any further slot still requires a sub-issue
-  proof and the #1020 review gates.
+- Normal DEV ROM bytes: the base document changes none. The normal DEV
+  image is multibank (`spec/multibank_map_dev.json`: `$3F` in bank1,
+  `$45` in bank3, since the `$44` MA_SQRT capacity migration `$44` in
+  bank5 -- see `docs/research/mb44-sqrt-bank5-dev-capacity.md` -- and
+  since the Lane B `$42` MA_DIV16S migration `$42` in bank4 with
+  `div16u_finish` declared shared from bank0 -- see
+  `docs/research/mb42-normal-dev-bank4-capacity.md`);
+  promoting any further slot still requires a sub-issue proof and the #1020
+  review gates.
 - Image size 256 KiB fixed; `$E800` overlay floor intact
   (OVERRIDES extent must stay below it).
 - WRAM ALLOW/DENY contract unchanged.
@@ -181,3 +198,116 @@ headroom there. Migrating an existing body to a bank instead would raise an
 existing caller-SP lower bound, which Owner ruling 1.A forbids (see
 `docs/research/r52-api-81-table.md` §7.4/§8.4). The normal DEV ROM implements
 both slots; the experimental image keeps their nonreturning stubs.
+
+## 9. Data-only banks
+
+A bank can be declared as **data-only** when it carries non-API data and must
+never be an execution target. The declaration is explicit in the map:
+
+```json
+"banks": {
+  "7": {
+    "role": "data_only",
+    "window": "0xC000-0xDFFF",
+    "mpr": 6,
+    "source": "src/bank7/data_logo.s"
+  }
+}
+```
+
+Rules (fail-closed, `tools/build_multibank_experimental.py`):
+
+- Bank0 is the common bank and can never be data-only.
+- Only the exact role `data_only` may carry `source`; a `source` on any other
+  bank is refused.
+- The source is `src/bank<N>/data_<name>.s` and the directory bank must equal the
+  declared bank.
+- Any slot `bank`, `dispatcher` or `body` reference to a data-only bank is
+  refused, and a data-only bank cannot be a `shared_routines` entry: these are
+  the executable entry references the map can declare, so a data-only bank is
+  never an API slot, dispatcher or API-body target.
+- Its window is a full 8 KiB bank below the bank0 table window (MPR6
+  `$C000-$DFFF` in the current layout). The bank cfg memory area is the
+  placement contract: the verifier reads the ld65 debug records and requires
+  every non-empty linked segment to lie inside the declared window, the
+  first linked byte to be at the window base, and every segment's output-file
+  offset (`ooffs`) to identity-map to the window (`ooffs == start - window_start`),
+  so the 8 KiB file offset maps one-to-one onto the window. A matching 8192-byte
+  image whose segment is linked elsewhere (for example `$A000` while the map
+  declares `$C000`) or whose file offsets are reordered/load-run split is
+  refused. The tests use an explicit `DATA` segment, but the check is
+  address/span based, not segment-name based.
+- The builder links the data bank with its own `bankN.cfg`, without the
+  shared-routine object, and the verifier requires the image to be present,
+  map-consistent and non-padding. It also refuses assembled instruction spans
+  in the data bank (ld65 span metadata), so a data unit that emits
+  instructions is not treated as data-only. API-body banks keep all existing
+  dispatcher/body checks.
+
+Guarantee scope: this is structural verification of the declaration, the link
+and the existing execution paths. It does not prove that arbitrary data bytes
+can never be executed (a wild jump could still reach them), and there is no
+general byte disassembly or CPU execution monitor here. A segment name alone is
+never treated as proof that a bank contains no executable code.
+
+This is not "any empty or unknown bank is allowed": undeclared banks stay
+`$FF` padding, and a map-named data bank without a built image is refused.
+
+## 10. Code+data banks
+
+A bank can be declared as **code+data** when it carries non-API executable
+code and data together, distinct from an API body bank and from a data-only
+bank (Issue #1266). The concrete user is the logo display unit: display code
+and the logo data share one bank, so the display needs no MPR switch between
+them. The declaration is explicit in the map:
+
+```json
+"banks": {
+  "7": {
+    "role": "code_data",
+    "window": "0xC000-0xDFFF",
+    "mpr": 6,
+    "sources": {
+      "code": "src/bank7/code_logo.s",
+      "data": "src/bank7/data_logo.s"
+    },
+    "entries": ["logo_entry"]
+  }
+}
+```
+
+Rules (fail-closed, `tools/build_multibank_experimental.py`):
+
+- Bank0 is the common bank and can never be code+data.
+- Only the exact role `code_data` may carry `sources`/`entries`; those fields
+  on any other role are refused, and a data-only bank may not add them (the
+  data-only contract is not relaxed).
+- The sources are `src/bank<N>/code_<name>.s` and `src/bank<N>/data_<name>.s`,
+  both in the declared bank's own directory and distinct. `entries` is a
+  non-empty list of unique ca65 symbol names: the bank's formal execution
+  targets.
+- Any slot `bank`, `dispatcher` or `body` reference to a code+data bank is
+  refused (it is never an API slot, dispatcher or API-body target), and it
+  cannot be a `shared_routines` entry. It is also never bank0, so a bank0-only
+  G5 image has no dispatcher into it: G5 keeps its bank0-only contract and the
+  safe path is logo omission/refusal, not execution of `$FF` padding.
+- Both linked objects are resolved from ld65 debug records (module -> file ->
+  line -> span -> segment) and each content kind must lie inside the declared
+  window at its actual logical address; the first linked byte must be at the
+  window base and every non-empty segment's output-file offset (`ooffs`) must
+  identity-map to the window (`ooffs == start - window_start`), so the 8 KiB
+  file offset maps one-to-one onto the window (rejecting reversed file order or
+  load/run mismatches). Code and data regions may not overlap, and the data
+  object may not contain assembled instruction spans.
+- Every declared entry must be a linked label in that bank, an instruction
+  boundary inside the code region (never the data region), and must not
+  collide with a bank0 API/dispatcher/body symbol. An entry that only exists
+  in another bank is refused as undeclared.
+- The bank is linked self-contained (no shared-routine or external/bank
+  imports) with its own `bankN.cfg`; only declared same-bank code/data-object
+  references are allowed, and each imported symbol's linked address is verified
+  against the definer object's extents. Provenance tracks both sources, and the
+  existing per-bank SHA-256 binding and promotion gate apply unchanged.
+
+Guarantee scope matches §9: structural verification of the declaration, the
+link and the declared entries, not a CPU-execution monitor or a disassembler.

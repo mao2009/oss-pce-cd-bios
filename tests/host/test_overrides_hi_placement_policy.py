@@ -29,11 +29,22 @@ def _dbg(slot, segment, address, size=3):
 
 class TestOverridesHiPlacementPolicy(unittest.TestCase):
     def test_baseline_matches_implementation_ledger(self):
-        # The static policy baseline must not drift from the trusted ledger:
-        # every slot with a recorded DEV implementation is an existing API.
+        # The static baseline is the set of PRE-EXISTING APIs and must never
+        # absorb a genuinely NEW slot: every implemented slot is either in the
+        # baseline (OVERRIDES, below the probe overlay) or is actually placed
+        # in OVERRIDES_HI by its source. The baseline itself stays static.
         ledger = json.loads((ROOT / "spec" / "dev_implementations.json").read_text())
         implemented = {s["id"] for s in ledger["slots"] if s.get("implementation")}
-        self.assertEqual(EXISTING_OVERRIDE_SLOTS, implemented)
+        hi_slots = {int(p.stem.removeprefix("slot_"), 16)
+                    for p in (ROOT / "src" / "overrides").glob("slot_*.s")
+                    if '.segment "OVERRIDES_HI"' in p.read_text(encoding="utf-8")}
+        self.assertTrue(EXISTING_OVERRIDE_SLOTS <= implemented)
+        self.assertFalse(EXISTING_OVERRIDE_SLOTS & hi_slots)
+        # A new API may be placed in OVERRIDES_HI or, when bank0 headroom
+        # allows, directly in OVERRIDES. $50 is the latter (Lane C).
+        self.assertTrue(hi_slots <= implemented)
+        self.assertTrue(EXISTING_OVERRIDE_SLOTS <= implemented - hi_slots)
+        self.assertIn(0x50, implemented - hi_slots)
 
     def test_existing_slot_in_overrides_hi_rejected(self):
         # An existing API body (slot $1E is in the baseline) must not move.

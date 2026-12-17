@@ -13,8 +13,8 @@ WITHOUT mapping the slot:
   only the FAR_BANK immediate changed, and its stack bound is re-derived from
   the assembled bytes ($47 body max push depth 1 + dispatcher net 6 = $07
   dispatcher entry, caller SP >= $09);
-- capacity: the slot stays unmapped and the measured experimental bank0
-  headroom is smaller than one dispatcher.
+- capacity: the slot stays unmapped; the experimental profile has room for one
+  dispatcher and the normal DEV headroom covers the Owner-approved real cost.
 
 Host-only. No real core, no boot, no ABI verification, no compatibility claim.
 """
@@ -46,9 +46,50 @@ DISPATCHER_ENTRY_MIN = 0x07
 BODY_ENTRY_MIN = 0x01
 CALLER_SP_MIN = 0x09
 DISPATCHER_SIZE = 62
+# Real bank0 cost of wiring $47: the full 62-byte body/dispatcher. The 5-byte
+# fallback stub is NOT credited: the Owner-approved budget covers the real cost.
+NORMAL_BANK0_COST = DISPATCHER_SIZE
+
+# Decoded instruction sequence of the prepared body linked at $C000. This is a
+# project-own regression pin, NOT an ABI: it catches same-length substitutions
+# (e.g. `ldx #$00` -> `ldx #$01`) that a structural verifier cannot see. Branch
+# operands are the decoder's target labels at base $C000, so any code-size
+# change shifts them and fails closed (re-pin deliberately).
+ATNI_BODY_SEQUENCE = [
+    ("php", ""), ("cld", ""), ("stx", "$F8"), ("stx", "$FA"),
+    ("bit", "$FA"), ("bpl", "LC017"), ("eor", "#$FF"), ("clc", ""),
+    ("adc", "#$01"), ("lda", "$F8"), ("eor", "#$FF"), ("adc", "#$00"),
+    ("sta", "$F8"), ("lda", "$F8"), ("lsr", "a"), ("lsr", "a"),
+    ("lsr", "a"), ("tax", ""), ("lda", "LC02D,x"), ("bit", "$FA"),
+    ("bpl", "LC029"), ("eor", "#$FF"), ("clc", ""), ("adc", "#$01"),
+    ("ldx", "#$00"), ("plp", ""), ("rts", ""),
+]
 
 PUSHES = {"php", "pha", "phx", "phy"}
 POPS = {"plp", "pla", "plx", "ply"}
+
+
+def _assemble_body(work, text):
+    """Assemble+link the prepared body at $C000; returns the linked file bytes."""
+    cfg = ('MEMORY { ROM: start = $C000, size = $2000, file = %O; }\n'
+           'SEGMENTS { CODE: load = ROM, type = ro, start = $C000; }\n')
+    return _assemble_link(work, text, cfg, "body.s")
+
+
+def _body_sequence(raw, base=0xC000):
+    """(instruction list up to and including `rts`, remaining table bytes)."""
+    from build_rom import decode
+    sequence = []
+    address = base
+    remaining = bytes(raw)
+    while remaining:
+        length, mnemonic, operand = decode(remaining, address)
+        sequence.append((mnemonic, operand))
+        address += length
+        remaining = remaining[length:]
+        if mnemonic == "rts":
+            break
+    return sequence, remaining
 
 
 def _code(text):
@@ -81,8 +122,9 @@ class TestPreparedArtifactsNotMapped(unittest.TestCase):
 
     def test_disposition_records_measured_capacity(self):
         text = DISPOSITION.read_text(encoding="utf-8")
-        for phrase in ("BLOCKED_CAPACITY", "$E21A-$E800", "$E21F-$E7B0",
-                       "80 B", "Owner-approved capacity"):
+        for phrase in ("IMPLEMENTED (DEV only, OVERRIDES_HI)", "$E21A-$E735",
+                       "$E206-$E7B9", "203 B", "71 B", "Owner-approved capacity",
+                       "$FF7A-$FFF5", "62 B used by $47"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, text)
 
@@ -113,14 +155,11 @@ class TestModelVsBody(unittest.TestCase):
     @requires_cc65
     def test_assembled_body_is_byte_identical_to_fixture(self):
         from build_rom import decode
-        body_cfg = ('MEMORY { ROM: start = $C000, size = $2000, file = %O; }\n'
-                    'SEGMENTS { CODE: load = ROM, type = ro, start = $C000; }\n')
         fixture_cfg = ('MEMORY { ROM: start = $C000, size = $2000, file = %O; }\n'
                        'SEGMENTS { OVERRIDES_HI: load = ROM, type = ro, start = $C000; }\n')
         with tempfile.TemporaryDirectory() as td:
             work = Path(td)
-            body = _assemble_link(work, BODY.read_text(encoding="utf-8"), body_cfg,
-                                  "body.s")
+            body = _assemble_body(work, BODY.read_text(encoding="utf-8"))
             fixture = _assemble_link(work, FIXTURE.read_text(encoding="utf-8"),
                                      fixture_cfg, "fixture.s")
             # Same link base $C000 for both, so absolute operands are comparable.
@@ -133,6 +172,36 @@ class TestModelVsBody(unittest.TestCase):
                 self.assertNotEqual(mnemonic, ".byte")
                 address += length
                 remaining = remaining[length:]
+
+    @requires_cc65
+    def test_assembled_body_instruction_sequence(self):
+        """Exact decoded instruction sequence, then exactly the 17-byte table."""
+        with tempfile.TemporaryDirectory() as td:
+            body = _assemble_body(Path(td), BODY.read_text(encoding="utf-8"))
+        sequence, table = _body_sequence(body)
+        self.assertEqual(sequence, ATNI_BODY_SEQUENCE)
+        self.assertEqual(len(table), 17)
+
+    @requires_cc65
+    def test_same_length_body_mutants_are_detected(self):
+        """Negative test: same-length substitutions change the pinned sequence."""
+        good = BODY.read_text(encoding="utf-8")
+        mutants = {
+            "ldx_result_hi": ("    ldx #0              ; X = 0",
+                              "    ldx #1              ; X = 0"),
+            "shift_sense": ("    lsr a               ; \\",
+                            "    asl a               ; \\"),
+            "table_index_register": ("    lda at_t17,x        ; A = T[h]",
+                                     "    lda at_t17,y        ; A = T[h]"),
+        }
+        for name, (old, new) in mutants.items():
+            with self.subTest(mutant=name):
+                text = good.replace(old, new, 1)
+                self.assertNotEqual(text, good, f"mutant {name} did not apply")
+                with tempfile.TemporaryDirectory() as td:
+                    body = _assemble_body(Path(td), text)
+                sequence, _table = _body_sequence(body)
+                self.assertNotEqual(sequence, ATNI_BODY_SEQUENCE, name)
 
 
 class TestDispatcherStackBound(unittest.TestCase):
@@ -236,7 +305,7 @@ class TestDispatcherStackBound(unittest.TestCase):
             self.assertEqual(max_depth, BODY_ENTRY_MIN)
 
 
-class TestCapacityBlocked(unittest.TestCase):
+class TestCapacityBudget(unittest.TestCase):
     @requires_cc65
     def test_experimental_bank0_headroom_is_smaller_than_a_dispatcher(self):
         from build_multibank_experimental import _overrides_extent
@@ -258,6 +327,31 @@ class TestCapacityBlocked(unittest.TestCase):
             # undeclared: unblocking it is an owner decision outside this lane.
             self.assertGreaterEqual(headroom, DISPATCHER_SIZE)
             ledger = json.loads((ROOT / "spec" / "multibank_map.json").read_text())
+            self.assertNotIn("47", ledger["slots"])
+
+    @requires_cc65
+    def test_normal_dev_bank0_headroom_covers_the_body_dispatcher_cost(self):
+        from build_multibank_experimental import _overrides_extent
+        from build_rom import parse_dbg
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "dev"
+            subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "build_rom.py"),
+                 "--mode", "debug", "--output", str(out)],
+                check=True, timeout=180, env={**os.environ},
+                stdout=subprocess.DEVNULL)
+            dbg = parse_dbg((out / "dev.dbg").read_text(encoding="utf-8"))
+            _start, end = _overrides_extent(dbg)
+            headroom = 0xE800 - end
+            # $E800 overlay floor: the linked OVERRIDES extent may never cross it.
+            self.assertGreaterEqual(headroom, 0)
+            # Owner-approved capacity: the measured normal DEV headroom must hold
+            # the real 62 B body/dispatcher, not the historical 57 B net lower
+            # bound. $47 stays unlinked here; this is the budget tripwire only.
+            self.assertGreaterEqual(headroom, NORMAL_BANK0_COST,
+                                    "normal DEV bank0 headroom is below the real "
+                                    "$47 body/dispatcher cost")
+            ledger = json.loads((ROOT / "spec" / "multibank_map_dev.json").read_text())
             self.assertNotIn("47", ledger["slots"])
 
 

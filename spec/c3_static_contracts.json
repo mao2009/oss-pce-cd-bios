@@ -40,6 +40,8 @@
     "bios": [
       "src/ad_reset_idle.s",
       "src/adt_dma_routine.s",
+      "src/bank6/slot_41_bank6.s",
+      "src/bank6/slot_4F_bank6.s",
       "src/boot.s",
       "src/cd_media_state.s",
       "src/dev_boot_internal.s",
@@ -63,6 +65,8 @@
       "src/overrides/slot_30.s",
       "src/overrides/slot_31.s",
       "src/overrides/slot_32.s",
+      "src/overrides/slot_33.s",
+      "src/overrides/slot_34.s",
       "src/overrides/slot_38.s",
       "src/overrides/slot_39.s",
       "src/overrides/slot_3A.s",
@@ -78,7 +82,11 @@
       "src/overrides/slot_44.s",
       "src/overrides/slot_45.s",
       "src/overrides/slot_46.s",
+      "src/overrides/slot_47.s",
       "src/overrides/slot_4F.s",
+      "src/trampoline/multibank_dispatcher_41.s",
+      "src/trampoline/multibank_dispatcher_4F.s",
+      "src/overrides/slot_50.s",
       "src/reset_entry.s"
     ],
     "fixture": [
@@ -90,6 +98,7 @@
       "src/bank3/slot_45_bank3.s",
       "src/bank4/slot_42_bank4.s",
       "src/bank5/slot_44_bank5.s",
+      "src/bank7/data_logo.s",
       "src/cd_base_2base.s",
       "src/cd_base_proto.s",
       "src/cd_load_exec_payload.s",
@@ -100,6 +109,8 @@
       "src/cd_read_probe.s",
       "src/cd_reset_probe.s",
       "src/cdda_probe.s",
+      "src/display/logo_display_call.s",
+      "src/bank7/code_logo_display.s",
       "src/ex_dotmod.s",
       "src/ex_memopen.s",
       "src/ex_satclr.s",
@@ -123,6 +134,9 @@
       "src/cd_read_probe.s": "development-only CD-ROM2 sector-read diagnostic (#5)",
       "src/cd_reset_probe.s": "development-only CD-ROM2 bus-reset diagnostic (#10)",
       "src/cdda_probe.s": "development-only CD-DA observation diagnostic (#15)",
+      "src/display/logo_display_call.s": "DEV-only bank0-side MPR6 save/switch/restore wrapper for the #1248 logo display (Issue #1248); LOGO_CALL segment is declared by no bank cfg, so it is never linked into the normal/production BIOS; not firmware code",
+      "src/bank7/code_logo_display.s": "DEV-only bank7 code+data display routine for the #1248 logo (Issue #1248); LOGO_MAIN is linked only in the experimental multibank map as bank7 code_data (with src/bank7/data_logo.s), never in the normal/production BIOS boot; not firmware code",
+      "src/bank7/data_logo.s": "DEV-only bank7 data unit for the #1248 logo (Issue #1248); includes the merged #1247 logo data only (no instructions); declared only in the experimental multibank map as part of bank7 code_data, never in the normal/production BIOS boot; not firmware code",
       "src/startup_probe.s": "development-only System Card startup checkpoint (#4)",
       "src/ipl_loader_g5_glue.s": "experimental-only XSEL selection + EX_DSPOFF slot33 wrapper for the PUBLIC IPL loader G5 image (Issue #800); never linked into the normal/production BIOS, not firmware code",
       "src/cd_base_2base.s": "experimental-only CD_BASE 2-base recbase0/1 fragment for G5 synthetic + opt-in commercial (2-system bases); never linked into the normal/production BIOS, not firmware code",
@@ -140,10 +154,10 @@
       "src/trampoline/multibank_dispatcher_34.s": "experimental-only bank0 trampoline for slot $34 EX_DMAMOD (Issue #62/#1011); OVERRIDES segment; saves caller state on stack page only; temporarily switches MPR6 to bank2 and restores it on the single return path; MPR7 fixed bank0; SEI masks MPR6 switch window only; stack precondition S >= $0A at dispatcher entry (experimental-only); never linked into the normal/production BIOS, not firmware code",
       "src/trampoline/multibank_dispatcher_45.s": "experimental-only bank0 trampoline for slot $45 MA_SIN (Issue #79/#1011 capacity layout); OVERRIDES segment; saves caller state on stack page only; temporarily switches MPR6 to bank3 and restores it on the single return path; MPR7 fixed bank0; SEI masks MPR6 switch window only; stack precondition S >= $08 at dispatcher entry (caller SP >= $0A, experimental-only; R2-03 transitive for $46 tail-jump); never linked into the normal/production BIOS, not firmware code",
       "src/cd_ram_load_link.s": "experimental-only CD RAM-load linkage fragment for synthetic media (Issue #241); never linked into the normal/production BIOS, not firmware code",
-      "src/bank4/slot_42_bank4.s": "experimental-only multibank body for slot $42 MA_DIV16S (Issue #447/#1020); CODE segment at $C000 (MPR6 window, bank4); same division algorithm as src/overrides/slot_42.s, but the divisor/remainder I/O is the PUBLIC caller frame ($2110/$2111), not the dispatcher saves; MPR6 switch performed by the trampoline, MPR7 stays bank0 so the div16u_finish tail JMP into slot $43 resolves in bank0; X is the first TSX value for the whole body (the frame verifier refuses later X writes); stack precondition S >= $07 at body entry (S >= $0D at dispatcher entry, caller SP >= $11 before pushing the divisor); never linked into the normal/production BIOS, not firmware code",
-      "src/trampoline/multibank_dispatcher_42.s": "experimental-only bank0 trampoline for slot $42 MA_DIV16S (Issue #447/#1020); OVERRIDES segment, API entry $E0C6; saves caller A/X/P/MPR6 on the stack page only; FAR_RESULT_P delivers the body C/V/N/Z while keeping caller I; temporarily switches MPR6 to bank4 and restores it on the single return path; MPR7 fixed bank0; SEI masks the MPR6 switch window only; stack precondition S >= $0D at dispatcher entry (caller SP >= $0F after pushing the two divisor bytes, i.e. >= $11 before them; experimental-only); never linked into the normal/production BIOS, not firmware code",
-      "src/bank5/slot_44_bank5.s": "experimental-only multibank body for slot $44 MA_SQRT (Issue #78/#1020); never linked into normal/production BIOS",
-      "src/trampoline/multibank_dispatcher_44.s": "experimental-only bank0 trampoline for slot $44 MA_SQRT (Issue #78/#1020); never linked into normal/production BIOS"
+      "src/bank4/slot_42_bank4.s": "DEV-only multibank body for slot $42 MA_DIV16S (Issue #447/#1020); CODE segment at $C000 (MPR6 window, bank4); same division algorithm as src/overrides/slot_42.s, but the divisor/remainder I/O is the PUBLIC caller frame ($2110/$2111), not the dispatcher saves; MPR6 switch performed by the trampoline, MPR7 stays bank0 so the div16u_finish tail JMP into slot $43 resolves in bank0; X is the first TSX value for the whole body (the frame verifier refuses later X writes); stack precondition S >= $07 at body entry (S >= $0D at dispatcher entry, caller SP >= $11 before pushing the divisor); linked in the normal DEV diagnostic image (dev-multibank) and the experimental profile; never linked into the production BIOS",
+      "src/trampoline/multibank_dispatcher_42.s": "DEV-only bank0 trampoline for slot $42 MA_DIV16S (Issue #447/#1020); OVERRIDES segment, API entry $E0C6; saves caller A/X/P/MPR6 on the stack page only; FAR_RESULT_P delivers the body C/V/N/Z while keeping caller I; temporarily switches MPR6 to bank4 and restores it on the single return path; MPR7 fixed bank0; SEI masks the MPR6 switch window only; stack precondition S >= $0D at dispatcher entry (caller SP >= $0F after pushing the two divisor bytes, i.e. >= $11 before them); linked in the normal DEV diagnostic image (dev-multibank) and the experimental profile; never linked into the production BIOS",
+      "src/bank5/slot_44_bank5.s": "DEV-only multibank body for slot $44 MA_SQRT (Issue #78/#1020); linked in the normal DEV diagnostic image (dev-multibank) and the experimental profile; never linked into the production BIOS",
+      "src/trampoline/multibank_dispatcher_44.s": "DEV-only bank0 trampoline for slot $44 MA_SQRT (Issue #78/#1020); linked in the normal DEV diagnostic image (dev-multibank) and the experimental profile; never linked into the production BIOS"
     }
   },
   "files": {
@@ -189,12 +203,18 @@
       }
     },
     "src/boot.s": {
-      "role": "internal",
-      "tam": [],
+      "role": "reset_init",
+      "tam": [
+        {
+          "mask": "0x02",
+          "value": "0xF8",
+          "purpose": "MPR1 = $F8 work RAM/stack page at reset for the normal DEV logo call (#1248); SP=$FF set by TXS in the same entry"
+        }
+      ],
       "transfers": [],
       "vectors": {
         "irq_handlers": [
-          "reset_not_implemented"
+          "irq_not_implemented"
         ],
         "reset": "reset_not_implemented"
       }
@@ -497,6 +517,11 @@
       "tam": [],
       "transfers": []
     },
+    "src/overrides/slot_50.s": {
+      "role": "api",
+      "tam": [],
+      "transfers": []
+    },
     "src/reset_entry.s": {
       "role": "reset_init",
       "tam": [
@@ -706,6 +731,65 @@
           "purpose": "select VDC CR (R05)"
         }
       ]
+    },
+    "src/overrides/slot_33.s": {
+      "role": "api",
+      "tam": [
+        {
+          "mask": "0x01",
+          "value": "0xFF",
+          "purpose": "MPR0 = hardware page for the VDC window (IRQ masked by SEI)"
+        },
+        {
+          "mask": "0x01",
+          "value": "restore",
+          "reason": "caller MPR0 saved by TMA #$01 and restored before return"
+        }
+      ],
+      "transfers": [],
+      "mmio": {
+        "device": "VDC address / data ports",
+        "addresses": [
+          "0x0002"
+        ],
+        "mapping": "window"
+      },
+      "st": [
+        {
+          "op": "st0",
+          "purpose": "select VDC CR (R05)"
+        }
+      ]
+    },
+    "src/overrides/slot_34.s": {
+      "role": "api",
+      "tam": [],
+      "transfers": []
+    },
+    "src/overrides/slot_47.s": {
+      "role": "api",
+      "tam": [],
+      "transfers": []
+    },
+    "src/bank6/slot_41_bank6.s": {
+      "role": "api",
+      "tam": [],
+      "transfers": []
+    },
+    "src/bank6/slot_4F_bank6.s": {
+      "role": "api",
+      "tam": [],
+      "transfers": []
+    },
+    "src/trampoline/multibank_dispatcher_41.s": {
+      "role": "api",
+      "tam": [],
+      "transfers": []
+    },
+    "src/trampoline/multibank_dispatcher_4F.s": {
+      "role": "api",
+      "tam": [],
+      "transfers": []
     }
   }
 }

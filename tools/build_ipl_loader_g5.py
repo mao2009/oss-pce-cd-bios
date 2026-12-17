@@ -52,7 +52,7 @@ import tempfile
 from pathlib import Path
 
 if __package__:
-    from .build_rom import BANK_BYTES, EXISTING_OVERRIDE_SLOTS, G5_EXCLUDABLE_API_SLOTS, G5_REQUIRED_API_SLOTS, IMAGE_BYTES, ROOT, assemble_api_objects, overrides, validate_prepatch_api_area, verify_dev_rom
+    from .build_rom import BANK_BYTES, EXISTING_OVERRIDE_SLOTS, G5_EXCLUDABLE_API_SLOTS, G5_REQUIRED_API_SLOTS, IMAGE_BYTES, ROOT, assemble_api_objects, g5_fail_closed_slots, overrides, validate_prepatch_api_area, verify_dev_rom
     from .build_dev_ipl_loader_bios import LOADER_SOURCE, REQUIRED as LOADER_REQUIRED, parse_labels
     from .build_experimental_bios_boot import (
         CR_FAMILY_SOURCE,
@@ -67,7 +67,7 @@ if __package__:
     )
     from .environment import DEPENDENCIES, executable
 else:
-    from build_rom import BANK_BYTES, EXISTING_OVERRIDE_SLOTS, G5_EXCLUDABLE_API_SLOTS, G5_REQUIRED_API_SLOTS, IMAGE_BYTES, ROOT, assemble_api_objects, overrides, validate_prepatch_api_area, verify_dev_rom
+    from build_rom import BANK_BYTES, EXISTING_OVERRIDE_SLOTS, G5_EXCLUDABLE_API_SLOTS, G5_REQUIRED_API_SLOTS, IMAGE_BYTES, ROOT, assemble_api_objects, g5_fail_closed_slots, overrides, validate_prepatch_api_area, verify_dev_rom
     from build_dev_ipl_loader_bios import LOADER_SOURCE, REQUIRED as LOADER_REQUIRED, parse_labels
     from build_experimental_bios_boot import (
         CR_FAMILY_SOURCE,
@@ -415,14 +415,23 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
     # release image still carries the required symbols (Major review fix).
     g5_debug_flags = ["-g"]
     _g5_excluded = {s for s in overrides().keys() if s in G5_EXCLUDABLE_API_SLOTS}
-    objects = assemble_api_objects(output, mode, exclude_slots=_g5_excluded, required_slots=G5_REQUIRED_API_SLOTS)
+    # G5-only fail-closed classification (#1241): the bank0-only image has no
+    # body bank for these bank-dispatched slots, so their table entries must
+    # stay on the generated stub (X=slot) instead of switching MPR6 to $FF.
+    _g5_fail_closed = set(g5_fail_closed_slots(ROOT))
+    # G5 exclusion (Issue #1248): never link the LOGO_CALL wrapper here.
+    objects = assemble_api_objects(output, mode, exclude_slots=_g5_excluded,
+                                   required_slots=G5_REQUIRED_API_SLOTS,
+                                   stub_slots=_g5_fail_closed,
+                                   include_logo_wrapper=False)
     cfg = bank0_cfg_text_g5(output)
-    # With the $47 exclusion active the API area legitimately differs from the
-    # normal DEV ROM (the excluded body becomes its fallback stub and shifts
-    # later stubs/overrides). Link the same API objects alone as the exact
-    # expected image; the full G5 link must match it byte for byte.
+    # With a G5 exclusion active (currently $33; $47 when present) the API
+    # area legitimately differs from the normal DEV ROM (the excluded body
+    # becomes its fallback stub and shifts later stubs/overrides). Link the
+    # same API objects alone as the exact expected image; the full G5 link
+    # must match it byte for byte.
     api_reference = None
-    if _g5_excluded:
+    if _g5_excluded or _g5_fail_closed:
         api_reference = output / f"api-area-{variant}-g5.bin"
         subprocess.run([ld65, "-C", str(cfg), "-o", str(api_reference),
                         *map(str, objects)], check=True)
@@ -454,7 +463,7 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
     # contract excludes a slot, it must equal the exact API-only reference
     # linked from the same excluded object set instead (see the helper).
     validate_prepatch_api_area(
-        bank_bytes, original, excluded_slots=_g5_excluded,
+        bank_bytes, original, excluded_slots=_g5_excluded | _g5_fail_closed,
         api_reference=api_reference.read_bytes() if api_reference else None)
     # Ordered fail-closed patches: slot-$02 first, then slot-$33, then slot-$03
     # (same order and checks as tools/build_experimental_bios_boot.py).
@@ -495,6 +504,16 @@ def build_ipl_loader_g5_rom(original_path: Path, output: Path, sel: int,
     if bytes(patched[3 * 0x03:3 * 0x03 + 3]) != \
             bytes((0x4C, link_entry & 0xFF, (link_entry >> 8) & 0xFF)):
         raise ValueError("slot-$03 window is not the expected JMP link")
+    # G5-only fail-closed entries (#1241): each table entry must reach the
+    # generated stub with the correct slot number, never a trampoline.
+    unimpl = symbols["api_unimplemented"]
+    for slot in sorted(_g5_fail_closed):
+        at = 3 * slot
+        target = patched[at + 1] | (patched[at + 2] << 8)
+        off = target - 0xE000
+        expected = bytes((0xA2, slot, 0x4C, unimpl & 0xFF, (unimpl >> 8) & 0xFF))
+        if patched[at] != 0x4C or bytes(patched[off:off + len(expected)]) != expected:
+            raise ValueError(f"${slot:02X} G5 entry is not the fail-closed stub (X=slot)")
     # $4A must stay a stub (SIMULATED control separate, never wired here).
     at_4a = 3 * 0x4A
     if bytes(patched[at_4a:at_4a + 3]) != bytes(bank_bytes[at_4a:at_4a + 3]):

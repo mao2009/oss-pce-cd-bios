@@ -74,6 +74,7 @@ INTEGRATION_SHARDS = {
     ],
     "rc-2": [
         "test_ex_dspoff_real_core",
+        "test_direct_ex_dmamod_carry",
         "test_multibank_ex_dmamod_carry",
         "test_g5_2base",
         "test_g5_dotmod_24",
@@ -887,9 +888,12 @@ def _check_identity(evidence_list, identity):
 
 def _check_smoke_evidence(direct_evidence_path, rom_path, expected_pins):
     """Validate the transferred smoke evidence next to the direct evidence file
-    (MAJOR 3): presence, schema, PASS status, scope, pinned core revision, and
-    ROM-SHA identity against the handed-off ROM bytes. No re-generation, no
-    substitution: a fabricated PASS file fails schema/pin/digest binding."""
+    (MAJOR 3): presence, schema, PASS status, scope, pinned core revision and
+    selection identity, and ROM-SHA identity against the handed-off ROM bytes. No
+    re-generation, no substitution: a fabricated PASS file fails schema/pin/digest
+    binding, and candidate-mode evidence never satisfies the formal pin consumer."""
+    import core_provenance
+
     problems = []
     base = os.path.dirname(os.path.abspath(direct_evidence_path))
     smoke_path = os.path.join(base, SMOKE_EVIDENCE_NAME)
@@ -912,9 +916,20 @@ def _check_smoke_evidence(direct_evidence_path, rom_path, expected_pins):
     want_core = (expected_pins or {}).get("geargrafx")
     if not _is_nonempty_str(want_core):
         problems.append("direct: no expected Geargrafx pin to bind the smoke evidence")
-    elif smoke.get("geargrafx_revision") != want_core:
-        problems.append(f"direct: smoke evidence core mismatch "
-                        f"(evidence {smoke.get('geargrafx_revision')!r} vs expected {want_core!r})")
+    else:
+        recorded = smoke.get("geargrafx_revision")
+        if recorded != want_core:
+            problems.append(f"direct: smoke evidence core mismatch "
+                            f"(evidence {recorded!r} vs expected {want_core!r})")
+        identity = smoke.get("core_revision_identity")
+        identity_problem = core_provenance.pin_identity_problem(identity, want_core)
+        if identity_problem:
+            problems.append("direct: smoke evidence core identity is not the formal pin: "
+                            + identity_problem)
+        elif recorded != identity.get("selected_revision"):
+            problems.append("direct: smoke evidence geargraf_revision contradicts "
+                            "core_revision_identity.selected_revision "
+                            f"({recorded!r} vs {identity.get('selected_revision')!r})")
     if rom_path is None:
         problems.append("direct: no handoff ROM given for smoke digest binding")
     else:

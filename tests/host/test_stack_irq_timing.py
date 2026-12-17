@@ -86,7 +86,7 @@ class WiringTests(unittest.TestCase):
         self.assertIn("$(MAKE) stack-irq-timing", recipe)
 
     def test_patch_observer_and_mutants(self):
-        patch = (ROOT / "tests/integration/patches/geargrafx-b49ae82-stack-access-guard.patch").read_text(encoding="utf-8")
+        patch = (ROOT / "tests/integration/patches/geargrafx-0a74ecf-stack-access-guard.patch").read_text(encoding="utf-8")
         self.assertIn("gg_verify_clock_observer(gg_verify_stack_context, master_cycles);", patch)
         self.assertIn("if (gg_verify_stack_mutation != 8)", patch)
         self.assertIn("(m_transfer_state == 0 || gg_verify_stack_mutation == 9)", patch)

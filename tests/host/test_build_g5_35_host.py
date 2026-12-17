@@ -10,6 +10,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+import sys
+sys.path[:0] = [str(ROOT / "tools")]
+from rom_pins import family_pins  # noqa: E402
 
 # B1-analogous preservation-only scaffold bytes: PHP PHA PHX PHY PLY PLX PLA PLP RTS.
 B1_BODY = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28, 0x60))
@@ -64,46 +67,23 @@ B1_BODY = bytes((0x08, 0x48, 0xDA, 0x5A, 0x7A, 0xFA, 0x68, 0x28, 0x60))
 # OVERRIDES/FALLBACK layout; $35 FALLBACK stub moved $E1E6->$E1EB (+5). The 16
 # overlapping SHAs below were refreshed in 2293d0ec; this vector is refreshed to
 # the actual deterministic all-stub multibank-dev value.
-PAIR1_STUB35_VECTOR = (0x4C, 0xD7, 0xE1)  # R62 #1146 sync: $2F EX_BGOFF DEV override removes one 5-byte stub, so the linked $35 FALLBACK stub moved $E1E6 -> $E1E1 (after #1160 diet + #1146); within-tree stub-$35 == baseline invariant unchanged
+PAIR1_STUB35_VECTOR = (0x4C, 0xD2, 0xE1)  # $34 EX_DMAMOD link removes one 5-byte FALLBACK stub: $35 stub $E1D7 -> $E1D2
 # $32 EX_DSPON re-pin (Issue #60): +35B slot_32 body (shared publish tail with
 # slot_2E); FALLBACK 59->58 stubs so api_unimplemented $E229->$E226 and all
 # later stubs/overrides shift -5/-3; OVERRIDES end $E7FE, $E800 floor intact.
 # 16 fresh SHAs below (same matrix, pinned cc65 71746c8, debug); cross-checked
 # vs test-reported actuals; stub-$35 == all-stub-baseline invariant unchanged.
-PINNED_OVERLAPPING_16_STUB = {
-    "stub-stub-stub-stub":
-        "4dd2cefbd2a98c86e7516fa24fc20c0f77c47e7b28cb8df7d767c13ab39397a9",
-    "stub-stub-stub-experimental":
-        "f766047cb46aa20c81f77e97aefc7f41b2c80c29200b75617b02fd1ad78fbfca",
-    "stub-stub-experimental-stub":
-        "105c12efb0489b3b0fabfecdfee22719bbc46745d8ce38629d86b12f2f5d9a14",
-    "stub-stub-experimental-experimental":
-        "085e06909fc98f6d19a8afb7586cc8893aeb9ba02a569d49321a5e85e3de6384",
-    "stub-experimental-stub-stub":
-        "28c99f8a50aa6b7c0d7c6b57963eef6781218c1223abd8b26358437fc7676846",
-    "stub-experimental-stub-experimental":
-        "e5de1ee8e6124268804e5407f1a8bacb91060bb6bb0ff3204f746a7a96aaec19",
-    "stub-experimental-experimental-stub":
-        "4018cc8b938d704e0cc9c98b95daed5a3afe4de73633f5d5827ea157072ea941",
-    "stub-experimental-experimental-experimental":
-        "9daed500beb21b4788953dcee2946fcdfcde8e4ec1158cab00879280af0a5f24",
-    "experimental-stub-stub-stub":
-        "e882b37e0285003b61bcef5b3bd349d013c57c44dda3f1636874dcab7d5432b1",
-    "experimental-stub-stub-experimental":
-        "20e6bc4545a1a0afe8a5936699df45d1d1fc5c788c77199c938238639d2a0f56",
-    "experimental-stub-experimental-stub":
-        "679fb783fca65b2b74aae0aa3b7b09e0134516b7a924ef2f011ecf0bf4b74530",
-    "experimental-stub-experimental-experimental":
-        "5f400c95aad1ee40d96d1601b465e925c2981ea2dcc913bb95430341d4ba23e9",
-    "experimental-experimental-stub-stub":
-        "3986263d7d4ac5016643d5254f554fc9ef26ec3ecf3c386b7a40c5eb44af89b9",
-    "experimental-experimental-stub-experimental":
-        "c9f56a1e54456882454d00c8587fe6492e1ef812212baec7fa7c70137d5184e1",
-    "experimental-experimental-experimental-stub":
-        "df93e9445c8debde56806caf83207dc4a20db90670ec9b47ec60ff63dbfba34c",
-    "experimental-experimental-experimental-experimental":
-        "27d0b4933e8ef57c3cc7f959a86cdc8330dffff16da658cf917087baa7762128",
-}
+# R66 #1233 re-pin: the $44 bank5 dispatcher gained a 15 B runtime caller-SP
+# guard (caller SP < $09 now rejected), so bank0 OVERRIDES shifts +15 B in
+# every G5 stub-default image. Base 671c8a90 (parent 31e27a6a, origin/main
+# 9d485815); pinned cc65 71746c8; cross-checked vs test-reported actuals.
+# Pre-guard values started at af103c4b...
+# #1236 R1 (history): the $34 EX_DMAMOD direct body grew 40 -> 41 B (+1 B) in
+# lower OVERRIDES, shifting later bank0 bodies; same 32-build matrix and
+# pinned cc65 71746c8; regenerated from the builder, not hand-derived.
+# PR #1254 re-pinned this family for the $42 MA_DIV16S normal-DEV bank4
+# migration; the approved values live in spec/rom_pins.json.
+PINNED_OVERLAPPING_16_STUB = family_pins("g5-stub-default")
 
 
 def redirect_window_changed(diff, base, size=3, skip_first=True):
@@ -146,6 +126,35 @@ class BuildSprdma35HostTests(unittest.TestCase):
         cls.orig = out / "dev-only-not-compatible-syscard3.pce"
         assert cls.orig.is_file()
         cls.normal = cls.orig.read_bytes()
+        # The G5 build excludes the DEV-only OVERRIDES_HI bodies ($33 EX_DSPOFF,
+        # $47 MA_ATNI), which restore their fallback stubs and shift the later
+        # API area. This baseline links the normal DEV ROM without them, i.e.
+        # the exact excluded layout (byte-identical to the builder's API-only
+        # reference).
+        import json
+        import shutil
+        root = Path(cls._tmp.name) / "root-excluded"
+        shutil.copytree(ROOT / "src", root / "src")
+        shutil.copytree(ROOT / "spec", root / "spec")
+        # A bank-dispatched slot is fail-closed in G5 (5-byte stub) even when
+        # it is not in the hardcoded exclusion set, so the reference layout
+        # must drop it too; the set is derived from the DEV map, not guessed.
+        excluded_slots = (set(build_rom.G5_EXCLUDABLE_API_SLOTS)
+                          | set(build_rom.g5_fail_closed_slots(ROOT)))
+        for _slot in sorted(excluded_slots):
+            (root / "src" / "overrides" / f"slot_{_slot:02X}.s").unlink(missing_ok=True)
+        # An excluded slot may also be multibank-mapped ($3F/$42/$44/$45):
+        # it must leave the map, and its bank must go when no other slot uses it.
+        map_path = root / "spec" / "multibank_map_dev.json"
+        data = json.loads(map_path.read_text(encoding="utf-8"))
+        for _slot in sorted(excluded_slots):
+            entry = data["slots"].pop(f"{_slot:02X}", None)
+            if entry is not None and not any(
+                    s["bank"] == entry["bank"] for s in data["slots"].values()):
+                data["banks"].pop(str(entry["bank"]), None)
+        map_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        cls.normal_excluded = build_rom.build(
+            Path(cls._tmp.name) / "excluded", root=root).read_bytes()
 
     @classmethod
     def tearDownClass(cls):
@@ -173,7 +182,7 @@ class BuildSprdma35HostTests(unittest.TestCase):
             fb = syms["api_slot_35"]
             self.assertEqual(tuple(tab), (0x4C, fb & 0xFF, (fb >> 8) & 0xFF))
             self.assertEqual(data[3 * 0x35:3 * 0x35 + 3],
-                             self.normal[3 * 0x35:3 * 0x35 + 3])
+                             self.normal_excluded[3 * 0x35:3 * 0x35 + 3])
             # Stub default must not link the experimental body.
             self.assertNotIn("ex_sprdma_entry", syms)
             self.assertNotIn(B1_BODY, data,
@@ -202,7 +211,10 @@ class BuildSprdma35HostTests(unittest.TestCase):
             data = rom.read_bytes()
             self.assertEqual(len(data), 262144)
             self.assertNotIn("ex_sprdma_entry", syms)
-            pinned = "4dd2cefbd2a98c86e7516fa24fc20c0f77c47e7b28cb8df7d767c13ab39397a9"  # $2D re-pin (Issue #55); see PINNED_OVERLAPPING_16_STUB note
+            # #1236 R1 (history): $34 body 40 -> 41 B; same matrix value as the
+            # all-stub baseline above (cross-checked vs test-reported actual).
+            # PR #1254: current value from spec/rom_pins.json ($42 bank4 migration).
+            pinned = PINNED_OVERLAPPING_16_STUB["stub-stub-stub-stub"]  # $2D re-pin (Issue #55); see PINNED_OVERLAPPING_16_STUB note
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline")
 
@@ -247,7 +259,7 @@ class BuildSprdma35HostTests(unittest.TestCase):
             data = rom.read_bytes()
             self.assertNotIn("ex_sprdma_entry", syms)
             at_35 = 3 * 0x35
-            self.assertEqual(data[at_35:at_35 + 3], self.normal[at_35:at_35 + 3])
+            self.assertEqual(data[at_35:at_35 + 3], self.normal_excluded[at_35:at_35 + 3])
             import json
             man = json.loads((Path(td) / "manifest-host-others-g5.json").read_text())
             self.assertIn("$4A", man["experimental_slots"])
@@ -459,6 +471,7 @@ class BuildSprdma35HostTests(unittest.TestCase):
         sys.path[:0] = [str(ROOT / "tools")]
         import build_ipl_loader_g5_2base as b2
         normal = bytes(self.normal)
+        normal_excluded = bytes(self.normal_excluded)
         slots = ((0x4A, "cd_4a", "$4A", "ex_memopen_entry", "src/ex_memopen.s", None),
                  (0x25, "cd_25", "$25", "ex_scrmod_entry", "src/ex_scrmod.s", B1_BODY),
                  (0x24, "cd_24", "$24", "ex_dotmod_entry", "src/ex_dotmod.s", B1_BODY),
@@ -502,7 +515,7 @@ class BuildSprdma35HostTests(unittest.TestCase):
                                 self.assertEqual(data[body - 0xE000:body - 0xE000 + 9], pin)
                         else:
                             self.assertNotIn(entry, syms)
-                            self.assertEqual(data[at:at + 3], normal[at:at + 3])
+                            self.assertEqual(data[at:at + 3], normal_excluded[at:at + 3])
                             self.assertNotIn(src, man["experimental_sources"])
                     # API-area discipline: the $02 fallback sequence becomes
                     # JMP proto+NOPs; $33/$03 tables become JMP to the linked
@@ -527,8 +540,16 @@ class BuildSprdma35HostTests(unittest.TestCase):
                     for (slot, _, _, _, _, _), val in zip(slots, combo):
                         if val == "experimental":
                             windows |= set(range(3 * slot, 3 * slot + 3))
-                    self.assertEqual(len(windows), 11 + 3 * sum(v == "experimental" for v in combo))
-                    diff = {i for i in range(0x1000) if data[i] != normal[i]}
+                    # Issue #1248: the G5 variant link excludes the LOGO_CALL
+                    # wrapper that the excluded-layout normal reference links
+                    # (19 B after its shorter OVERRIDES); that region is a
+                    # documented extra diff window here.
+                    _wrapper = bytes.fromhex("08 48 43 40 48 78 a9 07 53 40 20 00 c0 68 53 40 68 28 60")
+                    _logo_at = normal_excluded[:0x1000].find(_wrapper)
+                    self.assertGreaterEqual(_logo_at, 0)
+                    windows |= set(range(_logo_at, _logo_at + len(_wrapper)))
+                    self.assertEqual(len(windows), 11 + 3 * sum(v == "experimental" for v in combo) + len(_wrapper))
+                    diff = {i for i in range(0x1000) if data[i] != normal_excluded[i]}
                     self.assertLessEqual(diff, windows)
                     # Issue #835 item 4: per selected redirect window,
                     # at least one operand byte changed (a legal redirect
@@ -579,7 +600,10 @@ class BuildSprdma35HostTests(unittest.TestCase):
                          # PINNED_OVERLAPPING_16_STUB note).
                          # $2D re-pin (Issue #55): same 4b19e48a image.
                          # $3B re-pin (Issue #69, merged): same 7f8487c9 image.
-                         "4dd2cefbd2a98c86e7516fa24fc20c0f77c47e7b28cb8df7d767c13ab39397a9",
+                         # #1236 R1 (history): $34 body 40 -> 41 B (same regenerated
+                         # all-stub baseline as PINNED_OVERLAPPING_16_STUB).
+                         # PR #1254: current value from spec/rom_pins.json.
+                         PINNED_OVERLAPPING_16_STUB["stub-stub-stub-stub"],
                          "all-stub default differs from pinned baseline")
 
 

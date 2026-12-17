@@ -55,16 +55,120 @@
 ;   the PoC precedent only; every new instance MUST declare and re-prove its
 ;   own bound (see tests/host/test_wave4_laneB_dispatcher.py STACK_BOUNDS --
 ;   unlisted slots fail closed). Do NOT blindly apply $0D/$0B/$05 elsewhere.
-; - T-flag/IRQ scope: SEI masks only the MPR6 switch window; the final PLP
-;   restores caller P (incl. I). Verified domain is T=0, I=1 (guest enters
-;   with SEI); this file contains no block-transfer instructions
-;   (TIA/TDD/TII/TIN/TAI -- host-enforced). T=1 entry and IRQ reentrancy
-;   across the switch window are explicitly UNVERIFIED (tracked in #1024).
+; - T-flag/IRQ scope: `sei` runs immediately after the entry `php`, so IRQs
+;   are masked from there through the final `plp`: the guard, the MPR6
+;   save/switch, the body call and the MPR6 restore all run at I=1. The
+;   final `plp` restores caller P (incl. I) and only `rts` follows it, so
+;   for an I=0 caller the IRQ-exposed regions are OUTSIDE this file's
+;   protection: (1) caller JSR + entry PHP before `sei` (S >= caller_SP-3),
+;   (2) after the final PLP, before RTS (S = caller_SP-2: the two stashed
+;   result bytes stay below caller SP). In both, a 3-byte
+;   IRQ entry frame stays below caller SP for caller_SP >= $09; the IRQ
+;   handler's own stack use is outside this contract. Verified domain is
+;   T=0, I=1 (guest enters with SEI); this file contains no block-transfer
+;   instructions (TIA/TDD/TII/TIN/TAI -- host-enforced). T=1 entry and IRQ
+;   reentrancy are UNVERIFIED (tracked in #1024; this file does not settle
+;   all of #1024).
 .ifndef FAR_BANK
 .error "far_call.inc requires FAR_BANK to be defined by the including slot file"
 .endif
+.ifndef FAR_ENTRY
+; Historical default: one body per bank at the window start. An instance may
+; override it when a bank holds more than one body (the map's body_start must
+; agree; the build verifies the linked label against it).
+FAR_ENTRY = $C000
+.endif
     php              ; [1] save caller P (I/D/C/N/Z incl. T via PLP)
     sei              ; IRQs off across the MPR6 switch window
+.ifdef FAR_SP_GUARD
+.ifndef FAR_SP_MIN
+.error "FAR_SP_GUARD requires FAR_SP_MIN (the API's caller-SP floor) in the slot instance"
+.endif
+.ifndef FAR_SP_MAX
+; No ceiling beyond the 8-bit wrap threshold by default ($44). An API whose
+; caller pushes a 4-byte operand block must declare $FB in its slot instance.
+FAR_SP_MAX = $FF
+.endif
+    ; Runtime caller-SP guard (#1233), before the MPR6 save/switch and before
+    ; any frame push. FAR_SP_MIN is the per-API floor: the caller SP
+    ; immediately before the public JSR (slot instance file; = the trusted
+    ; dispatcher entry bound + 2 for the caller's JSR).
+    ;
+    ; The compare values are DERIVED from this prologue, never hardcoded:
+    ;   caller JSR          pushes 2 (PCH, PCL)  S = caller_SP - 2
+    ;   entry PHP (above)   pushes 1             S = caller_SP - 3
+    ;   guard PHX           pushes 1             S = caller_SP - 4
+    ;   TSX                                      X = S = caller_SP - 4
+    ; in 8-bit arithmetic, so ACCEPT <=> FAR_SP_MIN - 4 <= X <= FAR_SP_MAX - 4.
+    ; FAR_SP_MAX (default $FF) is the caller-SP CEILING; the upper compare
+    ; rejects X >= FAR_SP_MAX - 3.
+    ; - $44 (default $FF): the upper compare is the WRAP threshold, not a
+    ;   second floor: X = $FC..$FF is exactly caller_SP = $00..$03 (the
+    ;   subtraction wrapped), which the lower compare alone would accept for
+    ;   any floor <= $FC.
+    ; - $41/$4F (FAR_SP_MAX = $FB): the caller pushes four operand bytes
+    ;   before the JSR, so caller_SP > $FB means those pushes start at
+    ;   caller_SP + 4 > $FF and wrap through $00; the 4-byte stack operand
+    ;   access can then cross the $2100-$21FF stack page. Owner ruling:
+    ;   JSR-before SP $FC-$FF is REJECTED for these APIs. The same compare
+    ;   still rejects the wrapped $00-$03 (X = $FC..$FF >= $F8).
+    ;
+    ; FAR_SP_MIN-1..FAR_SP_MIN-4 (every floor here exceeds 4): no push wraps;
+    ; the guard rejects only because of the floor. The stack is balanced and
+    ; nothing was written above caller SP.
+    ; caller_SP $00..$03: X is $FC..$FF and the second compare rejects. S has
+    ; already wrapped through $00, and the wrapping push differs per value
+    ; (it is not always the caller's JSR):
+    ;   $00  caller JSR writes $00,$FF (JSR itself wraps; $FF is above SP)
+    ;   $01  caller JSR writes $01,$00 (S $00->$FF); PHP writes $FF
+    ;   $02  caller JSR writes $02,$01; PHP writes $00 (S->$FF); PHX $FF
+    ;   $03  caller JSR writes $03,$02; PHP $01; PHX $00 (S->$FF)
+    ; At $00..$02 a byte above caller SP was written before the guard could
+    ; stop it, and the guard cannot undo it. At $03 no byte above caller SP
+    ; was written, but X=$FF is indistinguishable from a large SP, so the
+    ; reject is conservative. Only the return contract is asserted for
+    ; $00..$03, NOT live-stack protection for arbitrary SP. The reject RTS
+    ; restores S to caller_SP in all four cases.
+    ;
+    ; Reject returns normally (RTS) with a DEFINED but AUXILIARY signal:
+    ; C = 1, A/X/Y preserved, every other P bit = caller P. C = 1 alone does
+    ; NOT identify a reject: the normal path restores caller P (C included),
+    ; so a caller that entered with C = 1 also returns C = 1 after a
+    ; successful call. The body never runs on reject, so A is not a result
+    ; there; an out-of-contract return must not be used as one.
+    ; IRQs are already masked by the SEI above; the guard restores caller P
+    ; (including I) on both paths, so the reject path does not change I.
+    ; NMI is NOT masked by SEI (3-byte entry frame assumed). Per-API
+    ; boundaries are derived per slot from the normal deepest S = caller_SP
+    ; - D (D = 2 JSR + 6 dispatcher net + the body's pushes) and recorded in
+    ; each slot instance file; the handler's own stack use is UNSETTLED.
+    ; (a) The pinned Geargrafx core has no NMI execution path: NMI is
+    ; NOT_APPLICABLE as a measurable path, which is NOT a safety proof.
+    ; (b) Real-hardware NMI is UNKNOWN (unmeasured here).
+    ; (c) $34's "NMI assumed absent" design note is $34's own DEV
+    ; assumption and is NOT a contract of any guarded slot.
+    ; (d) A guarded slot's DEV call condition is caller SP >= FAR_SP_MIN,
+    ; T=0, I=1, and NMI absent across the call (per-API). MPR6 is held at the
+    ; body bank across the body window, so an NMI handler must be
+    ; bank-agnostic or preserve MPR6. This is NOT a genuine ABI VERIFIED,
+    ; DEV_CALLABLE or release approval. T=1 entry and IRQ/NMI reentry are
+    ; UNVERIFIED (#1024).
+    ; Evidence limits: the real-core run observes the FINAL MPR6 value only;
+    ; that MPR6 is actually switched to the body bank is proven by the
+    ; static verifier + host model, not by that observation. P preservation
+    ; is structural (entry PHP / final PLP pairing): the pinned core's PLP is
+    ; partial, so P values after the call are evidence only.
+    FAR_SP_PROBE_BYTES = 4          ; JSR 2 + entry PHP 1 + guard PHX 1
+    FAR_SP_MIN_X       = FAR_SP_MIN - FAR_SP_PROBE_BYTES
+    FAR_SP_MAX_X       = FAR_SP_MAX - FAR_SP_PROBE_BYTES + 1
+    phx              ; [G1] save X (TSX below clobbers it)
+    tsx              ; X = S = caller_SP - FAR_SP_PROBE_BYTES
+    cpx #FAR_SP_MIN_X  ; caller_SP - 4 >= FAR_SP_MIN - 4  <=>  caller_SP >= FAR_SP_MIN
+    bcc @far_sp_reject
+    cpx #FAR_SP_MAX_X  ; X >= FAR_SP_MAX - 3  <=>  caller_SP > FAR_SP_MAX (or wrapped)
+    bcs @far_sp_reject
+    plx              ; restore X
+.endif
     pha              ; [2] save A (TMA6 below clobbers A)
     phx              ; [3] save X (Y passes through untouched)
     tma6             ; A = current MPR6
@@ -80,7 +184,7 @@
     lda $2102,x      ; A = body input X
     tax              ; X = body input X
     pla              ; A = body input A
-    jsr $C000        ; body bank entry: Y/P per body contract, results per body contract
+    jsr FAR_ENTRY    ; body bank entry: Y/P per body contract, results per body contract
 .ifdef FAR_RESULT_P
     php              ; [6] save body P (result C/V/N/Z, I=1 from the SEI window)
 .endif
@@ -191,3 +295,13 @@
     plx              ; X = parked result X
     plp              ; restore caller P (incl. I from SEI window)
     rts
+.ifdef FAR_SP_GUARD
+@far_sp_reject:
+    ; Defined reject convention (#1233): C = 1; A, X, Y and every other P
+    ; bit are the caller's. The stack is balanced: PLX pops the guard PHX,
+    ; PLP pops the entry PHP, RTS pops the caller JSR return address.
+    plx
+    plp
+    sec
+    rts
+.endif

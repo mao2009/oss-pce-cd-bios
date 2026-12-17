@@ -1,7 +1,10 @@
 """Host checks for the project-own EX_DMAMOD (slot $34) DMA-mode contract (Issue #62, DEV only).
 
 Scope: a Python model of the documented contract (not the assembly) plus an exact instruction-sequence
-check of src/bank2/slot_34_bank2.s (multibank-experimental body). No HuC6280 execution happens here. These checks are NOT evidence of
+check of the one shared algorithm, src/ex_dmamod_body.inc, as included by
+src/bank2/slot_34_bank2.s (multibank-experimental body) and by the linked direct
+normal-DEV body src/overrides/slot_34.s (option C, linked after #1233).
+No HuC6280 execution happens here. These checks are NOT evidence of
 behaviour on hardware or on the Geargrafx core; the genuine System Card EX_DMAMOD ABI stays
 UNVERIFIED/HYPOTHESIS (see docs/62-ex-dmamod-contract.md).
 
@@ -9,30 +12,54 @@ DEV contract (PROJECT_SPEC_ONLY):
   in : A = DMA-mode byte, legal $00/$01 only (bit 0). X/Y are not inputs and never written.
   ok : A <= $01 -> mirror $2243 := A; VDC AR := 15 (DCR), DCR-low := A via ST0+ST1 only
        (high byte never touched, no ST2 write); C=0. A, X, Y, MPRs and I/D/T preserved.
-  ng : A >= $02 -> C=1, no VDC access; the routine executes no pushes on the
-       reject path, so only the caller's JSR return address is written (balanced
-       by RTS). A, X, Y, MPRs and other flags preserved (N/Z are the CMP result,
-       not a contract).
+  ng : A >= $02 -> C=1, no VDC access; the routine saves/restores caller P
+       (one PHP/PLP pair) so only the caller's JSR return address and that one
+       transient byte are written (balanced by RTS). A, X, Y, MPRs and
+       I/D/T/N/V/Z preserved (C is the result).
   MPR1 must map work RAM ($F8) at call time; the routine never remaps MPR1.
   Window: MPR0 = $FF with IRQs masked (SEI); MPR0 restored before RTS (same as slot $2E/$3A).
   Stack: max 4 bytes simultaneous below the JSR return (PHP, PHY Y, PHA A, PHA MPR0);
   caller SP (before JSR) must be >= $06. SP=$05 or lower is out of contract.
 """
 import re
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = ROOT / "src" / "bank2" / "slot_34_bank2.s"
+sys.path.insert(0, str(ROOT / "tools"))
+
+from environment import executable, requires_cc65  # noqa: E402
+
+ALGORITHM = ROOT / "src" / "ex_dmamod_body.inc"
+BANK2_BODY = ROOT / "src" / "bank2" / "slot_34_bank2.s"
+DIRECT_BODY = ROOT / "src" / "overrides" / "slot_34.s"
+INCLUDE_LINE = '.include "../ex_dmamod_body.inc"'
+SOURCE = BANK2_BODY
+
+
+def _expand(path):
+    """Source text with .include lines expanded (relative to the including file)."""
+    lines = []
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        stripped = line.split(";")[0].strip()
+        if stripped.startswith(".include "):
+            target = stripped.split("\"", 2)[1]
+            lines.append(_expand(Path(path).parent / target))
+        else:
+            lines.append(line)
+    return "\n".join(lines) + "\n"
 
 # Exact instruction sequence (comments and directives stripped). Any change must update this on purpose.
 EXPECTED = [
-    "cmp #$02", "bcs dmamod_reject",
-    "php", "sei", "phy", "pha", "tma #$01", "pha", "lda #$ff", "tam #$01",
+    "php", "cmp #$02", "bcs dmamod_reject",
+    "sei", "phy", "pha", "tma #$01", "pha", "lda #$ff", "tam #$01",
     "lda #$0f", "sta a:$0000", "pla", "tay", "pla",
     "sta $2243", "sta a:$0002",
     "pha", "tya", "tam #$01", "pla", "ply", "plp", "clc", "rts",
-    "sec", "rts",
+    "plp", "sec", "rts",
 ]
 
 
@@ -46,7 +73,7 @@ def dmamod_model(a, mirror=None, dcr_lo=None, y=None):
 
 
 def _instructions():
-    text = SOURCE.read_text(encoding="utf-8")
+    text = _expand(SOURCE)
     ops = []
     for line in text.splitlines():
         stripped = line.split(";")[0].strip()
@@ -101,7 +128,7 @@ class DmamodSourceTests(unittest.TestCase):
     def test_exact_instruction_sequence(self):
         self.assertEqual(_instructions(), EXPECTED)
 
-    def test_body_is_at_most_40_bytes(self):
+    def test_body_is_at_most_41_bytes(self):
         sizes = {"cmp": 2, "bcs": 2, "php": 1, "sei": 1, "phy": 1, "pha": 1, "tma": 2, "tam": 2,
                  "lda": 2, "sta": 3, "pla": 1, "tay": 1, "tya": 1, "ply": 1, "plp": 1, "clc": 1,
                  "sec": 1, "rts": 1}
@@ -112,7 +139,9 @@ class DmamodSourceTests(unittest.TestCase):
             if mnemonic in ("lda", "sta"):
                 size = 3 if re.search(r"(a:\$|\$[0-9a-f]{3,4})", op) else 2
             total += size
-        self.assertLessEqual(total, 40, f"body is {total} bytes, budget is 40")
+        # 40 B algorithm + 1 B for the reject exit's PLP: the entry PHP must
+        # precede the range CMP so both exits restore caller P (issue #1236 R1).
+        self.assertLessEqual(total, 41, f"body is {total} bytes, budget is 41")
 
     def test_vdc_access_uses_absolute_form_only(self):
         ops = _instructions()
@@ -148,12 +177,12 @@ class DmamodSourceTests(unittest.TestCase):
                             "PLY must follow the TAY/TYA MPR0 park")
 
     def test_header_marks_dev_only_unverified(self):
-        text = SOURCE.read_text(encoding="utf-8")
+        text = _expand(SOURCE)
         for marker in ("DEV ONLY", "PROJECT_SPEC_ONLY", "UNVERIFIED", "Issue #62", "$2243"):
             self.assertIn(marker, text, f"header must carry {marker!r}")
 
     def test_no_reference_bios_text(self):
-        text = SOURCE.read_text(encoding="utf-8").lower()
+        text = _expand(SOURCE).lower()
         for banned in ("system card bios dump", "reference bios code", "copied from"):
             self.assertNotIn(banned, text)
 
@@ -164,10 +193,10 @@ class DmamodStackTests(unittest.TestCase):
     def test_ok_path_max_pushes_is_4(self):
         self.assertEqual(4 + 2, 6)
 
-    def test_reject_path_max_pushes_is_0(self):
-        # Reject path: cmp #$02 / bcs dmamod_reject / sec / rts, no pushes inside routine.
-        # Only the caller's JSR return address (2 bytes) is written, by the caller.
-        self.assertEqual(0 + 2, 2)
+    def test_reject_path_max_pushes_is_1(self):
+        # Reject path: php / cmp / bcs / plp / sec / rts: one transient P byte,
+        # popped before SEC so the caller's N/Z are restored and C is the result.
+        self.assertEqual(1 + 2, 3)
 
     def test_sp_06_is_contract_lower_bound(self):
         # SP=$06: JSR uses $05/$04 (SP -> $04), then 4 pushes use $04/$03/$02/$01 (SP -> $00).
@@ -184,6 +213,50 @@ class DmamodStackTests(unittest.TestCase):
         sp_after_jsr = sp - 2  # $03
         sp_after_4_pushes = (sp_after_jsr - 4) & 0xFF  # $FF (wrapped)
         self.assertEqual(sp_after_4_pushes, 0xFF)  # SP wraparound: out of contract.
+
+
+class DmamodDirectBodyPreparationTests(unittest.TestCase):
+    """Option C: direct lower-OVERRIDES body prepared, not linked until #1233."""
+
+    def test_both_bodies_share_one_algorithm(self):
+        for wrapper in (BANK2_BODY, DIRECT_BODY):
+            text = wrapper.read_text(encoding="utf-8")
+            self.assertIn(INCLUDE_LINE, text, f"{wrapper} must include the shared algorithm")
+            self.assertNotIn("cmp #$02", text, f"{wrapper} must not duplicate the algorithm")
+            self.assertNotIn("tam #$01", text, f"{wrapper} must not duplicate the algorithm")
+        self.assertEqual(_instructions(), EXPECTED)
+
+    def test_direct_body_is_lower_overrides_without_mpr6_switch(self):
+        text = _expand(DIRECT_BODY).lower()
+        self.assertIn('.segment "overrides"', text)
+        for op in ("tam6", "tma6", "tam #$06", "tma #$06"):
+            self.assertNotIn(op, text, "the direct path runs in bank0 and must not switch MPR6")
+
+    def test_direct_body_documents_stack_floor_and_capacity_dependency(self):
+        text = DIRECT_BODY.read_text(encoding="utf-8")
+        for marker in ("LINKED", "#1233", "23a34985", "$06", "No MPR6 switch",
+                       "Owner ruling 3.A"):
+            self.assertIn(marker, text)
+
+    @requires_cc65
+    def test_direct_body_assembles_to_41_bytes(self):
+        cfg = ('MEMORY { BANK0: start = $E000, size = $2000, file = %O, fill = yes, fillval = $FF; }\n'
+               'SEGMENTS { OVERRIDES: load = BANK0, type = ro; }\n')
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            (td / "bank0.cfg").write_text(cfg, encoding="utf-8")
+            subprocess.run([executable("ca65"), str(DIRECT_BODY), "-o", str(td / "slot_34.o")],
+                           check=True, capture_output=True, text=True)
+            subprocess.run([executable("ld65"), "-C", str(td / "bank0.cfg"),
+                            "-o", str(td / "bank0.bin"), "-m", str(td / "dev.map"),
+                            str(td / "slot_34.o")],
+                           check=True, capture_output=True, text=True)
+            map_text = (td / "dev.map").read_text(encoding="utf-8")
+            image = (td / "bank0.bin").read_bytes()
+        match = re.search(r"OVERRIDES\s+Offs=000000\s+Size=([0-9A-Fa-f]+)", map_text)
+        self.assertIsNotNone(match, "linked map must record the OVERRIDES segment")
+        self.assertEqual(int(match.group(1), 16), 41)
+        self.assertEqual(len(image), 0x2000)
 
 
 if __name__ == "__main__":

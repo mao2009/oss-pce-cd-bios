@@ -97,6 +97,12 @@ def declared_extra_banks(root=ROOT):
         bank = spec.get("bank")
         if isinstance(bank, int) and bank != 0:
             banks.add(bank)
+    # Declared banks without slots (e.g. bank7 code_data logo, Issue #1248)
+    # are populated too, not padding.
+    for bank_key in (data.get("banks") or {}):
+        bank = int(bank_key)
+        if bank != 0:
+            banks.add(bank)
     return frozenset(banks)
 
 
@@ -121,7 +127,12 @@ def check_capacity_floor(rom, segments, populated_extra_banks=()):
     if ends["OVERRIDES"] >= FLOOR:
         raise ValueError(f'OVERRIDES ends at ${ends["OVERRIDES"]:04X}: '
                          f'intrudes into the reserved ${FLOOR:04X}-$EFFF probe overlay')
+    if "LOGO_CALL" in segments and ends["LOGO_CALL"] > FLOOR:
+        raise ValueError(f'LOGO_CALL ends at ${ends["LOGO_CALL"]:04X}: '
+                         f'intrudes into the reserved ${FLOOR:04X}-$EFFF probe overlay')
     ordered = ["APITABLE", "FALLBACK", "OVERRIDES", "BOOT"]
+    if "LOGO_CALL" in segments:
+        ordered.insert(3, "LOGO_CALL")  # between OVERRIDES and BOOT
     if "OVERRIDES_HI" in segments:
         if starts["OVERRIDES_HI"] <= FLOOR:
             raise ValueError(f'OVERRIDES_HI starts at ${starts["OVERRIDES_HI"]:04X}: '

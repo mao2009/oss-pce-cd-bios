@@ -34,13 +34,13 @@ import re
 import subprocess
 
 if __package__:
-    from .build_rom import API_IMPLEMENTATION, BANK_BYTES, IMAGE_BYTES, ROOT, assemble_api_objects, verify_dev_rom
+    from .build_rom import API_IMPLEMENTATION, BANK_BYTES, IMAGE_BYTES, ROOT, assemble_api_objects, validate_prepatch_api_area, verify_dev_rom
     from .build_cdload_exec import DISC_SECTORS, EXEC_ADDRESS, EXPECTED_MPR, SECTOR_BYTES, encode_sector, parse_labels
     from .cue_analysis import analyze, user_sector
     from .environment import DEPENDENCIES, executable
     from .experimental_track_selection import assembler_defines, selection_from_cue, verify_media_identity
 else:
-    from build_rom import API_IMPLEMENTATION, BANK_BYTES, IMAGE_BYTES, ROOT, assemble_api_objects, verify_dev_rom
+    from build_rom import API_IMPLEMENTATION, BANK_BYTES, IMAGE_BYTES, ROOT, assemble_api_objects, validate_prepatch_api_area, verify_dev_rom
     from build_cdload_exec import DISC_SECTORS, EXEC_ADDRESS, EXPECTED_MPR, SECTOR_BYTES, encode_sector, parse_labels
     from cue_analysis import analyze, user_sector
     from environment import DEPENDENCIES, executable
@@ -1171,7 +1171,22 @@ def build_experimental_payload(output: Path, mode="debug") -> tuple[bytes, dict]
     return code, symbols
 
 
-def build_experimental_bios_boot(original_path: Path, output: Path, mode="debug", cue_path=None, payload_code=None, payload_symbols=None) -> Path:
+def _api_only_cfg(output: Path) -> Path:
+    """bank0.cfg with the non-API segments optional (API-only reference link)."""
+    text = (ROOT / "src" / "bank0.cfg").read_text(encoding="utf-8")
+    for seg in ("BOOT", "VECTORS"):
+        needle = f"    {seg}: load = ROM0, type = ro"
+        if text.count(needle) != 1:
+            raise ValueError(f"bank0.cfg layout changed: expected exactly one {seg} segment line")
+        start = text.index(needle)
+        end = text.index("\n", start)
+        text = text[:start] + text[start:end].replace("type = ro", "type = ro, optional = yes") + text[end:]
+    cfg = output / "bank0-api-reference.cfg"
+    cfg.write_text(text, encoding="utf-8")
+    return cfg
+
+
+def build_experimental_bios_boot(original_path: Path, output: Path, mode="debug", cue_path=None, payload_code=None, payload_symbols=None, fail_closed_slots=None) -> Path:
     if mode not in ("debug", "release"):
         raise ValueError("MODE must be debug or release")
     if cue_path is None:
@@ -1193,7 +1208,13 @@ def build_experimental_bios_boot(original_path: Path, output: Path, mode="debug"
             raise ValueError("experimental boot compiler/linker does not report pinned cc65 build ID")
     output.mkdir(parents=True, exist_ok=True)
     debug_flags = ["-g"] if mode == "debug" else []
-    objects = assemble_api_objects(output, mode)
+    fail_closed = set(fail_closed_slots or ())
+    if fail_closed:
+        # G5 exclusion (Issue #1248): never link the LOGO_CALL wrapper here.
+        objects = assemble_api_objects(output, mode, stub_slots=fail_closed,
+                                         include_logo_wrapper=False)
+    else:
+        objects = assemble_api_objects(output, mode, include_logo_wrapper=False)
     for source, defines in _experimental_boot_units(selected):
         obj = output / (source.stem + ".o")
         subprocess.run([ca65, str(source), *defines, "-o", str(obj), *debug_flags], check=True)
@@ -1211,8 +1232,22 @@ def build_experimental_bios_boot(original_path: Path, output: Path, mode="debug"
     # Unified wiring: ALL THREE callees are linked into the experimental BOOT region,
     # so the pre-patch bank must still match the normal DEV ROM across the whole
     # API table/override area. Only this experimental image diverges.
-    if bank_bytes[:0x1000] != original[:0x1000]:
-        raise ValueError("experimental pre-patch bank changed the API table/override area")
+    # With #1217 merged, OVERRIDES_HI starts at the same fixed $FF7A in both
+    # builds, so the slot-$33 table entry is identical too.
+    # A G5 fail-closed slot (stub instead of dispatcher) legitimately shifts the
+    # API area, so compare against an API-only reference linked from the same
+    # object set, exactly like the IPL-loader G5 path (no masked bytes).
+    # The API-only reference is always built: this G5-style link never links
+    # the normal-DEV LOGO_CALL wrapper (Issue #1248 G5 exclusion), so its
+    # $E000-$EFFF area legitimately differs from the normal DEV ROM there
+    # even when no API slot is fail-closed. The reference (same object set)
+    # is therefore the authoritative pre-patch baseline.
+    api_reference = output / "api-area-reference.bin"
+    subprocess.run([ld65, "-C", str(_api_only_cfg(output)), "-o", str(api_reference),
+                    *map(str, objects)], check=True)
+    validate_prepatch_api_area(
+        bank_bytes, original, excluded_slots=fail_closed,
+        api_reference=api_reference.read_bytes())
     patch_addrs = parse_needed_labels(labels, _PROTO_PATCH_LABELS)
     if any(n not in patch_addrs for n in _PROTO_PATCH_LABELS):
         raise ValueError(f"experimental slot-02 patch symbols missing: {_PROTO_PATCH_LABELS}")
@@ -1234,6 +1269,16 @@ def build_experimental_bios_boot(original_path: Path, output: Path, mode="debug"
                                        slot33_addrs["experimental_slot_33"])
     patched = _redirect_slot03_to_link(patched, slot03_addrs["api_slot_03"],
                                        slot03_addrs["cd_read_link_entry"])
+    # G5 fail-closed entries: each table entry must reach the generated stub
+    # with the correct slot number, never a bank0 trampoline into an absent bank.
+    unimpl = patch_addrs["api_unimplemented"]
+    for slot in sorted(fail_closed):
+        at = 3 * slot
+        target = patched[at + 1] | (patched[at + 2] << 8)
+        off = target - 0xE000
+        expected = bytes((0xA2, slot, 0x4C, unimpl & 0xFF, (unimpl >> 8) & 0xFF))
+        if patched[at] != 0x4C or bytes(patched[off:off + len(expected)]) != expected:
+            raise ValueError(f"${slot:02X} G5 entry is not the fail-closed stub (X=slot)")
     slot02_addr = patch_addrs["api_slot_02"]
     slot33_stub, slot33_body = slot33_addrs["api_slot_33"], slot33_addrs["experimental_slot_33"]
     slot03_stub, link_entry = slot03_addrs["api_slot_03"], slot03_addrs["cd_read_link_entry"]
@@ -1252,7 +1297,12 @@ def build_experimental_bios_boot(original_path: Path, output: Path, mode="debug"
     # BOOT divergence (>= $F000, offset >= 0x1000) is expected (experimental
     # reset/loader/proto/dspoff/link) and covered by the vector/SEI checks that follow.
     allowed = unified_api_windows(slot02_addr)
-    api_diff = [i for i in range(0x1000) if data[i] != original[i]]
+    # Baseline is the validated pre-patch bank: a G5 fail-closed slot and/or
+    # the excluded LOGO_CALL wrapper legitimately shift the API area vs the
+    # normal DEV ROM, and the pre-patch bank was just verified against the
+    # same-object-set API reference above.
+    baseline = bank_bytes
+    api_diff = [i for i in range(0x1000) if data[i] != baseline[i]]
     if not set(api_diff) <= allowed:
         raise ValueError("experimental image changed the API area outside the "
                          "slot-$02/slot-$33/slot-$03 patch windows")

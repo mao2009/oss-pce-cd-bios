@@ -2,7 +2,7 @@
 """Issue #648 (S6 of #473): block transfers (TII/TIN/TDD/TIA/TAI) before the start and during the transfer.
 
 Test policy T (probe tests/integration/geargrafx_stack_access_guard.cpp, method "AT" = A + T, verification-only
-patch patches/geargrafx-b49ae82-stack-access-guard.patch, which adds only read-only transfer counter accessors):
+patch patches/geargrafx-0a74ecf-stack-access-guard.patch, which adds only read-only transfer counter accessors):
   pre-start   at the instruction start of a block opcode with transfer state 0, the six operands are peeked without
               a bus read. Every source and destination byte of the transfer (address sequences of the pinned
               source: TDD decrements both, TIN keeps the destination, TIA alternates the destination, TAI

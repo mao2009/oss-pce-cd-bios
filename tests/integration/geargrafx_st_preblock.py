@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Issue #365: pre-execution (EXECUTE breakpoint) blocking of ST0/ST1/ST2 on the pinned core.
 
-Pinned real Geargrafx debugger core (local GPL-3.0 link, b49ae82a012eade566d72e9d61c9d95a5caa4da3;
+Pinned real Geargrafx debugger core (local GPL-3.0 link, 0a74ecf7398a798f8b426818518ef0147fc6eced;
 no core code copied into this repo), fully synthetic BIOS/CD, MPR0 fixed to $00 (!= $FF).
 Synthetic guest per preblock mode (issue #198 layout plus a leading NOP at $3E00):
 

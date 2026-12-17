@@ -64,7 +64,7 @@ PROBE_OVERLAY_END = 0xEFFF
 # APIs) may use OVERRIDES_HI (Owner ruling 1.A).
 EXISTING_OVERRIDE_SLOTS = frozenset({
     0x1E, 0x21, 0x22, 0x23, 0x2D, 0x2E, 0x2F, 0x30, 0x31, 0x32,
-    0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x40, 0x41,
+    0x34, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x40, 0x41,
     0x42, 0x43, 0x44, 0x45, 0x46, 0x4F,
 })
 
@@ -76,22 +76,81 @@ VECTORS_START = 0xFFF6
 OVERRIDES_HI_START = 0xFF7A
 # Explicit G5 loader build contract (Issue #1216): slots the G5 loader
 # requires real bodies for. Any other slot present in src/overrides that is
-# classified as excludable is a DEV-only OVERRIDES_HI body and is excluded
+# classified as excludable is a DEV-only body/dispatcher and is excluded
 # from G5 builds. Excluding a required slot is a fail-closed error.
-G5_REQUIRED_API_SLOTS = frozenset({0x02, 0x03, 0x24, 0x25, 0x2B, 0x2C, 0x33, 0x35, 0x36, 0x4A})
-# Slots that may be excluded from G5 builds (DEV-only OVERRIDES_HI bodies).
-# A slot present in src/overrides that is neither required nor excludable is
-# NEVER excluded (fail safe): it keeps its real body in G5.
-G5_EXCLUDABLE_API_SLOTS = frozenset({0x47})
+G5_REQUIRED_API_SLOTS = frozenset({0x02, 0x03, 0x24, 0x25, 0x2B, 0x2C, 0x35, 0x36, 0x4A})
+# Slots that may be excluded from G5 builds (DEV-only API bodies or
+# dispatchers that a bank0-only G5 image must not link). A slot present in
+# src/overrides that is neither required nor excludable is NEVER excluded
+# (fail safe): it keeps its real body in G5.
+G5_EXCLUDABLE_API_SLOTS = frozenset({0x33, 0x3F, 0x42, 0x44, 0x45, 0x47})
 G5_PROFILE_ID = "g5-experimental"
-# Decision record (#1216):
+# Decision record (#1216, #1193, #1254, #1020):
+#   $42 MA_DIV16S: excludable from G5 builds. In the normal DEV multibank map
+#     $42 is a bank0 dispatcher that switches MPR6 to bank4 and JSRs $C000, but
+#     G5 images are bank0 plus $FF padding in every other bank. Linking it
+#     would execute $FF from the bank4 window with no return guarantee. G5
+#     therefore keeps the fallback stub for $42 (no dispatcher, bank4 stays
+#     $FF). This is a fail-closed safety exclusion, not an ABI change.
+#   $3F MA_MUL8U, $44 MA_SQRT, $45 MA_SIN: same fail-closed reason (Owner
+#     ruling, API-unit fail-closed). The normal DEV multibank map dispatches
+#     each to a bank that a G5 image leaves $FF, so G5 keeps their fallback
+#     stubs and drops their bank0 dispatchers. $46 MA_COS is deliberately NOT
+#     excluded: it is a bank0 body whose only external transfer is the tail
+#     `jmp api_slot_45`, so excluding $45 already resolves that jump to the
+#     $45 fallback stub (proved by tests/host/test_g5_api_failclosed.py).
+#     Excluding $46 as well would remove a working bank0 body for no safety
+#     gain.
 #   $47 MA_ATNI: excludable from G5 builds. Dependency evidence: no static/
 #     dynamic/table call or real-core need in the G5 loader path; capacity is
 #     recovered by dropping this DEV-only OVERRIDES_HI body.
-#   $33 EX_DSPOFF: REQUIRED in G5 (variant B passes through $33). It is NOT
-#     excluded; capacity for $33 is handled by keeping its body in place.
+#   $33 EX_DSPOFF: excludable from G5 builds (Owner ruling 2.A, this
+#     round; DEV-limited). The G5 image keeps its experimental BOOT
+#     implementation and redirects the $E099 table entry to it
+#     (experimental_slot_33), so the linked OVERRIDES_HI body is not the
+#     executed copy. Excluding it frees 41 B and was formally verified (link
+#     OK, pre-patch identity exact, dispatch to BOOT, other APIs unchanged)
+#     before this classification changed. The approval covers only this G5
+#     exclusion: it does not promote the ABI/JSR/DEV_CALLABLE status or
+#     release readiness.
 BANK_BYTES = 8192
 IMAGE_BYTES = 256 * 1024
+
+
+def verify_diagnostic_tail(data: bytes, original: bytes, code_end: int) -> None:
+    """Check a diagnostic bank0 tail against the exact DEV-window contract.
+
+    PROVENANCE: `original` MUST be the verified DEV ROM (every caller runs
+    verify_dev_rom() on it before linking); this helper trusts that and does not
+    re-prove it, so it never treats an arbitrary byte string as an API baseline.
+    `data` is the full diagnostic image and `code_end` is the bank0 offset one past
+    the diagnostic code ($1000 < code_end).
+
+    The contract is the DEV layout, not blanket $FF padding:
+      * code_end <= OVERRIDES_HI_START - FIRST_ENTRY (diagnostic code never
+        overlaps the OVERRIDES_HI window);
+      * [code_end, OVERRIDES_HI_START - FIRST_ENTRY) is $FF padding;
+      * [OVERRIDES_HI_START - FIRST_ENTRY, VECTORS_START - FIRST_ENTRY) equals the
+        base DEV ROM byte for byte, because that window may hold a genuine DEV API
+        body.
+    Vectors and other banks stay the caller's checks.
+    """
+    if len(data) != IMAGE_BYTES or len(original) != IMAGE_BYTES:
+        raise ValueError(f'diagnostic and DEV ROM must both have {IMAGE_BYTES} bytes')
+    hi_start = OVERRIDES_HI_START - FIRST_ENTRY
+    vectors_start = VECTORS_START - FIRST_ENTRY
+    if code_end <= 0x1000:
+        raise ValueError(f'diagnostic code end ${FIRST_ENTRY + code_end:04X} must be above $F000')
+    if code_end > hi_start:
+        raise ValueError(f'diagnostic code ends at ${FIRST_ENTRY + code_end:04X}, '
+                         f'overlapping the OVERRIDES_HI window at ${OVERRIDES_HI_START:04X}')
+    if data[code_end:hi_start] != b'\xFF' * (hi_start - code_end):
+        raise ValueError(f'unexpected non-$FF bytes between the diagnostic end and ${OVERRIDES_HI_START:04X}')
+    if data[hi_start:vectors_start] != original[hi_start:vectors_start]:
+        raise ValueError(f'diagnostic ${OVERRIDES_HI_START:04X}-${VECTORS_START - 1:04X} window '
+                         'differs from the DEV ROM')
+
+
 EXIT_OK, EXIT_ERROR, EXIT_BLOCKED = 0, 2, 3  # BLOCKED = expected release refusal, never a build error
 # What the DEV images (bios-dev and the diagnostic probes) actually implement. They link
 # src/overrides/*.s through assemble_api_objects(), so "NONE" would be false. This is one
@@ -134,18 +193,19 @@ def overrides(root: Path = ROOT) -> dict[int, Path]:
         result[num] = path
     return result
 def _dev_override_list() -> str:
-    """Human-readable list of implemented DEV override slots, sorted by slot number."""
+    """Human-readable list of implemented DEV override slots, sorted by slot number.
+
+    Display names come from spec/api_slots.json (the same input the API table
+    is built from), never from a second hand-maintained list: a newly linked
+    override cannot drift into an unnamed `slot_XX slot_XX` entry.
+    """
     ov = overrides()
-    names = {
-        0x1E: "EX_GETVER", 0x21: "EX_JOYSNS", 0x22: "EX_JOYREP", 0x23: "EX_SCRSIZ", 0x2D: "EX_IRQOFF", 0x2E: "EX_BGON", 0x2F: "EX_BGOFF", 0x30: "EX_SPRON", 0x31: "EX_SPROFF", 0x32: "EX_DSPON", 0x38: "EX_SETRCR", 0x39: "EX_SETRED", 0x3A: "EX_SETWRT", 0x3B: "EX_SETDMA", 0x3C: "EX_BINBCD", 0x3D: "EX_BCDBIN", 0x3E: "EX_RND",
-        0x3F: "MA_MUL8U", 0x40: "MA_MUL8S", 0x41: "MA_MUL16U",
-        0x42: "MA_DIV16S", 0x43: "MA_DIV16U", 0x44: "MA_SQRT", 0x45: "MA_SIN",
-        0x46: "MA_COS", 0x4F: "MA_MUL16S",
-    }
+    names = {slot["id"]: slot["candidate_name"] for slot in load_slots()}
     parts = []
     for slot in sorted(ov):
-        name = names.get(slot, f"slot_{slot:02X}")
-        parts.append(f"slot_{slot:02X} {name}")
+        if slot not in names:
+            raise ValueError(f"override slot ${slot:02X} has no spec/api_slots.json entry")
+        parts.append(f"slot_{slot:02X} {names[slot]}")
     return ", ".join(parts) + " (project-own, DEV only)"
 _API_IMPLEMENTATION = f'{_dev_override_list()}; '                       f'{81 - len(set(_DEV_OVERRIDE_SLOTS))} slots unimplemented'
 
@@ -155,26 +215,53 @@ API_IMPLEMENTATION = _API_IMPLEMENTATION
 
 
 
-def validate_g5_build_contract(profile_id=G5_PROFILE_ID, excluded_slots=None, required_slots=None):
+def g5_fail_closed_slots(root: Path = ROOT) -> frozenset[int]:
+    """Bank-dispatched API slots a bank0-only G5 image cannot serve (#1241).
+
+    Derived from the normal DEV multibank map, never hardcoded: a slot is
+    fail-closed in G5 exactly when the map routes it through a bank0
+    dispatcher into a non-bank0 body bank (an MPR6 switch into a window the
+    bank0-only G5 image pads with $FF). A slot that is bank0-resident (absent
+    from the map) is not classified, so the set shrinks automatically when an
+    API moves back to bank0 instead of turning a working API into a reject.
+    """
+    _path, map_dict = _load_dev_multibank_map(root, profile="dev-multibank", required=True)
+    slots = (map_dict or {}).get("slots", {})
+    return frozenset(int(k, 16) for k, v in slots.items()
+                     if v.get("dispatcher") == "bank0" and int(v.get("bank", 0)) != 0)
+
+
+def validate_g5_build_contract(profile_id=G5_PROFILE_ID, excluded_slots=None,
+                               required_slots=None, fail_closed_slots=None,
+                               root: Path = ROOT):
     """Minimal explicit G5 build/exclusion contract (fail closed).
 
-    Only two classifications exist: required slots (must keep their body) and
-    excludable slots (DEV-only OVERRIDES_HI bodies that may be dropped). A
-    slot is never classified by scanning the filesystem and an unclassified
-    slot is never excluded.
+    Three classifications exist: required slots (must keep their body),
+    excludable slots (DEV-only OVERRIDES_HI bodies that may be dropped), and
+    G5-only fail-closed slots (bank-dispatched entries redirected to the
+    generated stub, see g5_fail_closed_slots). A slot is never classified by
+    scanning the filesystem and an unclassified slot is never excluded or
+    fail-closed.
     """
     if profile_id != G5_PROFILE_ID:
         raise ValueError(f"G5 build contract violation: unknown profile {profile_id!r}")
     excluded = set(excluded_slots or ())
     required = set(required_slots or G5_REQUIRED_API_SLOTS)
-    conflict = excluded & required
+    fail_closed = set(fail_closed_slots or ())
+    conflict = (excluded | fail_closed) & required
     if conflict:
-        raise ValueError("G5 build contract violation: required API(s) excluded: "
+        raise ValueError("G5 build contract violation: required API(s) excluded or fail-closed: "
                          f"{sorted(f'${x:02X}' for x in conflict)}")
     unclassified = excluded - set(G5_EXCLUDABLE_API_SLOTS)
     if unclassified:
         raise ValueError("G5 build contract violation: unclassified API(s) excluded: "
                          f"{sorted(f'${x:02X}' for x in unclassified)}")
+    if fail_closed:
+        unclassified = fail_closed - g5_fail_closed_slots(root)
+        if unclassified:
+            raise ValueError("G5 build contract violation: API(s) fail-closed but not "
+                             "bank-dispatched in the DEV multibank map: "
+                             f"{sorted(f'${x:02X}' for x in unclassified)}")
     return True
 
 
@@ -192,6 +279,15 @@ def validate_prepatch_api_area(bank_bytes, original, *, excluded_slots,
     if len(bank_bytes) < 0x1000 or len(original) < 0x1000:
         raise ValueError("G5 pre-patch API area: bank image is too short")
     excluded = set(excluded_slots or ())
+    if api_reference is not None:
+        # An explicit reference (e.g. a link that legitimately excludes the
+        # normal-DEV LOGO_CALL wrapper) is authoritative even when no API
+        # slot is excluded: compare against the same-object-set link.
+        if len(api_reference) < 0x1000:
+            raise ValueError("G5 pre-patch API area: API reference is too short")
+        if bank_bytes[:0x1000] != api_reference[:0x1000]:
+            raise ValueError("G5 pre-patch bank changed the API table/override area")
+        return True
     if not excluded:
         if bank_bytes[:0x1000] != original[:0x1000]:
             raise ValueError("G5 pre-patch bank changed the API table/override area")
@@ -207,7 +303,9 @@ def validate_prepatch_api_area(bank_bytes, original, *, excluded_slots,
 
 def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, deadline=None,
                       exclude_slots: set[int] | None = None,
-                      required_slots: set[int] | None = None) -> list[Path]:
+                      required_slots: set[int] | None = None,
+                      stub_slots: set[int] | None = None,
+                      include_logo_wrapper: bool = True) -> list[Path]:
     """Assemble the generated API table plus every src/overrides/slot_XX.s object.
 
     Shared by the diagnostics that re-link bank0, so their API table and override
@@ -218,12 +316,24 @@ def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, d
     are excluded from direct override assembly and their bank0 dispatchers are
     assembled instead (matching the normal dev-multibank build). The map is loaded
     via the strict normal-dev loader (fail-closed; no silent fallback).
+
+    `stub_slots` is the G5-only fail-closed classification: those slots keep the
+    generated fallback stub (X=slot) instead of a dispatcher. It is never used by
+    the normal DEV build.
+
+    `include_logo_wrapper` (Issue #1248): when True (default) the bank0
+    LOGO_CALL wrapper object is assembled and appended, so diagnostic
+    re-links keep the normal DEV $E000-$EFFF area byte-identical. G5
+    builders pass False: their bank0-only images must not link the logo
+    wrapper (bank7 stays $FF padding there). The wrapper is skipped when
+    its source is absent from `root` (synthetic roots).
     """
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     ca65 = executable('ca65')
     chosen = overrides(root)
     excluded = set(exclude_slots or ())
+    stubbed = set(stub_slots or ())
     if required_slots is None:
         required = set(G5_REQUIRED_API_SLOTS)
     else:
@@ -233,11 +343,14 @@ def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, d
     # Explicit contract validation (fail closed).
     validate_g5_build_contract(profile_id=G5_PROFILE_ID,
                                excluded_slots=excluded,
-                               required_slots=required)
-    # Drop excluded slots from the DEV override set: their API table entries
-    # stay on the fallback stub (no body linked). Used by profiles that must
-    # not carry unrelated DEV API bodies in their BOOT/CODE region.
-    for slot in excluded:
+                               required_slots=required,
+                               fail_closed_slots=stubbed,
+                               root=root)
+    # Drop excluded and G5 fail-closed slots from the DEV override set: their
+    # API table entries stay on the fallback stub (no body linked). Exclusions
+    # keep unrelated DEV API bodies out of the G5 BOOT/CODE region; fail-closed
+    # slots must not dispatch into a bank the G5 image does not contain.
+    for slot in excluded | stubbed:
         chosen.pop(slot, None)
     # Strict normal-dev map load (R38-B01): no independent parse, no fallback.
     _map_path, map_dict = _load_dev_multibank_map(root, profile="dev-multibank", required=True)
@@ -245,7 +358,7 @@ def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, d
     map_slots: dict[int, dict] = {}
     for k, v in (raw_slots.items() if isinstance(raw_slots, dict) else []):
         slot_num = int(k, 16)
-        if slot_num in excluded:
+        if slot_num in excluded or slot_num in stubbed:
             continue
         if slot_num not in chosen:
             raise ValueError(f"normal DEV multibank map references non-override slot ${k}")
@@ -267,6 +380,13 @@ def assemble_api_objects(output: Path, mode: str = 'debug', root: Path = ROOT, d
         obj = output / (f"slot_{slot:02X}.o")
         _bounded_run([ca65, str(disp), '-o', str(obj), '-g'], deadline=deadline, check=True)
         objects.append(obj)
+    if include_logo_wrapper:
+        logo_src = root / 'src' / 'display' / 'logo_display_call.s'
+        if logo_src.is_file():
+            obj = output / 'logo_display_call.o'
+            debug = mode == 'debug'
+            _bounded_run([ca65, str(logo_src), '-o', str(obj), *(['-g'] if debug else [])], deadline=deadline, check=True)
+            objects.append(obj)
     return objects
 
 
@@ -474,16 +594,42 @@ def verify_bank(bank: bytes, overridden: set[int] | None = None, dbg: dict | Non
     reset = bank[0x1FFE] | (bank[0x1FFF] << 8)
     if not (0xE000 <= reset < 0xFFF6):
         raise ValueError(f'Reset vector ${reset:04X} invalid')
-    if any(int.from_bytes(bank[p:p+2], 'little') != reset for p in range(0x1ff6, 0x2000, 2)):
-        raise ValueError('all development interrupt vectors must reach diagnostic reset')
+    # IRQ/BRK/Timer/NMI vectors share one diagnostic park loop (BRA self in
+    # src/boot.s); the reset entry itself is no longer a pure handler since
+    # it sets up and calls the logo (Issue #1248, c3 CI-3.05), so interrupt
+    # vectors must NOT be forced onto the reset entry any more.
+    irq_vectors = {int.from_bytes(bank[p:p+2], 'little') for p in range(0x1ff6, 0x1ffe, 2)}
+    if len(irq_vectors) != 1:
+        raise ValueError('development interrupt vectors must share one diagnostic park handler')
+    park = irq_vectors.pop()
+    park_at = park - FIRST_ENTRY
+    if bank[park_at:park_at+2] != b'\x80\xfe':  # BRA -2 (park loop)
+        raise ValueError(f'development interrupt vectors must reach a BRA-self park loop, not ${park:04X}')
     at = reset - FIRST_ENTRY
-    if bank[at:at+5] != bytes.fromhex('78 a2 ff 80 fe'):
-        raise ValueError('Reset diagnostic must SEI, LDX FF, BRA self')
+    # Two accepted reset shapes: the legacy SEI/LDX #$FF/BRA-self stop loop
+    # (builds without the logo bank) and the normal DEV logo shape
+    # (SEI/LDX #$FF/TXS/LDA #$F8/TAM #$02/JSR logo/BRA-self, Issue #1248).
+    # Byte-identical rebuild (verify_dev_rom) pins which shape a DEV ROM has.
+    logo_target = None
+    if bank[at:at+5] == bytes.fromhex('78 a2 ff 80 fe'):
+        pass
+    elif (bank[at] == 0x78 and bank[at+1:at+3] == bytes.fromhex('a2 ff')
+          and bank[at+3] == 0x9A and bank[at+4:at+6] == bytes.fromhex('a9 f8')
+          and bank[at+6:at+8] == bytes.fromhex('53 02')
+          and bank[at+8] == 0x20 and bank[at+11:at+13] == bytes.fromhex('80 fe')):
+        logo_target = bank[at+9] | (bank[at+10] << 8)
+    else:
+        raise ValueError('Reset diagnostic must SEI, LDX FF, BRA self (with optional logo setup/call before the loop)')
     # Reserved overlay region $E800-$EFFF must remain FF (no hidden payload).
+    # Checked before the logo target range so an overlay intrusion (e.g. a
+    # displaced OVERRIDES pushing LOGO_CALL into the window) is reported as
+    # the overlay violation it is.
     reserved = bank[0x800:0x1000]  # offsets $0800-$0FFF within the $E000-based bank
     if reserved != b'\xFF' * len(reserved):
         off = next(i for i, b in enumerate(reserved) if b != 0xFF)
         raise ValueError(f'reserved $E800-$EFFF region not all padding at ${0xE800 + off:04X}')
+    if logo_target is not None and not (0xE100 <= logo_target < 0xE800):
+        raise ValueError(f'logo call target ${logo_target:04X} outside LOGO_CALL window $E100-$E7FF')
     if overridden:  # stubs and table are sound; now the override bodies (structure only)
         if dbg is not None:
             verify_overrides(bank, overridden, dbg, deadline=deadline)
@@ -714,11 +860,36 @@ def verify_image(data: bytes, overridden: set[int] | None = None, dbg: dict | No
 
     # Structural verification for declared extra banks using the multibank verifier.
     if __package__:
-        from .build_multibank_experimental import verify_multibank as _verify_multibank, load_multibank_map as _load_mb_map
+        from .build_multibank_experimental import (verify_multibank as _verify_multibank,
+                                                   load_multibank_map as _load_mb_map,
+                                                   resolve_shared_routines as _resolve_shared)
     else:
-        from build_multibank_experimental import verify_multibank as _verify_multibank, load_multibank_map as _load_mb_map
+        from build_multibank_experimental import (verify_multibank as _verify_multibank,
+                                                  load_multibank_map as _load_mb_map,
+                                                  resolve_shared_routines as _resolve_shared)
     # Load map with expected profile for fail-closed check.
-    _load_mb_map(map_path, expected_profile=profile)
+    ledger = _load_mb_map(map_path, expected_profile=profile)
+    # Named shared routines are resolved from the linked bank0 debug symbols,
+    # exactly as the build resolves them from the -Ln label file. The map
+    # never pins an address.
+    shared_resolved = None
+    if ledger['shared_names']:
+        wanted = set(ledger['shared_names'])
+        labels: dict[str, int] = {}
+        for record in dbg.get('sym', []):
+            name = record.get('name')
+            if name not in wanted or record.get('addrsize') != 'absolute':
+                continue
+            try:
+                value = int(record.get('val', ''), 16)
+            except ValueError:
+                continue
+            if name in labels and labels[name] != value:
+                raise ValueError(f'duplicate bank0 symbol definition: {name} '
+                                 f'(${labels[name]:04X} and ${value:04X})')
+            labels.setdefault(name, value)
+        window = (ledger['banks'][0]['window_start'], ledger['banks'][0]['window_end'])
+        shared_resolved = _resolve_shared(ledger['shared_names'], labels, window)
     extra = {}
     for i in sorted(declared - {0}):
         bb = bytes(data[i * BANK_BYTES:(i + 1) * BANK_BYTES])
@@ -729,7 +900,8 @@ def verify_image(data: bytes, overridden: set[int] | None = None, dbg: dict | No
             raise ValueError(f"multibank DEV ROM structural verification requires per-bank debug info for bank{i}")
         extra[i] = (bb, bank_dbg)
     _verify_multibank(bytes(data[:BANK_BYTES]), bytes(data), dbg, set(overridden or []),
-                      extra_banks=extra, deadline=deadline, map_path=map_path)
+                      extra_banks=extra, deadline=deadline, map_path=map_path,
+                      shared_resolved=shared_resolved)
 
 
 def release_gate(overridden: set[int]) -> None:

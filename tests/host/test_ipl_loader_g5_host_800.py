@@ -36,17 +36,120 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from environment import requires_cc65  # noqa: E402
 from build_dev_ipl_loader_bios import build_ipl_loader_bios  # noqa: E402
-from build_rom import IMAGE_BYTES, build, overrides, verify_dev_rom  # noqa: E402
+from build_rom import (G5_EXCLUDABLE_API_SLOTS, IMAGE_BYTES, build, g5_fail_closed_slots,
+                       overrides, verify_dev_rom)  # noqa: E402
 
 
 ORIGINAL = ROOT / "build" / "debug" / "bios-dev" / "dev-only-not-compatible-syscard3.pce"
 SEL = 0x0109  # synthetic INDEX 01 used by geargrafx_ipl_loader (265)
 
 
+def _mapped_banks(m: dict) -> set:
+    """Banks the map actually references (bank0 is always linked).
+
+    `bank` is a decimal int but `dispatcher`/`body` are `bankN` strings, so
+    each field is parsed by its own schema instead of one shared int().
+    """
+    used = {0}
+    for slot, spec in m["slots"].items():
+        used.add(int(spec["bank"]))
+        for role in ("dispatcher", "body"):
+            ref = spec[role]
+            match = re.fullmatch(r"bank(\d+)", str(ref))
+            if match is None:
+                raise ValueError(
+                    f"multibank map slot ${slot} {role} reference {ref!r} is not 'bankN'")
+            used.add(int(match.group(1)))
+    return used
+
+
+def _map_without_excluded(m: dict, excluded) -> dict:
+    """Map copy with excluded slots (and then unreferenced banks) removed.
+
+    The multibank map must not reference a slot whose body was just removed
+    (fail-closed means a stub, not a bank-dispatched entry). A bank is kept
+    only while a remaining slot still references it.
+    """
+    excluded = sorted(set(excluded))
+    slots = {k: v for k, v in m["slots"].items() if int(k, 16) not in excluded}
+    used = _mapped_banks({"slots": slots})
+    banks = {k: v for k, v in m["banks"].items() if int(k, 10) in used}
+    return {**m, "slots": slots, "banks": banks}
+
+
+def _normal_dev_rom_with_excluded(output: Path, excluded) -> bytes:
+    """Normal DEV ROM linked as if the G5-excluded slots were not implemented.
+
+    The G5 builders exclude DEV-only OVERRIDES_HI bodies, which restores their
+    5-byte fallback stubs and shifts the later API area. Pins compared against
+    the normal DEV ROM must use this excluded layout (byte-identical to the
+    builder's API-only reference), or they silently encode the pre-exclusion
+    layout.
+    """
+    import shutil
+    excluded = sorted(set(excluded))
+    root = Path(output).parent / ("root-excl-" + "-".join(f"{s:02X}" for s in excluded))
+    shutil.copytree(ROOT / "src", root / "src")
+    shutil.copytree(ROOT / "spec", root / "spec")
+    for slot in excluded:
+        (root / "src" / "overrides" / f"slot_{slot:02X}.s").unlink(missing_ok=True)
+    # An excluded slot may also be multibank-mapped (e.g. $42). The map must
+    # not reference an absent override, and an emptied bank must be dropped.
+    map_path = root / "spec" / "multibank_map_dev.json"
+    m = json.loads(map_path.read_text(encoding="utf-8"))
+    map_path.write_text(json.dumps(_map_without_excluded(m, excluded), indent=2),
+                        encoding="utf-8")
+    return build(Path(output), root=root).read_bytes()
+
+
 def _read_table_target(data: bytes, slot: int) -> int:
     at = 3 * slot
     assert data[at] == 0x4C, f"slot ${slot:02X} entry is not JMP"
     return data[at + 1] | (data[at + 2] << 8)
+
+
+class NormalDevExcludedMapTest(unittest.TestCase):
+    """The excluded-slot reference map keeps a strict-loader-valid schema."""
+
+    @staticmethod
+    def _real_map() -> dict:
+        return json.loads((ROOT / "spec" / "multibank_map_dev.json").read_text(encoding="utf-8"))
+
+    def test_mapped_banks_parses_the_real_map_schema(self):
+        # `bank` is an int; `dispatcher`/`body` are "bankN" strings. Reading
+        # all three with one int(x, 0) is a TypeError/ValueError on the real map.
+        self.assertEqual(_mapped_banks(self._real_map()), {0, 1, 3, 4, 5, 6})
+
+    def test_partial_removal_keeps_banks_still_referenced(self):
+        # The all-removed set used by the G5 builder test leaves an empty slot
+        # table, which never exercises the bankN reference parsing.
+        m = self._real_map()
+        del m["slots"]["41"]
+        self.assertEqual(_mapped_banks(m), {0, 1, 3, 4, 5, 6})  # $4F still uses bank6
+        del m["slots"]["4F"]
+        self.assertEqual(_mapped_banks(m), {0, 1, 3, 4, 5})
+
+    def test_malformed_bank_reference_is_rejected(self):
+        m = self._real_map()
+        m["slots"]["41"]["body"] = 6  # int instead of "bank6"
+        with self.assertRaises(ValueError):
+            _mapped_banks(m)
+
+    def test_pruned_maps_pass_the_strict_loader(self):
+        from build_multibank_experimental import load_multibank_map  # noqa: E402
+        real = self._real_map()
+        variants = [(), (0x33,), (0x41,), (0x41, 0x4F), tuple(int(k, 16) for k in real["slots"])]
+        for excluded in variants:
+            with self.subTest(excluded=sorted(excluded)):
+                m = _map_without_excluded(real, excluded)
+                # Strict loader: slot -> bank refs, MPR/window pairing,
+                # shared_routines bank0 must stay declared.
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = Path(tmp) / "multibank_map_dev.json"
+                    path.write_text(json.dumps(m), encoding="utf-8")
+                    loaded = load_multibank_map(path, expected_profile="dev-multibank")
+                self.assertEqual(set(loaded["banks"]), _mapped_banks(m))
+                self.assertEqual(set(loaded["slots"]), {int(k, 16) for k in m["slots"]})
 
 
 @requires_cc65
@@ -71,7 +174,9 @@ class BootPathDifferentialTest(unittest.TestCase):
 
     def test_normal_dev_has_overrides_including_21_23_2D_32(self):
         ov = overrides(ROOT)
-        self.assertEqual(len(ov), 26)
+        # 26 pre-#1204 overrides + $33 EX_DSPOFF and $47 MA_ATNI (DEV-only
+        # OVERRIDES_HI bodies).
+        self.assertEqual(len(ov), 30)
         for slot in (0x21, 0x23, 0x2D, 0x32):
             self.assertIn(slot, ov, f"EX slot ${slot:02X} must be in normal DEV 23")
 
@@ -83,10 +188,10 @@ class BootPathDifferentialTest(unittest.TestCase):
                 self.assertEqual(_read_table_target(self.public_rom, slot),
                                  _read_table_target(self.normal, slot))
 
-    def test_public_loader_leaves_02_03_33_as_fallback_stubs(self):
-        # Pre-integration baseline: $02/$03/$33 are NOT wired to real bodies.
-        # Each table entry points at its own LDX #$slot fallback (5 bytes).
-        for slot in (0x02, 0x03, 0x33):
+    def test_public_loader_leaves_02_03_as_fallback_stubs(self):
+        # $02/$03 are NOT wired to real bodies in the PUBLIC loader. Each
+        # table entry points at its own LDX #$slot fallback (5 bytes).
+        for slot in (0x02, 0x03):
             with self.subTest(slot=hex(slot)):
                 target = _read_table_target(self.public_rom, slot)
                 self.assertGreaterEqual(target, 0xE100)
@@ -96,6 +201,14 @@ class BootPathDifferentialTest(unittest.TestCase):
                 ntarget = _read_table_target(self.normal, slot)
                 self.assertEqual(self.public_rom[off:off + 5],
                                  self.normal[ntarget - 0xE000:ntarget - 0xE000 + 5])
+
+    def test_public_loader_keeps_33_on_the_linked_overrides_hi_body(self):
+        # $33 is a normal DEV override now (#1193): the PUBLIC loader keeps the
+        # same OVERRIDES_HI target as the normal DEV ROM instead of a stub.
+        target = _read_table_target(self.public_rom, 0x33)
+        self.assertEqual(target, _read_table_target(self.normal, 0x33))
+        self.assertGreaterEqual(target, 0xFF7A)
+        self.assertLessEqual(target, 0xFFF5)
 
     def test_public_loader_reset_is_ipl_loader_not_pcex(self):
         # PUBLIC path RESET validates INFO/BODY (multi-sector), not PCEX+XSEL.
@@ -445,6 +558,10 @@ class IplLoaderG5BuilderTest(unittest.TestCase):
         cls.out = Path(tmp.name)
         cls.base = build(cls.out / "base", root=ROOT)
         cls.normal = cls.base.read_bytes()
+        cls.normal_excluded = _normal_dev_rom_with_excluded(
+            cls.out / "noexcl",
+            {s for s in overrides(ROOT)
+             if s in (G5_EXCLUDABLE_API_SLOTS | g5_fail_closed_slots(ROOT))})
         cls.build = build_ipl_loader_g5_rom
         rom, syms = cls.build(ORIGINAL, cls.out / "g5", SEL, "debug", "t800")
         cls.rom_path = rom
@@ -453,11 +570,42 @@ class IplLoaderG5BuilderTest(unittest.TestCase):
         cls.manifest = json.loads(
             (cls.out / "g5" / "manifest-t800-g5.json").read_text(encoding="utf-8"))
 
+    def test_partial_exclusion_keeps_still_referenced_banks(self):
+        # The all-removed set above leaves an empty slot table, so the bankN
+        # reference pruning is never exercised there. With {0x33, 0x3F} the
+        # remaining $4F still maps to bank6 and bank6 must survive (the strict
+        # loader rejects a slot naming an undeclared bank). The second set
+        # removes both bank6 slots ($41, $4F), so bank6 is pruned instead.
+        # Only a slot alone in its bank is removed: $41 and $4F share bank6,
+        # and dropping one body would shift the other out of its map
+        # body_start (strict verifier refusal).
+        for excluded in ({0x33, 0x3F}, {0x33, 0x3F, 0x41, 0x4F}):
+            with self.subTest(excluded=sorted(excluded)):
+                name = "partial-" + "-".join(f"{s:02X}" for s in sorted(excluded))
+                data = _normal_dev_rom_with_excluded(self.out / name, excluded)
+                self.assertEqual(len(data), IMAGE_BYTES)
+
     def test_output_files(self):
         self.assertTrue(self.rom_path.name.endswith(".pce"))
         self.assertEqual(len(self.g5), IMAGE_BYTES)
         # Bank0 layout: first 8 KiB + 248 KiB FF padding (same as other loaders).
         self.assertEqual(self.g5[8192:], b"\xff" * (IMAGE_BYTES - 8192))
+
+    def test_42_is_excluded_from_bank0_only_g5(self):
+        # $42 is a bank0 dispatcher to bank4 in the normal DEV map. A G5 image
+        # is bank0 plus $FF padding in every other bank, so linking that
+        # dispatcher would JSR $C000 into $FF with no return guarantee. The G5
+        # contract excludes $42: its table entry is the fallback stub and the
+        # bank4 window stays padding.
+        target = _read_table_target(self.g5, 0x42)
+        off = target - 0xE000
+        self.assertEqual(self.g5[off:off + 3], bytes((0xA2, 0x42, 0x4C)))
+        normal = _read_table_target(self.normal, 0x42)
+        self.assertNotEqual(self.g5[off:off + 3],
+                            self.normal[normal - 0xE000:normal - 0xE000 + 3],
+                            "normal DEV $42 must not be a fallback stub")
+        bank4 = 4 * 8192  # bank4 file offset in the 256 KiB image
+        self.assertEqual(self.g5[bank4:bank4 + 8192], b"\xff" * 8192)
 
     def test_normal_dev_rom_untouched(self):
         # The profile build must not mutate its normal input: verify the
@@ -469,12 +617,14 @@ class IplLoaderG5BuilderTest(unittest.TestCase):
 
     def test_api_area_diff_is_exactly_three_windows(self):
         from build_ipl_loader_g5 import api_windows_for  # noqa: E402
-        normal = self.normal
-        # Rebuild the baseline PUBLIC loader with identical SEL/variant to get
-        # the pre-patch bytes (same pipeline, no experimental wiring).
-        rom0, _ = build_ipl_loader_bios(
-            ORIGINAL, self.out / "baseline", SEL, "debug", "t800")
-        base = rom0.read_bytes()
+        # G5 excludes the DEV-only OVERRIDES_HI bodies ($33, $47), so the
+        # no-wiring baseline is the DEV ROM linked without them (the same
+        # excluded layout the builder pins as its API-only reference), not the
+        # PUBLIC loader's $33/$47-present layout. The equality is asserted
+        # here so the pin cannot drift to a different layout.
+        reference = (self.out / "g5" / "api-area-t800-g5.bin").read_bytes()
+        self.assertEqual(self.normal_excluded[:0x1000], reference[:0x1000])
+        base = self.normal_excluded
         windows = api_windows_for(self.manifest["labels"]["api_slot_02"])
         diff = [i for i in range(0x1000) if base[i] != self.g5[i]]
         self.assertTrue(diff, "experimental wiring must take effect (no silent no-op)")
@@ -506,12 +656,15 @@ class IplLoaderG5BuilderTest(unittest.TestCase):
         self.assertEqual(second, bytes((0x4C, proto & 0xFF, (proto >> 8) & 0xFF, 0xEA, 0xEA)))
 
     def test_eighteen_overrides_kept_and_4a_stub(self):
+        # Baseline excludes the same slots as the G5 build: every other
+        # override keeps its table entry, and excluded slots ($33, $47) keep
+        # their fallback stubs.
         for slot in sorted(overrides(ROOT)):
             if slot in (0x02, 0x03, 0x33):
                 continue
             with self.subTest(slot=hex(slot)):
                 self.assertEqual(self.g5[3 * slot:3 * slot + 3],
-                                 self.normal[3 * slot:3 * slot + 3])
+                                 self.normal_excluded[3 * slot:3 * slot + 3])
         # $4A must NOT be patched (SIMULATED control stays separate).
         target = _read_table_target(self.g5, 0x4A)
         off = target - 0xE000

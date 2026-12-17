@@ -60,6 +60,8 @@ STACK_BOUNDS = {
     0x42: {"dispatcher_entry_min": 0x0D, "body_entry_min": 0x07},
     0x45: {"dispatcher_entry_min": 0x08, "body_entry_min": 0x02},
     0x44: {"dispatcher_entry_min": 0x07, "body_entry_min": 0x01},
+    0x41: {"dispatcher_entry_min": 0x0A, "body_entry_min": 0x04},
+    0x4F: {"dispatcher_entry_min": 0x0E, "body_entry_min": 0x08},
 }
 
 PUSHES = {"php", "pha", "phx", "phy"}
@@ -322,10 +324,70 @@ class TestLaneBStackBounds(unittest.TestCase):
                         if mnemonic == "tsx" and not saw_tsx:
                             saw_tsx = True
                             bdepth = cur
+                    # The no-wrap requirement is max_depth <= body_entry_min.
+                    # Earlier rows had equality; $4F keeps a 2-byte
+                    # conservative margin (Owner ruling 3.A: conservative
+                    # floor $10 while the measured no-wrap floor is $0E), so
+                    # a positive margin is allowed but must stay explicit.
                     if saw_tsx:
-                        self.assertEqual(bdepth, bounds["body_entry_min"])
-                    else:
-                        self.assertEqual(max_depth, bounds["body_entry_min"])
+                        self.assertLessEqual(bdepth, bounds["body_entry_min"])
+                    self.assertLessEqual(max_depth, bounds["body_entry_min"])
+                    self.assertLessEqual(bounds["body_entry_min"] - max_depth, 2)
+
+
+class TestLaneBCallerSpContract(unittest.TestCase):
+    """$42's public caller-SP floor and the retired direct-body range.
+
+    The caller pushes the two divisor bytes and the 2-byte JSR return address
+    before the dispatcher entry, so caller SP = dispatcher entry + 4. Before
+    the bank4 migration $42 was called directly (no dispatcher), so its floor
+    was body_entry_min + 4 = $0B. With the dispatcher the floor is
+    dispatcher_entry_min + 4 = $11; caller SP $0B..$10 is OUT OF CONTRACT and
+    is NOT backward compatible (the frame wraps above the caller's SP).
+    """
+
+    SLOT = 0x42
+    CALLER_FRAME = 4          # 2 divisor bytes + 2-byte JSR return address
+    LEGACY_DIRECT_CALLER_SP = 0x0B
+
+    def _deepest_frame(self):
+        row = STACK_BOUNDS[self.SLOT]
+        return self.CALLER_FRAME + (row["dispatcher_entry_min"]
+                                    - row["body_entry_min"]) + row["body_entry_min"]
+
+    def test_floor_is_dispatcher_entry_plus_caller_frame(self):
+        row = STACK_BOUNDS[self.SLOT]
+        self.assertEqual(row["dispatcher_entry_min"] - row["body_entry_min"], 6)
+        self.assertEqual(row["dispatcher_entry_min"] + self.CALLER_FRAME, 0x11)
+        # The old floor was the direct body's, not the dispatcher's.
+        self.assertEqual(self.LEGACY_DIRECT_CALLER_SP,
+                         row["body_entry_min"] + self.CALLER_FRAME)
+
+    def test_legacy_caller_range_wraps_above_caller_sp(self):
+        # Pure SP model: no ROM is executed. 17 bytes are written below the
+        # pre-divisor caller SP (4 caller frame + 6 dispatcher net + 7 body).
+        deepest = self._deepest_frame()
+        self.assertEqual(deepest, 17)
+        for sp in range(0x0B, 0x11):
+            with self.subTest(caller_sp=hex(sp)):
+                end = (sp - deepest) & 0xFF
+                self.assertGreaterEqual(end, sp, "model must wrap for this SP")
+                self.assertGreater(deepest - sp, 0,
+                                   "at least one byte is written above caller SP")
+        # The new boundary is exact: nothing wraps and nothing is written above.
+        self.assertEqual((0x11 - deepest) & 0xFF, 0x00)
+        self.assertEqual(max(0, deepest - 0x11), 0)
+
+    def test_real_core_probes_use_the_new_floor(self):
+        floor = STACK_BOUNDS[self.SLOT]["dispatcher_entry_min"] + self.CALLER_FRAME
+        for relative in ("tests/integration/geargrafx_dev_div16s.py",
+                         "tests/integration/geargrafx_multibank_42.py"):
+            with self.subTest(file=relative):
+                text = (ROOT / relative).read_text(encoding="utf-8")
+                match = re.search(r"^(?:BOUNDARY_SP|MIN_CALLER_SP) = 0x([0-9A-Fa-f]+)\b",
+                                  text, re.M)
+                self.assertIsNotNone(match, f"{relative}: boundary SP constant not found")
+                self.assertEqual(int(match.group(1), 16), floor, relative)
 
 
 class TestLaneBBodyArgumentFrame(unittest.TestCase):
@@ -386,7 +448,13 @@ class TestLaneBDispatcherSafety(unittest.TestCase):
         # FAR_RESULT_P ($42) merges the body result flags into saved caller P
         # branchlessly: stack-page eor/and/sta, no control flow.
         allowed_result_p = allowed_base | {"eor", "and", "sta"}
-        allowed_by_slot = {0x34: allowed_carry, 0x42: allowed_result_p}
+        # #1233: the $41/$44/$4F entry SP guard adds a bounded forward-only
+        # probe (CPX/BCC/BCS) and a SEC reject signal; its stub PLP restores
+        # the caller P after the MPR6 restore.
+        allowed_sp_guard = allowed_base | {"bcc", "bcs", "cpx", "sec"}
+        allowed_by_slot = {0x34: allowed_carry, 0x42: allowed_result_p,
+                           0x41: allowed_sp_guard, 0x44: allowed_sp_guard,
+                           0x4F: allowed_sp_guard}
         forbidden_base = {"sta", "stx", "sty", "cli", "brk", "rti",
                           "tia", "tdd", "tii", "tin", "tai"}
         forbidden_carry = {"stx", "sty", "cli", "brk", "rti",
@@ -420,7 +488,9 @@ class TestLaneBDispatcherSafety(unittest.TestCase):
                     self.assertEqual(counts.get("tma"), 1)
                     self.assertEqual(counts.get("tam"), 2)
                     self.assertEqual(counts.get("sei"), 1)
-                    self.assertEqual(counts.get("plp"), 1)
+                    # Guarded slots have the entry PLP plus the stub PLP.
+                    self.assertEqual(counts.get("plp"),
+                                     2 if slot in (0x41, 0x44, 0x4F) else 1)
                     # #1173: the real dispatcher must pass the production
                     # stack-page operand bound ($2102/$2103,X after the switch).
                     tams = [insn[0] for insn in insns if insn[3] == "tam"]

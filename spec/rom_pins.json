@@ -1,0 +1,622 @@
+{
+  "schema": "pce-rom-pins-v1",
+  "description": "Machine-readable approved ROM pins. Each entry is one build configuration; the sha256 is the Owner-approved image identity. tools/rom_pins.py checks candidates against these values and never rewrites them without an explicit approved value and approval reference.",
+  "roms": [
+    {
+      "id": "default-ipl-loader",
+      "family": "default",
+      "profile": "debug",
+      "config": {
+        "builder": "default_ipl_loader",
+        "mode": "debug",
+        "sel": "0x0109",
+        "variant": "main",
+        "defines": []
+      },
+      "sha256": "74c6edb0e540e23812938ceeb8cc81db55d3912cfd70c726bfb5cf5882254e43",
+      "generation": {
+        "origin_commit": "62726951",
+        "procedure": "python3 tools/build_rom.py --mode debug; build_ipl_loader_bios(original, out, sel=0x0109, mode='debug', variant='main', defines=())",
+        "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
+      },
+      "approval": {
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1269#issuecomment-7798174323"
+      }
+    },
+    {
+      "id": "g5-stub-default/stub-stub-stub-stub",
+      "family": "g5-stub-default",
+      "profile": "debug",
+      "config": {
+        "builder": "g5_ipl_loader",
+        "mode": "debug",
+        "sel": "0x0109",
+        "track": 2,
+        "variant": "main",
+        "defines": [
+          "-D",
+          "IPL_PUBLIC"
+        ],
+        "private_input": false,
+        "slots": {
+          "$4A": "stub",
+          "$25": "stub",
+          "$24": "stub",
+          "$36": "stub",
+          "$35": "stub",
+          "$2C": "stub",
+          "$2B": "stub"
+        }
+      },
+      "sha256": "13b8cbeeb3c35c669d27f47eaaa449cc3fedff5a9f113364e70330a95e48a922",
+      "generation": {
+        "origin_commit": "62726951",
+        "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=stub, cd_36=stub, cd_35=stub)",
+        "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
+      },
+      "approval": {
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+      }
+    },
+    {
+      "id": "g5-stub-default/stub-stub-stub-experimental",
+      "family": "g5-stub-default",
+      "profile": "debug",
+      "config": {
+        "builder": "g5_ipl_loader",
+        "mode": "debug",
+        "sel": "0x0109",
+        "track": 2,
+        "variant": "main",
+        "defines": [
+          "-D",
+          "IPL_PUBLIC"
+        ],
+        "private_input": false,
+        "slots": {
+          "$4A": "stub",
+          "$25": "stub",
+          "$24": "stub",
+          "$36": "experimental",
+          "$35": "stub",
+          "$2C": "stub",
+          "$2B": "stub"
+        }
+      },
+      "sha256": "b79dbb3163790fa6d9b5992ec013cb8a2f9c0eec842bf9b5438cb44563a2fb35",
+      "generation": {
+        "origin_commit": "62726951",
+        "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=stub, cd_36=experimental, cd_35=stub)",
+        "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
+      },
+      "approval": {
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+      }
+    },
+    {
+      "id": "g5-stub-default/stub-stub-experimental-stub",
+      "family": "g5-stub-default",
+      "profile": "debug",
+      "config": {
+        "builder": "g5_ipl_loader",
+        "mode": "debug",
+        "sel": "0x0109",
+        "track": 2,
+        "variant": "main",
+        "defines": [
+          "-D",
+          "IPL_PUBLIC"
+        ],
+        "private_input": false,
+        "slots": {
+          "$4A": "stub",
+          "$25": "stub",
+          "$24": "experimental",
+          "$36": "stub",
+          "$35": "stub",
+          "$2C": "stub",
+          "$2B": "stub"
+        }
+      },
+      "sha256": "7b67672c3e54dff7ebee6004c27928d8ff3bb838736e995c46a2c9fafa5a6c6d",
+      "generation": {
+        "origin_commit": "62726951",
+        "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=experimental, cd_36=stub, cd_35=stub)",
+        "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
+      },
+      "approval": {
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+      }
+    },
+    {
+      "id": "g5-stub-default/stub-stub-experimental-experimental",
+      "family": "g5-stub-default",
+      "profile": "debug",
+      "config": {
+        "builder": "g5_ipl_loader",
+        "mode": "debug",
+        "sel": "0x0109",
+        "track": 2,
+        "variant": "main",
+        "defines": [
+          "-D",
+          "IPL_PUBLIC"
+        ],
+        "private_input": false,
+        "slots": {
+          "$4A": "stub",
+          "$25": "stub",
+          "$24": "experimental",
+          "$36": "experimental",
+          "$35": "stub",
+          "$2C": "stub",
+          "$2B": "stub"
+        }
+      },
+      "sha256": "d3aedbe58018a9df2157a4391049d4ed7ff907d224e0dac883651c137aab9155",
+      "generation": {
+        "origin_commit": "62726951",
+        "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=experimental, cd_36=experimental, cd_35=stub)",
+        "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
+      },
+      "approval": {
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+      }
+    },
+    {
+      "id": "g5-stub-default/stub-experimental-stub-stub",
+      "family": "g5-stub-default",
+      "profile": "debug",
+      "config": {
+        "builder": "g5_ipl_loader",
+        "mode": "debug",
+        "sel": "0x0109",
+        "track": 2,
+        "variant": "main",
+        "defines": [
+          "-D",
+          "IPL_PUBLIC"
+        ],
+        "private_input": false,
+        "slots": {
+          "$4A": "stub",
+          "$25": "experimental",
+          "$24": "stub",
+          "$36": "stub",
+          "$35": "stub",
+          "$2C": "stub",
+          "$2B": "stub"
+        }
+      },
+      "sha256": "7d8f11a9f95dc84eb6d2feaae6fbb43d028aabbd867ce2101f06ef23d4cc3813",
+      "generation": {
+        "origin_commit": "62726951",
+        "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=stub, cd_36=stub, cd_35=stub)",
+        "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
+      },
+      "approval": {
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+      }
+    },
+    {
+      "id": "g5-stub-default/stub-experimental-stub-experimental",
+      "family": "g5-stub-default",
+      "profile": "debug",
+      "config": {
+        "builder": "g5_ipl_loader",
+        "mode": "debug",
+        "sel": "0x0109",
+        "track": 2,
+        "variant": "main",
+        "defines": [
+          "-D",
+          "IPL_PUBLIC"
+        ],
+        "private_input": false,
+        "slots": {
+          "$4A": "stub",
+          "$25": "experimental",
+          "$24": "stub",
+          "$36": "experimental",
+          "$35": "stub",
+          "$2C": "stub",
+          "$2B": "stub"
+        }
+      },
+      "sha256": "407c72cfef7e412b871c00019835f0ec2f92d24fcb10687bd8a7a88b7fc782b7",
+      "generation": {
+        "origin_commit": "62726951",
+        "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=stub, cd_36=experimental, cd_35=stub)",
+        "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
+      },
+      "approval": {
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+      }
+    },
+    {
+      "id": "g5-stub-default/stub-experimental-experimental-stub",
+      "family": "g5-stub-default",
+      "profile": "debug",
+      "config": {
+        "builder": "g5_ipl_loader",
+        "mode": "debug",
+        "sel": "0x0109",
+        "track": 2,
+        "variant": "main",
+        "defines": [
+          "-D",
+          "IPL_PUBLIC"
+        ],
+        "private_input": false,
+        "slots": {
+          "$4A": "stub",
+          "$25": "experimental",
+          "$24": "experimental",
+          "$36": "stub",
+          "$35": "stub",
+          "$2C": "stub",
+          "$2B": "stub"
+        }
+      },
+      "sha256": "c6e0655242e9f53a142537c4ac3ca6dd34f10d00e8a046aba04d60f4d768d753",
+      "generation": {
+        "origin_commit": "62726951",
+        "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=experimental, cd_36=stub, cd_35=stub)",
+        "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
+      },
+      "approval": {
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+      }
+    },
+    {
+      "id": "g5-stub-default/stub-experimental-experimental-experimental",
+      "family": "g5-stub-default",
+      "profile": "debug",
+      "config": {
+        "builder": "g5_ipl_loader",
+        "mode": "debug",
+        "sel": "0x0109",
+        "track": 2,
+        "variant": "main",
+        "defines": [
+          "-D",
+          "IPL_PUBLIC"
+        ],
+        "private_input": false,
+        "slots": {
+          "$4A": "stub",
+          "$25": "experimental",
+          "$24": "experimental",
+          "$36": "experimental",
+          "$35": "stub",
+          "$2C": "stub",
+          "$2B": "stub"
+        }
+      },
+      "sha256": "6b15bcfe0d4e421827d84195030a7e031401314468df1dddb57e8eaa8e976ce9",
+      "generation": {
+        "origin_commit": "62726951",
+        "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=stub)",
+        "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
+      },
+      "approval": {
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+      }
+    },
+    {
+      "id": "g5-stub-default/experimental-stub-stub-stub",
+      "family": "g5-stub-default",
+      "profile": "debug",
+      "config": {
+        "builder": "g5_ipl_loader",
+        "mode": "debug",
+        "sel": "0x0109",
+        "track": 2,
+        "variant": "main",
+        "defines": [
+          "-D",
+          "IPL_PUBLIC"
+        ],
+        "private_input": false,
+        "slots": {
+          "$4A": "experimental",
+          "$25": "stub",
+          "$24": "stub",
+          "$36": "stub",
+          "$35": "stub",
+          "$2C": "stub",
+          "$2B": "stub"
+        }
+      },
+      "sha256": "f08a30a2c7a727caf50c43a2775099fde126629084997093246c8593ec3fd00d",
+      "generation": {
+        "origin_commit": "62726951",
+        "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=stub, cd_36=stub, cd_35=stub)",
+        "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
+      },
+      "approval": {
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+      }
+    },
+    {
+      "id": "g5-stub-default/experimental-stub-stub-experimental",
+      "family": "g5-stub-default",
+      "profile": "debug",
+      "config": {
+        "builder": "g5_ipl_loader",
+        "mode": "debug",
+        "sel": "0x0109",
+        "track": 2,
+        "variant": "main",
+        "defines": [
+          "-D",
+          "IPL_PUBLIC"
+        ],
+        "private_input": false,
+        "slots": {
+          "$4A": "experimental",
+          "$25": "stub",
+          "$24": "stub",
+          "$36": "experimental",
+          "$35": "stub",
+          "$2C": "stub",
+          "$2B": "stub"
+        }
+      },
+      "sha256": "41cc9c21cff31b9ac4b36cef4c495bf34ae493dd98de19ba8307609a0e54c93e",
+      "generation": {
+        "origin_commit": "62726951",
+        "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=stub, cd_36=experimental, cd_35=stub)",
+        "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
+      },
+      "approval": {
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+      }
+    },
+    {
+      "id": "g5-stub-default/experimental-stub-experimental-stub",
+      "family": "g5-stub-default",
+      "profile": "debug",
+      "config": {
+        "builder": "g5_ipl_loader",
+        "mode": "debug",
+        "sel": "0x0109",
+        "track": 2,
+        "variant": "main",
+        "defines": [
+          "-D",
+          "IPL_PUBLIC"
+        ],
+        "private_input": false,
+        "slots": {
+          "$4A": "experimental",
+          "$25": "stub",
+          "$24": "experimental",
+          "$36": "stub",
+          "$35": "stub",
+          "$2C": "stub",
+          "$2B": "stub"
+        }
+      },
+      "sha256": "834a4399f9660475db96adeffc19458327e5bd0a77a6fec218b675a62518b4ad",
+      "generation": {
+        "origin_commit": "62726951",
+        "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=experimental, cd_36=stub, cd_35=stub)",
+        "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
+      },
+      "approval": {
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+      }
+    },
+    {
+      "id": "g5-stub-default/experimental-stub-experimental-experimental",
+      "family": "g5-stub-default",
+      "profile": "debug",
+      "config": {
+        "builder": "g5_ipl_loader",
+        "mode": "debug",
+        "sel": "0x0109",
+        "track": 2,
+        "variant": "main",
+        "defines": [
+          "-D",
+          "IPL_PUBLIC"
+        ],
+        "private_input": false,
+        "slots": {
+          "$4A": "experimental",
+          "$25": "stub",
+          "$24": "experimental",
+          "$36": "experimental",
+          "$35": "stub",
+          "$2C": "stub",
+          "$2B": "stub"
+        }
+      },
+      "sha256": "4f0236053bb7a95807957a9484a8886104fd4cc595358acda424248cdb948f41",
+      "generation": {
+        "origin_commit": "62726951",
+        "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=experimental, cd_36=experimental, cd_35=stub)",
+        "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
+      },
+      "approval": {
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+      }
+    },
+    {
+      "id": "g5-stub-default/experimental-experimental-stub-stub",
+      "family": "g5-stub-default",
+      "profile": "debug",
+      "config": {
+        "builder": "g5_ipl_loader",
+        "mode": "debug",
+        "sel": "0x0109",
+        "track": 2,
+        "variant": "main",
+        "defines": [
+          "-D",
+          "IPL_PUBLIC"
+        ],
+        "private_input": false,
+        "slots": {
+          "$4A": "experimental",
+          "$25": "experimental",
+          "$24": "stub",
+          "$36": "stub",
+          "$35": "stub",
+          "$2C": "stub",
+          "$2B": "stub"
+        }
+      },
+      "sha256": "4caddbe14bcd74a48ed558ec61cb08e77f1c5129eb2629893b4d70183e216f08",
+      "generation": {
+        "origin_commit": "62726951",
+        "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=stub, cd_36=stub, cd_35=stub)",
+        "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
+      },
+      "approval": {
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+      }
+    },
+    {
+      "id": "g5-stub-default/experimental-experimental-stub-experimental",
+      "family": "g5-stub-default",
+      "profile": "debug",
+      "config": {
+        "builder": "g5_ipl_loader",
+        "mode": "debug",
+        "sel": "0x0109",
+        "track": 2,
+        "variant": "main",
+        "defines": [
+          "-D",
+          "IPL_PUBLIC"
+        ],
+        "private_input": false,
+        "slots": {
+          "$4A": "experimental",
+          "$25": "experimental",
+          "$24": "stub",
+          "$36": "experimental",
+          "$35": "stub",
+          "$2C": "stub",
+          "$2B": "stub"
+        }
+      },
+      "sha256": "e23cb7a5a3e95468784d1d4860a591f387abda3b8bd7b234deff804baf7fe86e",
+      "generation": {
+        "origin_commit": "62726951",
+        "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=stub, cd_36=experimental, cd_35=stub)",
+        "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
+      },
+      "approval": {
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+      }
+    },
+    {
+      "id": "g5-stub-default/experimental-experimental-experimental-stub",
+      "family": "g5-stub-default",
+      "profile": "debug",
+      "config": {
+        "builder": "g5_ipl_loader",
+        "mode": "debug",
+        "sel": "0x0109",
+        "track": 2,
+        "variant": "main",
+        "defines": [
+          "-D",
+          "IPL_PUBLIC"
+        ],
+        "private_input": false,
+        "slots": {
+          "$4A": "experimental",
+          "$25": "experimental",
+          "$24": "experimental",
+          "$36": "stub",
+          "$35": "stub",
+          "$2C": "stub",
+          "$2B": "stub"
+        }
+      },
+      "sha256": "77248daa03bf3d5d70b38e83edd581cc789b671a2fb04a8d4287bc5298f8ecff",
+      "generation": {
+        "origin_commit": "62726951",
+        "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=stub, cd_35=stub)",
+        "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
+      },
+      "approval": {
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+      }
+    },
+    {
+      "id": "g5-stub-default/experimental-experimental-experimental-experimental",
+      "family": "g5-stub-default",
+      "profile": "debug",
+      "config": {
+        "builder": "g5_ipl_loader",
+        "mode": "debug",
+        "sel": "0x0109",
+        "track": 2,
+        "variant": "main",
+        "defines": [
+          "-D",
+          "IPL_PUBLIC"
+        ],
+        "private_input": false,
+        "slots": {
+          "$4A": "experimental",
+          "$25": "experimental",
+          "$24": "experimental",
+          "$36": "experimental",
+          "$35": "stub",
+          "$2C": "stub",
+          "$2B": "stub"
+        }
+      },
+      "sha256": "f3dc76060dfb7ffda02b58eb58c632b7d06d757c0d8cce54129654e082a3450b",
+      "generation": {
+        "origin_commit": "62726951",
+        "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=stub)",
+        "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
+      },
+      "approval": {
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+      }
+    },
+    {
+      "id": "g5-expg-full",
+      "family": "g5-expg",
+      "profile": "debug",
+      "config": {
+        "builder": "g5_ipl_loader",
+        "mode": "debug",
+        "sel": "0x0109",
+        "track": 2,
+        "variant": "main",
+        "defines": [
+          "-D",
+          "IPL_PUBLIC"
+        ],
+        "private_input": false,
+        "slots": {
+          "$4A": "experimental",
+          "$25": "experimental",
+          "$24": "experimental",
+          "$36": "experimental",
+          "$35": "experimental",
+          "$2C": "experimental",
+          "$2B": "experimental"
+        }
+      },
+      "sha256": "77aef9e7a70c1940badfb3ad3717895405d333f2ccc9072baabc29b7f8940acf",
+      "generation": {
+        "origin_commit": "62726951",
+        "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, private_input=False, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=experimental, cd_2C=experimental, cd_2B=experimental)",
+        "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
+      },
+      "approval": {
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
+      }
+    }
+  ]
+}

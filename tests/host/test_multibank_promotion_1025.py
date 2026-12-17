@@ -678,7 +678,9 @@ class PromotionGateTests(unittest.TestCase):
         manifest = _synthetic_manifest()
         self.assertEqual(verify_multibank_manifest(manifest), manifest)
         extra = copy.deepcopy(manifest)
-        extra["bank6_sha256"] = "ab" * 32
+        # bank7 is a declared bank now (code+data logo unit), so use bank8 for
+        # the undeclared-bank case.
+        extra["bank8_sha256"] = "ab" * 32
         with self.assertRaises(ValueError):
             verify_multibank_manifest(extra)
         missing = copy.deepcopy(manifest)

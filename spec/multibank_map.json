@@ -36,6 +36,20 @@
       "body": "bank5",
       "entry": "0xE0CC",
       "body_start": "0xC000"
+    },
+    "41": {
+      "bank": 6,
+      "dispatcher": "bank0",
+      "body": "bank6",
+      "entry": "0xE0C3",
+      "body_start": "0xC000"
+    },
+    "4F": {
+      "bank": 6,
+      "dispatcher": "bank0",
+      "body": "bank6",
+      "entry": "0xE0ED",
+      "body_start": "0xC04F"
     }
   },
   "banks": {
@@ -68,6 +82,23 @@
       "role": "api_slot_44",
       "window": "0xC000-0xDFFF",
       "mpr": 6
+    },
+    "6": {
+      "role": "api_slot_41_4F",
+      "window": "0xC000-0xDFFF",
+      "mpr": 6
+    },
+    "7": {
+      "role": "code_data",
+      "window": "0xC000-0xDFFF",
+      "mpr": 6,
+      "sources": {
+        "code": "src/bank7/code_logo_display.s",
+        "data": "src/bank7/data_logo.s"
+      },
+      "entries": [
+        "logo_display_main"
+      ]
     }
   },
   "shared_routines": {

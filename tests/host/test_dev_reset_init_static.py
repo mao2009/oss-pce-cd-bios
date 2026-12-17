@@ -51,17 +51,33 @@ def check_prefix(lines):
 
 class ResetStopLoopTests(unittest.TestCase):
     def test_default_reset_is_stop_loop_in_boot_s(self):
+        # Issue #1248: normal DEV reset sets up the logo call contract
+        # (SP=$FF, MPR1=$F8, one JSR) before the same stop loop.
         lines = code_lines((ROOT / "src/boot.s").read_text(encoding="utf-8"))
         start = lines.index("reset_not_implemented:")
-        self.assertEqual(lines[start + 1:start + 5], ["sei", "ldx #$FF", "@loop:", "bra @loop"])
+        base = [line.lower() for line in lines[start + 1:]]
+        self.assertEqual(base[:2], ["sei", "ldx #$ff"])
+        self.assertIn("txs", base)
+        self.assertIn("tam #$02", base)
+        self.assertEqual(base.count("jsr logo_display_call"), 1)
+        loop = base.index("@loop:")
+        self.assertLess(base.index("jsr logo_display_call"), loop)
+        self.assertEqual(base[loop:loop + 2], ["@loop:", "bra @loop"])
 
     def test_default_reset_vector_targets_that_label(self):
         text = (ROOT / "src/boot.s").read_text(encoding="utf-8")
-        self.assertEqual(text.count(".word reset_not_implemented"), 5)
+        # Reset vector targets the reset entry; IRQ/NMI vectors target the
+        # pure park loop (the reset body now calls out for the logo, #1248).
+        self.assertEqual(text.count(".word reset_not_implemented"), 1)
+        self.assertEqual(text.count(".word irq_not_implemented"), 4)
 
     def test_build_verifier_pins_the_stop_loop_bytes(self):
         text = (ROOT / "tools/build_rom.py").read_text(encoding="utf-8")
+        # Legacy stop-loop shape (no-logo builds) and the Issue #1248 logo
+        # shape (SEI/LDX/TXS/LDA $F8/TAM $53 02/JSR/BRA) are both pinned.
         self.assertIn("bytes.fromhex('78 a2 ff 80 fe')", text)
+        self.assertIn("bytes.fromhex('53 02')", text)
+        self.assertIn("bytes.fromhex('a9 f8')", text)
 
 
 class DevBootPrefixTests(unittest.TestCase):

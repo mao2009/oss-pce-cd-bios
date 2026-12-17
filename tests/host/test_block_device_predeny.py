@@ -48,7 +48,7 @@ class PositiveTest(unittest.TestCase):
     def test_pinned_revision(self):
         deps = json.loads((ROOT / "tools" / "dependencies.json").read_text(encoding="utf-8"))
         self.assertEqual(P.PINNED_REVISION, deps["geargrafx"]["revision"])
-        self.assertTrue(P.PINNED_REVISION.startswith("b49ae82a"))
+        self.assertTrue(P.PINNED_REVISION.startswith("0a74ecf7"))
 
 
 class PreflightNegativeTest(unittest.TestCase):

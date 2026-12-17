@@ -513,9 +513,10 @@ class MatchedSelectionRealCoreTests(unittest.TestCase):
                 self.assertNotIn("mpr0", rec)
 
     def test_variants_reach_expected_apis(self):
-        # A: 1 API ($02 stub X=2). B: 2 APIs ($02 fake, $33 stub X=51).
+        # A: 1 API ($02 stub X=2). B: $02 fake returns, $33 is now a linked
+        # override that returns, so B and C both reach the $03 stub (X=3).
         # C: 3 APIs ($02+$33 fake, $03 stub X=3). D: 3 real + clean halt.
-        expected = {"A": ("api_unimplemented", 0x02), "B": ("api_unimplemented", 0x33),
+        expected = {"A": ("api_unimplemented", 0x02), "B": ("api_unimplemented", 0x03),
                     "C": ("api_unimplemented", 0x03), "D": ("cd_halt_ok", None)}
         for variant, (reason, x) in expected.items():
             records, _ = self.cases[variant]

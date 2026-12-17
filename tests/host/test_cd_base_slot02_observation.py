@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import cd_base_slot02_observation as O  # noqa: E402
 import reference_jsr_gate as G  # noqa: E402
 
-PINNED = "b49ae82a012eade566d72e9d61c9d95a5caa4da3"
+PINNED = "0a74ecf7398a798f8b426818518ef0147fc6eced"
 
 
 def caller_value(**over):
@@ -219,7 +219,7 @@ class RecordValidationTests(unittest.TestCase):
     def test_free_text_fields_rejected(self):
         for field, bad in (("reason", "C:\\Users\\x\\rom\\g.bin 0123456789abcdef"), ("reason", "lower case"),
                            ("reason", "X" * 61), ("tool", "/home/u/rom/g.bin"), ("tool", "Tool Name"),
-                           ("core_revision", "b49ae82a/home/u/secret"), ("core_revision", "b49ae82a")):
+                           ("core_revision", "0a74ecf7/home/u/secret"), ("core_revision", "0a74ecf7")):
             rec = caller_record()
             rec[field] = bad
             with self.assertRaises(ValueError, msg=(field, bad)):

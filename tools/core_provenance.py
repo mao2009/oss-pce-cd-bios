@@ -30,7 +30,16 @@ Scopes
 ------
 ``FORMAL``    manifest revision and source archive equal the pin; usable for a formal gate.
 ``AUXILIARY`` a known non-pin validation core (1.8.10 today); never satisfies a formal gate.
+``CANDIDATE`` the explicitly selected candidate core; never satisfies a formal gate.
 ``UNKNOWN``   anything missing, contradictory, or unidentifiable. Fail closed.
+
+Selectable revisions
+--------------------
+The pin is the default and the only formal identity. ``GEARGRAFX_CORE_REVISION`` may name
+the pin (an explicit default) or a known candidate (``CANDIDATE_CORES``) exactly; any other
+value is refused. Candidate mode requires exactly the candidate revision: the pin, an
+auxiliary core, an unknown revision, or a different source archive is refused. Selecting a
+candidate never changes ``tools/dependencies.json`` and never promotes evidence to FORMAL.
 
 Evidence compatibility
 ----------------------
@@ -67,6 +76,17 @@ REFUSED = "REFUSED"
 # so a 1.8.10 manifest can never be formal regardless of what it declares.
 AUXILIARY_CORES = {"76f526f66741ca0c3b4eb7d3ce23afd4d8f92158": "1.8.10"}
 
+SELECTION_ENV = "GEARGRAFX_CORE_REVISION"
+PIN_MODE = "PIN"
+CANDIDATE_MODE = "CANDIDATE"
+CANDIDATE = "CANDIDATE"  # validation scope of an explicitly selected candidate core
+# Deliberately selectable non-default cores (Issue #1237 re-pin evaluation). These are NOT
+# pins: the default remains the dependency pin, and a candidate can never satisfy a formal
+# gate. Selection is exact-match only, so a typo or an arbitrary SHA is refused.
+# Empty since the #1237 re-pin: the only candidate (0a74ecf7) became the pin, and a pin must
+# never also be named a candidate. The state machine is kept for a future candidate.
+CANDIDATE_CORES = {}
+
 HEX40 = re.compile(r"[0-9a-f]{40}\Z")
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 _REQUIRED_KEYS = frozenset({"schema", "component", "revision", "source_archive_sha256", "artifacts"})
@@ -97,6 +117,9 @@ class CoreProvenance:
     linked_inputs_sha256: str | None = None
     linked_input_count: int | None = None
     artifact_role: str | None = None
+    selected_revision: str | None = None
+    selection_mode: str | None = None
+    selection_selector: str | None = None
 
     def evidence_fields(self):
         """Additive, hash/revision-only fields for an evidence document (no paths, no media)."""
@@ -110,7 +133,25 @@ class CoreProvenance:
                 "linked_inputs_sha256": self.linked_inputs_sha256,
                 "linked_input_count": self.linked_input_count,
                 "artifact_role": self.artifact_role,
+                "selected_revision": self.selected_revision,
+                "selection_mode": self.selection_mode,
+                "selection_selector": self.selection_selector,
                 "reasons": list(self.reasons)}
+
+
+@dataclass(frozen=True)
+class CoreSelection:
+    """The core revision this process is allowed to execute (pin by default)."""
+
+    mode: str
+    revision: str
+    label: str | None = None
+    selector: str | None = None
+
+    def evidence_fields(self):
+        """Additive evidence fields: the selected SHA, the mode and the opt-in selector."""
+        return {"mode": self.mode, "selected_revision": self.revision,
+                "label": self.label, "selector": self.selector}
 
 
 def _load_dependencies():
@@ -142,6 +183,87 @@ def required_source_sha256(dependencies=None):
     if not isinstance(digest, str) or not HEX64.fullmatch(digest):
         raise ManifestError("pinned geargrafx sha256 is not a 64-hex lowercase digest")
     return digest
+
+
+def select_core(environ=None):
+    """The selectable core revision: the pin by default, a candidate only when named exactly.
+
+    ``GEARGRAFX_CORE_REVISION`` must equal the pin (an explicit default) or a key of
+    ``CANDIDATE_CORES``. Anything else raises: there is no nearest match, no wildcard and no
+    value that disables the check.
+    """
+    required = required_revision()
+    environment = os.environ if environ is None else environ
+    requested = environment.get(SELECTION_ENV)
+    if requested is None or not requested.strip():
+        return CoreSelection(mode=PIN_MODE, revision=required)
+    requested = requested.strip().lower()
+    selector = f"{SELECTION_ENV}={requested}"
+    if requested == required:
+        return CoreSelection(mode=PIN_MODE, revision=required, selector=selector)
+    candidate = CANDIDATE_CORES.get(requested)
+    if candidate is not None:
+        return CoreSelection(mode=CANDIDATE_MODE, revision=requested,
+                             label=candidate["label"], selector=selector)
+    raise ManifestError(f"{SELECTION_ENV}={requested!r} is not a selectable core revision; use "
+                        f"the pin {required} (default) or one of {sorted(CANDIDATE_CORES)}")
+
+
+def require_reported_revision(reported, environ=None):
+    """Fail unless the core's reported revision is exactly the selected revision.
+
+    With no selection the selected revision is the pin, so the default check is unchanged.
+    In candidate mode the candidate is required exactly: the pin, an auxiliary core and an
+    unknown revision all fail. Returns the selection so callers can record it in evidence.
+    """
+    selection = select_core(environ)
+    observed = reported.strip().lower() if isinstance(reported, str) else reported
+    if observed != selection.revision:
+        raise ValueError(
+            f"Geargrafx core reports revision {reported!r}, not the selected "
+            f"{selection.mode.lower()} revision {selection.revision}; rebuild with make setup")
+    return selection
+
+
+def pin_identity_problem(identity, required=None):
+    """Why a recorded ``core_revision_identity`` is not formal pin identity, or None.
+
+    ``identity`` is the additive mapping real-core harnesses record
+    (``CoreSelection.evidence_fields()``): ``mode``, ``selected_revision`` and the optional
+    ``label``/``selector``. A pin-bound consumer may accept only mode ``PIN`` with exactly
+    the required revision: candidate, auxiliary, unknown, missing, malformed and
+    self-contradictory identities are refused with a reason. ``required`` defaults to the
+    dependency pin. This checks the identity mapping alone; a consumer that also reads the
+    legacy pin field must additionally require it to equal ``selected_revision``.
+    """
+    pin = required_revision() if required is None else required
+    if not isinstance(identity, dict):
+        return "identity is missing or not a mapping"
+    mode = identity.get("mode")
+    selected = identity.get("selected_revision")
+    if mode not in (PIN_MODE, CANDIDATE_MODE):
+        return f"identity mode {mode!r} is neither {PIN_MODE!r} nor {CANDIDATE_MODE!r}"
+    if not isinstance(selected, str) or not selected:
+        return "identity selected_revision is missing or not a non-empty string"
+    if mode == CANDIDATE_MODE:
+        return (f"candidate identity (mode {CANDIDATE_MODE}, selected {selected}) is never "
+                "formal pin evidence")
+    if selected != pin:
+        if selected in CANDIDATE_CORES:
+            return f"identity claims PIN mode for the candidate revision {selected}"
+        if selected in AUXILIARY_CORES:
+            return f"identity claims PIN mode for the auxiliary revision {selected}"
+        return f"identity selected revision {selected} is not the required pin {pin}"
+    label = identity.get("label")
+    if label is not None:
+        return f"identity claims PIN mode with a core label {label!r}"
+    selector = identity.get("selector")
+    if selector is not None:
+        if not isinstance(selector, str) or not selector.startswith(SELECTION_ENV + "="):
+            return f"identity selector {selector!r} is malformed"
+        if selector.split("=", 1)[1].strip().lower() != selected:
+            return f"identity selector {selector!r} contradicts selected revision {selected}"
+    return None
 
 
 def _artifact_path(value):
@@ -281,12 +403,15 @@ def _claim_revision(claim):
 
 
 def _refused(required, reasons, *, core_digest=None, manifest_digest=None, claim=None,
-             linked_digest=None, linked_count=None, role=None):
+             linked_digest=None, linked_count=None, role=None, selection=None):
     return CoreProvenance(required_revision=required, validation_scope=UNKNOWN, status=REFUSED,
                           reasons=tuple(reasons), executed_core_sha256=core_digest,
                           manifest_sha256=manifest_digest, runtime_version_claim=claim,
                           linked_inputs_sha256=linked_digest, linked_input_count=linked_count,
-                          artifact_role=role)
+                          artifact_role=role,
+                          selected_revision=getattr(selection, "revision", None),
+                          selection_mode=getattr(selection, "mode", None),
+                          selection_selector=getattr(selection, "selector", None))
 
 
 def _linked_digests(linked_artifacts):
@@ -337,10 +462,27 @@ def discover_manifest(artifacts):
     return sorted(found)
 
 
-def _check_revision(executed, archive, required, required_archive):
-    """Return (auxiliary label, reasons) for a manifest revision/archive pair."""
+def _check_revision(executed, archive, selection, required, required_archive):
+    """Return (auxiliary label, reasons) for a manifest revision/archive pair under a selection.
+
+    The selection decides what is acceptable: the pin by default, exactly the candidate when
+    it was explicitly selected. A known revision is never accepted merely because it is known.
+    """
     reasons, label = [], None
-    if executed == required:
+    if selection.mode == CANDIDATE_MODE:
+        if executed == selection.revision:
+            expected = CANDIDATE_CORES[executed]["source_archive_sha256"]
+            if archive == required_archive:
+                reasons.append("candidate revision claims the pinned source archive sha256 "
+                               "(pin and candidate are conflated)")
+            elif archive != expected:
+                reasons.append("candidate revision claims a source archive sha256 that is not "
+                               "the recorded candidate archive")
+        elif executed == required:
+            reasons.append("manifest names the pinned revision but the candidate revision was selected")
+        else:
+            reasons.append("manifest revision is not the selected candidate revision")
+    elif executed == required:
         if archive != required_archive:
             reasons.append("manifest names the pinned revision but a different source archive sha256")
     elif executed in AUXILIARY_CORES:
@@ -348,6 +490,9 @@ def _check_revision(executed, archive, required, required_archive):
         if archive == required_archive:
             reasons.append("auxiliary revision claims the pinned source archive sha256 "
                            "(pin and auxiliary are conflated)")
+    elif executed in CANDIDATE_CORES:
+        reasons.append(f"candidate core {executed} is not selected; set "
+                       f"{SELECTION_ENV}={executed} to run it (never a formal gate)")
     else:
         reasons.append("manifest revision is neither the required pin nor a known auxiliary core")
     return label, reasons
@@ -374,6 +519,10 @@ def identify_core(core_path=None, manifest=None, manifest_path=None, runtime_ver
     """
     required = required_revision(dependencies)
     required_archive = required_source_sha256(dependencies)
+    try:
+        selection = select_core(environ)
+    except ManifestError as error:
+        return _refused(required, [f"core revision selection unusable: {error}"])
     claim = runtime_version if isinstance(runtime_version, str) else None
     reasons = []
     manifest_digest = None
@@ -441,7 +590,7 @@ def identify_core(core_path=None, manifest=None, manifest_path=None, runtime_ver
                     bound = False
             if bound:
                 executed, archive = doc["revision"], doc["source_archive_sha256"]
-                label, more = _check_revision(executed, archive, required, required_archive)
+                label, more = _check_revision(executed, archive, selection, required, required_archive)
                 reasons.extend(more)
         else:
             role = "core-binary"
@@ -450,7 +599,7 @@ def identify_core(core_path=None, manifest=None, manifest_path=None, runtime_ver
                                "(substituted or rebuilt binary)")
             else:
                 executed, archive = doc["revision"], doc["source_archive_sha256"]
-                label, more = _check_revision(executed, archive, required, required_archive)
+                label, more = _check_revision(executed, archive, selection, required, required_archive)
                 reasons.extend(more)
 
     if runtime_version is not None:
@@ -464,14 +613,16 @@ def identify_core(core_path=None, manifest=None, manifest_path=None, runtime_ver
     if reasons:
         return _refused(required, reasons, core_digest=digest, manifest_digest=manifest_digest,
                         claim=claim, linked_digest=linked_digest, linked_count=linked_count,
-                        role=role)
-    scope = FORMAL if executed == required else AUXILIARY
+                        role=role, selection=selection)
+    scope = CANDIDATE if selection.mode == CANDIDATE_MODE else (
+        FORMAL if executed == required else AUXILIARY)
     return CoreProvenance(required_revision=required, validation_scope=scope, status=IDENTIFIED,
                           executed_revision=executed, executed_core_sha256=digest,
                           source_archive_sha256=archive, manifest_sha256=manifest_digest,
                           auxiliary_label=label, runtime_version_claim=claim,
                           linked_inputs_sha256=linked_digest, linked_input_count=linked_count,
-                          artifact_role=role)
+                          artifact_role=role, selected_revision=selection.revision,
+                          selection_mode=selection.mode, selection_selector=selection.selector)
 
 
 def satisfies_formal_gate(provenance):
@@ -480,6 +631,15 @@ def satisfies_formal_gate(provenance):
             and provenance.validation_scope == FORMAL
             and provenance.executed_revision == provenance.required_revision
             and provenance.source_archive_sha256 == required_source_sha256())
+
+
+def satisfies_candidate_gate(provenance):
+    """True only for an identified candidate that was explicitly selected. Never formal."""
+    return (isinstance(provenance, CoreProvenance) and provenance.status == IDENTIFIED
+            and provenance.validation_scope == CANDIDATE
+            and provenance.selection_mode == CANDIDATE_MODE
+            and provenance.executed_revision in CANDIDATE_CORES
+            and provenance.executed_revision == provenance.selected_revision)
 
 
 def require_formal(provenance):
@@ -535,7 +695,7 @@ def evidence_scope(evidence):
     if field is None:
         return UNKNOWN
     scope = field.get("validation_scope")
-    return scope if scope in (FORMAL, AUXILIARY) else UNKNOWN
+    return scope if scope in (FORMAL, AUXILIARY, CANDIDATE) else UNKNOWN
 
 
 def evidence_auxiliary_label(evidence):

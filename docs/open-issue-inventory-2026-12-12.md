@@ -47,7 +47,7 @@ Blocked (`class=BLOCKED`) by type: ABI evidence 50, dependency 32, owner decisio
 
 | Metric | Value | Source |
 |---|---|
-| DEV implementations / 81 | **26** (55 stubs) | `spec/dev_implementations.json` |
+| DEV implementations / 81 | **26** (54 stubs) | `spec/dev_implementations.json` |
 | Genuine System Card ABI VERIFIED / 81 | **0** | `spec/api_contracts.json`, `spec/blackbox_contracts.json` |
 | Owner-approved DEV_CALLABLE | **0** | `spec/dev_implementations.json` approval fields |
 | Reference JSR permitted / 81 | **0** (gate recorded for 1 slot, BLOCKED) | `spec/reference_jsr_gate.json` |
@@ -200,7 +200,7 @@ Integration order: lane 1 (capacity/verifier) → lane 2 (bodies) → lane 4 (bo
 
 The counts and tables above are the snapshot at `48e55cbc`. The following changes happened during the cleanup round and are recorded separately so the two states are not confused.
 
-- **main advanced** `48e55cbc` → `46aabddd` (PR #1197: EX_DMAMOD pre-development docs/tests). `spec/dev_implementations.json` is unchanged at 26/81. Only #62 was affected: its work is merged and its current class is `FOLLOW_UP` (residuals #1081-#1084).
+- **main advanced** `48e55cbc` → `46aabddd` (PR #1197: EX_DMAMOD pre-development docs/tests). `spec/dev_implementations.json` is unchanged at 27/81. Only #62 was affected: its work is merged and its current class is `FOLLOW_UP` (residuals #1081-#1084).
 - **Owner rulings recorded** (2026-12-12) on #1192 (1.A), #124/#171 (2.B), #440 (3.A), #1088 (4.A), #473 (5.A), #1102 (7.A), #105/#309 (8.A). No implementation was started for 1.A/3.A/4.A/5.A.
 - **15 audited close candidates closed** under ruling 6.A: #140, #172, #225, #265, #283, #303, #311, #364, #584, #735, #894, #1055, #1059, #1097, #1209. Open issues: 268 → 253.
 - **IN_PROGRESS reconciliation (current classes, nothing closed from this list):** #58/#59/#61 `BLOCKED` (capacity); #1069 `BLOCKED` (Owner permission); #84 `NEEDS_OWNER_DECISION`; #62, #330, #339, #909, #919, #1016, #1018, #1021, #1033, #1039, #1056, #1066, #1067, #1085 `FOLLOW_UP`. #1021 stays OPEN by Owner instruction.

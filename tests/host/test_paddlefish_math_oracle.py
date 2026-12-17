@@ -162,9 +162,10 @@ def oracle_cos_q15(angle):
 def oracle_atan2_deg(y, x):
     """Pure-math atan2 reference in degrees (math truth only, not an ABI model).
 
-    The genuine MA_ATNI ($47) input/return contract is UNKNOWN (stub); any
-    BIOS-level claim is BLOCKED_ABI / OBSERVATION_ONLY. This oracle only pins
-    generic quadrant/monotonic properties of math.atan2 for domain reasoning.
+    The genuine MA_ATNI ($47) input/return contract is UNKNOWN (DEV-only
+    override, ABI UNVERIFIED); any BIOS-level claim is BLOCKED_ABI /
+    OBSERVATION_ONLY. This oracle only pins generic quadrant/monotonic
+    properties of math.atan2 for domain reasoning.
     Returns None for the undefined (0, 0) origin case.
     """
     if x == 0 and y == 0:
@@ -568,9 +569,10 @@ class SinCosDomainTests(unittest.TestCase):
 class AtniDomainTests(unittest.TestCase):
     """MA_ATNI ($47) domain reasoning: pure math truth only.
 
-    The genuine MA_ATNI input/quadrant/return contract is UNKNOWN (stub in
-    spec/dev_implementations.json). Every BIOS-parity assertion here is
-    BLOCKED_ABI / OBSERVATION_ONLY; only generic atan2 properties are checked.
+    The genuine MA_ATNI input/quadrant/return contract is UNKNOWN (DEV-only
+    override in spec/dev_implementations.json). Every BIOS-parity assertion
+    here is BLOCKED_ABI / OBSERVATION_ONLY; only generic atan2 properties are
+    checked.
     """
 
     def test_origin_is_undefined_safety(self):
@@ -741,8 +743,9 @@ class MathAbiBlockedLedgerTests(unittest.TestCase):
             with self.subTest(slot=hex(slot)):
                 self._assert_api_slot_blocked(contracts, slot, allow_hypothesis=False)
         by_id = {entry["id"]: entry for entry in ledger["slots"]}
-        self.assertIsNone(by_id[71].get("implementation"),
-                          f"{BLOCKED_ABI}: MA_ATNI ($47) stays a stub with no implementation")
+        implementation = by_id[71].get("implementation") or {}
+        self.assertEqual(implementation.get("source"), "src/overrides/slot_47.s",
+                         f"{BLOCKED_ABI}: MA_ATNI ($47) DEV body must stay the DEV-only override")
         for dev_id in self.DEV_ATNI_IDS:
             with self.subTest(dev_id=dev_id):
                 self._assert_dev_slot_blocked(ledger, dev_id, {"UNKNOWN"}, allow_callable=False)
