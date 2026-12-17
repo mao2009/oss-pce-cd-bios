@@ -184,6 +184,8 @@ def _pin_state(roms):
     """No approved pin may describe a ROM built here; never update a pin."""
     manifest = ROOT / "spec/rom_pins.json"
     data = json.loads(manifest.read_text())
+    if not isinstance(data, dict):
+        raise ValueError("ROM pin manifest is not an object; cannot prove that no DEV ROM pin exists")
     text = json.dumps(data, sort_keys=True)
     names = [Path(entry["rom"]).name for entry in roms]
     if any(name in text for name in names) or any(p in text for p in BIOS_PROFILES):
@@ -198,6 +200,8 @@ def _pin_state(roms):
         identity = " ".join(str(value) for value in
                             (pin.get("id"), pin.get("family"), config.get("builder"), config.get("variant"))
                             if value)
+        if not identity:
+            raise ValueError("ROM pin entry has no identity fields; cannot prove that it is not a DEV ROM pin")
         if DEV_PIN_NAME.search(identity) or any(token in identity.lower() for token in DEV_PIN_TOKENS):
             raise ValueError(f"ROM pin {identity!r} may describe a DEV ROM; the Nightly must not claim or update it "
                              "without an Owner decision")

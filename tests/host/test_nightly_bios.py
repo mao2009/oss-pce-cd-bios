@@ -240,9 +240,6 @@ class FixtureCompatibilityTests(unittest.TestCase):
             self.assertEqual(expected, (root / "build/nightly-state.json").read_text())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class PinDetectionTests(unittest.TestCase):
     def pin_state(self, manifest):
@@ -272,7 +269,11 @@ class PinDetectionTests(unittest.TestCase):
         self.assertIn("NOT_APPLICABLE", state["status"])
 
     def test_malformed_pin_manifest_fails_closed(self):
-        for manifest in ({}, {"roms": None}, {"roms": [1]}):
+        for manifest in ({}, {"roms": None}, {"roms": [1]}, [], "x", {"roms": [{}]}):
             with self.subTest(manifest=manifest):
                 with self.assertRaises(ValueError):
                     self.pin_state(manifest)
+
+
+if __name__ == "__main__":
+    unittest.main()
