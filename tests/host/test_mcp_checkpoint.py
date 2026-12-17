@@ -71,7 +71,7 @@ FAKE = textwrap.dedent('''\
         return {"type": "object", "properties": props, "required": required}
     def empty():
         return {"type": "object", "properties": {}}
-    # Mirrors mcp_server.cpp (pin b49ae82, unchanged at 1.8.10).
+    # Mirrors mcp_server.cpp (pin 0a74ecf).
     schemas = {
         "load_media": obj(["file_path"], {"file_path": {"type": "string"}}),
         "debug_pause": empty(),

@@ -6,7 +6,7 @@ The tool schema is discovered via tools/list; arguments absent from a tool's inp
 rejected (schema_mismatch) instead of being guessed. Only an originally built HuCARD fixture is
 loaded; no emulator code is copied here (the GPL emulator stays an external binary).
 
-Trace lifecycle at the pinned Geargrafx revision (b49ae82), derived from source, not assumed:
+Trace lifecycle at the pinned Geargrafx revision (0a74ecf), derived from source, not assumed:
 - load_media: emu_load_media_async() (platforms/shared/desktop/emu.cpp) calls
   gui_debug_trace_logger_reset() before loading. That stops tracing (enabled=false,
   TraceLogger::SetEnabledFlags(0)) and clears the buffer (TraceLogger::Reset: position/count/
@@ -18,9 +18,9 @@ Trace lifecycle at the pinned Geargrafx revision (b49ae82), derived from source,
   reset (it is preserved, not zeroed), breakpoints survive, and tracing is left stopped/cleared.
 - set_trace_log {enabled:true}: restarts tracing and replies with status "started" (or an error).
 - get_trace_log at this pin (mcp_debug_adapter.cpp GetTraceLog) returns lines/total_entries/
-  total_logged/oldest_sequence/start/next_sequence/count/overrun. It does NOT expose an "enabled"
-  or "stopped_by" field (those belong to a later revision), so freshness is established from the
-  monotonic sequence numbers instead of guessed fields.
+  total_logged/oldest_sequence/start/next_sequence/count/overrun, plus enabled/stopped_by (added
+  at this pin). Freshness is still established from the monotonic sequence numbers: enabled says
+  tracing is on now, not which entries are new, and stopped_by is only the last stop reason.
 - debug_pause/debug_continue only change execution state; set_breakpoint persists across reset;
   read_memory/write_memory operate on the selected memory area (SYSTEM RAM here).
 Therefore the trace is (re-)enabled after load and after every reset, a sequence baseline is taken
