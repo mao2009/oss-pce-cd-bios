@@ -16,6 +16,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -393,6 +394,133 @@ class LinkedArtifactProvenanceTest(unittest.TestCase):
         self.assertFalse(cp.evidence_satisfies_formal_gate(missing))
         # The provenance scope itself is unchanged; only the evidence-level gate is stricter.
         self.assertEqual(cp.evidence_scope(formal), cp.FORMAL)
+
+
+
+# Issue #1237 re-pin: the only candidate (0a74ecf7) became the pin, so CANDIDATE_CORES is
+# empty - a pin is never also named a candidate. These tests install a synthetic candidate
+# entry so the CANDIDATE state machine stays covered; it is never a real core.
+CANDIDATE_REVISION = "a" * 40
+CANDIDATE_ARCHIVE = "b" * 64
+CANDIDATE_ENV = {cp.SELECTION_ENV: CANDIDATE_REVISION}
+CANDIDATE_TABLE = {CANDIDATE_REVISION: {"label": "synthetic-candidate",
+                                       "source_archive_sha256": CANDIDATE_ARCHIVE}}
+
+
+class CandidateSelectionTest(unittest.TestCase):
+    """Issue #1237: an explicitly selected candidate core, never a weaker default check."""
+
+    def setUp(self):
+        self._candidate = mock.patch.dict(cp.CANDIDATE_CORES, CANDIDATE_TABLE)
+        self._candidate.start()
+        self._dir = tempfile.TemporaryDirectory()
+        self.dir = Path(self._dir.name)
+        self.core = self.dir / "geargrafx_libretro.so"
+        self.core.write_bytes(CORE_BYTES)
+
+    def tearDown(self):
+        self._candidate.stop()
+        self._dir.cleanup()
+
+    def identify(self, doc, environ):
+        return cp.identify_core(core_path=self.core, manifest=doc, environ=environ)
+
+    # --- default: the pin, exactly as before -----------------------------------
+
+    def test_default_selection_is_the_pin(self):
+        selection = cp.select_core({})
+        self.assertEqual((selection.mode, selection.revision), (cp.PIN_MODE, PIN_REVISION))
+        self.assertIsNone(selection.selector)
+        self.assertEqual(cp.select_core({}).revision, PIN_REVISION)
+        self.assertEqual(cp.require_reported_revision(PIN_REVISION, {}).mode, cp.PIN_MODE)
+
+    def test_pin_is_accepted_in_default_mode(self):
+        prov = self.identify(manifest(), {})
+        self.assertEqual((prov.status, prov.validation_scope), (cp.IDENTIFIED, cp.FORMAL))
+        self.assertEqual(prov.selected_revision, PIN_REVISION)
+        self.assertTrue(cp.satisfies_formal_gate(prov))
+        self.assertFalse(cp.satisfies_candidate_gate(prov))
+
+    def test_candidate_is_rejected_in_default_mode(self):
+        prov = self.identify(manifest(CANDIDATE_REVISION, CANDIDATE_ARCHIVE), {})
+        self.assertEqual((prov.status, prov.validation_scope), (cp.REFUSED, cp.UNKNOWN))
+        self.assertFalse(cp.satisfies_formal_gate(prov))
+        self.assertFalse(cp.satisfies_candidate_gate(prov))
+        with self.assertRaisesRegex(ValueError, "not the selected pin revision"):
+            cp.require_reported_revision(CANDIDATE_REVISION, {})
+
+    # --- candidate: opt-in and exact ------------------------------------------
+
+    def test_candidate_is_accepted_only_in_candidate_mode(self):
+        prov = self.identify(manifest(CANDIDATE_REVISION, CANDIDATE_ARCHIVE), CANDIDATE_ENV)
+        self.assertEqual((prov.status, prov.validation_scope), (cp.IDENTIFIED, cp.CANDIDATE))
+        self.assertEqual(prov.executed_revision, CANDIDATE_REVISION)
+        self.assertEqual(prov.selected_revision, CANDIDATE_REVISION)
+        self.assertEqual(prov.selection_mode, cp.CANDIDATE_MODE)
+        self.assertEqual(prov.selection_selector, f"{cp.SELECTION_ENV}={CANDIDATE_REVISION}")
+        self.assertTrue(cp.satisfies_candidate_gate(prov))
+        self.assertFalse(cp.satisfies_formal_gate(prov))
+        self.assertEqual(cp.require_reported_revision(CANDIDATE_REVISION, CANDIDATE_ENV).revision,
+                         CANDIDATE_REVISION)
+
+    def test_candidate_selection_records_the_sha_in_evidence(self):
+        prov = self.identify(manifest(CANDIDATE_REVISION, CANDIDATE_ARCHIVE), CANDIDATE_ENV)
+        fields = cp.evidence_fields(prov)
+        self.assertEqual(fields["selected_revision"], CANDIDATE_REVISION)
+        self.assertEqual(fields["selection_mode"], cp.CANDIDATE_MODE)
+        self.assertEqual(fields["selection_selector"], f"{cp.SELECTION_ENV}={CANDIDATE_REVISION}")
+        annotated = cp.annotate_evidence({"geargrafx_revision": PIN_REVISION}, prov)
+        self.assertEqual(annotated["geargrafx_revision"], PIN_REVISION)  # never reinterpreted
+        self.assertEqual(cp.evidence_scope(annotated), cp.CANDIDATE)
+        self.assertFalse(cp.evidence_satisfies_formal_gate(annotated))
+
+    def test_candidate_mode_rejects_the_pin(self):
+        prov = self.identify(manifest(), CANDIDATE_ENV)
+        self.assertEqual((prov.status, prov.validation_scope), (cp.REFUSED, cp.UNKNOWN))
+        self.assertTrue(any("pinned revision" in reason for reason in prov.reasons))
+        with self.assertRaisesRegex(ValueError, "not the selected candidate revision"):
+            cp.require_reported_revision(PIN_REVISION, CANDIDATE_ENV)
+
+    def test_unknown_sha_is_rejected_in_candidate_mode(self):
+        unknown = "e" * 40
+        with self.assertRaises(cp.ManifestError):
+            cp.select_core({cp.SELECTION_ENV: unknown})
+        with self.assertRaises(ValueError):
+            cp.require_reported_revision(unknown, CANDIDATE_ENV)
+        prov = self.identify(manifest(unknown, OTHER_ARCHIVE), CANDIDATE_ENV)
+        self.assertEqual((prov.status, prov.validation_scope), (cp.REFUSED, cp.UNKNOWN))
+
+    def test_unknown_selection_value_is_refused_not_ignored(self):
+        # A bogus selector value is a failure, never a silent fallback to the default.
+        prov = self.identify(manifest(), {cp.SELECTION_ENV: "not-a-revision"})
+        self.assertEqual((prov.status, prov.validation_scope), (cp.REFUSED, cp.UNKNOWN))
+        self.assertTrue(any("not a selectable core revision" in reason for reason in prov.reasons))
+
+    def test_candidate_revision_with_the_pin_archive_is_refused(self):
+        prov = self.identify(manifest(CANDIDATE_REVISION, PIN_ARCHIVE), CANDIDATE_ENV)
+        self.assertEqual((prov.status, prov.validation_scope), (cp.REFUSED, cp.UNKNOWN))
+        self.assertTrue(any("conflated" in reason for reason in prov.reasons))
+
+    def test_candidate_revision_with_an_unrecorded_archive_is_refused(self):
+        prov = self.identify(manifest(CANDIDATE_REVISION, OTHER_ARCHIVE), CANDIDATE_ENV)
+        self.assertEqual((prov.status, prov.validation_scope), (cp.REFUSED, cp.UNKNOWN))
+        self.assertTrue(any("recorded candidate archive" in reason for reason in prov.reasons))
+
+    def test_auxiliary_is_not_accepted_when_a_candidate_is_selected(self):
+        prov = self.identify(manifest(AUX_REVISION, OTHER_ARCHIVE), CANDIDATE_ENV)
+        self.assertEqual((prov.status, prov.validation_scope), (cp.REFUSED, cp.UNKNOWN))
+        self.assertTrue(any("selected candidate revision" in reason for reason in prov.reasons))
+
+    def test_explicit_pin_selection_is_still_pin_mode(self):
+        selection = cp.select_core({cp.SELECTION_ENV: PIN_REVISION})
+        self.assertEqual((selection.mode, selection.revision), (cp.PIN_MODE, PIN_REVISION))
+        self.assertEqual(selection.selector, f"{cp.SELECTION_ENV}={PIN_REVISION}")
+        self.assertEqual(self.identify(manifest(), {cp.SELECTION_ENV: PIN_REVISION}).validation_scope,
+                         cp.FORMAL)
+
+    def test_selection_never_weakens_the_default_without_the_variable(self):
+        # An empty value behaves like no selection: the pin remains required.
+        self.assertEqual(cp.select_core({cp.SELECTION_ENV: "  "}).revision, PIN_REVISION)
 
 
 if __name__ == "__main__":

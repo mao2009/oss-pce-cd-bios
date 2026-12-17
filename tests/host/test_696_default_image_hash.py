@@ -163,6 +163,148 @@ guards all future default builds.
   sel=0x0109, mode='debug', variant='main', defines=()) with pinned cc65
   71746c8).
 - observed value (R52): 4ed3ab0e589065ec4b5942691d2e481a814efc1ccdac9a50996f915ad628f076.
+
+- re-based for Issue #1204 ($47 MA_ATNI DEV-only override in OVERRIDES_HI at
+  $FF7A, 62 B linked; the 5-byte $47 FALLBACK stub is removed). Origin commit:
+  7f3fffb10bb1035d75a6f5997869c2e09a9de871 (2026-12-15, branch
+  round3/laneB-1204). Procedure unchanged: `python3 tools/build_rom.py
+  --mode debug` then build_ipl_loader_bios(original, out, sel=0x0109,
+  mode='debug', variant='main', defines=()) with the pinned cc65
+  71746c829e77f74c2b601a7d16821170c2610df3 (tools/dependencies.json).
+- byte-diff evidence vs the previous pin (4ed3ab0e..., rebuilt at 4c169997 in
+  a detached worktree with fresh temporary directories): 1587 diff bytes in
+  164 runs, all inside bank 0 and all classified:
+  - 35 runs / 37 B: APITABLE JMP operand retargets (file 0x00-0xF2);
+  - 66 runs / 1203 B: content shifted -5 (link shift after the removed
+    5-byte $47 stub; each byte equals the old byte 5 positions later);
+  - 58 runs / 289 B: FALLBACK stub-table JMP operand retargets to the -5
+    shifted api_unimplemented (file 0x103-0x6EF);
+  - 5 runs / 58 B: the new $47 body (file 0x1F7A-0x1FB7 = $FF7A-$FFB7, 62 B
+    linked; 4 bytes coincidentally unchanged).
+  Zero diff bytes at/above the vectors ($FFF6 = file 0x1FF6), in banks 1-3,
+  or in padding; bank 0 usage 2042 -> 2099 B (+57 = 62 B body - 5 B stub).
+  No unexplained delta (STOP rule satisfied).
+- Owner approval: round ruling 1.A, 2026-12-15, formally approves
+  re-baselining this default-image pin for #1204. This is a pin change only:
+  $47 stays at $FF7A, DEV counts stay 27 implemented / 54 stubs, ABI UNKNOWN,
+  approval null, release_eligible false.
+- observed value (#1204): 9a90ea9b673b9387c7574af9dbf4fe63c6787aa2d8c6e552ce584eab1df062f9.
+
+- re-based for Issue #1193 after the #1204 merge: $33 EX_DSPOFF links as a
+  DEV-only OVERRIDES_HI body at $FF7A (41 B) and $47 MA_ATNI moves to $FFA3
+  (62 B); the 5-byte $33 FALLBACK stub is removed. Origin commit:
+  4184ffca (merge of origin/main a2a3735b into round3/laneC-1193,
+  2026-12-15). Procedure unchanged: `python3 tools/build_rom.py --mode
+  debug` then build_ipl_loader_bios(original, out, sel=0x0109, mode='debug',
+  variant='main', defines=()) with the pinned cc65
+  71746c829e77f74c2b601a7d16821170c2610df3 (tools/dependencies.json).
+- byte-diff evidence vs the #1204 pin (9a90ea9b..., rebuilt at a2a3735b in a
+  temporary archive tree with fresh temporary directories; both parent pins
+  reproduced exactly in this environment: 4ed3ab0e... at 06edc14a and
+  9a90ea9b... at a2a3735b): 1637 diff bytes in 170 runs, all inside bank 0
+  and all classified:
+  - 40 runs / 42 B: APITABLE JMP operand retargets (file 0x00-0xF2); $E099
+    JMP $E1CD -> $FF7A and $E0D5 JMP $FF7A -> $FFA3, and all 38 other
+    changed entries target exactly -5 from their #1204 value;
+  - 69 runs / 1063 B: content shifted -5 (link shift after the removed
+    5-byte $33 stub; each byte equals the old byte 5 positions later);
+  - 57 runs / 433 B: FALLBACK stub-table JMP operand retargets to the -5
+    shifted api_unimplemented ($E20E -> $E209, file 0x103-0x77B);
+  - 4 runs / 99 B: OVERRIDES_HI (file 0x1F7A-0x1FE0): the new $33 body at
+    $FF7A-$FFA2 (41 B linked; 43 B span with 2 coincidentally unchanged
+    bytes) and the $47 body moved +41 to $FFA3-$FFE0 (62 B); $FFE1-$FFF5
+    stays free padding.
+  Zero diff bytes at/above the vectors ($FFF6 = file 0x1FF6), in banks 1-31,
+  in padding, or in $E800-$FF79; bank 0 usage 2099 -> 2135 B (+36 = 41 B
+  body - 5 B stub); 79 labels shift exactly -5, and the only labels that do
+  not are the two OVERRIDES_HI bodies plus their internal locals (moved
+  +41). No unexplained delta (STOP rule satisfied).
+- comparison with the earlier values: the pre-#1204 branch pin 4ed3ab0e...
+  and the provisional #1193 value 2384a964... (rebuilt at 4351a82c:
+  2384a9647cbfb5e4f067e1d738a63f862f1587d633a102662c0fca89e71cec76) both
+  predate the #1204 sync, and the #1204 pin 9a90ea9b... lacks the $33 body.
+  The merged tree is neither: it carries both OVERRIDES_HI bodies.
+- Owner approval: round ruling 2.A, 2026-12-15, approves the #1193 re-pin
+  work after #1204. This is a pin change only: $33 at $FF7A (41 B), $47 at
+  $FFA3 (62 B), DEV counts 28 implemented / 53 stubs, ABI UNKNOWN,
+  approval null, release_eligible false.
+- observed value (#1193 after #1204): 565115a2de9170ab50d7b2cd6522248b3bab1f991c785aff8f6fb086db6319a7.
+
+- re-based for #1233 ($44 MA_SQRT normal-DEV bank5 dispatcher + caller-SP
+  guard): Owner approval: formally approved in this round for #1233.
+  Approved HEAD 30db58b1 (round6/laneC-capacity, the PR #1233 head);
+  measured HEAD 30db58b1 (latest main at approval 3be78adc, merged here as
+  a4b5c31d; later main-only docs do not change the ROM). Old pin
+  565115a2... (the #1193 pin above); new pin 5e939581.... Procedure
+  unchanged: `python3 tools/build_rom.py --mode debug` then
+  build_ipl_loader_bios(original, out, sel=0x0109, mode='debug',
+  variant='main', defines=()) with the pinned cc65
+  71746c829e77f74c2b601a7d16821170c2610df3 (no extra defines).
+  Deterministic across fresh temporary directories.
+- byte-diff evidence vs the old pin (rebuilt at bf99a77f in a detached
+  worktree with fresh temporary directories; it reproduced 565115a2...
+  exactly): 477 differing file bytes in 17 runs -- bank0 375 (file
+  0xBE-0x7ED, all below file 0x800 = CPU $E800), bank5 102 (the $44 body
+  span file 0xA000-0xA068, 105 B with 3 coincidentally equal bytes), all
+  other banks 0. Classification (the existing DEV-only layout
+  classification in docs/research/mb44-sqrt-bank5-dev-capacity.md,
+  extended by the guard): 6 APITABLE JMP operand retargets (file
+  0xBE-0xEE) plus the $44 relocation -- the 105 B bank0 body moves to
+  bank5 and a 77 B bank0 dispatcher (62 B far-call + 15 B #1233
+  caller-SP guard) takes its place, link-shifting the following override
+  bodies and FALLBACK stub operands. Zero diff bytes at/above file 0x800
+  in bank0 ($E800-$EFFF, BOOT, VECTORS) and zero in banks 1-31. No
+  unexplained delta (STOP rule satisfied).
+- capacity summary at the measured HEAD (linked dev.map, debug): bank0
+  2107/8192 B used (headroom to $E800 46 B); OVERRIDES $E20B-$E7D1
+  (end-exclusive $E7D2), 1479 B; $44 bank0 dispatcher 77 B; bank5
+  105/8192 B ($44 body $C000-$C068); OVERRIDES_HI 103 B used / 21 B free.
+- Owner approval covers this pin only: $44 stays DEV-only, ABI
+  UNVERIFIED, approval null, release_eligible false.
+- observed value (#1233): 5e9395816b761291b0f9a1f89032488ccf61159a7b3936e94c86c22ed93a85fb.
+
+- re-based for #1236 R1 ($34 EX_DMAMOD direct body, Option C in the lower
+  OVERRIDES region): Owner approval: formally approved for #1236 in this
+  round. Measured HEAD 20315ef0 (PR #1236 head, round7/laneD-exdmamod);
+  synced HEAD 19b06b37 (normal merge of origin/main ce07a50a, which adds
+  only docs/dev-tooling-knowledge-base.md, so the ROM is unchanged). Old
+  pin e9890e3c... (the #1233-era image at 37e1f438); new pin f75e5356....
+  Procedure unchanged: `python3 tools/build_rom.py --mode debug` then
+  build_ipl_loader_bios(original, out, sel=0x0109, mode='debug',
+  variant='main', defines=()) with the pinned cc65
+  71746c829e77f74c2b601a7d16821170c2610df3 (no extra defines).
+  Deterministic across fresh temporary directories.
+- R1 body and capacity at the synced HEAD (linked dev.map, debug): the
+  $34 body is 41 B (slot_34.o OVERRIDES 0x29) replacing the 5-byte
+  FALLBACK stub (net +36 B); bank0 2143/8192 B used, 10 B headroom below
+  the $E800 overlay, $E800 floor intact.
+- Owner approval covers this pin only: $34 stays DEV-only, ABI UNKNOWN,
+  approval null, release_eligible false; no compatibility claim, and API
+  VERIFIED states are untouched.
+- observed value (#1236 R1, history): f75e53567328fac8657d3f17e0888a0c501c5d1afb1264390cf59511c285bd43.
+
+- re-based for the Lane B $42 MA_DIV16S normal-DEV bank4 migration (PR
+  #1254, Refs #1020, #76; Owner-approved independent work).
+  `spec/multibank_map_dev.json` now maps $42 to bank4
+  (`src/bank4/slot_42_bank4.s`) behind the existing $42 bank0 dispatcher,
+  and declares `div16u_finish` as a named bank0 shared routine so the
+  single $43 tail stays reachable from the bank4 body. The profile is
+  unchanged (`dev-multibank`, normal DEV); this is not a promotion of the
+  experimental profile. Procedure unchanged: `python3 tools/build_rom.py
+  --mode debug` then build_ipl_loader_bios(original, out, sel=0x0109,
+  mode='debug', variant='main', defines=()) with the pinned cc65
+  71746c829e77f74c2b601a7d16821170c2610df3 (no extra defines).
+  Deterministic across fresh temporary directories.
+- capacity at the measured HEAD (linked dev.map, debug): bank0 1940/8192 B
+  used (was 2143 B), headroom below the $E800 overlay 213 B (was 10 B);
+  OVERRIDES $E206-$E72A (end-exclusive $E72B), 1317 B (was $E206-$E7F5,
+  1520 B); $42 bank0 dispatcher 85 B; bank4 288/8192 B ($42 body
+  $C000-$C11F). OVERRIDES_HI is unchanged ($FF7A-$FFE0, 103 B).
+- Owner approval covers this pin only: $42 stays DEV-only, ABI
+  UNVERIFIED, approval null, release_eligible false; the dispatcher raises
+  the $42 caller-SP lower bound to S >= $0D at dispatcher entry (caller
+  SP >= $0F) as recorded by the per-slot STACK_BOUNDS row.
+- observed value (PR #1254): 3c0483156a22555652a8198ae275ad4d043c23b9493be4535b9208caf8fe058b.
 """
 import hashlib
 import sys
@@ -176,14 +318,19 @@ sys.path.insert(0, str(ROOT / "tools"))
 from build_dev_ipl_loader_bios import build_ipl_loader_bios  # noqa: E402
 from build_rom import build as build_dev_rom  # noqa: E402
 from environment import requires_cc65  # noqa: E402
+from rom_pins import approved_sha  # noqa: E402
 
 SEL = 0x0109
 MODE = "debug"
 VARIANT = "main"
 
-EXPECTED_DEFAULT_SHA256 = (
-    "4ed3ab0e589065ec4b5942691d2e481a814efc1ccdac9a50996f915ad628f076"
-)
+# The approved value lives once, in spec/rom_pins.json (id:
+# default-ipl-loader); this module never keeps an inline pin. The latest
+# re-pin is PR #1254 for the $42 MA_DIV16S normal-DEV bank4 migration
+# (#1236 R1 and earlier re-pins above are history). Build conditions as
+# documented above (pinned cc65 71746c8, debug, sel=$0109, variant=main,
+# no defines).
+EXPECTED_DEFAULT_SHA256 = approved_sha("default-ipl-loader")
 
 REBASELINE_HINT = (
     "default 256 KiB image hash moved; refusing to pass silently (Issue #696). "

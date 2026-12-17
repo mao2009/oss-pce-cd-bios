@@ -1,5 +1,5 @@
 // MPR1 TAM + IRQ1 measurement probe (Issue #498, synthetic). Test-only frontend. It links the pinned GPL-3.0
-// Geargrafx core (b49ae82a012eade566d72e9d61c9d95a5caa4da3) UNMODIFIED. Never distribute this executable or the core.
+// Geargrafx core (0a74ecf7398a798f8b426818518ef0147fc6eced) UNMODIFIED. Never distribute this executable or the core.
 // Synthetic HuCARD only (tests/fixtures/mpr1_tam_irq.s). Each guest instruction is one HuC6280::RunInstruction call.
 // It prints one tagged JSON line per record:
 //   CAP    instruction stepping works (the first step is SEI)

@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from geargrafx_api import compile_probe
 from geargrafx_reference_guard import synthetic_media
 
-REV = "b49ae82a012eade566d72e9d61c9d95a5caa4da3"
+REV = "0a74ecf7398a798f8b426818518ef0147fc6eced"
 VECTORS = {"irq2": 0xFFF6, "irq1": 0xFFF8, "tiq": 0xFFFA}
 
 def run(probe, bios, cue, case):

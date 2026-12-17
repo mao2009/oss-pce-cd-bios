@@ -59,17 +59,18 @@ machine-readable form is `tests/fixtures/ex_dmamod_contract.json`. Summary:
 - Ok path (A ≤ `$01`): `$2243 := A`; VDC AR := 15; DCR low := A (ST0+ST1
   only, high byte never written); A/X/Y/MPRs preserved. Flags split by layer
   (§3.2): Carry is the API result (`C=0`), not a preserved flag; body-internal
-  N/Z are CMP-derived and differ from caller N/Z preservation; on the
-  experimental public API the dispatcher restores I/D/T/N/V/Z (not Carry) from
-  caller P. A direct body call and the dispatcher public API must never be
-  conflated.
-- Reject path (A ≥ `$02`): `C=1`; no VDC access; `$2243` unchanged; no pushes.
+  N/Z from the range CMP are CMP-derived and never propagated, because both
+  body exits restore caller P; on the experimental public API the dispatcher
+  restores I/D/T/N/V/Z (not Carry) from caller P. A direct body call and the
+  dispatcher public API must never be conflated.
+- Reject path (A ≥ `$02`): `C=1`; no VDC access; `$2243` unchanged; one
+  transient P save/restore (`PHP`/`PLP`), no other pushes.
 - Preconditions: MPR1 maps work RAM (`$F8`). Stack is split by entry path: a
   direct body call needs caller SP ≥ `$06` before JSR (body entry SP ≥ `$04`);
   the experimental public API through the dispatcher needs caller SP ≥ `$0C`
   before JSR (dispatcher entry SP ≥ `$0A`). See §3.1.
 - Window: MPR0 := `$FF` under `SEI`, restored before RTS.
-- Bounds: body ≤ 40 bytes; at most 4 transient stack bytes.
+- Bounds: body ≤ 41 bytes; at most 4 transient stack bytes.
 
 This is a **project-own** contract. It is not evidence about the reference
 System Card, and the `C=0/C=1` convention follows in-tree DEV siblings
@@ -112,16 +113,19 @@ the experimental public entry, `multibank_dispatcher_34.s` defines
 the saved caller P (`ORA #$01` / `AND #$FE`) before its final `PLP`. The public
 caller therefore sees C = body result.
 
-(b) **Body CMP-derived N/Z.** `CMP #$02` sets N/Z inside the body. The ok path
-executes `PHP` after that CMP and its `PLP` restores those CMP-derived N/Z
-before `CLC`; the reject path leaves them as the CMP set them. They are
-internal to the body and are NOT propagated to the public caller.
+(b) **Body CMP-derived N/Z.** `CMP #$02` sets N/Z inside the body, but the
+body executes `PHP` before that CMP and one `PLP` on each exit after it. The
+CMP-derived N/Z therefore exist only between `CMP` and `PLP`; both exits
+restore the caller's N/Z before `CLC`/`SEC` define the result C. They are
+internal to the body and are NOT propagated to any caller, direct or public.
 
-(c) **Dispatcher restores caller flags.** `far_call.inc` starts with `PHP` and
-ends with `PLP`. Except for the C merge in (a), the public caller's
-I/D/T/N/V/Z are restored from the saved caller P. `PLY` on the ok path also
-sets N/Z, but the body's `PLP` immediately restores the CMP-derived values, so
-neither reaches the public caller.
+(c) **Caller flags are restored by the body and the dispatcher.** On the
+direct normal-DEV entry the body's `PLP` is the only restore: caller
+I/D/T/N/V/Z come back from the entry `PHP`. On the experimental public entry
+`far_call.inc` also starts with `PHP` and ends with `PLP`; except for the C
+merge in (a), the public caller's I/D/T/N/V/Z are restored from the saved
+caller P. `PLY` on the ok path sets N/Z, but the body's `PLP` immediately
+follows it, so neither reaches the public caller.
 
 The fixture records these as `flags.body_result_carry`,
 `flags.body_internal_nz` and `flags.caller_p_restore`; `ok.preserve` no longer

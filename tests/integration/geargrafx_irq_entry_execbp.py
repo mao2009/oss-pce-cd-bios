@@ -31,7 +31,7 @@ from geargrafx_reference_guard import synthetic_media  # noqa: E402
 import irq_entry_judge as judge  # noqa: E402
 from environment import DEPENDENCIES  # noqa: E402
 
-REV = "b49ae82a012eade566d72e9d61c9d95a5caa4da3"
+REV = "0a74ecf7398a798f8b426818518ef0147fc6eced"
 assert REV == DEPENDENCIES["geargrafx"]["revision"], "pinned core revision drift"
 VECTORS = {"irq2": 0xFFF6, "irq1": 0xFFF8, "tiq": 0xFFFA}
 NAMES = {"irq2": "IRQ2", "irq1": "IRQ1", "tiq": "TIQ"}

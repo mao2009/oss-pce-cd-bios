@@ -2,7 +2,9 @@
   "schema": "oss-pce-cd-bios/write-path-inventory/v1",
   "issue": 173,
   "scope": "slot-1e (EX_GETVER candidate) in-core write guard; pinned core only",
-  "pinned_core_revision": "b49ae82a012eade566d72e9d61c9d95a5caa4da3",
+  "pinned_core_revision": "0a74ecf7398a798f8b426818518ef0147fc6eced",
+  "row_evidence_revision": "b49ae82a012eade566d72e9d61c9d95a5caa4da3",
+  "row_evidence_status": "NOT_REDERIVED_AFTER_REPIN",
   "gate_ledger": "spec/reference_jsr_gate.json",
   "gate_status_default": "BLOCKED",
   "monitor_status_values": [

@@ -414,10 +414,20 @@ def core_runtime_version(core):
         return None
 
 
-def run_probe(probe, rom, cue):
-    result = subprocess.run([str(probe), str(rom), str(cue)], timeout=30,
+def run_probe(probe, rom, cue, count=None, labels=None, traces=False, idle=None):
+    command = [str(probe), str(rom), str(cue)]
+    if idle is not None:
+        # `count` is then a finite step budget: the probe stops cold/warm stepping
+        # as soon as PC reaches `idle` (argv[6]); "-" labels means no label file.
+        command += [str(count), str(labels) if labels is not None else '-', 'none', str(idle)]
+    elif count is not None:
+        command.append(str(count))
+        if labels is not None:
+            command.append(str(labels))
+    result = subprocess.run(command, timeout=300 if idle is not None else 30,
                             check=True, capture_output=True, text=True)
     observations = [json.loads(line[4:]) for line in result.stdout.splitlines() if line.startswith('OBS ')]
+    trace_rows = [json.loads(line[6:]) for line in result.stdout.splitlines() if line.startswith('TRACE ')]
     caps = [json.loads(line[4:]) for line in result.stdout.splitlines() if line.startswith('CAP ')]
     if len(caps) != 1 or caps[0].get('instruction_step') is not True or caps[0].get('cdrom_hardware') is not True or caps[0].get('cdrom_media') is not True:
         raise ValueError('instruction debugger/System Card capability missing')
@@ -426,7 +436,194 @@ def run_probe(probe, rom, cue):
         raise ValueError('reset I/D flags do not match source-backed CPU contract')
     if [r['phase'] for r in observations] != ['loaded', 'cold', 'nonreturning', 'warm'] or len(banks) != 1:
         raise ValueError('missing real core observations')
-    return observations, banks[0]
+    return (observations, banks[0], trace_rows) if traces else (observations, banks[0])
+
+
+# Finite budget for the normal-DEV reset run: the logo call and rendering take
+# ~18k instructions to reach the idle loop (geargrafx_1248_normal_boot.py uses
+# the same 400k cap); the probe stops at the idle PC, so this bounds only a
+# run that never idles.
+RESET_IDLE_STEP_BUDGET = 400_000
+# Linked logo wrapper (src/display/logo_display_call.s): PHP PHA TMA #$40 PHA SEI
+# LDA #7 TAM #$40 JSR $C000 PLA TAM #$40 PLA PLP RTS. The JSR $C000 operand is
+# part of the byte string, so a retargeted call fails this contract.
+LOGO_WRAPPER_BYTES = bytes.fromhex('08 48 43 40 48 78 a9 07 53 40 20 00 c0 68 53 40 68 28 60')
+
+SLOT50 = 0x50
+WRAM_AL, WRAM_BL, WRAM_CL, WRAM_DL = 0x20F8, 0x20FA, 0x20FC, 0x20FE
+
+
+Y_SEED = 0xA5  # nonzero sentinel: a successful PLY restore is visible, not just "unchanged"
+
+
+def slot50_case(case):
+    """Normalize a case: (al, bl) or a dict with optional caller_d/caller_i/caller_sp."""
+    if isinstance(case, dict):
+        return case['al'], case['bl'], case.get('caller_d', False), case.get('caller_i', True), case.get('caller_sp')
+    al, bl = case
+    return al, bl, False, True, None
+
+
+def slot50_wrapper(data, reset_at, al, bl, caller_d=False, caller_i=True, caller_sp=None):
+    """Reset-time wrapper that seeds AL/BL, calls the linked $50 body, and stops.
+
+    Returns (code, labels). `before_jsr`/`after_jsr` bracket the JSR so a real-core
+    checkpoint compares the caller state immediately before the call with the state
+    immediately after the return.
+
+    caller_d/caller_i set the caller's D/I flags for the call; caller_sp sets the
+    guest S at the JSR. The wrapper is entered by the reset-vector JMP, not by a
+    call, so there is no harness return address on the guest stack: the only return
+    address is the 2-byte push of the JSR being tested.
+    """
+    entry = int.from_bytes(data[SLOT50 * 3 + 1:SLOT50 * 3 + 3], 'little')
+    code = bytearray((0x78, 0xA9, 0xF8, 0x53, 0x02))  # SEI; LDA #$F8; TAM #$02 (MPR1 = WRAM)
+    for address, value in ((WRAM_AL, al), (WRAM_BL, bl), (WRAM_CL, 0xAA), (WRAM_DL, 0x55)):
+        code += bytes((0xA9, value, 0x8D, address & 0xFF, address >> 8))
+    code += bytes((0xA0, Y_SEED))  # LDY #$A5: the body must return this exact Y
+    if caller_sp is not None:
+        code += bytes((0xA2, caller_sp, 0x9A))  # LDX #caller_sp; TXS
+    if caller_d:
+        code += bytes((0xF8,))  # SED: caller D=1 (the body must CLD internally and restore D)
+    if not caller_i:
+        code += bytes((0x58,))  # CLI: caller I=0 window (no interrupt source is enabled here)
+    before = 0xE000 + reset_at + len(code)
+    code += bytes((0x20, entry & 0xFF, entry >> 8))  # JSR api_slot_50
+    after = 0xE000 + reset_at + len(code)
+    if not caller_i:
+        code += bytes((0x78,))  # SEI
+    if caller_d:
+        code += bytes((0xD8,))  # CLD
+    code += bytes((0x80, 0xFE))  # BRA self
+    return bytes(code), {'before_jsr': before, 'after_jsr': after}
+
+
+def check_slot50_wram_execution(probe, data, output, cue, cases, tag_prefix="slot50"):
+    """Execute the linked $50 WRAM body on the real core and judge its observable contract.
+
+    Per case the real core proves: the caller S/Y/P/MPR state was actually established
+    before the JSR (asserted, not assumed), it is exactly restored after the return,
+    A/X hold the expected CL/DL, and the final AL/BL/CL/DL values are correct.
+
+    The RAM judgement is deliberately split by evidence kind:
+    - actual write events: bounded statically, not traced here. The source address
+      allowlist (tests/host/test_90_ma_div8u_wram_dev.py) shows only $20FC/$20FE are
+      stored and $20F8/$20FA are read, and the mutation cases prove a wrong operand or
+      branch is detected by the execution check.
+    - net changed bytes: the loaded->cold snapshot difference. It is NOT a write-event
+      log: a write that restored the original byte is invisible, and it mixes the
+      wrapper's own input seeding with the body's output writes.
+    - wrapper input writes: the four seeds at AL/BL/CL/DL, known by construction.
+    - transient stack writes: push bytes in the stack page ($0100-$01FF), left behind
+      after the balanced pulls. They are not part of the routine's data contract.
+    """
+    reset = int.from_bytes(data[0x1ffe:0x2000], 'little')
+    reset_at = reset - 0xe000
+    evidence = []
+    for case in cases:
+        al, bl, caller_d, caller_i, caller_sp = slot50_case(case)
+        code, labels = slot50_wrapper(data, reset_at, al, bl,
+                                      caller_d=caller_d, caller_i=caller_i, caller_sp=caller_sp)
+        variant = bytearray(data)
+        variant[reset_at:reset_at + len(code)] = code
+        variant_name = ''.join(filter(None, ('d1' if caller_d else '', 'i0' if not caller_i else '',
+                                            f'sp{caller_sp:02x}' if caller_sp is not None else '')))
+        tag = '-'.join(filter(None, (tag_prefix, variant_name or 'base', f'{al:02x}', f'{bl:02x}')))
+        rom = output / f'{tag}.pce'
+        rom.write_bytes(variant)
+        labels_path = output / f'{tag}.lbl'
+        labels_path.write_text(''.join(f'{name} {value:04x}\n' for name, value in labels.items()),
+                               encoding='ascii')
+        rows, _bank, trace_rows = run_probe(probe, rom, cue, count=400, labels=labels_path, traces=True)
+        trace = {}
+        for row in trace_rows:
+            if row.get('phase') in labels:
+                trace.setdefault(row['phase'], row)
+        if set(trace) != set(labels):
+            raise ValueError(f'{tag}: wrapper checkpoint not reached: {sorted(trace)}')
+        before, after = trace['before_jsr'], trace['after_jsr']
+        # The requested caller state must really be in effect at the checkpoint.
+        if before['pc'] != labels['before_jsr'] or after['pc'] != labels['after_jsr']:
+            raise ValueError(f'{tag}: checkpoint PC mismatch: {before["pc"]:04X} / {after["pc"]:04X}')
+        if before['mpr'][1] != 0xF8:
+            raise ValueError(f'{tag}: MPR1 is ${before["mpr"][1]:02X}, not $F8')
+        if before['y'] != Y_SEED:
+            raise ValueError(f'{tag}: Y seed $A5 was not set: ${before["y"]:02X}')
+        if caller_sp is not None and before['sp'] != caller_sp:
+            raise ValueError(f'{tag}: caller SP is ${before["sp"]:02X}, not ${caller_sp:02X}')
+        if (before['p'] & 0x08) != (0x08 if caller_d else 0):
+            raise ValueError(f'{tag}: caller D was not set to {int(caller_d)}: P=${before["p"]:02X}')
+        if (before['p'] & 0x04) != (0x04 if caller_i else 0):
+            raise ValueError(f'{tag}: caller I was not set to {int(caller_i)}: P=${before["p"]:02X}')
+        # Immediate before/after comparison: nothing may leak through the call.
+        if (after['sp'], after['y'], after['p'], after['mpr']) != (before['sp'], before['y'], before['p'], before['mpr']):
+            raise ValueError(f'{tag}: S/Y/P/MPR not preserved across $50: {before} -> {after}')
+        cl, dl = (0xFF, al) if bl == 0 else divmod(al, bl)
+        if (after['a'], after['x']) != (cl, dl):
+            raise ValueError(f'{tag}: A/X {after["a"]:02X}/{after["x"]:02X} != CL/DL {cl:02X}/{dl:02X}')
+        loaded = next(row for row in rows if row['phase'] == 'loaded')
+        cold = next(row for row in rows if row['phase'] == 'cold')
+        before_ram = bytes.fromhex(loaded['work_ram_hex'])
+        after_ram = bytes.fromhex(cold['work_ram_hex'])
+        # Net snapshot delta, NOT write events (see the docstring).
+        net_changed = sorted(i for i, (a, b) in enumerate(zip(before_ram, after_ram)) if a != b)
+        seed_offsets = {WRAM_AL - 0x2000, WRAM_BL - 0x2000, WRAM_CL - 0x2000, WRAM_DL - 0x2000}
+        stack_page = sorted(i for i in net_changed if 0x100 <= i < 0x200)
+        unexpected = [i for i in net_changed if i not in seed_offsets and i not in stack_page]
+        if unexpected:
+            raise ValueError(f'{tag}: unexpected net WRAM changes at {unexpected[:8]}')
+        final = {f'${address:04X}': after_ram[address - 0x2000]
+                 for address in (WRAM_AL, WRAM_BL, WRAM_CL, WRAM_DL)}
+        for address, value in ((WRAM_AL, al), (WRAM_BL, bl), (WRAM_CL, cl), (WRAM_DL, dl)):
+            if after_ram[address - 0x2000] != value:
+                raise ValueError(f'{tag}: WRAM ${address:04X} != ${value:02X}')
+        if caller_sp is not None:
+            # S values used by the routine's own pushes: 2 JSR return + PHP + PHY.
+            used_s = sorted(i - 0x100 for i in stack_page)
+            if any(s < 4 or s > caller_sp for s in used_s):
+                raise ValueError(f'{tag}: routine pushes used S={used_s}, outside $04..${caller_sp:02X}')
+            if caller_sp == 0x07 and min(used_s, default=0x07) < 0x04:
+                raise ValueError(f'{tag}: caller SP=$07 left no 3-byte IRQ frame room: S={used_s}')
+        evidence.append({
+            'case': tag, 'al': al, 'bl': bl, 'cl': cl, 'dl': dl,
+            'caller_d': caller_d, 'caller_i': caller_i,
+            'caller_sp': before['sp'], 'returned_sp': after['sp'],
+            'y_before': before['y'], 'y_after': after['y'],
+            'p_before': before['p'], 'p_after': after['p'],
+            'mpr1_before': before['mpr'][1], 'mpr_after': after['mpr'],
+            'final_wram': final,
+            'net_changed_wram_offsets': net_changed,
+            'net_changed_by_kind': {
+                'wrapper_seeded_inputs': sorted(seed_offsets.intersection(net_changed)),
+                'transient_stack_page': stack_page,
+                'other': unexpected,
+            },
+            'write_events_evidence': 'static instruction/address allowlist (host test); snapshot delta is net bytes',
+        })
+    return evidence
+
+
+def check_slot50_mutations(probe, data, output, cue):
+    """RED proof for the real-core check: a wrong operand or branch target is detected."""
+    entry = int.from_bytes(data[SLOT50 * 3 + 1:SLOT50 * 3 + 3], 'little')
+    body_at = entry - 0xE000
+    body = data[body_at:body_at + 0x4E]
+    mutations = {
+        'cmp_operand': (body.index(bytes.fromhex('cd fa 20')), bytes.fromhex('cd fa 20'), bytes.fromhex('cd fb 20')),
+        'loop_branch': (body.index(bytes.fromhex('d0 db')), bytes.fromhex('d0 db'), bytes.fromhex('d0 00')),
+    }
+    detected = []
+    for name, (offset, old, new) in mutations.items():
+        mutated = bytearray(data)
+        mutated[body_at + offset:body_at + offset + len(old)] = new
+        try:
+            check_slot50_wram_execution(probe, bytes(mutated), output, cue, ((0x07, 0x03),),
+                                        tag_prefix=f'slot50-mutant-{name}')
+        except ValueError as error:
+            detected.append({'mutation': name, 'detected': str(error)[:120]})
+        else:
+            raise ValueError(f'slot50 mutation {name} was not detected')
+    return detected
 
 
 def assert_execution(observations, expected_pc, expected_x):
@@ -452,8 +649,8 @@ def main():
                                'disc': '32 MODE1/2352 zero-filled sectors', 'instruction_debugger': True,
                                'geargrafx_profile': 'separate debugger-enabled source-identical build',
                                'source_archive_sha256': DEPENDENCIES['geargrafx']['sha256']},
-                'api_exit': {'status': 'OBSERVED_ONE_SLOT',
-                             'reason': 'slot $1E EX_GETVER returns the DEV-defined contract; the other 80 slots are nonreturning stubs'},
+                'api_exit': {'status': 'OBSERVED_ONE_SLOT_ONE_DEV_BODY',
+                             'reason': 'slot $1E EX_GETVER returns the DEV-defined contract; slot $50 runs its WRAM DEV body; the other 79 slots are nonreturning stubs'},
                 'nmi': {'status': 'NOT_TESTED', 'reason': 'pinned Geargrafx HuC6280 has no NMI input or $FFFC dispatch'}}
     with tempfile.TemporaryDirectory(prefix='pce-api-probe-') as tmp:
         folder = Path(tmp)
@@ -462,16 +659,47 @@ def main():
         cue.write_text('FILE "original.bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n')
         reset = int.from_bytes(data[0x1ffe:0x2000], 'little')
         reset_at = reset - 0xe000
-        if data[reset_at:reset_at+5] != bytes.fromhex('78 a2 ff 80 fe'):
+        # Normal DEV reset (Issue #1248): SEI LDX #$FF TXS LDA #$F8 TAM #$02
+        # JSR logo_display_call BRA-self. Resolve the linked wrapper from the
+        # JSR operand (never a hard-coded address) and derive the idle loop as
+        # the BRA immediately after that JSR: reset+11 for this instruction shape.
+        if data[reset_at:reset_at + 9] != bytes.fromhex('78 a2 ff 9a a9 f8 53 02 20'):
             raise ValueError('reset diagnostic instruction contract mismatch')
-        rows, bank = run_probe(probe, args.rom.resolve(), cue)
-        assert_execution(rows, reset + 3, 255)
+        wrapper = int.from_bytes(data[reset_at + 9:reset_at + 11], 'little')
+        idle = reset + 11
+        if data[reset_at + 11:reset_at + 13] != bytes.fromhex('80 fe'):
+            raise ValueError('reset diagnostic instruction contract mismatch')
+        wrapper_at = wrapper - 0xe000
+        if not 0 <= wrapper_at <= len(data) - len(LOGO_WRAPPER_BYTES) \
+                or data[wrapper_at:wrapper_at + len(LOGO_WRAPPER_BYTES)] != LOGO_WRAPPER_BYTES:
+            raise ValueError('reset diagnostic instruction contract mismatch')
+        evidence['reset_contract'] = {'wrapper': wrapper, 'idle': idle,
+                                      'step_budget': RESET_IDLE_STEP_BUDGET}
+        reset_labels = folder / 'reset-wrapper.lbl'
+        reset_labels.write_text(f'wrapper {wrapper:04x}\n', encoding='ascii')
+        rows, bank, reset_traces = run_probe(probe, args.rom.resolve(), cue,
+                                             count=RESET_IDLE_STEP_BUDGET, labels=reset_labels,
+                                             traces=True, idle=idle)
+        assert_execution(rows, idle, 255)
+        # Boot-setup contract survives the logo call on the real core: TXS left
+        # SP=$FF and TAM #$02 left MPR1=$F8 in every cycle. The wrapper must
+        # also restore MPR6 to its value at wrapper entry in the same cycle
+        # (ResetMedia re-seeds the MPRs, so cycles cannot be compared to the
+        # loaded row).
+        for row in rows[1:]:
+            if row['sp'] != 255 or row['mpr'][1] != 0xF8:
+                raise ValueError(f'reset idle SP/MPR1 contract mismatch: {row}')
+        for cycle in ('cold', 'warm'):
+            entry = [r for r in reset_traces if r['phase'] == 'wrapper' and r['cycle'] == cycle]
+            idle_rows = [r for r in rows[1:] if r['cycle'] == cycle]
+            if len(entry) != 1 or any(r['mpr'][6] != entry[0]['mpr'][6] for r in idle_rows):
+                raise ValueError(f'reset wrapper did not restore MPR6 in the {cycle} cycle')
         expected_bank1_byte = data[1 * 0x2000]
         if rows[0]['pc'] != reset or bank != {'mpr7': 1, 'physical_e000': 8192, 'byte_e000': expected_bank1_byte}:
             raise ValueError('reset vector or bank1 mapping mismatch')
         evidence['observations']['reset'] = rows
         evidence['bank1'] = bank
-        for slot in (0, 0x48, 0x50):
+        for slot in (0, 0x48, 0x4A):
             target = int.from_bytes(data[slot*3+1:slot*3+3], 'little')
             handler = int.from_bytes(data[target-0xe000+3:target-0xe000+5], 'little')
             variant = bytearray(data)
@@ -495,6 +723,14 @@ def main():
                 evidence['negative_cases'].append({'case': f'wrong_slot_target_{slot:02X}', 'observations': rows})
             else:
                 raise ValueError('negative wrong-entry ROM unexpectedly passed')
+        evidence['slot_50_wram_execution'] = check_slot50_wram_execution(
+            probe, data, output, cue,
+            ((0x07, 0x03), (0xFF, 0x01), (0xFF, 0x02), (0x00, 0xFF), (0xFF, 0x00),
+             (0xFF, 0x81),                              # wide divisor, maximum remainder
+             {'al': 0xFF, 'bl': 0x81, 'caller_d': True}, # D=1 caller: binary body, D restored
+             {'al': 0x07, 'bl': 0x03, 'caller_i': False},  # I=0 caller: I restored, no masking
+             {'al': 0xFF, 'bl': 0x81, 'caller_sp': 0x07}))  # caller SP boundary: 4 pushes + 3-byte IRQ room
+        evidence['slot_50_wram_mutations'] = check_slot50_mutations(probe, data, output, cue)
         # Map candidate entry to bank1 FF padding via guest TAM, then bounded real stepping.
         bad = bytearray(data)
         bad[reset_at:reset_at+7] = bytes.fromhex('78 a9 01 53 80 80 fe')
@@ -503,7 +739,7 @@ def main():
         if any(row['mpr'][7] != 1 for row in rows[1:]):
             raise ValueError('negative guest TAM did not select bank1')
         try:
-            assert_execution(rows, reset + 3, 255)
+            assert_execution(rows, idle, 255)
         except ValueError:
             evidence['negative_cases'].append({'case': 'wrong_guest_mpr7', 'observations': rows})
         else:
@@ -511,7 +747,7 @@ def main():
         from geargrafx_contracts import run_contracts
         evidence['cpu_contract_experiments'] = run_contracts(probe, data, output, cue)
     (output / 'geargrafx-api-evidence.json').write_text(json.dumps(evidence, indent=2) + '\n')
-    print('PASS real Geargrafx System Card diagnostic: reset/cold/warm, slots 00/48/50, original 4 negatives; '
+    print('PASS real Geargrafx System Card diagnostic: reset/cold/warm, stub slots 00/48/4A + $50 WRAM body, original 4 negatives; '
           '9 CPU/RAM/IRQ1/IRQ2/timer/JSR-slot experiments, 9 loader cases, 2 procedure + 3 interrupt negatives; '
           'slot 1E EX_GETVER returned its DEV-defined contract; A/X/Y/P/SP/MPR/RAM observed; NMI NOT_TESTED')
 

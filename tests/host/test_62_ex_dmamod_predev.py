@@ -19,6 +19,19 @@ ROOT = Path(__file__).resolve().parents[2]
 CONTRACT = json.loads(
     (ROOT / "tests" / "fixtures" / "ex_dmamod_contract.json").read_text(encoding="utf-8"))
 SOURCE = ROOT / CONTRACT["source"]
+
+
+def _source_text():
+    """SOURCE with .include lines expanded (the algorithm lives in src/ex_dmamod_body.inc)."""
+    lines = []
+    for line in SOURCE.read_text(encoding="utf-8").splitlines():
+        stripped = line.split(";")[0].strip()
+        if stripped.startswith(".include "):
+            target = SOURCE.parent / stripped.split("\"", 2)[1]
+            lines.append(target.read_text(encoding="utf-8"))
+        else:
+            lines.append(line)
+    return "\n".join(lines) + "\n"
 PRE_DEV_DOC = ROOT / "docs" / "62-ex-dmamod-predev.md"
 
 # --- Stack/flag contract consistency -----------------------------------------
@@ -386,12 +399,16 @@ def violations(text):
 
     # 7. Stack: per-path extents derived from the instruction sequence, balanced
     # at every return path, and PHP/PLP pairing.
-    pushes = sum(1 for op in ins if op in ("php", "pha", "phy"))
-    pulls = sum(1 for op in ins if op in ("plp", "pla", "ply"))
-    if pushes != pulls:
-        found.append(f"stack imbalance: {pushes} pushes vs {pulls} pulls")
-    if ins.count("php") != 1 or ins.count("plp") != 1:
-        found.append("PHP/PLP must be paired exactly once")
+    # One entry PHP, restored once per exit (ok and reject): PHP/PLP is paired
+    # per path, not once for the whole routine, so a global push/pull count is
+    # not the invariant. Each save register must still be paired.
+    if ins.count("php") != 1 or ins.count("plp") != 2:
+        found.append(f"PHP/PLP must be 1 entry save and 1 restore per exit, got "
+                     f"{ins.count('php')}/{ins.count('plp')}")
+    for save, restore in (("pha", "pla"), ("phy", "ply")):
+        if ins.count(save) != ins.count(restore):
+            found.append(f"stack imbalance: {ins.count(save)} {save} vs "
+                         f"{ins.count(restore)} {restore}")
     program, labels = _flow(text)
     max_depth, min_depth, returns = _stack_extents(program, labels)
     if any(depth != 0 for depth in returns):
@@ -409,8 +426,8 @@ def violations(text):
         head_ins, tail_ins = ops(head), ops(tail)
         if head_ins[-2:] != ["clc", "rts"]:
             found.append(f"ok path must end clc/rts, got {head_ins[-2:]}")
-        if tail_ins[:2] != ["sec", "rts"]:
-            found.append(f"reject path must be sec/rts, got {tail_ins[:2]}")
+        if tail_ins[:3] != ["plp", "sec", "rts"]:
+            found.append(f"reject path must be plp/sec/rts, got {tail_ins[:3]}")
         if any(op in tail_ins for op in ("sta a:$0000", "sta a:$0002", "sta a:$0003")):
             found.append("reject path must perform no VDC access")
         if any(op.startswith("sta $") for op in tail_ins):
@@ -432,7 +449,7 @@ def violations(text):
 
 
 def _mutant(transform):
-    return transform(SOURCE.read_text(encoding="utf-8"))
+    return transform(_source_text())
 
 
 def _replace_once(old, new):
@@ -504,7 +521,9 @@ MUTANTS = {
                                          "tam #$02                  ; restore MPR0"),
     "mirror_after_st1": _swap_lines("sta $2243", "sta a:$0002"),
     "missing_y_restore": _drop_line("ply"),
-    "missing_php": _replace_once("    php\n", "    pha\n"),
+    "missing_php": _replace_once(
+        "    php                       ; save caller P first",
+        "    pha                       ; save caller P first"),
     "extra_st2_write": _replace_once("    ply                       ; Y = caller Y",
                                      "    sta a:$0003\n    ply                       ; Y = caller Y"),
     # R01: the reject branch must exist and target the reject label.
@@ -659,7 +678,7 @@ class DmamodContractModelTests(unittest.TestCase):
 
 class DmamodSourceContractTests(unittest.TestCase):
     def test_real_source_conforms(self):
-        self.assertEqual(violations(SOURCE.read_text(encoding="utf-8")), [])
+        self.assertEqual(violations(_source_text()), [])
 
     def test_checker_rejects_every_contract_mutant(self):
         for name, transform in MUTANTS.items():
@@ -669,7 +688,7 @@ class DmamodSourceContractTests(unittest.TestCase):
 
     def test_checker_accepts_comment_and_whitespace_changes(self):
         # Contract-level checking must not be a hidden exact-text check.
-        text = SOURCE.read_text(encoding="utf-8").replace(
+        text = _source_text().replace(
             "    cmp #$02                  ; legal modes are $00/$01 only (bits 7-1 reserved)",
             "    cmp #$02 ; reserved modes are rejected")
         self.assertEqual(violations(text), [])

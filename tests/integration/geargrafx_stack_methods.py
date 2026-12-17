@@ -3,7 +3,7 @@
 
 Method A (#473 S0): refuse an instruction BEFORE it executes when the stack page (MPR1) is not the
 allowed WRAM bank at the instruction start. The refusal point is the verification-only pre-instruction
-hook of patches/geargrafx-b49ae82-stack-access-guard.patch (gg_verify_pre_instruction returning false:
+hook of patches/geargrafx-0a74ecf-stack-access-guard.patch (gg_verify_pre_instruction returning false:
 nothing is fetched or changed, the debugger run loop is asked to stop, and the probe never resumes).
 The I/O observer of the same patch records every CPU access of the hardware page in order.
 

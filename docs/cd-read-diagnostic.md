@@ -29,6 +29,13 @@ cmp build/debug/cdread-probe/cdread-probe-not-bios.pce build/release/cdread-prob
 The default DEV ROM, the #4 startup ROM and the 81-entry API table are untouched (the first 4 KiB of the
 image is byte-identical to the base ROM and verified on every build).
 
+The bank0 tail is verified against the exact DEV window, not blanket `$FF` padding: the diagnostic code
+must end at or below `$FF7A` (`OVERRIDES_HI`), the bytes between its end and `$FF7A` must be `$FF`, and
+`$FF7A-$FFF5` must equal the base DEV ROM byte for byte, because that window may hold a genuine NEW API
+body. Vectors (`$FFF6-$FFFF`), the `$E800-$EFFF` probe overlay and all other banks keep their own unchanged
+checks. `verify_diagnostic_tail` in `tools/build_rom.py` implements this for the cdread, startup and
+reset-entry builders; the base ROM it compares against is the verified DEV ROM each builder already receives.
+
 ## Generic diagnostic READ(6) request
 
 The guest diagnostic has an original, fixed-size request record immediately after its READ(6) CDB: a 21-bit

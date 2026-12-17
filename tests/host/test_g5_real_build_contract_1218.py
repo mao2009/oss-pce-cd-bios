@@ -2,10 +2,11 @@
 
 Covers three exclusion configurations at the assemble layer:
   - $47 only (allowed)
-  - $33 only (rejected: $33 is required)
-  - both (rejected)
+  - $33 only (allowed: G5 dispatches $E099 to its experimental BOOT body)
+  - both (allowed)
 and real G5 ROM generation for representative G5 profiles/variants,
-asserting $33's body is present (required, never excluded). Combinations of
+asserting $33's $E099 entry dispatches to the experimental BOOT body (the
+linked OVERRIDES_HI body is excluded). Combinations of
 independent cd_*="experimental" flags are additive single-slot redirects
 with their own unified API windows; one combined case is exercised here as a
 representative. The $4A simulated diagnostic builder is also exercised.
@@ -105,6 +106,10 @@ class G5RealBuildContractTests(unittest.TestCase):
         self.assertEqual(rom[at], 0x4C)
         target = rom[at + 1] | (rom[at + 2] << 8)
         self.assertEqual(target, body_addr)
+        # The linked $FF7A body is excluded: api_slot_33 is the fallback stub.
+        self.assertIn("api_slot_33", syms)
+        self.assertNotEqual(syms["api_slot_33"], body_addr)
+        self.assertLess(syms["api_slot_33"], 0xF000)
         body_off = body_addr - 0xE000
         self.assertTrue(0 <= body_off < len(rom) - 4)
         self.assertNotEqual(rom[body_off:body_off + 4], b"\xff" * 4)
@@ -158,7 +163,7 @@ class G5RealBuildContractTests(unittest.TestCase):
             # Contract rejection: a required slot cannot be excluded.
             with self.assertRaises(ValueError):
                 build_rom.assemble_api_objects(
-                    Path(td) / "rejected", "debug", root=root, exclude_slots={0x33},
+                    Path(td) / "rejected", "debug", root=root, exclude_slots={0x02},
                     required_slots=set(build_rom.G5_REQUIRED_API_SLOTS))
             # Exception path: $47 exclusion is not classified as excludable.
             saved = build_rom.G5_EXCLUDABLE_API_SLOTS
@@ -200,21 +205,24 @@ class G5RealBuildContractTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate(reference, original, excluded_slots={0x47})
 
-    def test_assemble_33_only_rejected(self):
+    def test_assemble_33_only_allowed(self):
         with tempfile.TemporaryDirectory(prefix="pce-g5rb-asm-") as td:
-            with self.assertRaises(ValueError):
-                build_rom.assemble_api_objects(
-                    Path(td), "debug", exclude_slots={0x33},
-                    required_slots=set(build_rom.G5_REQUIRED_API_SLOTS))
+            objs = build_rom.assemble_api_objects(
+                Path(td), "debug", exclude_slots={0x33},
+                required_slots=set(build_rom.G5_REQUIRED_API_SLOTS))
+            self.assertFalse(any(p.name == "slot_33.o" for p in objs))
+            table = (Path(td) / "api_table.s").read_text(encoding="utf-8")
+            self.assertIn("api_slot_33:", table)
+            self.assertIn("    ldx #$33", table)
 
-    def test_assemble_both_rejected(self):
+    def test_assemble_both_allowed(self):
         with tempfile.TemporaryDirectory(prefix="pce-g5rb-asm-") as td:
-            with self.assertRaises(ValueError):
-                build_rom.assemble_api_objects(
-                    Path(td), "debug", exclude_slots={0x47, 0x33},
-                    required_slots=set(build_rom.G5_REQUIRED_API_SLOTS))
+            objs = build_rom.assemble_api_objects(
+                Path(td), "debug", exclude_slots={0x47, 0x33},
+                required_slots=set(build_rom.G5_REQUIRED_API_SLOTS))
+            self.assertFalse(any(p.name in ("slot_33.o", "slot_47.o") for p in objs))
 
-    def test_profile_g5_main_has_slot33_body(self):
+    def test_profile_g5_main_dispatches_slot33_to_boot(self):
         import build_ipl_loader_g5 as b
         td = tempfile.TemporaryDirectory(prefix="pce-g5rb-main-")
         self.addCleanup(td.cleanup)
@@ -224,7 +232,7 @@ class G5RealBuildContractTests(unittest.TestCase):
         rom = rom_path.read_bytes()
         self._assert_slot33_wired(rom, syms)
 
-    def test_profile_g5_2base_has_slot33_body(self):
+    def test_profile_g5_2base_dispatches_slot33_to_boot(self):
         import build_ipl_loader_g5_2base as b2
         td = tempfile.TemporaryDirectory(prefix="pce-g5rb-2base-")
         self.addCleanup(td.cleanup)
@@ -234,7 +242,7 @@ class G5RealBuildContractTests(unittest.TestCase):
         rom = rom_path.read_bytes()
         self._assert_slot33_wired(rom, syms)
 
-    def test_profile_g5_24_has_slot33_body(self):
+    def test_profile_g5_24_dispatches_slot33_to_boot(self):
         import build_ipl_loader_g5_2base as b2
         td = tempfile.TemporaryDirectory(prefix="pce-g5rb-24-")
         self.addCleanup(td.cleanup)
@@ -244,7 +252,7 @@ class G5RealBuildContractTests(unittest.TestCase):
         rom = rom_path.read_bytes()
         self._assert_slot33_wired(rom, syms)
 
-    def test_profile_g5_25_has_slot33_body(self):
+    def test_profile_g5_25_dispatches_slot33_to_boot(self):
         import build_ipl_loader_g5_2base as b2
         td = tempfile.TemporaryDirectory(prefix="pce-g5rb-25-")
         self.addCleanup(td.cleanup)
@@ -254,7 +262,7 @@ class G5RealBuildContractTests(unittest.TestCase):
         rom = rom_path.read_bytes()
         self._assert_slot33_wired(rom, syms)
 
-    def test_profile_g5_2a_has_slot33_body(self):
+    def test_profile_g5_2a_dispatches_slot33_to_boot(self):
         import build_ipl_loader_g5_2base as b2
         td = tempfile.TemporaryDirectory(prefix="pce-g5rb-2a-")
         self.addCleanup(td.cleanup)
@@ -264,7 +272,7 @@ class G5RealBuildContractTests(unittest.TestCase):
         rom = rom_path.read_bytes()
         self._assert_slot33_wired(rom, syms)
 
-    def test_profile_g5_2b_has_slot33_body(self):
+    def test_profile_g5_2b_dispatches_slot33_to_boot(self):
         import build_ipl_loader_g5_2base as b2
         td = tempfile.TemporaryDirectory(prefix="pce-g5rb-2b-")
         self.addCleanup(td.cleanup)
@@ -274,7 +282,7 @@ class G5RealBuildContractTests(unittest.TestCase):
         rom = rom_path.read_bytes()
         self._assert_slot33_wired(rom, syms)
 
-    def test_profile_g5_2c_has_slot33_body(self):
+    def test_profile_g5_2c_dispatches_slot33_to_boot(self):
         import build_ipl_loader_g5_2base as b2
         td = tempfile.TemporaryDirectory(prefix="pce-g5rb-2c-")
         self.addCleanup(td.cleanup)
@@ -284,7 +292,7 @@ class G5RealBuildContractTests(unittest.TestCase):
         rom = rom_path.read_bytes()
         self._assert_slot33_wired(rom, syms)
 
-    def test_profile_g5_35_has_slot33_body(self):
+    def test_profile_g5_35_dispatches_slot33_to_boot(self):
         import build_ipl_loader_g5_2base as b2
         td = tempfile.TemporaryDirectory(prefix="pce-g5rb-35-")
         self.addCleanup(td.cleanup)
@@ -294,7 +302,7 @@ class G5RealBuildContractTests(unittest.TestCase):
         rom = rom_path.read_bytes()
         self._assert_slot33_wired(rom, syms)
 
-    def test_profile_g5_36_has_slot33_body(self):
+    def test_profile_g5_36_dispatches_slot33_to_boot(self):
         import build_ipl_loader_g5_2base as b2
         td = tempfile.TemporaryDirectory(prefix="pce-g5rb-36-")
         self.addCleanup(td.cleanup)
@@ -304,7 +312,7 @@ class G5RealBuildContractTests(unittest.TestCase):
         rom = rom_path.read_bytes()
         self._assert_slot33_wired(rom, syms)
 
-    def test_profile_g5_4a_has_slot33_body(self):
+    def test_profile_g5_4a_dispatches_slot33_to_boot(self):
         import build_ipl_loader_g5_2base as b2
         td = tempfile.TemporaryDirectory(prefix="pce-g5rb-4a-")
         self.addCleanup(td.cleanup)

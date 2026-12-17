@@ -143,7 +143,17 @@ class BuildScrmod25HostTests(unittest.TestCase):
 # (slot_44.o 0x80->0x7D, OVERRIDES 0x5C2->0x5BF end $E7E7, headroom 0x18 below $E800);
 # all seven stub-default builders still converge to the same image; cross-checked
 # vs test-reported actuals.
-            pinned = "4dd2cefbd2a98c86e7516fa24fc20c0f77c47e7b28cb8df7d767c13ab39397a9"
+            # R66 #1233 re-pin: the $44 bank5 dispatcher gained a 15 B runtime
+            # caller-SP guard (caller SP < $09 now rejected), so bank0 OVERRIDES
+            # shifts +15 B in every G5 stub-default image. Base 671c8a90 (parent
+            # 31e27a6a, origin/main 9d485815); pinned cc65 71746c8; cross-checked
+            # vs test-reported actuals. Pre-guard pin was af103c4b...
+            # #1236 R1 (history): the $34 EX_DMAMOD direct body grew 40 -> 41 B
+            # (+1 B) in lower OVERRIDES. The current pin is not a local value:
+            # spec/rom_pins.json holds it, and PR #1254 re-pinned it for the
+            # $42 MA_DIV16S normal-DEV bank4 migration.
+            from rom_pins import approved_sha
+            pinned = approved_sha("g5-stub-default/stub-stub-stub-stub")
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from the Issue #843 baseline")
 

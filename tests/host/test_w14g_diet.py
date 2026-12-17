@@ -59,12 +59,23 @@ from environment import requires_cc65  # noqa: E402
 FLOOR = 0xE800  # first reserved probe-overlay address (tools/diagnostics.py)
 
 # W14-G diet: linked OVERRIDES bytes per owned module (ld65 dev.map Modules list).
-# slot_4F is 0x8A after R28 revert of capacity-driven cla (lda #0 restored; multibank-first policy).
-DIET_MODULE_SIZES = {"slot_41.o": 0x4D, "slot_3E.o": 0x32, "slot_4F.o": 0x8A}
-# Pre-diet linked sizes of the same modules (inline tail / LDA+STA still in).
-PRE_DIET_MODULE_SIZES = {"slot_41.o": 0x4F, "slot_3E.o": 0x34, "slot_4F.o": 0x8A}
-# Linked-byte savings per module: JMP(3) replaces pla,pla,ply,plp,rts (5); INC(3) replaces LDA# + STA (5).
-EXPECTED_SAVINGS = {"slot_41.o": 2, "slot_3E.o": 2, "slot_4F.o": 0}
+# After the #1241 bank6 migration, slot_41.o/slot_4F.o in bank0 are the two
+# dispatchers (both 0x4D; slot_4F.o is 77 bytes), not the MA_MUL16U/S bodies.
+# The old $41 shared-tail diet (-2B: JMP to mul16s_epilogue) is therefore no
+# longer a bank0 module delta: the bodies moved to bank6, where cross-object
+# imports are refused inside a bank and bank6 has ample space (multibank-first),
+# so $41 carries its own inline tail and $4F keeps its local epilogue. Only the
+# $3E INC diet (-2B) remains measurable in bank0.
+DIET_MODULE_SIZES = {"slot_41.o": 0x4D, "slot_3E.o": 0x32, "slot_4F.o": 0x4D}
+# Pre-diet linked sizes of the same bank0 modules. slot_41.o/slot_4F.o are
+# dispatchers in both trees (no W14-G delta); slot_3E.o was 0x34 before INC.
+PRE_DIET_MODULE_SIZES = {"slot_41.o": 0x4D, "slot_3E.o": 0x34, "slot_4F.o": 0x4D}
+# Linked-byte savings per module: INC(3) replaces LDA# + STA (5) for $3E.
+# The $41/$4F shared-tail saving is not applied in the bank6 layout (documented above).
+EXPECTED_SAVINGS = {"slot_41.o": 0, "slot_3E.o": 2, "slot_4F.o": 0}
+# Bank6 CODE bytes per migrated body (bank6.map; file offset == CPU address).
+BANK6_MODULE_SIZES = {"slot_41_bank6.o": 0x4F, "slot_4F_bank6.o": 0x8A}
+TAIL = bytes((0x68, 0x68, 0x7A, 0x28, 0x60))  # pla,pla,ply,plp,rts
 
 # The pre-R1 exact global pins this file used to assert (kept only as a
 # predicate for the RED demonstration, never asserted against the live ROM).
@@ -80,8 +91,8 @@ def _load_probe_mod():
     return mod
 
 
-def _module_overrides_sizes(map_text):
-    """OVERRIDES bytes per linked object module, from the ld65 Modules list."""
+def _module_segment_sizes(map_text, segment):
+    """Bytes per linked object module in one segment, from the ld65 Modules list."""
     sizes = {}
     current = None
     for line in map_text.splitlines():
@@ -89,11 +100,24 @@ def _module_overrides_sizes(map_text):
             stripped = line.strip()
             current = stripped[:-1] if stripped.endswith(":") else None
             continue
-        if current is not None and line.split()[:1] == ["OVERRIDES"]:
+        if current is not None and line.split()[:1] == [segment]:
             match = re.search(r"Size=([0-9A-Fa-f]+)", line)
             if match:
                 sizes[current] = sizes.get(current, 0) + int(match.group(1), 16)
     return sizes
+
+
+def _module_overrides_sizes(map_text):
+    """OVERRIDES bytes per linked object module, from the ld65 Modules list."""
+    return _module_segment_sizes(map_text, "OVERRIDES")
+
+
+def _bank6_symbol(dbg_text, name):
+    """CPU address of one symbol from the bank6 ld65 debug file (bank6 maps 1:1 to file)."""
+    match = re.search(rf'name="{re.escape(name)}".*?val=0x([0-9A-Fa-f]+)', dbg_text)
+    if not match:
+        raise ValueError(f"bank6.dbg has no {name} symbol")
+    return int(match.group(1), 16)
 
 
 def local_diet_holds(module_sizes):
@@ -151,7 +175,7 @@ class DietScopingRedTests(unittest.TestCase):
             else:
                 self.assertFalse(local_diet_holds(sizes), name)
         # The accounted savings are exactly the claimed -4B.
-        self.assertEqual(sum(EXPECTED_SAVINGS.values()), 4)
+        self.assertEqual(sum(EXPECTED_SAVINGS.values()), 2)  # bank0: $3E INC only
 
     def test_old_global_pins_red_on_diet_shifted_layouts(self):
         # The W14-G-only layout the old pins were written against holds them.
@@ -202,29 +226,36 @@ class W14GDietBuildTests(unittest.TestCase):
                              f"(pre-diet {PRE_DIET_MODULE_SIZES[name]:#04x}, "
                              f"saving {EXPECTED_SAVINGS[name]}B)")
         self.assertTrue(local_diet_holds(self.modules))
-        self.assertEqual(sum(EXPECTED_SAVINGS.values()), 4)
+        self.assertEqual(sum(EXPECTED_SAVINGS.values()), 2)  # bank0: $3E INC only
 
     def test_shared_epilogue_linkage(self):
+        # #1241: the bodies live in bank6, and mul16s_epilogue is no longer a
+        # cross-object bank0 export (dev.map has no such symbol). The shared
+        # property survives only INSIDE slot_4F_bank6.o (its body falls through
+        # to its own epilogue); $41 duplicates the five tail bytes because the
+        # build refuses cross-object imports inside a bank. This is documented,
+        # not silently dropped: bank6 has ample space (multibank-first policy).
         labels = _labels(self.map_text)
-        ep = labels["mul16s_epilogue"]
-        body41 = labels["api_slot_41"]
-        size41 = self.modules["slot_41.o"]
-        tail = self.data[body41 - 0xE000 + size41 - 3:body41 - 0xE000 + size41]
-        self.assertEqual(tail, bytes((0x4C, ep & 0xFF, ep >> 8)))  # JMP abs to the shared tail
-        self.assertEqual(0xE000 <= ep < 0xFFF6, True)
-        self.assertEqual(self.data[ep - 0xE000:ep - 0xE000 + 5],
-                         bytes((0x68, 0x68, 0x7A, 0x28, 0x60)))  # pla,pla,ply,plp,rts
+        self.assertNotIn("mul16s_epilogue", labels)
+        bank6 = _module_segment_sizes((self.out / "bank6.map").read_text(encoding="utf-8"), "CODE")
+        self.assertEqual(bank6, BANK6_MODULE_SIZES)
+        ep = _bank6_symbol((self.out / "bank6.dbg").read_text(encoding="utf-8"), "mul16s_epilogue")
+        self.assertEqual(self.data[ep:ep + len(TAIL)], TAIL)
+        body41, size41 = 0xC000, bank6["slot_41_bank6.o"]
+        self.assertEqual(self.data[body41:body41 + 2], bytes((0x08, 0xD8)))  # PHP; CLD
+        self.assertEqual(self.data[body41 + size41 - len(TAIL):body41 + size41], TAIL)
+        self.assertNotEqual(ep, body41 + size41 - len(TAIL))  # not shared across objects
 
-    def test_shared_tail_matches_removed_sequence(self):
-        # The bytes slot $41 used to carry inline are exactly the shared tail bytes.
-        labels = _labels(self.map_text)
-        ep = labels["mul16s_epilogue"]
-        body4f = labels["api_slot_4F"]
-        size4f = self.modules["slot_4F.o"]
-        owned = self.data[body4f - 0xE000 + size4f - 7:body4f - 0xE000 + size4f]
-        self.assertEqual(owned, bytes((0x68, 0x68, 0x68, 0x68, 0x7A, 0x28, 0x60)))
-        shared = self.data[ep - 0xE000:ep - 0xE000 + 5]
-        self.assertEqual(owned[-5:], shared)
+    def test_inline_and_local_tails_are_equal_but_separate(self):
+        # The $41 inline tail and the $4F local epilogue hold the same pop
+        # sequence but are distinct copies (the cross-object share is gone).
+        bank6 = _module_segment_sizes((self.out / "bank6.map").read_text(encoding="utf-8"), "CODE")
+        ep = _bank6_symbol((self.out / "bank6.dbg").read_text(encoding="utf-8"), "mul16s_epilogue")
+        body41, size41 = 0xC000, bank6["slot_41_bank6.o"]
+        inline = body41 + size41 - len(TAIL)
+        self.assertEqual(self.data[inline:inline + len(TAIL)], self.data[ep:ep + len(TAIL)])
+        self.assertEqual(self.data[inline:inline + len(TAIL)], TAIL)
+        self.assertLess(inline, ep)
 
     def test_slot_3e_uses_inc_and_keeps_layout(self):
         labels = _labels(self.map_text)
@@ -307,7 +338,11 @@ class W14GDietBuildTests(unittest.TestCase):
         # RED: the removed exact pins cannot survive another diet's shift.
         self.assertFalse(old_global_pins_hold(shifted["start"], shifted["end"], shifted["size"]))
         self.assertNotEqual((shifted["start"], shifted["size"]), (OLD_PIN_START, OLD_PIN_SIZE))
-        self.assertNotEqual(shifted["end"], OLD_PIN_END)
+        # The size pin is the independent RED signal: end = start + size - 1,
+        # so a lone end comparison can coincide with the frozen OLD_PIN_END
+        # (#1233 +15 B made the +1-shifted end land exactly on $E7D2). Assert
+        # the size instead of the derived end.
+        self.assertNotEqual(shifted["size"], OLD_PIN_SIZE)
         self.assertNotEqual((shifted["end"] + 1) % 2, (live["end"] + 1) % 2,
                             "the odd +7B shift flips next-free parity: the old parity pin is RED")
         # GREEN: W14-G's local proof is untouched by other slots' growth ...
@@ -337,12 +372,15 @@ class W14GProbeResolverTests(unittest.TestCase):
         cls.tmp.cleanup()
         super().tearDownClass()
 
-    def test_resolver_follows_shared_tail_to_shared_plp(self):
+    def test_resolver_follows_dispatcher_to_inline_bank6_tail(self):
+        # #1241: the api_slot_41 export is the bank0 dispatcher; the resolver
+        # follows its bank6 JSR to the body and returns the inline PLP.
         labels = _labels(self.map_text)
-        code_at = labels["api_slot_41"] - 0xE000
-        ep = labels["mul16s_epilogue"] - 0xE000
-        got = self.mod.resolve_plp_rts(bytes(self.data), code_at, self.map_text)
-        self.assertEqual(got, ep + 3)  # the shared PLP inside the slot $4F tail
+        dispatcher_at = labels["api_slot_41"] - 0xE000
+        body_at = self.mod.resolve_slot41_body(bytes(self.data), dispatcher_at, self.map_text)
+        self.assertEqual(body_at, 0xC000)
+        got = self.mod.resolve_plp_rts(bytes(self.data), dispatcher_at, self.map_text)
+        self.assertEqual(got, 0xC04F - 2)
         self.assertEqual(self.data[got:got + 2], b"\x28\x60")
 
     def test_resolver_keeps_plain_layout(self):

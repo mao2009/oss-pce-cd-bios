@@ -1,6 +1,7 @@
 """G5 DEV profile real-core tests (Issue #798): one profile ROM boots every scenario disc.
 
-Pinned cc65 71746c8 + pinned Geargrafx b49ae82a. Synthetic media only.
+Pinned cc65 71746c8 + the Geargrafx core pinned in tools/dependencies.json.
+Synthetic media only.
 Runs in `make test-real-core` / `make integration-test`, never in the host stage.
 
 The profile ROM is built through tools/build_dev_g5.py (thin wrapper over
@@ -16,8 +17,15 @@ assembled at test time with the pinned ca65 (no repo fixtures):
             (C=0 ok) -> MARK halt. Mirrors the triple-link CHAIN (imported,
             not duplicated).
   coexist:  JSR $E006 (sanity) -> JSR $E063 ($21 EX_JOYSNS) -> JSR $E069
-            ($23 EX_SCRSIZ, A=$11) -> MA_MUL16S $E0ED (2*3) -> MARK halt.
-            Proves the normal DEV 18 APIs work in the SAME image.
+            ($23 EX_SCRSIZ, A=$11) -> MA_DIV16U $E0C9 (16/2) -> MARK halt.
+            Proves the normal DEV APIs work in the SAME image. $43 is
+            bank0-resident, so it is callable in a bank0-only G5 image and
+            stands as independent evidence; it is never $4F evidence.
+  unimpl4f: JSR $E0ED ($4F). $4F is bank-dispatched into bank6, which a
+            bank0-only G5 image does not contain, so the Owner-approved
+            fail-closed stub must reject it: X=$4F at api_unimplemented,
+            MPR6 unchanged, no transfer to the absent bank, no normal
+            return (observable JSR frame on the stack).
   refuse:   $03 INVALID_STATE/OVER_CAP/BEFORE/AFTER refusals with no SCSI.
             Mirrors the triple-link REFUSE (imported, not duplicated).
   unimpl:   JSR $E00C (slot $04 stub) traps with X=$04 at api_unimplemented.
@@ -66,6 +74,7 @@ ENTRY03 = 0xE009
 ENTRY21 = 0xE063
 ENTRY23 = 0xE069
 ENTRY33 = 0xE099
+ENTRY43 = 0xE0C9
 ENTRY4F = 0xE0ED
 ENTRY_UNIMPL = 0xE00C  # slot $04: no override, fail-closed diagnostic stub
 P_MASK = 0xCF  # PHP pushes B=1/bit5=1; PLP ignores them (same mask as the $33 oracle)
@@ -80,7 +89,7 @@ RETVEC = $3F10
 SEQ02 = $E006
 ENTRY21 = $E063
 ENTRY23 = $E069
-ENTRY4F = $E0ED
+ENTRY43 = $E0C9
 payload_entry:
     cld
     lda #$00
@@ -133,15 +142,16 @@ payload_entry:
     sta RESBASE+16
     lda #$23
     sta RESBASE+17
-    lda #$02
+    lda #$02          ; divisor low
     pha
-    lda #$00
+    lda #$00          ; divisor high
     pha
-    lda #$03
-    pha
-    lda #$00
-    pha
-    jsr ENTRY4F
+    lda #$10          ; dividend low (16)
+    ldx #$00          ; dividend high
+    jsr ENTRY43       ; MA_DIV16U: bank0-resident, same 4-byte caller frame
+    pha               ; quotient low
+    txa
+    pha               ; quotient high
     pla
     sta RESBASE+18
     pla
@@ -153,7 +163,7 @@ payload_entry:
     php
     pla
     sta RESBASE+22
-    lda #$4F
+    lda #$43
     sta RESBASE+23
     tma #$02
     sta RESBASE+24
@@ -212,6 +222,66 @@ payload_done:
 """
 
 
+G5_UNIMPL4F_ASM = r"""
+.setcpu "huc6280"
+.segment "PAYLOAD"
+.export payload_entry, payload_done
+RESBASE = $3100
+MARK = $3F00
+RETVEC = $3F10
+ENTRY4F = $E0ED
+payload_entry:
+    cld
+    lda #$00
+    sta RESBASE+1
+    lda #$AA
+    sta RESBASE
+    tma #$40          ; MPR6 before the call (TMA operand is the MPR bit mask)
+    sta RESBASE+2
+    ldx #$FF
+    txs
+    jsr ENTRY4F
+    lda #$BB          ; must never run: a fail-closed stub does not return
+    sta RESBASE+1
+    lda #$A5
+    sta MARK
+    lda #$5A
+    sta MARK+1
+    tma #$02
+    sta MARK+4
+    tsx
+    txa
+    sta MARK+5
+    lda #$3C
+    sta MARK+6
+payload_done:
+    jmp (RETVEC)
+"""
+
+
+def stub_witness(rom, slot, unimpl):
+    """Static path proof for one fail-closed entry: table -> exact stub -> BRA self.
+
+    Returns the entry target. The whole path is `JMP stub`, `LDX #slot`,
+    `JMP api_unimplemented`, `BRA self`: it cannot write MPR6, push, branch
+    away, or return. A dynamic run that halts at api_unimplemented with
+    X=slot therefore executed exactly this path (combined static + dynamic).
+    """
+    at = 3 * slot
+    if rom[at] != 0x4C:
+        raise AssertionError(f"${slot:02X} table entry is not JMP: {rom[at]:#04x}")
+    target = rom[at + 1] | (rom[at + 2] << 8)
+    stub = bytes(rom[target - 0xE000:target - 0xE000 + 5])
+    expected = bytes((0xA2, slot, 0x4C, unimpl & 0xFF, unimpl >> 8))
+    if stub != expected:
+        raise AssertionError(
+            f"${slot:02X} static path is not the exact stub: {stub.hex()} != {expected.hex()}")
+    halt = bytes(rom[unimpl - 0xE000:unimpl - 0xE000 + 2])
+    if halt != b"\x80\xfe":
+        raise AssertionError(f"api_unimplemented is not the non-returning loop: {halt.hex()}")
+    return target
+
+
 def coexist_record(buffer):
     if len(buffer) != 6144:
         raise ValueError(f"RAM dump {len(buffer)} bytes, expected 6144")
@@ -223,7 +293,7 @@ def coexist_record(buffer):
         "a21": res[12], "p21": res[13], "order21": res[14],
         "a23": res[15], "p23": res[16], "order23": res[17],
         "product": list(res[18:22]),
-        "p4f": res[22], "order4f": res[23],
+        "p43": res[22], "order43": res[23],
         "mpr1": res[24], "sp": res[25],
     }
 
@@ -246,7 +316,7 @@ class DevG5ProfileRealCoreTests(unittest.TestCase):
         from build_cdload_exec import EXPECTED_MPR, encode_sector
         from build_dev_g5 import G5_ROM_NAME, build_g5_dev_rom
         from build_experimental_bios_boot import build_experimental_bios_boot
-        from build_rom import build
+        from build_rom import build, g5_fail_closed_slots
         from experimental_track_selection import (selection_from_cue,
                                                   snapshot_media,
                                                   verify_media_identity)
@@ -264,7 +334,8 @@ class DevG5ProfileRealCoreTests(unittest.TestCase):
                                   "geargrafx-dev-g5-profile")
         cls.cases = {}
         payload_sources = {"chain": CHAIN_PAYLOAD_ASM, "coexist": G5_COEXIST_ASM,
-                           "refuse": REFUSE_PAYLOAD_ASM, "unimpl": G5_UNIMPL_ASM}
+                           "refuse": REFUSE_PAYLOAD_ASM, "unimpl": G5_UNIMPL_ASM,
+                           "unimpl4f": G5_UNIMPL4F_ASM}
         for case_name, source in payload_sources.items():
             case_dir = cls.work / f"disc-{case_name}"
             make_cd_image.build_image(case_dir)
@@ -332,12 +403,13 @@ class DevG5ProfileRealCoreTests(unittest.TestCase):
         direct_path = build_experimental_bios_boot(normal_path, direct_out, "debug",
                                                    cls.cases["chain"]["cue"],
                                                    cls.cases["chain"]["code"],
-                                                   cls.cases["chain"]["syms"])
+                                                   cls.cases["chain"]["syms"],
+                                                   fail_closed_slots=g5_fail_closed_slots(ROOT))
         if direct_path.read_bytes() != cls.cases["chain"]["rom"]:
             raise ValueError("BLOCKED: G5 wrapper changed ROM bytes vs the experimental builder")
         cls.evidence = {
             "scope": ("G5 DEV profile real-core run (RESET->IPL->$02/$03/$33 + "
-                      "normal DEV $21/$23/$4F coexistence + negatives); NOT an ABI claim"),
+                      "normal DEV $21/$23/$43 coexistence + negatives); NOT an ABI claim"),
             "rom_sha256": bad["manifest"]["rom_sha256"],
             "commercial": cls._commercial_status(),
         }
@@ -467,7 +539,13 @@ class DevG5ProfileRealCoreTests(unittest.TestCase):
         self.assertTrue(all(proof.values()), f"G5 chain return proof failed: {proof}")
 
     def test_coexistence_with_normal_dev_apis(self):
-        """Scenario 5: $21/$23/$4F return in the same G5 image (with $02 sanity)."""
+        """Scenario 5: $21/$23/$43 return in the same G5 image (with $02 sanity).
+
+        The G5 image is bank0-only by design (build_experimental_bios_boot), so it
+        cannot execute bank-dispatched APIs ($3F/$41/$44/$45/$4F) after the #1241
+        bank6 migration. $43 MA_DIV16U is bank0-resident and keeps the same
+        4-byte caller stack frame the old $4F check used.
+        """
         case = self.cases["coexist"]
         manifest = case["manifest"]
         self.check_boot_path("coexist")
@@ -483,8 +561,8 @@ class DevG5ProfileRealCoreTests(unittest.TestCase):
                 self.assertEqual(rec["sp"], 0xFF)
                 self.assertEqual(rec["a23"], 0x11)  # A preserved through $23
                 self.assertEqual(rec["order23"], 0x23)
-                self.assertEqual(rec["product"], [0, 0, 0, 6])  # 2 * 3 signed
-                self.assertEqual(rec["order4f"], 0x4F)
+                self.assertEqual(rec["product"], [0, 8, 0, 0])  # 16 / 2: quotient 8, remainder 0
+                self.assertEqual(rec["order43"], 0x43)
                 self.assertEqual(rec["mpr1"], 0xF8)
                 self.assertEqual(run["pc"], manifest["trace_symbols"]["cd_halt_ok"])
                 self.assertEqual(run["sp"], 0xFF)
@@ -533,6 +611,57 @@ class DevG5ProfileRealCoreTests(unittest.TestCase):
                 self.assertEqual(run["pc"], labels["api_unimplemented"])
                 self.assertEqual(run["x"], 0x04)
                 self.assertEqual(run["sp"], 0xFD)  # JSR pushed, stub never returned
+
+    def test_bank_dispatched_4f_rejects_fail_closed(self):
+        """$4F must reject in bank0, never transfer into the absent bank6."""
+        case = self.cases["unimpl4f"]
+        labels = case["manifest"]["labels"]
+        # Static instruction verification of the exact path in THIS image:
+        # $4F entry -> LDX #$4F; JMP api_unimplemented -> BRA self. The dynamic
+        # assertions below then confirm that this path (not a dispatcher that
+        # happened to end in bank0) is what actually executed.
+        stub_witness(case["rom"], 0x4F, labels["api_unimplemented"])
+        self.assertTrue(case["records"]["RUN"], "no $4F run recorded")
+        for run in case["records"]["RUN"]:
+            buf = bytes.fromhex(run["buffer_hex"])
+            with self.subTest(cycle=run["cycle"]):
+                self.assertEqual(buf[RES_OFF], 0xAA)      # payload ran
+                self.assertEqual(buf[RES_OFF + 1], 0x00)  # never returned normally
+                # Clear termination and reject criteria: the core reached the
+                # stub's halt loop (halt_confirmed), so this is NOT a timeout.
+                self.assertEqual(run["reason"], "api_unimplemented")
+                self.assertTrue(run["halt_confirmed"])
+                self.assertEqual(run["pc"], labels["api_unimplemented"])
+                # The reject executes in the bank0 window; no transfer to the
+                # absent bank6 body window ($C000-$DFFF) happened.
+                self.assertGreaterEqual(run["pc"], 0xE000)
+                self.assertLess(run["pc"], 0x10000)
+                self.assertEqual(run["x"], 0x4F)
+                # Stack contract: only the JSR return frame was pushed and is
+                # still there (SP $FF -> $FD); the stub uses no stack itself.
+                self.assertEqual(run["sp"], 0xFD)
+                # MPR6 is exactly the caller's value: the stub never TAMs.
+                self.assertEqual(run["mpr"][6], buf[RES_OFF + 2])
+
+    def test_all_bank_dispatched_entries_are_fail_closed_stubs(self):
+        """Host static check over every derived slot (+$46 wrapper, X=$45)."""
+        from build_rom import g5_fail_closed_slots
+        rom = self.cases["chain"]["rom"]
+        labels = self.cases["chain"]["manifest"]["labels"]
+        unimpl = labels["api_unimplemented"]
+        slots = set(g5_fail_closed_slots(ROOT))
+        # $42 is bank4-dispatched after #1254, so it is fail-closed too.
+        self.assertEqual(slots, {0x3F, 0x41, 0x42, 0x44, 0x45, 0x4F})
+        for slot in sorted(slots):
+            with self.subTest(slot=hex(slot)):
+                stub_witness(rom, slot, unimpl)
+        # $46 is a bank0 wrapper by contract: it tail-jumps to the $45 stub,
+        # so it rejects with X=$45 (never its own slot number).
+        at = 3 * 0x46
+        target = rom[at + 1] | (rom[at + 2] << 8)
+        slot45 = rom[3 * 0x45 + 1] | (rom[3 * 0x45 + 2] << 8)
+        self.assertIn(bytes((0x4C, slot45 & 0xFF, (slot45 >> 8) & 0xFF)),
+                      rom[target - 0xE000:target - 0xE000 + 16])
 
     def test_bad_ipl_format_rejected(self):
         """Scenario 6 (IPL format): bad magic halts before any EXEC copy."""

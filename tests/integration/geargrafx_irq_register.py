@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Issue #199: IRQ/割込レジスタ($1802有効化・$1402/$1403制御)の監視測定.
 
-Pinned real core (local GPL-3.0 link, b49ae82a012eade566d72e9d61c9d95a5caa4da3,
+Pinned real core (local GPL-3.0 link, 0a74ecf7398a798f8b426818518ef0147fc6eced,
 no core code copied into this repo), fully synthetic BIOS/CD. MPR0 == $FF so CPU
 addresses $1802/$1804/$1402/$1403 reach the Hardware Page.
 

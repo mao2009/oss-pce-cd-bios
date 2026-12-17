@@ -12,7 +12,7 @@ execution: a valid observation is still not an approval, and it never changes ga
 import json
 
 SCHEMA = "oss-pce-cd-bios/jsr-observation/v1"
-PINNED_CORE_REVISION = "b49ae82a012eade566d72e9d61c9d95a5caa4da3"
+PINNED_CORE_REVISION = "0a74ecf7398a798f8b426818518ef0147fc6eced"
 PROVENANCE_KINDS = ("REAL_CORE_EXECUTION", "HOST_FIXTURE")
 OUTCOME_STATUSES = ("ok", "rejected")
 TOP_KEYS = frozenset({"schema", "provenance", "slot", "outcome", "registers", "mpr", "ram_diff", "irq", "guard"})

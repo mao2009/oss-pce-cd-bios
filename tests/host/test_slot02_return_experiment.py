@@ -46,9 +46,12 @@ class ProductionWiringGuardTests(unittest.TestCase):
         self.assertNotIn(0x02, overrides())
         self.assertFalse((ROOT / "src" / "overrides" / "slot_02.s").exists())
 
-    def test_no_slot_33_override_on_disk(self):
-        self.assertNotIn(0x33, overrides())
-        self.assertFalse((ROOT / "src" / "overrides" / "slot_33.s").exists())
+    def test_slot_33_override_is_the_linked_dev_body(self):
+        # $33 EX_DSPOFF is a normal DEV override now (#1193), so it is NOT a
+        # forbidden production wiring for this $02 experiment. The guard keeps
+        # its intent by recording the linked state instead of the old absence.
+        self.assertIn(0x33, overrides())
+        self.assertTrue((ROOT / "src" / "overrides" / "slot_33.s").exists())
 
     def test_no_slot_4A_override_on_disk(self):
         self.assertNotIn(0x4A, overrides())
@@ -111,6 +114,62 @@ class PatchAccountingTests(unittest.TestCase):
             patch_preview(bytes(base), 0x02, 0xE10A, 0xE245, bytes((0x8D, 0x00, 0x20)))
         with self.assertRaises(ValueError):
             patch_preview(bytes(base), 0x02, 0xE10A, 0xE245, bytes((RTS, 0xEA, 0xEA, 0xEA, 0xEA, 0xEA)))
+
+    SLOT33_PROLOGUE = bytes((0x08, 0x48, 0xAD, 0x03, 0x25))
+
+    def _base_slot33(self, table_target, prologue_at):
+        # $E099 is the $33 API table entry: `jmp abs` to the linked body.
+        base = bytearray(0x2000)
+        entry = 0xE099 - 0xE000
+        base[entry:entry + 3] = bytes((0x4C, table_target & 0xFF, table_target >> 8))
+        for addr in prologue_at:
+            base[addr - 0xE000:addr - 0xE000 + 5] = self.SLOT33_PROLOGUE
+        return bytes(base)
+
+    def test_slot33_override_accepted_at_table_target(self):
+        from build_rom import OVERRIDES_HI_START
+        base = self._base_slot33(OVERRIDES_HI_START, (OVERRIDES_HI_START,))
+        off, before, _after = patch_preview(base, 0x33, OVERRIDES_HI_START, 0xE245, self.STUB)
+        self.assertEqual((off, before), (OVERRIDES_HI_START - 0xE000, self.SLOT33_PROLOGUE))
+
+    def test_slot33_override_relocated_body_accepted(self):
+        # The body address is not pinned to $FF7A: the table JMP operand is
+        # the identity, so a relocated linked body is accepted and patched
+        # only inside its own 5-byte window.
+        relocated = 0xFF80
+        base = self._base_slot33(relocated, (relocated,))
+        off, before, after = patch_preview(base, 0x33, relocated, 0xE245, self.STUB)
+        self.assertEqual((off, before), (relocated - 0xE000, self.SLOT33_PROLOGUE))
+        patched = apply_patch(base, off, before, after)
+        diffs = [i for i, (a, b) in enumerate(zip(base, patched)) if a != b]
+        self.assertEqual(diffs, list(range(off, off + PATCH_LEN)))
+
+    def test_slot33_override_false_target_ff90_denied(self):
+        # Same 5-byte prologue at $FF90, but the table entry jumps to $FF7A:
+        # the prologue alone is not the linked body.
+        from build_rom import OVERRIDES_HI_START
+        base = self._base_slot33(OVERRIDES_HI_START, (OVERRIDES_HI_START, 0xFF90))
+        with self.assertRaises(ValueError):
+            patch_preview(base, 0x33, 0xFF90, 0xE245, self.STUB)
+
+    def test_slot33_override_false_target_e300_denied(self):
+        from build_rom import OVERRIDES_HI_START
+        base = self._base_slot33(OVERRIDES_HI_START, (OVERRIDES_HI_START, 0xE300))
+        with self.assertRaises(ValueError):
+            patch_preview(base, 0x33, 0xE300, 0xE245, self.STUB)
+
+    def test_slot33_override_requires_jmp_table_entry(self):
+        from build_rom import OVERRIDES_HI_START
+        base = bytearray(self._base_slot33(OVERRIDES_HI_START, (OVERRIDES_HI_START,)))
+        base[0xE099 - 0xE000] = 0xEA  # not `jmp abs`
+        with self.assertRaises(ValueError):
+            patch_preview(bytes(base), 0x33, OVERRIDES_HI_START, 0xE245, self.STUB)
+
+    def test_slot33_override_table_target_outside_overrides_hi_denied(self):
+        # Even a matching table target is refused outside the OVERRIDES_HI tail.
+        base = self._base_slot33(0xE300, (0xE300,))
+        with self.assertRaises(ValueError):
+            patch_preview(base, 0x33, 0xE300, 0xE245, self.STUB)
 
 
 class VariantCleanupTests(unittest.TestCase):

@@ -29,13 +29,13 @@ from pathlib import Path
 
 if __package__:
     from .build_experimental_bios_boot import build_experimental_bios_boot, build_experimental_payload
-    from .build_rom import IMAGE_BYTES, ROOT, build, overrides, verify_dev_rom
+    from .build_rom import IMAGE_BYTES, ROOT, build, g5_fail_closed_slots, overrides, verify_dev_rom
     from .make_cd_image import BIN_NAME, CUE_NAME, RAW_BYTES, build_image
     from .build_cdload_exec import USER_OFFSET, encode_sector
     from .experimental_track_selection import selection_from_cue, snapshot_media
 else:
     from build_experimental_bios_boot import build_experimental_bios_boot, build_experimental_payload
-    from build_rom import IMAGE_BYTES, ROOT, build, overrides, verify_dev_rom
+    from build_rom import IMAGE_BYTES, ROOT, build, g5_fail_closed_slots, overrides, verify_dev_rom
     from make_cd_image import BIN_NAME, CUE_NAME, RAW_BYTES, build_image
     from build_cdload_exec import USER_OFFSET, encode_sector
     from experimental_track_selection import selection_from_cue, snapshot_media
@@ -168,8 +168,13 @@ def build_g5_dev_rom(base_path: Path, output: Path, mode: str = "debug", cue: Pa
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="pce-g5-profile-") as tmp:
         tmpdir = Path(tmp)
+        # Owner-approved Option B is G5-wide: a bank0-only image must never
+        # dispatch through a bank0 trampoline into an absent body bank. The set
+        # is derived from the DEV multibank map, never hardcoded.
+        fail_closed = set(g5_fail_closed_slots(ROOT))
         built = build_experimental_bios_boot(base_path, tmpdir, mode, cue,
-                                             payload_code, payload_symbols)
+                                             payload_code, payload_symbols,
+                                             fail_closed_slots=fail_closed)
         rom_bytes = built.read_bytes()
         manifest = json.loads((tmpdir / "manifest.json").read_text(encoding="utf-8"))
         trace_labels = (tmpdir / "trace-labels.txt").read_bytes()
@@ -190,6 +195,7 @@ def build_g5_dev_rom(base_path: Path, output: Path, mode: str = "debug", cue: Pa
         "normal_dev_rom_sha256": hashlib.sha256(base_bytes).hexdigest(),
         "normal_dev_overrides": len(overrides(ROOT)),
         "experimental_slots": ["$02", "$03", "$33"],
+        "fail_closed_slots": [f"${s:02X}" for s in sorted(fail_closed)],
         "entry": ("RESET -> synthetic selection -> READ(6) INDEX 01 -> PCEX IPL "
                   "validate -> copy EXEC $3000 -> jmp entry -> API calls -> MARK return"),
         "synthetic_only": True,

@@ -65,6 +65,35 @@ class BuildRcroff2bHostTests(unittest.TestCase):
         cls.orig = out / "dev-only-not-compatible-syscard3.pce"
         assert cls.orig.is_file()
         cls.normal = cls.orig.read_bytes()
+        # The G5 build excludes the DEV-only OVERRIDES_HI bodies ($33 EX_DSPOFF,
+        # $47 MA_ATNI), which restore their fallback stubs and shift the later
+        # API area. This baseline links the normal DEV ROM without them, i.e.
+        # the exact excluded layout (byte-identical to the builder's API-only
+        # reference).
+        import json
+        import shutil
+        root = Path(cls._tmp.name) / "root-excluded"
+        shutil.copytree(ROOT / "src", root / "src")
+        shutil.copytree(ROOT / "spec", root / "spec")
+        # A bank-dispatched slot is fail-closed in G5 (5-byte stub) even when
+        # it is not in the hardcoded exclusion set, so the reference layout
+        # must drop it too; the set is derived from the DEV map, not guessed.
+        excluded_slots = (set(build_rom.G5_EXCLUDABLE_API_SLOTS)
+                          | set(build_rom.g5_fail_closed_slots(ROOT)))
+        for _slot in sorted(excluded_slots):
+            (root / "src" / "overrides" / f"slot_{_slot:02X}.s").unlink(missing_ok=True)
+        # An excluded slot may also be multibank-mapped ($3F/$42/$44/$45):
+        # it must leave the map, and its bank must go when no other slot uses it.
+        map_path = root / "spec" / "multibank_map_dev.json"
+        data = json.loads(map_path.read_text(encoding="utf-8"))
+        for _slot in sorted(excluded_slots):
+            entry = data["slots"].pop(f"{_slot:02X}", None)
+            if entry is not None and not any(
+                    s["bank"] == entry["bank"] for s in data["slots"].values()):
+                data["banks"].pop(str(entry["bank"]), None)
+        map_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        cls.normal_excluded = build_rom.build(
+            Path(cls._tmp.name) / "excluded", root=root).read_bytes()
 
     @classmethod
     def tearDownClass(cls):
@@ -213,7 +242,17 @@ class BuildRcroff2bHostTests(unittest.TestCase):
 # later overrides shift -3 more; OVERRIDES end $E7FE, $E800 floor intact
 # (headroom 0x01); all seven stub-default builders converge. Cross-checked
 # vs test-reported actual.
-            pinned = "4dd2cefbd2a98c86e7516fa24fc20c0f77c47e7b28cb8df7d767c13ab39397a9"
+            # R66 #1233 re-pin: the $44 bank5 dispatcher gained a 15 B runtime
+            # caller-SP guard (caller SP < $09 now rejected), so bank0 OVERRIDES
+            # shifts +15 B in every G5 stub-default image. Base 671c8a90 (parent
+            # 31e27a6a, origin/main 9d485815); pinned cc65 71746c8; cross-checked
+            # vs test-reported actuals. Pre-guard pin was af103c4b...
+            # #1236 R1 (history): the $34 EX_DMAMOD direct body grew 40 -> 41 B
+            # (+1 B) in lower OVERRIDES. The current pin is not a local value:
+            # spec/rom_pins.json holds it, and PR #1254 re-pinned it for the
+            # $42 MA_DIV16S normal-DEV bank4 migration.
+            from rom_pins import approved_sha
+            pinned = approved_sha("g5-stub-default/stub-stub-stub-stub")
             self.assertEqual(hashlib.sha256(data).hexdigest(), pinned,
                              "stub-default G5 ROM differs from pinned baseline")
 
@@ -326,10 +365,16 @@ class BuildRcroff2bHostTests(unittest.TestCase):
             self.assertEqual(data[tail - 0xE000:tail - 0xE000 + 13], CR_TAIL)
             # The API-area diff is exactly the 11-window ExpG union.
             import build_experimental_bios_boot as beb
-            api_diff = {i for i in range(0x1000) if data[i] != self.normal[i]}
-            self.assertLessEqual(
-                api_diff, beb.unified_api_windows_4a_25_24_36_35_2c_2b(
-                    syms["api_slot_02"]))
+            api_diff = {i for i in range(0x1000) if data[i] != self.normal_excluded[i]}
+            # Issue #1248: the G5 link excludes the LOGO_CALL wrapper that
+            # the excluded-layout normal reference links; allow that
+            # documented 19 B region as an extra diff window.
+            _wrapper = bytes.fromhex("08 48 43 40 48 78 a9 07 53 40 20 00 c0 68 53 40 68 28 60")
+            _logo_at = self.normal_excluded[:0x1000].find(_wrapper)
+            self.assertGreaterEqual(_logo_at, 0)
+            _allowed = beb.unified_api_windows_4a_25_24_36_35_2c_2b(
+                syms["api_slot_02"]) | set(range(_logo_at, _logo_at + len(_wrapper)))
+            self.assertLessEqual(api_diff, _allowed)
             # BOOT+CODE must end at or before $FFF6 (link-budget proof).
             import re
             map_text = (Path(td) / "ipl-loader-g5-host-expg.map").read_text()

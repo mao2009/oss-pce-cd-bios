@@ -10,26 +10,27 @@ CD ABI と既定 DEV ROM のバイト列は変更しない。本書は cc65 で�
 
 | 位置 | 内容 |
 |---|---|
-| `src/boot.s:6` | ラベル `reset_not_implemented`（BOOT セグメント先頭、リンク後 `$F000`） |
-| `src/boot.s:7` | `sei`（I=1、IRQ マスク） |
-| `src/boot.s:8` | `ldx #$FF`（X=$FF は「リセット」の識別子。API 呼び出しと区別する） |
-| `src/boot.s:9-10` | `@loop: bra @loop`（**停止ループ**。「成功を報告しない」と明記） |
-| `src/boot.s:13-17` | VECTORS: IRQ2/BRK, IRQ1/VDC, Timer, NMI, Reset の全てが同じラベルを指す（Reset は `$FFFE`） |
+| `src/boot.s:17` | ラベル `reset_not_implemented`（BOOT セグメント先頭、リンク後 `$F000`） |
+| `src/boot.s:18` | `sei`（I=1、IRQ マスク） |
+| `src/boot.s:19` | `ldx #$FF`（X=$FF は「リセット」の識別子。API 呼び出しと区別する） |
+| `src/boot.s:20-25` | Issue #1248: `txs`（SP=$FF）、`lda #$F8; tam #$02`（MPR1=$F8）、`jsr logo_display_call`（`LOGO_DATA_PRESENT=0` では省略） |
+| `src/boot.s:27-28` | `@loop: bra @loop`（**停止ループ**。「成功を報告しない」と明記） |
+| `src/boot.s:31-35` | VECTORS: IRQ2/BRK, IRQ1/VDC, Timer, NMI, Reset の全てが同じラベルを指す（Reset は `$FFFE`） |
 
-ビルド検査が同じ 5 バイトを要求する: `tools/build_rom.py:289-296` が `$FFFE` の先頭が `$E000..$FFF5` の本体にあること、
-およびリセット先のバイト列が `78 a2 ff 80 fe`（SEI, LDX #$FF, BRA self）であることを確認する。
-つまり停止ループは既定 ROM の検証済みの形であり、変えるには `verify_bank` と、ベース ROM を使う各テストの改訂が必要になる。
+ビルド検査がリセット先の形を要求する: `tools/build_rom.py` の `verify_bank` が、ロゴなし形の 5 バイト
+（`78 a2 ff 80 fe`、SEI, LDX #$FF, BRA self）と Issue #1248 のロゴ形（SEI, LDX #$FF, TXS, LDA #$F8,
+TAM #$02, JSR logo, BRA self）のどちらかであることを確認する。既定 ROM はバイト同一再構築で後者を固定する。
 
 ### 停止時点の CPU・メモリ状態（既定 ROM）
 
 | 項目 | 状態 | 根拠 |
 |---|---|---|
-| CPU 初期化 | SEI のみ。`CLD` なし、`TXS` なし（SP は未設定）、`CSH` なし | `src/boot.s:7-8` |
-| IRQ マスク | I=1（SEI）。全 IRQ ベクタが停止ループへ向く | `src/boot.s:7`, `13-17` |
-| MPR | 一切設定しない。リセット時の MPR7=0 のみ仕様で固定（`spec/rom-contract.json` の `reset_mapping`）。MPR0..6 は UNKNOWN | `src/boot.s:2` のコメント |
-| 作業 RAM / スタック | 未使用。SP はリセット値のまま（`$2100..$21FF` を前提にしない） | `src/boot.s` 全体 |
-| VDC | 初期化しない（`boot.s:14` の IRQ1/VDC は停止先のみ） | `src/boot.s` 全体 |
-| 結果の観測 | X=$FF のみ。RAM にも I/O にも書かない。判定は PC の停止位置で行う | `src/boot.s:8` |
+| CPU 初期化 | SEI とロゴ呼び出し契約のみ。`CLD` なし、`CSH` なし。`TXS` で SP=$FF に固定する（Issue #1248） | `src/boot.s:18-25` |
+| IRQ マスク | I=1（SEI）。全 IRQ ベクタが停止ループへ向く | `src/boot.s:18`, `31-35` |
+| MPR | MPR1=$F8 のみ設定する（ロゴ呼び出し契約）。リセット時の MPR7=0 のみ仕様で固定（`spec/rom-contract.json` の `reset_mapping`）。MPR0, MPR2..6 は UNKNOWN（MPR6 はラッパーが保存・復元する） | `src/boot.s:2-3` のコメント |
+| 作業 RAM / スタック | ロゴ呼び出しのスタック（SP=$FF から最大 `$0E` バイト）のみ使用する | `src/boot.s` 全体 |
+| VDC | ロゴ表示ルーチンが初期化する。通常の起動先コードは VDC を初期化しない（`boot.s:32` の IRQ1/VDC は停止先のみ） | `src/boot.s` 全体 |
+| 結果の観測 | X=$FF（ラッパーも保存する）。判定は PC の停止位置で行う | `src/boot.s:19` |
 
 ## 2. 既存の DEV 専用起動コードの要約
 

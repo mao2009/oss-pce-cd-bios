@@ -607,7 +607,7 @@ class SourcePinTests(unittest.TestCase):
         self.assertEqual(self.deps["cc65"]["revision"],
                          "71746c829e77f74c2b601a7d16821170c2610df3")
         self.assertEqual(self.deps["geargrafx"]["revision"],
-                         "b49ae82a012eade566d72e9d61c9d95a5caa4da3")
+                         "0a74ecf7398a798f8b426818518ef0147fc6eced")
 
     def test_probe_guards(self):
         # 256 KiB ROM, $E800/$FFF6 layout guards, fail-closed argv.

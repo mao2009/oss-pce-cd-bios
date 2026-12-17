@@ -77,7 +77,10 @@ class ApiTableTests(unittest.TestCase):
             pos = stub - 0xE000
             bank[pos:pos+5] = bytes((0xA2, i, 0x4C, handler & 255, handler >> 8))
         bank[0x1000:0x1005] = bytes.fromhex('78 a2 ff 80 fe')
-        bank[-10:] = bytes((0x00, 0xF0)) * 5
+        # Issue #1248 contract (src/boot.s): IRQ/BRK/Timer/NMI vectors share
+        # one BRA-self park handler (here `handler`, already 80 FE above);
+        # only the reset vector targets the SEI/LDX/BRA-self reset entry.
+        bank[-10:] = bytes((handler & 255, handler >> 8)) * 4 + bytes((0x00, 0xF0))
         return bytes(bank)
 
 

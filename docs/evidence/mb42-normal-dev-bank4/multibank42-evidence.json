@@ -1,0 +1,404 @@
+{
+  "argv": [
+    "tests/integration/geargrafx_multibank_42.py",
+    "--all"
+  ],
+  "bank_shas": {
+    "bank0_sha256": "26e9bbf84f371499bee3834ab57e855e85f8f130c7bdd0220a0c321872c16eb7",
+    "bank1_sha256": "1efef9165dcea0630dad4a62b63e32add5abd8958d75f0401fc9de4f442cd030",
+    "bank2_sha256": "653890fa1f56414dbb6833b2884cc85a0ec1cc5ad9c5db0913a8d8d80e3678ca",
+    "bank3_sha256": "07d75ff1db18882c6b8a13d3ab16a7f9edc648ef4ba068ccc1d716be3b308d15",
+    "bank4_sha256": "fc351743170a23fb77a0745ffedead6a7aad3ba929ea3fa4436d2a6cf483f5ed",
+    "bank5_sha256": "ff10e22f950f8500dd67f8333d79ff8e4c258d662f19d0515609216724119a1e"
+  },
+  "cases": [
+    {
+      "dividend": 0,
+      "divisor": 1,
+      "expected": {
+        "p": 14,
+        "quotient": 0,
+        "remainder": 0
+      },
+      "label": "zero-dividend",
+      "observed": {
+        "a": 0,
+        "p": 14,
+        "rem_hi": 0,
+        "rem_lo": 0,
+        "s20fe": 165,
+        "sp": 253,
+        "x": 0,
+        "y": 86
+      },
+      "sp": 255,
+      "variant_sha256": "e41008dfc56b13a2076c4e3ca59a7d5c241767a451a3ece5a836c925b271bf26"
+    },
+    {
+      "dividend": 7,
+      "divisor": 2,
+      "expected": {
+        "p": 12,
+        "quotient": 3,
+        "remainder": 1
+      },
+      "label": "pos-pos",
+      "observed": {
+        "a": 3,
+        "p": 12,
+        "rem_hi": 0,
+        "rem_lo": 1,
+        "s20fe": 165,
+        "sp": 253,
+        "x": 0,
+        "y": 86
+      },
+      "sp": 255,
+      "variant_sha256": "7c6a574ee9314a01a1815fc0dc69cc7cced5fc0c9639727fbc3e6ce0bfe912da"
+    },
+    {
+      "dividend": 7,
+      "divisor": 65534,
+      "expected": {
+        "p": 140,
+        "quotient": 65533,
+        "remainder": 1
+      },
+      "label": "pos-neg",
+      "observed": {
+        "a": 253,
+        "p": 140,
+        "rem_hi": 0,
+        "rem_lo": 1,
+        "s20fe": 165,
+        "sp": 253,
+        "x": 255,
+        "y": 86
+      },
+      "sp": 255,
+      "variant_sha256": "6dacc28ecb13224aa06c9faaea2b8462aecb89474cd6f393a2d2c1bf7ef93cb9"
+    },
+    {
+      "dividend": 65529,
+      "divisor": 2,
+      "expected": {
+        "p": 140,
+        "quotient": 65533,
+        "remainder": 65535
+      },
+      "label": "neg-pos",
+      "observed": {
+        "a": 253,
+        "p": 140,
+        "rem_hi": 255,
+        "rem_lo": 255,
+        "s20fe": 165,
+        "sp": 253,
+        "x": 255,
+        "y": 86
+      },
+      "sp": 255,
+      "variant_sha256": "7301f23bffddedeef4a45d39b41485eb00d25ac30b95ba5748bb341a1505f416"
+    },
+    {
+      "dividend": 65529,
+      "divisor": 65534,
+      "expected": {
+        "p": 12,
+        "quotient": 3,
+        "remainder": 65535
+      },
+      "label": "neg-neg",
+      "observed": {
+        "a": 3,
+        "p": 12,
+        "rem_hi": 255,
+        "rem_lo": 255,
+        "s20fe": 165,
+        "sp": 253,
+        "x": 0,
+        "y": 86
+      },
+      "sp": 255,
+      "variant_sha256": "8ac1ccabb987f90d610ef69d959dd6e6de191dcc7aa2044d23feb4ea0d3ac67a"
+    },
+    {
+      "dividend": 32767,
+      "divisor": 1,
+      "expected": {
+        "p": 12,
+        "quotient": 32767,
+        "remainder": 0
+      },
+      "label": "max-pos",
+      "observed": {
+        "a": 255,
+        "p": 12,
+        "rem_hi": 0,
+        "rem_lo": 0,
+        "s20fe": 165,
+        "sp": 253,
+        "x": 127,
+        "y": 86
+      },
+      "sp": 255,
+      "variant_sha256": "144d1c85f9aa7333c9734154a7634b3804922fff4a431089ea915a010d7c917e"
+    },
+    {
+      "dividend": 32768,
+      "divisor": 1,
+      "expected": {
+        "p": 140,
+        "quotient": 32768,
+        "remainder": 0
+      },
+      "label": "min-neg",
+      "observed": {
+        "a": 0,
+        "p": 140,
+        "rem_hi": 0,
+        "rem_lo": 0,
+        "s20fe": 165,
+        "sp": 253,
+        "x": 128,
+        "y": 86
+      },
+      "sp": 255,
+      "variant_sha256": "848cd97ee41e0e0bfb724f4ba5f68187b271bfff9057d68536dc6c31fa9ad94a"
+    },
+    {
+      "dividend": 32768,
+      "divisor": 65535,
+      "expected": {
+        "p": 204,
+        "quotient": 32768,
+        "remainder": 0
+      },
+      "label": "overflow-min-by-1",
+      "observed": {
+        "a": 0,
+        "p": 204,
+        "rem_hi": 0,
+        "rem_lo": 0,
+        "s20fe": 165,
+        "sp": 253,
+        "x": 128,
+        "y": 86
+      },
+      "sp": 255,
+      "variant_sha256": "c471fc31e4ddfea72a76e37c73e2bc5e677c5615d961e68c3df49d1c72f85e5d"
+    },
+    {
+      "dividend": 65535,
+      "divisor": 65535,
+      "expected": {
+        "p": 12,
+        "quotient": 1,
+        "remainder": 0
+      },
+      "label": "neg1-neg1",
+      "observed": {
+        "a": 1,
+        "p": 12,
+        "rem_hi": 0,
+        "rem_lo": 0,
+        "s20fe": 165,
+        "sp": 253,
+        "x": 0,
+        "y": 86
+      },
+      "sp": 255,
+      "variant_sha256": "c75a99df2f27ec0f94a1e16ad7f83fc0f18781dbe721cdd83eef52e0305833a2"
+    },
+    {
+      "dividend": 65408,
+      "divisor": 128,
+      "expected": {
+        "p": 140,
+        "quotient": 65535,
+        "remainder": 0
+      },
+      "label": "exact-neg",
+      "observed": {
+        "a": 255,
+        "p": 140,
+        "rem_hi": 0,
+        "rem_lo": 0,
+        "s20fe": 165,
+        "sp": 253,
+        "x": 255,
+        "y": 86
+      },
+      "sp": 255,
+      "variant_sha256": "cabc6882cfbb923033aecfb50fe759a568e046ef7ca5de57459c924f5393ed21"
+    },
+    {
+      "dividend": 4660,
+      "divisor": 0,
+      "expected": {
+        "p": 15,
+        "quotient": 0,
+        "remainder": 4660
+      },
+      "label": "div-by-zero",
+      "observed": {
+        "a": 0,
+        "p": 15,
+        "rem_hi": 18,
+        "rem_lo": 52,
+        "s20fe": 165,
+        "sp": 253,
+        "x": 0,
+        "y": 86
+      },
+      "sp": 255,
+      "variant_sha256": "4f79232d49193364d85a137acf971dea43cbaa74e6f31e9f36092ceec08d64e7"
+    },
+    {
+      "dividend": 32768,
+      "divisor": 0,
+      "expected": {
+        "p": 15,
+        "quotient": 0,
+        "remainder": 32768
+      },
+      "label": "div-by-zero-min",
+      "observed": {
+        "a": 0,
+        "p": 15,
+        "rem_hi": 128,
+        "rem_lo": 0,
+        "s20fe": 165,
+        "sp": 253,
+        "x": 0,
+        "y": 86
+      },
+      "sp": 255,
+      "variant_sha256": "fb7d67910afa151f9d9a1bab42770a5bdc27ddaa0be887dfb19300c94824f426"
+    },
+    {
+      "dividend": 0,
+      "divisor": 0,
+      "expected": {
+        "p": 15,
+        "quotient": 0,
+        "remainder": 0
+      },
+      "label": "div-by-zero-zero",
+      "observed": {
+        "a": 0,
+        "p": 15,
+        "rem_hi": 0,
+        "rem_lo": 0,
+        "s20fe": 165,
+        "sp": 253,
+        "x": 0,
+        "y": 86
+      },
+      "sp": 255,
+      "variant_sha256": "10fc6b2f070e910ed15547ae305284d9a931f8de185327a893c81d7c5e520e1a"
+    },
+    {
+      "dividend": 4660,
+      "divisor": 65520,
+      "expected": {
+        "p": 140,
+        "quotient": 65245,
+        "remainder": 4
+      },
+      "label": "sp-11",
+      "observed": {
+        "a": 221,
+        "p": 140,
+        "rem_hi": 0,
+        "rem_lo": 4,
+        "s20fe": 165,
+        "sp": 15,
+        "x": 254,
+        "y": 86
+      },
+      "sp": 17,
+      "variant_sha256": "a3c87dc31dbfca6cdb0096e637db4dbb9dca1c333d44637823feede3b10b404d"
+    },
+    {
+      "dividend": 4660,
+      "divisor": 65520,
+      "expected": {
+        "p": 140,
+        "quotient": 65245,
+        "remainder": 4
+      },
+      "label": "sp-80",
+      "observed": {
+        "a": 221,
+        "p": 140,
+        "rem_hi": 0,
+        "rem_lo": 4,
+        "s20fe": 165,
+        "sp": 126,
+        "x": 254,
+        "y": 86
+      },
+      "sp": 128,
+      "variant_sha256": "1ca37062e9e3b25cd423c966d8fe50f3f98ad0c4e1b4da11f99de8b83f451eee"
+    },
+    {
+      "dividend": 4660,
+      "divisor": 2,
+      "entry": "$E0C9",
+      "label": "u43-1234-0002",
+      "observed": {
+        "p": 12,
+        "q": 2330,
+        "r": 0,
+        "sp": 253,
+        "y": 86
+      },
+      "variant_sha256": "bec5a7776cc6efeb04c1dbc78aa89fb7dba79ef2cb17391dcccd9c65d771eaee"
+    },
+    {
+      "dividend": 4660,
+      "divisor": 0,
+      "entry": "$E0C9",
+      "label": "u43-1234-0000",
+      "observed": {
+        "p": 141,
+        "q": 65535,
+        "r": 4660,
+        "sp": 253,
+        "y": 86
+      },
+      "variant_sha256": "a6e548b0a03729ff7c174725b7bc54aa4d77b30774cf9c3b54055959ce8ff42c"
+    }
+  ],
+  "entry": "$E0C6",
+  "failures": [],
+  "git": {
+    "clean": false,
+    "commit": "863d84769f56f5231ea4af28c934e5e2afcd3750",
+    "tree": "c2df6d55f5d7be4c690eac4393a0681f5c60fabe"
+  },
+  "mode": "debug",
+  "probe_sha256": "836d1a63ba5bfbacdd112b66384ab92c56f1fc31ba10746a1a57e1ec5f944382",
+  "profile": "experimental",
+  "red": [
+    {
+      "detail": "red: MPR6 $00 want $F8 (save slot corrupted)",
+      "detected": "mpr6-restore-leak",
+      "name": "pre-fix-$210A/$210B",
+      "patch": {
+        "hi_operands": 8,
+        "lo_operands": 7
+      },
+      "variant_sha256": "1eef86899732f4d3b5b0ee1ec0840bed9e9c369b5b0bfd9edffe78f0e0e18f6c"
+    }
+  ],
+  "run_utc": "2026-12-15T14:59:09.474172+00:00",
+  "runner_sha256": "6ac9694b1dde3a732836d5a28763d37b99e28b140b04f55d8ef4bc6a267bfeca",
+  "slot": "$42",
+  "tools": {
+    "cc65": "71746c829e77f74c2b601a7d16821170c2610df3",
+    "geargrafx": "0a74ecf7398a798f8b426818518ef0147fc6eced"
+  },
+  "trusted_sha256": "85d462e925d77b2a00a8def7572838be1e54a461ea6ca19e79bf4ab7100a2999"
+}

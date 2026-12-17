@@ -37,7 +37,7 @@ import geargrafx_stack_s6 as S6  # noqa: E402
 import geargrafx_stack_methods as M  # noqa: E402
 
 G = S5.G
-PINNED = "b49ae82a012eade566d72e9d61c9d95a5caa4da3"
+PINNED = "0a74ecf7398a798f8b426818518ef0147fc6eced"
 GUEST = 0x1E00
 TAM_NEXT = 0x1E02
 HANDLER = G.HANDLER
