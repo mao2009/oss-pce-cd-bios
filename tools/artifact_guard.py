@@ -620,7 +620,10 @@ APPROVED_ROM_UPLOADS = frozenset(
      ("api-source.yml", ".intake/.artifact-stage/build/debug/cdload-exec/*.pce"),
      ("api-source.yml", ".intake/.artifact-stage/build/debug/cdreset-probe/*.pce"),
      ("ci.yml", ".intake/.artifact-stage/build/debug/*.pce"),
-     ("nightly.yml", ".intake/.artifact-stage/build/debug/*.pce")})
+     ("nightly.yml", ".intake/.artifact-stage/build/debug/*.pce"),
+     # The BIOS DEV nightly publishes the approved default DEV ROM only. The
+     # experimental multibank image is built and recorded, not uploaded.
+     ("nightly-bios.yml", ".intake/.artifact-stage/build/debug/bios-dev/*.pce")})
 
 
 def _enclosing_job(lines, index):
@@ -1368,7 +1371,7 @@ PAGES_SPLIT_JOBS = frozenset({"validate", "build", "deploy"})
 PAGES_DEPLOY_IF = "github.event_name == 'push' && github.ref == 'refs/heads/main'"   # push only: pull_request_target and workflow_run also report ref main (Issue #349 review)
 PAGES_ALLOWED_TRIGGERS = frozenset({"pull_request", "push", "workflow_dispatch"})   # main's pages.yml triggers (2026-10-20)
 WORKFLOW_ALLOWED_TRIGGERS = frozenset({"pull_request", "push", "workflow_dispatch"})   # triggers used on main (2026-10-20); pull_request_target and workflow_run are refused everywhere
-SCHEDULE_WORKFLOWS = frozenset({"nightly.yml"})   # the only workflow on main that uses schedule:
+SCHEDULE_WORKFLOWS = frozenset({"nightly.yml", "nightly-bios.yml"})   # the only workflows on main that use schedule:
 PAGES_DEPLOY_PERMISSIONS = {"pages": "write", "id-token": "write"}
 PAGES_BUILD_PERMISSIONS = {"contents": "read"}
 PAGES_LEGACY_PERMISSIONS = {"contents": "read", "actions": "read", "pages": "write", "id-token": "write"}

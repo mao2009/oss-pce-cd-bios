@@ -255,10 +255,11 @@ class PrivilegeAndTriggerTests(unittest.TestCase):
                                      'steps': [{'run': 'true'}]}}}
         self.assertRefusedWith(doc, "job 'deploy-x' grants deployments: write", '.github/workflows/deploy-x.yml')
 
-    def test_schedule_is_allowed_only_in_nightly(self):
+    def test_schedule_is_allowed_only_in_nightly_workflows(self):
         doc = {'on': {'schedule': [{'cron': '0 0 * * *'}]}, 'permissions': {'contents': 'read'},
                'jobs': {'job': {'runs-on': 'ubuntu-24.04', 'steps': [{'run': 'true'}]}}}
         self.assertEqual([], problems_of(doc, '.github/workflows/nightly.yml'))
+        self.assertEqual([], problems_of(doc, '.github/workflows/nightly-bios.yml'))
         self.assertRefusedWith(doc, "triggers ['schedule'] refused", '.github/workflows/ci.yml')
 
     def test_run_step_in_deploy_job_is_refused(self):
