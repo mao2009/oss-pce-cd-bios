@@ -138,9 +138,10 @@ def build_ipl_loader_bios(original_path: Path, output: Path, sel: int, mode="deb
     if len(data) != IMAGE_BYTES:
         raise ValueError("loader BIOS image is not 256 KiB")
     # API-area identity vs an API-only reference linked from the same object
-    # set: this loader link deliberately excludes the normal-DEV LOGO_CALL
-    # wrapper (Issue #1248), so its $E000-$EFFF area legitimately differs
-    # from the normal DEV ROM in that region only.
+    # set: assemble_api_objects() keeps the normal-DEV LOGO_CALL wrapper
+    # (Issue #1248) in both links, so their $E000-$EFFF areas are expected to
+    # match. Unlike the G5 builders, this normal-DEV-derived loader does not
+    # exclude the wrapper.
     _ref_cfg_text = cfg.read_text(encoding="utf-8")
     for _seg in ("CODE", "VECT"):
         _needle = f"    {_seg}: load = ROM0, type = ro,"
