@@ -66,7 +66,10 @@ class ResetStopLoopTests(unittest.TestCase):
 
     def test_default_reset_vector_targets_that_label(self):
         text = (ROOT / "src/boot.s").read_text(encoding="utf-8")
-        self.assertEqual(text.count(".word reset_not_implemented"), 5)
+        # Reset vector targets the reset entry; IRQ/NMI vectors target the
+        # pure park loop (the reset body now calls out for the logo, #1248).
+        self.assertEqual(text.count(".word reset_not_implemented"), 1)
+        self.assertEqual(text.count(".word irq_not_implemented"), 4)
 
     def test_build_verifier_pins_the_stop_loop_bytes(self):
         text = (ROOT / "tools/build_rom.py").read_text(encoding="utf-8")

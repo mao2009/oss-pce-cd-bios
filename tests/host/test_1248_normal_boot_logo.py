@@ -86,13 +86,13 @@ class NormalDevLogoLinkTests(unittest.TestCase):
         self.assertNotEqual(bank7, b"\xff" * 8192)
         self.assertEqual(bank7[0], 0x08)  # logo_display_main first opcode PHP at $C000
         segs = _segments(parse_dbg((self.out / "bank7.dbg").read_text(encoding="utf-8")))
-        self.assertEqual(segs["LOGO_MAIN"], (0xC000, 241))
+        self.assertEqual(segs["LOGO_MAIN"], (0xC000, 248))
         self.assertEqual(segs["LOGO_DATA"][0], 0xD000)
         self.assertEqual(segs["LOGO_DATA"][1], 3360)
         self.assertIn("bank7_sha256", self.manifest)
         usage = {row["bank"]: row for row in self.manifest["bank_usage"]}
-        self.assertEqual(usage[7]["used"], 3601)
-        self.assertEqual(usage[7]["free"], 4591)
+        self.assertEqual(usage[7]["used"], 3608)
+        self.assertEqual(usage[7]["free"], 4584)
 
     def test_a_logo_call_segment_linked_below_e800_and_reserved_stays_ff(self):
         segs = _segments(self.dbg)
@@ -111,7 +111,8 @@ class NormalDevLogoLinkTests(unittest.TestCase):
         src = BOOT_S.read_text(encoding="utf-8")
         self.assertEqual(src.count("jsr logo_display_call"), 1)
         self.assertLess(src.index("jsr logo_display_call"), src.index("@loop:"))
-        self.assertEqual(src.count(".word reset_not_implemented"), 5)
+        self.assertEqual(src.count(".word reset_not_implemented"), 1)
+        self.assertEqual(src.count(".word irq_not_implemented"), 4)
         reset = int.from_bytes(self.rom[0x1FFE:0x2000], "little")
         self.assertEqual(reset, 0xF000)
         at = reset - 0xE000

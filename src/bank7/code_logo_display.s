@@ -100,7 +100,10 @@ logo_display_main:
     dex
     bne @tile_page
 
-    ; --- BAT: fixed at VRAM word 0; 32-word stride, 16-word logo row + padding ---
+    ; --- BAT: fixed at VRAM word 0; 32-word stride, 16-word logo row + padding.
+    ; Converter BAT entries are bare tile indices; bias each by the tile
+    ; upload pattern index ($100) so the VDC fetches patterns at $1000.
+    ; Padding/clear words use that same index for tile 0 (the blank tile). ---
     st0 #$00
     st1 #$00
     st2 #$00
@@ -117,6 +120,8 @@ logo_display_main:
     sta a:$0002
     iny
     lda (LOGO_ZP_SOURCE),y
+    clc
+    adc #>LOGO_VDC_TILE_PATTERN
     sta a:$0003
     iny
     cpy #LOGO_BAT_COLUMNS*2
@@ -129,21 +134,24 @@ logo_display_main:
     inc LOGO_ZP_SOURCE+1
 @bat_no_carry:
     ldy #LOGO_BAT_PADDING_WORDS
-    lda #0
 @bat_pad:
+    lda #<LOGO_VDC_TILE_PATTERN
     sta a:$0002
+    lda #>LOGO_VDC_TILE_PATTERN
     sta a:$0003
     dey
     bne @bat_pad
     dex
     bne @bat_row
 
-    ; Rows below the 128x128 logo: 512 zero words keep the rest of the 32x32 BAT blank.
+    ; Rows below the 128x128 logo: 512 words naming the blank tile 0 (biased
+    ; to pattern $100) keep the rest of the 32x32 BAT blank.
     ldx #LOGO_BAT_CLEAR_WORDS / 128
     ldy #0
-    lda #0
 @bat_clear:
+    lda #<LOGO_VDC_TILE_PATTERN
     sta a:$0002
+    lda #>LOGO_VDC_TILE_PATTERN
     sta a:$0003
     iny
     iny

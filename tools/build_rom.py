@@ -594,8 +594,17 @@ def verify_bank(bank: bytes, overridden: set[int] | None = None, dbg: dict | Non
     reset = bank[0x1FFE] | (bank[0x1FFF] << 8)
     if not (0xE000 <= reset < 0xFFF6):
         raise ValueError(f'Reset vector ${reset:04X} invalid')
-    if any(int.from_bytes(bank[p:p+2], 'little') != reset for p in range(0x1ff6, 0x2000, 2)):
-        raise ValueError('all development interrupt vectors must reach diagnostic reset')
+    # IRQ/BRK/Timer/NMI vectors share one diagnostic park loop (BRA self in
+    # src/boot.s); the reset entry itself is no longer a pure handler since
+    # it sets up and calls the logo (Issue #1248, c3 CI-3.05), so interrupt
+    # vectors must NOT be forced onto the reset entry any more.
+    irq_vectors = {int.from_bytes(bank[p:p+2], 'little') for p in range(0x1ff6, 0x1ffe, 2)}
+    if len(irq_vectors) != 1:
+        raise ValueError('development interrupt vectors must share one diagnostic park handler')
+    park = irq_vectors.pop()
+    park_at = park - FIRST_ENTRY
+    if bank[park_at:park_at+2] != b'\x80\xfe':  # BRA -2 (park loop)
+        raise ValueError(f'development interrupt vectors must reach a BRA-self park loop, not ${park:04X}')
     at = reset - FIRST_ENTRY
     # Two accepted reset shapes: the legacy SEI/LDX #$FF/BRA-self stop loop
     # (builds without the logo bank) and the normal DEV logo shape

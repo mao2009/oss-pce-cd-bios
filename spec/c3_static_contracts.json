@@ -203,12 +203,18 @@
       }
     },
     "src/boot.s": {
-      "role": "internal",
-      "tam": [],
+      "role": "reset_init",
+      "tam": [
+        {
+          "mask": "0x02",
+          "value": "0xF8",
+          "purpose": "MPR1 = $F8 work RAM/stack page at reset for the normal DEV logo call (#1248); SP=$FF set by TXS in the same entry"
+        }
+      ],
       "transfers": [],
       "vectors": {
         "irq_handlers": [
-          "reset_not_implemented"
+          "irq_not_implemented"
         ],
         "reset": "reset_not_implemented"
       }

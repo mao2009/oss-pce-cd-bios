@@ -36,11 +36,18 @@ def include_constants():
         if not match:
             continue
         name, expr = match.group(1), match.group(2).strip().replace("$", "0x")
-        values[name] = eval(expr, {"__builtins__": {}}, dict(values))
+        value = eval(expr, {"__builtins__": {}}, dict(values))
+        values[name] = int(value) if isinstance(value, float) and value.is_integer() else value
     return values
 
 
 C = include_constants()
+
+
+def biased_bat_word(entry):
+    """BAT word as written by the display routine: pattern field biased to the tile upload base."""
+    bias = C["LOGO_VDC_TILE_PATTERN"]
+    return (entry & 0xF800) | ((entry & 0x07FF) + bias)
 
 
 class SyntheticLogoData:
@@ -152,11 +159,11 @@ def upload(vdc, vce, data):
     vdc.select_register(2)      # VWR
     for row in range(C["LOGO_BAT_ROWS"]):
         for col in range(C["LOGO_BAT_COLUMNS"]):
-            vdc.write_vram_word(data.bat[row * C["LOGO_BAT_COLUMNS"] + col])
+            vdc.write_vram_word(biased_bat_word(data.bat[row * C["LOGO_BAT_COLUMNS"] + col]))
         for _ in range(C["LOGO_BAT_PADDING_WORDS"]):
-            vdc.write_vram_word(0)
+            vdc.write_vram_word(C["LOGO_VDC_TILE_PATTERN"])  # blank tile 0, biased
     for _ in range(C["LOGO_BAT_CLEAR_WORDS"]):
-        vdc.write_vram_word(0)
+        vdc.write_vram_word(C["LOGO_VDC_TILE_PATTERN"])  # blank tile 0, biased
 
     vce.write_address_low(C["LOGO_VCE_PALETTE_WORD"] & 0xFF)
     vce.write_address_high((C["LOGO_VCE_PALETTE_WORD"] >> 8) & 0x01)
@@ -200,15 +207,15 @@ class UploadModelTests(unittest.TestCase):
         for row in range(C["LOGO_BAT_ROWS"]):
             for col in range(columns):
                 self.assertEqual(self.vdc.vram[row * stride + col],
-                                 self.data.bat[row * columns + col],
+                                 biased_bat_word(self.data.bat[row * columns + col]),
                                  (row, col))
             for col in range(columns, stride):
-                self.assertEqual(self.vdc.vram[row * stride + col], 0, (row, col))
+                self.assertEqual(self.vdc.vram[row * stride + col], C["LOGO_VDC_TILE_PATTERN"], (row, col))
 
     def test_rows_below_logo_are_blank(self):
         start = C["LOGO_BAT_ROWS"] * C["LOGO_BAT_STRIDE_WORDS"]
         end = 32 * C["LOGO_BAT_STRIDE_WORDS"]
-        self.assertEqual(self.vdc.vram[start:end], [0] * (end - start))
+        self.assertEqual(self.vdc.vram[start:end], [C["LOGO_VDC_TILE_PATTERN"]] * (end - start))
 
     def test_tiles_land_at_tile_base(self):
         base = C["LOGO_VDC_TILE_VRAM_WORD"]
@@ -235,7 +242,7 @@ class UploadModelTests(unittest.TestCase):
         # Semantic order check: BAT base is written before tile patterns only
         # through MAWR values; the final MAWR proves the BAT was written last
         # to VRAM. The model records the last VRAM word as BAT end.
-        self.assertEqual(self.vdc.vram[0], self.data.bat[0])
+        self.assertEqual(self.vdc.vram[0], biased_bat_word(self.data.bat[0]))
 
 
 class CallBoundaryTests(unittest.TestCase):

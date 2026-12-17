@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(ROOT / "tools"))
 
 from environment import executable, requires_cc65  # noqa: E402
-from test_1248_logo_display import C, Vdc, Vce, upload  # noqa: E402
+from test_1248_logo_display import C, Vdc, Vce, biased_bat_word, upload  # noqa: E402
 
 MAIN = ROOT / "src" / "bank7" / "code_logo_display.s"
 CALL = ROOT / "src" / "display" / "logo_display_call.s"
@@ -119,7 +119,7 @@ class Bank7DataUnitTests(unittest.TestCase):
         for row in range(C["LOGO_BAT_ROWS"]):
             for col in range(C["LOGO_BAT_COLUMNS"]):
                 self.assertEqual(vdc.vram[row * stride + col],
-                                 self.data.bat[row * C["LOGO_BAT_COLUMNS"] + col],
+                                 biased_bat_word(self.data.bat[row * C["LOGO_BAT_COLUMNS"] + col]),
                                  (row, col))
         start = C["LOGO_VCE_PALETTE_WORD"]
         self.assertEqual(vce.table[start:start + 16], self.data.palette)
@@ -253,17 +253,17 @@ class LinkedScaffoldTests(unittest.TestCase):
             self.assertEqual(segments["LOGO_DATA"][1], C["LOGO_DATA_BASE"] + 3360 - 1)
             main_start, main_end = segments["LOGO_MAIN"]
             data_start, data_end = segments["LOGO_DATA"]
-            self.assertEqual((main_start, main_end), (0xC000, 0xC0F0))
+            self.assertEqual((main_start, main_end), (0xC000, 0xC0F7))
             self.assertEqual((data_start, data_end), (0xD000, 0xDD1F))
             main_size = main_end - main_start + 1
             data_size = data_end - data_start + 1
-            self.assertEqual(main_size, 241)
+            self.assertEqual(main_size, 248)
             self.assertEqual(data_size, 3360)
-            self.assertEqual(main_size + data_size, 3601)
-            # The 3601 B figure includes code; the gap is reserved, not free.
-            self.assertEqual(data_start - main_end - 1, 0xF0F)
+            self.assertEqual(main_size + data_size, 3608)
+            # The 3608 B figure includes code; the gap is reserved, not free.
+            self.assertEqual(data_start - main_end - 1, 0xF08)
             self.assertEqual(0xE000 - data_end - 1, 0x2E0)
-            self.assertEqual(0x2000 - (main_size + data_size), 4591)
+            self.assertEqual(0x2000 - (main_size + data_size), 4584)
             offset = C["LOGO_DATA_BASE"] - 0xC000
             self.assertEqual(image[offset:offset + 2],
                              bytes((data.palette[0] & 0xFF, data.palette[0] >> 8)))

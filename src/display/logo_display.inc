@@ -19,6 +19,7 @@
 ;
 ; Placement: LOGO_DATA_BANK = 7 is adopted for the linked bank7 code_data unit
 ; recorded in docs/1248-logo-display.md (project constant, not a hardware fact).
+; BAT words are biased by LOGO_VDC_TILE_PATTERN during upload (see above).
 ; Bank7 is declared in spec/multibank_map.json (experimental only). Do not enable
 ; the bank0 call in normal operation before verification/Owner decision.
 
@@ -40,6 +41,11 @@ LOGO_VDC_DATA_H = $0003
 ; addressed by pattern index * 16 words, so keep them clear of the BAT area.
 LOGO_VDC_BAT_VRAM_WORD = $0000
 LOGO_VDC_TILE_VRAM_WORD = $1000
+; Pattern index of the first uploaded tile (16 VRAM words per tile). The
+; converter's BAT entries are bare tile indices, so every BAT word written
+; by the display routine is biased by this index; without the bias the VDC
+; fetches pattern data from the BAT area at VRAM word 0, not the upload.
+LOGO_VDC_TILE_PATTERN = LOGO_VDC_TILE_VRAM_WORD / 16
 
 ; VCE color-table word address (palette block 0 used by the BAT entries).
 LOGO_VCE_PALETTE_WORD = $0000

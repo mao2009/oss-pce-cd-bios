@@ -27,9 +27,16 @@ reset_not_implemented:
 @loop:
     bra @loop            ; Never report successful boot
 
+; Interrupt/NMI vectors land here, NOT on the reset entry above: the reset
+; body now changes MPR1/SP and calls out (logo), so it is not a pure handler
+; (c3 static contract CI-3.05). Maskable IRQs are masked by the SEI above;
+; an NMI (if any) parks in this loop instead of re-running the boot setup.
+irq_not_implemented:
+    bra irq_not_implemented
+
 .segment "VECTORS"
-.word reset_not_implemented  ; IRQ2/BRK
-.word reset_not_implemented  ; IRQ1/VDC
-.word reset_not_implemented  ; Timer
-.word reset_not_implemented  ; NMI
-.word reset_not_implemented  ; Reset
+.word irq_not_implemented   ; IRQ2/BRK
+.word irq_not_implemented   ; IRQ1/VDC
+.word irq_not_implemented   ; Timer
+.word irq_not_implemented   ; NMI
+.word reset_not_implemented ; Reset
