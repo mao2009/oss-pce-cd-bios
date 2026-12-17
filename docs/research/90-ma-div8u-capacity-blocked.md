@@ -1,5 +1,11 @@
 # Slot $50 MA_DIV8U: BLOCKED_CAPACITY on bank0 headroom
 
+> **Lane C update:** placement is no longer blocked. At origin/main
+> `bdd97dd4` the lower `OVERRIDES` region has 213 B headroom below `$E800`; the
+> 78 B WRAM-method DEV body links there, leaving 140 B. The measurements and
+> the unblock reasoning below are retained as history. Genuine ABI remains
+> UNKNOWN and the A/X fixture remains unlinked.
+
 **Status: PREPARED / UNLINKED / BLOCKED_SPEC (spec/ABI freeze) with BLOCKED_CAPACITY (placement).**
 The prepared body is `tests/fixtures/div8u/slot_50.s` (69 B, unlinked); `src/overrides/slot_50.s` does **not** exist and the body is **not** linked into any ROM. No dispatcher; caller SP contract unchanged. Genuine reference ABI remains UNKNOWN; the ROM stays DEV only (`release_eligible: false`, reference JSR 0/81). MA_CBASIS remains out of scope. `spec/dev_implementations.json` id 80 stays `NOT_READY` / ABI `UNKNOWN` / `implementation: null`.
 

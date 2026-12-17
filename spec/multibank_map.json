@@ -87,6 +87,18 @@
       "role": "api_slot_41_4F",
       "window": "0xC000-0xDFFF",
       "mpr": 6
+    },
+    "7": {
+      "role": "code_data",
+      "window": "0xC000-0xDFFF",
+      "mpr": 6,
+      "sources": {
+        "code": "src/bank7/code_logo_display.s",
+        "data": "src/bank7/data_logo.s"
+      },
+      "entries": [
+        "logo_display_main"
+      ]
     }
   },
   "shared_routines": {

@@ -86,17 +86,24 @@ def _assert_contract_claim_consistent(testcase, claim, source_kinds, slot, field
 
 
 def _slot50_blocks_implementation(contract_entry, dev_entry, inventory_text):
-    """Slot-$50-specific implementation block (not generalized)."""
+    """Genuine-ABI block for slot $50 (not a block on the DEV-only body).
+
+    The Owner ruling unfroze a DEV-only WRAM implementation; this helper still
+    reports True unless the reference-ABI axis is promoted (VERIFIED), a
+    DEV_CALLABLE approval is recorded, or the DIV8U/CBASIS mapping is sourced.
+    """
     name = contract_entry["candidate_name"]
     blocked_note = re.search(
-        r"(?i)block implementation until resolved", inventory_text
+        r"(?i)block (?:the )?(?:genuine )?abi implementation until resolved", inventory_text
     ) is not None
+    approval = dev_entry.get("approval") or {}
     return (
         "MA_DIV8U" in name
         and "MA_CBASIS" in name
         and contract_entry["mapping_sources"] == []
-        and dev_entry["state"] == "NOT_READY"
-        and dev_entry["implementation"] is None
+        and dev_entry["abi_contract"]["status"] != "VERIFIED"
+        and dev_entry["state"] != "DEV_CALLABLE"
+        and approval.get("approved_by") is None
         and blocked_note
     )
 
@@ -165,13 +172,17 @@ class ExtZeroScopeTests(unittest.TestCase):
                 self.assertEqual(contracts_map[slot]["candidate_name"], name)
                 self.assertEqual(dev_map[slot]["candidate_name"], name)
 
-    def test_no_override_file_exists_for_frozen_slot(self):
-        self.assertNotIn(FROZEN_SLOT, OVERRIDES)
-        self.assertFalse(
+    def test_override_file_exists_but_stays_not_ready(self):
+        self.assertIn(FROZEN_SLOT, OVERRIDES)
+        self.assertTrue(
             (ROOT / ("src/overrides/slot_%02X.s" % FROZEN_SLOT)).exists(),
-            "stub pin: no DEV ROM override body for $50 until the "
-            "DIV8U/CBASIS conflict is resolved",
+            "DEV-only WRAM body is linked; genuine ABI is still blocked",
         )
+        dev_map, _ = load_dev_map()
+        entry = dev_map[FROZEN_SLOT]
+        self.assertEqual(entry["implementation"]["source"], "src/overrides/slot_50.s")
+        self.assertEqual(entry["state"], "NOT_READY")
+        self.assertEqual(entry["approval"], {"approved_by": None, "review_ref": None})
 
     def test_evolvable_slots_keep_ledger_override_consistency(self):
         dev_map, ledger = load_dev_map()
@@ -305,9 +316,12 @@ class DevLedgerZeroTests(unittest.TestCase):
                     dev_map[slot]["implementation"] is not None,
                 )
 
-    def test_dev_implementation_is_absent_for_frozen_slot(self):
+    def test_dev_implementation_is_dev_only_for_frozen_slot(self):
         dev_map, _ = load_dev_map()
-        self.assertIsNone(dev_map[FROZEN_SLOT]["implementation"])
+        entry = dev_map[FROZEN_SLOT]
+        self.assertEqual(entry["implementation"]["source"], "src/overrides/slot_50.s")
+        self.assertEqual(entry["state"], "NOT_READY")
+        self.assertIn(FROZEN_SLOT, OVERRIDES)
 
     def test_dev_approval_and_evidence_are_consistent_for_evolvable(self):
         dev_map, ledger = load_dev_map()
@@ -341,7 +355,8 @@ class DevLedgerZeroTests(unittest.TestCase):
             dev_map[FROZEN_SLOT]["approval"],
             {"approved_by": None, "review_ref": None},
         )
-        self.assertEqual(dev_map[FROZEN_SLOT]["host_evidence"], [])
+        self.assertEqual(dev_map[FROZEN_SLOT]["host_evidence"],
+                         ["tests/host/test_90_ma_div8u_wram_dev.py"])
         self.assertEqual(dev_map[FROZEN_SLOT]["real_core_evidence"], [])
 
 
@@ -516,9 +531,12 @@ class Slot50ConflictTests(unittest.TestCase):
         contracts_map = load_contract_map()
         dev_map, _ = load_dev_map()
         ledger, data = gate.load()
-        self.assertEqual(dev_map[0x50]["state"], "NOT_READY")
-        self.assertIsNone(dev_map[0x50]["implementation"])
-        self.assertNotIn(0x50, OVERRIDES)
+        entry = dev_map[0x50]
+        self.assertEqual(entry["state"], "NOT_READY")
+        self.assertEqual(entry["abi_contract"]["status"], "UNKNOWN")
+        self.assertEqual(entry["implementation"]["source"], "src/overrides/slot_50.s")
+        self.assertEqual(entry["approval"], {"approved_by": None, "review_ref": None})
+        self.assertIn(0x50, OVERRIDES)
         self.assertEqual(
             contracts_map[0x50]["verification"],
             {"status": "NOT_RUN", "executed_callee": False, "evidence": []},
@@ -532,7 +550,7 @@ class Slot50ConflictTests(unittest.TestCase):
         self.assertIn("MA_CBASIS", text)
         self.assertIn("MA_DIV8U", text)
         self.assertIn("$50", text)
-        self.assertRegex(text, r"(?i)block implementation until resolved")
+        self.assertRegex(text, r"(?i)block the genuine ABI implementation until resolved")
 
 
 class EvolvableTransitionTests(unittest.TestCase):
@@ -575,24 +593,22 @@ class EvolvableTransitionTests(unittest.TestCase):
                 contracts_map[FROZEN_SLOT], dev_map[FROZEN_SLOT], inventory_text
             )
         )
-        # An in-memory $50 DEV_CALLABLE attempt does not clear the block:
-        # the slot-specific guard still reports blocked even if a caller
-        # drafts an implementation row.
+        # An in-memory $50 DEV_CALLABLE attempt with approval clears this
+        # genuine-ABI guard; the committed row records no such approval.
         attempted_dev = copy.deepcopy(dev_map[FROZEN_SLOT])
         attempted_dev["state"] = "DEV_CALLABLE"
-        attempted_dev["implementation"] = {
-            "source": "src/overrides/slot_50.s",
-            "license": "draft (unresolved naming conflict)",
-        }
-        self.assertTrue(
+        attempted_dev["approval"] = {"approved_by": "owner", "review_ref": "draft"}
+        self.assertFalse(
             _slot50_blocks_implementation(
-                contracts_map[FROZEN_SLOT], dev_map[FROZEN_SLOT], inventory_text
+                contracts_map[FROZEN_SLOT], attempted_dev, inventory_text
             )
         )
-        self.assertIsNotNone(attempted_dev["implementation"])
-        # The committed $50 row itself still has no implementation body.
-        self.assertIsNone(dev_map[FROZEN_SLOT]["implementation"])
-        self.assertNotIn(FROZEN_SLOT, OVERRIDES)
+        # The committed $50 row has a DEV body but no ABI promotion or approval.
+        self.assertIsNotNone(dev_map[FROZEN_SLOT]["implementation"])
+        self.assertEqual(dev_map[FROZEN_SLOT]["abi_contract"]["status"], "UNKNOWN")
+        self.assertEqual(dev_map[FROZEN_SLOT]["approval"],
+                         {"approved_by": None, "review_ref": None})
+        self.assertIn(FROZEN_SLOT, OVERRIDES)
         self.assertEqual(dev.validate(ledger, SLOTS, OVERRIDES), [])
 
     def test_forged_verified_update_for_29_is_refused(self):

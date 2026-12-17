@@ -138,8 +138,9 @@ class ModelVsBodyTests(unittest.TestCase):
 
 class BodySourceTests(unittest.TestCase):
     def test_fixture_is_not_linked(self):
-        self.assertNotIn(0x50, overrides())
-        self.assertFalse((ROOT / "src" / "overrides" / "slot_50.s").exists())
+        # Slot $50 is now the separate WRAM DEV body; this A/X fixture stays unlinked.
+        self.assertEqual(overrides()[0x50].name, "slot_50.s")
+        self.assertNotEqual(overrides()[0x50].resolve(), BODY.resolve())
 
     def test_body_label_and_algorithm_shape(self):
         source = BODY.read_text(encoding="utf-8")
@@ -214,9 +215,9 @@ class CapacityAndLedgerTests(unittest.TestCase):
         entry = next(e for e in data["slots"] if e.get("id") == 80)
         self.assertEqual(entry["state"], "NOT_READY")
         self.assertEqual(entry["abi_contract"]["status"], "UNKNOWN")
-        self.assertIsNone(entry["implementation"])
-        self.assertIn("BLOCKED_CAPACITY", entry.get("note", ""))
-        self.assertEqual(entry.get("host_evidence", []), [])
+        self.assertEqual(entry["implementation"]["source"], "src/overrides/slot_50.s")
+        self.assertEqual(entry.get("real_core_evidence", []), [])
+        self.assertEqual(entry["approval"], {"approved_by": None, "review_ref": None})
 
 
 if __name__ == "__main__":

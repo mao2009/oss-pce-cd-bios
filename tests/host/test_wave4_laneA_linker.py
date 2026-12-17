@@ -350,9 +350,9 @@ class TestExperimentalLinkerBuild(unittest.TestCase):
             self.assertEqual(manifest.get("profile"), "multibank-experimental")
             usage = manifest.get("bank_usage")
             self.assertIsInstance(usage, list)
-            self.assertEqual(sorted(u["bank"] for u in usage), [0, 1, 2, 3, 4, 5, 6])
+            self.assertEqual(sorted(u["bank"] for u in usage), [0, 1, 2, 3, 4, 5, 6, 7])
             by_bank = {u["bank"]: u for u in usage}
-            for b in (1, 2, 3, 4):
+            for b in (1, 2, 3, 4, 7):
                 self.assertEqual(by_bank[b]["capacity"], BANK_BYTES)
                 self.assertGreater(by_bank[b]["used"], 0)
                 self.assertEqual(by_bank[b]["used"] + by_bank[b]["free"], BANK_BYTES)
@@ -361,6 +361,7 @@ class TestExperimentalLinkerBuild(unittest.TestCase):
             self.assertEqual(by_bank[2]["file_offset"], "$04000")
             self.assertEqual(by_bank[3]["file_offset"], "$06000")
             self.assertEqual(by_bank[4]["file_offset"], "$08000")
+            self.assertEqual(by_bank[7]["file_offset"], "$0E000")
             # Bank0 table/BOOT/VECTORS untouched: existing verifier accepts it.
             from build_rom import verify_bank, parse_dbg
             bank0 = (out / "bank0.bin").read_bytes()
