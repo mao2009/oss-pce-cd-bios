@@ -23,9 +23,12 @@ manifest and bound to the executable's SHA-256, not from the path.
 ## Build-time manifest
 
 `tools/setup.py` writes `.core-provenance.json` next to the built dependency after
-`make` succeeds. For the instruction-debugger build the manifest also lists every
-object the generated probe links (`$(OBJECTS)` of the pinned Makefile), not only the
-libretro `.so`. Harnesses can point at another manifest with
+`make` succeeds. It first requires the tree's verified archive identity
+(`.verified-archive-sha256` and `.source-integrity.json`) to equal the pinned
+Geargrafx archive: a tree that is not the pinned source can never receive a
+pin-declaring manifest. For the instruction-debugger build the manifest also lists
+every object the generated probe links (`$(OBJECTS)` of the pinned Makefile), not
+only the libretro `.so`. Harnesses can point at another manifest with
 `GEARGRAFX_CORE_MANIFEST`; otherwise the manifest beside the identified artifact is
 resolved automatically (exactly one candidate, or the result is refused as
 ambiguous).
@@ -57,12 +60,34 @@ digests, absolute or `..` artifact paths, and an empty artifact map are refused.
   against the bytes on disk: the executable SHA-256 must appear in `artifacts`,
   and its `revision`/`source_archive_sha256` are compared with the pin.
 - Real-core harnesses execute a **generated probe**, which links the debugger
-  objects instead of the libretro `.so`: `compile_probe` writes a build record
-  beside the probe with the probe SHA-256 and each linked object's
-  manifest-relative path and SHA-256. Evidence for it must name the probe and
-  bind every linked input to the manifest; the probe binary alone is never looked
-  up as if it were the `.so`. A manifest for the normal core cannot identify a
-  debugger probe, and a substituted probe or object is refused.
+  objects instead of the libretro `.so`: `compile_probe` copies the canonical
+  `$(OBJECTS)` into a private input snapshot, hashes that snapshot, links only the
+  snapshot, re-verifies it after the link, and atomically writes a build record
+  beside the probe (`pce-probe-build-v2`: probe SHA-256, source root, ordered
+  object list and each object SHA-256). The record therefore describes the bytes
+  actually handed to the linker, not whatever the live object path holds after the
+  link returns. A failed or timed-out build removes the old record and probe, so an
+  older record is never reused.
+- `load_probe_build_record` is strict: UTF-8 JSON only, no duplicate keys or
+  NaN/Infinity, bounded size/nesting, exactly the known keys, typed
+  `source_root`/`objects`/`objects_order`, lowercase 64-hex digests, normalised
+  in-root non-symlink object paths, and an exact ordered match with the canonical
+  Makefile `$(OBJECTS)` (no subset, extra, duplicate or reordered input). Missing
+  files, permissions, malformed input and Makefile timeouts are explicit
+  `ValueError`s (BLOCKED/TIMEOUT), never FORMAL.
+- Evidence for a probe must name the probe and bind every linked input to the
+  manifest; the probe binary alone is never looked up as if it were the `.so`. A
+  generated probe whose record cannot be loaded is REFUSED/UNKNOWN: it never
+  falls back to normal-core identification through an explicit manifest,
+  `GEARGRAFX_CORE_MANIFEST` or an adjacent manifest. A manifest for the normal
+  core cannot identify a debugger probe, even if it registers the probe's own
+  digest, and a substituted probe or object is refused.
+- The libretro core's own version string is a **contradiction-only** runtime
+  claim: it never establishes identity, and a claim that disagrees with the
+  manifest (for example `1.8.10` against a pin-declaring manifest) is REFUSED.
+  It is only used when it provably belongs to the artifact being identified;
+  the harnesses currently record it as unavailable rather than loading a
+  different (normal-core) artifact in-process to read its version.
 - Discovery of a manifest by path is never identification: a manifest placed
   beside a tree it does not describe is refused because the linked-input hashes
   do not match.
@@ -142,6 +167,25 @@ candidate smoke evidence can never satisfy the formal pin gate.
 existing provenance. `evidence_scope()` and `evidence_satisfies_formal_gate()`
 treat evidence written before this field existed as `UNKNOWN` forever: old
 evidence is never retroactively attributed to a core.
+
+`evidence_satisfies_formal_gate()` also requires the evidence's own outcome
+status to be `PASS`. The vocabulary is `PASS` (the only success), `FAIL`,
+`BLOCKED`, `SKIP` and `NOT_RUN`; a missing status or `null` is not a success.
+Provenance can therefore never turn failed or unexecuted evidence into a formal
+success.
+
+## Known follow-up (not fixed here)
+
+Legacy gates still trust the historical `geargrafx_revision` field, which harnesses
+fill with the *pin* rather than an executed identity. This is tracked separately;
+it is not silently treated as solved by the additive `core_provenance` field.
+Affected consumers include `tests/integration/geargrafx_harness.py` (evidence and
+`attestation()`'s `emulator_commit`, which is the pin, not the executed core),
+`tools/getver_observation.py`, `tools/ci_sharding.py`, `tools/cd_read_contract.py`,
+`tools/evidence_provenance.py`, `tools/cdread_verdict.py`, `tools/compat_evidence.py`
+and the many integration evidence writers that set
+`geargrafx_revision = DEPENDENCIES["geargrafx"]["revision"]`. Until those gates
+consume `core_provenance`, a `PASS` there means only "the configured pin matches".
 
 ## Limits
 

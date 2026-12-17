@@ -59,6 +59,16 @@ class DebuggerSetupTests(unittest.TestCase):
         bootstrap.build_geargrafx(bootstrap.fetch('geargrafx',debugger=True),1,debugger=True)
         self.assertEqual(obj.stat().st_mtime_ns,mtime)
 
+    def test_pin_declaring_manifest_is_refused_for_non_pin_source_identity(self):
+        # N1: the manifest revision must be bound to the verified source identity, not merely
+        # to dependencies.json. A tree whose archive stamp is not the pinned archive cannot
+        # receive a pin-declaring manifest (so a 1.8.10 tree can never be recorded as FORMAL).
+        debug=bootstrap.fetch('geargrafx',debugger=True)
+        (debug/'.verified-archive-sha256').write_text('f'*64+'\n')
+        with self.assertRaisesRegex(ValueError,'not the pinned'):
+            bootstrap.build_geargrafx(debug,1,debugger=True)
+        self.assertFalse((debug/'.core-provenance.json').exists())
+
     def test_invalid_debugger_combination_fails_explicitly(self):
         for arguments in [('cc65','--debugger'),('geargrafx','--debugger','--desktop')]:
             result=subprocess.run([sys.executable,str(Path(bootstrap.__file__)),*arguments],capture_output=True,text=True)

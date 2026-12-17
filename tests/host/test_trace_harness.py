@@ -4,9 +4,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import signal
 import sys
+import subprocess
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -15,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests/integration"
 import geargrafx_harness as harness  # noqa: E402
 
 CAP = 'CAP {"instruction_step":true,"cdrom_hardware":true,"cdrom_media":true,"disc_given":true}'
+POSIX_PROCESS_GROUP = unittest.skipUnless(os.name == "posix", "POSIX process groups are required")
 HALT = 64  # tools/build_cdread.py HALT_CONFIRM_STEPS
 CHUNK = 1024 * 1024  # streaming read size the harness must use
 
@@ -448,32 +452,84 @@ class DoctorTests(unittest.TestCase):
                                                   forbid=[], steps=steps, timeout=1, keep_job=False)
                 self.assertEqual(harness.trace(args)["status"], "FAIL", (steps, kind))
 
+    def test_trace_never_attributes_the_selected_normal_core_version_to_the_probe(self):
+        # CR-04: the executed artifact is the generated probe. The selected normal libretro
+        # core is a different artifact: its version claim must not be attributed to the probe,
+        # and it must not be loaded in-process (no bounded/crash-isolated query).
+        import ctypes
+        rom, cue, labels = self.dir / "r.pce", self.dir / "d.cue", self.dir / "l.txt"
+        rom.write_bytes(bytes(8192))
+        (self.dir / "track.bin").write_bytes(b"track")
+        cue.write_text('FILE "track.bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n')
+        labels.write_text("x 1")
+        normal = self.dir / "unrelated-normal-core.so"
+        normal.write_bytes(b"not the probe")
+        probe = self.dir / "probe"
+        probe.write_bytes(b"generated probe")
+        calls = []
 
-if __name__ == "__main__":
-    unittest.main()
+        class Provenance:
+            def evidence_fields(self):
+                return {}
+
+        def fake_identify(**kwargs):
+            calls.append(kwargs)
+            return Provenance()
+
+        completed = {"status": None, "reason": None, "exit_code": 0, "stdout": "",
+                     "stderr": "", "elapsed_s": 0.0}
+        args = harness.argparse.Namespace(rom=rom, cue=cue, labels=labels, kind="cdread",
+                                          expect="x", forbid=[], steps=10, timeout=1, keep_job=False)
+        report = {"status": "PASS", "rom": {"sha256": "a" * 64},
+                  "libretro_core": {"status": "READY", "path": str(normal)}}
+        with patch.object(harness, "doctor", return_value=report), \
+                patch("geargrafx_api.compile_probe", return_value=probe), \
+                patch("geargrafx_api.load_probe_build_identity",
+                      return_value=(object(), {"platforms/libretro/core.o": self.dir / "core.o"})), \
+                patch("geargrafx_api.reload_probe_build_record"), \
+                patch.object(harness, "run_job", return_value=completed), \
+                patch.object(harness, "classify", return_value=("PASS", "ok", [])), \
+                patch.object(harness, "identify_core", side_effect=fake_identify), \
+                patch.object(ctypes, "CDLL", side_effect=AssertionError("loaded a core in-process")):
+            log = harness.trace(args)
+        probe_calls = [call for call in calls if call.get("core_path") == probe]
+        self.assertEqual(len(probe_calls), 1)
+        self.assertIsNone(probe_calls[0].get("runtime_version"))
+        self.assertNotIn("core_runtime_version", log)
+        self.assertEqual(log["status"], "PASS")
+
 
 
 class ProbeBuildRecordTests(unittest.TestCase):
-    """The probe build record binds a generated probe to the objects that were linked."""
+    """The probe build record binds a generated probe to the exact objects that were linked."""
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.dir = Path(self.temp.name)
-        self.root = self.dir / "geargrafx-debugger"
+        self.dependency = self.dir / ("geargrafx-" + "1" * 40)
+        self.root = self.dependency.with_name(self.dependency.name + "-debugger")
         self.object = self.root / "platforms/libretro/core.o"
         self.object.parent.mkdir(parents=True)
         self.object.write_bytes(b"debugger object")
+        (self.object.parent / "Makefile").write_text("OBJECTS = core.o\n")
         self.probe = self.dir / "probe"
         self.probe.write_bytes(b"generated probe")
         from geargrafx_api import probe_build_record_path
         self.record_path = probe_build_record_path(self.probe)
+        # The loader requires the trusted instruction-debugger root; these cases own a
+        # synthetic tree, so the dependency lookup is pointed at it (the root check itself is
+        # still exercised: see test_record_cannot_choose_its_own_makefile_root).
+        trusted = patch("geargrafx_api.dependency_dir", return_value=self.dependency)
+        trusted.start()
+        self.addCleanup(trusted.stop)
 
     def write_record(self, **overrides):
-        from geargrafx_api import file_sha256
-        record = {"schema": "pce-probe-build-v1", "probe_sha256": file_sha256(self.probe),
-                  "source_root": str(self.root),
-                  "objects": {"platforms/libretro/core.o": file_sha256(self.object)}}
+        from geargrafx_api import PROBE_BUILD_SCHEMA, file_sha256
+        record = {"schema": PROBE_BUILD_SCHEMA, "probe_sha256": file_sha256(self.probe),
+                  "source_root": str(self.root.resolve()),
+                  "objects": {"platforms/libretro/core.o": file_sha256(self.object)},
+                  "objects_order": ["platforms/libretro/core.o"]}
         record.update(overrides)
         self.record_path.write_text(json.dumps(record))
 
@@ -501,16 +557,138 @@ class ProbeBuildRecordTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unreadable"):
             self.load()
         self.record_path.write_text("{broken")
-        with self.assertRaisesRegex(ValueError, "unreadable"):
+        with self.assertRaisesRegex(ValueError, "not valid JSON"):
             self.load()
         self.record_path.write_text(json.dumps({"schema": "other"}))
-        with self.assertRaisesRegex(ValueError, "schema"):
+        with self.assertRaisesRegex(ValueError, "keys must be exactly"):
             self.load()
 
-    def test_escaping_object_paths_are_refused(self):
-        self.write_record(objects={"../escape.o": "a" * 64})
-        with self.assertRaisesRegex(ValueError, "manifest-relative"):
+    def test_duplicate_json_keys_are_refused(self):
+        self.record_path.write_text('{"schema": "a", "schema": "b"}')
+        with self.assertRaisesRegex(ValueError, "duplicate"):
             self.load()
+
+    def test_non_utf8_and_excessive_nesting_are_refused(self):
+        self.record_path.write_bytes(b"\xff\xfe")
+        with self.assertRaisesRegex(ValueError, "not UTF-8"):
+            self.load()
+        self.record_path.write_text("[" * 10000 + "]" * 10000)
+        with self.assertRaisesRegex(ValueError, "not valid JSON"):
+            self.load()
+
+    def test_oversized_record_is_refused(self):
+        from geargrafx_api import PROBE_BUILD_RECORD_LIMIT
+        self.record_path.write_bytes(b" " * (PROBE_BUILD_RECORD_LIMIT + 1))
+        with self.assertRaisesRegex(ValueError, "too large"):
+            self.load()
+
+    def test_schema_and_value_types_are_strict(self):
+        cases = [
+            {"schema": None}, {"schema": "pce-probe-build-v1"},
+            {"probe_sha256": None}, {"probe_sha256": "a" * 63}, {"probe_sha256": "A" * 64},
+            {"source_root": None}, {"source_root": 1}, {"source_root": "relative"},
+            {"source_root": str(self.root) + "/../geargrafx-debugger"},
+            {"objects": None}, {"objects": []}, {"objects": 1}, {"objects": True}, {"objects": {}},
+            {"objects": {"platforms/libretro/core.o": None}},
+            {"objects": {"platforms/libretro/core.o": "a" * 64}},
+            {"objects_order": None}, {"objects_order": []}, {"objects_order": "x"},
+            {"objects_order": [1]}, {"unknown": 1},
+        ]
+        for override in cases:
+            with self.subTest(override=override):
+                self.write_record(**override)
+                with self.assertRaises(ValueError):
+                    self.load()
+
+    def test_escaping_object_paths_are_refused(self):
+        digest = "a" * 64
+        for relative in ("../escape.o", "/absolute.o", "platforms/../../escape.o", "a\\b.o"):
+            with self.subTest(relative=relative):
+                self.write_record(objects={relative: digest}, objects_order=[relative])
+                with self.assertRaisesRegex(ValueError, "artifact path|must stay relative"):
+                    self.load()
+
+    def test_symlink_escape_is_refused(self):
+        from geargrafx_api import file_sha256
+        outside = self.dir / "outside.o"
+        outside.write_bytes(b"outside")
+        link = self.root / "platforms/libretro/escape.o"
+        link.symlink_to(outside)
+        self.write_record(objects={"platforms/libretro/escape.o": file_sha256(outside)},
+                          objects_order=["platforms/libretro/escape.o"])
+        with self.assertRaisesRegex(ValueError, "symlink|escapes"):
+            self.load()
+
+    def test_replacement_at_the_same_paths_is_refused_after_execution(self):
+        # CR-01: a concurrent build can install a new probe and a new internally consistent
+        # record at the same paths. The path mapping is then equal, but the verified identity
+        # (probe digest, ordered object digests, root) is not, so the post-run check refuses.
+        from geargrafx_api import load_probe_build_identity, reload_probe_build_record
+        self.write_record()
+        identity, linked = load_probe_build_identity(self.probe)
+        self.probe.write_bytes(b"rebuilt probe")
+        self.write_record()  # consistent with the new probe: same paths, different bytes
+        new_identity, new_linked = load_probe_build_identity(self.probe)
+        self.assertEqual(linked, new_linked)  # path equality alone would accept this
+        self.assertNotEqual(identity, new_identity)
+        with self.assertRaisesRegex(ValueError, "identity changed"):
+            reload_probe_build_record(self.probe, identity)
+
+    def test_record_cannot_choose_its_own_makefile_root(self):
+        # CR-02: the record's source_root is not the trusted debugger root. An alternate tree
+        # with a copied legitimate object and a subset Makefile is rejected even though the
+        # genuine manifest exists, and before the alternate Makefile is ever invoked.
+        from core_provenance import (build_manifest, required_revision,
+                                     required_source_sha256, write_manifest)
+        from geargrafx_api import file_sha256
+        alternate = self.dir / "alternate-tree"
+        (alternate / "platforms/libretro").mkdir(parents=True)
+        copied = alternate / "platforms/libretro/core.o"
+        copied.write_bytes(self.object.read_bytes())
+        (alternate / "platforms/libretro/Makefile").write_text("OBJECTS = core.o\n")
+        write_manifest(self.root / ".core-provenance.json",
+                       build_manifest(required_revision(), required_source_sha256(),
+                                      {"platforms/libretro/core.o": file_sha256(self.object)}))
+        self.write_record(source_root=str(alternate.resolve()))
+        with patch("geargrafx_api.libretro_objects",
+                   side_effect=AssertionError("make was invoked on the record-selected root")):
+            with self.assertRaisesRegex(ValueError, "trusted instruction-debugger dependency root"):
+                self.load()
+
+    def test_partial_extra_reordered_and_duplicate_sets_are_refused(self):
+        from geargrafx_api import file_sha256
+        extra = self.root / "platforms/libretro/extra.o"
+        extra.write_bytes(b"extra object")
+        third = self.root / "platforms/libretro/third.o"
+        third.write_bytes(b"third object")
+        core = "platforms/libretro/core.o"
+        extra_rel = "platforms/libretro/extra.o"
+        (self.object.parent / "Makefile").write_text(f"OBJECTS = core.o extra.o\n")
+        cases = [
+            # partial: canonical has core + extra, the record only core.
+            {"objects": {core: file_sha256(self.object)}, "objects_order": [core]},
+            # extra: canonical has core + extra, the record adds a third.
+            {"objects": {core: file_sha256(self.object), extra_rel: file_sha256(extra),
+                         "platforms/libretro/third.o": file_sha256(third)},
+             "objects_order": [core, extra_rel, "platforms/libretro/third.o"]},
+            # reordered: same set, wrong canonical order.
+            {"objects": {core: file_sha256(self.object), extra_rel: file_sha256(extra)},
+             "objects_order": [extra_rel, core]},
+            # duplicate order entry.
+            {"objects": {core: file_sha256(self.object)}, "objects_order": [core, core]},
+        ]
+        for override in cases:
+            with self.subTest(override=override):
+                self.write_record(**override)
+                with self.assertRaisesRegex(ValueError, "canonical|duplicate|exactly match"):
+                    self.load()
+
+    def test_canonical_makefile_query_timeout_is_blocked(self):
+        self.write_record()
+        with patch("geargrafx_api.libretro_objects",
+                   side_effect=subprocess.TimeoutExpired(["make"], 1)):
+            with self.assertRaisesRegex(ValueError, "TIMEOUT"):
+                self.load()
 
     def test_normal_setup_run_evidence_path_is_formal(self):
         # The manifest is resolved beside the linked inputs (no GEARGRAFX_CORE_MANIFEST) and
@@ -535,3 +713,264 @@ class ProbeBuildRecordTests(unittest.TestCase):
                                       {"platforms/libretro/geargrafx_libretro.so": "a" * 64}))
         prov = identify_core(core_path=self.probe, linked_artifacts=self.load(), environ={})
         self.assertEqual((prov.status, prov.validation_scope), ("REFUSED", "UNKNOWN"))
+
+
+class ProbeBuildTests(unittest.TestCase):
+    """compile_probe binds the record to the snapshot bytes actually linked (R5-01/R5-02/R5-07)."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.dir = Path(self.temp.name)
+        self.fake_dependency = self.dir / ("geargrafx-" + "1" * 40)
+        self.root = self.fake_dependency.with_name(self.fake_dependency.name + "-debugger")
+        (self.root / "platforms/libretro").mkdir(parents=True)
+        (self.root / "src").mkdir()
+        self.objects = [self.root / "platforms/libretro/a.o", self.root / "platforms/libretro/b.o"]
+        for index, path in enumerate(self.objects):
+            path.write_bytes(f"object {index}".encode())
+        self.target = self.dir / "geargrafx-api-probe"
+        for owner, name, value in ((ga := __import__("geargrafx_api"), "dependency_dir", self.fake_dependency),
+                                   (ga.shutil, "which", "/usr/bin/g++")):
+            patcher = patch.object(owner, name, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def record(self):
+        return json.loads(Path(str(self.target) + ".build.json").read_text())
+
+    def success(self, cmd, **kwargs):
+        Path(cmd[cmd.index("-o") + 1]).write_bytes(b"probe bytes")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    def compile(self, objects=None, build=None):
+        import geargrafx_api as ga
+        with patch.object(ga, "libretro_objects", return_value=self.objects if objects is None else objects), \
+                patch.object(ga, "build_command", side_effect=build or self.success):
+            return ga.compile_probe(self.dir)
+
+    def test_record_matches_the_canonical_set_and_order(self):
+        self.assertEqual(self.compile(), self.target)
+        record = self.record()
+        relative = [path.relative_to(self.root).as_posix() for path in self.objects]
+        self.assertEqual(record["objects_order"], relative)
+        self.assertEqual(set(record["objects"]), set(relative))
+        from geargrafx_api import file_sha256
+        self.assertEqual(record["objects"][relative[0]], file_sha256(self.objects[0]))
+
+    def test_empty_duplicate_and_escaping_object_sets_are_refused(self):
+        outside = self.dir / "outside.o"
+        outside.write_bytes(b"outside")
+        link = self.root / "platforms/libretro/link.o"
+        link.symlink_to(outside)
+        for objects in ([], [self.objects[0], self.objects[0]], [outside], [link]):
+            with self.subTest(objects=objects):
+                with self.assertRaises(ValueError):
+                    self.compile(objects=objects)
+                self.assertFalse(self.target.exists())
+                self.assertFalse(Path(str(self.target) + ".build.json").exists())
+
+    def test_in_link_substitution_does_not_desynchronise_the_record(self):
+        """A barrier, not a sleep: the object is replaced while the linker is running."""
+        import geargrafx_api as ga
+        ready, replaced = threading.Event(), threading.Event()
+        linked = {}
+
+        def mutate():
+            self.assertTrue(ready.wait(5))
+            self.objects[0].write_bytes(b"substituted during link")
+            replaced.set()
+
+        def build(cmd, **kwargs):
+            paths = [Path(arg) for arg in cmd if str(arg).endswith(".o")]
+            ready.set()
+            self.assertTrue(replaced.wait(5))
+            # What the linker reads: the files it was handed, after the original was replaced.
+            linked.update({path.name: path.read_bytes() for path in paths})
+            Path(cmd[cmd.index("-o") + 1]).write_bytes(b"probe bytes")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        thread = threading.Thread(target=mutate)
+        thread.start()
+        try:
+            self.compile(build=build)
+        finally:
+            thread.join(5)
+        self.assertFalse(thread.is_alive())
+        record = self.record()
+        first = self.objects[0].relative_to(self.root).as_posix()
+        # The record describes the bytes linked, not the post-link contents of the live path.
+        self.assertEqual(record["objects"][first], hashlib.sha256(linked["a.o"]).hexdigest())
+        self.assertNotEqual(record["objects"][first],
+                            hashlib.sha256(self.objects[0].read_bytes()).hexdigest())
+
+    def test_failed_or_timed_out_build_never_reuses_an_old_record_or_probe(self):
+        import geargrafx_api as ga
+        self.target.write_bytes(b"old probe")
+        Path(str(self.target) + ".build.json").write_text("{\"old\": true}")
+        for error in (ga.ProbeBuildError(1, ["g++"], "boom"),
+                      ga.ProbeBuildTimeout(["g++"], 1, "")):
+            with self.subTest(error=type(error).__name__):
+                self.target.write_bytes(b"old probe")
+                Path(str(self.target) + ".build.json").write_text("{\"old\": true}")
+
+                def fail(cmd, **kwargs):
+                    raise error
+
+                with self.assertRaises(type(error)):
+                    self.compile(build=fail)
+                self.assertFalse(self.target.exists())
+                self.assertFalse(Path(str(self.target) + ".build.json").exists())
+
+    def test_libretro_objects_timeout_is_a_blocking_timeout(self):
+        import geargrafx_api as ga
+        with patch.object(ga, "libretro_objects",
+                          side_effect=subprocess.TimeoutExpired(["make"], 1)):
+            with self.assertRaisesRegex(ga.ProbeBuildTimeout, "TIMEOUT"):
+                ga.compile_probe(self.dir)
+
+    def test_failed_preflight_invalidates_the_previous_managed_pair(self):
+        # CR-03: the stale probe/record is removed before fallible preflight, so a missing
+        # compiler, a failed/timed-out canonical query or an invalid canonical set can never
+        # leave the previous pair reusable as valid output.
+        import geargrafx_api as ga
+
+        def seed():
+            self.target.write_bytes(b"old probe")
+            Path(str(self.target) + ".build.json").write_text('{"old": true}')
+
+        cases = [
+            ("missing compiler",
+             lambda: patch.object(ga.shutil, "which", return_value=None),
+             ValueError, "missing g++"),
+            ("canonical query failed",
+             lambda: patch.object(ga, "libretro_objects",
+                                  side_effect=subprocess.CalledProcessError(2, ["make"], stderr="boom")),
+             ga.ProbeBuildError, "probe build failed"),
+            ("canonical query timed out",
+             lambda: patch.object(ga, "libretro_objects",
+                                  side_effect=subprocess.TimeoutExpired(["make"], 1)),
+             ga.ProbeBuildTimeout, "TIMEOUT"),
+            ("invalid canonical set",
+             lambda: patch.object(ga, "libretro_objects", return_value=[]),
+             ValueError, "object"),
+        ]
+        for name, setup_case, error, message in cases:
+            with self.subTest(name):
+                seed()
+                with setup_case():
+                    with self.assertRaisesRegex(error, message):
+                        ga.compile_probe(self.dir)
+                self.assertFalse(self.target.exists(), name)
+                self.assertFalse(Path(str(self.target) + ".build.json").exists(), name)
+
+    def test_build_command_timeout_kills_the_process_group(self):
+        import geargrafx_api as ga
+        class Process:
+            pid = 4242
+            returncode = None
+            stdout = stderr = None
+
+            def communicate(self, timeout=None):
+                if timeout is not None and self.returncode is None:
+                    raise subprocess.TimeoutExpired(["g++"], timeout)
+                self.returncode = -9
+                return ("partial", "partial error")
+
+            def wait(self, timeout=None):
+                self.returncode = -9
+                return -9
+
+        with patch.object(ga.subprocess, "Popen", return_value=Process()), \
+                patch.object(ga.os, "killpg") as kill:
+            with self.assertRaisesRegex(ga.ProbeBuildTimeout, "TIMEOUT"):
+                ga.build_command(["g++"], timeout=7)
+        kill.assert_called_once_with(4242, ga.signal.SIGKILL)
+
+    def test_build_command_returns_output_and_raises_on_ordinary_failure(self):
+        import geargrafx_api as ga
+        done = ga.build_command([sys.executable, "-c",
+                                 "import sys; print('out'); print('err', file=sys.stderr)"], timeout=60)
+        self.assertEqual((done.returncode, done.stdout.strip(), done.stderr.strip()), (0, "out", "err"))
+        with self.assertRaises(ga.ProbeBuildError) as caught:
+            ga.build_command([sys.executable, "-c",
+                              "import sys; sys.stderr.write('boom'); sys.exit(3)"], timeout=60)
+        self.assertEqual(caught.exception.returncode, 3)
+        self.assertIn("boom", str(caught.exception))
+
+    # A grandchild that inherits the captured stdout/stderr pipes outlives the direct child:
+    # the leader is gone (and reaped) while the pipes stay open, so a getpgid()-based kill misses it.
+    GRANDCHILD_KEEPS_PIPES = textwrap.dedent("""
+        import subprocess, sys
+        grandchild = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+        open(sys.argv[1], "w").write(str(grandchild.pid))
+    """)
+
+    # The grandchild escapes the build's session/process group with setsid(), so killing that
+    # group can never reach it; only a bounded drain keeps the caller from blocking forever.
+    ESCAPED_GRANDCHILD_KEEPS_PIPES = textwrap.dedent("""
+        import subprocess, sys
+        inner = "import os, sys, time; os.setsid(); open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(120)"
+        subprocess.Popen([sys.executable, "-c", inner, sys.argv[1]])
+    """)
+
+    def _kill_pidfile(self, pidfile):
+        try:
+            os.kill(int(Path(pidfile).read_text()), signal.SIGKILL)
+        except (OSError, ValueError):
+            pass
+
+    def _run_with_hang_guard(self, call, pidfile, guard_s):
+        """Run call() in a thread; on a hang kill the descendant so the suite is never stuck."""
+        outcome = {}
+
+        def run():
+            try:
+                call()
+            except BaseException as error:  # noqa: BLE001 - recorded for the assertion
+                outcome["error"] = error
+
+        worker = threading.Thread(target=run)
+        worker.start()
+        worker.join(guard_s)
+        hung = worker.is_alive()
+        self._kill_pidfile(pidfile)  # unblocks a leaked pipe on the unfixed code
+        worker.join(5)
+        return hung, outcome
+
+    @POSIX_PROCESS_GROUP
+    def test_build_command_timeout_kills_a_descendant_that_keeps_the_pipes(self):
+        # The leader is gone and already reaped (getpgid would fail) while a descendant still
+        # holds the captured pipes: the reaped-leader state is forced because CPython keeps the
+        # exited leader a zombie until someone waits on it.
+        import geargrafx_api as ga
+        pidfile = self.dir / "grandchild.pid"
+        command = [sys.executable, "-c", self.GRANDCHILD_KEEPS_PIPES, str(pidfile)]
+        with patch.object(ga.os, "getpgid", side_effect=ProcessLookupError):
+            hung, outcome = self._run_with_hang_guard(lambda: ga.build_command(command, timeout=1),
+                                                      pidfile, guard_s=5)
+        self.assertFalse(hung, "build_command hung after the leader exited and a descendant kept the pipes")
+        self.assertIsInstance(outcome.get("error"), ga.ProbeBuildTimeout)
+
+    @POSIX_PROCESS_GROUP
+    def test_build_command_timeout_drain_is_bounded_when_a_descendant_escapes(self):
+        import geargrafx_api as ga
+        pidfile = self.dir / "escaped.pid"
+        command = [sys.executable, "-c", self.ESCAPED_GRANDCHILD_KEEPS_PIPES, str(pidfile)]
+        with patch.object(ga, "FINAL_DRAIN_TIMEOUT_S", 0.5, create=True):
+            hung, outcome = self._run_with_hang_guard(lambda: ga.build_command(command, timeout=1),
+                                                      pidfile, guard_s=5)
+        self.assertFalse(hung, "build_command blocked forever on a descendant that escaped the group")
+        self.assertIsInstance(outcome.get("error"), ga.ProbeBuildTimeout)
+
+    def test_shared_streaming_hash_implementation(self):
+        import core_provenance as cp
+        import geargrafx_api as ga
+        self.assertIs(ga.sha256_file, cp.sha256_file)
+        path = self.dir / "digest.bin"
+        path.write_bytes(b"x" * (1024 * 1024 + 3))
+        self.assertEqual(ga.file_sha256(path), hashlib.sha256(path.read_bytes()).hexdigest())
+
+
+if __name__ == "__main__":
+    unittest.main()

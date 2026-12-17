@@ -239,9 +239,6 @@ class CoreProvenanceTest(unittest.TestCase):
         self.assertNotIn("path", fields)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 PROBE_BYTES = b"generated probe fixture\n"
 OBJECT_BYTES = b"linked debugger object fixture\n"
@@ -344,6 +341,60 @@ class LinkedArtifactProvenanceTest(unittest.TestCase):
         prov = cp.identify_core(core_path=self.core, manifest=manifest(), environ={})
         self.assertEqual(prov.artifact_role, "core-binary")
         self.assertEqual(prov.validation_scope, cp.FORMAL)
+
+    def test_generated_probe_never_falls_back_to_core_binary_identity(self):
+        # R5-03: even when a normal-core manifest registers the probe's own digest, and even
+        # with an explicit manifest / env var / adjacent manifest, a probe without a valid
+        # build record is REFUSED, never identified as a normal core binary.
+        normal_with_probe = manifest(core_sha=sha256(PROBE_BYTES))
+        explicit = cp.identify_core(core_path=self.probe, linked_artifacts=None,
+                                    manifest=normal_with_probe, generated_probe=True, environ={})
+        self.assertEqual((explicit.status, explicit.validation_scope), (cp.REFUSED, cp.UNKNOWN))
+        self.assertFalse(cp.satisfies_formal_gate(explicit))
+        path = self.dir / "normal.json"
+        cp.write_manifest(path, normal_with_probe)
+        by_path = cp.identify_core(core_path=self.probe, linked_artifacts=None,
+                                   manifest_path=path, generated_probe=True, environ={})
+        self.assertEqual((by_path.status, by_path.validation_scope), (cp.REFUSED, cp.UNKNOWN))
+        by_env = cp.identify_core(core_path=self.probe, linked_artifacts=None, generated_probe=True,
+                                 environ={cp.MANIFEST_ENV: str(path)})
+        self.assertEqual((by_env.status, by_env.validation_scope), (cp.REFUSED, cp.UNKNOWN))
+        cp.write_manifest(self.manifest_path, normal_with_probe)
+        by_adjacent = cp.identify_core(core_path=self.probe, linked_artifacts=None,
+                                      generated_probe=True, environ={})
+        self.assertEqual((by_adjacent.status, by_adjacent.validation_scope), (cp.REFUSED, cp.UNKNOWN))
+
+    def test_probe_build_record_beside_the_probe_implies_generated_probe(self):
+        # No explicit flag: the .build.json sidecar marks a probe, so a normal-core manifest
+        # naming the probe digest still cannot identify it.
+        Path(str(self.probe) + cp.PROBE_BUILD_SUFFIX).write_text("{broken")
+        prov = cp.identify_core(core_path=self.probe, linked_artifacts=None,
+                                manifest=manifest(core_sha=sha256(PROBE_BYTES)), environ={})
+        self.assertEqual((prov.status, prov.validation_scope), (cp.REFUSED, cp.UNKNOWN))
+        self.assertFalse(cp.satisfies_formal_gate(prov))
+
+    def test_probe_digest_in_normal_manifest_is_not_enough_with_linked_inputs(self):
+        prov = self.identify(manifest(core_sha=sha256(PROBE_BYTES)))
+        self.assertEqual((prov.status, prov.validation_scope), (cp.REFUSED, cp.UNKNOWN))
+        self.assertFalse(cp.satisfies_formal_gate(prov))
+
+    def test_formal_gate_requires_the_evidence_own_success_status(self):
+        # N3: provenance alone never makes failed or unexecuted evidence a formal success.
+        core_provenance = cp.identify_core(core_path=self.core, manifest=manifest(), environ={})
+        formal = cp.annotate_evidence({"geargrafx_revision": PIN_REVISION, "status": "PASS"},
+                                      core_provenance)
+        self.assertTrue(cp.evidence_satisfies_formal_gate(formal))
+        for status in ("FAIL", "BLOCKED", "SKIP", "NOT_RUN", None, "", "pass", 1, ["PASS"]):
+            with self.subTest(status=status):
+                broken = copy.deepcopy(formal)
+                broken["status"] = status
+                self.assertFalse(cp.evidence_satisfies_formal_gate(broken))
+        missing = copy.deepcopy(formal)
+        del missing["status"]
+        self.assertFalse(cp.evidence_satisfies_formal_gate(missing))
+        # The provenance scope itself is unchanged; only the evidence-level gate is stricter.
+        self.assertEqual(cp.evidence_scope(formal), cp.FORMAL)
+
 
 
 # Issue #1237 re-pin: the only candidate (0a74ecf7) became the pin, so CANDIDATE_CORES is
@@ -470,3 +521,7 @@ class CandidateSelectionTest(unittest.TestCase):
     def test_selection_never_weakens_the_default_without_the_variable(self):
         # An empty value behaves like no selection: the pin remains required.
         self.assertEqual(cp.select_core({cp.SELECTION_ENV: "  "}).revision, PIN_REVISION)
+
+
+if __name__ == "__main__":
+    unittest.main()

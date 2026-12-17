@@ -8,6 +8,7 @@ import io
 import json
 import subprocess
 import sys
+import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -377,18 +378,28 @@ class PresideProbeTest(unittest.TestCase):
     def test_build_failure_reports_blocked_with_cause_and_nonzero_exit(self):
         # Synthetic: the g++ build fails with CalledProcessError. The probe must print BLOCKED naming the
         # failing command and the stderr cause, and main() must return non-zero (never an uncaught crash).
-        def fake_run(cmd, *args, **kwargs):
-            if cmd[0] == "make":
-                return subprocess.CompletedProcess(cmd, 0, stdout=str(Path(__file__)) + "\n", stderr="")
-            raise subprocess.CalledProcessError(1, cmd, stderr="fatal error: synthetic_missing.h: No such file\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            pin = Path(tmp) / ("geargrafx-" + "1" * 40)
+            root = pin.with_name(pin.name + "-debugger")
+            linked = root / "platforms/libretro/synthetic.o"
+            linked.parent.mkdir(parents=True)
+            linked.write_bytes(b"object")
 
-        out = io.StringIO()
-        with mock.patch.object(P.sys, "platform", "linux"), \
-                mock.patch.object(P.guard, "synthetic_media", return_value=(Path("bios"), Path("cue"))), \
-                mock.patch("geargrafx_api.shutil.which", return_value="/usr/bin/g++"), \
-                mock.patch("geargrafx_api.subprocess.run", side_effect=fake_run), \
-                redirect_stdout(out):
-            rc = P.main()
+            def fake_make(cmd, *args, **kwargs):
+                return subprocess.CompletedProcess(cmd, 0, stdout=str(linked) + "\n", stderr="")
+
+            def fake_build(cmd, **kwargs):
+                raise P.ProbeBuildError(1, cmd, "fatal error: synthetic_missing.h: No such file\n")
+
+            out = io.StringIO()
+            with mock.patch.object(P.sys, "platform", "linux"), \
+                    mock.patch.object(P.guard, "synthetic_media", return_value=(Path("bios"), Path("cue"))), \
+                    mock.patch("geargrafx_api.dependency_dir", return_value=pin), \
+                    mock.patch("geargrafx_api.shutil.which", return_value="/usr/bin/g++"), \
+                    mock.patch("geargrafx_api.subprocess.run", side_effect=fake_make), \
+                    mock.patch("geargrafx_api.build_command", side_effect=fake_build), \
+                    redirect_stdout(out):
+                rc = P.main()
         text = out.getvalue()
         self.assertNotEqual(rc, 0)
         self.assertIn("BLOCKED", text)
