@@ -97,7 +97,7 @@ by `tests/integration/geargrafx_startup.py` /
 fills RAM itself; `tools/cdread_verify.py` asserts cold/warm full data,
 ordered SCSI phases and 64-instruction success-halt confirmation. These are
 not callable BIOS services or disc boot. `api-source.yml` independently
-tests diagnostics; primary CI tests HuCARD/provenance; Nightly is HuCARD-only.
+tests diagnostics; primary CI tests HuCARD/provenance; the HuCARD Nightly is fixture-only, and a separate BIOS DEV Nightly publishes experimental DEV builds.
 
 Synthetic CD→RAM **payload execution** is merged as a diagnostic (#122, main `c20ac06`,
 2026-10-16); it is not a BIOS service or CD boot. Proposed firmware modules require validated #1/#3

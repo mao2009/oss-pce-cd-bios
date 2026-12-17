@@ -147,8 +147,10 @@ All OSS firmware reuse candidates remain PENDING under [the reuse policy](proven
 | Production System Card validity | BLOCKED pending #1/#3/#4/#6/#8 |
 
 CI has an independent BIOS DEV workflow and artifact, preserving the HuCARD
-workflow/result. Nightly keeps its original smoke-only baseline schema and success
-criteria; BIOS DEV is intentionally not added to Nightly yet.
+workflow/result. The HuCARD Nightly keeps its original smoke-only baseline schema
+and success criteria; BIOS DEV has its own Nightly
+(`.github/workflows/nightly-bios.yml`) with a separate state schema and artifact,
+so neither baseline can satisfy the other.
 
 Next: use already implemented startup and guest CD diagnostics as **scoped
 evidence**, not working BIOS services. Resolve #1/#3 ROM/caller ABI before

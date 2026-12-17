@@ -25,7 +25,7 @@ Issue [#440](https://github.com/mao2009/oss-pce-cd-bios/issues/440)。対象は 
 
 以下は必須に含めない。
 - `attest-*`、`verify-cdread-*`、`attest-cdread-verdict`、`verify-cdread-verdict`（`api-source.yml`）は `push` かつ main のときだけ動き、PR では skipped になる。`guard-cdread-verdict` は `if` を持たず、`verify-cdread-attestation` 経由で PR では skipped になる。どちらも必須にしない。
-- `guard-nightly` と `nightly.yml` は schedule 専用である。
+- `guard-nightly` と `nightly.yml`、および独立した `nightly-bios.yml` は schedule 専用である（BIOS Nightly は required check ではない）。
 - `pages.yml` は PR で動く。必須にするかどうかは別途判断する（本案の対象外）。
 
 ## 再確認（2026-10-21）

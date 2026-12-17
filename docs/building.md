@@ -114,7 +114,9 @@ passing integration test. `make test` does not need Geargrafx. Desktop/MCP requi
 ## Separate BIOS DEV diagnostics
 
 `make dev-rom` and `make dev-rom MODE=release` use the same pinned toolchain and
-write only `build/<mode>/bios-dev/`. `make dev-test` includes real Geargrafx
+write only `build/<mode>/bios-dev/`. The separate BIOS DEV Nightly
+(`.github/workflows/nightly-bios.yml`) archives the default DEV ROM as a
+14-day experimental artifact; it is not a release. `make dev-test` includes real Geargrafx
 System Card loader/reset/slot diagnostics. Neither mode produces compatible
 firmware. `make dev-release-gate` must fail while API/ABI/boot approval is absent.
 See [diagnostic contracts](api-stub-scaffold.md).

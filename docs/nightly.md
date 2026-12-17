@@ -69,3 +69,34 @@ are planner unit tests, not evidence of a live scheduled run. `make check` valid
 workflow syntax, schema and expressions using pinned actionlint. Inspect the
 live Actions decision summary after merging for the first-build and unchanged-SHA
 skip scenarios.
+
+## BIOS DEV Nightly (separate, experimental)
+
+[nightly-bios.yml](../.github/workflows/nightly-bios.yml) is a second,
+independent daily workflow (03:00 JST, `workflow_dispatch` allowed, main
+only). It shares no concurrency group, success-state artifact, schema or
+workflow path with the HuCARD fixture Nightly above.
+
+- **Targets.** The default DEV ROM (`dev-multibank`) is built, verified and
+  published. The `multibank-experimental` image is built, verified and its
+  SHA-256 is recorded in the state, but it is not published because no public
+  upload contract approves it.
+- **Verification.** Pinned setup, source inventory, debug/release byte
+  identity, `tools/rom_provenance.py --reproduce dev` plus a record check for
+  the experimental manifest, `make check`, and the real release gate, which
+  must still exit 3 with `BLOCKED:`. The state records ABI `UNVERIFIED`,
+  `release_eligible=false`, the blocked reference-JSR/release gates, hashes of
+  the safety ledgers, and the fact that no approved ROM pin names a DEV ROM.
+- **Change detection.** The plan job reads only `nightly-bios-success-state`
+  markers owned by a successful `nightly-bios.yml` run on main, and accepts a
+  state only when its schema, profiles, publication split and safety fields
+  are valid. The same exact main SHA skips; anything else builds.
+- **Artifacts.** `nightly-bios-dev-<sha>` (14 days) contains the published
+  default DEV ROM, its manifest/map/labels, `README.txt`, `SHA256SUMS` and the
+  state; `nightly-bios-success-state` (90 days) is the baseline marker. No tag
+  or GitHub Release is created.
+
+Host fixtures cover the planner and state validation. The live cron, real
+token permissions, retention expiry and concurrency behaviour can only be
+confirmed in Actions after merge; a passing host test is not evidence of a
+live scheduled run.

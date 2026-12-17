@@ -64,6 +64,10 @@ separate, clean-clone run of the same commands.
   workflows, download/missing-file/JSON failures, full state validation, owning
   commit matching, paginated multiple successes, manual/scheduled parity and API
   retry/exhaustion. API errors produce no skip output and fail as indeterminate.
+- BIOS Nightly tests cover the second state kind separately: cross-kind
+  rejection, artifact/workflow-path scoped baseline lookup, fail-closed record
+  validation (source, clean tree, profile set, ABI/release state), and unchanged
+  fixture state bytes.
 - Actual temporary Git repositories prove clean committed PR diffs are checked
   from their merge base, push ranges include earlier commits, staged/unstaged
   whitespace is rejected, valid changes pass, and missing comparisons or shallow
@@ -221,8 +225,10 @@ make dev-release-gate-blocked   # intentional non-release assertion
 and the independent CD/startup experiments with related host tests,
 debug/release binary comparison and the release refusal. A passing DEV test
 is not a complete caller-ABI verification or a playable BIOS.
-`.github/workflows/ci.yml` covers HuCARD/host/provenance; Nightly only
-covers the HuCARD fixture. **Nightly PASS does not imply CD/BIOS PASS.**
+`.github/workflows/ci.yml` covers HuCARD/host/provenance; the HuCARD Nightly
+only covers the fixture. `.github/workflows/nightly-bios.yml` separately covers
+experimental DEV BIOS builds. **Neither Nightly PASS implies CD/BIOS
+compatibility or a release.**
 
 ### Live integration targets and required checks (as of 2026-11-30)
 
