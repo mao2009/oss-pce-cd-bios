@@ -136,13 +136,18 @@ class BuildSprdma35HostTests(unittest.TestCase):
         root = Path(cls._tmp.name) / "root-excluded"
         shutil.copytree(ROOT / "src", root / "src")
         shutil.copytree(ROOT / "spec", root / "spec")
-        for _slot in sorted(build_rom.G5_EXCLUDABLE_API_SLOTS):
+        # A bank-dispatched slot is fail-closed in G5 (5-byte stub) even when
+        # it is not in the hardcoded exclusion set, so the reference layout
+        # must drop it too; the set is derived from the DEV map, not guessed.
+        excluded_slots = (set(build_rom.G5_EXCLUDABLE_API_SLOTS)
+                          | set(build_rom.g5_fail_closed_slots(ROOT)))
+        for _slot in sorted(excluded_slots):
             (root / "src" / "overrides" / f"slot_{_slot:02X}.s").unlink(missing_ok=True)
         # An excluded slot may also be multibank-mapped ($3F/$42/$44/$45):
         # it must leave the map, and its bank must go when no other slot uses it.
         map_path = root / "spec" / "multibank_map_dev.json"
         data = json.loads(map_path.read_text(encoding="utf-8"))
-        for _slot in sorted(build_rom.G5_EXCLUDABLE_API_SLOTS):
+        for _slot in sorted(excluded_slots):
             entry = data["slots"].pop(f"{_slot:02X}", None)
             if entry is not None and not any(
                     s["bank"] == entry["bank"] for s in data["slots"].values()):
