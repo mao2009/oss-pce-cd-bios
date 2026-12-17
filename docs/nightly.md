@@ -85,7 +85,7 @@ workflow path with the HuCARD fixture Nightly above.
   identity, `tools/rom_provenance.py --reproduce dev` plus a record check for
   the experimental manifest, `make check`, and the real release gate, which
   must still exit 3 with `BLOCKED:`. The state records ABI `UNVERIFIED`,
-  `release_eligible=false`, the blocked reference-JSR/release gates, hashes of
+  `release_eligible=false`, the blocked reference-JSR/release gates, audit hashes of
   the safety ledgers, and the fact that no approved ROM pin names a DEV ROM.
 - **Change detection.** The plan job reads only `nightly-bios-success-state`
   markers owned by a successful `nightly-bios.yml` run on main, and accepts a
@@ -95,6 +95,11 @@ workflow path with the HuCARD fixture Nightly above.
   default DEV ROM, its manifest/map/labels, `README.txt`, `SHA256SUMS` and the
   state; `nightly-bios-success-state` (90 days) is the baseline marker. No tag
   or GitHub Release is created.
+
+It does not rerun the host or real-core suites: the exact main SHA is already
+covered by Required CI and `api-source.yml`, and this Nightly verifies only
+build structure, provenance, static contracts and the release gate. Its
+artifact is not behavioural, ABI or compatibility evidence.
 
 Host fixtures cover the planner and state validation. The live cron, real
 token permissions, retention expiry and concurrency behaviour can only be

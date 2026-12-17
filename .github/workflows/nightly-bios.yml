@@ -31,6 +31,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash tools/nightly_plan.sh --kind bios
   build:
+    # Host and real-core suites are deliberately not rerun: the exact main SHA already
+    # passed Required CI and api-source.yml, and this Nightly verifies only build
+    # structure, provenance, static contracts and the release gate. Its output is not
+    # behavioural, ABI or compatibility evidence.
     needs: plan
     if: needs.plan.outputs.build == 'true'
     runs-on: ubuntu-24.04

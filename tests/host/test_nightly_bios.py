@@ -242,3 +242,37 @@ class FixtureCompatibilityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PinDetectionTests(unittest.TestCase):
+    def pin_state(self, manifest):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "spec").mkdir()
+            (root / "spec/rom_pins.json").write_text(json.dumps(manifest))
+            with patch.object(nightly, "ROOT", root):
+                return nightly._pin_state([{"rom": "build/debug/bios-dev/x.pce"}])
+
+    def test_dev_pin_identities_are_refused(self):
+        for pin in (
+            {"id": "default-dev", "family": "other", "config": {"builder": "default_ipl_loader"}},
+            {"id": "x", "family": "other", "config": {"builder": "build_rom"}},
+            {"id": "x", "family": "dev-multibank", "config": {}},
+            {"id": "x", "family": "other", "config": {"variant": "multibank-experimental"}},
+        ):
+            with self.subTest(pin=pin):
+                with self.assertRaises(ValueError):
+                    self.pin_state({"schema": "pce-rom-pins-v1", "roms": [pin]})
+
+    def test_existing_ipl_loader_pins_are_not_dev_pins(self):
+        state = self.pin_state({"schema": "pce-rom-pins-v1", "roms": [
+            {"id": "default-ipl-loader", "family": "default", "config": {"builder": "default_ipl_loader"}},
+            {"id": "g5-stub-default/stub", "family": "g5-stub-default", "config": {"builder": "g5_ipl_loader"}},
+        ]})
+        self.assertIn("NOT_APPLICABLE", state["status"])
+
+    def test_malformed_pin_manifest_fails_closed(self):
+        for manifest in ({}, {"roms": None}, {"roms": [1]}):
+            with self.subTest(manifest=manifest):
+                with self.assertRaises(ValueError):
+                    self.pin_state(manifest)

@@ -162,7 +162,12 @@ def _sha256(path):
 
 
 def _safety_inputs():
-    """Hashes of the ledgers the Nightly must never change."""
+    """Audit hashes of the safety ledgers.
+
+    Enforcement is the manifest's source-SHA and clean-tree check, not this
+    hash: these values let a reader identify the ledgers a state was built
+    from, and valid_bios_state() deliberately does not trust them as proof.
+    """
     paths = ("spec/rom_pins.json", "spec/rom_pin_history.json", "spec/dev_implementations.json",
              "spec/reference_jsr_gate.json", "spec/abi1_reference_review.json", "spec/api_contracts.json")
     missing = [name for name in paths if not (ROOT / name).is_file()]
@@ -171,13 +176,31 @@ def _safety_inputs():
     return {name: _sha256(ROOT / name) for name in paths}
 
 
+DEV_PIN_NAME = re.compile(r"(^|[-_/\s])dev([-_/\s]|$)", re.I)
+DEV_PIN_TOKENS = ("dev-multibank", "multibank-experimental", "build_rom", "dev-only-not-compatible")
+
+
 def _pin_state(roms):
     """No approved pin may describe a ROM built here; never update a pin."""
     manifest = ROOT / "spec/rom_pins.json"
-    text = json.dumps(json.loads(manifest.read_text()), sort_keys=True)
-    names = [entry["rom"] for entry in roms]
+    data = json.loads(manifest.read_text())
+    text = json.dumps(data, sort_keys=True)
+    names = [Path(entry["rom"]).name for entry in roms]
     if any(name in text for name in names) or any(p in text for p in BIOS_PROFILES):
         raise ValueError("a DEV ROM pin now exists; the Nightly must not claim or update it without an Owner decision")
+    pins = data.get("roms")
+    if not isinstance(pins, list):
+        raise ValueError("ROM pin manifest has no roms list; cannot prove that no DEV ROM pin exists")
+    for pin in pins:
+        if not isinstance(pin, dict):
+            raise ValueError("ROM pin manifest entry is not an object; cannot prove that no DEV ROM pin exists")
+        config = pin.get("config") if isinstance(pin.get("config"), dict) else {}
+        identity = " ".join(str(value) for value in
+                            (pin.get("id"), pin.get("family"), config.get("builder"), config.get("variant"))
+                            if value)
+        if DEV_PIN_NAME.search(identity) or any(token in identity.lower() for token in DEV_PIN_TOKENS):
+            raise ValueError(f"ROM pin {identity!r} may describe a DEV ROM; the Nightly must not claim or update it "
+                             "without an Owner decision")
     return {"manifest_sha256": _sha256(manifest),
             "status": "NOT_APPLICABLE: no approved pin names a DEV ROM"}
 
@@ -250,7 +273,7 @@ def record_bios(build_dirs, current):
              "status": BIOS_STATUS, "roms": roms, "abi": "UNVERIFIED",
              "release_eligible": False, "release_gate": "BLOCKED",
              "release_gate_message": gate_message, "toolchain": toolchains[0],
-             "safety_inputs_sha256": _safety_inputs(), "rom_pins": _pin_state(roms),
+             "safety_inputs_sha256_audit": _safety_inputs(), "rom_pins": _pin_state(roms),
              "warning": BIOS_WARNING}
     output = Path("build") / BIOS.state_file
     output.parent.mkdir(parents=True, exist_ok=True)
