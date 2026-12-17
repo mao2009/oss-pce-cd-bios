@@ -1,6 +1,6 @@
 """#1233 R9: mutation tests for the $44 caller-SP guard shape verifier.
 
-`_verify_slot44_sp_guard` pins the linked guard shape, not the source
+`_verify_sp_guard(0x44, ...)` pins the linked guard shape, not the source
 comments. Each case starts from an ACCEPTED baseline (the nine-instruction
 guard prefix, the normal path RTS and the four-instruction reject stub) and
 mutates exactly one thing. Cases tagged "pre-existing" were already rejected
@@ -26,12 +26,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
-from build_multibank_experimental import _verify_slot44_sp_guard  # noqa: E402
+from build_multibank_experimental import _sp_guard_max_x, _verify_sp_guard  # noqa: E402
 
 ENTRY_MIN = 0x07
+# $44 has no caller operand-push block, so its ceiling stays the $FF default
+# and the upper compare is the wrap threshold $FC.
 BASE = [
     ("php", ""), ("sei", ""), ("phx", ""), ("tsx", ""),
-    ("cpx", "#$05"), ("bcc", "@reject"), ("cpx", "#$FC"), ("bcs", "@reject"),
+    ("cpx", "#$05"), ("bcc", "@reject"), ("cpx", f"#${_sp_guard_max_x(0x44):02X}"),
+    ("bcs", "@reject"),
     ("plx", ""), ("rts", ""),
     ("plx", ""), ("plp", ""), ("sec", ""), ("rts", ""),
 ]
@@ -57,8 +60,8 @@ def _edges(rows):
 class TestSlot44SpGuardVerifier(unittest.TestCase):
     def _verify(self, entries, edges=None):
         rows = _rows(entries)
-        return _verify_slot44_sp_guard(
-            rows, _edges(rows) if edges is None else edges, [], None, ENTRY_MIN)
+        return _verify_sp_guard(
+            0x44, rows, _edges(rows) if edges is None else edges, [], None, ENTRY_MIN)
 
     def _assert_rejected(self, entries, error):
         with self.assertRaisesRegex(ValueError, error):
@@ -81,7 +84,15 @@ class TestSlot44SpGuardVerifier(unittest.TestCase):
     def test_rejects_upper_immediate(self):
         entries = [list(row) for row in BASE]
         entries[6][1] = "#$FD"
-        self._assert_rejected(entries, "wrap compare")
+        self._assert_rejected(entries, "upper compare")
+
+    def test_rejects_operand_push_ceiling(self):
+        # R1 regression: $44's range is unchanged. The $41/$4F ceiling $F8
+        # must not be borrowed here (it would reject caller_SP $FC-$FF, which
+        # $44 accepts as before).
+        entries = [list(row) for row in BASE]
+        entries[6][1] = "#$F8"
+        self._assert_rejected(entries, "upper compare")
 
     def test_rejects_moved_guard_position(self):
         # R9: an instruction inserted between SEI and PHX moves the whole

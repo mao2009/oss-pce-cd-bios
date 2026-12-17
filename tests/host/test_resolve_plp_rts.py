@@ -327,33 +327,28 @@ class ResolverRealMapTests(unittest.TestCase):
         super().tearDownClass()
 
     def test_real_layout_resolves_executed_plp(self):
-        # Layout-aware GREEN on the real linked ROM: the inline PLP on a plain tree,
-        # the shared-tail PLP on a diet tree (slot $41 ends with JMP to mul16s_epilogue).
-        # Either way it is the PLP the PLP-as-PLA mutant must patch.
+        # Bank6 layout (#1241): the API table points at the bank0 dispatcher, whose
+        # single bank6 JSR target is the slot $41 body; the body ends with its inline
+        # pla,pla,ply,plp,rts tail. It is the PLP the PLP-as-PLA mutant must patch.
         data = bytes(self.data)
         table = 3 * 0x41
-        body = data[table + 1] | data[table + 2] << 8
-        code_at = body - 0xE000
-        got = MOD.resolve_plp_rts(data, code_at, self.map_text)
-        size = MOD._dev_map_module_size(self.map_text, "slot_41.o")
-        end = code_at + size
-        self.assertEqual(data[code_at:code_at + 2], b"\x08\xD8")
-        if bytes(data[end - len(TAIL):end]) == TAIL:
-            self.assertEqual(got, end - 2)  # plain layout: inline PLP
-        else:
-            # Diet layout: terminal JMP abs to the shared tail.
-            self.assertEqual(data[end - 3], 0x4C)
-            exports = MOD._dev_map_exports(self.map_text)
-            self.assertEqual(got, exports["mul16s_epilogue"] - 0xE000 + 3)
+        dispatcher = data[table + 1] | data[table + 2] << 8
+        dispatcher_at = dispatcher - 0xE000
+        body_at = MOD.resolve_slot41_body(data, dispatcher_at, self.map_text)
+        self.assertGreaterEqual(body_at, 0xC000)
+        self.assertEqual(data[body_at:body_at + 2], b"\x08\xD8")
+        got = MOD.resolve_plp_rts(data, dispatcher_at, self.map_text)
         self.assertEqual(data[got:got + 2], b"\x28\x60")
+        self.assertEqual(data[got - 3:got + 2], TAIL)
 
     def test_real_mutant_premises_intact(self):
         # The five Issue #466 mutant sites the integration run patches must exist exactly as expected.
         data = bytes(self.data)
         table = 3 * 0x41
-        code_at = (data[table + 1] | data[table + 2] << 8) - 0xE000
+        dispatcher_at = (data[table + 1] | data[table + 2] << 8) - 0xE000
+        code_at = MOD.resolve_slot41_body(data, dispatcher_at, self.map_text)
         self.assertEqual(data[code_at:code_at + 2], b"\x08\xD8")  # CLD->NOP, PHP->PHA sites
-        plp_at = MOD.resolve_plp_rts(data, code_at, self.map_text)
+        plp_at = MOD.resolve_plp_rts(data, dispatcher_at, self.map_text)
         self.assertEqual(data[plp_at:plp_at + 2], b"\x28\x60")  # PLP->PLA site
 
         def one(pattern, name):
@@ -362,8 +357,8 @@ class ResolverRealMapTests(unittest.TestCase):
             self.assertEqual(len(hits), 1, f"{name}: pattern {pattern.hex()} found {len(hits)} times")
             return hits[0]
 
-        one(bytes.fromhex("7D0A21"), "41_ADC_as_SBC")
-        one(bytes.fromhex("7E0821"), "41_ROR_as_ROL")
+        one(bytes.fromhex("7D1021"), "41_ADC_as_SBC")
+        one(bytes.fromhex("7E0E21"), "41_ROR_as_ROL")
 
 
 if __name__ == "__main__":

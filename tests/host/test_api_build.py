@@ -167,7 +167,9 @@ class ApiBuildTests(unittest.TestCase):
         (root / 'src/overrides').mkdir(parents=True)
         (root / 'src/trampoline').mkdir(parents=True)
         (root / 'spec').mkdir(parents=True)
-        for item in ('boot.s', 'bank0.cfg', 'bank1.cfg', 'bank3.cfg', 'bank4.cfg', 'bank5.cfg'):
+        map_dict = json.loads((ROOT / 'spec' / 'multibank_map_dev.json').read_text())
+        bank_ids = sorted(int(key) for key in map_dict.get('banks', {}))
+        for item in ['boot.s'] + [f'bank{bank}.cfg' for bank in bank_ids]:
             src = ROOT / 'src' / item
             if src.exists():
                 shutil.copy(src, root / 'src' / item)
@@ -175,11 +177,11 @@ class ApiBuildTests(unittest.TestCase):
         for tf in (ROOT / 'src' / 'trampoline').glob('*'):
             if tf.is_file():
                 shutil.copy(tf, root / 'src' / 'trampoline' / tf.name)
-        # Copy bank body sources referenced by maps/build inputs.
-        for bank_dir in ('bank1', 'bank3', 'bank4', 'bank5'):
-            bdir = ROOT / 'src' / bank_dir
+        # Copy every bank body directory the map declares (bank0 has no body dir).
+        for bank in bank_ids:
+            bdir = ROOT / 'src' / f'bank{bank}'
             if bdir.is_dir():
-                shutil.copytree(bdir, root / 'src' / bank_dir)
+                shutil.copytree(bdir, root / 'src' / f'bank{bank}')
         # Normal DEV build requires the formal dev multibank map.
         shutil.copy(ROOT / 'spec' / 'multibank_map_dev.json', root / 'spec' / 'multibank_map_dev.json')
         # Keep experimental map available for provenance/input compatibility when referenced.

@@ -57,5 +57,6 @@ FAR_SLOT  = $44
 FAR_BANK  = 5        ; physical bank selected in MPR6 ($C000-$DFFF window)
 FAR_ENTRY = $C000    ; body entry in the MPR6 window (spec/multibank_map.json)
 FAR_SP_GUARD = 1     ; #1233 runtime caller-SP guard
+FAR_SP_MIN = $09     ; caller-SP floor = dispatcher entry min $07 + JSR 2
 api_slot_44:
 .include "far_call.inc"

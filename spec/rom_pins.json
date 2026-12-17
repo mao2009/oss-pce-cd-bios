@@ -13,14 +13,14 @@
         "variant": "main",
         "defines": []
       },
-      "sha256": "5033410f3ac3c260573eec245a3e56127adf40d068a80064a190bc042baa60ac",
+      "sha256": "937221c914ec314c94da2daadc171c1156d99535728e08ddc74d171d9bddce76",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "python3 tools/build_rom.py --mode debug; build_ipl_loader_bios(original, out, sel=0x0109, mode='debug', variant='main', defines=())",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
       }
     },
     {
@@ -48,14 +48,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "ced3fc46f7139c58b431914e1b7abe6632d78ecb4d484dc605e4302842938fed",
+      "sha256": "13b8cbeeb3c35c669d27f47eaaa449cc3fedff5a9f113364e70330a95e48a922",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
       }
     },
     {
@@ -83,14 +83,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "8bd3fbffc7eae3a6570e9895b06ccbed1726131c60851d9e931a49b5a776d135",
+      "sha256": "b79dbb3163790fa6d9b5992ec013cb8a2f9c0eec842bf9b5438cb44563a2fb35",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
       }
     },
     {
@@ -118,14 +118,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "c58ae8d5e169dbf2eed9e889af03bad3eace5fcc4957a0b2cb16aa381dd708f5",
+      "sha256": "7b67672c3e54dff7ebee6004c27928d8ff3bb838736e995c46a2c9fafa5a6c6d",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
       }
     },
     {
@@ -153,14 +153,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "13656e8b988a06face5faec49398fd1f80c0338442d539405176e85c39d3dae6",
+      "sha256": "d3aedbe58018a9df2157a4391049d4ed7ff907d224e0dac883651c137aab9155",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
       }
     },
     {
@@ -188,14 +188,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "d542bd54b8e394721f59bd11033b228a365277f9164aa3f301b7075e8bff8745",
+      "sha256": "7d8f11a9f95dc84eb6d2feaae6fbb43d028aabbd867ce2101f06ef23d4cc3813",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
       }
     },
     {
@@ -223,14 +223,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "a7e7e92eb5d44d9f5e276397b275aef8b016b322cfd2b54ab49590d78f1f4d9f",
+      "sha256": "407c72cfef7e412b871c00019835f0ec2f92d24fcb10687bd8a7a88b7fc782b7",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
       }
     },
     {
@@ -258,14 +258,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "c159de234883a5a380f14a5b6b7428c27aba240da655641c7cb16e8aee675d12",
+      "sha256": "c6e0655242e9f53a142537c4ac3ca6dd34f10d00e8a046aba04d60f4d768d753",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
       }
     },
     {
@@ -293,14 +293,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "cc14057ac9a667a248cce767c3c82d78856d769241511ca4cdcc12d15b183d17",
+      "sha256": "6b15bcfe0d4e421827d84195030a7e031401314468df1dddb57e8eaa8e976ce9",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
       }
     },
     {
@@ -328,14 +328,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "528884a0c6e855203b3b530f7b93f29ae93fdc445b558d6e812f4c7db793700d",
+      "sha256": "f08a30a2c7a727caf50c43a2775099fde126629084997093246c8593ec3fd00d",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
       }
     },
     {
@@ -363,14 +363,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "f692beda33c87b3eea3dd0c234d2f80103301c2067d0dbce7177cc66e1df5a18",
+      "sha256": "41cc9c21cff31b9ac4b36cef4c495bf34ae493dd98de19ba8307609a0e54c93e",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
       }
     },
     {
@@ -398,14 +398,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "00d660a375e17ba368e2b813aee58226aa5050cb635d1781eec48e449ef6f362",
+      "sha256": "834a4399f9660475db96adeffc19458327e5bd0a77a6fec218b675a62518b4ad",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
       }
     },
     {
@@ -433,14 +433,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "13d0018ad41fdb1c049a9027992df62430bff7e524fd2b2d794f4d8aadf5e30d",
+      "sha256": "4f0236053bb7a95807957a9484a8886104fd4cc595358acda424248cdb948f41",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
       }
     },
     {
@@ -468,14 +468,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "324d83ce19967fec8c5bbf1c37e9713cf7d8b9c45b427cf6a4f55d0e01cc943d",
+      "sha256": "4caddbe14bcd74a48ed558ec61cb08e77f1c5129eb2629893b4d70183e216f08",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
       }
     },
     {
@@ -503,14 +503,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "8e09ed6fe3777f54b201692be71160bb98237e7b799f8da03f2ca9907dd50811",
+      "sha256": "e23cb7a5a3e95468784d1d4860a591f387abda3b8bd7b234deff804baf7fe86e",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
       }
     },
     {
@@ -538,14 +538,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "f06aaf4045c6dc28487ab6b1ea2c5b65b5ba5b02c7390d99387f3559d4b98192",
+      "sha256": "77248daa03bf3d5d70b38e83edd581cc789b671a2fb04a8d4287bc5298f8ecff",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
       }
     },
     {
@@ -573,14 +573,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "0a662cc17605c132720f500c3d78d514c4f3de2c3efe96348a9b02188579fccf",
+      "sha256": "f3dc76060dfb7ffda02b58eb58c632b7d06d757c0d8cce54129654e082a3450b",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
       }
     },
     {
@@ -608,14 +608,14 @@
           "$2B": "experimental"
         }
       },
-      "sha256": "f836fd3cf575402b0ff3d480d19c4f3b21e8f9cd54d85a2475009d7fea3b20bb",
+      "sha256": "77aef9e7a70c1940badfb3ad3717895405d333f2ccc9072baabc29b7f8940acf",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, private_input=False, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=experimental, cd_2C=experimental, cd_2B=experimental)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1241#issuecomment-7793616340"
       }
     }
   ]

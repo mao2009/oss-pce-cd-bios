@@ -60,6 +60,8 @@ STACK_BOUNDS = {
     0x42: {"dispatcher_entry_min": 0x0D, "body_entry_min": 0x07},
     0x45: {"dispatcher_entry_min": 0x08, "body_entry_min": 0x02},
     0x44: {"dispatcher_entry_min": 0x07, "body_entry_min": 0x01},
+    0x41: {"dispatcher_entry_min": 0x0A, "body_entry_min": 0x04},
+    0x4F: {"dispatcher_entry_min": 0x0E, "body_entry_min": 0x08},
 }
 
 PUSHES = {"php", "pha", "phx", "phy"}
@@ -322,10 +324,15 @@ class TestLaneBStackBounds(unittest.TestCase):
                         if mnemonic == "tsx" and not saw_tsx:
                             saw_tsx = True
                             bdepth = cur
+                    # The no-wrap requirement is max_depth <= body_entry_min.
+                    # Earlier rows had equality; $4F keeps a 2-byte
+                    # conservative margin (Owner ruling 3.A: conservative
+                    # floor $10 while the measured no-wrap floor is $0E), so
+                    # a positive margin is allowed but must stay explicit.
                     if saw_tsx:
-                        self.assertEqual(bdepth, bounds["body_entry_min"])
-                    else:
-                        self.assertEqual(max_depth, bounds["body_entry_min"])
+                        self.assertLessEqual(bdepth, bounds["body_entry_min"])
+                    self.assertLessEqual(max_depth, bounds["body_entry_min"])
+                    self.assertLessEqual(bounds["body_entry_min"] - max_depth, 2)
 
 
 class TestLaneBCallerSpContract(unittest.TestCase):
@@ -441,12 +448,13 @@ class TestLaneBDispatcherSafety(unittest.TestCase):
         # FAR_RESULT_P ($42) merges the body result flags into saved caller P
         # branchlessly: stack-page eor/and/sta, no control flow.
         allowed_result_p = allowed_base | {"eor", "and", "sta"}
-        # #1233: slot 44's entry SP guard adds a bounded forward-only probe
-        # (CPX/BCC/BCS) and a SEC reject signal; its stub PLP restores the
-        # caller P after the MPR6 restore.
+        # #1233: the $41/$44/$4F entry SP guard adds a bounded forward-only
+        # probe (CPX/BCC/BCS) and a SEC reject signal; its stub PLP restores
+        # the caller P after the MPR6 restore.
         allowed_sp_guard = allowed_base | {"bcc", "bcs", "cpx", "sec"}
         allowed_by_slot = {0x34: allowed_carry, 0x42: allowed_result_p,
-                           0x44: allowed_sp_guard}
+                           0x41: allowed_sp_guard, 0x44: allowed_sp_guard,
+                           0x4F: allowed_sp_guard}
         forbidden_base = {"sta", "stx", "sty", "cli", "brk", "rti",
                           "tia", "tdd", "tii", "tin", "tai"}
         forbidden_carry = {"stx", "sty", "cli", "brk", "rti",
@@ -480,8 +488,9 @@ class TestLaneBDispatcherSafety(unittest.TestCase):
                     self.assertEqual(counts.get("tma"), 1)
                     self.assertEqual(counts.get("tam"), 2)
                     self.assertEqual(counts.get("sei"), 1)
-                    # Slot 44 has the entry PLP plus the guard reject-stub PLP.
-                    self.assertEqual(counts.get("plp"), 2 if slot == 0x44 else 1)
+                    # Guarded slots have the entry PLP plus the stub PLP.
+                    self.assertEqual(counts.get("plp"),
+                                     2 if slot in (0x41, 0x44, 0x4F) else 1)
                     # #1173: the real dispatcher must pass the production
                     # stack-page operand bound ($2102/$2103,X after the switch).
                     tams = [insn[0] for insn in insns if insn[3] == "tam"]

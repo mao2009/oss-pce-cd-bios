@@ -8,7 +8,7 @@ $2204, Y at $2205 and SP after at $2206, and halts.
 The expectation is this project's own spec (src/overrides/slot_41.s), NOT the reference System Card ABI, which
 stays UNVERIFIED. Every 16-bit pair is a valid input, so there is no invalid-input error path to test. The
 checked cases are edge values, carry-heavy values and a few mixed values, at two caller SP values (the boundary
-$0A, i.e. entry SP $04, and $FF, i.e. entry SP $F9) plus $40.
+$10, i.e. pre-JSR $0C, and $FF, i.e. pre-JSR $FB) plus $40.
 Precondition: caller T (P bit 5) = 0 at entry. T=1 has no defined behaviour for the routine (src/overrides/slot_41.s
 header), and no case runs the routine with T=1. The premise cannot be violated through a JSR on the pinned core: the
 core latches P.T into its memory-to-memory flag and clears P.T at the start of every instruction, so a SET before the
@@ -29,15 +29,23 @@ work RAM ($2000-$3FFF, MPR1=$F8). Every changed byte must lie in the expected se
     by the sentinel itself; at the end every byte must still be $C3 (the routine did not overwrite it).
 Any other changed byte is a failure (OutOfSet). MPR0 and MPR2-6 must equal their 'loaded' values; MPR1=$F8 and
 MPR7=0 are absolute.
-Mutants (Issue #466): five one-instruction edits of the DEV ROM body (CLD->NOP, PHP->PHA, PLP->PLA, ADC->SBC, ROR->ROL).
-The PLP->PLA mutant patches the executed PLP wherever it lives: resolve_plp_rts() bounds the slot $41 module
-from the linked dev.map and follows a terminal shared-epilogue JMP to the shared tail, failing closed on any
+Mutants (Issue #466, #1241 R6): seven one-instruction edits, each tested at the layer that owns the contract.
+BODY-INTERNAL P: after the bank6 migration the dispatcher's own entry PHP/final PLP pair restores caller P, so a
+body-only PHP->PHA or PLP->PLA edit is invisible through the public entry. Those two mutants therefore call the
+bank6 body DIRECTLY: the guest selects MPR6 = DIRECT_BODY_BANK and replays the dispatcher's six frame bytes (four
+saves + the caller JSR return) so the body's +6 caller-operand offsets stay valid, captures P immediately after
+the body returns (before any PLA can clobber N/Z) and restores MPR6. This makes the body's PHP/PLP the last P
+writer, which is the body's actual contract.
+EXTERNAL dispatcher P: the dispatcher's entry PHP and final PLP are mutated separately; the public caller observes
+only that restore, so they are asserted independently rather than conflated with the body pair.
+The PLP->PLA body mutant patches the executed body PLP wherever it lives: resolve_plp_rts() bounds the slot $41
+module from the linked dev.map and follows a terminal shared-epilogue JMP to the shared tail, failing closed on any
 other layout (R15-2: the full 5-byte tail must lie inside OVERRIDES and the owning module, start and end).
 Every mutant keeps the instruction length and the stack effect, so the guest still reaches its halt loop and the
 rejection is a value mismatch, not a harness error. Each rejection records which field differed (product/P/Y/SP) and the
-mutant must name the field it is expected to break: the two arithmetic mutants must break the product, the two flag
-mutants the returned P.
-Negative checks (7 x 3 inputs on the real core, 21 rejections in total): the five value mutants above must produce a
+mutant must name the field it is expected to break: the arithmetic mutants must break the product, the P mutants the
+returned P.
+Negative checks (9 x 3 inputs on the real core, 27 rejections in total): the seven value mutants above must produce a
 value mismatch naming their required field; a guest write to $2300 must be rejected by the full diff as an out-of-set
 byte; a guest overwrite of one byte of the caller's stack data above SP must be rejected by the sentinel check, because
 that byte is inside the allowed set and the full diff cannot see it.
@@ -67,25 +75,39 @@ BLOCKED_EXIT = 3
 SLOT_MA_MUL16U = 0x41
 STORE = 0x2200  # $2200-$2203 product LE, $2204 P after, $2205 Y after, $2206 SP after
 SENTINEL = 0xC3  # caller stack data above SP, written by the guest before the pushes
-# The sentinel loop (up to 245 iterations of 4 instructions at SP=$0A) plus the routine needs more steps than the
+# The sentinel loop (up to 239 iterations of 4 instructions at SP=$10) plus the routine needs more steps than the
 # dev_bcd default of 400; 2048 is the probe's maximum (geargrafx_api_probe.cpp rejects larger counts).
 MAX_PROBE_STEPS = 2048
 WRAM_BASE = 0x2000  # work RAM index i = CPU address $2000 + i (MPR1 = $F8)
+DIRECT_BODY_BANK = 6  # MPR6 bank holding the normal DEV bank6 bodies (direct body-contract calls only)
 CASES = [(0, 0), (0, 0xFFFF), (0xFFFF, 0), (1, 1), (1, 0xFFFF), (0xFFFF, 1), (0xFFFF, 0xFFFF),
          (0x8000, 2), (2, 0x8000), (0x0100, 0x0100), (0x00FF, 0x0101), (0xAAAA, 0x5555),
          (0x1234, 0x5678), (0x8000, 0x8000), (0x7FFF, 0xFFFF), (0x00FF, 0x00FF), (255, 256), (0x0F0F, 0x3C3C)]
 Y_PRESET = 0xA5
-SP_CASES = [0x0A, 0x40, 0xFF]  # caller SP before the 4 pushes; entry SP = caller SP - 6 (must be in $04..$F9)
+SP_CASES = [0x10, 0x40, 0xFF]  # caller SP before the 4 pushes; the $41 guard accepts pre-JSR $0C..$FB = pre-push $10..$FF
 
 
-def guest(reset, entry, m, q, sp, extra=b"", t_set=False):
+def guest(reset, entry, m, q, sp, extra=b"", t_set=False, direct_body=False):
     """Reset-replacement code at CPU address `reset`. `extra` is appended before the halt loop (mutants only).
     Returns (code, halt CPU address).
 
     t_set=True (JSR T-latch check only): SET (opcode $F4) right before the JSR. The pinned core has no CLT opcode;
     it latches T into the next instruction and clears P.T there (src/huc6280_inline.h RunInstruction), so the JSR
-    consumes the SET and the routine starts with T=0 in P."""
+    consumes the SET and the routine starts with T=0 in P.
+
+    direct_body=True (body-contract mutants only): `entry` is the bank6 body entry, not the bank0 dispatcher.
+    The guest selects MPR6 = DIRECT_BODY_BANK, replays the dispatcher's SIX frame bytes (four saves + the caller
+    JSR return address the dispatcher would have pushed) so the body's +6 caller-operand offsets are valid, and
+    restores MPR6 after the call. The body's own PHP/PLP is then the last P writer: the dispatcher's final PLP,
+    which otherwise restores caller P and hides the body's P contract, is not in the path."""
     push = lambda v: [0xA9, v, 0x48]  # LDA #v; PHA
+    # Body-direct frame: 6 bytes = the dispatcher's 4 saves + the caller JSR return it sits behind
+    # (five dummies + the saved MPR6); the body's +6 caller-operand offsets then match the real call.
+    direct_frame = ([0xA9, 0x00, 0x48] * 5      # five dummy frame bytes
+                    + [0x43, 0x40, 0x48]        # TMA #$40 (A = MPR6); PHA
+                    + [0xA9, DIRECT_BODY_BANK, 0x53, 0x40])  # LDA #6; TAM #$40 -> MPR6 = bank6
+    direct_restore = ([0x68, 0x53, 0x40]        # PLA (MPR6); TAM #$40
+                      + [0x68] * 5)            # drop the five dummies
     code = bytes([0x78,                      # SEI
                   0xA9, 0xF8, 0x53, 0x02,    # LDA #$F8; TAM #$02 -> MPR1 = work RAM ($2000-$3FFF)
                   0xA2, (sp + 1) & 0xFF, 0xF0, 0x08,  # LDX #sp+1; BEQ past loop (sp=$FF: nothing above SP)
@@ -97,8 +119,14 @@ def guest(reset, entry, m, q, sp, extra=b"", t_set=False):
                  + push(m & 0xFF) + push(m >> 8) + push(q & 0xFF)
                  + [0xA9, q >> 8, 0x48]      # multiplier hi last (LDA sets the N/Z that P must show at entry)
                  + ([0xF4] if t_set else [])  # SET (JSR T-latch check only; the JSR consumes it)
+                 + (direct_frame if direct_body else [])
+                 + ([0xA9, q >> 8] if direct_body else [])  # restore the JSR-entry N/Z after the frame setup
                  + [0x20, entry & 0xFF, entry >> 8]  # JSR entry
-                 + [0x08, 0x68, 0x8D, (STORE + 4) & 0xFF, (STORE + 4) >> 8]  # PHP; PLA; STA $2204 (P after)
+                 + ([0x08, 0x68, 0x8D, (STORE + 4) & 0xFF, (STORE + 4) >> 8] if direct_body else [])
+                 # direct: capture P before the frame cleanup (PLA clobbers N/Z)
+                 + (direct_restore if direct_body else [])
+                 + ([] if direct_body else
+                    [0x08, 0x68, 0x8D, (STORE + 4) & 0xFF, (STORE + 4) >> 8])  # PHP; PLA; STA $2204 (P after)
                  + [0x8C, (STORE + 5) & 0xFF, (STORE + 5) >> 8]              # STY $2205
                  + [0x68, 0x8D, (STORE + 3) & 0xFF, (STORE + 3) >> 8]        # PLA (bits 24-31); STA $2203
                  + [0x68, 0x8D, (STORE + 2) & 0xFF, (STORE + 2) >> 8]        # PLA (bits 16-23); STA $2202
@@ -132,7 +160,9 @@ def check_work_ram(label, pre, post, sp):
     """Full 8 KiB diff: pre = 'loaded' (before the guest runs), post = 'cold' (halt loop). Raises OutOfSet."""
     if len(pre) != 0x2000 or len(post) != 0x2000:
         raise ValueError(f"{label}: work RAM observation is not 8 KiB (pre {len(pre)}, post {len(post)})")
-    stack = range(0x100 + sp - 9, 0x100 + sp + 1)  # $21(sp-9)..$21(sp), see the module docstring
+    # Callee frame below the caller's pre-push SP: 4 caller operand pushes + 2 caller
+    # JSR + 6 dispatcher net + 4 body pushes = 16 bytes ($21(sp-16)..$21(sp)).
+    stack = range(0x100 + sp - 16, 0x100 + sp + 1)
     store = range(0x200, 0x207)  # $2200-$2206
     above_sp = range(0x100 + sp + 1, 0x200)  # caller data above SP (sentinel)
     allowed = set(stack) | set(store) | set(above_sp)
@@ -176,8 +206,8 @@ def check(label, rows, halt, m, q, sp):
     check_work_ram(label, bytes.fromhex(loaded["work_ram_hex"]), bytes.fromhex(cold["work_ram_hex"]), sp)
 
 
-def run_case(probe, base, folder, cue, reset, label, entry, m, q, sp=0xFF, extra=b""):
-    code, halt = guest(reset, entry, m, q, sp, extra)
+def run_case(probe, base, folder, cue, reset, label, entry, m, q, sp=0xFF, extra=b"", direct_body=False):
+    code, halt = guest(reset, entry, m, q, sp, extra, direct_body=direct_body)
     variant = bytearray(base)
     variant[reset - 0xE000:reset - 0xE000 + len(code)] = code
     rom = folder / f"{label}.pce"
@@ -256,6 +286,96 @@ def _dev_map_segments(dev_map_text):
     return segments
 
 
+def _dispatcher_body(data, code_at, dev_map_text, object_name):
+    """Bank6 body address called by one bank0 dispatcher module.
+
+    The dispatcher's module bounds come from the dev.map Modules list. Exactly one
+    JSR absolute in the module may target the bank6 window $C000-$DFFF; anything
+    else (none, several) is refused rather than guessed.
+    """
+    size = _dev_map_module_size(dev_map_text, object_name)
+    end = code_at + size
+    if code_at < 0 or code_at >= end or end > len(data):
+        raise ValueError(f"{object_name} module end out of ROM (code_at {code_at:#x}, size {size:#x})")
+    hits = []
+    for at in range(code_at, end - 2):
+        if data[at] == 0x20:  # JSR absolute
+            target = data[at + 1] | (data[at + 2] << 8)
+            if 0xC000 <= target < 0xE000:
+                hits.append(target)
+    if len(hits) != 1:
+        raise ValueError(f"{object_name} must call exactly one bank6 body, found {hits!r}")
+    return hits[0]
+
+
+def resolve_slot41_body(data, code_at, dev_map_text):
+    """File offset of the slot $41 implementation body.
+
+    `code_at` is the bank0 entry the API table points at (the api_slot_41 export,
+    $E000-based offset). A direct OVERRIDES body (module ends with the inline tail
+    or a shared-epilogue JMP) is returned unchanged. After the #1241 bank6
+    migration the bank0 entry is a dispatcher: its single bank6 JSR target is
+    followed (bank6 occupies file bytes $C000-$DFFF, so CPU address == file
+    offset). Fail-closed on a missing/drifting export or an ambiguous call.
+    """
+    size = _dev_map_module_size(dev_map_text, "slot_41.o")
+    end = code_at + size
+    if code_at < 0 or code_at >= end or end > len(data):
+        raise ValueError(f"slot $41 module end out of ROM (code_at {code_at:#x}, size {size:#x})")
+    exports = _dev_map_exports(dev_map_text)
+    if "api_slot_41" not in exports:
+        raise ValueError("dev.map has no api_slot_41 export: cannot pin the slot $41 body")
+    if exports["api_slot_41"] - 0xE000 != code_at:
+        raise ValueError("slot $41 entry disagrees with the dev.map api_slot_41 export")
+    if bytes(data[end - len(EPILOGUE_TAIL):end]) == EPILOGUE_TAIL or data[end - 3] == 0x4C:
+        return code_at  # direct OVERRIDES body (plain or shared-tail layout)
+    return _dispatcher_body(data, code_at, dev_map_text, "slot_41.o")
+
+
+def _resolve_bank6_inline(data, body_at, dev_map_text):
+    """Inline slot $41 tail in bank6, bounded by the next bank6 body.
+
+    The bank6 bodies have no per-module size in dev.map, so the next body start
+    (the slot $4F dispatcher's target) is the exact end of the $41 module. The
+    module must start with PHP; CLD and end with pla,pla,ply,plp,rts.
+    """
+    exports = _dev_map_exports(dev_map_text)
+    if "api_slot_4F" not in exports:
+        raise ValueError("bank6 slot $41 bound needs the api_slot_4F export")
+    next_body = _dispatcher_body(data, exports["api_slot_4F"] - 0xE000, dev_map_text, "slot_4F.o")
+    if not body_at < next_body <= 0xE000:
+        raise ValueError(f"bank6 slot $41 body ${body_at:04X} has no following $4F body (${next_body:04X})")
+    if data[body_at:body_at + 2] != b"\x08\xD8":
+        raise ValueError(f"bank6 slot $41 body ${body_at:04X} does not start with PHP; CLD")
+    tail = bytes(data[next_body - len(EPILOGUE_TAIL):next_body])
+    if tail != EPILOGUE_TAIL:
+        raise ValueError(f"bank6 slot $41 body ${body_at:04X}-${next_body - 1:04X} does not end with "
+                         f"pla,pla,ply,plp,rts: {tail.hex()}")
+    return next_body - 2
+
+
+def dispatcher_plp_offset(data, code_at, dev_map_text):
+    """File offset of the bank0 dispatcher's FINAL PLP (the one that restores caller P).
+
+    The normal return path ends with `plx; plp; rts` immediately before the guard's
+    reject stub `plx; plp; sec; rts`; both are inside the slot $41 dispatcher module
+    bounds from dev.map. This is the EXTERNAL P restore, separate from the body's
+    internal PHP/PLP pair.
+    """
+    size = _dev_map_module_size(dev_map_text, "slot_41.o")
+    end = code_at + size
+    if code_at < 0 or end > len(data):
+        raise ValueError(f"slot $41 dispatcher module end out of ROM (code_at {code_at:#x}, size {size:#x})")
+    stub = bytes.fromhex("FA283860")  # plx plp sec rts (guard reject stub)
+    stub_at = data.rfind(stub, code_at, end)
+    if stub_at < 0:
+        raise ValueError("slot $41 dispatcher guard reject stub not found inside its module")
+    at = data.rfind(bytes.fromhex("FA2860"), code_at, stub_at)  # plx plp rts (normal return tail)
+    if at < 0:
+        raise ValueError("slot $41 dispatcher final PLP/RTS not found before the reject stub")
+    return at + 1
+
+
 def resolve_plp_rts(data, code_at, dev_map_text):
     """File offset of the PLP; RTS pair that ends the slot $41 return path.
 
@@ -274,6 +394,9 @@ def resolve_plp_rts(data, code_at, dev_map_text):
     (fail-closed: bad maps, boundary-crossing tails, interior decoys), so the PLP-as-PLA mutant
     always patches the executed PLP.
     """
+    body_at = resolve_slot41_body(data, code_at, dev_map_text)
+    if body_at != code_at:
+        return _resolve_bank6_inline(data, body_at, dev_map_text)
     size = _dev_map_module_size(dev_map_text, "slot_41.o")
     if size < len(EPILOGUE_TAIL):
         raise ValueError(f"slot $41 module size ${size:04X} is below the 5-byte tail floor")
@@ -338,9 +461,9 @@ def main():
         raise ValueError("slot $41 table entry is not a JMP into the DEV ROM body")
     probe = api.compile_probe(args.rom.parent)
     evidence = {"scope": "DEV ROM real-core run of project-own MA_MUL16U, NOT System Card ABI compatibility",
-                "sp_meaning": "caller SP before the 4 pushes; entry SP = caller SP - 6",
+                "sp_meaning": "caller SP before the 4 pushes; the $41 guard accepts pre-JSR $0C..$FB (pre-push $10..$FF)",
                 "mpr_checked": "MPR1 and MPR7 absolute; MPR0 and MPR2-6 equal to the loaded values",
-                "work_ram_checked": "full 8 KiB work RAM diff, loaded vs halt loop; allowed: $21(sp-9)..$21(sp), "
+                "work_ram_checked": "full 8 KiB work RAM diff, loaded vs halt loop; allowed: $21(sp-16)..$21(sp), "
                                     "$2200-$2206, $21(sp+1)..$21FF must keep the guest's $C3 sentinel",
                 "rom_sha256": hashlib.sha256(data).hexdigest(), "cases": [], "negative_cases": []}
     with tempfile.TemporaryDirectory(prefix="pce-dev-mul16u-") as tmp:
@@ -355,10 +478,15 @@ def main():
         # Negative mutants: exactly one instruction changed, same byte length and same stack effect, so the
         # routine's stack offsets ($2100+X+n) do not move. A NOP for PHP/PLP would shift SP by one byte and the guest
         # would never reach its halt loop (a harness error, not a value mismatch), so PHP/PLP become PHA/PLA instead.
-        code_at = body - 0xE000
+        dispatcher_at = body - 0xE000
+        dev_map_text = (args.rom.parent / "dev.map").read_text()
+        code_at = resolve_slot41_body(data, dispatcher_at, dev_map_text)
         if data[code_at:code_at + 2] != b"\x08\xD8":
             raise ValueError("slot $41 body does not start with PHP; CLD")
-        plp_at = resolve_plp_rts(data, code_at, (args.rom.parent / "dev.map").read_text())
+        for m, q in ((0xFFFF, 0xFFFF), (0x1234, 0x5678), (0x00FF, 0x0101)):
+            run_case(probe, data, folder, cue, reset, f"direct-clean-{m:04x}-{q:04x}", code_at, m, q,
+                     direct_body=True)
+        plp_at = resolve_plp_rts(data, dispatcher_at, dev_map_text)
         def one(pattern, name):
             """The file offset of `pattern` inside the routine body; exactly one occurrence is required."""
             hits = [i for i in range(code_at, code_at + 120 - len(pattern) + 1) if data[i:i + len(pattern)] == pattern]
@@ -367,17 +495,24 @@ def main():
             return hits[0]
 
         mutants = {
-            # name: (byte patches, the field the rejection must name)
-            "41_without_CLD_D1": ([(code_at + 1, 0xEA)], "product"),  # D stays 1: ADC runs in BCD, the product differs
-            "41_PHP_as_PHA": ([(code_at, 0x48)], "P"),                # the P save slot gets A; product/Y/SP unchanged, P differs
-            "41_PLP_as_PLA": ([(plp_at, 0x68)], "P"),                 # the caller's P is not restored (D=0 on exit), SP unchanged
+            # name: (byte patches, the field the rejection must name, call the bank6 body directly)
+            "41_without_CLD_D1": ([(code_at + 1, 0xEA)], "product", False),  # D stays 1: ADC runs in BCD, product differs
+            # The dispatcher's final PLP restores caller P from its own entry PHP, so a body-only P edit is invisible
+            # through the public entry (RED: this is exactly the R6 masking). These two run the body DIRECTLY (the
+            # dispatcher frame is replayed by the guest) so the body's PHP/PLP is the last P writer.
+            "41_PHP_as_PHA": ([(code_at, 0x48)], "P", True),  # the P save slot gets A; product/Y/SP unchanged, P differs
+            "41_PLP_as_PLA": ([(plp_at, 0x68)], "P", True),   # the body's P is not restored (D=0 on exit), SP unchanged
             # Arithmetic mutants: they break the multiply itself, so the product check is exercised and not only the
             # flag save/restore. Both keep the instruction length and the stack effect.
-            "41_ADC_as_SBC": ([(one(bytes.fromhex("7D0A21"), "41_ADC_as_SBC"), 0xFD)], "product"),  # adc $210A,x -> sbc $210A,x
-            "41_ROR_as_ROL": ([(one(bytes.fromhex("7E0821"), "41_ROR_as_ROL"), 0x3E)], "product"),  # ror $2108,x -> rol $2108,x
+            "41_ADC_as_SBC": ([(one(bytes.fromhex("7D1021"), "41_ADC_as_SBC"), 0xFD)], "product", False),  # adc -> sbc
+            "41_ROR_as_ROL": ([(one(bytes.fromhex("7E0E21"), "41_ROR_as_ROL"), 0x3E)], "product", False),  # ror -> rol
+            # EXTERNAL dispatcher P contract, asserted separately from the body pair above: the dispatcher's
+            # entry PHP and final PLP are the only P writers the public caller can observe.
+            "41_dispatcher_PHP_as_PHA": ([(dispatcher_at, 0x48)], "P", False),
+            "41_dispatcher_PLP_as_PLA": ([(dispatcher_plp_offset(data, dispatcher_at, dev_map_text), 0x68)], "P", False),
         }
         seen_mutants = set()
-        for name, (patches, required) in mutants.items():
+        for name, (patches, required, direct) in mutants.items():
             if name in seen_mutants:
                 raise ValueError(f"{name}: the mutant is listed twice; its evidence would be added twice")
             seen_mutants.add(name)
@@ -387,7 +522,8 @@ def main():
             rejected = []
             for m, q in ((0xFFFF, 0xFFFF), (0x1234, 0x5678), (0x00FF, 0x0101)):
                 try:
-                    run_case(probe, bytes(mutant), folder, cue, reset, f"{name}-{m:04x}-{q:04x}", entry, m, q)
+                    run_case(probe, bytes(mutant), folder, cue, reset, f"{name}-{m:04x}-{q:04x}",
+                             code_at if direct else entry, m, q, direct_body=direct)
                 except OutOfSet as error:
                     # A value mutant must be rejected by the value comparison. A work-RAM side-effect
                     # rejection is a different failure and must not be counted as a value rejection.
@@ -432,15 +568,16 @@ def main():
                                            "first": rejected[0]})
         # Negative 7 (Issue #456): the guest overwrites one byte of the caller's stack data above SP. That byte is
         # inside the allowed set, so the full diff cannot see it; only the sentinel check can. The rejection must be
-        # the sentinel one, naming the address. It runs at caller SP=$0A because $FF has no data above SP.
-        above_sp = bytes([0xA2, 0x0B, 0xA9, 0x5A, 0x9D, 0x00, 0x21])  # LDX #$0B; LDA #$5A; STA $2100,X
+        # the sentinel one, naming the address. It runs at caller SP=$10 (the guard floor) because $FF has no data
+        # above SP; the sentinel then starts at $2111.
+        above_sp = bytes([0xA2, 0x11, 0xA9, 0x5A, 0x9D, 0x00, 0x21])  # LDX #$11; LDA #$5A; STA $2100,X
         rejected = []
         for m, q in ((0xFFFF, 0xFFFF), (0x1234, 0x5678), (0x00FF, 0x0101)):
             try:
-                run_case(probe, data, folder, cue, reset, f"above-sp-{m:04x}-{q:04x}", entry, m, q, sp=0x0A,
+                run_case(probe, data, folder, cue, reset, f"above-sp-{m:04x}-{q:04x}", entry, m, q, sp=0x10,
                          extra=above_sp)
             except OutOfSet as error:
-                if "above SP overwritten" not in str(error) or "$210B" not in str(error):
+                if "above SP overwritten" not in str(error) or "$2111" not in str(error):
                     raise ValueError(f"above-SP mutant rejected for the wrong reason: {error}") from error
                 rejected.append(str(error))
         if len(rejected) != 3:
@@ -456,13 +593,14 @@ def main():
         print("PASS JSR T-latch check: SET before JSR is consumed; routine entered with T=0; "
               f"{len(latch)} cases (product correct, halt reached, returned P bit 5 = 0)")
     (args.rom.parent / "geargrafx-dev-mul16u-evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
-    total = len(CASES) + 2 * 3  # full table at SP=$FF, plus 3 cases at each of SP=$0A and $40
+    total = len(CASES) + 2 * 3  # full table at SP=$FF, plus 3 cases at each of SP=$10 and $40
     rejections = sum(c["rejected"] for c in evidence["negative_cases"])
-    print(f"PASS real Geargrafx DEV ROM: MA_MUL16U slot $41 {total} cases (SP=$FF full table; SP=$0A boundary "
-          f"and SP=$40 mid-range); entry SP $04..$F9 precondition; caller T=0; 32-bit product, Y, P (C,Z,I,D,V,N "
-          f"with B ignored and T=0 on return), SP, MPR1/MPR7 absolute and MPR0/2-6 unchanged; full 8 KiB work RAM "
-          f"diff (allowed $21(s-9)..$21(s), $2200-$2206, sentinel above SP); mutant rejections: {rejections}/21 "
-          f"(CLD->NOP, PHP->PHA, PLP->PLA, ADC->SBC, ROR->ROL, out-of-set $2300 write, above-SP overwrite; "
+    print(f"PASS real Geargrafx DEV ROM: MA_MUL16U slot $41 {total} cases (SP=$FF full table; SP=$10 boundary "
+          f"and SP=$40 mid-range); guard window pre-JSR $0C..$FB (pre-push $10..$FF); caller T=0; 32-bit product, "
+          f"Y, P (C,Z,I,D,V,N with B ignored and T=0 on return), SP, MPR1/MPR7 absolute and MPR0/2-6 unchanged; "
+          f"full 8 KiB work RAM diff (allowed $21(s-16)..$21(s), $2200-$2206, sentinel above SP); mutant "
+          f"rejections: {rejections}/{3 * len(mutants) + 6} "
+          f"(body CLD->NOP, PHP->PHA, PLP->PLA, ADC->SBC, ROR->ROL; dispatcher PHP->PHA, PLP->PLA; out-of-set $2300 write, above-SP overwrite; "
           f"3 cases each; the reason of each value rejection is recorded)")
 
 

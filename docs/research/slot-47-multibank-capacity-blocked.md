@@ -5,19 +5,22 @@ Genuine reference ABI remains UNKNOWN; this ROM stays DEV only (`release_eligibl
 
 Owner decision: place $47 in the multibank layout, do not accept the 23 B
 bank0 headroom left by direct single-bank wiring, and do not re-baseline
-pinned images. This note records why that cannot be completed without a
-capacity decision, and what is already prepared.
+pinned images. The normal-DEV bank0 capacity is now Owner-approved (the
+measured headroom covers the real body/dispatcher cost); this note records the
+measured budgets and what is already prepared. $47 itself stays unlinked here.
 
 ## Measured budgets after #1215 (origin/main 0b535ab1, pinned cc65)
 
 Re-measured on this branch after merging origin/main (#1215 moved $42
 MA_DIV16S to bank4). The prepared $47 body is 62 B and the bank0 dispatcher
-is 62 B (net 57 B after replacing the 5-byte fallback stub).
+is 62 B. The 57 B net figure (62 B minus the 5-byte fallback stub) is a lower
+bound only and is NOT the budget basis: the Owner-approved budget requires the
+real 62 B body/dispatcher cost.
 
 | Profile / region | Extent or usage | Free / headroom |
 |---|---|---|
 | `multibank-experimental` bank0 `OVERRIDES` | `$E21A-$E735` | **203 B** (was 0 B) |
-| normal DEV bank0 `OVERRIDES` | `$E215-$E7F8` | **8 B** |
+| normal DEV bank0 `OVERRIDES` | `$E206-$E7B9` | **71 B** |
 | experimental bank4 (slot $42 body) | 288 B used | **7904 B** free |
 | normal DEV bank4 | not linked | n/a |
 | bank0 `OVERRIDES_HI` tail (new APIs only) | `$FF7A-$FFF5` | **124 B** total (62 B used by $47; 62 B free) |
@@ -25,14 +28,13 @@ is 62 B (net 57 B after replacing the 5-byte fallback stub).
 An earlier measurement at `3588f93c` recorded the normal DEV profile as
 `$E21F-$E7B0` (**80 B**); later merged API overrides consumed that space. The
 experimental extent is unchanged. `make dev-rom` prints the same normal-DEV
-number as `headroom_to_overlay 8`.
+number as `headroom_to_overlay 71`.
 
-A per-slot Bank0 dispatcher is 62 B (`far_call.inc`, non-carry). Wiring a
-slot into the map also replaces its 5-byte fallback stub (`LDX #slot; JMP
-api_unimplemented`), so the net bank0 cost is 57 B: the normal DEV profile is
-**short by 49 B** (57 - 8). The experimental profile has 203 B headroom,
-so after the 57 B net cost the residual is **146 B** (203 - 57); it is not
-short. Direct single-bank wiring of the body has the same 57 B net cost.
+A per-slot Bank0 dispatcher is 62 B (`far_call.inc`, non-carry). The normal DEV
+profile has **71 B** headroom, so it covers the real 62 B cost with **9 B**
+margin: that is the Owner-approved capacity. The experimental profile has
+203 B headroom, so it also covers one dispatcher. Direct single-bank wiring of
+the body costs the same 62 B in bank0.
 
 ## Why it is still not promoted
 
@@ -40,8 +42,11 @@ short. Direct single-bank wiring of the body has the same 57 B net cost.
   $47 dispatcher, so the hard `$E800` floor is no longer the blocker there.
   Promotion still needs an Owner placement decision and image re-baseline
   evidence.
-- Normal DEV profile: 8 B headroom cannot hold the 57 B net cost, so the
-  `$E800` floor check (`src/bank0.cfg` / `verify_multibank`) would fail.
+- Normal DEV profile: capacity is Owner-approved. 71 B headroom covers the
+  62 B real cost with 9 B margin, so the `$E800` floor check
+  (`src/bank0.cfg` / `verify_multibank`) is satisfied. $47 is still not linked
+  here: adding the map entry and re-baselining the pinned images is a separate
+  integration step that this task does not perform.
   The OVERRIDES_HI tail is the non-conflicting candidate for a single-bank
   body, but it is reserved for NEW APIs only and is not additive with the
   203 B experimental bank0 release.
@@ -62,17 +67,19 @@ short. Direct single-bank wiring of the body has the same 57 B net cost.
    no bank0 `OVERRIDES` headroom, but it is not additive with the 203 B
    experimental release and needs its own placement/pin decision.
 3. Capacity-companion migration: move an existing large bank0 override to its
-   own bank, shrinking normal DEV bank0 enough for the 57 B net cost. This is
+   own bank, shrinking normal DEV bank0. The normal DEV budget is now approved,
+   so this is no longer required for $47; it remains a placement option. This is
    a second-slot migration with its own proof and is NOT approved here.
 4. Leave the prepared artifacts unlinked (current state).
 
 ## Unblock condition
 
-An Owner-approved capacity-companion migration or an Owner-approved bank0
-budget change. `tests/host/test_1020_mb_slot47_prepared.py` pins both
-profiles fail-closed: `test_normal_dev_bank0_headroom_is_smaller_than_the_net_body_cost`
-fails once normal DEV headroom reaches the 57 B net cost, which is the signal
-to start integration rather than a silent overflow.
+The normal-DEV bank0 capacity is Owner-approved. `tests/host/
+test_1020_mb_slot47_prepared.py` pins the budget fail-closed:
+`test_normal_dev_bank0_headroom_covers_the_body_dispatcher_cost` requires the
+measured normal DEV headroom to cover the real 62 B body/dispatcher cost, and
+the experimental profile keeps its own dispatcher capacity assertion. $47 stays
+unmapped in both maps; linking it is a separate integration decision.
 
 When unblocked, the remaining steps are:
 

@@ -1852,14 +1852,20 @@ _DISPATCHER_ALLOWED_34 = _DISPATCHER_ALLOWED | {'bcc', 'bra', 'ora', 'and', 'sta
 # branchlessly on the stack page (no control flow), so it needs the same
 # stack-page read/modify/write mnemonics but no branches.
 _DISPATCHER_ALLOWED_42 = _DISPATCHER_ALLOWED | {'eor', 'and', 'sta'}
-# $44 FAR_SP_GUARD (#1233) adds a bounded forward-only SP probe at entry:
-# CPX immediates, BCC/BCS to the local reject stub, and SEC for the C=1
+# $41/$44/$4F FAR_SP_GUARD (#1233) adds a bounded forward-only SP probe at
+# entry: CPX immediates, BCC/BCS to the local reject stub, and SEC for the C=1
 # reject signal. The stub's PLP sits after the MPR6 restore, so the existing
 # PLP-before-restore rule still holds.
-_DISPATCHER_ALLOWED_44 = _DISPATCHER_ALLOWED | {'bcc', 'bcs', 'cpx', 'sec'}
+_DISPATCHER_ALLOWED_SP_GUARD = _DISPATCHER_ALLOWED | {'bcc', 'bcs', 'cpx', 'sec'}
+# Slots whose dispatcher carries the entry SP guard (single source for the
+# allowlist, the branch capture, the reject-stub RTS exemption and the shape
+# verifier).
+_SP_GUARD_SLOTS = frozenset({0x41, 0x44, 0x4F})
 _DISPATCHER_ALLOWED_BY_SLOT = {0x34: _DISPATCHER_ALLOWED_34,
                                0x42: _DISPATCHER_ALLOWED_42,
-                               0x44: _DISPATCHER_ALLOWED_44}
+                               0x41: _DISPATCHER_ALLOWED_SP_GUARD,
+                               0x44: _DISPATCHER_ALLOWED_SP_GUARD,
+                               0x4F: _DISPATCHER_ALLOWED_SP_GUARD}
 # Stack-page operands (#1081, #1173). `$2100,X` is in-page for every 8-bit X
 # ($2100 + $FF = $21FF). A nonzero base is in-page only while X has a proven
 # offset from S. After TSX, X = S; a later push/pop changes S but not X, so
@@ -1892,6 +1898,8 @@ _DISPATCHER_ENTRY_MIN = {
     0x42: 0x0D,
     0x45: 0x08,
     0x44: 0x07,
+    0x41: 0x0A,
+    0x4F: 0x0E,
 }
 # Documented generic no-wrap premise for the shared dispatcher template
 # (docs/1020-multibank-formal.md: deepest TSX is D=6). Slots without their
@@ -2506,7 +2514,7 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
         # to body_start and a terminal RTS) invalidates the ordering proof.
         if mnemonic == 'rts':
             guard_stub = any(t == address + size for _a, t in branch_edges)
-            if (address, size) != last_span and not (slot == 0x44 and guard_stub):
+            if (address, size) != last_span and not (slot in _SP_GUARD_SLOTS and guard_stub):
                 raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
                                  'non-terminal RTS breaks straight-line ordering proof')
             prev = (mnemonic, operand)
@@ -2536,10 +2544,10 @@ def _verify_dispatcher_slot(bank0: bytes, dbg: dict, slot: int, entry: int,
                     raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
                                      f'JMP to body ${target:04X} (must be JSR)')
             elif mnemonic in REL2 or mnemonic.startswith(('bbr', 'bbs')):
-                # R3-02: slot $34's carry-merge diamond and #1233's slot-$44
-                # entry SP guard are the only permitted forward branches.
+                # R3-02: slot $34's carry-merge diamond and #1233's entry SP
+                # guard ($41/$44/$4F) are the only permitted forward branches.
                 # 3F/42/45 remain straight-line.
-                if slot == 0x44 and mnemonic in ('bcc', 'bcs'):
+                if slot in _SP_GUARD_SLOTS and mnemonic in ('bcc', 'bcs'):
                     if tam_mpr_addrs or jsr_body:
                         raise ValueError(f'slot ${slot:02X} dispatcher ${address:04X} '
                                          f'{mnemonic.upper()} after the MPR switch or '
@@ -2624,12 +2632,12 @@ def _verify_dispatcher_branches(slot: int, insns, branch_edges,
             raise ValueError('slot $34 dispatcher: carry-merge diamond required '
                              '(FAR_RESULT_CARRY contract) but no branches found')
         _verify_slot34_carry_diamond(insns, branch_edges, tam_mpr_addrs, jsr_body_addr)
-    elif slot == 0x44:
-        _verify_slot44_sp_guard(insns, branch_edges, tam_mpr_addrs, jsr_body_addr,
-                                entry_min)
+    elif slot in _SP_GUARD_SLOTS:
+        _verify_sp_guard(slot, insns, branch_edges, tam_mpr_addrs, jsr_body_addr,
+                         entry_min)
     elif branch_edges:
         raise ValueError(f'slot ${slot:02X} dispatcher has branches but only slot $34 '
-                         'carry-merge diamond and slot $44 SP guard are allowed')
+                         'carry-merge diamond and the $41/$44/$4F SP guard are allowed')
 
 
 def _imm8(operand: str):
@@ -2643,18 +2651,33 @@ def _imm8(operand: str):
         return None
 
 
-# #1233: the $44 SP guard is the first nine dispatcher instructions after
-# the entry php/sei. Pinning the whole prefix (not just the neighbourhood of
-# the first branch) makes the guard's position and its branch positions part
-# of the proof: an inserted instruction, a moved probe or a swapped
-# compare/branch cannot keep the same neighbourhood checks satisfied.
-_SLOT44_SP_GUARD_SHAPE = ('php', 'sei', 'phx', 'tsx', 'cpx',
-                          'bcc', 'cpx', 'bcs', 'plx')
+# #1233: the SP guard is the first nine dispatcher instructions after the
+# entry php/sei ($41/$44/$4F). Pinning the whole prefix (not just the
+# neighbourhood of the first branch) makes the guard's position and its branch
+# positions part of the proof: an inserted instruction, a moved probe or a
+# swapped compare/branch cannot keep the same neighbourhood checks satisfied.
+_SP_GUARD_SHAPE = ('php', 'sei', 'phx', 'tsx', 'cpx',
+                   'bcc', 'cpx', 'bcs', 'plx')
+# Bytes pushed above X by the guard prologue: caller JSR 2 + entry PHP 1 + PHX 1.
+_SP_GUARD_PROBE_BYTES = 4
+# Caller-SP ceiling per guarded slot (Owner ruling, #1241 R1). $41/$4F push a
+# 4-byte operand block before the JSR, so caller_SP > $FB starts those pushes at
+# caller_SP + 4 > $FF: they wrap through $00 and the 4-byte stack operand access
+# can cross the $2100-$21FF stack page, so $FC-$FF is REJECTED there. $44 has no
+# such operand block and keeps the default $FF, where the upper compare is the
+# WRAP threshold: X = $FC..$FF is exactly caller_SP $00..$03 (the 8-bit
+# subtraction wrapped).
+_SP_GUARD_CALLER_SP_MAX = {0x41: 0xFB, 0x44: 0xFF, 0x4F: 0xFB}
 
 
-def _verify_slot44_sp_guard(insns, branch_edges, tam_mpr_addrs, jsr_body_addr,
-                            entry_min=None) -> None:
-    """#1233: exact caller-SP guard shape at the $44 dispatcher entry.
+def _sp_guard_max_x(slot: int) -> int:
+    """Upper compare immediate: reject X >= this, i.e. caller_SP > the ceiling."""
+    return _SP_GUARD_CALLER_SP_MAX[slot] - _SP_GUARD_PROBE_BYTES + 1
+
+
+def _verify_sp_guard(slot: int, insns, branch_edges, tam_mpr_addrs, jsr_body_addr,
+                     entry_min=None) -> None:
+    """#1233: exact caller-SP guard shape at the $41/$44/$4F dispatcher entry.
 
     Required shape (the first nine instructions, before the MPR6 save/switch
     and the frame pushes):
@@ -2662,9 +2685,9 @@ def _verify_slot44_sp_guard(insns, branch_edges, tam_mpr_addrs, jsr_body_addr,
         sei
         phx                 ; save X across the probe
         tsx                 ; X = S = caller_SP - 4
-        cpx #(entry_min-2)  ; caller_SP >= entry_min + 2 (the $09 floor)
+        cpx #(entry_min-2)  ; caller_SP >= entry_min + 2 (the API floor)
         bcc reject
-        cpx #$FC            ; $FC..$FF = a wrapped caller_SP < 4
+        cpx #max_x         ; reject caller_SP > ceiling (and the wrapped $00-$03)
         bcs reject
         plx
         ...                 ; normal dispatcher
@@ -2675,6 +2698,13 @@ def _verify_slot44_sp_guard(insns, branch_edges, tam_mpr_addrs, jsr_body_addr,
         sec                 ; defined reject signal: C = 1
         rts
 
+    The expected compares are DERIVED, not hardcoded: the caller JSR pushed 2
+    bytes, so caller_SP = entry_min + 2 at the floor; the entry PHP and the
+    guard PHX push 2 more, so TSX yields X = caller_SP - 4, hence the lower
+    immediate entry_min - 2. The upper immediate is max_x =
+    _SP_GUARD_CALLER_SP_MAX[slot] - 4 + 1: $FF - 4 + 1 = $FC for $44 (the wrap
+    threshold) and $FB - 4 + 1 = $F8 for $41/$4F (the operand-push ceiling).
+
     The lower compare is CPX (the probe reads X = S), both branches are at the
     exact pinned positions and target the SAME stub, and the stub is the final
     four instructions after the normal RTS. The stub is after the MPR6
@@ -2682,63 +2712,69 @@ def _verify_slot44_sp_guard(insns, branch_edges, tam_mpr_addrs, jsr_body_addr,
     (normal, then stub) and SEC appears only in the stub, so the normal and
     reject paths cannot be confused for one another.
     """
+    if slot not in _SP_GUARD_SLOTS:
+        raise ValueError(f'slot ${slot:02X} dispatcher: SP guard is only '
+                         'contracted for $41/$44/$4F')
     if entry_min is None:
-        entry_min = _DISPATCHER_ENTRY_MIN.get(0x44, _DISPATCHER_ENTRY_MIN_DEFAULT)
+        entry_min = _DISPATCHER_ENTRY_MIN.get(slot, _DISPATCHER_ENTRY_MIN_DEFAULT)
+    expected_low = entry_min + 2 - _SP_GUARD_PROBE_BYTES
     rows = [(a, m, o) for a, _s, _r, m, o in insns]
-    prefix = tuple(row[1] for row in rows[:len(_SLOT44_SP_GUARD_SHAPE)])
-    if prefix != _SLOT44_SP_GUARD_SHAPE:
+    prefix = tuple(row[1] for row in rows[:len(_SP_GUARD_SHAPE)])
+    if prefix != _SP_GUARD_SHAPE:
         raise ValueError(
-            'slot $44 dispatcher: SP guard must be the exact entry sequence '
-            f'{" ".join(_SLOT44_SP_GUARD_SHAPE)}, got '
+            f'slot ${slot:02X} dispatcher: SP guard must be the exact entry sequence '
+            f'{" ".join(_SP_GUARD_SHAPE)}, got '
             f'{" ".join(prefix) or "<empty>"}')
     if len(branch_edges) != 2:
-        raise ValueError(f'slot $44 dispatcher: expected exactly 2 SP-guard '
+        raise ValueError(f'slot ${slot:02X} dispatcher: expected exactly 2 SP-guard '
                          f'branches, got {len(branch_edges)}')
     (bcc_addr, bcc_tgt), (bcs_addr, bcs_tgt) = branch_edges
     if (bcc_addr, bcs_addr) != (rows[5][0], rows[7][0]):
-        raise ValueError(f'slot $44 dispatcher: SP-guard branches at '
+        raise ValueError(f'slot ${slot:02X} dispatcher: SP-guard branches at '
                          f'${bcc_addr:04X}/${bcs_addr:04X} != expected '
                          f'${rows[5][0]:04X}/${rows[7][0]:04X} (BCC then BCS)')
     if bcc_tgt != bcs_tgt:
-        raise ValueError(f'slot $44 dispatcher: SP-guard branches target '
+        raise ValueError(f'slot ${slot:02X} dispatcher: SP-guard branches target '
                          f'${bcc_tgt:04X} and ${bcs_tgt:04X}, must be one stub')
     if bcc_tgt <= rows[8][0]:
-        raise ValueError(f'slot $44 dispatcher: SP-guard branch target '
+        raise ValueError(f'slot ${slot:02X} dispatcher: SP-guard branch target '
                          f'${bcc_tgt:04X} is inside the guard (<= PLX at '
                          f'${rows[8][0]:04X}); reject stub must follow the '
                          'normal path')
     if tam_mpr_addrs and bcc_addr >= min(tam_mpr_addrs):
-        raise ValueError(f'slot $44 dispatcher ${bcc_addr:04X}: SP guard after '
+        raise ValueError(f'slot ${slot:02X} dispatcher ${bcc_addr:04X}: SP guard after '
                          'the MPR switch')
     if jsr_body_addr is not None and bcc_addr >= jsr_body_addr:
-        raise ValueError(f'slot $44 dispatcher ${bcc_addr:04X}: SP guard after '
+        raise ValueError(f'slot ${slot:02X} dispatcher ${bcc_addr:04X}: SP guard after '
                          'the body call')
     low = _imm8(rows[4][2])
-    if low != entry_min - 2:
-        raise ValueError(f'slot $44 dispatcher ${bcc_addr:04X}: SP-guard low '
-                         f'compare {rows[4][2]} != #${entry_min - 2:02X} '
+    if low != expected_low:
+        raise ValueError(f'slot ${slot:02X} dispatcher ${bcc_addr:04X}: SP-guard low '
+                         f'compare {rows[4][2]} != #${expected_low:02X} '
                          '(caller-SP floor)')
     high = _imm8(rows[6][2])
-    if high != 0xFC:
-        raise ValueError(f'slot $44 dispatcher ${bcc_addr:04X}: SP-guard wrap '
-                         f'compare {rows[6][2]} != #$FC')
+    expected_high = _sp_guard_max_x(slot)
+    if high != expected_high:
+        raise ValueError(f'slot ${slot:02X} dispatcher ${bcc_addr:04X}: SP-guard upper '
+                         f'compare {rows[6][2]} != #${expected_high:02X} '
+                         f'(caller-SP ceiling ${_SP_GUARD_CALLER_SP_MAX[slot]:02X})')
     stub = [row for row in rows if row[0] == bcc_tgt]
     if len(stub) != 1:
-        raise ValueError(f'slot $44 dispatcher: SP-guard stub ${bcc_tgt:04X} is '
+        raise ValueError(f'slot ${slot:02X} dispatcher: SP-guard stub ${bcc_tgt:04X} is '
                          'not an instruction boundary')
     stub_index = next(i for i, row in enumerate(rows) if row[0] == bcc_tgt)
     if [row[1] for row in rows[stub_index:]] != ['plx', 'plp', 'sec', 'rts']:
-        raise ValueError(f'slot $44 dispatcher ${bcc_tgt:04X}: SP-guard stub must '
+        raise ValueError(f'slot ${slot:02X} dispatcher ${bcc_tgt:04X}: SP-guard stub must '
                          'be exactly plx/plp/sec/rts')
     rts_indexes = [i for i, row in enumerate(rows) if row[1] == 'rts']
     if rts_indexes != [stub_index - 1, len(rows) - 1]:
         raise ValueError(
-            'slot $44 dispatcher: normal and reject paths are confused: '
+            f'slot ${slot:02X} dispatcher: normal and reject paths are confused: '
             'expected the normal RTS immediately before the stub and the stub '
             f'RTS last, got RTS at '
             f'{[f"${rows[i][0]:04X}" for i in rts_indexes]}')
     if any(row[1] == 'sec' for row in rows[:stub_index]):
-        raise ValueError('slot $44 dispatcher: SEC is the reject signal and '
+        raise ValueError(f'slot ${slot:02X} dispatcher: SEC is the reject signal and '
                          'must appear only in the reject stub')
 
 
