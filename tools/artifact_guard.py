@@ -2036,6 +2036,8 @@ STEP_EXCEPTIONS = {
      "Provenance guard on changed content (list edits need a verified maintainer approval)", "env", "GH_TOKEN"): _GH_TOKEN,
     (_SRC + "nightly.yml", "plan", "Compare exact main SHA against last successful built artifact",
      "env", "GH_TOKEN"): _GH_TOKEN,
+    (_SRC + "nightly-bios.yml", "plan", "Compare exact main SHA against last successful BIOS nightly",
+     "env", "GH_TOKEN"): _GH_TOKEN,
     (_SRC + "nightly.yml", "build", "Record candidate success state", "env", "SOURCE_SHA"):
         "SOURCE_SHA is a job output (needs.plan.outputs.source_sha) passed to a python script; it names no program",
 }
