@@ -13,14 +13,14 @@
         "variant": "main",
         "defines": []
       },
-      "sha256": "3c0483156a22555652a8198ae275ad4d043c23b9493be4535b9208caf8fe058b",
+      "sha256": "5033410f3ac3c260573eec245a3e56127adf40d068a80064a190bc042baa60ac",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "python3 tools/build_rom.py --mode debug; build_ipl_loader_bios(original, out, sel=0x0109, mode='debug', variant='main', defines=())",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "Owner ruling 2026-12-15: hash-specific approval of PR #1254 18-pin set at HEAD cccc3680 (refs #76, #1020)"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
       }
     },
     {
@@ -48,14 +48,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "15091f61b2d1761598c16a441863da7bcdc005b978176a4de4154411e5613932",
+      "sha256": "ced3fc46f7139c58b431914e1b7abe6632d78ecb4d484dc605e4302842938fed",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "Owner approval (17 G5-derived ROM pin values only; not merge approval): https://github.com/mao2009/oss-pce-cd-bios/pull/1259#issuecomment-7764890886"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
       }
     },
     {
@@ -83,14 +83,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "78b5221f760b598b3856f02835c4ce340218358c89d7e089e6aa112faeee4e7a",
+      "sha256": "8bd3fbffc7eae3a6570e9895b06ccbed1726131c60851d9e931a49b5a776d135",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "Owner approval (17 G5-derived ROM pin values only; not merge approval): https://github.com/mao2009/oss-pce-cd-bios/pull/1259#issuecomment-7764890886"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
       }
     },
     {
@@ -118,14 +118,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "08a220ac332e800a955ab42ca764edcbfea0c83833735ace4999a7fe84c6036a",
+      "sha256": "c58ae8d5e169dbf2eed9e889af03bad3eace5fcc4957a0b2cb16aa381dd708f5",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "Owner approval (17 G5-derived ROM pin values only; not merge approval): https://github.com/mao2009/oss-pce-cd-bios/pull/1259#issuecomment-7764890886"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
       }
     },
     {
@@ -153,14 +153,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "617f801f5e934b2b743b3f36c13941b1366b5711973852c7d7c2134c9c0db303",
+      "sha256": "13656e8b988a06face5faec49398fd1f80c0338442d539405176e85c39d3dae6",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=stub, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "Owner approval (17 G5-derived ROM pin values only; not merge approval): https://github.com/mao2009/oss-pce-cd-bios/pull/1259#issuecomment-7764890886"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
       }
     },
     {
@@ -188,14 +188,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "133d172c125a1a6956d61c2da2fb778eecf020b9e37d61cc4412223c96416ca0",
+      "sha256": "d542bd54b8e394721f59bd11033b228a365277f9164aa3f301b7075e8bff8745",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "Owner approval (17 G5-derived ROM pin values only; not merge approval): https://github.com/mao2009/oss-pce-cd-bios/pull/1259#issuecomment-7764890886"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
       }
     },
     {
@@ -223,14 +223,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "a2ff1a6fe7c15782e15173db1b6a57a6625032c0bbc9825d07a26f685619039d",
+      "sha256": "a7e7e92eb5d44d9f5e276397b275aef8b016b322cfd2b54ab49590d78f1f4d9f",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "Owner approval (17 G5-derived ROM pin values only; not merge approval): https://github.com/mao2009/oss-pce-cd-bios/pull/1259#issuecomment-7764890886"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
       }
     },
     {
@@ -258,14 +258,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "ae33686951882484db2e2b40e79d9e6fd658c6d72622a7b7160ad40a849794ab",
+      "sha256": "c159de234883a5a380f14a5b6b7428c27aba240da655641c7cb16e8aee675d12",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "Owner approval (17 G5-derived ROM pin values only; not merge approval): https://github.com/mao2009/oss-pce-cd-bios/pull/1259#issuecomment-7764890886"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
       }
     },
     {
@@ -293,14 +293,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "debb3875c1f6a86f7ae50398f18fed070ca4cb224393101447e05acb35decd2d",
+      "sha256": "cc14057ac9a667a248cce767c3c82d78856d769241511ca4cdcc12d15b183d17",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=stub, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "Owner approval (17 G5-derived ROM pin values only; not merge approval): https://github.com/mao2009/oss-pce-cd-bios/pull/1259#issuecomment-7764890886"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
       }
     },
     {
@@ -328,14 +328,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "3ff396d2853b748d89d1c4328a4dcf7f0f3a6f1545546b2b5e70fa0f34d0faca",
+      "sha256": "528884a0c6e855203b3b530f7b93f29ae93fdc445b558d6e812f4c7db793700d",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "Owner approval (17 G5-derived ROM pin values only; not merge approval): https://github.com/mao2009/oss-pce-cd-bios/pull/1259#issuecomment-7764890886"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
       }
     },
     {
@@ -363,14 +363,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "70be557bd5c831e2dfd2abca630989493cf0016c1e9645239a635f3d38b6661c",
+      "sha256": "f692beda33c87b3eea3dd0c234d2f80103301c2067d0dbce7177cc66e1df5a18",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "Owner approval (17 G5-derived ROM pin values only; not merge approval): https://github.com/mao2009/oss-pce-cd-bios/pull/1259#issuecomment-7764890886"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
       }
     },
     {
@@ -398,14 +398,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "e6884fb8818f86ef47d7e11fe90688cc28151f695963f0db9b5afedb940dacee",
+      "sha256": "00d660a375e17ba368e2b813aee58226aa5050cb635d1781eec48e449ef6f362",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "Owner approval (17 G5-derived ROM pin values only; not merge approval): https://github.com/mao2009/oss-pce-cd-bios/pull/1259#issuecomment-7764890886"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
       }
     },
     {
@@ -433,14 +433,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "8404f5c181ba5d483500aa922425cc4a0c18c3c5df28b506c943e4459e57ab6f",
+      "sha256": "13d0018ad41fdb1c049a9027992df62430bff7e524fd2b2d794f4d8aadf5e30d",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=stub, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "Owner approval (17 G5-derived ROM pin values only; not merge approval): https://github.com/mao2009/oss-pce-cd-bios/pull/1259#issuecomment-7764890886"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
       }
     },
     {
@@ -468,14 +468,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "09532d8abbfcc9b74cac2b7c8875b593453e5ca97f1b71f45f9373b9c9a29762",
+      "sha256": "324d83ce19967fec8c5bbf1c37e9713cf7d8b9c45b427cf6a4f55d0e01cc943d",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=stub, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "Owner approval (17 G5-derived ROM pin values only; not merge approval): https://github.com/mao2009/oss-pce-cd-bios/pull/1259#issuecomment-7764890886"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
       }
     },
     {
@@ -503,14 +503,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "54a9d96c43d98bdb911eab0f9a740302811367e1040c5c7dc3bd61b0b204800c",
+      "sha256": "8e09ed6fe3777f54b201692be71160bb98237e7b799f8da03f2ca9907dd50811",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=stub, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "Owner approval (17 G5-derived ROM pin values only; not merge approval): https://github.com/mao2009/oss-pce-cd-bios/pull/1259#issuecomment-7764890886"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
       }
     },
     {
@@ -538,14 +538,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "38049bc26029a6d96d99e491bef5dd296226a0be84e46f18d769d8ed4d6ccbb9",
+      "sha256": "f06aaf4045c6dc28487ab6b1ea2c5b65b5ba5b02c7390d99387f3559d4b98192",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=stub, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "Owner approval (17 G5-derived ROM pin values only; not merge approval): https://github.com/mao2009/oss-pce-cd-bios/pull/1259#issuecomment-7764890886"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
       }
     },
     {
@@ -573,14 +573,14 @@
           "$2B": "stub"
         }
       },
-      "sha256": "603b0e685c002f5af3067ef55d1d0af5a12d5c19aecf5b30ab5d7a587558941d",
+      "sha256": "0a662cc17605c132720f500c3d78d514c4f3de2c3efe96348a9b02188579fccf",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=stub)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "Owner approval (17 G5-derived ROM pin values only; not merge approval): https://github.com/mao2009/oss-pce-cd-bios/pull/1259#issuecomment-7764890886"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
       }
     },
     {
@@ -608,14 +608,14 @@
           "$2B": "experimental"
         }
       },
-      "sha256": "a0b4b2570b5b2d8212814e43e9a27a5cfa722ae9657e468205eed0459bf4abf5",
+      "sha256": "f836fd3cf575402b0ff3d480d19c4f3b21e8f9cd54d85a2475009d7fea3b20bb",
       "generation": {
         "origin_commit": "62726951",
         "procedure": "build_ipl_loader_g5_rom(orig, out, sel=0x0109, mode='debug', variant='main', ['-D','IPL_PUBLIC'], track=2, private_input=False, cd_4A=experimental, cd_25=experimental, cd_24=experimental, cd_36=experimental, cd_35=experimental, cd_2C=experimental, cd_2B=experimental)",
         "pinned_cc65": "71746c829e77f74c2b601a7d16821170c2610df3"
       },
       "approval": {
-        "reference": "Owner approval (17 G5-derived ROM pin values only; not merge approval): https://github.com/mao2009/oss-pce-cd-bios/pull/1259#issuecomment-7764890886"
+        "reference": "https://github.com/mao2009/oss-pce-cd-bios/pull/1260#issuecomment-7791234941"
       }
     }
   ]
