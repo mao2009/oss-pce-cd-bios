@@ -234,6 +234,11 @@ def num(v):
     return None
 
 
+def strict_uint(v):
+    """A trace sequence/count/start: a real nonnegative integer, never a JSON boolean or string."""
+    return v if type(v) is int and v >= 0 else None
+
+
 def mpr_value(status, index):
     """MPR bank for index from get_huc6280_status; entries are {value, index} (mcp_debug_adapter.cpp)."""
     mpr = find(status, "mpr")
@@ -302,7 +307,7 @@ def _trace_reply(c):
 
 def _trace_baseline(c):
     """Sequence position immediately after reset: only later entries are fresh."""
-    baseline = num(_trace_reply(c).get("next_sequence"))
+    baseline = strict_uint(_trace_reply(c).get("next_sequence"))
     if baseline is None:
         raise Fail("FAIL", "unparsable_trace")
     return baseline
@@ -327,15 +332,24 @@ def _verify_checkpoint(c, st, dbg):
 
 
 def _verify_trace_fresh(c, baseline):
-    """Require a non-empty trace whose entries are all newer than the post-reset baseline."""
+    """Require a non-empty, consistent trace window entirely newer than the post-reset baseline.
+
+    Pinned GetTraceLog semantics (0a74ecf): start is the window's first sequence and
+    next_sequence = start + count, so 0 <= oldest_sequence <= start < next_sequence and
+    next_sequence - start == count == len(lines). Blank lines are not trace entries.
+    """
     trace = _trace_reply(c)
     lines = trace.get("lines")
-    if not isinstance(lines, list) or not lines or not all(isinstance(x, str) for x in lines):
+    if (not isinstance(lines, list) or not lines
+            or not all(isinstance(x, str) and x.strip() for x in lines)):
         raise Fail("FAIL", "empty_trace")
-    count, oldest, nxt = num(trace.get("count")), num(trace.get("oldest_sequence")), num(trace.get("next_sequence"))
-    if count is None or oldest is None or nxt is None or count != len(lines):
+    count, oldest = strict_uint(trace.get("count")), strict_uint(trace.get("oldest_sequence"))
+    start, nxt = strict_uint(trace.get("start")), strict_uint(trace.get("next_sequence"))
+    if count is None or oldest is None or start is None or nxt is None:
         raise Fail("FAIL", "inconsistent_trace")
-    if oldest < baseline or nxt <= baseline:
+    if count < 1 or count != len(lines) or not oldest <= start < nxt or nxt - start != count:
+        raise Fail("FAIL", "inconsistent_trace")
+    if oldest < baseline or start < baseline or nxt <= baseline:
         raise Fail("FAIL", "stale_trace")
     return lines
 

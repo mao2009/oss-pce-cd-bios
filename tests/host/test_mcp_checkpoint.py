@@ -290,6 +290,13 @@ FAKE = textwrap.dedent('''\
                         o.pop("oldest_sequence"); o.pop("next_sequence")
                     if mode == "trace_count_mismatch":
                         o["count"] = len(lines) + 1
+                    if mode == "trace_bad_window":
+                        # oldest > next and start before the window, but count still matches lines.
+                        o["oldest_sequence"] = o["next_sequence"] + 1
+                        o["start"] = 0
+                    if mode == "trace_blank_lines":
+                        # count is preserved; every line is empty or whitespace-only.
+                        o["lines"] = [" \t" if i % 2 else "" for i in range(o["count"])]
                     res = txt(o)
             else:
                 res = err("unknown tool")
@@ -449,6 +456,72 @@ class McpCheckpoint(unittest.TestCase):
     @POSIX_FAKE
     def test_trace_count_must_match_lines(self):
         self.assertEqual(self.run_mode("trace_count_mismatch")[:2], ("FAIL", "inconsistent_trace"))
+
+    def trace_reply(self, **overrides):
+        reply = {"lines": ["E000  LDA #$00"], "count": 1, "oldest_sequence": 10,
+                 "start": 10, "next_sequence": 11}
+        reply.update(overrides)
+        return reply
+
+    def verify_trace(self, baseline=10, **overrides):
+        stub = mock.Mock()
+        stub.call.return_value = self.trace_reply(**overrides)
+        return m._verify_trace_fresh(stub, baseline)
+
+    def test_valid_trace_window_still_passes(self):
+        # A retained window may start before the requested one: oldest < start is valid.
+        self.assertEqual(self.verify_trace(oldest_sequence=10, start=11, next_sequence=13,
+                                           count=2, lines=["a", "b"]), ["a", "b"])
+        self.assertEqual(self.verify_trace(baseline=10), ["E000  LDA #$00"])
+
+    def test_trace_window_with_contradictory_sequences_is_rejected(self):
+        for overrides in (
+            {"oldest_sequence": 12, "start": 11, "next_sequence": 11},  # oldest > next
+            {"oldest_sequence": 12, "start": 9, "next_sequence": 12},   # oldest > start
+            {"count": 2, "lines": ["a", "b"], "next_sequence": 13},    # span != count
+            {"start": 12, "next_sequence": 11},                          # start >= next
+        ):
+            with self.subTest(overrides=overrides):
+                with self.assertRaises(m.Fail) as ctx:
+                    self.verify_trace(**overrides)
+                self.assertEqual((ctx.exception.status, ctx.exception.reason),
+                                 ("FAIL", "inconsistent_trace"))
+
+    def test_trace_lines_must_not_be_empty_or_whitespace_only(self):
+        for lines in ([""], ["   "], ["\t\n"], ["E000  NOP", "  "]):
+            with self.subTest(lines=lines):
+                with self.assertRaises(m.Fail) as ctx:
+                    self.verify_trace(lines=lines, count=len(lines))
+                self.assertEqual(ctx.exception.reason, "empty_trace")
+
+    def test_trace_numbers_must_be_strict_nonnegative_integers(self):
+        for field in ("count", "oldest_sequence", "start", "next_sequence"):
+            for bad in (True, -1, "1"):
+                with self.subTest(field=field, bad=bad):
+                    with self.assertRaises(m.Fail) as ctx:
+                        self.verify_trace(**{field: bad})
+                    self.assertEqual(ctx.exception.reason, "inconsistent_trace")
+
+    def test_trace_baseline_rejects_non_strict_sequence(self):
+        for bad in (True, -1, "5"):
+            stub = mock.Mock()
+            stub.call.return_value = {"next_sequence": bad}
+            with self.subTest(bad=bad):
+                with self.assertRaises(m.Fail) as ctx:
+                    m._trace_baseline(stub)
+                self.assertEqual(ctx.exception.reason, "unparsable_trace")
+
+    def test_trace_window_older_than_baseline_is_stale(self):
+        with self.assertRaises(m.Fail) as ctx:
+            self.verify_trace(baseline=10, oldest_sequence=5, start=5, next_sequence=6)
+        self.assertEqual(ctx.exception.reason, "stale_trace")
+
+    @POSIX_FAKE
+    def test_malformed_trace_replies_never_report_pass(self):
+        # End-to-end false-PASS regression: the mutation keeps count == len(lines) and a
+        # sequence newer than the baseline, so only window/line validation can reject it.
+        self.assertEqual(self.run_mode("trace_bad_window")[:2], ("FAIL", "inconsistent_trace"))
+        self.assertEqual(self.run_mode("trace_blank_lines")[:2], ("FAIL", "empty_trace"))
 
     @POSIX_FAKE
     def test_warm_checkpoint_that_does_not_rewrite_ram_fails(self):
