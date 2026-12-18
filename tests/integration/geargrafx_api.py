@@ -501,6 +501,24 @@ def run_probe(probe, rom, cue, count=None, labels=None, traces=False, idle=None)
 # the same 400k cap); the probe stops at the idle PC, so this bounds only a
 # run that never idles.
 RESET_IDLE_STEP_BUDGET = 400_000
+# Finite budget for the loader-fail checkpoint. On this ROM the measured run
+# needs ~800k instructions (READ TOC delays plus bounded phase waits), more
+# than the 400k logo budget; 1,000,000 is the probe's cap when an idle PC is
+# given (tests/integration/geargrafx_api_probe.cpp), so the run is bounded
+# without the budget itself cutting it short. The idle PC is asserted below,
+# so exhausting the budget is a FAIL, never a PASS.
+LOADER_FAIL_STEP_BUDGET = 1_000_000
+# Work-RAM locations judged from the probe's full 8 KiB dump, which starts at
+# $2000: the loader result block and its staging/execution areas
+# (src/cd_load_exec_probe.s), and the guest READ TOC result block
+# (src/cd_toc_select.s).
+WORK_RAM_BASE = 0x2000
+LOADER_RES = 0x2300
+LOADER_BUF = 0x2800
+LOADER_EXEC = 0x3000
+TOC_RES = 0x3F60
+SECTOR_BYTES = 2048
+LOADER_SENTINEL = 0x5A
 # Linked logo wrapper (src/display/logo_display_call.s): PHP PHA TMA #$40 PHA SEI
 # LDA #7 TAM #$40 JSR $C000 PLA TAM #$40 PLA PLP RTS. The JSR $C000 operand is
 # part of the byte string, so a retargeted call fails this contract.
@@ -729,21 +747,19 @@ def main():
         # Normal DEV reset (Issue #1248): SEI LDX #$FF TXS LDA #$F8 TAM #$02
         # JSR logo_display_call, then (Issue #1274) an optional JMP to the boot
         # continuation, then the BRA-self stop loop. Resolve the linked wrapper
-        # from the JSR operand (never a hard-coded address) and stop the probe at
-        # the continuation entry when it is present, else at the BRA itself.
+        # from the JSR operand (never a hard-coded address).
         if data[reset_at:reset_at + 9] != bytes.fromhex('78 a2 ff 9a a9 f8 53 02 20'):
             raise ValueError('reset diagnostic instruction contract mismatch')
         wrapper = int.from_bytes(data[reset_at + 9:reset_at + 11], 'little')
         idle = reset + 11
-        park_x, park_a = 255, None   # fallback: the post-logo BRA-self stop loop
         tail_at = reset_at + 11
-        if data[tail_at:tail_at + 1] == bytes.fromhex('4c'):
-            # Issue #1274: the continuation parks at dev_media_halt for this
-            # dummy (all-zero, unrecognised) disc. Stop there, not at the JMP,
-            # so the probe's 32 extra steps stay in the BRA-self park. The park
-            # keeps A = X = media state ($02).
-            idle = linked_label(args.rom.parent / 'dev.lbl', 'dev_media_halt')
-            park_x, park_a = 2, 2
+        continued = data[tail_at:tail_at + 1] == bytes.fromhex('4c')
+        if continued:
+            # Pre-loader checkpoint: stop at the continuation entry, before it
+            # re-establishes its own CPU state, so the state the logo left is
+            # judged there. The loader changes MPR6 later, so this is the only
+            # place the wrapper's MPR6 restore can be checked.
+            idle = linked_label(args.rom.parent / 'dev.lbl', 'boot_cd_continue')
             tail_at += 3
         if data[tail_at:tail_at + 2] != bytes.fromhex('80 fe'):
             raise ValueError('reset diagnostic instruction contract mismatch')
@@ -758,25 +774,67 @@ def main():
         rows, bank, reset_traces = run_probe(probe, args.rom.resolve(), cue,
                                              count=RESET_IDLE_STEP_BUDGET, labels=reset_labels,
                                              traces=True, idle=idle)
-        assert_execution(rows, idle, park_x, park_a)
-        # Boot-setup contract survives the logo call on the real core: TXS left
-        # SP=$FF and TAM #$02 left MPR1=$F8 in every cycle. The wrapper must
-        # also restore MPR6 to its value at wrapper entry in the same cycle
+        # Post-logo/pre-loader contract on the real core, cold and warm only:
+        # the nonreturning row is 32 instructions past the checkpoint (it leaves
+        # it), so it is not part of this judgement. TXS left SP=$FF, TAM #$02
+        # left MPR1=$F8, the checkpoint is bank0-mapped, and the logo wrapper
+        # restored MPR6 to its wrapper-entry value in the same cycle
         # (ResetMedia re-seeds the MPRs, so cycles cannot be compared to the
         # loaded row).
-        for row in rows[1:]:
+        for cycle in ('cold', 'warm'):
+            row = next(r for r in rows if r['phase'] == cycle)
+            entry = [r for r in reset_traces if r['phase'] == 'wrapper' and r['cycle'] == cycle]
+            if len(entry) != 1:
+                raise ValueError(f'reset wrapper trace missing in the {cycle} cycle')
+            if row['pc'] != idle:
+                raise ValueError(f'reset checkpoint PC mismatch in the {cycle} cycle: {row}')
             if row['sp'] != 255 or row['mpr'][1] != 0xF8:
                 raise ValueError(f'reset idle SP/MPR1 contract mismatch: {row}')
-        for cycle in ('cold', 'warm'):
-            entry = [r for r in reset_traces if r['phase'] == 'wrapper' and r['cycle'] == cycle]
-            idle_rows = [r for r in rows[1:] if r['cycle'] == cycle]
-            if len(entry) != 1 or any(r['mpr'][6] != entry[0]['mpr'][6] for r in idle_rows):
+            if row['mpr'][7] != 0 or row['physical_pc'] != row['pc'] - 0xe000:
+                raise ValueError(f'reset bank0 physical mapping mismatch: {row}')
+            if row['mpr'][6] != entry[0]['mpr'][6]:
                 raise ValueError(f'reset wrapper did not restore MPR6 in the {cycle} cycle')
         expected_bank1_byte = data[1 * 0x2000]
         if rows[0]['pc'] != reset or bank != {'mpr7': 1, 'physical_e000': 8192, 'byte_e000': expected_bank1_byte}:
             raise ValueError('reset vector or bank1 mapping mismatch')
         evidence['observations']['reset'] = rows
         evidence['bank1'] = bank
+        if continued:
+            # Loader-fail checkpoint: for this readable all-zero disc the boot
+            # selects the first DATA track (guest READ TOC) and the loader then
+            # rejects the sector's missing PCEX magic, parking at cd_halt_fail.
+            loader_park = linked_label(args.rom.parent / 'dev.lbl', 'cd_halt_fail')
+            loader_labels = folder / 'loader.lbl'
+            # $3000 is the loader's execution area: a synthetic TRACE label
+            # there would prove the payload ran.
+            loader_labels.write_text('payload_start 3000\n', encoding='ascii')
+            loader_rows, _bank, loader_traces = run_probe(
+                probe, args.rom.resolve(), cue, count=LOADER_FAIL_STEP_BUDGET,
+                labels=loader_labels, traces=True, idle=loader_park)
+            if any(row['phase'] == 'payload_start' for row in loader_traces):
+                raise ValueError('payload executed at $3000 despite the loader-fail contract')
+            for cycle in ('cold', 'warm'):
+                row = next(r for r in loader_rows if r['phase'] == cycle)
+                if row['pc'] != loader_park or row['sp'] != 255 or row['mpr'][7] != 0 \
+                        or row['physical_pc'] != row['pc'] - 0xe000:
+                    raise ValueError(f'loader-fail checkpoint mismatch in the {cycle} cycle: {row}')
+                ram = bytes.fromhex(row['work_ram_hex'])
+                toc = ram[TOC_RES - WORK_RAM_BASE:TOC_RES - WORK_RAM_BASE + 8]
+                if toc[0] != 0 or toc[1] != 7 or toc[2] != 0x01 or toc[3] != 0x01 \
+                        or toc[4:7] != bytes(3) or not toc[7] & 0x04:
+                    raise ValueError(f'loader-fail TOC result block mismatch in the {cycle} cycle: {toc.hex()}')
+                result = ram[LOADER_RES - WORK_RAM_BASE:LOADER_RES - WORK_RAM_BASE + 6]
+                if result[0] != 20 or result[1] != 11 \
+                        or int.from_bytes(result[2:4], 'little') != SECTOR_BYTES \
+                        or result[4] != 0 or result[5] != 0:
+                    raise ValueError(f'loader-fail result block mismatch in the {cycle} cycle: {result.hex()}')
+                # The zero-filled disc was really read into staging (all zero)
+                # while the exec page keeps the loader's sentinel fill.
+                staging = ram[LOADER_BUF - WORK_RAM_BASE:LOADER_BUF - WORK_RAM_BASE + SECTOR_BYTES]
+                exec_page = ram[LOADER_EXEC - WORK_RAM_BASE:LOADER_EXEC - WORK_RAM_BASE + 0x100]
+                if any(staging) or any(byte != LOADER_SENTINEL for byte in exec_page):
+                    raise ValueError(f'loader-fail staging/sentinel mismatch in the {cycle} cycle')
+            evidence['observations']['loader_fail'] = loader_rows
         for slot in (0, 0x48, 0x4A):
             target = int.from_bytes(data[slot*3+1:slot*3+3], 'little')
             handler = int.from_bytes(data[target-0xe000+3:target-0xe000+5], 'little')
