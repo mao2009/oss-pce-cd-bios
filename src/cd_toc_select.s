@@ -56,8 +56,8 @@ TOC_RES = $3F60
 toc_lba = TOC_RES + 4          ; selected INDEX 01 LBA (3 bytes LE)
 TOC_CDB = $3F70               ; 10-byte READ TOC CDB
 TOC_RESP = $3F7A             ; 4-byte TOC response
-TOC_STATUS = $3F7E
-TOC_MSG = $3F7F
+TOC_STATUS = TOC_RES + 9     ; documented result-block fields
+TOC_MSG = TOC_RES + 10
 
 CD_STATUS = $1800
 CD_DATA   = $1801
@@ -96,10 +96,13 @@ fr    = $19
 cd_toc_select:
     lda #$FF
     sta alt
+    ldx #0
     lda #0
-    sta TOC_RES
-    sta TOC_STATUS
-    sta TOC_MSG
+@clear_result:
+    sta TOC_RES,x
+    inx
+    cpx #16
+    bne @clear_result
     sta trk
     sta cnt
     sta r0
@@ -178,6 +181,16 @@ cd_toc_select:
     jmp @bad_msf
 @d3:
     sta fr
+    lda se
+    cmp #60
+    bcc @se_ok
+    jmp @bad_msf
+@se_ok:
+    lda fr
+    cmp #75
+    bcc @fr_ok
+    jmp @bad_msf
+@fr_ok:
     jsr msf_to_lba
     bcs @bad_msf
     lda #7
@@ -419,7 +432,9 @@ toc_command:
     sta CD_STATUS
     lda #PH_COMMAND
     jsr ts_wait_full
-    bcs @err_cmd
+    bcc @cmd_ok
+    jmp @err_cmd
+@cmd_ok:
     ldy #0
 @send:
     lda #PH_COMMAND
@@ -444,7 +459,7 @@ toc_command:
     lda CD_DATA
     sta TOC_RESP,y
     jsr ts_ack_byte
-    bcs @err_ack
+    bcs @err_ack_data
     iny
     cpy #4
     bne @recv
@@ -472,6 +487,8 @@ toc_command:
     bne @err_status
     lda #5
     sta TOC_RES+1
+    lda last
+    sta TOC_RES+8
     clc
     rts
 @err_select:
@@ -483,6 +500,9 @@ toc_command:
 @err_ack:
     lda #$93
     bra @err
+@err_ack_data:
+    lda #$95
+    bra @err
 @err_data:
     lda #$94
     bra @err
@@ -493,6 +513,8 @@ toc_command:
     lda #$97
 @err:
     sta TOC_RES
+    ldx last
+    stx TOC_RES+8
     sec
     rts
 

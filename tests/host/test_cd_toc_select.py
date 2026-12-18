@@ -61,6 +61,21 @@ class TocSourceTests(unittest.TestCase):
         self.assertIn("@fail_code:", self.lines)
         self.assertLess(self.lines.index("@fail_code:"), fail)
 
+    def test_documented_result_fields_are_the_written_ones(self):
+        # docs/145-guest-toc-data-track.md: +8 last $1800, +9 SCSI status, +10 message
+        self.assertIn("TOC_STATUS = TOC_RES + 9", self.lines)
+        self.assertIn("TOC_MSG = TOC_RES + 10", self.lines)
+        self.assertIn("sta TOC_RES+8", self.lines)
+        # the whole 16-byte block is cleared at entry, so unwritten fields are not stale
+        self.assertIn("cpx #16", self.lines)
+
+    def test_msf_field_ranges_are_rejected(self):
+        se = self.lines.index("cmp #60")
+        fr = self.lines.index("cmp #75")
+        self.assertLess(se, fr)
+        self.assertIn("jmp @bad_msf", self.lines[se:fr])
+        self.assertIn("jmp @bad_msf", self.lines[fr:])
+
     def test_result_block_does_not_overlap_documented_regions(self):
         import re
         source = self.text

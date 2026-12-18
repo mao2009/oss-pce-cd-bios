@@ -66,9 +66,9 @@ make dev-rom
 python3 tests/integration/geargrafx_1274_boot_transition.py
 ```
 
-At this revision it reports `PASS Issue #1274 normal DEV boot transition via
+At the observation revision `6c536a5` it reports `PASS Issue #1274 normal DEV boot transition via
 real Geargrafx: 5 positive scenarios (cold+warm, logo -> media -> loader ->
-payload)`. That line is a status tally, not five payload successes: the
+payload)`. (The tally has since grown with the #145 TOC cases; see section 11.) That line is a status tally, not five payload successes: the
 counter sums every suite result whose status is `PASS`. The five are two
 positive runs (diagnostic payload from LBA 5 and from LBA 15, each checked
 cold and warm) plus three expected rejections (media magic mismatch,
