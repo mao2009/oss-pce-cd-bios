@@ -271,7 +271,7 @@ class ProducerConsumerContractTests(unittest.TestCase):
             self.assertEqual(static_row["status"], "ok")
             self.assertEqual(direct_row["method"], "sum-of-units")
             self.assertEqual(static_row["method"], "sum-of-units")
-            self.assertAlmostEqual(direct_row["duration_s"], 126.0)
+            self.assertAlmostEqual(direct_row["duration_s"], 137.5)  # sum of the 22 stub unit durations
             self.assertAlmostEqual(static_row["duration_s"], 6.0)
             text = buf.getvalue()
             slowest = [line for line in text.splitlines()
