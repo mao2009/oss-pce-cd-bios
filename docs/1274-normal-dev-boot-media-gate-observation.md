@@ -68,8 +68,17 @@ python3 tests/integration/geargrafx_1274_boot_transition.py
 
 At this revision it reports `PASS Issue #1274 normal DEV boot transition via
 real Geargrafx: 5 positive scenarios (cold+warm, logo -> media -> loader ->
-payload)`. Commercial media cannot be part of public CI; the five-minute
-captures are owner-local evidence.
+payload)`. That line is a status tally, not five payload successes: the
+counter sums every suite result whose status is `PASS`. The five are two
+positive runs (diagnostic payload from LBA 5 and from LBA 15, each checked
+cold and warm) plus three expected rejections (media magic mismatch,
+one-byte-off magic, aborted media READ). The remaining negative cases (`PCEX` field
+errors, bad IPL magic, two-sector request, partial payload READ, tampered
+transfer, wrong marker) and the judge-mutation checks are recorded as
+`PASS_EXPECTED_FAILURE`, and the no-media observation is `BLOCKED`; none of
+them is in the five. Only the two positive runs execute the diagnostic
+payload, which is not an IPL. Commercial media cannot be part of public CI;
+the five-minute captures are owner-local evidence.
 
 ## 4. Results
 
@@ -79,7 +88,7 @@ SCSI status, message, last $1800]` (`src/cd_media_state.s`).
 | Condition | Media | LBA 0 READ | `MS_RES` at stop | CPU at 5 min | Stage reached |
 | --- | --- | --- | --- | --- | --- |
 | A | none | no DATA_IN | `03 06 00 00 00 00 00` (`NO_DATA`) | `PC=$F028` (`dev_media_halt`) | 2 |
-| B | project synthetic | 2048 bytes | `01 06 00 08 00 00 00` (`MEDIA_SIGNATURE_OK`) | `PC=$F4CB` (`cd_halt_ok`) | 5 |
+| B | project synthetic | 2048 bytes | `01 06 00 08 00 00 00` (`MEDIA_SIGNATURE_OK`) | `PC=$F4CB` (`cd_halt_ok`) | 3 + diagnostic payload execution (non-IPL) |
 | C1 | commercial disc 1 | 2048 bytes, GOOD | `02 06 00 08 00 00 00` (`MEDIA_UNRECOGNISED`) | `PC=$F028` (`dev_media_halt`) | 2 |
 | C2 | commercial disc 2 | 2048 bytes, GOOD | `02 06 00 08 00 00 00` (`MEDIA_UNRECOGNISED`) | `PC=$F028` (`dev_media_halt`) | 2 |
 
@@ -162,7 +171,7 @@ LBA 0 read therefore returns audio-track bytes (non-magic data in one case,
 zeros in the other), and the signature check cannot succeed. This is a
 structural explanation, not a claim about every disc.
 
-## 7. Next blockers (code-derived, not executed)
+## 7. Next blockers (code-derived predictions, not executed)
 
 Because the gate was not bypassed, the following are read from the source and
 are **not** measurements:
@@ -170,12 +179,14 @@ are **not** measurements:
 1. `cd_entry` reads LBA 5 and requires the `PCEX` header (magic, length, entry
    range, checksum) before jumping to `$3000` (`src/cd_load_exec_probe.s`).
    A commercial disc's IPL is not at LBA 5 and does not carry `PCEX`, so even
-   an accepted disc would stop in `cd_halt_fail` at a header check.
+   an accepted disc is predicted to stop in `cd_halt_fail` at a header check.
+   This is a conditional prediction; the `PCEX` rejection itself was not run
+   against commercial media.
 2. The normal DEV boot has no IPL loader connection. The PUBLIC IPL loader
    used by the experimental/G5 work needs the data track's `INDEX 01` LBA;
    [the #1274 survey](1274-boot-transition.md) records that discovery as not
    implemented in this boot path. [#729](https://github.com/mao2009/oss-pce-cd-bios/issues/729)
-   covers stat-only `INDEX 01` derivation tooling, and
+   (closed) covered stat-only `INDEX 01` derivation tooling, and
    [#802](https://github.com/mao2009/oss-pce-cd-bios/issues/802) covers the
    commercial IPL path with the experimental wiring.
 3. If an IPL were loaded and executed, the next boundary would be the first
@@ -187,15 +198,39 @@ are **not** measurements:
 
 ## 8. Recommended priority
 
-1. Identify media from the data track's `INDEX 01`, not from a magic at LBA 0,
-   reusing the existing CUE/stat-only analysis rather than a new parser.
-2. Connect the PUBLIC IPL loader to the normal DEV boot only after that
-   selection exists, preserving the existing bank map and reservation.
-3. Re-run this same long observation and record the first failing BIOS API
-   with the #635 harness.
+Host-side CUE analysis and guest-side media selection are different contracts.
+`tools/cue_analysis.py` reads CUE/BIN layout on the host and is useful as a
+development oracle; the BIOS never sees CUE text and must obtain TOC data from
+the drive itself. Feeding a host-derived `IPL_SEL` into the normal DEV boot is
+not automatic media identification.
 
-No bypass of the media gate, no commercial-media-specific hard-coding, and no
-speculative API implementation is proposed.
+Host side (validation oracle, not shipped logic):
+
+1. Derive the expected `INDEX 01` LBA with `tools/cue_analysis.py` and check it
+   against synthetic media layouts.
+
+Guest/BIOS side (the actual contract to design and review):
+
+1. Establish how TOC information is obtained (`CD_DINFO` `$0B`;
+   [#236](https://github.com/mao2009/oss-pce-cd-bios/issues/236) /
+   [#237](https://github.com/mao2009/oss-pce-cd-bios/issues/237) /
+   [#238](https://github.com/mao2009/oss-pce-cd-bios/issues/238)), and
+   identify AUDIO versus DATA tracks.
+2. Define the MSF-to-LBA conversion contract and select the data track's
+   `INDEX 01` LBA.
+3. Validate the read range, the IPL header, the load address, and the entry
+   point before any jump.
+4. Reject invalid, unsupported, or unreadable media safely. A data track
+   alone must never be accepted as a valid IPL.
+5. Only then connect the loader to the normal DEV boot, preserving the bank map
+   and the `$E800-$EFFF` reservation, and re-run this observation to record
+   the first failing BIOS API with the #635 harness.
+
+This handoff is tracked in
+[#145](https://github.com/mao2009/oss-pce-cd-bios/issues/145), with cross-links
+to #291, #635, #802, and the CD_DINFO issues. No bypass of the media gate, no
+commercial-media-specific hard-coding, and no speculative API implementation
+is proposed.
 
 ## 9. Safety contract
 
