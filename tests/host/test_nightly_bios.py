@@ -82,19 +82,37 @@ class BiosStateTests(unittest.TestCase):
             nightly.decide("invalid", bios_state(), nightly.BIOS)
 
 
+def public_inventory(run_id=1, sha=SHA, expired=False, name=None, head_branch="main",
+                     repository_id=7, head_repository_id=7):
+    return [{"artifacts": [{
+        "id": 9, "name": name or f"nightly-bios-dev-{sha}", "expired": expired,
+        "workflow_run": {"id": run_id, "head_sha": sha, "head_branch": head_branch,
+                         "repository_id": repository_id,
+                         "head_repository_id": head_repository_id}}]}]
+
+
 class BiosBaselineTests(unittest.TestCase):
-    def find(self, metadata=None, state=..., pages=None):
+    def find(self, metadata=None, state=..., state_pages=None, public_pages=..., public_error=None):
         calls = []
-        pages = pages if pages is not None else [{"artifacts": [{"id": 1, "expired": False,
-                                                                 "workflow_run": {"id": 1}}]}]
-        run = {"status": "completed", "conclusion": "success",
-               "path": nightly.BIOS.workflow_path, "head_branch": "main", "head_sha": SHA}
+        state_pages = state_pages if state_pages is not None else [
+            {"artifacts": [{"id": 1, "expired": False, "workflow_run": {"id": 1}}]}]
+        public_pages = public_inventory() if public_pages is ... else public_pages
+        run = {"id": 1, "status": "completed", "conclusion": "success",
+               "path": nightly.BIOS.workflow_path, "head_branch": "main", "head_sha": SHA,
+               "repository": {"id": 7}}
         run.update(metadata or {})
 
         def fake(*args):
             calls.append(args)
             if "--paginate" in args:
-                return json.dumps(pages)
+                endpoint = args[-1]
+                if "name=nightly-bios-success-state" in endpoint:
+                    return json.dumps(state_pages)
+                if "name=nightly-bios-dev-" in endpoint:
+                    if public_error is not None:
+                        raise public_error
+                    return json.dumps(public_pages)
+                raise AssertionError(endpoint)
             if args[0] == "api":
                 return json.dumps(run)
             self.assertEqual(nightly.BIOS.state_artifact, args[args.index("--name") + 1])
@@ -131,6 +149,174 @@ class BiosBaselineTests(unittest.TestCase):
         with patch("nightly.gh", side_effect=OSError("network")):
             with self.assertRaisesRegex(ValueError, "indeterminate"):
                 nightly.find_baseline("owner/repo", "999", nightly.BIOS)
+
+    def test_public_artifact_from_the_owning_run_is_required_to_skip(self):
+        self.assertEqual(bios_state(), self.find()[0])
+        for pages in ([], [{"artifacts": []}]):
+            with self.subTest(pages=pages):
+                self.assertIsNone(self.find(public_pages=pages)[0])
+
+    def test_expired_public_artifact_forces_rebuild(self):
+        self.assertIsNone(self.find(public_pages=public_inventory(expired=True))[0])
+
+    def test_public_artifact_must_match_run_and_sha_identity(self):
+        for pages in (public_inventory(run_id=2), public_inventory(sha=OTHER),
+                      public_inventory(name=f"nightly-bios-dev-{OTHER}"),
+                      public_inventory(head_branch="feature"),
+                      public_inventory(repository_id=8),
+                      public_inventory(head_repository_id=8)):
+            with self.subTest(pages=pages):
+                self.assertIsNone(self.find(public_pages=pages)[0])
+
+    def test_public_artifact_inventory_failure_is_indeterminate(self):
+        with self.assertRaisesRegex(ValueError, "indeterminate"):
+            self.find(public_error=OSError("network"))
+
+    def test_malformed_public_inventory_is_indeterminate(self):
+        for pages in ({}, [{"artifacts": None}], [None],
+                      [{"artifacts": [{"name": "x"}]}],
+                      [{"artifacts": [{"name": f"nightly-bios-dev-{SHA}", "expired": False,
+                                       "workflow_run": {}}]}]):
+            with self.subTest(pages=pages):
+                with self.assertRaisesRegex(ValueError, "indeterminate"):
+                    self.find(public_pages=pages)
+
+    def test_no_public_rom_bytes_are_downloaded(self):
+        _, calls = self.find()
+        names = [call[call.index("--name") + 1] for call in calls if "--name" in call]
+        self.assertEqual(["nightly-bios-success-state"], names)
+
+
+class RequiredCiTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        workflows = self.root / ".github/workflows"
+        workflows.mkdir(parents=True)
+        (workflows / "push.yml").write_text(
+            "on:\n  push:\n    branches: [main]\njobs:\n  verify:\n    runs-on: x\n"
+            "    steps:\n      - run: true\n")
+        (workflows / "pr.yml").write_text(
+            "on: [pull_request]\njobs:\n  guard-pr:\n    runs-on: x\n"
+            "    steps:\n      - run: true\n")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def verify(self, rules=None, runs=None, checks=None, api_error=None):
+        rules = rules if rules is not None else [{
+            "type": "required_status_checks", "parameters": {"required_status_checks": [
+                {"context": "verify"}, {"context": "guard-pr"}]}}]
+        runs = runs if runs is not None else [{
+            "id": 1, "head_sha": SHA, "head_branch": "main", "event": "push",
+            "status": "completed", "path": ".github/workflows/push.yml"}]
+        checks = checks if checks is not None else [{
+            "id": 1, "name": "verify", "status": "completed", "conclusion": "success",
+            "head_sha": SHA, "run_id": 1}]
+
+        def fake(*args):
+            endpoint = args[-1]
+            if api_error is not None:
+                raise api_error
+            if "rules/branches/main" in endpoint:
+                return rules
+            if "/actions/runs?" in endpoint:
+                return [{"workflow_runs": runs}]
+            if "/jobs?" in endpoint:
+                return [{"jobs": checks}]
+            raise AssertionError(endpoint)
+
+        with patch("nightly.api", side_effect=fake):
+            return nightly.verify_required_ci("owner/repo", SHA, root=self.root)
+
+    def test_all_push_checks_succeed_and_pr_only_check_is_not_applicable(self):
+        result = self.verify()
+        self.assertEqual(["verify"], result["verified_push"])
+        self.assertEqual(["guard-pr"], result["not_applicable_push"])
+
+    def test_other_sha_run_is_refused(self):
+        runs = [{"id": 1, "head_sha": OTHER, "head_branch": "main", "event": "push",
+                 "status": "completed", "path": ".github/workflows/push.yml"}]
+        with self.assertRaises(ValueError):
+            self.verify(runs=runs)
+
+    def test_pending_run_is_refused(self):
+        runs = [{"id": 1, "head_sha": SHA, "head_branch": "main", "event": "push",
+                 "status": "in_progress", "path": ".github/workflows/push.yml"}]
+        with self.assertRaisesRegex(ValueError, "still in_progress"):
+            self.verify(runs=runs)
+
+    def test_failed_cancelled_or_skipped_check_is_refused(self):
+        for conclusion in ("failure", "cancelled", "skipped", "neutral", None):
+            with self.subTest(conclusion=conclusion):
+                checks = [{"id": 1, "name": "verify", "status": "completed", "conclusion": conclusion,
+                           "head_sha": SHA, "run_id": 1}]
+                with self.assertRaises(ValueError):
+                    self.verify(checks=checks)
+
+    def test_missing_required_check_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "missing"):
+            self.verify(checks=[])
+
+    def test_unrelated_workflow_check_does_not_satisfy(self):
+        # The required "verify" context lives in another (for example PR) run, which is
+        # never queried: jobs are read only from the main push runs.
+        checks = [{"id": 1, "name": "scope", "status": "completed", "conclusion": "success",
+                   "head_sha": SHA, "run_id": 1}]
+        with self.assertRaisesRegex(ValueError, "missing"):
+            self.verify(checks=checks)
+
+    def test_latest_check_decides_after_a_rerun(self):
+        checks = [
+            {"id": 1, "name": "verify", "status": "completed", "conclusion": "success",
+             "head_sha": SHA, "run_id": 1},
+            {"id": 2, "name": "verify", "status": "completed", "conclusion": "failure",
+             "head_sha": SHA, "run_id": 1},
+        ]
+        with self.assertRaises(ValueError):
+            self.verify(checks=checks)
+
+    def test_api_failure_is_not_a_skip(self):
+        with self.assertRaisesRegex(ValueError, "indeterminate"):
+            self.verify(api_error=ValueError("GitHub API unavailable/invalid response; Nightly decision indeterminate"))
+
+    def test_required_check_with_no_defining_workflow_is_refused(self):
+        rules = [{"type": "required_status_checks", "parameters": {
+            "required_status_checks": [{"context": "unknown"}]}}]
+        with self.assertRaisesRegex(ValueError, "not defined"):
+            self.verify(rules=rules)
+
+    def test_push_workflow_that_ignores_main_is_not_applicable(self):
+        path = self.root / ".github/workflows/push.yml"
+        path.write_text("on:\n  push:\n    branches-ignore: [main]\njobs:\n  verify:\n"
+                        "    runs-on: x\n    steps:\n      - run: true\n")
+        result = self.verify(checks=[])
+        self.assertEqual(["guard-pr", "verify"], result["not_applicable_push"])
+
+    def test_tag_only_push_workflow_is_not_applicable_to_main(self):
+        (self.root / ".github/workflows/push.yml").write_text(
+            "on:\n  push:\n    tags: [v*]\njobs:\n  verify:\n    runs-on: x\n"
+            "    steps:\n      - run: true\n")
+        result = self.verify(checks=[])
+        self.assertIn("verify", result["not_applicable_push"])
+
+    def test_empty_push_branch_filter_is_refused(self):
+        (self.root / ".github/workflows/push.yml").write_text(
+            "on:\n  push:\n    branches: []\njobs:\n  verify:\n    runs-on: x\n"
+            "    steps:\n      - run: true\n")
+        with self.assertRaises(ValueError):
+            self.verify()
+
+    def test_malformed_run_payload_is_refused(self):
+        for runs in ([{}], [{"id": 1, "head_sha": SHA, "head_branch": "main", "event": "pull_request",
+                             "status": "completed", "path": "x"}]):
+            with self.subTest(runs=runs):
+                with self.assertRaises(ValueError):
+                    self.verify(runs=runs)
+
+    def test_no_push_run_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "missing"):
+            self.verify(runs=[])
 
 
 class BiosRecordTests(unittest.TestCase):
@@ -208,11 +394,15 @@ class BiosRecordTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output, summary = Path(directory) / "output", Path(directory) / "summary"
             env = {"SOURCE_SHA": SHA, "GITHUB_REPOSITORY": "owner/repo", "GITHUB_RUN_ID": "999",
-                   "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary)}
+                   "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary),
+                   "GITHUB_REF": "refs/heads/main", "GITHUB_SHA": SHA}
             with patch.dict(os.environ, env), \
+                    patch("nightly.verify_required_ci") as verify, \
                     patch("nightly.find_baseline", return_value=bios_state()) as find, \
-                    patch("sys.argv", ["nightly.py", "--kind", "bios", "plan"]):
+                    patch("sys.argv", ["nightly.py", "--kind", "bios", "plan",
+                                       "--ref", "refs/heads/main", "--event-sha", SHA]):
                 nightly.main()
+            self.assertEqual(("owner/repo", SHA), verify.call_args.args)
             self.assertEqual((nightly.BIOS,), find.call_args.args[2:])
             self.assertIn("build=false", output.read_text())
 
@@ -273,6 +463,69 @@ class PinDetectionTests(unittest.TestCase):
             with self.subTest(manifest=manifest):
                 with self.assertRaises(ValueError):
                     self.pin_state(manifest)
+
+
+class MainRefTests(unittest.TestCase):
+    def plan(self, ref="refs/heads/main", event_sha=SHA, env_ref=None, env_sha=None,
+             arguments=None, source_sha=SHA):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "output"
+            summary = Path(directory) / "summary"
+            env = {"SOURCE_SHA": source_sha, "GITHUB_REPOSITORY": "owner/repo", "GITHUB_RUN_ID": "999",
+                   "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary),
+                   "GITHUB_REF": env_ref if env_ref is not None else ref,
+                   "GITHUB_SHA": env_sha if env_sha is not None else event_sha}
+            argv = ["nightly.py", "--kind", "bios", "plan"] + (arguments if arguments is not None else
+                    ["--ref", ref, "--event-sha", event_sha])
+            with patch.dict(os.environ, env), patch("nightly.verify_required_ci"), \
+                    patch("nightly.find_baseline", return_value=None), patch("sys.argv", argv):
+                nightly.main()
+            return output.read_text()
+
+    def test_main_ref_is_accepted_for_schedule_and_dispatch(self):
+        self.assertIn(f"source_sha={SHA}", self.plan())
+
+    def test_branch_and_tag_refs_are_refused(self):
+        for ref in ("refs/heads/feature", "refs/tags/v1.0.0", "main"):
+            with self.subTest(ref=ref), self.assertRaises(ValueError):
+                self.plan(ref=ref)
+
+    def test_event_sha_must_match_the_checkout(self):
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            self.plan(event_sha=OTHER)
+
+    def test_moving_main_cannot_replace_the_event_sha(self):
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            self.plan(event_sha=SHA, source_sha=OTHER)
+
+    def test_cli_values_cannot_disagree_with_the_environment(self):
+        with self.assertRaisesRegex(ValueError, "disagrees with GITHUB_REF"):
+            self.plan(ref="refs/heads/main", env_ref="refs/heads/feature")
+        with self.assertRaisesRegex(ValueError, "disagrees with GITHUB_SHA"):
+            self.plan(event_sha=SHA, env_sha=OTHER)
+
+    def test_bios_plan_requires_explicit_ref_and_event_sha(self):
+        with self.assertRaisesRegex(ValueError, "requires --ref and --event-sha"):
+            self.plan(arguments=[])
+
+    def test_fixture_plan_keeps_its_historical_policy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "output"
+            env = {"SOURCE_SHA": SHA, "GITHUB_REPOSITORY": "owner/repo", "GITHUB_RUN_ID": "999",
+                   "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(Path(directory) / "summary"),
+                   "GITHUB_REF": "refs/tags/v1", "GITHUB_SHA": OTHER}
+            with patch.dict(os.environ, env), patch("nightly.find_baseline", return_value=None), \
+                    patch("sys.argv", ["nightly.py", "plan"]):
+                nightly.main()
+            self.assertIn(f"source_sha={SHA}", output.read_text())
+
+    def test_workflow_pins_the_event_sha_and_the_planned_build_sha(self):
+        text = (ROOT / ".github/workflows/nightly-bios.yml").read_text(encoding="utf-8")
+        self.assertIn("ref: ${{ github.sha }}", text)
+        self.assertIn('test "$(git rev-parse HEAD)" = "${{ github.sha }}"', text)
+        self.assertIn('test "$(git rev-parse HEAD)" = "${{ needs.plan.outputs.source_sha }}"', text)
+        self.assertIn('--ref "$GITHUB_REF" --event-sha "$GITHUB_SHA"', text)
+        self.assertIn('--event-sha "$GITHUB_SHA"', text)
 
 
 if __name__ == "__main__":

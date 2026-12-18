@@ -6,6 +6,7 @@ DEV Nightly. Each kind has its own artifact name, state file, workflow path and
 schema, so one Nightly can never use the other's success marker.
 """
 import argparse
+import fnmatch
 import hashlib
 import json
 import os
@@ -39,19 +40,23 @@ SHA64 = re.compile(r"[0-9a-f]{64}")
 class Kind:
     """The identity of one Nightly state family."""
 
-    def __init__(self, label, schema, status, state_artifact, state_file, workflow_path):
+    def __init__(self, label, schema, status, state_artifact, state_file, workflow_path,
+                 public_artifact_prefix=None):
         self.label = label
         self.schema = schema
         self.status = status
         self.state_artifact = state_artifact
         self.state_file = state_file
         self.workflow_path = workflow_path
+        # The ROM artifact that must still exist before this kind may skip.
+        # None keeps the historical fixture behavior unchanged.
+        self.public_artifact_prefix = public_artifact_prefix
 
 
 FIXTURE = Kind("fixture", SCHEMA, STATUS, "nightly-success-state", "nightly-state.json",
                ".github/workflows/nightly.yml")
 BIOS = Kind("bios", BIOS_SCHEMA, BIOS_STATUS, "nightly-bios-success-state", "nightly-bios-state.json",
-            ".github/workflows/nightly-bios.yml")
+            ".github/workflows/nightly-bios.yml", public_artifact_prefix="nightly-bios-dev-")
 KINDS = {"fixture": FIXTURE, "bios": BIOS}
 
 
@@ -122,6 +127,195 @@ def api(*arguments):
         raise ValueError("GitHub API unavailable/invalid response; Nightly decision indeterminate") from error
 
 
+def _public_artifact_available(repository, kind, source_sha, run_id, run):
+    """The public ROM artifact still exists, unexpired, from the owning run.
+
+    Metadata only: the ROM bytes are never downloaded to make a skip decision.
+    """
+    if kind.public_artifact_prefix is None:
+        return True
+    name = kind.public_artifact_prefix + source_sha
+    pages = api("--paginate", "--slurp",
+                f"repos/{repository}/actions/artifacts?name={name}&per_page=100")
+    if (not isinstance(pages, list) or any(not isinstance(page, dict)
+            or not isinstance(page.get("artifacts"), list) for page in pages)):
+        raise ValueError("GitHub API invalid artifact inventory; Nightly decision indeterminate")
+    run_repository = run.get("repository")
+    for page in pages:
+        for item in page["artifacts"]:
+            if not (isinstance(item, dict) and {"name", "expired", "workflow_run"} <= item.keys()
+                    and isinstance(item["workflow_run"], dict)
+                    and {"id", "head_sha", "head_branch", "repository_id",
+                         "head_repository_id"} <= item["workflow_run"].keys()):
+                raise ValueError("GitHub API invalid artifact inventory; Nightly decision indeterminate")
+            owner = item["workflow_run"]
+            if item["expired"] is not False or item["name"] != name:
+                continue
+            if (str(owner["id"]) == str(run_id) and owner["head_sha"] == source_sha
+                    and owner["head_branch"] == "main"
+                    and owner["repository_id"] == owner["head_repository_id"]
+                    and (not isinstance(run_repository, dict)
+                         or owner["repository_id"] == run_repository.get("id"))):
+                return True
+    return False
+
+
+def _pages(endpoint):
+    pages = api("--paginate", "--slurp", endpoint)
+    if not isinstance(pages, list) or any(not isinstance(page, dict) for page in pages):
+        raise ValueError("GitHub API invalid paginated response; Nightly decision indeterminate")
+    return pages
+
+
+def _required_contexts(repository):
+    """The required status-check names declared by main's ruleset, never a copy in this repo."""
+    rules = api(f"repos/{repository}/rules/branches/main")
+    if not isinstance(rules, list):
+        raise ValueError("GitHub API invalid main rules; Nightly decision indeterminate")
+    contexts = set()
+    for rule in rules:
+        if not isinstance(rule, dict):
+            raise ValueError("GitHub API invalid main rules; Nightly decision indeterminate")
+        if rule.get("type") != "required_status_checks":
+            continue
+        parameters = rule.get("parameters")
+        checks = parameters.get("required_status_checks") if isinstance(parameters, dict) else None
+        if not isinstance(checks, list):
+            raise ValueError("GitHub API invalid required status checks; Nightly decision indeterminate")
+        for check in checks:
+            if not isinstance(check, dict) or not isinstance(check.get("context"), str) or not check["context"]:
+                raise ValueError("GitHub API invalid required status checks; Nightly decision indeterminate")
+            contexts.add(check["context"])
+    if not contexts:
+        raise ValueError("main declares no required status checks; cannot verify CI")
+    return contexts
+
+
+def _push_targets_main(triggers):
+    """Whether a workflow's on: triggers include push to main."""
+    if isinstance(triggers, str):
+        return triggers == "push"
+    if isinstance(triggers, list):
+        return "push" in triggers
+    if not isinstance(triggers, dict):
+        return False
+    push = triggers.get("push")
+    if push is None:
+        return False
+    if not isinstance(push, dict):
+        return True
+    branches, ignored = push.get("branches"), push.get("branches-ignore")
+    if branches is not None:
+        if not isinstance(branches, list) or not branches:
+            raise ValueError("workflow push branches is not a non-empty list")
+        return any(fnmatch.fnmatchcase("main", str(pattern)) for pattern in branches)
+    if ignored is not None:
+        if not isinstance(ignored, list):
+            raise ValueError("workflow push branches-ignore is not a list")
+        return not any(fnmatch.fnmatchcase("main", str(pattern)) for pattern in ignored)
+    # GitHub runs a push workflow restricted to tags only for tags, never for a branch.
+    if "tags" in push or "tags-ignore" in push:
+        return False
+    return True
+
+
+def _workflow_definitions(root):
+    """{workflow file: (push-to-main?, job ids and literal job names)} for the selected commit."""
+    try:
+        import yaml
+    except ImportError as error:
+        raise ValueError("PyYAML is unavailable; cannot classify main push workflows") from error
+    workflows = {}
+    for path in sorted((Path(root) / ".github/workflows").glob("*.y*ml")):
+        try:
+            document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except yaml.YAMLError as error:
+            raise ValueError(f"cannot parse workflow {path.name}: {error}") from error
+        if not isinstance(document, dict):
+            raise ValueError(f"workflow {path.name} is not a mapping")
+        jobs = document.get("jobs")
+        if not isinstance(jobs, dict):
+            raise ValueError(f"workflow {path.name} has no jobs mapping")
+        definitions = set()
+        for job_id, body in jobs.items():
+            if not isinstance(job_id, str):
+                raise ValueError(f"workflow {path.name} has a non-string job id")
+            definitions.add(job_id)
+            if isinstance(body, dict) and isinstance(body.get("name"), str):
+                definitions.add(body["name"])
+        triggers = document["on"] if "on" in document else document.get(True)
+        workflows[path.name] = (_push_targets_main(triggers), definitions)
+    if not workflows:
+        raise ValueError("no workflow files found; cannot classify required checks")
+    return workflows
+
+
+def required_ci_scope(repository, root=ROOT):
+    """Required contexts, split by whether main push CI can produce them.
+
+    PR-only required checks (for example real-core harness jobs) cannot exist on a
+    main push, so they are recorded as not applicable instead of being required
+    forever. Any context that a main push workflow defines stays required.
+    """
+    contexts = _required_contexts(repository)
+    workflows = _workflow_definitions(root)
+    applicable, not_applicable = set(), set()
+    for context in sorted(contexts):
+        definitions = [push_main for push_main, names in workflows.values() if context in names]
+        if not definitions:
+            raise ValueError(f"required check {context!r} is not defined by any workflow")
+        (applicable if any(definitions) else not_applicable).add(context)
+    return contexts, applicable, not_applicable
+
+
+def verify_required_ci(repository, sha, root=ROOT):
+    """Refuse publication unless main push Required CI succeeded for this exact SHA.
+
+    Required contexts come from main's live ruleset. Contexts produced only by
+    pull-request workflows cannot exist on a main push and are recorded as not
+    applicable; a context defined by a main push workflow must be present and
+    successful. Jobs are read per push run, so a PR check can never satisfy it.
+    """
+    contexts, applicable, not_applicable = required_ci_scope(repository, root)
+    runs = [run for page in _pages(f"repos/{repository}/actions/runs?head_sha={sha}&branch=main&event=push&per_page=100")
+            for run in page.get("workflow_runs", [])]
+    if not runs:
+        raise ValueError(f"no main push workflow run exists for {sha}; required CI is missing")
+    for run in runs:
+        if not isinstance(run, dict) or not {"id", "head_sha", "head_branch", "event", "status", "path"} <= run.keys():
+            raise ValueError("GitHub API invalid workflow run; Nightly decision indeterminate")
+        if run["head_sha"] != sha or run["head_branch"] != "main" or run["event"] != "push":
+            raise ValueError("main push workflow run identity does not match the selected commit")
+        if run["status"] != "completed":
+            raise ValueError(f"main push CI is still {run['status']} for {sha}; refusing to publish")
+    run_ids = {run["id"] for run in runs}
+    jobs = []
+    for run in runs:
+        for page in _pages(f"repos/{repository}/actions/runs/{run['id']}/jobs?per_page=100"):
+            page_jobs = page.get("jobs")
+            if not isinstance(page_jobs, list):
+                raise ValueError("GitHub API invalid job inventory; Nightly decision indeterminate")
+            jobs += page_jobs
+    for job in jobs:
+        if not (isinstance(job, dict) and {"id", "name", "head_sha", "status", "conclusion", "run_id"} <= job.keys()
+                and job["run_id"] in run_ids):
+            raise ValueError("GitHub API invalid job; Nightly decision indeterminate")
+        if job["head_sha"] != sha:
+            raise ValueError("main push job belongs to another commit; Nightly decision indeterminate")
+    for context in sorted(contexts):
+        matching = [job for job in jobs if job["name"] == context]
+        if not matching and context in not_applicable:
+            continue
+        if not matching:
+            raise ValueError(f"required check {context!r} is missing from main push CI for {sha}")
+        latest = max(matching, key=lambda job: job["id"])
+        if latest["status"] != "completed" or latest["conclusion"] != "success":
+            raise ValueError(f"required check {context!r} is {latest['status']}/{latest['conclusion']}, "
+                             "not completed success")
+    return {"sha": sha, "required": sorted(contexts), "verified_push": sorted(applicable),
+            "not_applicable_push": sorted(not_applicable)}
+
+
 def find_baseline(repository, current_run, kind=FIXTURE):
     # Paginate artifacts, not workflow runs: skipped successful runs have no marker.
     pages = api("--paginate", "--slurp",
@@ -152,7 +346,8 @@ def find_baseline(repository, current_run, kind=FIXTURE):
                 baseline = json.loads((Path(directory) / kind.state_file).read_text())
             except (subprocess.CalledProcessError, OSError, json.JSONDecodeError):
                 continue  # expired/racing/legacy state -> conservatively rebuild
-        if _validator(kind)(baseline) and baseline["source_sha"] == run.get("head_sha"):
+        if (_validator(kind)(baseline) and baseline["source_sha"] == run.get("head_sha")
+                and _public_artifact_available(repository, kind, baseline["source_sha"], run_id, run)):
             return baseline
     return None
 
@@ -293,10 +488,28 @@ def main():
                         help="BIOS record: a build output directory with one manifest.json and one *.pce")
     parser.add_argument("--source-sha",
                         help="exact main commit to record (defaults to SOURCE_SHA from the environment)")
+    parser.add_argument("--ref",
+                        help="trigger ref to require (only refs/heads/main is accepted when supplied)")
+    parser.add_argument("--event-sha",
+                        help="workflow event SHA that the checked-out HEAD must equal when supplied")
     args = parser.parse_args()
     kind = KINDS[args.kind]
+    if args.ref is not None and os.environ.get("GITHUB_REF") not in (None, args.ref):
+        raise ValueError(f"--ref {args.ref!r} disagrees with GITHUB_REF={os.environ['GITHUB_REF']!r}")
+    if args.event_sha is not None and os.environ.get("GITHUB_SHA") not in (None, args.event_sha):
+        raise ValueError(f"--event-sha {args.event_sha!r} disagrees with GITHUB_SHA={os.environ['GITHUB_SHA']!r}")
+    if kind is BIOS and args.command == "plan" and (args.ref is None or args.event_sha is None):
+        raise ValueError("BIOS plan requires --ref and --event-sha")
+    if kind is BIOS and args.command == "record" and args.event_sha is None:
+        raise ValueError("BIOS record requires --event-sha (the owning run SHA)")
     current = args.source_sha or os.environ["SOURCE_SHA"]
+    if args.ref is not None and args.ref != "refs/heads/main":
+        raise ValueError(f"Nightly runs only from refs/heads/main, not {args.ref!r}")
+    if args.event_sha is not None and args.event_sha != current:
+        raise ValueError(f"checked-out HEAD {current} does not match the workflow event SHA {args.event_sha}")
     if args.command == "plan":
+        if kind is BIOS:
+            verify_required_ci(os.environ["GITHUB_REPOSITORY"], current)
         baseline = find_baseline(os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_RUN_ID"], kind)
         build = decide(current, baseline, kind)
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:

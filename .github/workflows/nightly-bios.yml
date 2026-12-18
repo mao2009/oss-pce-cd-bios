@@ -23,13 +23,16 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: main
+          ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Pin the workflow event SHA
+        run: |
+          test "$(git rev-parse HEAD)" = "${{ github.sha }}"
       - name: Compare exact main SHA against last successful BIOS nightly
         id: decide
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash tools/nightly_plan.sh --kind bios
+        run: bash tools/nightly_plan.sh --kind bios --ref "$GITHUB_REF" --event-sha "$GITHUB_SHA"
   build:
     # Host and real-core suites are deliberately not rerun: the exact main SHA already
     # passed Required CI and api-source.yml, and this Nightly verifies only build
@@ -47,6 +50,9 @@ jobs:
           ref: ${{ needs.plan.outputs.source_sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Require the planned source SHA
+        run: |
+          test "$(git rev-parse HEAD)" = "${{ needs.plan.outputs.source_sha }}"
       - name: Prepare pinned tools from source
         run: make setup
       - name: Source inventory (81 ordered entries, source-level only)
@@ -70,6 +76,7 @@ jobs:
       - name: Record BIOS nightly state (release gate must stay BLOCKED)
         run: |
           python3 tools/nightly.py --kind bios record --source-sha "${{ needs.plan.outputs.source_sha }}" \
+            --event-sha "$GITHUB_SHA" \
             --build-dir build/debug/bios-dev --build-dir build/debug/bios-dev-multibank
       - name: Hand off the BIOS nightly outputs as an intermediate artifact (unverified here; the guard job checks them)
         run: |

@@ -74,14 +74,22 @@ skip scenarios.
 
 [nightly-bios.yml](../.github/workflows/nightly-bios.yml) is a second,
 independent daily workflow (03:00 JST, `workflow_dispatch` allowed, main
-only). It shares no concurrency group, success-state artifact, schema or
-workflow path with the HuCARD fixture Nightly above.
+only). A dispatch from another branch or a tag is refused, and the run pins
+the exact event SHA (`github.sha`) for plan, build and state instead of
+re-reading a moving main. It shares no concurrency group, success-state
+artifact, schema or workflow path with the HuCARD fixture Nightly above.
 
 - **Targets.** The default DEV ROM (`dev-multibank`) is built, verified and
   published. The `multibank-experimental` image is built, verified and its
   SHA-256 is recorded in the state, but it is not published because no public
   upload contract approves it.
-- **Verification.** Pinned setup, source inventory, debug/release byte
+- **Verification.** For the exact selected SHA, the plan reads main's live
+  ruleset required contexts and verifies the completed-success jobs of main
+  push runs. Contexts produced only by pull-request workflows (for example the
+  real-core harness) are recorded as not applicable to a main push; a context
+  defined by a main push workflow must exist and succeed. Pending, failed,
+  cancelled, missing, other-SHA or API-indeterminate results stop the run
+  before publication. Then: pinned setup, source inventory, debug/release byte
   identity, `tools/rom_provenance.py --reproduce dev` plus a record check for
   the experimental manifest, `make check`, and the real release gate, which
   must still exit 3 with `BLOCKED:`. The state records ABI `UNVERIFIED`,
@@ -90,7 +98,11 @@ workflow path with the HuCARD fixture Nightly above.
 - **Change detection.** The plan job reads only `nightly-bios-success-state`
   markers owned by a successful `nightly-bios.yml` run on main, and accepts a
   state only when its schema, profiles, publication split and safety fields
-  are valid. The same exact main SHA skips; anything else builds.
+  are valid. It also requires the unexpired `nightly-bios-dev-<sha>` artifact
+  to exist and belong to that same owning run. The same exact main SHA skips
+  only under all of those conditions; expired, deleted or foreign-run ROM
+  artifacts rebuild even at the same SHA. Malformed or unavailable API data
+  never skips.
 - **Artifacts.** `nightly-bios-dev-<sha>` (14 days) contains the published
   default DEV ROM, its manifest/map/labels, `README.txt`, `SHA256SUMS` and the
   state; `nightly-bios-success-state` (90 days) is the baseline marker. No tag

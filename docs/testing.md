@@ -65,9 +65,11 @@ separate, clean-clone run of the same commands.
   commit matching, paginated multiple successes, manual/scheduled parity and API
   retry/exhaustion. API errors produce no skip output and fail as indeterminate.
 - BIOS Nightly tests cover the second state kind separately: cross-kind
-  rejection, artifact/workflow-path scoped baseline lookup, fail-closed record
-  validation (source, clean tree, profile set, ABI/release state), and unchanged
-  fixture state bytes.
+  rejection, artifact/workflow-path scoped baseline lookup, Required CI scope
+  (live ruleset contexts, PR-only contexts, pending/failed/missing/other-SHA
+  cases), public ROM artifact availability, main-ref/event-SHA pinning,
+  fail-closed record validation (source, clean tree, profile set,
+  ABI/release state), and unchanged fixture state bytes.
 - Actual temporary Git repositories prove clean committed PR diffs are checked
   from their merge base, push ranges include earlier commits, staged/unstaged
   whitespace is rejected, valid changes pass, and missing comparisons or shallow

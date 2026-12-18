@@ -2,6 +2,7 @@
 
 Issue [#440](https://github.com/mao2009/oss-pce-cd-bios/issues/440)。対象は ruleset `protect-main`（ID `25220357`）。
 この文書は変更案を記録するだけである。ruleset は**オーナーの承認なしに変更しない**。この PR も ruleset を変更しない。
+BIOS Nightly は実行時に `rules/branches/main` から有効な必須チェックを読む。下の表を実装へ複製しない。
 
 ## 現状（2026-10-21 に読取専用の `gh api` で確認）
 
