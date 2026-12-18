@@ -51,7 +51,8 @@ def _make_dev_multibank_root(tmp: str) -> Path:
     (root / "src" / "bank1").mkdir(parents=True)
     (root / "spec").mkdir(parents=True)
     # Real build inputs required by the formal path.
-    for rel in ("src/boot.s", "src/bank0.cfg", "src/bank1.cfg", "src/trampoline/far_call.inc"):
+    for rel in ("src/boot.s", "src/boot_cd_continue.s", "src/cd_media_state.s", "src/cd_load_exec_probe.s",
+            "src/bank0.cfg", "src/bank1.cfg", "src/trampoline/far_call.inc"):
         _write(root / rel, (ROOT / rel).read_bytes())
     slot = 0x10
     slot_hex = f"{slot:02X}"

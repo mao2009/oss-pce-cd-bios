@@ -43,6 +43,7 @@
       "src/bank6/slot_41_bank6.s",
       "src/bank6/slot_4F_bank6.s",
       "src/boot.s",
+      "src/boot_cd_continue.s",
       "src/cd_media_state.s",
       "src/dev_boot_internal.s",
       "src/ex_bcdbin.s",
@@ -202,6 +203,22 @@
         "reason": "result slot written through the zero-page pointer rp"
       }
     },
+    "src/boot_cd_continue.s": {
+      "role": "reset_init",
+      "tam": [
+        {
+          "mask": "0x01",
+          "value": "0xFF",
+          "purpose": "MPR0 = hardware page (CD-ROM2 at $1800) before the media probe (#1274)"
+        },
+        {
+          "mask": "0x02",
+          "value": "0xF8",
+          "purpose": "MPR1 = work RAM/stack page for the media probe and the loader (#1274)"
+        }
+      ],
+      "transfers": []
+    },
     "src/boot.s": {
       "role": "reset_init",
       "tam": [
@@ -234,6 +251,7 @@
         "mapping": "precondition",
         "entry": "cd_media_state",
         "callers": [
+          "src/boot_cd_continue.s",
           "src/dev_boot_internal.s",
           "src/reset_entry.s"
         ]

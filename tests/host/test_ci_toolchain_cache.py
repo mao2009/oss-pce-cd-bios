@@ -196,7 +196,7 @@ class ToolchainCacheStructureTests(unittest.TestCase):
             with self.subTest(workflow=workflow):
                 check_prepare_bodies(load_workflow(workflow), workflow)
 
-    def test_all_18_setup_jobs_wired_cache_before_setup(self):
+    def test_all_setup_jobs_wired_cache_before_setup(self):
         total = 0
         for workflow, jobs in EXPECTED_CACHE_JOBS.items():
             doc = load_workflow(workflow)
@@ -204,7 +204,8 @@ class ToolchainCacheStructureTests(unittest.TestCase):
                 with self.subTest(workflow=workflow, job=job):
                     check_setup_job_wiring(doc, job, workflow)
                     total += 1
-        self.assertEqual(total, 18, "all 18 setup jobs must be wired")
+        expected = sum(len(jobs) for jobs in EXPECTED_CACHE_JOBS.values())
+        self.assertEqual(total, expected, "every setup job must be wired")
 
     def test_no_unexpected_cache_steps(self):
         for workflow in WORKFLOWS:

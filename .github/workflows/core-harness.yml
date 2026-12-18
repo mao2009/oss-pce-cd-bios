@@ -45,6 +45,12 @@ jobs:
           mkdir -p build/debug/core-harness
           python3 tests/integration/geargrafx_core_harness.py --mode debug \
             --cases tests/fixtures/core-harness-plugin.json 2>&1 | tee build/debug/core-harness/run.log
+      - name: Normal DEV boot transition after the logo, real Geargrafx, cold and warm (Issue #1274; not a BIOS path)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/debug/dev-boot-transition
+          make dev-boot-transition-integration 2>&1 | tee build/debug/dev-boot-transition/run.log
       - name: Hand off harness log and evidence as an intermediate artifact (unverified here; the guard job checks them)
         run: |
           mkdir -p intermediate
