@@ -119,3 +119,11 @@ and the merge itself.
 
 No real hardware, no second emulator, no commercial media, and no System Card
 compatibility was tested.
+
+## 7. Follow-up long-run observation
+
+A later five-minute observation of the normal DEV image (no media, synthetic
+media, and locally supplied commercial discs) is recorded in
+[Media gate and title-screen reach](1274-normal-dev-boot-media-gate-observation.md).
+It finds the LBA 0 synthetic-magic check as the first stop for commercial
+media; no title screen is reached.
