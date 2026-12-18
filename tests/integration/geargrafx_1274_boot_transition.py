@@ -518,6 +518,22 @@ def main():
         judge_toc_success(records, code, symbols, 241)
         suite.results["toc_uses_index01_not_index00"] = {
             "status": "PASS", "stopped_at": "cd_halt_ok", "note": "INDEX 00 = 16, INDEX 01 = 241; payload at 241 executed"}
+        # INDEX 01 = 4500 (MSF 01:02:00, non-zero minutes) with a 4484-frame pregap.
+        cue = build_toc_disc(Path(tmp) / "toc-msf-4500", 4500, code, audio_frames=16, pregap=4484)
+        records = suite.run(rom_bytes, cue)
+        judge_toc_success(records, code, symbols, 4500)
+        suite.results["toc_msf_nonzero_minutes_index01_4500"] = {
+            "status": "PASS", "stopped_at": "cd_halt_ok",
+            "note": "drive reports MSF 01:02:00; INDEX 01 = 4500 read and executed"}
+        # Same layout, but PCEX only in INDEX 00: INDEX 01 = 4500 must still be the read source.
+        cue = build_toc_disc(Path(tmp) / "toc-msf-4500-pregap-payload", 4500, code, audio_frames=16,
+                             pregap=4484, payload_at=16)
+        records = suite.run(rom_bytes, cue)
+        judge_toc_reject(records, symbols, 4500)
+        suite.results["toc_msf_nonzero_minutes_payload_in_pregap_rejected"] = {
+            "status": "PASS_EXPECTED_FAILURE", "stopped_at": "cd_halt_fail",
+            "guest_error": "bad payload magic (20) at stage 11",
+            "note": "MSF 01:02:00; PCEX at INDEX 00 (16) is not read as INDEX 01 (4500)"}
         # The payload sits in the pregap (INDEX 00) only: INDEX 01 must still be the read source.
         cue = build_toc_disc(Path(tmp) / "toc-payload-in-pregap", 241, code, audio_frames=16, pregap=225, payload_at=16)
         records = suite.run(rom_bytes, cue)

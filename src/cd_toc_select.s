@@ -52,6 +52,17 @@
 .export cd_toc_select
 .export TOC_RES
 
+; Unit-test seam only (no code, no production symbols). tests/fixtures/toc_msf_harness.s
+; links this object and calls the real routines on the pinned core.
+.ifdef CD_TOC_UNIT_TEST
+.export msf_to_lba
+.export bcd_inc_track
+toc_min = mo
+toc_sec = se
+toc_frame = fr
+.export toc_min, toc_sec, toc_frame
+.endif
+
 TOC_RES = $3F60
 toc_lba = TOC_RES + 4          ; selected INDEX 01 LBA (3 bytes LE)
 TOC_CDB = $3F70               ; 10-byte READ TOC CDB
@@ -298,7 +309,7 @@ msf_to_lba:
     sta t0
     lda r1
     sta t1
-    ; sec16 = mo*16 - mo + se = mo*15 + se
+    ; sec16 = mo*16 - mo = mo*15, then <<2 = mo*60
     lda t0
     sec
     sbc mo
@@ -306,6 +317,11 @@ msf_to_lba:
     lda t1
     sbc #0
     sta r1
+    asl r0
+    rol r1
+    asl r0
+    rol r1
+    ; sec16 += se
     lda r0
     clc
     adc se
