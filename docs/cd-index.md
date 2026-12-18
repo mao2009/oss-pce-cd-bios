@@ -21,6 +21,7 @@
 | [CD boot loader spec](cd-boot-loader-spec.md) | Minimal CD boot-loader spec and synthetic boot media |
 | [CD load-and-execute probe](cd-load-exec-probe.md) | Development-only CD load-and-execute experiment |
 | [CD media state](cd-media-state.md) | Minimal firmware-side CD media-state determination path |
+| [Guest TOC data-track selection](145-guest-toc-data-track.md) | Normal DEV boot READ TOC track/type selection and INDEX 01 handoff (#145) |
 
 ## Device-layer observations
 

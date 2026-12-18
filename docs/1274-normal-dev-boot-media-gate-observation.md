@@ -66,9 +66,9 @@ make dev-rom
 python3 tests/integration/geargrafx_1274_boot_transition.py
 ```
 
-At this revision it reports `PASS Issue #1274 normal DEV boot transition via
+At the observation revision `6c536a5` it reports `PASS Issue #1274 normal DEV boot transition via
 real Geargrafx: 5 positive scenarios (cold+warm, logo -> media -> loader ->
-payload)`. That line is a status tally, not five payload successes: the
+payload)`. (The tally has since grown with the #145 TOC cases; see section 11.) That line is a status tally, not five payload successes: the
 counter sums every suite result whose status is `PASS`. The five are two
 positive runs (diagnostic payload from LBA 5 and from LBA 15, each checked
 cold and warm) plus three expected rejections (media magic mismatch,
@@ -252,3 +252,15 @@ result and promotes none of these.
   for the same boot path remain
   `tests/integration/geargrafx_1274_boot_transition.py` and the host tests
   listed in [the #1274 note](1274-boot-transition.md).
+
+## 11. Follow-up: data-track selection (#145)
+
+A later change replaced the LBA 0 synthetic-magic decision for non-synthetic
+media with a guest `READ TOC` data-track selection (`INDEX 01`) before the
+existing loader. With that change the same commercial media reach Stage 3
+(DATA track identified) and stop at the diagnostic `PCEX` header check
+(Stage 4), instead of parking at `dev_media_halt` at Stage 2. The LBA 0 probe
+and the synthetic-media path are unchanged. See
+[Guest READ TOC and INDEX 01 selection](145-guest-toc-data-track.md). The
+Stage 3 judgement in section 4 of this note is the historical record of the
+earlier image, not a contradiction of the later result.

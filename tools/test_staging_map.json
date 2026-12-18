@@ -138,7 +138,7 @@
     "test-real-core": {
       "expands": [
         "build",
-        "integration (21 direct units)",
+        "integration (22 direct units)",
         "integration-test (32 modules, 715 tests)"
       ],
       "ci_jobs": [
@@ -152,7 +152,7 @@
     "integration": {
       "expands": [
         "build",
-        "8 direct scripts + 13 sub-make targets in Makefile order (21 units total, parity-checked vs DIRECT_UNITS)",
+        "9 direct scripts + 13 sub-make targets in Makefile order (22 units total, parity-checked vs DIRECT_UNITS)",
         "direct:smoke -> tests/integration/geargrafx_smoke.py",
         "direct:reference-guard -> tests/integration/geargrafx_reference_guard.py",
         "direct:reference-guard-issue173 -> tests/integration/geargrafx_reference_guard_issue173.py",
@@ -161,6 +161,7 @@
         "direct:irq-register -> tests/integration/geargrafx_irq_register.py",
         "direct:st-bypass -> tests/integration/geargrafx_st_bypass.py",
         "direct:bcdbin -> tests/integration/geargrafx_bcdbin.py",
+        "direct:toc-msf -> tests/integration/geargrafx_145_toc_msf.py",
         "direct:block-write-guard -> tests/integration/geargrafx_block_write_guard.py",
         "direct:block-transfer-matrix -> tests/integration/geargrafx_block_transfer_matrix.py",
         "direct:block-mid-refusal -> tests/integration/geargrafx_block_midrefusal.py",
@@ -181,7 +182,7 @@
           "class": "required-ci"
         }
       ],
-      "note": "Count is 21 units, not 22 (survey #850 said 22; corrected here against DIRECT_UNITS + Makefile recipe). Per-unit argv pinned by DIRECT_MAKE_TARGETS (smoke uses the custom --rom/--output argv; .py units run as tests/integration/<file>; other units run via their make sub-target)."
+      "note": "Count is 22 units (survey #850 said 22; re-confirmed against DIRECT_UNITS + Makefile recipe after adding direct:toc-msf). Per-unit argv pinned by DIRECT_MAKE_TARGETS (smoke uses the custom --rom/--output argv; .py units run as tests/integration/<file>; other units run via their make sub-target)."
     },
     "integration-test": {
       "expands": [

@@ -173,7 +173,7 @@ class ApiBuildTests(unittest.TestCase):
         (root / 'spec').mkdir(parents=True)
         map_dict = json.loads((ROOT / 'spec' / 'multibank_map_dev.json').read_text())
         bank_ids = sorted(int(key) for key in map_dict.get('banks', {}))
-        for item in ['boot.s', 'boot_cd_continue.s', 'cd_media_state.s', 'cd_load_exec_probe.s'] \
+        for item in ['boot.s', 'boot_cd_continue.s', 'cd_media_state.s', 'cd_toc_select.s', 'cd_load_exec_probe.s'] \
                 + [f'bank{bank}.cfg' for bank in bank_ids]:
             src = ROOT / 'src' / item
             if src.exists():

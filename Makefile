@@ -62,6 +62,7 @@ integration: build
 	$(PYTHON) tests/integration/geargrafx_irq_register.py
 	$(PYTHON) tests/integration/geargrafx_st_bypass.py
 	$(PYTHON) tests/integration/geargrafx_bcdbin.py
+	$(PYTHON) tests/integration/geargrafx_145_toc_msf.py
 	$(MAKE) block-write-guard
 	$(MAKE) block-transfer-matrix
 	$(MAKE) block-mid-refusal
