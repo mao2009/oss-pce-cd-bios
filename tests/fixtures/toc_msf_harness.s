@@ -8,7 +8,7 @@
 ; The smoke marker "PCE!",$F8,$5A at $2200 is written only after all cases.
 .setcpu "huc6280"
 .import msf_to_lba, bcd_to_bin, bcd_inc_track
-; zeropage aliases: absolute $0017 is not the same location as zero page $17
+; zeropage aliases: importzp keeps these stores zero-page addressed (same address $17, shorter encoding)
 .importzp toc_min, toc_sec, toc_frame
 .import TOC_RES
 
@@ -19,7 +19,7 @@ case = $1E
 tmp_a = $1F
 trk = $0C                    ; bcd_inc_track's track variable (src/cd_toc_select.s)
 
-case_count = 17
+case_count = 19
 
 .segment "RESET"
 reset:
@@ -108,13 +108,13 @@ checkpoint:
     bra checkpoint
 
 ; 0 = msf_to_lba, 1 = bcd_inc_track, 2 = bcd_to_bin.
-; Cases 0-8 are MSF, 9-11 tracks, 12-16 BCD bytes. Every table has case_count entries.
-case_kind:  .byte 0,0,0,0,0,0,0,0,0, 1,1,1, 2,2,2,2,2
-msf_min:    .byte 0,0,1,1,2,99,0, 0,0, 0,0,0, 0,0,0,0,0
-msf_sec:    .byte 2,59,0,2,0,59,0, 60,0, 0,0,0, 0,0,0,0,0
-msf_frame:  .byte 0,74,0,0,0,74,0, 0,75, 0,0,0, 0,0,0,0,0
-track_in:   .byte 0,0,0,0,0,0,0, 0,0, $09,$19,$99, 0,0,0,0,0
-bcd_in:     .byte 0,0,0,0,0,0,0, 0,0, 0,0,0, $1A,$00,$59,$74,$99
+; Cases 0-10 are MSF, 11-13 tracks, 14-18 BCD bytes. Every table has case_count entries.
+case_kind:  .byte 0,0,0,0,0,0,0,0,0,0,0, 1,1,1, 2,2,2,2,2
+msf_min:    .byte 0,0,1,1,2,99,0, 0,0,4,0, 0,0,0, 0,0,0,0,0
+msf_sec:    .byte 2,59,0,2,0,59,0, 60,0,59,3, 0,0,0, 0,0,0,0,0
+msf_frame:  .byte 0,74,0,0,0,74,0, 0,75,0,74, 0,0,0, 0,0,0,0,0
+track_in:   .byte 0,0,0,0,0,0,0, 0,0,0,0, $09,$19,$99, 0,0,0,0,0
+bcd_in:     .byte 0,0,0,0,0,0,0, 0,0,0,0, 0,0,0, $1A,$00,$59,$74,$99
 marker:     .byte "PCE!"
 
 .segment "VECTORS"

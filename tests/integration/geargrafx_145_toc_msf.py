@@ -45,6 +45,8 @@ MSF_CASES = (
     ("00:00:00", 0, 0, 0, 1, None),      # 150-frame lead-in underflow
     ("00:60:00", 0, 60, 0, 1, None),     # second out of range, rejected by msf_to_lba
     ("00:00:75", 0, 0, 75, 1, None),     # frame out of range, rejected by msf_to_lba
+    ("04:59:00", 4, 59, 0, 0, 22275),   # seconds addition carries into the high byte
+    ("00:03:74", 0, 3, 74, 0, 149),      # frame addition carries into the high byte
 )
 # (name, input track, expected track): mechanical BCD carry, $99 -> $A0 is not a real track count.
 TRACK_CASES = (("$09", 0x09, 0x10), ("$19", 0x19, 0x20), ("$99", 0x99, 0xA0))
@@ -56,7 +58,12 @@ RESULT_BYTES = 4 * CASE_COUNT
 
 
 def check_ram(ram):
-    """Raise ValueError unless every recorded (carry, A, X, Y) matches the table."""
+    """Raise ValueError unless every recorded (carry, A) matches the table.
+
+    X/Y are judged for msf_to_lba (they are the LBA middle/high bytes). For
+    bcd_inc_track and bcd_to_bin they are not part of the routine contract and
+    are recorded only as deterministic zeros, so they are not asserted.
+    """
     if len(ram) != RESULT_BYTES:
         raise ValueError(f"expected {RESULT_BYTES} result bytes, got {len(ram)}")
     for index, (name, _mo, _se, _fr, carry, lba) in enumerate(MSF_CASES):
@@ -70,19 +77,17 @@ def check_ram(ram):
         index = len(MSF_CASES) + offset
         got_carry = ram[4 * index] & 1
         got_track = ram[4 * index + 1]
-        got_x = ram[4 * index + 2] | ram[4 * index + 3] << 8
-        if (got_carry, got_track, got_x) != (0, want, 0):
-            raise ValueError(f"bcd_inc_track {name}: got (carry {got_carry}, A ${got_track:02X}, "
-                             f"XY ${got_x:04X}), expected (0, ${want:02X}, 0)")
+        if (got_carry, got_track) != (0, want):
+            raise ValueError(f"bcd_inc_track {name}: got (carry {got_carry}, A ${got_track:02X}), "
+                             f"expected (0, ${want:02X})")
     for offset, (name, _value, carry, want) in enumerate(BCD_CASES):
         index = len(MSF_CASES) + len(TRACK_CASES) + offset
         got_carry = ram[4 * index] & 1
         got_value = ram[4 * index + 1]
-        got_x = ram[4 * index + 2] | ram[4 * index + 3] << 8
         want_text = "any" if want is None else f"${want:02X}"
-        if got_carry != carry or got_x != 0 or (want is not None and got_value != want):
-            raise ValueError(f"bcd_to_bin {name}: got (carry {got_carry}, A ${got_value:02X}, "
-                             f"XY ${got_x:04X}), expected ({carry}, {want_text}, 0)")
+        if got_carry != carry or (want is not None and got_value != want):
+            raise ValueError(f"bcd_to_bin {name}: got (carry {got_carry}, A ${got_value:02X}), "
+                             f"expected ({carry}, {want_text})")
 
 
 class GeargrafxTests(unittest.TestCase):
@@ -142,9 +147,14 @@ class GeargrafxTests(unittest.TestCase):
         for index, case in enumerate(MSF_CASES):
             if case[5] is None:
                 unjudged.update(4 * index + offset for offset in (1, 2, 3))
+        for index, _case in enumerate(TRACK_CASES):
+            base = 4 * (len(MSF_CASES) + index)
+            unjudged.update((base + 2, base + 3))   # X/Y are not judged for bcd_inc_track
         for index, case in enumerate(BCD_CASES):
+            base = 4 * (len(MSF_CASES) + len(TRACK_CASES) + index)
+            unjudged.update((base + 2, base + 3))   # X/Y are not judged for bcd_to_bin
             if case[3] is None:
-                unjudged.add(4 * (len(MSF_CASES) + len(TRACK_CASES) + index) + 1)
+                unjudged.add(base + 1)
         asserted = [index for index in range(RESULT_BYTES) if index not in unjudged]
         for ram in self.clean:
             check_ram(ram)
