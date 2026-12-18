@@ -28,6 +28,8 @@ BIOS_STATUS = "bios-dev-experimental-not-compatible"
 # and recorded, never uploaded.
 BIOS_PROFILES = ("dev-multibank", "multibank-experimental")
 BIOS_PUBLISHED_PROFILES = ("dev-multibank",)
+BIOS_PROFILE_DIRECTORIES = {"dev-multibank": "bios-dev",
+                            "multibank-experimental": "bios-dev-multibank"}
 BIOS_ROM_BYTES = 256 * 1024
 BIOS_WARNING = (
     "EXPERIMENTAL DEVELOPMENT ROM - NOT A RELEASE. Not a compatible System Card "
@@ -199,9 +201,11 @@ def _push_targets_main(triggers):
         return "push" in triggers
     if not isinstance(triggers, dict):
         return False
-    push = triggers.get("push")
-    if push is None:
+    if "push" not in triggers:
         return False
+    push = triggers["push"]
+    if push is None:   # bare `push:` means every branch
+        return True
     if not isinstance(push, dict):
         return True
     branches, ignored = push.get("branches"), push.get("branches-ignore")
@@ -439,6 +443,8 @@ def record_bios(build_dirs, current):
             raise ValueError(f"{directory}: profile {profile!r} is not a BIOS Nightly target")
         if any(entry["profile"] == profile for entry in roms):
             raise ValueError(f"{directory}: duplicate profile {profile!r}")
+        if directory.name != BIOS_PROFILE_DIRECTORIES[profile]:
+            raise ValueError(f"{directory}: profile {profile!r} does not match its build directory")
         if manifest.get("source_sha") != current:
             raise ValueError(f"{directory}: manifest source does not match the selected main commit")
         if manifest.get("working_tree_dirty") is not False:

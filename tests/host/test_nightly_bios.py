@@ -307,6 +307,12 @@ class RequiredCiTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.verify()
 
+    def test_bare_push_trigger_is_applicable_to_main(self):
+        (self.root / ".github/workflows/push.yml").write_text(
+            "on:\n  push:\njobs:\n  verify:\n    runs-on: x\n    steps:\n      - run: true\n")
+        result = self.verify()
+        self.assertIn("verify", result["verified_push"])
+
     def test_malformed_run_payload_is_refused(self):
         for runs in ([{}], [{"id": 1, "head_sha": SHA, "head_branch": "main", "event": "pull_request",
                              "status": "completed", "path": "x"}]):
@@ -375,6 +381,13 @@ class BiosRecordTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.record(root, [self.build(root, "dev-multibank", **change),
                                        self.build(root, "multibank-experimental")])
+
+    def test_profile_must_match_its_build_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with self.assertRaises(ValueError):
+                self.record(root, [self.build(root, "dev-multibank", profile="multibank-experimental"),
+                                   self.build(root, "multibank-experimental", profile="dev-multibank")])
 
     def test_incomplete_duplicate_or_missing_builds_are_refused(self):
         with tempfile.TemporaryDirectory() as directory:
