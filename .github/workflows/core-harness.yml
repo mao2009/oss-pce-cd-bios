@@ -45,6 +45,12 @@ jobs:
           mkdir -p build/debug/core-harness
           python3 tests/integration/geargrafx_core_harness.py --mode debug \
             --cases tests/fixtures/core-harness-plugin.json 2>&1 | tee build/debug/core-harness/run.log
+      - name: Normal DEV boot transition after the logo, real Geargrafx, cold and warm (Issue #1274; not a BIOS path)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/debug/dev-boot-transition
+          make dev-boot-transition-integration 2>&1 | tee build/debug/dev-boot-transition/run.log
       - name: Hand off harness log and evidence as an intermediate artifact (unverified here; the guard job checks them)
         run: |
           mkdir -p intermediate
@@ -139,38 +145,6 @@ jobs:
           set -euo pipefail
           mkdir -p build/debug/dev-boot-internal
           make dev-boot-internal-integration 2>&1 | tee build/debug/dev-boot-internal/run.log
-  # Issue #1274: normal DEV boot after the logo (logo -> media gate -> existing CD loader -> payload). Additive job:
-  # no needs, no new Required context, no ruleset change. Synthetic media only, pinned Geargrafx, cold and warm.
-  # NOT compatible, NOT a BIOS ABI, NOT DEV_CALLABLE.
-  dev-boot-transition-integration:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read        # runs repository code only: no secrets, no id-token, no attestations
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Restore pinned toolchain input cache
-        uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
-        with:
-          # Input-only cache (Issue #849): only the SHA256-verified source
-          # archives are cached; every worker still verifies checksums and
-          # rebuilds its toolchain from source via make setup below.
-          key: toolchain-inputs-${{ runner.os }}-${{ hashFiles('tools/dependencies.json', 'tools/setup.py', 'tools/environment.py') }}
-          path: |
-            /tmp/oss-pce-cd-bios-tools-*/cc65-*.tar.gz
-            /tmp/oss-pce-cd-bios-tools-*/geargrafx-*.tar.gz
-            /tmp/oss-pce-cd-bios-tools-*/actionlint-*.tar.gz
-      - name: Prepare existing pinned source toolchain and Geargrafx
-        run: make setup
-      - name: Normal DEV boot transition after the logo, real Geargrafx, cold and warm (Issue #1274; not a BIOS path)
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p build/debug/dev-boot-transition
-          make dev-boot-transition-integration 2>&1 | tee build/debug/dev-boot-transition/run.log
   # Opt-in image regression: original reset code plus project-owned synthetic media only. It is not a compatible BIOS.
   experimental-bios-boot-integration:
     runs-on: ubuntu-24.04

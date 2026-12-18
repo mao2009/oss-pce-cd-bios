@@ -642,11 +642,11 @@
       ],
       "ci_jobs": [
         {
-          "job": "core-harness/dev-boot-transition-integration",
-          "class": "ci-nonrequired"
+          "job": "core-harness/core-harness",
+          "class": "required-ci"
         }
       ],
-      "note": "Issue #1274 normal DEV boot after the logo: media check -> existing CD loader; synthetic media, cold+warm."
+      "note": "Issue #1274 normal DEV boot after the logo: media check -> existing CD loader; synthetic media, cold+warm. Runs as a step of the required core-harness job (guard-core-harness gates its result)."
     },
     "experimental-bios-boot-integration": {
       "expands": [

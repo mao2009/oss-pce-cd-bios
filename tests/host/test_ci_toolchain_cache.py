@@ -53,7 +53,6 @@ EXPECTED_CACHE_JOBS = {
     ".github/workflows/api-source.yml": {"bios-dev-full"},
     ".github/workflows/core-harness.yml": {
         "core-harness", "dev-boot-internal-integration",
-        "dev-boot-transition-integration",
         "experimental-bios-boot-integration", "dev-ipl-boot-integration",
         "ipl-loader-integration", "dev-bios-ipl-loader-integration",
         "api-unimplemented-integration",

@@ -203,7 +203,6 @@ WORKER_JOBS = {
     ".github/workflows/api-source.yml": {"bios-dev-full"},
     ".github/workflows/core-harness.yml": {"core-harness",
                                            "dev-boot-internal-integration",
-                                           "dev-boot-transition-integration",
                                            "experimental-bios-boot-integration",
                                            "dev-ipl-boot-integration",
                                            "ipl-loader-integration",
@@ -242,18 +241,14 @@ BUILD_REQUIREMENTS = {
                           "make_targets": [], "self_build_scripts": []},
     },
     ".github/workflows/core-harness.yml": {
-        "core-harness": {"build": [_MAKE_DEV_ROM_PAT],
+        "core-harness": {"build": [_MAKE_DEV_ROM_PAT, r"make\s+dev-boot-transition-integration(?:\s|$)"],
                          "test": _HARNESS_TEST_PAT,
-                         "make_targets": [], "self_build_scripts": []},
+                         "make_targets": ["dev-boot-transition-integration"],
+                         "self_build_scripts": []},
         "dev-boot-internal-integration": {
             "build": [r"make\s+dev-boot-internal-integration(?:\s|$)"],
             "test": _HARNESS_TEST_PAT,
             "make_targets": ["dev-boot-internal-integration"],
-            "self_build_scripts": []},
-        "dev-boot-transition-integration": {
-            "build": [r"make\s+dev-boot-transition-integration(?:\s|$)"],
-            "test": _HARNESS_TEST_PAT,
-            "make_targets": ["dev-boot-transition-integration"],
             "self_build_scripts": []},
         "experimental-bios-boot-integration": {
             "build": [r"make\s+experimental-bios-boot-integration(?:\s|$)"],

@@ -107,6 +107,12 @@ and the merge itself.
     bad length, bad entry offset, bad checksum, tampered transfer.
   - judge mutations: dropping the logo hit, the media READ, a RAM byte, the
     media state, the marker, a wrong payload PC, or a budget stop is rejected.
+- CI: the test is a step of the required `core-harness` job. The required
+  `guard-core-harness` context runs with `if: always()` and checks
+  `needs.core-harness.result = "success"`, so a failure, cancellation or
+  unexpected skip of the harness cannot leave the Required context green
+  (`tests/host/test_1274_required_propagation.py` rejects the previous
+  standalone-job shape).
 - Existing regressions re-run: full host suite, #501 dev-boot-internal
   real-core, #682 256 KiB IPL-loader real-core (63 cases), #1248 logo
   real-core.
