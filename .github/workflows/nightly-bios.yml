@@ -1,0 +1,176 @@
+# 18:00 UTC = 03:00 JST next day. This workflow only targets main.
+# Experimental DEV BIOS build archive: never a release, tag or compatibility claim.
+name: Nightly BIOS DEV Build (Experimental, Not a Release)
+on:
+  schedule:
+    - cron: '0 18 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read  # Least privilege: the plan job declares its own read-only Actions scope.
+concurrency:
+  group: oss-pce-cd-bios-nightly-bios
+  cancel-in-progress: false
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read  # Read-only: gh api artifacts/runs + gh run download in nightly.py.
+    outputs:
+      build: ${{ steps.decide.outputs.build }}
+      source_sha: ${{ steps.decide.outputs.source_sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Pin the workflow event SHA
+        run: |
+          test "$(git rev-parse HEAD)" = "${{ github.sha }}"
+      - name: Compare exact main SHA against last successful BIOS nightly
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/nightly_plan.sh --kind bios --ref "$GITHUB_REF" --event-sha "$GITHUB_SHA"
+  build:
+    # Host and real-core suites are deliberately not rerun: the exact main SHA already
+    # passed Required CI and api-source.yml, and this Nightly verifies only build
+    # structure, provenance, static contracts and the release gate. Its output is not
+    # behavioural, ABI or compatibility evidence.
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ needs.plan.outputs.source_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require the planned source SHA
+        run: |
+          test "$(git rev-parse HEAD)" = "${{ needs.plan.outputs.source_sha }}"
+      - name: Prepare pinned tools from source
+        run: make setup
+      - name: Source inventory (81 ordered entries, source-level only)
+        run: python3 tools/build_rom.py --check-source
+      - name: Build default DEV ROM (debug)
+        run: make dev-rom
+      - name: Build multibank-experimental DEV ROM (debug; not published)
+        run: python3 tools/build_rom.py --profile multibank-experimental
+      - name: Debug and release DEV images are byte-identical
+        run: |
+          make dev-rom MODE=release
+          cmp build/debug/bios-dev/dev-only-not-compatible-syscard3.pce build/release/bios-dev/dev-only-not-compatible-syscard3.pce
+          python3 tools/build_rom.py --profile multibank-experimental --mode release
+          cmp build/debug/bios-dev-multibank/dev-multibank-experimental-not-compatible.pce build/release/bios-dev-multibank/dev-multibank-experimental-not-compatible.pce
+      - name: Verify DEV ROM provenance and same-input reproducibility
+        run: |
+          python3 tools/rom_provenance.py --reproduce dev --mode debug --commit "${{ needs.plan.outputs.source_sha }}"
+          python3 tools/rom_provenance.py --rom build/debug/bios-dev-multibank/dev-multibank-experimental-not-compatible.pce --manifest build/debug/bios-dev-multibank/manifest.json --commit "${{ needs.plan.outputs.source_sha }}"
+      - name: Static checks including pinned actionlint and the trusted guard
+        run: make check
+      - name: Record BIOS nightly state (release gate must stay BLOCKED)
+        run: |
+          python3 tools/nightly.py --kind bios record --source-sha "${{ needs.plan.outputs.source_sha }}" \
+            --event-sha "$GITHUB_SHA" \
+            --build-dir build/debug/bios-dev --build-dir build/debug/bios-dev-multibank
+      - name: Hand off the BIOS nightly outputs as an intermediate artifact (unverified here; the guard job checks them)
+        run: |
+          mkdir -p intermediate
+          cp --parents build/debug/bios-dev/*.pce build/debug/bios-dev/*.json build/debug/bios-dev/*.map build/debug/bios-dev/*.lbl build/nightly-bios-state.json intermediate/
+          cat > intermediate/README.txt <<'EOF'
+          EXPERIMENTAL DEVELOPMENT BIOS BUILD - NOT A RELEASE
+          ===================================================
+          This artifact is a nightly development build, not a compatible System Card
+          BIOS, not a stable release and not a compatibility claim. It contains no
+          proprietary firmware, commercial ROM or disc data.
+
+          Safety state (see nightly-bios-state.json): ABI UNVERIFIED,
+          release_eligible=false, reference JSR gate BLOCKED, release gate BLOCKED.
+
+          Published ROM: the default DEV image only. The multibank-experimental
+          image is built and recorded in the state, but is not published because
+          no public upload contract approves it.
+
+          Source commit, ROM sizes, SHA-256 values, profiles and toolchain are in
+          nightly-bios-state.json and SHA256SUMS.
+          EOF
+          (cd intermediate && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+      - name: Intermediate BIOS nightly artifact (the guard job publishes it)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: intermediate-nightly-bios-${{ needs.plan.outputs.source_sha }}
+          path: intermediate/
+          if-no-files-found: error
+          retention-days: 1
+  guard-nightly-bios:
+    # Publishes only what the build job handed over. It runs no build code: the trusted main tools, python3 resolved
+    # before anything else, the workflow files for the placement check, the download, the guard and the uploads.
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout workflow files only (data for the placement check)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          sparse-checkout: .github/workflows
+          persist-credentials: false
+      - name: Trusted guard (main)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: main
+          path: .trusted-main
+          sparse-checkout: tools/artifact_guard.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Resolve python3 (trusted)
+        id: pyresolve
+        run: |
+          echo "python=$(command -v python3)" >> "$GITHUB_OUTPUT"
+      - name: Guard placement (trusted)
+        run: |
+          "${{ steps.pyresolve.outputs.python }}" ".trusted-main/tools/artifact_guard.py" --root "$GITHUB_WORKSPACE" --check-placement
+      - name: Download intermediate BIOS nightly artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: intermediate-nightly-bios-${{ needs.plan.outputs.source_sha }}
+          path: .intake
+      - name: Stage artifacts (trusted guard) for Publish nightly BIOS DEV build (experimental, not a release)
+        run: |
+          "${{ steps.pyresolve.outputs.python }}" ".trusted-main/tools/artifact_guard.py" --root ".intake" --workflow-root "$GITHUB_WORKSPACE" --stage .github/workflows/nightly-bios.yml "Publish nightly BIOS DEV build (experimental, not a release)"
+      - name: Verify staged artifacts (trusted guard) for Publish nightly BIOS DEV build (experimental, not a release)
+        run: |
+          "${{ steps.pyresolve.outputs.python }}" ".trusted-main/tools/artifact_guard.py" --root ".intake" --workflow-root "$GITHUB_WORKSPACE" --verify .github/workflows/nightly-bios.yml "Publish nightly BIOS DEV build (experimental, not a release)"
+      - name: Publish nightly BIOS DEV build (experimental, not a release)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: nightly-bios-dev-${{ needs.plan.outputs.source_sha }}
+          path: |
+            .intake/.artifact-stage/build/debug/bios-dev/*.pce
+            .intake/.artifact-stage/build/debug/bios-dev/*.json
+            .intake/.artifact-stage/build/debug/bios-dev/*.map
+            .intake/.artifact-stage/build/debug/bios-dev/*.lbl
+            .intake/.artifact-stage/build/nightly-bios-state.json
+            .intake/.artifact-stage/README.txt
+            .intake/.artifact-stage/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+      - name: Stage artifacts (trusted guard) for Save BIOS nightly success baseline (accepted only when the whole run succeeds)
+        run: |
+          "${{ steps.pyresolve.outputs.python }}" ".trusted-main/tools/artifact_guard.py" --root ".intake" --workflow-root "$GITHUB_WORKSPACE" --stage .github/workflows/nightly-bios.yml "Save BIOS nightly success baseline (accepted only when the whole run succeeds)"
+      - name: Verify staged artifacts (trusted guard) for Save BIOS nightly success baseline (accepted only when the whole run succeeds)
+        run: |
+          "${{ steps.pyresolve.outputs.python }}" ".trusted-main/tools/artifact_guard.py" --root ".intake" --workflow-root "$GITHUB_WORKSPACE" --verify .github/workflows/nightly-bios.yml "Save BIOS nightly success baseline (accepted only when the whole run succeeds)"
+      - name: Save BIOS nightly success baseline (accepted only when the whole run succeeds)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: nightly-bios-success-state
+          path: .intake/.artifact-stage/build/nightly-bios-state.json
+          if-no-files-found: error
+          retention-days: 90

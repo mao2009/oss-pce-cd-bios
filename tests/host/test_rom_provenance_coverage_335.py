@@ -230,7 +230,7 @@ class UploadInventoryTests(unittest.TestCase):
 
     def test_every_pce_upload_pattern_is_approved_and_narrow(self):
         approved = {pattern for _, pattern in EXPECTED_APPROVED_ROM_UPLOADS}
-        for workflow in ("ci.yml", "api-source.yml", "nightly.yml"):
+        for workflow in ("ci.yml", "api-source.yml", "nightly.yml", "nightly-bios.yml"):
             with self.subTest(workflow=workflow):
                 patterns = artifact_guard.upload_patterns(_workflow_text(workflow))
                 for pattern in patterns:

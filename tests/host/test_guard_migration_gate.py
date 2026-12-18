@@ -207,7 +207,7 @@ class MigrationRefuseTests(unittest.TestCase):
         self.assertIsNone(guard.check_guard_placement(root=ROOT))
 
     def test_uses_remain_full_sha_pinned(self):
-        for rel in ("ci", "api-source", "core-harness", "core-bcdbin", "pages", "nightly"):
+        for rel in ("ci", "api-source", "core-harness", "core-bcdbin", "pages", "nightly", "nightly-bios"):
             text = read_repo(f".github/workflows/{rel}.yml")
             for line in text.splitlines():
                 if "uses:" in line:

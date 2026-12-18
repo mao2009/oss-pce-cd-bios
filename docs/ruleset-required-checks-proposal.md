@@ -2,6 +2,7 @@
 
 Issue [#440](https://github.com/mao2009/oss-pce-cd-bios/issues/440)。対象は ruleset `protect-main`（ID `25220357`）。
 この文書は変更案を記録するだけである。ruleset は**オーナーの承認なしに変更しない**。この PR も ruleset を変更しない。
+BIOS Nightly は実行時に `rules/branches/main` から有効な必須チェックを読む。下の表を実装へ複製しない。
 
 ## 現状（2026-10-21 に読取専用の `gh api` で確認）
 
@@ -25,7 +26,7 @@ Issue [#440](https://github.com/mao2009/oss-pce-cd-bios/issues/440)。対象は 
 
 以下は必須に含めない。
 - `attest-*`、`verify-cdread-*`、`attest-cdread-verdict`、`verify-cdread-verdict`（`api-source.yml`）は `push` かつ main のときだけ動き、PR では skipped になる。`guard-cdread-verdict` は `if` を持たず、`verify-cdread-attestation` 経由で PR では skipped になる。どちらも必須にしない。
-- `guard-nightly` と `nightly.yml` は schedule 専用である。
+- `guard-nightly` と `nightly.yml`、および独立した `nightly-bios.yml` は schedule 専用である（BIOS Nightly は required check ではない）。
 - `pages.yml` は PR で動く。必須にするかどうかは別途判断する（本案の対象外）。
 
 ## 再確認（2026-10-21）
