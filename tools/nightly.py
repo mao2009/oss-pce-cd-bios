@@ -162,9 +162,17 @@ def _public_artifact_available(repository, kind, source_sha, run_id, run):
     return False
 
 
-def _pages(endpoint):
+def _pages(endpoint, required_key):
+    """Validated pages of one list endpoint.
+
+    Every page must be an object carrying `required_key` as a list. An empty
+    list is valid; a missing or wrongly typed key is an invalid response, never
+    an empty page.
+    """
     pages = api("--paginate", "--slurp", endpoint)
-    if not isinstance(pages, list) or any(not isinstance(page, dict) for page in pages):
+    if not isinstance(pages, list) or any(
+            not isinstance(page, dict) or not isinstance(page.get(required_key), list)
+            for page in pages):
         raise ValueError("GitHub API invalid paginated response; Nightly decision indeterminate")
     return pages
 
@@ -281,31 +289,42 @@ def verify_required_ci(repository, sha, root=ROOT):
     successful. Jobs are read per push run, so a PR check can never satisfy it.
     """
     contexts, applicable, not_applicable = required_ci_scope(repository, root)
-    runs = [run for page in _pages(f"repos/{repository}/actions/runs?head_sha={sha}&branch=main&event=push&per_page=100")
-            for run in page.get("workflow_runs", [])]
+    runs = [run for page in _pages(
+        f"repos/{repository}/actions/runs?head_sha={sha}&branch=main&event=push&per_page=100",
+        "workflow_runs") for run in page["workflow_runs"]]
     if not runs:
         raise ValueError(f"no main push workflow run exists for {sha}; required CI is missing")
     for run in runs:
-        if not isinstance(run, dict) or not {"id", "head_sha", "head_branch", "event", "status", "path"} <= run.keys():
+        if not (isinstance(run, dict)
+                and isinstance(run.get("id"), int)
+                and isinstance(run.get("head_sha"), str) and SHA40.fullmatch(run["head_sha"])
+                and isinstance(run.get("head_branch"), str)
+                and isinstance(run.get("event"), str)
+                and isinstance(run.get("status"), str)
+                and isinstance(run.get("path"), str)):
             raise ValueError("GitHub API invalid workflow run; Nightly decision indeterminate")
         if run["head_sha"] != sha or run["head_branch"] != "main" or run["event"] != "push":
             raise ValueError("main push workflow run identity does not match the selected commit")
         if run["status"] != "completed":
             raise ValueError(f"main push CI is still {run['status']} for {sha}; refusing to publish")
-    run_ids = {run["id"] for run in runs}
     jobs = []
     for run in runs:
-        for page in _pages(f"repos/{repository}/actions/runs/{run['id']}/jobs?per_page=100"):
-            page_jobs = page.get("jobs")
-            if not isinstance(page_jobs, list):
-                raise ValueError("GitHub API invalid job inventory; Nightly decision indeterminate")
-            jobs += page_jobs
-    for job in jobs:
-        if not (isinstance(job, dict) and {"id", "name", "head_sha", "status", "conclusion", "run_id"} <= job.keys()
-                and job["run_id"] in run_ids):
-            raise ValueError("GitHub API invalid job; Nightly decision indeterminate")
-        if job["head_sha"] != sha:
-            raise ValueError("main push job belongs to another commit; Nightly decision indeterminate")
+        run_jobs = [job for page in _pages(
+            f"repos/{repository}/actions/runs/{run['id']}/jobs?per_page=100", "jobs") for job in page["jobs"]]
+        for job in run_jobs:
+            if not (isinstance(job, dict)
+                    and isinstance(job.get("id"), int)
+                    and isinstance(job.get("name"), str) and job["name"]
+                    and isinstance(job.get("head_sha"), str) and SHA40.fullmatch(job["head_sha"])
+                    and isinstance(job.get("status"), str)
+                    and (job.get("conclusion") is None or isinstance(job.get("conclusion"), str))
+                    and isinstance(job.get("run_id"), int)):
+                raise ValueError("GitHub API invalid job; Nightly decision indeterminate")
+            if job["run_id"] != run["id"]:
+                raise ValueError(f"job {job['id']} belongs to run {job['run_id']}, not the queried run {run['id']}")
+            if job["head_sha"] != sha:
+                raise ValueError("main push job belongs to another commit; Nightly decision indeterminate")
+            jobs.append(job)
     for context in sorted(contexts):
         matching = [job for job in jobs if job["name"] == context]
         if not matching and context in not_applicable:

@@ -203,7 +203,8 @@ class RequiredCiTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def verify(self, rules=None, runs=None, checks=None, api_error=None):
+    def verify(self, rules=None, runs=None, checks=None, api_error=None, run_pages=None,
+               jobs_by_run=None):
         rules = rules if rules is not None else [{
             "type": "required_status_checks", "parameters": {"required_status_checks": [
                 {"context": "verify"}, {"context": "guard-pr"}]}}]
@@ -221,8 +222,11 @@ class RequiredCiTests(unittest.TestCase):
             if "rules/branches/main" in endpoint:
                 return rules
             if "/actions/runs?" in endpoint:
-                return [{"workflow_runs": runs}]
+                return run_pages if run_pages is not None else [{"workflow_runs": runs}]
             if "/jobs?" in endpoint:
+                if jobs_by_run is not None:
+                    run_id = int(endpoint.split("/runs/")[1].split("/")[0])
+                    return jobs_by_run.get(run_id, [])
                 return [{"jobs": checks}]
             raise AssertionError(endpoint)
 
@@ -312,6 +316,50 @@ class RequiredCiTests(unittest.TestCase):
             "on:\n  push:\njobs:\n  verify:\n    runs-on: x\n    steps:\n      - run: true\n")
         result = self.verify()
         self.assertIn("verify", result["verified_push"])
+
+    def test_a_missing_or_invalid_runs_page_is_refused(self):
+        good = {"workflow_runs": [{"id": 1, "head_sha": SHA, "head_branch": "main",
+                                  "event": "push", "status": "completed", "path": "x"}]}
+        for pages in ([good, {}], [{"workflow_runs": None}], [{"workflow_runs": {}}], [None]):
+            with self.subTest(pages=pages), self.assertRaises(ValueError):
+                self.verify(run_pages=pages)
+
+    def test_job_from_another_run_is_refused(self):
+        runs = [{"id": 1, "head_sha": SHA, "head_branch": "main", "event": "push",
+                 "status": "completed", "path": "x"},
+                {"id": 2, "head_sha": SHA, "head_branch": "main", "event": "push",
+                 "status": "completed", "path": "y"}]
+        foreign = {"id": 1, "name": "verify", "status": "completed", "conclusion": "success",
+                   "head_sha": SHA, "run_id": 2}
+        with self.assertRaisesRegex(ValueError, "not the queried run"):
+            self.verify(runs=runs, jobs_by_run={1: [{"jobs": [foreign]}], 2: [{"jobs": []}]})
+
+    def test_job_run_id_missing_or_wrong_type_is_refused(self):
+        base = {"id": 1, "name": "verify", "status": "completed", "conclusion": "success",
+                "head_sha": SHA, "run_id": 1}
+        for job in ({key: value for key, value in base.items() if key != "run_id"},
+                    {**base, "run_id": "1"}, {**base, "run_id": None}):
+            with self.subTest(job=job), self.assertRaises(ValueError):
+                self.verify(checks=[job])
+
+    def test_job_from_another_sha_is_refused(self):
+        job = {"id": 1, "name": "verify", "status": "completed", "conclusion": "success",
+               "head_sha": OTHER, "run_id": 1}
+        with self.assertRaises(ValueError):
+            self.verify(checks=[job])
+
+    def test_multiple_pages_and_multiple_runs_are_accepted(self):
+        runs = [{"id": 1, "head_sha": SHA, "head_branch": "main", "event": "push",
+                 "status": "completed", "path": "x"},
+                {"id": 2, "head_sha": SHA, "head_branch": "main", "event": "push",
+                 "status": "completed", "path": "y"}]
+        job = {"id": 1, "name": "verify", "status": "completed", "conclusion": "success",
+               "head_sha": SHA, "run_id": 1}
+        other_job = {**job, "id": 2, "run_id": 2}
+        result = self.verify(
+            run_pages=[{"workflow_runs": [runs[0]]}, {"workflow_runs": [runs[1]]}],
+            jobs_by_run={1: [{"jobs": [job]}], 2: [{"jobs": [other_job]}]})
+        self.assertEqual(["verify"], result["verified_push"])
 
     def test_malformed_run_payload_is_refused(self):
         for runs in ([{}], [{"id": 1, "head_sha": SHA, "head_branch": "main", "event": "pull_request",
@@ -531,6 +579,21 @@ class MainRefTests(unittest.TestCase):
                     patch("sys.argv", ["nightly.py", "plan"]):
                 nightly.main()
             self.assertIn(f"source_sha={SHA}", output.read_text())
+
+    def test_invalid_ci_response_writes_no_plan_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "output"
+            env = {"SOURCE_SHA": SHA, "GITHUB_REPOSITORY": "owner/repo", "GITHUB_RUN_ID": "999",
+                   "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(Path(directory) / "summary"),
+                   "GITHUB_REF": "refs/heads/main", "GITHUB_SHA": SHA}
+            argv = ["nightly.py", "--kind", "bios", "plan", "--ref", "refs/heads/main",
+                    "--event-sha", SHA]
+            with patch.dict(os.environ, env), \
+                    patch("nightly.verify_required_ci", side_effect=ValueError("invalid CI response")), \
+                    patch("nightly.find_baseline", return_value=None), patch("sys.argv", argv):
+                with self.assertRaises(ValueError):
+                    nightly.main()
+            self.assertFalse(output.exists())
 
     def test_workflow_pins_the_event_sha_and_the_planned_build_sha(self):
         text = (ROOT / ".github/workflows/nightly-bios.yml").read_text(encoding="utf-8")
