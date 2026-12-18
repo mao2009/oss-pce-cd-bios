@@ -640,7 +640,12 @@
         "dev-rom",
         "tests/integration/geargrafx_1274_boot_transition.py --mode $(MODE)"
       ],
-      "ci_jobs": [],
+      "ci_jobs": [
+        {
+          "job": "core-harness/dev-boot-transition-integration",
+          "class": "ci-nonrequired"
+        }
+      ],
       "note": "Issue #1274 normal DEV boot after the logo: media check -> existing CD loader; synthetic media, cold+warm."
     },
     "experimental-bios-boot-integration": {

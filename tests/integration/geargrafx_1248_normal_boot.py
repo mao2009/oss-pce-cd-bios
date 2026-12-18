@@ -68,6 +68,54 @@ def compare_vram(got_bat, got_tiles, exp):
             "tile_matched": tm, "tile_mismatched": tx, "tile_sha256": h(got_tiles), "exp_tile_sha256": h(etiles)}
 
 
+def judge_scenario(o, exp, want_match, idle_pc, expected_ax):
+    """Judge one parsed probe response; return the observation record.
+
+    The rendered image and the CPU stop are judged separately and both must
+    hold: exactly one DONE record with reached_idle=true (and the logo
+    checkpoints seen), exactly one idle_loop checkpoint at the linked stop
+    address, and the expected A/X there. Raises ValueError otherwise.
+    """
+    done = o.get("DONE")
+    if not isinstance(done, list) or len(done) != 1:
+        raise ValueError(f"DONE record must be present exactly once: {done!r}")
+    done = done[0]
+    if done.get("reached_idle") is not True:
+        raise ValueError(f"probe did not reach the stop address: {done}")
+    for key in ("seen_wrapper", "seen_main", "seen_mainret"):
+        if done.get(key) is not True:
+            raise ValueError(f"probe missed logo checkpoint {key}: {done}")
+    if not o.get("VRAM") or len(o["VRAM"]) != 1:
+        raise ValueError(f"VRAM record must be present exactly once: {o.get('VRAM')!r}")
+    v = o["VRAM"][0]
+    got_bat = [int(v["bat_words_hex"][i:i + 4], 16) for i in range(0, 4096, 4)]
+    got_tiles = [int(v["tile_words_hex"][i:i + 4], 16) for i in range(0, 5632, 4)]
+    cmp_ = compare_vram(got_bat, got_tiles, exp)
+    if not o.get("PALETTE") or len(o["PALETTE"]) != 1:
+        raise ValueError(f"PALETTE record must be present exactly once: {o.get('PALETTE')!r}")
+    pal_ok = o["PALETTE"][0]["words"] == exp[0]
+    frames = o.get("FRAME", [])
+    stable = len(frames) == 2 and frames[0]["fnv1a64"] == frames[1]["fnv1a64"]
+    ok_vram = cmp_["bat_mismatched"] == 0 and cmp_["tile_mismatched"] == 0
+    # mutant (want_match=False) expects only the BAT mismatch: palette and
+    # tiles are unaffected by dropping CLD, and its frame must still be stable.
+    frame_ok = stable and (not want_match or (frames and frames[0]["nonzero_bytes"] > 0))
+    verdict = (ok_vram == want_match) and (pal_ok or not want_match) and frame_ok
+    if not verdict:
+        raise ValueError(f"logo observation mismatch: vram_ok={ok_vram} want_match={want_match} "
+                         f"pal_ok={pal_ok} frame_stable={stable}")
+    idle = [c for c in o.get("CKPT", []) if c.get("name") == "idle_loop"]
+    if len(idle) != 1:
+        raise ValueError(f"idle_loop checkpoint must be present exactly once: {idle!r}")
+    idle = idle[0]
+    if idle["pc"] != idle_pc:
+        raise ValueError(f"stopped at PC ${idle['pc']:04X}, expected ${idle_pc:04X}")
+    if expected_ax is not None and (idle["a"], idle["x"]) != expected_ax:
+        raise ValueError(f"stop A/X = ${idle['a']:02X}/${idle['x']:02X}, expected "
+                         f"${expected_ax[0]:02X}/${expected_ax[1]:02X}")
+    return {"verdict": verdict, "cmp": cmp_, "pal_ok": pal_ok, "stable": stable, "idle": idle}
+
+
 def run_probe(probe, rom_path, wrapper, idle, max_steps=400000):
     frame_path = rom_path.with_suffix(".framebin")
     cmd = [str(probe), str(rom_path), f"{wrapper:04x}", f"{idle:04x}", str(max_steps), "3", str(frame_path)]
@@ -132,35 +180,25 @@ def main():
 
     results = {}
 
-    def scenario(name, rom_bytes, wrap, idle_pc, want_match):
+    def scenario(name, rom_bytes, wrap, idle_pc, want_match, expected_ax):
         p = outdir / f"{name}.pce"
         p.write_bytes(rom_bytes)
         o = run_probe(probe, p, wrap, idle_pc)
-        v = o["VRAM"][0]
-        got_bat = [int(v["bat_words_hex"][i:i + 4], 16) for i in range(0, 4096, 4)]
-        got_tiles = [int(v["tile_words_hex"][i:i + 4], 16) for i in range(0, 5632, 4)]
-        cmp_ = compare_vram(got_bat, got_tiles, exp)
-        pal = o["PALETTE"][0]["words"]
-        pal_ok = pal == exp[0]
-        frames = o.get("FRAME", [])
-        stable = len(frames) == 2 and frames[0]["fnv1a64"] == frames[1]["fnv1a64"]
-        ok_vram = (cmp_["bat_mismatched"] == 0 and cmp_["tile_mismatched"] == 0)
-        # mutant (want_match=False) expects only the BAT mismatch: palette and
-        # tiles are unaffected by dropping CLD, and its frame must still be stable.
-        frame_ok = stable and (not want_match or (frames and frames[0]["nonzero_bytes"] > 0))
-        verdict = (ok_vram == want_match) and (pal_ok or not want_match) and frame_ok
-        print(f"[{name}] verdict_match={verdict} want_match={want_match} bat={cmp_['bat_matched']}/{cmp_['bat_matched']+cmp_['bat_mismatched']} "
-              f"tiles={cmp_['tile_matched']}/{cmp_['tile_matched']+cmp_['tile_mismatched']} pal_ok={pal_ok} frame_stable={stable} frame={frames[0]['fnv1a64'] if frames else '-'} nonzero={frames[0]['nonzero_bytes'] if frames else '-'}")
+        j = judge_scenario(o, exp, want_match, idle_pc, expected_ax)
+        cmp_, frames = j["cmp"], o.get("FRAME", [])
+        print(f"[{name}] verdict_match={j['verdict']} want_match={want_match} bat={cmp_['bat_matched']}/{cmp_['bat_matched']+cmp_['bat_mismatched']} "
+              f"tiles={cmp_['tile_matched']}/{cmp_['tile_matched']+cmp_['tile_mismatched']} pal_ok={j['pal_ok']} frame_stable={j['stable']} frame={frames[0]['fnv1a64'] if frames else '-'} nonzero={frames[0]['nonzero_bytes'] if frames else '-'}")
         print(f"[{name}] bat_sha={cmp_['bat_sha256']} exp={cmp_['exp_bat_sha256']}")
         print(f"[{name}] tile_sha={cmp_['tile_sha256']} exp={cmp_['exp_tile_sha256']}")
         for c in o.get("CKPT", []):
             print(f"[{name}] CKPT {c['name']} step={c['step']} pc=${c['pc']:04X} sp=${c['sp']:02X} mpr1=${c['mpr'][1]:02X} mpr6=${c['mpr'][6]:02X} p=${c['p']:02X} a=${c['a']:02X} x=${c['x']:02X} y=${c['y']:02X}")
         print(f"[{name}] DONE {o.get('DONE')}")
-        results[name] = {"ok": verdict, "cmp": cmp_, "pal_ok": pal_ok, "stable": stable, "ckpts": o.get("CKPT"), "frames": frames}
-        return verdict
+        results[name] = {"ok": j["verdict"], "cmp": cmp_, "pal_ok": j["pal_ok"], "stable": j["stable"],
+                         "idle": j["idle"], "ckpts": o.get("CKPT"), "frames": frames}
+        return j["verdict"]
 
     all_ok = True
-    all_ok &= scenario("normal", base, wrapper, idle, True)
+    all_ok &= scenario("normal", base, wrapper, idle, True, (0x03, 0x03))
 
     # D=0 / D=1 stub variants (stub calls the real wrapper from reset).
     for sed, nm, mutant in ((False, "d0", False), (True, "d1", False), (True, "d1_noCLD_mutant", True)):
@@ -174,7 +212,7 @@ def main():
             off = 7 * 8192 + 1
             assert rom[off] == 0xD8, f"CLD opcode expected at bank7+1, got {rom[off]:02X}"
             rom[off] = 0xEA  # NOP replaces CLD
-        all_ok &= scenario(nm, bytes(rom), wrapper, idle_pc, want_match=not mutant)
+        all_ok &= scenario(nm, bytes(rom), wrapper, idle_pc, want_match=not mutant, expected_ax=(0xF8, 0xFF))
 
     print("RESULT:", "PASS" if all_ok else "FAIL")
     print("SUMMARY_JSON:", json.dumps({k: {"ok": v["ok"], "bat_mismatched": v["cmp"]["bat_mismatched"],
