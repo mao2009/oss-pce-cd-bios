@@ -1,5 +1,5 @@
 ; Issue #145: guest-side data-track discovery for the normal DEV boot.
-; DEV-ONLY. NOT a System Card BIOS, NOT a BIOS ABI, NOT CD_DINFO, NOT DEV_CALLABLE.
+; DEV-ONLY. NOT a System Card BIOS, NOT a BIOS ABI, NOT the slot $0B DINFO API, NOT DEV_CALLABLE.
 ;
 ; The normal DEV boot used to decide "is a disc present" from the first 18 user
 ; bytes of LBA 0 (src/cd_media_state.s). LBA 0 is not where a CD data area is
