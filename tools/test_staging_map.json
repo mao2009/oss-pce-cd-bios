@@ -635,6 +635,14 @@
       ],
       "note": "Issue #501 DEV-only internal boot path (reset->media check->READ(6)->RAM->jump); cold+warm."
     },
+    "dev-boot-transition-integration": {
+      "expands": [
+        "dev-rom",
+        "tests/integration/geargrafx_1274_boot_transition.py --mode $(MODE)"
+      ],
+      "ci_jobs": [],
+      "note": "Issue #1274 normal DEV boot after the logo: media check -> existing CD loader; synthetic media, cold+warm."
+    },
     "experimental-bios-boot-integration": {
       "expands": [
         "dev-rom (EXPERIMENTAL_CUE-gated builder)",

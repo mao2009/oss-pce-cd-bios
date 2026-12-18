@@ -62,7 +62,8 @@ def _make_temp_root(tmp: str) -> Path:
     (root / "spec").mkdir(parents=True)
 
     # Real build inputs required by the formal path.
-    for rel in ("src/boot.s", "src/bank0.cfg", "src/bank1.cfg", "src/trampoline/far_call.inc"):
+    for rel in ("src/boot.s", "src/boot_cd_continue.s", "src/cd_media_state.s", "src/cd_load_exec_probe.s",
+            "src/bank0.cfg", "src/bank1.cfg", "src/trampoline/far_call.inc"):
         shutil.copy2(ROOT / rel, root / rel)
     # Minimal spec: only the dev-multibank map is required for this root.
     # Legacy experimental $3F inputs / spec/multibank_map.json are intentionally

@@ -281,6 +281,11 @@ dev-boot-internal: dev-rom
 
 dev-boot-internal-integration: dev-boot-internal
 	$(PYTHON) tests/integration/geargrafx_dev_boot_internal.py --mode "$(MODE)"
+.PHONY: dev-boot-transition-integration
+# Issue #1274: normal DEV boot after the logo -> media check -> existing CD loader. Synthetic media only,
+# pinned Geargrafx; NOT compatible, NOT a BIOS ABI, NOT DEV_CALLABLE.
+dev-boot-transition-integration: dev-rom
+	$(PYTHON) tests/integration/geargrafx_1274_boot_transition.py --mode "$(MODE)"
 .PHONY: dev-cdreset dev-cdreset-integration
 # Opt-in Issue #10 CD_RESET bus-reset diagnostic (original ROM, not the System Card API); separate from the #5 read ROM.
 dev-cdreset: dev-rom

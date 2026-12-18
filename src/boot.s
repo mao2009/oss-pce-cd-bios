@@ -9,6 +9,12 @@
 ; main at $C000 and restores MPR6. LOGO_DATA_PRESENT=0 (builds without the
 ; logo bank, e.g. synthetic roots) omits the call entirely; G5 images never
 ; assemble this file and keep $FF in bank7. No delay/wait/input handling.
+;
+; BOOT_CD_CONTINUE (Issue #1274): after the logo, the normal DEV boot enters
+; src/boot_cd_continue.s, which performs a media-presence check and either
+; enters the existing CD load/execute path (cd_entry) or parks safely. It is
+; defined only by the normal DEV multibank build; every other build keeps the
+; stop loop below byte-identically.
 .setcpu "huc6280"
 .ifndef LOGO_DATA_PRESENT
 LOGO_DATA_PRESENT = 1
@@ -23,6 +29,10 @@ reset_not_implemented:
     tam #$02             ; MPR1 = $F8 (work RAM / stack page, logo contract)
     .import logo_display_call
     jsr logo_display_call
+.endif
+.ifdef BOOT_CD_CONTINUE
+    .import boot_cd_continue
+    jmp boot_cd_continue  ; Media check, then cd_entry or a safe park
 .endif
 @loop:
     bra @loop            ; Never report successful boot

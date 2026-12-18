@@ -3495,10 +3495,27 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
     # they link bank0 API objects only and pad every other bank with $FF.
     _logo_call_src = src_root / "src" / "display" / "logo_display_call.s"
     _logo_enabled = 7 in code_data_banks and _logo_call_src.is_file()
+    # Issue #1274: only the normal DEV image continues after the logo into the
+    # existing media probe and CD load/execute path. G5 never reaches here and
+    # the experimental profile keeps the stop loop unchanged.
+    _boot_cd_continue = profile_id == "dev-multibank"
+    _boot_defines = () if _logo_enabled else ('-D', 'LOGO_DATA_PRESENT=0')
+    if _boot_cd_continue:
+        _boot_defines += ('-D', 'BOOT_CD_CONTINUE')
     _asm(src_root / "src" / "boot.s", output / "boot.o",
-         defines=() if _logo_enabled else ('-D', 'LOGO_DATA_PRESENT=0'))
+         defines=_boot_defines)
     if _logo_enabled:
         _asm(_logo_call_src, output / "logo_display_call.o")
+    if _boot_cd_continue:
+        # Reuse the existing DEV CD path unchanged: the media probe, then the
+        # READ(6)/RAM/execute entry. BOOT_CD_CONTINUE suppresses the loader's
+        # own VECTORS (src/boot.s owns them) and MS_RES keeps the media result
+        # out of cd_entry's $2300 result block.
+        _asm(src_root / "src" / "boot_cd_continue.s", output / "boot_cd_continue.o")
+        _asm(src_root / "src" / "cd_media_state.s", output / "cd_media_state.o",
+             defines=('-D', 'MS_RES=$3F40'))
+        _asm(src_root / "src" / "cd_load_exec_probe.s", output / "cd_load_exec_probe.o",
+             defines=('-D', 'BOOT_CD_CONTINUE'))
     for i in sorted(ov):
         _asm(ov[i], output / (ov[i].stem + ".o"))
 

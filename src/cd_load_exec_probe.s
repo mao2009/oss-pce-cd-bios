@@ -536,6 +536,10 @@ magic:
 cd_cdb:
     .byte $08, $00, $00, $05, $01, $00
 
+; BOOT_CD_CONTINUE (Issue #1274): linked into the normal DEV bank0 after
+; src/boot.s, which already owns the reset and interrupt vectors. This file
+; then contributes code only and must not emit a second VECTORS segment.
+.ifndef BOOT_CD_CONTINUE
 .segment "VECTORS"
     .word cd_unexpected_interrupt ; IRQ2 / BRK
     .word cd_unexpected_interrupt ; IRQ1
@@ -550,5 +554,6 @@ cd_cdb:
     .word experimental_bios_reset ; experimental DEV-only image; not compatible, not a BIOS ABI
 .else
     .word cd_entry                ; Reset
+.endif
 .endif
 .endif

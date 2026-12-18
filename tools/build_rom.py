@@ -606,20 +606,35 @@ def verify_bank(bank: bytes, overridden: set[int] | None = None, dbg: dict | Non
     if bank[park_at:park_at+2] != b'\x80\xfe':  # BRA -2 (park loop)
         raise ValueError(f'development interrupt vectors must reach a BRA-self park loop, not ${park:04X}')
     at = reset - FIRST_ENTRY
-    # Two accepted reset shapes: the legacy SEI/LDX #$FF/BRA-self stop loop
-    # (builds without the logo bank) and the normal DEV logo shape
-    # (SEI/LDX #$FF/TXS/LDA #$F8/TAM #$02/JSR logo/BRA-self, Issue #1248).
+    # Accepted reset shapes, parsed structurally:
+    #   SEI LDX #$FF
+    #   [TXS LDA #$F8 TAM #$02 JSR logo]        ; Issue #1248 logo setup/call
+    #   [JMP boot_cd_continue]                 ; Issue #1274 normal DEV continuation
+    #   BRA self                               ; the stop loop
     # Byte-identical rebuild (verify_dev_rom) pins which shape a DEV ROM has.
+    pos = at
+
+    def expect_reset(sequence, what):
+        nonlocal pos
+        raw = bytes.fromhex(sequence)
+        if bank[pos:pos + len(raw)] != raw:
+            raise ValueError(f'Reset diagnostic {what} mismatch at ${FIRST_ENTRY + pos:04X}')
+        pos += len(raw)
+
+    expect_reset('78 a2 ff', 'must start SEI LDX #$FF')
     logo_target = None
-    if bank[at:at+5] == bytes.fromhex('78 a2 ff 80 fe'):
-        pass
-    elif (bank[at] == 0x78 and bank[at+1:at+3] == bytes.fromhex('a2 ff')
-          and bank[at+3] == 0x9A and bank[at+4:at+6] == bytes.fromhex('a9 f8')
-          and bank[at+6:at+8] == bytes.fromhex('53 02')
-          and bank[at+8] == 0x20 and bank[at+11:at+13] == bytes.fromhex('80 fe')):
-        logo_target = bank[at+9] | (bank[at+10] << 8)
-    else:
-        raise ValueError('Reset diagnostic must SEI, LDX FF, BRA self (with optional logo setup/call before the loop)')
+    if bank[pos] == 0x9A:  # TXS: logo setup follows
+        expect_reset('9a a9 f8 53 02 20', 'logo setup/call')
+        logo_target = bank[pos] | (bank[pos + 1] << 8)
+        pos += 2
+    if bank[pos:pos + 1] == b'\x4C':  # JMP: normal DEV boot continuation (#1274)
+        pos += 1
+        continue_target = bank[pos] | (bank[pos + 1] << 8)
+        pos += 2
+        if not 0xF000 <= continue_target < 0xFFF6:
+            raise ValueError(f'boot continuation target ${continue_target:04X} outside BOOT window')
+    if bank[pos:pos + 2] != b'\x80\xFE':
+        raise ValueError('Reset diagnostic must end in its BRA-self stop loop')
     # Reserved overlay region $E800-$EFFF must remain FF (no hidden payload).
     # Checked before the logo target range so an overlay intrusion (e.g. a
     # displaced OVERRIDES pushing LOGO_CALL into the window) is reported as

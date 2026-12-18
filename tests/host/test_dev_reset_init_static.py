@@ -41,9 +41,9 @@ def check_media_gate(lines):
         raise ValueError("media gate order")
 
 
-def check_prefix(lines):
+def check_prefix(lines, start="dev_boot_entry:"):
     """Before the media probe: MPR0=$FF, MPR1=$F8 and SP=$FF, each in that order, and nothing else touches MPR."""
-    body = section(lines, "dev_boot_entry:", "jsr cd_media_state")
+    body = section(lines, start, "jsr cd_media_state")
     expected = ["cld", "lda #$ff", "tam #$01", "lda #$f8", "tam #$02", "ldx #$ff", "txs"]
     if [s.lower() for s in body] != expected:
         raise ValueError(f"prefix {body}")
@@ -71,13 +71,14 @@ class ResetStopLoopTests(unittest.TestCase):
         self.assertEqual(text.count(".word reset_not_implemented"), 1)
         self.assertEqual(text.count(".word irq_not_implemented"), 4)
 
-    def test_build_verifier_pins_the_stop_loop_bytes(self):
+    def test_build_verifier_pins_the_reset_shapes(self):
         text = (ROOT / "tools/build_rom.py").read_text(encoding="utf-8")
-        # Legacy stop-loop shape (no-logo builds) and the Issue #1248 logo
-        # shape (SEI/LDX/TXS/LDA $F8/TAM $53 02/JSR/BRA) are both pinned.
-        self.assertIn("bytes.fromhex('78 a2 ff 80 fe')", text)
-        self.assertIn("bytes.fromhex('53 02')", text)
-        self.assertIn("bytes.fromhex('a9 f8')", text)
+        # Issue #1248 logo shape, Issue #1274 continuation JMP, and the
+        # legacy stop loop are parsed structurally instead of one byte pin.
+        self.assertIn("expect_reset('78 a2 ff'", text)
+        self.assertIn("'9a a9 f8 53 02 20'", text)
+        self.assertIn("0xF000 <= continue_target < 0xFFF6", text)
+        self.assertIn("b'\\x80\\xFE'", text)
 
 
 class DevBootPrefixTests(unittest.TestCase):
@@ -108,6 +109,23 @@ class DevBootPrefixTests(unittest.TestCase):
         mutated = [s for s in self.lines if s != "tam #$02"]
         with self.assertRaises(ValueError):
             check_prefix(mutated)
+
+
+class BootCdContinueTests(unittest.TestCase):
+    """Issue #1274: the normal DEV continuation keeps the same media gate."""
+
+    def setUp(self):
+        self.lines = code_lines((ROOT / "src/boot_cd_continue.s").read_text(encoding="utf-8"))
+
+    def test_prefix_sets_mpr0_mpr1_and_sp_before_media_probe(self):
+        check_prefix(self.lines, start="boot_cd_continue:")
+
+    def test_media_gate_precedes_cd_entry(self):
+        check_media_gate(self.lines)
+
+    def test_park_is_a_self_loop_not_a_success_label(self):
+        halt = self.lines.index("dev_media_halt:")
+        self.assertEqual(self.lines[halt + 1], "bra dev_media_halt")
 
 
 class MediaResultAllocationTests(unittest.TestCase):

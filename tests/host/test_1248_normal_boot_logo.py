@@ -29,8 +29,6 @@ DEV_MAP = ROOT / "spec" / "multibank_map_dev.json"
 # Linked wrapper bytes (LOGO_DATA_PRESENT=1): PHP PHA TMA #$40 PHA SEI
 # LDA #7 TAM #$40 JSR $C000 PLA TAM #$40 PLA PLP RTS.
 WRAPPER_BYTES = bytes.fromhex("08 48 43 40 48 78 a9 07 53 40 20 00 c0 68 53 40 68 28 60")
-# Boot prefix before the idle loop: SEI LDX #$FF TXS LDA #$F8 TAM #$02 JSR lo hi BRA.
-BOOT_PREFIX_LEN = 11
 
 
 def _labels(lbl_path):
@@ -117,10 +115,14 @@ class NormalDevLogoLinkTests(unittest.TestCase):
         self.assertEqual(reset, 0xF000)
         at = reset - 0xE000
         target = self.labels["logo_display_call"]
+        # Issue #1274 adds the JMP into the normal DEV boot continuation after
+        # the logo call; the stop loop follows it (unreachable in this build).
+        cont = self.labels["boot_cd_continue"]
         expected = (bytes.fromhex("78 a2 ff 9a a9 f8 53 02 20")
                     + bytes((target & 0xFF, target >> 8))
+                    + bytes.fromhex("4c")
+                    + bytes((cont & 0xFF, cont >> 8))
                     + bytes.fromhex("80 fe"))
-        self.assertEqual(len(expected), BOOT_PREFIX_LEN + 2)
         self.assertEqual(self.rom[at:at + len(expected)], expected)
 
     def test_b_boot_sets_up_only_the_contract_before_the_call(self):
