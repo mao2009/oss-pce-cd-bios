@@ -60,6 +60,7 @@ EXPECTED_APPROVED_ROM_UPLOADS = frozenset({
     ("api-source.yml", ".intake/.artifact-stage/build/debug/cdreset-probe/*.pce"),
     ("ci.yml", ".intake/.artifact-stage/build/debug/*.pce"),
     ("nightly.yml", ".intake/.artifact-stage/build/debug/*.pce"),
+    ("nightly-bios.yml", ".intake/.artifact-stage/build/debug/bios-dev/*.pce"),
 })
 
 GPL_SECTION_HEADING = "GPL 由来コードの混入検査の方法と限界"
