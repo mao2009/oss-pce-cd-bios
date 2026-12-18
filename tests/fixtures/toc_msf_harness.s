@@ -1,12 +1,13 @@
-; Unit harness for msf_to_lba / bcd_inc_track in src/cd_toc_select.s (Issue #145). Not a BIOS.
-; Assembled with -D CD_TOC_UNIT_TEST so the source exports the two routines and the
+; Unit harness for msf_to_lba / bcd_to_bin / bcd_inc_track in src/cd_toc_select.s (Issue #145). Not a BIOS.
+; Assembled with -D CD_TOC_UNIT_TEST so the source exports the routines and the
 ; mo/se/fr aliases. Each case records 4 bytes at $2206 + case*4:
 ;   [0] carry (bit 0 of P after the call)
 ;   [1..3] A/X/Y: for msf_to_lba, toc_lba low/middle/high (TOC_RES+4..6);
+;          for bcd_to_bin, the binary result in A and X=Y=0;
 ;          for bcd_inc_track, the new track number in A and X=Y=0.
 ; The smoke marker "PCE!",$F8,$5A at $2200 is written only after all cases.
 .setcpu "huc6280"
-.import msf_to_lba, bcd_inc_track
+.import msf_to_lba, bcd_to_bin, bcd_inc_track
 ; zeropage aliases: absolute $0017 is not the same location as zero page $17
 .importzp toc_min, toc_sec, toc_frame
 .import TOC_RES
@@ -18,7 +19,7 @@ case = $1E
 tmp_a = $1F
 trk = $0C                    ; bcd_inc_track's track variable (src/cd_toc_select.s)
 
-case_count = 10
+case_count = 17
 
 .segment "RESET"
 reset:
@@ -39,7 +40,10 @@ reset:
 @next:
     ldx case
     lda case_kind,x
-    bne @track
+    cmp #1
+    beq @track
+    cmp #2
+    beq @bcd
     lda msf_min,x
     sta toc_min
     lda msf_sec,x
@@ -58,6 +62,13 @@ reset:
     jsr bcd_inc_track
     php
     lda trk
+    ldx #0
+    ldy #0
+    bra @store
+@bcd:
+    lda bcd_in,x
+    jsr bcd_to_bin
+    php
     ldx #0
     ldy #0
 @store:
@@ -96,12 +107,14 @@ reset:
 checkpoint:
     bra checkpoint
 
-; 0 = msf_to_lba, 1 = bcd_inc_track. First 7 entries are MSF, last 3 are tracks.
-case_kind:  .byte 0,0,0,0,0,0,0,1,1,1
-msf_min:    .byte 0,0,1,1,2,99,0, 0,0,0
-msf_sec:    .byte 2,59,0,2,0,59,0, 0,0,0
-msf_frame:  .byte 0,74,0,0,0,74,0, 0,0,0
-track_in:   .byte 0,0,0,0,0,0,0, $09,$19,$99
+; 0 = msf_to_lba, 1 = bcd_inc_track, 2 = bcd_to_bin.
+; Cases 0-8 are MSF, 9-11 tracks, 12-16 BCD bytes. Every table has case_count entries.
+case_kind:  .byte 0,0,0,0,0,0,0,0,0, 1,1,1, 2,2,2,2,2
+msf_min:    .byte 0,0,1,1,2,99,0, 0,0, 0,0,0, 0,0,0,0,0
+msf_sec:    .byte 2,59,0,2,0,59,0, 60,0, 0,0,0, 0,0,0,0,0
+msf_frame:  .byte 0,74,0,0,0,74,0, 0,75, 0,0,0, 0,0,0,0,0
+track_in:   .byte 0,0,0,0,0,0,0, 0,0, $09,$19,$99, 0,0,0,0,0
+bcd_in:     .byte 0,0,0,0,0,0,0, 0,0, 0,0,0, $1A,$00,$59,$74,$99
 marker:     .byte "PCE!"
 
 .segment "VECTORS"

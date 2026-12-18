@@ -56,6 +56,7 @@
 ; links this object and calls the real routines on the pinned core.
 .ifdef CD_TOC_UNIT_TEST
 .export msf_to_lba
+.export bcd_to_bin
 .export bcd_inc_track
 toc_min = mo
 toc_sec = se
@@ -192,16 +193,6 @@ cd_toc_select:
     jmp @bad_msf
 @d3:
     sta fr
-    lda se
-    cmp #60
-    bcc @se_ok
-    jmp @bad_msf
-@se_ok:
-    lda fr
-    cmp #75
-    bcc @fr_ok
-    jmp @bad_msf
-@fr_ok:
     jsr msf_to_lba
     bcs @bad_msf
     lda #7
@@ -291,7 +282,17 @@ bcd_to_bin:
     rts
 
 ; mo/se/fr binary -> toc_lba = (mo*60+se)*75+fr-150, 21-bit range. C set on error.
+; This routine is the single owner of MSF range validity: se < 60, fr < 75.
 msf_to_lba:
+    lda se
+    cmp #60
+    bcs @bad_range
+    lda fr
+    cmp #75
+    bcc @range_ok
+@bad_range:
+    jmp @bad                  ; @bad is past the short-branch range
+@range_ok:
     ; sec16 = mo*60 + se  (16-bit)
     lda mo
     sta r0

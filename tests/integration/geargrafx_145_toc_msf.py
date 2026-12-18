@@ -13,11 +13,12 @@ The expected LBAs are hardcoded from the documented formula
     LBA = (minute * 60 + second) * 75 + frame - 150
 and are never derived from the implementation.
 
-Open contract note: the requested carry-set cases for minute $1A, second $60 and
-frame $75 cannot be expressed through msf_to_lba. It takes binary components and
-only rejects 150-frame underflow or a 21-bit overflow; $60/$75 are valid BCD and
-the second<60 / frame<75 checks live in cd_toc_select, not in msf_to_lba. Only
-00:00:00 (underflow) is a real carry case here.
+Open contract note: MSF component range validity is now owned by msf_to_lba
+(second < 60, frame < 75) and bcd_to_bin is exported under the same unit-test
+define, so the carry-set cases for second 60, frame 75 and invalid BCD are
+exercised on the real routines. The 21-bit range gate (cmp #$20) is not
+dynamically reachable from valid BCD MSF input (99:59:74 = 449849 < $200000);
+it is covered by the static host check only.
 """
 from pathlib import Path
 import json
@@ -42,10 +43,15 @@ MSF_CASES = (
     ("02:00:00", 2, 0, 0, 0, 8850),
     ("99:59:74", 99, 59, 74, 0, 449849),
     ("00:00:00", 0, 0, 0, 1, None),      # 150-frame lead-in underflow
+    ("00:60:00", 0, 60, 0, 1, None),     # second out of range, rejected by msf_to_lba
+    ("00:00:75", 0, 0, 75, 1, None),     # frame out of range, rejected by msf_to_lba
 )
 # (name, input track, expected track): mechanical BCD carry, $99 -> $A0 is not a real track count.
 TRACK_CASES = (("$09", 0x09, 0x10), ("$19", 0x19, 0x20), ("$99", 0x99, 0xA0))
-CASE_COUNT = len(MSF_CASES) + len(TRACK_CASES)
+# (name, input BCD byte, expected carry, expected binary or None when only the carry is judged)
+BCD_CASES = (("$1A", 0x1A, 1, None), ("$00", 0x00, 0, 0), ("$59", 0x59, 0, 59),
+             ("$74", 0x74, 0, 74), ("$99", 0x99, 0, 99))
+CASE_COUNT = len(MSF_CASES) + len(TRACK_CASES) + len(BCD_CASES)
 RESULT_BYTES = 4 * CASE_COUNT
 
 
@@ -68,6 +74,15 @@ def check_ram(ram):
         if (got_carry, got_track, got_x) != (0, want, 0):
             raise ValueError(f"bcd_inc_track {name}: got (carry {got_carry}, A ${got_track:02X}, "
                              f"XY ${got_x:04X}), expected (0, ${want:02X}, 0)")
+    for offset, (name, _value, carry, want) in enumerate(BCD_CASES):
+        index = len(MSF_CASES) + len(TRACK_CASES) + offset
+        got_carry = ram[4 * index] & 1
+        got_value = ram[4 * index + 1]
+        got_x = ram[4 * index + 2] | ram[4 * index + 3] << 8
+        want_text = "any" if want is None else f"${want:02X}"
+        if got_carry != carry or got_x != 0 or (want is not None and got_value != want):
+            raise ValueError(f"bcd_to_bin {name}: got (carry {got_carry}, A ${got_value:02X}, "
+                             f"XY ${got_x:04X}), expected ({carry}, {want_text}, 0)")
 
 
 class GeargrafxTests(unittest.TestCase):
@@ -121,12 +136,16 @@ class GeargrafxTests(unittest.TestCase):
 
     def test_judge_rejects_a_flipped_result_byte(self):
         # Cheap mutation control: the judge must not accept a wrong observation.
-        # Byte 0 is the carry for every case, bytes 1..3 are A/X/Y; for the underflow
-        # case only the carry is judged (toc_lba is not written on failure).
-        asserted = list(range(RESULT_BYTES))
-        underflow = 4 * (len(MSF_CASES) - 1)
-        for index in (underflow + 1, underflow + 2, underflow + 3):
-            asserted.remove(index)
+        # Byte 0 is the carry for every case, bytes 1..3 are A/X/Y; on a rejected
+        # case the result byte is not written, so only the carry is judged.
+        unjudged = set()
+        for index, case in enumerate(MSF_CASES):
+            if case[5] is None:
+                unjudged.update(4 * index + offset for offset in (1, 2, 3))
+        for index, case in enumerate(BCD_CASES):
+            if case[3] is None:
+                unjudged.add(4 * (len(MSF_CASES) + len(TRACK_CASES) + index) + 1)
+        asserted = [index for index in range(RESULT_BYTES) if index not in unjudged]
         for ram in self.clean:
             check_ram(ram)
             for index in asserted:

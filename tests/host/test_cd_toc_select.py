@@ -69,12 +69,19 @@ class TocSourceTests(unittest.TestCase):
         # the whole 16-byte block is cleared at entry, so unwritten fields are not stale
         self.assertIn("cpx #16", self.lines)
 
-    def test_msf_field_ranges_are_rejected(self):
-        se = self.lines.index("cmp #60")
-        fr = self.lines.index("cmp #75")
+    def test_msf_field_ranges_are_owned_by_msf_to_lba(self):
+        # msf_to_lba is the single owner of MSF component range validity.
+        start = self.lines.index("msf_to_lba:")
+        end = self.lines.index("toc_command:")     # following routine boundary
+        routine = self.lines[start:end]
+        se = routine.index("cmp #60")
+        fr = routine.index("cmp #75")
         self.assertLess(se, fr)
-        self.assertIn("jmp @bad_msf", self.lines[se:fr])
-        self.assertIn("jmp @bad_msf", self.lines[fr:])
+        self.assertIn("jmp @bad", routine[se:])
+        # the caller no longer duplicates the checks
+        caller = self.lines[self.lines.index("cd_toc_select:"):start]
+        self.assertNotIn("cmp #60", caller)
+        self.assertNotIn("cmp #75", caller)
 
     def test_result_block_does_not_overlap_documented_regions(self):
         import re
