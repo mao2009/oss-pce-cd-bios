@@ -46,7 +46,7 @@ def _make_temp_root(tmp: str) -> Path:
     (root / "src" / "bank1").mkdir(parents=True)
     (root / "spec").mkdir(parents=True)
 
-    for rel in ("src/boot.s", "src/boot_cd_continue.s", "src/cd_media_state.s", "src/cd_load_exec_probe.s",
+    for rel in ("src/boot.s", "src/boot_cd_continue.s", "src/cd_media_state.s", "src/cd_toc_select.s", "src/cd_load_exec_probe.s",
             "src/bank0.cfg", "src/bank1.cfg", "src/trampoline/far_call.inc"):
         shutil.copy2(ROOT / rel, root / rel)
 

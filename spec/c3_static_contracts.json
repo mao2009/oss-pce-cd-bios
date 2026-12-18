@@ -45,6 +45,7 @@
       "src/boot.s",
       "src/boot_cd_continue.s",
       "src/cd_media_state.s",
+      "src/cd_toc_select.s",
       "src/dev_boot_internal.s",
       "src/ex_bcdbin.s",
       "src/ex_binbcd.s",
@@ -215,6 +216,11 @@
           "mask": "0x02",
           "value": "0xF8",
           "purpose": "MPR1 = work RAM/stack page for the media probe and the loader (#1274)"
+        },
+        {
+          "mask": "0x01",
+          "value": "0xFF",
+          "purpose": "MPR0 re-stated straight-line before the READ TOC unit (static MPR contract; already $FF)"
         }
       ],
       "transfers": []
@@ -808,6 +814,25 @@
       "role": "api",
       "tam": [],
       "transfers": []
+    },
+    "src/cd_toc_select.s": {
+      "role": "internal",
+      "tam": [],
+      "transfers": [],
+      "mmio": {
+        "device": "CD-ROM2 SCSI",
+        "addresses": [
+          "0x1800",
+          "0x1801",
+          "0x1802",
+          "0x1804"
+        ],
+        "mapping": "precondition",
+        "entry": "cd_toc_select",
+        "callers": [
+          "src/boot_cd_continue.s"
+        ]
+      }
     }
   }
 }

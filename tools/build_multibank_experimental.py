@@ -3514,6 +3514,7 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
         _asm(src_root / "src" / "boot_cd_continue.s", output / "boot_cd_continue.o")
         _asm(src_root / "src" / "cd_media_state.s", output / "cd_media_state.o",
              defines=('-D', 'MS_RES=$3F40'))
+        _asm(src_root / "src" / "cd_toc_select.s", output / "cd_toc_select.o")
         _asm(src_root / "src" / "cd_load_exec_probe.s", output / "cd_load_exec_probe.o",
              defines=('-D', 'BOOT_CD_CONTINUE'))
     for i in sorted(ov):

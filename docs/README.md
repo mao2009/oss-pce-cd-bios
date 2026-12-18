@@ -44,6 +44,7 @@ this revision: DEV implementation count 30/81, 51 stubs.
 | --- | --- |
 | **2026-11-18 local commercial observations** | [G5 FIRST-mode re-observation](g5-commercial-reobservation-2026-11-18.md) |
 | Normal DEV boot long-run (#1274 follow-up) | [Media gate and title-screen reach](1274-normal-dev-boot-media-gate-observation.md) |
+| Normal DEV boot data-track selection (#145) | [Guest READ TOC and INDEX 01 selection](145-guest-toc-data-track.md) |
 | Earlier experiments | [G5 addendum](g5-evidence-2026-11-18.md) · [2026-11-13 snapshot](g5-progress-2026-11-13.md) |
 | Evidence conventions | [Verdict schema](verdict-schema.md) · [Compatibility evidence](compat-evidence-schema.md) |
 | Core, IRQ, and stack | [Geargrafx contract evidence](geargrafx-contract-evidence.md) · [MPR/stack](497-mpr1-stack-contract.md) |

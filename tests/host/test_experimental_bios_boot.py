@@ -64,10 +64,11 @@ class ExperimentalBootSelectionTests(unittest.TestCase):
         # The flag is consumed and reset before any READ(6) uses it.
         consume = code.index("lda cdb_selected", ready)
         self.assertLess(consume, code.index("cd_buffer_ready:"))
-        # Only the experimental boot, which calls cd_set_read_lba first, may use the selected entry.
+        # Only callers that ran cd_set_read_lba first may use the selected entry:
+        # the experimental boot (XSEL record) and the normal DEV boot (guest READ TOC).
         users = [path.name for path in (ROOT / "src").glob("*.s")
                  if "jmp cd_entry_selected" in path.read_text(encoding="utf-8")]
-        self.assertEqual(users, ["experimental_bios_boot.s"])
+        self.assertEqual(users, ["boot_cd_continue.s", "experimental_bios_boot.s"])
 
     def test_image_contract_is_explicitly_256k_and_nonrelease(self):
         builder = (ROOT / "tools/build_experimental_bios_boot.py").read_text(encoding="utf-8")
