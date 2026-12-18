@@ -56,6 +56,21 @@ disconnected display cannot be mistaken for a BIOS black screen.
 Emulated time comes from `GG_MASTER_CLOCK_RATE` (21,477,273 Hz), not wall
 clock. Five emulated minutes is 18000 frames at the core's ~60.05 Hz.
 
+### In-repo reproduction
+
+The same post-logo boot path has a public real-core test:
+
+```sh
+make setup
+make dev-rom
+python3 tests/integration/geargrafx_1274_boot_transition.py
+```
+
+At this revision it reports `PASS Issue #1274 normal DEV boot transition via
+real Geargrafx: 5 positive scenarios (cold+warm, logo -> media -> loader ->
+payload)`. Commercial media cannot be part of public CI; the five-minute
+captures are owner-local evidence.
+
 ## 4. Results
 
 Media result block `MS_RES = $3F40` is `[state, stage, bytes lo, bytes hi,
@@ -68,15 +83,19 @@ SCSI status, message, last $1800]` (`src/cd_media_state.s`).
 | C1 | commercial disc 1 | 2048 bytes, GOOD | `02 06 00 08 00 00 00` (`MEDIA_UNRECOGNISED`) | `PC=$F028` (`dev_media_halt`) | 2 |
 | C2 | commercial disc 2 | 2048 bytes, GOOD | `02 06 00 08 00 00 00` (`MEDIA_UNRECOGNISED`) | `PC=$F028` (`dev_media_halt`) | 2 |
 
-All four runs reached 17999 frames (299.728 s emulated). The framebuffer hash
+All four runs ran 18000 frames (last frame index 17999, 299.728 s emulated). The framebuffer hash
 stopped changing at frame 3 (0.066 s) in every run, and the CPU stayed at the
 same PC for the rest of the run (A/C: 299.6 s at `$F028`; B: 298.7 s at
-`$F4CB`). IRQ input/request latches stayed 0 with the I flag set, SCSI stayed
-idle, and no CD IRQ was active or enabled.
+`$F4CB`). At the capture points after the park, IRQ input/request latches were
+0 with the I flag set, SCSI was idle, and no CD IRQ was active or enabled.
+SCSI reads happened earlier (frames 7-61); the sampled state is the post-park
+state, not a claim that the drive was never used.
 
-The logo is drawn once and is not cleared: the screen shows the project logo
-for the whole observation in all four runs. "Logo end" below therefore means
-the logo routine returned, not that the pixels disappeared.
+The logo is drawn once and is not cleared. The captured screens reviewed by
+the Supervisor show the project logo and no game screen in all four runs, but
+the framebuffer hashes differ between runs (A; B and C1; C2), so the images are
+not byte-identical. "Logo end" below therefore means the logo routine
+returned, not that the pixels disappeared.
 
 ### Stage judgement
 
@@ -85,19 +104,26 @@ the logo routine returned, not that the pixels disappeared.
 | 0 BIOS start | PASS | PASS | PASS |
 | 1 Logo displayed | PASS | PASS | PASS |
 | 2 Logo routine returned | PASS | PASS | PASS |
-| 3 Media recognised by the BIOS | FAIL (`NO_DATA`) | PASS | FAIL (`MEDIA_UNRECOGNISED`) |
-| 4 IPL loaded | NOT_REACHED | PASS (diagnostic payload read, not an IPL) | NOT_REACHED |
-| 5 Control transferred | NOT_REACHED | PASS (diagnostic payload at `$3000`) | NOT_REACHED |
+| 3 Media recognised by the BIOS | BLOCKED (`NO_DATA`, no media) | PASS | FAIL (`MEDIA_UNRECOGNISED`) |
+| 4 IPL loaded | NOT_REACHED | NOT_APPLICABLE | NOT_REACHED |
+| 5 IPL control transferred | NOT_REACHED | NOT_APPLICABLE | NOT_REACHED |
 | 6 Game initialisation | NOT_REACHED | NOT_APPLICABLE | NOT_REACHED |
 | 7 Game-specific screen | NOT_REACHED | NOT_APPLICABLE | NOT_REACHED |
 | 8 Title screen | NOT_REACHED | NOT_APPLICABLE | NOT_REACHED |
 | 9 Input / game start | NOT_REACHED | NOT_APPLICABLE | NOT_REACHED |
 
+A is an approximation of "no media": the pinned core only runs when
+`Media::IsReady()`, so with no disc the same DEV image is loaded as the card
+with the CD unit forced on. The reset and boot code is the same, but this is
+not a System-Card-mapped no-media boot; Stages 0-2 are judged on that basis.
+
 For B, the payload is the project's diagnostic `cd_load_exec_payload.s`, not a
-game: the loader result at `$2300` was `00 10 00 08 00 00 00` (success, stage
-16, 2048 bytes) and the payload marker at `$3F00` was `A5 5A 00 00 F8 FF 3C`.
-B confirms the harness and the post-logo loader path; it does not claim a
-title screen.
+game and not an IPL, so Stages 4-5 are not applicable. Separately, B did reach
+the diagnostic payload: the loader result at `$2300` was
+`00 10 00 08 00 00 00` (success, stage 16, 2048 bytes), the payload marker at
+`$3F00` was `A5 5A 00 00 F8 FF 3C`, and the CPU ended at `cd_halt_ok`. B
+confirms the harness and the post-logo loader path; it does not claim a title
+screen.
 
 For C, the emulator did load the disc (TOC parsed) and the guest's READ(6)
 completed with 2048 bytes and GOOD status. Stage 3 fails at the BIOS's own
@@ -129,10 +155,11 @@ without DATA_IN, so the state is `$03` and the boot parks identically.
 ## 6. Why LBA 0 is not a general boot-sector location
 
 A CD data area is addressed by track and `INDEX 01`, not by assuming that LBA 0
-is the data track. In one of the tested commercial discs the first track is
-audio and the data track starts later; the LBA 0 read therefore returns bytes
-from the audio track, and the signature check cannot succeed. In the other,
-LBA 0 returned bytes that still did not carry the project magic. This is a
+is the data track. The pinned core's own CUE parse during the run (CUE text
+only; no BIN content read) showed that both tested commercial discs have an
+audio track 1 starting at LBA 0, with the MODE1/2352 data track later. The
+LBA 0 read therefore returns audio-track bytes (non-magic data in one case,
+zeros in the other), and the signature check cannot succeed. This is a
 structural explanation, not a claim about every disc.
 
 ## 7. Next blockers (code-derived, not executed)
