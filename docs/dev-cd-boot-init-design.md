@@ -47,7 +47,7 @@ Issue #1274 以前の既定 `make dev-rom`（tools/build_rom.py）は `src/boot.
 | `src/dev_boot_internal.s`（#501） | DEV 専用の CD 起動経路。`dev_boot_reset`（SEI 1 バイト、リセット先）→ `dev_boot_entry` | `dev_boot_entry:` 27 行。`cld`(28)、MPR0=$FF(29-30)、MPR1=$F8(31-32)、`ldx #$FF; txs`(33-34)、`jsr cd_media_state`(35)、`cmp #$01; bne dev_media_halt`(36-37)、`jmp cd_entry`(38)。`dev_media_halt: bra` 自己ループ（41-42 行） |
 | `src/boot_cd_continue.s`（#1274） | 通常 DEV のロゴ後継続。CLD/MPR0=$FF/MPR1=$F8/SP=$FF → `jsr cd_media_state` → `$01` のみ `jmp cd_entry`、他は `dev_media_halt` で停止 | `boot_cd_continue:`、`dev_media_halt:` は BRA 自己ループ |
 | `src/cd_media_state.s`（#144/#501） | READ(6) LBA 0 による媒体判定。`cd_media_state:` 47 行、`ms_done: rts` 234 行 | 結果は `MS_RES`（既定 `$2300`、DEV 経路は `-D MS_RES=$3F40`）。戻り値 A=X=状態 |
-| `src/cd_load_exec_probe.s`（#14/#5） | `cd_entry`（46 行）。CSH、MPR0..MPR7 を全て再設定、SP=$FF、READ(6) LBA 5 を `$2800` へ、`$3000` へコピーして実行 | `.ifdef DEV_BOOT_INTERNAL` でリセットベクタを `dev_boot_reset` にする（449-455 行） |
+| `src/cd_load_exec_probe.s`（#14/#5） | `cd_entry`（46 行）。CSH、MPR0..MPR7 を全て再設定、SP=$FF、READ(6) LBA 5 を `$2800` へ、`$3000` へコピーして実行 | `.ifdef DEV_BOOT_INTERNAL` でリセットベクタを `dev_boot_reset` にする（543-556 行） |
 | `src/startup_probe.s`（#4） | 診断用の完全なマッピング（MPR2..7 を 1,2,31,3,4,0）。CD は読まない | 参照用。CD 起動の前提ではない |
 | `tools/build_dev_boot_internal.py` | `dev_boot_internal` ROM を組み立てる。`REQUIRED` のラベル、リセット先の SEI、`dev_boot_entry == reset+1` を検査 | `MS_RES = 0x3F40`（24 行） |
 
@@ -81,20 +81,6 @@ Issue #1274 は、通常 DEV ROM のロゴ表示後に `src/boot_cd_continue.s` 
   `cd_entry` に制御を渡す。
 
 ### 初期化の順序（`src/boot_cd_continue.s`）
-
-```
-dev_boot_reset:  sei                 ; リセット先（1 バイト）。I=1 で IRQ をマスク
-dev_boot_entry:  cld
-                 lda #$FF : tam #$01 ; MPR0 = IO（$1800 CD-ROM2）
-                 lda #$F8 : tam #$02 ; MPR1 = 作業 RAM（$2000-$3FFF、スタックは $2100-$21FF）
-                 ldx #$FF : txs      ; SP = $FF
-                 jsr cd_media_state  ; A=X=状態、結果は MS_RES（$3F40）
-                 cmp #$01 : bne dev_media_halt   ; $01 以外は READ(6) LBA 5 を発行しない
-                 jmp cd_entry        ; 転送と実行（MPR2..7 は cd_entry が設定）
-dev_media_halt:  bra dev_media_halt  ; 失敗の停止位置（PC で判定、A=X=状態）
-```
-
-### 既存 `boot_cd_continue` のコード
 
 ```
 boot_cd_continue: cld

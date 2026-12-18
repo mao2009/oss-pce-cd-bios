@@ -7,6 +7,7 @@ The GPL-linked probe executable is local-only and excluded from CI artifacts.
 import argparse
 from dataclasses import dataclass
 import hashlib
+import re
 import json
 import os
 import shutil
@@ -682,6 +683,15 @@ def check_slot50_mutations(probe, data, output, cue):
     return detected
 
 
+def linked_label(labels_path, name):
+    """One linked bank0 label from the ld65 -Ln file (never a hard-coded address)."""
+    for address, label in re.findall(r"^al ([0-9A-Fa-f]{6}) \.([A-Za-z_][A-Za-z0-9_]*)$",
+                                     Path(labels_path).read_text(encoding="utf-8"), re.M):
+        if label == name:
+            return int(address, 16)
+    raise ValueError(f'linked label {name!r} missing from {labels_path}')
+
+
 def assert_execution(observations, expected_pc, expected_x):
     for row in observations[1:]:
         if row['pc'] != expected_pc or row['x'] != expected_x or row['mpr'][7] != 0:
@@ -716,14 +726,22 @@ def main():
         reset = int.from_bytes(data[0x1ffe:0x2000], 'little')
         reset_at = reset - 0xe000
         # Normal DEV reset (Issue #1248): SEI LDX #$FF TXS LDA #$F8 TAM #$02
-        # JSR logo_display_call BRA-self. Resolve the linked wrapper from the
-        # JSR operand (never a hard-coded address) and derive the idle loop as
-        # the BRA immediately after that JSR: reset+11 for this instruction shape.
+        # JSR logo_display_call, then (Issue #1274) an optional JMP to the boot
+        # continuation, then the BRA-self stop loop. Resolve the linked wrapper
+        # from the JSR operand (never a hard-coded address) and stop the probe at
+        # the continuation entry when it is present, else at the BRA itself.
         if data[reset_at:reset_at + 9] != bytes.fromhex('78 a2 ff 9a a9 f8 53 02 20'):
             raise ValueError('reset diagnostic instruction contract mismatch')
         wrapper = int.from_bytes(data[reset_at + 9:reset_at + 11], 'little')
         idle = reset + 11
-        if data[reset_at + 11:reset_at + 13] != bytes.fromhex('80 fe'):
+        tail_at = reset_at + 11
+        if data[tail_at:tail_at + 1] == bytes.fromhex('4c'):
+            # Issue #1274: the continuation parks at dev_media_halt for this
+            # dummy (all-zero, unrecognised) disc. Stop there, not at the JMP,
+            # so the probe's 32 extra steps stay in the BRA-self park.
+            idle = linked_label(args.rom.parent / 'dev.lbl', 'dev_media_halt')
+            tail_at += 3
+        if data[tail_at:tail_at + 2] != bytes.fromhex('80 fe'):
             raise ValueError('reset diagnostic instruction contract mismatch')
         wrapper_at = wrapper - 0xe000
         if not 0 <= wrapper_at <= len(data) - len(LOGO_WRAPPER_BYTES) \
@@ -736,7 +754,8 @@ def main():
         rows, bank, reset_traces = run_probe(probe, args.rom.resolve(), cue,
                                              count=RESET_IDLE_STEP_BUDGET, labels=reset_labels,
                                              traces=True, idle=idle)
-        assert_execution(rows, idle, 255)
+        # The park keeps A = X = media state; the dummy disc is unrecognised ($02).
+        assert_execution(rows, idle, 2)
         # Boot-setup contract survives the logo call on the real core: TXS left
         # SP=$FF and TAM #$02 left MPR1=$F8 in every cycle. The wrapper must
         # also restore MPR6 to its value at wrapper entry in the same cycle
@@ -764,7 +783,10 @@ def main():
             rom = folder / f'slot-{slot:02x}.pce'
             rom.write_bytes(variant)
             rows, _ = run_probe(probe, rom, cue)
-            assert_execution(rows, handler, slot)
+            try:
+                assert_execution(rows, handler, slot)
+            except ValueError as error:
+                raise ValueError(f'slot ${slot:02X}: {error}') from error
             evidence['observations'][f'slot_{slot:02X}'] = rows
             # Wrong target must fail the exact same real-core checkpoint assertion.
             bad = bytearray(variant)
@@ -772,7 +794,10 @@ def main():
             bad[slot*3+1:slot*3+3] = data[other*3+1:other*3+3]
             rom.write_bytes(bad)
             rows, _ = run_probe(probe, rom, cue)
-            assert_execution(rows, handler, other)
+            try:
+                assert_execution(rows, handler, other)
+            except ValueError as error:
+                raise ValueError(f'slot ${slot:02X} wrong-target control: {error}') from error
             try:
                 assert_execution(rows, handler, slot)
             except ValueError:
