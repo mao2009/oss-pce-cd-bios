@@ -90,6 +90,10 @@ class TocSourceTests(unittest.TestCase):
                     0x3F00: 0x13,    # payload marker + mailbox
                     0x3F40: 8}       # cd_media_state result block
         self.assertEqual(toc, 0x3F60)
+        for name in ("TOC_CDB", "TOC_RESP"):
+            m = re.search(rf"^{name} = \$(3F[0-9A-F]{{2}})", source, re.M)
+            self.assertIsNotNone(m, name)
+            self.assertFalse(toc <= int(m.group(1), 16) < toc + 16, f"{name} inside the cleared TOC_RES block")
         for start, size in occupied.items():
             self.assertFalse(toc < start + size and start < toc + 16,
                              f"TOC_RES overlaps ${start:04X}")
