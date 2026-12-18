@@ -692,9 +692,10 @@ def linked_label(labels_path, name):
     raise ValueError(f'linked label {name!r} missing from {labels_path}')
 
 
-def assert_execution(observations, expected_pc, expected_x):
+def assert_execution(observations, expected_pc, expected_x, expected_a=None):
     for row in observations[1:]:
-        if row['pc'] != expected_pc or row['x'] != expected_x or row['mpr'][7] != 0:
+        if row['pc'] != expected_pc or row['x'] != expected_x or row['mpr'][7] != 0 \
+                or (expected_a is not None and row['a'] != expected_a):
             raise ValueError(f'diagnostic checkpoint mismatch: {row}')
         if row['physical_pc'] != expected_pc - 0xe000:
             raise ValueError('bank0 physical mapping mismatch')
@@ -734,12 +735,15 @@ def main():
             raise ValueError('reset diagnostic instruction contract mismatch')
         wrapper = int.from_bytes(data[reset_at + 9:reset_at + 11], 'little')
         idle = reset + 11
+        park_x, park_a = 255, None   # fallback: the post-logo BRA-self stop loop
         tail_at = reset_at + 11
         if data[tail_at:tail_at + 1] == bytes.fromhex('4c'):
             # Issue #1274: the continuation parks at dev_media_halt for this
             # dummy (all-zero, unrecognised) disc. Stop there, not at the JMP,
-            # so the probe's 32 extra steps stay in the BRA-self park.
+            # so the probe's 32 extra steps stay in the BRA-self park. The park
+            # keeps A = X = media state ($02).
             idle = linked_label(args.rom.parent / 'dev.lbl', 'dev_media_halt')
+            park_x, park_a = 2, 2
             tail_at += 3
         if data[tail_at:tail_at + 2] != bytes.fromhex('80 fe'):
             raise ValueError('reset diagnostic instruction contract mismatch')
@@ -754,8 +758,7 @@ def main():
         rows, bank, reset_traces = run_probe(probe, args.rom.resolve(), cue,
                                              count=RESET_IDLE_STEP_BUDGET, labels=reset_labels,
                                              traces=True, idle=idle)
-        # The park keeps A = X = media state; the dummy disc is unrecognised ($02).
-        assert_execution(rows, idle, 2)
+        assert_execution(rows, idle, park_x, park_a)
         # Boot-setup contract survives the logo call on the real core: TXS left
         # SP=$FF and TAM #$02 left MPR1=$F8 in every cycle. The wrapper must
         # also restore MPR6 to its value at wrapper entry in the same cycle

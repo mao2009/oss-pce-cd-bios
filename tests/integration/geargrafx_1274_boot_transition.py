@@ -360,6 +360,27 @@ def main():
         suite.results["disc_unrecognised_at_media_check"] = {
             "status": "PASS", "stopped_at": "dev_media_halt", "media_state": "MEDIA_UNRECOGNISED (0x02)",
             "note": "LBA 0 without the synthetic magic; halted at dev_media_halt; no LBA 5 read"}
+        # Similar to the fixture but one magic byte off: the media contract,
+        # not just a random sector, is what admits the loader.
+        near = suite.disc("near-media-magic", DEFAULT_LBA)
+        raw = bytearray((near.parent / BIN_NAME).read_bytes())
+        raw[0 * RAW_BYTES + 16] ^= 0x01      # first byte of the LBA 0 user data
+        (near.parent / BIN_NAME).write_bytes(raw)
+        records = suite.run(rom_bytes, near)
+        judge_unrecognised(records, symbols)
+        suite.results["media_magic_one_byte_off"] = {
+            "status": "PASS", "stopped_at": "dev_media_halt", "media_state": "MEDIA_UNRECOGNISED (0x02)",
+            "note": "LBA 0 magic differs by one byte; no LBA 5 read"}
+        # The loader's own header checks, one per field, all before EXEC.
+        suite.failure("bad_checksum", suite.rom_for(DEFAULT_LBA),
+                      suite.disc("bad-checksum", DEFAULT_LBA, tamper=[(8, 0x01)]),
+                      23, 11, SECTOR_BYTES, note="first code byte differs from the header checksum")
+        suite.failure("bad_length", suite.rom_for(DEFAULT_LBA),
+                      suite.disc("bad-length", DEFAULT_LBA, tamper=[(5, len(code))]),
+                      22, 11, SECTOR_BYTES, note="header length zeroed")
+        suite.failure("bad_entry", suite.rom_for(DEFAULT_LBA),
+                      suite.disc("bad-entry", DEFAULT_LBA, tamper=[(4, 0x80)]),
+                      21, 11, SECTOR_BYTES, note="entry offset pushed outside the code")
         # media READ aborted mid-data: cd_media_state reports a bus/timeout state and the boot parks
         records = suite.run(rom_bytes, suite.disc("eject-media", DEFAULT_LBA), options=("eject-in-data",))
         judge_unrecognised(records, symbols, expected=0x84)

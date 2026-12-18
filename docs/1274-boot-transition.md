@@ -51,30 +51,32 @@ is observable at `MS_RES = $3F40` (state, stage, bytes, SCSI status, message,
 last bus). `cd_entry` keeps its own result block at `$2300` and the payload
 marker area at `$3F00`.
 
-## 4. Owner decisions still open
+## 4. Owner rulings
 
-These are not decided by this issue; the current behaviour is the safe default.
+Ruled this round (implementation follows them; no new feature was added):
 
-1. **Logo duration / end condition.** Current: the logo routine returns as soon
-   as it has written VDC/VCE state, then boot continues immediately.
-   Options: (a) keep immediate (recommended for the loader bring-up),
-   (b) wait N frames, (c) wait for a button press.
-2. **Automatic boot vs. press-to-boot.** Current: automatic when media is
-   present. Options: (a) automatic (recommended; matches the DEV goal),
-   (b) hold-to-boot, (c) a visible wait with timeout.
-3. **No media / invalid media.** Current: park at `dev_media_halt` with the
-   state in `$3F40`. Options: (a) park (recommended, no input handling yet),
-   (b) retry/insert-disc wait, (c) show a message.
-4. **Promote the PUBLIC IPL loader?** Needs INDEX 01 LBA discovery (TOC) or a
-   fixed-LBA contract; currently BLOCKED. This is the dependency for a real
-   multi-sector IPL boot (#145/#291).
-5. **Production allowlist / stack ABI.** Unchanged: UNDECIDED (C-3 contract).
+1. **Logo duration / end condition:** immediate continuation for now; display
+   effects are a later task (#1273 is out of scope here).
+2. **Boot method:** automatic boot.
+3. **No media / invalid media:** safe wait or stop (current `dev_media_halt`).
+4. **PUBLIC IPL loader:** connect only after INDEX 01 LBA discovery is
+   established (#145/#291).
+5. **Production allowlist / stack ABI:** stay UNDECIDED (C-3 contract).
+
+Still requiring Owner approval outside this issue: any formal ROM pin change
+and the merge itself.
 
 ## 5. Safety contract
 
-- ROM stays 256 KiB; bank0 `BOOT` grows from 15 B to about 1.4 KiB and still
-  ends below `OVERRIDES_HI` at `$FF7A`; the `$E800-$EFFF` overlay stays `$FF`.
+- ROM stays 256 KiB; bank0 `BOOT` grows from 15 B to about 1.4 KiB (`$F000-$F576`)
+  and still ends below `OVERRIDES_HI` at `$FF7A`; the `$E800-$EFFF` overlay
+  stays `$FF`; BOOT, OVERRIDES_HI and VECTORS do not overlap.
 - No new bank is claimed; the normal-dev map is unchanged.
+- Formal ROM pins: all 18 entries in `spec/rom_pins.json` regenerate to their
+  approved values with the pinned cc65 (default-ipl-loader, G5 stub matrix,
+  G5 experimental-full). They are unchanged, so no pin approval is requested.
+  The normal DEV ROM itself is not one of the 18 pins: its image hash changes
+  from `d87aac2a...` to `1db72473...` (candidate only, never self-approved).
 - MPR0/MPR1/SP are re-established before the media probe; `cd_entry`
   re-initialises every MPR and SP itself.
 - IRQs stay masked (SEI). No NMI/IRQ handler was added; vectors still park.
@@ -95,9 +97,14 @@ These are not decided by this issue; the current behaviour is the safe default.
     cd_entry -> cd_buffer_ready -> cd_data_done -> payload_entry ->
     payload_done -> cd_payload_return -> cd_halt_ok`; sector byte compare;
     marker; exactly two READ(6) transfers (LBA 0, then the payload LBA).
-  - negative: unrecognised disc, no media, media READ aborted (`$84` data
-    timeout), payload READ aborted after 52 bytes (`DATA_TIMEOUT`, no jump),
-    two-sector request refused, tampered transfer rejected, bad magic refused.
+  - media identification: the LBA 0 fixture magic (`OSSPCE-CD-TEST-V1`) is the
+    first gate, then the LBA 5 `PCEX` header (magic, length, entry range,
+    8-bit checksum) is the second gate before any jump to `$3000`. LBA 5 is a
+    diagnostic location, not an assumption about a commercial IPL position.
+  - negative: unrecognised disc, one-byte-off media magic, no media, media
+    READ aborted (`$84` data timeout), payload READ aborted after 52 bytes
+    (`DATA_TIMEOUT`, no jump), two-sector request refused, bad `PCEX` magic,
+    bad length, bad entry offset, bad checksum, tampered transfer.
   - judge mutations: dropping the logo hit, the media READ, a RAM byte, the
     media state, the marker, a wrong payload PC, or a budget stop is rejected.
 - Existing regressions re-run: full host suite, #501 dev-boot-internal

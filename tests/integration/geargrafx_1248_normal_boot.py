@@ -111,7 +111,12 @@ def main():
         lbl[m.group(2)] = int(m.group(1), 16)
     wrapper = lbl["logo_display_call"]
     reset = int.from_bytes(base[0x1FFE:0x2000], "little")
+    # Issue #1274: the normal DEV boot now JMPs to its continuation after the
+    # logo, so "reset+11" is no longer a stop loop. Stop at the continuation's
+    # safe park (dev_media_halt; this HuCard run has no CD media) instead.
     idle = reset + 11
+    if base[reset - 0xE000 + 11] == 0x4C:
+        idle = lbl["dev_media_halt"]
     exp = parse_expected()
 
     outdir = ROOT / "build" / args.mode / "1248-logo-realcore"
