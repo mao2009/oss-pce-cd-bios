@@ -68,7 +68,8 @@ class ExperimentalBootSelectionTests(unittest.TestCase):
         # the experimental boot (XSEL record) and the normal DEV boot (guest READ TOC).
         users = [path.name for path in (ROOT / "src").glob("*.s")
                  if "jmp cd_entry_selected" in path.read_text(encoding="utf-8")]
-        self.assertEqual(users, ["boot_cd_continue.s", "experimental_bios_boot.s"])
+        # glob() order is filesystem-dependent; compare the sorted names.
+        self.assertEqual(sorted(users), ["boot_cd_continue.s", "experimental_bios_boot.s"])
 
     def test_image_contract_is_explicitly_256k_and_nonrelease(self):
         builder = (ROOT / "tools/build_experimental_bios_boot.py").read_text(encoding="utf-8")
