@@ -37,7 +37,12 @@ def check_mmio_write(addr, width, allowlist=DEFAULT_ALLOWLIST):
 
 
 class MmioGuard:
-    """Records only writes that passed the pre-block check."""
+    """Records only writes that passed the pre-block check.
+
+    The record is per-run: :meth:`reset` is called when a new permit is
+    authorized so a stale write from an earlier run can never satisfy the
+    genuine-run cross-check.
+    """
 
     def __init__(self, allowlist=DEFAULT_ALLOWLIST):
         self._allowlist = allowlist
@@ -46,6 +51,10 @@ class MmioGuard:
     @property
     def writes(self):
         return tuple(self._writes)
+
+    def reset(self):
+        """Forget recorded writes; the guard object (and allowlist) stays."""
+        self._writes.clear()
 
     def before_write(self, addr, width):
         check_mmio_write(addr, width, self._allowlist)

@@ -26,6 +26,7 @@ ABORT_CODES = frozenset({
     "APPROVAL_REQUIRED",
     "APPROVAL_MALFORMED",
     "APPROVAL_SCOPE_INVALID",
+    "APPROVAL_ALREADY_USED",
     "APPROVAL_SLOT_MISMATCH",
     "APPROVAL_ENTRY_MISMATCH",
     "APPROVAL_RUN_MISMATCH",
@@ -53,6 +54,7 @@ ABORT_CODES = frozenset({
     "PERMIT_UNKNOWN",
     "PERMIT_MISMATCH",
     "PERMIT_ALREADY_CONSUMED",
+    "PERMIT_NOT_ISSUED",
     "PERMIT_SLOT_MISMATCH",
     "PERMIT_ENTRY_MISMATCH",
     "PERMIT_RUN_MISMATCH",
@@ -97,6 +99,7 @@ ABORT_CODES = frozenset({
     "BUDGET_INSTRUCTIONS",
     "BUDGET_HOOK_MISSING",
     "INSTRUCTION_COUNT_MISMATCH",
+    "INSTRUCTION_CHARGE_MISSING",
     # runner / observation
     "EXECUTOR_TIMEOUT",
     "EXECUTOR_EXCEPTION",
@@ -121,8 +124,27 @@ def sanitize_code(code):
     return "ABORT"
 
 
+def _instruction_count(value):
+    """Only a plain non-negative int is a count; bool, str and None are not."""
+    if type(value) is int and value >= 0:
+        return value
+    return 0
+
+
+def _length(value):
+    """Guarded length: a malformed container must never raise out of reporting."""
+    try:
+        return len(value)
+    except Exception:
+        return 0
+
+
 def sanitize(observation, *, abort=None):
-    """Return the fixed-key report for ``observation`` (possibly None)."""
+    """Return the fixed-key report for ``observation`` (possibly None).
+
+    Reporting is total: a self-declared Observation with malformed fields is
+    coerced to zeros instead of raising or leaking the raw value.
+    """
     code = sanitize_code(abort)
     if not isinstance(observation, Observation):
         return {
@@ -140,9 +162,9 @@ def sanitize(observation, *, abort=None):
         "returned": observation.returned is True,
         "return_proven": observation.return_proven is True,
         "exit_recorded": observation.exit is not None,
-        "instructions": observation.instructions,
-        "mmio_writes": len(observation.mmio_writes),
-        "ram_delta_bytes": len(observation.ram_delta),
-        "bram_delta_bytes": len(observation.bram_delta),
+        "instructions": _instruction_count(observation.instructions),
+        "mmio_writes": _length(observation.mmio_writes),
+        "ram_delta_bytes": _length(observation.ram_delta),
+        "bram_delta_bytes": _length(observation.bram_delta),
     }
     return {key: report[key] for key in REPORT_KEYS}
