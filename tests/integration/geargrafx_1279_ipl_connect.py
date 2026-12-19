@@ -59,7 +59,8 @@ NEEDED = ("logo_display_call", "boot_cd_continue", "cd_media_state", "ms_done",
 
 
 def build_ipl_disc(directory, index01, *, n=N, iplblk=IPLBLK, sta=STA, entry=ENTRY, mprs=MPRS,
-                   payload=PAYLOAD, info_edit=None, write_info=True):
+                   payload=PAYLOAD, info_edit=None, write_info=True,
+                   truncate_after_index01=False):
     """Data track at INDEX 01; information sector at INDEX 01 + 1; body at INDEX 01 + iplblk."""
     directory = Path(directory)
     cue = t.build_toc_disc(directory, index01, PAYLOAD, audio_frames=16, payload=False)
@@ -81,6 +82,10 @@ def build_ipl_disc(directory, index01, *, n=N, iplblk=IPLBLK, sta=STA, entry=ENT
         if at + 2048 > len(raw):
             break            # deliberately beyond the synthetic disc: READ(6) must fail
         raw[at:at + 2048] = body[i * 2048:(i + 1) * 2048]
+    if truncate_after_index01:
+        # INDEX 01 is the last frame: the information sector (INDEX 01+1) is
+        # physically outside the disc. RAW frame boundary preserved.
+        del raw[(index01 + 1) * t.RAW_BYTES:]
     (directory / "toc-media.bin").write_bytes(raw)
     return cue
 
@@ -128,7 +133,14 @@ def reads(records, cycle):
             if r["cycle"] == cycle and r["scsi_phase"] == t.PHASE_DATA_IN and r["load_count"] > 0]
 
 
-def judge_refused(records, symbols, code, *, expected_reads=None, copied=None):
+def ipl_cdb(run):
+    """The six-byte READ(6) CDB recorded by the loader at RB+16..21."""
+    buffer = bytes.fromhex(run["buffer_hex"])
+    at = 0x2F00 - t.BUFFER_BASE + 16
+    return buffer[at:at + 6]
+
+
+def judge_refused(records, symbols, code, *, expected_reads=None, copied=None, stage=None):
     """The IPL loader refused: halt at ipl_halt_fail, no launch, no payload."""
     if [run["cycle"] for run in records["RUN"]] != ["cold", "warm"]:
         raise ValueError("missing cold/warm runs")
@@ -146,6 +158,8 @@ def judge_refused(records, symbols, code, *, expected_reads=None, copied=None):
             raise ValueError(f"{cycle}: IPL result {block}, expected code {code} and no launch")
         if copied is not None and block["copied"] != copied:
             raise ValueError(f"{cycle}: copied {block['copied']} != {copied}")
+        if stage is not None and block["stage"] != stage:
+            raise ValueError(f"{cycle}: stage {block['stage']} != {stage}")
         if expected_reads is not None and reads(records, cycle) != expected_reads:
             raise ValueError(f"{cycle}: READ(6) requests {reads(records, cycle)} != {expected_reads}")
 
@@ -210,12 +224,28 @@ def main():
         # Information sector absent: exactly the media probe and the INFO READ(6).
         info_lba = INDEX01 + 1
         judge_refused(run("info-missing", write_info=False), symbols, 20,
-                      expected_reads=[(0, 1), (info_lba, 1)])
+                      expected_reads=[(0, 1), (info_lba, 1)], copied=0)
         results["info_signature_invalid_no_body_read"] = {"status": "PASS_EXPECTED_FAILURE", "code": 20}
+
+        # INDEX 01 exists but INDEX 01+1 is physically outside the disc: the
+        # READ(6) for the information sector is issued and the drive answers
+        # STATUS before any DATA_IN. The loader's existing contract maps that
+        # to code 5 (premature status), stage 2, no copy. The CDB recorded at
+        # RB+16 proves the requested LBA even though no DATA_IN happened.
+        records = run("info-past-media-end", truncate_after_index01=True)
+        judge_refused(records, symbols, 5, expected_reads=[(0, 1)], copied=0, stage=2)
+        want_cdb = bytes([0x08, (info_lba >> 16) & 0x1F, (info_lba >> 8) & 0xFF,
+                          info_lba & 0xFF, 0x01, 0x00])
+        for run_rec in records["RUN"]:
+            if ipl_cdb(run_rec) != want_cdb:
+                raise ValueError(f"{run_rec['cycle']}: INFO CDB {ipl_cdb(run_rec).hex()} != {want_cdb.hex()}")
+        results["info_past_media_end_refused"] = {"status": "PASS_EXPECTED_FAILURE", "code": 5,
+                                                  "stage": 2, "copied": 0,
+                                                  "cdb_lba": "INDEX 01 + 1"}
 
         # INFO READ(6) aborted mid-transfer: no BODY read follows.
         judge_refused(run("info-read-abort", options=("eject-after-data=3048",)), symbols, 4,
-                      expected_reads=[(0, 1), (info_lba, 1)])
+                      expected_reads=[(0, 1), (info_lba, 1)], copied=0)
         results["info_read_aborted_refused"] = {"status": "PASS_EXPECTED_FAILURE", "code": 4}
 
         # BODY READ(6) aborted after one full copied sector (n=2): partial RAM is
