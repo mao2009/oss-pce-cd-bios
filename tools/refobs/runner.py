@@ -152,6 +152,7 @@ class ReferenceRunner:
             if elapsed > permit.limits.max_seconds:
                 raise Refused("BUDGET_TIME")
             if not isinstance(observation, Observation):
+                observation = None
                 raise Refused("OBSERVATION_MALFORMED")
             self._policy.charge(observation.instructions)
         except Refused as exc:
@@ -183,7 +184,12 @@ class ReferenceRunner:
         if finished is None:
             finished = self._aborted_observation(state, abort)
         elif abort is not None:
-            finished = replace(finished, abort=abort)
+            # The sanitized report is the published artifact: it must carry the
+            # same fail-closed return judgement as RunOutcome, never the raw
+            # observation's pre-abort claims.
+            finished = replace(
+                finished, abort=abort, returned=returned, return_proven=return_proven
+            )
         if finished is not None:
             try:
                 finished = self._policy.finish(finished)

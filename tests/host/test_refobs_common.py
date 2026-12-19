@@ -657,6 +657,21 @@ class RunnerTests(unittest.TestCase):
         self.assertFalse(outcome.returned)
         self.assertFalse(outcome.return_proven)
 
+    def test_abort_report_never_keeps_return_claims(self):
+        outcome, _, _ = self.run_once(
+            lambda state, limits: observation(
+                returned=True, return_proven=True, abort="LIMIT"
+            )
+        )
+        self.assertEqual(outcome.abort, "LIMIT")
+        self.assertFalse(outcome.report["returned"])
+        self.assertFalse(outcome.report["return_proven"])
+
+    def test_malformed_executor_result_aborts_cleanly(self):
+        outcome, _, _ = self.run_once(lambda state, limits: {"not": "an observation"})
+        self.assertEqual(outcome.abort, "OBSERVATION_MALFORMED")
+        self.assertEqual(outcome.report["abort"], "OBSERVATION_MALFORMED")
+
     def test_refused_executor_aborts_with_fixed_code(self):
         def executor(state, limits):
             raise Refused("MMIO_FORBIDDEN")
