@@ -231,18 +231,18 @@ class Slot1DAdapter:
     def classify(self, observation: Observation) -> Mapping[str, Any]:
         """Classify one observation structurally.
 
-        A correlated return is never upgraded to a proven return. Entry count
-        and termination are only reported from documented structural fields;
-        no such field exists for the enumeration count, so ``entries_observed``
-        is always ``None``. Termination is ``True`` only when an exit state was
-        recorded, an executed return instruction was proven, and no abort
-        occurred; otherwise it is ``None``. The observation's entry (and exit,
-        when present) must identify this slot and entry, or a sanitized
-        :class:`Refused` is raised. An abort is reduced to the boolean
-        ``aborted`` field: the raw token is never echoed. Any non-empty BRAM
-        delta is reported as a suspected write: ``$1D`` is side-effect-UNKNOWN
-        and is never assumed read-only. No error code is named and no
-        enumeration semantics are claimed.
+        A correlated return is never upgraded to a proven return, and a proven
+        return is only reported when an exit state was recorded, the return was
+        correlated, and no abort occurred. Entry count and termination are only
+        reported from documented structural fields; no such field exists for the
+        enumeration count, so ``entries_observed`` is always ``None``.
+        Termination is ``True`` only for a proven return (see above); otherwise
+        it is ``None``. The observation's entry (and exit, when present) must
+        identify this slot and entry, or a sanitized :class:`Refused` is raised.
+        An abort is reduced to the boolean ``aborted`` field: the raw token is
+        never echoed. Any non-empty BRAM delta is reported as a suspected write:
+        ``$1D`` is side-effect-UNKNOWN and is never assumed read-only. No error
+        code is named and no enumeration semantics are claimed.
         """
         self._require_identity(observation)
         bram_delta = observation.bram_delta or {}
@@ -254,10 +254,15 @@ class Slot1DAdapter:
             and tuple(observation.exit.mpr) != tuple(observation.entry.mpr)
         )
         return_correlated = bool(observation.returned) and not aborted
+        # CR-10: return proof requires an exit state, correlation, the
+        # observation's return proof and no abort.
         return_proven = bool(
-            observation.returned and observation.return_proven
-        ) and not aborted
-        terminated = exit_recorded and return_proven and not aborted
+            exit_recorded
+            and observation.returned
+            and observation.return_proven
+            and not aborted
+        )
+        terminated = return_proven
         return {
             "api_id": API_ID,
             "evidence": "STRUCTURAL_ONLY",

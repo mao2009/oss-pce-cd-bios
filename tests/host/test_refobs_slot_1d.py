@@ -324,6 +324,18 @@ class Slot1DClassificationTests(unittest.TestCase):
         self.assertIsNot(result["termination_observed"], True)
         self.assertIsNone(result["termination_observed"])
 
+    def test_proof_requires_recorded_exit(self):
+        # CR-10 regression: a proven return instruction alone is not proof of
+        # return without an exit state. returned=True + return_proven=True +
+        # exit=None + abort=None must not keep return_proven True.
+        result = self.adapter.classify(
+            make_observation(
+                exit=None, returned=True, return_proven=True, abort=None
+            )
+        )
+        self.assertFalse(result["return_proven"])
+        self.assertIsNone(result["termination_observed"])
+
     def test_recorded_exit_without_proof_is_not_termination(self):
         result = self.adapter.classify(
             make_observation(exit=ENTRY_STATE, returned=True, return_proven=False)
@@ -414,12 +426,18 @@ class Slot1DClassificationTests(unittest.TestCase):
         self.assertFalse(result["mpr_changed"])
 
     def test_abort_clears_return_claims(self):
-        result = self.adapter.classify(
-            make_observation(returned=True, return_proven=True, abort="LIMIT")
-        )
-        self.assertFalse(result["return_correlated"])
-        self.assertFalse(result["return_proven"])
-        self.assertIsNone(result["termination_observed"])
+        for exit_state in (None, ENTRY_STATE):
+            result = self.adapter.classify(
+                make_observation(
+                    exit=exit_state,
+                    returned=True,
+                    return_proven=True,
+                    abort="LIMIT",
+                )
+            )
+            self.assertFalse(result["return_correlated"], exit_state)
+            self.assertFalse(result["return_proven"], exit_state)
+            self.assertIsNone(result["termination_observed"], exit_state)
 
     def test_entries_observed_is_never_claimed(self):
         for observation in (
