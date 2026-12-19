@@ -99,7 +99,9 @@ def judge_records(records, symbols, slot: int, halt: int, stub: int, trap: bool)
                 raise ValueError(f"{cycle}: control ${slot:02X} did not return (sentinels {got})")
         observed.append({"cycle": cycle, "reason": run["reason"], "pc": run["pc"], "x": run["x"],
                          "sentinels": list(got), "ipl": {"code": block["code"], "stage": block["stage"]}})
-    return observed[0] | {"cold_warm_identical": observed[0] == {**observed[1], "cycle": "cold"}}
+    if observed[0] != {**observed[1], "cycle": "cold"}:
+        raise ValueError(f"${slot:02X}: cold and warm runs differ: {observed}")
+    return observed[0] | {"cold_warm_identical": True}
 
 
 def main():
@@ -116,6 +118,9 @@ def main():
     if missing:
         raise ValueError(f"normal DEV boot is missing labels: {missing}")
     implemented = implemented_slots()
+    if CONTROL[0] not in implemented:
+        raise ValueError(f"control slot ${CONTROL[0]:02X} is no longer implemented; "
+                         "the dispatch/return positive control is invalid")
     for slot, _name in TRAPS:
         if slot in implemented:
             raise ValueError(f"slot ${slot:02X} is now implemented; update this Stage-6 blocker baseline")
@@ -135,7 +140,7 @@ def main():
             variant = folder / f"{name}.pce"
             variant.write_bytes(rom_bytes)
             records = t.execute(probe, variant, disc, labels, t.STEP_BUDGET)
-            trap = slot not in implemented
+            trap = slot != CONTROL[0]
             observed = judge_records(records, symbols, slot, halt, symbols["api_unimplemented"], trap)
             results[name] = {"slot": f"${slot:02X}", "entry": f"${entry_of(slot):04X}",
                              "expected": "TRAP" if trap else "RETURN", **observed}
