@@ -61,6 +61,18 @@ class BramIsolation:
         self._before_digest = None
         self._begun = False
 
+    @property
+    def expected_original_sha256(self):
+        return self._expected_original
+
+    @property
+    def expected_image_sha256(self):
+        return self._expected_image
+
+    @property
+    def begun(self):
+        return self._begun
+
     def _require_disposable_copy(self):
         if self._original.resolve() == self._working.resolve():
             raise Refused("BRAM_NOT_DISPOSABLE_COPY")

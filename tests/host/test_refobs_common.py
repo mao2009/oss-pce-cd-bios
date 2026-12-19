@@ -7,6 +7,7 @@ ABI evidence.
 import json
 import sys
 import tempfile
+import threading
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -43,20 +44,46 @@ def make_ledger(clock=None, rom=ROM, bram=BRAM):
     )
 
 
-def issue(ledger, clock=None, **overrides):
+_UNSET = object()
+
+
+def approval_obj(clock=None, **overrides):
     clock = clock or FakeClock()
     values = dict(
+        approval_id="approval-1",
         slot=SLOT,
         entry=ENTRY,
         run_id="run-1",
         rom_sha256=ROM,
         bram_image_sha256=BRAM,
         limits=Limits(),
-        save_data_protected=True,
         not_after=clock.now + 30.0,
+        save_data_protected=True,
+        scope=permit.APPROVAL_SCOPE,
     )
     values.update(overrides)
-    return ledger.issue(**values)
+    return permit.ObservationApproval(**values)
+
+
+def issue(ledger, clock=None, approval=None, **overrides):
+    clock = clock or FakeClock()
+    approval = approval or approval_obj(clock)
+    approval_keys = {"approval_id", "not_after", "save_data_protected", "scope"}
+    approval_overrides = {
+        key: overrides.pop(key) for key in list(overrides) if key in approval_keys
+    }
+    if approval_overrides:
+        approval = replace(approval, **approval_overrides)
+    values = dict(
+        slot=approval.slot,
+        entry=approval.entry,
+        run_id=approval.run_id,
+        rom_sha256=approval.rom_sha256,
+        bram_image_sha256=approval.bram_image_sha256,
+        limits=approval.limits,
+    )
+    values.update(overrides)
+    return ledger.issue(approval=approval, **values)
 
 
 def entry_state(**overrides):
@@ -182,6 +209,119 @@ class PermitLedgerTests(unittest.TestCase):
             issue(ledger)
         self.assertEqual(caught.exception.code, "PERMIT_ROM_SHA256_UNPINNED")
 
+    def test_issue_requires_an_explicit_approval(self):
+        ledger = make_ledger()
+        with self.assertRaises(Refused) as caught:
+            ledger.issue(
+                slot=SLOT,
+                entry=ENTRY,
+                run_id="run-1",
+                rom_sha256=ROM,
+                bram_image_sha256=BRAM,
+                limits=Limits(),
+            )
+        self.assertEqual(caught.exception.code, "APPROVAL_REQUIRED")
+
+    def test_approval_scope_is_observation_only(self):
+        with self.assertRaises(Refused) as caught:
+            approval_obj(scope="PERMANENT")
+        self.assertEqual(caught.exception.code, "APPROVAL_SCOPE_INVALID")
+
+    def test_issue_refuses_any_approval_field_mismatch(self):
+        ledger = make_ledger()
+        approval = approval_obj()
+        cases = (
+            ({"slot": SLOT + 1}, "APPROVAL_SLOT_MISMATCH"),
+            ({"entry": ENTRY + 1}, "APPROVAL_ENTRY_MISMATCH"),
+            ({"run_id": "run-2"}, "APPROVAL_RUN_MISMATCH"),
+            ({"rom_sha256": "c" * 64}, "APPROVAL_ROM_SHA256_MISMATCH"),
+            ({"bram_image_sha256": "c" * 64}, "APPROVAL_BRAM_SHA256_MISMATCH"),
+            ({"limits": Limits(max_instructions=2)}, "APPROVAL_LIMITS_MISMATCH"),
+        )
+        for overrides, code in cases:
+            with self.subTest(overrides=overrides):
+                with self.assertRaises(Refused) as caught:
+                    ledger.issue(
+                        approval=replace(approval, **overrides),
+                        slot=SLOT,
+                        entry=ENTRY,
+                        run_id="run-1",
+                        rom_sha256=ROM,
+                        bram_image_sha256=BRAM,
+                        limits=Limits(),
+                    )
+                self.assertEqual(caught.exception.code, code)
+
+    def test_permit_expiry_and_save_protection_come_from_the_approval(self):
+        clock = FakeClock()
+        ledger = make_ledger(clock)
+        approval = approval_obj(clock, not_after=clock.now + 42.0)
+        p = issue(ledger, clock, approval=approval)
+        self.assertEqual(p.not_after, clock.now + 42.0)
+        self.assertTrue(p.save_data_protected)
+
+    def test_consume_refuses_binding_mismatches_without_consuming(self):
+        ledger = make_ledger()
+        p = issue(ledger)
+        cases = (
+            ({"slot": SLOT + 1}, "PERMIT_SLOT_MISMATCH"),
+            ({"entry": ENTRY + 1}, "PERMIT_ENTRY_MISMATCH"),
+            ({"run_id": "run-2"}, "PERMIT_RUN_MISMATCH"),
+            ({"rom_sha256": "c" * 64}, "PERMIT_ROM_SHA256_MISMATCH"),
+            ({"bram_image_sha256": "c" * 64}, "PERMIT_BRAM_SHA256_MISMATCH"),
+            ({"limits": Limits(max_instructions=2)}, "PERMIT_LIMITS_MISMATCH"),
+        )
+        for bindings, code in cases:
+            with self.subTest(bindings=bindings):
+                with self.assertRaises(Refused) as caught:
+                    ledger.consume(p, **bindings)
+                self.assertEqual(caught.exception.code, code)
+                self.assertFalse(ledger.is_consumed(p))
+        ledger.consume(
+            p,
+            slot=SLOT,
+            entry=ENTRY,
+            run_id="run-1",
+            rom_sha256=ROM,
+            bram_image_sha256=BRAM,
+            limits=Limits(),
+        )
+        self.assertTrue(ledger.is_consumed(p))
+
+    def test_concurrent_consume_succeeds_exactly_once(self):
+        ledger = make_ledger()
+        p = issue(ledger)
+        barrier = threading.Barrier(8)
+        results = []
+        results_lock = threading.Lock()
+
+        def worker():
+            barrier.wait()
+            try:
+                ledger.consume(
+                    p,
+                    slot=SLOT,
+                    entry=ENTRY,
+                    run_id="run-1",
+                    rom_sha256=ROM,
+                    bram_image_sha256=BRAM,
+                    limits=Limits(),
+                )
+            except Refused as exc:
+                outcome = exc.code
+            else:
+                outcome = "ok"
+            with results_lock:
+                results.append(outcome)
+
+        threads = [threading.Thread(target=worker) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(results.count("ok"), 1)
+        self.assertEqual(results.count("PERMIT_ALREADY_CONSUMED"), 7)
+
     def test_consume_is_one_shot(self):
         ledger = make_ledger()
         p = issue(ledger)
@@ -212,15 +352,16 @@ class PermitLedgerTests(unittest.TestCase):
 
     def test_mutant_reuse_check_is_detected(self):
         class ReusableLedger(permit.PermitLedger):
-            def consume(self, p):
-                stored = self._permits.get(p.permit_id)
-                if stored is None:
-                    raise Refused("PERMIT_UNKNOWN")
-                if stored != p:
-                    raise Refused("PERMIT_MISMATCH")
-                if self._now() >= p.not_after:
-                    raise Refused("PERMIT_EXPIRED")
-                return stored
+            def consume(self, p, **bindings):
+                with self._lock:
+                    stored = self._permits.get(p.permit_id)
+                    if stored is None:
+                        raise Refused("PERMIT_UNKNOWN")
+                    if stored != p:
+                        raise Refused("PERMIT_MISMATCH")
+                    if self._now() >= p.not_after:
+                        raise Refused("PERMIT_EXPIRED")
+                    return stored
 
         ledger = ReusableLedger(
             now=FakeClock(), expected_rom_sha256=ROM, expected_bram_image_sha256=BRAM
@@ -251,10 +392,11 @@ class PermitLedgerTests(unittest.TestCase):
 
     def test_mutant_rom_mismatch_check_is_detected(self):
         ledger = make_ledger()
+        approval = approval_obj(rom_sha256="c" * 64)
 
         def assertion():
             with self.assertRaises(Refused):
-                issue(ledger, rom_sha256="c" * 64)
+                issue(ledger, approval=approval, rom_sha256="c" * 64)
 
         with mock.patch.object(ledger, "_check_rom_sha256", lambda value: None):
             with self.assertRaises(AssertionError):
@@ -601,9 +743,12 @@ class BudgetTests(unittest.TestCase):
 
 
 class RunnerTests(unittest.TestCase):
-    def run_once(self, executor, policy=None, consume=None, isolation_guard=None, clock=None):
+    def run_once(self, executor, policy=None, consume=None, isolation_guard=None,
+                 clock=None, wrap=True):
         policy = policy or FakePolicy()
         consumed = []
+        if wrap and getattr(executor, "_refobs_executor_kind", None) is None:
+            executor = runner.SyntheticExecutor(executor)
 
         def default_consume(p):
             consumed.append(p)
@@ -624,6 +769,69 @@ class RunnerTests(unittest.TestCase):
             state=entry_state(),
         )
         return outcome, consumed, policy
+
+    def test_unmarked_executor_fails_closed(self):
+        executed = []
+
+        def executor(state, limits):
+            executed.append(True)
+            return observation()
+
+        outcome, _, _ = self.run_once(executor, wrap=False)
+        self.assertEqual(outcome.abort, "EXECUTOR_UNMARKED")
+        self.assertEqual(executed, [])
+
+    def test_permit_binding_mismatch_refuses_before_execution(self):
+        cases = (
+            (permit_obj(slot=SLOT + 1), "PERMIT_SLOT_MISMATCH"),
+            (permit_obj(entry=ENTRY + 1), "PERMIT_ENTRY_MISMATCH"),
+            (permit_obj(run_id="run-2"), "PERMIT_RUN_MISMATCH"),
+            (permit_obj(rom_sha256="c" * 64), "PERMIT_ROM_SHA256_MISMATCH"),
+            (permit_obj(bram_image_sha256="c" * 64), "PERMIT_BRAM_SHA256_MISMATCH"),
+            (permit_obj(limits=Limits(max_instructions=2)), "PERMIT_LIMITS_MISMATCH"),
+            (permit_obj(not_after=999.0), "PERMIT_EXPIRED"),
+        )
+        for bad_permit, code in cases:
+            with self.subTest(code=code):
+                executed = []
+
+                def executor(state, limits):
+                    executed.append(True)
+                    return observation()
+
+                outcome, _, _ = self.run_once(executor, policy=FakePolicy(permit=bad_permit))
+                self.assertEqual(outcome.abort, code)
+                self.assertEqual(executed, [])
+
+    def test_abort_clears_return_claims_in_outcome_and_report(self):
+        outcome, _, _ = self.run_once(
+            lambda state, limits: observation(
+                returned=True, return_proven=True, abort="MMIO_FORBIDDEN"
+            )
+        )
+        self.assertEqual(outcome.abort, "MMIO_FORBIDDEN")
+        self.assertFalse(outcome.returned)
+        self.assertFalse(outcome.return_proven)
+        self.assertFalse(outcome.report["returned"])
+        self.assertFalse(outcome.report["return_proven"])
+        self.assertEqual(outcome.report["abort"], "MMIO_FORBIDDEN")
+
+    def test_mismatched_observation_identity_aborts(self):
+        outcome, _, _ = self.run_once(
+            lambda state, limits: observation(entry=entry_state(slot=SLOT + 1))
+        )
+        self.assertEqual(outcome.abort, "OBSERVATION_ENTRY_MISMATCH")
+        outcome, _, _ = self.run_once(
+            lambda state, limits: observation(exit=entry_state(entry=ENTRY + 1))
+        )
+        self.assertEqual(outcome.abort, "OBSERVATION_EXIT_MISMATCH")
+
+    def test_exit_irq_unmasked_aborts(self):
+        outcome, _, _ = self.run_once(
+            lambda state, limits: observation(exit=entry_state(p=0x00))
+        )
+        self.assertEqual(outcome.abort, "IRQ_UNMASKED_AFTER_RUN")
+        self.assertFalse(outcome.returned)
 
     def test_normal_path_consumes_once_and_sanitizes(self):
         outcome, consumed, _ = self.run_once(lambda state, limits: observation())
@@ -787,7 +995,9 @@ class RunnerTests(unittest.TestCase):
         def assertion():
             outcome = CorrelatedReturnRunner(
                 FakePolicy(),
-                lambda state, limits: observation(returned=True, return_proven=False),
+                runner.SyntheticExecutor(
+                    lambda state, limits: observation(returned=True, return_proven=False)
+                ),
                 consume=lambda p: None,
                 clock=FakeClock(),
             ).run(
@@ -809,7 +1019,7 @@ class SafetyPolicyIntegrationTests(unittest.TestCase):
     def test_policy_preflight_and_one_shot_consume(self):
         clock = FakeClock()
         ledger = make_ledger(clock)
-        policy = runner.SafetyPolicy(ledger, clock=clock)
+        policy = runner.SafetyPolicy(ledger, approval_obj(clock), clock=clock)
         consumed = []
 
         def consume(p):
@@ -818,7 +1028,7 @@ class SafetyPolicyIntegrationTests(unittest.TestCase):
 
         outcome = runner.ReferenceRunner(
             policy,
-            lambda state, limits: observation(),
+            runner.SyntheticExecutor(lambda state, limits: observation()),
             consume=consume,
             clock=clock,
         ).run(
@@ -834,14 +1044,38 @@ class SafetyPolicyIntegrationTests(unittest.TestCase):
         self.assertEqual(len(consumed), 1)
         self.assertTrue(ledger.is_consumed(consumed[0]))
 
-    def test_policy_preflight_refusal_keeps_gate_blocked(self):
+    def test_policy_without_approval_refuses_and_executes_nothing(self):
         clock = FakeClock()
         ledger = make_ledger(clock)
         policy = runner.SafetyPolicy(ledger, clock=clock)
+        executed = []
+        outcome = runner.ReferenceRunner(
+            policy,
+            runner.SyntheticExecutor(
+                lambda state, limits: (executed.append(True), observation())[1]
+            ),
+            consume=lambda p: None,
+            clock=clock,
+        ).run(
+            slot=SLOT,
+            entry=ENTRY,
+            run_id="run-1",
+            rom_sha256=ROM,
+            bram_image_sha256=BRAM,
+            limits=Limits(),
+            state=entry_state(),
+        )
+        self.assertEqual(outcome.abort, "APPROVAL_REQUIRED")
+        self.assertEqual(executed, [])
+
+    def test_policy_preflight_refusal_keeps_gate_blocked(self):
+        clock = FakeClock()
+        ledger = make_ledger(clock)
+        policy = runner.SafetyPolicy(ledger, approval_obj(clock), clock=clock)
         consumed = []
         outcome = runner.ReferenceRunner(
             policy,
-            lambda state, limits: observation(),
+            runner.SyntheticExecutor(lambda state, limits: observation()),
             consume=lambda p: (consumed.append(p), ledger.consume(p)),
             clock=clock,
         ).run(
@@ -856,6 +1090,165 @@ class SafetyPolicyIntegrationTests(unittest.TestCase):
         self.assertEqual(outcome.abort, "MPR1_NOT_WORK_RAM")
         self.assertEqual(len(consumed), 1)
         self.assertTrue(ledger.is_consumed(consumed[0]))
+
+
+class GenuineExecutorSafetyTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.original = Path(self._tmp.name) / "save.bram"
+        self.working = Path(self._tmp.name) / "run.bram"
+        self.original.write_bytes(b"0123456789")
+        self.working.write_bytes(b"0123456789")
+        self.digest = isolation.sha256_file(self.working)
+        self.clock = FakeClock()
+        self.ledger = make_ledger(self.clock, bram=self.digest)
+        self.approval = approval_obj(self.clock, bram_image_sha256=self.digest)
+        self.policy = runner.SafetyPolicy(self.ledger, self.approval, clock=self.clock)
+
+    def isolation_guard(self, **overrides):
+        values = dict(
+            expected_original_sha256=self.digest,
+            expected_image_sha256=self.digest,
+        )
+        values.update(overrides)
+        return isolation.BramIsolation(self.original, self.working, **values)
+
+    def genuine(self, call, *, hook=_UNSET, guard=_UNSET):
+        return runner.GenuineExecutor(
+            call,
+            charge_hook=self.policy.charge_hook if hook is _UNSET else hook,
+            mmio_guard=self.policy.mmio_guard if guard is _UNSET else guard,
+        )
+
+    def run_genuine(self, executor, *, isolation_guard=_UNSET):
+        if isolation_guard is _UNSET:
+            isolation_guard = self.isolation_guard()
+        return runner.ReferenceRunner(
+            self.policy,
+            executor,
+            consume=lambda p: self.ledger.consume(
+                p,
+                slot=SLOT,
+                entry=ENTRY,
+                run_id="run-1",
+                rom_sha256=ROM,
+                bram_image_sha256=self.digest,
+                limits=Limits(),
+            ),
+            isolation=isolation_guard,
+            clock=self.clock,
+        ).run(
+            slot=SLOT,
+            entry=ENTRY,
+            run_id="run-1",
+            rom_sha256=ROM,
+            bram_image_sha256=self.digest,
+            limits=Limits(),
+            state=entry_state(),
+        )
+
+    def test_genuine_run_with_hooks_and_isolation_succeeds(self):
+        def call(state, limits):
+            self.policy.charge_hook(10)
+            return observation(instructions=10)
+
+        outcome = self.run_genuine(self.genuine(call))
+        self.assertIsNone(outcome.abort)
+        self.assertTrue(outcome.returned)
+
+    def test_in_flight_budget_hook_stops_overrun(self):
+        def call(state, limits):
+            self.policy.charge_hook(100_001)
+            return observation(instructions=100_001)
+
+        outcome = self.run_genuine(self.genuine(call))
+        self.assertEqual(outcome.abort, "BUDGET_INSTRUCTIONS")
+
+    def test_genuine_without_charge_hook_gets_zero_calls(self):
+        calls = []
+
+        def call(state, limits):
+            calls.append(True)
+            return observation()
+
+        outcome = self.run_genuine(self.genuine(call, hook=object()))
+        self.assertEqual(outcome.abort, "BUDGET_HOOK_MISSING")
+        self.assertEqual(calls, [])
+
+    def test_genuine_without_mmio_guard_gets_zero_calls(self):
+        calls = []
+
+        def call(state, limits):
+            calls.append(True)
+            return observation()
+
+        outcome = self.run_genuine(
+            self.genuine(call, guard=mmio.MmioGuard(frozenset({0x2000})))
+        )
+        self.assertEqual(outcome.abort, "MMIO_GUARD_MISSING")
+        self.assertEqual(calls, [])
+
+    def test_genuine_without_isolation_gets_zero_calls(self):
+        calls = []
+
+        def call(state, limits):
+            calls.append(True)
+            return observation()
+
+        outcome = self.run_genuine(self.genuine(call), isolation_guard=None)
+        self.assertEqual(outcome.abort, "BRAM_ISOLATION_MISSING")
+        self.assertEqual(calls, [])
+
+    def test_genuine_isolation_hash_mismatch_gets_zero_calls(self):
+        calls = []
+
+        def call(state, limits):
+            calls.append(True)
+            return observation()
+
+        guard = self.isolation_guard(expected_image_sha256="c" * 64)
+        outcome = self.run_genuine(self.genuine(call), isolation_guard=guard)
+        self.assertEqual(outcome.abort, "BRAM_ISOLATION_MISMATCH")
+        self.assertEqual(calls, [])
+
+    def test_genuine_isolation_unpinned_gets_zero_calls(self):
+        calls = []
+
+        def call(state, limits):
+            calls.append(True)
+            return observation()
+
+        guard = self.isolation_guard(expected_original_sha256=None)
+        outcome = self.run_genuine(self.genuine(call), isolation_guard=guard)
+        self.assertEqual(outcome.abort, "BRAM_ISOLATION_UNPINNED")
+        self.assertEqual(calls, [])
+
+    def test_genuine_instruction_cross_check_mismatch_aborts(self):
+        def call(state, limits):
+            self.policy.charge_hook(5)
+            return observation(instructions=10)
+
+        outcome = self.run_genuine(self.genuine(call))
+        self.assertEqual(outcome.abort, "INSTRUCTION_COUNT_MISMATCH")
+
+    def test_genuine_mmio_cross_check_mismatch_aborts(self):
+        def call(state, limits):
+            self.policy.charge_hook(10)
+            return observation(instructions=10, mmio_writes=((0x2000, 1),))
+
+        outcome = self.run_genuine(self.genuine(call))
+        self.assertEqual(outcome.abort, "MMIO_WRITES_MISMATCH")
+
+    def test_forbidden_mmio_through_guard_refuses_before_side_effect(self):
+        guard = self.policy.mmio_guard
+        side_effects = []
+        with self.assertRaises(Refused) as caught:
+            guard.before_write(0x1802, 1)
+            side_effects.append(True)
+        self.assertEqual(caught.exception.code, "MMIO_FORBIDDEN")
+        self.assertEqual(side_effects, [])
+        self.assertEqual(guard.writes, ())
 
 
 class SanitizerTests(unittest.TestCase):
@@ -877,6 +1270,7 @@ class SanitizerTests(unittest.TestCase):
         self.assertEqual(set(report), set(sanitize.REPORT_KEYS))
         self.assertEqual(report["abort"], "OBSERVATION_MISSING")
         self.assertEqual(sanitize.sanitize_code("/home/user/secret"), "ABORT")
+        self.assertEqual(sanitize.sanitize_code("TOTALLY_UNKNOWN_CODE"), "ABORT")
         self.assertEqual(sanitize.sanitize_code("MMIO_FORBIDDEN"), "MMIO_FORBIDDEN")
 
 
