@@ -42,9 +42,30 @@ class HardDeadlineTests(unittest.TestCase):
 
     def test_busy_loop_is_interrupted_and_expired(self):
         deadline = HardDeadline(0.05)
-        with self.assertRaises(TimeoutError):
+        with self.assertRaises(hardstop.HardStopTimeout):
             with deadline:
                 self.busy_wait()
+        self.assertTrue(deadline.expired)
+
+    def test_hard_stop_timeout_is_a_base_exception(self):
+        self.assertTrue(issubclass(hardstop.HardStopTimeout, BaseException))
+        self.assertFalse(issubclass(hardstop.HardStopTimeout, Exception))
+
+    def test_a_swallowed_timeout_is_raised_again(self):
+        deadline = HardDeadline(0.05)
+        caught = []
+
+        def swallow_once():
+            try:
+                self.busy_wait()
+            except BaseException:
+                caught.append(True)
+                self.busy_wait(ceiling=0.3)
+
+        with self.assertRaises(hardstop.HardStopTimeout):
+            with deadline:
+                swallow_once()
+        self.assertEqual(caught, [True])
         self.assertTrue(deadline.expired)
 
     def test_normal_block_completes_without_expiry_or_timer(self):
@@ -69,7 +90,7 @@ class HardDeadlineTests(unittest.TestCase):
 
     def test_timeout_restores_handler_and_cancels_timer(self):
         signal.signal(signal.SIGALRM, previous_handler)
-        with self.assertRaises(TimeoutError):
+        with self.assertRaises(hardstop.HardStopTimeout):
             with HardDeadline(0.05):
                 self.busy_wait()
         self.assertIs(signal.getsignal(signal.SIGALRM), previous_handler)

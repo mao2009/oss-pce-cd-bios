@@ -52,13 +52,24 @@ begin -> `MediatedMachine` plus in-flight `InstructionMeter` under a hard
 deadline -> post-run cross-checks (permit identity, recorded MMIO writes,
 instruction charge and count, exit IRQ mask) -> isolation re-check -> sanitized
 report. A refusal, exception or timeout becomes a fixed abort code, and return
-claims never survive an abort. `EnvelopeOutcome.abort` is always the sanitized
-abort of `EnvelopeOutcome.report`.
+claims never survive an abort. The envelope applies the same return
+classification as `runner.ReferenceRunner`: a `return_proven` claim without a
+RETURN or without an exit record, and a RETURN without an exit record, each
+become their fixed abort and clear both return flags. `EnvelopeOutcome.abort`
+is always the sanitized abort of `EnvelopeOutcome.report`.
 
 The default authority is `UnconfiguredAuthority`, which refuses with
 `TRUSTED_APPROVAL_UNAVAILABLE` before any permit exists; an approval object
-alone never authorizes a run. The envelope does not enable genuine execution:
-`runner.ReferenceRunner` still refuses with `GENUINE_EXECUTION_DISABLED`
-pending Issue #173's enablement conditions and Owner approval. Tests use
-synthetic executors and a test-double authority; a test double is never ABI
-evidence.
+alone never authorizes a run. The hard deadline raises `HardStopTimeout`, a
+`BaseException` deliberately not derived from `Exception`, so a callee's
+`except Exception` cannot swallow it; the timer is re-armed briefly before
+raising, and an expired deadline forces `EXECUTOR_TIMEOUT` even if the callee
+swallows the first exception and returns a normal observation.
+
+The envelope is a host-model harness. It refuses an executor marked as
+`runner.GENUINE_EXECUTOR` with `GENUINE_EXECUTION_DISABLED` before calling it;
+the synthetic callables used by the envelope tests carry no marker. The envelope
+does not enable genuine execution: `runner.ReferenceRunner` still refuses with
+`GENUINE_EXECUTION_DISABLED` pending Issue #173's enablement conditions and
+Owner approval. Tests use synthetic executors and a test-double authority; a
+test double is never ABI evidence.

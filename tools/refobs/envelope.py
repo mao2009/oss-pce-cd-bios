@@ -18,14 +18,38 @@ and the Owner approves.
 import time
 from dataclasses import dataclass, replace
 
-from . import preflight
+from . import preflight, runner
 from .contract import EntryState, Observation, Permit, Refused
-from .hardstop import HardDeadline
+from .hardstop import HardDeadline, HardStopTimeout
 from .mediated import InstructionMeter, MediatedMachine
 from .sanitize import sanitize
 
 ABORT_TIMEOUT = "EXECUTOR_TIMEOUT"
 ABORT_EXCEPTION = "EXECUTOR_EXCEPTION"
+
+
+def _classify_return(observation, abort):
+    """Fail-closed return classification, matching ``ReferenceRunner``.
+
+    A claimed RETURN or executed-RTS proof that lacks its exit record is not a
+    valid claim: it becomes an abort and every return claim is cleared.
+    """
+    returned = bool(observation.returned)
+    return_proven = bool(observation.return_proven)
+    if return_proven and not returned:
+        abort = abort or "RETURN_PROVEN_WITHOUT_RETURN"
+        return_proven = False
+    if return_proven and observation.exit is None:
+        abort = abort or "RETURN_PROVEN_WITHOUT_EXIT"
+        return_proven = False
+    if returned and observation.exit is None:
+        abort = abort or "RETURN_WITHOUT_EXIT"
+        returned = False
+    if abort is not None:
+        # Fail closed: no return claim survives an abort.
+        returned = False
+        return_proven = False
+    return returned, return_proven, abort
 
 
 @dataclass(frozen=True)
@@ -137,6 +161,9 @@ class ExecutionEnvelope:
             )
             # 5. Entry preflight, then 6. the disposable BRAM copy.
             self._policy.check_entry(state)
+            # A genuine-marked executor is refused before it can ever be called.
+            if getattr(executor, "_refobs_executor_kind", None) is runner.GENUINE_EXECUTOR:
+                raise Refused("GENUINE_EXECUTION_DISABLED")
             begin = self._require_isolation()
             begin()
             isolation_started = True
@@ -144,14 +171,21 @@ class ExecutionEnvelope:
             machine = MediatedMachine(policy=self._policy)
             meter = InstructionMeter(self._policy)
             # 8. The hard deadline is the last resort for a non-cooperating executor.
-            with HardDeadline(limits.max_seconds, clock=self._clock):
+            deadline = HardDeadline(limits.max_seconds, clock=self._clock)
+            with deadline:
                 observation = meter.run(
                     executor, machine, self._policy.charge, state, limits
                 )
+            if deadline.expired:
+                # The executor swallowed the exception and returned normally;
+                # an expired deadline still wins over any observation.
+                raise HardStopTimeout("hard deadline exceeded")
             # 9. Restored genuine-run cross-checks.
             self._check_observation(observation, permit, machine, meter)
         except Refused as exc:
             abort = exc.code
+        except HardStopTimeout:
+            abort = ABORT_TIMEOUT
         except TimeoutError:
             abort = ABORT_TIMEOUT
         except Exception:
@@ -175,9 +209,14 @@ class ExecutionEnvelope:
             abort = abort or observation.abort
 
         finished = observation if isinstance(observation, Observation) else None
-        if finished is not None and abort is not None:
-            # Fail closed: no return claim survives an abort.
-            finished = replace(finished, abort=abort, returned=False, return_proven=False)
+        if finished is not None:
+            returned, return_proven, abort = _classify_return(finished, abort)
+            finished = replace(
+                finished,
+                abort=abort,
+                returned=returned,
+                return_proven=return_proven,
+            )
 
         # 11. Only fixed keys, counts and allowlisted codes leave the envelope.
         report = sanitize(finished, abort=abort)

@@ -23,6 +23,19 @@ _ACTIVE = False
 # so it still fires after the block instead of being silently dropped.
 _MIN_RESTORE_SECONDS = 1e-6
 
+# After the deadline fires, the timer is re-armed this short so a loop that
+# swallows the raised exception is interrupted again instead of running forever.
+_REARM_SECONDS = 0.01
+
+
+class HardStopTimeout(BaseException):
+    """Hard-deadline exception; deliberately not an ``Exception``.
+
+    A non-cooperating callee commonly guards a loop with ``except Exception``.
+    Deriving from ``BaseException`` keeps that guard from cancelling the
+    deadline.
+    """
+
 
 def _valid_seconds(seconds):
     if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
@@ -43,9 +56,9 @@ def _signals_available():
 class HardDeadline:
     """Context manager that interrupts its block after ``seconds``.
 
-    Raises ``TimeoutError`` from the block when the deadline fires. ``expired``
-    is true only after this deadline's own handler fired, never merely because
-    wall-clock time passed.
+    Raises ``HardStopTimeout`` from the block when the deadline fires.
+    ``expired`` is true only after this deadline's own handler fired, never
+    merely because wall-clock time passed.
     """
 
     def __init__(self, seconds, *, clock=time.monotonic):
@@ -67,7 +80,10 @@ class HardDeadline:
 
     def _handle(self, signum, frame):
         self._expired = True
-        raise TimeoutError("hard deadline exceeded")
+        # Re-arm before raising: if the callee swallows this exception, the
+        # short timer interrupts it again instead of leaving it unbounded.
+        signal.setitimer(signal.ITIMER_REAL, _REARM_SECONDS)
+        raise HardStopTimeout("hard deadline exceeded")
 
     def __enter__(self):
         global _ACTIVE

@@ -367,6 +367,41 @@ class ExecutionEnvelopeTests(unittest.TestCase):
         outcome = self.run_envelope(executor, policy=policy, limits=limits)
         self.assert_abort(outcome, "EXECUTOR_TIMEOUT")
 
+    def test_deadline_is_not_swallowed_by_an_exception_handler(self):
+        limits = Limits(max_seconds=0.05)
+        policy = self.policy_for(limits=limits)
+
+        def executor(machine, charge, state, limits):
+            end = time.monotonic() + 1.0
+            while time.monotonic() < end:
+                try:
+                    time.sleep(0.01)
+                except Exception:
+                    pass
+            sys.settrace(None)
+            return observation(instructions=policy.budget.instructions)
+
+        outcome = self.run_envelope(executor, policy=policy, limits=limits)
+        self.assert_abort(outcome, "EXECUTOR_TIMEOUT")
+
+    def test_swallowed_first_timeout_still_aborts(self):
+        limits = Limits(max_seconds=0.05)
+        policy = self.policy_for(limits=limits)
+        caught = []
+
+        def executor(machine, charge, state, limits):
+            try:
+                while True:
+                    pass
+            except BaseException:
+                caught.append(True)
+            sys.settrace(None)
+            return observation(instructions=policy.budget.instructions)
+
+        outcome = self.run_envelope(executor, policy=policy, limits=limits)
+        self.assert_abort(outcome, "EXECUTOR_TIMEOUT")
+        self.assertEqual(caught, [True])
+
     def test_budget_overrun_is_stopped_by_the_meter(self):
         limits = Limits(max_instructions=50)
         policy = self.policy_for(limits=limits)
@@ -427,6 +462,50 @@ class ExecutionEnvelopeTests(unittest.TestCase):
         self.assertFalse(outcome.report["returned"])
         self.assertFalse(outcome.report["return_proven"])
 
+    def test_return_proven_without_return_aborts(self):
+        def executor(machine, charge, state, limits):
+            sys.settrace(None)
+            return observation(
+                returned=False,
+                return_proven=True,
+                instructions=self.policy.budget.instructions,
+            )
+
+        outcome = self.run_envelope(executor)
+        self.assert_abort(outcome, "RETURN_PROVEN_WITHOUT_RETURN")
+        self.assertFalse(outcome.report["returned"])
+        self.assertFalse(outcome.report["return_proven"])
+
+    def test_return_proven_without_exit_aborts(self):
+        def executor(machine, charge, state, limits):
+            sys.settrace(None)
+            return observation(
+                returned=True,
+                return_proven=True,
+                exit=None,
+                instructions=self.policy.budget.instructions,
+            )
+
+        outcome = self.run_envelope(executor)
+        self.assert_abort(outcome, "RETURN_PROVEN_WITHOUT_EXIT")
+        self.assertFalse(outcome.report["returned"])
+        self.assertFalse(outcome.report["return_proven"])
+
+    def test_return_without_exit_aborts(self):
+        def executor(machine, charge, state, limits):
+            sys.settrace(None)
+            return observation(
+                returned=True,
+                return_proven=False,
+                exit=None,
+                instructions=self.policy.budget.instructions,
+            )
+
+        outcome = self.run_envelope(executor)
+        self.assert_abort(outcome, "RETURN_WITHOUT_EXIT")
+        self.assertFalse(outcome.report["returned"])
+        self.assertFalse(outcome.report["return_proven"])
+
     def test_unmasked_exit_irq_aborts(self):
         def executor(machine, charge, state, limits):
             sys.settrace(None)
@@ -459,6 +538,22 @@ class ExecutionEnvelopeTests(unittest.TestCase):
         self.assert_abort(outcome, "BRAM_ORIGINAL_CHANGED")
 
     # -- no production path -------------------------------------------------
+
+    def test_genuine_marked_executor_is_refused_before_call(self):
+        calls = []
+
+        def call(state, limits):
+            calls.append(True)
+            return observation()
+
+        executor = runner.GenuineExecutor(
+            call,
+            charge_hook=self.policy.charge_hook,
+            mmio_guard=self.policy.mmio_guard,
+        )
+        outcome = self.run_envelope(executor)
+        self.assert_abort(outcome, "GENUINE_EXECUTION_DISABLED")
+        self.assertEqual(calls, [])
 
     def test_genuine_execution_is_still_disabled(self):
         calls = []
