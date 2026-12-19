@@ -1,3 +1,4 @@
+import shutil
 """Issue #871 (parent #865, KIND K-5): CLI canonical-loader connection regression.
 
 Host-only. No emulator, no BIOS build, no ROM, no reference JSR, no
@@ -141,6 +142,9 @@ def setup_synthetic_repo():
     (repo / "src" / "overrides").mkdir(parents=True, exist_ok=True)
     (repo / "src" / "overrides" / "slot_3F.s").write_text("initial\n")
     (repo / "spec").mkdir(parents=True, exist_ok=True)
+    (repo / "tests" / "integration").mkdir(parents=True, exist_ok=True)
+    shutil.copy(ROOT / "tests" / "integration" / "ipl_loader_rom.s",
+                repo / "tests" / "integration" / "ipl_loader_rom.s")
     (repo / "spec" / "api_slots.json").write_text(
         json.dumps(synthetic_ledger()))
     (repo / "Makefile").write_text(MAKEFILE_TEXT)

@@ -193,6 +193,9 @@ class ReferenceJsrGateTest(unittest.TestCase):
                 tree = Path(tmp)
                 (tree / "tools").mkdir()
                 (tree / "spec").mkdir()
+                (tree / "tests" / "integration").mkdir(parents=True, exist_ok=True)
+                shutil.copy(ROOT / "tests" / "integration" / "ipl_loader_rom.s",
+                            tree / "tests" / "integration" / "ipl_loader_rom.s")
                 shutil.copy(ROOT / "tools" / "reference_jsr_gate.py", tree / "tools")
                 shutil.copy(ROOT / "spec" / "api_contracts.json", tree / "spec")
                 if text is not None:
@@ -209,6 +212,9 @@ class ReferenceJsrGateTest(unittest.TestCase):
             tree = Path(tmp)
             (tree / "tools").mkdir()
             (tree / "spec").mkdir()
+            (tree / "tests" / "integration").mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / "tests" / "integration" / "ipl_loader_rom.s",
+                        tree / "tests" / "integration" / "ipl_loader_rom.s")
             shutil.copy(ROOT / "tools" / "reference_jsr_gate.py", tree / "tools")
             shutil.copy(ROOT / "spec" / "reference_jsr_gate.json", tree / "spec")
             contracts = copy.deepcopy(CONTRACTS)
@@ -232,6 +238,9 @@ class ReferenceJsrGateTest(unittest.TestCase):
                 tree = Path(tmp)
                 (tree / "tools").mkdir()
                 (tree / "spec").mkdir()
+                (tree / "tests" / "integration").mkdir(parents=True, exist_ok=True)
+                shutil.copy(ROOT / "tests" / "integration" / "ipl_loader_rom.s",
+                            tree / "tests" / "integration" / "ipl_loader_rom.s")
                 shutil.copy(ROOT / "tools" / "reference_jsr_gate.py", tree / "tools")
                 shutil.copy(ROOT / "spec" / "reference_jsr_gate.json", tree / "spec")
                 (tree / "spec" / "api_contracts.json").write_text(json.dumps(contracts), encoding="utf-8")

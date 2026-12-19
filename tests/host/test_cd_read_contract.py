@@ -590,6 +590,9 @@ class TrustBoundaryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "spec").mkdir()
+            (root / "tests" / "integration").mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / "tests" / "integration" / "ipl_loader_rom.s",
+                        root / "tests" / "integration" / "ipl_loader_rom.s")
             shutil.copy(ROOT / "spec/api_contracts.json", root / "spec/api_contracts.json")
             out = root / "build/debug/cdread-probe"
             out.mkdir(parents=True)

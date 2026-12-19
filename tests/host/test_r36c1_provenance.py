@@ -6,6 +6,8 @@ binding was too permissive.
 """
 from __future__ import annotations
 
+import shutil
+
 import copy
 import hashlib
 import json
@@ -50,6 +52,9 @@ def _make_dev_multibank_root(tmp: str) -> Path:
     (root / "src" / "trampoline").mkdir(parents=True)
     (root / "src" / "bank1").mkdir(parents=True)
     (root / "spec").mkdir(parents=True)
+    (root / "tests" / "integration").mkdir(parents=True, exist_ok=True)
+    shutil.copy(ROOT / "tests" / "integration" / "ipl_loader_rom.s",
+                root / "tests" / "integration" / "ipl_loader_rom.s")
     # Real build inputs required by the formal path.
     for rel in ("src/boot.s", "src/boot_cd_continue.s", "src/cd_media_state.s", "src/cd_toc_select.s", "src/cd_load_exec_probe.s",
             "src/bank0.cfg", "src/bank1.cfg", "src/trampoline/far_call.inc"):
@@ -144,6 +149,9 @@ class R36C1ProvenanceBindingTests(unittest.TestCase):
             root = Path(td) / "root"
             (root / "src" / "overrides").mkdir(parents=True)
             (root / "spec").mkdir(parents=True)
+            (root / "tests" / "integration").mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / "tests" / "integration" / "ipl_loader_rom.s",
+                        root / "tests" / "integration" / "ipl_loader_rom.s")
             # copy minimal real inputs
             for rel in ("src/bank0.cfg", "src/trampoline/far_call.inc"):
                 _write(root / rel, (ROOT / rel).read_bytes())

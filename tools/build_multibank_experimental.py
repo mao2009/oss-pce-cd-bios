@@ -82,6 +82,8 @@ _IMPORT_DIRECTIVE_RE = re.compile(r'^(?:[A-Za-z_][A-Za-z0-9_]*:\s*)?\.import(?:z
 _LD65_EXPORT_FLAGS_RE = re.compile(r'^R?[LE][ZAFL]I?$')
 _LD65_LABEL_RE = re.compile(r'^al ([0-9A-Fa-f]{6}) \.([A-Za-z_][A-Za-z_0-9]*)$', re.M)
 _OVERRIDE_KEY_RE = re.compile(r'^src/overrides/slot_[0-9A-Fa-f]{2}\.s$')
+# Shared PUBLIC IPL loader core linked into the normal DEV boot (#1279).
+_IPL_LOADER_KEY = 'tests/integration/ipl_loader_rom.s'
 _BANK_CFG_KEY_RE = re.compile(r'^src/bank(\d+)\.cfg$')
 _BANK_BODY_KEY_RE = re.compile(r'^src/bank(\d+)/slot_[0-9A-Fa-f]{2}_bank\d+\.s$')
 # Data-only bank source: the bank number in the directory must match the map entry.
@@ -577,7 +579,7 @@ def map_required_multibank_input_keys(map_dict: dict, *, map_key: str = 'spec/mu
             keys.add(f'src/overrides/slot_{slot:02X}.s')
     if profile == 'dev-multibank':
         # The normal DEV boot links the shared PUBLIC IPL loader core.
-        keys.add('tests/integration/ipl_loader_rom.s')
+        keys.add(_IPL_LOADER_KEY)
     return tuple(sorted(keys))
 
 
@@ -650,7 +652,7 @@ def multibank_inputs(overrides_dict: dict, includes: frozenset = frozenset(), ro
     if profile == 'dev-multibank':
         # Shared loader core linked into the normal DEV bank 0. Always recorded
         # (a missing file fails closed when the caller hashes it).
-        tracked['tests/integration/ipl_loader_rom.s'] = root / 'tests' / 'integration' / 'ipl_loader_rom.s'
+        tracked[_IPL_LOADER_KEY] = root / _IPL_LOADER_KEY
     for path in sorted(includes):
         resolved = Path(path).resolve() if not Path(path).is_absolute() else Path(path).resolve()
         try:
@@ -686,6 +688,8 @@ def _validate_multibank_key(key: str) -> str | None:
     if key in REQUIRED_MULTIBANK_INPUTS:
         return 'required'
     if key in _KNOWN_MAP_KEYS:
+        return 'required'
+    if key == _IPL_LOADER_KEY:
         return 'required'
     if _BANK_CFG_KEY_RE.match(key) or _BANK_BODY_KEY_RE.match(key) \
             or _BANK_DATA_KEY_RE.match(key) or _BANK_CODE_KEY_RE.match(key) \
