@@ -2,7 +2,8 @@
 
 Status: **DEV ONLY / NOT compatible / NOT a BIOS ABI / NOT DEV_CALLABLE / release_eligible: false**.
 ABI `UNVERIFIED`, `DEV_CALLABLE 0`, reference JSR gate `BLOCKED`, release gate `BLOCKED`.
-合成媒体のみを pinned Geargrafx で検証した。商用媒体は未使用である。
+合成媒体を pinned Geargrafx で検証し、さらにローカル商用媒体3件を読み取り専用で観測した
+(商用の識別情報は本リポジトリに含めない。§5a)。
 
 親: [#145](https://github.com/mao2009/oss-pce-cd-bios/issues/145)。
 関連: [#291](https://github.com/mao2009/oss-pce-cd-bios/issues/291) /
@@ -60,6 +61,7 @@ logo
 | `IPL_SEL_RUNTIME` | `IPL_SEL` 定数の代わりに、`ipl_set_sel` が A/X/Y を `isel` (3バイト) へ格納する |
 | `IPL_NO_VECTORS` | VECT セグメントと `cd_halt_fail`/`cd_unexpected_interrupt` 名を抑止 (bank 0 の既存定義と衝突させない) |
 | `IPL_BOOT_SEGMENT` | `.segment "BOOT"` へ配置 |
+| `IPL_C4_MARKER_INVALIDATE` | 最終BODY転送後・IPLJMP前に `$2503` (CRシャドウ初期化マーカー) を無効化 (#844 の仕組みを再利用、Owner承認済み)。G5・スタンドアロンは未定義 |
 
 ローダー源はビルダー自身の参照実装であり、プロファイル固有の `src/` 入力ではない。
 そのため `tools/build_multibank_experimental.py` は `src_root` ではなくリポジトリ
@@ -92,35 +94,55 @@ PCEX 経路と IPL 経路は排他であり、両者のバッファを同時に�
 ## 5. 検証 (Lane C, 合成媒体)
 
 `make dev-ipl-connect-integration`
-(`tests/integration/geargrafx_1279_ipl_connect.py`、pinned Geargrafx、cold+warm):
+(`tests/integration/geargrafx_1279_ipl_connect.py`、pinned Geargrafx、cold+warm、11ケース):
 
 - 正常系: AUDIOトラック + DATAトラック、INDEX 01 = 16、情報セクタ = 17、
   IPLBLK = 2、本文 = 18、IPLBLN = 1、IPLSTA = IPLJMP = `$3000`、MPR index `0..4`。
   READ(6) は LBA 0 -> 17 -> 18 (先読み) -> 18 (コピー)。RB は
   code 0 / stage 8 / copied 1 / nsec 1 / dst `$3000` / entry `$3000`。
   ペイロードが実行され、MPR2..6 は `$80..$84`、RAM の本文はディスクのバイトと一致。
-- 負例 (いずれも制御移譲せず `ipl_halt_fail`、copied 0):
+- 負例 (いずれも制御移譲せず `ipl_halt_fail`):
   署名不正 (20)、IPLBLN 0 (22)、IPLSTA 範囲外 (23)、IPLJMP 範囲外 (24)、
   PUBLIC MPR index 8 (25)、本文が媒体終端外 (5)。
+- 情報セクタ欠落 (20) と情報セクタ読取り中断 (4) は、READ(6) 要求列が
+  媒体プローブ LBA 0 と情報セクタのみであること (BODY を読まない) を検査する。
+- 本文読取り中断 (n=2、1セクタ転送後に中断) は copied=1 の部分転送を許容しつつ、
+  制御移譲しないことを検査する。
+- CRシャドウ: 最終BODYセクタが `$2502-$2504` に `(FF,A5,C6)` を残す媒体で、
+  IPL移譲後に `$33` (EX_DSPOFF) を呼ぶ。マーカーは `$00` に無効化され、
+  CR-family は拒否し、`$2502` は書き換えない。無効化しない旧ROMでは
+  マーカー `$A5` のまま `$33` が受理され `$3F` を VDC CR へ書く (RED、ローカル比較)。
 
 ### 起動到達段階
 
-| Stage | 合成IPL媒体 | 商用媒体 |
+| Stage | 合成IPL媒体 | 商用媒体3件 |
 | --- | --- | --- |
 | 0 BIOS起動 | PASS | PASS |
 | 1 ロゴ表示 | PASS | PASS |
 | 2 ロゴ処理終了 | PASS | PASS |
-| 3 DATAトラック認識・選択 | PASS | PASS (READ TOC / INDEX 01、#145) |
-| 4 IPL読み込み・検証 | PASS (INFO+BODY+RDBACK) | UNKNOWN (商用媒体未使用) |
-| 5 IPLへの制御移譲 | PASS (合成ペイロード実行) | UNKNOWN |
-| 6 ゲーム初期化 | NOT_REACHED | UNKNOWN |
-| 7 ゲーム固有画面 | NOT_REACHED | UNKNOWN |
-| 8 タイトル画面 | NOT_REACHED | UNKNOWN |
-| 9 入力受付 | NOT_REACHED | UNKNOWN |
+| 3 DATAトラック認識・選択 | PASS | PASS (READ TOC / INDEX 01) |
+| 4 IPL読み込み・検証 | PASS (INFO+BODY+RDBACK) | PASS (INFO+BODY+RDBACK) |
+| 5 IPLへの制御移譲 | PASS (合成ペイロード実行) | PASS (IPLJMP 実行) |
+| 6 ゲーム初期化 | NOT_REACHED | BLOCKED (未実装BIOS API) |
+| 7 ゲーム固有画面 | NOT_REACHED | NOT_REACHED |
+| 8 タイトル画面 | NOT_REACHED | NOT_REACHED |
+| 9 入力受付 | NOT_REACHED | NOT_REACHED |
 
-商用媒体の Stage 3 は #145 の観測 (READ TOC が DATA トラックと非ゼロ INDEX 01 を返す)
-による。Stage 4 以降の商用値は、`./rom/` の媒体と Owner の明示的なアクセス許可が
-この環境になかったため **OWNER_APPROVAL_REQUIRED / BLOCKED** であり、PASS ではない。
+### 5a. 商用媒体の観測 (サニタイズ済み)
+
+Owner 承認のもと、ローカル商用媒体3件を読み取り専用で pinned Geargrafx 上で起動した。
+ゲームタイトル・媒体パス・ハッシュ・LBA・セクタ内容は記録しない。
+
+- 3件すべてで IPL 情報セクタの検証、本文 READ(6)、RAM 転送、読戻し和一致、
+  MPR2..6 設定、IPLJMP への制御移譲に成功した (ローダー結果ブロック code 0 / stage 8)。
+- 移譲後、ゲームコードが BIOS API を呼び出し、未実装スロットのトラップで安全停止した。
+  最初の未実装スロットの分類は $02 (CD_BASE)、$4A (KEY_BIOS / EX_MEMOPEN)、
+  $1D (BM_FILES) の3種で、媒体ごとに異なる。
+- IRQ は無効、停止は `BRA *` の明示的トラップであり、暴走ではない。
+- 画面はロゴのままで、ゲーム固有画面・タイトル画面には未到達。
+- スクリーンショットは Owner 確認用のローカル成果物としてのみ保存し、公開しない。
+
+API の実装は本Issueの範囲外であり、既存の API 関連Issueで扱う。
 
 ## 6. 既存PCEX経路の回帰
 
@@ -143,8 +165,10 @@ LBA 0 合成マジック経路 (PCEX) の正常系・負例は従来どおり。
 - エントリ時のレジスタ/IRQ契約は未確定。ローダーは `SP=$FF`、`X=Y=0`、`A=0` で移譲する。
   ランタイム入口は `sei` を実行し、呼び出し元が IRQ を有効化していても引き継がない。
 - 合成テストの INDEX 01 は 16 のみで、24bit の上位バイト (INDEX 01 >= `$10000`)
-  の繰り上がりは実コア未検証。READ TOC の MSF は2桁分で上限が `$100000` 未満のため
-  到達しないが、算術はコード検査のみ。
+  の繰り上がりは実コア未検証。**これは到達不能ではない**: 正規MSFの最大LBAは
+  449849 (`$06DD39`) であり、`$10000` 以上は正規入力で到達可能。境界値の動的検証は
+  [#145](https://github.com/mao2009/oss-pce-cd-bios/issues/145) のFOLLOW_UPとして管理する。
+  本Issueの算術はコード検査のみ。
 - INFO セクタ LBA (`INDEX 01 + 1`) の 21bit 範囲チェックはない。INDEX 01 が
   `$1FFFFF` の場合 `$200000` が LBA 0 として読まれる (TOC 由来では到達不能、防御的残存)。
 - 既定スタンドアロンローダーとのバイト同一性は `tests/host/test_696_default_image_hash.py`

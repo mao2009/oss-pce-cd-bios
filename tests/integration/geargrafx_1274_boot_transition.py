@@ -299,8 +299,11 @@ def judge_toc_reject(records, symbols, index01):
         rows = [r for r in records["PHASE"] if r["cycle"] == cycle
                 and r["scsi_phase"] == PHASE_DATA_IN and r["load_count"] > 0]
         reads = [(r["load_sector"], r["load_count"]) for r in rows]
-        if (index01 + 1, 1) not in reads:
-            raise ValueError(f"{cycle}: no READ(6) of INDEX 01+1 ({index01 + 1}); reads={reads}")
+        # Exactly the media probe and the information sector: no BODY READ(6)
+        # after a refused header, and the A/X/Y -> isel handoff is bound.
+        if reads != [(0, 1), (index01 + 1, 1)]:
+            raise ValueError(f"{cycle}: READ(6) requests {reads}, expected "
+                             f"{[(0, 1), (index01 + 1, 1)]}")
 
 
 def judge_toc_no_data(records, symbols):

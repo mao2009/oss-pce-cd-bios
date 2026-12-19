@@ -122,6 +122,9 @@ def _synthetic_root(folder, dirname, slot_hex, body_bytes):
     """Temp-only fixture root: synthetic NOP sled, never merged."""
     root = folder / dirname
     shutil.copytree(ROOT / "src", root / "src", dirs_exist_ok=True)
+    (root / "tests" / "integration").mkdir(parents=True, exist_ok=True)
+    shutil.copy(ROOT / "tests" / "integration" / "ipl_loader_rom.s",
+                root / "tests" / "integration" / "ipl_loader_rom.s")
     (root / "spec").mkdir(parents=True, exist_ok=True)
     shutil.copy(ROOT / "spec" / "multibank_map_dev.json", root / "spec" / "multibank_map_dev.json")
     body = " nop\n" * (body_bytes - 1) + " rts\n"

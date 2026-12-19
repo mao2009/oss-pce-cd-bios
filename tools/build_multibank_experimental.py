@@ -575,6 +575,9 @@ def map_required_multibank_input_keys(map_dict: dict, *, map_key: str = 'spec/mu
         keys.add(f'src/bank{bank}/slot_{slot:02X}_bank{bank}.s')
         if profile == 'dev-multibank':
             keys.add(f'src/overrides/slot_{slot:02X}.s')
+    if profile == 'dev-multibank':
+        # The normal DEV boot links the shared PUBLIC IPL loader core.
+        keys.add('tests/integration/ipl_loader_rom.s')
     return tuple(sorted(keys))
 
 
@@ -644,6 +647,10 @@ def multibank_inputs(overrides_dict: dict, includes: frozenset = frozenset(), ro
         ovr = root / 'src' / 'overrides' / f'slot_{slot:02X}.s'
         if ovr.is_file() or profile == 'dev-multibank':
             tracked.setdefault(f'src/overrides/slot_{slot:02X}.s', ovr)
+    if profile == 'dev-multibank':
+        # Shared loader core linked into the normal DEV bank 0. Always recorded
+        # (a missing file fails closed when the caller hashes it).
+        tracked['tests/integration/ipl_loader_rom.s'] = root / 'tests' / 'integration' / 'ipl_loader_rom.s'
     for path in sorted(includes):
         resolved = Path(path).resolve() if not Path(path).is_absolute() else Path(path).resolve()
         try:
@@ -3522,10 +3529,13 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
         # source stays the standalone test loader; IPL_SEL_RUNTIME takes the
         # INDEX 01 LBA from boot_cd_continue, IPL_BOOT_SEGMENT links it into
         # bank-0 BOOT, and IPL_NO_VECTORS keeps src/boot.s owning the vectors.
-        _asm(ROOT / "tests" / "integration" / "ipl_loader_rom.s",
+        _asm(src_root / "tests" / "integration" / "ipl_loader_rom.s",
              output / "ipl_loader.o",
              defines=('-D', 'IPL_PUBLIC', '-D', 'IPL_SEL_RUNTIME',
-                      '-D', 'IPL_NO_VECTORS', '-D', 'IPL_BOOT_SEGMENT'))
+                      '-D', 'IPL_NO_VECTORS', '-D', 'IPL_BOOT_SEGMENT',
+                      # Owner-approved (#1279/#844): invalidate the CR-shadow
+                      # marker after the final body transfer, before IPLJMP.
+                      '-D', 'IPL_C4_MARKER_INVALIDATE'))
     for i in sorted(ov):
         _asm(ov[i], output / (ov[i].stem + ".o"))
 

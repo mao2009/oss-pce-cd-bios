@@ -16,6 +16,9 @@ import tools.build_rom as build_rom
 def _make_root(tmp: str) -> Path:
     root = Path(tmp) / "root"
     shutil.copytree(ROOT / "src", root / "src")
+    (root / "tests" / "integration").mkdir(parents=True, exist_ok=True)
+    shutil.copy(ROOT / "tests" / "integration" / "ipl_loader_rom.s",
+                root / "tests" / "integration" / "ipl_loader_rom.s")
     (root / "spec").mkdir(parents=True)
     shutil.copy2(ROOT / "spec" / "multibank_map_dev.json", root / "spec" / "multibank_map_dev.json")
     return root

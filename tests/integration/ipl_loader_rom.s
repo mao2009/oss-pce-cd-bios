@@ -751,11 +751,13 @@ launch:
     lda #8
     sta R_STAGE
 .ifdef IPL_C4_MARKER_INVALIDATE
-    ; TEST-ONLY / EXPERIMENTAL (Issue #844 C4 candidate, NOT production).
-    ; Invalidate CR-shadow marker after final READ(6)/copy/sum and before
-    ; IPLJMP. Marker cell only; shadow-lo/reserved preserved; no auto-seed;
-    ; no RAM move. Purpose: prevent loader-staged $A5 residue from satisfying
-    ; the CR-family gate. Production adoption requires Owner judgment.
+    ; Issue #844 C4, Owner-approved for the normal DEV IPL path (#1279):
+    ; invalidate the CR-shadow marker after the final READ(6)/copy/sum and
+    ; before IPLJMP. Marker cell only; shadow-lo/reserved preserved; no
+    ; auto-seed; no RAM move. Purpose: the loader staging buffer overlaps
+    ; $2502-$2504, so the last body sector must not leave $A5 at $2503 and
+    ; satisfy the CR-family gate with an unsynchronised shadow. The G5 and
+    ; standalone loader builds do not define this (their bytes are unchanged).
     lda #$00
     sta $2503
 .else

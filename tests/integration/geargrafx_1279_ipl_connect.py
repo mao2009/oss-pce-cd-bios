@@ -59,7 +59,7 @@ NEEDED = ("logo_display_call", "boot_cd_continue", "cd_media_state", "ms_done",
 
 
 def build_ipl_disc(directory, index01, *, n=N, iplblk=IPLBLK, sta=STA, entry=ENTRY, mprs=MPRS,
-                   payload=PAYLOAD, info_edit=None):
+                   payload=PAYLOAD, info_edit=None, write_info=True):
     """Data track at INDEX 01; information sector at INDEX 01 + 1; body at INDEX 01 + iplblk."""
     directory = Path(directory)
     cue = t.build_toc_disc(directory, index01, PAYLOAD, audio_frames=16, payload=False)
@@ -70,11 +70,17 @@ def build_ipl_disc(directory, index01, *, n=N, iplblk=IPLBLK, sta=STA, entry=ENT
         info = bytes(edited)
     body = bytes(payload).ljust(n * 2048, b"\x00")
     raw = bytearray((directory / "toc-media.bin").read_bytes())
-    for frame, data in ((index01 + 1, info), (index01 + iplblk, body)):
-        at = frame * t.RAW_BYTES + 16
+    if write_info:
+        at = (index01 + 1) * t.RAW_BYTES + 16
+        if at + 2048 <= len(raw):
+            raw[at:at + 2048] = info
+    # One 2048-byte user area per RAW frame: never write across sector headers/ECC.
+    body = (bytes(payload) + bytes((n or 0) * 2048))[:(n or 0) * 2048]
+    for i in range(n or 0):
+        at = (index01 + iplblk + i) * t.RAW_BYTES + 16
         if at + 2048 > len(raw):
-            continue         # deliberately beyond the synthetic disc: the guest READ(6) must fail
-        raw[at:at + 2048] = data
+            break            # deliberately beyond the synthetic disc: READ(6) must fail
+        raw[at:at + 2048] = body[i * 2048:(i + 1) * 2048]
     (directory / "toc-media.bin").write_bytes(raw)
     return cue
 
@@ -117,7 +123,13 @@ def judge_positive(records, symbols):
             raise ValueError(f"{cycle}: READ(6) requests {reads}, expected {want_reads}")
 
 
-def judge_refused(records, symbols, code):
+def reads(records, cycle):
+    return [(r["load_sector"], r["load_count"]) for r in records["PHASE"]
+            if r["cycle"] == cycle and r["scsi_phase"] == t.PHASE_DATA_IN and r["load_count"] > 0]
+
+
+def judge_refused(records, symbols, code, *, expected_reads=None, copied=None):
+    """The IPL loader refused: halt at ipl_halt_fail, no launch, no payload."""
     if [run["cycle"] for run in records["RUN"]] != ["cold", "warm"]:
         raise ValueError("missing cold/warm runs")
     for run in records["RUN"]:
@@ -127,8 +139,15 @@ def judge_refused(records, symbols, code):
                              f"not ipl_halt_fail ({code=})")
         t.check_halt_confirmation(run)
         block = ipl_block(run)
-        if block["code"] != code or block["copied"] != 0:
-            raise ValueError(f"{cycle}: IPL result {block}, expected code {code} with no copy")
+        # R_DST/R_ENTRY are not initialised before a validate failure; the
+        # no-launch proof is the stage (8 is the only launch stage) plus the
+        # absence of the payload halt above.
+        if block["code"] != code or block["stage"] == 8:
+            raise ValueError(f"{cycle}: IPL result {block}, expected code {code} and no launch")
+        if copied is not None and block["copied"] != copied:
+            raise ValueError(f"{cycle}: copied {block['copied']} != {copied}")
+        if expected_reads is not None and reads(records, cycle) != expected_reads:
+            raise ValueError(f"{cycle}: READ(6) requests {reads(records, cycle)} != {expected_reads}")
 
 
 def main():
@@ -155,11 +174,12 @@ def main():
     with tempfile.TemporaryDirectory(prefix="pce-1279-ipl-") as tmp:
         folder = Path(tmp)
 
-        def run(name, **kwargs):
+        def run(name, options=(), labels_file=None, rom=None, **kwargs):
             disc = build_ipl_disc(folder / name, INDEX01, **kwargs)
             variant = folder / f"{name}.pce"
-            variant.write_bytes(rom_bytes)
-            return t.execute(probe, variant, disc, labels, t.STEP_BUDGET)
+            variant.write_bytes(rom_bytes if rom is None else rom)
+            return t.execute(probe, variant, disc, labels_file or labels, t.STEP_BUDGET,
+                             options=options)
 
         records = run("positive")
         judge_positive(records, symbols)
@@ -184,6 +204,56 @@ def main():
 
         judge_refused(run("body-beyond-disc", iplblk=DISC_FRAMES), symbols, 5)
         results["body_beyond_disc_refused_before_copy"] = {"status": "PASS_EXPECTED_FAILURE", "code": 5}
+
+        # Information sector absent: exactly the media probe and the INFO READ(6).
+        info_lba = INDEX01 + 1
+        judge_refused(run("info-missing", write_info=False), symbols, 20,
+                      expected_reads=[(0, 1), (info_lba, 1)])
+        results["info_sector_missing_refused"] = {"status": "PASS_EXPECTED_FAILURE", "code": 20}
+
+        # INFO READ(6) aborted mid-transfer: no BODY read follows.
+        judge_refused(run("info-read-abort", options=("eject-after-data=3048",)), symbols, 4,
+                      expected_reads=[(0, 1), (info_lba, 1)])
+        results["info_read_aborted_refused"] = {"status": "PASS_EXPECTED_FAILURE", "code": 4}
+
+        # BODY READ(6) aborted after one full copied sector (n=2): partial RAM is
+        # allowed, but no launch and no payload execution.
+        body_lba = INDEX01 + IPLBLK
+        judge_refused(run("body-read-abort", n=2, options=("eject-after-data=8292",)), symbols, 4,
+                      expected_reads=[(0, 1), (info_lba, 1), (body_lba + 1, 1),
+                                      (body_lba, 1), (body_lba + 1, 1)], copied=1)
+        results["body_read_aborted_no_launch"] = {"status": "PASS_EXPECTED_FAILURE",
+                                                  "code": 4, "copied": 1}
+
+        # R1 (#844 CR shadow): the last body sector stages $A5 at $2503.
+        # With the Owner-approved invalidation the CR-family gate must reject
+        # the stale shadow instead of writing it to VDC CR.
+        from test_844_c4_marker_invalidation import build_c2_payload, c2rpt
+        pay_code, pay_halt = build_c2_payload(out, 0x3000, 0xA5, real_lo=0x00, real_hi=0x0B,
+                                             call_entry=0xE099)
+        from geargrafx_ipl_loader import body_for
+        body = bytearray(body_for(pay_code, 2))
+        body[0x0302:0x0305] = bytes((0xC0, 0xC1, 0xC2))
+        body[2048 + 0x0302:2048 + 0x0305] = bytes((0xFF, 0xA5, 0xC6))
+        cr_labels = out / "cr-labels.txt"
+        cr_labels.write_text(f"cd_halt_ok {pay_halt:04x}\n"
+                             f"cd_halt_fail {symbols['ipl_halt_fail']:04x}\n"
+                             f"cd_unexpected_interrupt {symbols['ipl_halt_fail']:04x}\n",
+                             encoding="ascii")
+        records = run("cr-shadow", n=2, payload=bytes(body), labels_file=cr_labels)
+        for run_rec in records["RUN"]:
+            if run_rec["reason"] != "cd_halt_ok" or run_rec["pc"] != pay_halt:
+                raise ValueError(f"{run_rec['cycle']}: CR payload did not reach its halt")
+            rpt = c2rpt(bytes.fromhex(run_rec["buffer_hex"]))
+            if rpt["done"] != 0xC2:
+                raise ValueError(f"{run_rec['cycle']}: CR payload incomplete: {rpt}")
+            if rpt["residue"] != (0xFF, 0x00, 0xC6):
+                raise ValueError(f"{run_rec['cycle']}: marker not invalidated: {rpt['residue']}")
+            if rpt["post_p"] & 1 != 1 or rpt["post_marker"] != 0 or rpt["post_shadow"] != 0xFF:
+                raise ValueError(f"{run_rec['cycle']}: CR-family accepted a stale shadow: {rpt}")
+        results["cr_shadow_marker_invalidated"] = {"status": "PASS",
+                                                  "marker_after_loader": 0x00,
+                                                  "cr_family_gate": "REJECT"}
 
     evidence = {
         "scope": "Issue #1279 normal DEV boot -> TOC INDEX 01 -> PUBLIC IPL loader; synthetic media",
