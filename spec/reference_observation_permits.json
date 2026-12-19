@@ -1,0 +1,41 @@
+{
+  "schema": "oss-pce-cd-bios/reference-observation-permits/v1",
+  "gate_ledger": "spec/reference_jsr_gate.json",
+  "claim_ledger": "spec/api_contracts.json",
+  "permit_ceilings": {
+    "max_calls": 1,
+    "max_instructions": 1000000,
+    "max_seconds": 300.0
+  },
+  "permits_issued": 0,
+  "execution": "BLOCKED",
+  "release_eligible": false,
+  "genuine_abi_verified": "0/81",
+  "dev_callable": 0,
+  "slots": {
+    "2": {
+      "api_id": "slot-02",
+      "execution": "BLOCKED",
+      "release_eligible": false,
+      "permit_state": "NOT_ISSUED",
+      "jsr_count": 0,
+      "reason": "NO_APPROVED_EXECUTOR"
+    },
+    "29": {
+      "api_id": "slot-1d",
+      "execution": "BLOCKED",
+      "release_eligible": false,
+      "permit_state": "NOT_ISSUED",
+      "jsr_count": 0,
+      "reason": "NO_APPROVED_EXECUTOR"
+    },
+    "74": {
+      "api_id": "slot-4a",
+      "execution": "BLOCKED",
+      "release_eligible": false,
+      "permit_state": "NOT_ISSUED",
+      "jsr_count": 0,
+      "reason": "NO_APPROVED_EXECUTOR"
+    }
+  }
+}

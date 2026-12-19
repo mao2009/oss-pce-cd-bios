@@ -1,0 +1,171 @@
+"""Sanitized observation reporting (Issue #173/#1016).
+
+Only fixed keys and counts leave the runtime: no paths, hashes, media identity,
+register values or raw memory bytes. Abort codes are restricted to an explicit
+allowlist of fixed tokens; anything else becomes ``ABORT``.
+"""
+from .contract import Observation
+
+REPORT_KEYS = (
+    "abort",
+    "returned",
+    "return_proven",
+    "exit_recorded",
+    "instructions",
+    "mmio_writes",
+    "ram_delta_bytes",
+    "bram_delta_bytes",
+)
+
+# Every fixed code the safety runtime may publish. An arbitrary string from an
+# executor or observation is not trusted just because it looks like a code.
+ABORT_CODES = frozenset({
+    "ABORT",
+    "OBSERVATION_MISSING",
+    # permit / approval
+    "APPROVAL_REQUIRED",
+    "APPROVAL_MALFORMED",
+    "APPROVAL_SCOPE_INVALID",
+    "APPROVAL_ALREADY_USED",
+    "APPROVAL_SLOT_MISMATCH",
+    "APPROVAL_ENTRY_MISMATCH",
+    "APPROVAL_RUN_MISMATCH",
+    "APPROVAL_ROM_SHA256_MISMATCH",
+    "APPROVAL_BRAM_SHA256_MISMATCH",
+    "APPROVAL_LIMITS_MISMATCH",
+    "PERMIT_SLOT_INVALID",
+    "PERMIT_ENTRY_INVALID",
+    "PERMIT_RUN_ID_INVALID",
+    "PERMIT_ROM_SHA256_MISSING",
+    "PERMIT_ROM_SHA256_INVALID",
+    "PERMIT_ROM_SHA256_UNPINNED",
+    "PERMIT_ROM_SHA256_MISMATCH",
+    "PERMIT_BRAM_SHA256_MISSING",
+    "PERMIT_BRAM_SHA256_INVALID",
+    "PERMIT_BRAM_SHA256_UNPINNED",
+    "PERMIT_BRAM_SHA256_MISMATCH",
+    "PERMIT_LIMITS_INVALID",
+    "PERMIT_LIMITS_OVER_CEILING",
+    "PERMIT_SAVE_DATA_NOT_PROTECTED",
+    "PERMIT_NOT_AFTER_INVALID",
+    "PERMIT_EXPIRED",
+    "PERMIT_NOT_AFTER_TOO_FAR",
+    "PERMIT_MALFORMED",
+    "PERMIT_UNKNOWN",
+    "PERMIT_MISMATCH",
+    "PERMIT_ALREADY_CONSUMED",
+    "PERMIT_NOT_ISSUED",
+    "PERMIT_SLOT_MISMATCH",
+    "PERMIT_ENTRY_MISMATCH",
+    "PERMIT_RUN_MISMATCH",
+    "PERMIT_LIMITS_MISMATCH",
+    # entry preflight
+    "ENTRY_SLOT_MISMATCH",
+    "ENTRY_POINT_MISMATCH",
+    "ENTRY_STATE_MALFORMED",
+    "MPR1_NOT_WORK_RAM",
+    "SP_OUT_OF_WINDOW",
+    "SP_BELOW_FLOOR",
+    "IRQ_UNMASKED",
+    # MMIO pre-block
+    "MMIO_ADDRESS_INVALID",
+    "MMIO_WIDTH_INVALID",
+    "MMIO_RANGE_INVALID",
+    "MMIO_ALLOWLIST_INVALID",
+    "MMIO_FORBIDDEN",
+    "MMIO_ALLOWLIST_EMPTY",
+    "MMIO_NOT_ALLOWED",
+    "MMIO_GUARD_MISSING",
+    "MMIO_WRITES_MISMATCH",
+    # BRAM isolation
+    "BRAM_NOT_DISPOSABLE_COPY",
+    "BRAM_IMAGE_MISSING",
+    "BRAM_ORIGINAL_MISMATCH",
+    "BRAM_IMAGE_MISMATCH",
+    "BRAM_ISOLATION_NOT_STARTED",
+    "BRAM_ISOLATION_MISSING",
+    "BRAM_ISOLATION_UNPINNED",
+    "BRAM_ISOLATION_MISMATCH",
+    "BRAM_SAVE_DATA_UNPROTECTED",
+    "BRAM_CHECK_EXCEPTION",
+    "BRAM_ORIGINAL_CHANGED",
+    "BRAM_CHANGED",
+    # budget
+    "BUDGET_ALREADY_STARTED",
+    "BUDGET_NOT_STARTED",
+    "BUDGET_TIME",
+    "BUDGET_CALLS",
+    "BUDGET_INSTRUCTIONS_INVALID",
+    "BUDGET_INSTRUCTIONS",
+    "BUDGET_HOOK_MISSING",
+    "INSTRUCTION_COUNT_MISMATCH",
+    "INSTRUCTION_CHARGE_MISSING",
+    # runner / observation
+    "EXECUTOR_TIMEOUT",
+    "EXECUTOR_EXCEPTION",
+    "EXECUTOR_UNMARKED",
+    "GENUINE_EXECUTION_DISABLED",
+    "OBSERVATION_MALFORMED",
+    "OBSERVATION_ENTRY_MISMATCH",
+    "OBSERVATION_EXIT_MISMATCH",
+    "IRQ_UNMASKED_AFTER_RUN",
+    "RETURN_PROVEN_WITHOUT_RETURN",
+    "RETURN_PROVEN_WITHOUT_EXIT",
+    "RETURN_WITHOUT_EXIT",
+    "FINISH_EXCEPTION",
+})
+
+
+def sanitize_code(code):
+    """Return a fixed allowlisted code, or ``ABORT`` for anything else."""
+    if code is None:
+        return None
+    if isinstance(code, str) and code in ABORT_CODES:
+        return code
+    return "ABORT"
+
+
+def _instruction_count(value):
+    """Only a plain non-negative int is a count; bool, str and None are not."""
+    if type(value) is int and value >= 0:
+        return value
+    return 0
+
+
+def _length(value):
+    """Guarded length: a malformed container must never raise out of reporting."""
+    try:
+        return len(value)
+    except Exception:
+        return 0
+
+
+def sanitize(observation, *, abort=None):
+    """Return the fixed-key report for ``observation`` (possibly None).
+
+    Reporting is total: a self-declared Observation with malformed fields is
+    coerced to zeros instead of raising or leaking the raw value.
+    """
+    code = sanitize_code(abort)
+    if not isinstance(observation, Observation):
+        return {
+            "abort": code or "OBSERVATION_MISSING",
+            "returned": False,
+            "return_proven": False,
+            "exit_recorded": False,
+            "instructions": 0,
+            "mmio_writes": 0,
+            "ram_delta_bytes": 0,
+            "bram_delta_bytes": 0,
+        }
+    report = {
+        "abort": code,
+        "returned": observation.returned is True,
+        "return_proven": observation.return_proven is True,
+        "exit_recorded": observation.exit is not None,
+        "instructions": _instruction_count(observation.instructions),
+        "mmio_writes": _length(observation.mmio_writes),
+        "ram_delta_bytes": _length(observation.ram_delta),
+        "bram_delta_bytes": _length(observation.bram_delta),
+    }
+    return {key: report[key] for key in REPORT_KEYS}

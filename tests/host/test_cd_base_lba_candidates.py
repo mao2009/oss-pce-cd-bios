@@ -260,7 +260,9 @@ class ReferenceGateTest(unittest.TestCase):
         ledger, contracts = G.load()
         record = G.resolve(2, ledger, contracts)
         self.assertEqual(record["execution"], "BLOCKED")
-        self.assertIn("NO_REVIEWED_GATE_RECORD", record["reasons"])
+        # A committed BLOCKED row is still refused: no independent approval exists.
+        self.assertTrue(record["reasons"])
+        self.assertIn("NO_INDEPENDENT_APPROVAL", record["reasons"])
         self.assertFalse(G.is_execution_permitted(record["execution"]))
         with self.assertRaises(G.GateRefused):
             G.require_allowed("slot-02")
