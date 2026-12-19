@@ -9,9 +9,11 @@
 ;     path in src/cd_load_exec_probe.s (it re-initialises every MPR and SP).
 ;     This keeps the project synthetic-disc regression unchanged.
 ;   * MEDIA_UNRECOGNISED ($02) -> guest READ TOC (src/cd_toc_select.s) selects
-;     the first DATA track, then cd_entry_selected reads that track's INDEX 01
-;     through the same loader. A disc whose LBA 0 is an AUDIO track reaches
-;     its data track here instead of being refused at LBA 0.
+;     the first DATA track, then the INDEX 01 LBA is handed to the PUBLIC IPL
+;     loader core (tests/integration/ipl_loader_rom.s, linked with
+;     IPL_SEL_RUNTIME): it reads the information sector at INDEX 01 + 1,
+;     validates the PUBLIC fields, loads the body and transfers to IPLJMP.
+;     The DEV PCEX path below stays the synthetic-disc regression.
 ;   * anything else ($03 NO_DATA or a bus/timeout error) -> park at
 ;     dev_media_halt (state kept in MS_RES=$3F40 and A=X), never issuing the
 ;     payload READ(6).
@@ -22,8 +24,9 @@
 .setcpu "huc6280"
 .segment "BOOT"
 .export boot_cd_continue, dev_media_halt
-.import cd_media_state, cd_entry, cd_entry_selected, cd_set_read_lba
+.import cd_media_state, cd_entry
 .import cd_toc_select
+.import ipl_set_sel
 
 boot_cd_continue:
     cld
@@ -42,8 +45,7 @@ boot_cd_continue:
     tam #$01                 ; unit (static MPR contract; already $FF here)
     jsr cd_toc_select        ; READ TOC: first DATA track; A/X/Y = INDEX 01 LBA
     bcs dev_media_halt       ; no data track / timeout / malformed TOC: park
-    jsr cd_set_read_lba     ; A/X/Y = 21-bit INDEX 01 LBA from cd_toc_select
-    jmp cd_entry_selected    ; same loader, caller-built CDB, validates the sector
+    jmp ipl_set_sel          ; A/X/Y = INDEX 01 LBA -> INFO at INDEX 01+1 -> PUBLIC loader
 @synthetic:
     jmp cd_entry             ; existing loader entry: READ(6) LBA 5 -> $2800 -> $3000 -> jmp
 

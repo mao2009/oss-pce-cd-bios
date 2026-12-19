@@ -47,9 +47,7 @@ MS_STATE_OK, MS_UNRECOGNISED, MS_NO_DATA, MS_STAGE_DONE = 0x01, 0x02, 0x03, 6
 TOC_RES = 0x3F60           # cd_toc_select result block (src/cd_toc_select.s)
 TOC_OFF = TOC_RES - BUFFER_BASE
 TOC_OK, TOC_NO_DATA_TRACK = 0x00, 0x9A
-TOC_ORDER = ("logo_display_call", "boot_cd_continue", "cd_media_state", "ms_done", "cd_toc_select",
-             "cd_entry_selected", "cd_buffer_ready", "cd_data_done", "payload_entry", "payload_done",
-             "cd_payload_return", "cd_halt_ok")
+IPL_RB = 0x2F00             # PUBLIC IPL loader result block (tests/integration/ipl_loader_rom.s)
 ORDER = ("logo_display_call", "boot_cd_continue", "cd_media_state", "ms_done", "cd_entry",
          "cd_buffer_ready", "cd_data_done", "payload_entry", "payload_done",
          "cd_payload_return", "cd_halt_ok")
@@ -57,7 +55,8 @@ MARKER = (0xA5, 0x5A, 0xF8, 0xFF, 0x3C)  # payload writes MARK[0], [1], [4], [5]
 REQUIRED_ROM = ("logo_display_call", "boot_cd_continue", "cd_media_state", "ms_done", "cd_entry",
                 "cd_buffer_ready", "cd_data_done", "cd_halt_ok", "cd_halt_fail",
                 "cd_unexpected_interrupt", "cd_cdb", "cd_payload_return", "dev_media_halt",
-                "cd_toc_select", "cd_entry_selected", "cd_set_read_lba", "TOC_RES")
+                "cd_toc_select", "cd_entry_selected", "cd_set_read_lba", "TOC_RES",
+                "ipl_runtime_entry", "ipl_halt_fail")
 
 
 def check_reads(records, cycle, lba):
@@ -252,61 +251,33 @@ def toc_block(run):
     return bytes.fromhex(run["buffer_hex"])[TOC_OFF:TOC_OFF + 16]
 
 
-def check_toc_reads(records, cycle, lba):
-    """READ(6) requests only: READ TOC also uses DATA_IN but reports load_count 0."""
-    rows = [row for row in records["PHASE"] if row["cycle"] == cycle]
-    reads = [(row["load_sector"], row["load_count"]) for row in rows
-             if row["scsi_phase"] == PHASE_DATA_IN and row["load_count"] > 0]
-    if reads != [(0, 1), (lba, 1)]:
-        raise ValueError(f"{cycle}: READ(6) requests {reads}, expected [(0, 1), ({lba}, 1)]")
-
-
-def judge_toc_success(records, code, symbols, index01, count=2, track=2):
-    """Data track found by READ TOC, INDEX 01 read, PCEX payload executed (cold AND warm)."""
-    if [run["cycle"] for run in records["RUN"]] != ["cold", "warm"]:
-        raise ValueError("missing cold/warm runs")
-    for run in records["RUN"]:
-        cycle = run["cycle"]
-        if run["reason"] != "cd_halt_ok" or run["pc"] != symbols["cd_halt_ok"]:
-            raise ValueError(f"{cycle}: stopped with {run['reason']}, not at cd_halt_ok")
-        check_halt_confirmation(run)
-        block = result_block(run)
-        if (block["code"], block["stage"], block["bytes"], block["scsi_status"], block["scsi_message"]) \
-                != (0, 16, SECTOR_BYTES, 0, 0):
-            raise ValueError(f"{cycle}: loader result block is not a clean success: {block}")
-        toc = toc_block(run)
-        lba = toc[4] | toc[5] << 8 | toc[6] << 16
-        if (toc[0], toc[1], toc[2], toc[3], lba) != (TOC_OK, 7, _bcd(count), _bcd(track), index01):
-            raise ValueError(f"{cycle}: TOC result {toc.hex()} is not track {track}/{count} DATA at LBA {index01}")
-        if not toc[7] & 0x04:
-            raise ValueError(f"{cycle}: selected TOC track is not DATA: type ${toc[7]:02X}")
-        buffer = bytes.fromhex(run["buffer_hex"])
-        if buffer[:SECTOR_BYTES] != encode_sector(index01, code):
-            raise ValueError(f"{cycle}: staged sector is not the INDEX 01 payload")
-        if buffer[EXEC_ADDRESS - BUFFER_BASE:EXEC_ADDRESS - BUFFER_BASE + len(code)] != code:
-            raise ValueError(f"{cycle}: executed code differs from the payload")
-        mark = buffer[MARK_OFF:MARK_OFF + 7]
-        if (mark[0], mark[1], mark[4], mark[5], mark[6]) != MARKER:
-            raise ValueError(f"{cycle}: payload marker wrong: {mark.hex()}")
-        names = [h["name"] for h in records["HIT"] if h["cycle"] == cycle and h["name"] in TOC_ORDER]
-        if names != list(TOC_ORDER):
-            raise ValueError(f"{cycle}: label order {names} differs from {list(TOC_ORDER)}")
-        check_toc_reads(records, cycle, index01)
+def ipl_block(run):
+    """PUBLIC IPL loader result block ($2F00) inside the probe's $2800-$3FFF dump."""
+    buffer = bytes.fromhex(run["buffer_hex"])
+    at = IPL_RB - BUFFER_BASE
+    return {"code": buffer[at], "stage": buffer[at + 1], "copied": buffer[at + 2],
+            "nsec": buffer[at + 3], "dst": buffer[at + 4] | buffer[at + 5] << 8,
+            "entry": buffer[at + 12] | buffer[at + 13] << 8}
 
 
 def judge_toc_reject(records, symbols, index01):
-    """Data track selected, but INDEX 01 is not a PCEX payload: the loader refuses before EXEC."""
+    """Data track selected, but INDEX 01 is not an IPL information sector.
+
+    Since #1279 the TOC-selected path enters the PUBLIC IPL loader (information
+    sector at INDEX 01 + 1), not the diagnostic PCEX loader. These discs carry a
+    PCEX payload at INDEX 01, so the IPL signature check must refuse before any
+    body copy or control transfer.
+    """
     if [run["cycle"] for run in records["RUN"]] != ["cold", "warm"]:
         raise ValueError("missing cold/warm runs")
     for run in records["RUN"]:
         cycle = run["cycle"]
-        if run["reason"] != "cd_halt_fail":
-            raise ValueError(f"{cycle}: expected cd_halt_fail, got {run['reason']}")
+        if run["reason"] != "ipl_halt_fail":
+            raise ValueError(f"{cycle}: expected ipl_halt_fail, got {run['reason']}")
         check_halt_confirmation(run)
-        block = result_block(run)
-        if (block["code"], block["stage"], block["bytes"]) != (20, 11, SECTOR_BYTES):
-            raise ValueError(f"{cycle}: guest error {(block['code'], block['stage'], block['bytes'])}, "
-                             f"expected bad payload magic (20) at stage 11 with a full sector")
+        block = ipl_block(run)
+        if (block["code"], block["copied"]) != (20, 0):
+            raise ValueError(f"{cycle}: IPL result {block}, expected signature mismatch (20) with no copy")
         toc = toc_block(run)
         lba = toc[4] | toc[5] << 8 | toc[6] << 16
         if toc[0] != TOC_OK or lba != index01:
@@ -314,6 +285,16 @@ def judge_toc_reject(records, symbols, index01):
         names = {h["name"] for h in records["HIT"] if h["cycle"] == cycle}
         if {"payload_entry", "payload_done", "cd_halt_ok"} & names:
             raise ValueError(f"{cycle}: payload ran after a rejected header: {sorted(names)}")
+        # The information sector really was read from INDEX 01 + 1 (binds the
+        # A/X/Y -> isel handoff, not only the TOC result block).
+        rows = [r for r in records["PHASE"] if r["cycle"] == cycle
+                and r["scsi_phase"] == PHASE_DATA_IN and r["load_count"] > 0]
+        reads = [(r["load_sector"], r["load_count"]) for r in rows]
+        # Exactly the media probe and the information sector: no BODY READ(6)
+        # after a refused header, and the A/X/Y -> isel handoff is bound.
+        if reads != [(0, 1), (index01 + 1, 1)]:
+            raise ValueError(f"{cycle}: READ(6) requests {reads}, expected "
+                             f"{[(0, 1), (index01 + 1, 1)]}")
 
 
 def judge_toc_no_data(records, symbols):
@@ -502,52 +483,52 @@ def main():
         bad_media = Path(tmp) / "pcex-at-data-track"
         build_exec_disc(bad_media, 0, code)
         records = suite.run(rom_bytes, bad_media / CUE_NAME)
-        judge_toc_success(records, code, symbols, 0, count=1, track=1)
+        judge_toc_reject(records, symbols, 0)
         suite.results["pcex_at_data_track_index01_lba0"] = {
-            "status": "PASS", "stopped_at": "cd_halt_ok", "media_state": "MEDIA_UNRECOGNISED (0x02)",
-            "note": "no LBA 0 magic; READ TOC selected DATA track INDEX 01 = LBA 0; PCEX executed"}
+            "status": "PASS_EXPECTED_FAILURE", "stopped_at": "ipl_halt_fail", "media_state": "MEDIA_UNRECOGNISED (0x02)",
+            "note": "no LBA 0 magic; READ TOC selected DATA track INDEX 01 = LBA 0; IPL signature refused"}
         # AUDIO track 1 then DATA track 2: INDEX 01 is 16 with no pregap.
         cue = build_toc_disc(Path(tmp) / "toc-audio16", 16, code, audio_frames=16)
         records = suite.run(rom_bytes, cue)
-        judge_toc_success(records, code, symbols, 16)
+        judge_toc_reject(records, symbols, 16)
         suite.results["toc_skips_audio_track_index01_16"] = {
-            "status": "PASS", "stopped_at": "cd_halt_ok", "note": "AUDIO track 1 at LBA 0 skipped; DATA INDEX 01 = 16"}
+            "status": "PASS_EXPECTED_FAILURE", "stopped_at": "ipl_halt_fail", "note": "AUDIO track 1 at LBA 0 skipped; DATA INDEX 01 = 16 selected; IPL signature refused"}
         # INDEX 00 = 16, INDEX 01 = 241 (225-frame pregap stored in the BIN): INDEX 01 is used.
         cue = build_toc_disc(Path(tmp) / "toc-pregap", 241, code, audio_frames=16, pregap=225)
         records = suite.run(rom_bytes, cue)
-        judge_toc_success(records, code, symbols, 241)
+        judge_toc_reject(records, symbols, 241)
         suite.results["toc_uses_index01_not_index00"] = {
-            "status": "PASS", "stopped_at": "cd_halt_ok", "note": "INDEX 00 = 16, INDEX 01 = 241; payload at 241 executed"}
+            "status": "PASS_EXPECTED_FAILURE", "stopped_at": "ipl_halt_fail", "note": "INDEX 00 = 16, INDEX 01 = 241 selected; IPL signature refused"}
         # INDEX 01 = 4500 (MSF 01:02:00, non-zero minutes) with a 4484-frame pregap.
         cue = build_toc_disc(Path(tmp) / "toc-msf-4500", 4500, code, audio_frames=16, pregap=4484)
         records = suite.run(rom_bytes, cue)
-        judge_toc_success(records, code, symbols, 4500)
+        judge_toc_reject(records, symbols, 4500)
         suite.results["toc_msf_nonzero_minutes_index01_4500"] = {
-            "status": "PASS", "stopped_at": "cd_halt_ok",
-            "note": "drive reports MSF 01:02:00; INDEX 01 = 4500 read and executed"}
+            "status": "PASS_EXPECTED_FAILURE", "stopped_at": "ipl_halt_fail",
+            "note": "drive reports MSF 01:02:00; INDEX 01 = 4500 selected; IPL signature refused"}
         # Same layout, but PCEX only in INDEX 00: INDEX 01 = 4500 must still be the read source.
         cue = build_toc_disc(Path(tmp) / "toc-msf-4500-pregap-payload", 4500, code, audio_frames=16,
                              pregap=4484, payload_at=16)
         records = suite.run(rom_bytes, cue)
         judge_toc_reject(records, symbols, 4500)
         suite.results["toc_msf_nonzero_minutes_payload_in_pregap_rejected"] = {
-            "status": "PASS_EXPECTED_FAILURE", "stopped_at": "cd_halt_fail",
-            "guest_error": "bad payload magic (20) at stage 11",
+            "status": "PASS_EXPECTED_FAILURE", "stopped_at": "ipl_halt_fail",
+            "guest_error": "IPL signature refused (20)",
             "note": "MSF 01:02:00; PCEX at INDEX 00 (16) is not read as INDEX 01 (4500)"}
         # The payload sits in the pregap (INDEX 00) only: INDEX 01 must still be the read source.
         cue = build_toc_disc(Path(tmp) / "toc-payload-in-pregap", 241, code, audio_frames=16, pregap=225, payload_at=16)
         records = suite.run(rom_bytes, cue)
         judge_toc_reject(records, symbols, 241)
         suite.results["toc_payload_in_pregap_rejected"] = {
-            "status": "PASS_EXPECTED_FAILURE", "stopped_at": "cd_halt_fail",
-            "guest_error": "bad payload magic (20) at stage 11", "note": "PCEX at INDEX 00 is not read as INDEX 01"}
+            "status": "PASS_EXPECTED_FAILURE", "stopped_at": "ipl_halt_fail",
+            "guest_error": "IPL signature refused (20)", "note": "PCEX at INDEX 00 is not read as INDEX 01"}
         # A data track without a valid header is not an IPL.
         cue = build_toc_disc(Path(tmp) / "toc-no-payload", 32, code, audio_frames=32, payload=False)
         records = suite.run(rom_bytes, cue)
         judge_toc_reject(records, symbols, 32)
         suite.results["data_track_without_payload_rejected"] = {
-            "status": "PASS_EXPECTED_FAILURE", "stopped_at": "cd_halt_fail",
-            "guest_error": "bad payload magic (20) at stage 11", "note": "data track alone is not accepted"}
+            "status": "PASS_EXPECTED_FAILURE", "stopped_at": "ipl_halt_fail",
+            "guest_error": "IPL signature refused (20)", "note": "data track alone is not accepted"}
         # AUDIO-only disc: no DATA track in the TOC.
         cue = build_audio_only_disc(Path(tmp) / "audio-only")
         records = suite.run(rom_bytes, cue)
@@ -564,8 +545,8 @@ def main():
         records = suite.run(rom_bytes, near)
         judge_toc_reject(records, symbols, 0)
         suite.results["media_magic_one_byte_off"] = {
-            "status": "PASS_EXPECTED_FAILURE", "stopped_at": "cd_halt_fail",
-            "guest_error": "bad payload magic (20) at stage 11",
+            "status": "PASS_EXPECTED_FAILURE", "stopped_at": "ipl_halt_fail",
+            "guest_error": "IPL signature refused (20)",
             "note": "LBA 0 magic differs by one byte; TOC selected LBA 0; no payload"}
         # The loader's own header checks, one per field, all before EXEC.
         suite.failure("bad_checksum", suite.rom_for(DEFAULT_LBA),

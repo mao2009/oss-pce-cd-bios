@@ -1155,6 +1155,9 @@ class CanonicalDefaultTests(unittest.TestCase):
             # tracked paths (the synthetic repo lives in a temp dir).
             import shutil as _shutil
             (repo / "spec").mkdir(parents=True, exist_ok=True)
+            (repo / "tests" / "integration").mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / "tests" / "integration" / "ipl_loader_rom.s",
+                        repo / "tests" / "integration" / "ipl_loader_rom.s")
             _shutil.copyfile(str(ROOT / "spec" / "api_slots.json"),
                              str(repo / "spec" / "api_slots.json"))
             _shutil.copyfile(str(ROOT / "Makefile"),

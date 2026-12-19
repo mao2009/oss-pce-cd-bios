@@ -90,6 +90,9 @@ def _normal_dev_rom_with_excluded(output: Path, excluded) -> bytes:
     excluded = sorted(set(excluded))
     root = Path(output).parent / ("root-excl-" + "-".join(f"{s:02X}" for s in excluded))
     shutil.copytree(ROOT / "src", root / "src")
+    (root / "tests" / "integration").mkdir(parents=True, exist_ok=True)
+    shutil.copy(ROOT / "tests" / "integration" / "ipl_loader_rom.s",
+                root / "tests" / "integration" / "ipl_loader_rom.s")
     shutil.copytree(ROOT / "spec", root / "spec")
     for slot in excluded:
         (root / "src" / "overrides" / f"slot_{slot:02X}.s").unlink(missing_ok=True)

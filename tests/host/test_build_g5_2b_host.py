@@ -74,6 +74,9 @@ class BuildRcroff2bHostTests(unittest.TestCase):
         import shutil
         root = Path(cls._tmp.name) / "root-excluded"
         shutil.copytree(ROOT / "src", root / "src")
+        (root / "tests" / "integration").mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / "tests" / "integration" / "ipl_loader_rom.s",
+                    root / "tests" / "integration" / "ipl_loader_rom.s")
         shutil.copytree(ROOT / "spec", root / "spec")
         # A bank-dispatched slot is fail-closed in G5 (5-byte stub) even when
         # it is not in the hardcoded exclusion set, so the reference layout

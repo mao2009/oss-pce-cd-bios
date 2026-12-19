@@ -206,6 +206,9 @@ class TestDataOnlyBankBuild(unittest.TestCase):
         (root / "src" / "bank1").mkdir(parents=True)
         (root / "src" / f"bank{DATA_BANK}").mkdir(parents=True)
         (root / "spec").mkdir(parents=True)
+        (root / "tests" / "integration").mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / "tests" / "integration" / "ipl_loader_rom.s",
+                    root / "tests" / "integration" / "ipl_loader_rom.s")
         for rel in ("src/boot.s", "src/bank0.cfg", "src/bank1.cfg",
                     "src/bank1/slot_3F_bank1.s",
                     "src/trampoline/multibank_dispatcher.s",

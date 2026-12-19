@@ -341,6 +341,9 @@ class NonarithDietBuildTests(unittest.TestCase):
         live = self.segments["OVERRIDES"]
         root = self.folder / "shifted-root"
         shutil.copytree(ROOT / "src", root / "src")
+        (root / "tests" / "integration").mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / "tests" / "integration" / "ipl_loader_rom.s",
+                    root / "tests" / "integration" / "ipl_loader_rom.s")
         (root / "spec").mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / "spec" / "multibank_map_dev.json", root / "spec" / "multibank_map_dev.json")
         pad_target = root / "src" / "overrides" / "slot_40.s"

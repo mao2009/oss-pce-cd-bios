@@ -1,3 +1,4 @@
+import shutil
 """BIOS DEV Nightly state kind (separate from the HuCARD fixture Nightly)."""
 import hashlib
 import json
@@ -497,6 +498,9 @@ class PinDetectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "spec").mkdir()
+            (root / "tests" / "integration").mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / "tests" / "integration" / "ipl_loader_rom.s",
+                        root / "tests" / "integration" / "ipl_loader_rom.s")
             (root / "spec/rom_pins.json").write_text(json.dumps(manifest))
             with patch.object(nightly, "ROOT", root):
                 return nightly._pin_state([{"rom": "build/debug/bios-dev/x.pce"}])

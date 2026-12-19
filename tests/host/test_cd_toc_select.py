@@ -119,17 +119,17 @@ class BootContinuationTests(unittest.TestCase):
         self.assertLess(cmp_, beq)
         self.assertLess(beq, jmp)
 
-    def test_unrecognised_media_goes_through_toc_then_selected_loader(self):
+    def test_unrecognised_media_goes_through_toc_then_ipl_loader(self):
         jsr = self.lines.index("jsr cd_media_state")
         cmp_ = self.lines.index("cmp #$02", jsr)
         bne = self.lines.index("bne dev_media_halt", cmp_)
         toc = self.lines.index("jsr cd_toc_select", bne)
-        setlba = self.lines.index("jsr cd_set_read_lba", toc)
-        selected = self.lines.index("jmp cd_entry_selected", setlba)
+        setlba = self.lines.index("jmp ipl_set_sel", toc)
         self.assertLess(cmp_, bne)
         self.assertLess(bne, toc)
         self.assertLess(toc, setlba)
-        self.assertLess(setlba, selected)
+        # A/X/Y (INDEX 01, 3 bytes) are handed to the PUBLIC IPL loader, which
+        # stores them and reads INDEX 01+1.
         # TOC failure parks; it never falls into the loader.
         self.assertIn("bcs dev_media_halt", self.lines[toc:setlba])
 
@@ -143,9 +143,9 @@ class BootContinuationTests(unittest.TestCase):
 
     def test_selected_loader_is_reached_only_after_toc(self):
         text = "\n".join(self.lines)
-        self.assertEqual(self.lines.count("jmp cd_entry_selected"), 1)
+        self.assertEqual(self.lines.count("jmp ipl_set_sel"), 1)
         self.assertEqual(self.lines.count("jmp cd_entry"), 1)
-        self.assertLess(text.index("jsr cd_toc_select"), text.index("jmp cd_entry_selected"))
+        self.assertLess(text.index("jsr cd_toc_select"), text.index("jmp ipl_set_sel"))
 
 
 if __name__ == "__main__":

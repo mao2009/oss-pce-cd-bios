@@ -287,6 +287,11 @@ dev-boot-internal-integration: dev-boot-internal
 # pinned Geargrafx; NOT compatible, NOT a BIOS ABI, NOT DEV_CALLABLE.
 dev-boot-transition-integration: dev-rom
 	$(PYTHON) tests/integration/geargrafx_1274_boot_transition.py --mode "$(MODE)"
+.PHONY: dev-ipl-connect-integration
+# Issue #1279: normal DEV boot -> TOC INDEX 01 -> PUBLIC IPL loader -> payload. Synthetic media only,
+# pinned Geargrafx; NOT compatible, NOT a BIOS ABI, NOT DEV_CALLABLE.
+dev-ipl-connect-integration: dev-rom
+	$(PYTHON) tests/integration/geargrafx_1279_ipl_connect.py --mode "$(MODE)"
 .PHONY: dev-cdreset dev-cdreset-integration
 # Opt-in Issue #10 CD_RESET bus-reset diagnostic (original ROM, not the System Card API); separate from the #5 read ROM.
 dev-cdreset: dev-rom

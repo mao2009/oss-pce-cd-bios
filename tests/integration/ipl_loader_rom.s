@@ -22,8 +22,27 @@
 ; IPL_SEL is the 16-bit LBA of the mounted data track's INDEX 01 (host-derived, see the test driver).
 .setcpu "huc6280"
 
+.ifndef IPL_SEL_RUNTIME
 .ifndef IPL_SEL
     .error "IPL_SEL (16-bit LBA of the mounted data track INDEX 01) is required"
+.endif
+.endif
+
+; Issue #1279: the normal DEV boot links this loader with IPL_SEL_RUNTIME and
+; supplies INDEX 01 at run time from the guest READ TOC result.
+.exportzp isel
+.export ipl_runtime_entry
+.ifdef IPL_SEL_RUNTIME
+.export ipl_set_sel
+.endif
+.ifdef IPL_NO_VECTORS
+; The normal DEV bank-0 link also contains src/cd_load_exec_probe.s, which
+; already owns ack_byte/delay/fail/wait_phase. Rename only this linked variant;
+; the standalone test loader keeps its historical symbol names and bytes.
+.define ack_byte ipl_ack_byte
+.define delay ipl_delay
+.define fail ipl_fail
+.define wait_phase ipl_wait_phase
 .endif
 
 CD_STATUS = $1800
@@ -74,6 +93,7 @@ lbahi  = $03
 idx    = $25
 scr    = $26
 byt    = $28
+isel   = $29             ; 3 bytes: INDEX 01 LBA, runtime input (high byte 0 in the test build)
 
 BUF     = $2200
 RB      = $2F00
@@ -104,7 +124,11 @@ R_SCSI  = RB + 15
 R_CDB   = RB + 16        ; 6 bytes READ(6) CDB built in RAM
 R_MSG   = RB + 22
 
+.ifdef IPL_BOOT_SEGMENT
+.segment "BOOT"          ; linked into the normal DEV bank-0 BOOT segment (Issue #1279)
+.else
 .segment "CODE"
+.endif
 reset:
     sei
     cld
@@ -114,6 +138,18 @@ reset:
     tam #$02                 ; MPR1: work RAM $2000-$3FFF
     ldx #$FF
     txs
+; Runtime entry (IPL_SEL_RUNTIME): the caller sets INDEX 01 through
+; ipl_set_sel (A/X/Y = low/mid/high, the cd_toc_select output) and the
+; MPR0/MPR1/SP contract above, so it starts here instead of at reset.
+; In the standalone test loader these labels are just the fall-through.
+.ifdef IPL_SEL_RUNTIME
+ipl_set_sel:
+    sei                      ; the entry contract is I=1; never inherit a caller that enabled IRQs
+    sta isel
+    stx isel+1
+    sty isel+2
+.endif
+ipl_runtime_entry:
     lda #$00
     sta CD_ACK
     lda #$FF
@@ -129,6 +165,18 @@ reset:
     sta R_MSG
     lda #2
     sta R_STAGE
+.ifdef IPL_SEL_RUNTIME
+    lda isel                   ; information sector = INDEX01 + 1, 24-bit
+    clc                        ; (Issue #744: the carry out of INDEX01+1
+    adc #1                     ; must reach the high byte; INDEX01=$FFFF -> $010000)
+    sta lbalo
+    lda isel+1
+    adc #0
+    sta lbamid
+    lda isel+2
+    adc #0
+    sta lbahi
+.else
     lda #<IPL_SEL              ; information sector = INDEX01 + 1, 24-bit
     clc                        ; (Issue #744: the 16-bit carry out of IPL_SEL+1
     adc #1                     ; must reach the high byte; IPL_SEL=$FFFF -> $010000)
@@ -139,6 +187,7 @@ reset:
     lda #0
     adc #0
     sta lbahi
+.endif
     jsr read_sector
 .ifdef IPL_L5_SNAPSHOT
     lda BUF+$0302             ; TEST-ONLY: post-INFO staging snapshot
@@ -203,6 +252,20 @@ validate_info:
     lda #21
     jmp fail
 @blkok:
+.ifdef IPL_SEL_RUNTIME
+    ; body LBA base = INDEX 01 + IPLBLK (24-bit; carry out of 24 bits is over range).
+    ; isel is the 3-byte INDEX 01 LBA.
+    lda bodyl
+    clc
+    adc isel
+    sta bodyl
+    lda bodyl+1
+    adc isel+1
+    sta bodyl+1
+    lda bodyh
+    adc isel+2
+    sta bodyh
+.else
     ; body LBA base = IPL_SEL + IPLBLK (24-bit; carry out of 24 bits is over range).
     ; IPL_SEL is a 16-bit host-derived INDEX 01 LBA, so its high byte is 0 here.
     lda bodyl
@@ -215,6 +278,7 @@ validate_info:
     lda bodyh
     adc #0
     sta bodyh
+.endif
     bcc @lbaok
     lda #27
     jmp fail
@@ -687,11 +751,13 @@ launch:
     lda #8
     sta R_STAGE
 .ifdef IPL_C4_MARKER_INVALIDATE
-    ; TEST-ONLY / EXPERIMENTAL (Issue #844 C4 candidate, NOT production).
-    ; Invalidate CR-shadow marker after final READ(6)/copy/sum and before
-    ; IPLJMP. Marker cell only; shadow-lo/reserved preserved; no auto-seed;
-    ; no RAM move. Purpose: prevent loader-staged $A5 residue from satisfying
-    ; the CR-family gate. Production adoption requires Owner judgment.
+    ; Issue #844 C4, Owner-approved for the normal DEV IPL path (#1279):
+    ; invalidate the CR-shadow marker after the final READ(6)/copy/sum and
+    ; before IPLJMP. Marker cell only; shadow-lo/reserved preserved; no
+    ; auto-seed; no RAM move. Purpose: the loader staging buffer overlaps
+    ; $2502-$2504, so the last body sector must not leave $A5 at $2503 and
+    ; satisfy the CR-family gate with an unsynchronised shadow. The G5 and
+    ; standalone loader builds do not define this (their bytes are unchanged).
     lda #$00
     sta $2503
 .else
@@ -899,8 +965,15 @@ fail:
     sta R_CODE
     lda last
     sta R_LAST
+.ifdef IPL_NO_VECTORS
+; Linked into the normal DEV image: cd_halt_fail is already exported by
+; src/cd_load_exec_probe.s, so the shared loader uses its own halt label.
+ipl_halt_fail:
+    bra ipl_halt_fail
+.else
 cd_halt_fail:
     bra cd_halt_fail
+.endif
 
 ; Bounded poll of $1800: (status & wmask) == want. C clear = reached, C set = timeout.
 ; `alt` (one-shot) names a phase that aborts the wait early with C set.
@@ -965,14 +1038,25 @@ delay:
     bne @outer
     rts
 
+.ifdef IPL_NO_VECTORS
+ipl_unexpected_interrupt:
+    bra ipl_unexpected_interrupt
+.else
 cd_unexpected_interrupt:
     bra cd_unexpected_interrupt
+.endif
 
 irq_stub:
+.ifdef IPL_NO_VECTORS
+    jmp ipl_unexpected_interrupt
+.else
     jmp cd_unexpected_interrupt
+.endif
 
 sig:
     .byte "PC Engine CD-ROM SYSTEM"
 
+.ifndef IPL_NO_VECTORS
 .segment "VECT"
     .word irq_stub, irq_stub, irq_stub, irq_stub, reset
+.endif

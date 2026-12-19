@@ -30,6 +30,9 @@ normally; the new continuation decides what happens next.
 Verdict for the issue's A/B/C classification: **B**. Existing units are reused
 with a small common link change; no new loader was written.
 
+> **訂正（後続リビジョン）:** 下の「PUBLIC IPL ローダー: Not yet」は当時の評価。
+> [#1279](1279-ipl-loader-connection.md) が INDEX 01 の実行時取得と接続を実装した。
+
 ## 3. Implemented transition
 
 ```

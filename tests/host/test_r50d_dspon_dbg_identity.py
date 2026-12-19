@@ -105,6 +105,9 @@ class R50dDsponDbgIdentity(unittest.TestCase):
         if alt_root.exists():
             shutil.rmtree(alt_root)
         shutil.copytree(ROOT / "src", alt_root / "src")
+        (alt_root / "tests" / "integration").mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / "tests" / "integration" / "ipl_loader_rom.s",
+                    alt_root / "tests" / "integration" / "ipl_loader_rom.s")
         shutil.copytree(ROOT / "spec", alt_root / "spec")
         slot_src = alt_root / "src" / "overrides" / f"slot_{SLOT_HEX}.s"
         text = slot_src.read_text(encoding="utf-8")

@@ -194,6 +194,10 @@ class ApiBuildTests(unittest.TestCase):
             unit_dir = ROOT / 'src' / unit
             if unit_dir.is_dir():
                 shutil.copytree(unit_dir, root / 'src' / unit)
+        # Normal DEV build links the shared PUBLIC IPL loader core from the tree.
+        (root / 'tests' / 'integration').mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / 'tests' / 'integration' / 'ipl_loader_rom.s',
+                    root / 'tests' / 'integration' / 'ipl_loader_rom.s')
         # Normal DEV build requires the formal dev multibank map.
         shutil.copy(ROOT / 'spec' / 'multibank_map_dev.json', root / 'spec' / 'multibank_map_dev.json')
         # Keep experimental map available for provenance/input compatibility when referenced.
@@ -415,6 +419,9 @@ class ApiBuildTests(unittest.TestCase):
         """Build a DEV ROM with the slot_1E override and return (rom_bytes, dbg, root, extra_bank_dbgs)."""
         root = self.folder / f'slot1e-{suffix}-root'
         shutil.copytree(ROOT / 'src', root / 'src')
+        (root / 'tests' / 'integration').mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / 'tests' / 'integration' / 'ipl_loader_rom.s',
+                    root / 'tests' / 'integration' / 'ipl_loader_rom.s')
         ov = root / 'src' / 'overrides'
         mapped = self._dev_linked_override_names()
         for f in ov.glob('slot_*.s'):
@@ -550,6 +557,9 @@ class ApiBuildTests(unittest.TestCase):
         from tools.diagnostics import build_probe_images
         root = self.folder / 'overlay-root'
         shutil.copytree(ROOT / 'src', root / 'src')
+        (root / 'tests' / 'integration').mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / 'tests' / 'integration' / 'ipl_loader_rom.s',
+                    root / 'tests' / 'integration' / 'ipl_loader_rom.s')
         mapped = self._dev_linked_override_names()
         for f in (root / 'src' / 'overrides').glob('slot_*.s'):
             if f.stem.upper() not in mapped:
@@ -602,6 +612,9 @@ class ApiBuildTests(unittest.TestCase):
         mutant = self.folder / 'overlay-mutant-root'
         (mutant / 'src').mkdir(parents=True)
         shutil.copytree(ROOT / 'src', mutant / 'src', dirs_exist_ok=True)
+        (mutant / 'tests' / 'integration').mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / 'tests' / 'integration' / 'ipl_loader_rom.s',
+                    mutant / 'tests' / 'integration' / 'ipl_loader_rom.s')
         (mutant / 'spec').mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / 'spec' / 'multibank_map_dev.json', mutant / 'spec' / 'multibank_map_dev.json')
         cfg_text = (ROOT / 'src' / 'bank0.cfg').read_text()

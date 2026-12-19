@@ -87,6 +87,9 @@ int main(int argc, char** argv) {
     // when a label file names it explicitly, so every other label file keeps its previous halt set.
     if (labels.count("api_unimplemented")) halts.push_back("api_unimplemented");
     if (labels.count("dev_selection_halt")) halts.push_back("dev_selection_halt");
+    // Issue #1279: the PUBLIC IPL loader linked into the normal DEV boot.
+    if (labels.count("ipl_halt_fail")) halts.push_back("ipl_halt_fail");
+    if (labels.count("ipl_payload_halt")) halts.push_back("ipl_payload_halt");
     for (const auto& needed : halts)
         if (!labels.count(needed)) return 2;
 

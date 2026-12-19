@@ -87,6 +87,9 @@ class LogoBank7R2Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="logo-r2-neg-") as tmp:
             root = Path(tmp) / "root"
             shutil.copytree(ROOT / "src", root / "src")
+            (root / "tests" / "integration").mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / "tests" / "integration" / "ipl_loader_rom.s",
+                        root / "tests" / "integration" / "ipl_loader_rom.s")
             shutil.copytree(ROOT / "spec", root / "spec")
             # Malicious split-output cfg: CODE goes to a different file, DATA to %O.
             (root / "src" / "bank7.cfg").write_text(
@@ -110,6 +113,9 @@ class LogoBank7R2Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="logo-r2-neg2-") as tmp:
             root = Path(tmp) / "root"
             shutil.copytree(ROOT / "src", root / "src")
+            (root / "tests" / "integration").mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / "tests" / "integration" / "ipl_loader_rom.s",
+                        root / "tests" / "integration" / "ipl_loader_rom.s")
             shutil.copytree(ROOT / "spec", root / "spec")
             # Both segments go to different explicit files (split output).
             (root / "src" / "bank7.cfg").write_text(

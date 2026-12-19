@@ -513,12 +513,11 @@ LOADER_FAIL_STEP_BUDGET = 1_000_000
 # (src/cd_load_exec_probe.s), and the guest READ TOC result block
 # (src/cd_toc_select.s).
 WORK_RAM_BASE = 0x2000
-LOADER_RES = 0x2300
-LOADER_BUF = 0x2800
 LOADER_EXEC = 0x3000
 TOC_RES = 0x3F60
 SECTOR_BYTES = 2048
-LOADER_SENTINEL = 0x5A
+IPL_RES = 0x2F00          # PUBLIC IPL loader result block (#1279)
+IPL_BUF = 0x2200          # PUBLIC IPL loader staging sector
 # Linked logo wrapper (src/display/logo_display_call.s): PHP PHA TMA #$40 PHA SEI
 # LDA #7 TAM #$40 JSR $C000 PLA TAM #$40 PLA PLP RTS. The JSR $C000 operand is
 # part of the byte string, so a retargeted call fails this contract.
@@ -801,12 +800,15 @@ def main():
         evidence['bank1'] = bank
         if continued:
             # Loader-fail checkpoint: for this readable all-zero disc the boot
-            # selects the first DATA track (guest READ TOC) and the loader then
-            # rejects the sector's missing PCEX magic, parking at cd_halt_fail.
-            loader_park = linked_label(args.rom.parent / 'dev.lbl', 'cd_halt_fail')
+            # selects the first DATA track (guest READ TOC) and, since #1279,
+            # enters the PUBLIC IPL loader. Its information sector (INDEX 01+1)
+            # has no IPL signature, so it parks at ipl_halt_fail before any
+            # body copy or control transfer.
+            loader_park = linked_label(args.rom.parent / 'dev.lbl', 'ipl_halt_fail')
             loader_labels = folder / 'loader.lbl'
             # $3000 is the loader's execution area: a synthetic TRACE label
-            # there would prove the payload ran.
+            # there would prove the payload ran. The judged result block/staging
+            # belong to the PUBLIC IPL loader (tests/integration/ipl_loader_rom.s).
             loader_labels.write_text('payload_start 3000\n', encoding='ascii')
             loader_rows, _bank, loader_traces = run_probe(
                 probe, args.rom.resolve(), cue, count=LOADER_FAIL_STEP_BUDGET,
@@ -815,25 +817,28 @@ def main():
                 raise ValueError('payload executed at $3000 despite the loader-fail contract')
             for cycle in ('cold', 'warm'):
                 row = next(r for r in loader_rows if r['phase'] == cycle)
-                if row['pc'] != loader_park or row['sp'] != 255 or row['mpr'][7] != 0 \
-                        or row['physical_pc'] != row['pc'] - 0xe000:
+                # The IPL loader halts through its JSR chain, so SP is below $FF
+                # (the PCEX halt used $FF); it must stay inside the $2100 stack page.
+                if row['pc'] != loader_park or row['mpr'][1] != 0xF8 or row['mpr'][7] != 0 \
+                        or row['physical_pc'] != row['pc'] - 0xe000 or not 0xC0 <= row['sp'] <= 0xFF:
                     raise ValueError(f'loader-fail checkpoint mismatch in the {cycle} cycle: {row}')
                 ram = bytes.fromhex(row['work_ram_hex'])
                 toc = ram[TOC_RES - WORK_RAM_BASE:TOC_RES - WORK_RAM_BASE + 8]
                 if toc[0] != 0 or toc[1] != 7 or toc[2] != 0x01 or toc[3] != 0x01 \
                         or toc[4:7] != bytes(3) or not toc[7] & 0x04:
                     raise ValueError(f'loader-fail TOC result block mismatch in the {cycle} cycle: {toc.hex()}')
-                result = ram[LOADER_RES - WORK_RAM_BASE:LOADER_RES - WORK_RAM_BASE + 6]
-                if result[0] != 20 or result[1] != 11 \
-                        or int.from_bytes(result[2:4], 'little') != SECTOR_BYTES \
-                        or result[4] != 0 or result[5] != 0:
-                    raise ValueError(f'loader-fail result block mismatch in the {cycle} cycle: {result.hex()}')
-                # The zero-filled disc was really read into staging (all zero)
-                # while the exec page keeps the loader's sentinel fill.
-                staging = ram[LOADER_BUF - WORK_RAM_BASE:LOADER_BUF - WORK_RAM_BASE + SECTOR_BYTES]
+                # PUBLIC IPL loader result block: signature mismatch at
+                # validate_info, no body copied, no entry recorded.
+                result = ram[IPL_RES - WORK_RAM_BASE:IPL_RES - WORK_RAM_BASE + 16]
+                if result[0] != 20 or result[1] != 3 or result[2] != 0 or result[3] != 0 \
+                        or result[4] != 0 or result[5] != 0 or result[12] != 0 or result[13] != 0:
+                    raise ValueError(f'IPL loader-fail result block mismatch in the {cycle} cycle: {result.hex()}')
+                # The information sector at INDEX 01+1 was read into the IPL
+                # staging buffer; the exec page must not have been written.
+                staging = ram[IPL_BUF - WORK_RAM_BASE:IPL_BUF - WORK_RAM_BASE + SECTOR_BYTES]
                 exec_page = ram[LOADER_EXEC - WORK_RAM_BASE:LOADER_EXEC - WORK_RAM_BASE + 0x100]
-                if any(staging) or any(byte != LOADER_SENTINEL for byte in exec_page):
-                    raise ValueError(f'loader-fail staging/sentinel mismatch in the {cycle} cycle')
+                if any(staging) or any(exec_page):
+                    raise ValueError(f'IPL loader-fail staging/exec mismatch in the {cycle} cycle')
             evidence['observations']['loader_fail'] = loader_rows
         for slot in (0, 0x48, 0x4A):
             target = int.from_bytes(data[slot*3+1:slot*3+3], 'little')

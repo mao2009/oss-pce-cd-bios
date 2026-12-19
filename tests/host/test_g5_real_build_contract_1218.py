@@ -51,6 +51,9 @@ def _isolated_root(base):
     root = Path(base) / "root"
     root.mkdir(parents=True)
     shutil.copytree(ROOT / "src", root / "src")
+    (root / "tests" / "integration").mkdir(parents=True, exist_ok=True)
+    shutil.copy(ROOT / "tests" / "integration" / "ipl_loader_rom.s",
+                root / "tests" / "integration" / "ipl_loader_rom.s")
     shutil.copytree(ROOT / "spec", root / "spec")
     shutil.copyfile(ROOT / "tests" / "fixtures" / "slot_47.s",
                     root / "src" / "overrides" / "slot_47.s")

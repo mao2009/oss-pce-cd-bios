@@ -38,6 +38,9 @@ def _make_temp_root(tmp: str) -> Path:
     (root / "src" / "trampoline").mkdir(parents=True)
     (root / "src" / "bank1").mkdir(parents=True)
     (root / "spec").mkdir(parents=True)
+    (root / "tests" / "integration").mkdir(parents=True, exist_ok=True)
+    shutil.copy(ROOT / "tests" / "integration" / "ipl_loader_rom.s",
+                root / "tests" / "integration" / "ipl_loader_rom.s")
 
     for rel in ("src/boot.s", "src/boot_cd_continue.s", "src/cd_media_state.s", "src/cd_toc_select.s", "src/cd_load_exec_probe.s",
             "src/bank0.cfg", "src/bank1.cfg", "src/trampoline/far_call.inc"):

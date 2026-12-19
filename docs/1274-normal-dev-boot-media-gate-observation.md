@@ -80,6 +80,12 @@ them is in the five. Only the two positive runs execute the diagnostic
 payload, which is not an IPL. Commercial media cannot be part of public CI;
 the five-minute captures are owner-local evidence.
 
+> **Correction (later revision):** item 2 describes the observed revision. Since
+> [Issue #1279](1279-ipl-loader-connection.md) the normal DEV boot connects the
+> TOC-selected `INDEX 01` to the PUBLIC IPL loader; the diagnostic PCEX path is
+> kept for synthetic LBA 0 media. This note does not change the historical
+> observation below.
+
 ## 4. Results
 
 Media result block `MS_RES = $3F40` is `[state, stage, bytes lo, bytes hi,

@@ -261,6 +261,9 @@ class DevCapacityFloorTests(unittest.TestCase):
         """Temp-only fixture root: never merged as production code."""
         root = self.folder / name
         shutil.copytree(ROOT / "src", root / "src", dirs_exist_ok=True)
+        (root / "tests" / "integration").mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / "tests" / "integration" / "ipl_loader_rom.s",
+                    root / "tests" / "integration" / "ipl_loader_rom.s")
         (root / "spec").mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / "spec" / "multibank_map_dev.json", root / "spec" / "multibank_map_dev.json")
         if align:
