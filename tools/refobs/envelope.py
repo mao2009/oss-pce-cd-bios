@@ -1,0 +1,184 @@
+"""Host-model execution envelope for one bounded observation (Issue #173/#1289).
+
+The envelope is the one place where the safety primitives are composed in
+order: approval authority, permit authorization, permit/binding/isolation
+cross-check, one-time consume, entry preflight, BRAM isolation, a mediated
+machine with an in-flight instruction meter under a hard deadline, post-run
+cross-checks, isolation re-check and sanitized reporting. Every refusal,
+exception or timeout becomes a fixed abort code; return claims never survive an
+abort and no raw value is ever reported.
+
+This is a host model only. The executor runs against ``MediatedMachine`` -- a
+private work-RAM bytearray plus a record-only MMIO window -- under
+``InstructionMeter``; nothing here executes a reference callee. Genuine
+execution stays disabled: ``runner.ReferenceRunner`` still refuses with
+``GENUINE_EXECUTION_DISABLED`` until Issue #173's enablement conditions are met
+and the Owner approves.
+"""
+import time
+from dataclasses import dataclass, replace
+
+from . import preflight
+from .contract import EntryState, Observation, Permit, Refused
+from .hardstop import HardDeadline
+from .mediated import InstructionMeter, MediatedMachine
+from .sanitize import sanitize
+
+ABORT_TIMEOUT = "EXECUTOR_TIMEOUT"
+ABORT_EXCEPTION = "EXECUTOR_EXCEPTION"
+
+
+@dataclass(frozen=True)
+class EnvelopeOutcome:
+    """Fail-closed result of one envelope run.
+
+    ``abort`` is exactly the sanitized abort code of ``report`` (or ``None``
+    when the run finished without an abort), so the two can never disagree.
+    """
+
+    abort: str | None
+    report: dict
+
+
+class ExecutionEnvelope:
+    """Composes the host-model safety primitives into one execution path.
+
+    ``authority`` is the only approval source; the default
+    :class:`~refobs.authority.UnconfiguredAuthority` refuses every run. A
+    successful ``authority.verify`` never authorizes execution by itself: the
+    permit, its binding and the BRAM isolation pins are still checked, and the
+    permit is consumed exactly once.
+    """
+
+    def __init__(self, *, policy, authority, isolation, permit_binding, consume,
+                 clock=time.monotonic):
+        for name in ("authorize", "check_entry", "check_mmio_write", "charge", "finish"):
+            if not callable(getattr(policy, name, None)):
+                raise ValueError("policy must provide %s" % name)
+        if not callable(getattr(authority, "verify", None)):
+            raise ValueError("authority must provide verify")
+        if not callable(getattr(permit_binding, "check", None)):
+            raise ValueError("permit_binding must provide check")
+        if not callable(consume):
+            raise ValueError("consume must be callable")
+        if not callable(clock):
+            raise ValueError("clock must be callable")
+        self._policy = policy
+        self._authority = authority
+        self._isolation = isolation
+        self._permit_binding = permit_binding
+        self._consume = consume
+        self._clock = clock
+
+    def _require_isolation(self):
+        begin = getattr(self._isolation, "begin", None)
+        verify_after = getattr(self._isolation, "verify_after", None)
+        if not callable(begin) or not callable(verify_after):
+            raise Refused("BRAM_ISOLATION_MISSING")
+        return begin
+
+    def _check_observation(self, observation, permit, machine, meter):
+        """Post-run cross-checks between the report, the machine and the budget."""
+        if not isinstance(observation, Observation):
+            raise Refused("OBSERVATION_MALFORMED")
+        if not isinstance(observation.entry, EntryState):
+            raise Refused("OBSERVATION_MALFORMED")
+        if observation.entry.slot != permit.slot or observation.entry.entry != permit.entry:
+            raise Refused("OBSERVATION_ENTRY_MISMATCH")
+        if observation.exit is not None:
+            if not isinstance(observation.exit, EntryState):
+                raise Refused("OBSERVATION_MALFORMED")
+            if (observation.exit.slot != permit.slot
+                    or observation.exit.entry != permit.entry):
+                raise Refused("OBSERVATION_EXIT_MISMATCH")
+            if not observation.exit.p & preflight.IRQ_MASK_BIT:
+                raise Refused("IRQ_UNMASKED_AFTER_RUN")
+        if tuple(observation.mmio_writes) != machine.mmio_writes:
+            raise Refused("MMIO_WRITES_MISMATCH")
+        budget = getattr(self._policy, "budget", None)
+        charged_total = 0 if budget is None else budget.instructions
+        if meter.charged > 0 and charged_total == 0:
+            raise Refused("INSTRUCTION_CHARGE_MISSING")
+        if observation.instructions != charged_total:
+            raise Refused("INSTRUCTION_COUNT_MISMATCH")
+
+    def run(self, *, binding, limits, state, executor):
+        """Attempt one enveloped observation; the permit is consumed at most once."""
+        abort = None
+        observation = None
+        machine = None
+        meter = None
+        isolation_started = False
+        try:
+            # 1. The authority is the only approval source, and it decides first.
+            self._authority.verify(binding)
+            # 2. Authorize from the binding values (the policy never self-issues).
+            permit = self._policy.authorize(
+                slot=binding.slot,
+                entry=binding.entry,
+                run_id=binding.run_id,
+                rom_sha256=binding.rom_sha256,
+                bram_image_sha256=binding.bram_image_sha256,
+                limits=limits,
+            )
+            if not isinstance(permit, Permit):
+                raise Refused("PERMIT_MALFORMED")
+            # 3. One permit, one binding, one isolation pin set.
+            self._permit_binding.check(permit, binding, self._isolation)
+            # 4. Consume exactly once, re-verifying every binding keyword.
+            self._consume(
+                permit,
+                slot=binding.slot,
+                entry=binding.entry,
+                run_id=binding.run_id,
+                rom_sha256=binding.rom_sha256,
+                bram_image_sha256=binding.bram_image_sha256,
+                limits=limits,
+            )
+            # 5. Entry preflight, then 6. the disposable BRAM copy.
+            self._policy.check_entry(state)
+            begin = self._require_isolation()
+            begin()
+            isolation_started = True
+            # 7. The only memory surface and the in-flight meter.
+            machine = MediatedMachine(policy=self._policy)
+            meter = InstructionMeter(self._policy)
+            # 8. The hard deadline is the last resort for a non-cooperating executor.
+            with HardDeadline(limits.max_seconds, clock=self._clock):
+                observation = meter.run(
+                    executor, machine, self._policy.charge, state, limits
+                )
+            # 9. Restored genuine-run cross-checks.
+            self._check_observation(observation, permit, machine, meter)
+        except Refused as exc:
+            abort = exc.code
+        except TimeoutError:
+            abort = ABORT_TIMEOUT
+        except Exception:
+            abort = ABORT_EXCEPTION
+        finally:
+            # 10. The copy and the original are always re-checked once begun.
+            if isolation_started:
+                try:
+                    isolation_report = self._isolation.verify_after()
+                except Refused as exc:
+                    abort = abort or exc.code
+                except Exception:
+                    abort = abort or "BRAM_CHECK_EXCEPTION"
+                else:
+                    if not isolation_report.original_unchanged:
+                        abort = abort or "BRAM_ORIGINAL_CHANGED"
+                    if not isolation_report.image_unchanged:
+                        abort = abort or "BRAM_CHANGED"
+
+        if isinstance(observation, Observation) and observation.abort is not None:
+            abort = abort or observation.abort
+
+        finished = observation if isinstance(observation, Observation) else None
+        if finished is not None and abort is not None:
+            # Fail closed: no return claim survives an abort.
+            finished = replace(finished, abort=abort, returned=False, return_proven=False)
+
+        # 11. Only fixed keys, counts and allowlisted codes leave the envelope.
+        report = sanitize(finished, abort=abort)
+        return EnvelopeOutcome(abort=report["abort"], report=report)

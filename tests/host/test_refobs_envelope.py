@@ -1,0 +1,523 @@
+"""Host-only tests for the execution envelope (Issue #173/#1289).
+
+Synthetic only: a temporary disposable-BRAM pair, plain-Python executors, a
+real :class:`SafetyPolicy` over a real permit ledger, and a TEST DOUBLE
+authority defined only in this file. No test reads ``./rom``, runs an emulator,
+executes a reference callee or touches real save data. A test double is never
+ABI evidence.
+
+``sys.settrace(None)`` in an executor ends the in-flight meter on its last line
+so the executor can report the exact instruction total it was charged; that is
+how a synthetic executor stands in for a callee that reports its own count.
+"""
+import itertools
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+
+from refobs import authority, envelope, isolation, permit, runner, sanitize  # noqa: E402
+from refobs.contract import EntryState, Limits, Observation, Refused  # noqa: E402
+
+SLOT = 2
+ENTRY = 0xE006
+ROM = "a" * 64
+ENVIRONMENT = "host-test-environment"
+ALLOWED_MMIO = 0x1F00
+
+
+class FakeClock:
+    def __init__(self, now=1000.0):
+        self.now = now
+
+    def __call__(self):
+        return self.now
+
+
+_APPROVAL_SEQUENCE = itertools.count(1)
+
+
+def approval_obj(clock, **overrides):
+    values = dict(
+        approval_id="approval-%d" % next(_APPROVAL_SEQUENCE),
+        slot=SLOT,
+        entry=ENTRY,
+        run_id="run-1",
+        rom_sha256=ROM,
+        bram_image_sha256="b" * 64,
+        limits=Limits(),
+        not_after=clock.now + 30.0,
+        save_data_protected=True,
+        scope=permit.APPROVAL_SCOPE,
+    )
+    values.update(overrides)
+    return permit.ObservationApproval(**values)
+
+
+def entry_state(**overrides):
+    values = dict(
+        slot=SLOT,
+        entry=ENTRY,
+        a=0,
+        x=0,
+        y=0,
+        p=0x04,
+        sp=0x2100,
+        mpr=(0x00, 0xF8, 0, 0, 0, 0, 0, 0),
+    )
+    values.update(overrides)
+    return EntryState(**values)
+
+
+def observation(**overrides):
+    values = dict(
+        entry=entry_state(),
+        exit=entry_state(sp=0x2102),
+        instructions=10,
+        mmio_writes=(),
+        ram_delta={},
+        bram_delta={},
+        returned=True,
+        return_proven=False,
+        abort=None,
+    )
+    values.update(overrides)
+    return Observation(**values)
+
+
+class TestDoubleAuthority:
+    """TEST DOUBLE ONLY -- not an approval source and never ABI evidence.
+
+    It stands in for a future trusted Owner-approval source so the checks after
+    the authority boundary can be exercised. It is defined only in this file.
+    """
+
+    def __init__(self):
+        self.verified = []
+
+    def verify(self, binding):
+        if not isinstance(binding, authority.ExecutionBinding):
+            raise Refused("BINDING_MALFORMED")
+        self.verified.append(binding)
+
+
+class UnchargedPolicy:
+    """TEST DOUBLE: a real policy whose in-flight charge is discarded.
+
+    It models an executor that reports instructions without ever charging the
+    budget, so the envelope's charge cross-check can be exercised.
+    """
+
+    def __init__(self, policy):
+        self._policy = policy
+
+    def __getattr__(self, name):
+        return getattr(self._policy, name)
+
+    def charge(self, instructions=1):
+        return None
+
+
+class ExecutionEnvelopeTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.original = Path(self._tmp.name) / "save.bram"
+        self.working = Path(self._tmp.name) / "run.bram"
+        self.original.write_bytes(b"0123456789")
+        self.working.write_bytes(b"0123456789")
+        self.digest = isolation.sha256_file(self.working)
+        self.clock = FakeClock()
+        self.ledger = permit.PermitLedger(
+            now=self.clock,
+            expected_rom_sha256=ROM,
+            expected_bram_image_sha256=self.digest,
+        )
+        self.policy = runner.SafetyPolicy(
+            self.ledger,
+            approval_obj(self.clock, bram_image_sha256=self.digest),
+            allowlist=frozenset({ALLOWED_MMIO}),
+            clock=self.clock,
+        )
+        self.binding = authority.ExecutionBinding(
+            slot=SLOT,
+            entry=ENTRY,
+            run_id="run-1",
+            rom_sha256=ROM,
+            bram_image_sha256=self.digest,
+            environment_id=ENVIRONMENT,
+        )
+        self.isolation = isolation.BramIsolation(
+            self.original,
+            self.working,
+            expected_original_sha256=self.digest,
+            expected_image_sha256=self.digest,
+        )
+        self.permit_binding = authority.PermitBindingCheck(now=self.clock)
+        self.consumed = []
+
+    def consume(self, permit_value, **binding_values):
+        self.consumed.append((permit_value, binding_values))
+        self.ledger.consume(permit_value, **binding_values)
+
+    def policy_for(self, *, limits=Limits(), **approval_overrides):
+        values = dict(bram_image_sha256=self.digest)
+        values.update(approval_overrides)
+        return runner.SafetyPolicy(
+            self.ledger,
+            approval_obj(self.clock, limits=limits, **values),
+            allowlist=frozenset({ALLOWED_MMIO}),
+            clock=self.clock,
+        )
+
+    def envelope(self, **overrides):
+        values = dict(
+            policy=self.policy,
+            authority=TestDoubleAuthority(),
+            isolation=self.isolation,
+            permit_binding=self.permit_binding,
+            consume=self.consume,
+            clock=self.clock,
+        )
+        values.update(overrides)
+        return envelope.ExecutionEnvelope(**values)
+
+    def run_envelope(self, executor, *, limits=Limits(), state=None, **overrides):
+        return self.envelope(**overrides).run(
+            binding=self.binding,
+            limits=limits,
+            state=entry_state() if state is None else state,
+            executor=executor,
+        )
+
+    def assert_abort(self, outcome, code):
+        """The published abort is the sanitized form of the internal code."""
+        self.assertEqual(outcome.abort, sanitize.sanitize_code(code))
+        self.assertEqual(outcome.report["abort"], outcome.abort)
+        self.assertEqual(set(outcome.report), set(sanitize.REPORT_KEYS))
+
+    # -- authority boundary -------------------------------------------------
+
+    def test_default_authority_refuses_and_calls_nothing(self):
+        calls = []
+
+        def executor(machine, charge, state, limits):
+            calls.append(True)
+            return observation()
+
+        outcome = self.run_envelope(
+            executor, authority=authority.UnconfiguredAuthority()
+        )
+        self.assert_abort(outcome, "TRUSTED_APPROVAL_UNAVAILABLE")
+        self.assertEqual(calls, [])
+        self.assertEqual(self.consumed, [])
+        # No authorize happened, so no budget exists: the authority ran first.
+        self.assertIsNone(self.policy.budget)
+
+    # -- the valid path -----------------------------------------------------
+
+    def test_all_valid_runs_and_cross_checks_pass(self):
+        seen = []
+
+        def executor(machine, charge, state, limits):
+            machine.write(0x2000, 0x5A)
+            machine.write(ALLOWED_MMIO, 0x01)
+            seen.append((machine.read(0x2000), machine.mmio_writes))
+            sys.settrace(None)
+            return observation(
+                mmio_writes=machine.mmio_writes,
+                instructions=self.policy.budget.instructions,
+            )
+
+        outcome = self.run_envelope(executor)
+        self.assertIsNone(outcome.abort)
+        self.assertIsNone(outcome.report["abort"])
+        self.assertEqual(seen, [(0x5A, ((ALLOWED_MMIO, 1),))])
+        self.assertEqual(len(self.consumed), 1)
+        consumed_permit, binding_values = self.consumed[0]
+        self.assertEqual(
+            set(binding_values),
+            {"slot", "entry", "run_id", "rom_sha256", "bram_image_sha256", "limits"},
+        )
+        self.assertEqual(binding_values["slot"], SLOT)
+        self.assertEqual(binding_values["entry"], ENTRY)
+        self.assertEqual(binding_values["run_id"], "run-1")
+        self.assertEqual(binding_values["rom_sha256"], ROM)
+        self.assertEqual(binding_values["bram_image_sha256"], self.digest)
+        self.assertEqual(binding_values["limits"], Limits())
+        self.assertTrue(self.ledger.is_consumed(consumed_permit))
+        self.assertTrue(outcome.report["returned"])
+        self.assertFalse(outcome.report["return_proven"])
+
+    # -- fail-closed ordering: zero calls ----------------------------------
+
+    def test_approval_binding_mismatch_calls_nothing(self):
+        calls = []
+
+        def executor(machine, charge, state, limits):
+            calls.append(True)
+            return observation()
+
+        policy = self.policy_for(slot=SLOT + 1)
+        outcome = self.run_envelope(executor, policy=policy)
+        self.assert_abort(outcome, "APPROVAL_SLOT_MISMATCH")
+        self.assertEqual(calls, [])
+        self.assertEqual(self.consumed, [])
+
+    def test_expired_permit_calls_nothing(self):
+        calls = []
+
+        def executor(machine, charge, state, limits):
+            calls.append(True)
+            return observation()
+
+        late_check = authority.PermitBindingCheck(now=FakeClock(2000.0))
+        outcome = self.run_envelope(executor, permit_binding=late_check)
+        self.assert_abort(outcome, "BINDING_PERMIT_EXPIRED")
+        self.assertEqual(calls, [])
+        self.assertEqual(self.consumed, [])
+
+    def test_missing_isolation_calls_nothing(self):
+        calls = []
+
+        def executor(machine, charge, state, limits):
+            calls.append(True)
+            return observation()
+
+        outcome = self.run_envelope(executor, isolation=None)
+        self.assert_abort(outcome, "BINDING_ISOLATION_MALFORMED")
+        self.assertEqual(calls, [])
+        self.assertEqual(self.consumed, [])
+
+    def test_isolation_hash_mismatch_calls_nothing(self):
+        calls = []
+
+        def executor(machine, charge, state, limits):
+            calls.append(True)
+            return observation()
+
+        guard = isolation.BramIsolation(
+            self.original,
+            self.working,
+            expected_original_sha256=self.digest,
+            expected_image_sha256="c" * 64,
+        )
+        outcome = self.run_envelope(executor, isolation=guard)
+        self.assert_abort(outcome, "BINDING_ISOLATION_IMAGE_MISMATCH")
+        self.assertEqual(calls, [])
+        self.assertEqual(self.consumed, [])
+
+    def test_save_data_unprotected_calls_nothing(self):
+        calls = []
+
+        def executor(machine, charge, state, limits):
+            calls.append(True)
+            return observation()
+
+        policy = self.policy_for(save_data_protected=False)
+        outcome = self.run_envelope(executor, policy=policy)
+        self.assert_abort(outcome, "PERMIT_SAVE_DATA_NOT_PROTECTED")
+        self.assertEqual(calls, [])
+
+    def test_reused_permit_calls_nothing(self):
+        calls = []
+
+        def executor(machine, charge, state, limits):
+            calls.append(True)
+            sys.settrace(None)
+            return observation(instructions=self.policy.budget.instructions)
+
+        first = self.run_envelope(executor)
+        self.assertIsNone(first.abort)
+        self.assertEqual(len(calls), 1)
+        used_permit = self.consumed[0][0]
+        with mock.patch.object(self.policy, "authorize", return_value=used_permit):
+            second = self.run_envelope(executor)
+        self.assert_abort(second, "PERMIT_ALREADY_CONSUMED")
+        self.assertEqual(len(calls), 1)
+
+    # -- mediated machine, meter and deadline ------------------------------
+
+    def test_forbidden_mmio_is_refused_before_recording(self):
+        machines = []
+
+        def executor(machine, charge, state, limits):
+            machines.append(machine)
+            machine.write(0x1802, 0xFF)
+            return observation()
+
+        outcome = self.run_envelope(executor)
+        self.assert_abort(outcome, "MMIO_FORBIDDEN")
+        self.assertEqual(machines[0].mmio_writes, ())
+        self.assertEqual(machines[0].ram_writes, ())
+
+    def test_endless_executor_is_stopped_by_the_hard_deadline(self):
+        limits = Limits(max_seconds=0.1)
+        policy = self.policy_for(limits=limits)
+
+        def executor(machine, charge, state, limits):
+            time.sleep(5)
+            return observation()
+
+        outcome = self.run_envelope(executor, policy=policy, limits=limits)
+        self.assert_abort(outcome, "EXECUTOR_TIMEOUT")
+
+    def test_budget_overrun_is_stopped_by_the_meter(self):
+        limits = Limits(max_instructions=50)
+        policy = self.policy_for(limits=limits)
+
+        def executor(machine, charge, state, limits):
+            total = 0
+            for index in range(100000):
+                total += index
+            return observation(instructions=total)
+
+        outcome = self.run_envelope(executor, policy=policy, limits=limits)
+        self.assert_abort(outcome, "BUDGET_INSTRUCTIONS")
+
+    # -- restored cross-checks --------------------------------------------
+
+    def test_unreported_charge_aborts(self):
+        policy = UnchargedPolicy(self.policy)
+
+        def executor(machine, charge, state, limits):
+            charge(5)
+            sys.settrace(None)
+            return observation(instructions=5)
+
+        outcome = self.run_envelope(executor, policy=policy)
+        self.assert_abort(outcome, "INSTRUCTION_CHARGE_MISSING")
+
+    def test_unperformed_mmio_report_aborts(self):
+        def executor(machine, charge, state, limits):
+            sys.settrace(None)
+            return observation(
+                mmio_writes=((ALLOWED_MMIO, 1),),
+                instructions=self.policy.budget.instructions,
+            )
+
+        outcome = self.run_envelope(executor)
+        self.assert_abort(outcome, "MMIO_WRITES_MISMATCH")
+
+    def test_instruction_count_mismatch_aborts(self):
+        def executor(machine, charge, state, limits):
+            sys.settrace(None)
+            return observation(instructions=999_999)
+
+        outcome = self.run_envelope(executor)
+        self.assert_abort(outcome, "INSTRUCTION_COUNT_MISMATCH")
+
+    def test_abort_observation_clears_return_claims(self):
+        def executor(machine, charge, state, limits):
+            sys.settrace(None)
+            return observation(
+                returned=True,
+                return_proven=True,
+                abort="MMIO_FORBIDDEN",
+                instructions=self.policy.budget.instructions,
+            )
+
+        outcome = self.run_envelope(executor)
+        self.assertEqual(outcome.abort, "MMIO_FORBIDDEN")
+        self.assertFalse(outcome.report["returned"])
+        self.assertFalse(outcome.report["return_proven"])
+
+    def test_unmasked_exit_irq_aborts(self):
+        def executor(machine, charge, state, limits):
+            sys.settrace(None)
+            return observation(
+                exit=entry_state(p=0x00),
+                instructions=self.policy.budget.instructions,
+            )
+
+        outcome = self.run_envelope(executor)
+        self.assert_abort(outcome, "IRQ_UNMASKED_AFTER_RUN")
+        self.assertFalse(outcome.report["returned"])
+
+    def test_changed_bram_copy_aborts_after_the_run(self):
+        def executor(machine, charge, state, limits):
+            self.working.write_bytes(b"012345678X")
+            sys.settrace(None)
+            return observation(instructions=self.policy.budget.instructions)
+
+        outcome = self.run_envelope(executor)
+        self.assert_abort(outcome, "BRAM_CHANGED")
+        self.assertFalse(outcome.report["returned"])
+
+    def test_changed_bram_original_aborts_after_the_run(self):
+        def executor(machine, charge, state, limits):
+            self.original.write_bytes(b"XXXXXXXXXX")
+            sys.settrace(None)
+            return observation(instructions=self.policy.budget.instructions)
+
+        outcome = self.run_envelope(executor)
+        self.assert_abort(outcome, "BRAM_ORIGINAL_CHANGED")
+
+    # -- no production path -------------------------------------------------
+
+    def test_genuine_execution_is_still_disabled(self):
+        calls = []
+
+        def call(state, limits):
+            calls.append(True)
+            return observation()
+
+        executor = runner.GenuineExecutor(
+            call,
+            charge_hook=self.policy.charge_hook,
+            mmio_guard=self.policy.mmio_guard,
+        )
+        outcome = runner.ReferenceRunner(
+            self.policy,
+            executor,
+            consume=self.consume,
+            isolation=self.isolation,
+            clock=self.clock,
+        ).run(
+            slot=SLOT,
+            entry=ENTRY,
+            run_id="run-1",
+            rom_sha256=ROM,
+            bram_image_sha256=self.digest,
+            limits=Limits(),
+            state=entry_state(),
+        )
+        self.assertEqual(outcome.abort, "GENUINE_EXECUTION_DISABLED")
+        self.assertEqual(calls, [])
+
+    # -- construction -------------------------------------------------------
+
+    def test_constructor_rejects_malformed_arguments(self):
+        base = dict(
+            policy=self.policy,
+            authority=TestDoubleAuthority(),
+            isolation=self.isolation,
+            permit_binding=self.permit_binding,
+            consume=self.consume,
+            clock=self.clock,
+        )
+        for name, value in (
+            ("policy", object()),
+            ("authority", object()),
+            ("permit_binding", object()),
+            ("consume", None),
+            ("clock", None),
+        ):
+            with self.subTest(name=name):
+                values = dict(base)
+                values[name] = value
+                with self.assertRaises(ValueError):
+                    envelope.ExecutionEnvelope(**values)
+        missing = dict(base)
+        del missing["consume"]
+        with self.assertRaises(TypeError):
+            envelope.ExecutionEnvelope(**missing)
+
+
+if __name__ == "__main__":
+    unittest.main()

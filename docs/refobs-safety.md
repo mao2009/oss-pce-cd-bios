@@ -42,3 +42,23 @@ executes. Tests use fake executors and synthetic data only; a test double is
 never ABI evidence.
 
 Default ceilings: one call, 1,000,000 instructions, 300 seconds per permit.
+
+## Execution envelope (host model)
+
+`envelope.py` composes the primitives above into one host-model execution
+path: approval authority -> authorize from the binding -> permit/binding/BRAM
+isolation cross-check -> one-time consume -> entry preflight -> isolation
+begin -> `MediatedMachine` plus in-flight `InstructionMeter` under a hard
+deadline -> post-run cross-checks (permit identity, recorded MMIO writes,
+instruction charge and count, exit IRQ mask) -> isolation re-check -> sanitized
+report. A refusal, exception or timeout becomes a fixed abort code, and return
+claims never survive an abort. `EnvelopeOutcome.abort` is always the sanitized
+abort of `EnvelopeOutcome.report`.
+
+The default authority is `UnconfiguredAuthority`, which refuses with
+`TRUSTED_APPROVAL_UNAVAILABLE` before any permit exists; an approval object
+alone never authorizes a run. The envelope does not enable genuine execution:
+`runner.ReferenceRunner` still refuses with `GENUINE_EXECUTION_DISABLED`
+pending Issue #173's enablement conditions and Owner approval. Tests use
+synthetic executors and a test-double authority; a test double is never ABI
+evidence.
