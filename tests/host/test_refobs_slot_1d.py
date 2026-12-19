@@ -1,0 +1,372 @@
+"""Host-only tests for the ``$1D`` (BM_FILES) reference-observation adapter.
+
+Lane C, Issue #39. Uses only stdlib, the frozen interface
+``tools/refobs/contract.py`` and this lane's adapter module. Nothing here
+executes the reference BIOS or touches real BRAM.
+"""
+import hashlib
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from tools.refobs import contract  # noqa: E402
+from tools.refobs.slots import slot_1d  # noqa: E402
+
+ENTRY_STATE = contract.EntryState(
+    slot=29,
+    entry=0xE057,
+    a=0x00,
+    x=0x00,
+    y=0x00,
+    p=0x00,
+    sp=0x1FFE,
+    mpr=(0x00,) * 8,
+)
+
+
+def make_observation(**overrides):
+    """Build a sanitized structural Observation; no execution involved."""
+    defaults = dict(
+        entry=ENTRY_STATE,
+        exit=None,
+        instructions=12,
+        mmio_writes=(),
+        ram_delta={},
+        bram_delta={},
+        returned=False,
+        return_proven=False,
+        abort=None,
+    )
+    defaults.update(overrides)
+    return contract.Observation(**defaults)
+
+
+class Slot1DIdentityTests(unittest.TestCase):
+    def setUp(self):
+        self.adapter = slot_1d.Slot1DAdapter()
+
+    def test_identity_fields(self):
+        self.assertEqual(self.adapter.slot, 29)
+        self.assertEqual(self.adapter.entry, 0xE057)
+        self.assertEqual(self.adapter.api_id, "slot-1d")
+
+    def test_implements_frozen_adapter_protocol(self):
+        self.assertIsInstance(self.adapter, contract.Adapter)
+
+    def test_depends_only_on_contract(self):
+        source = Path(slot_1d.__file__).read_text(encoding="utf-8")
+        self.assertIn("from tools.refobs.contract import", source)
+        self.assertNotIn("refobs.runtime", source)
+        self.assertNotIn("slot_4a", source)
+        self.assertNotIn("slot_02", source)
+
+
+class Slot1DInputDomainTests(unittest.TestCase):
+    def setUp(self):
+        self.adapter = slot_1d.Slot1DAdapter()
+
+    def test_domain_names_and_ranges_are_hypothesis(self):
+        domain = self.adapter.input_domain()
+        self.assertEqual(tuple(domain), slot_1d.INPUT_ORDER)
+        self.assertEqual(
+            set(domain),
+            {"A", "X", "Y", "P", "buffer_lo", "buffer_mid", "buffer_hi"},
+        )
+        self.assertEqual(slot_1d.INPUT_STATUS, "HYPOTHESIS")
+        self.assertEqual(set(slot_1d.INPUT_NOTES), set(domain))
+        for name, (low, high) in domain.items():
+            self.assertIs(type(low), int, name)
+            self.assertIs(type(high), int, name)
+            self.assertGreaterEqual(low, 0, name)
+            self.assertLessEqual(high, 0xFF, name)
+            self.assertLessEqual(low, high, name)
+
+    def test_domain_is_a_fresh_mapping(self):
+        domain = self.adapter.input_domain()
+        domain["A"] = (0x01, 0x01)
+        self.assertEqual(self.adapter.input_domain()["A"], (0x00, 0xFF))
+
+
+class Slot1DValidationTests(unittest.TestCase):
+    def setUp(self):
+        self.adapter = slot_1d.Slot1DAdapter()
+
+    def test_accepts_ints_and_normalises_order(self):
+        got = self.adapter.validate_inputs({"buffer_lo": 0x80, "A": 0x12})
+        self.assertEqual(got, {"A": 0x12, "buffer_lo": 0x80})
+        self.assertEqual(list(got), ["A", "buffer_lo"])
+
+    def test_accepts_full_byte_range(self):
+        for value in (0x00, 0x01, 0x7F, 0x80, 0xFF):
+            self.assertEqual(self.adapter.validate_inputs({"P": value}), {"P": value})
+
+    def test_rejects_bool(self):
+        for name in slot_1d.INPUT_ORDER:
+            with self.assertRaises(contract.Refused) as ctx:
+                self.adapter.validate_inputs({name: True})
+            self.assertEqual(ctx.exception.code, "INPUT_NOT_INT")
+
+    def test_rejects_non_int(self):
+        for value in (1.0, "1", b"\x01", None, (1,)):
+            with self.assertRaises(contract.Refused) as ctx:
+                self.adapter.validate_inputs({"A": value})
+            self.assertEqual(ctx.exception.code, "INPUT_NOT_INT")
+
+    def test_rejects_unknown_name(self):
+        with self.assertRaises(contract.Refused) as ctx:
+            self.adapter.validate_inputs({"Z": 0x00})
+        self.assertEqual(ctx.exception.code, "INPUT_UNKNOWN_NAME")
+
+    def test_rejects_out_of_byte_range(self):
+        for value in (-1, 0x100, 0x1234):
+            with self.assertRaises(contract.Refused) as ctx:
+                self.adapter.validate_inputs({"Y": value})
+            self.assertEqual(ctx.exception.code, "INPUT_OUT_OF_BYTE_RANGE")
+
+    def test_rejects_non_mapping(self):
+        with self.assertRaises(contract.Refused) as ctx:
+            self.adapter.validate_inputs([("A", 0x00)])
+        self.assertEqual(ctx.exception.code, "INPUT_NOT_MAPPING")
+
+    def test_refusal_codes_are_sanitized_tokens(self):
+        with self.assertRaises(contract.Refused) as ctx:
+            self.adapter.validate_inputs({"A": 0x100})
+        self.assertRegex(ctx.exception.code, r"^[A-Z][A-Z0-9_]*$")
+
+
+class Slot1DVariantPlannerTests(unittest.TestCase):
+    def setUp(self):
+        self.adapter = slot_1d.Slot1DAdapter()
+        self.baseline = {
+            "A": 0x10,
+            "X": 0x20,
+            "Y": 0x30,
+            "P": 0x40,
+            "buffer_lo": 0x80,
+            "buffer_mid": 0x2A,
+            "buffer_hi": 0x00,
+        }
+
+    def test_each_variant_changes_exactly_one_variable(self):
+        variants = self.adapter.plan_variations(self.baseline)
+        self.assertTrue(variants)
+        for variant in variants:
+            self.assertEqual(set(variant), set(self.baseline))
+            changed = [name for name in self.baseline if variant[name] != self.baseline[name]]
+            self.assertEqual(len(changed), 1, variant)
+
+    def test_multi_candidate_variables_are_planned(self):
+        variants = self.adapter.plan_variations(self.baseline)
+        planned = {name for variant in variants for name in self.baseline if variant[name] != self.baseline[name]}
+        expected = {
+            name
+            for name, (low, high) in slot_1d.INPUT_DOMAIN.items()
+            if low != high
+        }
+        self.assertEqual(planned, expected)
+        self.assertNotIn("buffer_hi", planned)
+
+    def test_planner_is_deterministic(self):
+        self.assertEqual(
+            self.adapter.plan_variations(self.baseline),
+            self.adapter.plan_variations(self.baseline),
+        )
+
+    def test_domain_boundaries_are_used(self):
+        variants = self.adapter.plan_variations(self.baseline)
+        a_values = {variant["A"] for variant in variants if variant["A"] != self.baseline["A"]}
+        self.assertEqual(a_values, {0x00, 0xFF})
+        mid_values = {
+            variant["buffer_mid"]
+            for variant in variants
+            if variant["buffer_mid"] != self.baseline["buffer_mid"]
+        }
+        self.assertEqual(mid_values, {0x20, 0x3F})
+
+    def test_incomplete_baseline_refused(self):
+        partial = dict(self.baseline)
+        del partial["buffer_hi"]
+        with self.assertRaises(contract.Refused) as ctx:
+            self.adapter.plan_variations(partial)
+        self.assertEqual(ctx.exception.code, "BASELINE_INCOMPLETE")
+
+    def test_invalid_baseline_refused(self):
+        bad = dict(self.baseline)
+        bad["A"] = 0x100
+        with self.assertRaises(contract.Refused) as ctx:
+            self.adapter.plan_variations(bad)
+        self.assertEqual(ctx.exception.code, "INPUT_OUT_OF_BYTE_RANGE")
+
+
+class Slot1DBramProfileTests(unittest.TestCase):
+    def test_profile_names_and_order(self):
+        profiles = slot_1d.bram_profiles()
+        self.assertEqual(
+            [profile.name for profile in profiles],
+            [
+                "empty",
+                "formatted-empty-candidate",
+                "one-entry-candidate",
+                "n-entry-candidate",
+            ],
+        )
+
+    def test_expected_entries_are_synthetic_buckets(self):
+        entries = {profile.name: profile.expected_entries for profile in slot_1d.bram_profiles()}
+        self.assertEqual(
+            entries,
+            {
+                "empty": 0,
+                "formatted-empty-candidate": 0,
+                "one-entry-candidate": 1,
+                "n-entry-candidate": 3,
+            },
+        )
+
+    def test_digests_are_deterministic_and_distinct(self):
+        first = [profile.digest() for profile in slot_1d.bram_profiles()]
+        second = [profile.digest() for profile in slot_1d.bram_profiles()]
+        self.assertEqual(first, second)
+        self.assertEqual(len(set(first)), len(first))
+        for digest in first:
+            self.assertRegex(digest, r"^[0-9a-f]{64}$")
+
+    def test_digest_helper_matches_sha256(self):
+        self.assertEqual(
+            slot_1d.bram_digest(b""),
+            hashlib.sha256(b"").hexdigest(),
+        )
+        for profile in slot_1d.bram_profiles():
+            self.assertEqual(profile.digest(), hashlib.sha256(profile.image).hexdigest())
+
+    def test_profiles_are_deterministic_across_calls(self):
+        self.assertEqual(slot_1d.bram_profiles(), slot_1d.bram_profiles())
+
+    def test_images_are_opaque_and_disclaimed(self):
+        self.assertIn("NOT the real System Card BRAM format", slot_1d.BRAM_PROFILE_DISCLAIMER)
+        images = [profile.image for profile in slot_1d.bram_profiles()]
+        for image in images:
+            self.assertIs(type(image), bytes)
+            self.assertEqual(len(image), slot_1d.BRAM_IMAGE_BYTES)
+            self.assertNotEqual(image, bytes(slot_1d.BRAM_IMAGE_BYTES))
+        self.assertEqual(len(set(images)), len(images))
+
+    def test_digest_rejects_non_bytes(self):
+        for value in (bytearray(b"\x00"), "00", None, 0):
+            with self.assertRaises(contract.Refused) as ctx:
+                slot_1d.bram_digest(value)
+            self.assertEqual(ctx.exception.code, "IMAGE_NOT_BYTES")
+
+    def test_scenario_rejects_invalid_fields(self):
+        with self.assertRaises(ValueError):
+            slot_1d.BramScenario("x", b"\x00", True)
+        with self.assertRaises(ValueError):
+            slot_1d.BramScenario("x", bytearray(b"\x00"), 0)
+        with self.assertRaises(ValueError):
+            slot_1d.BramScenario("", b"\x00", 0)
+
+
+class Slot1DClassificationTests(unittest.TestCase):
+    def setUp(self):
+        self.adapter = slot_1d.Slot1DAdapter()
+
+    def test_clean_observation_makes_no_claim(self):
+        result = self.adapter.classify(make_observation())
+        self.assertEqual(result["api_id"], "slot-1d")
+        self.assertEqual(result["evidence"], "STRUCTURAL_ONLY")
+        self.assertEqual(result["abi_status"], "UNKNOWN")
+        self.assertEqual(result["side_effects"], "UNKNOWN")
+        self.assertFalse(result["return_correlated"])
+        self.assertFalse(result["return_proven"])
+        self.assertIsNone(result["entries_observed"])
+        self.assertIsNone(result["termination_observed"])
+        self.assertEqual(result["ram_written_bytes"], 0)
+        self.assertFalse(result["bram_changed"])
+        self.assertFalse(result["bram_write_suspected"])
+        self.assertIsNone(result["abort"])
+
+    def test_any_bram_delta_is_a_suspected_write(self):
+        for delta in ({0: 1}, {0x7FF: 0x00}, {0: 0, 1: 0}):
+            result = self.adapter.classify(make_observation(bram_delta=delta))
+            self.assertTrue(result["bram_changed"], delta)
+            self.assertTrue(result["bram_write_suspected"], delta)
+
+    def test_correlation_is_not_proof(self):
+        result = self.adapter.classify(
+            make_observation(returned=True, return_proven=False)
+        )
+        self.assertTrue(result["return_correlated"])
+        self.assertFalse(result["return_proven"])
+        self.assertIsNone(result["termination_observed"])
+
+    def test_proof_requires_correlation(self):
+        result = self.adapter.classify(
+            make_observation(returned=False, return_proven=True)
+        )
+        self.assertTrue(result["return_correlated"] is False)
+        self.assertFalse(result["return_proven"])
+        self.assertIsNone(result["termination_observed"])
+
+    def test_proven_return_sets_termination(self):
+        result = self.adapter.classify(
+            make_observation(returned=True, return_proven=True)
+        )
+        self.assertTrue(result["return_proven"])
+        self.assertIs(result["termination_observed"], True)
+
+    def test_ram_written_bytes_counts_changed_bytes(self):
+        result = self.adapter.classify(
+            make_observation(ram_delta={0x2000: 0x01, 0x2001: 0x02})
+        )
+        self.assertEqual(result["ram_written_bytes"], 2)
+
+    def test_no_exit_case(self):
+        observation = make_observation(exit=None, returned=False, abort="LIMIT")
+        result = self.adapter.classify(observation)
+        self.assertEqual(result["abort"], "LIMIT")
+        self.assertIsNone(result["termination_observed"])
+        self.assertIsNone(result["entries_observed"])
+        self.assertFalse(result["return_proven"])
+
+    def test_entries_observed_is_never_claimed(self):
+        for observation in (
+            make_observation(),
+            make_observation(returned=True, return_proven=True),
+            make_observation(bram_delta={0: 1}, abort="LIMIT"),
+        ):
+            self.assertIsNone(self.adapter.classify(observation)["entries_observed"])
+
+    def test_no_error_code_field(self):
+        result = self.adapter.classify(make_observation())
+        self.assertNotIn("error", result)
+        self.assertNotIn("error_code", result)
+
+
+class Slot1DPermitRequirementTests(unittest.TestCase):
+    def setUp(self):
+        self.requirements = slot_1d.PERMIT_REQUIREMENTS
+
+    def test_identity_fields(self):
+        self.assertEqual(self.requirements["slot"], 29)
+        self.assertEqual(self.requirements["entry"], 0xE057)
+
+    def test_hash_and_save_data_requirements(self):
+        self.assertIn("rom_sha256", self.requirements)
+        self.assertIn("bram_image_sha256", self.requirements)
+        self.assertIs(self.requirements["save_data_protected"], True)
+
+    def test_limits_use_frozen_contract_type(self):
+        self.assertIsInstance(self.requirements["limits"], contract.Limits)
+
+    def test_isolation_note_requires_mmio_preblock_and_bram_isolation(self):
+        note = self.requirements["isolation_required"].lower()
+        self.assertIn("mmio", note)
+        self.assertIn("pre-block", note)
+        self.assertIn("bram isolation", note)
+
+
+if __name__ == "__main__":
+    unittest.main()
