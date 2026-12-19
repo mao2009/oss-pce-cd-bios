@@ -224,6 +224,22 @@ class CheckReadTraceTests(unittest.TestCase):
         failures = driver.check_read_trace(rec)
         self.assertTrue(any("unknown record tag 'BOGUS'" in item for item in failures))
 
+    def test_shared_probe_auxiliary_tags_empty_pass(self):
+        # E.run_probe always returns every known tag; the real probe output
+        # carries these as empty lists when the features are off.
+        rec = records()
+        for tag in driver.AUX_RECORD_TAGS:
+            rec[tag] = []
+        self.assertEqual(driver.check_read_trace(rec), [])
+
+    def test_shared_probe_auxiliary_tags_nonempty_fail(self):
+        for tag in driver.AUX_RECORD_TAGS:
+            with self.subTest(tag=tag):
+                rec = records()
+                rec[tag] = [{"unvalidated": 1}]
+                failures = driver.check_read_trace(rec)
+                self.assertTrue(any(f"unexpected {tag} records" in item for item in failures))
+
     def test_run_not_a_list_is_a_failure(self):
         rec = records()
         rec["RUN"] = {}
