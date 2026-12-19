@@ -15,7 +15,6 @@
   "slots": {
     "2": {
       "api_id": "slot-02",
-      "candidate_entry": "0xE006",
       "execution": "BLOCKED",
       "release_eligible": false,
       "permit_state": "NOT_ISSUED",
@@ -24,7 +23,6 @@
     },
     "29": {
       "api_id": "slot-1d",
-      "candidate_entry": "0xE057",
       "execution": "BLOCKED",
       "release_eligible": false,
       "permit_state": "NOT_ISSUED",
@@ -33,7 +31,6 @@
     },
     "74": {
       "api_id": "slot-4a",
-      "candidate_entry": "0xE0DE",
       "execution": "BLOCKED",
       "release_eligible": false,
       "permit_state": "NOT_ISSUED",
