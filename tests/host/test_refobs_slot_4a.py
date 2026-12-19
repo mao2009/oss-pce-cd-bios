@@ -222,12 +222,12 @@ class ClassifyTest(unittest.TestCase):
         self.assertIs(neither["return_correlated"], False)
         self.assertIs(neither["return_proven"], False)
 
-    def test_proven_flag_is_reported_not_inferred(self):
+    def test_proof_requires_the_returned_correlation(self):
         result = self.adapter.classify(
             make_observation(returned=False, return_proven=True)
         )
         self.assertIs(result["return_correlated"], False)
-        self.assertIs(result["return_proven"], True)
+        self.assertIs(result["return_proven"], False)
 
     def test_bram_changed_is_boolean(self):
         result = self.adapter.classify(
@@ -267,6 +267,122 @@ class ClassifyTest(unittest.TestCase):
         self.adapter.classify(observation)
         self.assertEqual(ram_delta, {0x2000: 2})
         self.assertEqual(observation.ram_delta, {0x2000: 2})
+
+
+class ClassifyIdentityTest(unittest.TestCase):
+    """CR-05: an observation must belong to THIS slot and entry point."""
+
+    def setUp(self):
+        self.adapter = Slot4AAdapter()
+
+    def test_refuses_foreign_entry_slot(self):
+        with self.assertRaises(Refused) as caught:
+            self.adapter.classify(make_observation(entry=make_state(slot=0x02)))
+        self.assertEqual(caught.exception.code, "OBSERVATION_IDENTITY_MISMATCH")
+
+    def test_refuses_foreign_entry_address(self):
+        with self.assertRaises(Refused) as caught:
+            self.adapter.classify(make_observation(entry=make_state(entry=0xE100)))
+        self.assertEqual(caught.exception.code, "OBSERVATION_IDENTITY_MISMATCH")
+
+    def test_refuses_foreign_exit_slot(self):
+        with self.assertRaises(Refused) as caught:
+            self.adapter.classify(make_observation(exit=make_state(slot=0x1D)))
+        self.assertEqual(caught.exception.code, "OBSERVATION_IDENTITY_MISMATCH")
+
+    def test_refuses_foreign_exit_address(self):
+        with self.assertRaises(Refused) as caught:
+            self.adapter.classify(make_observation(exit=make_state(entry=0xE100)))
+        self.assertEqual(caught.exception.code, "OBSERVATION_IDENTITY_MISMATCH")
+
+    def test_refusal_does_not_echo_identity_values(self):
+        with self.assertRaises(Refused) as caught:
+            self.adapter.classify(make_observation(entry=make_state(slot=0x02)))
+        message = str(caught.exception)
+        self.assertEqual(message, "OBSERVATION_IDENTITY_MISMATCH")
+        self.assertNotIn("2", message)
+        self.assertNotIn("E0DE", message.upper())
+
+    def test_accepts_matching_identity(self):
+        result = self.adapter.classify(make_observation())
+        self.assertIs(result["return_correlated"], True)
+
+
+class ClassifyReturnProofTest(unittest.TestCase):
+    """CR-05: correlation and executed-RTS proof stay distinct and fail closed."""
+
+    def setUp(self):
+        self.adapter = Slot4AAdapter()
+
+    def test_no_exit_state_cannot_prove_return(self):
+        result = self.adapter.classify(
+            make_observation(exit=None, returned=True, return_proven=True)
+        )
+        self.assertIs(result["return_proven"], False)
+
+    def test_abort_clears_correlation_and_proof(self):
+        result = self.adapter.classify(
+            make_observation(
+                abort="BUDGET_EXCEEDED", returned=True, return_proven=True
+            )
+        )
+        self.assertIs(result["return_correlated"], False)
+        self.assertIs(result["return_proven"], False)
+        self.assertIs(result["abort"], True)
+
+    def test_correlation_without_proof_stays_correlation(self):
+        result = self.adapter.classify(
+            make_observation(returned=True, return_proven=False)
+        )
+        self.assertIs(result["return_correlated"], True)
+        self.assertIs(result["return_proven"], False)
+
+    def test_proof_requires_returned_proven_exit_and_no_abort(self):
+        result = self.adapter.classify(
+            make_observation(returned=True, return_proven=True)
+        )
+        self.assertIs(result["return_correlated"], True)
+        self.assertIs(result["return_proven"], True)
+
+
+class ClassifyIrqMaskTest(unittest.TestCase):
+    """CR-05: P-register IRQ mask bit 0x04 must be maintained entry to exit."""
+
+    def setUp(self):
+        self.adapter = Slot4AAdapter()
+
+    def test_maintained_mask_is_reported_and_safe(self):
+        result = self.adapter.classify(
+            make_observation(entry=make_state(p=0x24), exit=make_state(p=0x24))
+        )
+        self.assertIs(result["irq_mask_maintained"], True)
+        self.assertIs(result["execution_safe"], True)
+
+    def test_cleared_mask_is_reported_and_unsafe(self):
+        result = self.adapter.classify(
+            make_observation(entry=make_state(p=0x24), exit=make_state(p=0x20))
+        )
+        self.assertIs(result["irq_mask_maintained"], False)
+        self.assertIs(result["execution_safe"], False)
+
+    def test_newly_set_mask_is_also_a_break(self):
+        result = self.adapter.classify(
+            make_observation(entry=make_state(p=0x20), exit=make_state(p=0x24))
+        )
+        self.assertIs(result["irq_mask_maintained"], False)
+        self.assertIs(result["execution_safe"], False)
+
+    def test_no_exit_state_yields_no_mask_claim_and_is_unsafe(self):
+        result = self.adapter.classify(make_observation(exit=None))
+        self.assertIsNone(result["irq_mask_maintained"])
+        self.assertIs(result["execution_safe"], False)
+
+    def test_abort_is_unsafe_even_with_maintained_mask(self):
+        result = self.adapter.classify(
+            make_observation(entry=make_state(p=0x24), exit=make_state(p=0x24), abort="BUDGET")
+        )
+        self.assertIs(result["irq_mask_maintained"], True)
+        self.assertIs(result["execution_safe"], False)
 
 
 if __name__ == "__main__":

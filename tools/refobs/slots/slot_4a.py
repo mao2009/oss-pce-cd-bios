@@ -32,6 +32,10 @@ INPUT_OUT_OF_RANGE = "INPUT_OUT_OF_RANGE"
 INPUT_INCOMPLETE = "INPUT_INCOMPLETE"
 INPUT_MULTIPLE_CHANGES = "INPUT_MULTIPLE_CHANGES"
 OBSERVATION_INVALID = "OBSERVATION_INVALID"
+OBSERVATION_IDENTITY_MISMATCH = "OBSERVATION_IDENTITY_MISMATCH"
+
+#: P-register bit 2: the IRQ mask (I flag).
+IRQ_MASK = 0x04
 
 #: Fields a $4A permit must carry. The runtime owns enforcement; this constant
 #: only records what is required before any attempt may be made.
@@ -125,9 +129,22 @@ class Slot4AAdapter:
     def classify(self, observation: Observation) -> Mapping[str, Any]:
         """Return sanitized, evidence-labelled fields for one observation.
 
-        ``return_correlated`` and ``return_proven`` are reported exactly as
-        observed: a correlated return is never upgraded to a proven one. Exit
-        registers and ``mpr_preserved`` exist only when an exit state was
+        The observation must belong to this slot and entry point; a foreign
+        observation is refused with a fixed code that echoes no values.
+
+        ``return_correlated`` is the structural RETURN correlation and
+        ``return_proven`` is the executed-RTS proof. They stay distinct: proof
+        additionally requires the correlation, a captured exit state and no
+        abort, and correlation is never upgraded to proof.
+
+        ``irq_mask_maintained`` reports whether P bit 2 (the IRQ mask) is the
+        same at entry and exit; it is ``None`` without an exit state.
+        ``execution_safe`` is false whenever the observation cannot be treated
+        as an executable success (abort, missing exit state, or a broken IRQ
+        mask). It is a structural marker only: the runtime gate belongs to
+        Lane D and this adapter never executes the callee.
+
+        Exit registers and ``mpr_preserved`` exist only when an exit state was
         captured. No success or error code is named or interpreted, and the
         runtime's abort token is reduced to a boolean rather than echoed.
         """
@@ -136,28 +153,57 @@ class Slot4AAdapter:
 
         entry = observation.entry
         exit_state = observation.exit
+        _require_identity(entry)
+        if exit_state is not None:
+            _require_identity(exit_state)
+
+        aborted = observation.abort is not None
         if exit_state is None:
             a_out = x_out = y_out = p_out = None
             mpr_preserved = None
+            irq_mask_maintained = None
         else:
             a_out = exit_state.a
             x_out = exit_state.x
             y_out = exit_state.y
             p_out = exit_state.p
             mpr_preserved = _mpr(entry) == _mpr(exit_state)
+            irq_mask_maintained = (
+                entry.p & IRQ_MASK
+            ) == (exit_state.p & IRQ_MASK)
+
+        return_correlated = bool(observation.returned) and not aborted
+        return_proven = (
+            return_correlated
+            and bool(observation.return_proven)
+            and exit_state is not None
+        )
+        execution_safe = (
+            exit_state is not None
+            and not aborted
+            and irq_mask_maintained is True
+        )
 
         return {
-            "return_correlated": bool(observation.returned),
-            "return_proven": bool(observation.return_proven),
+            "return_correlated": return_correlated,
+            "return_proven": return_proven,
             "a_out": a_out,
             "x_out": x_out,
             "y_out": y_out,
             "p_out": p_out,
             "mpr_preserved": mpr_preserved,
+            "irq_mask_maintained": irq_mask_maintained,
+            "execution_safe": execution_safe,
             "ram_written_bytes": _ram_written_bytes(observation.ram_delta),
             "bram_changed": bool(observation.bram_delta),
-            "abort": observation.abort is not None,
+            "abort": aborted,
         }
+
+
+def _require_identity(state: EntryState) -> None:
+    """Fail closed unless the state is this slot's entry point."""
+    if state.slot != SLOT or state.entry != ENTRY:
+        raise Refused(OBSERVATION_IDENTITY_MISMATCH)
 
 
 def _mpr(state: EntryState) -> tuple[int, ...]:
