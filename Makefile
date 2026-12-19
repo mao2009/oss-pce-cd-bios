@@ -292,6 +292,12 @@ dev-boot-transition-integration: dev-rom
 # pinned Geargrafx; NOT compatible, NOT a BIOS ABI, NOT DEV_CALLABLE.
 dev-ipl-connect-integration: dev-rom
 	$(PYTHON) tests/integration/geargrafx_1279_ipl_connect.py --mode "$(MODE)"
+.PHONY: stage6-api-entry-integration
+# Issue #145 follow-up: after the normal DEV boot IPL handoff, API dispatch is proven by the $1E
+# positive control and the current $02/$4A/$1D first-call traps are recorded. Synthetic media only,
+# pinned Geargrafx; NOT compatible, NOT a BIOS ABI, NOT DEV_CALLABLE. A trap is not API success.
+stage6-api-entry-integration: dev-rom
+	$(PYTHON) tests/integration/geargrafx_stage6_api_entry.py --mode "$(MODE)"
 .PHONY: dev-cdreset dev-cdreset-integration
 # Opt-in Issue #10 CD_RESET bus-reset diagnostic (original ROM, not the System Card API); separate from the #5 read ROM.
 dev-cdreset: dev-rom

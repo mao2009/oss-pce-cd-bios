@@ -29,6 +29,11 @@ from geargrafx_api import compile_probe  # noqa: E402
 WATCH_SLOT = 74                  # $4A is TABLE entry $E0DE; this driver observes only it
 REQUIRED_CYCLES = ("cold", "warm")
 KNOWN_RECORD_TAGS = ("CAP", "HIT", "PHASE", "RUN", "APICALL", "RETURN")
+# The shared probe emits every record tag it knows, even when the corresponding
+# feature is off (empty list). This driver validates only the read-trace tags;
+# the others must be empty, because their semantics are not checked here.
+AUX_RECORD_TAGS = ("MEMDELTA", "POSCTL", "STWRITE", "APIRETURN", "READADDR")
+KNOWN_RECORD_TAGS += AUX_RECORD_TAGS
 WATCH_COUNTERS = ("watch_dropped", "watch_unmatched", "watch_anomaly", "watch_resync")
 ZERO_COUNTERS = WATCH_COUNTERS + ("apicall_dropped",)
 # The probe arms exactly the ranges selected by OSS_PCE_PROBE_READ_REGION and
@@ -133,6 +138,10 @@ def check_read_trace(records):
     - cycles: only cold/warm exist, both RUN cycles are required exactly once,
       and every APICALL/RETURN must belong to a RUN. An unknown, missing or
       orphan cycle is a failure, never silently ignored.
+    - record tags: the shared probe emits every tag it knows even when the
+      feature is off. MEMDELTA/POSCTL/STWRITE/APIRETURN/READADDR are accepted
+      only as empty lists; this driver does not validate their semantics, so a
+      non-empty list is a failure rather than silently ignored evidence.
     - RUN: watch_slot is $4A, read_trace_valid and the natural-path positive
       control are true, the watch/dropped counters are present and exactly
       integer 0, the read machinery flags are false, the read counters and
@@ -160,6 +169,8 @@ def check_read_trace(records):
     for tag in records:
         if tag not in KNOWN_RECORD_TAGS:
             failures.append(f"unknown record tag {tag!r}")
+        elif tag in AUX_RECORD_TAGS and records[tag]:
+            failures.append(f"unexpected {tag} records: this driver validates read-trace tags only")
 
     rows = {}
     for tag in ("RUN", "APICALL", "RETURN"):
