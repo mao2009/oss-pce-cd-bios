@@ -1,10 +1,9 @@
 """Sanitized observation reporting (Issue #173/#1016).
 
 Only fixed keys and counts leave the runtime: no paths, hashes, media identity,
-register values or raw memory bytes.
+register values or raw memory bytes. Abort codes are restricted to an explicit
+allowlist of fixed tokens; anything else becomes ``ABORT``.
 """
-import re
-
 from .contract import Observation
 
 REPORT_KEYS = (
@@ -17,14 +16,107 @@ REPORT_KEYS = (
     "ram_delta_bytes",
     "bram_delta_bytes",
 )
-_ABORT_CODE = re.compile(r"[A-Z][A-Z0-9_]{0,63}\Z")
+
+# Every fixed code the safety runtime may publish. An arbitrary string from an
+# executor or observation is not trusted just because it looks like a code.
+ABORT_CODES = frozenset({
+    "ABORT",
+    "OBSERVATION_MISSING",
+    # permit / approval
+    "APPROVAL_REQUIRED",
+    "APPROVAL_MALFORMED",
+    "APPROVAL_SCOPE_INVALID",
+    "APPROVAL_SLOT_MISMATCH",
+    "APPROVAL_ENTRY_MISMATCH",
+    "APPROVAL_RUN_MISMATCH",
+    "APPROVAL_ROM_SHA256_MISMATCH",
+    "APPROVAL_BRAM_SHA256_MISMATCH",
+    "APPROVAL_LIMITS_MISMATCH",
+    "PERMIT_SLOT_INVALID",
+    "PERMIT_ENTRY_INVALID",
+    "PERMIT_RUN_ID_INVALID",
+    "PERMIT_ROM_SHA256_MISSING",
+    "PERMIT_ROM_SHA256_INVALID",
+    "PERMIT_ROM_SHA256_UNPINNED",
+    "PERMIT_ROM_SHA256_MISMATCH",
+    "PERMIT_BRAM_SHA256_MISSING",
+    "PERMIT_BRAM_SHA256_INVALID",
+    "PERMIT_BRAM_SHA256_UNPINNED",
+    "PERMIT_BRAM_SHA256_MISMATCH",
+    "PERMIT_LIMITS_INVALID",
+    "PERMIT_LIMITS_OVER_CEILING",
+    "PERMIT_SAVE_DATA_NOT_PROTECTED",
+    "PERMIT_NOT_AFTER_INVALID",
+    "PERMIT_EXPIRED",
+    "PERMIT_NOT_AFTER_TOO_FAR",
+    "PERMIT_MALFORMED",
+    "PERMIT_UNKNOWN",
+    "PERMIT_MISMATCH",
+    "PERMIT_ALREADY_CONSUMED",
+    "PERMIT_SLOT_MISMATCH",
+    "PERMIT_ENTRY_MISMATCH",
+    "PERMIT_RUN_MISMATCH",
+    "PERMIT_LIMITS_MISMATCH",
+    # entry preflight
+    "ENTRY_SLOT_MISMATCH",
+    "ENTRY_POINT_MISMATCH",
+    "ENTRY_STATE_MALFORMED",
+    "MPR1_NOT_WORK_RAM",
+    "SP_OUT_OF_WINDOW",
+    "SP_BELOW_FLOOR",
+    "IRQ_UNMASKED",
+    # MMIO pre-block
+    "MMIO_ADDRESS_INVALID",
+    "MMIO_WIDTH_INVALID",
+    "MMIO_RANGE_INVALID",
+    "MMIO_ALLOWLIST_INVALID",
+    "MMIO_FORBIDDEN",
+    "MMIO_ALLOWLIST_EMPTY",
+    "MMIO_NOT_ALLOWED",
+    "MMIO_GUARD_MISSING",
+    "MMIO_WRITES_MISMATCH",
+    # BRAM isolation
+    "BRAM_NOT_DISPOSABLE_COPY",
+    "BRAM_IMAGE_MISSING",
+    "BRAM_ORIGINAL_MISMATCH",
+    "BRAM_IMAGE_MISMATCH",
+    "BRAM_ISOLATION_NOT_STARTED",
+    "BRAM_ISOLATION_MISSING",
+    "BRAM_ISOLATION_UNPINNED",
+    "BRAM_ISOLATION_MISMATCH",
+    "BRAM_SAVE_DATA_UNPROTECTED",
+    "BRAM_CHECK_EXCEPTION",
+    "BRAM_ORIGINAL_CHANGED",
+    "BRAM_CHANGED",
+    # budget
+    "BUDGET_ALREADY_STARTED",
+    "BUDGET_NOT_STARTED",
+    "BUDGET_TIME",
+    "BUDGET_CALLS",
+    "BUDGET_INSTRUCTIONS_INVALID",
+    "BUDGET_INSTRUCTIONS",
+    "BUDGET_HOOK_MISSING",
+    "INSTRUCTION_COUNT_MISMATCH",
+    # runner / observation
+    "EXECUTOR_TIMEOUT",
+    "EXECUTOR_EXCEPTION",
+    "EXECUTOR_UNMARKED",
+    "OBSERVATION_MALFORMED",
+    "OBSERVATION_ENTRY_MISMATCH",
+    "OBSERVATION_EXIT_MISMATCH",
+    "IRQ_UNMASKED_AFTER_RUN",
+    "RETURN_PROVEN_WITHOUT_RETURN",
+    "RETURN_PROVEN_WITHOUT_EXIT",
+    "RETURN_WITHOUT_EXIT",
+    "FINISH_EXCEPTION",
+})
 
 
 def sanitize_code(code):
-    """Return a fixed-shape code, or a generic one if the input is not one."""
+    """Return a fixed allowlisted code, or ``ABORT`` for anything else."""
     if code is None:
         return None
-    if isinstance(code, str) and _ABORT_CODE.fullmatch(code):
+    if isinstance(code, str) and code in ABORT_CODES:
         return code
     return "ABORT"
 
