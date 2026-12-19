@@ -251,15 +251,6 @@ def toc_block(run):
     return bytes.fromhex(run["buffer_hex"])[TOC_OFF:TOC_OFF + 16]
 
 
-def check_toc_reads(records, cycle, lba):
-    """READ(6) requests only: READ TOC also uses DATA_IN but reports load_count 0."""
-    rows = [row for row in records["PHASE"] if row["cycle"] == cycle]
-    reads = [(row["load_sector"], row["load_count"]) for row in rows
-             if row["scsi_phase"] == PHASE_DATA_IN and row["load_count"] > 0]
-    if reads != [(0, 1), (lba, 1)]:
-        raise ValueError(f"{cycle}: READ(6) requests {reads}, expected [(0, 1), ({lba}, 1)]")
-
-
 def ipl_block(run):
     """PUBLIC IPL loader result block ($2F00) inside the probe's $2800-$3FFF dump."""
     buffer = bytes.fromhex(run["buffer_hex"])

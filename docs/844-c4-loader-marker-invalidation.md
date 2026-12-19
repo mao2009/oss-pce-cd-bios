@@ -1,5 +1,7 @@
 # #844 C4: loader marker invalidation — concretization record (no production change)
 
+> **更新（後続リビジョン）:** 本記録は当時の分析専用候補である。Owner承認のもと、#1279 で通常DEV IPL経路のみ `IPL_C4_MARKER_INVALIDATE` を定義し、最終BODY転送後・IPLJMP前に `$2503` を無効化する。G5の既定は off のまま。詳細は [1279](1279-ipl-loader-connection.md)。
+
 Status: **analysis-only — no BIOS change, no ABI change, no release impact.**
 `release_eligible=false`. Genuine ABI stays BLOCKED. `G5_OBSERVED=false`.
 JSR 0/81, VERIFIED 0/81 unchanged. `$1C` BLOCKED_ABI, display-4 BLOCKED.

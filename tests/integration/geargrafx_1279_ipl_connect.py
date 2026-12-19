@@ -202,14 +202,16 @@ def main():
         judge_refused(run("bad-mpr", mprs=[0, 1, 2, 3, 8]), symbols, 25)
         results["public_mpr_index_out_of_range_refused"] = {"status": "PASS_EXPECTED_FAILURE", "code": 25}
 
-        judge_refused(run("body-beyond-disc", iplblk=DISC_FRAMES), symbols, 5)
+        body_lba = INDEX01 + IPLBLK
+        judge_refused(run("body-beyond-disc", iplblk=DISC_FRAMES), symbols, 5, copied=0,
+                      expected_reads=[(0, 1), (INDEX01 + 1, 1)])  # body request is refused before DATA_IN
         results["body_beyond_disc_refused_before_copy"] = {"status": "PASS_EXPECTED_FAILURE", "code": 5}
 
         # Information sector absent: exactly the media probe and the INFO READ(6).
         info_lba = INDEX01 + 1
         judge_refused(run("info-missing", write_info=False), symbols, 20,
                       expected_reads=[(0, 1), (info_lba, 1)])
-        results["info_sector_missing_refused"] = {"status": "PASS_EXPECTED_FAILURE", "code": 20}
+        results["info_signature_invalid_no_body_read"] = {"status": "PASS_EXPECTED_FAILURE", "code": 20}
 
         # INFO READ(6) aborted mid-transfer: no BODY read follows.
         judge_refused(run("info-read-abort", options=("eject-after-data=3048",)), symbols, 4,
@@ -218,7 +220,6 @@ def main():
 
         # BODY READ(6) aborted after one full copied sector (n=2): partial RAM is
         # allowed, but no launch and no payload execution.
-        body_lba = INDEX01 + IPLBLK
         judge_refused(run("body-read-abort", n=2, options=("eject-after-data=8292",)), symbols, 4,
                       expected_reads=[(0, 1), (info_lba, 1), (body_lba + 1, 1),
                                       (body_lba, 1), (body_lba + 1, 1)], copied=1)
@@ -251,6 +252,8 @@ def main():
                 raise ValueError(f"{run_rec['cycle']}: marker not invalidated: {rpt['residue']}")
             if rpt["post_p"] & 1 != 1 or rpt["post_marker"] != 0 or rpt["post_shadow"] != 0xFF:
                 raise ValueError(f"{run_rec['cycle']}: CR-family accepted a stale shadow: {rpt}")
+            if rpt["post_cr_lo"] != rpt["pre_cr_lo"] or rpt["post_cr_hi"] != rpt["pre_cr_hi"]:
+                raise ValueError(f"{run_rec['cycle']}: VDC CR changed on a rejected call: {rpt}")
         results["cr_shadow_marker_invalidated"] = {"status": "PASS",
                                                   "marker_after_loader": 0x00,
                                                   "cr_family_gate": "REJECT"}

@@ -61,12 +61,13 @@ logo
 | `IPL_SEL_RUNTIME` | `IPL_SEL` 定数の代わりに、`ipl_set_sel` が A/X/Y を `isel` (3バイト) へ格納する |
 | `IPL_NO_VECTORS` | VECT セグメントと `cd_halt_fail`/`cd_unexpected_interrupt` 名を抑止 (bank 0 の既存定義と衝突させない) |
 | `IPL_BOOT_SEGMENT` | `.segment "BOOT"` へ配置 |
-| `IPL_C4_MARKER_INVALIDATE` | 最終BODY転送後・IPLJMP前に `$2503` (CRシャドウ初期化マーカー) を無効化 (#844 の仕組みを再利用、Owner承認済み)。G5・スタンドアロンは未定義 |
+| `IPL_C4_MARKER_INVALIDATE` | 最終BODY転送後・IPLJMP前に `$2503` (CRシャドウ初期化マーカー) を無効化 (#844 の仕組みを再利用、Owner承認済み)。本変更が定義するのは dev-multibank のみ。G5の既定は off、スタンドアロンは未定義 |
 
-ローダー源はビルダー自身の参照実装であり、プロファイル固有の `src/` 入力ではない。
-そのため `tools/build_multibank_experimental.py` は `src_root` ではなくリポジトリ
-`ROOT` から読む (合成ルートのテストでも同じ実装を使う)。マニフェストの入力
-ハッシュには含まれない (既知の限界、FOLLOW_UP)。
+ローダー源は `src_root` から読む。`map_required_multibank_input_keys()` が
+dev-multibank の必須入力として登録し、`multibank_inputs()` が
+`tests/integration/ipl_loader_rom.s` を追跡、`verify_multibank_manifest()` が
+manifest の SHA-256 とディスク上の値を再照合する。閉じたキー集合には
+この完全一致キーのみを明示的に追加している。
 
 既定ビルド (テスト用スタンドアロンローダー) のバイト列は変えない。
 `isel` の初期化・`ipl_set_sel` は `IPL_SEL_RUNTIME` のときだけ生成し、
@@ -77,7 +78,7 @@ logo
 
 | 領域 | 内容 |
 | --- | --- |
-| bank 0 `$F000-$FE08` | BOOT: boot/continuation/media/TOC/PCEX + PUBLICローダー |
+| bank 0 `$F000-$FE0E` | BOOT: boot/continuation/media/TOC/PCEX + PUBLICローダー |
 | `$FF7A-$FFE0` | OVERRIDES_HI (不変) |
 | `$FFF6-$FFFF` | VECTORS (不変) |
 | `$E800-$EFFF` | 予約オーバーレイ (不変) |
@@ -111,7 +112,8 @@ PCEX 経路と IPL 経路は排他であり、両者のバッファを同時に�
 - CRシャドウ: 最終BODYセクタが `$2502-$2504` に `(FF,A5,C6)` を残す媒体で、
   IPL移譲後に `$33` (EX_DSPOFF) を呼ぶ。マーカーは `$00` に無効化され、
   CR-family は拒否し、`$2502` は書き換えない。無効化しない旧ROMでは
-  マーカー `$A5` のまま `$33` が受理され `$3F` を VDC CR へ書く (RED、ローカル比較)。
+  マーカー `$A5` のまま `$33` が受理され `$3F` を VDC CR へ書く (RED、旧HEADを使った
+  ローカル一回限りの比較。自動テストには含めない)。
 
 ### 起動到達段階
 
@@ -160,7 +162,8 @@ LBA 0 合成マジック経路 (PCEX) の正常系・負例は従来どおり。
 ## 8. 限界・未検証
 
 - 実機ハードウェア、別エミュレーター、参照BIOSは未使用。
-- 商用媒体のIPL情報・本文・移譲は未実測 (Owner承認と媒体が必要)。
+- 商用媒体の観測は Owner ローカル環境でのみ取得した (本リポジトリには媒体も証拠も置かない)。
+  Stage 6 以降は未実装 BIOS API により停止し、本Issueの範囲外。
 - PUBLIC形式のバイト14..31の意味、MPR規則の一般性は #635 の範囲で未確定のまま。
 - エントリ時のレジスタ/IRQ契約は未確定。ローダーは `SP=$FF`、`X=Y=0`、`A=0` で移譲する。
   ランタイム入口は `sei` を実行し、呼び出し元が IRQ を有効化していても引き継がない。

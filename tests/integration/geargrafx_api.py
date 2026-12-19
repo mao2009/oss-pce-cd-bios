@@ -807,7 +807,8 @@ def main():
             loader_park = linked_label(args.rom.parent / 'dev.lbl', 'ipl_halt_fail')
             loader_labels = folder / 'loader.lbl'
             # $3000 is the loader's execution area: a synthetic TRACE label
-            # there would prove the payload ran.
+            # there would prove the payload ran. The judged result block/staging
+            # belong to the PUBLIC IPL loader (tests/integration/ipl_loader_rom.s).
             loader_labels.write_text('payload_start 3000\n', encoding='ascii')
             loader_rows, _bank, loader_traces = run_probe(
                 probe, args.rom.resolve(), cue, count=LOADER_FAIL_STEP_BUDGET,
