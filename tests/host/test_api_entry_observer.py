@@ -10,8 +10,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests" / "integration"))
 from geargrafx_api_entry import (assert_commercial_clean, classify_apicall, classify_commercial,  # noqa: E402
-                                 finalize_read_addr, jsr_confirmed, list_registered_worktrees,
-                                 save_commercial_evidence, validate_commercial_output)
+                                 commercial_evidence, finalize_read_addr,
+                                 finalize_saved_read_addr, jsr_confirmed,
+                                 list_registered_worktrees, save_commercial_evidence,
+                                 validate_commercial_output)
 
 
 def call(in_table=True, slot=2, delta=2, caller=0x3006, entry=None,
@@ -1253,6 +1255,30 @@ class EntryValidityTests(unittest.TestCase):
                    "APICALL": agg_calls()}
         assert_commercial_clean(records)  # must not raise
 
+    def test_commercial_evidence_keeps_return_and_auxiliary_records(self):
+        run = {"cycle": "cold", "reason": "budget", "pc": 0x1234, "x": 0,
+               "halt_confirmed": False, "step": 1, "apicall_truncated": False,
+               "apicall_dropped": 0, "read_addr_discarded": 0,
+               "read_addr_cleanup_failed": 0}
+        ret = {"cycle": "cold", "seq": 0, "read_addr_mode": "stack_ret_both",
+               "read_addr_hits": 1, "read_addr_structural_valid": True,
+               "read_addr_pc": "pending", "read_addr_stop_on_breakpoint": True}
+        ctl = {"cycle": "cold", "seq": 0, "pc_addr": 0x1020, "pc_hits": 1,
+               "target_hits": 1, "pc_valid": True, "read_addr_valid": True,
+               "stop_on_breakpoint": True, "state": "ok"}
+        records = {"RUN": [run], "APICALL": [{"seq": 0}], "RETURN": [ret],
+                   "POSCTL": [ctl], "CAP": [{"bios_loaded": True}], "HIT": [], "PHASE": []}
+        records["READADDR"] = finalize_read_addr(records)
+        evidence = commercial_evidence(records, "BUDGET", "no confirmed halt")
+        self.assertEqual(set(evidence), {"verdict", "detail", "apicalls", "returns",
+                                         "posctl", "readaddr", "runs"})
+        self.assertEqual(evidence["returns"], [ret])
+        self.assertEqual(evidence["posctl"], [ctl])
+        self.assertEqual(evidence["readaddr"], records["READADDR"])
+        self.assertNotIn("CAP", evidence)
+        self.assertEqual(evidence["runs"][0]["cycle"], "cold")
+        self.assertIn("read_addr_discarded", evidence["runs"][0])
+
 
 class ConsumerAdditiveTests(unittest.TestCase):
     """Agent-B-equivalent consumer check (minimal): existing classify funcs
@@ -1687,6 +1713,90 @@ class ReadAddrPairingTests(unittest.TestCase):
     def test_driver_parses_posctl_tag(self):
         src = (ROOT / "tests" / "integration" / "geargrafx_api_entry.py").read_text()
         self.assertIn('"POSCTL": []', src)
+
+
+class CommercialEvidenceReadAddrTests(unittest.TestCase):
+    """Saved READADDR evidence must be re-judgeable after JSON round-trip."""
+
+    @staticmethod
+    def _base_run(cycle="cold", **extra):
+        run = {"cycle": cycle, "reason": "budget", "pc": 0x1234, "x": 0,
+               "halt_confirmed": False, "step": 1, "apicall_truncated": False,
+               "apicall_dropped": 0}
+        run.update(extra)
+        return run
+
+    def _records(self, discarded=0, cleanup_failed=0):
+        rec = {"RUN": [self._base_run(read_addr_discarded=discarded,
+                                     read_addr_cleanup_failed=cleanup_failed)],
+               "RETURN": [_ret(3)], "POSCTL": [_ctl(3)], "APICALL": []}
+        rec["READADDR"] = finalize_read_addr(rec)
+        return rec
+
+    def _roundtrip(self, rec):
+        evidence = commercial_evidence(rec, "BUDGET", "no confirmed halt")
+        return evidence, json.loads(json.dumps(evidence))
+
+    def test_json_round_trip_rejudges_identically(self):
+        evidence, loaded = self._roundtrip(self._records())
+        self.assertEqual(loaded["readaddr"], evidence["readaddr"])
+        self.assertEqual(finalize_saved_read_addr(loaded), evidence["readaddr"])
+        self.assertTrue(evidence["readaddr"][0]["valid"])
+
+    def test_nonzero_discarded_or_cleanup_failed_still_revalidates(self):
+        for kwargs in ({"discarded": 1}, {"cleanup_failed": 1}):
+            with self.subTest(**kwargs):
+                evidence, loaded = self._roundtrip(self._records(**kwargs))
+                out = finalize_saved_read_addr(loaded)
+                self.assertEqual(out, evidence["readaddr"])
+                self.assertFalse(out[0]["valid"])
+
+    def test_missing_or_malformed_run_fields_fail_closed(self):
+        for field in ("read_addr_discarded", "read_addr_cleanup_failed"):
+            for value in (None, True, "0", 0.0, -1):
+                with self.subTest(field=field, value=value):
+                    run = self._base_run()
+                    run[field] = value
+                    rec = {"RUN": [run], "RETURN": [_ret(3)], "POSCTL": [_ctl(3)],
+                           "APICALL": [], "READADDR": []}
+                    with self.assertRaises(ValueError):
+                        commercial_evidence(rec, "BUDGET", "d")
+            with self.subTest(field=field, value="missing"):
+                rec = {"RUN": [self._base_run()], "RETURN": [_ret(3)], "POSCTL": [_ctl(3)],
+                       "APICALL": [], "READADDR": []}
+                with self.assertRaises(ValueError):
+                    commercial_evidence(rec, "BUDGET", "d")
+
+    def test_saved_json_without_required_field_is_not_defaulted(self):
+        _evidence, loaded = self._roundtrip(self._records())
+        del loaded["runs"][0]["read_addr_discarded"]
+        with self.assertRaises(ValueError):
+            finalize_saved_read_addr(loaded)
+
+    def test_no_read_addr_observation_keeps_existing_projection(self):
+        rec = {"RUN": [self._base_run()], "RETURN": [], "POSCTL": [],
+               "APICALL": [], "READADDR": []}
+        evidence = commercial_evidence(rec, "BUDGET", "d")
+        for field in ("read_addr_discarded", "read_addr_cleanup_failed"):
+            self.assertNotIn(field, evidence["runs"][0])
+
+    def test_only_observation_cycles_require_the_fields(self):
+        rec = {"RUN": [self._base_run("cold", read_addr_discarded=0, read_addr_cleanup_failed=0),
+                       self._base_run("warm")],
+               "RETURN": [_ret(3)], "POSCTL": [_ctl(3)], "APICALL": []}
+        rec["READADDR"] = finalize_read_addr({"RUN": rec["RUN"], "RETURN": rec["RETURN"],
+                                              "POSCTL": rec["POSCTL"]})
+        evidence = commercial_evidence(rec, "BUDGET", "d")
+        self.assertIn("read_addr_discarded", evidence["runs"][0])
+        self.assertNotIn("read_addr_discarded", evidence["runs"][1])
+
+    def test_projection_never_carries_unlisted_run_fields(self):
+        rec = {"RUN": [self._base_run(read_addr_discarded=0, read_addr_cleanup_failed=0,
+                                     stack_word=0x1234)],
+               "RETURN": [_ret(3)], "POSCTL": [_ctl(3)], "APICALL": []}
+        rec["READADDR"] = finalize_read_addr(rec)
+        evidence = commercial_evidence(rec, "BUDGET", "d")
+        self.assertNotIn("stack_word", evidence["runs"][0])
 
 
 if __name__ == "__main__":

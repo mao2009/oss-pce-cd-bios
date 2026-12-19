@@ -627,6 +627,30 @@ def verify_media_unchanged(snap: dict) -> None:
             raise ValueError("FAIL commercial observation: media changed during probe")
 
 
+def read_addr_observation_cycles(records):
+    """Cycles with a read-address observation, from RETURN/POSCTL records.
+
+    Strict: a read-address RETURN (or any POSCTL) without a string cycle is
+    malformed and refused, never skipped into a "no observation" default.
+    """
+    cycles = set()
+    for row in records.get("RETURN", []):
+        if isinstance(row, dict) and "read_addr_mode" in row:
+            if not isinstance(row.get("cycle"), str):
+                raise ValueError("read-addr RETURN missing cycle")
+            cycles.add(row["cycle"])
+    for row in records.get("POSCTL", []):
+        if not isinstance(row, dict) or not isinstance(row.get("cycle"), str):
+            raise ValueError("POSCTL missing cycle")
+        cycles.add(row["cycle"])
+    return cycles
+
+
+# RUN fields that finalize_read_addr requires for an observation cycle. Kept as
+# an explicit allowlist: the whole RUN record is never persisted.
+READ_ADDR_RUN_FIELDS = ("read_addr_discarded", "read_addr_cleanup_failed")
+
+
 def evidence_runs(records):
     """Project persisted per-run evidence (structural ints/bools only).
 
@@ -634,10 +658,59 @@ def evidence_runs(records):
     `apicall_dropped` (int >= 0); readers use `.get(..., default)` so older
     evidence without the key still loads. Truncation invariant:
     truncated is True iff dropped > 0.
+
+    For a cycle with a read-address observation, the allowlisted cleanup
+    fields are required with their exact nonnegative-int types so the saved
+    JSON can be re-judged by finalize_read_addr. They are never defaulted to
+    zero; a missing or malformed value fails the write.
     """
-    return [{k: r[k] for k in ("cycle", "reason", "pc", "x", "halt_confirmed", "step")} |
-            {"apicall_truncated": r.get("apicall_truncated", False),
-             "apicall_dropped": r.get("apicall_dropped", 0)} for r in records["RUN"]]
+    observed = read_addr_observation_cycles(records)
+    rows = []
+    for r in records["RUN"]:
+        row = {k: r[k] for k in ("cycle", "reason", "pc", "x", "halt_confirmed", "step")}
+        row.update({"apicall_truncated": r.get("apicall_truncated", False),
+                    "apicall_dropped": r.get("apicall_dropped", 0)})
+        if r["cycle"] in observed:
+            for field in READ_ADDR_RUN_FIELDS:
+                value = r.get(field)
+                if type(value) is not int or isinstance(value, bool) or value < 0:
+                    raise ValueError(f"RUN {field} is not a nonnegative int")
+                row[field] = value
+        rows.append(row)
+    return rows
+
+
+def commercial_evidence(records, verdict, detail):
+    """Local-only commercial evidence: structural records, no RAM dumps or paths.
+
+    APICALL/RETURN/POSCTL/READADDR are kept so a watched call's entry state and
+    its correlated post-return candidate are reproducible from the saved JSON
+    instead of being discarded after the run. RETURN is a stack-correlation
+    candidate, not a confirmed executed return (R4.3).
+    """
+    return {"verdict": verdict, "detail": detail,
+            "apicalls": records["APICALL"], "returns": records["RETURN"],
+            "posctl": records["POSCTL"], "readaddr": records["READADDR"],
+            "runs": evidence_runs(records)}
+
+
+def finalize_saved_read_addr(evidence):
+    """Re-judge a saved commercial evidence object with finalize_read_addr.
+
+    The saved schema uses lowercase group names; map them back explicitly.
+    Old evidence without a READADDR field is reported as unverifiable rather
+    than treated as a clean observation. Missing groups are never defaulted.
+    """
+    if not isinstance(evidence, dict):
+        raise ValueError("saved evidence is not an object")
+    if "readaddr" not in evidence:
+        raise ValueError("saved evidence has no READADDR field")
+    groups = {}
+    for saved, probe in (("returns", "RETURN"), ("posctl", "POSCTL"), ("runs", "RUN")):
+        if saved not in evidence:
+            raise ValueError(f"saved evidence is missing {saved}")
+        groups[probe] = evidence[saved]
+    return finalize_read_addr(groups)
 
 
 def _require(condition, message):
@@ -998,8 +1071,7 @@ def main():
             for c in calls:
                 print(f"  caller={hex(c['caller_pc'])} entry={hex(c['entry_pc'])} table={c['in_table']} slot={c['slot']} "
                       f"delta={c['sp_delta']} method={classify_apicall(c, commercial_stub)} return={c.get('stack_check')}")
-        evidence = {"verdict": verdict, "detail": detail, "apicalls": records["APICALL"],
-                    "runs": evidence_runs(records)}
+        evidence = commercial_evidence(records, verdict, detail)
         try:
             save_commercial_evidence(args.commercial_output, json.dumps(evidence, indent=2, sort_keys=True) + "\n")
         except ValueError as error:

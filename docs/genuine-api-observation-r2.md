@@ -174,3 +174,58 @@ age-bound and nesting checks unchanged. A candidate is useful for hypothesis
 forming and further contract research, but it is not a confirmed normal return
 and is never a genuine-ABI observation. Proving an executed return needs a
 side-effect-free execution event, which is tracked in #1149.
+
+## 9. Re-observation with persisted RETURN records (2026-12-19)
+
+Status: observation record update only. No gate change: reference JSR 0/81,
+genuine ABI VERIFIED 0/81, DEV_CALLABLE false, `release_eligible=false`.
+
+- Base: `origin/main` `6a542321e3578d0470bd4d8401697d17eed75890`.
+- Inputs: the same Owner-provided genuine System Card image and commercial
+  media A/B/C (sorted CUE index 0/1/2), read-only. No title, path, hash or
+  sector content is recorded.
+- Method: `geargrafx_api_entry.py` commercial mode, pinned Geargrafx, periodic
+  RUN pulse, 80,000,000 single-steps per cold/warm cycle, `max_apicalls=64`,
+  `OSS_PCE_PROBE_WATCH_SLOT` = 2 / 29 / 74 (one slot per run). The saved
+  evidence now keeps RETURN/POSCTL/READADDR records; previously they were
+  parsed and discarded. Host tests cover the projection.
+- Every recorded call is a validated JSR (SP delta 2, `stack_check=MATCH`,
+  MPR1=`$F8`). Cold and warm records are identical. A RETURN is a
+  stack-correlation candidate, not a confirmed executed return (R4.3).
+
+### 9.1 Entry classes (OBSERVED, per call)
+
+| API | Media | Entry A/X/Y/P/SP |
+| --- | --- | --- |
+| `$02` | A | `02/FF/FF/01/255` |
+| `$02` | B | `01/83/00/00/251`, `02/40/00/01/251` |
+| `$02` | C | `01/00/01/00/251`, `02/40/01/01/251` |
+| `$1D` | C | `FF/03/00/81/249`, `48/FF/00/00/248` |
+| `$4A` | A | `BD/FF/FF/81/255`, `00/FF/FF/03/255`, `00/15/FF/03/247`, `FF/0F/FF/81/247` |
+| `$4A` | B | `00/03/00/03/251` |
+
+Media A/B/C had 0 `$1D` calls for A/B and 0 `$4A` calls for C within the
+80M-step budget; that is a bounded observation, not proof of non-use.
+
+### 9.2 Return candidates (OBSERVED, correlated only)
+
+| API | Media | Return-candidate A/X/Y/P/SP | Calls |
+| --- | --- | --- | --- |
+| `$02` | A | `BD/FF/FF/81/255` | 1 |
+| `$1D` | C | `01/FF/01/01/249` and `01/FF/01/01/248` | 2 |
+| `$4A` | A | `68/83/FF/00/SP restored` | 4 |
+
+For `$4A` media A, four distinct entry classes produced the same candidate in
+this run, but the earlier record (§4) observed `Y=0` on a different call set:
+dependence on entry state, call site or budget remains UNKNOWN. `$1D` produced
+the same candidate for two different entry classes, consistent with §4; that
+does not establish input independence.
+
+### 9.3 Classification
+
+- OBSERVED: the entry classes and return candidates above, cold/warm equality,
+  MPR1 preservation, stack balance.
+- NOT ESTABLISHED: executed returns, the meaning of any A/X/Y/P value, input
+  sensitivity, error conditions, RAM/MMIO side effects, or any ABI promotion.
+- Limits: one emulator, game-driven inputs only, 80M-step budget with
+  `reason=budget` and `halt_confirmed=false`, no active input variation.
