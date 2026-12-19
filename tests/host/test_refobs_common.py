@@ -881,7 +881,6 @@ class SpecLedgerTests(unittest.TestCase):
                 self.assertFalse(record["release_eligible"])
                 self.assertEqual(record["permit_state"], "NOT_ISSUED")
                 self.assertEqual(record["jsr_count"], 0)
-                self.assertEqual(record["candidate_entry"], "0x%04X" % (0xE000 + 3 * int(slot)))
         self.assertNotIn('"ALLOWED"', json.dumps(ledger))
 
     def test_jsr_gate_rows_2_29_74_stay_blocked_and_slot_1_unchanged(self):

@@ -225,7 +225,7 @@
         "pure_bios_local_execution_owner_permission": "GRANTED_FOR_SYSCARD3_PCE_LOCAL_READONLY_GEARGRAFX_OBSERVATION_2026-12-03",
         "reason": "Owner granted local read-only use of syscard3.pce for blackbox observation, but reference JSR safety gate remains BLOCKED until per-slot evidence/approval procedure is satisfied; no gate bypass.",
         "reference_jsr_execution": "BLOCKED",
-        "reference_jsr_gate_recorded": false,
+        "reference_jsr_gate_recorded": true,
         "reference_jsr_release_eligible": false
       },
       "existing_observation_evidence": {
@@ -2495,7 +2495,7 @@
         "pure_bios_local_execution_owner_permission": "GRANTED_FOR_SYSCARD3_PCE_LOCAL_READONLY_GEARGRAFX_OBSERVATION_2026-12-03",
         "reason": "Owner granted local read-only use of syscard3.pce for blackbox observation, but reference JSR safety gate remains BLOCKED until per-slot evidence/approval procedure is satisfied; no gate bypass.",
         "reference_jsr_execution": "BLOCKED",
-        "reference_jsr_gate_recorded": false,
+        "reference_jsr_gate_recorded": true,
         "reference_jsr_release_eligible": false
       },
       "existing_observation_evidence": {
@@ -6270,7 +6270,7 @@
         "pure_bios_local_execution_owner_permission": "GRANTED_FOR_SYSCARD3_PCE_LOCAL_READONLY_GEARGRAFX_OBSERVATION_2026-12-03",
         "reason": "Owner granted local read-only use of syscard3.pce for blackbox observation, but reference JSR safety gate remains BLOCKED until per-slot evidence/approval procedure is satisfied; no gate bypass.",
         "reference_jsr_execution": "BLOCKED",
-        "reference_jsr_gate_recorded": false,
+        "reference_jsr_gate_recorded": true,
         "reference_jsr_release_eligible": false
       },
       "existing_observation_evidence": {
@@ -6834,7 +6834,7 @@
     },
     "pure_bios_observation": 0,
     "reference_jsr_execution_blocked": 81,
-    "reference_jsr_gate_recorded": 1,
+    "reference_jsr_gate_recorded": 4,
     "total": 81
   }
 }

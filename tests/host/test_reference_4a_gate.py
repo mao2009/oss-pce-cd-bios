@@ -172,7 +172,12 @@ class Wave1GateTest(unittest.TestCase):
     def test_permanent_allow_deny_and_release_gate_unchanged(self):
         # Permanent ledger: still exactly the committed single BLOCKED slot record.
         ledger, contracts = G.load()
-        self.assertEqual(set(ledger["slots"]), {"1"})
+        # Slot 1 stays the committed baseline; any added slot row must stay BLOCKED.
+        self.assertIn("1", ledger["slots"])
+        self.assertEqual(ledger["slots"]["1"]["candidate_entry"], "0xE003")
+        for slot, row in ledger["slots"].items():
+            self.assertEqual(row["execution"], "BLOCKED", slot)
+            self.assertFalse(row["release_eligible"], slot)
         records = [G.resolve(slot, ledger, contracts) for slot in range(len(contracts["apis"]))]
         self.assertEqual(len(records), 81)
         allowed = [r for r in records if G.is_execution_permitted(r["execution"])]

@@ -52,8 +52,12 @@ class BmFilesContractLedger(unittest.TestCase):
     def test_no_jsr_gate_for_e057(self):
         gate_json = json.loads((ROOT / 'spec' / 'reference_jsr_gate.json').read_text(encoding='utf-8'))
         slots = gate_json.get('slots', {})
-        self.assertNotIn('29', slots)
-        self.assertNotIn('0xE057', json.dumps(slots))
+        # A slot row may exist only as a BLOCKED record; it never permits execution.
+        for slot in ('1', '2', '29', '74'):
+            if slot in slots:
+                self.assertEqual(slots[slot]['execution'], 'BLOCKED')
+                self.assertFalse(slots[slot]['release_eligible'])
+        self.assertNotIn('"ALLOWED"', json.dumps(slots))
         # Canonical gate must deny slot-1d (BM_FILES, id 29, candidate 0xE057).
         with self.assertRaises(gate.GateRefused) as ctx:
             gate.require_allowed('slot-1d')
