@@ -2,23 +2,53 @@
 
 A permit is bookkeeping only. It never carries an ``ALLOWED`` state, never flips
 ``spec/reference_jsr_gate.json``, and never makes an API DEV_CALLABLE or
-release-eligible. The ledger validates every binding value it is given and
-consumes each permit exactly once.
+release-eligible. A permit is bound to an explicit :class:`ObservationApproval`;
+the ledger never self-issues one. Every binding value is validated and each
+permit is consumed exactly once under a lock.
 """
 import math
 import re
+import threading
+from dataclasses import dataclass
 
 from .contract import Limits, Permit, Refused
 
 SLOT_COUNT = 81
 MAX_PERMIT_SECONDS = 600.0
 DEFAULT_CEILINGS = Limits(max_calls=1, max_instructions=1_000_000, max_seconds=300.0)
+APPROVAL_SCOPE = "OBSERVATION"
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 _RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\Z")
+_UNSET = object()
 
 
 def is_sha256(value):
     return isinstance(value, str) and _SHA256.fullmatch(value) is not None
+
+
+@dataclass(frozen=True)
+class ObservationApproval:
+    """Explicit, per-run authorization for one synthetic observation.
+
+    The approval is the only source of a permit's expiry and save-data claim.
+    ``scope`` is restricted to ``OBSERVATION``: there is deliberately no state
+    that authorizes permanent execution while the JSR gate is BLOCKED.
+    """
+
+    approval_id: str
+    slot: int
+    entry: int
+    run_id: str
+    rom_sha256: str
+    bram_image_sha256: str
+    limits: Limits
+    not_after: float
+    save_data_protected: bool
+    scope: str = APPROVAL_SCOPE
+
+    def __post_init__(self):
+        if self.scope != APPROVAL_SCOPE:
+            raise Refused("APPROVAL_SCOPE_INVALID")
 
 
 class PermitLedger:
@@ -37,6 +67,7 @@ class PermitLedger:
         self._permits = {}
         self._consumed = set()
         self._sequence = 0
+        self._lock = threading.Lock()
 
     def _check_slot(self, slot):
         if type(slot) is not int or not 0 <= slot < SLOT_COUNT:
@@ -91,47 +122,104 @@ class PermitLedger:
         if not_after > now + MAX_PERMIT_SECONDS:
             raise Refused("PERMIT_NOT_AFTER_TOO_FAR")
 
-    def issue(self, *, slot, entry, run_id, rom_sha256, bram_image_sha256,
-              limits, save_data_protected, not_after):
-        """Validate one permit request and return a fresh one-shot permit."""
+    def _check_approval(self, approval, *, slot, entry, run_id, rom_sha256,
+                        bram_image_sha256, limits):
+        if not isinstance(approval, ObservationApproval):
+            raise Refused("APPROVAL_MALFORMED")
+        if approval.scope != APPROVAL_SCOPE:
+            raise Refused("APPROVAL_SCOPE_INVALID")
+        if not isinstance(approval.approval_id, str) or not approval.approval_id:
+            raise Refused("APPROVAL_MALFORMED")
+        if approval.slot != slot:
+            raise Refused("APPROVAL_SLOT_MISMATCH")
+        if approval.entry != entry:
+            raise Refused("APPROVAL_ENTRY_MISMATCH")
+        if approval.run_id != run_id:
+            raise Refused("APPROVAL_RUN_MISMATCH")
+        if approval.rom_sha256 != rom_sha256:
+            raise Refused("APPROVAL_ROM_SHA256_MISMATCH")
+        if approval.bram_image_sha256 != bram_image_sha256:
+            raise Refused("APPROVAL_BRAM_SHA256_MISMATCH")
+        if approval.limits != limits:
+            raise Refused("APPROVAL_LIMITS_MISMATCH")
+
+    def issue(self, *, slot, entry, run_id, rom_sha256, bram_image_sha256, limits,
+              approval=None):
+        """Validate one permit request against an explicit approval.
+
+        The approval is mandatory. Its expiry and save-data claim are copied
+        into the permit; the ledger never invents either value.
+        """
         self._check_slot(slot)
         self._check_entry(entry)
         self._check_run_id(run_id)
         self._check_rom_sha256(rom_sha256)
         self._check_bram_image_sha256(bram_image_sha256)
         self._check_limits(limits)
-        self._check_save_data_protected(save_data_protected)
-        self._check_not_after(not_after)
+        if approval is None:
+            raise Refused("APPROVAL_REQUIRED")
+        self._check_approval(
+            approval,
+            slot=slot,
+            entry=entry,
+            run_id=run_id,
+            rom_sha256=rom_sha256,
+            bram_image_sha256=bram_image_sha256,
+            limits=limits,
+        )
+        self._check_save_data_protected(approval.save_data_protected)
+        self._check_not_after(approval.not_after)
         permit = Permit(
             permit_id="permit-%04d" % self._sequence,
             slot=slot,
             entry=entry,
             run_id=run_id,
-            not_after=not_after,
+            not_after=approval.not_after,
             limits=limits,
             rom_sha256=rom_sha256,
             bram_image_sha256=bram_image_sha256,
-            save_data_protected=save_data_protected,
+            save_data_protected=approval.save_data_protected,
         )
         self._permits[permit.permit_id] = permit
         self._sequence += 1
         return permit
 
-    def consume(self, permit):
-        """Consume ``permit`` once. A reused, consumed or expired permit refuses."""
+    @staticmethod
+    def _check_binding(value, expected, code):
+        if value is not _UNSET and value != expected:
+            raise Refused(code)
+
+    def consume(self, permit, *, slot=_UNSET, entry=_UNSET, run_id=_UNSET,
+                rom_sha256=_UNSET, bram_image_sha256=_UNSET, limits=_UNSET):
+        """Consume ``permit`` once, re-verifying every supplied binding.
+
+        A reused, consumed or expired permit refuses. The check-and-mark is
+        atomic under a lock so concurrent consumers cannot both succeed.
+        """
         if not isinstance(permit, Permit):
             raise Refused("PERMIT_MALFORMED")
-        stored = self._permits.get(permit.permit_id)
-        if stored is None:
-            raise Refused("PERMIT_UNKNOWN")
-        if stored != permit:
-            raise Refused("PERMIT_MISMATCH")
-        if permit.permit_id in self._consumed:
-            raise Refused("PERMIT_ALREADY_CONSUMED")
-        if self._now() >= permit.not_after:
-            raise Refused("PERMIT_EXPIRED")
-        self._consumed.add(permit.permit_id)
-        return stored
+        with self._lock:
+            stored = self._permits.get(permit.permit_id)
+            if stored is None:
+                raise Refused("PERMIT_UNKNOWN")
+            if stored != permit:
+                raise Refused("PERMIT_MISMATCH")
+            self._check_binding(slot, permit.slot, "PERMIT_SLOT_MISMATCH")
+            self._check_binding(entry, permit.entry, "PERMIT_ENTRY_MISMATCH")
+            self._check_binding(run_id, permit.run_id, "PERMIT_RUN_MISMATCH")
+            self._check_binding(
+                rom_sha256, permit.rom_sha256, "PERMIT_ROM_SHA256_MISMATCH"
+            )
+            self._check_binding(
+                bram_image_sha256, permit.bram_image_sha256, "PERMIT_BRAM_SHA256_MISMATCH"
+            )
+            self._check_binding(limits, permit.limits, "PERMIT_LIMITS_MISMATCH")
+            if permit.permit_id in self._consumed:
+                raise Refused("PERMIT_ALREADY_CONSUMED")
+            if self._now() >= permit.not_after:
+                raise Refused("PERMIT_EXPIRED")
+            self._consumed.add(permit.permit_id)
+            return stored
 
     def is_consumed(self, permit):
         return isinstance(permit, Permit) and permit.permit_id in self._consumed
