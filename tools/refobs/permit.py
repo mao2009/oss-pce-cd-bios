@@ -4,7 +4,9 @@ A permit is bookkeeping only. It never carries an ``ALLOWED`` state, never flips
 ``spec/reference_jsr_gate.json``, and never makes an API DEV_CALLABLE or
 release-eligible. A permit is bound to an explicit :class:`ObservationApproval`;
 the ledger never self-issues one. Every binding value is validated and each
-permit is consumed exactly once under a lock.
+permit is consumed exactly once under a lock. An approval authorizes exactly one
+permit, and permit-id allocation is serialized so concurrent issues cannot
+collide.
 """
 import math
 import re
@@ -66,6 +68,7 @@ class PermitLedger:
         self._ceilings = ceilings
         self._permits = {}
         self._consumed = set()
+        self._used_approvals = set()
         self._sequence = 0
         self._lock = threading.Lock()
 
@@ -147,8 +150,10 @@ class PermitLedger:
               approval=None):
         """Validate one permit request against an explicit approval.
 
-        The approval is mandatory. Its expiry and save-data claim are copied
-        into the permit; the ledger never invents either value.
+        The approval is mandatory and single-use: its expiry and save-data claim
+        are copied into the permit, and a second issue with the same approval
+        refuses with ``APPROVAL_ALREADY_USED``. Allocation, insertion and the
+        sequence increment happen under the ledger lock.
         """
         self._check_slot(slot)
         self._check_entry(entry)
@@ -169,19 +174,23 @@ class PermitLedger:
         )
         self._check_save_data_protected(approval.save_data_protected)
         self._check_not_after(approval.not_after)
-        permit = Permit(
-            permit_id="permit-%04d" % self._sequence,
-            slot=slot,
-            entry=entry,
-            run_id=run_id,
-            not_after=approval.not_after,
-            limits=limits,
-            rom_sha256=rom_sha256,
-            bram_image_sha256=bram_image_sha256,
-            save_data_protected=approval.save_data_protected,
-        )
-        self._permits[permit.permit_id] = permit
-        self._sequence += 1
+        with self._lock:
+            if approval.approval_id in self._used_approvals:
+                raise Refused("APPROVAL_ALREADY_USED")
+            permit = Permit(
+                permit_id="permit-%04d" % self._sequence,
+                slot=slot,
+                entry=entry,
+                run_id=run_id,
+                not_after=approval.not_after,
+                limits=limits,
+                rom_sha256=rom_sha256,
+                bram_image_sha256=bram_image_sha256,
+                save_data_protected=approval.save_data_protected,
+            )
+            self._permits[permit.permit_id] = permit
+            self._used_approvals.add(approval.approval_id)
+            self._sequence += 1
         return permit
 
     @staticmethod

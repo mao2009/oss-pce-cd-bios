@@ -9,6 +9,11 @@ sanitizer.
 A genuine executor is never inferred: it must carry the runtime's explicit,
 non-guessable marker and be wired to the runtime-provided charge hook and MMIO
 guard by identity. Unmarked executors fail closed.
+
+The charge hook is cooperative: it enforces the in-flight budget only when the
+executor calls it. A genuine executor that never calls it can still run until
+the post-call wall-clock check, so the hook is not process containment. Review
+findings F5 and F8 remain open and are not addressed by this runtime.
 """
 import time
 from dataclasses import dataclass, replace
@@ -18,7 +23,7 @@ from .budget import Budget
 from .contract import EntryState, Limits, Observation, Permit, Refused
 from .isolation import BramIsolation
 from .permit import is_sha256
-from .sanitize import sanitize
+from .sanitize import sanitize, sanitize_code
 
 # Module-private sentinels: an executor cannot claim a kind by guessing a string.
 SYNTHETIC_EXECUTOR = object()
@@ -71,17 +76,31 @@ class GenuineExecutor:
 
 
 class ChargeHook:
-    """Runtime in-flight budget hook handed to a genuine executor."""
+    """Runtime in-flight budget hook handed to a genuine executor.
+
+    The hook counts its own invocations so a self-reported instruction count is
+    never trusted on its own: a genuine run must charge at least once. The count
+    is per-run and reset by :meth:`SafetyPolicy.authorize`.
+    """
 
     def __init__(self, policy):
         self._policy = policy
+        self._charges = 0
+
+    @property
+    def charges(self):
+        return self._charges
 
     @property
     def instructions(self):
         budget = self._policy.budget
         return 0 if budget is None else budget.instructions
 
+    def reset(self):
+        self._charges = 0
+
     def __call__(self, instructions=1):
+        self._charges += 1
         self._policy.charge(instructions)
 
 
@@ -132,6 +151,10 @@ class SafetyPolicy:
         self._budget = self._budget_factory(permit.limits, clock=self._clock)
         self._budget.start()
         self._budget.charge_call()
+        # Per-run records: writes or charges from an earlier run must never
+        # satisfy this run's genuine-executor cross-checks.
+        self._mmio_guard.reset()
+        self._charge_hook.reset()
         return permit
 
     def check_entry(self, state):
@@ -249,6 +272,21 @@ class ReferenceRunner:
             raise Refused("BRAM_ISOLATION_MISMATCH")
 
     @staticmethod
+    def _check_observation_shape(observation):
+        """Refuse an Observation whose fields would make reporting unsafe."""
+        if type(observation.instructions) is not int or observation.instructions < 0:
+            raise Refused("OBSERVATION_MALFORMED")
+        for value in (
+            observation.mmio_writes,
+            observation.ram_delta,
+            observation.bram_delta,
+        ):
+            try:
+                len(value)
+            except Exception:
+                raise Refused("OBSERVATION_MALFORMED") from None
+
+    @staticmethod
     def _check_observation_identity(observation, permit):
         if not isinstance(observation.entry, EntryState):
             raise Refused("OBSERVATION_MALFORMED")
@@ -262,8 +300,12 @@ class ReferenceRunner:
                 raise Refused("IRQ_UNMASKED_AFTER_RUN")
 
     def _cross_check_genuine(self, observation):
-        charged = self._policy.charge_hook.instructions
-        if charged != observation.instructions:
+        hook = self._policy.charge_hook
+        if hook.charges == 0:
+            # Zero-trust of self-report: an executor that never charged may not
+            # claim instructions it was never made to pay for.
+            raise Refused("INSTRUCTION_CHARGE_MISSING")
+        if hook.instructions != observation.instructions:
             raise Refused("INSTRUCTION_COUNT_MISMATCH")
         approved = tuple(self._policy.mmio_guard.writes)
         if tuple(observation.mmio_writes) != approved:
@@ -314,6 +356,7 @@ class ReferenceRunner:
             if not isinstance(observation, Observation):
                 observation = None
                 raise Refused("OBSERVATION_MALFORMED")
+            self._check_observation_shape(observation)
             self._check_observation_identity(observation, permit)
             if genuine:
                 self._cross_check_genuine(observation)
@@ -342,8 +385,6 @@ class ReferenceRunner:
         if observation is not None and observation.abort is not None:
             abort = abort or observation.abort
 
-        returned, return_proven, abort = self._classify_return(observation, abort)
-
         finished = observation
         if finished is None:
             finished = self._aborted_observation(state, abort)
@@ -352,7 +393,7 @@ class ReferenceRunner:
             # same fail-closed return judgement as RunOutcome, never the raw
             # observation's pre-abort claims.
             finished = replace(
-                finished, abort=abort, returned=returned, return_proven=return_proven
+                finished, abort=abort, returned=False, return_proven=False
             )
         if finished is not None:
             try:
@@ -366,19 +407,21 @@ class ReferenceRunner:
                 abort = abort or "FINISH_EXCEPTION"
                 finished = self._aborted_observation(state, abort)
 
-        if abort is not None:
-            # RunOutcome and the sanitized report must agree after any abort.
-            returned = False
-            return_proven = False
-            if finished is not None and (finished.returned or finished.return_proven):
-                finished = replace(
-                    finished, abort=abort, returned=False, return_proven=False
-                )
+        # Outcome and report are both derived from the final observation, so a
+        # policy that flips a claim in finish() cannot desynchronize them.
+        returned, return_proven, abort = self._classify_return(finished, abort)
+        if finished is not None:
+            finished = replace(
+                finished,
+                abort=abort,
+                returned=returned,
+                return_proven=return_proven,
+            )
 
         report = sanitize(finished, abort=abort)
         return RunOutcome(
-            abort=abort,
-            returned=returned and abort is None,
-            return_proven=return_proven and abort is None,
+            abort=sanitize_code(abort),
+            returned=returned,
+            return_proven=return_proven,
             report=report,
         )

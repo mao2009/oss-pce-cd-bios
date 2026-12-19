@@ -4,6 +4,7 @@ Synthetic only: fake executors, fake policies and temporary files. No test reads
 ``./rom``, runs an emulator or executes a reference BIOS. A test double is never
 ABI evidence.
 """
+import itertools
 import json
 import sys
 import tempfile
@@ -45,12 +46,13 @@ def make_ledger(clock=None, rom=ROM, bram=BRAM):
 
 
 _UNSET = object()
+_APPROVAL_SEQUENCE = itertools.count(1)
 
 
 def approval_obj(clock=None, **overrides):
     clock = clock or FakeClock()
     values = dict(
-        approval_id="approval-1",
+        approval_id="approval-%d" % next(_APPROVAL_SEQUENCE),
         slot=SLOT,
         entry=ENTRY,
         run_id="run-1",
@@ -222,6 +224,15 @@ class PermitLedgerTests(unittest.TestCase):
             )
         self.assertEqual(caught.exception.code, "APPROVAL_REQUIRED")
 
+    def test_approval_issues_at_most_one_permit(self):
+        ledger = make_ledger()
+        approval = approval_obj()
+        first = issue(ledger, approval=approval)
+        with self.assertRaises(Refused) as caught:
+            issue(ledger, approval=approval)
+        self.assertEqual(caught.exception.code, "APPROVAL_ALREADY_USED")
+        self.assertFalse(ledger.is_consumed(first))
+
     def test_approval_scope_is_observation_only(self):
         with self.assertRaises(Refused) as caught:
             approval_obj(scope="PERMANENT")
@@ -321,6 +332,44 @@ class PermitLedgerTests(unittest.TestCase):
             thread.join()
         self.assertEqual(results.count("ok"), 1)
         self.assertEqual(results.count("PERMIT_ALREADY_CONSUMED"), 7)
+
+    def test_concurrent_issue_allocates_distinct_permit_ids(self):
+        ledger = make_ledger()
+        clock = FakeClock()
+        rendezvous = threading.Barrier(2)
+
+        class RendezvousDict(dict):
+            """Widens the allocation window so a missing lock is observable."""
+
+            def __setitem__(self, key, value):
+                try:
+                    rendezvous.wait(timeout=0.5)
+                except threading.BrokenBarrierError:
+                    pass
+                super().__setitem__(key, value)
+
+        ledger._permits = RendezvousDict()
+        results = []
+        results_lock = threading.Lock()
+
+        def worker(index):
+            approval = approval_obj(clock, approval_id="approval-thread-%d" % index)
+            try:
+                p = issue(ledger, clock, approval=approval)
+            except Refused as exc:
+                outcome = exc.code
+            else:
+                outcome = p.permit_id
+            with results_lock:
+                results.append(outcome)
+
+        threads = [threading.Thread(target=worker, args=(index,)) for index in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=5)
+        self.assertFalse(any(thread.is_alive() for thread in threads))
+        self.assertEqual(sorted(results), ["permit-0000", "permit-0001"])
 
     def test_consume_is_one_shot(self):
         ledger = make_ledger()
@@ -871,14 +920,39 @@ class RunnerTests(unittest.TestCase):
                 returned=True, return_proven=True, abort="LIMIT"
             )
         )
-        self.assertEqual(outcome.abort, "LIMIT")
+        self.assertEqual(outcome.abort, "ABORT")
+        self.assertEqual(outcome.report["abort"], "ABORT")
         self.assertFalse(outcome.report["returned"])
         self.assertFalse(outcome.report["return_proven"])
+
+    def test_outcome_abort_agrees_with_sanitized_report(self):
+        outcome, _, _ = self.run_once(
+            lambda state, limits: observation(abort="NOT_AN_ALLOWLISTED_CODE")
+        )
+        self.assertEqual(outcome.abort, "ABORT")
+        self.assertEqual(outcome.report["abort"], outcome.abort)
 
     def test_malformed_executor_result_aborts_cleanly(self):
         outcome, _, _ = self.run_once(lambda state, limits: {"not": "an observation"})
         self.assertEqual(outcome.abort, "OBSERVATION_MALFORMED")
         self.assertEqual(outcome.report["abort"], "OBSERVATION_MALFORMED")
+
+    def test_malformed_instruction_claim_aborts_without_leaking(self):
+        outcome, _, _ = self.run_once(
+            lambda state, limits: observation(instructions="10")
+        )
+        self.assertEqual(outcome.abort, "OBSERVATION_MALFORMED")
+        self.assertEqual(outcome.report["abort"], "OBSERVATION_MALFORMED")
+        self.assertEqual(outcome.report["instructions"], 0)
+        self.assertNotIn("10", outcome.report.values())
+        self.assertNotIn("10", str(outcome.report))
+
+    def test_non_sized_mmio_writes_aborts_without_raising(self):
+        outcome, _, _ = self.run_once(
+            lambda state, limits: observation(mmio_writes=5)
+        )
+        self.assertEqual(outcome.abort, "OBSERVATION_MALFORMED")
+        self.assertEqual(outcome.report["mmio_writes"], 0)
 
     def test_refused_executor_aborts_with_fixed_code(self):
         def executor(state, limits):
@@ -941,6 +1015,21 @@ class RunnerTests(unittest.TestCase):
         policy.finish_error = RuntimeError("finish")
         outcome, _, _ = self.run_once(lambda state, limits: observation(), policy=policy)
         self.assertEqual(outcome.abort, "FINISH_EXCEPTION")
+
+    def test_finish_cannot_desynchronize_outcome_and_report(self):
+        class DemotingPolicy(FakePolicy):
+            def finish(self, obs):
+                demoted = replace(obs, returned=False)
+                self.finished = demoted
+                return demoted
+
+        outcome, _, _ = self.run_once(
+            lambda state, limits: observation(returned=True, return_proven=False),
+            policy=DemotingPolicy(),
+        )
+        self.assertFalse(outcome.returned)
+        self.assertEqual(outcome.returned, outcome.report["returned"])
+        self.assertEqual(outcome.return_proven, outcome.report["return_proven"])
 
     def test_bram_change_aborts_the_observation(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1232,6 +1321,15 @@ class GenuineExecutorSafetyTests(unittest.TestCase):
         outcome = self.run_genuine(self.genuine(call))
         self.assertEqual(outcome.abort, "INSTRUCTION_COUNT_MISMATCH")
 
+    def test_genuine_self_report_without_charge_aborts(self):
+        def call(state, limits):
+            # Performs work but never uses the runtime charge hook.
+            return observation(instructions=10)
+
+        outcome = self.run_genuine(self.genuine(call))
+        self.assertEqual(outcome.abort, "INSTRUCTION_CHARGE_MISSING")
+        self.assertEqual(outcome.report["abort"], "INSTRUCTION_CHARGE_MISSING")
+
     def test_genuine_mmio_cross_check_mismatch_aborts(self):
         def call(state, limits):
             self.policy.charge_hook(10)
@@ -1249,6 +1347,62 @@ class GenuineExecutorSafetyTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, "MMIO_FORBIDDEN")
         self.assertEqual(side_effects, [])
         self.assertEqual(guard.writes, ())
+
+    def test_mmio_guard_does_not_carry_writes_across_runs(self):
+        clock = FakeClock()
+        ledger = make_ledger(clock, bram=self.digest)
+        policy = runner.SafetyPolicy(
+            ledger,
+            approval_obj(clock, bram_image_sha256=self.digest),
+            allowlist=frozenset({0x2000}),
+            clock=clock,
+        )
+        runs = []
+
+        def call(state, limits):
+            runs.append(True)
+            policy.charge_hook(10)
+            if len(runs) == 1:
+                policy.mmio_guard.before_write(0x2000, 1)
+            # Run 2 reports run 1's write without performing one.
+            return observation(instructions=10, mmio_writes=((0x2000, 1),))
+
+        executor = runner.GenuineExecutor(
+            call, charge_hook=policy.charge_hook, mmio_guard=policy.mmio_guard
+        )
+
+        def run():
+            return runner.ReferenceRunner(
+                policy,
+                executor,
+                consume=lambda p: ledger.consume(
+                    p,
+                    slot=SLOT,
+                    entry=ENTRY,
+                    run_id="run-1",
+                    rom_sha256=ROM,
+                    bram_image_sha256=self.digest,
+                    limits=Limits(),
+                ),
+                isolation=self.isolation_guard(),
+                clock=clock,
+            ).run(
+                slot=SLOT,
+                entry=ENTRY,
+                run_id="run-1",
+                rom_sha256=ROM,
+                bram_image_sha256=self.digest,
+                limits=Limits(),
+                state=entry_state(),
+            )
+
+        first = run()
+        self.assertIsNone(first.abort)
+        self.assertEqual(policy.mmio_guard.writes, ((0x2000, 1),))
+        policy._approval = replace(policy._approval, approval_id="approval-second")
+        second = run()
+        self.assertEqual(second.abort, "MMIO_WRITES_MISMATCH")
+        self.assertEqual(policy.mmio_guard.writes, ())
 
 
 class SanitizerTests(unittest.TestCase):
@@ -1272,6 +1426,28 @@ class SanitizerTests(unittest.TestCase):
         self.assertEqual(sanitize.sanitize_code("/home/user/secret"), "ABORT")
         self.assertEqual(sanitize.sanitize_code("TOTALLY_UNKNOWN_CODE"), "ABORT")
         self.assertEqual(sanitize.sanitize_code("MMIO_FORBIDDEN"), "MMIO_FORBIDDEN")
+        self.assertEqual(sanitize.sanitize_code("PERMIT_NOT_ISSUED"), "PERMIT_NOT_ISSUED")
+
+    def test_malformed_observation_fields_are_coerced_not_raised(self):
+        report = sanitize.sanitize(
+            observation(
+                instructions="10",
+                mmio_writes=5,
+                ram_delta=None,
+                bram_delta=object(),
+            )
+        )
+        self.assertEqual(set(report), set(sanitize.REPORT_KEYS))
+        self.assertEqual(report["instructions"], 0)
+        self.assertEqual(report["mmio_writes"], 0)
+        self.assertEqual(report["ram_delta_bytes"], 0)
+        self.assertEqual(report["bram_delta_bytes"], 0)
+        self.assertNotIn("10", report.values())
+        for value in (-1, True, None, 1.5):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    sanitize.sanitize(observation(instructions=value))["instructions"], 0
+                )
 
 
 class SpecLedgerTests(unittest.TestCase):
