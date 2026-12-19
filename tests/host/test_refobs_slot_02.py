@@ -23,10 +23,10 @@ def entry_state(**overrides):
     return EntryState(**fields)
 
 
-def observation(exit_state=None, *, returned=False, return_proven=False,
+def observation(exit_state=None, *, entry=None, returned=False, return_proven=False,
                 ram_delta=None, bram_delta=None, abort=None, instructions=7):
     return Observation(
-        entry=entry_state(),
+        entry=entry_state() if entry is None else entry,
         exit=exit_state,
         instructions=instructions,
         mmio_writes=(),
@@ -210,7 +210,72 @@ class ClassifyTests(unittest.TestCase):
         self.assertIsNone(out["mpr_preserved"])
         self.assertEqual(out["ram_write_count"], 0)
         self.assertFalse(out["bram_changed"])
-        self.assertEqual(out["abort"], "BUDGET_EXCEEDED")
+        self.assertTrue(out["aborted"])
+        # The runtime abort token is never echoed: only its presence is reported.
+        self.assertNotIn("BUDGET_EXCEEDED", repr(out))
+        self.assertNotIn("abort", out)
+
+    def test_foreign_slot_is_refused(self):
+        with self.assertRaises(Refused) as ctx:
+            self.adapter.classify(observation(entry=entry_state(slot=3)))
+        self.assertEqual(ctx.exception.code, S.IDENTITY_MISMATCH)
+
+    def test_foreign_entry_is_refused(self):
+        with self.assertRaises(Refused) as ctx:
+            self.adapter.classify(observation(entry=entry_state(entry=0xE007)))
+        self.assertEqual(ctx.exception.code, S.IDENTITY_MISMATCH)
+
+    def test_foreign_exit_state_is_refused(self):
+        for exit_state in (entry_state(slot=1), entry_state(entry=0xE005)):
+            with self.assertRaises(Refused) as ctx:
+                self.adapter.classify(observation(exit_state))
+            self.assertEqual(ctx.exception.code, S.IDENTITY_MISMATCH)
+
+    def test_identity_refusal_is_sanitized(self):
+        with self.assertRaises(Refused) as ctx:
+            self.adapter.classify(observation(entry=entry_state(slot=3, entry=0xE007)))
+        self.assertEqual(ctx.exception.code, "IDENTITY_MISMATCH")
+        self.assertNotIn("3", str(ctx.exception))
+        self.assertNotIn("E007", str(ctx.exception))
+
+    def test_no_exit_means_no_return_proof(self):
+        out = self.adapter.classify(observation(returned=True, return_proven=True))
+        self.assertFalse(out["exit_observed"])
+        self.assertFalse(out["return_proven"])
+        self.assertFalse(out["return_claim_consistent"])
+
+    def test_abort_clears_correlation_and_proof(self):
+        out = self.adapter.classify(observation(
+            entry_state(), returned=True, return_proven=True, abort="BUDGET_EXCEEDED"))
+        self.assertTrue(out["aborted"])
+        self.assertFalse(out["return_correlated"])
+        self.assertFalse(out["return_proven"])
+        self.assertFalse(out["return_claim_consistent"])
+        self.assertNotIn("BUDGET_EXCEEDED", repr(out))
+
+    def test_abort_without_claim_stays_consistent(self):
+        out = self.adapter.classify(observation(abort="MMIO_BLOCKED"))
+        self.assertTrue(out["aborted"])
+        self.assertFalse(out["return_correlated"])
+        self.assertFalse(out["return_proven"])
+        self.assertTrue(out["return_claim_consistent"])
+
+    def test_normal_exit_keeps_structural_fields(self):
+        exit_state = entry_state(a=0x11, x=0x22, y=0x33, p=0x03)
+        out = self.adapter.classify(observation(
+            exit_state, returned=True, return_proven=True,
+            ram_delta={0x2000: 1}, bram_delta={0x1000: 9}))
+        self.assertTrue(out["entry_matched"])
+        self.assertTrue(out["exit_observed"])
+        self.assertTrue(out["return_correlated"])
+        self.assertTrue(out["return_proven"])
+        self.assertTrue(out["return_claim_consistent"])
+        self.assertFalse(out["aborted"])
+        self.assertEqual(out["register_outputs"], {"a": 0x11, "x": 0x22, "y": 0x33, "p": 0x03})
+        self.assertTrue(out["mpr_preserved"])
+        self.assertEqual(out["ram_write_count"], 1)
+        self.assertTrue(out["bram_changed"])
+        self.assertEqual(out["instructions"], 7)
 
     def test_with_exit_reports_registers_and_mpr(self):
         exit_state = entry_state(a=0x11, x=0x22, y=0x33, p=0x03)

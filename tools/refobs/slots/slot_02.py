@@ -84,6 +84,7 @@ NON_INT_INPUT = "NON_INT_INPUT"
 OUT_OF_RANGE = "OUT_OF_RANGE"
 AMBIGUOUS_PROBE = "AMBIGUOUS_PROBE"
 BAD_OBSERVATION = "BAD_OBSERVATION"
+IDENTITY_MISMATCH = "IDENTITY_MISMATCH"
 
 MAX_U24 = 0xFFFFFF
 LEAD_IN_FRAMES = 150
@@ -236,8 +237,10 @@ class Slot02Adapter:
 
         Reports only structural fields: return correlation vs a proven return, register
         outputs only when an exit state exists, MPR preservation, RAM write count, BRAM
-        change and the runtime-supplied abort token. It defines no success/error code and
-        never upgrades a correlated return to a proven one.
+        change and whether the runtime aborted. The runtime abort token is never echoed; it
+        is reduced to the boolean ``aborted``. It defines no success/error code and never
+        upgrades a correlated return to a proven one: a proof needs an exit state, and an
+        abort clears both the correlation and the proof.
         """
         if not isinstance(observation, Observation):
             raise Refused(BAD_OBSERVATION)
@@ -245,6 +248,13 @@ class Slot02Adapter:
         if not isinstance(entry, EntryState) or not (
                 exit_state is None or isinstance(exit_state, EntryState)):
             raise Refused(BAD_OBSERVATION)
+        # This adapter classifies only its own entry point; a foreign observation is not
+        # relabelled as slot $02/$E006 evidence.
+        if entry.slot != self.slot or entry.entry != self.entry:
+            raise Refused(IDENTITY_MISMATCH)
+        if exit_state is not None and (exit_state.slot != self.slot
+                                       or exit_state.entry != self.entry):
+            raise Refused(IDENTITY_MISMATCH)
         for name, value in (("returned", observation.returned),
                             ("return_proven", observation.return_proven)):
             if type(value) is not bool:
@@ -256,6 +266,7 @@ class Slot02Adapter:
             raise Refused(BAD_OBSERVATION)
         ram_write_count = len(observation.ram_delta)
         bram_changed = len(observation.bram_delta) > 0
+        aborted = observation.abort is not None
 
         if exit_state is None:
             registers = None
@@ -265,20 +276,25 @@ class Slot02Adapter:
                          "y": exit_state.y, "p": exit_state.p}
             mpr_preserved = tuple(entry.mpr) == tuple(exit_state.mpr)
 
-        return_proven = observation.return_proven and observation.returned
+        # An abort means the attempt did not terminate normally, so neither a return
+        # correlation nor a return proof survives it. A proof also needs an observed exit
+        # state: without one there is no termination evidence to certify.
+        return_correlated = observation.returned and not aborted
+        return_proven = (observation.return_proven and return_correlated
+                         and exit_state is not None)
         return {
             "api_id": self.api_id,
             "slot": self.slot,
             "entry": self.entry,
-            "entry_matched": entry.slot == self.slot and entry.entry == self.entry,
+            "entry_matched": True,
             "instructions": observation.instructions,
-            "return_correlated": observation.returned,
+            "return_correlated": return_correlated,
             "return_proven": return_proven,
-            "return_claim_consistent": observation.returned or not observation.return_proven,
+            "return_claim_consistent": not observation.return_proven or return_proven,
             "exit_observed": exit_state is not None,
             "register_outputs": registers,
             "mpr_preserved": mpr_preserved,
             "ram_write_count": ram_write_count,
             "bram_changed": bram_changed,
-            "abort": observation.abort,
+            "aborted": aborted,
         }
