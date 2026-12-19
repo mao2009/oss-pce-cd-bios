@@ -10,10 +10,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tools"))
 
-from tools.refobs import contract  # noqa: E402
-from tools.refobs.slots import slot_1d  # noqa: E402
+from refobs import contract  # noqa: E402
+from refobs.slots import slot_1d  # noqa: E402
 
 ENTRY_STATE = contract.EntryState(
     slot=29,
@@ -58,7 +58,7 @@ class Slot1DIdentityTests(unittest.TestCase):
 
     def test_depends_only_on_contract(self):
         source = Path(slot_1d.__file__).read_text(encoding="utf-8")
-        self.assertIn("from tools.refobs.contract import", source)
+        self.assertIn("from ..contract import", source)
         self.assertNotIn("refobs.runtime", source)
         self.assertNotIn("slot_4a", source)
         self.assertNotIn("slot_02", source)
@@ -330,6 +330,27 @@ class Slot1DClassificationTests(unittest.TestCase):
         self.assertIsNone(result["termination_observed"])
         self.assertIsNone(result["entries_observed"])
         self.assertFalse(result["return_proven"])
+
+    def test_mpr_change_is_surfaced(self):
+        entry = ENTRY_STATE
+        changed = contract.EntryState(
+            slot=entry.slot, entry=entry.entry, a=entry.a, x=entry.x, y=entry.y,
+            p=entry.p, sp=entry.sp, mpr=(0x01,) + tuple(entry.mpr[1:]),
+        )
+        result = self.adapter.classify(make_observation(exit=changed))
+        self.assertTrue(result["exit_recorded"])
+        self.assertTrue(result["mpr_changed"])
+        result = self.adapter.classify(make_observation(exit=None))
+        self.assertFalse(result["exit_recorded"])
+        self.assertFalse(result["mpr_changed"])
+
+    def test_abort_clears_return_claims(self):
+        result = self.adapter.classify(
+            make_observation(returned=True, return_proven=True, abort="LIMIT")
+        )
+        self.assertFalse(result["return_correlated"])
+        self.assertFalse(result["return_proven"])
+        self.assertIsNone(result["termination_observed"])
 
     def test_entries_observed_is_never_claimed(self):
         for observation in (

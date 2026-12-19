@@ -26,7 +26,7 @@ import hashlib
 from dataclasses import dataclass
 from typing import Any, Mapping
 
-from tools.refobs.contract import Limits, Observation, Refused
+from ..contract import Limits, Observation, Refused
 
 SLOT = 29
 ENTRY = 0xE057
@@ -242,14 +242,25 @@ class Slot1DAdapter:
         """
         bram_delta = observation.bram_delta or {}
         ram_delta = observation.ram_delta or {}
-        return_proven = bool(observation.returned and observation.return_proven)
+        aborted = observation.abort is not None
+        exit_recorded = observation.exit is not None
+        mpr_changed = bool(
+            exit_recorded
+            and tuple(observation.exit.mpr) != tuple(observation.entry.mpr)
+        )
+        return_correlated = bool(observation.returned) and not aborted
+        return_proven = bool(
+            observation.returned and observation.return_proven
+        ) and not aborted
         return {
             "api_id": API_ID,
             "evidence": "STRUCTURAL_ONLY",
             "abi_status": "UNKNOWN",
             "side_effects": SIDE_EFFECTS,
-            "return_correlated": bool(observation.returned),
+            "return_correlated": return_correlated,
             "return_proven": return_proven,
+            "exit_recorded": exit_recorded,
+            "mpr_changed": mpr_changed,
             "entries_observed": None,
             "termination_observed": True if return_proven else None,
             "ram_written_bytes": len(ram_delta),
