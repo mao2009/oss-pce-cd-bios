@@ -333,3 +333,54 @@ None. This is an observation record: reference JSR 0/81, genuine ABI VERIFIED
 0/81, DEV_CALLABLE false, `release_eligible=false`, G5_OBSERVED=false. The
 existing `$4A` implementation (`src/ex_memopen.s`, DEV_EXPERIMENTAL) is
 unchanged and remains not genuine.
+
+## 8. Re-observation under the current checker (2026-12-19)
+
+Status: observation record update only. No gate change: reference JSR 0/81,
+genuine ABI VERIFIED 0/81, DEV_CALLABLE false, `release_eligible=false`.
+
+- Base: `origin/main` `6a542321e3578d0470bd4d8401697d17eed75890`.
+- Inputs: the same Owner-provided genuine System Card image and commercial
+  media A (sorted CUE index 0), read-only. No title, path, hash or sector
+  content is recorded here.
+- Method: `tests/integration/geargrafx_4a_read_trace.py`, pinned Geargrafx,
+  periodic RUN pulse, 80,000,000 single-steps per cold/warm cycle,
+  `max_apicalls=64`, all read regions.
+
+### 8.1 Driver defect found and fixed
+
+The shared probe wrapper (`geargrafx_api_entry.run_probe`) always returns every
+record tag it knows, including empty lists for MEMDELTA/POSCTL/STWRITE/
+APIRETURN/READADDR, while the read-trace driver accepted only the read-trace
+tags. Every real run therefore ended in `FAIL unknown record tag ...` after a
+valid trace. The driver now accepts those tags only as **empty** lists; a
+non-empty list is a failure because the driver does not validate their
+semantics. Host tests cover both directions. No probe, core or reference-BIOS
+change was made.
+
+### 8.2 Result (OBSERVED)
+
+`PASS read trace valid with observed calls in both cycles`: 4 APICALL and 4
+RETURN candidates per cycle, cold and warm structurally identical, every
+candidate `ret_kind=correlated` (not a confirmed executed return), MPR1=`$F8`
+unchanged, and exactly one traced read hit per call at opcode `$FEBE`.
+
+| Call | Entry A/X/Y/P/SP | Return-candidate A/X/Y/P/SP |
+| --- | --- | --- |
+| 1 | `BD/FF/FF/81/255` | `68/83/FF/00/255` |
+| 2 | `00/FF/FF/03/255` | `68/83/FF/00/255` |
+| 3 | `00/15/FF/03/247` | `68/83/FF/00/247` |
+| 4 | `FF/0F/FF/81/247` | `68/83/FF/00/247` |
+
+Within this one run the return candidate is constant across four distinct
+entry classes. That does not establish independence: the prior record
+(`§3`) observed `Y=0` on a different call set, so dependence on entry state,
+call site or budget is UNKNOWN. The meaning of `A=$68`/`X=$83` remains UNKNOWN.
+
+### 8.3 Classification
+
+- OBSERVED: four distinct entry classes; constant return candidate in this
+  run; one read hit per call; cold/warm structural equality.
+- NOT ESTABLISHED: executed return (correlation only), input/output
+  contract, success/failure conditions, any promotion of the values to ABI.
+- The `$FEBE` hit identity and data address remain as limited in §5/§6.
