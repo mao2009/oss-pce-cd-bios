@@ -108,6 +108,10 @@ class Slot4AAdapter:
         Both byte-range boundaries are probed for every input, skipping a value
         already equal to the baseline. The baseline must name all of A, X, Y and
         P; refusal is fail-closed with a fixed code.
+
+        Planning is not permission to execute: Lane D preflight refuses an
+        entry whose P has the IRQ mask clear, so an unmasked P probe is planned
+        here but cannot be run.
         """
         base = self.validate_inputs(baseline)
         if set(base) != set(INPUT_NAMES):
@@ -134,22 +138,26 @@ class Slot4AAdapter:
 
         ``return_correlated`` is the structural RETURN correlation and
         ``return_proven`` is the executed-RTS proof. They stay distinct: proof
-        additionally requires the correlation, a captured exit state and no
-        abort, and correlation is never upgraded to proof.
+        additionally requires the correlation and the ``return_proven`` token,
+        and correlation is never upgraded to proof. Correlation itself requires
+        a captured exit state and no abort, matching the runner's discard rule.
 
         ``irq_mask_maintained`` reports whether P bit 2 (the IRQ mask) is the
         same at entry and exit; it is ``None`` without an exit state.
-        ``execution_safe`` is false whenever the observation cannot be treated
-        as an executable success (abort, missing exit state, or a broken IRQ
-        mask). It is a structural marker only: the runtime gate belongs to
-        Lane D and this adapter never executes the callee.
+        ``irq_masked`` reports whether the mask is SET at both ends, which Lane D
+        preflight requires at entry. ``execution_safe`` is false whenever the
+        observation cannot be treated as an executable success: no correlated
+        return, abort, missing exit state, a broken IRQ mask, or an unmasked IRQ
+        at either end. It is a structural marker only: the runtime gate belongs
+        to Lane D and this adapter never executes the callee.
 
-        Exit registers and ``mpr_preserved`` exist only when an exit state was
-        captured. No success or error code is named or interpreted, and the
-        runtime's abort token is reduced to a boolean rather than echoed.
+        Malformed observation fields are refused with ``OBSERVATION_INVALID``
+        before any field is read. Exit registers and ``mpr_preserved`` exist
+        only when an exit state was captured. No success or error code is named
+        or interpreted, and the runtime's abort token is reduced to a boolean
+        rather than echoed.
         """
-        if not isinstance(observation, Observation):
-            raise Refused(OBSERVATION_INVALID)
+        _validate_observation(observation)
 
         entry = observation.entry
         exit_state = observation.exit
@@ -162,6 +170,7 @@ class Slot4AAdapter:
             a_out = x_out = y_out = p_out = None
             mpr_preserved = None
             irq_mask_maintained = None
+            irq_masked = None
         else:
             a_out = exit_state.a
             x_out = exit_state.x
@@ -171,8 +180,13 @@ class Slot4AAdapter:
             irq_mask_maintained = (
                 entry.p & IRQ_MASK
             ) == (exit_state.p & IRQ_MASK)
+            irq_masked = bool(entry.p & IRQ_MASK) and bool(
+                exit_state.p & IRQ_MASK
+            )
 
-        return_correlated = bool(observation.returned) and not aborted
+        return_correlated = (
+            bool(observation.returned) and not aborted and exit_state is not None
+        )
         return_proven = (
             return_correlated
             and bool(observation.return_proven)
@@ -181,7 +195,9 @@ class Slot4AAdapter:
         execution_safe = (
             exit_state is not None
             and not aborted
+            and return_correlated
             and irq_mask_maintained is True
+            and irq_masked is True
         )
 
         return {
@@ -193,11 +209,38 @@ class Slot4AAdapter:
             "p_out": p_out,
             "mpr_preserved": mpr_preserved,
             "irq_mask_maintained": irq_mask_maintained,
+            "irq_masked": irq_masked,
             "execution_safe": execution_safe,
-            "ram_written_bytes": _ram_written_bytes(observation.ram_delta),
+            "ram_delta_bytes": _ram_delta_bytes(observation.ram_delta),
             "bram_changed": bool(observation.bram_delta),
             "abort": aborted,
         }
+
+
+def _validate_observation(observation: Observation) -> None:
+    """Fail closed on malformed observation fields with a fixed code."""
+    if not isinstance(observation, Observation):
+        raise Refused(OBSERVATION_INVALID)
+    if not isinstance(observation.entry, EntryState):
+        raise Refused(OBSERVATION_INVALID)
+    if observation.exit is not None and not isinstance(
+        observation.exit, EntryState
+    ):
+        raise Refused(OBSERVATION_INVALID)
+    if not isinstance(observation.ram_delta, Mapping):
+        raise Refused(OBSERVATION_INVALID)
+    if not isinstance(observation.bram_delta, Mapping):
+        raise Refused(OBSERVATION_INVALID)
+    if not isinstance(observation.mmio_writes, (tuple, list)):
+        raise Refused(OBSERVATION_INVALID)
+    for pair in observation.mmio_writes:
+        if (
+            not isinstance(pair, (tuple, list))
+            or len(pair) != 2
+            or type(pair[0]) is not int
+            or type(pair[1]) is not int
+        ):
+            raise Refused(OBSERVATION_INVALID)
 
 
 def _require_identity(state: EntryState) -> None:
@@ -210,11 +253,14 @@ def _mpr(state: EntryState) -> tuple[int, ...]:
     return tuple(state.mpr)
 
 
-def _ram_written_bytes(ram_delta: Mapping[int, int]) -> int:
-    """Sum of RAM delta values: a byte count, never RAM content."""
-    total = 0
-    for value in ram_delta.values():
-        if type(value) is not int or value < 0:
+def _ram_delta_bytes(ram_delta: Mapping[int, int]) -> int:
+    """Entry count of the RAM delta: never RAM content.
+
+    The shared sanitizer reports ``len(ram_delta)`` and the contract does not
+    define per-address value semantics, so this adapter reports the same entry
+    count instead of summing values. Malformed entries are still refused.
+    """
+    for address, value in ram_delta.items():
+        if type(address) is not int or type(value) is not int or value < 0:
             raise Refused(OBSERVATION_INVALID)
-        total += value
-    return total
+    return len(ram_delta)

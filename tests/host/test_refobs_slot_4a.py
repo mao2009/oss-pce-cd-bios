@@ -193,7 +193,7 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(result["y_out"], 0x66)
         self.assertEqual(result["p_out"], 0x21)
         self.assertIs(result["mpr_preserved"], True)
-        self.assertEqual(result["ram_written_bytes"], 3)
+        self.assertEqual(result["ram_delta_bytes"], 2)
         self.assertIs(result["bram_changed"], False)
         self.assertIs(result["abort"], False)
 
@@ -201,8 +201,8 @@ class ClassifyTest(unittest.TestCase):
         result = self.adapter.classify(make_observation(exit=None))
         for field in ("a_out", "x_out", "y_out", "p_out", "mpr_preserved"):
             self.assertIsNone(result[field])
-        self.assertIs(result["return_correlated"], True)
-        self.assertEqual(result["ram_written_bytes"], 3)
+        self.assertIs(result["return_correlated"], False)
+        self.assertEqual(result["ram_delta_bytes"], 2)
 
     def test_mpr_not_preserved(self):
         exit_state = make_state(mpr=(0x00,) * 8)
@@ -242,11 +242,11 @@ class ClassifyTest(unittest.TestCase):
         self.assertIs(result["abort"], True)
         self.assertNotIn("BUDGET_EXCEEDED", result.values())
 
-    def test_ram_written_bytes_counts_deltas_only(self):
+    def test_ram_delta_bytes_counts_entries_only(self):
         result = self.adapter.classify(
             make_observation(ram_delta={0x2000: 1, 0x2001: 2, 0x2002: 3})
         )
-        self.assertEqual(result["ram_written_bytes"], 6)
+        self.assertEqual(result["ram_delta_bytes"], 3)
         self.assertNotIn(0x2000, result.values())
 
     def test_refuses_invalid_ram_delta(self):
@@ -318,7 +318,14 @@ class ClassifyReturnProofTest(unittest.TestCase):
         result = self.adapter.classify(
             make_observation(exit=None, returned=True, return_proven=True)
         )
+        self.assertIs(result["return_correlated"], False)
         self.assertIs(result["return_proven"], False)
+
+    def test_no_exit_state_cannot_correlate_return(self):
+        result = self.adapter.classify(
+            make_observation(exit=None, returned=True, abort=None)
+        )
+        self.assertIs(result["return_correlated"], False)
 
     def test_abort_clears_correlation_and_proof(self):
         result = self.adapter.classify(
@@ -383,6 +390,78 @@ class ClassifyIrqMaskTest(unittest.TestCase):
         )
         self.assertIs(result["irq_mask_maintained"], True)
         self.assertIs(result["execution_safe"], False)
+
+    def test_equal_unmasked_mask_is_unsafe(self):
+        result = self.adapter.classify(
+            make_observation(entry=make_state(p=0x20), exit=make_state(p=0x21))
+        )
+        self.assertIs(result["irq_mask_maintained"], True)
+        self.assertIs(result["irq_masked"], False)
+        self.assertIs(result["execution_safe"], False)
+
+    def test_equal_masked_mask_is_safe(self):
+        result = self.adapter.classify(
+            make_observation(entry=make_state(p=0x24), exit=make_state(p=0x25))
+        )
+        self.assertIs(result["irq_mask_maintained"], True)
+        self.assertIs(result["irq_masked"], True)
+        self.assertIs(result["execution_safe"], True)
+
+    def test_no_correlated_return_is_unsafe(self):
+        result = self.adapter.classify(
+            make_observation(
+                entry=make_state(p=0x24),
+                exit=make_state(p=0x24),
+                returned=False,
+            )
+        )
+        self.assertIs(result["return_correlated"], False)
+        self.assertIs(result["execution_safe"], False)
+
+
+class ClassifyMalformedObservationTest(unittest.TestCase):
+    """CR05-03: malformed Observation fields fail closed with a fixed code."""
+
+    def setUp(self):
+        self.adapter = Slot4AAdapter()
+
+    def assertRefused(self, **overrides):
+        with self.assertRaises(Refused) as caught:
+            self.adapter.classify(make_observation(**overrides))
+        self.assertEqual(caught.exception.code, "OBSERVATION_INVALID")
+
+    def test_refuses_non_entry_state_entry(self):
+        for entry in (None, {"slot": SLOT}, object()):
+            with self.subTest(entry=entry):
+                self.assertRefused(entry=entry)
+
+    def test_refuses_non_entry_state_exit(self):
+        for exit_state in ("exit", 1, object()):
+            with self.subTest(exit_state=exit_state):
+                self.assertRefused(exit=exit_state)
+
+    def test_refuses_non_mapping_deltas(self):
+        for field in ("ram_delta", "bram_delta"):
+            for value in (None, [], (), "delta", 3):
+                with self.subTest(field=field, value=value):
+                    self.assertRefused(**{field: value})
+
+    def test_refuses_non_sequence_mmio_writes(self):
+        for value in (None, 3, "mmio", {0x1000: 1}):
+            with self.subTest(value=value):
+                self.assertRefused(mmio_writes=value)
+
+    def test_refuses_malformed_mmio_pairs(self):
+        for pair in (
+            (0x1000,),
+            (0x1000, 1, 2),
+            ("1000", 1),
+            (0x1000, "1"),
+            (True, 1),
+            0x1000,
+        ):
+            with self.subTest(pair=pair):
+                self.assertRefused(mmio_writes=(pair,))
 
 
 if __name__ == "__main__":
