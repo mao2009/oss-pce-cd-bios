@@ -10,10 +10,10 @@ A genuine executor is never inferred: it must carry the runtime's explicit,
 non-guessable marker and be wired to the runtime-provided charge hook and MMIO
 guard by identity. Unmarked executors fail closed.
 
-The charge hook is cooperative: it enforces the in-flight budget only when the
-executor calls it. A genuine executor that never calls it can still run until
-the post-call wall-clock check, so the hook is not process containment. Review
-findings F5 and F8 remain open and are not addressed by this runtime.
+Genuine execution is structurally disabled: after every precondition passes,
+the run is refused with ``GENUINE_EXECUTION_DISABLED`` before the callable is
+invoked. An approval or permit never authorizes genuine execution; the trust
+boundary for enabling it is deferred to Issue #173.
 """
 import time
 from dataclasses import dataclass, replace
@@ -78,29 +78,14 @@ class GenuineExecutor:
 class ChargeHook:
     """Runtime in-flight budget hook handed to a genuine executor.
 
-    The hook counts its own invocations so a self-reported instruction count is
-    never trusted on its own: a genuine run must charge at least once. The count
-    is per-run and reset by :meth:`SafetyPolicy.authorize`.
+    Genuine execution is currently refused, so the runner never invokes it; the
+    hook remains the identity-checked object a genuine executor must carry.
     """
 
     def __init__(self, policy):
         self._policy = policy
-        self._charges = 0
-
-    @property
-    def charges(self):
-        return self._charges
-
-    @property
-    def instructions(self):
-        budget = self._policy.budget
-        return 0 if budget is None else budget.instructions
-
-    def reset(self):
-        self._charges = 0
 
     def __call__(self, instructions=1):
-        self._charges += 1
         self._policy.charge(instructions)
 
 
@@ -151,10 +136,9 @@ class SafetyPolicy:
         self._budget = self._budget_factory(permit.limits, clock=self._clock)
         self._budget.start()
         self._budget.charge_call()
-        # Per-run records: writes or charges from an earlier run must never
-        # satisfy this run's genuine-executor cross-checks.
+        # Per-run MMIO records: writes from an earlier run must never satisfy
+        # this run's checks.
         self._mmio_guard.reset()
-        self._charge_hook.reset()
         return permit
 
     def check_entry(self, state):
@@ -299,18 +283,6 @@ class ReferenceRunner:
             if not observation.exit.p & preflight.IRQ_MASK_BIT:
                 raise Refused("IRQ_UNMASKED_AFTER_RUN")
 
-    def _cross_check_genuine(self, observation):
-        hook = self._policy.charge_hook
-        if hook.charges == 0:
-            # Zero-trust of self-report: an executor that never charged may not
-            # claim instructions it was never made to pay for.
-            raise Refused("INSTRUCTION_CHARGE_MISSING")
-        if hook.instructions != observation.instructions:
-            raise Refused("INSTRUCTION_COUNT_MISMATCH")
-        approved = tuple(self._policy.mmio_guard.writes)
-        if tuple(observation.mmio_writes) != approved:
-            raise Refused("MMIO_WRITES_MISMATCH")
-
     def run(self, *, slot, entry, run_id, rom_sha256, bram_image_sha256, limits, state):
         """Attempt one observation. The permit is consumed at most once."""
         abort = None
@@ -342,9 +314,13 @@ class ReferenceRunner:
             self._policy.check_entry(state)
             genuine = self._executor_is_genuine()
             if genuine:
+                # Every precondition keeps its specific refusal, but a satisfied
+                # precondition set never authorizes execution: there is no flag,
+                # approval or executor attribute that can reach the callable.
                 self._require_genuine_preconditions(permit)
                 self._isolation.begin()
                 isolation_started = True
+                raise Refused("GENUINE_EXECUTION_DISABLED")
             elif self._isolation is not None:
                 self._isolation.begin()
                 isolation_started = True
@@ -358,10 +334,7 @@ class ReferenceRunner:
                 raise Refused("OBSERVATION_MALFORMED")
             self._check_observation_shape(observation)
             self._check_observation_identity(observation, permit)
-            if genuine:
-                self._cross_check_genuine(observation)
-            else:
-                self._policy.charge(observation.instructions)
+            self._policy.charge(observation.instructions)
         except Refused as exc:
             abort = exc.code
         except TimeoutError:
