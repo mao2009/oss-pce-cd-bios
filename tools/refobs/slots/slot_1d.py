@@ -234,12 +234,17 @@ class Slot1DAdapter:
         A correlated return is never upgraded to a proven return. Entry count
         and termination are only reported from documented structural fields;
         no such field exists for the enumeration count, so ``entries_observed``
-        is always ``None``. Termination is ``True`` only when an executed return
-        instruction was proven, otherwise ``None``. Any non-empty BRAM delta is
-        reported as a suspected write: ``$1D`` is side-effect-UNKNOWN and is
-        never assumed read-only. No error code is named and no enumeration
-        semantics are claimed.
+        is always ``None``. Termination is ``True`` only when an exit state was
+        recorded, an executed return instruction was proven, and no abort
+        occurred; otherwise it is ``None``. The observation's entry (and exit,
+        when present) must identify this slot and entry, or a sanitized
+        :class:`Refused` is raised. An abort is reduced to the boolean
+        ``aborted`` field: the raw token is never echoed. Any non-empty BRAM
+        delta is reported as a suspected write: ``$1D`` is side-effect-UNKNOWN
+        and is never assumed read-only. No error code is named and no
+        enumeration semantics are claimed.
         """
+        self._require_identity(observation)
         bram_delta = observation.bram_delta or {}
         ram_delta = observation.ram_delta or {}
         aborted = observation.abort is not None
@@ -252,6 +257,7 @@ class Slot1DAdapter:
         return_proven = bool(
             observation.returned and observation.return_proven
         ) and not aborted
+        terminated = exit_recorded and return_proven and not aborted
         return {
             "api_id": API_ID,
             "evidence": "STRUCTURAL_ONLY",
@@ -262,9 +268,21 @@ class Slot1DAdapter:
             "exit_recorded": exit_recorded,
             "mpr_changed": mpr_changed,
             "entries_observed": None,
-            "termination_observed": True if return_proven else None,
+            "termination_observed": True if terminated else None,
             "ram_written_bytes": len(ram_delta),
             "bram_changed": bool(bram_delta),
             "bram_write_suspected": bool(bram_delta),
-            "abort": observation.abort,
+            "aborted": aborted,
         }
+
+    @staticmethod
+    def _require_identity(observation: Observation) -> None:
+        """Refuse an observation recorded for another slot or entry."""
+        entry = observation.entry
+        if entry.slot != SLOT or entry.entry != ENTRY:
+            raise Refused("OBSERVATION_IDENTITY_MISMATCH")
+        exit_state = observation.exit
+        if exit_state is not None and (
+            exit_state.slot != SLOT or exit_state.entry != ENTRY
+        ):
+            raise Refused("OBSERVATION_IDENTITY_MISMATCH")

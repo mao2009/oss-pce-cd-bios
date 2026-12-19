@@ -286,7 +286,7 @@ class Slot1DClassificationTests(unittest.TestCase):
         self.assertEqual(result["ram_written_bytes"], 0)
         self.assertFalse(result["bram_changed"])
         self.assertFalse(result["bram_write_suspected"])
-        self.assertIsNone(result["abort"])
+        self.assertFalse(result["aborted"])
 
     def test_any_bram_delta_is_a_suspected_write(self):
         for delta in ({0: 1}, {0x7FF: 0x00}, {0: 0, 1: 0}):
@@ -310,12 +310,26 @@ class Slot1DClassificationTests(unittest.TestCase):
         self.assertFalse(result["return_proven"])
         self.assertIsNone(result["termination_observed"])
 
-    def test_proven_return_sets_termination(self):
+    def test_proven_return_with_recorded_exit_sets_termination(self):
         result = self.adapter.classify(
-            make_observation(returned=True, return_proven=True)
+            make_observation(exit=ENTRY_STATE, returned=True, return_proven=True)
         )
         self.assertTrue(result["return_proven"])
         self.assertIs(result["termination_observed"], True)
+
+    def test_proven_return_without_recorded_exit_is_not_termination(self):
+        result = self.adapter.classify(
+            make_observation(exit=None, returned=True, return_proven=True)
+        )
+        self.assertIsNot(result["termination_observed"], True)
+        self.assertIsNone(result["termination_observed"])
+
+    def test_recorded_exit_without_proof_is_not_termination(self):
+        result = self.adapter.classify(
+            make_observation(exit=ENTRY_STATE, returned=True, return_proven=False)
+        )
+        self.assertTrue(result["exit_recorded"])
+        self.assertIsNot(result["termination_observed"], True)
 
     def test_ram_written_bytes_counts_changed_bytes(self):
         result = self.adapter.classify(
@@ -326,10 +340,65 @@ class Slot1DClassificationTests(unittest.TestCase):
     def test_no_exit_case(self):
         observation = make_observation(exit=None, returned=False, abort="LIMIT")
         result = self.adapter.classify(observation)
-        self.assertEqual(result["abort"], "LIMIT")
+        self.assertTrue(result["aborted"])
         self.assertIsNone(result["termination_observed"])
         self.assertIsNone(result["entries_observed"])
         self.assertFalse(result["return_proven"])
+
+    def test_abort_token_is_not_echoed(self):
+        token = "RAW-ABORT-TOKEN-9f3c"
+        result = self.adapter.classify(
+            make_observation(returned=True, return_proven=True, abort=token)
+        )
+        self.assertTrue(result["aborted"])
+        self.assertNotIn(token, repr(result))
+        for value in result.values():
+            self.assertNotEqual(value, token)
+
+    def test_foreign_entry_identity_refused(self):
+        foreign = contract.EntryState(
+            slot=ENTRY_STATE.slot,
+            entry=0xE058,
+            a=ENTRY_STATE.a,
+            x=ENTRY_STATE.x,
+            y=ENTRY_STATE.y,
+            p=ENTRY_STATE.p,
+            sp=ENTRY_STATE.sp,
+            mpr=ENTRY_STATE.mpr,
+        )
+        with self.assertRaises(contract.Refused) as ctx:
+            self.adapter.classify(make_observation(entry=foreign))
+        self.assertEqual(ctx.exception.code, "OBSERVATION_IDENTITY_MISMATCH")
+
+    def test_foreign_slot_identity_refused(self):
+        foreign = contract.EntryState(
+            slot=28,
+            entry=ENTRY_STATE.entry,
+            a=ENTRY_STATE.a,
+            x=ENTRY_STATE.x,
+            y=ENTRY_STATE.y,
+            p=ENTRY_STATE.p,
+            sp=ENTRY_STATE.sp,
+            mpr=ENTRY_STATE.mpr,
+        )
+        with self.assertRaises(contract.Refused) as ctx:
+            self.adapter.classify(make_observation(entry=foreign))
+        self.assertEqual(ctx.exception.code, "OBSERVATION_IDENTITY_MISMATCH")
+
+    def test_foreign_exit_identity_refused(self):
+        foreign_exit = contract.EntryState(
+            slot=ENTRY_STATE.slot,
+            entry=0xE058,
+            a=ENTRY_STATE.a,
+            x=ENTRY_STATE.x,
+            y=ENTRY_STATE.y,
+            p=ENTRY_STATE.p,
+            sp=ENTRY_STATE.sp,
+            mpr=ENTRY_STATE.mpr,
+        )
+        with self.assertRaises(contract.Refused) as ctx:
+            self.adapter.classify(make_observation(exit=foreign_exit))
+        self.assertEqual(ctx.exception.code, "OBSERVATION_IDENTITY_MISMATCH")
 
     def test_mpr_change_is_surfaced(self):
         entry = ENTRY_STATE
