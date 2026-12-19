@@ -640,6 +640,20 @@ def evidence_runs(records):
              "apicall_dropped": r.get("apicall_dropped", 0)} for r in records["RUN"]]
 
 
+def commercial_evidence(records, verdict, detail):
+    """Local-only commercial evidence: structural records, no RAM dumps or paths.
+
+    APICALL/RETURN/POSCTL/READADDR are kept so a watched call's entry state and
+    its correlated post-return candidate are reproducible from the saved JSON
+    instead of being discarded after the run. RETURN is a stack-correlation
+    candidate, not a confirmed executed return (R4.3).
+    """
+    return {"verdict": verdict, "detail": detail,
+            "apicalls": records["APICALL"], "returns": records["RETURN"],
+            "posctl": records["POSCTL"], "readaddr": records["READADDR"],
+            "runs": evidence_runs(records)}
+
+
 def _require(condition, message):
     if not condition:
         raise ValueError(message)
@@ -998,8 +1012,7 @@ def main():
             for c in calls:
                 print(f"  caller={hex(c['caller_pc'])} entry={hex(c['entry_pc'])} table={c['in_table']} slot={c['slot']} "
                       f"delta={c['sp_delta']} method={classify_apicall(c, commercial_stub)} return={c.get('stack_check')}")
-        evidence = {"verdict": verdict, "detail": detail, "apicalls": records["APICALL"],
-                    "runs": evidence_runs(records)}
+        evidence = commercial_evidence(records, verdict, detail)
         try:
             save_commercial_evidence(args.commercial_output, json.dumps(evidence, indent=2, sort_keys=True) + "\n")
         except ValueError as error:

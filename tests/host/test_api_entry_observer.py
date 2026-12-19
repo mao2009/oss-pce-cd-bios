@@ -10,8 +10,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests" / "integration"))
 from geargrafx_api_entry import (assert_commercial_clean, classify_apicall, classify_commercial,  # noqa: E402
-                                 finalize_read_addr, jsr_confirmed, list_registered_worktrees,
-                                 save_commercial_evidence, validate_commercial_output)
+                                 commercial_evidence, finalize_read_addr, jsr_confirmed,
+                                 list_registered_worktrees, save_commercial_evidence,
+                                 validate_commercial_output)
 
 
 def call(in_table=True, slot=2, delta=2, caller=0x3006, entry=None,
@@ -1252,6 +1253,22 @@ class EntryValidityTests(unittest.TestCase):
         records = {"CAP": [], "HIT": [], "PHASE": [], "RUN": [run],
                    "APICALL": agg_calls()}
         assert_commercial_clean(records)  # must not raise
+
+    def test_commercial_evidence_keeps_return_and_auxiliary_records(self):
+        run = {"cycle": "cold", "reason": "budget", "pc": 0x1234, "x": 0,
+               "halt_confirmed": False, "step": 1, "apicall_truncated": False,
+               "apicall_dropped": 0}
+        records = {"RUN": [run], "APICALL": [{"seq": 0}], "RETURN": [{"seq": 0}],
+                   "POSCTL": [{"seq": 0}], "READADDR": [{"seq": 0}],
+                   "CAP": [{"bios_loaded": True}], "HIT": [], "PHASE": []}
+        evidence = commercial_evidence(records, "BUDGET", "no confirmed halt")
+        self.assertEqual(set(evidence), {"verdict", "detail", "apicalls", "returns",
+                                         "posctl", "readaddr", "runs"})
+        self.assertEqual(evidence["returns"], [{"seq": 0}])
+        self.assertEqual(evidence["posctl"], [{"seq": 0}])
+        self.assertEqual(evidence["readaddr"], [{"seq": 0}])
+        self.assertNotIn("CAP", evidence)
+        self.assertEqual(evidence["runs"][0]["cycle"], "cold")
 
 
 class ConsumerAdditiveTests(unittest.TestCase):
