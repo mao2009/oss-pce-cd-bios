@@ -1237,22 +1237,35 @@ class GenuineExecutorSafetyTests(unittest.TestCase):
             state=entry_state(),
         )
 
-    def test_genuine_run_with_hooks_and_isolation_succeeds(self):
-        def call(state, limits):
-            self.policy.charge_hook(10)
-            return observation(instructions=10)
+    def test_genuine_run_with_all_preconditions_is_refused_and_calls_zero(self):
+        calls = []
 
-        outcome = self.run_genuine(self.genuine(call))
-        self.assertIsNone(outcome.abort)
-        self.assertTrue(outcome.returned)
+        def call(state, limits):
+            calls.append(True)
+            self.policy.charge_hook(10)
+            self.policy.mmio_guard.before_write(0x2000, 1)
+            return observation(instructions=10, mmio_writes=((0x2000, 1),))
+
+        outcome = self.run_genuine(
+            self.genuine(call), isolation_guard=self.isolation_guard()
+        )
+        self.assertEqual(outcome.abort, "GENUINE_EXECUTION_DISABLED")
+        self.assertEqual(outcome.report["abort"], "GENUINE_EXECUTION_DISABLED")
+        self.assertEqual(calls, [])
+        self.assertEqual(self.policy.mmio_guard.writes, ())
 
     def test_in_flight_budget_hook_stops_overrun(self):
-        def call(state, limits):
+        self.policy.authorize(
+            slot=SLOT,
+            entry=ENTRY,
+            run_id="run-1",
+            rom_sha256=ROM,
+            bram_image_sha256=self.digest,
+            limits=Limits(),
+        )
+        with self.assertRaises(Refused) as caught:
             self.policy.charge_hook(100_001)
-            return observation(instructions=100_001)
-
-        outcome = self.run_genuine(self.genuine(call))
-        self.assertEqual(outcome.abort, "BUDGET_INSTRUCTIONS")
+        self.assertEqual(caught.exception.code, "BUDGET_INSTRUCTIONS")
 
     def test_genuine_without_charge_hook_gets_zero_calls(self):
         calls = []
@@ -1313,30 +1326,20 @@ class GenuineExecutorSafetyTests(unittest.TestCase):
         self.assertEqual(outcome.abort, "BRAM_ISOLATION_UNPINNED")
         self.assertEqual(calls, [])
 
-    def test_genuine_instruction_cross_check_mismatch_aborts(self):
+    def test_no_executor_flag_enables_genuine_execution(self):
+        calls = []
+
         def call(state, limits):
-            self.policy.charge_hook(5)
-            return observation(instructions=10)
+            calls.append(True)
+            return observation()
 
-        outcome = self.run_genuine(self.genuine(call))
-        self.assertEqual(outcome.abort, "INSTRUCTION_COUNT_MISMATCH")
-
-    def test_genuine_self_report_without_charge_aborts(self):
-        def call(state, limits):
-            # Performs work but never uses the runtime charge hook.
-            return observation(instructions=10)
-
-        outcome = self.run_genuine(self.genuine(call))
-        self.assertEqual(outcome.abort, "INSTRUCTION_CHARGE_MISSING")
-        self.assertEqual(outcome.report["abort"], "INSTRUCTION_CHARGE_MISSING")
-
-    def test_genuine_mmio_cross_check_mismatch_aborts(self):
-        def call(state, limits):
-            self.policy.charge_hook(10)
-            return observation(instructions=10, mmio_writes=((0x2000, 1),))
-
-        outcome = self.run_genuine(self.genuine(call))
-        self.assertEqual(outcome.abort, "MMIO_WRITES_MISMATCH")
+        executor = self.genuine(call)
+        executor.enabled = True
+        executor.approved = True
+        executor.permit = permit_obj()
+        outcome = self.run_genuine(executor)
+        self.assertEqual(outcome.abort, "GENUINE_EXECUTION_DISABLED")
+        self.assertEqual(calls, [])
 
     def test_forbidden_mmio_through_guard_refuses_before_side_effect(self):
         guard = self.policy.mmio_guard
@@ -1357,51 +1360,21 @@ class GenuineExecutorSafetyTests(unittest.TestCase):
             allowlist=frozenset({0x2000}),
             clock=clock,
         )
-        runs = []
-
-        def call(state, limits):
-            runs.append(True)
-            policy.charge_hook(10)
-            if len(runs) == 1:
-                policy.mmio_guard.before_write(0x2000, 1)
-            # Run 2 reports run 1's write without performing one.
-            return observation(instructions=10, mmio_writes=((0x2000, 1),))
-
-        executor = runner.GenuineExecutor(
-            call, charge_hook=policy.charge_hook, mmio_guard=policy.mmio_guard
-        )
-
-        def run():
-            return runner.ReferenceRunner(
-                policy,
-                executor,
-                consume=lambda p: ledger.consume(
-                    p,
-                    slot=SLOT,
-                    entry=ENTRY,
-                    run_id="run-1",
-                    rom_sha256=ROM,
-                    bram_image_sha256=self.digest,
-                    limits=Limits(),
-                ),
-                isolation=self.isolation_guard(),
-                clock=clock,
-            ).run(
+        def authorize():
+            return policy.authorize(
                 slot=SLOT,
                 entry=ENTRY,
                 run_id="run-1",
                 rom_sha256=ROM,
                 bram_image_sha256=self.digest,
                 limits=Limits(),
-                state=entry_state(),
             )
 
-        first = run()
-        self.assertIsNone(first.abort)
+        authorize()
+        policy.mmio_guard.before_write(0x2000, 1)
         self.assertEqual(policy.mmio_guard.writes, ((0x2000, 1),))
         policy._approval = replace(policy._approval, approval_id="approval-second")
-        second = run()
-        self.assertEqual(second.abort, "MMIO_WRITES_MISMATCH")
+        authorize()
         self.assertEqual(policy.mmio_guard.writes, ())
 
 
@@ -1427,6 +1400,10 @@ class SanitizerTests(unittest.TestCase):
         self.assertEqual(sanitize.sanitize_code("TOTALLY_UNKNOWN_CODE"), "ABORT")
         self.assertEqual(sanitize.sanitize_code("MMIO_FORBIDDEN"), "MMIO_FORBIDDEN")
         self.assertEqual(sanitize.sanitize_code("PERMIT_NOT_ISSUED"), "PERMIT_NOT_ISSUED")
+        self.assertEqual(
+            sanitize.sanitize_code("GENUINE_EXECUTION_DISABLED"),
+            "GENUINE_EXECUTION_DISABLED",
+        )
 
     def test_malformed_observation_fields_are_coerced_not_raised(self):
         report = sanitize.sanitize(
