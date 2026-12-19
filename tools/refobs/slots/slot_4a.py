@@ -14,7 +14,7 @@ Issue: #84, #1016.
 from types import MappingProxyType
 from typing import Any, Mapping
 
-from tools.refobs.contract import EntryState, Observation, Refused
+from ..contract import EntryState, Observation, Refused
 
 SLOT = 0x4A
 ENTRY = 0xE0DE

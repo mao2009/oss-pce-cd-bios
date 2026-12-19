@@ -9,15 +9,15 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tools"))
 
-from tools.refobs.contract import (  # noqa: E402
+from refobs.contract import (  # noqa: E402
     Adapter,
     EntryState,
     Observation,
     Refused,
 )
-from tools.refobs.slots.slot_4a import (  # noqa: E402
+from refobs.slots.slot_4a import (  # noqa: E402
     ENTRY,
     INPUT_NAMES,
     PERMIT_REQUIREMENTS,
