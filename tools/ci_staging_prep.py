@@ -278,6 +278,7 @@ _DEV_NEEDS_DEV_ONLY = frozenset({
     "dev-boot-internal",
     "dev-boot-internal-integration",
     "dev-boot-transition-integration",
+    "dev-ipl-connect-integration",
     "dev-cdreset",
     "dev-cdreset-integration",
     "dev-cd-base-integration",

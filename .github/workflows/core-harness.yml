@@ -51,6 +51,12 @@ jobs:
           set -euo pipefail
           mkdir -p build/debug/dev-boot-transition
           make dev-boot-transition-integration 2>&1 | tee build/debug/dev-boot-transition/run.log
+      - name: Normal DEV boot connects TOC INDEX 01 to the PUBLIC IPL loader, real Geargrafx (Issue #1279; not a BIOS path)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/debug/ipl-connect
+          make dev-ipl-connect-integration 2>&1 | tee build/debug/ipl-connect/run.log
       - name: Hand off harness log and evidence as an intermediate artifact (unverified here; the guard job checks them)
         run: |
           mkdir -p intermediate

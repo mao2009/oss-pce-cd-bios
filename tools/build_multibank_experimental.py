@@ -3517,6 +3517,15 @@ def run_profile(output, mode="debug", deadline=None, variant_sources=None,
         _asm(src_root / "src" / "cd_toc_select.s", output / "cd_toc_select.o")
         _asm(src_root / "src" / "cd_load_exec_probe.s", output / "cd_load_exec_probe.o",
              defines=('-D', 'BOOT_CD_CONTINUE'))
+        # Issue #1279: reuse the PUBLIC IPL loader core for the non-synthetic
+        # (TOC-selected) path instead of the diagnostic PCEX header. The same
+        # source stays the standalone test loader; IPL_SEL_RUNTIME takes the
+        # INDEX 01 LBA from boot_cd_continue, IPL_BOOT_SEGMENT links it into
+        # bank-0 BOOT, and IPL_NO_VECTORS keeps src/boot.s owning the vectors.
+        _asm(ROOT / "tests" / "integration" / "ipl_loader_rom.s",
+             output / "ipl_loader.o",
+             defines=('-D', 'IPL_PUBLIC', '-D', 'IPL_SEL_RUNTIME',
+                      '-D', 'IPL_NO_VECTORS', '-D', 'IPL_BOOT_SEGMENT'))
     for i in sorted(ov):
         _asm(ov[i], output / (ov[i].stem + ".o"))
 
