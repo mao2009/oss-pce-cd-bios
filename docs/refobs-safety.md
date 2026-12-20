@@ -35,7 +35,12 @@ stays 0/81.
   own session and process group, keeps the deadline in the parent, `SIGKILL`s
   the group on expiry, reaps it and confirms it is gone (`killpg(pgid, 0)` ->
   `ESRCH`), and treats the child result as untrusted JSON validated field by
-  field. No in-process fallback: unsupported platforms/threads refuse.
+  field. The child is handed the working image exposed by the BRAM isolation
+  guard (`BramIsolation.working_path`), never an independent caller path: a
+  mismatched path, a path without a guard, or a guard without a working path is
+  refused before any fork. A result observed after the parent's deadline (EOF or
+  waitpid) is rejected, not accepted as timely. No in-process fallback:
+  unsupported platforms/threads refuse.
   Limitations: `fork` is an interface boundary, not a secrecy boundary; a
   hostile child that deliberately escapes (`ptrace`, grandchild `setsid`) is
   outside the threat model; `PR_SET_PDEATHSIG` is Linux-only; the parent must

@@ -70,6 +70,16 @@ class BramIsolation:
         return self._expected_image
 
     @property
+    def working_path(self):
+        """The disposable image this guard pins and verifies."""
+        return self._working
+
+    @property
+    def original_path(self):
+        """The original save image, never handed to an executor."""
+        return self._original
+
+    @property
     def begun(self):
         return self._begun
 

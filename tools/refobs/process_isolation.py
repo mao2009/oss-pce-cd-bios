@@ -175,6 +175,38 @@ class _Malformed(Exception):
     """Internal marker: the child record is structurally invalid."""
 
 
+def _same_file(left, right):
+    """Identity of two paths: inode when both exist, real path otherwise."""
+    try:
+        return os.path.samefile(left, right)
+    except OSError:
+        return os.path.realpath(left) == os.path.realpath(right)
+
+
+def _bound_working_path(isolation, working_path):
+    """Return the one disposable image that is both verified and executed.
+
+    The child may only be handed the image the isolation guard pins and
+    verifies. A caller-supplied path is accepted only when it names the same
+    file; a path without a guard is refused, and so is a guard that exposes no
+    working path. This runs before any fork.
+    """
+    if isolation is None:
+        if working_path is not None:
+            raise Refused(ABORT_BRAM_MISSING)
+        return None
+    expected = getattr(isolation, "working_path", None)
+    if expected is None:
+        raise Refused(ABORT_BRAM_MISSING)
+    expected = os.fspath(expected)
+    if working_path is None:
+        return expected
+    given = os.fspath(working_path)
+    if not _same_file(given, expected):
+        raise Refused("BRAM_ISOLATION_MISMATCH")
+    return expected
+
+
 def _empty_outcome(abort):
     return ProcessOutcome(
         abort=abort,
@@ -515,7 +547,7 @@ def _read_payload(read_fd, deadline, clock):
         except InterruptedError:
             continue
         except OSError:
-            return b"".join(chunks), False, False
+            return b"".join(chunks), clock() >= deadline, False
         if not ready:
             return b"".join(chunks), True, False
         try:
@@ -523,9 +555,11 @@ def _read_payload(read_fd, deadline, clock):
         except InterruptedError:
             continue
         except OSError:
-            return b"".join(chunks), False, False
+            return b"".join(chunks), clock() >= deadline, False
         if not chunk:
-            return b"".join(chunks), False, False
+            # EOF after the deadline is not a timely result, even when the
+            # child finished earlier: the parent's clock is the only authority.
+            return b"".join(chunks), clock() >= deadline, False
         total += len(chunk)
         if total > _MAX_RESULT_BYTES:
             return b"".join(chunks), False, True
@@ -542,7 +576,9 @@ def _wait_child(pid, deadline, clock):
         except InterruptedError:
             continue
         if waited == pid:
-            return status, False
+            # The parent may have been descheduled past the deadline; a result
+            # observed after it is not accepted as timely.
+            return status, clock() >= deadline
         remaining = deadline - clock()
         if remaining <= 0:
             return None, True
@@ -641,9 +677,11 @@ class ProcessIsolation:
         if not process_isolation_supported():
             return _empty_outcome(ABORT_UNAVAILABLE)
 
-        context = ChildContext(
-            working_path=None if working_path is None else os.fspath(working_path)
-        )
+        try:
+            context_path = _bound_working_path(isolation, working_path)
+        except Refused as exc:
+            return _empty_outcome(exc.code)
+        context = ChildContext(working_path=context_path)
 
         # 1. Pin both BRAM digests before anything is spawned.
         begun = False
@@ -766,7 +804,7 @@ class ProcessIsolation:
                 status = _reap_bounded(pid)
             else:
                 status, timed_out = _wait_child(pid, deadline, self._clock)
-                if timed_out:
+                if timed_out and status is None:
                     _kill_tree(pid)
                     status = _reap_bounded(pid)
         except BaseException:

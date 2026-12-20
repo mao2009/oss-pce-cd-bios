@@ -370,6 +370,113 @@ class ProcessIsolationTests(unittest.TestCase):
         self.assertEqual(outcome.abort, pi.ABORT_BRAM_CHECK_EXCEPTION)
         self.assert_group_gone(outcome)
 
+    # -- R1: the verified image is the executed image ----------------------
+
+    def test_guard_and_a_different_working_path_refuses_before_fork(self):
+        original, working, digest = self.bram_pair()
+        other = self.tmp / "other.bram"
+        other.write_bytes(b"0123456789")
+        guard = self.bram_guard(original, working, digest)
+
+        def executor(context, state, limits):
+            self.info.write_text("ran")
+            return returned_observation(state)
+
+        outcome = self.run_isolated(
+            executor, isolation=guard, working_path=other
+        )
+        self.assertEqual(outcome.abort, "BRAM_ISOLATION_MISMATCH")
+        self.assertFalse(self.info.exists())
+        self.assertIsNone(outcome.process_group)
+
+    def test_working_path_without_a_guard_refuses_before_fork(self):
+        _original, working, _digest = self.bram_pair()
+
+        def executor(context, state, limits):
+            self.info.write_text("ran")
+            return returned_observation(state)
+
+        outcome = self.run_isolated(executor, working_path=working)
+        self.assertEqual(outcome.abort, pi.ABORT_BRAM_MISSING)
+        self.assertFalse(self.info.exists())
+        self.assertIsNone(outcome.process_group)
+
+    def test_guard_without_an_exposed_working_path_refuses(self):
+        class GuardWithoutPath:
+            def begin(self):
+                return None
+
+            def verify_after(self):
+                return None
+
+        def executor(context, state, limits):
+            self.info.write_text("ran")
+            return returned_observation(state)
+
+        outcome = self.run_isolated(executor, isolation=GuardWithoutPath())
+        self.assertEqual(outcome.abort, pi.ABORT_BRAM_MISSING)
+        self.assertFalse(self.info.exists())
+
+    def test_the_guard_path_is_used_when_the_caller_passes_none(self):
+        original, working, digest = self.bram_pair()
+        guard = self.bram_guard(original, working, digest)
+
+        def executor(context, state, limits):
+            self.info.write_text("" if context.working_path is None else context.working_path)
+            return returned_observation(state)
+
+        outcome = self.run_isolated(executor, isolation=guard)
+        self.assertIsNone(outcome.abort)
+        # The child is handed exactly the image the guard verified.
+        self.assertEqual(self.info.read_text(), os.fspath(working))
+        self.assert_group_gone(outcome)
+
+    # -- R2: a result observed after the deadline is not accepted ----------
+
+    def test_eof_after_the_deadline_is_rejected(self):
+        read_fd, write_fd = os.pipe()
+        self.addCleanup(os.close, read_fd)
+        os.write(write_fd, b"payload")
+        os.close(write_fd)
+        ticks = iter([0.5, 0.9, 1.5])
+
+        payload, expired, too_large = pi._read_payload(
+            read_fd, deadline=1.0, clock=lambda: next(ticks, 1.5)
+        )
+        self.assertEqual(payload, b"payload")
+        self.assertTrue(expired)
+        self.assertFalse(too_large)
+
+    def test_reap_after_the_deadline_is_a_timeout(self):
+        with mock.patch.object(pi.os, "waitpid", return_value=(4242, 0)):
+            status, timed_out = pi._wait_child(4242, 1.0, lambda: 2.0)
+        self.assertEqual(status, 0)
+        self.assertTrue(timed_out)
+
+    def test_reap_before_the_deadline_is_not_a_timeout(self):
+        with mock.patch.object(pi.os, "waitpid", return_value=(4242, 0)):
+            status, timed_out = pi._wait_child(4242, 1.0, lambda: 0.5)
+        self.assertEqual(status, 0)
+        self.assertFalse(timed_out)
+
+    def test_a_result_observed_after_the_deadline_is_not_accepted(self):
+        # The clock is still inside the limit when the parent starts waiting,
+        # and past it when the already-written result is observed.
+        ticks = iter([0.0, 0.5, 0.9, 1.5, 1.5, 1.5])
+
+        def executor(context, state, limits):
+            return returned_observation(state)
+
+        outcome = pi.ProcessIsolation(clock=lambda: next(ticks, 1.5)).run(
+            executor=executor,
+            state=entry_state(),
+            limits=Limits(max_seconds=1.0),
+        )
+        self.assertEqual(outcome.abort, pi.ABORT_DEADLINE)
+        self.assertFalse(outcome.returned)
+        self.assertFalse(outcome.return_proven)
+        self.assert_group_gone(outcome)
+
     # -- the boundary itself ------------------------------------------------
 
     def test_child_does_not_inherit_parent_file_handles(self):
