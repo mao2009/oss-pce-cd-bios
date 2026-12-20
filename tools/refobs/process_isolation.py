@@ -40,8 +40,12 @@ child that deliberately escapes via ptrace or by writing outside its group; it
 is an isolation boundary for a non-cooperating but ordinary executor.
 
 ``fork`` requires a single-threaded parent to be fully safe. The run refuses
-off the main thread; a parent with other live threads is a documented
-limitation of the fork-based host model.
+off the main thread and refuses when any other Python thread is alive
+(``threading.active_count() != 1``); a parent with other live threads is a
+documented limitation of the fork-based host model. Threads created outside
+Python cannot be seen from Python: the integration that eventually wires this
+module into a real executor must guarantee a single-threaded parent (or use a
+different isolation design), and this module does not claim that guarantee.
 """
 import errno
 import json
@@ -112,6 +116,10 @@ _POLL_SECONDS = 0.01
 def process_isolation_supported():
     """True when this platform/thread can fork into its own process group."""
     if threading.current_thread() is not threading.main_thread():
+        return False
+    # Being on the main thread does not prove that no other Python thread
+    # exists; a second thread could reap the child behind our back.
+    if threading.active_count() != 1:
         return False
     for name in ("fork", "setsid", "killpg", "waitpid", "waitid", "_exit",
                  "pipe", "closerange"):
@@ -736,19 +744,19 @@ def _leader_frozen(pid):
     Returns ``"frozen"`` when the leader can no longer run -- stopped
     (``SIGSTOP`` cannot be caught) or a zombie -- so it cannot call ``setsid``
     or spawn a new group member between the group check and the group kill.
-    ``"running"`` means the state could not be confirmed within the bound.
-    ``"lost"`` means ``waitid`` answered ``ECHILD``: ownership is gone and the
-    caller must send no further signal.
+    ``"running"`` means the state could not be confirmed within the bound
+    (a timeout, not an ownership answer). ``"lost"`` means ``waitid`` answered
+    ``ECHILD`` (ownership gone) and ``"unknown"`` means the probe itself failed:
+    the caller must send no further signal for either.
     """
     end = time.monotonic() + _GROUP_GONE_SECONDS
     while time.monotonic() < end:
         state = _leader_state(pid)
         if state == "done":
             return "frozen"
-        if state == "lost":
-            return "lost"
-        if state == "unknown":
-            return "running"
+        if state in ("lost", "unknown"):
+            # Ownership is not proven: the caller must not signal.
+            return state
         time.sleep(_POLL_SECONDS)
     return "running"
 
@@ -788,8 +796,9 @@ def _stop_group_and_reap(pid):
         # The id no longer belongs to us: send nothing else.
         return None, False
     frozen = _leader_frozen(pid)
-    if frozen == "lost":
-        # The PID may already belong to an unrelated process: send nothing.
+    if frozen in ("lost", "unknown"):
+        # The PID may already belong to an unrelated process, or ownership
+        # could not be read: send nothing.
         return None, False
     confirmed = frozen == "frozen"
     try:
@@ -834,38 +843,28 @@ def _wait_ownership_available():
         return False
     if pid == 0:  # pragma: no cover - probe child
         os._exit(0)
-    owned = True
-    exited = False
+    end = time.monotonic() + _GROUP_GONE_SECONDS
+    while time.monotonic() < end:
+        state = _leader_state(pid)
+        if state == "done":
+            # The probe is a zombie: its PID is reserved, so reaping it is
+            # enough and no signal is needed.
+            return _reap_bounded(pid) is not None
+        if state in ("lost", "unknown"):
+            # Ownership is not proven: never signal. A bounded non-blocking
+            # reap is harmless and may release an already-dead probe.
+            _reap_bounded(pid)
+            return False
+        time.sleep(_POLL_SECONDS)
+    # Timed out while the probe was still running and never observed as
+    # reaped: it was forked by us and the single-threaded contract means no
+    # one else can have reaped it, so stopping it is PID-safe.
     try:
-        end = time.monotonic() + _GROUP_GONE_SECONDS
-        while time.monotonic() < end:
-            try:
-                info = os.waitid(
-                    os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT
-                )
-            except ChildProcessError:
-                owned = False
-                return False
-            except InterruptedError:
-                continue
-            except OSError:
-                return False
-            if info is not None:
-                exited = True
-                return True
-            time.sleep(_POLL_SECONDS)
-        return False
-    finally:
-        if owned:
-            if not exited:
-                try:
-                    os.kill(pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError):
-                    pass
-            try:
-                os.waitpid(pid, 0)
-            except (ChildProcessError, OSError):
-                pass
+        os.kill(pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+    _reap_bounded(pid)
+    return False
 
 
 def _close_quietly(fd):

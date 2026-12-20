@@ -61,7 +61,17 @@ stays 0/81.
   result. The child closes inherited descriptors by `/proc/self/fd`
   enumeration; when that is unavailable (or a close fails), it refuses with
   `PROCESS_FD_SWEEP_UNAVAILABLE` instead of running with an unknown inherited
-  set, and re-checks the pinned BRAM identity immediately before calling
+  set. Before the executor is forked, exclusive wait ownership is verified: a
+  `SIGCHLD` disposition that could auto-reap, or a probe child reaped behind
+  the parent's back (`SA_NOCLDWAIT`), refuses. Ownership answers are three
+  valued per PID (`done`/`running`/`lost`/`unknown`): `ECHILD` and unreadable
+  probes never lead to a signal, not even `SIGSTOP`, and only a `done` leader
+  counts as frozen. A stop timeout is distinct from an ownership failure: it
+  may still signal because the PID is reserved (the child is unreaped and was
+  proven ours), but it is never reported as confirmed cleanup. The parent must
+  be single-threaded (`active_count == 1`); threads created outside Python
+  cannot be detected and are an explicit integration-time obligation. It
+  re-checks the pinned BRAM identity immediately before calling
   the executor. Untrusted guard access becomes a fixed abort before any fork.
   No in-process fallback: unsupported platforms/threads refuse.
   Limitations: `fork` is an interface boundary, not a secrecy boundary; a

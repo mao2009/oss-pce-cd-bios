@@ -1143,6 +1143,63 @@ class ProcessIsolationTests(unittest.TestCase):
         kill.assert_not_called()
         killpg.assert_not_called()
 
+    def test_unknown_ownership_after_stop_sends_no_further_signal(self):
+        # R-04: an ownership answer of "unknown" after SIGSTOP must not fall
+        # through to getpgid/killpg/kill like a mere timeout does.
+        signals = []
+
+        def record_kill(pid, sig):
+            signals.append(sig)
+
+        with mock.patch.object(pi.os, "kill", side_effect=record_kill), \
+                mock.patch.object(pi.os, "killpg") as killpg, \
+                mock.patch.object(pi.os, "getpgid") as getpgid, \
+                mock.patch.object(pi, "_leader_state", return_value="running"), \
+                mock.patch.object(pi, "_leader_frozen", return_value="unknown"):
+            self.assertEqual(pi._stop_group_and_reap(4242), (None, False))
+        self.assertEqual(signals, [signal.SIGSTOP])
+        killpg.assert_not_called()
+        getpgid.assert_not_called()
+
+    def test_leader_frozen_distinguishes_timeout_from_unknown(self):
+        with mock.patch.object(pi, "_leader_state", side_effect=["running", "unknown"]):
+            self.assertEqual(pi._leader_frozen(4242), "unknown")
+        with mock.patch.object(pi, "_leader_state", return_value="running"), \
+                mock.patch.object(pi, "_GROUP_GONE_SECONDS", -1):
+            self.assertEqual(pi._leader_frozen(4242), "running")
+
+    def test_ownership_probe_with_an_unreadable_state_sends_no_signal(self):
+        # R-05: a generic waitid error proves nothing about ownership.
+        with mock.patch.object(pi.os, "fork", return_value=4242), \
+                mock.patch.object(pi.os, "waitid", side_effect=OSError("probe")), \
+                mock.patch.object(pi.os, "kill") as kill, \
+                mock.patch.object(pi.os, "waitpid", return_value=(4242, 0)):
+            self.assertFalse(pi._wait_ownership_available())
+        kill.assert_not_called()
+
+    def test_ownership_probe_timeout_is_bounded_and_never_successful(self):
+        # R-05: a probe that cannot be reaped within the bound fails closed.
+        with mock.patch.object(pi.os, "fork", return_value=4242), \
+                mock.patch.object(pi.os, "waitid", return_value=None), \
+                mock.patch.object(pi.os, "kill") as kill, \
+                mock.patch.object(pi.os, "waitpid", return_value=None) as waitpid, \
+                mock.patch.object(pi, "_GROUP_GONE_SECONDS", -1):
+            self.assertFalse(pi._wait_ownership_available())
+        kill.assert_called_once_with(4242, signal.SIGKILL)
+        # Bounded cleanup: a blocking waitpid(pid, 0) is not acceptable.
+        for call in waitpid.call_args_list:
+            self.assertEqual(call.args[1], os.WNOHANG)
+
+    def test_supported_requires_a_single_threaded_parent(self):
+        release = threading.Event()
+        worker = threading.Thread(target=release.wait)
+        worker.start()
+        try:
+            self.assertFalse(pi.process_isolation_supported())
+        finally:
+            release.set()
+            worker.join()
+
     def test_ownership_probe_refuses_a_sigchld_ignored_child(self):
         # R-03: an auto-reaping disposition is refused before any fork.
         with mock.patch.object(
@@ -1156,10 +1213,9 @@ class ProcessIsolationTests(unittest.TestCase):
         with mock.patch.object(pi.os, "fork", return_value=4242), \
                 mock.patch.object(pi.os, "waitid", side_effect=ChildProcessError), \
                 mock.patch.object(pi.os, "kill") as kill, \
-                mock.patch.object(pi.os, "waitpid") as waitpid:
+                mock.patch.object(pi.os, "waitpid", side_effect=ChildProcessError):
             self.assertFalse(pi._wait_ownership_available())
         kill.assert_not_called()
-        waitpid.assert_not_called()
 
     def test_ownership_probe_accepts_an_owned_child(self):
         with mock.patch.object(pi.os, "fork", return_value=4242), \
@@ -1168,7 +1224,7 @@ class ProcessIsolationTests(unittest.TestCase):
                 mock.patch.object(pi.os, "waitpid", return_value=(4242, 0)) as waitpid:
             self.assertTrue(pi._wait_ownership_available())
         kill.assert_not_called()
-        waitpid.assert_called_once_with(4242, 0)
+        waitpid.assert_called_once_with(4242, os.WNOHANG)
 
     def test_ownership_refusal_prevents_execution(self):
         marker = self.tmp / "executor-ran"
