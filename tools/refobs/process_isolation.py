@@ -708,30 +708,49 @@ def _group_exists(pgid):
     return True
 
 
+def _leader_state(pid):
+    """One non-reaping probe of ``pid``.
+
+    ``"done"``: stopped or exited (a zombie), so it cannot run and its PID is
+    still reserved. ``"running"``: alive and unreaped. ``"lost"``: ``ECHILD``
+    -- this process no longer owns the child, so the PID may already be
+    reused and no signal may be sent. ``"unknown"``: the probe itself failed,
+    which also proves nothing about ownership.
+    """
+    try:
+        info = os.waitid(
+            os.P_PID, pid, os.WEXITED | os.WSTOPPED | os.WNOHANG | os.WNOWAIT
+        )
+    except ChildProcessError:
+        return "lost"
+    except InterruptedError:
+        return "unknown"
+    except OSError:
+        return "unknown"
+    return "running" if info is None else "done"
+
+
 def _leader_frozen(pid):
     """Wait until the leader is stopped or exited, without reaping it.
 
-    ``True`` means the leader can no longer run -- it is either stopped
+    Returns ``"frozen"`` when the leader can no longer run -- stopped
     (``SIGSTOP`` cannot be caught) or a zombie -- so it cannot call ``setsid``
     or spawn a new group member between the group check and the group kill.
-    ``False`` means the state could not be confirmed within the bound.
+    ``"running"`` means the state could not be confirmed within the bound.
+    ``"lost"`` means ``waitid`` answered ``ECHILD``: ownership is gone and the
+    caller must send no further signal.
     """
     end = time.monotonic() + _GROUP_GONE_SECONDS
     while time.monotonic() < end:
-        try:
-            info = os.waitid(
-                os.P_PID, pid, os.WEXITED | os.WSTOPPED | os.WNOHANG | os.WNOWAIT
-            )
-        except ChildProcessError:
-            return True
-        except InterruptedError:
-            continue
-        except OSError:
-            return False
-        if info is not None:
-            return True
+        state = _leader_state(pid)
+        if state == "done":
+            return "frozen"
+        if state == "lost":
+            return "lost"
+        if state == "unknown":
+            return "running"
         time.sleep(_POLL_SECONDS)
-    return False
+    return "running"
 
 
 def _stop_group_and_reap(pid):
@@ -756,11 +775,23 @@ def _stop_group_and_reap(pid):
     unconfirmed freeze is never reported as a safe cleanup: the caller keeps
     it fail-closed even if the group query happens to look empty.
     """
+    # Ownership first, signal second: only a probe that proves the child is
+    # still ours may be followed by any signal.
+    first = _leader_state(pid)
+    if first in ("lost", "unknown"):
+        return None, False
     try:
         os.kill(pid, signal.SIGSTOP)
-    except (ProcessLookupError, PermissionError):
+    except ProcessLookupError:
         pass
-    confirmed = _leader_frozen(pid)
+    except PermissionError:
+        # The id no longer belongs to us: send nothing else.
+        return None, False
+    frozen = _leader_frozen(pid)
+    if frozen == "lost":
+        # The PID may already belong to an unrelated process: send nothing.
+        return None, False
+    confirmed = frozen == "frozen"
     try:
         group = os.getpgid(pid)
     except OSError:
@@ -775,6 +806,66 @@ def _stop_group_and_reap(pid):
     except (ProcessLookupError, PermissionError):
         pass
     return _reap_bounded(pid), confirmed
+
+
+def _wait_ownership_available():
+    """True when this process is the exclusive reaper of its children.
+
+    A process-wide ``SIGCHLD`` disposition that reaps automatically
+    (``SIG_IGN`` or a handler that waits) would break the PID reservation the
+    teardown relies on, so it refuses up front. A ``SIG_DFL`` disposition is
+    verified with a short-lived probe child: if the probe is reaped behind our
+    back (``ECHILD``, which also covers ``SA_NOCLDWAIT``), ownership is not
+    exclusive. The probe never signals a PID it does not own.
+
+    The check and the later signals are not atomic, but nothing else in this
+    single-threaded parent can change the disposition or reap our children
+    after the probe; that contract is what the guarantee rests on.
+    """
+    try:
+        disposition = signal.getsignal(signal.SIGCHLD)
+    except (AttributeError, ValueError, OSError):
+        return False
+    if disposition is signal.SIG_IGN or callable(disposition):
+        return False
+    try:
+        pid = os.fork()
+    except OSError:
+        return False
+    if pid == 0:  # pragma: no cover - probe child
+        os._exit(0)
+    owned = True
+    exited = False
+    try:
+        end = time.monotonic() + _GROUP_GONE_SECONDS
+        while time.monotonic() < end:
+            try:
+                info = os.waitid(
+                    os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT
+                )
+            except ChildProcessError:
+                owned = False
+                return False
+            except InterruptedError:
+                continue
+            except OSError:
+                return False
+            if info is not None:
+                exited = True
+                return True
+            time.sleep(_POLL_SECONDS)
+        return False
+    finally:
+        if owned:
+            if not exited:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+            try:
+                os.waitpid(pid, 0)
+            except (ChildProcessError, OSError):
+                pass
 
 
 def _close_quietly(fd):
@@ -843,6 +934,11 @@ class ProcessIsolation:
         if working_path is not None and not isinstance(working_path, (str, os.PathLike)):
             raise ValueError("working_path must be a path or None")
         if not process_isolation_supported():
+            return _empty_outcome(ABORT_UNAVAILABLE)
+        if not _wait_ownership_available():
+            # Without exclusive wait ownership the PID reservation that makes
+            # group signalling safe cannot be guaranteed: refuse before the
+            # executor gets a chance to run.
             return _empty_outcome(ABORT_UNAVAILABLE)
 
         try:
