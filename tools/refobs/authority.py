@@ -111,6 +111,11 @@ class PermitBindingCheck:
             raise Refused("BINDING_ROM_SHA256_MISMATCH")
         if permit.bram_image_sha256 != binding.bram_image_sha256:
             raise Refused("BINDING_BRAM_SHA256_MISMATCH")
+        from .permit import is_environment_id  # local import: contract stays type-only
+        if not is_environment_id(permit.environment_id):
+            raise Refused("BINDING_ENVIRONMENT_INVALID")
+        if permit.environment_id != binding.environment_id:
+            raise Refused("BINDING_ENVIRONMENT_MISMATCH")
         expected_image = getattr(isolation, "expected_image_sha256", _MISSING)
         expected_original = getattr(isolation, "expected_original_sha256", _MISSING)
         if expected_image is _MISSING or expected_original is _MISSING:

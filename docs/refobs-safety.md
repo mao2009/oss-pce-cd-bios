@@ -9,9 +9,12 @@ stays 0/81.
 ## Modules
 
 - `permit.py` -- one-shot permits bound to slot, entry, run id, ROM sha256,
-  disposable-BRAM sha256, limits and expiry. `issue()` validates every binding
-  and `consume()` marks a permit used exactly once. A permit has no `ALLOWED`
-  state.
+  disposable-BRAM sha256, execution-environment id, limits and expiry.
+  `issue()` validates every binding and `consume()` marks a permit used exactly
+  once. A permit has no `ALLOWED` state. The ledger pins one expected
+  environment id; when it is unconfigured every issue and consume refuses
+  (`PERMIT_ENVIRONMENT_UNPINNED`), and a permit diverted to another environment
+  is refused on consume even if the caller passes no environment id.
 - `preflight.py` -- requires MPR1 = `$F8`, SP in the work-RAM stack window
   (`$2000-$3FFF`) above `$2100`, the IRQ mask bit set, and entry state matching
   the permit's slot/entry. `EntryState.sp` is the effective 16-bit stack address

@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -54,6 +55,7 @@ def approval_obj(clock, **overrides):
         limits=Limits(),
         not_after=clock.now + 30.0,
         save_data_protected=True,
+        environment_id=ENVIRONMENT,
         scope=permit.APPROVAL_SCOPE,
     )
     values.update(overrides)
@@ -138,6 +140,7 @@ class ExecutionEnvelopeTests(unittest.TestCase):
             now=self.clock,
             expected_rom_sha256=ROM,
             expected_bram_image_sha256=self.digest,
+            expected_environment_id=ENVIRONMENT,
         )
         self.policy = runner.SafetyPolicy(
             self.ledger,
@@ -243,13 +246,15 @@ class ExecutionEnvelopeTests(unittest.TestCase):
         consumed_permit, binding_values = self.consumed[0]
         self.assertEqual(
             set(binding_values),
-            {"slot", "entry", "run_id", "rom_sha256", "bram_image_sha256", "limits"},
+            {"slot", "entry", "run_id", "rom_sha256", "bram_image_sha256",
+             "environment_id", "limits"},
         )
         self.assertEqual(binding_values["slot"], SLOT)
         self.assertEqual(binding_values["entry"], ENTRY)
         self.assertEqual(binding_values["run_id"], "run-1")
         self.assertEqual(binding_values["rom_sha256"], ROM)
         self.assertEqual(binding_values["bram_image_sha256"], self.digest)
+        self.assertEqual(binding_values["environment_id"], ENVIRONMENT)
         self.assertEqual(binding_values["limits"], Limits())
         self.assertTrue(self.ledger.is_consumed(consumed_permit))
         self.assertTrue(outcome.report["returned"])
@@ -268,6 +273,26 @@ class ExecutionEnvelopeTests(unittest.TestCase):
         outcome = self.run_envelope(executor, policy=policy)
         self.assert_abort(outcome, "APPROVAL_SLOT_MISMATCH")
         self.assertEqual(calls, [])
+
+    def test_diverted_environment_calls_nothing(self):
+        # A permit is bound to one execution environment; a different binding
+        # is refused before the executor can run.
+        calls = []
+
+        def executor(machine, charge, state, limits):
+            calls.append(True)
+            return observation()
+
+        diverted = replace(self.binding, environment_id="other-environment")
+        outcome = self.envelope().run(
+            binding=diverted,
+            limits=Limits(),
+            state=entry_state(),
+            executor=executor,
+        )
+        self.assert_abort(outcome, "BINDING_ENVIRONMENT_MISMATCH")
+        self.assertEqual(calls, [])
+        self.assertEqual(self.consumed, [])
         self.assertEqual(self.consumed, [])
 
     def test_expired_permit_calls_nothing(self):

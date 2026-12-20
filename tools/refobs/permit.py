@@ -21,11 +21,17 @@ DEFAULT_CEILINGS = Limits(max_calls=1, max_instructions=1_000_000, max_seconds=3
 APPROVAL_SCOPE = "OBSERVATION"
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 _RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\Z")
+_ENVIRONMENT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
 _UNSET = object()
 
 
 def is_sha256(value):
     return isinstance(value, str) and _SHA256.fullmatch(value) is not None
+
+
+def is_environment_id(value):
+    """Opaque environment token: never a path, empty or whitespace."""
+    return isinstance(value, str) and _ENVIRONMENT_ID.fullmatch(value) is not None
 
 
 @dataclass(frozen=True)
@@ -46,6 +52,7 @@ class ObservationApproval:
     limits: Limits
     not_after: float
     save_data_protected: bool
+    environment_id: str
     scope: str = APPROVAL_SCOPE
 
     def __post_init__(self):
@@ -57,7 +64,7 @@ class PermitLedger:
     """Issues and consumes permits bound to one slot, run, ROM and BRAM image."""
 
     def __init__(self, *, now, expected_rom_sha256, expected_bram_image_sha256,
-                 ceilings=DEFAULT_CEILINGS):
+                 expected_environment_id=None, ceilings=DEFAULT_CEILINGS):
         if not callable(now):
             raise ValueError("now must be callable")
         if not isinstance(ceilings, Limits):
@@ -65,6 +72,7 @@ class PermitLedger:
         self._now = now
         self._expected_rom_sha256 = expected_rom_sha256
         self._expected_bram_image_sha256 = expected_bram_image_sha256
+        self._expected_environment_id = expected_environment_id
         self._ceilings = ceilings
         self._permits = {}
         self._consumed = set()
@@ -103,6 +111,15 @@ class PermitLedger:
             raise Refused("PERMIT_BRAM_SHA256_UNPINNED")
         if value != self._expected_bram_image_sha256:
             raise Refused("PERMIT_BRAM_SHA256_MISMATCH")
+
+    def _check_environment_id(self, value):
+        """The environment is a pinned identity, never an optional annotation."""
+        if not is_environment_id(value):
+            raise Refused("PERMIT_ENVIRONMENT_INVALID")
+        if not is_environment_id(self._expected_environment_id):
+            raise Refused("PERMIT_ENVIRONMENT_UNPINNED")
+        if value != self._expected_environment_id:
+            raise Refused("PERMIT_ENVIRONMENT_MISMATCH")
 
     def _check_limits(self, limits):
         if not isinstance(limits, Limits):
@@ -145,6 +162,12 @@ class PermitLedger:
             raise Refused("APPROVAL_BRAM_SHA256_MISMATCH")
         if approval.limits != limits:
             raise Refused("APPROVAL_LIMITS_MISMATCH")
+        if not is_environment_id(approval.environment_id):
+            raise Refused("APPROVAL_ENVIRONMENT_INVALID")
+        if not is_environment_id(self._expected_environment_id):
+            raise Refused("PERMIT_ENVIRONMENT_UNPINNED")
+        if approval.environment_id != self._expected_environment_id:
+            raise Refused("APPROVAL_ENVIRONMENT_MISMATCH")
 
     def issue(self, *, slot, entry, run_id, rom_sha256, bram_image_sha256, limits,
               approval=None):
@@ -187,6 +210,7 @@ class PermitLedger:
                 rom_sha256=rom_sha256,
                 bram_image_sha256=bram_image_sha256,
                 save_data_protected=approval.save_data_protected,
+                environment_id=approval.environment_id,
             )
             self._permits[permit.permit_id] = permit
             self._used_approvals.add(approval.approval_id)
@@ -199,11 +223,15 @@ class PermitLedger:
             raise Refused(code)
 
     def consume(self, permit, *, slot=_UNSET, entry=_UNSET, run_id=_UNSET,
-                rom_sha256=_UNSET, bram_image_sha256=_UNSET, limits=_UNSET):
+                rom_sha256=_UNSET, bram_image_sha256=_UNSET, limits=_UNSET,
+                environment_id=_UNSET):
         """Consume ``permit`` once, re-verifying every supplied binding.
 
-        A reused, consumed or expired permit refuses. The check-and-mark is
-        atomic under a lock so concurrent consumers cannot both succeed.
+        A reused, consumed or expired permit refuses. The permit's environment
+        is always checked against the ledger's pin, even when the caller does
+        not pass one, so a permit cannot be diverted to another environment.
+        The check-and-mark is atomic under a lock so concurrent consumers cannot
+        both succeed.
         """
         if not isinstance(permit, Permit):
             raise Refused("PERMIT_MALFORMED")
@@ -223,6 +251,10 @@ class PermitLedger:
                 bram_image_sha256, permit.bram_image_sha256, "PERMIT_BRAM_SHA256_MISMATCH"
             )
             self._check_binding(limits, permit.limits, "PERMIT_LIMITS_MISMATCH")
+            self._check_binding(
+                environment_id, permit.environment_id, "PERMIT_ENVIRONMENT_MISMATCH"
+            )
+            self._check_environment_id(permit.environment_id)
             if permit.permit_id in self._consumed:
                 raise Refused("PERMIT_ALREADY_CONSUMED")
             if self._now() >= permit.not_after:
