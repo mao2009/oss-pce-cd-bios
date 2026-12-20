@@ -104,7 +104,6 @@ _MAX_ENTRIES = 0x10000
 # teardown must stay bounded even if a caller injects a clock for the deadline.
 _GROUP_GONE_SECONDS = 2.0
 _POLL_SECONDS = 0.01
-_MAX_FD = 65536
 
 
 def process_isolation_supported():
@@ -269,7 +268,11 @@ def _decode_payload(payload, state, limits):
     if kind == "exception":
         return None, ABORT_EXCEPTION
     if kind == "refused":
-        return None, _optional_code(record.get("code")) or "ABORT"
+        try:
+            code = _optional_code(record.get("code"))
+        except _Malformed:
+            return None, ABORT_RESULT_MALFORMED
+        return None, code or "ABORT"
     if kind != "result":
         return None, ABORT_RESULT_MALFORMED
     return _decode_observation(record, state, limits)
@@ -412,10 +415,11 @@ def _write_record(fd, record):
 
 
 def _close_inherited_fds(keep):
-    """Close every inherited descriptor but ``keep`` (and stdio).
+    """Close every inherited descriptor but stdio and ``keep``.
 
     This is the child-side half of ``close_fds``: a parent descriptor for ROM,
-    media or save data must not leak into the observation process.
+    media or save data must not leak into the observation process. The sweep is
+    not capped: ``closerange`` is cheap even for a large ``RLIMIT_NOFILE``.
     """
     limit = 1024
     if resource is not None:
@@ -425,11 +429,13 @@ def _close_inherited_fds(keep):
             soft = 1024
         if soft != resource.RLIM_INFINITY and soft > 0:
             limit = int(soft)
-    limit = min(limit, _MAX_FD)
+    start = 0
     try:
-        if keep > 3:
-            os.closerange(3, keep)
-        os.closerange(keep + 1, limit)
+        for fd in sorted({0, 1, 2, keep}):
+            if fd > start:
+                os.closerange(start, fd)
+            start = fd + 1
+        os.closerange(start, limit)
     except OSError:  # pragma: no cover - defensive only
         pass
 
@@ -451,7 +457,7 @@ def _arm_parent_death_signal():
         return
 
 
-def _child_main(write_fd, executor, context, state, limits, parent_pid):
+def _child_main(write_fd, read_fd, executor, context, state, limits, parent_pid):
     """Child body. Never returns; ``os._exit`` skips the parent's atexit hooks."""
     try:
         # Best effort on Linux: die with the parent instead of outliving it.
@@ -464,6 +470,12 @@ def _child_main(write_fd, executor, context, state, limits, parent_pid):
         except OSError:
             _write_record(write_fd, {"v": _VERSION, "kind": "exception"})
             return
+        # The parent's read end is never needed here, even when stdio is closed
+        # and it happens to occupy fd 0/1/2.
+        try:
+            os.close(read_fd)
+        except OSError:
+            pass
         _close_inherited_fds(write_fd)
         try:
             result = executor(context, state, limits)
@@ -675,6 +687,12 @@ class ProcessIsolation:
                     original_unchanged = getattr(report, "original_unchanged", None)
                     image_unchanged = getattr(report, "image_unchanged", None)
                     aborted_flag = getattr(report, "aborted", False)
+                    normalized = ()
+                    if isinstance(lengths, (tuple, list)):
+                        normalized = tuple(
+                            value for value in lengths
+                            if type(value) is int and value >= 0
+                        )
                 except Refused as exc:
                     abort = exc.code
                 except Exception:
@@ -687,11 +705,7 @@ class ProcessIsolation:
                     else:
                         # Lengths only: any other shape or value is dropped,
                         # never rendered.
-                        if isinstance(lengths, (tuple, list)):
-                            changed = tuple(
-                                value for value in lengths
-                                if type(value) is int and value >= 0
-                            )
+                        changed = normalized
                         if not original_unchanged:
                             abort = ABORT_BRAM_ORIGINAL_CHANGED
                         elif not image_unchanged:
@@ -737,23 +751,31 @@ class ProcessIsolation:
             os.close(write_fd)
             return ABORT_SPAWN_FAILED, None, None, True
         if pid == 0:  # pragma: no cover - the child never returns
-            _child_main(write_fd, executor, context, state, limits, parent_pid)
+            _child_main(write_fd, read_fd, executor, context, state, limits, parent_pid)
             os._exit(0)
         os.close(write_fd)
         try:
-            payload, expired, too_large = _read_payload(read_fd, deadline, self._clock)
-        finally:
-            os.close(read_fd)
+            try:
+                payload, expired, too_large = _read_payload(read_fd, deadline, self._clock)
+            finally:
+                os.close(read_fd)
 
-        timed_out = False
-        if expired or too_large:
-            _kill_tree(pid)
-            status = _reap_bounded(pid)
-        else:
-            status, timed_out = _wait_child(pid, deadline, self._clock)
-            if timed_out:
+            timed_out = False
+            if expired or too_large:
                 _kill_tree(pid)
                 status = _reap_bounded(pid)
+            else:
+                status, timed_out = _wait_child(pid, deadline, self._clock)
+                if timed_out:
+                    _kill_tree(pid)
+                    status = _reap_bounded(pid)
+        except BaseException:
+            # Ctrl-C or any other BaseException must not abandon the child: the
+            # parent owns the deadline and the child owns none of its own.
+            _kill_tree(pid)
+            _reap_bounded(pid)
+            _settle_group(pid)
+            raise
         group_gone = _settle_group(pid)
 
         observation = None

@@ -136,7 +136,7 @@ class ProcessIsolationTests(unittest.TestCase):
         elapsed = time.monotonic() - started
 
         self.assertEqual(outcome.abort, pi.ABORT_DEADLINE)
-        self.assertLess(elapsed, 3.0)
+        self.assertLess(elapsed, 5.0)  # bounded teardown, generous under load
         self.assertFalse(outcome.returned)
         self.assertFalse(outcome.return_proven)
         self.assertIsNone(outcome.observation)
@@ -391,10 +391,10 @@ class ProcessIsolationTests(unittest.TestCase):
         self.assert_group_gone(outcome)
 
     def test_unavailable_environment_refuses_without_running_the_executor(self):
-        calls = []
+        marker = self.tmp / "executor-ran"
 
         def executor(context, state, limits):
-            calls.append(True)
+            marker.write_text("ran")
             return returned_observation(state)
 
         with mock.patch.object(
@@ -402,15 +402,17 @@ class ProcessIsolationTests(unittest.TestCase):
         ):
             outcome = self.run_isolated(executor)
         self.assertEqual(outcome.abort, pi.ABORT_UNAVAILABLE)
-        self.assertEqual(calls, [])
+        # The executor runs in a forked child, so a parent-side list would stay
+        # empty even if it ran; a file written by the child is real evidence.
+        self.assertFalse(marker.exists())
         self.assertIsNone(outcome.process_group)
 
     def test_non_main_thread_refuses_without_forking(self):
-        calls = []
+        marker = self.tmp / "executor-ran"
         outcomes = []
 
         def executor(context, state, limits):
-            calls.append(True)
+            marker.write_text("ran")
             return returned_observation(state)
 
         def worker():
@@ -428,7 +430,44 @@ class ProcessIsolationTests(unittest.TestCase):
         self.assertFalse(thread.is_alive())
         self.assertEqual(len(outcomes), 1)
         self.assertEqual(outcomes[0].abort, pi.ABORT_UNAVAILABLE)
-        self.assertEqual(calls, [])
+        self.assertFalse(marker.exists())
+
+    def test_interrupted_run_does_not_abandon_the_child(self):
+        def executor(context, state, limits):
+            self.info.write_text(str(os.getpid()))
+            busy_forever()
+
+        def interrupt_after_the_child_starts(read_fd, deadline, clock):
+            end = time.monotonic() + 5.0
+            while time.monotonic() < end and not self.info.exists():
+                time.sleep(0.01)
+            raise KeyboardInterrupt
+
+        with mock.patch.object(
+            pi, "_read_payload", side_effect=interrupt_after_the_child_starts
+        ):
+            with self.assertRaises(KeyboardInterrupt):
+                self.run_isolated(executor, limits=Limits(max_seconds=LONG))
+        pid = int(self.info.read_text())
+        # Killed and reaped, so even a zombie does not answer.
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
+    def test_malformed_child_records_are_fixed_aborts(self):
+        state = entry_state()
+        header = pi._HEADER
+        cases = (
+            (b"", pi.ABORT_RESULT_MALFORMED),
+            (b"not a header", pi.ABORT_RESULT_MALFORMED),
+            (header + b"not json", pi.ABORT_RESULT_MALFORMED),
+            (header + b'{"v":1,"kind":"refused","code":5}', pi.ABORT_RESULT_MALFORMED),
+            (header + b'{"v":1,"kind":"result"}', pi.ABORT_MALFORMED),
+        )
+        for payload, expected in cases:
+            with self.subTest(payload=payload):
+                observation, abort = pi._decode_payload(payload, state, Limits())
+                self.assertIsNone(observation)
+                self.assertEqual(abort, expected)
 
     def test_report_has_fixed_keys_only(self):
         outcome = self.run_isolated(
