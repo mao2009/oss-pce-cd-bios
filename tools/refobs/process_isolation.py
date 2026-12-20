@@ -14,8 +14,12 @@ Design:
   before every wait.
 - **Group teardown.** On deadline expiry the parent sends ``SIGKILL`` to the
   child's process group (never a broad pattern match) and to the child itself
-  (covering the fork-to-``setsid`` window), reaps the child, and then polls
-  ``killpg(pgid, 0)`` until ``ESRCH`` with a bounded wait.
+  (covering the fork-to-``setsid`` window) *while the child is still
+  unreaped*, so its PID -- and therefore the group id -- cannot have been
+  reused. It then reaps the child and only *queries* ``killpg(pgid, 0)`` until
+  ``ESRCH`` with a bounded wait. A surviving group is a fixed abort, never a
+  second signal to a possibly unrelated group. The same ordering holds on
+  every exceptional exit path.
 - **Untrusted result.** The child's result crosses a pipe as versioned JSON and
   is validated field by field in the parent. A child cannot claim a return the
   parent cannot corroborate: an unproven claim is cleared and becomes a fixed
@@ -36,14 +40,19 @@ child that deliberately escapes via ptrace or by writing outside its group; it
 is an isolation boundary for a non-cooperating but ordinary executor.
 
 ``fork`` requires a single-threaded parent to be fully safe. The run refuses
-off the main thread; a parent with other live threads is a documented
-limitation of the fork-based host model.
+off the main thread and refuses when any other non-daemon Python thread is
+alive; a parent with other live threads is a
+documented limitation of the fork-based host model. Threads created outside
+Python cannot be seen from Python: the integration that eventually wires this
+module into a real executor must guarantee a single-threaded parent (or use a
+different isolation design), and this module does not claim that guarantee.
 """
 import errno
 import json
 import os
 import select
 import signal
+import stat
 import threading
 import time
 from dataclasses import dataclass, replace
@@ -51,11 +60,6 @@ from dataclasses import dataclass, replace
 from .contract import EntryState, Limits, Observation, Refused
 from .preflight import IRQ_MASK_BIT
 from .sanitize import sanitize_code
-
-try:  # POSIX only; the module refuses cleanly when it is missing.
-    import resource
-except ImportError:  # pragma: no cover - non-POSIX platform
-    resource = None
 
 __all__ = [
     "ChildContext",
@@ -76,6 +80,9 @@ ABORT_RESULT_MISSING = "PROCESS_RESULT_MISSING"
 ABORT_RESULT_MALFORMED = "PROCESS_RESULT_MALFORMED"
 ABORT_GROUP_NOT_REAPED = "PROCESS_GROUP_NOT_REAPED"
 ABORT_BRAM_MISSING = "BRAM_ISOLATION_MISSING"
+ABORT_BRAM_MISMATCH = "BRAM_ISOLATION_MISMATCH"
+ABORT_BRAM_REPLACED = "BRAM_IMAGE_REPLACED"
+ABORT_FD_SWEEP = "PROCESS_FD_SWEEP_UNAVAILABLE"
 ABORT_BRAM_CHECK_EXCEPTION = "BRAM_CHECK_EXCEPTION"
 ABORT_BRAM_MALFORMED = "BRAM_CHECK_MALFORMED"
 ABORT_BRAM_ORIGINAL_CHANGED = "BRAM_ORIGINAL_CHANGED"
@@ -110,7 +117,21 @@ def process_isolation_supported():
     """True when this platform/thread can fork into its own process group."""
     if threading.current_thread() is not threading.main_thread():
         return False
-    for name in ("fork", "setsid", "killpg", "waitpid", "_exit", "pipe", "closerange"):
+    # Being on the main thread does not prove that no other Python thread
+    # exists; a second thread could reap the child behind our back. Daemon
+    # threads are background I/O by assumption -- a daemon that waits for
+    # children would break the ownership contract, so the integration must
+    # not create one -- while any non-daemon thread refuses.
+    for thread in threading.enumerate():
+        if (thread is not threading.main_thread()
+                and thread.is_alive()
+                and not thread.daemon):
+            return False
+    for name in ("fork", "setsid", "killpg", "waitpid", "waitid", "_exit",
+                 "pipe", "closerange"):
+        if not hasattr(os, name):
+            return False
+    for name in ("WNOWAIT", "WEXITED", "WSTOPPED", "P_PID"):
         if not hasattr(os, name):
             return False
     return hasattr(signal, "SIGKILL")
@@ -124,9 +145,16 @@ class ChildContext:
     the child inherits a copy-on-write address space, so this is an interface
     boundary, not a secrecy boundary; the working path is the only image the
     executor is handed.
+
+    ``pinned_identity`` is the ``(st_dev, st_ino)`` the guard pinned before the
+    fork. The child re-checks the path against it immediately before calling
+    the executor, so a replacement between ``begin()`` and execution is
+    refused instead of being executed. A swap after that check (inside the
+    executor's own open) is outside what a path-based host model can close.
     """
 
     working_path: str | None
+    pinned_identity: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -190,21 +218,31 @@ def _bound_working_path(isolation, working_path):
     verifies. A caller-supplied path is accepted only when it names the same
     file; a path without a guard is refused, and so is a guard that exposes no
     working path. This runs before any fork.
+
+    The guard is duck-typed, so every attribute access, ``fspath`` and
+    ``samefile`` call is treated as untrusted: any non-``Refused`` exception
+    (a raising property, a NUL byte, a bad path type) becomes a fixed abort
+    instead of escaping with the executor still runnable.
     """
-    if isolation is None:
-        if working_path is not None:
+    try:
+        if isolation is None:
+            if working_path is not None:
+                raise Refused(ABORT_BRAM_MISSING)
+            return None
+        expected = getattr(isolation, "working_path", None)
+        if expected is None:
             raise Refused(ABORT_BRAM_MISSING)
-        return None
-    expected = getattr(isolation, "working_path", None)
-    if expected is None:
-        raise Refused(ABORT_BRAM_MISSING)
-    expected = os.fspath(expected)
-    if working_path is None:
+        expected = os.fspath(expected)
+        if working_path is None:
+            return expected
+        given = os.fspath(working_path)
+        if not _same_file(given, expected):
+            raise Refused(ABORT_BRAM_MISMATCH)
         return expected
-    given = os.fspath(working_path)
-    if not _same_file(given, expected):
-        raise Refused("BRAM_ISOLATION_MISMATCH")
-    return expected
+    except Refused:
+        raise
+    except Exception:
+        raise Refused(ABORT_BRAM_MISSING) from None
 
 
 def _empty_outcome(abort):
@@ -449,27 +487,32 @@ def _write_record(fd, record):
 def _close_inherited_fds(keep):
     """Close every inherited descriptor but stdio and ``keep``.
 
-    This is the child-side half of ``close_fds``: a parent descriptor for ROM,
-    media or save data must not leak into the observation process. The sweep is
-    not capped: ``closerange`` is cheap even for a large ``RLIMIT_NOFILE``.
+    Returns ``True`` only when every descriptor is known closed. ``/proc``
+    enumeration is the only portable way to see descriptors that sit above a
+    lowered soft ``RLIMIT_NOFILE``, so when it is unavailable -- or a close
+    fails for any reason other than ``EBADF`` -- the answer is ``False`` and
+    the child refuses to run the executor (fail closed). A best-effort
+    bounded-range fallback cannot guarantee that a high descriptor opened
+    before the limit was lowered is closed, so it is not used.
     """
-    limit = 1024
-    if resource is not None:
-        try:
-            soft, _hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-        except (OSError, ValueError):
-            soft = 1024
-        if soft != resource.RLIM_INFINITY and soft > 0:
-            limit = int(soft)
-    start = 0
+    protected = {0, 1, 2, keep}
     try:
-        for fd in sorted({0, 1, 2, keep}):
-            if fd > start:
-                os.closerange(start, fd)
-            start = fd + 1
-        os.closerange(start, limit)
-    except OSError:  # pragma: no cover - defensive only
-        pass
+        names = os.listdir("/proc/self/fd")
+    except OSError:
+        return False
+    for name in names:
+        try:
+            fd = int(name)
+        except ValueError:
+            continue
+        if fd in protected:
+            continue
+        try:
+            os.close(fd)
+        except OSError as exc:
+            if exc.errno != errno.EBADF:
+                return False
+    return True
 
 
 def _arm_parent_death_signal():
@@ -508,7 +551,32 @@ def _child_main(write_fd, read_fd, executor, context, state, limits, parent_pid)
             os.close(read_fd)
         except OSError:
             pass
-        _close_inherited_fds(write_fd)
+        if not _close_inherited_fds(write_fd):
+            # Descriptors may have leaked into the observation: refuse rather
+            # than run the executor with an unknown inherited set.
+            _write_record(
+                write_fd,
+                {"v": _VERSION, "kind": "refused", "code": ABORT_FD_SWEEP},
+            )
+            return
+        # Re-check the image the guard pinned before the fork. A rename or
+        # symlink swap between ``begin()`` and execution is refused here,
+        # before the executor can open the path. The swap window that remains
+        # is inside the executor's own open (documented host-model limit).
+        if context.pinned_identity is not None and context.working_path is not None:
+            try:
+                info = os.lstat(context.working_path)
+            except OSError:
+                _write_record(
+                    write_fd, {"v": _VERSION, "kind": "refused",
+                               "code": "BRAM_IMAGE_MISSING"})
+                return
+            if (not stat.S_ISREG(info.st_mode)
+                    or (info.st_dev, info.st_ino) != context.pinned_identity):
+                _write_record(
+                    write_fd, {"v": _VERSION, "kind": "refused",
+                               "code": "BRAM_IMAGE_REPLACED"})
+                return
         try:
             result = executor(context, state, limits)
         except Refused as exc:
@@ -566,23 +634,64 @@ def _read_payload(read_fd, deadline, clock):
         chunks.append(chunk)
 
 
-def _wait_child(pid, deadline, clock):
-    """Wait for ``pid`` until the deadline. Returns ``(status, timed_out)``."""
+def _peek_child_exit(pid, deadline, clock):
+    """Wait until ``pid`` exits *without* reaping it.
+
+    Returns ``"exited"`` when the child is a zombie (``waitid`` with
+    ``WNOWAIT``), ``"gone"`` when no such child exists any more, or
+    ``"timeout"`` when the deadline passed or the state cannot be read. The
+    PID of an exited-but-unreaped child stays reserved, so its process-group
+    id cannot name an unrelated group: the caller may safely stop the group
+    before the final reap.
+    """
     while True:
         try:
-            waited, status = os.waitpid(pid, os.WNOHANG)
+            info = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
         except ChildProcessError:
-            return None, False
+            return "gone"
         except InterruptedError:
             continue
-        if waited == pid:
-            # The parent may have been descheduled past the deadline; a result
-            # observed after it is not accepted as timely.
-            return status, clock() >= deadline
-        remaining = deadline - clock()
+        except OSError:
+            # The child cannot have been reaped by this failed call, so the
+            # caller's kill is still PID-safe; treat it as a deadline.
+            return "timeout"
+        if info is not None:
+            # An exit observed after the deadline is not timely, exactly as
+            # for a reaped wait: the parent's clock stays the authority.
+            try:
+                return "timeout" if clock() >= deadline else "exited"
+            except Exception:
+                return "timeout"
+        try:
+            remaining = deadline - clock()
+        except Exception:
+            return "timeout"
         if remaining <= 0:
-            return None, True
+            return "timeout"
         time.sleep(min(_POLL_SECONDS, remaining))
+
+
+def _child_state(pid):
+    """State of ``pid`` without reaping it.
+
+    ``"exited"`` means a zombie exists (the PID is still reserved, so the
+    process group is safe to signal), ``"running"`` means it is alive and
+    unreaped, and ``"gone"`` means no such child exists. ``waitid`` with
+    ``WNOWAIT`` is used precisely so this probe never destroys the reservation
+    the teardown relies on.
+    """
+    while True:
+        try:
+            info = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+        except ChildProcessError:
+            return "gone"
+        except InterruptedError:
+            continue
+        except OSError:
+            # It cannot have been reaped by a failed probe: signalling is
+            # still PID-safe.
+            return "running"
+        return "exited" if info is not None else "running"
 
 
 def _reap_bounded(pid):
@@ -613,42 +722,197 @@ def _group_exists(pgid):
     return True
 
 
-def _kill_tree(pgid):
-    """SIGKILL the child's group and the child itself; never a broad match.
+def _leader_state(pid):
+    """One non-reaping probe of ``pid``.
 
-    The direct kill covers the window between ``fork`` and the child's
-    ``setsid``, when the group ``pgid`` does not exist yet.
+    ``"done"``: stopped or exited (a zombie), so it cannot run and its PID is
+    still reserved. ``"running"``: alive and unreaped. ``"lost"``: ``ECHILD``
+    -- this process no longer owns the child, so the PID may already be
+    reused and no signal may be sent. ``"unknown"``: the probe itself failed,
+    which also proves nothing about ownership.
     """
-    try:
-        os.killpg(pgid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        pass
-    try:
-        os.kill(pgid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        pass
+    while True:
+        try:
+            info = os.waitid(
+                os.P_PID, pid, os.WEXITED | os.WSTOPPED | os.WNOHANG | os.WNOWAIT
+            )
+        except ChildProcessError:
+            return "lost"
+        except InterruptedError:
+            # A signal interrupted the probe; no state was observed yet.
+            continue
+        except OSError:
+            return "unknown"
+        return "running" if info is None else "done"
 
 
-def _settle_group(pgid):
-    """Kill any surviving group member and confirm the group is gone.
+def _leader_frozen(pid):
+    """Wait until the leader is stopped or exited, without reaping it.
 
-    Polls ``killpg(pgid, 0)`` until ``ESRCH`` with a bounded wait. Returns
-    ``True`` only when the group was confirmed absent.
+    Returns ``"frozen"`` when the leader can no longer run -- stopped
+    (``SIGSTOP`` cannot be caught) or a zombie -- so it cannot call ``setsid``
+    or spawn a new group member between the group check and the group kill.
+    ``"running"`` means the state could not be confirmed within the bound
+    (a timeout, not an ownership answer). ``"lost"`` means ``waitid`` answered
+    ``ECHILD`` (ownership gone) and ``"unknown"`` means the probe itself failed:
+    the caller must send no further signal for either.
     """
-    if not _group_exists(pgid):
-        return True
-    try:
-        os.killpg(pgid, signal.SIGKILL)
-    except ProcessLookupError:
-        return True
-    except PermissionError:  # pragma: no cover - our own group
-        return False
     end = time.monotonic() + _GROUP_GONE_SECONDS
     while time.monotonic() < end:
+        state = _leader_state(pid)
+        if state == "done":
+            return "frozen"
+        if state in ("lost", "unknown"):
+            # Ownership is not proven: the caller must not signal.
+            return state
+        time.sleep(_POLL_SECONDS)
+    return "running"
+
+
+def _stop_group_and_reap(pid):
+    """Stop the leader's process group, then reap the leader.
+
+    Order (all while ``pid`` is still unreaped, so the id is reserved):
+
+    1. ``SIGSTOP`` the leader. Once confirmed stopped or exited, it cannot
+       create its session/group or a member after this point -- this closes
+       the fork-to-``setsid`` race where an early ``killpg`` sees ``ESRCH``
+       and a later direct kill would leave a fresh group behind.
+    2. Read ``getpgid(pid)``. Only when it is ``pid`` (the child leads its own
+       group) is ``SIGKILL`` sent to the group. Otherwise the group does not
+       exist (yet) and the direct kill is enough; the parent's own group is
+       never signalled.
+    3. ``SIGKILL`` the leader directly (covers a leader that never called
+       ``setsid``).
+    4. Reap the leader, after which the caller may only *query* the group.
+
+    Returns ``(status, confirmed)``: the wait status (``None`` when it could
+    not be reaped) and whether the leader was confirmed unable to run. An
+    unconfirmed freeze is never reported as a safe cleanup: the caller keeps
+    it fail-closed even if the group query happens to look empty.
+    """
+    # Ownership first, signal second: only a probe that proves the child is
+    # still ours may be followed by any signal.
+    first = _leader_state(pid)
+    if first in ("lost", "unknown"):
+        return None, False
+    try:
+        os.kill(pid, signal.SIGSTOP)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        # The id no longer belongs to us: send nothing else.
+        return None, False
+    frozen = _leader_frozen(pid)
+    if frozen in ("lost", "unknown"):
+        # The PID may already belong to an unrelated process, or ownership
+        # could not be read: send nothing.
+        return None, False
+    confirmed = frozen == "frozen"
+    try:
+        group = os.getpgid(pid)
+    except OSError:
+        group = None
+    if group == pid:
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+    return _reap_bounded(pid), confirmed
+
+
+def _wait_ownership_available():
+    """True when this process is the exclusive reaper of its children.
+
+    A process-wide ``SIGCHLD`` disposition that reaps automatically
+    (``SIG_IGN`` or a handler that waits) would break the PID reservation the
+    teardown relies on, so it refuses up front. A ``SIG_DFL`` disposition is
+    verified with a short-lived probe child: if the probe is reaped behind our
+    back (``ECHILD``, which also covers ``SA_NOCLDWAIT``), ownership is not
+    exclusive. The probe never signals a PID it does not own.
+
+    The check and the later signals are not atomic, but nothing else in this
+    single-threaded parent can change the disposition or reap our children
+    after the probe; that contract is what the guarantee rests on.
+    """
+    try:
+        disposition = signal.getsignal(signal.SIGCHLD)
+    except (AttributeError, ValueError, OSError):
+        return False
+    if disposition is signal.SIG_IGN or callable(disposition):
+        return False
+    try:
+        pid = os.fork()
+    except OSError:
+        return False
+    if pid == 0:  # pragma: no cover - probe child
+        os._exit(0)
+    end = time.monotonic() + _GROUP_GONE_SECONDS
+    while time.monotonic() < end:
+        state = _leader_state(pid)
+        if state == "done":
+            # The probe is a zombie: its PID is reserved, so reaping it is
+            # enough and no signal is needed.
+            return _reap_bounded(pid) is not None
+        if state in ("lost", "unknown"):
+            # Ownership is not proven: never signal. A bounded non-blocking
+            # reap is harmless and may release an already-dead probe.
+            _reap_bounded(pid)
+            return False
+        time.sleep(_POLL_SECONDS)
+    # Timed out without establishing ownership. This probe exists precisely
+    # to find out whether the process auto-reaps, so its own result may not be
+    # assumed: the probe may have exited and been reaped behind our back while
+    # we were descheduled, and the numeric PID may already be reused. Send no
+    # signal; only a bounded, non-blocking reap is harmless (ECHILD when gone).
+    _reap_bounded(pid)
+    return False
+
+
+def _close_quietly(fd):
+    """Close ``fd`` best effort without letting a signal skip teardown."""
+    try:
+        os.close(fd)
+    except OSError:
+        return
+    except BaseException:
+        # A second interrupt during cleanup must not abort the teardown. The
+        # descriptor is still ours (single-threaded parent), so one retry is
+        # safe; if it fails again it stays open and the process exits.
+        try:
+            os.close(fd)
+        except BaseException:
+            return
+
+
+def _teardown_after_fork(pid):
+    """Stop what remains of a forked child's group, reap it and confirm it."""
+    confirmed = True
+    if _child_state(pid) != "gone":
+        _status, confirmed = _stop_group_and_reap(pid)
+    return _await_group_gone(pid) and confirmed
+
+
+def _await_group_gone(pgid):
+    """Confirm a group is absent; never signals it.
+
+    This runs *after* the child was reaped, when its PID may have been reused:
+    sending ``SIGKILL`` to the numeric group id could hit an unrelated process
+    group. Only ``killpg(pgid, 0)`` (a query) is used, with a bounded wait.
+    Returns ``True`` only when the group was confirmed absent. A group that
+    survives is reported by the caller as a fixed abort, not killed.
+    """
+    end = time.monotonic() + _GROUP_GONE_SECONDS
+    while True:
         if not _group_exists(pgid):
             return True
+        if time.monotonic() >= end:
+            return not _group_exists(pgid)
         time.sleep(_POLL_SECONDS)
-    return not _group_exists(pgid)
 
 
 class ProcessIsolation:
@@ -676,19 +940,27 @@ class ProcessIsolation:
             raise ValueError("working_path must be a path or None")
         if not process_isolation_supported():
             return _empty_outcome(ABORT_UNAVAILABLE)
+        if not _wait_ownership_available():
+            # Without exclusive wait ownership the PID reservation that makes
+            # group signalling safe cannot be guaranteed: refuse before the
+            # executor gets a chance to run.
+            return _empty_outcome(ABORT_UNAVAILABLE)
 
         try:
             context_path = _bound_working_path(isolation, working_path)
         except Refused as exc:
             return _empty_outcome(exc.code)
-        context = ChildContext(working_path=context_path)
 
         # 1. Pin both BRAM digests before anything is spawned.
         begun = False
         verify_after = None
+        pinned_identity = None
         if isolation is not None:
-            begin = getattr(isolation, "begin", None)
-            verify_after = getattr(isolation, "verify_after", None)
+            try:
+                begin = getattr(isolation, "begin", None)
+                verify_after = getattr(isolation, "verify_after", None)
+            except Exception:
+                return _empty_outcome(ABORT_BRAM_MISSING)
             if not callable(begin) or not callable(verify_after):
                 return _empty_outcome(ABORT_BRAM_MISSING)
             try:
@@ -698,6 +970,25 @@ class ProcessIsolation:
             except Exception:
                 return _empty_outcome(ABORT_BRAM_CHECK_EXCEPTION)
             begun = True
+            try:
+                candidate = getattr(isolation, "pinned_identity", None)
+                if candidate is not None:
+                    if (not isinstance(candidate, tuple) or len(candidate) != 2
+                            or any(type(value) is not int or value < 0
+                                   for value in candidate)):
+                        raise ValueError("pinned identity")
+                    pinned_identity = candidate
+            except Exception:
+                # begin() already pinned the image: run the post-check once so
+                # the descriptor is released and the original is re-verified.
+                try:
+                    verify_after()
+                except Exception:
+                    pass
+                return _empty_outcome(ABORT_BRAM_MALFORMED)
+        context = ChildContext(
+            working_path=context_path, pinned_identity=pinned_identity
+        )
 
         # 2. Run the child under the parent's own deadline. The BRAM re-check
         #    below always runs once isolation has begun, even on a late error.
@@ -791,7 +1082,20 @@ class ProcessIsolation:
         if pid == 0:  # pragma: no cover - the child never returns
             _child_main(write_fd, read_fd, executor, context, state, limits, parent_pid)
             os._exit(0)
-        os.close(write_fd)
+        try:
+            os.close(write_fd)
+        except OSError:
+            # The parent still holding the write end would keep the read side
+            # from ever seeing EOF and the child would outlive the cleanup.
+            # Fail closed: stop the child while it is still unreaped.
+            _close_quietly(read_fd)
+            return ABORT_SPAWN_FAILED, None, pid, _teardown_after_fork(pid)
+        except BaseException:
+            # A KeyboardInterrupt (or any other BaseException) during the
+            # close must not skip the teardown of the just-forked child.
+            _close_quietly(read_fd)
+            _teardown_after_fork(pid)
+            raise
         try:
             try:
                 payload, expired, too_large = _read_payload(read_fd, deadline, self._clock)
@@ -799,22 +1103,28 @@ class ProcessIsolation:
                 os.close(read_fd)
 
             timed_out = False
+            confirmed = True
             if expired or too_large:
-                _kill_tree(pid)
-                status = _reap_bounded(pid)
+                # Not reaped yet: the group id is still reserved.
+                status, confirmed = _stop_group_and_reap(pid)
             else:
-                status, timed_out = _wait_child(pid, deadline, self._clock)
-                if timed_out and status is None:
-                    _kill_tree(pid)
-                    status = _reap_bounded(pid)
+                child_state = _peek_child_exit(pid, deadline, self._clock)
+                if child_state == "gone":
+                    status = None
+                else:
+                    # "exited": the leader is a zombie and its PID is
+                    # reserved; "timeout": it is still unreaped. The freeze
+                    # plus group kill stops any same-group survivor before
+                    # the final reap.
+                    status, confirmed = _stop_group_and_reap(pid)
+                    timed_out = child_state == "timeout"
         except BaseException:
-            # Ctrl-C or any other BaseException must not abandon the child: the
-            # parent owns the deadline and the child owns none of its own.
-            _kill_tree(pid)
-            _reap_bounded(pid)
-            _settle_group(pid)
+            # Ctrl-C or any other BaseException must not abandon the child or
+            # its same-group descendants: the parent owns the deadline and the
+            # child owns none of its own.
+            _teardown_after_fork(pid)
             raise
-        group_gone = _settle_group(pid)
+        group_gone = _await_group_gone(pid) and confirmed
 
         observation = None
         if timed_out or expired:

@@ -9,6 +9,7 @@ An executor here is a plain Python callable run in the child as
 subject, every test that starts a process also confirms afterwards that the
 child's process group no longer exists.
 """
+import itertools
 import os
 import signal
 import sys
@@ -24,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
 from refobs import process_isolation as pi  # noqa: E402
-from refobs.contract import EntryState, Limits, Observation  # noqa: E402
+from refobs.contract import EntryState, Limits, Observation, Refused  # noqa: E402
 from refobs.isolation import BramIsolation, sha256_file  # noqa: E402
 from refobs.preflight import IRQ_MASK_BIT  # noqa: E402
 
@@ -447,17 +448,27 @@ class ProcessIsolationTests(unittest.TestCase):
         self.assertTrue(expired)
         self.assertFalse(too_large)
 
-    def test_reap_after_the_deadline_is_a_timeout(self):
-        with mock.patch.object(pi.os, "waitpid", return_value=(4242, 0)):
-            status, timed_out = pi._wait_child(4242, 1.0, lambda: 2.0)
-        self.assertEqual(status, 0)
-        self.assertTrue(timed_out)
+    def test_peek_reports_an_exited_child_without_reaping_it(self):
+        with mock.patch.object(pi.os, "waitid", return_value=object()) as waitid, \
+                mock.patch.object(pi.os, "waitpid") as waitpid:
+            self.assertEqual(pi._peek_child_exit(4242, 1.0, lambda: 0.5), "exited")
+        waitid.assert_called_once()
+        waitpid.assert_not_called()
 
-    def test_reap_before_the_deadline_is_not_a_timeout(self):
-        with mock.patch.object(pi.os, "waitpid", return_value=(4242, 0)):
-            status, timed_out = pi._wait_child(4242, 1.0, lambda: 0.5)
-        self.assertEqual(status, 0)
-        self.assertFalse(timed_out)
+    def test_peek_after_the_deadline_is_a_timeout(self):
+        with mock.patch.object(pi.os, "waitid", return_value=None):
+            self.assertEqual(pi._peek_child_exit(4242, 1.0, lambda: 2.0), "timeout")
+
+    def test_peek_with_a_raising_clock_is_a_timeout(self):
+        def raising_clock():
+            raise RuntimeError("clock")
+
+        with mock.patch.object(pi.os, "waitid", return_value=None):
+            self.assertEqual(pi._peek_child_exit(4242, 1.0, raising_clock), "timeout")
+
+    def test_peek_of_an_absent_child_is_gone(self):
+        with mock.patch.object(pi.os, "waitid", side_effect=ChildProcessError):
+            self.assertEqual(pi._peek_child_exit(4242, 1.0, lambda: 0.5), "gone")
 
     def test_a_result_observed_after_the_deadline_is_not_accepted(self):
         # The clock is still inside the limit when the parent starts waiting,
@@ -575,6 +586,703 @@ class ProcessIsolationTests(unittest.TestCase):
                 observation, abort = pi._decode_payload(payload, state, Limits())
                 self.assertIsNone(observation)
                 self.assertEqual(abort, expected)
+
+    # -- residual-ledger hardening (#1295 F-1..F-5) ------------------------
+
+    def test_no_signal_is_sent_after_the_child_was_reaped(self):
+        # F-1: after reap the PID may be reused, so teardown may only query.
+        with mock.patch.object(pi, "_group_exists", side_effect=[True, True, False]), \
+                mock.patch.object(pi.os, "killpg") as killpg, \
+                mock.patch.object(pi.os, "kill") as kill:
+            self.assertTrue(pi._await_group_gone(123456))
+        killpg.assert_not_called()
+        kill.assert_not_called()
+
+    def test_parent_write_end_close_failure_reaps_the_child(self):
+        # F-2: a failing close of the parent's write end must not leave the
+        # child running without a deadline owner, and must not accept a result.
+        real_close = os.close
+        calls = []
+
+        def flaky_close(fd):
+            calls.append(fd)
+            if len(calls) == 1:
+                raise OSError(9, "injected close failure")
+            return real_close(fd)
+
+        def executor(context, state, limits):
+            return returned_observation(state)
+
+        with mock.patch.object(pi.os, "close", flaky_close):
+            outcome = self.run_isolated(executor)
+        self.assertEqual(outcome.abort, pi.ABORT_SPAWN_FAILED)
+        self.assertFalse(outcome.returned)
+        self.assertFalse(outcome.return_proven)
+        self.assert_group_gone(outcome)
+
+    def test_descriptor_above_the_soft_limit_is_closed(self):
+        # F-3: an fd opened before the soft limit was lowered is still open.
+        try:
+            import resource
+        except ImportError:  # pragma: no cover - non-POSIX
+            self.skipTest("resource is unavailable")
+        target = 700
+        try:
+            soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        except OSError:  # pragma: no cover - defensive
+            self.skipTest("RLIMIT_NOFILE is unavailable")
+        if soft != resource.RLIM_INFINITY and soft <= target + 1:
+            self.skipTest("the soft descriptor limit is too low for this test")
+        read_fd, write_fd = os.pipe()
+        if write_fd > 200:
+            os.close(read_fd)
+            os.close(write_fd)
+            self.skipTest("the test process already holds too many descriptors")
+        pid = os.fork()
+        if pid == 0:  # pragma: no cover - the child never returns
+            status = b"0"
+            try:
+                os.close(read_fd)
+                source = os.open(os.devnull, os.O_RDONLY)
+                os.dup2(source, target)
+                os.close(source)
+                lowered = min(256, hard) if hard != resource.RLIM_INFINITY else 256
+                resource.setrlimit(resource.RLIMIT_NOFILE, (lowered, hard))
+                pi._close_inherited_fds(write_fd)
+                try:
+                    os.fstat(target)
+                except OSError:
+                    status = b"1"
+            except BaseException:
+                status = b"0"
+            finally:
+                try:
+                    os.write(write_fd, status)
+                except OSError:
+                    pass
+                os._exit(0)
+        os.close(write_fd)
+        try:
+            data = b""
+            while True:
+                chunk = os.read(read_fd, 1)
+                if not chunk:
+                    break
+                data += chunk
+        finally:
+            os.close(read_fd)
+            os.waitpid(pid, 0)
+        self.assertEqual(data, b"1")
+
+    def test_fd_sweep_without_proc_refuses(self):
+        # CR-02: without enumeration the sweep cannot prove a high descriptor
+        # is closed, so it reports failure and the executor must not run.
+        with mock.patch.object(pi.os, "listdir", side_effect=OSError("no proc")):
+            self.assertFalse(pi._close_inherited_fds(keep=99))
+
+    def test_fd_sweep_with_a_real_close_failure_refuses(self):
+        with mock.patch.object(pi.os, "listdir", return_value=["3"]), \
+                mock.patch.object(pi.os, "close", side_effect=OSError(5, "io")):
+            self.assertFalse(pi._close_inherited_fds(keep=99))
+
+    def test_fd_sweep_treats_an_already_closed_descriptor_as_closed(self):
+        with mock.patch.object(pi.os, "listdir", return_value=["3"]), \
+                mock.patch.object(pi.os, "close", side_effect=OSError(9, "ebadf")):
+            self.assertTrue(pi._close_inherited_fds(keep=99))
+
+    def test_a_missing_proc_sweep_refuses_before_the_executor(self):
+        marker = self.tmp / "executor-ran"
+
+        def executor(context, state, limits):
+            marker.write_text("ran")
+            return returned_observation(state)
+
+        real_listdir = os.listdir
+
+        def listdir(path="."):
+            if path == "/proc/self/fd":
+                raise OSError("no proc")
+            return real_listdir(path)
+
+        with mock.patch.object(pi.os, "listdir", listdir):
+            outcome = self.run_isolated(executor)
+        self.assertEqual(outcome.abort, pi.ABORT_FD_SWEEP)
+        self.assertFalse(marker.exists())
+        self.assertFalse(outcome.returned)
+        self.assert_group_gone(outcome)
+
+    def test_replaced_working_image_is_refused_before_the_executor(self):
+        # F-4: a rename between begin() and execution is detected.
+        original, working, digest = self.bram_pair()
+        replacement = self.tmp / "replacement.bram"
+        replacement.write_bytes(b"0123456789")
+        marker = self.tmp / "executor-ran"
+
+        class SwappingGuard(BramIsolation):
+            def begin(inner):
+                super().begin()
+                os.replace(replacement, inner.working_path)
+
+        guard = SwappingGuard(
+            original,
+            working,
+            expected_original_sha256=digest,
+            expected_image_sha256=digest,
+        )
+
+        def executor(context, state, limits):
+            marker.write_text("ran")
+            return returned_observation(state)
+
+        outcome = self.run_isolated(executor, isolation=guard, working_path=working)
+        self.assertFalse(marker.exists())
+        self.assertEqual(outcome.abort, pi.ABORT_BRAM_REPLACED)
+        self.assertFalse(outcome.returned)
+
+    def test_symlinked_working_image_is_refused(self):
+        # F-4: the working image is pinned without following a symlink.
+        original, working, digest = self.bram_pair()
+        target = self.tmp / "target.bram"
+        target.write_bytes(b"0123456789")
+        working.unlink()
+        working.symlink_to(target)
+        guard = self.bram_guard(original, working, digest)
+        with self.assertRaises(Refused) as caught:
+            guard.begin()
+        self.assertIn(
+            caught.exception.code,
+            {"BRAM_IMAGE_MISSING", "BRAM_IMAGE_NOT_REGULAR"},
+        )
+
+    def test_guard_property_that_raises_is_a_fixed_abort(self):
+        # F-5: an untrusted guard attribute never escapes as an exception.
+        marker = self.tmp / "executor-ran"
+
+        class RaisingGuard:
+            @property
+            def working_path(self):
+                raise RuntimeError("untrusted guard")
+
+        def executor(context, state, limits):
+            marker.write_text("ran")
+            return returned_observation(state)
+
+        outcome = self.run_isolated(executor, isolation=RaisingGuard())
+        self.assertEqual(outcome.abort, pi.ABORT_BRAM_MISSING)
+        self.assertFalse(marker.exists())
+        self.assertIsNone(outcome.process_group)
+
+    def test_nul_byte_working_path_is_a_fixed_abort(self):
+        # F-5: os.path.samefile raises ValueError on a NUL path.
+        original, working, digest = self.bram_pair()
+        guard = self.bram_guard(original, working, digest)
+        marker = self.tmp / "executor-ran"
+
+        def executor(context, state, limits):
+            marker.write_text("ran")
+            return returned_observation(state)
+
+        outcome = self.run_isolated(
+            executor, isolation=guard, working_path="\0"
+        )
+        self.assertEqual(outcome.abort, pi.ABORT_BRAM_MISSING)
+        self.assertFalse(marker.exists())
+
+    def test_child_state_probe_never_reaps(self):
+        # N-01: the teardown probe must preserve a zombie's PID reservation.
+        with mock.patch.object(pi.os, "waitid", side_effect=ChildProcessError):
+            self.assertEqual(pi._child_state(4242), "gone")
+        with mock.patch.object(pi.os, "waitid", return_value=None):
+            self.assertEqual(pi._child_state(4242), "running")
+        with mock.patch.object(pi.os, "waitid", return_value=object()):
+            self.assertEqual(pi._child_state(4242), "exited")
+
+    def test_peek_of_an_exit_after_the_deadline_is_a_timeout(self):
+        # N-02: an exit observed late stays a timeout, as for a reaped wait.
+        with mock.patch.object(pi.os, "waitid", return_value=object()):
+            self.assertEqual(pi._peek_child_exit(4242, 1.0, lambda: 2.0), "timeout")
+            self.assertEqual(pi._peek_child_exit(4242, 1.0, lambda: 0.5), "exited")
+
+    def test_an_interrupt_after_exit_still_stops_the_group(self):
+        # N-01: interrupt while the leader is an unreaped zombie and a
+        # same-group survivor is alive: the survivor must be stopped, not
+        # abandoned by a reaping probe.
+        leader_pid = self.tmp / "leader.pid"
+        survivor_pid = self.tmp / "survivor.pid"
+
+        def executor(context, state, limits):
+            leader_pid.write_text(str(os.getpid()))
+            pid = os.fork()
+            if pid == 0:  # pragma: no cover - survivor
+                try:
+                    with open(survivor_pid, "w") as handle:
+                        handle.write(str(os.getpid()))
+                    os.closerange(3, os.sysconf("SC_OPEN_MAX"))
+                    time.sleep(30)
+                finally:
+                    os._exit(0)
+            return returned_observation(state)
+
+        real_read = pi._read_payload
+
+        def interrupting(read_fd, deadline, clock):
+            payload = real_read(read_fd, deadline, clock)
+            pid = int(leader_pid.read_text())
+            while True:
+                info = os.waitid(
+                    os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT
+                )
+                if info is not None:
+                    break
+                time.sleep(0.001)
+            raise KeyboardInterrupt
+
+        survivor = None
+        try:
+            with mock.patch.object(pi, "_read_payload", interrupting):
+                with self.assertRaises(KeyboardInterrupt):
+                    self.run_isolated(executor)
+            survivor = int(survivor_pid.read_text())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(survivor, 0)
+        finally:
+            if survivor is None and survivor_pid.exists():
+                survivor = int(survivor_pid.read_text())
+            if survivor is not None:
+                try:
+                    os.kill(survivor, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+    def test_a_guard_whose_begin_attribute_raises_is_a_fixed_abort(self):
+        # REV-2: begin/verify_after fetch is inside the guard boundary.
+        original, working, digest = self.bram_pair()
+        marker = self.tmp / "executor-ran"
+
+        class RaisingBegin:
+            working_path = working
+
+            @property
+            def begin(self):
+                raise RuntimeError("untrusted guard")
+
+            def verify_after(self):
+                raise AssertionError("never reached")
+
+        def executor(context, state, limits):
+            marker.write_text("ran")
+            return returned_observation(state)
+
+        outcome = self.run_isolated(executor, isolation=RaisingBegin())
+        self.assertEqual(outcome.abort, pi.ABORT_BRAM_MISSING)
+        self.assertFalse(marker.exists())
+
+    def test_a_fifo_working_image_is_refused_promptly(self):
+        # REV-3: pinning must not block on a non-regular image.
+        original, working, digest = self.bram_pair()
+        working.unlink()
+        os.mkfifo(working)
+        guard = self.bram_guard(original, working, digest)
+
+        def alarm(_signum, _frame):
+            raise AssertionError("begin() blocked on a FIFO")
+
+        previous = signal.signal(signal.SIGALRM, alarm)
+        signal.alarm(5)
+        try:
+            with self.assertRaises(Refused):
+                guard.begin()
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, previous)
+
+    def test_a_raising_pinned_identity_releases_the_pin(self):
+        # REV-4: a malformed guard must still run the post-check cleanup.
+        original, working, digest = self.bram_pair()
+        real = self.bram_guard(original, working, digest)
+
+        class BadIdentity:
+            working_path = working
+
+            def begin(self):
+                real.begin()
+
+            def verify_after(self):
+                return real.verify_after()
+
+            @property
+            def pinned_identity(self):
+                raise RuntimeError("untrusted identity")
+
+        outcome = self.run_isolated(
+            lambda context, state, limits: returned_observation(state),
+            isolation=BadIdentity(),
+        )
+        self.assertEqual(outcome.abort, pi.ABORT_BRAM_MALFORMED)
+        self.assertIsNone(real._pinned_fd)
+
+    def test_a_same_group_survivor_is_stopped_before_the_result_is_accepted(self):
+        # CR-01: the executor spawns a child in the same process group that
+        # closes its copy of the result pipe and stays alive. The leader then
+        # exits normally. The parent must stop the survivor (with the leader's
+        # PID still reserved) before reaping, not merely report the group.
+        survivor_pid = self.tmp / "survivor.pid"
+
+        def executor(context, state, limits):
+            pid = os.fork()
+            if pid == 0:  # pragma: no cover - survivor
+                try:
+                    with open(survivor_pid, "w") as handle:
+                        handle.write(str(os.getpid()))
+                    # Close the inherited result pipe (and everything else)
+                    # so the parent sees EOF while this process lives on.
+                    os.closerange(3, os.sysconf("SC_OPEN_MAX"))
+                    time.sleep(30)
+                finally:
+                    os._exit(0)
+            return returned_observation(state)
+
+        outcome = self.run_isolated(executor)
+        self.assertIsNone(outcome.abort)
+        self.assertTrue(outcome.returned)
+        self.assert_group_gone(outcome)
+        survivor = int(survivor_pid.read_text())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(survivor, 0)
+
+    def test_interrupt_during_the_parent_close_still_tears_down(self):
+        # R-01: a KeyboardInterrupt while the parent closes its write end must
+        # not skip the child teardown, and a same-group survivor must die.
+        survivor_pid = self.tmp / "survivor.pid"
+        parent = os.getpid()
+        real_close = os.close
+
+        def executor(context, state, limits):
+            pid = os.fork()
+            if pid == 0:  # pragma: no cover - survivor
+                try:
+                    with open(survivor_pid, "w") as handle:
+                        handle.write(str(os.getpid()))
+                    os.closerange(3, os.sysconf("SC_OPEN_MAX"))
+                    time.sleep(30)
+                finally:
+                    os._exit(0)
+            return returned_observation(state)
+
+        def interrupting_close(fd):
+            if os.getpid() == parent:
+                end = time.monotonic() + 5
+                while not survivor_pid.exists() and time.monotonic() < end:
+                    time.sleep(0.001)
+                raise KeyboardInterrupt
+            return real_close(fd)
+
+        survivor = None
+        try:
+            with mock.patch.object(pi.os, "close", interrupting_close):
+                with self.assertRaises(KeyboardInterrupt):
+                    self.run_isolated(executor)
+            survivor = int(survivor_pid.read_text())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(survivor, 0)
+        finally:
+            if survivor is None and survivor_pid.exists():
+                survivor = int(survivor_pid.read_text())
+            if survivor is not None:
+                try:
+                    os.kill(survivor, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+    def test_the_fork_to_setsid_race_cannot_leave_a_group_behind(self):
+        # R-02 with a real fork and a deterministic handoff: the first killpg
+        # happens before setsid (ESRCH), the leader then creates its group and
+        # a survivor, and only then is the leader directly killed.
+        attempt = self.tmp / "killpg-attempt"
+        group_created = self.tmp / "setsid-done"
+        survivor_pid = self.tmp / "survivor.pid"
+        real_setsid = os.setsid
+        real_killpg = os.killpg
+        real_kill = os.kill
+        seen = {"leader": None}
+
+        def delaying_setsid():
+            end = time.monotonic() + 5
+            while not attempt.exists() and time.monotonic() < end:
+                time.sleep(0.001)
+            real_setsid()
+            group_created.write_text("done")
+            pid = os.fork()
+            if pid == 0:  # pragma: no cover - survivor
+                try:
+                    with open(survivor_pid, "w") as handle:
+                        handle.write(str(os.getpid()))
+                    os.closerange(3, os.sysconf("SC_OPEN_MAX"))
+                    time.sleep(30)
+                finally:
+                    os._exit(0)
+
+        def recording_killpg(pgid, sig):
+            if sig == signal.SIGKILL:
+                seen["leader"] = pgid
+                real_killpg(pgid, sig)  # ESRCH: the group does not exist yet
+                attempt.write_text("attempted")
+                return None
+            return real_killpg(pgid, sig)
+
+        def recording_kill(pid, sig):
+            if (sig == signal.SIGKILL and seen["leader"] == pid):
+                end = time.monotonic() + 5
+                while not group_created.exists() and time.monotonic() < end:
+                    time.sleep(0.001)
+            return real_kill(pid, sig)
+
+        survivor = None
+        try:
+            with mock.patch.object(pi.os, "setsid", delaying_setsid), \
+                    mock.patch.object(pi.os, "killpg", recording_killpg), \
+                    mock.patch.object(pi.os, "kill", recording_kill):
+                outcome = self.run_isolated(
+                    lambda context, state, limits: returned_observation(state),
+                    limits=Limits(max_seconds=0.2),
+                )
+            self.assertEqual(outcome.abort, pi.ABORT_DEADLINE)
+            self.assertFalse(survivor_pid.exists())
+        finally:
+            if survivor_pid.exists():
+                survivor = int(survivor_pid.read_text())
+                try:
+                    os.kill(survivor, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+    def test_group_stop_freezes_and_confirms_before_signalling_the_group(self):
+        # R-02: the fork-to-setsid race is closed by confirming the leader
+        # cannot run before the group id is trusted.
+        events = []
+
+        def record(kind, pid, sig):
+            events.append((kind, pid, sig))
+
+        def fake_getpgid(pid):
+            events.append(("getpgid", pid, None))
+            return pid
+
+        def fake_state(pid):
+            events.append(("state", pid, None))
+            return "running"
+
+        def fake_frozen(pid):
+            events.append(("frozen", pid, None))
+            return "frozen"
+
+        with mock.patch.object(pi.os, "kill", side_effect=lambda p, s: record("kill", p, s)), \
+                mock.patch.object(pi.os, "killpg", side_effect=lambda p, s: record("killpg", p, s)), \
+                mock.patch.object(pi.os, "getpgid", side_effect=fake_getpgid), \
+                mock.patch.object(pi, "_leader_state", side_effect=fake_state), \
+                mock.patch.object(pi, "_leader_frozen", side_effect=fake_frozen), \
+                mock.patch.object(pi, "_reap_bounded", return_value=0):
+            self.assertEqual(pi._stop_group_and_reap(4242), (0, True))
+
+        self.assertEqual(events[0], ("state", 4242, None))
+        self.assertLess(
+            events.index(("state", 4242, None)),
+            events.index(("kill", 4242, signal.SIGSTOP)),
+        )
+        self.assertLess(
+            events.index(("frozen", 4242, None)),
+            events.index(("getpgid", 4242, None)),
+        )
+        self.assertLess(
+            events.index(("killpg", 4242, signal.SIGKILL)),
+            events.index(("kill", 4242, signal.SIGKILL)),
+        )
+
+    def test_an_unconfirmed_leader_is_never_safe_cleanup(self):
+        # R-02: if the freeze cannot be confirmed, the teardown stays
+        # fail-closed even when the group query looks empty.
+        with mock.patch.object(pi.os, "kill"), \
+                mock.patch.object(pi.os, "killpg"), \
+                mock.patch.object(pi.os, "getpgid", return_value=os.getpgrp()), \
+                mock.patch.object(pi, "_leader_state", return_value="running"), \
+                mock.patch.object(pi, "_leader_frozen", return_value="running"), \
+                mock.patch.object(pi, "_reap_bounded", return_value=0), \
+                mock.patch.object(pi, "_child_state", return_value="running"), \
+                mock.patch.object(pi, "_await_group_gone", return_value=True):
+            status, confirmed = pi._stop_group_and_reap(4242)
+            self.assertEqual(status, 0)
+            self.assertFalse(confirmed)
+            self.assertFalse(pi._teardown_after_fork(4242))
+
+    def test_group_is_never_signalled_when_the_leader_leads_none(self):
+        # R-02: before setsid the id names no group -- never fall back to the
+        # parent's own group.
+        with mock.patch.object(pi.os, "kill"), \
+                mock.patch.object(pi.os, "killpg") as killpg, \
+                mock.patch.object(pi.os, "getpgid", return_value=os.getpgrp()), \
+                mock.patch.object(pi, "_leader_frozen", return_value=True), \
+                mock.patch.object(pi, "_reap_bounded", return_value=0):
+            pi._stop_group_and_reap(4242)
+        killpg.assert_not_called()
+
+    def test_leader_state_distinguishes_ownership_loss(self):
+        with mock.patch.object(pi.os, "waitid", side_effect=ChildProcessError):
+            self.assertEqual(pi._leader_state(4242), "lost")
+        with mock.patch.object(pi.os, "waitid", return_value=None):
+            self.assertEqual(pi._leader_state(4242), "running")
+        with mock.patch.object(pi.os, "waitid", return_value=object()):
+            self.assertEqual(pi._leader_state(4242), "done")
+        with mock.patch.object(pi.os, "waitid", side_effect=OSError("probe")):
+            self.assertEqual(pi._leader_state(4242), "unknown")
+
+    def test_lost_pid_ownership_sends_no_signal(self):
+        # R-03: ECHILD means the PID may be reused -- never touch it again.
+        with mock.patch.object(pi.os, "waitid", side_effect=ChildProcessError), \
+                mock.patch.object(pi.os, "kill") as kill, \
+                mock.patch.object(pi.os, "killpg") as killpg:
+            self.assertEqual(pi._stop_group_and_reap(4242), (None, False))
+        kill.assert_not_called()
+        killpg.assert_not_called()
+
+    def test_unknown_ownership_after_stop_sends_no_further_signal(self):
+        # R-04: an ownership answer of "unknown" after SIGSTOP must not fall
+        # through to getpgid/killpg/kill like a mere timeout does.
+        signals = []
+
+        def record_kill(pid, sig):
+            signals.append(sig)
+
+        with mock.patch.object(pi.os, "kill", side_effect=record_kill), \
+                mock.patch.object(pi.os, "killpg") as killpg, \
+                mock.patch.object(pi.os, "getpgid") as getpgid, \
+                mock.patch.object(pi, "_leader_state", return_value="running"), \
+                mock.patch.object(pi, "_leader_frozen", return_value="unknown"):
+            self.assertEqual(pi._stop_group_and_reap(4242), (None, False))
+        self.assertEqual(signals, [signal.SIGSTOP])
+        killpg.assert_not_called()
+        getpgid.assert_not_called()
+
+    def test_leader_frozen_distinguishes_timeout_from_unknown(self):
+        with mock.patch.object(pi, "_leader_state", side_effect=["running", "unknown"]):
+            self.assertEqual(pi._leader_frozen(4242), "unknown")
+        with mock.patch.object(pi, "_leader_state", return_value="running"), \
+                mock.patch.object(pi, "_GROUP_GONE_SECONDS", -1):
+            self.assertEqual(pi._leader_frozen(4242), "running")
+
+    def test_ownership_probe_with_an_unreadable_state_sends_no_signal(self):
+        # R-05: a generic waitid error proves nothing about ownership.
+        with mock.patch.object(pi.os, "fork", return_value=4242), \
+                mock.patch.object(pi.os, "waitid", side_effect=OSError("probe")), \
+                mock.patch.object(pi.os, "kill") as kill, \
+                mock.patch.object(pi.os, "waitpid", return_value=(4242, 0)):
+            self.assertFalse(pi._wait_ownership_available())
+        kill.assert_not_called()
+
+    def test_ownership_probe_timeout_is_bounded_and_never_successful(self):
+        # R-05: a probe that cannot be reaped within the bound fails closed.
+        with mock.patch.object(pi.os, "fork", return_value=4242), \
+                mock.patch.object(pi.os, "waitid", return_value=None), \
+                mock.patch.object(pi.os, "kill") as kill, \
+                mock.patch.object(pi.os, "killpg") as killpg, \
+                mock.patch.object(pi.os, "waitpid", return_value=None) as waitpid, \
+                mock.patch.object(pi, "_GROUP_GONE_SECONDS", -1):
+            self.assertFalse(pi._wait_ownership_available())
+        # R-06: the probe has not established ownership, so it must not
+        # signal the numeric PID; only a bounded non-blocking reap is allowed.
+        kill.assert_not_called()
+        killpg.assert_not_called()
+        for call in waitpid.call_args_list:
+            self.assertEqual(call.args[1], os.WNOHANG)
+
+    def test_ownership_probe_deadline_after_running_sends_no_signal(self):
+        # R-07 / R-06: one real "running" observation must precede the
+        # deadline, and the timeout must not become a SIGKILL. The monotonic
+        # counter makes both the probe loop and the bounded reap terminate
+        # deterministically (0,1 -> loop runs once; 2 -> deadline passed;
+        # 3,4,5 -> the bounded WNOHANG reap gives up).
+        ticks = itertools.count()
+
+        with mock.patch.object(pi.os, "fork", return_value=4242), \
+                mock.patch.object(pi.os, "kill") as kill, \
+                mock.patch.object(pi.os, "killpg") as killpg, \
+                mock.patch.object(pi.os, "waitpid", return_value=(0, 0)) as waitpid, \
+                mock.patch.object(
+                    pi, "_leader_state", return_value="running"
+                ) as leader_state, \
+                mock.patch.object(
+                    pi.time, "monotonic", side_effect=lambda: float(next(ticks))
+                ):
+            self.assertFalse(pi._wait_ownership_available())
+
+        leader_state.assert_called_once_with(4242)
+        kill.assert_not_called()
+        killpg.assert_not_called()
+        for call in waitpid.call_args_list:
+            self.assertEqual(call.args[1], os.WNOHANG)
+
+    def test_leader_state_retries_an_interrupted_probe(self):
+        with mock.patch.object(
+            pi.os, "waitid", side_effect=[InterruptedError, object()]
+        ):
+            self.assertEqual(pi._leader_state(4242), "done")
+
+    def test_supported_requires_a_single_threaded_parent(self):
+        release = threading.Event()
+        worker = threading.Thread(target=release.wait)
+        worker.start()
+        try:
+            self.assertFalse(pi.process_isolation_supported())
+        finally:
+            release.set()
+            worker.join()
+
+    def test_ownership_probe_refuses_a_sigchld_ignored_child(self):
+        # R-03: an auto-reaping disposition is refused before any fork.
+        with mock.patch.object(
+            pi.signal, "getsignal", return_value=pi.signal.SIG_IGN
+        ), mock.patch.object(pi.os, "fork") as fork:
+            self.assertFalse(pi._wait_ownership_available())
+        fork.assert_not_called()
+
+    def test_ownership_probe_refuses_when_the_probe_was_reaped_elsewhere(self):
+        # R-03: ECHILD on the probe means SA_NOCLDWAIT or another reaper.
+        with mock.patch.object(pi.os, "fork", return_value=4242), \
+                mock.patch.object(pi.os, "waitid", side_effect=ChildProcessError), \
+                mock.patch.object(pi.os, "kill") as kill, \
+                mock.patch.object(pi.os, "waitpid", side_effect=ChildProcessError):
+            self.assertFalse(pi._wait_ownership_available())
+        kill.assert_not_called()
+
+    def test_ownership_probe_accepts_an_owned_child(self):
+        with mock.patch.object(pi.os, "fork", return_value=4242), \
+                mock.patch.object(pi.os, "waitid", return_value=object()), \
+                mock.patch.object(pi.os, "kill") as kill, \
+                mock.patch.object(pi.os, "waitpid", return_value=(4242, 0)) as waitpid:
+            self.assertTrue(pi._wait_ownership_available())
+        kill.assert_not_called()
+        waitpid.assert_called_once_with(4242, os.WNOHANG)
+
+    def test_ownership_refusal_prevents_execution(self):
+        marker = self.tmp / "executor-ran"
+
+        def executor(context, state, limits):
+            marker.write_text("ran")
+            return returned_observation(state)
+
+        with mock.patch.object(pi, "_wait_ownership_available", return_value=False):
+            outcome = self.run_isolated(executor)
+        self.assertEqual(outcome.abort, pi.ABORT_UNAVAILABLE)
+        self.assertFalse(marker.exists())
+        self.assertIsNone(outcome.process_group)
+
+    def test_teardown_of_a_gone_child_signals_nothing(self):
+        with mock.patch.object(pi, "_child_state", return_value="gone"), \
+                mock.patch.object(pi, "_await_group_gone", return_value=True), \
+                mock.patch.object(pi.os, "kill") as kill, \
+                mock.patch.object(pi.os, "killpg") as killpg:
+            self.assertTrue(pi._teardown_after_fork(4242))
+        kill.assert_not_called()
+        killpg.assert_not_called()
 
     def test_report_has_fixed_keys_only(self):
         outcome = self.run_isolated(
