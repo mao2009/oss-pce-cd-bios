@@ -25,7 +25,13 @@ stays 0/81.
   Issue #737; monitoring limits in `docs/173-safety-monitor-limits.md`).
 - `isolation.py` -- the observation uses a disposable copy, never the original
   save path. The copy and original sha256 are checked before and after the run.
-  A change fails closed (`aborted`) and reports only changed-region lengths.
+  The copy is pinned by one `O_NOFOLLOW` descriptor opened at `begin()`: the
+  pre-run digest and bytes, the post-run digest and the changed-region diff all
+  come from that inode, and the path is identity-checked against it. A rename,
+  symlink swap or replacement is refused (`BRAM_IMAGE_REPLACED`) instead of
+  verifying a different file. A change fails closed (`aborted`) and reports
+  only changed-region lengths. The swap window inside an executor's own
+  `open()` of the path remains a documented host-model limit.
 - `budget.py` -- monotonic-clock call, instruction and wall-clock caps.
   `charge()` refuses on overflow.
 - `runner.py` -- orders authorize, one-time consume, entry preflight, executor,
@@ -42,8 +48,16 @@ stays 0/81.
   guard (`BramIsolation.working_path`), never an independent caller path: a
   mismatched path, a path without a guard, or a guard without a working path is
   refused before any fork. A result observed after the parent's deadline (EOF or
-  waitpid) is rejected, not accepted as timely. No in-process fallback:
-  unsupported platforms/threads refuse.
+  waitpid) is rejected, not accepted as timely. `SIGKILL` is sent to the group
+  only while the child is unreaped (its PID is reserved); after reap the group
+  is queried, never signalled again, so a reused PID cannot hit an unrelated
+  group -- a surviving group is a fixed abort. A failing close of the parent's
+  pipe write end stops and reaps the child and never yields an accepted result.
+  The child closes inherited descriptors by `/proc/self/fd` enumeration (the
+  bounded-range fallback covers above the soft `RLIMIT_NOFILE` and unlimited
+  limits), and re-checks the pinned BRAM identity immediately before calling
+  the executor. Untrusted guard access becomes a fixed abort before any fork.
+  No in-process fallback: unsupported platforms/threads refuse.
   Limitations: `fork` is an interface boundary, not a secrecy boundary; a
   hostile child that deliberately escapes (`ptrace`, grandchild `setsid`) is
   outside the threat model; `PR_SET_PDEATHSIG` is Linux-only; the parent must
