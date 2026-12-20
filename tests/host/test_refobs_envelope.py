@@ -415,6 +415,27 @@ class ExecutionEnvelopeTests(unittest.TestCase):
         outcome = self.run_envelope(executor, policy=policy, limits=limits)
         self.assert_abort(outcome, "BUDGET_INSTRUCTIONS")
 
+    def test_swallowed_budget_refusal_cannot_report_a_successful_return(self):
+        limits = Limits(max_instructions=50)
+        policy = self.policy_for(limits=limits)
+        caught = []
+
+        def executor(machine, charge, state, limits):
+            try:
+                total = 0
+                for index in range(100000):
+                    total += index
+            except Refused:
+                caught.append(True)
+            # A valid-looking self-report that matches the exhausted budget.
+            return observation(instructions=policy.budget.instructions)
+
+        outcome = self.run_envelope(executor, policy=policy, limits=limits)
+        self.assert_abort(outcome, "BUDGET_INSTRUCTIONS")
+        self.assertFalse(outcome.report["returned"])
+        self.assertFalse(outcome.report["return_proven"])
+        self.assertEqual(caught, [True])
+
     # -- restored cross-checks --------------------------------------------
 
     def test_unreported_charge_aborts(self):

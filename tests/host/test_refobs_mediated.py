@@ -310,6 +310,67 @@ class InstructionMeterTests(unittest.TestCase):
             meter.run(boom)
         self.assertIs(sys.gettrace(), previous)
 
+    def test_swallowed_budget_refusal_is_still_raised_after_a_normal_return(self):
+        previous = lambda frame, event, arg: None
+        sys.settrace(previous)
+        meter = mediated.InstructionMeter(CountingBudget(3))
+
+        def swallow_and_return():
+            try:
+                for index in range(1000):
+                    total = index
+            except Refused:
+                pass
+            value = 41
+            return value + 1
+
+        with self.assertRaises(Refused) as caught:
+            meter.run(swallow_and_return)
+        self.assertEqual(caught.exception.code, "BUDGET_INSTRUCTIONS")
+        self.assertIs(sys.gettrace(), previous)
+
+    def test_swallowed_budget_refusal_takes_precedence_over_a_later_exception(self):
+        previous = lambda frame, event, arg: None
+        sys.settrace(previous)
+        meter = mediated.InstructionMeter(CountingBudget(3))
+
+        def swallow_then_raise():
+            try:
+                for index in range(1000):
+                    total = index
+            except Refused:
+                pass
+            raise RuntimeError("after the swallowed refusal")
+
+        with self.assertRaises(Refused) as caught:
+            meter.run(swallow_then_raise)
+        self.assertEqual(caught.exception.code, "BUDGET_INSTRUCTIONS")
+        self.assertIs(sys.gettrace(), previous)
+
+    def test_normal_call_still_returns_and_charges(self):
+        budget_stub = CountingBudget(100)
+
+        def add(left, right):
+            return left + right
+
+        meter = mediated.InstructionMeter(budget_stub)
+        self.assertEqual(meter.run(add, 20, 22), 42)
+        self.assertGreater(meter.charged, 0)
+        self.assertEqual(meter.charged, budget_stub.charged)
+        self.assertIsNone(sys.gettrace())
+
+    def test_base_exception_is_re_raised_when_no_refusal_occurred(self):
+        class HardStop(BaseException):
+            pass
+
+        def stop():
+            raise HardStop("stop")
+
+        meter = mediated.InstructionMeter(CountingBudget(100))
+        with self.assertRaises(HardStop):
+            meter.run(stop)
+        self.assertIsNone(sys.gettrace())
+
     def test_budget_refusal_on_the_first_instruction_leaves_zero_charged(self):
         meter = mediated.InstructionMeter(CountingBudget(0))
         with self.assertRaises(Refused) as caught:

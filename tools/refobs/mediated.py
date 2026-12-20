@@ -106,13 +106,20 @@ class MediatedMachine:
 
 
 class InstructionMeter:
-    """Charges one instruction per executed line of one scoped call."""
+    """Charges one instruction per executed line of one scoped call.
+
+    A budget refusal is sticky. Raising out of the trace function makes Python
+    disable tracing, so an executor that catches the refusal could otherwise
+    keep running untraced and report a normal success. ``run`` therefore
+    re-raises the recorded refusal even when ``func`` returns normally.
+    """
 
     def __init__(self, budget):
         if not callable(getattr(budget, "charge", None)):
             raise ValueError("budget must provide charge")
         self._budget = budget
         self._charged = 0
+        self._failure = None
 
     @property
     def charged(self):
@@ -120,19 +127,35 @@ class InstructionMeter:
 
     def _tracer(self, frame, event, arg):
         if event == "line":
-            self._budget.charge(1)
+            try:
+                self._budget.charge(1)
+            except Refused as exc:
+                # Keep the first refusal: it is the root cause, and later
+                # refusals (if tracing is re-enabled) must not mask it.
+                if self._failure is None:
+                    self._failure = exc.code
+                raise
             self._charged += 1
         return self._tracer
 
     def run(self, func, *args, **kwargs):
-        """Run ``func`` under the meter, always restoring the previous trace."""
+        """Run ``func`` under the meter, always restoring the previous trace.
+
+        A budget refusal takes precedence over the result or any exception
+        ``func`` produces, including a ``BaseException`` such as the hard-stop
+        timeout.
+        """
         if not callable(func):
             raise ValueError("func must be callable")
         previous = sys.gettrace()
         sys.settrace(self._tracer)
         try:
-            return func(*args, **kwargs)
+            try:
+                return func(*args, **kwargs)
+            finally:
+                sys.settrace(None)
+                if previous is not None:
+                    sys.settrace(previous)
         finally:
-            sys.settrace(None)
-            if previous is not None:
-                sys.settrace(previous)
+            if self._failure is not None:
+                raise Refused(self._failure)
