@@ -1,0 +1,774 @@
+"""Process-isolation boundary for one host-model observation (Issue #173).
+
+The in-process hard deadline (``hardstop.py``) is a last resort, not an
+isolation boundary: a non-cooperating executor shares the parent's address
+space and can install handlers, spawn threads or children, or corrupt state.
+This module runs one executor callable in a separate child process that leads
+its own session and process group, and keeps the deadline in the parent.
+
+Design:
+
+- **Parent deadline authority.** The parent starts a monotonic clock before the
+  fork and never learns the deadline from the child. The child cannot extend,
+  cancel or fake it; a late result is discarded because the deadline is checked
+  before every wait.
+- **Group teardown.** On deadline expiry the parent sends ``SIGKILL`` to the
+  child's process group (never a broad pattern match) and to the child itself
+  (covering the fork-to-``setsid`` window), reaps the child, and then polls
+  ``killpg(pgid, 0)`` until ``ESRCH`` with a bounded wait.
+- **Untrusted result.** The child's result crosses a pipe as versioned JSON and
+  is validated field by field in the parent. A child cannot claim a return the
+  parent cannot corroborate: an unproven claim is cleared and becomes a fixed
+  abort.
+- **BRAM protection.** The parent pins the original and disposable image with
+  :class:`refobs.isolation.BramIsolation` before the fork, hands the child only
+  the disposable working path, and re-verifies both after the child is reaped.
+  A changed original or image wins over any executor-derived abort, and only
+  changed-region lengths (from ``refobs.isolation.changed_region_lengths`` via
+  ``IsolationReport``) are published, never bytes or offsets.
+- **No fallback.** When the platform cannot fork, when this is not the main
+  thread, or when process groups are unavailable, the run refuses with a fixed
+  code. It never silently runs the executor in-process.
+
+This is a host model. It runs no reference callee, touches no ``./rom`` input,
+opens no network, and uses no emulator. It is not a sandbox against a hostile
+child that deliberately escapes via ptrace or by writing outside its group; it
+is an isolation boundary for a non-cooperating but ordinary executor.
+
+``fork`` requires a single-threaded parent to be fully safe. The run refuses
+off the main thread; a parent with other live threads is a documented
+limitation of the fork-based host model.
+"""
+import errno
+import json
+import os
+import select
+import signal
+import threading
+import time
+from dataclasses import dataclass, replace
+
+from .contract import EntryState, Limits, Observation, Refused
+from .preflight import IRQ_MASK_BIT
+from .sanitize import sanitize_code
+
+try:  # POSIX only; the module refuses cleanly when it is missing.
+    import resource
+except ImportError:  # pragma: no cover - non-POSIX platform
+    resource = None
+
+__all__ = [
+    "ChildContext",
+    "ProcessIsolation",
+    "ProcessOutcome",
+    "process_isolation_supported",
+]
+
+# -- fixed abort codes ------------------------------------------------------
+# Every code is a fixed token. Nothing derived from the child (paths, values,
+# signal numbers, exit codes, exception text) is ever reported.
+ABORT_UNAVAILABLE = "PROCESS_ISOLATION_UNAVAILABLE"
+ABORT_SPAWN_FAILED = "PROCESS_SPAWN_FAILED"
+ABORT_DEADLINE = "PROCESS_DEADLINE_EXCEEDED"
+ABORT_SIGNALED = "PROCESS_SIGNALED"
+ABORT_EXIT_STATUS = "PROCESS_EXIT_STATUS"
+ABORT_RESULT_MISSING = "PROCESS_RESULT_MISSING"
+ABORT_RESULT_MALFORMED = "PROCESS_RESULT_MALFORMED"
+ABORT_GROUP_NOT_REAPED = "PROCESS_GROUP_NOT_REAPED"
+ABORT_BRAM_MISSING = "BRAM_ISOLATION_MISSING"
+ABORT_BRAM_CHECK_EXCEPTION = "BRAM_CHECK_EXCEPTION"
+ABORT_BRAM_MALFORMED = "BRAM_CHECK_MALFORMED"
+ABORT_BRAM_ORIGINAL_CHANGED = "BRAM_ORIGINAL_CHANGED"
+ABORT_BRAM_CHANGED = "BRAM_CHANGED"
+ABORT_ENTRY_MISMATCH = "OBSERVATION_ENTRY_MISMATCH"
+ABORT_EXIT_MISMATCH = "OBSERVATION_EXIT_MISMATCH"
+ABORT_IRQ_UNMASKED = "IRQ_UNMASKED_AFTER_RUN"
+ABORT_MALFORMED = "OBSERVATION_MALFORMED"
+ABORT_INSTRUCTION_LIMIT = "INSTRUCTION_LIMIT_EXCEEDED"
+ABORT_EXCEPTION = "EXECUTOR_EXCEPTION"
+ABORT_RETURN_WITHOUT_EXIT = "RETURN_WITHOUT_EXIT"
+ABORT_PROVEN_WITHOUT_RETURN = "RETURN_PROVEN_WITHOUT_RETURN"
+ABORT_PROVEN_WITHOUT_EXIT = "RETURN_PROVEN_WITHOUT_EXIT"
+
+# -- child protocol ---------------------------------------------------------
+# One versioned JSON record over a pipe. The header lets the parent reject a
+# truncated or foreign payload before it parses anything.
+_VERSION = 1
+_HEADER = b"REFORS-PROCESS-1\n"
+_MAX_RESULT_BYTES = 1 << 20
+_MAX_COUNT = (1 << 63) - 1
+_MAX_ENTRIES = 0x10000
+
+# -- teardown bounds --------------------------------------------------------
+# Bounded, monotonic-clock waits. The real clock is used here on purpose: the
+# teardown must stay bounded even if a caller injects a clock for the deadline.
+_GROUP_GONE_SECONDS = 2.0
+_POLL_SECONDS = 0.01
+_MAX_FD = 65536
+
+
+def process_isolation_supported():
+    """True when this platform/thread can fork into its own process group."""
+    if threading.current_thread() is not threading.main_thread():
+        return False
+    for name in ("fork", "setsid", "killpg", "waitpid", "_exit", "pipe", "closerange"):
+        if not hasattr(os, name):
+            return False
+    return hasattr(signal, "SIGKILL")
+
+
+@dataclass(frozen=True)
+class ChildContext:
+    """What the child is explicitly given: the disposable working image only.
+
+    The original save image path is never part of this context. Under ``fork``
+    the child inherits a copy-on-write address space, so this is an interface
+    boundary, not a secrecy boundary; the working path is the only image the
+    executor is handed.
+    """
+
+    working_path: str | None
+
+
+@dataclass(frozen=True)
+class ProcessOutcome:
+    """Fail-closed result of one isolated run.
+
+    ``abort`` is a fixed code (or ``None``). ``returned``/``return_proven`` are
+    false whenever ``abort`` is set. ``changed_region_lengths`` carries only
+    lengths of changed BRAM regions. ``process_group`` is diagnostic
+    bookkeeping for verification (never a report field), and ``group_gone``
+    records that the group was confirmed absent after teardown.
+    """
+
+    abort: str | None
+    observation: Observation | None
+    returned: bool
+    return_proven: bool
+    changed_region_lengths: tuple[int, ...]
+    process_group: int | None
+    group_gone: bool
+
+    def report(self):
+        """Fixed keys and counts only: no paths, bytes, offsets or codes."""
+        observation = self.observation
+        instructions = 0
+        mmio_writes = 0
+        if observation is not None:
+            if type(observation.instructions) is int and observation.instructions >= 0:
+                instructions = observation.instructions
+            try:
+                mmio_writes = len(observation.mmio_writes)
+            except Exception:
+                mmio_writes = 0
+        return {
+            "abort": self.abort,
+            "returned": self.returned,
+            "return_proven": self.return_proven,
+            "exit_recorded": observation is not None and observation.exit is not None,
+            "instructions": instructions,
+            "mmio_writes": mmio_writes,
+            "changed_region_lengths": list(self.changed_region_lengths),
+        }
+
+
+class _Malformed(Exception):
+    """Internal marker: the child record is structurally invalid."""
+
+
+def _empty_outcome(abort):
+    return ProcessOutcome(
+        abort=abort,
+        observation=None,
+        returned=False,
+        return_proven=False,
+        changed_region_lengths=(),
+        process_group=None,
+        group_gone=True,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Parent-side validation of the untrusted child record
+# ---------------------------------------------------------------------------
+
+def _require_int(value, low, high):
+    if type(value) is not int or not low <= value <= high:
+        raise _Malformed
+    return value
+
+
+def _require_bool(value):
+    if type(value) is not bool:
+        raise _Malformed
+    return value
+
+
+def _optional_code(value):
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise _Malformed
+    # The child's own code is untrusted: only an allowlisted fixed token stays.
+    return sanitize_code(value) or "ABORT"
+
+
+def _decode_entry(raw):
+    if not isinstance(raw, dict):
+        raise _Malformed
+    if set(raw) != {"slot", "entry", "a", "x", "y", "p", "sp", "mpr"}:
+        raise _Malformed
+    mpr = raw["mpr"]
+    if not isinstance(mpr, list) or len(mpr) != 8:
+        raise _Malformed
+    try:
+        return EntryState(
+            slot=_require_int(raw["slot"], 0, 0xFFFF),
+            entry=_require_int(raw["entry"], 0, 0xFFFF),
+            a=_require_int(raw["a"], 0, 0xFF),
+            x=_require_int(raw["x"], 0, 0xFF),
+            y=_require_int(raw["y"], 0, 0xFF),
+            p=_require_int(raw["p"], 0, 0xFF),
+            sp=_require_int(raw["sp"], 0, 0xFFFF),
+            mpr=tuple(_require_int(value, 0, 0xFF) for value in mpr),
+        )
+    except ValueError:
+        raise _Malformed
+
+
+def _decode_pairs(raw, *, widths):
+    """Decode ``[[addr, value-or-width], ...]`` with strict types and bounds."""
+    if not isinstance(raw, list) or len(raw) > _MAX_ENTRIES:
+        raise _Malformed
+    decoded = []
+    for item in raw:
+        if not isinstance(item, list) or len(item) != 2:
+            raise _Malformed
+        addr = _require_int(item[0], 0, 0xFFFF)
+        if widths:
+            second = _require_int(item[1], 1, 2)
+        else:
+            second = _require_int(item[1], 0, 0xFF)
+        decoded.append((addr, second))
+    return tuple(decoded)
+
+
+def _decode_payload(payload, state, limits):
+    """Validate one child record. Returns ``(observation, abort)``."""
+    if not payload.startswith(_HEADER):
+        return None, ABORT_RESULT_MALFORMED
+    try:
+        record = json.loads(payload[len(_HEADER):].decode("utf-8"))
+    except Exception:
+        return None, ABORT_RESULT_MALFORMED
+    if not isinstance(record, dict) or record.get("v") != _VERSION:
+        return None, ABORT_RESULT_MALFORMED
+    kind = record.get("kind")
+    if kind == "malformed":
+        return None, ABORT_MALFORMED
+    if kind == "exception":
+        return None, ABORT_EXCEPTION
+    if kind == "refused":
+        return None, _optional_code(record.get("code")) or "ABORT"
+    if kind != "result":
+        return None, ABORT_RESULT_MALFORMED
+    return _decode_observation(record, state, limits)
+
+
+def _decode_observation(record, state, limits):
+    try:
+        entry = _decode_entry(record.get("entry"))
+        raw_exit = record.get("exit")
+        exit_state = None if raw_exit is None else _decode_entry(raw_exit)
+        instructions = _require_int(record.get("instructions"), 0, _MAX_COUNT)
+        mmio_writes = _decode_pairs(record.get("mmio_writes"), widths=True)
+        ram_delta = _decode_pairs(record.get("ram_delta"), widths=False)
+        bram_delta = _decode_pairs(record.get("bram_delta"), widths=False)
+        returned = _require_bool(record.get("returned"))
+        return_proven = _require_bool(record.get("return_proven"))
+        abort = _optional_code(record.get("abort"))
+    except _Malformed:
+        return None, ABORT_MALFORMED
+    observation = Observation(
+        entry=entry,
+        exit=exit_state,
+        instructions=instructions,
+        mmio_writes=mmio_writes,
+        ram_delta=dict(ram_delta),
+        bram_delta=dict(bram_delta),
+        returned=returned,
+        return_proven=return_proven,
+        abort=abort,
+    )
+    # The entry is the state the parent submitted; a child may not rewrite it.
+    if entry != state:
+        return observation, ABORT_ENTRY_MISMATCH
+    if exit_state is not None:
+        if exit_state.slot != state.slot or exit_state.entry != state.entry:
+            return observation, ABORT_EXIT_MISMATCH
+        if not exit_state.p & IRQ_MASK_BIT:
+            return observation, ABORT_IRQ_UNMASKED
+    if instructions > limits.max_instructions:
+        return observation, ABORT_INSTRUCTION_LIMIT
+    return observation, None
+
+
+def _classify_returns(observation, abort):
+    """Fail-closed return classification, mirroring ``envelope``.
+
+    A claimed RETURN or proven-RTS that lacks its exit record is not a valid
+    claim: it becomes a fixed abort and every return claim is cleared.
+    """
+    returned = bool(observation.returned)
+    return_proven = bool(observation.return_proven)
+    if return_proven and not returned:
+        abort = abort or ABORT_PROVEN_WITHOUT_RETURN
+        return_proven = False
+    if return_proven and observation.exit is None:
+        abort = abort or ABORT_PROVEN_WITHOUT_EXIT
+        return_proven = False
+    if returned and observation.exit is None:
+        abort = abort or ABORT_RETURN_WITHOUT_EXIT
+        returned = False
+    if abort is not None:
+        returned = False
+        return_proven = False
+    return returned, return_proven, abort
+
+
+# ---------------------------------------------------------------------------
+# Child side
+# ---------------------------------------------------------------------------
+
+def _child_code(code):
+    """Bound and sanitize what the child may send back as a reason code."""
+    if not isinstance(code, str):
+        return "REFUSED"
+    return code[:80]
+
+
+def _encode_entry(entry):
+    if not isinstance(entry, EntryState):
+        raise TypeError("entry")
+    return {
+        "slot": entry.slot,
+        "entry": entry.entry,
+        "a": entry.a,
+        "x": entry.x,
+        "y": entry.y,
+        "p": entry.p,
+        "sp": entry.sp,
+        "mpr": list(entry.mpr),
+    }
+
+
+def _encode_result(result):
+    """Encode the executor result, or a fixed malformed record.
+
+    The raw field values are preserved so the parent can type-check them; a
+    value JSON cannot represent becomes a malformed record rather than a
+    traceback.
+    """
+    if not isinstance(result, Observation):
+        return {"v": _VERSION, "kind": "malformed"}
+    try:
+        return {
+            "v": _VERSION,
+            "kind": "result",
+            "entry": _encode_entry(result.entry),
+            "exit": None if result.exit is None else _encode_entry(result.exit),
+            "instructions": result.instructions,
+            "mmio_writes": [list(pair) for pair in result.mmio_writes],
+            "ram_delta": [[key, value] for key, value in result.ram_delta.items()],
+            "bram_delta": [[key, value] for key, value in result.bram_delta.items()],
+            "returned": result.returned,
+            "return_proven": result.return_proven,
+            "abort": result.abort,
+        }
+    except BaseException:
+        return {"v": _VERSION, "kind": "malformed"}
+
+
+def _write_record(fd, record):
+    try:
+        payload = _HEADER + json.dumps(record, allow_nan=False).encode("utf-8")
+    except BaseException:
+        # The fallback record is always representable: a child-side encoding
+        # failure must still cross the boundary as a fixed malformed result.
+        payload = _HEADER + json.dumps({"v": _VERSION, "kind": "malformed"}).encode("utf-8")
+    if len(payload) > _MAX_RESULT_BYTES:
+        payload = _HEADER + json.dumps({"v": _VERSION, "kind": "malformed"}).encode("utf-8")
+    view = memoryview(payload)
+    while view:
+        try:
+            written = os.write(fd, view)
+        except OSError as exc:
+            if exc.errno == errno.EINTR:
+                continue
+            return
+        if written <= 0:
+            return
+        view = view[written:]
+
+
+def _close_inherited_fds(keep):
+    """Close every inherited descriptor but ``keep`` (and stdio).
+
+    This is the child-side half of ``close_fds``: a parent descriptor for ROM,
+    media or save data must not leak into the observation process.
+    """
+    limit = 1024
+    if resource is not None:
+        try:
+            soft, _hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        except (OSError, ValueError):
+            soft = 1024
+        if soft != resource.RLIM_INFINITY and soft > 0:
+            limit = int(soft)
+    limit = min(limit, _MAX_FD)
+    try:
+        if keep > 3:
+            os.closerange(3, keep)
+        os.closerange(keep + 1, limit)
+    except OSError:  # pragma: no cover - defensive only
+        pass
+
+
+def _arm_parent_death_signal():
+    """Best effort: have the kernel SIGKILL the child when the parent dies.
+
+    ``prctl(PR_SET_PDEATHSIG)`` is Linux-only; on other POSIX systems this is
+    a no-op and the limitation is documented. It is a backstop for a parent
+    crash, not a substitute for the parent-owned deadline.
+    """
+    try:
+        import ctypes
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        PR_SET_PDEATHSIG = 1
+        libc.prctl(PR_SET_PDEATHSIG, int(signal.SIGKILL), 0, 0, 0)
+    except Exception:
+        return
+
+
+def _child_main(write_fd, executor, context, state, limits, parent_pid):
+    """Child body. Never returns; ``os._exit`` skips the parent's atexit hooks."""
+    try:
+        # Best effort on Linux: die with the parent instead of outliving it.
+        # The getppid re-check covers a parent that died before prctl ran.
+        _arm_parent_death_signal()
+        if os.getppid() != parent_pid:
+            os._exit(0)
+        try:
+            os.setsid()
+        except OSError:
+            _write_record(write_fd, {"v": _VERSION, "kind": "exception"})
+            return
+        _close_inherited_fds(write_fd)
+        try:
+            result = executor(context, state, limits)
+        except Refused as exc:
+            _write_record(
+                write_fd,
+                {"v": _VERSION, "kind": "refused", "code": _child_code(exc.code)},
+            )
+        except BaseException:
+            _write_record(write_fd, {"v": _VERSION, "kind": "exception"})
+        else:
+            _write_record(write_fd, _encode_result(result))
+    except BaseException:  # pragma: no cover - a child must never raise into the parent
+        pass
+    finally:
+        os._exit(0)
+
+
+# ---------------------------------------------------------------------------
+# Parent-side process management
+# ---------------------------------------------------------------------------
+
+def _read_payload(read_fd, deadline, clock):
+    """Read the child record until EOF or the deadline.
+
+    Returns ``(payload, expired, too_large)``. The deadline is checked before
+    every wait, so a child that never closes the pipe cannot outlive it.
+    """
+    chunks = []
+    total = 0
+    while True:
+        remaining = deadline - clock()
+        if remaining <= 0:
+            return b"".join(chunks), True, False
+        try:
+            ready, _, _ = select.select([read_fd], [], [], remaining)
+        except InterruptedError:
+            continue
+        except OSError:
+            return b"".join(chunks), False, False
+        if not ready:
+            return b"".join(chunks), True, False
+        try:
+            chunk = os.read(read_fd, 65536)
+        except InterruptedError:
+            continue
+        except OSError:
+            return b"".join(chunks), False, False
+        if not chunk:
+            return b"".join(chunks), False, False
+        total += len(chunk)
+        if total > _MAX_RESULT_BYTES:
+            return b"".join(chunks), False, True
+        chunks.append(chunk)
+
+
+def _wait_child(pid, deadline, clock):
+    """Wait for ``pid`` until the deadline. Returns ``(status, timed_out)``."""
+    while True:
+        try:
+            waited, status = os.waitpid(pid, os.WNOHANG)
+        except ChildProcessError:
+            return None, False
+        except InterruptedError:
+            continue
+        if waited == pid:
+            return status, False
+        remaining = deadline - clock()
+        if remaining <= 0:
+            return None, True
+        time.sleep(min(_POLL_SECONDS, remaining))
+
+
+def _reap_bounded(pid):
+    """Reap ``pid`` after a kill, bounded by the real monotonic clock."""
+    end = time.monotonic() + _GROUP_GONE_SECONDS
+    while time.monotonic() < end:
+        try:
+            waited, status = os.waitpid(pid, os.WNOHANG)
+        except ChildProcessError:
+            return None
+        except InterruptedError:
+            continue
+        if waited == pid:
+            return status
+        time.sleep(_POLL_SECONDS)
+    return None
+
+
+def _group_exists(pgid):
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:  # pragma: no cover - our own group
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def _kill_tree(pgid):
+    """SIGKILL the child's group and the child itself; never a broad match.
+
+    The direct kill covers the window between ``fork`` and the child's
+    ``setsid``, when the group ``pgid`` does not exist yet.
+    """
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+    try:
+        os.kill(pgid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def _settle_group(pgid):
+    """Kill any surviving group member and confirm the group is gone.
+
+    Polls ``killpg(pgid, 0)`` until ``ESRCH`` with a bounded wait. Returns
+    ``True`` only when the group was confirmed absent.
+    """
+    if not _group_exists(pgid):
+        return True
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except ProcessLookupError:
+        return True
+    except PermissionError:  # pragma: no cover - our own group
+        return False
+    end = time.monotonic() + _GROUP_GONE_SECONDS
+    while time.monotonic() < end:
+        if not _group_exists(pgid):
+            return True
+        time.sleep(_POLL_SECONDS)
+    return not _group_exists(pgid)
+
+
+class ProcessIsolation:
+    """Runs exactly one executor callable behind a process boundary.
+
+    ``clock`` is the monotonic deadline source; it must advance with real time.
+    The executor is called in the child as ``executor(context, state, limits)``
+    and must return an :class:`~refobs.contract.Observation`.
+    """
+
+    def __init__(self, *, clock=time.monotonic):
+        if not callable(clock):
+            raise ValueError("clock must be callable")
+        self._clock = clock
+
+    def run(self, *, executor, state, limits, isolation=None, working_path=None):
+        """Attempt one isolated observation. Never falls back in-process."""
+        if not callable(executor):
+            raise ValueError("executor must be callable")
+        if not isinstance(state, EntryState):
+            raise ValueError("state must be an EntryState")
+        if not isinstance(limits, Limits):
+            raise ValueError("limits must be Limits")
+        if working_path is not None and not isinstance(working_path, (str, os.PathLike)):
+            raise ValueError("working_path must be a path or None")
+        if not process_isolation_supported():
+            return _empty_outcome(ABORT_UNAVAILABLE)
+
+        context = ChildContext(
+            working_path=None if working_path is None else os.fspath(working_path)
+        )
+
+        # 1. Pin both BRAM digests before anything is spawned.
+        begun = False
+        verify_after = None
+        if isolation is not None:
+            begin = getattr(isolation, "begin", None)
+            verify_after = getattr(isolation, "verify_after", None)
+            if not callable(begin) or not callable(verify_after):
+                return _empty_outcome(ABORT_BRAM_MISSING)
+            try:
+                begin()
+            except Refused as exc:
+                return _empty_outcome(exc.code)
+            except Exception:
+                return _empty_outcome(ABORT_BRAM_CHECK_EXCEPTION)
+            begun = True
+
+        # 2. Run the child under the parent's own deadline. The BRAM re-check
+        #    below always runs once isolation has begun, even on a late error.
+        abort = None
+        observation = None
+        pgid = None
+        group_gone = True
+        changed = ()
+        try:
+            deadline = self._clock() + limits.max_seconds
+            abort, observation, pgid, group_gone = self._spawn_and_collect(
+                executor, context, state, limits, deadline
+            )
+        except Exception:
+            abort = ABORT_EXCEPTION
+        finally:
+            # 3. Re-verify both images after the child is reaped. An
+            #    independent integrity violation wins over any
+            #    executor-derived abort. Every attribute access on the
+            #    untrusted report stays inside this exception boundary.
+            if begun:
+                try:
+                    report = verify_after()
+                    lengths = getattr(report, "changed_region_lengths", ())
+                    original_unchanged = getattr(report, "original_unchanged", None)
+                    image_unchanged = getattr(report, "image_unchanged", None)
+                    aborted_flag = getattr(report, "aborted", False)
+                except Refused as exc:
+                    abort = exc.code
+                except Exception:
+                    abort = abort or ABORT_BRAM_CHECK_EXCEPTION
+                else:
+                    if (not isinstance(original_unchanged, bool)
+                            or not isinstance(image_unchanged, bool)
+                            or not isinstance(aborted_flag, bool)):
+                        abort = ABORT_BRAM_MALFORMED
+                    else:
+                        # Lengths only: any other shape or value is dropped,
+                        # never rendered.
+                        if isinstance(lengths, (tuple, list)):
+                            changed = tuple(
+                                value for value in lengths
+                                if type(value) is int and value >= 0
+                            )
+                        if not original_unchanged:
+                            abort = ABORT_BRAM_ORIGINAL_CHANGED
+                        elif not image_unchanged:
+                            abort = ABORT_BRAM_CHANGED
+                        elif aborted_flag:
+                            abort = abort or ABORT_BRAM_CHANGED
+
+        # 4. Corroborate the child's claims, then clear them on any abort.
+        returned = False
+        return_proven = False
+        if observation is not None:
+            if abort is None:
+                abort = observation.abort
+            returned, return_proven, abort = _classify_returns(observation, abort)
+            observation = replace(
+                observation,
+                abort=abort,
+                returned=returned,
+                return_proven=return_proven,
+            )
+
+        return ProcessOutcome(
+            abort=abort,
+            observation=observation,
+            returned=returned,
+            return_proven=return_proven,
+            changed_region_lengths=changed,
+            process_group=pgid,
+            group_gone=group_gone,
+        )
+
+    def _spawn_and_collect(self, executor, context, state, limits, deadline):
+        """Fork, collect and tear down. Returns ``(abort, observation, pgid, gone)``."""
+        try:
+            read_fd, write_fd = os.pipe()
+        except OSError:
+            return ABORT_SPAWN_FAILED, None, None, True
+        parent_pid = os.getpid()
+        try:
+            pid = os.fork()
+        except OSError:
+            os.close(read_fd)
+            os.close(write_fd)
+            return ABORT_SPAWN_FAILED, None, None, True
+        if pid == 0:  # pragma: no cover - the child never returns
+            _child_main(write_fd, executor, context, state, limits, parent_pid)
+            os._exit(0)
+        os.close(write_fd)
+        try:
+            payload, expired, too_large = _read_payload(read_fd, deadline, self._clock)
+        finally:
+            os.close(read_fd)
+
+        timed_out = False
+        if expired or too_large:
+            _kill_tree(pid)
+            status = _reap_bounded(pid)
+        else:
+            status, timed_out = _wait_child(pid, deadline, self._clock)
+            if timed_out:
+                _kill_tree(pid)
+                status = _reap_bounded(pid)
+        group_gone = _settle_group(pid)
+
+        observation = None
+        if timed_out or expired:
+            abort = ABORT_DEADLINE
+        elif not group_gone or status is None:
+            abort = ABORT_GROUP_NOT_REAPED
+        elif too_large:
+            abort = ABORT_RESULT_MALFORMED
+        elif os.WIFSIGNALED(status):
+            abort = ABORT_SIGNALED
+        elif not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0:
+            abort = ABORT_EXIT_STATUS
+        elif not payload:
+            abort = ABORT_RESULT_MISSING
+        else:
+            observation, abort = _decode_payload(payload, state, limits)
+        return abort, observation, pid, group_gone

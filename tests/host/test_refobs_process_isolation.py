@@ -1,0 +1,454 @@
+"""Host-only tests for the process-isolation boundary (Issue #173).
+
+Synthetic only: closures, a temporary disposable-BRAM pair and short
+deadlines. No test reads ``./rom``, runs an emulator, executes a reference
+callee or touches real save data.
+
+An executor here is a plain Python callable run in the child as
+``executor(context, state, limits)``. Because the process boundary is the
+subject, every test that starts a process also confirms afterwards that the
+child's process group no longer exists.
+"""
+import os
+import signal
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+
+from refobs import process_isolation as pi  # noqa: E402
+from refobs.contract import EntryState, Limits, Observation  # noqa: E402
+from refobs.isolation import BramIsolation, sha256_file  # noqa: E402
+from refobs.preflight import IRQ_MASK_BIT  # noqa: E402
+
+SLOT = 2
+ENTRY = 0xE006
+# Short deadlines keep the suite fast; every run is bounded by them.
+SHORT = 0.3
+LONG = 2.0
+
+
+def entry_state(**overrides):
+    values = dict(
+        slot=SLOT,
+        entry=ENTRY,
+        a=0,
+        x=0,
+        y=0,
+        p=IRQ_MASK_BIT,
+        sp=0x2100,
+        mpr=(0x00, 0xF8, 0, 0, 0, 0, 0, 0),
+    )
+    values.update(overrides)
+    return EntryState(**values)
+
+
+def observation(entry, *, exit_state=None, instructions=0, mmio_writes=(),
+                returned=False, return_proven=False, abort=None):
+    return Observation(
+        entry=entry,
+        exit=exit_state,
+        instructions=instructions,
+        mmio_writes=mmio_writes,
+        ram_delta={},
+        bram_delta={},
+        returned=returned,
+        return_proven=return_proven,
+        abort=abort,
+    )
+
+
+def returned_observation(entry, **overrides):
+    values = dict(
+        exit_state=replace(entry, sp=0x2102),
+        returned=True,
+    )
+    values.update(overrides)
+    return observation(entry, **values)
+
+
+def busy_forever():
+    while True:
+        pass
+
+
+class ProcessIsolationTests(unittest.TestCase):
+    def setUp(self):
+        if not pi.process_isolation_supported():
+            self.skipTest("process isolation is unavailable in this environment")
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+        self.info = self.tmp / "child-group.txt"
+
+    # -- helpers ------------------------------------------------------------
+
+    def run_isolated(self, executor, *, state=None, limits=None, isolation=None,
+                     working_path=None):
+        return pi.ProcessIsolation().run(
+            executor=executor,
+            state=entry_state() if state is None else state,
+            limits=Limits(max_seconds=LONG) if limits is None else limits,
+            isolation=isolation,
+            working_path=working_path,
+        )
+
+    def assert_group_gone(self, outcome):
+        self.assertTrue(outcome.group_gone)
+        self.assertIsNotNone(outcome.process_group)
+        with self.assertRaises(ProcessLookupError):
+            os.killpg(outcome.process_group, 0)
+
+    def bram_pair(self):
+        original = self.tmp / "save.bram"
+        working = self.tmp / "run.bram"
+        original.write_bytes(b"0123456789")
+        working.write_bytes(b"0123456789")
+        digest = sha256_file(working)
+        return original, working, digest
+
+    def bram_guard(self, original, working, digest):
+        return BramIsolation(
+            original,
+            working,
+            expected_original_sha256=digest,
+            expected_image_sha256=digest,
+        )
+
+    # -- the parent deadline owns a non-cooperating child ------------------
+
+    def test_busy_child_is_killed_at_the_deadline_and_its_group_is_gone(self):
+        def executor(context, state, limits):
+            self.info.write_text(
+                "%d %d %d" % (os.getpid(), os.getpgrp(), os.getsid(0))
+            )
+            busy_forever()
+
+        started = time.monotonic()
+        outcome = self.run_isolated(executor, limits=Limits(max_seconds=SHORT))
+        elapsed = time.monotonic() - started
+
+        self.assertEqual(outcome.abort, pi.ABORT_DEADLINE)
+        self.assertLess(elapsed, 3.0)
+        self.assertFalse(outcome.returned)
+        self.assertFalse(outcome.return_proven)
+        self.assertIsNone(outcome.observation)
+        self.assert_group_gone(outcome)
+
+        pid, pgid, sid = (int(value) for value in self.info.read_text().split())
+        # The child leads its own group in its own session, not ours.
+        self.assertEqual(pgid, pid)
+        self.assertEqual(sid, pid)
+        self.assertEqual(pgid, outcome.process_group)
+        self.assertNotEqual(pgid, os.getpgid(0))
+
+    def test_child_that_ignores_sigterm_is_still_killed(self):
+        def executor(context, state, limits):
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            busy_forever()
+
+        outcome = self.run_isolated(executor, limits=Limits(max_seconds=SHORT))
+        self.assertEqual(outcome.abort, pi.ABORT_DEADLINE)
+        self.assert_group_gone(outcome)
+
+    def test_child_cannot_extend_the_deadline_by_catching_signals(self):
+        def executor(context, state, limits):
+            for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+                signal.signal(signum, signal.SIG_IGN)
+            busy_forever()
+
+        outcome = self.run_isolated(executor, limits=Limits(max_seconds=SHORT))
+        self.assertEqual(outcome.abort, pi.ABORT_DEADLINE)
+        self.assert_group_gone(outcome)
+
+    # -- the accepted path --------------------------------------------------
+
+    def test_normal_exit_with_valid_result_is_accepted(self):
+        state = entry_state()
+
+        def executor(context, state, limits):
+            return returned_observation(state)
+
+        outcome = self.run_isolated(executor, state=state)
+        self.assertIsNone(outcome.abort)
+        self.assertTrue(outcome.returned)
+        self.assertFalse(outcome.return_proven)
+        self.assertIsNotNone(outcome.observation)
+        self.assertIsNotNone(outcome.observation.exit)
+        self.assertEqual(outcome.report()["abort"], None)
+        self.assert_group_gone(outcome)
+
+    def test_child_receives_only_the_disposable_working_path(self):
+        original, working, digest = self.bram_pair()
+        guard = self.bram_guard(original, working, digest)
+
+        def executor(context, state, limits):
+            # The child reports what it was handed through a file: a child's
+            # in-memory mutation is never visible to the parent.
+            self.info.write_text(repr(context.working_path))
+            return returned_observation(state)
+
+        outcome = self.run_isolated(
+            executor, isolation=guard, working_path=working
+        )
+        self.assertIsNone(outcome.abort)
+        self.assertTrue(outcome.returned)
+        seen = self.info.read_text()
+        self.assertEqual(seen, repr(str(working)))
+        self.assertNotIn(str(original), seen)
+
+    # -- malformed and unproven child claims --------------------------------
+
+    def test_malformed_child_result_is_a_fixed_abort_not_an_exception(self):
+        state = entry_state()
+
+        def not_an_observation(context, state, limits):
+            return "not an observation"
+
+        def bad_instruction_type(context, state, limits):
+            return observation(state, instructions="many")
+
+        def unserializable(context, state, limits):
+            return observation(state, mmio_writes=(object(),))
+
+        def raises(context, state, limits):
+            raise RuntimeError("child failure")
+
+        cases = (
+            (not_an_observation, pi.ABORT_MALFORMED),
+            (bad_instruction_type, pi.ABORT_MALFORMED),
+            (unserializable, pi.ABORT_MALFORMED),
+            (raises, pi.ABORT_EXCEPTION),
+        )
+        for executor, expected in cases:
+            with self.subTest(expected=expected, executor=executor.__name__):
+                outcome = self.run_isolated(executor, state=state)
+                self.assertEqual(outcome.abort, expected)
+                self.assertFalse(outcome.returned)
+                self.assertFalse(outcome.return_proven)
+                self.assert_group_gone(outcome)
+
+    def test_return_claims_without_an_exit_record_are_cleared(self):
+        state = entry_state()
+        cases = (
+            (dict(returned=True, return_proven=False), pi.ABORT_RETURN_WITHOUT_EXIT),
+            (dict(returned=True, return_proven=True), pi.ABORT_PROVEN_WITHOUT_EXIT),
+            (dict(returned=False, return_proven=True), pi.ABORT_PROVEN_WITHOUT_RETURN),
+        )
+        for overrides, expected in cases:
+            def executor(context, state, limits, overrides=overrides):
+                return observation(state, exit_state=None, **overrides)
+
+            with self.subTest(overrides=overrides):
+                outcome = self.run_isolated(executor, state=state)
+                self.assertEqual(outcome.abort, expected)
+                self.assertFalse(outcome.returned)
+                self.assertFalse(outcome.return_proven)
+                self.assert_group_gone(outcome)
+
+    def test_child_cannot_rewrite_the_submitted_entry(self):
+        state = entry_state()
+
+        def executor(context, state, limits):
+            return returned_observation(replace(state, a=0x42))
+
+        outcome = self.run_isolated(executor, state=state)
+        self.assertEqual(outcome.abort, pi.ABORT_ENTRY_MISMATCH)
+        self.assertFalse(outcome.returned)
+        self.assert_group_gone(outcome)
+
+    def test_unmasked_exit_irq_is_refused(self):
+        state = entry_state()
+
+        def executor(context, state, limits):
+            return returned_observation(state, exit_state=replace(state, p=0x00))
+
+        outcome = self.run_isolated(executor, state=state)
+        self.assertEqual(outcome.abort, pi.ABORT_IRQ_UNMASKED)
+        self.assertFalse(outcome.returned)
+        self.assert_group_gone(outcome)
+
+    def test_instruction_count_over_the_limit_is_refused(self):
+        state = entry_state()
+
+        def executor(context, state, limits):
+            return returned_observation(state, instructions=limits.max_instructions + 1)
+
+        outcome = self.run_isolated(executor, state=state)
+        self.assertEqual(outcome.abort, pi.ABORT_INSTRUCTION_LIMIT)
+        self.assert_group_gone(outcome)
+
+    def test_abnormal_child_exit_is_a_fixed_abort(self):
+        def exits_nonzero(context, state, limits):
+            os._exit(3)
+
+        def dies_by_signal(context, state, limits):
+            os.kill(os.getpid(), signal.SIGKILL)
+
+        for executor, expected in (
+            (exits_nonzero, pi.ABORT_EXIT_STATUS),
+            (dies_by_signal, pi.ABORT_SIGNALED),
+        ):
+            with self.subTest(executor=executor.__name__):
+                outcome = self.run_isolated(executor)
+                self.assertEqual(outcome.abort, expected)
+                self.assert_group_gone(outcome)
+
+    # -- BRAM protection wins over executor-derived aborts -----------------
+
+    def test_changed_original_bram_is_not_hidden_by_a_timeout(self):
+        original, working, digest = self.bram_pair()
+        guard = self.bram_guard(original, working, digest)
+
+        def executor(context, state, limits):
+            Path(original).write_bytes(b"XXXXXXXXXX")
+            busy_forever()
+
+        outcome = self.run_isolated(
+            executor,
+            isolation=guard,
+            working_path=working,
+            limits=Limits(max_seconds=SHORT),
+        )
+        self.assertEqual(outcome.abort, pi.ABORT_BRAM_ORIGINAL_CHANGED)
+        self.assertFalse(outcome.returned)
+        self.assert_group_gone(outcome)
+
+    def test_changed_image_reports_only_region_lengths(self):
+        original, working, digest = self.bram_pair()
+        guard = self.bram_guard(original, working, digest)
+
+        def executor(context, state, limits):
+            Path(working).write_bytes(b"012345678X")
+            busy_forever()
+
+        outcome = self.run_isolated(
+            executor,
+            isolation=guard,
+            working_path=working,
+            limits=Limits(max_seconds=SHORT),
+        )
+        self.assertEqual(outcome.abort, pi.ABORT_BRAM_CHANGED)
+        self.assertEqual(outcome.changed_region_lengths, (1,))
+        self.assertEqual(outcome.report()["changed_region_lengths"], [1])
+        self.assert_group_gone(outcome)
+
+    def test_malformed_isolation_report_is_a_fixed_abort(self):
+        original, working, digest = self.bram_pair()
+        guard = self.bram_guard(original, working, digest)
+
+        def executor(context, state, limits):
+            return observation(state, exit_state=replace(state, sp=0x2102))
+
+        with mock.patch.object(guard, "verify_after", return_value=None):
+            outcome = self.run_isolated(executor, isolation=guard, working_path=working)
+        self.assertEqual(outcome.abort, pi.ABORT_BRAM_MALFORMED)
+        self.assertFalse(outcome.returned)
+        self.assert_group_gone(outcome)
+
+    def test_isolation_report_whose_attribute_raises_is_a_fixed_abort(self):
+        original, working, digest = self.bram_pair()
+        guard = self.bram_guard(original, working, digest)
+
+        class RaisingReport:
+            @property
+            def original_unchanged(self):
+                raise RuntimeError("boom")
+
+        def executor(context, state, limits):
+            return observation(state, exit_state=replace(state, sp=0x2102))
+
+        with mock.patch.object(guard, "verify_after", return_value=RaisingReport()):
+            outcome = self.run_isolated(executor, isolation=guard, working_path=working)
+        self.assertEqual(outcome.abort, pi.ABORT_BRAM_CHECK_EXCEPTION)
+        self.assert_group_gone(outcome)
+
+    # -- the boundary itself ------------------------------------------------
+
+    def test_child_does_not_inherit_parent_file_handles(self):
+        handle = open(self.tmp / "parent-only.bin", "wb")
+        self.addCleanup(handle.close)
+        inherited_fd = handle.fileno()
+
+        def executor(context, state, limits):
+            try:
+                os.fstat(inherited_fd)
+            except OSError:
+                return returned_observation(state)
+            # The parent's descriptor leaked into the child.
+            return returned_observation(state, abort="MMIO_FORBIDDEN")
+
+        outcome = self.run_isolated(executor)
+        self.assertIsNone(outcome.abort)
+        self.assertTrue(outcome.returned)
+        self.assert_group_gone(outcome)
+
+    def test_unavailable_environment_refuses_without_running_the_executor(self):
+        calls = []
+
+        def executor(context, state, limits):
+            calls.append(True)
+            return returned_observation(state)
+
+        with mock.patch.object(
+            pi, "process_isolation_supported", return_value=False
+        ):
+            outcome = self.run_isolated(executor)
+        self.assertEqual(outcome.abort, pi.ABORT_UNAVAILABLE)
+        self.assertEqual(calls, [])
+        self.assertIsNone(outcome.process_group)
+
+    def test_non_main_thread_refuses_without_forking(self):
+        calls = []
+        outcomes = []
+
+        def executor(context, state, limits):
+            calls.append(True)
+            return returned_observation(state)
+
+        def worker():
+            outcomes.append(
+                pi.ProcessIsolation().run(
+                    executor=executor,
+                    state=entry_state(),
+                    limits=Limits(max_seconds=SHORT),
+                )
+            )
+
+        thread = threading.Thread(target=worker)
+        thread.start()
+        thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(len(outcomes), 1)
+        self.assertEqual(outcomes[0].abort, pi.ABORT_UNAVAILABLE)
+        self.assertEqual(calls, [])
+
+    def test_report_has_fixed_keys_only(self):
+        outcome = self.run_isolated(
+            lambda context, state, limits: returned_observation(state)
+        )
+        report = outcome.report()
+        self.assertEqual(
+            set(report),
+            {
+                "abort",
+                "returned",
+                "return_proven",
+                "exit_recorded",
+                "instructions",
+                "mmio_writes",
+                "changed_region_lengths",
+            },
+        )
+        self.assertNotIn(str(self.tmp), repr(report))
+
+
+if __name__ == "__main__":
+    unittest.main()
