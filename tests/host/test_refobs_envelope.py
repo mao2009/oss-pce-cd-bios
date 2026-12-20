@@ -386,14 +386,15 @@ class ExecutionEnvelopeTests(unittest.TestCase):
         self.assert_abort(outcome, "EXECUTOR_TIMEOUT")
 
     def test_swallowed_first_timeout_still_aborts(self):
+        # A blocking call executes almost no lines, so the wall-clock deadline
+        # is the only possible trigger, even on a fast CI host.
         limits = Limits(max_seconds=0.05)
         policy = self.policy_for(limits=limits)
         caught = []
 
         def executor(machine, charge, state, limits):
             try:
-                while True:
-                    pass
+                time.sleep(5)
             except BaseException:
                 caught.append(True)
             sys.settrace(None)
@@ -410,8 +411,7 @@ class ExecutionEnvelopeTests(unittest.TestCase):
 
         def executor(machine, charge, state, limits):
             try:
-                while True:
-                    pass
+                time.sleep(5)
             except HardStopTimeout:
                 caught.append(True)
             sys.settrace(None)
@@ -429,8 +429,7 @@ class ExecutionEnvelopeTests(unittest.TestCase):
 
         def executor(machine, charge, state, limits):
             try:
-                while True:
-                    pass
+                time.sleep(5)
             except HardStopTimeout:
                 raise Refused("MMIO_FORBIDDEN")
 
@@ -443,8 +442,7 @@ class ExecutionEnvelopeTests(unittest.TestCase):
 
         def executor(machine, charge, state, limits):
             try:
-                while True:
-                    pass
+                time.sleep(5)
             except HardStopTimeout:
                 raise RuntimeError("late failure")
 
