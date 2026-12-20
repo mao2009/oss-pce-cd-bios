@@ -69,8 +69,10 @@ stays 0/81.
   counts as frozen. A stop timeout is distinct from an ownership failure: it
   may still signal because the PID is reserved (the child is unreaped and was
   proven ours), but it is never reported as confirmed cleanup. The parent must
-  be single-threaded (`active_count == 1`); threads created outside Python
-  cannot be detected and are an explicit integration-time obligation. It
+  not carry another non-daemon thread. Daemon threads are accepted as
+  background I/O on the assumption that they never wait for children; a
+  daemon reaper, like threads created outside Python, cannot be detected and
+  is an explicit integration-time obligation. It
   re-checks the pinned BRAM identity immediately before calling
   the executor. Untrusted guard access becomes a fixed abort before any fork.
   No in-process fallback: unsupported platforms/threads refuse.

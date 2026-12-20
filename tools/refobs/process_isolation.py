@@ -40,8 +40,8 @@ child that deliberately escapes via ptrace or by writing outside its group; it
 is an isolation boundary for a non-cooperating but ordinary executor.
 
 ``fork`` requires a single-threaded parent to be fully safe. The run refuses
-off the main thread and refuses when any other Python thread is alive
-(``threading.active_count() != 1``); a parent with other live threads is a
+off the main thread and refuses when any other non-daemon Python thread is
+alive; a parent with other live threads is a
 documented limitation of the fork-based host model. Threads created outside
 Python cannot be seen from Python: the integration that eventually wires this
 module into a real executor must guarantee a single-threaded parent (or use a
@@ -118,9 +118,15 @@ def process_isolation_supported():
     if threading.current_thread() is not threading.main_thread():
         return False
     # Being on the main thread does not prove that no other Python thread
-    # exists; a second thread could reap the child behind our back.
-    if threading.active_count() != 1:
-        return False
+    # exists; a second thread could reap the child behind our back. Daemon
+    # threads are background I/O by assumption -- a daemon that waits for
+    # children would break the ownership contract, so the integration must
+    # not create one -- while any non-daemon thread refuses.
+    for thread in threading.enumerate():
+        if (thread is not threading.main_thread()
+                and thread.is_alive()
+                and not thread.daemon):
+            return False
     for name in ("fork", "setsid", "killpg", "waitpid", "waitid", "_exit",
                  "pipe", "closerange"):
         if not hasattr(os, name):
