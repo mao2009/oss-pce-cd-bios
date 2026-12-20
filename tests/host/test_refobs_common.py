@@ -1120,7 +1120,7 @@ class RunnerTests(unittest.TestCase):
         for guard, code in (
             (Reportless(), "BRAM_CHECK_MALFORMED"),
             (NonBoolFlags(), "BRAM_CHECK_MALFORMED"),
-            (RaisingFlag(), "BRAM_CHECK_MALFORMED"),
+            (RaisingFlag(), "BRAM_CHECK_EXCEPTION"),
             (RaisingCall(), "BRAM_CHECK_EXCEPTION"),
         ):
             with self.subTest(guard=type(guard).__name__):

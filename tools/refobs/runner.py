@@ -34,17 +34,14 @@ _EXECUTOR_KIND = "_refobs_executor_kind"
 def _validated_isolation_flags(report):
     """Validate ``verify_after``'s result and return its flags once.
 
-    Attribute access on an untrusted return value stays inside this exception
-    boundary, so a ``None`` return, a non-bool flag or a raising property all
-    become ``None`` (a fixed malformed abort) instead of escaping ``run()``.
+    A ``None`` return or a non-bool flag becomes ``None`` (a fixed malformed
+    abort). The caller invokes this inside its exception boundary, so a raising
+    property is classified as an exception abort, not as a malformed shape.
     """
-    try:
-        if report is None or isinstance(report, (bool, str, bytes, int, float)):
-            return None
-        original = getattr(report, "original_unchanged", None)
-        image = getattr(report, "image_unchanged", None)
-    except Exception:
+    if report is None or isinstance(report, (bool, str, bytes, int, float)):
         return None
+    original = getattr(report, "original_unchanged", None)
+    image = getattr(report, "image_unchanged", None)
     if not isinstance(original, bool) or not isinstance(image, bool):
         return None
     return original, image
@@ -364,12 +361,15 @@ class ReferenceRunner:
             if isolation_started:
                 try:
                     report = self._isolation.verify_after()
+                    # Attribute access stays inside this boundary, so the
+                    # taxonomy matches the envelope: a raising report is an
+                    # exception abort, a wrong shape is a malformed abort.
+                    flags = _validated_isolation_flags(report)
                 except Refused as exc:
                     abort = abort or exc.code
                 except Exception:
                     abort = abort or "BRAM_CHECK_EXCEPTION"
                 else:
-                    flags = _validated_isolation_flags(report)
                     if flags is None:
                         abort = abort or "BRAM_CHECK_MALFORMED"
                     else:

@@ -31,8 +31,8 @@ stays 0/81.
 - `runner.py` -- orders authorize, one-time consume, entry preflight, executor,
   post-checks, finish and sanitize. The post-run BRAM report is validated once
   inside the exception boundary: a malformed report is `BRAM_CHECK_MALFORMED`,
-  a raising `verify_after()` is `BRAM_CHECK_EXCEPTION`, and neither overwrites
-  an abort the executor already produced. `returned` is a RETURN correlation;
+  a raising call or attribute access is `BRAM_CHECK_EXCEPTION`, and neither
+  overwrites an abort the executor already produced. `returned` is a RETURN correlation;
   `return_proven` is only ever the executor's identification of an executed
   RTS (or equivalent), never inferred from correlation.
 - `sanitize.py` -- fixed report keys and counts only: no paths, hashes, raw
