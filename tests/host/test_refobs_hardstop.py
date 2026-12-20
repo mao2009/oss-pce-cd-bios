@@ -112,6 +112,17 @@ class HardDeadlineTests(unittest.TestCase):
             self.assertTrue(deadline.exceeded)
             self.assertFalse(deadline.expired)
 
+    def test_elapsed_is_frozen_when_the_block_ends(self):
+        # R-post-01: post-block work must not be charged to the deadline.
+        now = [100.0]
+        deadline = HardDeadline(1.0, clock=lambda: now[0])
+        with deadline:
+            now[0] += 0.4
+        now[0] += 10.0
+        self.assertAlmostEqual(deadline.elapsed, 0.4)
+        self.assertFalse(deadline.exceeded)
+        self.assertFalse(deadline.expired)
+
     def test_late_handler_call_after_exit_is_inert(self):
         signal.signal(signal.SIGALRM, previous_handler)
         deadline = HardDeadline(5)
