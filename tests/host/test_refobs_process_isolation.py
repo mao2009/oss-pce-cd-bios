@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
 from refobs import process_isolation as pi  # noqa: E402
-from refobs.contract import EntryState, Limits, Observation  # noqa: E402
+from refobs.contract import EntryState, Limits, Observation, Refused  # noqa: E402
 from refobs.isolation import BramIsolation, sha256_file  # noqa: E402
 from refobs.preflight import IRQ_MASK_BIT  # noqa: E402
 
@@ -575,6 +575,181 @@ class ProcessIsolationTests(unittest.TestCase):
                 observation, abort = pi._decode_payload(payload, state, Limits())
                 self.assertIsNone(observation)
                 self.assertEqual(abort, expected)
+
+    # -- residual-ledger hardening (#1295 F-1..F-5) ------------------------
+
+    def test_no_signal_is_sent_after_the_child_was_reaped(self):
+        # F-1: after reap the PID may be reused, so teardown may only query.
+        with mock.patch.object(pi, "_group_exists", side_effect=[True, True, False]), \
+                mock.patch.object(pi.os, "killpg") as killpg, \
+                mock.patch.object(pi.os, "kill") as kill:
+            self.assertTrue(pi._await_group_gone(123456))
+        killpg.assert_not_called()
+        kill.assert_not_called()
+
+    def test_parent_write_end_close_failure_reaps_the_child(self):
+        # F-2: a failing close of the parent's write end must not leave the
+        # child running without a deadline owner, and must not accept a result.
+        real_close = os.close
+        calls = []
+
+        def flaky_close(fd):
+            calls.append(fd)
+            if len(calls) == 1:
+                raise OSError(9, "injected close failure")
+            return real_close(fd)
+
+        def executor(context, state, limits):
+            return returned_observation(state)
+
+        with mock.patch.object(pi.os, "close", flaky_close):
+            outcome = self.run_isolated(executor)
+        self.assertEqual(outcome.abort, pi.ABORT_SPAWN_FAILED)
+        self.assertFalse(outcome.returned)
+        self.assertFalse(outcome.return_proven)
+        self.assert_group_gone(outcome)
+
+    def test_descriptor_above_the_soft_limit_is_closed(self):
+        # F-3: an fd opened before the soft limit was lowered is still open.
+        try:
+            import resource
+        except ImportError:  # pragma: no cover - non-POSIX
+            self.skipTest("resource is unavailable")
+        target = 700
+        try:
+            soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        except OSError:  # pragma: no cover - defensive
+            self.skipTest("RLIMIT_NOFILE is unavailable")
+        if soft != resource.RLIM_INFINITY and soft <= target + 1:
+            self.skipTest("the soft descriptor limit is too low for this test")
+        read_fd, write_fd = os.pipe()
+        if write_fd > 200:
+            os.close(read_fd)
+            os.close(write_fd)
+            self.skipTest("the test process already holds too many descriptors")
+        pid = os.fork()
+        if pid == 0:  # pragma: no cover - the child never returns
+            status = b"0"
+            try:
+                os.close(read_fd)
+                source = os.open(os.devnull, os.O_RDONLY)
+                os.dup2(source, target)
+                os.close(source)
+                lowered = min(256, hard) if hard != resource.RLIM_INFINITY else 256
+                resource.setrlimit(resource.RLIMIT_NOFILE, (lowered, hard))
+                pi._close_inherited_fds(write_fd)
+                try:
+                    os.fstat(target)
+                except OSError:
+                    status = b"1"
+            except BaseException:
+                status = b"0"
+            finally:
+                try:
+                    os.write(write_fd, status)
+                except OSError:
+                    pass
+                os._exit(0)
+        os.close(write_fd)
+        try:
+            data = b""
+            while True:
+                chunk = os.read(read_fd, 1)
+                if not chunk:
+                    break
+                data += chunk
+        finally:
+            os.close(read_fd)
+            os.waitpid(pid, 0)
+        self.assertEqual(data, b"1")
+
+    def test_infinite_rlimit_sweep_is_not_capped_at_1024(self):
+        # F-3: an unlimited soft limit must not silently cap the fallback sweep.
+        if pi.resource is None:  # pragma: no cover - non-POSIX
+            self.skipTest("resource is unavailable")
+        with mock.patch.object(
+            pi.resource,
+            "getrlimit",
+            return_value=(pi.resource.RLIM_INFINITY, pi.resource.RLIM_INFINITY),
+        ):
+            self.assertGreater(pi._fd_sweep_limit(), 1024)
+
+    def test_replaced_working_image_is_refused_before_the_executor(self):
+        # F-4: a rename between begin() and execution is detected.
+        original, working, digest = self.bram_pair()
+        replacement = self.tmp / "replacement.bram"
+        replacement.write_bytes(b"0123456789")
+        marker = self.tmp / "executor-ran"
+
+        class SwappingGuard(BramIsolation):
+            def begin(inner):
+                super().begin()
+                os.replace(replacement, inner.working_path)
+
+        guard = SwappingGuard(
+            original,
+            working,
+            expected_original_sha256=digest,
+            expected_image_sha256=digest,
+        )
+
+        def executor(context, state, limits):
+            marker.write_text("ran")
+            return returned_observation(state)
+
+        outcome = self.run_isolated(executor, isolation=guard, working_path=working)
+        self.assertFalse(marker.exists())
+        self.assertEqual(outcome.abort, pi.ABORT_BRAM_REPLACED)
+        self.assertFalse(outcome.returned)
+
+    def test_symlinked_working_image_is_refused(self):
+        # F-4: the working image is pinned without following a symlink.
+        original, working, digest = self.bram_pair()
+        target = self.tmp / "target.bram"
+        target.write_bytes(b"0123456789")
+        working.unlink()
+        working.symlink_to(target)
+        guard = self.bram_guard(original, working, digest)
+        with self.assertRaises(Refused) as caught:
+            guard.begin()
+        self.assertIn(
+            caught.exception.code,
+            {"BRAM_IMAGE_MISSING", "BRAM_IMAGE_NOT_REGULAR"},
+        )
+
+    def test_guard_property_that_raises_is_a_fixed_abort(self):
+        # F-5: an untrusted guard attribute never escapes as an exception.
+        marker = self.tmp / "executor-ran"
+
+        class RaisingGuard:
+            @property
+            def working_path(self):
+                raise RuntimeError("untrusted guard")
+
+        def executor(context, state, limits):
+            marker.write_text("ran")
+            return returned_observation(state)
+
+        outcome = self.run_isolated(executor, isolation=RaisingGuard())
+        self.assertEqual(outcome.abort, pi.ABORT_BRAM_MISSING)
+        self.assertFalse(marker.exists())
+        self.assertIsNone(outcome.process_group)
+
+    def test_nul_byte_working_path_is_a_fixed_abort(self):
+        # F-5: os.path.samefile raises ValueError on a NUL path.
+        original, working, digest = self.bram_pair()
+        guard = self.bram_guard(original, working, digest)
+        marker = self.tmp / "executor-ran"
+
+        def executor(context, state, limits):
+            marker.write_text("ran")
+            return returned_observation(state)
+
+        outcome = self.run_isolated(
+            executor, isolation=guard, working_path="\0"
+        )
+        self.assertEqual(outcome.abort, pi.ABORT_BRAM_MISSING)
+        self.assertFalse(marker.exists())
 
     def test_report_has_fixed_keys_only(self):
         outcome = self.run_isolated(

@@ -4,8 +4,18 @@ The observation runs against a disposable copy, never the original save image.
 Both hashes are checked before the run; after the run the copy and the original
 are re-checked. A changed copy fails closed and reports only the lengths of the
 changed regions -- never offsets, bytes or the image itself.
+
+The working image is *pinned* by an open descriptor (``O_NOFOLLOW``) before the
+run: the pre-run digest, the bytes used for the post-run diff and the post-run
+digest all come from that one inode, and the path is compared against it. A
+rename, symlink swap or replacement of the path is therefore detected instead
+of silently verifying a different file. The descriptor cannot follow the image
+into an executor that opens the path itself; that remaining window is a
+documented limitation of the host model.
 """
 import hashlib
+import os
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,6 +28,20 @@ def sha256_file(path):
         for chunk in iter(lambda: handle.read(65536), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _read_all(fd):
+    os.lseek(fd, 0, os.SEEK_SET)
+    chunks = []
+    while True:
+        chunk = os.read(fd, 65536)
+        if not chunk:
+            return b"".join(chunks)
+        chunks.append(chunk)
+
+
+def sha256_fd(fd):
+    return hashlib.sha256(_read_all(fd)).hexdigest()
 
 
 def changed_region_lengths(before, after):
@@ -60,6 +84,8 @@ class BramIsolation:
         self._before_image = None
         self._before_digest = None
         self._begun = False
+        self._pinned_fd = None
+        self._pinned_identity = None
 
     @property
     def expected_original_sha256(self):
@@ -83,6 +109,11 @@ class BramIsolation:
     def begun(self):
         return self._begun
 
+    @property
+    def pinned_identity(self):
+        """``(st_dev, st_ino)`` of the pinned working image, or ``None``."""
+        return self._pinned_identity
+
     def _require_disposable_copy(self):
         if self._original.resolve() == self._working.resolve():
             raise Refused("BRAM_NOT_DISPOSABLE_COPY")
@@ -95,10 +126,47 @@ class BramIsolation:
             raise Refused("BRAM_ORIGINAL_MISMATCH")
         return original
 
+    def _pin_working(self):
+        """Open the working image once, without following a symlink.
+
+        Returns ``(fd, identity)``. The descriptor is the anchor for every
+        later digest/read, so a path swap cannot substitute another file.
+        """
+        flags = os.O_RDONLY
+        flags |= getattr(os, "O_NOFOLLOW", 0)
+        flags |= getattr(os, "O_CLOEXEC", 0)
+        try:
+            fd = os.open(self._working, flags)
+        except OSError:
+            raise Refused("BRAM_IMAGE_MISSING") from None
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                raise Refused("BRAM_IMAGE_NOT_REGULAR")
+        except BaseException:
+            os.close(fd)
+            raise
+        return fd, (info.st_dev, info.st_ino)
+
+    def _path_identity(self):
+        """Identity of the path now, without following a symlink."""
+        try:
+            info = os.lstat(self._working)
+        except OSError:
+            raise Refused("BRAM_IMAGE_MISSING") from None
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+            raise Refused("BRAM_IMAGE_NOT_REGULAR")
+        return (info.st_dev, info.st_ino)
+
     def _check_image(self):
-        if not self._working.is_file():
-            raise Refused("BRAM_IMAGE_MISSING")
-        image = self._digest(self._working)
+        if self._pinned_fd is not None:
+            image = sha256_fd(self._pinned_fd)
+            if self._path_identity() != self._pinned_identity:
+                raise Refused("BRAM_IMAGE_REPLACED")
+        else:
+            if not self._working.is_file():
+                raise Refused("BRAM_IMAGE_MISSING")
+            image = self._digest(self._working)
         if image != self._expected_image:
             raise Refused("BRAM_IMAGE_MISMATCH")
         return image
@@ -107,8 +175,18 @@ class BramIsolation:
         """Verify the copy and the original before any execution."""
         self._require_disposable_copy()
         self._check_original()
-        image = self._check_image()
-        self._before_image = self._working.read_bytes()
+        fd, identity = self._pin_working()
+        try:
+            self._pinned_fd = fd
+            self._pinned_identity = identity
+            image = self._check_image()
+            before = _read_all(fd)
+        except BaseException:
+            self._pinned_fd = None
+            self._pinned_identity = None
+            os.close(fd)
+            raise
+        self._before_image = before
         self._before_digest = image
         self._begun = True
 
@@ -116,13 +194,32 @@ class BramIsolation:
         """Re-check both images after the run. Always re-checks the original."""
         if not self._begun:
             raise Refused("BRAM_ISOLATION_NOT_STARTED")
-        original = self._digest(self._original)
-        image = self._digest(self._working)
-        original_unchanged = original == self._expected_original
-        image_unchanged = image == self._before_digest
-        lengths = ()
-        if not image_unchanged:
-            lengths = changed_region_lengths(self._before_image, self._working.read_bytes())
+        try:
+            original = self._digest(self._original)
+            if self._pinned_fd is not None:
+                image = sha256_fd(self._pinned_fd)
+                if self._path_identity() != self._pinned_identity:
+                    raise Refused("BRAM_IMAGE_REPLACED")
+                replaced = False
+            else:
+                replaced = False
+                image = self._digest(self._working)
+            original_unchanged = original == self._expected_original
+            image_unchanged = image == self._before_digest and not replaced
+            lengths = ()
+            if not image_unchanged:
+                if replaced or self._pinned_fd is None:
+                    after = self._working.read_bytes()
+                else:
+                    after = _read_all(self._pinned_fd)
+                lengths = changed_region_lengths(self._before_image, after)
+        finally:
+            if self._pinned_fd is not None:
+                try:
+                    os.close(self._pinned_fd)
+                except OSError:
+                    pass
+                self._pinned_fd = None
         return IsolationReport(
             image_unchanged=image_unchanged,
             original_unchanged=original_unchanged,
