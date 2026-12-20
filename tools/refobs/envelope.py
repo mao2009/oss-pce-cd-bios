@@ -28,6 +28,23 @@ ABORT_TIMEOUT = "EXECUTOR_TIMEOUT"
 ABORT_EXCEPTION = "EXECUTOR_EXCEPTION"
 
 
+def _validated_isolation_flags(report):
+    """Validate ``verify_after``'s result and return the flags once.
+
+    Attribute access on an untrusted return value stays inside the caller's
+    exception boundary. The validated values are returned so the decision never
+    re-reads an attribute that could change between validation and use; a
+    malformed report returns ``None`` and aborts.
+    """
+    if report is None or isinstance(report, (bool, str, bytes, int, float)):
+        return None
+    original = getattr(report, "original_unchanged", None)
+    image = getattr(report, "image_unchanged", None)
+    if not isinstance(original, bool) or not isinstance(image, bool):
+        return None
+    return original, image
+
+
 def _classify_return(observation, abort):
     """Fail-closed return classification, matching ``ReferenceRunner``.
 
@@ -201,19 +218,26 @@ class ExecutionEnvelope:
             abort = ABORT_EXCEPTION
         finally:
             # 10. The copy and the original are always re-checked once begun.
+            # The deadline covers the executor block only; its elapsed time is
+            # frozen at block exit, so a slow post-run BRAM verification is not
+            # reported as an executor timeout.
             bram_abort = None
             if isolation_started:
                 try:
                     isolation_report = self._isolation.verify_after()
+                    flags = _validated_isolation_flags(isolation_report)
+                    if flags is None:
+                        bram_abort = "BRAM_CHECK_MALFORMED"
+                    else:
+                        original_unchanged, image_unchanged = flags
+                        if not original_unchanged:
+                            bram_abort = "BRAM_ORIGINAL_CHANGED"
+                        if not image_unchanged:
+                            bram_abort = bram_abort or "BRAM_CHANGED"
                 except Refused as exc:
                     bram_abort = exc.code
                 except Exception:
                     abort = abort or "BRAM_CHECK_EXCEPTION"
-                else:
-                    if not isolation_report.original_unchanged:
-                        bram_abort = "BRAM_ORIGINAL_CHANGED"
-                    if not isolation_report.image_unchanged:
-                        bram_abort = bram_abort or "BRAM_CHANGED"
             if bram_abort is not None:
                 # A BRAM integrity violation is never hidden by a timeout.
                 abort = bram_abort

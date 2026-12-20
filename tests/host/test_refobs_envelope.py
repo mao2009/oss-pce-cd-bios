@@ -671,6 +671,98 @@ class ExecutionEnvelopeTests(unittest.TestCase):
         outcome = self.run_envelope(executor)
         self.assert_abort(outcome, "BRAM_ORIGINAL_CHANGED")
 
+    # -- post-run isolation verification (R-post-01 / R-post-02) -------------
+
+    def _quick_executor(self, policy):
+        def executor(machine, charge, state, limits):
+            sys.settrace(None)
+            return observation(instructions=policy.budget.instructions)
+
+        return executor
+
+    def test_post_run_bram_check_is_not_charged_to_the_executor_deadline(self):
+        # R-post-01: the executor ends inside the limit; the BRAM re-check runs
+        # afterwards and must not turn the run into EXECUTOR_TIMEOUT.
+        limits = Limits(max_seconds=1.0)
+        policy = self.policy_for(limits=limits)
+        verify_after = self.isolation.verify_after
+
+        def slow_verify():
+            self.clock.now += 2.0
+            return verify_after()
+
+        with mock.patch.object(self.isolation, "verify_after", side_effect=slow_verify):
+            outcome = self.run_envelope(
+                self._quick_executor(policy), policy=policy, limits=limits
+            )
+        self.assertIsNone(outcome.abort)
+        self.assertTrue(outcome.report["returned"])
+
+    def test_post_run_bram_check_does_not_hide_a_real_timeout(self):
+        # The clock overrun happens during the executor, so freezing the elapsed
+        # time at block exit must keep the timeout.
+        limits = Limits(max_seconds=0.3)
+        policy = self.policy_for(limits=limits)
+
+        def executor(machine, charge, state, limits):
+            self.clock.now += 1.0
+            sys.settrace(None)
+            return observation(instructions=policy.budget.instructions)
+
+        outcome = self.run_envelope(executor, policy=policy, limits=limits)
+        self.assert_abort(outcome, "EXECUTOR_TIMEOUT")
+
+    def test_isolation_report_returning_none_is_a_fixed_abort(self):
+        # R-post-02: an invalid return value must not escape as AttributeError.
+        policy = self.policy_for()
+        with mock.patch.object(self.isolation, "verify_after", return_value=None):
+            outcome = self.run_envelope(self._quick_executor(policy), policy=policy)
+        self.assert_abort(outcome, "BRAM_CHECK_MALFORMED")
+        self.assertFalse(outcome.report["returned"])
+        self.assertFalse(outcome.report["return_proven"])
+
+    def test_isolation_report_with_non_boolean_flags_is_a_fixed_abort(self):
+        policy = self.policy_for()
+        malformed = mock.Mock(original_unchanged="no", image_unchanged=True)
+        with mock.patch.object(self.isolation, "verify_after", return_value=malformed):
+            outcome = self.run_envelope(self._quick_executor(policy), policy=policy)
+        self.assert_abort(outcome, "BRAM_CHECK_MALFORMED")
+        self.assertFalse(outcome.report["returned"])
+
+    def test_isolation_report_is_read_only_once(self):
+        # A property that flips between validation and use must not hide a
+        # changed image: the validated values are the ones acted on.
+        class FlippingReport:
+            def __init__(self):
+                self.reads = 0
+
+            @property
+            def original_unchanged(self):
+                self.reads += 1
+                return self.reads > 1
+
+            @property
+            def image_unchanged(self):
+                return True
+
+        policy = self.policy_for()
+        report = FlippingReport()
+        with mock.patch.object(self.isolation, "verify_after", return_value=report):
+            outcome = self.run_envelope(self._quick_executor(policy), policy=policy)
+        self.assert_abort(outcome, "BRAM_ORIGINAL_CHANGED")
+        self.assertFalse(outcome.report["returned"])
+
+    def test_isolation_report_whose_attribute_raises_is_a_fixed_abort(self):
+        class RaisingReport:
+            @property
+            def original_unchanged(self):
+                raise RuntimeError("boom")
+
+        policy = self.policy_for()
+        with mock.patch.object(self.isolation, "verify_after", return_value=RaisingReport()):
+            outcome = self.run_envelope(self._quick_executor(policy), policy=policy)
+        self.assert_abort(outcome, "BRAM_CHECK_EXCEPTION")
+
     # -- no production path -------------------------------------------------
 
     def test_genuine_marked_executor_is_refused_before_call(self):

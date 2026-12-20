@@ -74,6 +74,7 @@ class HardDeadline:
         self._expired = False
         self._active = False
         self._started = None
+        self._stopped = None
         self._previous_handler = None
         self._previous_timer = (0.0, 0.0)
 
@@ -83,10 +84,16 @@ class HardDeadline:
 
     @property
     def elapsed(self):
-        """Seconds since ``__enter__`` by the monotonic clock; 0 before it."""
+        """Seconds from ``__enter__`` to ``__exit__``; 0 before it.
+
+        The value is frozen when the block ends: work done after the deadline
+        block (for example the post-run BRAM verification) is not charged to
+        the executor's deadline.
+        """
         if self._started is None:
             return 0.0
-        return self._clock() - self._started
+        end = self._stopped if self._stopped is not None else self._clock()
+        return end - self._started
 
     @property
     def exceeded(self):
@@ -113,6 +120,7 @@ class HardDeadline:
         self._expired = False
         self._previous_handler = signal.getsignal(signal.SIGALRM)
         self._previous_timer = signal.setitimer(signal.ITIMER_REAL, 0)
+        self._stopped = None
         self._started = self._clock()
         _ACTIVE = True
         self._active = True
@@ -131,6 +139,8 @@ class HardDeadline:
 
     def _teardown(self):
         global _ACTIVE
+        if self._stopped is None:
+            self._stopped = self._clock()
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, self._previous_handler)
         self._active = False

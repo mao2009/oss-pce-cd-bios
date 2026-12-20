@@ -64,7 +64,13 @@ alone never authorizes a run. The hard deadline raises `HardStopTimeout`, a
 `BaseException` deliberately not derived from `Exception`, so a callee's
 `except Exception` cannot swallow it; the timer is re-armed briefly before
 raising, and an expired deadline forces `EXECUTOR_TIMEOUT` even if the callee
-swallows the first exception and returns a normal observation.
+swallows the first exception and returns a normal observation. The deadline
+covers the executor block only: `HardDeadline.elapsed` is frozen when the block
+ends, so the post-run BRAM verification is never reported as an executor
+timeout. A `verify_after` result that is not an object with real boolean
+integrity flags is aborted (`BRAM_CHECK_MALFORMED`; an exception during
+attribute access is `BRAM_CHECK_EXCEPTION`), never an escaping
+`AttributeError`.
 
 The envelope is a host-model harness. It refuses an executor marked as
 `runner.GENUINE_EXECUTOR` with `GENUINE_EXECUTION_DISABLED` before calling it;
