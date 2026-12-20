@@ -1079,6 +1079,71 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(outcome.abort, "MMIO_FORBIDDEN")
             self.assertFalse(guard.verify_after().original_unchanged)
 
+    def test_malformed_isolation_report_is_a_fixed_abort(self):
+        class Reportless:
+            def begin(self):
+                pass
+
+            def verify_after(self):
+                return None
+
+        class NonBoolFlags:
+            def begin(self):
+                pass
+
+            def verify_after(self):
+                return type("Report", (), {
+                    "original_unchanged": True, "image_unchanged": "yes"
+                })()
+
+        class RaisingFlag:
+            def begin(self):
+                pass
+
+            def verify_after(self):
+                class Broken:
+                    image_unchanged = True
+
+                    @property
+                    def original_unchanged(self):
+                        raise RuntimeError("untrusted report")
+
+                return Broken()
+
+        class RaisingCall:
+            def begin(self):
+                pass
+
+            def verify_after(self):
+                raise ValueError("untrusted call")
+
+        for guard, code in (
+            (Reportless(), "BRAM_CHECK_MALFORMED"),
+            (NonBoolFlags(), "BRAM_CHECK_MALFORMED"),
+            (RaisingFlag(), "BRAM_CHECK_EXCEPTION"),
+            (RaisingCall(), "BRAM_CHECK_EXCEPTION"),
+        ):
+            with self.subTest(guard=type(guard).__name__):
+                outcome, _, _ = self.run_once(
+                    lambda state, limits: observation(), isolation_guard=guard
+                )
+                self.assertEqual(outcome.abort, code)
+                self.assertFalse(outcome.returned)
+
+    def test_malformed_isolation_report_keeps_an_existing_abort(self):
+        class Reportless:
+            def begin(self):
+                pass
+
+            def verify_after(self):
+                return None
+
+        def executor(state, limits):
+            raise Refused("MMIO_FORBIDDEN")
+
+        outcome, _, _ = self.run_once(executor, isolation_guard=Reportless())
+        self.assertEqual(outcome.abort, "MMIO_FORBIDDEN")
+
     def test_mutant_return_proof_check_is_detected(self):
         class CorrelatedReturnRunner(runner.ReferenceRunner):
             @staticmethod
