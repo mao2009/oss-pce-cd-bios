@@ -949,6 +949,103 @@ class ProcessIsolationTests(unittest.TestCase):
         with self.assertRaises(ProcessLookupError):
             os.kill(survivor, 0)
 
+    def test_interrupt_during_the_parent_close_still_tears_down(self):
+        # R-01: a KeyboardInterrupt while the parent closes its write end must
+        # not skip the child teardown, and a same-group survivor must die.
+        survivor_pid = self.tmp / "survivor.pid"
+        parent = os.getpid()
+        real_close = os.close
+
+        def executor(context, state, limits):
+            pid = os.fork()
+            if pid == 0:  # pragma: no cover - survivor
+                try:
+                    with open(survivor_pid, "w") as handle:
+                        handle.write(str(os.getpid()))
+                    os.closerange(3, os.sysconf("SC_OPEN_MAX"))
+                    time.sleep(30)
+                finally:
+                    os._exit(0)
+            return returned_observation(state)
+
+        def interrupting_close(fd):
+            if os.getpid() == parent:
+                end = time.monotonic() + 5
+                while not survivor_pid.exists() and time.monotonic() < end:
+                    time.sleep(0.001)
+                raise KeyboardInterrupt
+            return real_close(fd)
+
+        survivor = None
+        try:
+            with mock.patch.object(pi.os, "close", interrupting_close):
+                with self.assertRaises(KeyboardInterrupt):
+                    self.run_isolated(executor)
+            survivor = int(survivor_pid.read_text())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(survivor, 0)
+        finally:
+            if survivor is None and survivor_pid.exists():
+                survivor = int(survivor_pid.read_text())
+            if survivor is not None:
+                try:
+                    os.kill(survivor, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+    def test_group_stop_freezes_and_confirms_before_signalling_the_group(self):
+        # R-02: the fork-to-setsid race is closed by confirming the leader
+        # cannot run before the group id is trusted.
+        events = []
+
+        def record(kind, pid, sig):
+            events.append((kind, pid, sig))
+
+        def fake_getpgid(pid):
+            events.append(("getpgid", pid, None))
+            return pid
+
+        def fake_frozen(pid):
+            events.append(("frozen", pid, None))
+            return True
+
+        with mock.patch.object(pi.os, "kill", side_effect=lambda p, s: record("kill", p, s)), \
+                mock.patch.object(pi.os, "killpg", side_effect=lambda p, s: record("killpg", p, s)), \
+                mock.patch.object(pi.os, "getpgid", side_effect=fake_getpgid), \
+                mock.patch.object(pi, "_leader_frozen", side_effect=fake_frozen), \
+                mock.patch.object(pi, "_reap_bounded", return_value=0):
+            self.assertEqual(pi._stop_group_and_reap(4242), 0)
+
+        self.assertEqual(events[0], ("kill", 4242, signal.SIGSTOP))
+        self.assertLess(
+            events.index(("frozen", 4242, None)),
+            events.index(("getpgid", 4242, None)),
+        )
+        self.assertLess(
+            events.index(("killpg", 4242, signal.SIGKILL)),
+            events.index(("kill", 4242, signal.SIGKILL)),
+        )
+
+    def test_group_is_never_signalled_when_the_leader_leads_none(self):
+        # R-02: before setsid the id names no group -- never fall back to the
+        # parent's own group.
+        with mock.patch.object(pi.os, "kill"), \
+                mock.patch.object(pi.os, "killpg") as killpg, \
+                mock.patch.object(pi.os, "getpgid", return_value=os.getpgrp()), \
+                mock.patch.object(pi, "_leader_frozen", return_value=True), \
+                mock.patch.object(pi, "_reap_bounded", return_value=0):
+            pi._stop_group_and_reap(4242)
+        killpg.assert_not_called()
+
+    def test_teardown_of_a_gone_child_signals_nothing(self):
+        with mock.patch.object(pi, "_child_state", return_value="gone"), \
+                mock.patch.object(pi, "_await_group_gone", return_value=True), \
+                mock.patch.object(pi.os, "kill") as kill, \
+                mock.patch.object(pi.os, "killpg") as killpg:
+            self.assertTrue(pi._teardown_after_fork(4242))
+        kill.assert_not_called()
+        killpg.assert_not_called()
+
     def test_report_has_fixed_keys_only(self):
         outcome = self.run_isolated(
             lambda context, state, limits: returned_observation(state)

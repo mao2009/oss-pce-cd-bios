@@ -117,7 +117,7 @@ def process_isolation_supported():
                  "pipe", "closerange"):
         if not hasattr(os, name):
             return False
-    for name in ("WNOWAIT", "WEXITED", "P_PID"):
+    for name in ("WNOWAIT", "WEXITED", "WSTOPPED", "P_PID"):
         if not hasattr(os, name):
             return False
     return hasattr(signal, "SIGKILL")
@@ -708,22 +708,93 @@ def _group_exists(pgid):
     return True
 
 
-def _kill_tree(pgid):
-    """SIGKILL the child's group and the child itself; never a broad match.
+def _leader_frozen(pid):
+    """Wait until the leader is stopped or exited, without reaping it.
 
-    Called only while the child is still unreaped: its PID is then reserved, so
-    ``pgid`` cannot name an unrelated process group. The direct kill covers the
-    window between ``fork`` and the child's ``setsid``, when the group ``pgid``
-    does not exist yet.
+    ``True`` means the leader can no longer run -- it is either stopped
+    (``SIGSTOP`` cannot be caught) or a zombie -- so it cannot call ``setsid``
+    or spawn a new group member between the group check and the group kill.
+    ``False`` means the state could not be confirmed within the bound.
+    """
+    end = time.monotonic() + _GROUP_GONE_SECONDS
+    while time.monotonic() < end:
+        try:
+            info = os.waitid(
+                os.P_PID, pid, os.WEXITED | os.WSTOPPED | os.WNOHANG | os.WNOWAIT
+            )
+        except ChildProcessError:
+            return True
+        except InterruptedError:
+            continue
+        except OSError:
+            return False
+        if info is not None:
+            return True
+        time.sleep(_POLL_SECONDS)
+    return False
+
+
+def _stop_group_and_reap(pid):
+    """Stop the leader's process group, then reap the leader.
+
+    Order (all while ``pid`` is still unreaped, so the id is reserved):
+
+    1. ``SIGSTOP`` the leader. Once confirmed stopped or exited, it cannot
+       create its session/group or a member after this point -- this closes
+       the fork-to-``setsid`` race where an early ``killpg`` sees ``ESRCH``
+       and a later direct kill would leave a fresh group behind.
+    2. Read ``getpgid(pid)``. Only when it is ``pid`` (the child leads its own
+       group) is ``SIGKILL`` sent to the group. Otherwise the group does not
+       exist (yet) and the direct kill is enough; the parent's own group is
+       never signalled.
+    3. ``SIGKILL`` the leader directly (covers a leader that never called
+       ``setsid``).
+    4. Reap the leader, after which the caller may only *query* the group.
+
+    Returns the wait status (``None`` when it could not be reaped).
     """
     try:
-        os.killpg(pgid, signal.SIGKILL)
+        os.kill(pid, signal.SIGSTOP)
     except (ProcessLookupError, PermissionError):
         pass
+    _leader_frozen(pid)
     try:
-        os.kill(pgid, signal.SIGKILL)
+        group = os.getpgid(pid)
+    except OSError:
+        group = None
+    if group == pid:
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    try:
+        os.kill(pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
         pass
+    return _reap_bounded(pid)
+
+
+def _close_quietly(fd):
+    """Close ``fd`` best effort without letting a signal skip teardown."""
+    try:
+        os.close(fd)
+    except OSError:
+        return
+    except BaseException:
+        # A second interrupt during cleanup must not abort the teardown. The
+        # descriptor is still ours (single-threaded parent), so one retry is
+        # safe; if it fails again it stays open and the process exits.
+        try:
+            os.close(fd)
+        except BaseException:
+            return
+
+
+def _teardown_after_fork(pid):
+    """Stop what remains of a forked child's group, reap it and confirm it."""
+    if _child_state(pid) != "gone":
+        _stop_group_and_reap(pid)
+    return _await_group_gone(pid)
 
 
 def _await_group_gone(pgid):
@@ -911,14 +982,15 @@ class ProcessIsolation:
         except OSError:
             # The parent still holding the write end would keep the read side
             # from ever seeing EOF and the child would outlive the cleanup.
-            # Fail closed now: stop the child while it is still unreaped.
-            try:
-                os.close(read_fd)
-            except OSError:
-                pass
-            _kill_tree(pid)
-            _reap_bounded(pid)
-            return ABORT_SPAWN_FAILED, None, pid, _await_group_gone(pid)
+            # Fail closed: stop the child while it is still unreaped.
+            _close_quietly(read_fd)
+            return ABORT_SPAWN_FAILED, None, pid, _teardown_after_fork(pid)
+        except BaseException:
+            # A KeyboardInterrupt (or any other BaseException) during the
+            # close must not skip the teardown of the just-forked child.
+            _close_quietly(read_fd)
+            _teardown_after_fork(pid)
+            raise
         try:
             try:
                 payload, expired, too_large = _read_payload(read_fd, deadline, self._clock)
@@ -928,30 +1000,23 @@ class ProcessIsolation:
             timed_out = False
             if expired or too_large:
                 # Not reaped yet: the group id is still reserved.
-                _kill_tree(pid)
-                status = _reap_bounded(pid)
+                status = _stop_group_and_reap(pid)
             else:
                 child_state = _peek_child_exit(pid, deadline, self._clock)
                 if child_state == "gone":
                     status = None
                 else:
                     # "exited": the leader is a zombie and its PID is
-                    # reserved; "timeout": it is still unreaped. Signalling
-                    # the group is PID-safe in both cases and stops any
-                    # same-group survivor before the final reap.
-                    _kill_tree(pid)
-                    status = _reap_bounded(pid)
+                    # reserved; "timeout": it is still unreaped. The freeze
+                    # plus group kill stops any same-group survivor before
+                    # the final reap.
+                    status = _stop_group_and_reap(pid)
                     timed_out = child_state == "timeout"
         except BaseException:
             # Ctrl-C or any other BaseException must not abandon the child or
             # its same-group descendants: the parent owns the deadline and the
-            # child owns none of its own. The non-reaping probe keeps a zombie
-            # leader's PID reserved so the group can be stopped, and only a
-            # proven absence skips the kill.
-            if _child_state(pid) != "gone":
-                _kill_tree(pid)
-                _reap_bounded(pid)
-            _await_group_gone(pid)
+            # child owns none of its own.
+            _teardown_after_fork(pid)
             raise
         group_gone = _await_group_gone(pid)
 
