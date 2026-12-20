@@ -48,14 +48,17 @@ stays 0/81.
   guard (`BramIsolation.working_path`), never an independent caller path: a
   mismatched path, a path without a guard, or a guard without a working path is
   refused before any fork. A result observed after the parent's deadline (EOF or
-  waitpid) is rejected, not accepted as timely. `SIGKILL` is sent to the group
-  only while the child is unreaped (its PID is reserved); after reap the group
-  is queried, never signalled again, so a reused PID cannot hit an unrelated
-  group -- a surviving group is a fixed abort. A failing close of the parent's
-  pipe write end stops and reaps the child and never yields an accepted result.
-  The child closes inherited descriptors by `/proc/self/fd` enumeration (the
-  bounded-range fallback covers above the soft `RLIMIT_NOFILE` and unlimited
-  limits), and re-checks the pinned BRAM identity immediately before calling
+  waitpid) is rejected, not accepted as timely. The leader is never reaped
+  before its group is stopped: `waitid(WNOWAIT)` observes the exit while the
+  zombie keeps the PID -- and therefore the group id -- reserved, then
+  `SIGKILL` goes to the group, then the leader is reaped and the group is only
+  queried. A reused PID can therefore never be signalled; a group that
+  survives the bounded wait is a fixed abort. A failing close of the parent's
+  pipe write end stops and reaps the child and never yields an accepted
+  result. The child closes inherited descriptors by `/proc/self/fd`
+  enumeration; when that is unavailable (or a close fails), it refuses with
+  `PROCESS_FD_SWEEP_UNAVAILABLE` instead of running with an unknown inherited
+  set, and re-checks the pinned BRAM identity immediately before calling
   the executor. Untrusted guard access becomes a fixed abort before any fork.
   No in-process fallback: unsupported platforms/threads refuse.
   Limitations: `fork` is an interface boundary, not a secrecy boundary; a

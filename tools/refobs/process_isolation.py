@@ -57,11 +57,6 @@ from .contract import EntryState, Limits, Observation, Refused
 from .preflight import IRQ_MASK_BIT
 from .sanitize import sanitize_code
 
-try:  # POSIX only; the module refuses cleanly when it is missing.
-    import resource
-except ImportError:  # pragma: no cover - non-POSIX platform
-    resource = None
-
 __all__ = [
     "ChildContext",
     "ProcessIsolation",
@@ -83,6 +78,7 @@ ABORT_GROUP_NOT_REAPED = "PROCESS_GROUP_NOT_REAPED"
 ABORT_BRAM_MISSING = "BRAM_ISOLATION_MISSING"
 ABORT_BRAM_MISMATCH = "BRAM_ISOLATION_MISMATCH"
 ABORT_BRAM_REPLACED = "BRAM_IMAGE_REPLACED"
+ABORT_FD_SWEEP = "PROCESS_FD_SWEEP_UNAVAILABLE"
 ABORT_BRAM_CHECK_EXCEPTION = "BRAM_CHECK_EXCEPTION"
 ABORT_BRAM_MALFORMED = "BRAM_CHECK_MALFORMED"
 ABORT_BRAM_ORIGINAL_CHANGED = "BRAM_ORIGINAL_CHANGED"
@@ -117,7 +113,11 @@ def process_isolation_supported():
     """True when this platform/thread can fork into its own process group."""
     if threading.current_thread() is not threading.main_thread():
         return False
-    for name in ("fork", "setsid", "killpg", "waitpid", "_exit", "pipe", "closerange"):
+    for name in ("fork", "setsid", "killpg", "waitpid", "waitid", "_exit",
+                 "pipe", "closerange"):
+        if not hasattr(os, name):
+            return False
+    for name in ("WNOWAIT", "WEXITED", "P_PID"):
         if not hasattr(os, name):
             return False
     return hasattr(signal, "SIGKILL")
@@ -470,71 +470,35 @@ def _write_record(fd, record):
         view = view[written:]
 
 
-def _fd_sweep_limit():
-    """Highest descriptor number the fallback sweep must cover.
-
-    The soft ``RLIMIT_NOFILE`` is only a floor: a descriptor opened before the
-    limit was lowered stays valid above it, and an unlimited limit says
-    nothing. ``SC_OPEN_MAX`` (when it is a sane integer) and the soft limit are
-    both covered; ``closerange`` is cheap even for a large range because the
-    kernel skips empty slots.
-    """
-    limit = 1024
-    if resource is not None:
-        try:
-            soft, _hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-        except (OSError, ValueError):
-            soft = 1024
-        try:
-            if soft != resource.RLIM_INFINITY and int(soft) > limit:
-                limit = int(soft)
-        except (TypeError, ValueError):
-            pass
-    try:
-        configured = os.sysconf("SC_OPEN_MAX")
-    except (AttributeError, ValueError, OSError):
-        configured = None
-    if isinstance(configured, int) and configured > limit:
-        limit = configured
-    return limit
-
-
 def _close_inherited_fds(keep):
     """Close every inherited descriptor but stdio and ``keep``.
 
-    This is the child-side half of ``close_fds``: a parent descriptor for ROM,
-    media or save data must not leak into the observation process. ``/proc``
-    enumeration is preferred because it lists exactly the descriptors that
-    exist, including ones above the current soft ``RLIMIT_NOFILE``; the
-    bounded-range fallback covers platforms without it.
+    Returns ``True`` only when every descriptor is known closed. ``/proc``
+    enumeration is the only portable way to see descriptors that sit above a
+    lowered soft ``RLIMIT_NOFILE``, so when it is unavailable -- or a close
+    fails for any reason other than ``EBADF`` -- the answer is ``False`` and
+    the child refuses to run the executor (fail closed). A best-effort
+    bounded-range fallback cannot guarantee that a high descriptor opened
+    before the limit was lowered is closed, so it is not used.
     """
     protected = {0, 1, 2, keep}
     try:
         names = os.listdir("/proc/self/fd")
     except OSError:
-        names = None
-    if names is not None:
-        for name in names:
-            try:
-                fd = int(name)
-            except ValueError:
-                continue
-            if fd in protected:
-                continue
-            try:
-                os.close(fd)
-            except OSError:
-                pass
-        return
-    start = 0
-    try:
-        for fd in sorted(protected):
-            if fd > start:
-                os.closerange(start, fd)
-            start = fd + 1
-        os.closerange(start, _fd_sweep_limit())
-    except OSError:  # pragma: no cover - defensive only
-        pass
+        return False
+    for name in names:
+        try:
+            fd = int(name)
+        except ValueError:
+            continue
+        if fd in protected:
+            continue
+        try:
+            os.close(fd)
+        except OSError as exc:
+            if exc.errno != errno.EBADF:
+                return False
+    return True
 
 
 def _arm_parent_death_signal():
@@ -573,7 +537,14 @@ def _child_main(write_fd, read_fd, executor, context, state, limits, parent_pid)
             os.close(read_fd)
         except OSError:
             pass
-        _close_inherited_fds(write_fd)
+        if not _close_inherited_fds(write_fd):
+            # Descriptors may have leaked into the observation: refuse rather
+            # than run the executor with an unknown inherited set.
+            _write_record(
+                write_fd,
+                {"v": _VERSION, "kind": "refused", "code": ABORT_FD_SWEEP},
+            )
+            return
         # Re-check the image the guard pinned before the fork. A rename or
         # symlink swap between ``begin()`` and execution is refused here,
         # before the executor can open the path. The swap window that remains
@@ -649,27 +620,35 @@ def _read_payload(read_fd, deadline, clock):
         chunks.append(chunk)
 
 
-def _wait_child(pid, deadline, clock):
-    """Wait for ``pid`` until the deadline. Returns ``(status, timed_out)``."""
+def _peek_child_exit(pid, deadline, clock):
+    """Wait until ``pid`` exits *without* reaping it.
+
+    Returns ``"exited"`` when the child is a zombie (``waitid`` with
+    ``WNOWAIT``), ``"gone"`` when no such child exists any more, or
+    ``"timeout"`` when the deadline passed or the state cannot be read. The
+    PID of an exited-but-unreaped child stays reserved, so its process-group
+    id cannot name an unrelated group: the caller may safely stop the group
+    before the final reap.
+    """
     while True:
         try:
-            waited, status = os.waitpid(pid, os.WNOHANG)
+            info = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
         except ChildProcessError:
-            return None, False
+            return "gone"
         except InterruptedError:
             continue
-        if waited == pid:
-            # The parent may have been descheduled past the deadline; a result
-            # observed after it is not accepted as timely. The child is already
-            # reaped here, so a failing clock must not raise into a handler
-            # that could signal the reused PID: treat it as late.
-            try:
-                return status, clock() >= deadline
-            except Exception:
-                return status, True
-        remaining = deadline - clock()
+        except OSError:
+            # The child cannot have been reaped by this failed call, so the
+            # caller's kill is still PID-safe; treat it as a deadline.
+            return "timeout"
+        if info is not None:
+            return "exited"
+        try:
+            remaining = deadline - clock()
+        except Exception:
+            return "timeout"
         if remaining <= 0:
-            return None, True
+            return "timeout"
         time.sleep(min(_POLL_SECONDS, remaining))
 
 
@@ -940,13 +919,21 @@ class ProcessIsolation:
 
             timed_out = False
             if expired or too_large:
+                # Not reaped yet: the group id is still reserved.
                 _kill_tree(pid)
                 status = _reap_bounded(pid)
             else:
-                status, timed_out = _wait_child(pid, deadline, self._clock)
-                if timed_out and status is None:
+                child_state = _peek_child_exit(pid, deadline, self._clock)
+                if child_state == "gone":
+                    status = None
+                else:
+                    # "exited": the leader is a zombie and its PID is
+                    # reserved; "timeout": it is still unreaped. Signalling
+                    # the group is PID-safe in both cases and stops any
+                    # same-group survivor before the final reap.
                     _kill_tree(pid)
                     status = _reap_bounded(pid)
+                    timed_out = child_state == "timeout"
         except BaseException:
             # Ctrl-C or any other BaseException must not abandon the child: the
             # parent owns the deadline and the child owns none of its own. The

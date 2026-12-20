@@ -447,17 +447,27 @@ class ProcessIsolationTests(unittest.TestCase):
         self.assertTrue(expired)
         self.assertFalse(too_large)
 
-    def test_reap_after_the_deadline_is_a_timeout(self):
-        with mock.patch.object(pi.os, "waitpid", return_value=(4242, 0)):
-            status, timed_out = pi._wait_child(4242, 1.0, lambda: 2.0)
-        self.assertEqual(status, 0)
-        self.assertTrue(timed_out)
+    def test_peek_reports_an_exited_child_without_reaping_it(self):
+        with mock.patch.object(pi.os, "waitid", return_value=object()) as waitid, \
+                mock.patch.object(pi.os, "waitpid") as waitpid:
+            self.assertEqual(pi._peek_child_exit(4242, 1.0, lambda: 0.5), "exited")
+        waitid.assert_called_once()
+        waitpid.assert_not_called()
 
-    def test_reap_before_the_deadline_is_not_a_timeout(self):
-        with mock.patch.object(pi.os, "waitpid", return_value=(4242, 0)):
-            status, timed_out = pi._wait_child(4242, 1.0, lambda: 0.5)
-        self.assertEqual(status, 0)
-        self.assertFalse(timed_out)
+    def test_peek_after_the_deadline_is_a_timeout(self):
+        with mock.patch.object(pi.os, "waitid", return_value=None):
+            self.assertEqual(pi._peek_child_exit(4242, 1.0, lambda: 2.0), "timeout")
+
+    def test_peek_with_a_raising_clock_is_a_timeout(self):
+        def raising_clock():
+            raise RuntimeError("clock")
+
+        with mock.patch.object(pi.os, "waitid", return_value=None):
+            self.assertEqual(pi._peek_child_exit(4242, 1.0, raising_clock), "timeout")
+
+    def test_peek_of_an_absent_child_is_gone(self):
+        with mock.patch.object(pi.os, "waitid", side_effect=ChildProcessError):
+            self.assertEqual(pi._peek_child_exit(4242, 1.0, lambda: 0.5), "gone")
 
     def test_a_result_observed_after_the_deadline_is_not_accepted(self):
         # The clock is still inside the limit when the parent starts waiting,
@@ -663,16 +673,42 @@ class ProcessIsolationTests(unittest.TestCase):
             os.waitpid(pid, 0)
         self.assertEqual(data, b"1")
 
-    def test_infinite_rlimit_sweep_is_not_capped_at_1024(self):
-        # F-3: an unlimited soft limit must not silently cap the fallback sweep.
-        if pi.resource is None:  # pragma: no cover - non-POSIX
-            self.skipTest("resource is unavailable")
-        with mock.patch.object(
-            pi.resource,
-            "getrlimit",
-            return_value=(pi.resource.RLIM_INFINITY, pi.resource.RLIM_INFINITY),
-        ):
-            self.assertGreater(pi._fd_sweep_limit(), 1024)
+    def test_fd_sweep_without_proc_refuses(self):
+        # CR-02: without enumeration the sweep cannot prove a high descriptor
+        # is closed, so it reports failure and the executor must not run.
+        with mock.patch.object(pi.os, "listdir", side_effect=OSError("no proc")):
+            self.assertFalse(pi._close_inherited_fds(keep=99))
+
+    def test_fd_sweep_with_a_real_close_failure_refuses(self):
+        with mock.patch.object(pi.os, "listdir", return_value=["3"]), \
+                mock.patch.object(pi.os, "close", side_effect=OSError(5, "io")):
+            self.assertFalse(pi._close_inherited_fds(keep=99))
+
+    def test_fd_sweep_treats_an_already_closed_descriptor_as_closed(self):
+        with mock.patch.object(pi.os, "listdir", return_value=["3"]), \
+                mock.patch.object(pi.os, "close", side_effect=OSError(9, "ebadf")):
+            self.assertTrue(pi._close_inherited_fds(keep=99))
+
+    def test_a_missing_proc_sweep_refuses_before_the_executor(self):
+        marker = self.tmp / "executor-ran"
+
+        def executor(context, state, limits):
+            marker.write_text("ran")
+            return returned_observation(state)
+
+        real_listdir = os.listdir
+
+        def listdir(path="."):
+            if path == "/proc/self/fd":
+                raise OSError("no proc")
+            return real_listdir(path)
+
+        with mock.patch.object(pi.os, "listdir", listdir):
+            outcome = self.run_isolated(executor)
+        self.assertEqual(outcome.abort, pi.ABORT_FD_SWEEP)
+        self.assertFalse(marker.exists())
+        self.assertFalse(outcome.returned)
+        self.assert_group_gone(outcome)
 
     def test_replaced_working_image_is_refused_before_the_executor(self):
         # F-4: a rename between begin() and execution is detected.
@@ -751,17 +787,6 @@ class ProcessIsolationTests(unittest.TestCase):
         self.assertEqual(outcome.abort, pi.ABORT_BRAM_MISSING)
         self.assertFalse(marker.exists())
 
-    def test_a_clock_failure_after_reap_is_a_timeout_not_a_signal(self):
-        # REV-1: _wait_child reaps, then reads the clock; a raising clock must
-        # not propagate into a handler that could signal the reused PID.
-        def raising_clock():
-            raise RuntimeError("clock")
-
-        with mock.patch.object(pi.os, "waitpid", return_value=(4242, 0)):
-            status, timed_out = pi._wait_child(4242, 1.0, raising_clock)
-        self.assertEqual(status, 0)
-        self.assertTrue(timed_out)
-
     def test_reaped_probe_distinguishes_the_three_wait_states(self):
         # REV-1: only an unreaped child may be signalled.
         with mock.patch.object(pi.os, "waitpid", side_effect=ChildProcessError):
@@ -837,6 +862,35 @@ class ProcessIsolationTests(unittest.TestCase):
         )
         self.assertEqual(outcome.abort, pi.ABORT_BRAM_MALFORMED)
         self.assertIsNone(real._pinned_fd)
+
+    def test_a_same_group_survivor_is_stopped_before_the_result_is_accepted(self):
+        # CR-01: the executor spawns a child in the same process group that
+        # closes its copy of the result pipe and stays alive. The leader then
+        # exits normally. The parent must stop the survivor (with the leader's
+        # PID still reserved) before reaping, not merely report the group.
+        survivor_pid = self.tmp / "survivor.pid"
+
+        def executor(context, state, limits):
+            pid = os.fork()
+            if pid == 0:  # pragma: no cover - survivor
+                try:
+                    with open(survivor_pid, "w") as handle:
+                        handle.write(str(os.getpid()))
+                    # Close the inherited result pipe (and everything else)
+                    # so the parent sees EOF while this process lives on.
+                    os.closerange(3, os.sysconf("SC_OPEN_MAX"))
+                    time.sleep(30)
+                finally:
+                    os._exit(0)
+            return returned_observation(state)
+
+        outcome = self.run_isolated(executor)
+        self.assertIsNone(outcome.abort)
+        self.assertTrue(outcome.returned)
+        self.assert_group_gone(outcome)
+        survivor = int(survivor_pid.read_text())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(survivor, 0)
 
     def test_report_has_fixed_keys_only(self):
         outcome = self.run_isolated(
