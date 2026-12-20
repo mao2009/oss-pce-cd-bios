@@ -9,6 +9,7 @@ An executor here is a plain Python callable run in the child as
 subject, every test that starts a process also confirms afterwards that the
 child's process group no longer exists.
 """
+import itertools
 import os
 import signal
 import sys
@@ -1194,15 +1195,30 @@ class ProcessIsolationTests(unittest.TestCase):
             self.assertEqual(call.args[1], os.WNOHANG)
 
     def test_ownership_probe_deadline_after_running_sends_no_signal(self):
-        # R-06: a "running" observation followed by the deadline must not be
-        # turned into a SIGKILL against an unproven PID.
+        # R-07 / R-06: one real "running" observation must precede the
+        # deadline, and the timeout must not become a SIGKILL. The monotonic
+        # counter makes both the probe loop and the bounded reap terminate
+        # deterministically (0,1 -> loop runs once; 2 -> deadline passed;
+        # 3,4,5 -> the bounded WNOHANG reap gives up).
+        ticks = itertools.count()
+
         with mock.patch.object(pi.os, "fork", return_value=4242), \
                 mock.patch.object(pi.os, "kill") as kill, \
-                mock.patch.object(pi.os, "waitpid", return_value=None), \
-                mock.patch.object(pi, "_leader_state", return_value="running"), \
-                mock.patch.object(pi, "_GROUP_GONE_SECONDS", -1):
+                mock.patch.object(pi.os, "killpg") as killpg, \
+                mock.patch.object(pi.os, "waitpid", return_value=(0, 0)) as waitpid, \
+                mock.patch.object(
+                    pi, "_leader_state", return_value="running"
+                ) as leader_state, \
+                mock.patch.object(
+                    pi.time, "monotonic", side_effect=lambda: float(next(ticks))
+                ):
             self.assertFalse(pi._wait_ownership_available())
+
+        leader_state.assert_called_once_with(4242)
         kill.assert_not_called()
+        killpg.assert_not_called()
+        for call in waitpid.call_args_list:
+            self.assertEqual(call.args[1], os.WNOHANG)
 
     def test_leader_state_retries_an_interrupted_probe(self):
         with mock.patch.object(
