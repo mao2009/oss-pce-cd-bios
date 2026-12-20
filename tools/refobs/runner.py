@@ -31,6 +31,25 @@ GENUINE_EXECUTOR = object()
 _EXECUTOR_KIND = "_refobs_executor_kind"
 
 
+def _validated_isolation_flags(report):
+    """Validate ``verify_after``'s result and return its flags once.
+
+    Attribute access on an untrusted return value stays inside this exception
+    boundary, so a ``None`` return, a non-bool flag or a raising property all
+    become ``None`` (a fixed malformed abort) instead of escaping ``run()``.
+    """
+    try:
+        if report is None or isinstance(report, (bool, str, bytes, int, float)):
+            return None
+        original = getattr(report, "original_unchanged", None)
+        image = getattr(report, "image_unchanged", None)
+    except Exception:
+        return None
+    if not isinstance(original, bool) or not isinstance(image, bool):
+        return None
+    return original, image
+
+
 @dataclass(frozen=True)
 class RunOutcome:
     """Fail-closed result of one attempt. ``returned`` is only correlation."""
@@ -350,10 +369,15 @@ class ReferenceRunner:
                 except Exception:
                     abort = abort or "BRAM_CHECK_EXCEPTION"
                 else:
-                    if not report.original_unchanged:
-                        abort = abort or "BRAM_ORIGINAL_CHANGED"
-                    if not report.image_unchanged:
-                        abort = abort or "BRAM_CHANGED"
+                    flags = _validated_isolation_flags(report)
+                    if flags is None:
+                        abort = abort or "BRAM_CHECK_MALFORMED"
+                    else:
+                        original_unchanged, image_unchanged = flags
+                        if not original_unchanged:
+                            abort = abort or "BRAM_ORIGINAL_CHANGED"
+                        if not image_unchanged:
+                            abort = abort or "BRAM_CHANGED"
 
         if observation is not None and observation.abort is not None:
             abort = abort or observation.abort
