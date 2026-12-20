@@ -127,11 +127,19 @@ class ExecutionEnvelope:
             raise Refused("INSTRUCTION_COUNT_MISMATCH")
 
     def run(self, *, binding, limits, state, executor):
-        """Attempt one enveloped observation; the permit is consumed at most once."""
+        """Attempt one enveloped observation; the permit is consumed at most once.
+
+        Abort precedence is fixed. An independent BRAM integrity violation
+        (changed original/image or a BRAM verification refusal) wins over
+        executor codes. Otherwise an exceeded hard deadline wins over any
+        executor-derived refusal or exception, so a later executor exception
+        can never erase the timeout.
+        """
         abort = None
         observation = None
         machine = None
         meter = None
+        deadline = None
         isolation_started = False
         try:
             # 1. The authority is the only approval source, and it decides first.
@@ -176,9 +184,10 @@ class ExecutionEnvelope:
                 observation = meter.run(
                     executor, machine, self._policy.charge, state, limits
                 )
-            if deadline.expired:
-                # The executor swallowed the exception and returned normally;
-                # an expired deadline still wins over any observation.
+            if deadline.exceeded:
+                # Either the executor swallowed the exception and returned
+                # normally, or the clock passed the limit without a signal; an
+                # exceeded deadline still wins over any observation.
                 raise HardStopTimeout("hard deadline exceeded")
             # 9. Restored genuine-run cross-checks.
             self._check_observation(observation, permit, machine, meter)
@@ -192,18 +201,24 @@ class ExecutionEnvelope:
             abort = ABORT_EXCEPTION
         finally:
             # 10. The copy and the original are always re-checked once begun.
+            bram_abort = None
             if isolation_started:
                 try:
                     isolation_report = self._isolation.verify_after()
                 except Refused as exc:
-                    abort = abort or exc.code
+                    bram_abort = exc.code
                 except Exception:
                     abort = abort or "BRAM_CHECK_EXCEPTION"
                 else:
                     if not isolation_report.original_unchanged:
-                        abort = abort or "BRAM_ORIGINAL_CHANGED"
+                        bram_abort = "BRAM_ORIGINAL_CHANGED"
                     if not isolation_report.image_unchanged:
-                        abort = abort or "BRAM_CHANGED"
+                        bram_abort = bram_abort or "BRAM_CHANGED"
+            if bram_abort is not None:
+                # A BRAM integrity violation is never hidden by a timeout.
+                abort = bram_abort
+            elif deadline is not None and deadline.exceeded:
+                abort = ABORT_TIMEOUT
 
         if isinstance(observation, Observation) and observation.abort is not None:
             abort = abort or observation.abort

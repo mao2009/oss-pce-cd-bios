@@ -58,7 +58,10 @@ class HardDeadline:
 
     Raises ``HardStopTimeout`` from the block when the deadline fires.
     ``expired`` is true only after this deadline's own handler fired, never
-    merely because wall-clock time passed.
+    merely because wall-clock time passed. ``exceeded`` is the trustworthy
+    view for exit paths: it is true when ``expired`` or when the monotonic
+    clock says the configured time has already elapsed, so a swallowed
+    signal cannot hide an overrun.
     """
 
     def __init__(self, seconds, *, clock=time.monotonic):
@@ -78,7 +81,23 @@ class HardDeadline:
     def expired(self):
         return self._expired
 
+    @property
+    def elapsed(self):
+        """Seconds since ``__enter__`` by the monotonic clock; 0 before it."""
+        if self._started is None:
+            return 0.0
+        return self._clock() - self._started
+
+    @property
+    def exceeded(self):
+        """True if the handler fired or the clock passed the limit."""
+        return self._expired or self.elapsed >= self._seconds
+
     def _handle(self, signum, frame):
+        if not self._active:
+            # A signal delivered late (or invoked manually) after exit must not
+            # re-arm the timer or raise into unrelated code.
+            return
         self._expired = True
         # Re-arm before raising: if the callee swallows this exception, the
         # short timer interrupts it again instead of leaving it unbounded.

@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from refobs import authority, envelope, isolation, permit, runner, sanitize  # noqa: E402
 from refobs.contract import EntryState, Limits, Observation, Refused  # noqa: E402
+from refobs.hardstop import HardStopTimeout  # noqa: E402
 
 SLOT = 2
 ENTRY = 0xE006
@@ -401,6 +402,96 @@ class ExecutionEnvelopeTests(unittest.TestCase):
         outcome = self.run_envelope(executor, policy=policy, limits=limits)
         self.assert_abort(outcome, "EXECUTOR_TIMEOUT")
         self.assertEqual(caught, [True])
+
+    def test_swallowed_timeout_then_valid_observation_is_a_timeout(self):
+        limits = Limits(max_seconds=0.05)
+        policy = self.policy_for(limits=limits)
+        caught = []
+
+        def executor(machine, charge, state, limits):
+            try:
+                while True:
+                    pass
+            except HardStopTimeout:
+                caught.append(True)
+            sys.settrace(None)
+            return observation(instructions=policy.budget.instructions)
+
+        outcome = self.run_envelope(executor, policy=policy, limits=limits)
+        self.assert_abort(outcome, "EXECUTOR_TIMEOUT")
+        self.assertEqual(caught, [True])
+        self.assertFalse(outcome.report["returned"])
+        self.assertFalse(outcome.report["return_proven"])
+
+    def test_swallowed_timeout_then_refused_is_a_timeout(self):
+        limits = Limits(max_seconds=0.05)
+        policy = self.policy_for(limits=limits)
+
+        def executor(machine, charge, state, limits):
+            try:
+                while True:
+                    pass
+            except HardStopTimeout:
+                raise Refused("MMIO_FORBIDDEN")
+
+        outcome = self.run_envelope(executor, policy=policy, limits=limits)
+        self.assert_abort(outcome, "EXECUTOR_TIMEOUT")
+
+    def test_swallowed_timeout_then_exception_is_a_timeout(self):
+        limits = Limits(max_seconds=0.05)
+        policy = self.policy_for(limits=limits)
+
+        def executor(machine, charge, state, limits):
+            try:
+                while True:
+                    pass
+            except HardStopTimeout:
+                raise RuntimeError("late failure")
+
+        outcome = self.run_envelope(executor, policy=policy, limits=limits)
+        self.assert_abort(outcome, "EXECUTOR_TIMEOUT")
+
+    def test_clock_past_the_limit_without_a_signal_is_a_timeout(self):
+        limits = Limits(max_seconds=0.3)
+        policy = self.policy_for(limits=limits)
+
+        def executor(machine, charge, state, limits):
+            # The monotonic clock passes the limit; no SIGALRM has fired.
+            self.clock.now += 1.0
+            sys.settrace(None)
+            return observation(instructions=policy.budget.instructions)
+
+        outcome = self.run_envelope(executor, policy=policy, limits=limits)
+        self.assert_abort(outcome, "EXECUTOR_TIMEOUT")
+
+    def test_timeout_does_not_hide_a_changed_bram_image(self):
+        limits = Limits(max_seconds=0.05)
+        policy = self.policy_for(limits=limits)
+
+        def executor(machine, charge, state, limits):
+            self.working.write_bytes(b"012345678X")
+            time.sleep(5)
+            return observation()
+
+        outcome = self.run_envelope(executor, policy=policy, limits=limits)
+        self.assert_abort(outcome, "BRAM_CHANGED")
+        self.assertFalse(outcome.report["returned"])
+
+    def test_timeout_does_not_hide_a_bram_verification_refusal(self):
+        limits = Limits(max_seconds=0.05)
+        policy = self.policy_for(limits=limits)
+
+        def executor(machine, charge, state, limits):
+            time.sleep(5)
+            return observation()
+
+        with mock.patch.object(
+            self.isolation,
+            "verify_after",
+            side_effect=Refused("BRAM_ISOLATION_MISMATCH"),
+        ):
+            outcome = self.run_envelope(executor, policy=policy, limits=limits)
+        self.assert_abort(outcome, "BRAM_ISOLATION_MISMATCH")
 
     def test_budget_overrun_is_stopped_by_the_meter(self):
         limits = Limits(max_instructions=50)

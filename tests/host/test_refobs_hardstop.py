@@ -96,6 +96,36 @@ class HardDeadlineTests(unittest.TestCase):
         self.assertIs(signal.getsignal(signal.SIGALRM), previous_handler)
         self.assertEqual(signal.setitimer(signal.ITIMER_REAL, 0), (0.0, 0.0))
 
+    def test_elapsed_and_exceeded_from_the_clock_before_the_signal(self):
+        now = [100.0]
+        deadline = HardDeadline(0.5, clock=lambda: now[0])
+        # 0 before enter, and not exceeded merely because the object exists.
+        self.assertEqual(deadline.elapsed, 0.0)
+        self.assertFalse(deadline.exceeded)
+        with deadline:
+            now[0] += 0.25
+            self.assertAlmostEqual(deadline.elapsed, 0.25)
+            self.assertFalse(deadline.exceeded)
+            # The clock passes the limit while no SIGALRM has fired yet.
+            now[0] += 0.30
+            self.assertGreaterEqual(deadline.elapsed, 0.5)
+            self.assertTrue(deadline.exceeded)
+            self.assertFalse(deadline.expired)
+
+    def test_late_handler_call_after_exit_is_inert(self):
+        signal.signal(signal.SIGALRM, previous_handler)
+        deadline = HardDeadline(5)
+        with deadline:
+            pass
+        self.assertFalse(deadline.expired)
+        self.assertFalse(hardstop._ACTIVE)
+        # A signal that arrives late must neither re-arm the timer nor raise.
+        self.assertIsNone(deadline._handle(signal.SIGALRM, None))
+        self.assertFalse(deadline.expired)
+        self.assertFalse(hardstop._ACTIVE)
+        self.assertIs(signal.getsignal(signal.SIGALRM), previous_handler)
+        self.assertEqual(signal.setitimer(signal.ITIMER_REAL, 0), (0.0, 0.0))
+
     def test_non_main_thread_refuses_unavailable(self):
         outcome = []
 
