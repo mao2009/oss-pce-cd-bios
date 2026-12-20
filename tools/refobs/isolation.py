@@ -41,7 +41,14 @@ def _read_all(fd):
 
 
 def sha256_fd(fd):
-    return hashlib.sha256(_read_all(fd)).hexdigest()
+    """Stream the pinned descriptor into a digest (no whole-file buffer)."""
+    digest = hashlib.sha256()
+    os.lseek(fd, 0, os.SEEK_SET)
+    while True:
+        chunk = os.read(fd, 65536)
+        if not chunk:
+            return digest.hexdigest()
+        digest.update(chunk)
 
 
 def changed_region_lengths(before, after):
@@ -135,6 +142,9 @@ class BramIsolation:
         flags = os.O_RDONLY
         flags |= getattr(os, "O_NOFOLLOW", 0)
         flags |= getattr(os, "O_CLOEXEC", 0)
+        # O_NONBLOCK has no effect on a regular file, but keeps a FIFO or device
+        # from blocking the open before fstat can refuse it.
+        flags |= getattr(os, "O_NONBLOCK", 0)
         try:
             fd = os.open(self._working, flags)
         except OSError:
@@ -144,7 +154,10 @@ class BramIsolation:
             if not stat.S_ISREG(info.st_mode):
                 raise Refused("BRAM_IMAGE_NOT_REGULAR")
         except BaseException:
-            os.close(fd)
+            try:
+                os.close(fd)
+            except OSError:
+                pass
             raise
         return fd, (info.st_dev, info.st_ino)
 

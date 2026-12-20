@@ -660,12 +660,37 @@ def _wait_child(pid, deadline, clock):
             continue
         if waited == pid:
             # The parent may have been descheduled past the deadline; a result
-            # observed after it is not accepted as timely.
-            return status, clock() >= deadline
+            # observed after it is not accepted as timely. The child is already
+            # reaped here, so a failing clock must not raise into a handler
+            # that could signal the reused PID: treat it as late.
+            try:
+                return status, clock() >= deadline
+            except Exception:
+                return status, True
         remaining = deadline - clock()
         if remaining <= 0:
             return None, True
         time.sleep(min(_POLL_SECONDS, remaining))
+
+
+def _is_reaped(pid):
+    """True when ``pid`` has already been reaped (or cannot be signalled).
+
+    Uses ``waitpid(WNOHANG)``: ``ChildProcessError`` means no child with that
+    PID exists any more, and a returned ``pid`` means it was just reaped here.
+    ``(0, 0)`` means it is still alive and unreaped, so signalling is safe.
+    """
+    while True:
+        try:
+            waited, _status = os.waitpid(pid, os.WNOHANG)
+        except ChildProcessError:
+            return True
+        except InterruptedError:
+            continue
+        except OSError:
+            # Unknown state: never signal a PID that may have been reused.
+            return True
+        return waited == pid
 
 
 def _reap_bounded(pid):
@@ -768,8 +793,11 @@ class ProcessIsolation:
         verify_after = None
         pinned_identity = None
         if isolation is not None:
-            begin = getattr(isolation, "begin", None)
-            verify_after = getattr(isolation, "verify_after", None)
+            try:
+                begin = getattr(isolation, "begin", None)
+                verify_after = getattr(isolation, "verify_after", None)
+            except Exception:
+                return _empty_outcome(ABORT_BRAM_MISSING)
             if not callable(begin) or not callable(verify_after):
                 return _empty_outcome(ABORT_BRAM_MISSING)
             try:
@@ -788,6 +816,12 @@ class ProcessIsolation:
                         raise ValueError("pinned identity")
                     pinned_identity = candidate
             except Exception:
+                # begin() already pinned the image: run the post-check once so
+                # the descriptor is released and the original is re-verified.
+                try:
+                    verify_after()
+                except Exception:
+                    pass
                 return _empty_outcome(ABORT_BRAM_MALFORMED)
         context = ChildContext(
             working_path=context_path, pinned_identity=pinned_identity
@@ -915,9 +949,12 @@ class ProcessIsolation:
                     status = _reap_bounded(pid)
         except BaseException:
             # Ctrl-C or any other BaseException must not abandon the child: the
-            # parent owns the deadline and the child owns none of its own.
-            _kill_tree(pid)
-            _reap_bounded(pid)
+            # parent owns the deadline and the child owns none of its own. The
+            # child may already have been reaped (e.g. a clock that raised after
+            # waitpid); probing first keeps SIGKILL away from a reused PID.
+            if not _is_reaped(pid):
+                _kill_tree(pid)
+                _reap_bounded(pid)
             _await_group_gone(pid)
             raise
         group_gone = _await_group_gone(pid)

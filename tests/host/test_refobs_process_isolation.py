@@ -751,6 +751,93 @@ class ProcessIsolationTests(unittest.TestCase):
         self.assertEqual(outcome.abort, pi.ABORT_BRAM_MISSING)
         self.assertFalse(marker.exists())
 
+    def test_a_clock_failure_after_reap_is_a_timeout_not_a_signal(self):
+        # REV-1: _wait_child reaps, then reads the clock; a raising clock must
+        # not propagate into a handler that could signal the reused PID.
+        def raising_clock():
+            raise RuntimeError("clock")
+
+        with mock.patch.object(pi.os, "waitpid", return_value=(4242, 0)):
+            status, timed_out = pi._wait_child(4242, 1.0, raising_clock)
+        self.assertEqual(status, 0)
+        self.assertTrue(timed_out)
+
+    def test_reaped_probe_distinguishes_the_three_wait_states(self):
+        # REV-1: only an unreaped child may be signalled.
+        with mock.patch.object(pi.os, "waitpid", side_effect=ChildProcessError):
+            self.assertTrue(pi._is_reaped(4242))
+        with mock.patch.object(pi.os, "waitpid", return_value=(0, 0)):
+            self.assertFalse(pi._is_reaped(4242))
+        with mock.patch.object(pi.os, "waitpid", return_value=(4242, 0)):
+            self.assertTrue(pi._is_reaped(4242))
+
+    def test_a_guard_whose_begin_attribute_raises_is_a_fixed_abort(self):
+        # REV-2: begin/verify_after fetch is inside the guard boundary.
+        original, working, digest = self.bram_pair()
+        marker = self.tmp / "executor-ran"
+
+        class RaisingBegin:
+            working_path = working
+
+            @property
+            def begin(self):
+                raise RuntimeError("untrusted guard")
+
+            def verify_after(self):
+                raise AssertionError("never reached")
+
+        def executor(context, state, limits):
+            marker.write_text("ran")
+            return returned_observation(state)
+
+        outcome = self.run_isolated(executor, isolation=RaisingBegin())
+        self.assertEqual(outcome.abort, pi.ABORT_BRAM_MISSING)
+        self.assertFalse(marker.exists())
+
+    def test_a_fifo_working_image_is_refused_promptly(self):
+        # REV-3: pinning must not block on a non-regular image.
+        original, working, digest = self.bram_pair()
+        working.unlink()
+        os.mkfifo(working)
+        guard = self.bram_guard(original, working, digest)
+
+        def alarm(_signum, _frame):
+            raise AssertionError("begin() blocked on a FIFO")
+
+        previous = signal.signal(signal.SIGALRM, alarm)
+        signal.alarm(5)
+        try:
+            with self.assertRaises(Refused):
+                guard.begin()
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, previous)
+
+    def test_a_raising_pinned_identity_releases_the_pin(self):
+        # REV-4: a malformed guard must still run the post-check cleanup.
+        original, working, digest = self.bram_pair()
+        real = self.bram_guard(original, working, digest)
+
+        class BadIdentity:
+            working_path = working
+
+            def begin(self):
+                real.begin()
+
+            def verify_after(self):
+                return real.verify_after()
+
+            @property
+            def pinned_identity(self):
+                raise RuntimeError("untrusted identity")
+
+        outcome = self.run_isolated(
+            lambda context, state, limits: returned_observation(state),
+            isolation=BadIdentity(),
+        )
+        self.assertEqual(outcome.abort, pi.ABORT_BRAM_MALFORMED)
+        self.assertIsNone(real._pinned_fd)
+
     def test_report_has_fixed_keys_only(self):
         outcome = self.run_isolated(
             lambda context, state, limits: returned_observation(state)
