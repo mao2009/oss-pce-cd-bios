@@ -642,7 +642,12 @@ def _peek_child_exit(pid, deadline, clock):
             # caller's kill is still PID-safe; treat it as a deadline.
             return "timeout"
         if info is not None:
-            return "exited"
+            # An exit observed after the deadline is not timely, exactly as
+            # for a reaped wait: the parent's clock stays the authority.
+            try:
+                return "timeout" if clock() >= deadline else "exited"
+            except Exception:
+                return "timeout"
         try:
             remaining = deadline - clock()
         except Exception:
@@ -652,24 +657,27 @@ def _peek_child_exit(pid, deadline, clock):
         time.sleep(min(_POLL_SECONDS, remaining))
 
 
-def _is_reaped(pid):
-    """True when ``pid`` has already been reaped (or cannot be signalled).
+def _child_state(pid):
+    """State of ``pid`` without reaping it.
 
-    Uses ``waitpid(WNOHANG)``: ``ChildProcessError`` means no child with that
-    PID exists any more, and a returned ``pid`` means it was just reaped here.
-    ``(0, 0)`` means it is still alive and unreaped, so signalling is safe.
+    ``"exited"`` means a zombie exists (the PID is still reserved, so the
+    process group is safe to signal), ``"running"`` means it is alive and
+    unreaped, and ``"gone"`` means no such child exists. ``waitid`` with
+    ``WNOWAIT`` is used precisely so this probe never destroys the reservation
+    the teardown relies on.
     """
     while True:
         try:
-            waited, _status = os.waitpid(pid, os.WNOHANG)
+            info = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
         except ChildProcessError:
-            return True
+            return "gone"
         except InterruptedError:
             continue
         except OSError:
-            # Unknown state: never signal a PID that may have been reused.
-            return True
-        return waited == pid
+            # It cannot have been reaped by a failed probe: signalling is
+            # still PID-safe.
+            return "running"
+        return "exited" if info is not None else "running"
 
 
 def _reap_bounded(pid):
@@ -935,11 +943,12 @@ class ProcessIsolation:
                     status = _reap_bounded(pid)
                     timed_out = child_state == "timeout"
         except BaseException:
-            # Ctrl-C or any other BaseException must not abandon the child: the
-            # parent owns the deadline and the child owns none of its own. The
-            # child may already have been reaped (e.g. a clock that raised after
-            # waitpid); probing first keeps SIGKILL away from a reused PID.
-            if not _is_reaped(pid):
+            # Ctrl-C or any other BaseException must not abandon the child or
+            # its same-group descendants: the parent owns the deadline and the
+            # child owns none of its own. The non-reaping probe keeps a zombie
+            # leader's PID reserved so the group can be stopped, and only a
+            # proven absence skips the kill.
+            if _child_state(pid) != "gone":
                 _kill_tree(pid)
                 _reap_bounded(pid)
             _await_group_gone(pid)

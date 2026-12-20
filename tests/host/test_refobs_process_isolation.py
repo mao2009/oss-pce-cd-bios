@@ -787,14 +787,71 @@ class ProcessIsolationTests(unittest.TestCase):
         self.assertEqual(outcome.abort, pi.ABORT_BRAM_MISSING)
         self.assertFalse(marker.exists())
 
-    def test_reaped_probe_distinguishes_the_three_wait_states(self):
-        # REV-1: only an unreaped child may be signalled.
-        with mock.patch.object(pi.os, "waitpid", side_effect=ChildProcessError):
-            self.assertTrue(pi._is_reaped(4242))
-        with mock.patch.object(pi.os, "waitpid", return_value=(0, 0)):
-            self.assertFalse(pi._is_reaped(4242))
-        with mock.patch.object(pi.os, "waitpid", return_value=(4242, 0)):
-            self.assertTrue(pi._is_reaped(4242))
+    def test_child_state_probe_never_reaps(self):
+        # N-01: the teardown probe must preserve a zombie's PID reservation.
+        with mock.patch.object(pi.os, "waitid", side_effect=ChildProcessError):
+            self.assertEqual(pi._child_state(4242), "gone")
+        with mock.patch.object(pi.os, "waitid", return_value=None):
+            self.assertEqual(pi._child_state(4242), "running")
+        with mock.patch.object(pi.os, "waitid", return_value=object()):
+            self.assertEqual(pi._child_state(4242), "exited")
+
+    def test_peek_of_an_exit_after_the_deadline_is_a_timeout(self):
+        # N-02: an exit observed late stays a timeout, as for a reaped wait.
+        with mock.patch.object(pi.os, "waitid", return_value=object()):
+            self.assertEqual(pi._peek_child_exit(4242, 1.0, lambda: 2.0), "timeout")
+            self.assertEqual(pi._peek_child_exit(4242, 1.0, lambda: 0.5), "exited")
+
+    def test_an_interrupt_after_exit_still_stops_the_group(self):
+        # N-01: interrupt while the leader is an unreaped zombie and a
+        # same-group survivor is alive: the survivor must be stopped, not
+        # abandoned by a reaping probe.
+        leader_pid = self.tmp / "leader.pid"
+        survivor_pid = self.tmp / "survivor.pid"
+
+        def executor(context, state, limits):
+            leader_pid.write_text(str(os.getpid()))
+            pid = os.fork()
+            if pid == 0:  # pragma: no cover - survivor
+                try:
+                    with open(survivor_pid, "w") as handle:
+                        handle.write(str(os.getpid()))
+                    os.closerange(3, os.sysconf("SC_OPEN_MAX"))
+                    time.sleep(30)
+                finally:
+                    os._exit(0)
+            return returned_observation(state)
+
+        real_read = pi._read_payload
+
+        def interrupting(read_fd, deadline, clock):
+            payload = real_read(read_fd, deadline, clock)
+            pid = int(leader_pid.read_text())
+            while True:
+                info = os.waitid(
+                    os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT
+                )
+                if info is not None:
+                    break
+                time.sleep(0.001)
+            raise KeyboardInterrupt
+
+        survivor = None
+        try:
+            with mock.patch.object(pi, "_read_payload", interrupting):
+                with self.assertRaises(KeyboardInterrupt):
+                    self.run_isolated(executor)
+            survivor = int(survivor_pid.read_text())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(survivor, 0)
+        finally:
+            if survivor is None and survivor_pid.exists():
+                survivor = int(survivor_pid.read_text())
+            if survivor is not None:
+                try:
+                    os.kill(survivor, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
 
     def test_a_guard_whose_begin_attribute_raises_is_a_fixed_abort(self):
         # REV-2: begin/verify_after fetch is inside the guard boundary.
