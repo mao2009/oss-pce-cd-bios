@@ -1014,7 +1014,7 @@ class ProcessIsolationTests(unittest.TestCase):
                 mock.patch.object(pi.os, "getpgid", side_effect=fake_getpgid), \
                 mock.patch.object(pi, "_leader_frozen", side_effect=fake_frozen), \
                 mock.patch.object(pi, "_reap_bounded", return_value=0):
-            self.assertEqual(pi._stop_group_and_reap(4242), 0)
+            self.assertEqual(pi._stop_group_and_reap(4242), (0, True))
 
         self.assertEqual(events[0], ("kill", 4242, signal.SIGSTOP))
         self.assertLess(
@@ -1025,6 +1025,21 @@ class ProcessIsolationTests(unittest.TestCase):
             events.index(("killpg", 4242, signal.SIGKILL)),
             events.index(("kill", 4242, signal.SIGKILL)),
         )
+
+    def test_an_unconfirmed_leader_is_never_safe_cleanup(self):
+        # R-02: if the freeze cannot be confirmed, the teardown stays
+        # fail-closed even when the group query looks empty.
+        with mock.patch.object(pi.os, "kill"), \
+                mock.patch.object(pi.os, "killpg"), \
+                mock.patch.object(pi.os, "getpgid", return_value=os.getpgrp()), \
+                mock.patch.object(pi, "_leader_frozen", return_value=False), \
+                mock.patch.object(pi, "_reap_bounded", return_value=0), \
+                mock.patch.object(pi, "_child_state", return_value="running"), \
+                mock.patch.object(pi, "_await_group_gone", return_value=True):
+            status, confirmed = pi._stop_group_and_reap(4242)
+            self.assertEqual(status, 0)
+            self.assertFalse(confirmed)
+            self.assertFalse(pi._teardown_after_fork(4242))
 
     def test_group_is_never_signalled_when_the_leader_leads_none(self):
         # R-02: before setsid the id names no group -- never fall back to the

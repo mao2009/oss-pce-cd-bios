@@ -751,13 +751,16 @@ def _stop_group_and_reap(pid):
        ``setsid``).
     4. Reap the leader, after which the caller may only *query* the group.
 
-    Returns the wait status (``None`` when it could not be reaped).
+    Returns ``(status, confirmed)``: the wait status (``None`` when it could
+    not be reaped) and whether the leader was confirmed unable to run. An
+    unconfirmed freeze is never reported as a safe cleanup: the caller keeps
+    it fail-closed even if the group query happens to look empty.
     """
     try:
         os.kill(pid, signal.SIGSTOP)
     except (ProcessLookupError, PermissionError):
         pass
-    _leader_frozen(pid)
+    confirmed = _leader_frozen(pid)
     try:
         group = os.getpgid(pid)
     except OSError:
@@ -771,7 +774,7 @@ def _stop_group_and_reap(pid):
         os.kill(pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
         pass
-    return _reap_bounded(pid)
+    return _reap_bounded(pid), confirmed
 
 
 def _close_quietly(fd):
@@ -792,9 +795,10 @@ def _close_quietly(fd):
 
 def _teardown_after_fork(pid):
     """Stop what remains of a forked child's group, reap it and confirm it."""
+    confirmed = True
     if _child_state(pid) != "gone":
-        _stop_group_and_reap(pid)
-    return _await_group_gone(pid)
+        _status, confirmed = _stop_group_and_reap(pid)
+    return _await_group_gone(pid) and confirmed
 
 
 def _await_group_gone(pgid):
@@ -998,9 +1002,10 @@ class ProcessIsolation:
                 os.close(read_fd)
 
             timed_out = False
+            confirmed = True
             if expired or too_large:
                 # Not reaped yet: the group id is still reserved.
-                status = _stop_group_and_reap(pid)
+                status, confirmed = _stop_group_and_reap(pid)
             else:
                 child_state = _peek_child_exit(pid, deadline, self._clock)
                 if child_state == "gone":
@@ -1010,7 +1015,7 @@ class ProcessIsolation:
                     # reserved; "timeout": it is still unreaped. The freeze
                     # plus group kill stops any same-group survivor before
                     # the final reap.
-                    status = _stop_group_and_reap(pid)
+                    status, confirmed = _stop_group_and_reap(pid)
                     timed_out = child_state == "timeout"
         except BaseException:
             # Ctrl-C or any other BaseException must not abandon the child or
@@ -1018,7 +1023,7 @@ class ProcessIsolation:
             # child owns none of its own.
             _teardown_after_fork(pid)
             raise
-        group_gone = _await_group_gone(pid)
+        group_gone = _await_group_gone(pid) and confirmed
 
         observation = None
         if timed_out or expired:
