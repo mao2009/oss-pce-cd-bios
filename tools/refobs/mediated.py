@@ -125,16 +125,24 @@ class InstructionMeter:
     def charged(self):
         return self._charged
 
+    def charge(self, instructions=1):
+        """Charge the budget; a refusal becomes the sticky failure.
+
+        This is the hook handed to the executor, so a budget refusal reached
+        through it is recorded exactly like one raised by the tracer.
+        """
+        try:
+            self._budget.charge(instructions)
+        except Refused as exc:
+            # Keep the first refusal: it is the root cause, and later
+            # refusals (if tracing is re-enabled) must not mask it.
+            if self._failure is None:
+                self._failure = exc.code
+            raise
+
     def _tracer(self, frame, event, arg):
         if event == "line":
-            try:
-                self._budget.charge(1)
-            except Refused as exc:
-                # Keep the first refusal: it is the root cause, and later
-                # refusals (if tracing is re-enabled) must not mask it.
-                if self._failure is None:
-                    self._failure = exc.code
-                raise
+            self.charge(1)
             self._charged += 1
         return self._tracer
 

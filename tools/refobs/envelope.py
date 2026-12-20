@@ -182,7 +182,7 @@ class ExecutionEnvelope:
             deadline = HardDeadline(limits.max_seconds, clock=self._clock)
             with deadline:
                 observation = meter.run(
-                    executor, machine, self._policy.charge, state, limits
+                    executor, machine, meter.charge, state, limits
                 )
             if deadline.exceeded:
                 # Either the executor swallowed the exception and returned

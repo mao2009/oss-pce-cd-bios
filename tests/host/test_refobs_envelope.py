@@ -525,6 +525,30 @@ class ExecutionEnvelopeTests(unittest.TestCase):
         self.assertFalse(outcome.report["return_proven"])
         self.assertEqual(caught, [True])
 
+    def test_charge_hook_refusal_is_sticky_after_a_swallowed_refusal(self):
+        limits = Limits(max_instructions=50)
+        policy = self.policy_for(limits=limits)
+        caught = []
+
+        def executor(machine, charge, state, limits):
+            # Drop the line tracer so only the explicit charge hook can see the
+            # exhausted budget, then swallow the refusal and report a
+            # valid-looking instruction total that matches the budget.
+            sys.settrace(None)
+            while True:
+                try:
+                    charge(1)
+                except Refused:
+                    caught.append(True)
+                    break
+            return observation(instructions=policy.budget.instructions)
+
+        outcome = self.run_envelope(executor, policy=policy, limits=limits)
+        self.assertEqual(caught, [True])
+        self.assert_abort(outcome, "BUDGET_INSTRUCTIONS")
+        self.assertFalse(outcome.report["returned"])
+        self.assertFalse(outcome.report["return_proven"])
+
     # -- restored cross-checks --------------------------------------------
 
     def test_unreported_charge_aborts(self):

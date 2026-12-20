@@ -347,6 +347,37 @@ class InstructionMeterTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, "BUDGET_INSTRUCTIONS")
         self.assertIs(sys.gettrace(), previous)
 
+    def test_swallowed_charge_hook_refusal_is_still_raised_after_a_normal_return(self):
+        budget_stub = CountingBudget(5)
+        meter = mediated.InstructionMeter(budget_stub)
+
+        def swallow_hook_refusal():
+            # No line tracer: only the explicit charge hook sees the budget.
+            sys.settrace(None)
+            while True:
+                try:
+                    meter.charge(1)
+                except Refused:
+                    break
+            return 42
+
+        with self.assertRaises(Refused) as caught:
+            meter.run(swallow_hook_refusal)
+        self.assertEqual(caught.exception.code, "BUDGET_INSTRUCTIONS")
+        self.assertEqual(budget_stub.charged, 5)
+        self.assertIsNone(sys.gettrace())
+
+    def test_charge_keeps_the_first_refusal_code(self):
+        budget_stub = CountingBudget(0)
+        meter = mediated.InstructionMeter(budget_stub)
+        with self.assertRaises(Refused):
+            meter.charge(1)
+        with self.assertRaises(Refused):
+            meter.charge(1)
+        with self.assertRaises(Refused) as caught:
+            meter.run(lambda: None)
+        self.assertEqual(caught.exception.code, "BUDGET_INSTRUCTIONS")
+
     def test_normal_call_still_returns_and_charges(self):
         budget_stub = CountingBudget(100)
 
