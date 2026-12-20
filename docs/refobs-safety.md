@@ -63,7 +63,10 @@ stays 0/81.
   `PROCESS_FD_SWEEP_UNAVAILABLE` instead of running with an unknown inherited
   set. Before the executor is forked, exclusive wait ownership is verified: a
   `SIGCHLD` disposition that could auto-reap, or a probe child reaped behind
-  the parent's back (`SA_NOCLDWAIT`), refuses. Ownership answers are three
+  the parent's back (`SA_NOCLDWAIT`), refuses. The probe is held to the same
+  ownership rule it verifies: on a timeout it sends no signal to the numeric
+  PID (which may already be reused), only a bounded non-blocking reap, and
+  the run refuses. Ownership answers are three
   valued per PID (`done`/`running`/`lost`/`unknown`): `ECHILD` and unreadable
   probes never lead to a signal, not even `SIGSTOP`, and only a `done` leader
   counts as frozen. A stop timeout is distinct from an ownership failure: it

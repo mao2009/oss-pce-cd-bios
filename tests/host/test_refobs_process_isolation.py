@@ -1182,13 +1182,33 @@ class ProcessIsolationTests(unittest.TestCase):
         with mock.patch.object(pi.os, "fork", return_value=4242), \
                 mock.patch.object(pi.os, "waitid", return_value=None), \
                 mock.patch.object(pi.os, "kill") as kill, \
+                mock.patch.object(pi.os, "killpg") as killpg, \
                 mock.patch.object(pi.os, "waitpid", return_value=None) as waitpid, \
                 mock.patch.object(pi, "_GROUP_GONE_SECONDS", -1):
             self.assertFalse(pi._wait_ownership_available())
-        kill.assert_called_once_with(4242, signal.SIGKILL)
-        # Bounded cleanup: a blocking waitpid(pid, 0) is not acceptable.
+        # R-06: the probe has not established ownership, so it must not
+        # signal the numeric PID; only a bounded non-blocking reap is allowed.
+        kill.assert_not_called()
+        killpg.assert_not_called()
         for call in waitpid.call_args_list:
             self.assertEqual(call.args[1], os.WNOHANG)
+
+    def test_ownership_probe_deadline_after_running_sends_no_signal(self):
+        # R-06: a "running" observation followed by the deadline must not be
+        # turned into a SIGKILL against an unproven PID.
+        with mock.patch.object(pi.os, "fork", return_value=4242), \
+                mock.patch.object(pi.os, "kill") as kill, \
+                mock.patch.object(pi.os, "waitpid", return_value=None), \
+                mock.patch.object(pi, "_leader_state", return_value="running"), \
+                mock.patch.object(pi, "_GROUP_GONE_SECONDS", -1):
+            self.assertFalse(pi._wait_ownership_available())
+        kill.assert_not_called()
+
+    def test_leader_state_retries_an_interrupted_probe(self):
+        with mock.patch.object(
+            pi.os, "waitid", side_effect=[InterruptedError, object()]
+        ):
+            self.assertEqual(pi._leader_state(4242), "done")
 
     def test_supported_requires_a_single_threaded_parent(self):
         release = threading.Event()

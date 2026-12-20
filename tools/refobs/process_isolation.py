@@ -731,17 +731,19 @@ def _leader_state(pid):
     reused and no signal may be sent. ``"unknown"``: the probe itself failed,
     which also proves nothing about ownership.
     """
-    try:
-        info = os.waitid(
-            os.P_PID, pid, os.WEXITED | os.WSTOPPED | os.WNOHANG | os.WNOWAIT
-        )
-    except ChildProcessError:
-        return "lost"
-    except InterruptedError:
-        return "unknown"
-    except OSError:
-        return "unknown"
-    return "running" if info is None else "done"
+    while True:
+        try:
+            info = os.waitid(
+                os.P_PID, pid, os.WEXITED | os.WSTOPPED | os.WNOHANG | os.WNOWAIT
+            )
+        except ChildProcessError:
+            return "lost"
+        except InterruptedError:
+            # A signal interrupted the probe; no state was observed yet.
+            continue
+        except OSError:
+            return "unknown"
+        return "running" if info is None else "done"
 
 
 def _leader_frozen(pid):
@@ -862,13 +864,11 @@ def _wait_ownership_available():
             _reap_bounded(pid)
             return False
         time.sleep(_POLL_SECONDS)
-    # Timed out while the probe was still running and never observed as
-    # reaped: it was forked by us and the single-threaded contract means no
-    # one else can have reaped it, so stopping it is PID-safe.
-    try:
-        os.kill(pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        pass
+    # Timed out without establishing ownership. This probe exists precisely
+    # to find out whether the process auto-reaps, so its own result may not be
+    # assumed: the probe may have exited and been reaped behind our back while
+    # we were descheduled, and the numeric PID may already be reused. Send no
+    # signal; only a bounded, non-blocking reap is harmless (ECHILD when gone).
     _reap_bounded(pid)
     return False
 
