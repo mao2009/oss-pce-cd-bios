@@ -120,6 +120,7 @@ class HardDeadline:
         self._expired = False
         self._previous_handler = signal.getsignal(signal.SIGALRM)
         self._previous_timer = signal.setitimer(signal.ITIMER_REAL, 0)
+        self._stopped = None
         self._started = self._clock()
         _ACTIVE = True
         self._active = True

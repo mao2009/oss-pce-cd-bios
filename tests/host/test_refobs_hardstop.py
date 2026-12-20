@@ -123,6 +123,16 @@ class HardDeadlineTests(unittest.TestCase):
         self.assertFalse(deadline.exceeded)
         self.assertFalse(deadline.expired)
 
+    def test_reentering_the_same_deadline_restarts_the_clock(self):
+        now = [100.0]
+        deadline = HardDeadline(1.0, clock=lambda: now[0])
+        with deadline:
+            now[0] += 0.4
+        with deadline:
+            now[0] += 2.0
+            self.assertAlmostEqual(deadline.elapsed, 2.0)
+            self.assertTrue(deadline.exceeded)
+
     def test_late_handler_call_after_exit_is_inert(self):
         signal.signal(signal.SIGALRM, previous_handler)
         deadline = HardDeadline(5)

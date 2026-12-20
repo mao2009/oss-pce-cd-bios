@@ -28,18 +28,21 @@ ABORT_TIMEOUT = "EXECUTOR_TIMEOUT"
 ABORT_EXCEPTION = "EXECUTOR_EXCEPTION"
 
 
-def _valid_isolation_report(report):
-    """Fail closed on a malformed ``verify_after`` result.
+def _validated_isolation_flags(report):
+    """Validate ``verify_after``'s result and return the flags once.
 
     Attribute access on an untrusted return value stays inside the caller's
-    exception boundary; this predicate only accepts an object whose two
-    integrity flags are real booleans.
+    exception boundary. The validated values are returned so the decision never
+    re-reads an attribute that could change between validation and use; a
+    malformed report returns ``None`` and aborts.
     """
     if report is None or isinstance(report, (bool, str, bytes, int, float)):
-        return False
+        return None
     original = getattr(report, "original_unchanged", None)
     image = getattr(report, "image_unchanged", None)
-    return isinstance(original, bool) and isinstance(image, bool)
+    if not isinstance(original, bool) or not isinstance(image, bool):
+        return None
+    return original, image
 
 
 def _classify_return(observation, abort):
@@ -222,12 +225,14 @@ class ExecutionEnvelope:
             if isolation_started:
                 try:
                     isolation_report = self._isolation.verify_after()
-                    if not _valid_isolation_report(isolation_report):
+                    flags = _validated_isolation_flags(isolation_report)
+                    if flags is None:
                         bram_abort = "BRAM_CHECK_MALFORMED"
                     else:
-                        if not isolation_report.original_unchanged:
+                        original_unchanged, image_unchanged = flags
+                        if not original_unchanged:
                             bram_abort = "BRAM_ORIGINAL_CHANGED"
-                        if not isolation_report.image_unchanged:
+                        if not image_unchanged:
                             bram_abort = bram_abort or "BRAM_CHANGED"
                 except Refused as exc:
                     bram_abort = exc.code

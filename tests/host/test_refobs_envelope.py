@@ -729,6 +729,40 @@ class ExecutionEnvelopeTests(unittest.TestCase):
         self.assert_abort(outcome, "BRAM_CHECK_MALFORMED")
         self.assertFalse(outcome.report["returned"])
 
+    def test_isolation_report_is_read_only_once(self):
+        # A property that flips between validation and use must not hide a
+        # changed image: the validated values are the ones acted on.
+        class FlippingReport:
+            def __init__(self):
+                self.reads = 0
+
+            @property
+            def original_unchanged(self):
+                self.reads += 1
+                return self.reads > 1
+
+            @property
+            def image_unchanged(self):
+                return True
+
+        policy = self.policy_for()
+        report = FlippingReport()
+        with mock.patch.object(self.isolation, "verify_after", return_value=report):
+            outcome = self.run_envelope(self._quick_executor(policy), policy=policy)
+        self.assert_abort(outcome, "BRAM_ORIGINAL_CHANGED")
+        self.assertFalse(outcome.report["returned"])
+
+    def test_isolation_report_whose_attribute_raises_is_a_fixed_abort(self):
+        class RaisingReport:
+            @property
+            def original_unchanged(self):
+                raise RuntimeError("boom")
+
+        policy = self.policy_for()
+        with mock.patch.object(self.isolation, "verify_after", return_value=RaisingReport()):
+            outcome = self.run_envelope(self._quick_executor(policy), policy=policy)
+        self.assert_abort(outcome, "BRAM_CHECK_EXCEPTION")
+
     # -- no production path -------------------------------------------------
 
     def test_genuine_marked_executor_is_refused_before_call(self):

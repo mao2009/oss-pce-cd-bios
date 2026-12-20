@@ -68,7 +68,8 @@ swallows the first exception and returns a normal observation. The deadline
 covers the executor block only: `HardDeadline.elapsed` is frozen when the block
 ends, so the post-run BRAM verification is never reported as an executor
 timeout. A `verify_after` result that is not an object with real boolean
-integrity flags becomes `BRAM_CHECK_MALFORMED` instead of an escaping
+integrity flags is aborted (`BRAM_CHECK_MALFORMED`; an exception during
+attribute access is `BRAM_CHECK_EXCEPTION`), never an escaping
 `AttributeError`.
 
 The envelope is a host-model harness. It refuses an executor marked as
