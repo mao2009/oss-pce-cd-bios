@@ -24,6 +24,7 @@ SLOT = 2
 ENTRY = 0xE006
 ROM = "a" * 64
 BRAM = "b" * 64
+ENVIRONMENT = "host-test-environment"
 
 
 class FakeClock:
@@ -37,11 +38,12 @@ class FakeClock:
         self.now += seconds
 
 
-def make_ledger(clock=None, rom=ROM, bram=BRAM):
+def make_ledger(clock=None, rom=ROM, bram=BRAM, environment=ENVIRONMENT):
     return permit.PermitLedger(
         now=clock or FakeClock(),
         expected_rom_sha256=rom,
         expected_bram_image_sha256=bram,
+        expected_environment_id=environment,
     )
 
 
@@ -61,6 +63,7 @@ def approval_obj(clock=None, **overrides):
         limits=Limits(),
         not_after=clock.now + 30.0,
         save_data_protected=True,
+        environment_id=ENVIRONMENT,
         scope=permit.APPROVAL_SCOPE,
     )
     values.update(overrides)
@@ -130,6 +133,7 @@ def permit_obj(**overrides):
         rom_sha256=ROM,
         bram_image_sha256=BRAM,
         save_data_protected=True,
+        environment_id=ENVIRONMENT,
     )
     values.update(overrides)
     return Permit(**values)
@@ -413,7 +417,8 @@ class PermitLedgerTests(unittest.TestCase):
                     return stored
 
         ledger = ReusableLedger(
-            now=FakeClock(), expected_rom_sha256=ROM, expected_bram_image_sha256=BRAM
+            now=FakeClock(), expected_rom_sha256=ROM, expected_bram_image_sha256=BRAM,
+            expected_environment_id=ENVIRONMENT,
         )
         p = issue(ledger)
         ledger.consume(p)

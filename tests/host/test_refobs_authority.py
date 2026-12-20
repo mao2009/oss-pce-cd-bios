@@ -60,6 +60,7 @@ def permit_obj(**overrides):
         rom_sha256=ROM,
         bram_image_sha256=BRAM,
         save_data_protected=True,
+        environment_id=ENVIRONMENT,
     )
     values.update(overrides)
     return Permit(**values)
@@ -375,11 +376,14 @@ class PermitBindingCheckTests(unittest.TestCase):
             permit=permit_obj(not_after=0.0, limits=object()),
         )
 
-    def test_environment_id_is_binding_identity_only(self):
+    def test_environment_id_must_match_the_permit(self):
+        # A permit is bound to one execution environment: diverting it refuses.
         other = binding(environment_id="other-environment")
         self.assertNotEqual(other, self.binding)
         self.checker.check(self.permit, self.binding, self.isolation)
-        self.checker.check(self.permit, other, self.isolation)
+        with self.assertRaises(Refused) as caught:
+            self.checker.check(self.permit, other, self.isolation)
+        self.assertEqual(caught.exception.code, "BINDING_ENVIRONMENT_MISMATCH")
 
     def test_environment_id_is_never_opened_as_a_path(self):
         with mock.patch(
@@ -387,7 +391,7 @@ class PermitBindingCheckTests(unittest.TestCase):
         ), mock.patch("os.stat", side_effect=AssertionError("no path access")):
             self.checker.check(
                 self.permit,
-                binding(environment_id="environment-id"),
+                binding(environment_id=ENVIRONMENT),
                 self.isolation,
             )
 

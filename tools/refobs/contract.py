@@ -97,6 +97,7 @@ class Permit:
     rom_sha256: str
     bram_image_sha256: str
     save_data_protected: bool
+    environment_id: str
 
 
 @dataclass(frozen=True)

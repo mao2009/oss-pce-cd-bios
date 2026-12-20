@@ -165,6 +165,7 @@ class ExecutionEnvelope:
                 run_id=binding.run_id,
                 rom_sha256=binding.rom_sha256,
                 bram_image_sha256=binding.bram_image_sha256,
+                environment_id=binding.environment_id,
                 limits=limits,
             )
             # 5. Entry preflight, then 6. the disposable BRAM copy.
