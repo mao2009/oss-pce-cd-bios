@@ -119,6 +119,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Install pinned host Python requirements
+        # cryptography is the only host dependency; the venv avoids relying on
+        # any runner-wide package state and a missing library fails the job.
+        run: |
+          python3 -m venv "$RUNNER_TEMP/host-venv"
+          "$RUNNER_TEMP/host-venv/bin/python" -m pip install --disable-pip-version-check -r requirements-host.txt
       - name: Restore pinned toolchain input cache
         uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
         with:
@@ -152,7 +158,8 @@ jobs:
         # (Issue #895: identical discover scope, identical fail-closed
         # cc65 gate, no evidence). run-host below is the only execution:
         # same test IDs, exit 1 on failure, manifest-checked by aggregate.
-        run: python3 tools/ci_sharding.py run-host --evidence-out intermediate/shard-host/evidence.json
+        run: |
+          "$RUNNER_TEMP/host-venv/bin/python" tools/ci_sharding.py run-host --evidence-out intermediate/shard-host/evidence.json
       - name: Upload host shard evidence (intermediate)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -478,6 +485,11 @@ jobs:
         with:
           name: intermediate-shard-rc-3-${{ github.sha }}
           path: .intake-shard-rc-3
+      - name: Install pinned host Python requirements
+        # The aggregate step keeps the plain `python3` invocation this repo's
+        # artifact guard requires, so the packages go to that interpreter's
+        # user site. A missing library fails the job instead of being skipped.
+        run: python3 -m pip install --user --break-system-packages --disable-pip-version-check -r requirements-host.txt
       - name: Aggregate shard evidence (manifest match, fail-closed)
         run: python3 tools/ci_sharding.py aggregate --evidence .intake-shard-host/evidence.json .intake-shard-direct/evidence.json .intake-shard-static/evidence.json .intake-shard-rc-0/evidence.json .intake-shard-rc-1/evidence.json .intake-shard-rc-2/evidence.json .intake-shard-rc-3/evidence.json --smoke-evidence .intake-shard-direct/geargrafx-evidence.json --smoke-rom build/debug/smoke-test-not-bios.pce --static-rom build/debug/smoke-test-not-bios.pce
       - name: CI timing report (measurement only; never gates)

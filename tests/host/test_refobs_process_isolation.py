@@ -5,11 +5,15 @@ deadlines. No test reads ``./rom``, runs an emulator, executes a reference
 callee or touches real save data.
 
 An executor here is a plain Python callable run in the child as
-``executor(context, state, limits)``. Because the process boundary is the
-subject, every test that starts a process also confirms afterwards that the
-child's process group no longer exists.
+``executor(context, state, limits)``. Every executor carries the explicit
+synthetic marker (``runner.SYNTHETIC_EXECUTOR``): the isolation path classifies
+it exactly like the runner and the envelope, so an unmarked callable is never
+accepted. Because the process boundary is the subject, every test that starts a
+process also confirms afterwards that the child's process group no longer
+exists.
 """
 import itertools
+import json
 import os
 import signal
 import sys
@@ -24,8 +28,11 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
+from refobs import mmio  # noqa: E402
+from refobs import preflight  # noqa: E402
 from refobs import process_isolation as pi  # noqa: E402
-from refobs.contract import EntryState, Limits, Observation, Refused  # noqa: E402
+from refobs import runner  # noqa: E402
+from refobs.contract import EntryState, Limits, Observation, Permit, Refused  # noqa: E402
 from refobs.isolation import BramIsolation, sha256_file  # noqa: E402
 from refobs.preflight import IRQ_MASK_BIT  # noqa: E402
 
@@ -34,6 +41,25 @@ ENTRY = 0xE006
 # Short deadlines keep the suite fast; every run is bounded by them.
 SHORT = 0.3
 LONG = 2.0
+ALLOWED_MMIO = 0x1F00
+PERMIT = Permit(
+    permit_id="permit-test",
+    slot=SLOT,
+    entry=ENTRY,
+    run_id="run-1",
+    not_after=1e18,
+    limits=Limits(),
+    rom_sha256="a" * 64,
+    bram_image_sha256="b" * 64,
+    save_data_protected=True,
+    environment_id="host-test-environment",
+)
+
+
+def synthetic(executor):
+    """Mark a test callable as an explicitly synthetic executor."""
+    executor._refobs_executor_kind = runner.SYNTHETIC_EXECUTOR
+    return executor
 
 
 def entry_state(**overrides):
@@ -75,6 +101,26 @@ def returned_observation(entry, **overrides):
     return observation(entry, **values)
 
 
+class MediatingPolicy:
+    """Minimal mediated policy: real preflight, real MMIO pre-block, a cap."""
+
+    def __init__(self, *, allowlist=frozenset({ALLOWED_MMIO}), limit=1000):
+        self.allowlist = allowlist
+        self.limit = limit
+        self.charged = 0
+
+    def check_entry(self, state):
+        preflight.check_entry(state, PERMIT)
+
+    def check_mmio_write(self, addr, width):
+        mmio.check_mmio_write(addr, width, self.allowlist)
+
+    def charge(self, instructions=1):
+        if self.charged + instructions > self.limit:
+            raise Refused("BUDGET_INSTRUCTIONS")
+        self.charged += instructions
+
+
 def busy_forever():
     while True:
         pass
@@ -94,12 +140,30 @@ class ProcessIsolationTests(unittest.TestCase):
     def run_isolated(self, executor, *, state=None, limits=None, isolation=None,
                      working_path=None):
         return pi.ProcessIsolation().run(
-            executor=executor,
+            executor=synthetic(executor),
             state=entry_state() if state is None else state,
             limits=Limits(max_seconds=LONG) if limits is None else limits,
             isolation=isolation,
             working_path=working_path,
         )
+
+    def run_mediated(self, executor, *, state=None, limits=None, policy=None,
+                     permit=PERMIT):
+        return pi.ProcessIsolation().run(
+            executor=synthetic(executor),
+            state=entry_state() if state is None else state,
+            limits=Limits(max_seconds=LONG) if limits is None else limits,
+            policy=MediatingPolicy() if policy is None else policy,
+            permit=permit,
+        )
+
+    def record_payload(self, state, *, instructions=0, charged=None,
+                       mmio_writes=(), abort=None):
+        result = observation(
+            state, instructions=instructions, mmio_writes=mmio_writes, abort=abort
+        )
+        record = pi._encode_result(result, charged)
+        return pi._HEADER + json.dumps(record).encode("utf-8")
 
     def assert_group_gone(self, outcome):
         self.assertTrue(outcome.group_gone)
@@ -479,7 +543,7 @@ class ProcessIsolationTests(unittest.TestCase):
             return returned_observation(state)
 
         outcome = pi.ProcessIsolation(clock=lambda: next(ticks, 1.5)).run(
-            executor=executor,
+            executor=synthetic(executor),
             state=entry_state(),
             limits=Limits(max_seconds=1.0),
         )
@@ -536,7 +600,7 @@ class ProcessIsolationTests(unittest.TestCase):
         def worker():
             outcomes.append(
                 pi.ProcessIsolation().run(
-                    executor=executor,
+                    executor=synthetic(executor),
                     state=entry_state(),
                     limits=Limits(max_seconds=SHORT),
                 )
@@ -1284,6 +1348,156 @@ class ProcessIsolationTests(unittest.TestCase):
         kill.assert_not_called()
         killpg.assert_not_called()
 
+    # -- mediated enforcement on the formal call path (R-01/R-02/R-03) -----
+
+    def test_isolation_path_refuses_an_unmarked_executor(self):
+        outcome = pi.ProcessIsolation().run(
+            executor=lambda context, state, limits: returned_observation(state),
+            state=entry_state(),
+            limits=Limits(max_seconds=SHORT),
+        )
+        self.assertEqual(outcome.abort, pi.ABORT_EXECUTOR_UNMARKED)
+        self.assertIsNone(outcome.process_group)
+
+    def test_isolation_path_refuses_genuine_execution(self):
+        executor = runner.GenuineExecutor(
+            lambda state, limits: observation(state),
+            charge_hook=object(),
+            mmio_guard=object(),
+        )
+        outcome = pi.ProcessIsolation().run(
+            executor=executor,
+            state=entry_state(),
+            limits=Limits(max_seconds=SHORT),
+        )
+        self.assertEqual(outcome.abort, pi.ABORT_GENUINE_DISABLED)
+        self.assertIsNone(outcome.process_group)
+
+    def test_mediated_child_applies_entry_preflight(self):
+        marker = self.tmp / "executor-ran"
+
+        def executor(machine, charge, state, limits):
+            marker.write_text("ran")
+            return returned_observation(state)
+
+        outcome = self.run_mediated(
+            executor, state=entry_state(mpr=(0, 0, 0, 0, 0, 0, 0, 0))
+        )
+        self.assertEqual(outcome.abort, "MPR1_NOT_WORK_RAM")
+        # The refusal precedes the call: a child-side file is real evidence.
+        self.assertFalse(marker.exists())
+        self.assert_group_gone(outcome)
+
+    def test_mediated_child_blocks_forbidden_mmio(self):
+        def executor(machine, charge, state, limits):
+            machine.write(0x1802, 0xFF)
+            return returned_observation(state)
+
+        outcome = self.run_mediated(executor)
+        self.assertEqual(outcome.abort, "MMIO_FORBIDDEN")
+        self.assert_group_gone(outcome)
+
+    def test_mediated_child_enforces_the_budget(self):
+        policy = MediatingPolicy(limit=5)
+
+        def executor(machine, charge, state, limits):
+            total = 0
+            for index in range(100000):
+                total += index
+            return returned_observation(state, instructions=total)
+
+        outcome = self.run_mediated(executor, policy=policy)
+        self.assertEqual(outcome.abort, "BUDGET_INSTRUCTIONS")
+        self.assert_group_gone(outcome)
+
+    def test_mediated_child_refuses_a_lost_trace(self):
+        def executor(machine, charge, state, limits):
+            sys.settrace(None)
+            total = sum(range(10))
+            return returned_observation(state, instructions=total)
+
+        outcome = self.run_mediated(executor)
+        self.assertEqual(outcome.abort, "INSTRUCTION_TRACE_LOST")
+        self.assert_group_gone(outcome)
+
+    def test_mediated_child_uses_the_meter_count_not_the_self_report(self):
+        def executor(machine, charge, state, limits):
+            return returned_observation(state, instructions=1_000_000)
+
+        outcome = self.run_mediated(executor)
+        self.assertIsNone(outcome.abort)
+        self.assertLess(outcome.observation.instructions, 1_000_000)
+        self.assertEqual(
+            outcome.report()["instructions"], outcome.observation.instructions
+        )
+        self.assert_group_gone(outcome)
+
+    def test_parent_rechecks_every_reported_mmio_write(self):
+        state = entry_state()
+        payload = self.record_payload(
+            state, mmio_writes=((0x1802, 1),), charged=0
+        )
+        observation_value, abort = pi._decode_payload(
+            payload, state, Limits(), MediatingPolicy(), PERMIT
+        )
+        self.assertIsNotNone(observation_value)
+        self.assertEqual(abort, "MMIO_FORBIDDEN")
+
+    def test_parent_refuses_a_charge_that_disagrees_with_the_report(self):
+        state = entry_state()
+        payload = self.record_payload(state, instructions=0, charged=5)
+        _observation, abort = pi._decode_payload(
+            payload, state, Limits(), MediatingPolicy(), PERMIT
+        )
+        self.assertEqual(abort, pi.ABORT_INSTRUCTION_MISMATCH)
+
+    def test_parent_refuses_a_charge_over_the_limit(self):
+        state = entry_state()
+        limits = Limits(max_instructions=10)
+        payload = self.record_payload(state, instructions=11, charged=11)
+        _observation, abort = pi._decode_payload(
+            payload, state, limits, MediatingPolicy(), PERMIT
+        )
+        self.assertEqual(abort, pi.ABORT_INSTRUCTION_LIMIT)
+
+    def test_parent_refuses_a_missing_charge_in_mediated_mode(self):
+        state = entry_state()
+        payload = self.record_payload(state, instructions=0, charged=None)
+        _observation, abort = pi._decode_payload(
+            payload, state, Limits(), MediatingPolicy(), PERMIT
+        )
+        self.assertEqual(abort, pi.ABORT_MALFORMED)
+
+    def test_parent_refuses_an_entry_that_does_not_match_the_permit(self):
+        state = entry_state()
+        other = replace(PERMIT, slot=SLOT + 1)
+        payload = self.record_payload(state, charged=0)
+        _observation, abort = pi._decode_payload(
+            payload, state, Limits(), MediatingPolicy(), other
+        )
+        self.assertEqual(abort, pi.ABORT_ENTRY_MISMATCH)
+
+    def test_parent_maps_an_unknown_child_code_to_a_fixed_token(self):
+        state = entry_state()
+        payload = self.record_payload(state, charged=0, abort="NOT_A_REAL_CODE")
+        observation_value, abort = pi._decode_payload(
+            payload, state, Limits(), MediatingPolicy(), PERMIT
+        )
+        self.assertIsNone(abort)
+        self.assertEqual(observation_value.abort, "ABORT")
+
+    def test_parent_refuses_an_incomplete_mediated_record(self):
+        state = entry_state()
+        header = pi._HEADER
+        # A result with no charged field is incomplete in mediated mode.
+        record = pi._encode_result(observation(state))
+        record.pop("charged", None)
+        payload = header + json.dumps(record).encode("utf-8")
+        _observation, abort = pi._decode_payload(
+            payload, state, Limits(), MediatingPolicy(), PERMIT
+        )
+        self.assertEqual(abort, pi.ABORT_MALFORMED)
+
     def test_report_has_fixed_keys_only(self):
         outcome = self.run_isolated(
             lambda context, state, limits: returned_observation(state)
@@ -1302,6 +1516,18 @@ class ProcessIsolationTests(unittest.TestCase):
             },
         )
         self.assertNotIn(str(self.tmp), repr(report))
+
+    def test_report_sanitizes_an_unknown_abort_code(self):
+        outcome = pi.ProcessOutcome(
+            abort="NOT_A_CODE",
+            observation=None,
+            returned=False,
+            return_proven=False,
+            changed_region_lengths=(),
+            process_group=None,
+            group_gone=True,
+        )
+        self.assertEqual(outcome.report()["abort"], "ABORT")
 
 
 if __name__ == "__main__":

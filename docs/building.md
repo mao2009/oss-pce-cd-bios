@@ -9,12 +9,21 @@ If prerequisites are missing, review and run this yourself (setup never runs sud
 
 ```sh
 sudo apt-get update
-sudo apt-get install build-essential python3 python3-yaml curl git
+sudo apt-get install build-essential python3 python3-venv python3-yaml curl git
 ```
 
-Host tests (`python3 -m unittest discover -s tests/host`) also need PyYAML (`pip install pyyaml`, or `python3-yaml` on
-Debian/Ubuntu). Without it the artifact-guard checks report `PyYAML unavailable` and the YAML-based tests fail with an
-explicit import message; they are not skipped. `tools/setup.py` is POSIX-only (it uses `fcntl`), so run it on Linux or WSL.
+Host tests and the reference-observation tools need the pinned Python
+requirements (PyYAML and cryptography). Prefer a virtual environment so the
+versions match CI:
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-host.txt
+PATH="$PWD/.venv/bin:$PATH" python3 -m unittest discover -s tests/host
+```
+
+Without them the YAML- or cryptography-based tests fail with an explicit import
+message; they are not skipped. `tools/setup.py` is POSIX-only (it uses `fcntl`), so run it on Linux or WSL.
 On Windows, `make` and cc65 are not present, so the cc65 and `make release` tests are NOT_RUN.
 
 ## Commands

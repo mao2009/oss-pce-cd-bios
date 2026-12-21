@@ -34,6 +34,11 @@ stays 0/81.
   `open()` of the path remains a documented host-model limit.
 - `budget.py` -- monotonic-clock call, instruction and wall-clock caps.
   `charge()` refuses on overflow.
+- `executors.py` -- the one executor-marker classification used by the runner,
+  the envelope and the process-isolation path. Only the exact package-private
+  sentinel counts as `SYNTHETIC` or `GENUINE`; a missing marker, a spoofed
+  string, a foreign sentinel or a raising attribute is `UNKNOWN` and refused
+  with `EXECUTOR_UNMARKED`.
 - `runner.py` -- orders authorize, one-time consume, entry preflight, executor,
   post-checks, finish and sanitize. The post-run BRAM report is validated once
   inside the exception boundary: a malformed report is `BRAM_CHECK_MALFORMED`,
@@ -79,6 +84,16 @@ stays 0/81.
   re-checks the pinned BRAM identity immediately before calling
   the executor. Untrusted guard access becomes a fixed abort before any fork.
   No in-process fallback: unsupported platforms/threads refuse.
+  The path classifies the executor marker exactly like the runner. With
+  `policy` and `permit`, the child additionally enforces entry preflight, the
+  `MediatedMachine` MMIO pre-block and the `InstructionMeter` under the budget;
+  the parent then validates the record: the entry equals the submitted state
+  and the permit's slot/entry, every reported MMIO write is re-checked against
+  the parent's allowlist, the reported instruction count is within the limit
+  and equal to the child's meter count, unknown child codes collapse to
+  `ABORT`, and no return claim survives an abort. A timeout, a swallowed
+  exception, an abnormal child exit or a malformed/partial record is never a
+  success.
   Limitations: `fork` is an interface boundary, not a secrecy boundary; a
   hostile child that deliberately escapes (`ptrace`, grandchild `setsid`) is
   outside the threat model; `PR_SET_PDEATHSIG` is Linux-only; the parent must
@@ -112,7 +127,9 @@ is always the sanitized abort of `EnvelopeOutcome.report`.
 
 The default authority is `UnconfiguredAuthority`, which refuses with
 `TRUSTED_APPROVAL_UNAVAILABLE` before any permit exists; an approval object
-alone never authorizes a run. The hard deadline raises `HardStopTimeout`, a
+alone never authorizes a run.
+
+The hard deadline raises `HardStopTimeout`, a
 `BaseException` deliberately not derived from `Exception`, so a callee's
 `except Exception` cannot swallow it; the timer is re-armed briefly before
 raising, and an expired deadline forces `EXECUTOR_TIMEOUT` even if the callee
@@ -124,13 +141,59 @@ integrity flags is aborted (`BRAM_CHECK_MALFORMED`; an exception during
 attribute access is `BRAM_CHECK_EXCEPTION`), never an escaping
 `AttributeError`.
 
+`ProcessIsolation` can be supplied to the envelope. It then owns the
+parent-side deadline and the BRAM begin/verify pair, and the child enforces the
+same preflight, MMIO pre-block and instruction meter. The meter, not the
+executor's self-report, is the instruction authority for the lines it observes:
+clearing tracing through the current `sys.settrace` attribute (even if restored)
+is `INSTRUCTION_TRACE_LOST`, an unrestored clear is caught by the missing return
+event, a count above the meter is `INSTRUCTION_COUNT_MISMATCH`, and the
+published count is the meter's. A `sys.settrace` reference saved before the run
+can still hide lines; the meter cannot detect that (documented limitation), so
+the process boundary with its parent-owned deadline is the real defense and the
+meter is defense-in-depth inside it.
+
 The envelope is a host-model harness. It refuses an executor marked as
-`runner.GENUINE_EXECUTOR` with `GENUINE_EXECUTION_DISABLED` before calling it;
-the synthetic callables used by the envelope tests carry no marker. The envelope
+`runner.GENUINE_EXECUTOR` with `GENUINE_EXECUTION_DISABLED` before calling it,
+and refuses an unmarked (or spoofed) executor with `EXECUTOR_UNMARKED`; the
+synthetic callables used by the envelope tests carry the explicit synthetic
+marker. The envelope
 does not enable genuine execution: `runner.ReferenceRunner` still refuses with
 `GENUINE_EXECUTION_DISABLED` pending Issue #173's enablement conditions and
 Owner approval. Tests use synthetic executors and a test-double authority; a
 test double is never ABI evidence.
+
+## Owner approval authority (Issue #1297)
+
+`approval.py` implements an offline, Ed25519-signed Owner approval source.
+`ApprovalRecord` strictly validates its schema, ids, environment token,
+key fingerprint, slot, entry, run id, ROM and disposable-BRAM digests, limits,
+save-data claim, validity window and nonce. `signing_bytes()` is canonical and
+domain-separated: a fixed domain prefix plus sorted, typed JSON, with seconds
+encoded as integer milliseconds so no float formatting is ever signed.
+
+`OwnerKeyRegistry` is a strict loader for a reviewed JSON registry. The
+production file `tools/refobs/trust/owner_keys.json` has an empty key list, so
+no Owner key is configured and `SignedApprovalAuthority` refuses every approval
+with `APPROVAL_REGISTRY_UNCONFIGURED`. Tests generate an ephemeral Ed25519
+keypair at runtime and build their registry in a temporary directory; no
+private key material is stored in the repository, and a test key is never the
+production registry. `cryptography` and PyYAML are the host dependencies, pinned in
+`requirements-host.txt` and installed by the CI jobs that run the host suite.
+
+Every verification failure is a fixed `Refused` code, never a traceback or
+detail: unconfigured registry, unknown/revoked/expired/not-yet-valid key, bad
+signature, modified record, expired record, fingerprint mismatch, and
+record/binding mismatch (slot, entry, run id, ROM, BRAM image, environment),
+limits mismatch and a false save-data claim. A valid signature proves only that
+one registered key signed that record; it is not attested-environment
+integrity, and the environment id stays an opaque token claimed by the binding.
+
+Replay protection requires an explicit `NonceStore` whose `consume()` marks a
+nonce durably and atomically before returning true for its first use. The
+authority consumes the nonce only after every other check passes, and refuses
+with `APPROVAL_NONCE_STORE_UNAVAILABLE` when no store is configured: the
+production default cannot accept a replayed approval.
 
 ## Native-core record stream (`native_executor.py`)
 
