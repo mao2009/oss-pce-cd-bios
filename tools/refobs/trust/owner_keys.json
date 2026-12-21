@@ -1,0 +1,5 @@
+{
+  "schema": "refobs-owner-keys/v1",
+  "comment": "Production Owner key registry. EMPTY by design: this repository configures no Owner key, so SignedApprovalAuthority refuses every approval with APPROVAL_REGISTRY_UNCONFIGURED. Add a key only through an Owner-approved, reviewed change. Test keys live under tests/fixtures/refobs/approval/ and must never be loaded here.",
+  "keys": []
+}
