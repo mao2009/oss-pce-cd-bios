@@ -1,0 +1,5 @@
+# Host-only Python requirements for the reference-observation safety runtime.
+# Used by the CI host-tests job. Install with:
+#   python3 -m pip install -r requirements-host.txt
+# cryptography is distributed under Apache-2.0 OR BSD-3-Clause.
+cryptography==41.0.7

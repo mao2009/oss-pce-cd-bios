@@ -119,6 +119,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Install pinned host Python requirements
+        # cryptography is the only host dependency; the venv avoids relying on
+        # any runner-wide package state and a missing library fails the job.
+        run: |
+          python3 -m venv "$RUNNER_TEMP/host-venv"
+          "$RUNNER_TEMP/host-venv/bin/python" -m pip install --disable-pip-version-check -r requirements-host.txt
       - name: Restore pinned toolchain input cache
         uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
         with:
@@ -152,7 +158,8 @@ jobs:
         # (Issue #895: identical discover scope, identical fail-closed
         # cc65 gate, no evidence). run-host below is the only execution:
         # same test IDs, exit 1 on failure, manifest-checked by aggregate.
-        run: python3 tools/ci_sharding.py run-host --evidence-out intermediate/shard-host/evidence.json
+        run: |
+          "$RUNNER_TEMP/host-venv/bin/python" tools/ci_sharding.py run-host --evidence-out intermediate/shard-host/evidence.json
       - name: Upload host shard evidence (intermediate)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
