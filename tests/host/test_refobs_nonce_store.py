@@ -79,6 +79,18 @@ class NonceStoreCase(unittest.TestCase):
         values.update(overrides)
         return nonce_store.NonceStore(self.path, **values)
 
+    def stored_nonces(self, namespace=NAMESPACE):
+        import sqlite3
+
+        with sqlite3.connect(str(self.path)) as connection:
+            return {
+                row[0]
+                for row in connection.execute(
+                    "SELECT nonce FROM consumed_nonces WHERE namespace = ?",
+                    (namespace,),
+                )
+            }
+
     def assert_refused(self, code, call):
         with self.assertRaises(Refused) as caught:
             call()
@@ -176,18 +188,6 @@ class ConsumptionTests(NonceStoreCase):
 
 
 class RetentionTests(NonceStoreCase):
-    def stored_nonces(self, namespace=NAMESPACE):
-        import sqlite3
-
-        with sqlite3.connect(str(self.path)) as connection:
-            return {
-                row[0]
-                for row in connection.execute(
-                    "SELECT nonce FROM consumed_nonces WHERE namespace = ?",
-                    (namespace,),
-                )
-            }
-
     def test_a_nonce_is_never_revived_by_a_later_expiry(self):
         store = self.store()
         store.consume(NONCE, not_after=NOT_AFTER)
@@ -280,6 +280,78 @@ class RetentionTests(NonceStoreCase):
         # The caller's clock wins over the store's when it is passed: the
         # authority and the store share one source.
         self.assertIs(store.consume(NONCE_2, not_after=NOT_AFTER, now=1000), True)
+
+
+class RollbackReplayTests(NonceStoreCase):
+    """R-01: a clock rollback must never replay the same signed approval."""
+
+    def assert_replay_refused(self, store, nonce=NONCE, not_after=100.0, now=99.0):
+        try:
+            outcome = store.consume(nonce, not_after=not_after, now=now)
+        except Refused as exc:
+            self.assertIn(
+                exc.code,
+                ("NONCE_STORE_EXPIRY_INVALID", "NONCE_STORE_CLOCK_ROLLBACK"),
+            )
+        else:
+            self.assertIs(outcome, False)
+
+    def reproduce(self, *, pruned=True, **store_options):
+        store = self.store(**store_options)
+        # A is consumed at t=90 and expires at 100.
+        self.assertIs(store.consume(NONCE, not_after=100.0, now=90.0), True)
+        # B at t=101 prunes A's row; the high-water mark becomes 101.
+        self.assertIs(store.consume(NONCE_2, not_after=200.0, now=101.0), True)
+        if pruned:
+            self.assertNotIn(NONCE, self.stored_nonces())
+        # The clock rolls back to 99: inside the 5s skew window.
+        return store
+
+    def test_exact_reproduction_same_signed_approval_is_refused(self):
+        store = self.reproduce()
+        self.assert_replay_refused(store)
+
+    def test_same_signed_approval_reuse_is_refused(self):
+        store = self.store()
+        self.assertIs(store.consume(NONCE, not_after=100.0, now=90.0), True)
+        self.assertIs(store.consume(NONCE, not_after=100.0, now=90.0), False)
+
+    def test_boundary_just_before_exactly_at_and_just_after_the_skew(self):
+        store = self.reproduce()
+        # High-water is 101, skew 5: the accepted floor is 96.
+        self.assert_refused(
+            "NONCE_STORE_CLOCK_ROLLBACK",
+            lambda: store.consume("4" * 64, not_after=300.0, now=95.999),
+        )
+        self.assertIs(store.consume("5" * 64, not_after=300.0, now=96.0), True)
+        self.assertIs(store.consume("6" * 64, not_after=300.0, now=96.001), True)
+
+    def test_reproduction_with_retention_zero(self):
+        store = self.reproduce(retention_seconds=0.0)
+        self.assert_replay_refused(store)
+
+    def test_reproduction_with_non_default_retention(self):
+        store = self.reproduce(pruned=False, retention_seconds=100.0)
+        # The row is still retained, so the existing replay path refuses it.
+        self.assert_replay_refused(store)
+
+    def test_reproduction_with_skew_zero(self):
+        store = self.reproduce(clock_skew_seconds=0.0)
+        self.assert_replay_refused(store)
+
+    def test_reproduction_after_process_restart(self):
+        self.reproduce()
+        self.clock.now = 99.0
+        restarted = self.store()
+        self.assert_replay_refused(restarted)
+
+    def test_forward_clock_jump_then_rollback_cannot_replay(self):
+        store = self.store()
+        store.consume(NONCE, not_after=100.0, now=90.0)
+        # A big forward jump prunes A; the mark now blocks any replay even
+        # though the approval's own record would look unexpired at t=99.
+        store.consume(NONCE_2, not_after=500.0, now=300.0)
+        self.assert_replay_refused(store, now=99.0)
 
 
 class FailureTests(NonceStoreCase):

@@ -211,13 +211,19 @@ persistent implementation; an in-memory store is a test double only.
 The persistent store's retention guarantee is deliberately narrow: a later
 attempt for the same nonce can never revive **its own** row (the row is selected
 before pruning and its expiry may only grow), but once a row is pruned there is
-no tombstone, so the store cannot distinguish a replayed nonce from a first
-use. Preventing that relies on two outer invariants: the Owner signs a nonce
-for at most one approval, and the authority refuses an expired approval record
-before the store is reached. The per-namespace clock high-water mark is
-persisted and accepts a bounded skew (`clock_skew_seconds`) so concurrent
-callers that capture `now` in a different order than they commit are not
-refused; a larger step back is `NONCE_STORE_CLOCK_ROLLBACK`. Pruning and the
+no tombstone. The durable per-namespace clock high-water mark closes that gap
+for the same signed record: an approval whose `not_after` is not after the
+highest clock value ever observed is refused even when the supplied clock
+rolled back, and a row can only be pruned at a time at or after its
+`not_after`. The mark accepts a bounded skew (`clock_skew_seconds`) so
+concurrent callers that capture `now` in a different order than they commit
+are not refused; a larger step back is `NONCE_STORE_CLOCK_ROLLBACK`. This
+holds for every retention and skew setting (including `retention=0` and
+`skew=0`). What remains outside the store is the Owner-side invariant that a
+nonce is signed for at most one approval, plus storage integrity: **deleting or
+rolling back the database file, or restoring an older backup, can resurrect a
+pruned nonce**. Those are production-enablement prerequisites (durable,
+non-rollback storage), not properties this module can enforce. Pruning and the
 clock mark are per namespace. Fixed store refusals (`NONCE_STORE_BUSY`,
 `NONCE_STORE_CLOCK_ROLLBACK`) are re-raised unchanged by the authority and are
 allowlisted for the sanitized report instead of collapsing to

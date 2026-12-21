@@ -26,7 +26,14 @@ restarts. :class:`NonceStore` is the durable implementation of the
   approval checks; the store then never consults a second clock. A persisted,
   per-namespace high-water mark with a bounded skew tolerance refuses a real
   clock rollback (``NONCE_STORE_CLOCK_ROLLBACK``) without rejecting legitimate
-  concurrent callers whose clocks differ by less than the tolerance.
+  concurrent callers whose clocks differ by less than the tolerance. Expiry is
+  also judged against that mark: an approval whose ``not_after`` is not after
+  the highest clock value ever observed is refused even if the supplied clock
+  rolled back, so a pruned nonce cannot be replayed by the same signed record.
+- **Scope**: the guarantee assumes the database file is neither deleted nor
+  rolled back and is not restored from an older backup. Those storage-level
+  actions can resurrect a pruned nonce and are outside this module; a
+  production deployment needs durable, non-rollback storage.
 - **Fail closed**: a missing configuration, an unreadable/corrupt file, a
   write failure or a lock timeout raises a fixed :class:`~refobs.contract.Refused`
   code. No path, nonce, SQL text or exception detail is ever included.
@@ -259,6 +266,13 @@ class NonceStore:
                     raise Refused("NONCE_STORE_CLOCK_ROLLBACK")
                 # The mark never moves backwards, even for a tolerated skew.
                 mark = now if clock_row is None else max(clock_row[0], now)
+                # Expiry is judged against the durable high-water mark, not
+                # only the supplied now: a row pruned at some observed time P
+                # had not_after <= P, so a later clock rollback (accepted
+                # within the skew) must not make that same signed approval
+                # consumable again. This holds for every retention/skew value.
+                if not_after <= mark:
+                    raise Refused("NONCE_STORE_EXPIRY_INVALID")
                 connection.execute(
                     "INSERT INTO namespace_clock (namespace, last_now)"
                     " VALUES (?, ?)"
