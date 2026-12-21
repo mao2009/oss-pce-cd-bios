@@ -1460,26 +1460,46 @@ class NativeLaunchBoundaryTests(unittest.TestCase):
         finally:
             signal.signal(signal.SIGALRM, old_handler)
 
-    def test_auto_reaping_sigchld_refuses_before_any_signal(self):
-        # SIG_IGN (like SA_NOCLDWAIT) lets the kernel reap the child, so the
-        # WNOWAIT ownership probe fails with ECHILD. Teardown must refuse
-        # without ever signalling the numeric group id.
+    def refused_without_spawn(self):
+        """One run must refuse with a fixed error before any Popen."""
         executor = self.executor(script=self.child_script(sleep=0.0))
-        sent = []
-        real_killpg = os.killpg
+        with mock.patch.object(ne.subprocess, "Popen") as popen:
+            with self.assertRaises(ne.NativeProbeError):
+                executor.run()
+        popen.assert_not_called()
 
-        def killpg(pgid, sig):
-            sent.append((pgid, sig))
-            return real_killpg(pgid, sig)
-
-        old = signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+    def test_reaping_sigchld_handler_refuses_before_launch(self):
+        old = signal.signal(signal.SIGCHLD, lambda signum, frame: None)
         try:
-            with mock.patch.object(ne.os, "killpg", side_effect=killpg):
-                with self.assertRaises(ne.NativeProbeError):
-                    executor.run()
+            self.refused_without_spawn()
         finally:
             signal.signal(signal.SIGCHLD, old)
-        self.assertEqual(sent, [])
+
+    def test_ignored_sigchld_refuses_before_launch(self):
+        old = signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+        try:
+            self.refused_without_spawn()
+        finally:
+            signal.signal(signal.SIGCHLD, old)
+
+    @unittest.skipUnless(hasattr(signal, "SA_NOCLDWAIT"),
+                         "SA_NOCLDWAIT unavailable")
+    def test_no_cld_wait_refuses_before_launch(self):
+        signal.sigaction(signal.SIGCHLD, signal.SIG_DFL, signal.SA_NOCLDWAIT)
+        try:
+            self.refused_without_spawn()
+        finally:
+            signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+
+    def test_non_daemon_thread_refuses_before_launch(self):
+        stop = threading.Event()
+        thread = threading.Thread(target=stop.wait, args=(5,))
+        thread.start()
+        try:
+            self.refused_without_spawn()
+        finally:
+            stop.set()
+            thread.join()
 
     def test_background_thread_does_not_block_the_native_run(self):
         stop = threading.Event()
@@ -1487,7 +1507,9 @@ class NativeLaunchBoundaryTests(unittest.TestCase):
         def background():
             stop.wait(5)
 
-        thread = threading.Thread(target=background)
+        # A daemon thread is the accepted background-I/O contract: it is
+        # assumed never to wait for children.
+        thread = threading.Thread(target=background, daemon=True)
         thread.start()
         try:
             run = self.executor(script=self.child_script(sleep=0.0)).run()

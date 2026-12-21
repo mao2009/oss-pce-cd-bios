@@ -45,6 +45,7 @@ from pathlib import Path
 from .contract import EntryState, Limits, Observation, Permit, Refused
 from .executors import NATIVE_EXECUTOR, executor_identity
 from .hardstop import HardStopTimeout
+from .process_isolation import exclusive_wait_ownership
 
 NATIVE_SCHEMA = "pce-native-executor/v1"
 SLOT_1E = 0x1E
@@ -831,6 +832,11 @@ class NativeProbeExecutor:
         passed in the environment, so the spawn path needs no ``preexec_fn``
         (and therefore no multithread-unsafe child hook).
         """
+        if not exclusive_wait_ownership():
+            # Without exclusive wait ownership the WNOWAIT PID reservation
+            # that makes group signalling safe cannot be guaranteed: refuse
+            # before the probe is spawned.
+            raise NativeProbeError("probe wait ownership unavailable")
         previous = _sigalrm_mask()
         process = None
         failure = None
@@ -961,11 +967,12 @@ class NativeProbeExecutor:
 
         Ownership is probed with ``waitid(WNOWAIT)`` first: while the leader is
         an unreaped zombie its PID/PGID stay reserved, so signalling the group
-        is safe. An unowned or unreadable PID is never signalled. The remaining
-        window (another reaper between the probe and the signal) is not
-        reachable in this runtime: nothing here installs a reaping SIGCHLD
-        handler, calls waitpid(-1)/wait(), or auto-reaps (SIG_IGN/SA_NOCLDWAIT
-        makes the probe fail with ECHILD first). It is recorded for #1306.
+        is safe. An unowned or unreadable PID is never signalled. The
+        single-reaper precondition is checked before the spawn
+        (``exclusive_wait_ownership``), not merely documented: a competing
+        SIGCHLD handler, auto-reap or non-daemon thread refuses there. The
+        residual -- a daemon thread that reaps, or threads created outside
+        Python -- is recorded for #1306.
         """
         if process.returncode is None:
             if not hasattr(os, "waitid"):
