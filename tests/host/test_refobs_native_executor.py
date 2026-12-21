@@ -1082,3 +1082,318 @@ class NativeInputIdentityTests(unittest.TestCase):
             self.assertEqual(os.pread(fd, 256, 0), bytes(256))
         finally:
             os.close(fd)
+
+
+class NativeLaunchBoundaryTests(unittest.TestCase):
+    """The spawn -> ownership -> stop -> reap boundary is exception-safe."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+        self.bios = self.tmp / "synthetic-bios.pce"
+        self.bios.write_bytes(bytes(256))
+        self.cue = self.tmp / "synthetic.cue"
+        self.cue.write_text('FILE "synthetic.bin" BINARY\n')
+        self.pid_file = self.tmp / "child.pid"
+        self.sentinel = self.tmp / "child.done"
+        self.sentinel.touch()
+
+    def child_script(self, *, sleep=5.0, stream=True):
+        body = ("import os, sys, time\n"
+                "open(%r, 'w').write(str(os.getpid()))\n"
+                "time.sleep(%r)\n"
+                "open(%r, 'w').write('done')\n"
+                % (str(self.pid_file), sleep, str(self.sentinel)))
+        if stream:
+            text = returned_stream().replace('"max_instructions":64',
+                                             '"max_instructions":8')
+            body += ("for line in %r.splitlines():\n"
+                     "    print(line, file=sys.stderr)\n" % text)
+        path = self.tmp / "probe.py"
+        path.write_text("#!/usr/bin/env python3\n" + body)
+        path.chmod(path.stat().st_mode | stat.S_IXUSR)
+        return path
+
+    def executor(self, *, script=None, timeout_s=5.0):
+        return ne.NativeProbeExecutor(script or self.child_script(),
+                                      self.bios, self.cue, budget=8,
+                                      timeout_s=timeout_s)
+
+    def wait_for_pid(self):
+        end = time.monotonic() + 2.0
+        while not self.pid_file.exists() and time.monotonic() < end:
+            time.sleep(0.01)
+
+    def pid(self):
+        return int(self.pid_file.read_text())
+
+    def assert_reaped(self, pid):
+        """Pass only if ``pid`` is no longer our child; otherwise clean and fail."""
+        try:
+            waited, _status = os.waitpid(pid, os.WNOHANG)
+        except ChildProcessError:
+            return
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except OSError:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        try:
+            os.waitpid(pid, 0)
+        except OSError:
+            pass
+        self.fail("child %d was not stopped and reaped" % pid)
+
+    def test_exception_right_after_popen_still_reaps(self):
+        from refobs.hardstop import HardStopTimeout
+
+        executor = self.executor()
+        real_restore = ne._restore_sigalrm
+        calls = []
+
+        def restore(mask):
+            real_restore(mask)
+            calls.append(mask)
+            if len(calls) == 1:
+                self.wait_for_pid()
+                raise HardStopTimeout("injected pending deadline")
+
+        with mock.patch.object(ne, "_restore_sigalrm", side_effect=restore):
+            with self.assertRaises(HardStopTimeout):
+                executor.run()
+        self.assert_reaped(self.pid())
+        self.assertNotIn("done", self.sentinel.read_text())
+
+    def test_exception_during_wait_computation_still_reaps(self):
+        executor = self.executor()
+
+        def wait_budget(deadline):
+            self.wait_for_pid()
+            raise RuntimeError("injected")
+
+        with mock.patch.object(executor, "_wait_budget", side_effect=wait_budget):
+            with self.assertRaises(RuntimeError):
+                executor.run()
+        self.assert_reaped(self.pid())
+
+    def test_popen_failure_is_a_probe_error_without_a_child(self):
+        with mock.patch.object(ne.subprocess, "Popen",
+                               side_effect=OSError("injected")):
+            with self.assertRaises(ne.NativeProbeError):
+                self.executor().run()
+        self.assertFalse(self.pid_file.exists())
+
+    def test_wait_timeout_stops_and_reaps(self):
+        executor = self.executor(script=self.child_script(sleep=5.0),
+                                 timeout_s=0.05)
+        with self.assertRaises(ne.NativeProbeTimeout):
+            executor.run()
+        self.assert_reaped(self.pid())
+
+    def test_cleanup_failure_is_fail_closed(self):
+        executor = self.executor()
+        with mock.patch.object(executor, "_await_group_gone", return_value=False):
+            with self.assertRaises(ne.NativeProbeError):
+                executor.run()
+        self.assert_reaped(self.pid())
+
+    def test_expired_deadline_refuses_before_launch(self):
+        executor = self.executor()
+        with self.assertRaises(ne.NativeProbeTimeout):
+            executor.run(deadline=time.monotonic() - 1.0)
+        self.assertFalse(self.pid_file.exists())
+
+    def test_bios_and_temp_descriptors_are_released(self):
+        before = set(os.listdir("/proc/self/fd"))
+        self.executor(script=self.child_script(sleep=0.0)).run()
+        after = set(os.listdir("/proc/self/fd"))
+        self.assertEqual(before, after)
+
+
+class NativeBramPreconditionTests(unittest.TestCase):
+    """The runner NATIVE path applies the BRAM contract before any launch."""
+
+    def setUp(self):
+        from refobs import isolation
+        self.isolation = isolation
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+        self.original = self.tmp / "save.bram"
+        self.working = self.tmp / "run.bram"
+        self.original.write_bytes(b"0123456789")
+        self.working.write_bytes(b"0123456789")
+        self.digest = isolation.sha256_file(self.working)
+        self.bios = self.tmp / "synthetic-bios.pce"
+        self.bios.write_bytes(bytes(256))
+        self.rom = isolation.sha256_file(self.bios)
+        self.cue = self.tmp / "synthetic.cue"
+        self.cue.write_text('FILE "synthetic.bin" BINARY\n')
+        self.sentinel = self.tmp / "launched"
+        self.entry = entry_state(sp=0x21FF)
+        self.limits = Limits(max_instructions=8)
+
+    def launches(self):
+        return len(self.sentinel.read_text()) if self.sentinel.exists() else 0
+
+    def native(self):
+        script = self.tmp / "probe.py"
+        stream = returned_stream().replace('"max_instructions":64',
+                                           '"max_instructions":8')
+        script.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            "open(%r, 'a').write('x')\n"
+            "for line in %r.splitlines():\n"
+            "    print(line, file=sys.stderr)\n" % (str(self.sentinel), stream)
+        )
+        script.chmod(script.stat().st_mode | stat.S_IXUSR)
+        return ne.NativeObservationExecutor(ne.NativeProbeExecutor(
+            script, self.bios, self.cue, budget=8, timeout_s=5))
+
+    def permit_obj(self, **overrides):
+        from refobs import permit
+        values = dict(
+            permit_id="native-bram-permit",
+            slot=ne.SLOT_1E,
+            entry=0xE000 + 3 * ne.SLOT_1E,
+            run_id="run-1",
+            not_after=1e9,
+            limits=self.limits,
+            rom_sha256=self.rom,
+            bram_image_sha256=self.digest,
+            save_data_protected=True,
+            environment_id="native-bram-test",
+        )
+        values.update(overrides)
+        return permit.Permit(**values)
+
+    def guard(self, **overrides):
+        values = dict(
+            expected_original_sha256=self.digest,
+            expected_image_sha256=self.digest,
+        )
+        values.update(overrides)
+        return self.isolation.BramIsolation(self.original, self.working, **values)
+
+    class _Budget:
+        def __init__(self):
+            self.instructions = 0
+
+        def charge(self, instructions=1):
+            self.instructions += instructions
+
+    class _Policy:
+        def __init__(self, permit_value):
+            self.permit = permit_value
+            self.charged = []
+            self.budget = None
+
+        def authorize(self, **kwargs):
+            self.budget = NativeBramPreconditionTests._Budget()
+            return self.permit
+
+        def check_entry(self, state):
+            return None
+
+        def check_mmio_write(self, addr, width):
+            return None
+
+        def charge(self, instructions=1):
+            self.charged.append(instructions)
+            self.budget.charge(instructions)
+
+        def finish(self, observation):
+            return observation
+
+    def run_runner(self, *, permit_value=None, guard=_UNSET):
+        from refobs import runner
+        permit_value = permit_value or self.permit_obj()
+        guard = self.guard() if guard is _UNSET else guard
+        return runner.ReferenceRunner(
+            self._Policy(permit_value),
+            self.native(),
+            consume=lambda value: None,
+            isolation=guard,
+            clock=time.monotonic,
+        ).run(
+            slot=permit_value.slot,
+            entry=permit_value.entry,
+            run_id=permit_value.run_id,
+            rom_sha256=permit_value.rom_sha256,
+            bram_image_sha256=permit_value.bram_image_sha256,
+            limits=permit_value.limits,
+            state=self.entry,
+        )
+
+    def run_envelope(self, *, permit_value=None, guard=_UNSET):
+        from refobs import authority, envelope
+        permit_value = permit_value or self.permit_obj()
+        guard = self.guard() if guard is _UNSET else guard
+        policy = self._Policy(permit_value)
+        binding = authority.ExecutionBinding(
+            slot=permit_value.slot,
+            entry=permit_value.entry,
+            run_id=permit_value.run_id,
+            rom_sha256=permit_value.rom_sha256,
+            bram_image_sha256=permit_value.bram_image_sha256,
+            environment_id=permit_value.environment_id,
+        )
+        return envelope.ExecutionEnvelope(
+            policy=policy,
+            authority=_TestDoubleAuthority(),
+            isolation=guard,
+            permit_binding=authority.PermitBindingCheck(now=lambda: 1000.0),
+            consume=lambda value, **bindings: None,
+            clock=time.monotonic,
+        ).run(binding=binding, limits=permit_value.limits,
+              state=self.entry, executor=self.native())
+
+    def test_unprotected_save_data_is_refused_before_launch(self):
+        outcome = self.run_runner(permit_value=self.permit_obj(save_data_protected=False))
+        self.assertEqual(outcome.abort, "BRAM_SAVE_DATA_UNPROTECTED")
+        self.assertEqual(self.launches(), 0)
+
+    def test_missing_isolation_is_refused_before_launch(self):
+        outcome = self.run_runner(guard=None)
+        self.assertEqual(outcome.abort, "BRAM_ISOLATION_MISSING")
+        self.assertEqual(self.launches(), 0)
+
+    def test_isolation_begin_failure_is_refused_before_launch(self):
+        guard = self.guard()
+        with mock.patch.object(guard, "begin",
+                               side_effect=Refused("BRAM_ORIGINAL_MISMATCH")):
+            outcome = self.run_runner(guard=guard)
+        self.assertEqual(outcome.abort, "BRAM_ORIGINAL_MISMATCH")
+        self.assertEqual(self.launches(), 0)
+
+    def test_normal_protected_native_run_succeeds(self):
+        guard = self.guard()
+        with mock.patch.object(guard, "verify_after",
+                               wraps=guard.verify_after) as verify:
+            outcome = self.run_runner(guard=guard)
+        self.assertIsNone(outcome.abort)
+        self.assertTrue(outcome.return_proven)
+        verify.assert_called_once()
+        self.assertEqual(self.launches(), 1)
+
+    def test_runner_and_envelope_refuse_the_same_conditions(self):
+        bad_guard = self.guard(expected_image_sha256="c" * 64)
+        runner_outcome = self.run_runner(guard=bad_guard)
+        self.assertEqual(self.launches(), 0)
+        envelope_outcome = self.run_envelope(guard=bad_guard)
+        self.assertEqual(self.launches(), 0)
+        # Both paths refuse before launch. The published codes are
+        # stage-specific: the runner refuses at the BRAM precondition and the
+        # envelope earlier at the permit/binding cross-check.
+        self.assertEqual(runner_outcome.abort, "BRAM_ISOLATION_MISMATCH")
+        self.assertIsNotNone(envelope_outcome.abort)
+
+        missing_runner = self.run_runner(guard=None)
+        missing_envelope = self.run_envelope(guard=None)
+        self.assertIsNotNone(missing_runner.abort)
+        self.assertIsNotNone(missing_envelope.abort)
+        self.assertEqual(self.launches(), 0)

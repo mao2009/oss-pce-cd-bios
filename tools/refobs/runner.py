@@ -258,15 +258,13 @@ class ReferenceRunner:
         if self._clock() >= permit.not_after:
             raise Refused("PERMIT_EXPIRED")
 
-    def _require_genuine_preconditions(self, permit):
-        policy_hook = getattr(self._policy, "charge_hook", None)
-        hook = getattr(self._executor, "charge_hook", None)
-        if policy_hook is None or hook is not policy_hook:
-            raise Refused("BUDGET_HOOK_MISSING")
-        policy_guard = getattr(self._policy, "mmio_guard", None)
-        guard = getattr(self._executor, "mmio_guard", None)
-        if policy_guard is None or guard is not policy_guard:
-            raise Refused("MMIO_GUARD_MISSING")
+    def _require_bram_preconditions(self, permit):
+        """The pinned disposable-BRAM contract shared by native and genuine.
+
+        It runs before ``begin()``: save-data protection, a real
+        ``BramIsolation``, both pinned digests and the image digest matching
+        the permit. A run that cannot meet it never starts.
+        """
         if permit.save_data_protected is not True:
             raise Refused("BRAM_SAVE_DATA_UNPROTECTED")
         if self._isolation is None or not isinstance(self._isolation, BramIsolation):
@@ -277,6 +275,17 @@ class ReferenceRunner:
             raise Refused("BRAM_ISOLATION_UNPINNED")
         if expected_image != permit.bram_image_sha256:
             raise Refused("BRAM_ISOLATION_MISMATCH")
+
+    def _require_genuine_preconditions(self, permit):
+        policy_hook = getattr(self._policy, "charge_hook", None)
+        hook = getattr(self._executor, "charge_hook", None)
+        if policy_hook is None or hook is not policy_hook:
+            raise Refused("BUDGET_HOOK_MISSING")
+        policy_guard = getattr(self._policy, "mmio_guard", None)
+        guard = getattr(self._executor, "mmio_guard", None)
+        if policy_guard is None or guard is not policy_guard:
+            raise Refused("MMIO_GUARD_MISSING")
+        self._require_bram_preconditions(permit)
 
     @staticmethod
     def _check_observation_shape(observation):
@@ -348,10 +357,12 @@ class ReferenceRunner:
                 self._isolation.begin()
                 isolation_started = True
                 raise Refused("GENUINE_EXECUTION_DISABLED")
-            elif kind == NATIVE and self._isolation is None:
-                # The native boundary has no BRAM image of its own; the pinned
-                # disposable pair must still be begun and re-verified.
-                raise Refused("BRAM_ISOLATION_MISSING")
+            elif kind == NATIVE:
+                # Same pre-launch BRAM contract as the envelope and the genuine
+                # path: the post-run verification below is not the first check.
+                self._require_bram_preconditions(permit)
+                self._isolation.begin()
+                isolation_started = True
             elif self._isolation is not None:
                 self._isolation.begin()
                 isolation_started = True

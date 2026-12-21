@@ -107,6 +107,31 @@ RETURN_PROOF_RTS = "RTS"
 RETURN_PROOF_UNKNOWN = "UNKNOWN"
 UNPROVEN_RETURN_OPCODES = frozenset({0x40})  # RTI
 
+# Bounds for the post-spawn teardown. The real monotonic clock is used on
+# purpose: teardown must stay bounded even under an injected clock.
+_REAP_SECONDS = 5.0
+_GROUP_GONE_SECONDS = 2.0
+_POLL_SECONDS = 0.01
+
+
+def _block_sigalrm():
+    """Block SIGALRM for the spawn/ownership window; return the old mask."""
+    if not hasattr(signal, "pthread_sigmask"):
+        return None
+    return signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
+
+
+def _restore_sigalrm(previous):
+    """Restore the mask. A pending deadline is delivered here, after cleanup."""
+    if previous is not None:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+
+
+def _child_unblock_sigalrm():
+    """preexec_fn: exec preserves the signal mask, so the child unblocks it."""
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
+
+
 _WRITE_KINDS = frozenset({"memory", "attempted", "unattributed", "vdc", "block"})
 _STATUSES = frozenset({"ok", "rejected", "budget_exhausted", "output_cap"})
 _CAP_KEYS = frozenset({"schema", "instruction_step", "write_trace", "return_proof",
@@ -754,10 +779,110 @@ class NativeProbeExecutor:
             raise
         return private
 
+    def _wait_budget(self, deadline):
+        """Seconds the child may still wait: ``min(timeout_s, remaining)``."""
+        wait_s = self.timeout_s
+        if deadline is not None:
+            # Never wait past the approved time, even when timeout_s is larger.
+            wait_s = min(wait_s, max(0.0, deadline - time.monotonic()))
+        return wait_s
+
+    def _spawn_owned(self, command, error_file, bios_fd):
+        """Spawn and return a process whose ownership is already established.
+
+        ``SIGALRM`` is blocked across ``Popen`` *and* the assignment of its
+        result, so a deadline cannot fire in the window where the child exists
+        but the parent holds no reference to it. The child unblocks SIGALRM
+        before exec (the parent is single-threaded). If restoring the mask
+        delivers a pending deadline, the child is stopped and reaped before
+        the deadline exception is allowed to propagate.
+        """
+        previous = _block_sigalrm()
+        process = None
+        try:
+            process = subprocess.Popen(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=error_file,
+                start_new_session=True,
+                close_fds=True,
+                pass_fds=(bios_fd,),
+                env={"PATH": os.environ.get("PATH", ""), "LC_ALL": "C", "LANG": "C"},
+                preexec_fn=_child_unblock_sigalrm if previous is not None else None,
+            )
+            return process
+        finally:
+            if previous is not None:
+                try:
+                    _restore_sigalrm(previous)
+                except BaseException:
+                    if process is not None:
+                        self._finalize_process(process)
+                    raise
+
+    def _finalize_process(self, process):
+        """Stop and reap the child; return a cleanup error instead of raising it."""
+        previous = _block_sigalrm()
+        try:
+            try:
+                self._stop_and_reap(process)
+            except Exception as error:
+                return error
+            return None
+        finally:
+            _restore_sigalrm(previous)
+
+    def _stop_and_reap(self, process):
+        """Kill the process group, reap the leader, then confirm the group is gone."""
+        if process.returncode is None:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            try:
+                process.kill()
+            except OSError:
+                pass
+            end = time.monotonic() + _REAP_SECONDS
+            while process.returncode is None:
+                remaining = end - time.monotonic()
+                if remaining <= 0:
+                    raise NativeProbeError("probe could not be reaped")
+                try:
+                    process.wait(timeout=min(_POLL_SECONDS, remaining))
+                except subprocess.TimeoutExpired:
+                    continue
+                except InterruptedError:
+                    continue
+                except OSError as error:
+                    raise NativeProbeError("probe ownership lost") from error
+        if not self._await_group_gone(process.pid):
+            raise NativeProbeError("probe process group not reaped")
+
+    @staticmethod
+    def _await_group_gone(pgid):
+        """Query (never signal) the group after the leader was reaped."""
+        end = time.monotonic() + _GROUP_GONE_SECONDS
+        while True:
+            try:
+                os.killpg(pgid, 0)
+            except ProcessLookupError:
+                return True
+            except OSError:
+                return False
+            if time.monotonic() >= end:
+                return False
+            time.sleep(_POLL_SECONDS)
+
     def _launch(self, expected_rom_sha256=None, deadline=None):
         if deadline is not None and (type(deadline) not in (int, float)
                                      or not math.isfinite(deadline)):
             raise ValueError("deadline must be a finite monotonic timestamp")
+        if deadline is not None and not hasattr(signal, "pthread_sigmask"):
+            # Without masking, a deadline signal can land in the spawn window
+            # where the child exists but is not yet owned: refuse that path.
+            raise NativeProbeError("probe deadline unsupported")
         for path, label in ((self.probe, "probe"), (self.cue, "cue")):
             if not path.is_file():
                 raise NativeProbeError(f"missing {label} input")
@@ -769,59 +894,35 @@ class NativeProbeExecutor:
                 # than fall back to the swappable path.
                 raise Refused(ABORT_ROM_UNAVAILABLE)
             if deadline is not None and deadline - time.monotonic() <= 0:
+                # Never launch a probe after the approved deadline.
                 raise NativeProbeTimeout("probe timed out")
-            environment = {"PATH": os.environ.get("PATH", ""), "LC_ALL": "C", "LANG": "C"}
             # stdout is discarded and stderr is a temporary file, so the child
             # can never fill a pipe the parent stopped reading (a grandchild
             # holding the write end after a killpg cannot block the teardown
             # either). Only a bounded prefix of the file is read back.
             with tempfile.TemporaryFile() as error_file:
                 try:
-                    process = subprocess.Popen(
-                        self._command(bios_path),
-                        stdin=subprocess.DEVNULL,
-                        stdout=subprocess.DEVNULL,
-                        stderr=error_file,
-                        start_new_session=True,
-                        close_fds=True,
-                        pass_fds=(bios_fd,),
-                        env=environment,
-                    )
+                    process = self._spawn_owned(
+                        self._command(bios_path), error_file, bios_fd)
                 except OSError as error:
                     raise NativeProbeError("probe could not be launched") from error
-                wait_s = self.timeout_s
-                if deadline is not None:
-                    # Never wait past the approved time, even when timeout_s is
-                    # larger; the remaining time is measured on the monotonic
-                    # clock after the spawn, so setup cannot extend the permit.
-                    wait_s = min(wait_s, max(0.0, deadline - time.monotonic()))
+                failed = False
                 try:
-                    if wait_s <= 0:
-                        raise subprocess.TimeoutExpired(self._command(bios_path), 0)
-                    process.wait(timeout=wait_s)
-                except subprocess.TimeoutExpired:
                     try:
-                        os.killpg(process.pid, signal.SIGKILL)
-                    except OSError:
-                        process.kill()
-                    process.wait()
-                    raise NativeProbeTimeout("probe timed out") from None
+                        wait_s = self._wait_budget(deadline)
+                        if wait_s <= 0:
+                            raise subprocess.TimeoutExpired(
+                                self._command(bios_path), 0)
+                        process.wait(timeout=wait_s)
+                    except subprocess.TimeoutExpired:
+                        raise NativeProbeTimeout("probe timed out") from None
                 except BaseException:
-                    # A hard-deadline signal or Ctrl-C must not leave the probe
-                    # (or its process group) running: kill the group, reap the
-                    # leader, then let the original exception continue.
-                    try:
-                        os.killpg(process.pid, signal.SIGKILL)
-                    except OSError:
-                        try:
-                            process.kill()
-                        except OSError:
-                            pass
-                    try:
-                        process.wait()
-                    except OSError:
-                        pass
+                    failed = True
                     raise
+                finally:
+                    cleanup_error = self._finalize_process(process)
+                    if cleanup_error is not None and not failed:
+                        raise cleanup_error
                 error_file.seek(0)
                 stderr = error_file.read(self.max_record_bytes + 1)
             if len(stderr) > self.max_record_bytes:
