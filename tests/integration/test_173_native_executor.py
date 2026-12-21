@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from geargrafx_api import compile_probe  # noqa: E402
 from refobs import native_executor as ne  # noqa: E402
-from refobs.contract import EntryState  # noqa: E402
+from refobs.contract import EntryState, Limits  # noqa: E402
 
 BIOS_BYTES = 256 * 1024
 
@@ -91,6 +91,67 @@ class NativeExecutorRealCore(unittest.TestCase):
     def test_output_cap_is_refused(self):
         with self.assertRaises(ne.NativeRecordError):
             self.executor(max_record_bytes=256).run()
+
+    def test_envelope_runs_the_native_record_stream(self):
+        from refobs import authority, envelope, isolation, permit, runner
+
+        entry = 0xE000 + 3 * ne.SLOT_1E
+        state = EntryState(
+            slot=ne.SLOT_1E, entry=entry, a=0, x=0, y=0, p=0x04,
+            sp=ne.STACK_BASE + 0xFF, mpr=(0x00, 0xF8, 0, 0, 0, 0, 0, 0),
+        )
+        limits = Limits(max_instructions=ne.MAX_INSTRUCTIONS)
+        original = self.out / "save.bram"
+        working = self.out / "run.bram"
+        original.write_bytes(b"0123456789")
+        working.write_bytes(b"0123456789")
+        digest = isolation.sha256_file(working)
+        environment_id = "native-integration"
+        ledger = permit.PermitLedger(
+            now=lambda: 1000.0,
+            expected_rom_sha256="a" * 64,
+            expected_bram_image_sha256=digest,
+            expected_environment_id=environment_id,
+        )
+        approval = permit.ObservationApproval(
+            approval_id="native-integration-approval",
+            slot=ne.SLOT_1E, entry=entry, run_id="run-1",
+            rom_sha256="a" * 64, bram_image_sha256=digest, limits=limits,
+            not_after=1030.0, save_data_protected=True,
+            environment_id=environment_id,
+        )
+        policy = runner.SafetyPolicy(ledger, approval, clock=lambda: 1000.0)
+        binding = authority.ExecutionBinding(
+            slot=ne.SLOT_1E, entry=entry, run_id="run-1",
+            rom_sha256="a" * 64, bram_image_sha256=digest,
+            environment_id=environment_id,
+        )
+
+        class TestDoubleAuthority:
+            def verify(self, value):
+                return None
+
+        native = ne.NativeObservationExecutor(
+            ne.NativeProbeExecutor(self.probe, self.bios, self.cue,
+                                   mode="run", budget=ne.MAX_INSTRUCTIONS,
+                                   timeout_s=120)
+        )
+        outcome = envelope.ExecutionEnvelope(
+            policy=policy,
+            authority=TestDoubleAuthority(),
+            isolation=isolation.BramIsolation(
+                original, working,
+                expected_original_sha256=digest,
+                expected_image_sha256=digest,
+            ),
+            permit_binding=authority.PermitBindingCheck(now=lambda: 1000.0),
+            consume=lambda value, **bindings: ledger.consume(value, **bindings),
+            clock=lambda: 1000.0,
+        ).run(binding=binding, limits=limits, state=state, executor=native)
+        self.assertIsNone(outcome.abort)
+        self.assertTrue(outcome.report["returned"])
+        self.assertTrue(outcome.report["return_proven"])
+        self.assertGreater(outcome.report["instructions"], 0)
 
 
 if __name__ == "__main__":

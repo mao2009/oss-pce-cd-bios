@@ -15,9 +15,17 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
 from refobs import native_executor as ne  # noqa: E402
-from refobs.contract import EntryState  # noqa: E402
+from refobs.contract import EntryState, Limits  # noqa: E402
 
 MPR = [0x00, 0xF8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+
+
+class FakeClock:
+    def __init__(self, now=1000.0):
+        self.now = now
+
+    def __call__(self):
+        return self.now
 
 
 def entry_state(**overrides):
@@ -346,3 +354,386 @@ class ChildTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def plain_stream(count, cap_max):
+    """``count`` ordinary records under a CAP advertising ``cap_max``."""
+    records = [rec(seq, cycles=4) for seq in range(1, count + 1)]
+    return "\n".join([cap(max_instructions=cap_max), start(), *records,
+                      end(instructions=count, cycles=4 * count,
+                          return_proven=False, return_pc=None)]) + "\n"
+
+
+class NativeBudgetBoundaryTests(unittest.TestCase):
+    """The one-instruction charge refuses the next instruction at the limit."""
+
+    def charge_run(self, count, limit):
+        from refobs.budget import Budget
+        from refobs.contract import Limits, Refused
+        run = ne.parse_record_stream(plain_stream(count, count))
+        budget = Budget(Limits(max_instructions=limit))
+        budget.start()
+        try:
+            executed = run.charge(budget.charge)
+        except Refused as exc:
+            return exc.code, budget.instructions
+        return executed, budget.instructions
+
+    def test_exactly_limit_minus_one(self):
+        self.assertEqual(self.charge_run(3, 4), (3, 3))
+
+    def test_exactly_limit(self):
+        self.assertEqual(self.charge_run(4, 4), (4, 4))
+
+    def test_limit_plus_one_is_refused_before_the_extra_instruction(self):
+        self.assertEqual(self.charge_run(5, 4), ("BUDGET_INSTRUCTIONS", 4))
+
+    def test_parser_refuses_a_stream_wider_than_the_requested_budget(self):
+        for count, refused in ((3, False), (4, False), (5, True)):
+            with self.subTest(count=count):
+                text = plain_stream(count, 4)
+                if refused:
+                    with self.assertRaisesRegex(ne.NativeRecordError, "seq|budget"):
+                        ne.parse_record_stream(text, requested_max_instructions=4)
+                else:
+                    run = ne.parse_record_stream(text, requested_max_instructions=4)
+                    self.assertEqual(run.executed, count)
+
+    def test_observation_count_comes_from_the_record_boundary(self):
+        run = ne.parse_record_stream(plain_stream(3, 4))
+        self.assertEqual(run.executed, 3)
+        self.assertEqual(run.to_observation(entry_state(sp=0xFF)).instructions, 3)
+
+    def test_bram_mapped_record_is_refused(self):
+        bram_mpr = [0xF7, 0xF8, 0, 0, 0, 0, 0, 0]
+        text = "\n".join([
+            cap(), start(mpr=bram_mpr),
+            rec(1, mpr=bram_mpr, writes=[write(0x0000, value=0x5A)]),
+            end(status="rejected", reason="write_outside_allowlist", instructions=1,
+                cycles=4, return_proven=False, return_pc=None, writes=1),
+        ]) + "\n"
+        observation = ne.parse_record_stream(text).to_observation(
+            entry_state(mpr=tuple(bram_mpr)))
+        self.assertEqual(observation.abort, ne.ABORT_BRAM_UNGUARDED)
+        self.assertFalse(observation.returned)
+
+    def test_records_after_the_post_rts_instruction_are_a_partial_run(self):
+        rts = rec(1, pc=0x3E15, sp=0xFF, sp_in=0xFD, rts=True, rts_target=0x3E08,
+                  opcode=0x60)
+        after = rec(2, pc=0x3E08, sp=0xFF, sp_in=0xFF, cycles=4)
+        extra = rec(3, pc=0x3E08, sp=0xFF, sp_in=0xFF, cycles=4)
+        text = "\n".join([cap(), start(), rts, after, extra,
+                          end(instructions=3, cycles=12, return_proven=True,
+                              return_pc=0x3E08)]) + "\n"
+        with self.assertRaisesRegex(ne.NativeRecordError, "records continue"):
+            ne.parse_record_stream(text).to_observation(entry_state())
+
+    def test_rts_must_restore_the_entry_stack(self):
+        rts = rec(1, pc=0x3E15, sp=0xFF, sp_in=0xFD, rts=True, rts_target=0x3E08,
+                  opcode=0x60)
+        after = rec(2, pc=0x3E08, sp=0xFF, sp_in=0xFF, cycles=4)
+        text = "\n".join([cap(), start(sp=0xFE), rts, after,
+                          end(instructions=2, cycles=8, return_proven=True,
+                              return_pc=0x3E08)]) + "\n"
+        with self.assertRaisesRegex(ne.NativeRecordError, "restore the entry stack"):
+            ne.parse_record_stream(text).to_observation(entry_state(sp=0xFE))
+
+    def test_rti_is_reported_as_unknown_not_proven(self):
+        rti = rec(1, pc=0x3E15, sp=0xFF, sp_in=0xFD, opcode=0x40)
+        text = "\n".join([cap(), start(), rti,
+                          end(instructions=1, cycles=4, return_proven=False,
+                              return_pc=None)]) + "\n"
+        run = ne.parse_record_stream(text)
+        self.assertEqual(run.return_proof_kind, ne.RETURN_PROOF_UNKNOWN)
+        observation = run.to_observation(entry_state())
+        self.assertEqual(observation.abort, ne.ABORT_RETURN_NOT_PROVEN)
+        self.assertFalse(observation.returned)
+
+
+class NativeEnvelopeTests(unittest.TestCase):
+    """The native record stream behind the formal permit/envelope path."""
+
+    SLOT = ne.SLOT_1E
+    ENTRY = 0xE000 + 3 * ne.SLOT_1E
+    ROM = "a" * 64
+    ENVIRONMENT = "native-host-test"
+
+    def setUp(self):
+        from refobs import authority, envelope, isolation, permit, runner
+
+        self.authority = authority
+        self.envelope = envelope
+        self.isolation = isolation
+        self.permit = permit
+        self.runner = runner
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+        self.original = self.tmp / "save.bram"
+        self.working = self.tmp / "run.bram"
+        self.original.write_bytes(b"0123456789")
+        self.working.write_bytes(b"0123456789")
+        self.digest = isolation.sha256_file(self.working)
+        self.clock = FakeClock()
+        self.entry = entry_state(sp=0x21FF)
+        self.limits = Limits(max_instructions=8)
+        self.bios = self.tmp / "synthetic-bios.pce"
+        self.bios.write_bytes(bytes(256))
+        self.cue = self.tmp / "synthetic.cue"
+        self.cue.write_text('FILE "synthetic.bin" BINARY\n')
+
+    def limits_type(self, **overrides):
+        values = dict(max_calls=1, max_instructions=8, max_seconds=30.0)
+        values.update(overrides)
+        return Limits(**values)
+
+    def script(self, body):
+        path = self.tmp / "probe.py"
+        path.write_text("#!/usr/bin/env python3\n" + body)
+        path.chmod(path.stat().st_mode | stat.S_IXUSR)
+        return path
+
+    def stream_script(self, stream):
+        return self.script(
+            "import sys\n"
+            "for line in %r.splitlines():\n"
+            "    print(line, file=sys.stderr)\n" % stream
+        )
+
+    def returning_script(self):
+        return self.stream_script(returned_stream().replace(
+            '"max_instructions":64', '"max_instructions":8'))
+
+    def native(self, probe=None, *, budget=8):
+        probe = probe or ne.NativeProbeExecutor(
+            self.returning_script(), self.bios, self.cue, budget=budget,
+            timeout_s=30)
+        return ne.NativeObservationExecutor(probe)
+
+    def fresh_envelope(self, native, *, limits=None, policy=None,
+                       process_isolation=None, isolation_guard=None, ledger=None):
+        from refobs import authority, envelope, isolation, permit, runner
+
+        limits = limits or self.limits
+        clock = self.clock
+        ledger = ledger or permit.PermitLedger(
+            now=clock,
+            expected_rom_sha256=self.ROM,
+            expected_bram_image_sha256=self.digest,
+            expected_environment_id=self.ENVIRONMENT,
+        )
+        approval = permit.ObservationApproval(
+            approval_id="native-approval-%s" % id(ledger),
+            slot=self.SLOT,
+            entry=self.ENTRY,
+            run_id="run-1",
+            rom_sha256=self.ROM,
+            bram_image_sha256=self.digest,
+            limits=limits,
+            not_after=clock.now + 30.0,
+            save_data_protected=True,
+            environment_id=self.ENVIRONMENT,
+        )
+        policy = policy or runner.SafetyPolicy(ledger, approval, clock=clock)
+        binding = authority.ExecutionBinding(
+            slot=self.SLOT,
+            entry=self.ENTRY,
+            run_id="run-1",
+            rom_sha256=self.ROM,
+            bram_image_sha256=self.digest,
+            environment_id=self.ENVIRONMENT,
+        )
+        guard = isolation_guard or isolation.BramIsolation(
+            self.original,
+            self.working,
+            expected_original_sha256=self.digest,
+            expected_image_sha256=self.digest,
+        )
+        consumed = []
+
+        def consume(value, **binding_values):
+            consumed.append(value)
+            ledger.consume(value, **binding_values)
+
+        values = dict(
+            policy=policy,
+            authority=_TestDoubleAuthority(),
+            isolation=guard,
+            permit_binding=authority.PermitBindingCheck(now=clock),
+            consume=consume,
+            clock=clock,
+        )
+        if process_isolation is not None:
+            values["process_isolation"] = process_isolation
+        environment = envelope.ExecutionEnvelope(**values)
+        return environment, binding, ledger
+
+    def run_native(self, native, **overrides):
+        environment, binding, ledger = self.fresh_envelope(native, **overrides)
+        return environment.run(
+            binding=binding,
+            limits=overrides.get("limits") or self.limits,
+            state=self.entry,
+            executor=native,
+        )
+
+    def test_native_marker_is_the_explicit_sentinel(self):
+        from refobs import executors
+        self.assertEqual(executors.classify_executor(self.native()), executors.NATIVE)
+
+    def test_envelope_runs_a_valid_native_observation(self):
+        outcome = self.run_native(self.native())
+        self.assertIsNone(outcome.abort)
+        self.assertTrue(outcome.report["returned"])
+        self.assertTrue(outcome.report["return_proven"])
+        self.assertEqual(outcome.report["instructions"], 2)
+
+    def test_envelope_refuses_an_unmarked_native_probe(self):
+        probe = ne.NativeProbeExecutor(
+            self.returning_script(), self.bios, self.cue, budget=8, timeout_s=30)
+        outcome = self.run_native(probe)
+        self.assertEqual(outcome.abort, "EXECUTOR_UNMARKED")
+
+    def test_envelope_refuses_the_generic_process_boundary(self):
+        from refobs import process_isolation as pi
+        outcome = self.run_native(self.native(), process_isolation=pi.ProcessIsolation())
+        self.assertEqual(outcome.abort, "NATIVE_PROCESS_ISOLATION_UNSUPPORTED")
+
+    def test_budget_must_match_the_permit(self):
+        native = self.native(budget=9)
+        outcome = self.run_native(native)
+        self.assertEqual(outcome.abort, "NATIVE_BUDGET_MISMATCH")
+
+    def test_entry_mapping_is_checked_before_the_native_run(self):
+        self.entry = entry_state(sp=0x21FF, mpr=(0xF7, 0xF8, 0, 0, 0, 0, 0, 0))
+        outcome = self.run_native(self.native())
+        self.assertEqual(outcome.abort, ne.ABORT_BRAM_UNGUARDED)
+
+    def test_unreachable_stack_pointer_is_refused(self):
+        self.entry = entry_state(sp=0x3000)
+        outcome = self.run_native(self.native())
+        self.assertEqual(outcome.abort, "SP_OUT_OF_WINDOW")
+
+    def test_uncharged_native_count_is_a_mismatch(self):
+        outcome = self.run_native_with_uncharged(self.native())
+        self.assertEqual(outcome.abort, "INSTRUCTION_CHARGE_MISMATCH")
+
+    def run_native_with_uncharged(self, native):
+        from refobs import permit, runner
+
+        ledger = permit.PermitLedger(
+            now=self.clock,
+            expected_rom_sha256=self.ROM,
+            expected_bram_image_sha256=self.digest,
+            expected_environment_id=self.ENVIRONMENT,
+        )
+
+        class UnchargedPolicy(runner.SafetyPolicy):
+            def charge(self, instructions=1):
+                return None
+
+        approval = permit.ObservationApproval(
+            approval_id="uncharged-approval",
+            slot=self.SLOT,
+            entry=self.ENTRY,
+            run_id="run-1",
+            rom_sha256=self.ROM,
+            bram_image_sha256=self.digest,
+            limits=self.limits,
+            not_after=self.clock.now + 30.0,
+            save_data_protected=True,
+            environment_id=self.ENVIRONMENT,
+        )
+        policy = UnchargedPolicy(ledger, approval, clock=self.clock)
+        environment, binding, _ = self.fresh_envelope(
+            native, policy=policy, ledger=ledger)
+        return environment.run(
+            binding=binding, limits=self.limits, state=self.entry, executor=native)
+
+    def test_hard_deadline_stops_a_slow_native_probe(self):
+        probe = ne.NativeProbeExecutor(
+            self.script("import time\ntime.sleep(30)\n"), self.bios, self.cue,
+            budget=8, timeout_s=30)
+        native = ne.NativeObservationExecutor(probe)
+        limits = self.limits_type(max_seconds=0.2)
+        outcome = self.run_native(native, limits=limits)
+        self.assertEqual(outcome.abort, "EXECUTOR_TIMEOUT")
+
+    def test_reference_runner_runs_the_native_record_stream(self):
+        from refobs import authority, isolation, permit, runner
+
+        clock = self.clock
+        ledger = permit.PermitLedger(
+            now=clock,
+            expected_rom_sha256=self.ROM,
+            expected_bram_image_sha256=self.digest,
+            expected_environment_id=self.ENVIRONMENT,
+        )
+        approval = permit.ObservationApproval(
+            approval_id="runner-native-approval",
+            slot=self.SLOT,
+            entry=self.ENTRY,
+            run_id="run-1",
+            rom_sha256=self.ROM,
+            bram_image_sha256=self.digest,
+            limits=self.limits,
+            not_after=clock.now + 30.0,
+            save_data_protected=True,
+            environment_id=self.ENVIRONMENT,
+        )
+        policy = runner.SafetyPolicy(ledger, approval, clock=clock)
+        consumed = []
+
+        def consume(value, **bindings):
+            consumed.append(value)
+            ledger.consume(value, **bindings)
+
+        outcome = runner.ReferenceRunner(
+            policy,
+            self.native(),
+            consume=consume,
+            isolation=isolation.BramIsolation(
+                self.original,
+                self.working,
+                expected_original_sha256=self.digest,
+                expected_image_sha256=self.digest,
+            ),
+            clock=clock,
+        ).run(
+            slot=self.SLOT,
+            entry=self.ENTRY,
+            run_id="run-1",
+            rom_sha256=self.ROM,
+            bram_image_sha256=self.digest,
+            limits=self.limits,
+            state=self.entry,
+        )
+        self.assertIsNone(outcome.abort)
+        self.assertTrue(outcome.returned)
+        self.assertTrue(outcome.return_proven)
+        self.assertEqual(outcome.report["instructions"], 2)
+        self.assertEqual(len(consumed), 1)
+
+    def test_two_runs_do_not_bleed_bram_state(self):
+        native = self.native()
+        guard = self.isolation.BramIsolation(
+            self.original,
+            self.working,
+            expected_original_sha256=self.digest,
+            expected_image_sha256=self.digest,
+        )
+        first = self.run_native(native, isolation_guard=guard)
+        second = self.run_native(native)
+        self.assertIsNone(first.abort)
+        self.assertIsNone(second.abort)
+        self.assertEqual(first.report["instructions"], second.report["instructions"])
+        self.assertEqual(self.original.read_bytes(), b"0123456789")
+        self.assertEqual(self.working.read_bytes(), b"0123456789")
+
+
+class _TestDoubleAuthority:
+    """TEST DOUBLE ONLY -- not an approval source and never ABI evidence."""
+
+    def verify(self, binding):
+        if not isinstance(binding, object):
+            raise AssertionError
