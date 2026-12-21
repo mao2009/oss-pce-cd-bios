@@ -13,7 +13,7 @@ import sys
 import tempfile
 import threading
 import unittest
-from dataclasses import FrozenInstanceError, replace
+from dataclasses import FrozenInstanceError, fields, replace
 from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
@@ -261,6 +261,103 @@ class SignedApprovalAuthorityTests(ApprovalCase):
             lambda: make_authority(now=NOW - 20).verify(binding()),
         )
 
+    def test_key_expiry_boundary_is_inclusive(self):
+        registry = approval.OwnerKeyRegistry([
+            approval.OwnerKey(
+                key_id=TEST_KEY_ID, public_key=TEST_PUBLIC_KEY,
+                not_before=0, not_after=NOW,
+            )
+        ])
+        self.assert_refused(
+            "APPROVAL_KEY_EXPIRED",
+            lambda: make_authority(registry=registry, now=NOW).verify(binding()),
+        )
+
+    def test_key_start_boundary_is_valid(self):
+        registry = approval.OwnerKeyRegistry([
+            approval.OwnerKey(
+                key_id=TEST_KEY_ID, public_key=TEST_PUBLIC_KEY,
+                not_before=NOW, not_after=NOW + 1000,
+            )
+        ])
+        self.assertIsNone(make_authority(registry=registry, now=NOW).verify(binding()))
+
+    def test_record_expiry_boundary_is_inclusive(self):
+        record = make_record(not_after=NOW + 100)
+        self.assert_refused(
+            "APPROVAL_RECORD_EXPIRED",
+            lambda: make_authority(signed=sign(record), now=NOW + 100).verify(binding()),
+        )
+
+    def test_constructor_refuses_untrusted_types(self):
+        class LimitsSubclass(Limits):
+            pass
+
+        class RecordSubclass(approval.ApprovalRecord):
+            pass
+
+        class SignedSubclass(approval.SignedApproval):
+            pass
+
+        class KeySubclass(approval.OwnerKey):
+            pass
+
+        class RegistrySubclass(approval.OwnerKeyRegistry):
+            pass
+
+        class BindingSubclass(authority.ExecutionBinding):
+            pass
+
+        record_values = {
+            f.name: getattr(make_record(), f.name) for f in fields(approval.ApprovalRecord)
+        }
+        key_values = dict(
+            key_id=TEST_KEY_ID, public_key=TEST_PUBLIC_KEY,
+            not_before=0, not_after=NOW + 1000,
+        )
+        binding_values = {
+            f.name: getattr(binding(), f.name) for f in fields(authority.ExecutionBinding)
+        }
+        cases = [
+            ("APPROVAL_MALFORMED", lambda: approval.SignedApprovalAuthority(
+                approval=SignedSubclass(record=make_record(), signature=sign().signature),
+                registry=TEST_REGISTRY, now=FixedClock(), expected_limits=LIMITS)),
+            ("OWNER_REGISTRY_MALFORMED", lambda: approval.SignedApprovalAuthority(
+                approval=sign(), registry=RegistrySubclass(), now=FixedClock(),
+                expected_limits=LIMITS)),
+            ("APPROVAL_LIMITS_INVALID", lambda: approval.SignedApprovalAuthority(
+                approval=sign(), registry=TEST_REGISTRY, now=FixedClock(),
+                expected_limits=LimitsSubclass())),
+            ("APPROVAL_CLOCK_INVALID", lambda: approval.SignedApprovalAuthority(
+                approval=sign(), registry=TEST_REGISTRY, now=None,
+                expected_limits=LIMITS)),
+            ("APPROVAL_NONCE_STORE_UNAVAILABLE", lambda: approval.SignedApprovalAuthority(
+                approval=sign(), registry=TEST_REGISTRY, now=FixedClock(),
+                expected_limits=LIMITS, nonce_store=object())),
+            ("APPROVAL_SAVE_DATA_INVALID", lambda: approval.SignedApprovalAuthority(
+                approval=sign(), registry=TEST_REGISTRY, now=FixedClock(),
+                expected_limits=LIMITS, expected_save_data_protected=1)),
+        ]
+        for code, call in cases:
+            with self.subTest(code=code):
+                self.assert_refused(code, call)
+
+        self.assert_refused(
+            "APPROVAL_MALFORMED",
+            lambda: approval.SignedApproval(RecordSubclass(**record_values), sign().signature),
+        )
+        self.assert_refused(
+            "APPROVAL_LIMITS_INVALID", lambda: make_record(limits=LimitsSubclass())
+        )
+        self.assert_refused(
+            "OWNER_REGISTRY_MALFORMED",
+            lambda: approval.OwnerKeyRegistry([KeySubclass(**key_values)]),
+        )
+        self.assert_refused(
+            "BINDING_MALFORMED",
+            lambda: make_authority().verify(BindingSubclass(**binding_values)),
+        )
+
     def test_approval_for_another_target_is_refused(self):
         cases = {
             "APPROVAL_SLOT_MISMATCH": dict(slot=SLOT + 1),
@@ -270,6 +367,11 @@ class SignedApprovalAuthorityTests(ApprovalCase):
             "APPROVAL_BRAM_SHA256_MISMATCH": dict(bram_image_sha256="d" * 64),
             "APPROVAL_ENVIRONMENT_MISMATCH": dict(environment_id="other-environment"),
         }
+        # A future binding field must not be silently left unbounded.
+        self.assertEqual(
+            {name for overrides in cases.values() for name in overrides},
+            {f.name for f in fields(authority.ExecutionBinding)},
+        )
         for code, overrides in cases.items():
             with self.subTest(code=code):
                 self.assert_refused(
@@ -429,12 +531,17 @@ class ApprovalRecordValidationTests(ApprovalCase):
         for code, overrides in cases.items():
             with self.subTest(code=code):
                 self.assert_refused(code, lambda overrides=overrides: make_record(**overrides))
+        self.assert_refused(
+            "APPROVAL_LIMITS_INVALID",
+            lambda: make_record(limits=Limits(max_seconds=0.0001)),
+        )
 
     def test_time_window_is_validated(self):
         cases = {
             "APPROVAL_ISSUED_AT_INVALID": dict(issued_at=float("nan")),
             "APPROVAL_NOT_AFTER_INVALID": dict(not_after=float("inf")),
             "APPROVAL_WINDOW_INVALID": dict(not_after=NOW - 10),
+            "APPROVAL_TIME_PRECISION_INVALID": dict(issued_at=NOW - 10 + 0.0001),
         }
         for code, overrides in cases.items():
             with self.subTest(code=code):
@@ -459,25 +566,32 @@ class CanonicalEncodingTests(unittest.TestCase):
 
     def test_every_signed_field_changes_the_bytes(self):
         base = make_record()
-        changes = [
-            dict(approval_id="approval-2"),
-            dict(key_id="test-only-owner-key-2"),
-            dict(environment_id="other-environment"),
-            dict(environment_key_fingerprint="f" * 64),
-            dict(slot=SLOT + 1),
-            dict(entry=ENTRY + 1),
-            dict(run_id="run-2"),
-            dict(rom_sha256="c" * 64),
-            dict(bram_image_sha256="d" * 64),
-            dict(limits=Limits(max_calls=2)),
-            dict(save_data_protected=False),
-            dict(issued_at=NOW - 9),
-            dict(not_after=NOW + 101),
-            dict(nonce="2" * 64),
-        ]
-        for overrides in changes:
-            with self.subTest(overrides=overrides):
-                self.assertNotEqual(base.signing_bytes(), make_record(**overrides).signing_bytes())
+        changes = {
+            "approval_id": "approval-2",
+            "key_id": "test-only-owner-key-2",
+            "environment_id": "other-environment",
+            "environment_key_fingerprint": "f" * 64,
+            "slot": SLOT + 1,
+            "entry": ENTRY + 1,
+            "run_id": "run-2",
+            "rom_sha256": "c" * 64,
+            "bram_image_sha256": "d" * 64,
+            "limits": Limits(max_calls=2),
+            "save_data_protected": False,
+            "issued_at": NOW - 9,
+            "not_after": NOW + 101,
+            "nonce": "2" * 64,
+        }
+        # ``schema`` has exactly one valid value; test_schema_must_match covers
+        # it. Any future field must be added here or this assertion fails.
+        self.assertEqual(
+            set(changes) | {"schema"}, {f.name for f in fields(approval.ApprovalRecord)}
+        )
+        for name, value in changes.items():
+            with self.subTest(field=name):
+                self.assertNotEqual(
+                    base.signing_bytes(), make_record(**{name: value}).signing_bytes()
+                )
 
 
 class OwnerKeyRegistryTests(ApprovalCase):
@@ -501,6 +615,41 @@ class OwnerKeyRegistryTests(ApprovalCase):
                 "OWNER_REGISTRY_UNAVAILABLE",
                 lambda: approval.OwnerKeyRegistry.load(missing),
             )
+
+    def test_registry_too_large_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "registry.json"
+            path.write_bytes(b"x" * ((1 << 20) + 1))
+            self.assert_refused(
+                "OWNER_REGISTRY_TOO_LARGE",
+                lambda: approval.OwnerKeyRegistry.load(path),
+            )
+
+    def test_duplicate_public_key_is_refused(self):
+        key = approval.OwnerKey(
+            key_id=TEST_KEY_ID, public_key=TEST_PUBLIC_KEY,
+            not_before=0, not_after=NOW + 1000,
+        )
+        second = approval.OwnerKey(
+            key_id="second-key-id", public_key=TEST_PUBLIC_KEY,
+            not_before=0, not_after=NOW + 1000,
+        )
+        self.assert_refused(
+            "OWNER_KEY_DUPLICATE",
+            lambda: approval.OwnerKeyRegistry([key, second]),
+        )
+        self.assert_refused(
+            "OWNER_KEY_DUPLICATE",
+            lambda: approval.OwnerKeyRegistry.from_mapping({
+                "schema": approval.REGISTRY_SCHEMA,
+                "keys": [
+                    {"key_id": TEST_KEY_ID, "public_key": TEST_PUBLIC_KEY.hex(),
+                     "not_before": 0, "not_after": NOW + 1000},
+                    {"key_id": "second-key-id", "public_key": TEST_PUBLIC_KEY.hex(),
+                     "not_before": 0, "not_after": NOW + 1000},
+                ],
+            }),
+        )
 
     def test_invalid_json_is_refused(self):
         with tempfile.TemporaryDirectory() as directory:

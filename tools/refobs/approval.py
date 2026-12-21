@@ -63,8 +63,15 @@ def _is_finite_number(value):
     return type(value) in (int, float) and math.isfinite(value)
 
 
+def _round_trips_as_milliseconds(value):
+    """True only when the seconds value survives an integer-millisecond round trip."""
+    return int(round(value * 1000)) / 1000 == value
+
+
 def _seconds_to_ms(value):
-    """Encode a seconds value as integer milliseconds (no float on the wire)."""
+    """Encode seconds as integer milliseconds, refusing silent quantization."""
+    if not _round_trips_as_milliseconds(value):
+        raise Refused("APPROVAL_TIME_PRECISION_INVALID")
     return int(round(value * 1000))
 
 
@@ -126,9 +133,11 @@ class ApprovalRecord:
             raise Refused("APPROVAL_ROM_SHA256_INVALID")
         if not _is_sha256(self.bram_image_sha256):
             raise Refused("APPROVAL_BRAM_SHA256_INVALID")
-        if not isinstance(self.limits, Limits):
+        if type(self.limits) is not Limits:
             raise Refused("APPROVAL_LIMITS_INVALID")
         if not _is_finite_number(self.limits.max_seconds):
+            raise Refused("APPROVAL_LIMITS_INVALID")
+        if not _round_trips_as_milliseconds(self.limits.max_seconds):
             raise Refused("APPROVAL_LIMITS_INVALID")
         if type(self.save_data_protected) is not bool:
             raise Refused("APPROVAL_SAVE_DATA_INVALID")
@@ -138,6 +147,8 @@ class ApprovalRecord:
             raise Refused("APPROVAL_NOT_AFTER_INVALID")
         if self.not_after <= self.issued_at:
             raise Refused("APPROVAL_WINDOW_INVALID")
+        _seconds_to_ms(self.issued_at)
+        _seconds_to_ms(self.not_after)
         if not isinstance(self.nonce, str) or _NONCE.fullmatch(self.nonce) is None:
             raise Refused("APPROVAL_NONCE_INVALID")
 
@@ -185,7 +196,7 @@ class SignedApproval:
     signature: str
 
     def __post_init__(self):
-        if not isinstance(self.record, ApprovalRecord):
+        if type(self.record) is not ApprovalRecord:
             raise Refused("APPROVAL_MALFORMED")
         if not isinstance(self.signature, str) or _SIGNATURE.fullmatch(self.signature) is None:
             raise Refused("APPROVAL_SIGNATURE_INVALID")
@@ -204,7 +215,7 @@ class OwnerKey:
     def __post_init__(self):
         if not _is_token(self.key_id):
             raise Refused("OWNER_KEY_ID_INVALID")
-        if not isinstance(self.public_key, bytes) or len(self.public_key) != 32:
+        if type(self.public_key) is not bytes or len(self.public_key) != 32:
             raise Refused("OWNER_PUBLIC_KEY_INVALID")
         if not _is_finite_number(self.not_before) or self.not_before < 0:
             raise Refused("OWNER_KEY_TIMES_INVALID")
@@ -228,12 +239,18 @@ class OwnerKeyRegistry:
     def __init__(self, keys=()):
         keys = tuple(keys)
         by_id = {}
+        by_public_key = {}
         for key in keys:
-            if not isinstance(key, OwnerKey):
+            if type(key) is not OwnerKey:
                 raise Refused("OWNER_REGISTRY_MALFORMED")
             if key.key_id in by_id:
                 raise Refused("OWNER_KEY_DUPLICATE")
+            # Revocation is per key id, so a second key id for the same public
+            # key would bypass it. One public key, one registry entry.
+            if key.public_key in by_public_key:
+                raise Refused("OWNER_KEY_DUPLICATE")
             by_id[key.key_id] = key
+            by_public_key[key.public_key] = key.key_id
         self._keys = keys
         self._by_id = by_id
 
@@ -254,18 +271,18 @@ class OwnerKeyRegistry:
 
     @classmethod
     def from_mapping(cls, data):
-        if not isinstance(data, dict):
+        if type(data) is not dict:
             raise Refused("OWNER_REGISTRY_MALFORMED")
         if set(data) - {"schema", "comment", "keys"}:
             raise Refused("OWNER_REGISTRY_MALFORMED")
         if data.get("schema") != REGISTRY_SCHEMA:
             raise Refused("OWNER_REGISTRY_SCHEMA_INVALID")
         entries = data.get("keys")
-        if not isinstance(entries, list):
+        if type(entries) is not list:
             raise Refused("OWNER_REGISTRY_MALFORMED")
         keys = []
         for entry in entries:
-            if not isinstance(entry, dict):
+            if type(entry) is not dict:
                 raise Refused("OWNER_REGISTRY_MALFORMED")
             if set(entry) - {"key_id", "public_key", "not_before", "not_after", "revoked"}:
                 raise Refused("OWNER_REGISTRY_MALFORMED")
@@ -333,15 +350,15 @@ class SignedApprovalAuthority:
 
     def __init__(self, *, approval, registry, now, expected_limits,
                  nonce_store=None, expected_save_data_protected=True):
-        if not isinstance(approval, SignedApproval):
+        if type(approval) is not SignedApproval:
             raise Refused("APPROVAL_MALFORMED")
         if registry is None:
             registry = OwnerKeyRegistry.empty()
-        if not isinstance(registry, OwnerKeyRegistry):
+        if type(registry) is not OwnerKeyRegistry:
             raise Refused("OWNER_REGISTRY_MALFORMED")
         if not callable(now):
             raise Refused("APPROVAL_CLOCK_INVALID")
-        if not isinstance(expected_limits, Limits):
+        if type(expected_limits) is not Limits:
             raise Refused("APPROVAL_LIMITS_INVALID")
         if nonce_store is not None and not callable(getattr(nonce_store, "consume", None)):
             raise Refused("APPROVAL_NONCE_STORE_UNAVAILABLE")
@@ -364,7 +381,7 @@ class SignedApprovalAuthority:
             raise Refused("APPROVAL_VERIFICATION_FAILED") from None
 
     def _verify(self, binding):
-        if not isinstance(binding, ExecutionBinding):
+        if type(binding) is not ExecutionBinding:
             raise Refused("BINDING_MALFORMED")
         if not self._registry.is_configured:
             raise Refused("APPROVAL_REGISTRY_UNCONFIGURED")

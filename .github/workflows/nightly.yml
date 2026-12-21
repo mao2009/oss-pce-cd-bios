@@ -46,6 +46,11 @@ jobs:
         run: make setup
       - name: Build original HuCARD fixture
         run: make build
+      - name: Install pinned host Python requirements
+        # `make test` below keeps the plain `python3` invocation this repo's
+        # artifact guard requires, so the packages go to that interpreter's
+        # user site. A missing library fails the step instead of being skipped.
+        run: python3 -m pip install --user --break-system-packages --disable-pip-version-check -r requirements-host.txt
       - name: Host tests (no Geargrafx needed)
         run: make test
       - name: Real Geargrafx tests (required, fail-closed; Issue #398)
