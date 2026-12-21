@@ -147,6 +147,32 @@ class HardDeadlineTests(unittest.TestCase):
         self.assertIs(signal.getsignal(signal.SIGALRM), previous_handler)
         self.assertEqual(signal.setitimer(signal.ITIMER_REAL, 0), (0.0, 0.0))
 
+    def test_a_signal_delivered_during_teardown_is_inert(self):
+        # A pending SIGALRM can arrive after the timer is cancelled but before
+        # the previous handler is restored. It must not re-arm the timer, raise
+        # into the teardown, or leave the process-wide flag set.
+        deadline = HardDeadline(5)
+        real_setitimer = signal.setitimer
+        zero_calls = []
+
+        def deliver_during_teardown(which, seconds, interval=0.0):
+            if seconds == 0:
+                zero_calls.append(which)
+                if len(zero_calls) == 2:  # the teardown cancel, not __enter__'s probe
+                    signal.getsignal(signal.SIGALRM)(signal.SIGALRM, None)
+            return real_setitimer(which, seconds, interval)
+
+        try:
+            with mock.patch.object(hardstop.signal, "setitimer",
+                                   side_effect=deliver_during_teardown):
+                with deadline:
+                    pass
+        finally:
+            hardstop._ACTIVE = False
+        self.assertFalse(deadline.expired)
+        self.assertFalse(deadline._active)
+        self.assertFalse(hardstop._ACTIVE)
+
     def test_non_main_thread_refuses_unavailable(self):
         outcome = []
 

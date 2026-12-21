@@ -1332,6 +1332,48 @@ class NativeLaunchBoundaryTests(unittest.TestCase):
             executor.run()
         self.assert_reaped(self.pid())
 
+    def test_group_is_signalled_while_the_leader_is_still_unreaped(self):
+        # Mutant discriminator for the ownership order: the group kill must
+        # happen while the leader is still an unreaped zombie (returncode is
+        # None), because that zombie is what reserves PID/PGID.
+        executor = self.executor(script=self.child_script(sleep=5.0),
+                                 timeout_s=0.05)
+        real_popen = ne.subprocess.Popen
+        real_killpg = os.killpg
+        processes = []
+        group_calls = []
+
+        def capture(*args, **kwargs):
+            process = real_popen(*args, **kwargs)
+            processes.append(process)
+            return process
+
+        def record_killpg(pgid, sig):
+            if sig == signal.SIGKILL:
+                group_calls.append((pgid, processes[-1].returncode))
+            return real_killpg(pgid, sig)
+
+        with mock.patch.object(ne.subprocess, "Popen", side_effect=capture), \
+                mock.patch.object(ne.os, "killpg", side_effect=record_killpg):
+            with self.assertRaises(ne.NativeProbeTimeout):
+                executor.run()
+        self.assertTrue(group_calls)
+        # A reaped-then-signalled mutant would record an int here.
+        self.assertEqual([returncode for _, returncode in group_calls], [None])
+        self.assert_reaped(self.pid())
+
+    def test_lost_ownership_before_signal_never_kills_the_group(self):
+        # ECHILD from waitid(WNOWAIT) means the leader was reaped elsewhere:
+        # the numeric PGID is no longer reserved, so no signal may be sent.
+        executor = self.executor()
+        process = mock.Mock(pid=0x7FFFFFF0, returncode=None)
+        with mock.patch.object(ne.os, "waitid", side_effect=ChildProcessError), \
+                mock.patch.object(ne.os, "killpg") as killpg:
+            with self.assertRaises(ne.NativeProbeError) as caught:
+                executor._stop_and_reap(process)
+        self.assertIn("ownership lost", str(caught.exception))
+        killpg.assert_not_called()
+
     def test_cleanup_failure_is_fail_closed(self):
         executor = self.executor(script=self.child_script(sleep=0.0))
         with mock.patch.object(executor, "_await_group_gone", return_value=False):

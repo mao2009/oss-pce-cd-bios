@@ -141,10 +141,13 @@ class HardDeadline:
         global _ACTIVE
         if self._stopped is None:
             self._stopped = self._clock()
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, self._previous_handler)
+        # Disarm the handler before cancelling the timer or restoring the
+        # previous disposition: a SIGALRM delivered in that window (or invoked
+        # synchronously) must not re-arm the timer or raise into the teardown.
         self._active = False
         _ACTIVE = False
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, self._previous_handler)
         self._restore_previous_timer()
 
     def _restore_previous_timer(self):
