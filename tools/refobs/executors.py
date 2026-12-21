@@ -54,10 +54,10 @@ def executor_identity(executor):
 
     The identity is an opaque, strictly shaped token (for example
     ``host-model:synthetic`` or ``native-probe:geargrafx``). It names the
-    executor implementation and its execution class so an approval authority
-    that supports it can bind it. It is *asserted* by the executor, not
-    attested environment integrity. Attribute access is untrusted: a raising or malformed value is
-    ``None``.
+    executor implementation and its execution class; an Owner approval can bind
+    it so one approval cannot be used with a different executor. Like the
+    environment id it is *asserted* by the executor, not attested. Attribute
+    access is untrusted: a raising or malformed value is ``None``.
     """
     try:
         value = getattr(executor, EXECUTOR_ID_ATTR, None)

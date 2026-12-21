@@ -40,6 +40,15 @@ stays 0/81.
   spoofed string, a foreign sentinel or a raising attribute is `UNKNOWN` and
   refused with `EXECUTOR_UNMARKED`. `NATIVE` marks the record-stream executor
   only: it is never genuine System Card execution and never releases the gate.
+  It also reads the executor's declared identity token
+  (`_refobs_executor_id`), the value an Owner approval can bind.
+- `nonce_store.py` -- the durable, atomic replay guard for Owner approvals
+  (Issue #1305). SQLite with `synchronous=FULL` and one `BEGIN IMMEDIATE`
+  transaction per attempt; `(namespace, nonce)` is the primary key, so exactly
+  one concurrent process wins and one approval source cannot consume another's
+  nonce. A row is pruned only after its approval's `not_after` (plus an
+  optional retention grace). Unconfigured, corrupt, read-only, busy or
+  unavailable storage raises a fixed refusal, never a path or nonce.
 - `runner.py` -- orders authorize, one-time consume, entry preflight, executor,
   post-checks, finish and sanitize. The post-run BRAM report is validated once
   inside the exception boundary: a malformed report is `BRAM_CHECK_MALFORMED`,
@@ -168,10 +177,11 @@ test double is never ABI evidence.
 
 `approval.py` implements an offline, Ed25519-signed Owner approval source.
 `ApprovalRecord` strictly validates its schema, ids, environment token,
-key fingerprint, slot, entry, run id, ROM and disposable-BRAM digests, limits,
-save-data claim, validity window and nonce. `signing_bytes()` is canonical and
-domain-separated: a fixed domain prefix plus sorted, typed JSON, with seconds
-encoded as integer milliseconds so no float formatting is ever signed.
+key fingerprint, executor identity, slot, entry, run id, ROM and
+disposable-BRAM digests, limits, save-data claim, validity window and nonce.
+`signing_bytes()` is canonical and domain-separated: a fixed domain prefix plus
+sorted, typed JSON, with seconds encoded as integer milliseconds so no float
+formatting is ever signed.
 
 `OwnerKeyRegistry` is a strict loader for a reviewed JSON registry. The
 production file `tools/refobs/trust/owner_keys.json` has an empty key list, so
@@ -191,10 +201,71 @@ one registered key signed that record; it is not attested-environment
 integrity, and the environment id stays an opaque token claimed by the binding.
 
 Replay protection requires an explicit `NonceStore` whose `consume()` marks a
-nonce durably and atomically before returning true for its first use. The
-authority consumes the nonce only after every other check passes, and refuses
-with `APPROVAL_NONCE_STORE_UNAVAILABLE` when no store is configured: the
-production default cannot accept a replayed approval.
+nonce durably and atomically before returning true for its first use. It also
+receives the approval's `not_after` and the `now` the authority already used,
+so the authority and the store share one clock source and a store can keep the
+nonce at least as long as the approval can be valid. The authority consumes the
+nonce only after every other check passes, and refuses with
+`APPROVAL_NONCE_STORE_UNAVAILABLE` when no store is configured: the production
+default cannot accept a replayed approval. `nonce_store.NonceStore` is the
+persistent implementation; an in-memory store is a test double only.
+
+The persistent store's retention guarantee is deliberately narrow: a later
+attempt for the same nonce can never revive **its own** row (the row is selected
+before pruning and its expiry may only grow), but once a row is pruned there is
+no tombstone. The durable per-namespace clock high-water mark closes that gap
+for the same signed record: an approval whose `not_after` is not after the
+highest clock value ever observed is refused even when the supplied clock
+rolled back, and a row can only be pruned at a time at or after its
+`not_after`. The mark accepts a bounded skew (`clock_skew_seconds`) so
+concurrent callers that capture `now` in a different order than they commit
+are not refused; a larger step back is `NONCE_STORE_CLOCK_ROLLBACK`. This
+holds for every retention and skew setting (including `retention=0` and
+`skew=0`). What remains outside the store is the Owner-side invariant that a
+nonce is signed for at most one approval, plus storage integrity: **deleting or
+rolling back the database file, or restoring an older backup, can resurrect a
+pruned nonce**. Those are production-enablement prerequisites (durable,
+non-rollback storage), not properties this module can enforce. Pruning and the
+clock mark are per namespace. Fixed store refusals (`NONCE_STORE_BUSY`,
+`NONCE_STORE_CLOCK_ROLLBACK`) are re-raised unchanged by the authority and are
+allowlisted for the sanitized report instead of collapsing to
+`APPROVAL_NONCE_STORE_ERROR`.
+
+### Structural binding to the run (Issue #1305)
+
+`SignedApprovalAuthority.verify(binding)` still implements the
+`ApprovalAuthority` protocol using the limits/save-data values pinned at
+construction. It requires `expected_executor_id` to be pinned: without one it
+refuses with `APPROVAL_EXECUTOR_UNBOUND` rather than skipping the executor
+binding. It is no longer the strongest entry point: `verify_for(binding,
+*, limits, save_data_protected, executor_id)` takes the **actual** run values
+and compares them with the signed record before consuming the nonce. The
+execution envelope calls `verify_for` whenever the authority provides it, and
+falls back to `verify` for other authorities. The limits passed to the
+envelope's authorize/consume/deadline are the same object checked against the
+record, so a widened run cannot spend the approval.
+
+The envelope derives `save_data_protected` from the configured BRAM isolation
+guard (disposable copy at a different path, pinned original digest), not from a
+constructor-pinned expectation or from the approval itself. `executor_id` is
+the executor's declared identity token: an opaque, strictly shaped string such
+as `host-model:synthetic` or `native-probe:geargrafx`, asserted by the executor
+(like the environment id, not attested). It distinguishes an executor
+implementation and its execution class, so an approval signed for one
+executor cannot be used with another. A missing identity is
+`EXECUTOR_IDENTITY_MISSING`; a record/run mismatch is
+`APPROVAL_EXECUTOR_MISMATCH`.
+
+Failure contract: an approval authorizes at most one attempt. Once the
+authority has consumed the nonce, a later refusal (permit, binding, preflight,
+executor) does not refund it. Retrying the same approval is refused as
+`APPROVAL_REPLAYED`; that is deliberate, so a failed attempt can never be
+retried until it succeeds. A nonce is therefore never consumed by a run whose
+signed values did not match.
+
+The pinned host dependencies (`cryptography`, `cffi`, `pycparser`, `PyYAML`)
+are hash-locked in `requirements-host.txt`; `docs/host-dependencies-audit.md`
+records provenance and the upgrade policy.
 
 ## Native-core record stream (`native_executor.py`)
 

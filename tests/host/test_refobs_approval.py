@@ -33,6 +33,7 @@ RUN_ID = "run-1"
 ROM = "a" * 64
 BRAM = "b" * 64
 ENVIRONMENT = "host-test-environment"
+EXECUTOR = "host-model.synthetic-test"
 NONCE = "1" * 64
 NOW = 1000.0
 LIMITS = Limits(max_calls=1, max_instructions=1000, max_seconds=30.0)
@@ -82,7 +83,7 @@ class MemoryNonceStore:
         self._seen = set()
         self._lock = threading.Lock()
 
-    def consume(self, nonce):
+    def consume(self, nonce, *, not_after, now=None):
         with self._lock:
             if nonce in self._seen:
                 return False
@@ -90,13 +91,35 @@ class MemoryNonceStore:
             return True
 
 
+class RecordingNonceStore(MemoryNonceStore):
+    """TEST DOUBLE: records the values the authority passes to the store."""
+
+    def __init__(self):
+        super().__init__()
+        self.calls = []
+
+    def consume(self, nonce, *, not_after, now=None):
+        self.calls.append((nonce, not_after, now))
+        return super().consume(nonce, not_after=not_after, now=now)
+
+
+class RefusingNonceStore:
+    """TEST DOUBLE: a store with a fixed, already-sanitized refusal."""
+
+    def __init__(self, code="NONCE_STORE_BUSY"):
+        self.code = code
+
+    def consume(self, nonce, *, not_after, now=None):
+        raise Refused(self.code)
+
+
 class RaisingNonceStore:
-    def consume(self, nonce):
+    def consume(self, nonce, *, not_after, now=None):
         raise RuntimeError("secret detail that must not escape")
 
 
 class NoneNonceStore:
-    def consume(self, nonce):
+    def consume(self, nonce, *, not_after, now=None):
         return None
 
 
@@ -112,6 +135,7 @@ def make_record(**overrides):
         key_id=TEST_KEY_ID,
         environment_id=ENVIRONMENT,
         environment_key_fingerprint=fingerprint(),
+        executor_id=EXECUTOR,
         slot=SLOT,
         entry=ENTRY,
         run_id=RUN_ID,
@@ -148,7 +172,8 @@ def binding(**overrides):
 
 
 def make_authority(*, signed=None, registry=TEST_REGISTRY, now=NOW,
-                   nonce_store=None, limits=LIMITS, save_data_protected=True):
+                   nonce_store=None, limits=LIMITS, save_data_protected=True,
+                   executor_id=EXECUTOR):
     return approval.SignedApprovalAuthority(
         approval=signed or sign(),
         registry=registry,
@@ -156,6 +181,7 @@ def make_authority(*, signed=None, registry=TEST_REGISTRY, now=NOW,
         expected_limits=limits,
         nonce_store=nonce_store if nonce_store is not None else MemoryNonceStore(),
         expected_save_data_protected=save_data_protected,
+        expected_executor_id=executor_id,
     )
 
 
@@ -173,7 +199,7 @@ class SignedApprovalAuthorityTests(ApprovalCase):
         store = MemoryNonceStore()
         auth = make_authority(nonce_store=store)
         self.assertIsNone(auth.verify(binding()))
-        self.assertFalse(store.consume(NONCE))
+        self.assertFalse(store.consume(NONCE, not_after=NOW + 100))
 
     def test_implements_the_approval_authority_protocol(self):
         self.assertIsInstance(make_authority(), authority.ApprovalAuthority)
@@ -337,6 +363,9 @@ class SignedApprovalAuthorityTests(ApprovalCase):
             ("APPROVAL_SAVE_DATA_INVALID", lambda: approval.SignedApprovalAuthority(
                 approval=sign(), registry=TEST_REGISTRY, now=FixedClock(),
                 expected_limits=LIMITS, expected_save_data_protected=1)),
+            ("APPROVAL_EXECUTOR_INVALID", lambda: approval.SignedApprovalAuthority(
+                approval=sign(), registry=TEST_REGISTRY, now=FixedClock(),
+                expected_limits=LIMITS, expected_executor_id="../path")),
         ]
         for code, call in cases:
             with self.subTest(code=code):
@@ -400,8 +429,15 @@ class SignedApprovalAuthorityTests(ApprovalCase):
             now=FixedClock(),
             expected_limits=LIMITS,
             nonce_store=None,
+            expected_executor_id=EXECUTOR,
         )
         self.assert_refused("APPROVAL_NONCE_STORE_UNAVAILABLE", lambda: auth.verify(binding()))
+
+    def test_store_refusal_code_is_preserved(self):
+        for code in ("NONCE_STORE_BUSY", "NONCE_STORE_CLOCK_ROLLBACK"):
+            with self.subTest(code=code):
+                auth = make_authority(nonce_store=RefusingNonceStore(code))
+                self.assert_refused(code, lambda auth=auth: auth.verify(binding()))
 
     def test_raising_nonce_store_becomes_a_fixed_refusal(self):
         auth = make_authority(nonce_store=RaisingNonceStore())
@@ -491,6 +527,168 @@ class SignedApprovalAuthorityTests(ApprovalCase):
                 )
 
 
+class StructuralBindingTests(ApprovalCase):
+    """Issue #1305: the signed record is bound to the ACTUAL run values.
+
+    ``verify_for`` receives the same limits the run will authorize/consume, the
+    real save-data condition and the executor identity. Every mismatch refuses
+    before the nonce is consumed.
+    """
+
+    def consume_directly(self, store, nonce=NONCE):
+        return store.consume(nonce, not_after=NOW + 100)
+
+    def test_valid_verify_for_consumes_the_nonce(self):
+        store = MemoryNonceStore()
+        auth = make_authority(nonce_store=store)
+        self.assertIsNone(
+            auth.verify_for(
+                binding(), limits=LIMITS, save_data_protected=True,
+                executor_id=EXECUTOR,
+            )
+        )
+        self.assertFalse(self.consume_directly(store))
+
+    def test_each_run_value_mismatch_refuses_before_consuming(self):
+        cases = {
+            "APPROVAL_LIMITS_MISMATCH": dict(
+                limits=Limits(max_calls=2, max_instructions=1000, max_seconds=30.0)
+            ),
+            "APPROVAL_SAVE_DATA_MISMATCH": dict(save_data_protected=False),
+            "APPROVAL_EXECUTOR_MISMATCH": dict(executor_id="host-model.other"),
+        }
+        for code, overrides in cases.items():
+            with self.subTest(code=code):
+                store = MemoryNonceStore()
+                auth = make_authority(nonce_store=store)
+                values = dict(
+                    limits=LIMITS, save_data_protected=True, executor_id=EXECUTOR
+                )
+                values.update(overrides)
+                self.assert_refused(
+                    code, lambda auth=auth, values=values: auth.verify_for(binding(), **values)
+                )
+                # The approval was not spent: the first real use still wins.
+                self.assertTrue(self.consume_directly(store))
+
+    def test_widening_any_limit_component_is_refused(self):
+        for limits in (
+            Limits(max_calls=2, max_instructions=1000, max_seconds=30.0),
+            Limits(max_calls=1, max_instructions=2000, max_seconds=30.0),
+            Limits(max_calls=1, max_instructions=1000, max_seconds=31.0),
+        ):
+            with self.subTest(limits=limits):
+                self.assert_refused(
+                    "APPROVAL_LIMITS_MISMATCH",
+                    lambda limits=limits: make_authority().verify_for(
+                        binding(), limits=limits, save_data_protected=True,
+                        executor_id=EXECUTOR,
+                    ),
+                )
+
+    def test_approval_for_another_target_is_refused_through_verify_for(self):
+        cases = {
+            "APPROVAL_SLOT_MISMATCH": dict(slot=SLOT + 1),
+            "APPROVAL_ENTRY_MISMATCH": dict(entry=ENTRY + 1),
+            "APPROVAL_RUN_MISMATCH": dict(run_id="run-2"),
+            "APPROVAL_ROM_SHA256_MISMATCH": dict(rom_sha256="c" * 64),
+            "APPROVAL_BRAM_SHA256_MISMATCH": dict(bram_image_sha256="d" * 64),
+            "APPROVAL_ENVIRONMENT_MISMATCH": dict(environment_id="other-environment"),
+        }
+        for code, overrides in cases.items():
+            with self.subTest(code=code):
+                self.assert_refused(
+                    code,
+                    lambda overrides=overrides: make_authority().verify_for(
+                        binding(**overrides), limits=LIMITS,
+                        save_data_protected=True, executor_id=EXECUTOR,
+                    ),
+                )
+
+    def test_modified_record_is_refused_before_consuming(self):
+        signed = sign()
+        tampered = replace(signed.record, executor_id="host-model.other")
+        store = MemoryNonceStore()
+        auth = make_authority(
+            signed=approval.SignedApproval(tampered, signed.signature), nonce_store=store
+        )
+        self.assert_refused(
+            "APPROVAL_SIGNATURE_INVALID",
+            lambda: auth.verify_for(
+                binding(), limits=LIMITS, save_data_protected=True,
+                executor_id="host-model.other",
+            ),
+        )
+        self.assertTrue(self.consume_directly(store))
+
+    def test_replay_is_refused(self):
+        auth = make_authority(nonce_store=MemoryNonceStore())
+        auth.verify_for(
+            binding(), limits=LIMITS, save_data_protected=True, executor_id=EXECUTOR
+        )
+        self.assert_refused(
+            "APPROVAL_REPLAYED",
+            lambda: auth.verify_for(
+                binding(), limits=LIMITS, save_data_protected=True,
+                executor_id=EXECUTOR,
+            ),
+        )
+
+    def test_approval_swap_after_record_read_does_not_change_the_consumed_nonce(self):
+        # TOCTOU: the clock callback runs after _verify captured the record.
+        # Swapping the approval there must not make the store consume another
+        # nonce (or skip the original one).
+        store = MemoryNonceStore()
+        auth = make_authority(nonce_store=store)
+        other = sign(make_record(nonce="2" * 64))
+        original = auth._approval
+
+        def swap():
+            auth._approval = other
+            return NOW
+
+        auth._now = swap
+        auth.verify_for(
+            binding(), limits=LIMITS, save_data_protected=True, executor_id=EXECUTOR
+        )
+        self.assertIs(auth._approval, other)
+        self.assertFalse(self.consume_directly(store, original.record.nonce))
+        self.assertTrue(self.consume_directly(store, other.record.nonce))
+
+    def test_verify_for_passes_one_clock_and_the_signed_expiry_to_the_store(self):
+        store = RecordingNonceStore()
+        auth = make_authority(nonce_store=store)
+        auth.verify_for(
+            binding(), limits=LIMITS, save_data_protected=True, executor_id=EXECUTOR
+        )
+        self.assertEqual(store.calls, [(NONCE, NOW + 100, NOW)])
+
+    def test_verify_without_an_executor_binding_is_refused(self):
+        self.assert_refused(
+            "APPROVAL_EXECUTOR_UNBOUND",
+            lambda: make_authority(executor_id=None).verify(binding()),
+        )
+
+    def test_verify_for_rejects_malformed_arguments(self):
+        cases = {
+            "APPROVAL_LIMITS_INVALID": dict(
+                limits=object(), save_data_protected=True, executor_id=EXECUTOR
+            ),
+            "APPROVAL_SAVE_DATA_INVALID": dict(
+                limits=LIMITS, save_data_protected=1, executor_id=EXECUTOR
+            ),
+            "APPROVAL_EXECUTOR_INVALID": dict(
+                limits=LIMITS, save_data_protected=True, executor_id="../path"
+            ),
+        }
+        for code, values in cases.items():
+            with self.subTest(code=code):
+                self.assert_refused(
+                    code,
+                    lambda values=values: make_authority().verify_for(binding(), **values),
+                )
+
+
 class ApprovalRecordValidationTests(ApprovalCase):
     def test_record_is_frozen(self):
         with self.assertRaises(FrozenInstanceError):
@@ -506,6 +704,7 @@ class ApprovalRecordValidationTests(ApprovalCase):
             "APPROVAL_ENVIRONMENT_INVALID": dict(environment_id="../path"),
             "APPROVAL_RUN_ID_INVALID": dict(run_id=""),
             "APPROVAL_NONCE_INVALID": dict(nonce="xyz"),
+            "APPROVAL_EXECUTOR_INVALID": dict(executor_id=""),
         }
         for code, overrides in cases.items():
             with self.subTest(code=code):
@@ -562,7 +761,7 @@ class CanonicalEncodingTests(unittest.TestCase):
         first = record.signing_bytes()
         second = make_record().signing_bytes()
         self.assertEqual(first, second)
-        self.assertTrue(first.startswith(b"pce-refobs/owner-approval/v1\x00"))
+        self.assertTrue(first.startswith(b"pce-refobs/owner-approval/v2\x00"))
 
     def test_every_signed_field_changes_the_bytes(self):
         base = make_record()
@@ -571,6 +770,7 @@ class CanonicalEncodingTests(unittest.TestCase):
             "key_id": "test-only-owner-key-2",
             "environment_id": "other-environment",
             "environment_key_fingerprint": "f" * 64,
+            "executor_id": "host-model.other",
             "slot": SLOT + 1,
             "entry": ENTRY + 1,
             "run_id": "run-2",

@@ -15,12 +15,14 @@ execution stays disabled: ``runner.ReferenceRunner`` still refuses with
 ``GENUINE_EXECUTION_DISABLED`` until Issue #173's enablement conditions are met
 and the Owner approves.
 """
+import os
 import time
 from dataclasses import dataclass, replace
 
 from . import preflight
 from .contract import EntryState, Observation, Permit, Refused
-from .executors import GENUINE, NATIVE, UNKNOWN, classify_executor
+from .executors import GENUINE, NATIVE, UNKNOWN, classify_executor, executor_identity
+from .permit import is_sha256
 from .hardstop import HardDeadline, HardStopTimeout
 from .mediated import InstructionMeter, MediatedMachine
 from .native_executor import (
@@ -49,6 +51,26 @@ def _validated_isolation_flags(report):
     if not isinstance(original, bool) or not isinstance(image, bool):
         return None
     return original, image
+
+
+def _save_data_protected(isolation):
+    """The run's real save-data condition, derived from BRAM isolation.
+
+    Save data is protected only when the run works on a disposable copy that is
+    a different path from the original and the original image digest is pinned.
+    This is a structural property of the configured guard, not a value copied
+    from an approval or a constructor argument. Any missing or raising attribute
+    is unprotected (``False``).
+    """
+    try:
+        original = os.fspath(getattr(isolation, "original_path"))
+        working = os.fspath(getattr(isolation, "working_path"))
+        expected_original = getattr(isolation, "expected_original_sha256")
+    except Exception:
+        return False
+    if os.path.realpath(original) == os.path.realpath(working):
+        return False
+    return is_sha256(expected_original)
 
 
 def _classify_return(observation, abort):
@@ -122,9 +144,9 @@ class ExecutionEnvelope:
         self._clock = clock
         self._process_isolation = process_isolation
 
-    def _require_isolation(self):
-        begin = getattr(self._isolation, "begin", None)
-        verify_after = getattr(self._isolation, "verify_after", None)
+    def _require_isolation(self, isolation):
+        begin = getattr(isolation, "begin", None)
+        verify_after = getattr(isolation, "verify_after", None)
         if not callable(begin) or not callable(verify_after):
             raise Refused("BRAM_ISOLATION_MISSING")
         return begin
@@ -193,9 +215,29 @@ class ExecutionEnvelope:
         meter = None
         deadline = None
         isolation_started = False
+        # Pin the guard once: the save-data answer, the permit cross-check, the
+        # begin/verify pair and the process-isolation handoff all see the same
+        # object even if an attribute is swapped concurrently.
+        isolation = self._isolation
         try:
             # 1. The authority is the only approval source, and it decides first.
-            self._authority.verify(binding)
+            # When it supports the structural entry point, it receives the real
+            # run values -- the same ``limits`` used below, the derived save-data
+            # condition and the executor's identity -- so the signed record is
+            # checked against this run before the nonce is consumed.
+            verify_for = getattr(self._authority, "verify_for", None)
+            if callable(verify_for):
+                executor_id = executor_identity(executor)
+                if executor_id is None:
+                    raise Refused("EXECUTOR_IDENTITY_MISSING")
+                verify_for(
+                    binding,
+                    limits=limits,
+                    save_data_protected=_save_data_protected(isolation),
+                    executor_id=executor_id,
+                )
+            else:
+                self._authority.verify(binding)
             # 2. Authorize from the binding values (the policy never self-issues).
             permit = self._policy.authorize(
                 slot=binding.slot,
@@ -208,7 +250,7 @@ class ExecutionEnvelope:
             if not isinstance(permit, Permit):
                 raise Refused("PERMIT_MALFORMED")
             # 3. One permit, one binding, one isolation pin set.
-            self._permit_binding.check(permit, binding, self._isolation)
+            self._permit_binding.check(permit, binding, isolation)
             # 4. Consume exactly once, re-verifying every binding keyword.
             self._consume(
                 permit,
@@ -273,7 +315,7 @@ class ExecutionEnvelope:
                     executor=executor,
                     state=state,
                     limits=limits,
-                    isolation=self._isolation,
+                    isolation=isolation,
                     policy=self._policy,
                     permit=permit,
                 )
@@ -283,7 +325,7 @@ class ExecutionEnvelope:
                 if observation is None and abort is None:
                     raise Refused("OBSERVATION_MALFORMED")
             else:
-                begin = self._require_isolation()
+                begin = self._require_isolation(isolation)
                 begin()
                 isolation_started = True
                 # 7. The only memory surface and the in-flight meter.
@@ -320,7 +362,7 @@ class ExecutionEnvelope:
             bram_abort = None
             if isolation_started:
                 try:
-                    isolation_report = self._isolation.verify_after()
+                    isolation_report = isolation.verify_after()
                     flags = _validated_isolation_flags(isolation_report)
                     if flags is None:
                         bram_abort = "BRAM_CHECK_MALFORMED"
