@@ -20,9 +20,10 @@ from dataclasses import dataclass, replace
 
 from . import preflight
 from .contract import EntryState, Observation, Permit, Refused
-from .executors import GENUINE, UNKNOWN, classify_executor
+from .executors import GENUINE, NATIVE, UNKNOWN, classify_executor
 from .hardstop import HardDeadline, HardStopTimeout
 from .mediated import InstructionMeter, MediatedMachine
+from .native_executor import recheck_native_observation
 from .sanitize import sanitize
 
 ABORT_TIMEOUT = "EXECUTOR_TIMEOUT"
@@ -225,7 +226,38 @@ class ExecutionEnvelope:
                 raise Refused("EXECUTOR_UNMARKED")
             if kind == GENUINE:
                 raise Refused("GENUINE_EXECUTION_DISABLED")
-            if self._process_isolation is not None:
+            if kind == NATIVE:
+                # The native record-stream executor keeps every permit,
+                # binding, consume, preflight and BRAM-isolation check, but it
+                # has its own memory surface and per-instruction budget: the
+                # Python line meter does not describe native instructions.
+                if self._process_isolation is not None:
+                    raise Refused("NATIVE_PROCESS_ISOLATION_UNSUPPORTED")
+                begin = self._require_isolation()
+                begin()
+                isolation_started = True
+                if permit.save_data_protected is not True:
+                    raise Refused("BRAM_SAVE_DATA_UNPROTECTED")
+                deadline = HardDeadline(limits.max_seconds, clock=self._clock)
+                with deadline:
+                    # ``charge`` is the policy budget, not the Python meter:
+                    # the native executor charges exactly one per executed
+                    # instruction before accepting its record.
+                    observation = executor(
+                        None, self._policy.charge, state, limits
+                    )
+                if deadline.exceeded:
+                    raise HardStopTimeout("hard deadline exceeded")
+                budget = getattr(self._policy, "budget", None)
+                if budget is None:
+                    raise Refused("INSTRUCTION_CHARGE_MISSING")
+                recheck_native_observation(
+                    observation,
+                    permit=permit,
+                    policy=self._policy,
+                    charged_total=budget.instructions,
+                )
+            elif self._process_isolation is not None:
                 # The process boundary owns the deadline and the BRAM begin/
                 # verify pair; its child re-enforces preflight, MMIO mediation
                 # and the instruction meter, and the parent validates the

@@ -24,11 +24,13 @@ from .contract import EntryState, Limits, Observation, Permit, Refused
 from .executors import (
     GENUINE,
     GENUINE_EXECUTOR,
+    NATIVE,
     SYNTHETIC_EXECUTOR,
     UNKNOWN,
     classify_executor,
 )
 from .isolation import BramIsolation
+from .native_executor import recheck_native_observation
 from .permit import is_sha256
 from .sanitize import sanitize, sanitize_code
 
@@ -228,11 +230,11 @@ class ReferenceRunner:
             return_proven = False
         return returned, return_proven, abort
 
-    def _executor_is_genuine(self):
+    def _executor_kind(self):
         kind = classify_executor(self._executor)
         if kind == UNKNOWN:
             raise Refused("EXECUTOR_UNMARKED")
-        return kind == GENUINE
+        return kind
 
     def _check_permit_bindings(self, permit, *, slot, entry, run_id, rom_sha256,
                                bram_image_sha256, limits):
@@ -328,8 +330,8 @@ class ReferenceRunner:
             )
             self._consume(permit)
             self._policy.check_entry(state)
-            genuine = self._executor_is_genuine()
-            if genuine:
+            kind = self._executor_kind()
+            if kind == GENUINE:
                 # Every precondition keeps its specific refusal, but a satisfied
                 # precondition set never authorizes execution: there is no flag,
                 # approval or executor attribute that can reach the callable.
@@ -341,7 +343,14 @@ class ReferenceRunner:
                 self._isolation.begin()
                 isolation_started = True
             started = self._clock()
-            observation = self._executor(state, permit.limits)
+            if kind == NATIVE:
+                # The native child owns its memory surface and charges one
+                # instruction per executed record through the permit budget.
+                observation = self._executor(
+                    None, self._policy.charge, state, permit.limits
+                )
+            else:
+                observation = self._executor(state, permit.limits)
             elapsed = self._clock() - started
             if elapsed > permit.limits.max_seconds:
                 raise Refused("BUDGET_TIME")
@@ -350,7 +359,16 @@ class ReferenceRunner:
                 raise Refused("OBSERVATION_MALFORMED")
             self._check_observation_shape(observation)
             self._check_observation_identity(observation, permit)
-            self._policy.charge(observation.instructions)
+            if kind == NATIVE:
+                budget = getattr(self._policy, "budget", None)
+                recheck_native_observation(
+                    observation,
+                    permit=permit,
+                    policy=self._policy,
+                    charged_total=None if budget is None else budget.instructions,
+                )
+            else:
+                self._policy.charge(observation.instructions)
         except Refused as exc:
             abort = exc.code
         except TimeoutError:

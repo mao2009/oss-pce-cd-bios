@@ -67,7 +67,7 @@ import time
 from dataclasses import dataclass, replace
 
 from .contract import EntryState, Limits, Observation, Permit, Refused
-from .executors import GENUINE, UNKNOWN, classify_executor
+from .executors import GENUINE, NATIVE, UNKNOWN, classify_executor
 from .mediated import InstructionMeter, MediatedMachine
 from .preflight import IRQ_MASK_BIT
 from .sanitize import sanitize_code
@@ -1029,6 +1029,12 @@ class ProcessIsolation:
             return _empty_outcome(ABORT_EXECUTOR_UNMARKED)
         if kind == GENUINE:
             return _empty_outcome(ABORT_GENUINE_DISABLED)
+        if kind == NATIVE:
+            # The native record-stream executor is its own bounded subprocess
+            # with its own parent-side record validation; nesting it inside the
+            # generic fork boundary would meter Python lines, not native
+            # instructions, so the combination is refused.
+            return _empty_outcome("NATIVE_PROCESS_ISOLATION_UNSUPPORTED")
         if not process_isolation_supported():
             return _empty_outcome(ABORT_UNAVAILABLE)
         if not _wait_ownership_available():

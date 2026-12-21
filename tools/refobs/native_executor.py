@@ -5,9 +5,11 @@ This module launches the guarded C++ record probe
 strictly parses its bounded per-instruction record stream and maps it to
 :class:`refobs.contract.Observation`.
 
-It does **not** enable genuine execution. It carries no genuine-executor marker,
-is never handed to :mod:`refobs.runner`, and makes no ABI claim. The default
-project state still refuses genuine execution with ``GENUINE_EXECUTION_DISABLED``.
+It does **not** enable genuine execution. It carries the explicit
+``NATIVE_EXECUTOR`` marker (never the genuine one), and runs only through the
+permit/envelope path as a bounded record-stream executor. It makes no ABI claim.
+The default project state still refuses genuine execution with
+``GENUINE_EXECUTION_DISABLED`` and the JSR gate stays BLOCKED.
 
 Design rules:
 
@@ -36,7 +38,8 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from .contract import EntryState, Observation
+from .contract import EntryState, Limits, Observation, Permit, Refused
+from .executors import NATIVE_EXECUTOR
 
 NATIVE_SCHEMA = "pce-native-executor/v1"
 SLOT_1E = 0x1E
@@ -47,6 +50,12 @@ MAX_INSTRUCTIONS = 100000
 MAX_RECORD_BYTES = 4 * 1024 * 1024
 MAX_WRITES_PER_RECORD = 4096
 MAX_REASON = 64
+# The probe's S register is the low byte of the page-1 stack address. The
+# contract's EntryState.sp is the effective 16-bit address (preflight.py).
+STACK_BASE = 0x2100
+STACK_TOP = STACK_BASE + 0xFF
+BRAM_MPR = 0xF7
+HARDWARE_MPR = 0xFF
 
 # Fixed abort codes published by this adapter.
 ABORT_HARDWARE_PAGE = "HARDWARE_PAGE_REACHABLE"
@@ -57,6 +66,17 @@ ABORT_WRITE_UNATTRIBUTED = "WRITE_UNATTRIBUTED"
 ABORT_BLOCK_TRANSFER = "BLOCK_TRANSFER_UNGUARDED"
 ABORT_RETURN_NOT_PROVEN = "RETURN_NOT_PROVEN"
 ABORT_CAPABILITY = "CAPABILITY_UNAVAILABLE"
+# Boundary codes added when the adapter is connected to the safety envelope.
+ABORT_BRAM_UNGUARDED = "NATIVE_BRAM_UNGUARDED"
+ABORT_BUDGET_INVALID = "NATIVE_BUDGET_INVALID"
+ABORT_BUDGET_MISMATCH = "NATIVE_BUDGET_MISMATCH"
+ABORT_MACHINE_UNEXPECTED = "NATIVE_MACHINE_UNEXPECTED"
+
+# Return-instruction evidence. Only an executed RTS is proven; RTI and
+# IRQ/NMI entry stay UNKNOWN and are refused by the return-proof check.
+RETURN_PROOF_RTS = "RTS"
+RETURN_PROOF_UNKNOWN = "UNKNOWN"
+UNPROVEN_RETURN_OPCODES = frozenset({0x40})  # RTI
 
 _WRITE_KINDS = frozenset({"memory", "attempted", "unattributed", "vdc", "block"})
 _STATUSES = frozenset({"ok", "rejected", "budget_exhausted", "output_cap"})
@@ -154,6 +174,35 @@ class NativeRun:
     requested_max_instructions: int | None = None
     requested_max_record_bytes: int | None = None
 
+    @property
+    def executed(self):
+        """Instructions at the native instruction boundary, not the END self-report."""
+        return len(self.records)
+
+    @property
+    def return_proof_kind(self):
+        """``RTS`` only when an executed RTS is present; RTI/IRQ entry is UNKNOWN."""
+        if any(record.rts for record in self.records):
+            return RETURN_PROOF_RTS
+        if any(record.opcode in UNPROVEN_RETURN_OPCODES for record in self.records):
+            return RETURN_PROOF_UNKNOWN
+        return RETURN_PROOF_UNKNOWN
+
+    def charge(self, charge):
+        """Charge one instruction per executed record, in order.
+
+        The budget is asked for the next instruction *before* that record is
+        accepted into the observation, so an over-budget stream is refused at
+        the boundary instead of being truncated into a partial success. The
+        probe applies the same rule in the child (it checks the budget before
+        each step); this is the parent's independent re-charge.
+        """
+        if not callable(charge):
+            raise NativeRecordError("charge must be callable")
+        for _record in self.records:
+            charge(1)
+        return self.executed
+
     def to_observation(self, entry: EntryState) -> Observation:
         """Map this run to a bounded observation, refusing any uncorroborated claim."""
         if not isinstance(entry, EntryState):
@@ -169,6 +218,10 @@ class NativeRun:
             raise NativeRecordError("START PC is outside the guest region")
         if not self.records:
             raise NativeRecordError("the run executed no instruction")
+        if (self.requested_max_instructions is not None
+                and self.executed > self.requested_max_instructions):
+            raise NativeRecordError(
+                "executed instruction count exceeds the requested budget")
         if (self.requested_allow is not None
                 and (self.end.allow_start, self.end.allow_end) != self.requested_allow):
             raise NativeRecordError("END allowlist differs from the requested allowlist")
@@ -217,10 +270,17 @@ class NativeRun:
                         bram_delta[write.addr] = write.value
                     else:
                         ram_delta[write.addr] = write.value
+        if bram_delta and abort is None:
+            # The native path has no disposable BRAM image wired to it, so a
+            # write that reached bank $F7 is refused instead of being reported.
+            abort = ABORT_BRAM_UNGUARDED
+            returned = False
+            return_proven = False
+            exit_state = None
         return Observation(
             entry=entry,
             exit=exit_state,
-            instructions=self.end.instructions,
+            instructions=self.executed,
             mmio_writes=tuple(mmio),
             ram_delta=ram_delta,
             bram_delta=bram_delta,
@@ -233,6 +293,8 @@ class NativeRun:
         if self.end.hardware_page_reachable or any(0xFF in record.mpr
                                                     for record in self.records):
             return ABORT_HARDWARE_PAGE
+        if any(BRAM_MPR in record.mpr for record in self.records):
+            return ABORT_BRAM_UNGUARDED
         if self.end.mpr_changed or any(record.mpr_changed for record in self.records):
             return ABORT_MPR_CHANGED
         for record in self.records:
@@ -261,13 +323,21 @@ class NativeRun:
             raise NativeRecordError("RETURN_PROOF_UNCORROBORATED: expected exactly one RTS")
         index = rts_records[0]
         rts = self.records[index]
-        if rts.rts_target is None or index + 1 >= len(self.records):
+        if index + 1 >= len(self.records):
             raise NativeRecordError("RETURN_PROOF_UNCORROBORATED: no post-RTS record")
         following = self.records[index + 1]
+        if index != len(self.records) - 2 or following is not self.records[-1]:
+            # The probe executes exactly one instruction after the RTS and then
+            # stops. Later instructions would make the proof a partial-run claim.
+            raise NativeRecordError("RETURN_PROOF_UNCORROBORATED: records continue after the RTS")
+        if rts.rts_target is None:
+            raise NativeRecordError("RETURN_PROOF_UNCORROBORATED: RTS without a target")
         if following.pc != rts.rts_target:
             raise NativeRecordError("RETURN_PROOF_UNCORROBORATED: next PC is not the RTS target")
         if rts.sp != ((rts.sp_in + 2) & 0xFF):
             raise NativeRecordError("RETURN_PROOF_UNCORROBORATED: RTS did not pop two bytes")
+        if rts.sp != self.start.sp:
+            raise NativeRecordError("RETURN_PROOF_UNCORROBORATED: RTS did not restore the entry stack")
         if following.sp_in != rts.sp:
             raise NativeRecordError("RETURN_PROOF_UNCORROBORATED: next record did not start at the post-RTS stack pointer")
         if self.end.return_pc != rts.rts_target:
@@ -619,6 +689,22 @@ class NativeProbeExecutor:
                     process.kill()
                 process.wait()
                 raise NativeProbeError("probe timed out") from None
+            except BaseException:
+                # A hard-deadline signal or Ctrl-C must not leave the probe (or
+                # its process group) running: kill the group, reap the leader,
+                # then let the original exception continue.
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except OSError:
+                    try:
+                        process.kill()
+                    except OSError:
+                        pass
+                try:
+                    process.wait()
+                except OSError:
+                    pass
+                raise
             error_file.seek(0)
             stderr = error_file.read(self.max_record_bytes + 1)
         if len(stderr) > self.max_record_bytes:
@@ -647,3 +733,176 @@ class NativeProbeExecutor:
     def observe(self, entry):
         """Map one bounded run to a :class:`~refobs.contract.Observation`."""
         return self.run().to_observation(entry)
+
+
+def _check_native_entry(state):
+    """Refuse an entry that maps a page the native path cannot isolate.
+
+    The probe only ever writes work RAM (MPR1 = $F8) and rejects any MPR change,
+    so a BRAM bank ($F7) or the hardware page ($FF) in the entry mapping would
+    be reachable before the first record. BRAM has no disposable image wired to
+    this path and the hardware page is never allowed.
+    """
+    if any(value == HARDWARE_MPR for value in state.mpr):
+        raise Refused(ABORT_HARDWARE_PAGE)
+    if any(value == BRAM_MPR for value in state.mpr):
+        raise Refused(ABORT_BRAM_UNGUARDED)
+
+
+def _native_entry_view(state):
+    """Project a 16-bit effective stack EntryState onto the probe's 8-bit S.
+
+    ``preflight`` requires ``EntryState.sp`` in the page-1 window with the
+    effective 16-bit address, while the probe's ``START``/``REC`` records carry
+    the HuC6280 S register. Only the low 256 bytes of that window are reachable
+    through S, so anything else is refused instead of being guessed.
+    """
+    if not STACK_BASE <= state.sp <= STACK_TOP:
+        raise Refused("SP_OUT_OF_WINDOW")
+    return EntryState(
+        slot=state.slot,
+        entry=state.entry,
+        a=state.a,
+        x=state.x,
+        y=state.y,
+        p=state.p,
+        sp=state.sp - STACK_BASE,
+        mpr=tuple(state.mpr),
+    )
+
+
+def _normalize_observation(observation, state):
+    """Publish the boundary's 16-bit stack view, keeping the record's values."""
+    exit_state = observation.exit
+    if exit_state is not None:
+        exit_state = EntryState(
+            slot=exit_state.slot,
+            entry=exit_state.entry,
+            a=exit_state.a,
+            x=exit_state.x,
+            y=exit_state.y,
+            p=exit_state.p,
+            sp=STACK_BASE + exit_state.sp,
+            mpr=tuple(exit_state.mpr),
+        )
+    return Observation(
+        entry=state,
+        exit=exit_state,
+        instructions=observation.instructions,
+        mmio_writes=observation.mmio_writes,
+        ram_delta=observation.ram_delta,
+        bram_delta=observation.bram_delta,
+        returned=observation.returned,
+        return_proven=observation.return_proven,
+        abort=observation.abort,
+    )
+
+
+class NativeObservationExecutor:
+    """Explicitly marked native executor for the permit/envelope path.
+
+    The marker is the package-private ``NATIVE_EXECUTOR`` sentinel: an executor
+    cannot claim this kind by a string. It is not genuine System Card execution
+    -- the probe runs a synthetic guest on the pinned core -- and it never
+    releases the JSR gate.
+
+    ``__call__`` has the envelope executor shape ``(machine, charge, state,
+    limits)``. ``machine`` must be ``None``: the native child has its own
+    memory surface and records every write, and the parent re-checks those
+    records against the permit and policy afterwards.
+    """
+
+    _refobs_executor_kind = NATIVE_EXECUTOR
+
+    def __init__(self, probe):
+        if not isinstance(probe, NativeProbeExecutor):
+            raise ValueError("probe must be a NativeProbeExecutor")
+        self._probe = probe
+
+    @property
+    def probe(self):
+        return self._probe
+
+    def __call__(self, machine, charge, state, limits):
+        if machine is not None:
+            raise Refused(ABORT_MACHINE_UNEXPECTED)
+        if not isinstance(state, EntryState):
+            raise Refused("ENTRY_STATE_MALFORMED")
+        if not isinstance(limits, Limits):
+            raise Refused("PERMIT_LIMITS_INVALID")
+        if not callable(charge):
+            raise Refused("BUDGET_HOOK_MISSING")
+        _check_native_entry(state)
+        budget = limits.max_instructions
+        if type(budget) is not int or not 4 <= budget <= MAX_INSTRUCTIONS:
+            raise Refused(ABORT_BUDGET_INVALID)
+        if self._probe.budget != budget:
+            # The child budget is the only enforcement that can refuse *before*
+            # the next instruction runs, so it must be exactly the permit's.
+            raise Refused(ABORT_BUDGET_MISMATCH)
+        entry_view = _native_entry_view(state)
+        run = self._probe.run()
+        run.charge(charge)
+        return _normalize_observation(run.to_observation(entry_view), state)
+
+
+def recheck_native_observation(observation, *, permit, policy, charged_total):
+    """Parent-side re-check of the child's record against permit and policy.
+
+    Nothing the record says is trusted on its own: entry/exit identity, the
+    instruction count against the charged budget and the permit limit, every
+    MMIO write against the parent's own allowlist, the BRAM condition and the
+    return-claim consistency are all re-derived here.
+    """
+    if not isinstance(observation, Observation):
+        raise Refused("OBSERVATION_MALFORMED")
+    if not isinstance(permit, Permit):
+        raise Refused("PERMIT_MALFORMED")
+    if not isinstance(observation.entry, EntryState):
+        raise Refused("OBSERVATION_MALFORMED")
+    if observation.entry.slot != permit.slot or observation.entry.entry != permit.entry:
+        raise Refused("OBSERVATION_ENTRY_MISMATCH")
+    if observation.exit is not None:
+        if not isinstance(observation.exit, EntryState):
+            raise Refused("OBSERVATION_MALFORMED")
+        if (observation.exit.slot != permit.slot
+                or observation.exit.entry != permit.entry):
+            raise Refused("OBSERVATION_EXIT_MISMATCH")
+        if not observation.exit.p & 0x04:  # preflight.IRQ_MASK_BIT
+            raise Refused("IRQ_UNMASKED_AFTER_RUN")
+    if type(observation.instructions) is not int or observation.instructions < 0:
+        raise Refused("OBSERVATION_MALFORMED")
+    if type(charged_total) is not int or observation.instructions != charged_total:
+        raise Refused("INSTRUCTION_CHARGE_MISMATCH")
+    if observation.instructions > permit.limits.max_instructions:
+        raise Refused("INSTRUCTION_LIMIT_EXCEEDED")
+    try:
+        mmio_writes = tuple(observation.mmio_writes)
+    except Exception:
+        raise Refused("OBSERVATION_MALFORMED") from None
+    for item in mmio_writes:
+        if (not isinstance(item, tuple) or len(item) != 2
+                or type(item[0]) is not int or type(item[1]) is not int):
+            raise Refused("OBSERVATION_MALFORMED")
+        try:
+            policy.check_mmio_write(item[0], item[1])
+        except Refused:
+            raise
+        except Exception:
+            raise Refused("OBSERVATION_MALFORMED") from None
+    try:
+        bram_bytes = len(observation.bram_delta)
+    except Exception:
+        raise Refused("OBSERVATION_MALFORMED") from None
+    if bram_bytes:
+        # No disposable BRAM image is handed to the native path: a write that
+        # reached BRAM is refused instead of being reported as an observation.
+        raise Refused(ABORT_BRAM_UNGUARDED)
+    if permit.save_data_protected is not True:
+        raise Refused("BRAM_SAVE_DATA_UNPROTECTED")
+    if observation.return_proven and not observation.returned:
+        raise Refused("RETURN_PROVEN_WITHOUT_RETURN")
+    if observation.return_proven and observation.exit is None:
+        raise Refused("RETURN_PROVEN_WITHOUT_EXIT")
+    if observation.returned and observation.exit is None:
+        raise Refused("RETURN_WITHOUT_EXIT")
