@@ -912,8 +912,32 @@ class NativeEnvelopeTests(unittest.TestCase):
         self.assertLess(elapsed, 1.0)
         self.assertFalse(sentinel.exists())
         pid = int(pid_file.read_text())
-        with self.assertRaises(ChildProcessError):
-            os.waitpid(pid, os.WNOHANG)
+        # The child may be SIGKILLed but not yet scheduled to die under load.
+        # Wait boundedly for the kernel to finish it, and prove it was stopped
+        # (the sentinel is never written) rather than allowing it to complete.
+        end = time.monotonic() + 2.0
+        while True:
+            try:
+                waited, _status = os.waitpid(pid, os.WNOHANG)
+            except ChildProcessError:
+                break
+            if waited == pid:
+                break
+            if time.monotonic() >= end:
+                try:
+                    os.killpg(pid, signal.SIGKILL)
+                except OSError:
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                    except OSError:
+                        pass
+                try:
+                    os.waitpid(pid, 0)
+                except OSError:
+                    pass
+                self.fail("child still running after the deadline")
+            time.sleep(0.01)
+        self.assertFalse(sentinel.exists(), "child completed instead of being stopped")
 
     def test_runner_abnormal_exit_is_reaped(self):
         pid_file = self.tmp / "abnormal.pid"
@@ -1203,7 +1227,10 @@ class NativeLaunchBoundaryTests(unittest.TestCase):
         # NativeProbeTimeout must not satisfy this test.
         self.assertIs(type(caught.exception), ne.NativeProbeError)
         self.assertNotIsInstance(caught.exception, ne.NativeProbeTimeout)
-        self.assertIn("process group not reaped", str(caught.exception))
+        self.assertIn("probe cleanup failed", str(caught.exception))
+        self.assertIsInstance(caught.exception.__cause__, ne.NativeProbeError)
+        self.assertIn("process group not reaped",
+                      str(caught.exception.__cause__))
         self.assert_reaped(self.pid())
 
     def test_cleanup_error_is_not_swallowed(self):
@@ -1268,6 +1295,42 @@ class NativeLaunchBoundaryTests(unittest.TestCase):
         self.assert_reaped(self.pid())
         self.assertNotIn(
             signal.SIGALRM, signal.pthread_sigmask(signal.SIG_BLOCK, set()))
+
+    def force_cleanup(self, pid):
+        """Reap a child the injected-failure cleanup deliberately left."""
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except OSError:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        try:
+            os.waitpid(pid, 0)
+        except OSError:
+            pass
+
+    def test_cleanup_failure_during_timeout_is_not_a_clean_timeout(self):
+        executor = self.executor(script=self.child_script(sleep=5.0),
+                                 timeout_s=0.05)
+        cleanup_error = ne.NativeProbeError("injected unreaped child")
+        with mock.patch.object(executor, "_finalize_process",
+                               return_value=cleanup_error):
+            with self.assertRaises(ne.NativeProbeError) as caught:
+                executor.run()
+        # A NativeProbeTimeout here would hide the leak.
+        self.assertNotIsInstance(caught.exception, ne.NativeProbeTimeout)
+        self.force_cleanup(self.pid())
+
+    def test_surviving_group_is_not_a_clean_timeout(self):
+        executor = self.executor(script=self.child_script(sleep=5.0),
+                                 timeout_s=0.05)
+        with mock.patch.object(executor, "_await_group_gone",
+                               return_value=False):
+            with self.assertRaises(ne.NativeProbeError) as caught:
+                executor.run()
+        self.assertNotIsInstance(caught.exception, ne.NativeProbeTimeout)
+        self.assert_reaped(self.pid())
 
     def test_bios_and_temp_descriptors_are_released(self):
         before = set(os.listdir("/proc/self/fd"))

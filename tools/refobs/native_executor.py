@@ -44,6 +44,7 @@ from pathlib import Path
 
 from .contract import EntryState, Limits, Observation, Permit, Refused
 from .executors import NATIVE_EXECUTOR, executor_identity
+from .hardstop import HardStopTimeout
 
 NATIVE_SCHEMA = "pce-native-executor/v1"
 SLOT_1E = 0x1E
@@ -797,10 +798,12 @@ class NativeProbeExecutor:
         """
         previous = _sigalrm_mask()
         process = None
+        failure = None
+        cleanup_error = None
+        restore_error = None
         try:
             if previous is not None:
                 signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
-            failed = False
             try:
                 try:
                     process = subprocess.Popen(
@@ -821,35 +824,62 @@ class NativeProbeExecutor:
                     raise subprocess.TimeoutExpired(command, 0)
                 process.wait(timeout=wait_s)
             except subprocess.TimeoutExpired:
-                failed = True
                 raise NativeProbeTimeout("probe timed out") from None
-            except BaseException:
-                failed = True
-                raise
             finally:
                 if process is not None:
-                    cleanup_error = self._finalize_process(process)
-                    if cleanup_error is not None and not failed:
-                        raise cleanup_error
-            error_file.seek(0)
-            stderr = error_file.read(self.max_record_bytes + 1)
-            return stderr, process.returncode
+                    try:
+                        cleanup_error = self._finalize_process(process)
+                    except BaseException as error:
+                        if isinstance(error, (HardStopTimeout, TimeoutError)):
+                            # A deadline delivered when the mask was restored
+                            # is not a cleanup failure; it keeps its precedence
+                            # over an executor-derived exception.
+                            restore_error = error
+                        else:
+                            cleanup_error = error
+        except BaseException as error:
+            failure = error
         finally:
-            _restore_sigalrm(previous)
+            try:
+                _restore_sigalrm(previous)
+            except BaseException as error:
+                restore_error = error
+        # Precedence: a cleanup failure (unreaped child or surviving group) is
+        # never hidden by a timeout, and a delivered deadline still wins over
+        # an executor-derived exception.
+        if cleanup_error is not None:
+            raise NativeProbeError("probe cleanup failed") from cleanup_error
+        if restore_error is not None:
+            raise restore_error
+        if failure is not None:
+            raise failure
+        error_file.seek(0)
+        stderr = error_file.read(self.max_record_bytes + 1)
+        return stderr, process.returncode
 
     def _finalize_process(self, process):
-        """Stop and reap the child; return a cleanup error instead of raising it."""
+        """Stop and reap the child; return a cleanup error instead of raising it.
+
+        A pending deadline delivered when the mask is restored is not a cleanup
+        failure: it propagates unless a real cleanup error must be reported
+        first.
+        """
         previous = _sigalrm_mask()
+        error = None
         try:
             if previous is not None:
                 signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
             try:
                 self._stop_and_reap(process)
-            except Exception as error:
-                return error
-            return None
+            except Exception as caught:
+                error = caught
         finally:
-            _restore_sigalrm(previous)
+            try:
+                _restore_sigalrm(previous)
+            except BaseException:
+                if error is None:
+                    raise
+        return error
 
     def _stop_and_reap(self, process):
         """Kill the process group, reap the leader, then confirm the group is gone."""
