@@ -2,7 +2,26 @@
 # Used by the CI host-tests and verify-full jobs and by the nightly host run.
 # Install with:
 #   python3 -m pip install -r requirements-host.txt
+#
+# Every requirement is pinned and hash-locked: pip runs in --require-hashes
+# mode, so an unlisted artifact, a different version or a transitive dependency
+# that is not pinned here fails the install instead of being resolved silently.
+# The hashes cover the CPython 3.12 manylinux x86_64 wheels used by the
+# ubuntu-24.04 CI runners; see docs/host-dependencies-audit.md for provenance
+# and the upgrade policy.
+#
 # cryptography is distributed under Apache-2.0 OR BSD-3-Clause.
 # PyYAML is distributed under the MIT license.
-cryptography==41.0.7
-PyYAML==6.0.1
+# cffi is distributed under the MIT license.
+# pycparser is distributed under the BSD-3-Clause license.
+--require-hashes
+
+cryptography==41.0.7 \
+    --hash=sha256:841df4caa01008bad253bce2a6f7b47f86dc9f08df4b433c404def869f590a15 \
+    --hash=sha256:43f2552a2378b44869fe8827aa19e69512e3245a219104438692385b0ee119d1
+cffi==1.17.1 \
+    --hash=sha256:b62ce867176a75d03a665bad002af8e6d54644fad99a3c70905c543130e39d93
+pycparser==2.22 \
+    --hash=sha256:c3702b6d3dd8c7abc1afa565d7e63d53a1d0bd86cdc24edd75470f4de499cfcc
+PyYAML==6.0.1 \
+    --hash=sha256:6c22bec3fbe2524cde73d7ada88f6566758a8f7227bfbf93a408a9d86bcc12a0
