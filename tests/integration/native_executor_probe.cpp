@@ -1,0 +1,555 @@
+// Local-only, guarded native-executor record probe (Issue #173).
+// Never distribute this GPL-linked executable, the linked core, or private BIOS bytes.
+//
+// This probe is a *record source*, not a genuine executor: it runs a synthetic
+// guest on the pinned Geargrafx core, one instruction at a time, and prints a
+// bounded, machine-readable record stream on stdout. The Python adapter
+// (tools/refobs/native_executor.py) parses it strictly and maps it to
+// contract.Observation. Nothing here enables genuine System Card execution.
+//
+// In-core safety carried over from geargrafx_reference_jsr.cpp:
+//   1. RAM write protection: Memory::GetMemoryMapWrite() is cleared for every
+//      bank except the allowlist-covered page(s).
+//   2. CPU-address write breakpoints: a full CPU-address WRITE range is armed so
+//      every Memory::Write is signalled while it executes.
+//   3. Hardware page: no MPR may hold 0xFF, so the memory-mapped I/O page is
+//      unreachable. If any MPR becomes 0xFF the run is rejected.
+//   4. Dynamic MPR change: any MPR change rejects the run before the next guest
+//      instruction can exploit the new mapping.
+//   5. Instruction budget and a hard output cap.
+//
+// Per-instruction write attribution:
+//   - The physical banks mapped at the eight CPU pages are snapshotted before
+//     and after each instruction. Changed bytes become write records with the
+//     CPU address, width 1 (Memory::Write is byte-wide) and the new value.
+//   - A write signalled by the breakpoint with no changed byte is recorded as
+//     "attempted" (the disassembled operand address, width 1) when available, or
+//     "unattributed" (address unknown) otherwise. The adapter refuses both
+//     unless the address is inside the allowlist; a prevented forbidden store
+//     therefore can never look like a clean run.
+//   - ST0/ST1/ST2 bypass Memory::Write and reach the VDC. They are recorded as
+//     "vdc" writes so the adapter can refuse them.
+//
+// Return proof: when the executed opcode is RTS (0x60), the return target is
+// computed from the stack before execution. After the RTS one more instruction
+// is executed, and the END record only claims return_proven when the next
+// record's PC equals that target.
+#include "geargrafx_core.h"
+#include "huc6270.h"
+#include "huc6280.h"
+#include "memory.h"
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+namespace {
+
+const unsigned long kGuestBase = 0x3E00;   // page1 -> WRAM, guest program entry
+const unsigned long kStubIndex = 0x1E00;   // WRAM index the guest program is written to
+const unsigned long kSlot = 0x1E;
+const unsigned long kEntry = 0xE000 + 3 * kSlot;
+const unsigned kAllowPages = 8 * 0x2000;   // full CPU space
+const unsigned long kMaxBudget = 100000UL;
+const unsigned long kMaxWritesPerRecord = 4096UL;
+const char* kSchema = "pce-native-executor/v1";
+
+struct Write {
+    long addr;    // -1 = unknown
+    long width;   // -1 = unknown
+    long value;   // -1 = unknown
+    const char* kind;
+};
+
+struct Options {
+    unsigned long budget = 0;
+    unsigned long allow_start = 0;
+    unsigned long allow_end = 0;
+    std::string mode;
+    unsigned long max_bytes = 0;
+};
+
+struct Out {
+    unsigned long cap = 0;
+    unsigned long used = 0;
+    // The core logs to stdout; the machine-readable stream goes to stderr,
+    // following the existing guarded probe convention.
+    FILE* stream = stderr;
+
+    bool line(const std::string& text)
+    {
+        if (used + text.size() + 1 > cap)
+            return false;
+        std::fwrite(text.data(), 1, text.size(), stream);
+        std::fputc('\n', stream);
+        used += text.size() + 1;
+        return true;
+    }
+};
+
+std::string number_or_null(long value)
+{
+    if (value < 0)
+        return "null";
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%ld", value);
+    return buf;
+}
+
+std::string quote(const std::string& value)
+{
+    std::string out = "\"";
+    for (char c : value) {
+        if (c == '"' || c == '\\')
+            out.push_back('\\');
+        out.push_back(c);
+    }
+    out.push_back('"');
+    return out;
+}
+
+std::string mpr_json(Memory* memory)
+{
+    std::string out = "[";
+    char buf[8];
+    for (int i = 0; i < 8; ++i) {
+        std::snprintf(buf, sizeof(buf), "%s%u", i ? "," : "", (unsigned)memory->GetMpr((u8)i));
+        out += buf;
+    }
+    out += "]";
+    return out;
+}
+
+std::string write_json(const Write& w)
+{
+    return "{\"addr\":" + number_or_null(w.addr) +
+           ",\"width\":" + number_or_null(w.width) +
+           ",\"value\":" + number_or_null(w.value) +
+           ",\"kind\":" + quote(w.kind) + "}";
+}
+
+bool snapshot(Memory* memory, std::vector<u8>& out)
+{
+    u8** map = memory->GetMemoryMap();
+    out.resize(8 * 0x2000);
+    for (int page = 0; page < 8; ++page) {
+        u8 bank = memory->GetMpr((u8)page);
+        u8* base = map[bank];
+        if (!base)
+            return false;
+        std::memcpy(&out[(size_t)page * 0x2000], base, 0x2000);
+    }
+    return true;
+}
+
+struct Observer {
+    GeargrafxCore core;
+    HuC6280* cpu = nullptr;
+    HuC6280::HuC6280_State* st = nullptr;
+    Memory* memory = nullptr;
+    std::vector<u8> frame;
+    std::vector<s16> audio;
+    GeargrafxCore::GG_Debug_Run debug = {};
+
+    void step()
+    {
+        int samples = 0;
+        core.RunToVBlank(frame.data(), audio.data(), &samples, &debug, false);
+    }
+
+    bool hw_reachable() const
+    {
+        for (int i = 0; i < 8; ++i)
+            if (memory->GetMpr((u8)i) == 0xFF)
+                return true;
+        return false;
+    }
+};
+
+bool parse_options(int argc, char** argv, Options& options)
+{
+    if (argc != 8 && argc != 9)
+        return false;
+    char* end = nullptr;
+    unsigned long slot = std::strtoul(argv[3], &end, 0);
+    if (!end || *end || slot != kSlot)
+        return false;
+    options.budget = std::strtoul(argv[4], &end, 10);
+    if (!end || *end || options.budget < 4 || options.budget > kMaxBudget)
+        return false;
+    options.allow_start = std::strtoul(argv[5], &end, 0);
+    if (!end || *end)
+        return false;
+    options.allow_end = std::strtoul(argv[6], &end, 0);
+    if (!end || *end)
+        return false;
+    if (options.allow_start >= options.allow_end || options.allow_end > kAllowPages)
+        return false;
+    if (options.allow_start % 0x2000 != 0 || options.allow_end % 0x2000 != 0)
+        return false;
+    options.mode = argv[7];
+    if (options.mode != "run" && options.mode != "outside" &&
+        options.mode != "spin" && options.mode != "halt")
+        return false;
+    // Fixed for the slot-$1E environment: the zero page and stack live in page 1.
+    if (options.allow_start != 0x2000UL || options.allow_end != 0x4000UL)
+        return false;
+    options.max_bytes = 4UL * 1024 * 1024;
+    if (argc == 9) {
+        options.max_bytes = std::strtoul(argv[8], &end, 10);
+        if (!end || *end || options.max_bytes < 256 || options.max_bytes > 64UL * 1024 * 1024)
+            return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+int main(int argc, char** argv)
+{
+    // argv: bios cue slot budget allow_start allow_end mode
+    Options options;
+    if (!parse_options(argc, argv, options))
+        return 2;
+
+    std::ifstream file(argv[1], std::ios::binary);
+    if (!file)
+        return 3;
+    std::vector<u8> bios((std::istreambuf_iterator<char>(file)), {});
+
+    Observer o;
+    o.frame.assign(1024 * 512 * 4, 0);
+    o.audio.assign(65536, 0);
+    o.debug.step_debugger = true;
+    o.debug.stop_on_breakpoint = true;
+    o.debug.stop_on_irq = false;
+    o.debug.stop_on_brk = false;
+    o.debug.stop_on_run_to_breakpoint = false;
+
+    o.core.Init(nullptr);
+    if (!o.core.LoadBiosFromBuffer(bios.data(), bios.size(), true))
+        return 4;
+    if (!o.core.LoadMedia(argv[2]))
+        return 5;
+    if (!o.core.GetMedia()->IsCDROMHardwareEnabled())
+        return 6;
+
+    o.cpu = o.core.GetHuC6280();
+    o.st = o.cpu->GetState();
+    o.memory = o.core.GetMemory();
+
+    // Deterministic synthetic caller environment, same shape as the guarded
+    // reference observer: zero page/stack/guest code in page 1 (WRAM), ROM elsewhere.
+    o.memory->SetMpr(1, 0xF8);
+    o.memory->SetMpr(7, 0x00);
+    for (int i = 2; i <= 6; ++i)
+        o.memory->SetMpr(i, 0x00);
+    o.memory->SetMpr(0, 0x00);
+
+    // Synthetic guest programs. All are written directly into work RAM.
+    std::vector<u8> code;
+    if (options.mode == "run") {
+        const u8 program[] = {
+            0xA9, 0x11,             // LDA #$11
+            0x8D, 0x50, 0x3E,       // STA $3E50 (allowed page-1 RAM)
+            0x20, 0x0A, 0x3E,       // JSR $3E0A
+            0x80, 0xFE,             // BRA *      (return address $3E08)
+            0xA9, 0x22,             // LDA #$22
+            0x8D, 0x51, 0x3E,       // STA $3E51 (allowed page-1 RAM)
+            0x60};                  // RTS
+        code.assign(program, program + sizeof(program));
+    } else if (options.mode == "outside") {
+        const u8 program[] = {
+            0xA9, 0x33,             // LDA #$33
+            0x8D, 0x00, 0x00,       // STA $0000 (outside the allowlist; prevented)
+            0x80, 0xFE};            // BRA *
+        code.assign(program, program + sizeof(program));
+    } else {
+        const u8 program[] = {
+            0xA9, 0x55,             // LDA #$55
+            0x80, 0xFE};            // BRA *
+        code.assign(program, program + sizeof(program));
+    }
+    if (kStubIndex + code.size() > 0x2000)
+        return 2;
+    u8* wram = o.memory->GetWorkingRAM();
+    for (size_t i = 0; i < code.size(); ++i)
+        wram[kStubIndex + i] = code[i];
+
+    // Per-bank write protection: deny by default, allow only allowlist pages.
+    bool* map_write = o.memory->GetMemoryMapWrite();
+    for (int bank = 0; bank < 0x100; ++bank)
+        map_write[bank] = false;
+    for (int page = 0; page < 8; ++page) {
+        unsigned long lo = page * 0x2000UL;
+        if (lo >= options.allow_start && lo + 0x2000UL <= options.allow_end)
+            map_write[o.memory->GetMpr((u8)page)] = true;
+    }
+
+    // Full CPU-address write range: every Memory::Write is signalled, and the
+    // probe records either a changed byte or an explicit unattributed write.
+    if (!o.cpu->AddBreakpoint(HuC6280::HuC6280_BREAKPOINT_TYPE_CPU_ADDRESS,
+                              0, 0xFFFF, /*range=*/true,
+                              /*read=*/false, /*write=*/true, /*execute=*/false))
+        return 7;
+
+    // Pin the guest CPU context.
+    o.st->PC->SetValue((u16)kGuestBase);
+    o.st->S->SetValue(0xFF);
+    o.st->A->SetValue(0);
+    o.st->X->SetValue(0);
+    o.st->Y->SetValue(0);
+    o.st->P->SetValue(0x04);  // I=1 (mask IRQs), D=0, T=0, B=0
+
+    u8 initial_mpr[8];
+    for (int i = 0; i < 8; ++i)
+        initial_mpr[i] = o.memory->GetMpr((u8)i);
+
+    Out out;
+    out.cap = options.max_bytes;
+
+    char buf[512];
+    std::snprintf(buf, sizeof(buf),
+                  "CAP {\"schema\":\"%s\",\"instruction_step\":true,\"write_trace\":true,"
+                  "\"return_proof\":true,\"max_instructions\":%lu,\"max_record_bytes\":%lu}",
+                  kSchema, options.budget, options.max_bytes);
+    if (!out.line(buf))
+        return 7;
+
+    std::snprintf(buf, sizeof(buf),
+                  "START {\"pc\":%u,\"sp\":%u,\"a\":%u,\"x\":%u,\"y\":%u,\"p\":%u,\"mpr\":%s}",
+                  (unsigned)o.st->PC->GetValue(), (unsigned)o.st->S->GetValue(),
+                  (unsigned)o.st->A->GetValue(), (unsigned)o.st->X->GetValue(),
+                  (unsigned)o.st->Y->GetValue(), (unsigned)o.st->P->GetValue(),
+                  mpr_json(o.memory).c_str());
+    if (!out.line(buf))
+        return 7;
+
+    std::vector<u8> before;
+    std::vector<u8> after;
+    if (!snapshot(o.memory, before))
+        return 7;
+
+    const char* status = "ok";
+    std::string reason;
+    unsigned long executed = 0;
+    unsigned long long total_cycles = 0;
+    unsigned long total_writes = 0;
+    bool mpr_changed = false;
+    bool hardware_page_reachable = false;
+    bool return_proven = false;
+    long return_pc = -1;
+    long rts_target = -1;
+    bool rts_seen = false;
+    unsigned long rts_index = 0;
+
+    while (executed < options.budget) {
+        u16 pc = o.st->PC->GetValue();
+        u8 sp = o.st->S->GetValue();
+        u8 opcode = 0;
+        if (!o.memory->TryPeek(pc, &opcode)) {
+            status = "rejected";
+            reason = "opcode_unreadable";
+            break;
+        }
+        // Populate the disassembler record for the instruction about to run so
+        // an otherwise unattributable write can name its operand address.
+        o.cpu->DisassembleAhead(pc, 1, 0);
+        GG_Disassembler_Record* record = o.memory->GetDisassemblerRecord(pc);
+        long operand_addr = -1;
+        if (record && record->has_operand_address)
+            operand_addr = (long)record->operand_address;
+
+        if (opcode == 0x60) {
+            u8 lo = 0, hi = 0;
+            if (!o.memory->TryPeek((u16)(((sp + 1) & 0xFF) + 0x2100), &lo) ||
+                !o.memory->TryPeek((u16)(((sp + 2) & 0xFF) + 0x2100), &hi)) {
+                status = "rejected";
+                reason = "rts_stack_unreadable";
+                break;
+            }
+            rts_target = (long)((u16)((hi << 8) | lo) + 1);
+        }
+
+        unsigned long long cycles_before = o.core.GetMasterClockCycles();
+        o.step();
+        unsigned long long cycles_after = o.core.GetMasterClockCycles();
+        unsigned long long delta = cycles_after - cycles_before;
+        total_cycles += delta;
+        ++executed;
+
+        if (!snapshot(o.memory, after)) {
+            status = "rejected";
+            reason = "memory_snapshot_unavailable";
+            break;
+        }
+
+        std::vector<Write> writes;
+        for (int page = 0; page < 8; ++page) {
+            size_t base = (size_t)page * 0x2000;
+            for (size_t offset = 0; offset < 0x2000; ++offset) {
+                u8 now = after[base + offset];
+                if (now == before[base + offset])
+                    continue;
+                if (writes.size() >= kMaxWritesPerRecord) {
+                    status = "output_cap";
+                    reason = "write_cap";
+                    break;
+                }
+                Write w;
+                w.addr = (long)(page * 0x2000UL + offset);
+                w.width = 1;
+                w.value = now;
+                w.kind = "memory";
+                writes.push_back(w);
+            }
+            if (std::strcmp(status, "ok") != 0)
+                break;
+        }
+        if (std::strcmp(status, "ok") != 0)
+            break;
+
+        bool write_hit = o.cpu->MemoryBreakpointHit();
+        if (write_hit && writes.empty()) {
+            Write w;
+            w.addr = operand_addr >= 0 ? operand_addr : -1;
+            w.width = operand_addr >= 0 ? 1 : -1;
+            w.value = -1;
+            w.kind = operand_addr >= 0 ? "attempted" : "unattributed";
+            writes.push_back(w);
+        }
+        if (opcode == 0x03 || opcode == 0x13 || opcode == 0x23) {
+            Write w;
+            w.addr = operand_addr;
+            w.width = 1;
+            w.value = -1;
+            w.kind = "vdc";
+            writes.push_back(w);
+        }
+
+        bool rts = (opcode == 0x60);
+        if (rts) {
+            rts_seen = true;
+            rts_index = executed;
+        }
+
+        bool changed = false;
+        for (int i = 0; i < 8; ++i)
+            if (o.memory->GetMpr((u8)i) != initial_mpr[i])
+                changed = true;
+
+        std::string rec = "REC {\"seq\":";
+        rec += std::to_string(executed);
+        rec += ",\"pc\":" + std::to_string((unsigned)pc);
+        rec += ",\"sp\":" + std::to_string((unsigned)o.st->S->GetValue());
+        rec += ",\"sp_in\":" + std::to_string((unsigned)sp);
+        rec += ",\"a\":" + std::to_string((unsigned)o.st->A->GetValue());
+        rec += ",\"x\":" + std::to_string((unsigned)o.st->X->GetValue());
+        rec += ",\"y\":" + std::to_string((unsigned)o.st->Y->GetValue());
+        rec += ",\"p\":" + std::to_string((unsigned)o.st->P->GetValue());
+        rec += ",\"mpr\":" + mpr_json(o.memory);
+        rec += ",\"cycles\":" + std::to_string(delta);
+        rec += ",\"opcode\":" + std::to_string((unsigned)opcode);
+        rec += ",\"rts\":";
+        rec += rts ? "true" : "false";
+        rec += ",\"rts_target\":" + number_or_null(rts ? rts_target : -1);
+        rec += ",\"mpr_changed\":";
+        rec += changed ? "true" : "false";
+        rec += ",\"writes\":[";
+        for (size_t i = 0; i < writes.size(); ++i) {
+            if (i)
+                rec += ",";
+            rec += write_json(writes[i]);
+            ++total_writes;
+        }
+        rec += "]}";
+        if (!out.line(rec)) {
+            status = "output_cap";
+            reason = "record_cap";
+            break;
+        }
+
+        before.swap(after);
+
+        if (changed) {
+            mpr_changed = true;
+            status = "rejected";
+            reason = "mpr_changed";
+            break;
+        }
+        if (o.hw_reachable()) {
+            hardware_page_reachable = true;
+            status = "rejected";
+            reason = "hardware_page_reachable";
+            break;
+        }
+        // A write outside the allowlist, an unattributed write, or an unguarded
+        // VDC write is a refusal. The record above is kept as evidence.
+        bool violation = false;
+        for (const Write& w : writes) {
+            if (std::strcmp(w.kind, "memory") == 0) {
+                if (w.addr < (long)options.allow_start || w.addr >= (long)options.allow_end)
+                    violation = true;
+            } else if (std::strcmp(w.kind, "attempted") == 0) {
+                if (w.addr < (long)options.allow_start || w.addr >= (long)options.allow_end)
+                    violation = true;
+            } else if (std::strcmp(w.kind, "unattributed") == 0 ||
+                       std::strcmp(w.kind, "vdc") == 0) {
+                violation = true;
+            }
+        }
+        if (violation) {
+            status = "rejected";
+            reason = "write_outside_allowlist";
+            break;
+        }
+        if (rts_seen && executed > rts_index) {
+            // One instruction executed after the RTS: its PC must be the target.
+            if ((long)o.st->PC->GetValue() == rts_target) {
+                return_proven = true;
+                return_pc = rts_target;
+            } else {
+                status = "rejected";
+                reason = "rts_target_mismatch";
+            }
+            break;
+        }
+        if (options.mode == "halt" && opcode == 0x80) {
+            u8 offset = 0;
+            if (o.memory->TryPeek((u16)(pc + 1), &offset) && offset == 0xFE)
+                break;  // BRA *: the guest halted without a return
+        }
+    }
+
+    if (executed >= options.budget && !return_proven && std::strcmp(status, "ok") == 0) {
+        status = "budget_exhausted";
+        reason = "instruction_budget";
+    }
+    if (options.mode == "run" && !return_proven && std::strcmp(status, "ok") == 0) {
+        status = "rejected";
+        reason = "return_not_proven";
+    }
+
+    std::snprintf(buf, sizeof(buf),
+                  "END {\"status\":%s,\"reason\":%s,\"instructions\":%lu,"
+                  "\"cycles\":%llu,\"return_proven\":%s,\"return_pc\":%s,"
+                  "\"writes\":%lu,\"allow_start\":%lu,\"allow_end\":%lu,"
+                  "\"mpr_changed\":%s,\"hardware_page_reachable\":%s}",
+                  quote(status).c_str(), quote(reason).c_str(), executed,
+                  total_cycles, return_proven ? "true" : "false",
+                  number_or_null(return_pc).c_str(), total_writes,
+                  options.allow_start, options.allow_end,
+                  mpr_changed ? "true" : "false",
+                  hardware_page_reachable ? "true" : "false");
+    if (!out.line(buf))
+        return 7;
+    std::fflush(stderr);
+    if (std::strcmp(status, "budget_exhausted") == 0)
+        return 6;
+    if (std::strcmp(status, "output_cap") == 0)
+        return 7;
+    return 0;
+}

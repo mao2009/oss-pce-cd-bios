@@ -131,3 +131,63 @@ does not enable genuine execution: `runner.ReferenceRunner` still refuses with
 `GENUINE_EXECUTION_DISABLED` pending Issue #173's enablement conditions and
 Owner approval. Tests use synthetic executors and a test-double authority; a
 test double is never ABI evidence.
+
+## Native-core record stream (`native_executor.py`)
+
+`tools/refobs/native_executor.py` is a record-stream adapter, not a genuine
+executor. It launches the guarded C++ probe
+`tests/integration/native_executor_probe.cpp` as an isolated child process
+(own session, no shell, bounded timeout, bounded output), strictly parses its
+bounded per-instruction stream and maps it to
+`refobs.contract.Observation`. It carries no genuine-executor marker, is never
+handed to `refobs.runner`, and does not change
+`GENUINE_EXECUTION_DISABLED`.
+
+The probe emits `CAP`, `START`, `REC` and `END` records on stderr (the core logs
+to stdout). Each `REC` carries the instruction sequence number, PC, SP before
+and after, A/X/Y/P, the MPR snapshot, a cycle delta, the executed opcode, an
+explicit RTS flag with its stack-derived target, and every attributed write
+(address, width, new value, kind). The probe enforces an instruction budget and
+a hard record-byte cap; the adapter re-checks both.
+
+The adapter never assumes a capability: `instruction_step`, `write_trace` and
+`return_proof` are read from `CAP`, and a run that does not advertise all three
+is refused. `returned` stays a correlation; `return_proven` is accepted only
+when the stream corroborates an executed RTS: exactly one RTS record, an RTS
+that popped two bytes, a following record at the stack-derived target with the
+post-RTS stack pointer, and an `END` record agreeing on that target. A
+self-claimed return without those records is refused. Writes are attributed by
+diffing the eight mapped physical banks before and after each instruction (a
+`Memory::Write` is byte-wide, so width is 1); a write signalled by the
+CPU-address breakpoint with no changed byte is recorded as `attempted` (the
+disassembled operand address) or `unattributed`, and both are refused unless
+the address is inside the allowlist. `ST0/ST1/ST2` are recorded as `vdc` and
+refused.
+
+### Remaining gap to a fully genuine executor
+
+This is not a genuine executor and the gate stays BLOCKED. The exact gaps are:
+
+1. **No individual write identity.** The byte diff proves which bytes changed,
+   not how many `Memory::Write` calls produced them. An idempotent write (same
+   value) leaves no diff and becomes `attempted`/`unattributed`, which is
+   refused rather than accepted.
+2. **No pre-side-effect interception.** `ST0/ST1/ST2` reach the VDC through
+   `WriteFromCPU()` and `$1802/$1804/$1402/$1403` complete their device write
+   before the instruction boundary. The probe detects and refuses these paths;
+   it cannot prevent them. `docs/173-safety-monitor-limits.md` records the same
+   in-core limit.
+3. **No hardware-page tracing.** Any MPR holding `$FF` is a refusal, so writes
+   through the memory-mapped I/O page are not observed, only excluded.
+4. **No bus-cycle attribution.** DMA and block-transfer side effects are
+   attributed to the instruction by the before/after diff, not to individual
+   bus cycles.
+5. **No interrupt-return proof.** Only RTS is proven; RTI and IRQ/NMI entry are
+   not. A dynamic MPR change rejects the run.
+6. **No envelope integration.** The adapter has no permit, approval, BRAM
+   isolation or runner wiring, and produces an `Observation` only for an
+   explicitly supplied `EntryState`. Connecting it to the safety envelope is a
+   separate decision that must not by itself enable execution.
+7. **Licensing.** The probe links the pinned GPL-3.0 core. GPL compliance for
+   linking, local execution and CI execution is unverified, as recorded in
+   `docs/173-safety-monitor-limits.md`.
