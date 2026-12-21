@@ -23,7 +23,10 @@ from .contract import EntryState, Observation, Permit, Refused
 from .executors import GENUINE, NATIVE, UNKNOWN, classify_executor
 from .hardstop import HardDeadline, HardStopTimeout
 from .mediated import InstructionMeter, MediatedMachine
-from .native_executor import recheck_native_observation
+from .native_executor import (
+    recheck_native_observation,
+    require_native_executor_identity,
+)
 from .sanitize import sanitize
 
 ABORT_TIMEOUT = "EXECUTOR_TIMEOUT"
@@ -233,6 +236,7 @@ class ExecutionEnvelope:
                 # Python line meter does not describe native instructions.
                 if self._process_isolation is not None:
                     raise Refused("NATIVE_PROCESS_ISOLATION_UNSUPPORTED")
+                require_native_executor_identity(executor)
                 begin = self._require_isolation()
                 begin()
                 isolation_started = True

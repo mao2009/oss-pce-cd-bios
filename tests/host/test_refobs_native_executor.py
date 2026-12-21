@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
 from refobs import native_executor as ne  # noqa: E402
-from refobs.contract import EntryState, Limits  # noqa: E402
+from refobs.contract import EntryState, Limits, Refused  # noqa: E402
 
 MPR = [0x00, 0xF8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
 
@@ -518,6 +518,16 @@ class NativeEnvelopeTests(unittest.TestCase):
         return self.stream_script(returned_stream().replace(
             '"max_instructions":64', '"max_instructions":8'))
 
+    def monitored_script(self, sentinel):
+        stream = returned_stream().replace('"max_instructions":64',
+                                           '"max_instructions":8')
+        return self.script(
+            "import sys\n"
+            "open(%r, 'w').write('launched')\n" % str(sentinel)
+            + "for line in %r.splitlines():\n"
+              "    print(line, file=sys.stderr)\n" % stream
+        )
+
     def native(self, probe=None, *, budget=8):
         probe = probe or ne.NativeProbeExecutor(
             self.returning_script(), self.bios, self.cue, budget=budget,
@@ -525,14 +535,16 @@ class NativeEnvelopeTests(unittest.TestCase):
         return ne.NativeObservationExecutor(probe)
 
     def fresh_envelope(self, native, *, limits=None, policy=None,
-                       process_isolation=None, isolation_guard=None, ledger=None):
+                       process_isolation=None, isolation_guard=None, ledger=None,
+                       rom=None):
         from refobs import authority, envelope, isolation, permit, runner
 
         limits = limits or self.limits
         clock = self.clock
+        rom = rom or self.rom
         ledger = ledger or permit.PermitLedger(
             now=clock,
-            expected_rom_sha256=self.rom,
+            expected_rom_sha256=rom,
             expected_bram_image_sha256=self.digest,
             expected_environment_id=self.ENVIRONMENT,
         )
@@ -541,7 +553,7 @@ class NativeEnvelopeTests(unittest.TestCase):
             slot=self.SLOT,
             entry=self.ENTRY,
             run_id="run-1",
-            rom_sha256=self.rom,
+            rom_sha256=rom,
             bram_image_sha256=self.digest,
             limits=limits,
             not_after=clock.now + 30.0,
@@ -553,7 +565,7 @@ class NativeEnvelopeTests(unittest.TestCase):
             slot=self.SLOT,
             entry=self.ENTRY,
             run_id="run-1",
-            rom_sha256=self.rom,
+            rom_sha256=rom,
             bram_image_sha256=self.digest,
             environment_id=self.ENVIRONMENT,
         )
@@ -634,13 +646,68 @@ class NativeEnvelopeTests(unittest.TestCase):
         self.assertEqual(outcome.abort, ne.ABORT_ENTRY_UNSUPPORTED)
 
     def test_rom_digest_must_match_the_permit(self):
+        # Both images are registered synthetic fixtures, but the permit names
+        # the 256-byte one while the probe is handed the 256 KiB one.
         other = self.tmp / "other-bios.pce"
-        other.write_bytes(b"\x01" * 256)
+        other.write_bytes(bytes(256 * 1024))
         probe = ne.NativeProbeExecutor(
             self.returning_script(), other, self.cue, budget=8, timeout_s=30)
         outcome = self.run_native(ne.NativeObservationExecutor(probe))
         self.assertEqual(outcome.abort, ne.ABORT_ROM_MISMATCH)
         self.assertFalse(outcome.report["returned"])
+
+    def test_permit_digest_matching_a_non_synthetic_input_is_refused(self):
+        # The permit, binding and approval all name this file's digest, yet it
+        # is not a registered synthetic image: digest equality never confers
+        # synthetic provenance.
+        other = self.tmp / "non-synthetic.pce"
+        other.write_bytes(b"\x01" * 256)
+        digest = self.isolation.sha256_file(other)
+        probe = ne.NativeProbeExecutor(
+            self.returning_script(), other, self.cue, budget=8, timeout_s=30)
+        outcome = self.run_native(ne.NativeObservationExecutor(probe), rom=digest)
+        self.assertEqual(outcome.abort, ne.ABORT_INPUT_NOT_SYNTHETIC)
+        self.assertFalse(outcome.report["returned"])
+
+    def test_missing_permit_is_refused(self):
+        native = self.native()
+        with self.assertRaises(Refused) as caught:
+            native(None, lambda count=1: None, self.entry, self.limits)
+        self.assertEqual(caught.exception.code, "PERMIT_MALFORMED")
+
+    def test_missing_executor_identity_is_refused(self):
+        native = self.native()
+        native._refobs_executor_id = None
+        outcome = self.run_native(native)
+        self.assertEqual(outcome.abort, "EXECUTOR_IDENTITY_MISSING")
+
+    def test_malformed_executor_identity_is_refused(self):
+        native = self.native()
+        native._refobs_executor_id = "not a token!"
+        outcome = self.run_native(native)
+        self.assertEqual(outcome.abort, "EXECUTOR_IDENTITY_MISSING")
+
+    def test_mismatched_executor_identity_is_refused(self):
+        native = self.native()
+        native._refobs_executor_id = "native-probe:other"
+        outcome = self.run_native(native)
+        self.assertEqual(outcome.abort, "EXECUTOR_IDENTITY_MISMATCH")
+
+    def test_spoofed_native_kind_is_unmarked(self):
+        class Spoof:
+            _refobs_executor_kind = "NATIVE"
+            _refobs_executor_id = ne.NATIVE_EXECUTOR_ID
+
+            def __call__(self, *args, **kwargs):
+                raise AssertionError("must not run")
+
+        outcome = self.run_native(Spoof())
+        self.assertEqual(outcome.abort, "EXECUTOR_UNMARKED")
+
+    def test_identity_is_a_stable_asserted_token(self):
+        from refobs.executors import executor_identity
+        self.assertEqual(executor_identity(self.native()), ne.NATIVE_EXECUTOR_ID)
+        self.assertEqual(ne.NATIVE_EXECUTOR_ID, "native-probe:geargrafx")
 
     def test_uncharged_native_count_is_a_mismatch(self):
         outcome = self.run_native_with_uncharged(self.native())
@@ -687,7 +754,7 @@ class NativeEnvelopeTests(unittest.TestCase):
         outcome = self.run_native(native, limits=limits)
         self.assertEqual(outcome.abort, "EXECUTOR_TIMEOUT")
 
-    def run_reference_native(self, *, isolation_guard=_UNSET):
+    def run_reference_native(self, *, isolation_guard=_UNSET, native=None):
         from refobs import isolation, permit, runner
 
         clock = self.clock
@@ -725,7 +792,7 @@ class NativeEnvelopeTests(unittest.TestCase):
             )
         outcome = runner.ReferenceRunner(
             policy,
-            self.native(),
+            native or self.native(),
             consume=consume,
             isolation=isolation_guard,
             clock=clock,
@@ -753,6 +820,42 @@ class NativeEnvelopeTests(unittest.TestCase):
         self.assertEqual(outcome.abort, "BRAM_ISOLATION_MISSING")
         self.assertEqual(len(consumed), 1)
 
+    def test_runner_refuses_unregistered_bios(self):
+        other = self.tmp / "runner-non-synthetic.pce"
+        other.write_bytes(b"\x02" * 256)
+        probe = ne.NativeProbeExecutor(
+            self.returning_script(), other, self.cue, budget=8, timeout_s=30)
+        outcome, _consumed = self.run_reference_native(
+            native=ne.NativeObservationExecutor(probe))
+        self.assertEqual(outcome.abort, ne.ABORT_INPUT_NOT_SYNTHETIC)
+
+    def test_genuine_executor_request_is_refused(self):
+        from refobs import runner
+
+        calls = []
+
+        def call(state, limits):
+            calls.append(True)
+
+        executor = runner.GenuineExecutor(
+            call, charge_hook=object(), mmio_guard=object())
+        outcome = self.run_native(executor)
+        self.assertEqual(outcome.abort, "GENUINE_EXECUTION_DISABLED")
+        self.assertEqual(calls, [])
+
+    def test_envelope_refusal_does_not_launch_the_probe(self):
+        sentinel = self.tmp / "launched"
+        probe = ne.NativeProbeExecutor(
+            self.monitored_script(sentinel), self.bios, self.cue, budget=8,
+            timeout_s=30)
+        # The permit names a registered digest, but the file is swapped to an
+        # unregistered image before the run.
+        native = ne.NativeObservationExecutor(probe)
+        self.bios.write_bytes(b"\x04" * 256)
+        outcome = self.run_native(native)
+        self.assertEqual(outcome.abort, ne.ABORT_INPUT_NOT_SYNTHETIC)
+        self.assertFalse(sentinel.exists())
+
     def test_two_runs_do_not_bleed_bram_state(self):
         native = self.native()
         guard = self.isolation.BramIsolation(
@@ -776,3 +879,71 @@ class _TestDoubleAuthority:
     def verify(self, binding):
         if not isinstance(binding, object):
             raise AssertionError
+
+
+class NativeInputIdentityTests(unittest.TestCase):
+    """The BIOS actually executed must be a registered synthetic fixture."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+        self.bios = self.tmp / "synthetic-bios.pce"
+        self.bios.write_bytes(bytes(256))
+        self.cue = self.tmp / "synthetic.cue"
+        self.cue.write_text('FILE "synthetic.bin" BINARY\n')
+        self.sentinel = self.tmp / "launched"
+
+    def script(self, *, monitor=False):
+        stream = returned_stream().replace('"max_instructions":64',
+                                           '"max_instructions":8')
+        body = "import sys\n"
+        if monitor:
+            body += "open(%r, 'w').write('launched')\n" % str(self.sentinel)
+        body += ("for line in %r.splitlines():\n"
+                 "    print(line, file=sys.stderr)\n" % stream)
+        path = self.tmp / "probe.py"
+        path.write_text("#!/usr/bin/env python3\n" + body)
+        path.chmod(path.stat().st_mode | stat.S_IXUSR)
+        return path
+
+    def executor(self, *, monitor=False):
+        return ne.NativeProbeExecutor(self.script(monitor=monitor), self.bios,
+                                      self.cue, budget=8, timeout_s=10)
+
+    def test_registered_synthetic_bios_runs(self):
+        run = self.executor().run()
+        self.assertEqual(run.executed, 2)
+
+    def test_unregistered_bios_is_refused_and_probe_not_launched(self):
+        self.bios.write_bytes(b"\x01" * 256)
+        with self.assertRaises(Refused) as caught:
+            self.executor(monitor=True).run()
+        self.assertEqual(caught.exception.code, ne.ABORT_INPUT_NOT_SYNTHETIC)
+        self.assertFalse(self.sentinel.exists())
+
+    def test_modified_allowed_fixture_is_refused(self):
+        data = bytearray(256)
+        data[-1] = 0x01
+        self.bios.write_bytes(bytes(data))
+        with self.assertRaises(Refused) as caught:
+            self.executor().run()
+        self.assertEqual(caught.exception.code, ne.ABORT_INPUT_NOT_SYNTHETIC)
+
+    def test_bios_swap_before_run_is_refused(self):
+        executor = self.executor()
+        self.bios.write_bytes(b"\x02" * 256)
+        with self.assertRaises(Refused) as caught:
+            executor.run()
+        self.assertEqual(caught.exception.code, ne.ABORT_INPUT_NOT_SYNTHETIC)
+
+    def test_verified_fd_is_pinned_against_a_path_swap(self):
+        executor = self.executor()
+        fd = executor._open_verified_bios(None)
+        try:
+            replacement = self.tmp / "replacement.pce"
+            replacement.write_bytes(b"\x03" * 256)
+            os.replace(replacement, self.bios)
+            self.assertEqual(os.pread(fd, 256, 0), bytes(256))
+        finally:
+            os.close(fd)

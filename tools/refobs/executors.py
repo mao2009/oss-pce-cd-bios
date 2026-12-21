@@ -7,6 +7,8 @@ raises -- is ``UNKNOWN`` and is refused. The runner, the envelope and the
 process-isolation path all call :func:`classify_executor`, so they cannot
 disagree about what counts as synthetic, genuine or native.
 """
+import re
+
 from .contract import Refused
 
 # Package-private sentinels: an executor cannot claim a kind by guessing a
@@ -18,11 +20,14 @@ GENUINE_EXECUTOR = object()
 # pinned core and is bounded by the native record stream.
 NATIVE_EXECUTOR = object()
 EXECUTOR_KIND_ATTR = "_refobs_executor_kind"
+EXECUTOR_ID_ATTR = "_refobs_executor_id"
 
 GENUINE = "GENUINE"
 SYNTHETIC = "SYNTHETIC"
 NATIVE = "NATIVE"
 UNKNOWN = "UNKNOWN"
+
+_EXECUTOR_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
 
 
 def classify_executor(executor):
@@ -42,6 +47,25 @@ def classify_executor(executor):
     if kind is NATIVE_EXECUTOR:
         return NATIVE
     return UNKNOWN
+
+
+def executor_identity(executor):
+    """Return the executor's declared identity token, or ``None``.
+
+    The identity is an opaque, strictly shaped token (for example
+    ``host-model:synthetic`` or ``native-probe:geargrafx``). It names the
+    executor implementation and its execution class so an Owner approval can
+    bind it. It is *asserted* by the executor, not attested environment
+    integrity. Attribute access is untrusted: a raising or malformed value is
+    ``None``.
+    """
+    try:
+        value = getattr(executor, EXECUTOR_ID_ATTR, None)
+    except Exception:
+        return None
+    if not isinstance(value, str) or _EXECUTOR_ID.fullmatch(value) is None:
+        return None
+    return value
 
 
 def require_known_executor(executor):

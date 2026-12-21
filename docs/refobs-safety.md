@@ -251,6 +251,27 @@ process and the generic meter counts Python lines, not native instructions.
 `ReferenceRunner` requires a BRAM isolation guard for a native run
 (`BRAM_ISOLATION_MISSING` otherwise), exactly as the envelope does.
 
+- **Executor identity (R-02).** `NativeObservationExecutor` declares
+  `_refobs_executor_id = "native-probe:geargrafx"`, read by
+  `executors.executor_identity`. Classification (the `NATIVE_EXECUTOR`
+  sentinel) and identity (a strictly shaped token) are separate contracts. A
+  missing or malformed token is `EXECUTOR_IDENTITY_MISSING`; a different valid
+  token is `EXECUTOR_IDENTITY_MISMATCH`. Both the envelope and the runner
+  enforce them. The token is *asserted* by the executor, not attested
+  environment integrity; it is the value an Owner approval can bind through
+  #1307's `verify_for`.
+- **Synthetic input identity.** Every launch -- including a direct
+  `NativeProbeExecutor.run()` that bypasses the permit path -- opens the BIOS
+  once with `O_NOFOLLOW`, hashes that descriptor and refuses unless the digest
+  is in the module-constant registry of zero-filled synthetic fixtures
+  (`NATIVE_INPUT_NOT_SYNTHETIC`; unreadable is `NATIVE_ROM_UNAVAILABLE`). The
+  registry is not a caller argument, and the permit digest is checked
+  separately: a permit naming a non-synthetic image cannot make it executable.
+  The child receives `/proc/self/fd/<fd>` with the descriptor passed through,
+  so the bytes verified are the bytes executed and a later path swap cannot
+  substitute an image. The CD cue/media is loaded but is not an execution input
+  of the fixed synthetic guest, so it is outside this registry (documented
+  scope, not a synthetic claim).
 - **Budget (4-B).** The probe checks the budget before every step, so the next
   instruction is refused rather than truncated. The parent independently
   charges exactly one per record through the permit budget before accepting
