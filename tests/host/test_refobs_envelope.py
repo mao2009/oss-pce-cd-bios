@@ -24,7 +24,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
-from refobs import authority, envelope, isolation, permit, runner, sanitize  # noqa: E402
+from refobs import authority, envelope, isolation, nonce_store, permit, runner, sanitize  # noqa: E402
 from refobs import process_isolation as pi  # noqa: E402
 from refobs.contract import EntryState, Limits, Observation, Refused  # noqa: E402
 from refobs.hardstop import HardStopTimeout  # noqa: E402
@@ -94,6 +94,13 @@ def observation(**overrides):
     )
     values.update(overrides)
     return Observation(**values)
+
+
+def identified(executor, executor_id="host-model.synthetic-test"):
+    """Mark a test callable synthetic and give it an executor identity."""
+    executor = synthetic(executor)
+    executor._refobs_executor_id = executor_id
+    return executor
 
 
 def synthetic(executor):
@@ -1010,6 +1017,140 @@ class ExecutionEnvelopeTests(unittest.TestCase):
         del missing["consume"]
         with self.assertRaises(TypeError):
             envelope.ExecutionEnvelope(**missing)
+
+
+    def test_verify_for_receives_the_actual_run_values(self):
+        auth = StructuralAuthority()
+        limits = Limits(max_calls=1, max_instructions=1234, max_seconds=12.5)
+        executor = identified(
+            lambda machine, charge, state, limits: observation(),
+            executor_id="host-model.other",
+        )
+        outcome = self.run_envelope(
+            executor,
+            limits=limits,
+            authority=auth,
+            policy=self.policy_for(limits=limits),
+        )
+        self.assertIsNone(outcome.abort)
+        self.assertEqual(auth.verify_calls, [])
+        self.assertEqual(len(auth.calls), 1)
+        checked_binding, checked_limits, checked_save_data, checked_executor = auth.calls[0]
+        self.assertEqual(checked_binding, self.binding)
+        self.assertEqual(checked_limits, limits)
+        # Identity, not just equality: the envelope hands over the very object
+        # it authorizes/consumes with, never a constructor-pinned copy.
+        self.assertIs(checked_limits, limits)
+        self.assertIs(checked_save_data, True)
+        self.assertEqual(checked_executor, "host-model.other")
+
+    def test_verify_is_used_when_the_authority_has_no_structural_entry_point(self):
+        auth = TestDoubleAuthority()
+        outcome = self.run_envelope(
+            lambda machine, charge, state, limits: observation(), authority=auth
+        )
+        self.assertIsNone(outcome.abort)
+        self.assertEqual(len(auth.verified), 1)
+
+    def test_authority_nonce_store_refusal_is_surfaced(self):
+        auth = StructuralAuthority(refusal="NONCE_STORE_BUSY")
+        outcome = self.run_envelope(
+            identified(lambda machine, charge, state, limits: observation()),
+            authority=auth,
+        )
+        self.assertEqual(outcome.abort, "NONCE_STORE_BUSY")
+        self.assertEqual(outcome.report["abort"], "NONCE_STORE_BUSY")
+
+    def test_missing_executor_identity_refuses_before_authorize(self):
+        auth = StructuralAuthority()
+        outcome = self.run_envelope(
+            lambda machine, charge, state, limits: observation(),
+            authority=auth,
+        )
+        self.assert_abort(outcome, "EXECUTOR_IDENTITY_MISSING")
+        self.assertEqual(auth.calls, [])
+        self.assertIsNone(self.policy.budget)
+
+    def test_unprotected_save_data_is_reported_as_false(self):
+        auth = StructuralAuthority()
+        unprotected = type("Unprotected", (), {})()
+        outcome = self.run_envelope(
+            identified(lambda machine, charge, state, limits: observation()),
+            authority=auth,
+            isolation=unprotected,
+        )
+        self.assertEqual(len(auth.calls), 1)
+        self.assertIs(auth.calls[0][2], False)
+        self.assertIsNotNone(outcome.abort)
+
+    def test_authority_mismatch_refuses_before_permit_and_consume(self):
+        auth = StructuralAuthority(refusal="APPROVAL_LIMITS_MISMATCH")
+        outcome = self.run_envelope(
+            identified(lambda machine, charge, state, limits: observation()),
+            authority=auth,
+        )
+        self.assert_abort(outcome, "APPROVAL_LIMITS_MISMATCH")
+        self.assertEqual(self.consumed, [])
+        self.assertIsNone(self.policy.budget)
+
+    def test_a_consumed_nonce_is_never_returned_after_a_later_refusal(self):
+        # Failure contract: reaching the authority spends the approval. A later
+        # refusal (here an over-ceiling limit) does not refund the nonce, so the
+        # retry is refused as a replay instead of executing twice.
+        store = nonce_store.NonceStore(
+            Path(self._tmp.name) / "nonces.sqlite3",
+            namespace="envelope-test",
+            clock=self.clock,
+        )
+        auth = ConsumingAuthority(store, "3" * 64, not_after=self.clock.now + 30)
+        calls = []
+
+        def executor(machine, charge, state, limits):
+            calls.append(True)
+            return observation()
+
+        first = self.run_envelope(
+            identified(executor),
+            authority=auth,
+            limits=Limits(max_calls=2),
+        )
+        self.assert_abort(first, "PERMIT_LIMITS_OVER_CEILING")
+        second = self.run_envelope(identified(executor), authority=auth)
+        self.assert_abort(second, "APPROVAL_REPLAYED")
+        self.assertEqual(calls, [])
+
+
+class StructuralAuthority:
+    """TEST DOUBLE: records the structural entry point's arguments."""
+
+    def __init__(self, *, refusal=None):
+        self.calls = []
+        self.verify_calls = []
+        self.refusal = refusal
+
+    def verify(self, binding):
+        self.verify_calls.append(binding)
+
+    def verify_for(self, binding, *, limits, save_data_protected, executor_id):
+        self.calls.append((binding, limits, save_data_protected, executor_id))
+        if self.refusal is not None:
+            raise Refused(self.refusal)
+
+
+class ConsumingAuthority:
+    """TEST DOUBLE: one persistent nonce, consumed through the real store."""
+
+    def __init__(self, store, nonce, *, not_after=1030.0):
+        self._store = store
+        self._nonce = nonce
+        self._not_after = not_after
+
+    def verify(self, binding):
+        raise Refused("APPROVAL_VERIFY_USED")
+
+    def verify_for(self, binding, *, limits, save_data_protected, executor_id):
+        if not self._store.consume(self._nonce, not_after=self._not_after):
+            raise Refused("APPROVAL_REPLAYED")
 
 
 if __name__ == "__main__":
