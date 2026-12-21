@@ -21,6 +21,7 @@ from dataclasses import dataclass, replace
 from . import mmio, preflight
 from .budget import Budget
 from .contract import EntryState, Limits, Observation, Permit, Refused
+from .hardstop import HardDeadline, HardStopTimeout
 from .executors import (
     GENUINE,
     GENUINE_EXECUTOR,
@@ -356,12 +357,18 @@ class ReferenceRunner:
                 isolation_started = True
             started = self._clock()
             if kind == NATIVE:
-                # The native child owns its memory surface and charges one
-                # instruction per executed record through the permit budget.
-                observation = self._executor(
-                    None, self._policy.charge, state, permit.limits,
-                    permit=permit,
-                )
+                # A parent-owned deadline, not a post-hoc elapsed check: the
+                # child wait is clamped to the remaining approved time and the
+                # process group is killed and reaped on expiry.
+                probe_deadline = time.monotonic() + permit.limits.max_seconds
+                deadline = HardDeadline(permit.limits.max_seconds, clock=self._clock)
+                with deadline:
+                    observation = self._executor(
+                        None, self._policy.charge, state, permit.limits,
+                        permit=permit, deadline=probe_deadline,
+                    )
+                if deadline.exceeded or time.monotonic() > probe_deadline:
+                    raise HardStopTimeout("hard deadline exceeded")
             else:
                 observation = self._executor(state, permit.limits)
             elapsed = self._clock() - started
@@ -384,6 +391,8 @@ class ReferenceRunner:
                 self._policy.charge(observation.instructions)
         except Refused as exc:
             abort = exc.code
+        except HardStopTimeout:
+            abort = "EXECUTOR_TIMEOUT"
         except TimeoutError:
             abort = "EXECUTOR_TIMEOUT"
         except Exception:

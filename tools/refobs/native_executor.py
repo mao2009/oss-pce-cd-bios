@@ -32,11 +32,13 @@ committed or distributed.
 """
 import hashlib
 import json
+import math
 import os
 import signal
 import stat
 import subprocess
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -125,6 +127,14 @@ class NativeRecordError(ValueError):
 
 class NativeProbeError(RuntimeError):
     """The probe child could not be launched timely or failed outside the protocol."""
+
+
+class NativeProbeTimeout(NativeProbeError, TimeoutError):
+    """The bounded probe wait ran out.
+
+    It is a ``TimeoutError`` as well, so the runner's fixed abort taxonomy maps
+    it to ``EXECUTOR_TIMEOUT`` while a direct caller still sees the probe error.
+    """
 
 
 @dataclass(frozen=True)
@@ -744,7 +754,10 @@ class NativeProbeExecutor:
             raise
         return private
 
-    def _launch(self, expected_rom_sha256=None):
+    def _launch(self, expected_rom_sha256=None, deadline=None):
+        if deadline is not None and (type(deadline) not in (int, float)
+                                     or not math.isfinite(deadline)):
+            raise ValueError("deadline must be a finite monotonic timestamp")
         for path, label in ((self.probe, "probe"), (self.cue, "cue")):
             if not path.is_file():
                 raise NativeProbeError(f"missing {label} input")
@@ -755,6 +768,8 @@ class NativeProbeExecutor:
                 # The fd-passing design is Linux/procfs-specific; refuse rather
                 # than fall back to the swappable path.
                 raise Refused(ABORT_ROM_UNAVAILABLE)
+            if deadline is not None and deadline - time.monotonic() <= 0:
+                raise NativeProbeTimeout("probe timed out")
             environment = {"PATH": os.environ.get("PATH", ""), "LC_ALL": "C", "LANG": "C"}
             # stdout is discarded and stderr is a temporary file, so the child
             # can never fill a pipe the parent stopped reading (a grandchild
@@ -774,15 +789,23 @@ class NativeProbeExecutor:
                     )
                 except OSError as error:
                     raise NativeProbeError("probe could not be launched") from error
+                wait_s = self.timeout_s
+                if deadline is not None:
+                    # Never wait past the approved time, even when timeout_s is
+                    # larger; the remaining time is measured on the monotonic
+                    # clock after the spawn, so setup cannot extend the permit.
+                    wait_s = min(wait_s, max(0.0, deadline - time.monotonic()))
                 try:
-                    process.wait(timeout=self.timeout_s)
+                    if wait_s <= 0:
+                        raise subprocess.TimeoutExpired(self._command(bios_path), 0)
+                    process.wait(timeout=wait_s)
                 except subprocess.TimeoutExpired:
                     try:
                         os.killpg(process.pid, signal.SIGKILL)
                     except OSError:
                         process.kill()
                     process.wait()
-                    raise NativeProbeError("probe timed out") from None
+                    raise NativeProbeTimeout("probe timed out") from None
                 except BaseException:
                     # A hard-deadline signal or Ctrl-C must not leave the probe
                     # (or its process group) running: kill the group, reap the
@@ -818,24 +841,27 @@ class NativeProbeExecutor:
         finally:
             os.close(bios_fd)
 
-    def run(self, *, expected_rom_sha256=None):
+    def run(self, *, expected_rom_sha256=None, deadline=None):
         """Run the probe once and return the strictly parsed stream.
 
         ``expected_rom_sha256`` is the permit's ROM digest when called from the
         safety boundary. The BIOS content is checked against the synthetic
         registry first, so a permit that names a non-synthetic image cannot
-        make it executable.
+        make it executable. ``deadline`` is an absolute ``time.monotonic()``
+        timestamp: the child wait is clamped to the remaining time and the
+        process group is killed and reaped when it expires.
         """
         return parse_record_stream(
-            self._launch(expected_rom_sha256),
+            self._launch(expected_rom_sha256, deadline),
             max_record_bytes=self.max_record_bytes,
             requested_max_instructions=self.budget,
             requested_allow=self.allow,
         )
 
-    def observe(self, entry, *, expected_rom_sha256=None):
+    def observe(self, entry, *, expected_rom_sha256=None, deadline=None):
         """Map one bounded run to a :class:`~refobs.contract.Observation`."""
-        return self.run(expected_rom_sha256=expected_rom_sha256).to_observation(entry)
+        return self.run(expected_rom_sha256=expected_rom_sha256,
+                        deadline=deadline).to_observation(entry)
 
 
 def _check_native_entry(state):
@@ -958,7 +984,7 @@ class NativeObservationExecutor:
     def probe(self):
         return self._probe
 
-    def __call__(self, machine, charge, state, limits, permit=None):
+    def __call__(self, machine, charge, state, limits, permit=None, deadline=None):
         if machine is not None:
             raise Refused(ABORT_MACHINE_UNEXPECTED)
         if not isinstance(state, EntryState):
@@ -982,7 +1008,8 @@ class NativeObservationExecutor:
         # The BIOS is opened and verified once inside the probe launch: its
         # content must be a registered synthetic fixture *and* match the
         # permit's ROM digest, and the child reads the verified descriptor.
-        run = self._probe.run(expected_rom_sha256=permit.rom_sha256)
+        run = self._probe.run(expected_rom_sha256=permit.rom_sha256,
+                              deadline=deadline)
         run.charge(charge)
         return _normalize_observation(run.to_observation(entry_view), state)
 

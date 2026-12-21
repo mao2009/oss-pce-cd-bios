@@ -8,6 +8,7 @@ import os
 import stat
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -774,10 +775,12 @@ class NativeEnvelopeTests(unittest.TestCase):
         outcome = self.run_native(native, limits=limits)
         self.assertEqual(outcome.abort, "EXECUTOR_TIMEOUT")
 
-    def run_reference_native(self, *, isolation_guard=_UNSET, native=None):
+    def run_reference_native(self, *, isolation_guard=_UNSET, native=None,
+                             limits=None, clock=None):
         from refobs import isolation, permit, runner
 
-        clock = self.clock
+        clock = clock or self.clock
+        limits = limits or self.limits
         ledger = permit.PermitLedger(
             now=clock,
             expected_rom_sha256=self.rom,
@@ -791,8 +794,8 @@ class NativeEnvelopeTests(unittest.TestCase):
             run_id="run-1",
             rom_sha256=self.rom,
             bram_image_sha256=self.digest,
-            limits=self.limits,
-            not_after=clock.now + 30.0,
+            limits=limits,
+            not_after=clock() + 30.0,
             save_data_protected=True,
             environment_id=self.ENVIRONMENT,
         )
@@ -822,7 +825,7 @@ class NativeEnvelopeTests(unittest.TestCase):
             run_id="run-1",
             rom_sha256=self.rom,
             bram_image_sha256=self.digest,
-            limits=self.limits,
+            limits=limits,
             state=self.entry,
         )
         return outcome, consumed
@@ -875,6 +878,82 @@ class NativeEnvelopeTests(unittest.TestCase):
         outcome = self.run_native(native)
         self.assertEqual(outcome.abort, ne.ABORT_INPUT_NOT_SYNTHETIC)
         self.assertFalse(sentinel.exists())
+
+    def slow_script(self, pid_file, sentinel, seconds=1.5):
+        stream = returned_stream().replace('"max_instructions":64',
+                                           '"max_instructions":8')
+        return self.script(
+            "import os, sys, time\n"
+            "open(%r, 'w').write(str(os.getpid()))\n"
+            "time.sleep(%r)\n"
+            "open(%r, 'w').write('done')\n"
+            "for line in %r.splitlines():\n"
+            "    print(line, file=sys.stderr)\n"
+            % (str(pid_file), seconds, str(sentinel), stream)
+        )
+
+    def test_runner_enforces_the_permit_deadline(self):
+        pid_file = self.tmp / "probe.pid"
+        sentinel = self.tmp / "probe.done"
+        probe = ne.NativeProbeExecutor(
+            self.slow_script(pid_file, sentinel), self.bios, self.cue,
+            budget=8, timeout_s=5)
+        limits = Limits(max_instructions=8, max_seconds=0.2)
+        started = time.monotonic()
+        outcome, _consumed = self.run_reference_native(
+            native=ne.NativeObservationExecutor(probe),
+            limits=limits,
+            clock=time.monotonic,
+        )
+        elapsed = time.monotonic() - started
+        self.assertEqual(outcome.abort, "EXECUTOR_TIMEOUT")
+        # Discriminates enforcement from a post-hoc check: the probe wants 1.5s.
+        self.assertLess(elapsed, 1.0)
+        self.assertFalse(sentinel.exists())
+        pid = int(pid_file.read_text())
+        with self.assertRaises(ChildProcessError):
+            os.waitpid(pid, os.WNOHANG)
+
+    def test_runner_abnormal_exit_is_reaped(self):
+        pid_file = self.tmp / "abnormal.pid"
+        script = self.script(
+            "import os\n"
+            "open(%r, 'w').write(str(os.getpid()))\n"
+            "raise SystemExit(3)\n" % str(pid_file)
+        )
+        probe = ne.NativeProbeExecutor(script, self.bios, self.cue, budget=8,
+                                       timeout_s=5)
+        outcome, _consumed = self.run_reference_native(
+            native=ne.NativeObservationExecutor(probe), clock=time.monotonic)
+        self.assertEqual(outcome.abort, "EXECUTOR_EXCEPTION")
+        pid = int(pid_file.read_text())
+        with self.assertRaises(ChildProcessError):
+            os.waitpid(pid, os.WNOHANG)
+
+    def test_runner_deadline_still_finalizes_bram(self):
+        pid_file = self.tmp / "bram.pid"
+        sentinel = self.tmp / "bram.done"
+        probe = ne.NativeProbeExecutor(
+            self.slow_script(pid_file, sentinel), self.bios, self.cue,
+            budget=8, timeout_s=5)
+        guard = self.isolation.BramIsolation(
+            self.original,
+            self.working,
+            expected_original_sha256=self.digest,
+            expected_image_sha256=self.digest,
+        )
+        with mock.patch.object(guard, "verify_after",
+                               wraps=guard.verify_after) as verify:
+            outcome, _consumed = self.run_reference_native(
+                native=ne.NativeObservationExecutor(probe),
+                limits=Limits(max_instructions=8, max_seconds=0.2),
+                clock=time.monotonic,
+                isolation_guard=guard,
+            )
+        verify.assert_called_once()
+        self.assertEqual(outcome.abort, "EXECUTOR_TIMEOUT")
+        self.assertEqual(self.original.read_bytes(), b"0123456789")
+        self.assertEqual(self.working.read_bytes(), b"0123456789")
 
     def test_two_runs_do_not_bleed_bram_state(self):
         native = self.native()
@@ -978,6 +1057,16 @@ class NativeInputIdentityTests(unittest.TestCase):
             self.assertEqual(real_pread(fd, 256, 0), bytes(256))
         finally:
             os.close(fd)
+
+    def test_invalid_timeout_and_deadline_are_refused(self):
+        with self.assertRaises(ValueError):
+            ne.NativeProbeExecutor(self.script(), self.bios, self.cue,
+                                   budget=8, timeout_s=0)
+        executor = self.executor()
+        with self.assertRaises(ValueError):
+            executor.run(deadline="soon")
+        with self.assertRaises(ValueError):
+            executor.run(deadline=float("nan"))
 
     def test_verified_fd_is_a_private_copy(self):
         executor = self.executor()

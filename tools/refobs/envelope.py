@@ -282,20 +282,24 @@ class ExecutionEnvelope:
                 if not isinstance(executor, NativeObservationExecutor):
                     raise Refused("EXECUTOR_UNMARKED")
                 require_native_executor_identity(executor)
-                begin = self._require_isolation()
+                begin = self._require_isolation(isolation)
                 begin()
                 isolation_started = True
                 if permit.save_data_protected is not True:
                     raise Refused("BRAM_SAVE_DATA_UNPROTECTED")
                 deadline = HardDeadline(limits.max_seconds, clock=self._clock)
+                probe_deadline = time.monotonic() + limits.max_seconds
                 with deadline:
                     # ``charge`` is the policy budget, not the Python meter:
                     # the native executor charges exactly one per executed
                     # instruction before accepting its record.
                     observation = executor(
-                        None, self._policy.charge, state, limits, permit=permit
+                        None, self._policy.charge, state, limits, permit=permit,
+                        deadline=probe_deadline,
                     )
-                if deadline.exceeded:
+                if deadline.exceeded or time.monotonic() > probe_deadline:
+                    # A result observed after the approved time is a timeout,
+                    # never a success, even if the executor self-reports one.
                     raise HardStopTimeout("hard deadline exceeded")
                 budget = getattr(self._policy, "budget", None)
                 if budget is None:
