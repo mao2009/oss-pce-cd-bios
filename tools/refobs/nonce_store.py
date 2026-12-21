@@ -16,12 +16,17 @@ restarts. :class:`NonceStore` is the durable implementation of the
 - **Retention**: a row carries the ``not_after`` of the approval that consumed
   it. It is pruned only once that approval can no longer be valid (plus an
   optional grace period), never earlier. A later attempt for the same nonce
-  never revives it: the existing row is selected first and its expiry may only
-  grow, so pruning can never reopen a replay window.
+  never revives *its own* row: the row is selected before pruning and its
+  expiry may only grow. Once a row has been pruned, the store has no tombstone
+  and cannot distinguish a replayed nonce from a first use; safety then rests
+  on the Owner-side invariant that a nonce is signed for at most one approval,
+  plus the authority's record-expiry check (an expired approval is refused
+  before the store is reached).
 - **One clock**: the caller may pass the ``now`` it already used for its
-  approval checks; the store then never consults a second clock. A persisted
-  high-water mark refuses a clock rollback (``NONCE_STORE_CLOCK_ROLLBACK``)
-  instead of reopening a pruned nonce.
+  approval checks; the store then never consults a second clock. A persisted,
+  per-namespace high-water mark with a bounded skew tolerance refuses a real
+  clock rollback (``NONCE_STORE_CLOCK_ROLLBACK``) without rejecting legitimate
+  concurrent callers whose clocks differ by less than the tolerance.
 - **Fail closed**: a missing configuration, an unreadable/corrupt file, a
   write failure or a lock timeout raises a fixed :class:`~refobs.contract.Refused`
   code. No path, nonce, SQL text or exception detail is ever included.
@@ -59,8 +64,8 @@ _SCHEMA = (
     ") WITHOUT ROWID"
 )
 _CLOCK_SCHEMA = (
-    "CREATE TABLE IF NOT EXISTS store_clock ("
-    " id INTEGER PRIMARY KEY CHECK (id = 1),"
+    "CREATE TABLE IF NOT EXISTS namespace_clock ("
+    " namespace TEXT PRIMARY KEY,"
     " last_now REAL NOT NULL"
     ") WITHOUT ROWID"
 )
@@ -114,7 +119,8 @@ class NonceStore:
     """
 
     def __init__(self, path=None, *, namespace=None, clock=time.time,
-                 retention_seconds=0.0, busy_timeout_ms=5000):
+                 retention_seconds=0.0, busy_timeout_ms=5000,
+                 clock_skew_seconds=5.0):
         if path is not None:
             try:
                 path = os.fspath(path)
@@ -130,11 +136,14 @@ class NonceStore:
             raise Refused("NONCE_STORE_RETENTION_INVALID")
         if type(busy_timeout_ms) is not int or busy_timeout_ms < 0:
             raise Refused("NONCE_STORE_TIMEOUT_INVALID")
+        if not _is_finite_number(clock_skew_seconds) or clock_skew_seconds < 0:
+            raise Refused("NONCE_STORE_SKEW_INVALID")
         self._path = path
         self._namespace = namespace
         self._clock = clock
         self._retention = float(retention_seconds)
         self._busy_timeout_ms = busy_timeout_ms
+        self._clock_skew = float(clock_skew_seconds)
 
     @classmethod
     def unconfigured(cls):
@@ -222,11 +231,11 @@ class NonceStore:
 
         ``now`` is the caller's already-checked clock value. Passing it keeps a
         single clock source between the approval checks and this store; when it
-        is omitted the store's own clock is used. It must be an epoch/wall
-        clock value that is non-decreasing across calls (the high-water mark is
-        persisted across restarts, so a monotonic clock is only valid within
-        one process lifetime). A value below the persisted high-water mark is
-        refused as a clock rollback.
+        is omitted the store's own clock is used. It should be an epoch/wall
+        clock value: the per-namespace high-water mark is persisted across
+        restarts. Values up to ``clock_skew_seconds`` below the mark are
+        accepted (concurrent callers may capture ``now`` in a different order
+        than they commit); a larger step back is refused as a clock rollback.
         """
         if not is_nonce(nonce):
             raise Refused("NONCE_STORE_NONCE_INVALID")
@@ -243,14 +252,19 @@ class NonceStore:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 clock_row = connection.execute(
-                    "SELECT last_now FROM store_clock WHERE id = 1"
+                    "SELECT last_now FROM namespace_clock WHERE namespace = ?",
+                    (self._namespace,),
                 ).fetchone()
-                if clock_row is not None and now < clock_row[0]:
+                if clock_row is not None and now < clock_row[0] - self._clock_skew:
                     raise Refused("NONCE_STORE_CLOCK_ROLLBACK")
+                # The mark never moves backwards, even for a tolerated skew.
+                mark = now if clock_row is None else max(clock_row[0], now)
                 connection.execute(
-                    "INSERT INTO store_clock (id, last_now) VALUES (1, ?)"
-                    " ON CONFLICT(id) DO UPDATE SET last_now = excluded.last_now",
-                    (now,),
+                    "INSERT INTO namespace_clock (namespace, last_now)"
+                    " VALUES (?, ?)"
+                    " ON CONFLICT(namespace) DO UPDATE"
+                    " SET last_now = excluded.last_now",
+                    (self._namespace, mark),
                 )
                 # Select before pruning: an existing nonce is never deleted by
                 # its own attempt, and a later expiry only extends the row.
@@ -272,8 +286,9 @@ class NonceStore:
                 # Rows are prunable only after the owning approval expired
                 # (plus the configured grace), never while it can be valid.
                 connection.execute(
-                    "DELETE FROM consumed_nonces WHERE expires_at <= ?",
-                    (now - self._retention,),
+                    "DELETE FROM consumed_nonces"
+                    " WHERE namespace = ? AND expires_at <= ?",
+                    (self._namespace, now - self._retention),
                 )
                 connection.execute(
                     "INSERT INTO consumed_nonces"

@@ -200,12 +200,28 @@ integrity, and the environment id stays an opaque token claimed by the binding.
 
 Replay protection requires an explicit `NonceStore` whose `consume()` marks a
 nonce durably and atomically before returning true for its first use. It also
-receives the approval's `not_after`, so a store can keep the nonce at least as
-long as the approval can be valid. The authority consumes the nonce only after
-every other check passes, and refuses with
+receives the approval's `not_after` and the `now` the authority already used,
+so the authority and the store share one clock source and a store can keep the
+nonce at least as long as the approval can be valid. The authority consumes the
+nonce only after every other check passes, and refuses with
 `APPROVAL_NONCE_STORE_UNAVAILABLE` when no store is configured: the production
 default cannot accept a replayed approval. `nonce_store.NonceStore` is the
 persistent implementation; an in-memory store is a test double only.
+
+The persistent store's retention guarantee is deliberately narrow: a later
+attempt for the same nonce can never revive **its own** row (the row is selected
+before pruning and its expiry may only grow), but once a row is pruned there is
+no tombstone, so the store cannot distinguish a replayed nonce from a first
+use. Preventing that relies on two outer invariants: the Owner signs a nonce
+for at most one approval, and the authority refuses an expired approval record
+before the store is reached. The per-namespace clock high-water mark is
+persisted and accepts a bounded skew (`clock_skew_seconds`) so concurrent
+callers that capture `now` in a different order than they commit are not
+refused; a larger step back is `NONCE_STORE_CLOCK_ROLLBACK`. Pruning and the
+clock mark are per namespace. Fixed store refusals (`NONCE_STORE_BUSY`,
+`NONCE_STORE_CLOCK_ROLLBACK`) are re-raised unchanged by the authority and are
+allowlisted for the sanitized report instead of collapsing to
+`APPROVAL_NONCE_STORE_ERROR`.
 
 ### Structural binding to the run (Issue #1305)
 

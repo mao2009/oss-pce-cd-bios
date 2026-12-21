@@ -1052,6 +1052,15 @@ class ExecutionEnvelopeTests(unittest.TestCase):
         self.assertIsNone(outcome.abort)
         self.assertEqual(len(auth.verified), 1)
 
+    def test_authority_nonce_store_refusal_is_surfaced(self):
+        auth = StructuralAuthority(refusal="NONCE_STORE_BUSY")
+        outcome = self.run_envelope(
+            identified(lambda machine, charge, state, limits: observation()),
+            authority=auth,
+        )
+        self.assertEqual(outcome.abort, "NONCE_STORE_BUSY")
+        self.assertEqual(outcome.report["abort"], "NONCE_STORE_BUSY")
+
     def test_missing_executor_identity_refuses_before_authorize(self):
         auth = StructuralAuthority()
         outcome = self.run_envelope(

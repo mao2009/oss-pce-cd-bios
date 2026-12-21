@@ -103,6 +103,16 @@ class RecordingNonceStore(MemoryNonceStore):
         return super().consume(nonce, not_after=not_after, now=now)
 
 
+class RefusingNonceStore:
+    """TEST DOUBLE: a store with a fixed, already-sanitized refusal."""
+
+    def __init__(self, code="NONCE_STORE_BUSY"):
+        self.code = code
+
+    def consume(self, nonce, *, not_after, now=None):
+        raise Refused(self.code)
+
+
 class RaisingNonceStore:
     def consume(self, nonce, *, not_after, now=None):
         raise RuntimeError("secret detail that must not escape")
@@ -422,6 +432,12 @@ class SignedApprovalAuthorityTests(ApprovalCase):
             expected_executor_id=EXECUTOR,
         )
         self.assert_refused("APPROVAL_NONCE_STORE_UNAVAILABLE", lambda: auth.verify(binding()))
+
+    def test_store_refusal_code_is_preserved(self):
+        for code in ("NONCE_STORE_BUSY", "NONCE_STORE_CLOCK_ROLLBACK"):
+            with self.subTest(code=code):
+                auth = make_authority(nonce_store=RefusingNonceStore(code))
+                self.assert_refused(code, lambda auth=auth: auth.verify(binding()))
 
     def test_raising_nonce_store_becomes_a_fixed_refusal(self):
         auth = make_authority(nonce_store=RaisingNonceStore())

@@ -520,6 +520,10 @@ class SignedApprovalAuthority:
             first_use = self._nonce_store.consume(
                 record.nonce, not_after=record.not_after, now=now
             )
+        except Refused:
+            # A fixed store refusal (busy, clock rollback, ...) is already a
+            # sanitized code: keep it so the cause stays diagnosable.
+            raise
         except Exception:
             raise Refused("APPROVAL_NONCE_STORE_ERROR") from None
         if first_use is not True:

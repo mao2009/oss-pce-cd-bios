@@ -152,6 +152,9 @@ class ConsumptionTests(NonceStoreCase):
             "NONCE_STORE_TIMEOUT_INVALID": lambda: nonce_store.NonceStore(
                 self.path, namespace=NAMESPACE, busy_timeout_ms=True
             ),
+            "NONCE_STORE_SKEW_INVALID": lambda: nonce_store.NonceStore(
+                self.path, namespace=NAMESPACE, clock_skew_seconds=-1
+            ),
             "NONCE_STORE_PATH_INVALID": lambda: nonce_store.NonceStore(
                 "", namespace=NAMESPACE
             ),
@@ -173,7 +176,7 @@ class ConsumptionTests(NonceStoreCase):
 
 
 class RetentionTests(NonceStoreCase):
-    def stored_nonces(self):
+    def stored_nonces(self, namespace=NAMESPACE):
         import sqlite3
 
         with sqlite3.connect(str(self.path)) as connection:
@@ -181,7 +184,7 @@ class RetentionTests(NonceStoreCase):
                 row[0]
                 for row in connection.execute(
                     "SELECT nonce FROM consumed_nonces WHERE namespace = ?",
-                    (NAMESPACE,),
+                    (namespace,),
                 )
             }
 
@@ -221,6 +224,45 @@ class RetentionTests(NonceStoreCase):
         self.clock.now = NOT_AFTER + 101
         store.consume("3" * 64, not_after=NOT_AFTER + 500)
         self.assertNotIn(NONCE, self.stored_nonces())
+
+    def test_after_pruning_a_reused_nonce_is_governed_by_owner_uniqueness(self):
+        # Documented limit (Issue #1305 re-review): no tombstone survives
+        # pruning, so a DIFFERENT approval that reuses the nonce is
+        # indistinguishable from a first use. The Owner-side invariant that a
+        # nonce is signed at most once is the outer guarantee.
+        store = self.store()
+        store.consume(NONCE, not_after=NOT_AFTER)
+        self.clock.now = NOT_AFTER + 1000
+        store.consume(NONCE_2, not_after=NOT_AFTER + 2000)
+        self.assertNotIn(NONCE, self.stored_nonces())
+        self.assertIs(store.consume(NONCE, not_after=NOT_AFTER + 2000), True)
+
+    def test_reverse_commit_order_within_skew_is_accepted(self):
+        slow = self.store(clock=lambda: 1000.0)
+        fast = self.store(clock=lambda: 1000.5)
+        # The faster clock commits first; the slower caller captured now earlier.
+        self.assertIs(fast.consume(NONCE, not_after=2000.0), True)
+        self.assertIs(slow.consume(NONCE_2, not_after=2000.0), True)
+        # Beyond the bounded tolerance is still a rollback.
+        self.assert_refused(
+            "NONCE_STORE_CLOCK_ROLLBACK",
+            lambda: slow.consume("3" * 64, not_after=2000.0, now=990.0),
+        )
+
+    def test_clock_floor_is_per_namespace(self):
+        first = self.store(namespace="source-a")
+        second = self.store(namespace="source-b")
+        first.consume(NONCE, not_after=3000.0, now=2000.0)
+        # A file-global mark would refuse this; namespaces are independent.
+        self.assertIs(second.consume(NONCE, not_after=2000.0), True)
+
+    def test_pruning_is_scoped_to_the_namespace(self):
+        first = self.store(namespace="source-a")
+        second = self.store(namespace="source-b")
+        first.consume(NONCE, not_after=NOT_AFTER)
+        self.clock.now = NOT_AFTER + 1000
+        second.consume(NONCE_2, not_after=NOT_AFTER + 2000)
+        self.assertIn(NONCE, self.stored_nonces("source-a"))
 
     def test_clock_rollback_is_refused(self):
         store = self.store()
@@ -278,15 +320,32 @@ class FailureTests(NonceStoreCase):
             ),
         )
 
-    def test_connection_uses_full_synchronous(self):
+    def test_connect_applies_full_synchronous(self):
         import sqlite3
+        from unittest import mock
 
-        connection = sqlite3.connect(":memory:", isolation_level=None)
+        class RecordingConnection:
+            def __init__(self, connection):
+                self._connection = connection
+                self.statements = []
+
+            def execute(self, statement, *args):
+                self.statements.append(statement)
+                return self._connection.execute(statement, *args)
+
+            def close(self):
+                return self._connection.close()
+
+        real_connect = sqlite3.connect
+
+        def connect(*args, **kwargs):
+            return RecordingConnection(real_connect(*args, **kwargs))
+
+        with mock.patch.object(sqlite3, "connect", side_effect=connect):
+            connection = self.store()._connect(sqlite3)
         self.addCleanup(connection.close)
-        self.store()._configure(connection)
-        # PRAGMA synchronous is connection-local; FULL is 2.
-        self.assertEqual(connection.execute("PRAGMA synchronous").fetchone()[0], 2)
-        self.assertEqual(connection.execute("PRAGMA busy_timeout").fetchone()[0], 5000)
+        self.assertIn("PRAGMA synchronous = FULL", connection.statements)
+        self.assertIn("PRAGMA busy_timeout = 5000", connection.statements)
 
     def test_missing_parent_directory_fails_closed(self):
         path = Path(self._tmp.name) / "missing" / "nonces.sqlite3"
