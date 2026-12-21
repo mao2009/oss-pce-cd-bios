@@ -1476,20 +1476,14 @@ class NativeLaunchBoundaryTests(unittest.TestCase):
             signal.signal(signal.SIGCHLD, old)
 
     def test_ignored_sigchld_refuses_before_launch(self):
+        # SIG_IGN is the constructible equivalent of SA_NOCLDWAIT (both make
+        # the kernel auto-reap): this Python exposes no signal.SA_* constants,
+        # so the same fail-closed path is exercised through SIG_IGN.
         old = signal.signal(signal.SIGCHLD, signal.SIG_IGN)
         try:
             self.refused_without_spawn()
         finally:
             signal.signal(signal.SIGCHLD, old)
-
-    @unittest.skipUnless(hasattr(signal, "SA_NOCLDWAIT"),
-                         "SA_NOCLDWAIT unavailable")
-    def test_no_cld_wait_refuses_before_launch(self):
-        signal.sigaction(signal.SIGCHLD, signal.SIG_DFL, signal.SA_NOCLDWAIT)
-        try:
-            self.refused_without_spawn()
-        finally:
-            signal.signal(signal.SIGCHLD, signal.SIG_DFL)
 
     def test_non_daemon_thread_refuses_before_launch(self):
         stop = threading.Event()
