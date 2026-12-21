@@ -18,8 +18,9 @@ and the Owner approves.
 import time
 from dataclasses import dataclass, replace
 
-from . import preflight, runner
+from . import preflight
 from .contract import EntryState, Observation, Permit, Refused
+from .executors import GENUINE, UNKNOWN, classify_executor
 from .hardstop import HardDeadline, HardStopTimeout
 from .mediated import InstructionMeter, MediatedMachine
 from .sanitize import sanitize
@@ -92,7 +93,7 @@ class ExecutionEnvelope:
     """
 
     def __init__(self, *, policy, authority, isolation, permit_binding, consume,
-                 clock=time.monotonic):
+                 clock=time.monotonic, process_isolation=None):
         for name in ("authorize", "check_entry", "check_mmio_write", "charge", "finish"):
             if not callable(getattr(policy, name, None)):
                 raise ValueError("policy must provide %s" % name)
@@ -104,12 +105,17 @@ class ExecutionEnvelope:
             raise ValueError("consume must be callable")
         if not callable(clock):
             raise ValueError("clock must be callable")
+        if process_isolation is not None and not callable(
+            getattr(process_isolation, "run", None)
+        ):
+            raise ValueError("process_isolation must provide run")
         self._policy = policy
         self._authority = authority
         self._isolation = isolation
         self._permit_binding = permit_binding
         self._consume = consume
         self._clock = clock
+        self._process_isolation = process_isolation
 
     def _require_isolation(self):
         begin = getattr(self._isolation, "begin", None)
@@ -136,12 +142,26 @@ class ExecutionEnvelope:
                 raise Refused("IRQ_UNMASKED_AFTER_RUN")
         if tuple(observation.mmio_writes) != machine.mmio_writes:
             raise Refused("MMIO_WRITES_MISMATCH")
+        # The meter, never the executor's self-report, is the instruction
+        # authority. A lost trace means lines ran unbilled, so the cap cannot
+        # be trusted even if the reported count looks small.
+        if meter.trace_lost:
+            raise Refused("INSTRUCTION_TRACE_LOST")
         budget = getattr(self._policy, "budget", None)
-        charged_total = 0 if budget is None else budget.instructions
+        if budget is None:
+            raise Refused("INSTRUCTION_CHARGE_MISSING")
+        charged_total = budget.instructions
         if meter.charged > 0 and charged_total == 0:
             raise Refused("INSTRUCTION_CHARGE_MISSING")
-        if observation.instructions != charged_total:
+        if meter.charged != charged_total:
+            raise Refused("INSTRUCTION_CHARGE_MISMATCH")
+        if meter.charged > permit.limits.max_instructions:
+            raise Refused("INSTRUCTION_LIMIT_EXCEEDED")
+        if type(observation.instructions) is not int or observation.instructions < 0:
+            raise Refused("OBSERVATION_MALFORMED")
+        if observation.instructions > meter.charged:
             raise Refused("INSTRUCTION_COUNT_MISMATCH")
+        return replace(observation, instructions=meter.charged)
 
     def run(self, *, binding, limits, state, executor):
         """Attempt one enveloped observation; the permit is consumed at most once.
@@ -187,28 +207,54 @@ class ExecutionEnvelope:
             )
             # 5. Entry preflight, then 6. the disposable BRAM copy.
             self._policy.check_entry(state)
-            # A genuine-marked executor is refused before it can ever be called.
-            if getattr(executor, "_refobs_executor_kind", None) is runner.GENUINE_EXECUTOR:
+            # The executor kind is classified once: an unmarked executor is
+            # refused (never treated as synthetic) and a genuine-marked one is
+            # refused before it can ever be called.
+            kind = classify_executor(executor)
+            if kind == UNKNOWN:
+                raise Refused("EXECUTOR_UNMARKED")
+            if kind == GENUINE:
                 raise Refused("GENUINE_EXECUTION_DISABLED")
-            begin = self._require_isolation()
-            begin()
-            isolation_started = True
-            # 7. The only memory surface and the in-flight meter.
-            machine = MediatedMachine(policy=self._policy)
-            meter = InstructionMeter(self._policy)
-            # 8. The hard deadline is the last resort for a non-cooperating executor.
-            deadline = HardDeadline(limits.max_seconds, clock=self._clock)
-            with deadline:
-                observation = meter.run(
-                    executor, machine, meter.charge, state, limits
+            if self._process_isolation is not None:
+                # The process boundary owns the deadline and the BRAM begin/
+                # verify pair; its child re-enforces preflight, MMIO mediation
+                # and the instruction meter, and the parent validates the
+                # record it gets back.
+                isolated = self._process_isolation.run(
+                    executor=executor,
+                    state=state,
+                    limits=limits,
+                    isolation=self._isolation,
+                    policy=self._policy,
+                    permit=permit,
                 )
-            if deadline.exceeded:
-                # Either the executor swallowed the exception and returned
-                # normally, or the clock passed the limit without a signal; an
-                # exceeded deadline still wins over any observation.
-                raise HardStopTimeout("hard deadline exceeded")
-            # 9. Restored genuine-run cross-checks.
-            self._check_observation(observation, permit, machine, meter)
+                observation = isolated.observation
+                if isolated.abort is not None:
+                    abort = abort or isolated.abort
+                if observation is None and abort is None:
+                    raise Refused("OBSERVATION_MALFORMED")
+            else:
+                begin = self._require_isolation()
+                begin()
+                isolation_started = True
+                # 7. The only memory surface and the in-flight meter.
+                machine = MediatedMachine(policy=self._policy)
+                meter = InstructionMeter(self._policy)
+                # 8. The hard deadline is the last resort for a non-cooperating executor.
+                deadline = HardDeadline(limits.max_seconds, clock=self._clock)
+                with deadline:
+                    observation = meter.run(
+                        executor, machine, meter.charge, state, limits
+                    )
+                if deadline.exceeded:
+                    # Either the executor swallowed the exception and returned
+                    # normally, or the clock passed the limit without a signal; an
+                    # exceeded deadline still wins over any observation.
+                    raise HardStopTimeout("hard deadline exceeded")
+                # 9. Restored genuine-run cross-checks.
+                observation = self._check_observation(
+                    observation, permit, machine, meter
+                )
         except Refused as exc:
             abort = exc.code
         except HardStopTimeout:

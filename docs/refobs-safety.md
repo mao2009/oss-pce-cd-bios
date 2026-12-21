@@ -34,6 +34,11 @@ stays 0/81.
   `open()` of the path remains a documented host-model limit.
 - `budget.py` -- monotonic-clock call, instruction and wall-clock caps.
   `charge()` refuses on overflow.
+- `executors.py` -- the one executor-marker classification used by the runner,
+  the envelope and the process-isolation path. Only the exact module-private
+  sentinel counts as `SYNTHETIC` or `GENUINE`; a missing marker, a spoofed
+  string, a foreign sentinel or a raising attribute is `UNKNOWN` and refused
+  with `EXECUTOR_UNMARKED`.
 - `runner.py` -- orders authorize, one-time consume, entry preflight, executor,
   post-checks, finish and sanitize. The post-run BRAM report is validated once
   inside the exception boundary: a malformed report is `BRAM_CHECK_MALFORMED`,
@@ -79,6 +84,16 @@ stays 0/81.
   re-checks the pinned BRAM identity immediately before calling
   the executor. Untrusted guard access becomes a fixed abort before any fork.
   No in-process fallback: unsupported platforms/threads refuse.
+  The path classifies the executor marker exactly like the runner. With
+  `policy` and `permit`, the child additionally enforces entry preflight, the
+  `MediatedMachine` MMIO pre-block and the `InstructionMeter` under the budget;
+  the parent then validates the record: the entry equals the submitted state
+  and the permit's slot/entry, every reported MMIO write is re-checked against
+  the parent's allowlist, the reported instruction count is within the limit
+  and equal to the child's meter count, unknown child codes collapse to
+  `ABORT`, and no return claim survives an abort. A timeout, a swallowed
+  exception, an abnormal child exit or a malformed/partial record is never a
+  success.
   Limitations: `fork` is an interface boundary, not a secrecy boundary; a
   hostile child that deliberately escapes (`ptrace`, grandchild `setsid`) is
   outside the threat model; `PR_SET_PDEATHSIG` is Linux-only; the parent must
@@ -123,6 +138,13 @@ timeout. A `verify_after` result that is not an object with real boolean
 integrity flags is aborted (`BRAM_CHECK_MALFORMED`; an exception during
 attribute access is `BRAM_CHECK_EXCEPTION`), never an escaping
 `AttributeError`.
+
+`ProcessIsolation` can be supplied to the envelope. It then owns the
+parent-side deadline and the BRAM begin/verify pair, and the child enforces the
+same preflight, MMIO pre-block and instruction meter. The meter, not the
+executor's self-report, is the instruction authority: a trace that was cleared
+(or cleared and restored) is `INSTRUCTION_TRACE_LOST`, a count above the meter
+is `INSTRUCTION_COUNT_MISMATCH`, and the published count is the meter's.
 
 The envelope is a host-model harness. It refuses an executor marked as
 `runner.GENUINE_EXECUTOR` with `GENUINE_EXECUTION_DISABLED` before calling it;

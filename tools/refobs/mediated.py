@@ -108,10 +108,14 @@ class MediatedMachine:
 class InstructionMeter:
     """Charges one instruction per executed line of one scoped call.
 
-    A budget refusal is sticky. Raising out of the trace function makes Python
-    disable tracing, so an executor that catches the refusal could otherwise
-    keep running untraced and report a normal success. ``run`` therefore
-    re-raises the recorded refusal even when ``func`` returns normally.
+    The meter is the authority for the instruction count: ``charged`` counts
+    every instruction that actually reached the budget, never a count the
+    callable declares. A budget refusal is sticky. Raising out of the trace
+    function makes Python disable tracing, so a callable that clears the trace
+    (``sys.settrace(None)``) could otherwise run unbilled; the meter records
+    that loss -- a missing return event for the traced frame, or a trace
+    function that is no longer this tracer -- and ``run`` refuses with
+    ``INSTRUCTION_TRACE_LOST`` even when ``func`` returns normally.
     """
 
     def __init__(self, budget):
@@ -120,16 +124,25 @@ class InstructionMeter:
         self._budget = budget
         self._charged = 0
         self._failure = None
+        self._target = None
+        self._finished = False
+        self._trace_lost = False
+        self._active_tracer = None
 
     @property
     def charged(self):
         return self._charged
 
+    @property
+    def trace_lost(self):
+        return self._trace_lost
+
     def charge(self, instructions=1):
         """Charge the budget; a refusal becomes the sticky failure.
 
-        This is the hook handed to the executor, so a budget refusal reached
-        through it is recorded exactly like one raised by the tracer.
+        Only a successful charge is counted, so ``charged`` can never exceed
+        what the budget accepted. This is the hook handed to the executor, so
+        an explicit charge is counted exactly like a traced line.
         """
         try:
             self._budget.charge(instructions)
@@ -139,31 +152,72 @@ class InstructionMeter:
             if self._failure is None:
                 self._failure = exc.code
             raise
+        self._charged += instructions
 
     def _tracer(self, frame, event, arg):
-        if event == "line":
+        if sys.gettrace() is not self._active_tracer:
+            # Tracing was replaced or cleared from inside the call.
+            self._trace_lost = True
+        if event == "call":
+            if self._target is None:
+                self._target = frame
+        elif event == "return":
+            if frame is self._target:
+                self._finished = True
+        elif event == "line":
             self.charge(1)
-            self._charged += 1
-        return self._tracer
+        return self._active_tracer
+
+    def _note_loss(self):
+        """Record a lost trace before the tracer is restored."""
+        if self._target is not None and not self._finished:
+            # ``sys.settrace(None)`` clears the frame's trace, so the traced
+            # frame never delivers its return event even if tracing is
+            # re-enabled afterwards.
+            self._trace_lost = True
+        if sys.gettrace() is not self._active_tracer:
+            self._trace_lost = True
 
     def run(self, func, *args, **kwargs):
         """Run ``func`` under the meter, always restoring the previous trace.
 
         A budget refusal takes precedence over the result or any exception
         ``func`` produces, including a ``BaseException`` such as the hard-stop
-        timeout.
+        timeout. A lost trace is refused next, before a normal result is
+        returned.
         """
         if not callable(func):
             raise ValueError("func must be callable")
         previous = sys.gettrace()
-        sys.settrace(self._tracer)
+        self._target = None
+        self._finished = False
+        self._trace_lost = False
+        self._active_tracer = self._tracer
+        real_settrace = sys.settrace
+
+        def guarded_settrace(tracefunc):
+            # Also catches a clear followed by a restore, which the missing
+            # return event alone cannot see. A saved reference obtained
+            # before the run can still bypass this; the frame check above is
+            # the backstop for that case.
+            if tracefunc is not self._active_tracer:
+                self._trace_lost = True
+            return real_settrace(tracefunc)
+
         try:
+            sys.settrace = guarded_settrace
+            real_settrace(self._active_tracer)
             try:
                 return func(*args, **kwargs)
             finally:
-                sys.settrace(None)
+                self._note_loss()
+                real_settrace(None)
                 if previous is not None:
-                    sys.settrace(previous)
+                    real_settrace(previous)
+                sys.settrace = real_settrace
         finally:
+            self._active_tracer = None
             if self._failure is not None:
                 raise Refused(self._failure)
+            if self._trace_lost:
+                raise Refused("INSTRUCTION_TRACE_LOST")

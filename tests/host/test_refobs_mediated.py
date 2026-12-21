@@ -429,6 +429,68 @@ class InstructionMeterTests(unittest.TestCase):
         self.assertEqual(meter.run(outer), 2)
         self.assertGreaterEqual(meter.charged, 3)
 
+    def test_trace_cleared_mid_run_is_refused(self):
+        def evade():
+            sys.settrace(None)
+            total = 0
+            for index in range(10):
+                total += index
+            return total
+
+        meter = mediated.InstructionMeter(CountingBudget(1000))
+        with self.assertRaises(Refused) as caught:
+            meter.run(evade)
+        self.assertEqual(caught.exception.code, "INSTRUCTION_TRACE_LOST")
+        self.assertTrue(meter.trace_lost)
+        self.assertIsNone(sys.gettrace())
+
+    def test_trace_cleared_and_restored_is_still_refused(self):
+        def evade():
+            previous = sys.gettrace()
+            sys.settrace(None)
+            sys.settrace(previous)
+            return 1
+
+        meter = mediated.InstructionMeter(CountingBudget(1000))
+        with self.assertRaises(Refused) as caught:
+            meter.run(evade)
+        self.assertEqual(caught.exception.code, "INSTRUCTION_TRACE_LOST")
+        self.assertTrue(meter.trace_lost)
+        self.assertIsNone(sys.gettrace())
+
+    def test_exactly_at_the_limit_runs_and_one_over_refuses(self):
+        def fixed():
+            total = 0
+            for index in range(3):
+                total += index
+            return total
+
+        probe = mediated.InstructionMeter(CountingBudget(1000))
+        self.assertEqual(probe.run(fixed), 3)
+        exact = probe.charged
+
+        at_limit = mediated.InstructionMeter(CountingBudget(exact))
+        self.assertEqual(at_limit.run(fixed), 3)
+        self.assertEqual(at_limit.charged, exact)
+
+        one_over = mediated.InstructionMeter(CountingBudget(exact - 1))
+        with self.assertRaises(Refused) as caught:
+            one_over.run(fixed)
+        self.assertEqual(caught.exception.code, "BUDGET_INSTRUCTIONS")
+        self.assertLessEqual(one_over.charged, exact - 1)
+
+    def test_charged_counts_explicit_hook_and_traced_lines_once(self):
+        budget_stub = CountingBudget(100)
+        meter = mediated.InstructionMeter(budget_stub)
+
+        def work(charge):
+            charge(2)
+            return 1
+
+        self.assertEqual(meter.run(work, meter.charge), 1)
+        self.assertEqual(meter.charged, budget_stub.charged)
+        self.assertGreaterEqual(meter.charged, 2)
+
 
 if __name__ == "__main__":
     unittest.main()
