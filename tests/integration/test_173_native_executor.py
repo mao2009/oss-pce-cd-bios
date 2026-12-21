@@ -1,0 +1,97 @@
+"""Real-core integration for the native record-stream adapter (Issue #173).
+
+Synthetic BIOS and synthetic CD only (no private firmware, no commercial disc),
+on the pinned Geargrafx instruction-debugger build. The probe is compiled from
+``native_executor_probe.cpp`` by the existing object-link flow; no core source is
+copied into this repository and the linked executable is never committed.
+
+This test connects the record stream to the adapter. It does not enable genuine
+execution: the adapter carries no genuine-executor marker and the project gate
+still refuses with ``GENUINE_EXECUTION_DISABLED``.
+"""
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(ROOT / "tools"))
+
+from geargrafx_api import compile_probe  # noqa: E402
+from refobs import native_executor as ne  # noqa: E402
+from refobs.contract import EntryState  # noqa: E402
+
+BIOS_BYTES = 256 * 1024
+
+
+def entry_state(start):
+    return EntryState(slot=ne.SLOT_1E, entry=0xE000 + 3 * ne.SLOT_1E,
+                      a=start.a, x=start.x, y=start.y, p=start.p,
+                      sp=start.sp, mpr=tuple(start.mpr))
+
+
+class NativeExecutorRealCore(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory(prefix="pce-native-executor-")
+        cls.out = Path(cls._tmp.name)
+        cls.probe = compile_probe(cls.out, source_name="native_executor_probe.cpp",
+                                  target_name="native-executor-probe")
+        cls.bios = cls.out / "synthetic-bios.pce"
+        cls.bios.write_bytes(bytes(BIOS_BYTES))
+        (cls.out / "synthetic.bin").write_bytes(bytes(2352 * 32))
+        cls.cue = cls.out / "synthetic.cue"
+        cls.cue.write_text('FILE "synthetic.bin" BINARY\n'
+                           '  TRACK 01 MODE1/2352\n'
+                           '    INDEX 01 00:00:00\n')
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def executor(self, **overrides):
+        values = dict(mode="run", budget=64, timeout_s=120)
+        values.update(overrides)
+        return ne.NativeProbeExecutor(self.probe, self.bios, self.cue, **values)
+
+    def test_normal_bounded_run(self):
+        run = self.executor().run()
+        self.assertTrue(run.capabilities.instruction_step)
+        self.assertTrue(run.capabilities.write_trace)
+        self.assertTrue(run.capabilities.return_proof)
+        self.assertEqual(run.start.pc, ne.GUEST_BASE)
+        observation = run.to_observation(entry_state(run.start))
+        self.assertIsNone(observation.abort)
+        self.assertTrue(observation.returned)
+        self.assertTrue(observation.return_proven)
+        self.assertGreater(observation.instructions, 0)
+        self.assertIn(0x3E50, observation.ram_delta)
+        self.assertIn(0x3E51, observation.ram_delta)
+        self.assertEqual(observation.mmio_writes, ())
+
+    def test_missing_return_proof(self):
+        run = self.executor(mode="halt", budget=16).run()
+        observation = run.to_observation(entry_state(run.start))
+        self.assertEqual(observation.abort, ne.ABORT_RETURN_NOT_PROVEN)
+        self.assertFalse(observation.returned)
+        self.assertFalse(observation.return_proven)
+
+    def test_over_budget(self):
+        with self.assertRaisesRegex(ne.NativeRecordError, "budget"):
+            self.executor(mode="spin", budget=8).run()
+
+    def test_write_outside_allowed_set(self):
+        run = self.executor(mode="outside", budget=8).run()
+        observation = run.to_observation(entry_state(run.start))
+        self.assertEqual(observation.abort, ne.ABORT_WRITE_OUTSIDE)
+        self.assertFalse(observation.returned)
+
+    def test_output_cap_is_refused(self):
+        with self.assertRaises(ne.NativeRecordError):
+            self.executor(max_record_bytes=256).run()
+
+
+if __name__ == "__main__":
+    unittest.main()
