@@ -1334,8 +1334,9 @@ class NativeLaunchBoundaryTests(unittest.TestCase):
 
     def test_group_is_signalled_while_the_leader_is_still_unreaped(self):
         # Mutant discriminator for the ownership order: the group kill must
-        # happen while the leader is still an unreaped zombie (returncode is
-        # None), because that zombie is what reserves PID/PGID.
+        # happen while the leader is still unreaped (returncode is None), so
+        # its PID/PGID stay reserved. In this timeout case the leader is a live
+        # child, not a zombie; the reservation argument is the same.
         executor = self.executor(script=self.child_script(sleep=5.0),
                                  timeout_s=0.05)
         real_popen = ne.subprocess.Popen

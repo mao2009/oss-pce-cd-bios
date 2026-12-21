@@ -167,11 +167,12 @@ class HardDeadlineTests(unittest.TestCase):
                                    side_effect=deliver_during_teardown):
                 with deadline:
                     pass
+            leaked = hardstop._ACTIVE
         finally:
             hardstop._ACTIVE = False
         self.assertFalse(deadline.expired)
         self.assertFalse(deadline._active)
-        self.assertFalse(hardstop._ACTIVE)
+        self.assertFalse(leaked)
 
     def test_non_main_thread_refuses_unavailable(self):
         outcome = []
