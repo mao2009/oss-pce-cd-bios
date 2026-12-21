@@ -24,11 +24,14 @@
 //     CPU address, width 1 (Memory::Write is byte-wide) and the new value.
 //   - A write signalled by the breakpoint with no changed byte is recorded as
 //     "attempted" (the disassembled operand address, width 1) when available, or
-//     "unattributed" (address unknown) otherwise. The adapter refuses both
-//     unless the address is inside the allowlist; a prevented forbidden store
-//     therefore can never look like a clean run.
-//   - ST0/ST1/ST2 bypass Memory::Write and reach the VDC. They are recorded as
-//     "vdc" writes so the adapter can refuse them.
+//     "unattributed" (address unknown) otherwise. The adapter always refuses an
+//     attempted write: outside the allowlist it is WRITE_OUTSIDE_ALLOWLIST, and
+//     inside it is WRITE_UNATTRIBUTED because the actual written byte was not
+//     corroborated. A prevented forbidden store can therefore never look like a
+//     clean run.
+//   - ST0/ST1/ST2 bypass Memory::Write and reach the VDC; block transfers
+//     (TII/TIN/TDD/TIA/TAI) move data outside the ordinary store path. They are
+//     recorded as "vdc"/"block" writes so the adapter can refuse them.
 //
 // Return proof: when the executed opcode is RTS (0x60), the return target is
 // computed from the stack before execution. After the RTS one more instruction
@@ -429,6 +432,16 @@ int main(int argc, char** argv)
             w.kind = "vdc";
             writes.push_back(w);
         }
+        if (opcode == 0x73 || opcode == 0xC3 || opcode == 0xD3 ||
+            opcode == 0xE3 || opcode == 0xF3) {
+            // TII/TDD/TIN/TIA/TAI: not attributable to individual stores.
+            Write w;
+            w.addr = operand_addr;
+            w.width = operand_addr >= 0 ? 1 : -1;
+            w.value = -1;
+            w.kind = operand_addr >= 0 ? "block" : "unattributed";
+            writes.push_back(w);
+        }
 
         bool rts = (opcode == 0x60);
         if (rts) {
@@ -497,7 +510,8 @@ int main(int argc, char** argv)
                 if (w.addr < (long)options.allow_start || w.addr >= (long)options.allow_end)
                     violation = true;
             } else if (std::strcmp(w.kind, "unattributed") == 0 ||
-                       std::strcmp(w.kind, "vdc") == 0) {
+                       std::strcmp(w.kind, "vdc") == 0 ||
+                       std::strcmp(w.kind, "block") == 0) {
                 violation = true;
             }
         }

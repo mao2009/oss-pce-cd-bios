@@ -28,7 +28,7 @@ def entry_state(**overrides):
 
 
 def cap(*, instruction_step=True, write_trace=True, return_proof=True,
-        max_instructions=64, max_record_bytes=1 << 20):
+        max_instructions=64, max_record_bytes=ne.MAX_RECORD_BYTES):
     return ("CAP {\"schema\":\"%s\",\"instruction_step\":%s,\"write_trace\":%s,"
             "\"return_proof\":%s,\"max_instructions\":%d,\"max_record_bytes\":%d}"
             % (ne.NATIVE_SCHEMA, str(instruction_step).lower(),
@@ -219,6 +219,72 @@ class ParseTests(unittest.TestCase):
         with self.assertRaisesRegex(ne.NativeRecordError, "byte cap"):
             ne.parse_record_stream(returned_stream(), max_record_bytes=16)
 
+    def widened_allowlist_stream(self):
+        rts = rec(1, pc=0x3E15, sp=0xFF, sp_in=0xFD, rts=True, rts_target=0x3E08,
+                  opcode=0x60, writes=[write(0x0000, value=0x5A)])
+        after = rec(2, pc=0x3E08, sp=0xFF, sp_in=0xFF, cycles=4)
+        return "\n".join([cap(), start(), rts, after,
+                          end(instructions=2, cycles=8, writes=1,
+                              return_proven=True, return_pc=0x3E08,
+                              allow_start=0x0000, allow_end=ne.ALLOW_END)]) + "\n"
+
+    def test_requested_allowlist_refuses_a_widened_end_record(self):
+        text = self.widened_allowlist_stream()
+        # RED (old behaviour): the self-selected END allowlist accepts the $0000
+        # write because nothing compares it with what the executor requested.
+        self.assertIsNone(ne.parse_record_stream(text).to_observation(entry_state()).abort)
+        # GREEN: the requested window is threaded through and the widened END is refused.
+        with self.assertRaisesRegex(ne.NativeRecordError, "allowlist"):
+            ne.parse_record_stream(text, requested_allow=(ne.ALLOW_START, ne.ALLOW_END))
+
+    def test_requested_budget_refuses_an_inflated_cap(self):
+        text = returned_stream().replace('"max_instructions":64', '"max_instructions":1000')
+        # RED: without a requested budget the inflated CAP is accepted.
+        ne.parse_record_stream(text)
+        # GREEN: the requested budget is threaded through and the inflated CAP is refused.
+        with self.assertRaisesRegex(ne.NativeRecordError, "budget"):
+            ne.parse_record_stream(text, requested_max_instructions=64)
+
+    def test_requested_byte_cap_refuses_an_inflated_cap(self):
+        text = returned_stream().replace('"max_record_bytes":%d' % ne.MAX_RECORD_BYTES,
+                                         '"max_record_bytes":999999')
+        with self.assertRaisesRegex(ne.NativeRecordError, "byte cap"):
+            ne.parse_record_stream(text, max_record_bytes=ne.MAX_RECORD_BYTES)
+
+    def test_block_transfer_is_refused(self):
+        text = "\n".join([cap(), start(),
+                          rec(1, cycles=4, opcode=0x73,
+                               writes=[write(0x3E50, value=None, kind="block")]),
+                          end(status="rejected", reason="write_outside_allowlist",
+                              instructions=1, cycles=4, return_proven=False,
+                              return_pc=None, writes=1)]) + "\n"
+        observation = ne.parse_record_stream(text).to_observation(entry_state())
+        self.assertEqual(observation.abort, ne.ABORT_BLOCK_TRANSFER)
+
+    def test_rts_flag_must_match_the_opcode(self):
+        text = "\n".join([cap(), start(),
+                          rec(1, cycles=4, opcode=0xA9, rts=True, rts_target=0x3E08),
+                          end(instructions=1, cycles=4, return_proven=False,
+                              return_pc=None)]) + "\n"
+        with self.assertRaisesRegex(ne.NativeRecordError, "rts flag"):
+            ne.parse_record_stream(text)
+
+    def test_rejected_status_without_mapped_refusal_is_refused(self):
+        text = (returned_stream()
+                .replace('"status":"ok"', '"status":"rejected"')
+                .replace('"reason":""', '"reason":"opaque"'))
+        with self.assertRaisesRegex(ne.NativeRecordError, "without a mapped refusal"):
+            ne.parse_record_stream(text).to_observation(entry_state())
+
+    def test_deep_json_nesting_is_a_record_error(self):
+        deep = "[" * 20000 + "]" * 20000
+        line = rec(1).replace('"writes":[]', '"writes":' + deep)
+        text = "\n".join([cap(), start(), line,
+                          end(instructions=1, cycles=4, return_proven=False,
+                              return_pc=None)]) + "\n"
+        with self.assertRaisesRegex(ne.NativeRecordError, "nesting"):
+            ne.parse_record_stream(text)
+
 
 class ChildTests(unittest.TestCase):
     def setUp(self):
@@ -249,6 +315,13 @@ class ChildTests(unittest.TestCase):
         with self.assertRaises(ne.NativeProbeError):
             executor.run()
 
+    def test_oversized_child_output_is_refused(self):
+        probe = self.script("import sys\nsys.stderr.write('x' * 1000)\n")
+        executor = ne.NativeProbeExecutor(probe, self.bios, self.cue, budget=8,
+                                          max_record_bytes=256, timeout_s=10)
+        with self.assertRaisesRegex(ne.NativeRecordError, "byte cap"):
+            executor.run()
+
     def test_child_timeout_kills_the_probe(self):
         probe = self.script("import time\ntime.sleep(30)\n")
         executor = ne.NativeProbeExecutor(probe, self.bios, self.cue, budget=8,
@@ -260,7 +333,7 @@ class ChildTests(unittest.TestCase):
         body = ("import sys\n"
                 "for line in (%r, %r, %r, %r, %r):\n"
                 "    print(line, file=sys.stderr)\n"
-                % (cap(), start(), rec(1, cycles=4),
+                % (cap(max_instructions=8), start(), rec(1, cycles=4),
                    rec(2, pc=0x3E08, cycles=4),
                    end(instructions=2, cycles=8, return_proven=False,
                        return_pc=None)))

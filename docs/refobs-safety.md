@@ -148,7 +148,10 @@ to stdout). Each `REC` carries the instruction sequence number, PC, SP before
 and after, A/X/Y/P, the MPR snapshot, a cycle delta, the executed opcode, an
 explicit RTS flag with its stack-derived target, and every attributed write
 (address, width, new value, kind). The probe enforces an instruction budget and
-a hard record-byte cap; the adapter re-checks both.
+a hard record-byte cap; the adapter re-checks both. A stream whose `CAP`
+advertises a different instruction budget or byte cap than the executor
+requested, or whose `END` advertises a different allowlist, is refused: the
+probe cannot widen its own mandate.
 
 The adapter never assumes a capability: `instruction_step`, `write_trace` and
 `return_proof` are read from `CAP`, and a run that does not advertise all three
@@ -160,9 +163,11 @@ self-claimed return without those records is refused. Writes are attributed by
 diffing the eight mapped physical banks before and after each instruction (a
 `Memory::Write` is byte-wide, so width is 1); a write signalled by the
 CPU-address breakpoint with no changed byte is recorded as `attempted` (the
-disassembled operand address) or `unattributed`, and both are refused unless
-the address is inside the allowlist. `ST0/ST1/ST2` are recorded as `vdc` and
-refused.
+disassembled operand address) or `unattributed`. An attempted write is always
+refused: outside the allowlist it is `WRITE_OUTSIDE_ALLOWLIST`, and inside it
+is `WRITE_UNATTRIBUTED` because the actual written byte was not corroborated.
+`ST0/ST1/ST2` are recorded as `vdc`, and block transfers
+(`TII/TIN/TDD/TIA/TAI`) as `block`; both are refused.
 
 ### Remaining gap to a fully genuine executor
 
@@ -179,9 +184,11 @@ This is not a genuine executor and the gate stays BLOCKED. The exact gaps are:
    in-core limit.
 3. **No hardware-page tracing.** Any MPR holding `$FF` is a refusal, so writes
    through the memory-mapped I/O page are not observed, only excluded.
-4. **No bus-cycle attribution.** DMA and block-transfer side effects are
-   attributed to the instruction by the before/after diff, not to individual
-   bus cycles.
+4. **No bus-cycle or VDC-side-effect attribution.** The before/after diff
+   covers only the eight CPU-mapped banks. VDC/VRAM effects of `ST0/ST1/ST2`
+   and block transfers are outside it; those opcodes are recorded as
+   `vdc`/`block` and refused, not measured. Even for ordinary stores the diff
+   does not attribute effects to individual bus cycles.
 5. **No interrupt-return proof.** Only RTS is proven; RTI and IRQ/NMI entry are
    not. A dynamic MPR change rejects the run.
 6. **No envelope integration.** The adapter has no permit, approval, BRAM

@@ -32,6 +32,7 @@ import json
 import os
 import signal
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -53,10 +54,11 @@ ABORT_MPR_CHANGED = "MPR_CHANGED"
 ABORT_VDC_WRITE = "VDC_WRITE_UNGUARDED"
 ABORT_WRITE_OUTSIDE = "WRITE_OUTSIDE_ALLOWLIST"
 ABORT_WRITE_UNATTRIBUTED = "WRITE_UNATTRIBUTED"
+ABORT_BLOCK_TRANSFER = "BLOCK_TRANSFER_UNGUARDED"
 ABORT_RETURN_NOT_PROVEN = "RETURN_NOT_PROVEN"
 ABORT_CAPABILITY = "CAPABILITY_UNAVAILABLE"
 
-_WRITE_KINDS = frozenset({"memory", "attempted", "unattributed", "vdc"})
+_WRITE_KINDS = frozenset({"memory", "attempted", "unattributed", "vdc", "block"})
 _STATUSES = frozenset({"ok", "rejected", "budget_exhausted", "output_cap"})
 _CAP_KEYS = frozenset({"schema", "instruction_step", "write_trace", "return_proof",
                       "max_instructions", "max_record_bytes"})
@@ -148,6 +150,9 @@ class NativeRun:
     start: StartState
     records: tuple
     end: EndRecord
+    requested_allow: tuple | None = None
+    requested_max_instructions: int | None = None
+    requested_max_record_bytes: int | None = None
 
     def to_observation(self, entry: EntryState) -> Observation:
         """Map this run to a bounded observation, refusing any uncorroborated claim."""
@@ -164,6 +169,9 @@ class NativeRun:
             raise NativeRecordError("START PC is outside the guest region")
         if not self.records:
             raise NativeRecordError("the run executed no instruction")
+        if (self.requested_allow is not None
+                and (self.end.allow_start, self.end.allow_end) != self.requested_allow):
+            raise NativeRecordError("END allowlist differs from the requested allowlist")
 
         abort = self._policy_abort()
         return_proven = False
@@ -189,6 +197,9 @@ class NativeRun:
         if abort is not None:
             returned = False
             exit_state = None
+        if self.end.status != "ok" and abort is None:
+            raise NativeRecordError(
+                f"probe reported status {self.end.status!r} without a mapped refusal")
 
         ram_delta = {}
         bram_delta = {}
@@ -228,6 +239,8 @@ class NativeRun:
             for write in record.writes:
                 if write.kind == "vdc":
                     return ABORT_VDC_WRITE
+                if write.kind == "block":
+                    return ABORT_BLOCK_TRANSFER
                 if write.kind == "unattributed":
                     return ABORT_WRITE_UNATTRIBUTED
                 if write.addr is None:
@@ -259,6 +272,8 @@ class NativeRun:
             raise NativeRecordError("RETURN_PROOF_UNCORROBORATED: next record did not start at the post-RTS stack pointer")
         if self.end.return_pc != rts.rts_target:
             raise NativeRecordError("RETURN_PROOF_UNCORROBORATED: END target disagrees")
+        if rts.rts != (rts.opcode == 0x60):
+            raise NativeRecordError("RETURN_PROOF_UNCORROBORATED: RTS flag disagrees with the opcode")
         return True
 
 
@@ -276,6 +291,8 @@ def _object(payload, keys, label):
         value = json.loads(payload, object_pairs_hook=_no_duplicate_keys)
     except NativeRecordError:
         raise
+    except RecursionError as error:
+        raise NativeRecordError(f"{label}: JSON nesting too deep") from error
     except ValueError as error:
         raise NativeRecordError(f"{label}: invalid JSON") from error
     if type(value) is not dict:
@@ -326,9 +343,9 @@ def _read_write(value, label):
     elif kind == "attempted":
         if addr is None or width is None or stored is not None:
             raise NativeRecordError(f"{label}: an attempted write needs addr, width and no value")
-    elif kind == "vdc":
+    elif kind == "vdc" or kind == "block":
         if addr is None or width is None or stored is not None:
-            raise NativeRecordError(f"{label}: a VDC write needs addr, width and no value")
+            raise NativeRecordError(f"{label}: a {kind} write needs addr, width and no value")
     else:
         if addr is not None or width is not None or stored is not None:
             raise NativeRecordError(f"{label}: an unattributed write must carry no address")
@@ -362,6 +379,9 @@ def _read_record(value, index, max_instructions):
     writes = value["writes"]
     if type(writes) is not list or len(writes) > MAX_WRITES_PER_RECORD:
         raise NativeRecordError(f"REC {seq}: writes must be a bounded list")
+    opcode = _int(value["opcode"], f"REC {seq} opcode", 0, 0xFF)
+    if rts != (opcode == 0x60):
+        raise NativeRecordError(f"REC {seq}: rts flag disagrees with opcode {opcode:#04x}")
     return InstructionRecord(
         seq=seq,
         pc=_int(value["pc"], f"REC {seq} pc", 0, 0xFFFF),
@@ -415,10 +435,27 @@ def _read_end(value):
     )
 
 
-def parse_record_stream(text, *, max_record_bytes=MAX_RECORD_BYTES):
-    """Strictly parse one probe stream. Raises :class:`NativeRecordError` on any deviation."""
+def parse_record_stream(text, *, max_record_bytes=MAX_RECORD_BYTES,
+                        requested_max_instructions=None, requested_allow=None):
+    """Strictly parse one probe stream. Raises :class:`NativeRecordError` on any deviation.
+
+    ``requested_max_instructions`` and ``requested_allow`` are the values the
+    caller asked the probe to run with. When given, a ``CAP``/``END`` record that
+    advertises a wider budget or allowlist is refused: the stream must describe
+    the requested run, not a self-selected one.
+    """
     if type(text) is not str:
         raise NativeRecordError("probe output must be text")
+    if requested_max_instructions is not None:
+        if (type(requested_max_instructions) is not int
+                or not 1 <= requested_max_instructions <= MAX_INSTRUCTIONS):
+            raise NativeRecordError("requested_max_instructions must be an int in 1..100000")
+    if requested_allow is not None:
+        if (type(requested_allow) is not tuple or len(requested_allow) != 2
+                or any(type(item) is not int for item in requested_allow)
+                or not 0 <= requested_allow[0] < requested_allow[1] <= 0x10000
+                or requested_allow[0] % 0x2000 or requested_allow[1] % 0x2000):
+            raise NativeRecordError("requested_allow must be a page-aligned (start, end) pair")
     encoded = text.encode("utf-8")
     if max_record_bytes is not None:
         if type(max_record_bytes) is not int or max_record_bytes < 1:
@@ -431,6 +468,7 @@ def parse_record_stream(text, *, max_record_bytes=MAX_RECORD_BYTES):
     records = []
     end = None
     cap_max_instructions = None
+    cap_max_record_bytes = None
     for raw in text.splitlines():
         if not raw:
             continue
@@ -450,7 +488,15 @@ def parse_record_stream(text, *, max_record_bytes=MAX_RECORD_BYTES):
             )
             _int(value["max_instructions"], "CAP max_instructions", 1, MAX_INSTRUCTIONS)
             cap_max_instructions = value["max_instructions"]
-            _int(value["max_record_bytes"], "CAP max_record_bytes", 1, 1 << 31)
+            cap_max_record_bytes = _int(value["max_record_bytes"], "CAP max_record_bytes",
+                                        1, 1 << 31)
+            if (requested_max_instructions is not None
+                    and cap_max_instructions != requested_max_instructions):
+                raise NativeRecordError(
+                    "CAP instruction budget differs from the requested budget")
+            if max_record_bytes is not None and cap_max_record_bytes != max_record_bytes:
+                raise NativeRecordError(
+                    "CAP record byte cap differs from the requested byte cap")
         elif prefix == "START":
             if capabilities is None or start is not None or records or end is not None:
                 raise NativeRecordError("START out of order")
@@ -491,11 +537,16 @@ def parse_record_stream(text, *, max_record_bytes=MAX_RECORD_BYTES):
         raise NativeRecordError("END claims an MPR change no record shows")
     if end.hardware_page_reachable and not any(0xFF in record.mpr for record in records):
         raise NativeRecordError("END claims a reachable hardware page no record shows")
+    if requested_allow is not None and (end.allow_start, end.allow_end) != requested_allow:
+        raise NativeRecordError("END allowlist differs from the requested allowlist")
     if end.status == "budget_exhausted":
         raise NativeRecordError("probe exhausted the instruction budget before finishing")
     if end.status == "output_cap":
         raise NativeRecordError("probe hit the output cap before finishing")
-    return NativeRun(capabilities=capabilities, start=start, records=tuple(records), end=end)
+    return NativeRun(capabilities=capabilities, start=start, records=tuple(records), end=end,
+                     requested_allow=requested_allow,
+                     requested_max_instructions=requested_max_instructions,
+                     requested_max_record_bytes=max_record_bytes)
 
 
 class NativeProbeExecutor:
@@ -542,27 +593,34 @@ class NativeProbeExecutor:
             if not path.is_file():
                 raise NativeProbeError(f"missing {label} input")
         environment = {"PATH": os.environ.get("PATH", ""), "LC_ALL": "C", "LANG": "C"}
-        try:
-            process = subprocess.Popen(
-                self._command(),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                start_new_session=True,
-                close_fds=True,
-                env=environment,
-            )
-        except OSError as error:
-            raise NativeProbeError("probe could not be launched") from error
-        try:
-            _, stderr = process.communicate(timeout=self.timeout_s)
-        except subprocess.TimeoutExpired:
+        # stdout is discarded and stderr is a temporary file, so the child can
+        # never fill a pipe the parent stopped reading (a grandchild holding the
+        # write end after a killpg cannot block the teardown either). Only a
+        # bounded prefix of the file is read back.
+        with tempfile.TemporaryFile() as error_file:
             try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except OSError:
-                process.kill()
-            process.communicate()
-            raise NativeProbeError("probe timed out") from None
+                process = subprocess.Popen(
+                    self._command(),
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=error_file,
+                    start_new_session=True,
+                    close_fds=True,
+                    env=environment,
+                )
+            except OSError as error:
+                raise NativeProbeError("probe could not be launched") from error
+            try:
+                process.wait(timeout=self.timeout_s)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except OSError:
+                    process.kill()
+                process.wait()
+                raise NativeProbeError("probe timed out") from None
+            error_file.seek(0)
+            stderr = error_file.read(self.max_record_bytes + 1)
         if len(stderr) > self.max_record_bytes:
             raise NativeRecordError("probe output exceeds the record byte cap")
         try:
@@ -579,7 +637,12 @@ class NativeProbeExecutor:
 
     def run(self):
         """Run the probe once and return the strictly parsed stream."""
-        return parse_record_stream(self._launch(), max_record_bytes=self.max_record_bytes)
+        return parse_record_stream(
+            self._launch(),
+            max_record_bytes=self.max_record_bytes,
+            requested_max_instructions=self.budget,
+            requested_allow=self.allow,
+        )
 
     def observe(self, entry):
         """Map one bounded run to a :class:`~refobs.contract.Observation`."""
