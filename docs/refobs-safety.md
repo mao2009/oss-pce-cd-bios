@@ -36,9 +36,10 @@ stays 0/81.
   `charge()` refuses on overflow.
 - `executors.py` -- the one executor-marker classification used by the runner,
   the envelope and the process-isolation path. Only the exact package-private
-  sentinel counts as `SYNTHETIC` or `GENUINE`; a missing marker, a spoofed
-  string, a foreign sentinel or a raising attribute is `UNKNOWN` and refused
-  with `EXECUTOR_UNMARKED`.
+  sentinel counts as `SYNTHETIC`, `GENUINE` or `NATIVE`; a missing marker, a
+  spoofed string, a foreign sentinel or a raising attribute is `UNKNOWN` and
+  refused with `EXECUTOR_UNMARKED`. `NATIVE` marks the record-stream executor
+  only: it is never genuine System Card execution and never releases the gate.
 - `runner.py` -- orders authorize, one-time consume, entry preflight, executor,
   post-checks, finish and sanitize. The post-run BRAM report is validated once
   inside the exception boundary: a malformed report is `BRAM_CHECK_MALFORMED`,
@@ -232,6 +233,68 @@ is `WRITE_UNATTRIBUTED` because the actual written byte was not corroborated.
 `ST0/ST1/ST2` are recorded as `vdc`, and block transfers
 (`TII/TIN/TDD/TIA/TAI`) as `block`; both are refused.
 
+### Boundary connection (4-A/4-B/4-D/4-E)
+
+`NativeObservationExecutor` is the only native object the permit/envelope path
+accepts. It carries the package-private `NATIVE_EXECUTOR` sentinel; an unmarked
+probe is refused with `EXECUTOR_UNMARKED` before it is launched, and the
+`ExecutionEnvelope` still refuses `GENUINE_EXECUTOR` with
+`GENUINE_EXECUTION_DISABLED`. The envelope keeps its full order for a native
+run: authority -> authorize from the binding -> permit/binding/BRAM-isolation
+cross-check -> one-time consume -> entry preflight -> BRAM isolation begin ->
+native run under the hard deadline -> parent re-check -> isolation re-check ->
+sanitized report. `ReferenceRunner` follows the same permit/preflight/isolation
+order for the native marker. Nesting the native executor inside the generic
+`ProcessIsolation` fork boundary is refused
+(`NATIVE_PROCESS_ISOLATION_UNSUPPORTED`): the child is already a bounded
+process and the generic meter counts Python lines, not native instructions.
+
+- **Budget (4-B).** The probe checks the budget before every step, so the next
+  instruction is refused rather than truncated. The parent independently
+  charges exactly one per record through the permit budget before accepting
+  that record; the executed count is `len(records)` from the native
+  instruction boundary, never the `END` self-report (the parser additionally
+  requires the two to agree). The published observation count must equal the
+  charged budget and may not exceed the permit limit; the probe budget must
+  equal the permit limit (`NATIVE_BUDGET_MISMATCH` otherwise). Boundary tests
+  cover exactly-limit-1, exactly-limit and limit+1.
+- **Entry and re-check (4-A).** Preflight runs before the native run. The
+  probe's `START`/`exit` identity, IRQ mask, instruction count, every MMIO write
+  (against the parent's allowlist), the BRAM condition and the return claims are
+  re-derived by the parent (`recheck_native_observation`); the child record is
+  never trusted alone. `EntryState.sp` is the 16-bit effective stack address;
+  it is projected onto the probe's 8-bit S only inside the boundary, and a
+  pointer outside `$2100-$21FF` is refused instead of guessed.
+- **BRAM (4-D).** The native path cannot touch BRAM today: the synthetic guest
+  runs with MPR1 = `$F8` (work RAM), any MPR change rejects the run, and no
+  BRAM bank `$F7` or hardware page `$FF` may be present at entry
+  (`NATIVE_BRAM_UNGUARDED` / `HARDWARE_PAGE_REACHABLE`). A write attributed to
+  bank `$F7` is refused, never reported. Because there is no BRAM access to
+  isolate, no disposable image is handed to the native child; instead the
+  envelope still begins and re-verifies the pinned original/working pair and
+  fails closed on any change. The approved save-data condition
+  (`save_data_protected is True`) is re-checked at the native boundary.
+- **RETURN proof (4-E).** An executed RTS maps to the formal
+  `return_proven` only when: it is the penultimate record, exactly one RTS
+exists, it popped two bytes, it restored the entry stack pointer, the next
+  record starts at the post-RTS stack pointer and at the stack-derived target,
+  `END` agrees on that target, the RTS flag matches opcode `$60`, and the run
+  did not stop abnormally. A faked RETURN, an abnormal stop or a partial run is
+  never success. RTI and IRQ/NMI entry stay `UNKNOWN` (`return_proof_kind`) and
+  are refused by the return-proof check, not assumed. The native abort codes
+  are registered in `sanitize.py`.
+
+### MMIO guarantee scope (4-C)
+
+The native path does not relax the MMIO boundary: the allowlist stays empty by
+default and `$1802`, `$1804`, `$1402`, `$1403` stay always refused. Its guarantee
+is **detect and refuse**, not pre-block: ST0/ST1/ST2 and block transfers are
+recorded as `vdc`/`block` and refused after the instruction boundary; an
+attempted or unattributed store is always refused; any MPR holding `$FF` is a
+refusal, so the hardware page is excluded rather than observed. The pinned core
+cannot pre-block those device writes (`docs/173-safety-monitor-limits.md`), so
+no native run is accepted as evidence that they did not land.
+
 ### Remaining gap to a fully genuine executor
 
 This is not a genuine executor and the gate stays BLOCKED. The exact gaps are:
@@ -254,10 +317,11 @@ This is not a genuine executor and the gate stays BLOCKED. The exact gaps are:
    does not attribute effects to individual bus cycles.
 5. **No interrupt-return proof.** Only RTS is proven; RTI and IRQ/NMI entry are
    not. A dynamic MPR change rejects the run.
-6. **No envelope integration.** The adapter has no permit, approval, BRAM
-   isolation or runner wiring, and produces an `Observation` only for an
-   explicitly supplied `EntryState`. Connecting it to the safety envelope is a
-   separate decision that must not by itself enable execution.
+6. **No genuine ABI enablement.** The adapter is wired into the permit/envelope
+   path as an explicitly marked `NATIVE` executor, but it executes a synthetic
+   guest only: there is no System Card ABI claim, the JSR gate stays BLOCKED
+   and `GENUINE_EXECUTION_DISABLED` is unchanged. RTI/IRQ entry is `UNKNOWN`,
+   and MMIO is detected/refused rather than pre-blocked.
 7. **Licensing.** The probe links the pinned GPL-3.0 core. GPL compliance for
    linking, local execution and CI execution is unverified, as recorded in
    `docs/173-safety-monitor-limits.md`.
