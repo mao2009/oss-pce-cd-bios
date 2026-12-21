@@ -37,6 +37,7 @@ import os
 import signal
 import stat
 import subprocess
+import threading
 import tempfile
 import time
 from dataclasses import dataclass
@@ -138,6 +139,10 @@ def _child_prepare(deadline):
     terminate), so a slow probe cannot outlive the permit.
     """
     def prepare():
+        # exec preserves an inherited SIG_IGN, which would silently spend the
+        # kernel deadline: normalize the disposition first, then unblock, then
+        # arm. This runs in the child only; the parent is untouched.
+        signal.signal(signal.SIGALRM, signal.SIG_DFL)
         signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
         if deadline is not None and hasattr(signal, "setitimer"):
             remaining = deadline - time.monotonic()
@@ -807,7 +812,12 @@ class NativeProbeExecutor:
         entered at the block, so an asynchronous exception right after blocking
         cannot leave SIGALRM blocked. The process reference lives inside the
         same boundary: any exception after ``Popen`` enters the finalizer.
+
+        ``preexec_fn`` is only safe in a single-threaded host, so that contract
+        is enforced here instead of assumed.
         """
+        if threading.active_count() != 1:
+            raise Refused("NATIVE_MULTITHREADED_HOST")
         previous = _sigalrm_mask()
         process = None
         failure = None
@@ -831,10 +841,21 @@ class NativeProbeExecutor:
                     )
                 except OSError as error:
                     raise NativeProbeError("probe could not be launched") from error
+                except subprocess.SubprocessError as error:
+                    # A preexec_fn failure (e.g. signal call in the child) is a
+                    # fixed probe refusal, never a raw traceback.
+                    raise NativeProbeError("probe could not be launched") from error
                 wait_s = self._wait_budget(deadline)
                 if wait_s <= 0:
                     raise subprocess.TimeoutExpired(command, 0)
-                process.wait(timeout=wait_s)
+                # Observe the leader's exit without reaping it: the zombie
+                # keeps PID/PGID reserved so the group can still be killed
+                # safely when descendants outlive the leader.
+                self._wait_for_exit(process, wait_s)
+                if deadline is not None and time.monotonic() > deadline:
+                    # A leader that exited after the approved time is still a
+                    # timeout, never a clean result.
+                    raise NativeProbeTimeout("probe timed out")
             except subprocess.TimeoutExpired:
                 raise NativeProbeTimeout("probe timed out") from None
             finally:
@@ -869,6 +890,34 @@ class NativeProbeExecutor:
         stderr = error_file.read(self.max_record_bytes + 1)
         return stderr, process.returncode
 
+    @staticmethod
+    def _wait_for_exit(process, wait_s):
+        """Wait until the leader exits, keeping it unreaped (``WNOWAIT``).
+
+        Returns when the leader is a zombie (or a stopped/exited state is
+        observed), so its PID and process-group id stay reserved. Raises
+        ``NativeProbeTimeout`` when the bounded wait expires.
+        """
+        if not hasattr(os, "waitid"):
+            raise NativeProbeError("probe ownership probe unavailable")
+        end = time.monotonic() + wait_s
+        while True:
+            try:
+                info = os.waitid(
+                    os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+            except ChildProcessError as error:
+                raise NativeProbeError("probe ownership lost") from error
+            except InterruptedError:
+                continue
+            except OSError as error:
+                raise NativeProbeError("probe ownership probe failed") from error
+            if info is not None:
+                return
+            remaining = end - time.monotonic()
+            if remaining <= 0:
+                raise NativeProbeTimeout("probe timed out")
+            time.sleep(min(_POLL_SECONDS, remaining))
+
     def _finalize_process(self, process):
         """Stop and reap the child; return a cleanup error instead of raising it.
 
@@ -894,8 +943,22 @@ class NativeProbeExecutor:
         return error
 
     def _stop_and_reap(self, process):
-        """Kill the process group, reap the leader, then confirm the group is gone."""
+        """Kill the process group, reap the leader, then confirm the group is gone.
+
+        Ownership is probed with ``waitid(WNOWAIT)`` first: while the leader is
+        an unreaped zombie its PID/PGID stay reserved, so signalling the group
+        is safe. An unowned or unreadable PID is never signalled.
+        """
         if process.returncode is None:
+            if not hasattr(os, "waitid"):
+                raise NativeProbeError("probe ownership probe unavailable")
+            try:
+                os.waitid(
+                    os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+            except ChildProcessError as error:
+                raise NativeProbeError("probe ownership lost") from error
+            except OSError as error:
+                raise NativeProbeError("probe ownership probe failed") from error
             try:
                 os.killpg(process.pid, signal.SIGKILL)
             except OSError:

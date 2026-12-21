@@ -8,6 +8,7 @@ import os
 import signal
 import stat
 import sys
+import threading
 import tempfile
 import time
 import unittest
@@ -1255,15 +1256,16 @@ class NativeLaunchBoundaryTests(unittest.TestCase):
         self.assert_reaped(self.pid())
 
     def test_cleanup_error_is_not_swallowed(self):
-        # Mutant: if _finalize_process swallowed its error, run() would return
-        # normally and the discriminating assertion above would fail.
+        # Mutant: if _finalize_process swallowed its error, the specific
+        # cleanup refusal asserted above would be absent.
         executor = self.executor(script=self.child_script(sleep=0.0))
         with mock.patch.object(executor, "_await_group_gone", return_value=False), \
                 mock.patch.object(executor, "_finalize_process", return_value=None):
-            with self.assertRaises(AssertionError):
-                with self.assertRaises(ne.NativeProbeError):
-                    executor.run()
-        self.assert_reaped(self.pid())
+            with self.assertRaises(ne.NativeProbeError) as caught:
+                executor.run()
+        self.assertNotIn("probe cleanup failed", str(caught.exception))
+        self.wait_for_pid()
+        self.force_cleanup(self.pid())
 
     def test_expired_deadline_refuses_before_launch(self):
         executor = self.executor()
@@ -1376,6 +1378,83 @@ class NativeLaunchBoundaryTests(unittest.TestCase):
         after = set(os.listdir("/proc/self/fd"))
         self.assertEqual(before, after)
 
+
+    def assert_process_gone(self, pid):
+        end = time.monotonic() + 2.0
+        while time.monotonic() < end:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.01)
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+        self.fail("process %d survived cleanup" % pid)
+
+    def test_inherited_sigalrm_ignore_is_normalized_in_the_child(self):
+        executor = self.executor(script=self.child_script(sleep=1.5),
+                                 timeout_s=5.0)
+        before_mask = signal.pthread_sigmask(signal.SIG_BLOCK, set())
+        before_timer = signal.getitimer(signal.ITIMER_REAL)
+        old_handler = signal.signal(signal.SIGALRM, signal.SIG_IGN)
+        try:
+            # Force the parent to keep waiting: only the child's own kernel
+            # deadline can stop it.
+            with mock.patch.object(executor, "_wait_budget", return_value=5.0):
+                with self.assertRaises(ne.NativeProbeTimeout):
+                    executor.run(deadline=time.monotonic() + 0.2)
+            self.assertIs(signal.getsignal(signal.SIGALRM), signal.SIG_IGN)
+            self.assertEqual(signal.pthread_sigmask(signal.SIG_BLOCK, set()),
+                             before_mask)
+            self.assertEqual(signal.getitimer(signal.ITIMER_REAL), before_timer)
+        finally:
+            signal.signal(signal.SIGALRM, old_handler)
+        self.assertNotIn("done", self.sentinel.read_text())
+        self.assert_reaped(self.pid())
+
+    def test_preexec_failure_is_a_fixed_probe_error(self):
+        with mock.patch.object(ne.subprocess, "Popen",
+                               side_effect=ne.subprocess.SubprocessError("x")):
+            with self.assertRaises(ne.NativeProbeError):
+                self.executor().run()
+
+    def test_descendants_are_killed_when_the_leader_exits_first(self):
+        grandchild = self.tmp / "grandchild.pid"
+        stream = returned_stream().replace('"max_instructions":64',
+                                           '"max_instructions":8')
+        script = self.tmp / "forking-probe.py"
+        script.write_text(
+            "#!/usr/bin/env python3\n"
+            "import subprocess, sys\n"
+            "child = subprocess.Popen([sys.executable, '-c',\n"
+            "    'import time; time.sleep(30)'])\n"
+            "open(%r, 'w').write(str(child.pid))\n"
+            "for line in %r.splitlines():\n"
+            "    print(line, file=sys.stderr)\n" % (str(grandchild), stream)
+        )
+        script.chmod(script.stat().st_mode | stat.S_IXUSR)
+        run = self.executor(script=script).run()
+        self.assertEqual(run.executed, 2)
+        self.assert_process_gone(int(grandchild.read_text()))
+
+    def test_multithreaded_host_is_refused_before_launch(self):
+        stop = threading.Event()
+
+        def background():
+            stop.wait(5)
+
+        thread = threading.Thread(target=background)
+        thread.start()
+        try:
+            with self.assertRaises(Refused) as caught:
+                self.executor().run()
+            self.assertEqual(caught.exception.code, "NATIVE_MULTITHREADED_HOST")
+            self.assertFalse(self.pid_file.exists())
+        finally:
+            stop.set()
+            thread.join()
 
 class NativeBramPreconditionTests(unittest.TestCase):
     """The runner NATIVE path applies the BRAM contract before any launch."""
