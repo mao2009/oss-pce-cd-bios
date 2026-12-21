@@ -30,6 +30,7 @@ Design rules:
 The probe is local-only and links the pinned GPL core; its executable is never
 committed or distributed.
 """
+import hashlib
 import json
 import os
 import signal
@@ -71,6 +72,14 @@ ABORT_BRAM_UNGUARDED = "NATIVE_BRAM_UNGUARDED"
 ABORT_BUDGET_INVALID = "NATIVE_BUDGET_INVALID"
 ABORT_BUDGET_MISMATCH = "NATIVE_BUDGET_MISMATCH"
 ABORT_MACHINE_UNEXPECTED = "NATIVE_MACHINE_UNEXPECTED"
+ABORT_ROM_UNAVAILABLE = "NATIVE_ROM_UNAVAILABLE"
+ABORT_ROM_MISMATCH = "NATIVE_ROM_SHA256_MISMATCH"
+ABORT_ENTRY_UNSUPPORTED = "NATIVE_ENTRY_UNSUPPORTED"
+
+# The synthetic probe pins exactly this guest entry (native_executor_probe.cpp):
+# S=$FF, A=X=Y=0, P=$04 and the page-1 MPR mapping below.
+SUPPORTED_MPR = (0x00, 0xF8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00)
+SUPPORTED_ENTRY_P = 0x04
 
 # Return-instruction evidence. Only an executed RTS is proven; RTI and
 # IRQ/NMI entry stay UNKNOWN and are refused by the return-proof check.
@@ -307,7 +316,11 @@ class NativeRun:
                     return ABORT_WRITE_UNATTRIBUTED
                 if write.addr is None:
                     return ABORT_WRITE_UNATTRIBUTED
-                if not self.end.allow_start <= write.addr < self.end.allow_end:
+                width = write.width if write.width is not None else 1
+                if not (self.end.allow_start <= write.addr
+                        and write.addr + width <= self.end.allow_end):
+                    # The whole access span, not just its first byte, must lie
+                    # inside the allowlist.
                     return ABORT_WRITE_OUTSIDE
                 if write.kind == "attempted":
                     # The operand address is inside the allowlist, but the actual
@@ -735,6 +748,14 @@ class NativeProbeExecutor:
         return self.run().to_observation(entry)
 
 
+def _sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def _check_native_entry(state):
     """Refuse an entry that maps a page the native path cannot isolate.
 
@@ -759,6 +780,12 @@ def _native_entry_view(state):
     """
     if not STACK_BASE <= state.sp <= STACK_TOP:
         raise Refused("SP_OUT_OF_WINDOW")
+    if (state.sp != STACK_TOP
+            or (state.a, state.x, state.y, state.p) != (0, 0, 0, SUPPORTED_ENTRY_P)
+            or tuple(state.mpr) != SUPPORTED_MPR):
+        # The probe pins this entry; anything else would surface as a generic
+        # record error instead of a fixed refusal, so it is refused up front.
+        raise Refused(ABORT_ENTRY_UNSUPPORTED)
     return EntryState(
         slot=state.slot,
         entry=state.entry,
@@ -823,7 +850,7 @@ class NativeObservationExecutor:
     def probe(self):
         return self._probe
 
-    def __call__(self, machine, charge, state, limits):
+    def __call__(self, machine, charge, state, limits, permit=None):
         if machine is not None:
             raise Refused(ABORT_MACHINE_UNEXPECTED)
         if not isinstance(state, EntryState):
@@ -832,6 +859,8 @@ class NativeObservationExecutor:
             raise Refused("PERMIT_LIMITS_INVALID")
         if not callable(charge):
             raise Refused("BUDGET_HOOK_MISSING")
+        if not isinstance(permit, Permit):
+            raise Refused("PERMIT_MALFORMED")
         _check_native_entry(state)
         budget = limits.max_instructions
         if type(budget) is not int or not 4 <= budget <= MAX_INSTRUCTIONS:
@@ -840,6 +869,17 @@ class NativeObservationExecutor:
             # The child budget is the only enforcement that can refuse *before*
             # the next instruction runs, so it must be exactly the permit's.
             raise Refused(ABORT_BUDGET_MISMATCH)
+        # The permit binds the ROM, so the file actually handed to the core is
+        # hashed and compared before the probe can be launched. The digest is
+        # read from the path the probe opens; a swap between this check and the
+        # child's open is the same documented host-model window as the BRAM path
+        # pin (the core source tree is not writable by the guest).
+        try:
+            rom_digest = _sha256_file(self._probe.bios)
+        except OSError:
+            raise Refused(ABORT_ROM_UNAVAILABLE) from None
+        if rom_digest != permit.rom_sha256:
+            raise Refused(ABORT_ROM_MISMATCH)
         entry_view = _native_entry_view(state)
         run = self._probe.run()
         run.charge(charge)

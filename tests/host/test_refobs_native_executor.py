@@ -20,6 +20,9 @@ from refobs.contract import EntryState, Limits  # noqa: E402
 MPR = [0x00, 0xF8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
 
 
+_UNSET = object()
+
+
 class FakeClock:
     def __init__(self, now=1000.0):
         self.now = now
@@ -417,6 +420,16 @@ class NativeBudgetBoundaryTests(unittest.TestCase):
         self.assertEqual(observation.abort, ne.ABORT_BRAM_UNGUARDED)
         self.assertFalse(observation.returned)
 
+    def test_write_span_must_fit_inside_the_allowlist(self):
+        text = "\n".join([
+            cap(), start(),
+            rec(1, cycles=4, writes=[write(0x3FFF, width=2, value=0x5A)]),
+            end(status="rejected", reason="write_outside_allowlist", instructions=1,
+                cycles=4, return_proven=False, return_pc=None, writes=1),
+        ]) + "\n"
+        observation = ne.parse_record_stream(text).to_observation(entry_state())
+        self.assertEqual(observation.abort, ne.ABORT_WRITE_OUTSIDE)
+
     def test_records_after_the_post_rts_instruction_are_a_partial_run(self):
         rts = rec(1, pc=0x3E15, sp=0xFF, sp_in=0xFD, rts=True, rts_target=0x3E08,
                   opcode=0x60)
@@ -479,6 +492,7 @@ class NativeEnvelopeTests(unittest.TestCase):
         self.limits = Limits(max_instructions=8)
         self.bios = self.tmp / "synthetic-bios.pce"
         self.bios.write_bytes(bytes(256))
+        self.rom = isolation.sha256_file(self.bios)
         self.cue = self.tmp / "synthetic.cue"
         self.cue.write_text('FILE "synthetic.bin" BINARY\n')
 
@@ -518,7 +532,7 @@ class NativeEnvelopeTests(unittest.TestCase):
         clock = self.clock
         ledger = ledger or permit.PermitLedger(
             now=clock,
-            expected_rom_sha256=self.ROM,
+            expected_rom_sha256=self.rom,
             expected_bram_image_sha256=self.digest,
             expected_environment_id=self.ENVIRONMENT,
         )
@@ -527,7 +541,7 @@ class NativeEnvelopeTests(unittest.TestCase):
             slot=self.SLOT,
             entry=self.ENTRY,
             run_id="run-1",
-            rom_sha256=self.ROM,
+            rom_sha256=self.rom,
             bram_image_sha256=self.digest,
             limits=limits,
             not_after=clock.now + 30.0,
@@ -539,7 +553,7 @@ class NativeEnvelopeTests(unittest.TestCase):
             slot=self.SLOT,
             entry=self.ENTRY,
             run_id="run-1",
-            rom_sha256=self.ROM,
+            rom_sha256=self.rom,
             bram_image_sha256=self.digest,
             environment_id=self.ENVIRONMENT,
         )
@@ -614,6 +628,20 @@ class NativeEnvelopeTests(unittest.TestCase):
         outcome = self.run_native(self.native())
         self.assertEqual(outcome.abort, "SP_OUT_OF_WINDOW")
 
+    def test_supported_entry_is_exact(self):
+        self.entry = entry_state(sp=0x2100)
+        outcome = self.run_native(self.native())
+        self.assertEqual(outcome.abort, ne.ABORT_ENTRY_UNSUPPORTED)
+
+    def test_rom_digest_must_match_the_permit(self):
+        other = self.tmp / "other-bios.pce"
+        other.write_bytes(b"\x01" * 256)
+        probe = ne.NativeProbeExecutor(
+            self.returning_script(), other, self.cue, budget=8, timeout_s=30)
+        outcome = self.run_native(ne.NativeObservationExecutor(probe))
+        self.assertEqual(outcome.abort, ne.ABORT_ROM_MISMATCH)
+        self.assertFalse(outcome.report["returned"])
+
     def test_uncharged_native_count_is_a_mismatch(self):
         outcome = self.run_native_with_uncharged(self.native())
         self.assertEqual(outcome.abort, "INSTRUCTION_CHARGE_MISMATCH")
@@ -623,7 +651,7 @@ class NativeEnvelopeTests(unittest.TestCase):
 
         ledger = permit.PermitLedger(
             now=self.clock,
-            expected_rom_sha256=self.ROM,
+            expected_rom_sha256=self.rom,
             expected_bram_image_sha256=self.digest,
             expected_environment_id=self.ENVIRONMENT,
         )
@@ -637,7 +665,7 @@ class NativeEnvelopeTests(unittest.TestCase):
             slot=self.SLOT,
             entry=self.ENTRY,
             run_id="run-1",
-            rom_sha256=self.ROM,
+            rom_sha256=self.rom,
             bram_image_sha256=self.digest,
             limits=self.limits,
             not_after=self.clock.now + 30.0,
@@ -659,22 +687,22 @@ class NativeEnvelopeTests(unittest.TestCase):
         outcome = self.run_native(native, limits=limits)
         self.assertEqual(outcome.abort, "EXECUTOR_TIMEOUT")
 
-    def test_reference_runner_runs_the_native_record_stream(self):
-        from refobs import authority, isolation, permit, runner
+    def run_reference_native(self, *, isolation_guard=_UNSET):
+        from refobs import isolation, permit, runner
 
         clock = self.clock
         ledger = permit.PermitLedger(
             now=clock,
-            expected_rom_sha256=self.ROM,
+            expected_rom_sha256=self.rom,
             expected_bram_image_sha256=self.digest,
             expected_environment_id=self.ENVIRONMENT,
         )
         approval = permit.ObservationApproval(
-            approval_id="runner-native-approval",
+            approval_id="runner-native-approval-%s" % id(ledger),
             slot=self.SLOT,
             entry=self.ENTRY,
             run_id="run-1",
-            rom_sha256=self.ROM,
+            rom_sha256=self.rom,
             bram_image_sha256=self.digest,
             limits=self.limits,
             not_after=clock.now + 30.0,
@@ -688,30 +716,41 @@ class NativeEnvelopeTests(unittest.TestCase):
             consumed.append(value)
             ledger.consume(value, **bindings)
 
-        outcome = runner.ReferenceRunner(
-            policy,
-            self.native(),
-            consume=consume,
-            isolation=isolation.BramIsolation(
+        if isolation_guard is _UNSET:
+            isolation_guard = isolation.BramIsolation(
                 self.original,
                 self.working,
                 expected_original_sha256=self.digest,
                 expected_image_sha256=self.digest,
-            ),
+            )
+        outcome = runner.ReferenceRunner(
+            policy,
+            self.native(),
+            consume=consume,
+            isolation=isolation_guard,
             clock=clock,
         ).run(
             slot=self.SLOT,
             entry=self.ENTRY,
             run_id="run-1",
-            rom_sha256=self.ROM,
+            rom_sha256=self.rom,
             bram_image_sha256=self.digest,
             limits=self.limits,
             state=self.entry,
         )
+        return outcome, consumed
+
+    def test_reference_runner_runs_the_native_record_stream(self):
+        outcome, consumed = self.run_reference_native()
         self.assertIsNone(outcome.abort)
         self.assertTrue(outcome.returned)
         self.assertTrue(outcome.return_proven)
         self.assertEqual(outcome.report["instructions"], 2)
+        self.assertEqual(len(consumed), 1)
+
+    def test_reference_runner_requires_isolation_for_native(self):
+        outcome, consumed = self.run_reference_native(isolation_guard=None)
+        self.assertEqual(outcome.abort, "BRAM_ISOLATION_MISSING")
         self.assertEqual(len(consumed), 1)
 
     def test_two_runs_do_not_bleed_bram_state(self):

@@ -248,6 +248,8 @@ order for the native marker. Nesting the native executor inside the generic
 `ProcessIsolation` fork boundary is refused
 (`NATIVE_PROCESS_ISOLATION_UNSUPPORTED`): the child is already a bounded
 process and the generic meter counts Python lines, not native instructions.
+`ReferenceRunner` requires a BRAM isolation guard for a native run
+(`BRAM_ISOLATION_MISSING` otherwise), exactly as the envelope does.
 
 - **Budget (4-B).** The probe checks the budget before every step, so the next
   instruction is refused rather than truncated. The parent independently
@@ -262,9 +264,14 @@ process and the generic meter counts Python lines, not native instructions.
   probe's `START`/`exit` identity, IRQ mask, instruction count, every MMIO write
   (against the parent's allowlist), the BRAM condition and the return claims are
   re-derived by the parent (`recheck_native_observation`); the child record is
-  never trusted alone. `EntryState.sp` is the 16-bit effective stack address;
-  it is projected onto the probe's 8-bit S only inside the boundary, and a
-  pointer outside `$2100-$21FF` is refused instead of guessed.
+  never trusted alone. The BIOS file actually handed to the probe is hashed
+  before launch and must equal `permit.rom_sha256`
+  (`NATIVE_ROM_SHA256_MISMATCH`, `NATIVE_ROM_UNAVAILABLE` if unreadable); the
+  probe budget must equal the permit limit. `EntryState.sp` is the 16-bit
+  effective stack address; it is projected onto the probe's 8-bit S only inside
+  the boundary. The probe pins one entry (S=`$FF`, A=X=Y=0, P=`$04`, MPR1=`$F8`),
+  so a different in-window entry is `NATIVE_ENTRY_UNSUPPORTED` and a pointer
+  outside `$2100-$21FF` is `SP_OUT_OF_WINDOW` instead of a generic exception.
 - **BRAM (4-D).** The native path cannot touch BRAM today: the synthetic guest
   runs with MPR1 = `$F8` (work RAM), any MPR change rejects the run, and no
   BRAM bank `$F7` or hardware page `$FF` may be present at entry

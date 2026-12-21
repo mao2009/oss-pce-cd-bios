@@ -339,6 +339,10 @@ class ReferenceRunner:
                 self._isolation.begin()
                 isolation_started = True
                 raise Refused("GENUINE_EXECUTION_DISABLED")
+            elif kind == NATIVE and self._isolation is None:
+                # The native boundary has no BRAM image of its own; the pinned
+                # disposable pair must still be begun and re-verified.
+                raise Refused("BRAM_ISOLATION_MISSING")
             elif self._isolation is not None:
                 self._isolation.begin()
                 isolation_started = True
@@ -347,7 +351,8 @@ class ReferenceRunner:
                 # The native child owns its memory surface and charges one
                 # instruction per executed record through the permit budget.
                 observation = self._executor(
-                    None, self._policy.charge, state, permit.limits
+                    None, self._policy.charge, state, permit.limits,
+                    permit=permit,
                 )
             else:
                 observation = self._executor(state, permit.limits)

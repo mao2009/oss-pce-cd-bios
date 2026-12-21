@@ -244,7 +244,7 @@ class ExecutionEnvelope:
                     # the native executor charges exactly one per executed
                     # instruction before accepting its record.
                     observation = executor(
-                        None, self._policy.charge, state, limits
+                        None, self._policy.charge, state, limits, permit=permit
                     )
                 if deadline.exceeded:
                     raise HardStopTimeout("hard deadline exceeded")

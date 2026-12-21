@@ -9,6 +9,7 @@ This test connects the record stream to the adapter. It does not enable genuine
 execution: the adapter carries no genuine-executor marker and the project gate
 still refuses with ``GENUINE_EXECUTION_DISABLED``.
 """
+import hashlib
 import sys
 import tempfile
 import unittest
@@ -106,24 +107,25 @@ class NativeExecutorRealCore(unittest.TestCase):
         original.write_bytes(b"0123456789")
         working.write_bytes(b"0123456789")
         digest = isolation.sha256_file(working)
+        rom_digest = hashlib.sha256(self.bios.read_bytes()).hexdigest()
         environment_id = "native-integration"
         ledger = permit.PermitLedger(
             now=lambda: 1000.0,
-            expected_rom_sha256="a" * 64,
+            expected_rom_sha256=rom_digest,
             expected_bram_image_sha256=digest,
             expected_environment_id=environment_id,
         )
         approval = permit.ObservationApproval(
             approval_id="native-integration-approval",
             slot=ne.SLOT_1E, entry=entry, run_id="run-1",
-            rom_sha256="a" * 64, bram_image_sha256=digest, limits=limits,
+            rom_sha256=rom_digest, bram_image_sha256=digest, limits=limits,
             not_after=1030.0, save_data_protected=True,
             environment_id=environment_id,
         )
         policy = runner.SafetyPolicy(ledger, approval, clock=lambda: 1000.0)
         binding = authority.ExecutionBinding(
             slot=ne.SLOT_1E, entry=entry, run_id="run-1",
-            rom_sha256="a" * 64, bram_image_sha256=digest,
+            rom_sha256=rom_digest, bram_image_sha256=digest,
             environment_id=environment_id,
         )
 
