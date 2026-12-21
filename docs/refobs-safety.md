@@ -267,9 +267,10 @@ process and the generic meter counts Python lines, not native instructions.
   (`NATIVE_INPUT_NOT_SYNTHETIC`; unreadable is `NATIVE_ROM_UNAVAILABLE`). The
   registry is not a caller argument, and the permit digest is checked
   separately: a permit naming a non-synthetic image cannot make it executable.
-  The child receives `/proc/self/fd/<fd>` with the descriptor passed through,
-  so the bytes verified are the bytes executed and a later path swap cannot
-  substitute an image. The CD cue/media is loaded but is not an execution input
+  The verified bytes are copied into a private anonymous `memfd`, and the
+  child receives `/proc/self/fd/<fd>` with that descriptor passed through, so
+  the bytes verified are the bytes executed: a later path swap, replacement or
+  in-place rewrite of the source cannot substitute an image. The CD cue/media is loaded but is not an execution input
   of the fixed synthetic guest, so it is outside this registry (documented
   scope, not a synthetic claim).
 - **Budget (4-B).** The probe checks the budget before every step, so the next

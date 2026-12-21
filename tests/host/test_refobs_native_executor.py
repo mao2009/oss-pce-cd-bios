@@ -937,13 +937,17 @@ class NativeInputIdentityTests(unittest.TestCase):
             executor.run()
         self.assertEqual(caught.exception.code, ne.ABORT_INPUT_NOT_SYNTHETIC)
 
-    def test_verified_fd_is_pinned_against_a_path_swap(self):
+    def test_verified_fd_is_a_private_copy(self):
         executor = self.executor()
         fd = executor._open_verified_bios(None)
         try:
+            # A path swap and an in-place rewrite both leave the verified bytes
+            # that the child will read untouched.
             replacement = self.tmp / "replacement.pce"
             replacement.write_bytes(b"\x03" * 256)
             os.replace(replacement, self.bios)
+            self.assertEqual(os.pread(fd, 256, 0), bytes(256))
+            self.bios.write_bytes(b"\x04" * 256)
             self.assertEqual(os.pread(fd, 256, 0), bytes(256))
         finally:
             os.close(fd)

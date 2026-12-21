@@ -689,36 +689,54 @@ class NativeProbeExecutor:
         ]
 
     def _open_verified_bios(self, expected_rom_sha256):
-        """Open the BIOS once, verify its content, and return the pinned fd.
+        """Verify the BIOS once and return a private descriptor of those bytes.
 
-        The digest is computed from the open descriptor, and the child receives
-        ``/proc/self/fd/<fd>`` (with the descriptor passed through), so the bytes
-        that were verified are the bytes the core reads: a later rename or
-        replacement of the path cannot substitute another image.
+        The source is opened with ``O_NOFOLLOW`` and hashed from the descriptor.
+        After the content passes the synthetic registry (and the permit digest,
+        when given), the exact verified bytes are copied into an anonymous
+        ``memfd`` and that private descriptor is what the child reads through
+        ``/proc/self/fd/<fd>``. A rename, replacement or in-place rewrite of the
+        source afterwards cannot change what executes.
         """
+        if not hasattr(os, "memfd_create"):
+            raise Refused(ABORT_ROM_UNAVAILABLE)
         flags = os.O_RDONLY
         flags |= getattr(os, "O_NOFOLLOW", 0)
         flags |= getattr(os, "O_CLOEXEC", 0)
         # O_NONBLOCK keeps a FIFO or device from blocking before fstat refuses.
         flags |= getattr(os, "O_NONBLOCK", 0)
         try:
-            fd = os.open(self.bios, flags)
+            source = os.open(self.bios, flags)
         except OSError:
             raise Refused(ABORT_ROM_UNAVAILABLE) from None
         try:
-            info = os.fstat(fd)
+            info = os.fstat(source)
             if not stat.S_ISREG(info.st_mode):
                 raise Refused(ABORT_ROM_UNAVAILABLE)
-            digest = _sha256_fd(fd)
+            digest = _sha256_fd(source)
             if digest not in SYNTHETIC_BIOS_SHA256:
                 # Unregistered content is refused even when a permit names it.
                 raise Refused(ABORT_INPUT_NOT_SYNTHETIC)
             if expected_rom_sha256 is not None and digest != expected_rom_sha256:
                 raise Refused(ABORT_ROM_MISMATCH)
+            data = os.pread(source, info.st_size, 0)
+            if len(data) != info.st_size:
+                raise Refused(ABORT_ROM_UNAVAILABLE)
+        finally:
+            os.close(source)
+        try:
+            private = os.memfd_create("refobs-synthetic-bios", 0)
+        except OSError:
+            raise Refused(ABORT_ROM_UNAVAILABLE) from None
+        try:
+            written = 0
+            while written < len(data):
+                written += os.write(private, data[written:])
+            os.lseek(private, 0, os.SEEK_SET)
         except BaseException:
-            os.close(fd)
+            os.close(private)
             raise
-        return fd
+        return private
 
     def _launch(self, expected_rom_sha256=None):
         for path, label in ((self.probe, "probe"), (self.cue, "cue")):
