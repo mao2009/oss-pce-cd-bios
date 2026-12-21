@@ -203,7 +203,7 @@ class ProcessOutcome:
             except Exception:
                 mmio_writes = 0
         return {
-            "abort": self.abort,
+            "abort": sanitize_code(self.abort),
             "returned": self.returned,
             "return_proven": self.return_proven,
             "exit_recorded": observation is not None and observation.exit is not None,
@@ -261,7 +261,7 @@ def _bound_working_path(isolation, working_path):
 
 def _empty_outcome(abort):
     return ProcessOutcome(
-        abort=abort,
+        abort=sanitize_code(abort),
         observation=None,
         returned=False,
         return_proven=False,
@@ -320,7 +320,13 @@ def _decode_entry(raw):
 
 
 def _decode_pairs(raw, *, widths):
-    """Decode ``[[addr, value-or-width], ...]`` with strict types and bounds."""
+    """Decode ``[[addr, value-or-width], ...]`` with strict types and bounds.
+
+    Every address is a 16-bit bus address. For MMIO records the second field is
+    the access width (1 or 2 bytes); for RAM/BRAM deltas it is one byte value
+    (0..0xFF) at that address. At most ``_MAX_ENTRIES`` pairs are accepted, and
+    the Observation mapping keeps the last value for a repeated address.
+    """
     if not isinstance(raw, list) or len(raw) > _MAX_ENTRIES:
         raise _Malformed
     decoded = []
@@ -1142,7 +1148,7 @@ class ProcessIsolation:
             )
 
         return ProcessOutcome(
-            abort=abort,
+            abort=sanitize_code(abort),
             observation=observation,
             returned=returned,
             return_proven=return_proven,

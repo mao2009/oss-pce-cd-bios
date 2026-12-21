@@ -1374,13 +1374,18 @@ class ProcessIsolationTests(unittest.TestCase):
         self.assertIsNone(outcome.process_group)
 
     def test_mediated_child_applies_entry_preflight(self):
+        marker = self.tmp / "executor-ran"
+
         def executor(machine, charge, state, limits):
+            marker.write_text("ran")
             return returned_observation(state)
 
         outcome = self.run_mediated(
             executor, state=entry_state(mpr=(0, 0, 0, 0, 0, 0, 0, 0))
         )
         self.assertEqual(outcome.abort, "MPR1_NOT_WORK_RAM")
+        # The refusal precedes the call: a child-side file is real evidence.
+        self.assertFalse(marker.exists())
         self.assert_group_gone(outcome)
 
     def test_mediated_child_blocks_forbidden_mmio(self):
@@ -1511,6 +1516,18 @@ class ProcessIsolationTests(unittest.TestCase):
             },
         )
         self.assertNotIn(str(self.tmp), repr(report))
+
+    def test_report_sanitizes_an_unknown_abort_code(self):
+        outcome = pi.ProcessOutcome(
+            abort="NOT_A_CODE",
+            observation=None,
+            returned=False,
+            return_proven=False,
+            changed_region_lengths=(),
+            process_group=None,
+            group_gone=True,
+        )
+        self.assertEqual(outcome.report()["abort"], "ABORT")
 
 
 if __name__ == "__main__":

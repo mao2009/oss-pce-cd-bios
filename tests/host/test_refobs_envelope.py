@@ -748,6 +748,13 @@ class ExecutionEnvelopeTests(unittest.TestCase):
         outcome = self.run_envelope(executor)
         self.assert_abort(outcome, "MMIO_WRITES_MISMATCH")
 
+    def test_non_sequence_mmio_report_is_malformed(self):
+        def executor(machine, charge, state, limits):
+            return observation(mmio_writes=object())
+
+        outcome = self.run_envelope(executor)
+        self.assert_abort(outcome, "OBSERVATION_MALFORMED")
+
     def test_instruction_count_mismatch_aborts(self):
         def executor(machine, charge, state, limits):
             return observation(instructions=999_999)

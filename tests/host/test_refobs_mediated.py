@@ -8,6 +8,7 @@ recorded MMIO write is bookkeeping, never hardware evidence.
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -416,6 +417,13 @@ class InstructionMeterTests(unittest.TestCase):
         meter = mediated.InstructionMeter(CountingBudget(1))
         with self.assertRaises(ValueError):
             meter.run(object())
+        self.assertIsNone(sys.gettrace())
+
+    def test_trace_is_restored_even_when_the_loss_note_raises(self):
+        meter = mediated.InstructionMeter(CountingBudget(100))
+        with mock.patch.object(meter, "_note_loss", side_effect=RuntimeError("note")):
+            with self.assertRaises(RuntimeError):
+                meter.run(lambda: None)
         self.assertIsNone(sys.gettrace())
 
     def test_nested_calls_are_charged(self):

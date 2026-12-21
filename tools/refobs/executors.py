@@ -1,7 +1,7 @@
 """One executor-marker classification for every call path (Issue #173/#1295).
 
 An executor is never recognised by a guessable string or by duck typing: the
-marker must be the exact module-private sentinel object. Anything else -- a
+marker must be the exact package-private sentinel object. Anything else -- a
 missing marker, a spoofed string, a foreign sentinel or an attribute that
 raises -- is ``UNKNOWN`` and is refused. The runner, the envelope and the
 process-isolation path all call :func:`classify_executor`, so they cannot
@@ -9,7 +9,7 @@ disagree about what counts as synthetic or genuine.
 """
 from .contract import Refused
 
-# Module-private sentinels: an executor cannot claim a kind by guessing a
+# Package-private sentinels: an executor cannot claim a kind by guessing a
 # string. They are re-exported by ``runner`` for the existing call sites.
 SYNTHETIC_EXECUTOR = object()
 GENUINE_EXECUTOR = object()

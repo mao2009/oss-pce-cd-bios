@@ -140,11 +140,21 @@ class ExecutionEnvelope:
                 raise Refused("OBSERVATION_EXIT_MISMATCH")
             if not observation.exit.p & preflight.IRQ_MASK_BIT:
                 raise Refused("IRQ_UNMASKED_AFTER_RUN")
-        if tuple(observation.mmio_writes) != machine.mmio_writes:
+        try:
+            # A sized sequence only: a generator or a non-iterable is a malformed
+            # observation, not an executor exception.
+            len(observation.mmio_writes)
+            reported_mmio = tuple(observation.mmio_writes)
+        except Exception:
+            raise Refused("OBSERVATION_MALFORMED") from None
+        if reported_mmio != machine.mmio_writes:
             raise Refused("MMIO_WRITES_MISMATCH")
         # The meter, never the executor's self-report, is the instruction
-        # authority. A lost trace means lines ran unbilled, so the cap cannot
-        # be trusted even if the reported count looks small.
+        # authority for the lines it observed. A lost trace means lines may
+        # have run unbilled, so the cap cannot be trusted even if the reported
+        # count looks small. (A settrace reference saved before the run is a
+        # documented meter limitation; the process boundary is the real
+        # defense.)
         if meter.trace_lost:
             raise Refused("INSTRUCTION_TRACE_LOST")
         budget = getattr(self._policy, "budget", None)

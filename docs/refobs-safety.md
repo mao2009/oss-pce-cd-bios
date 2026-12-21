@@ -35,7 +35,7 @@ stays 0/81.
 - `budget.py` -- monotonic-clock call, instruction and wall-clock caps.
   `charge()` refuses on overflow.
 - `executors.py` -- the one executor-marker classification used by the runner,
-  the envelope and the process-isolation path. Only the exact module-private
+  the envelope and the process-isolation path. Only the exact package-private
   sentinel counts as `SYNTHETIC` or `GENUINE`; a missing marker, a spoofed
   string, a foreign sentinel or a raising attribute is `UNKNOWN` and refused
   with `EXECUTOR_UNMARKED`.
@@ -142,13 +142,20 @@ attribute access is `BRAM_CHECK_EXCEPTION`), never an escaping
 `ProcessIsolation` can be supplied to the envelope. It then owns the
 parent-side deadline and the BRAM begin/verify pair, and the child enforces the
 same preflight, MMIO pre-block and instruction meter. The meter, not the
-executor's self-report, is the instruction authority: a trace that was cleared
-(or cleared and restored) is `INSTRUCTION_TRACE_LOST`, a count above the meter
-is `INSTRUCTION_COUNT_MISMATCH`, and the published count is the meter's.
+executor's self-report, is the instruction authority for the lines it observes:
+clearing tracing through the current `sys.settrace` attribute (even if restored)
+is `INSTRUCTION_TRACE_LOST`, an unrestored clear is caught by the missing return
+event, a count above the meter is `INSTRUCTION_COUNT_MISMATCH`, and the
+published count is the meter's. A `sys.settrace` reference saved before the run
+can still hide lines; the meter cannot detect that (documented limitation), so
+the process boundary with its parent-owned deadline is the real defense and the
+meter is defense-in-depth inside it.
 
 The envelope is a host-model harness. It refuses an executor marked as
-`runner.GENUINE_EXECUTOR` with `GENUINE_EXECUTION_DISABLED` before calling it;
-the synthetic callables used by the envelope tests carry no marker. The envelope
+`runner.GENUINE_EXECUTOR` with `GENUINE_EXECUTION_DISABLED` before calling it,
+and refuses an unmarked (or spoofed) executor with `EXECUTOR_UNMARKED`; the
+synthetic callables used by the envelope tests carry the explicit synthetic
+marker. The envelope
 does not enable genuine execution: `runner.ReferenceRunner` still refuses with
 `GENUINE_EXECUTION_DISABLED` pending Issue #173's enablement conditions and
 Owner approval. Tests use synthetic executors and a test-double authority; a

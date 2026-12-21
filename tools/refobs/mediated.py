@@ -108,14 +108,21 @@ class MediatedMachine:
 class InstructionMeter:
     """Charges one instruction per executed line of one scoped call.
 
-    The meter is the authority for the instruction count: ``charged`` counts
-    every instruction that actually reached the budget, never a count the
-    callable declares. A budget refusal is sticky. Raising out of the trace
+    ``charged`` counts every instruction that actually reached the budget,
+    never a count the callable declares. It is the count authority for the
+    lines the meter can observe -- not a sandbox against a callable that hides
+    lines from it. A budget refusal is sticky. Raising out of the trace
     function makes Python disable tracing, so a callable that clears the trace
     (``sys.settrace(None)``) could otherwise run unbilled; the meter records
     that loss -- a missing return event for the traced frame, or a trace
     function that is no longer this tracer -- and ``run`` refuses with
     ``INSTRUCTION_TRACE_LOST`` even when ``func`` returns normally.
+
+    Limitation: a callable that saved a ``sys.settrace`` reference *before*
+    ``run`` can clear tracing through it, do unbilled work and restore the
+    meter's tracer. The meter cannot detect that; the process boundary with
+    its parent-owned deadline is the real defense, and the meter is
+    defense-in-depth inside it.
     """
 
     def __init__(self, budget):
@@ -196,10 +203,11 @@ class InstructionMeter:
         real_settrace = sys.settrace
 
         def guarded_settrace(tracefunc):
-            # Also catches a clear followed by a restore, which the missing
-            # return event alone cannot see. A saved reference obtained
-            # before the run can still bypass this; the frame check above is
-            # the backstop for that case.
+            # Also catches a clear followed by a restore through the current
+            # ``sys.settrace`` attribute. A reference saved before the run
+            # bypasses this wrapper entirely; that case is undetectable by
+            # the meter (documented limitation), which is why the process
+            # boundary and the parent deadline remain the real defense.
             if tracefunc is not self._active_tracer:
                 self._trace_lost = True
             return real_settrace(tracefunc)
@@ -210,11 +218,19 @@ class InstructionMeter:
             try:
                 return func(*args, **kwargs)
             finally:
-                self._note_loss()
-                real_settrace(None)
-                if previous is not None:
-                    real_settrace(previous)
-                sys.settrace = real_settrace
+                # Restoration is nested so a failure while recording the
+                # loss or clearing the tracer can never skip it.
+                try:
+                    self._note_loss()
+                finally:
+                    try:
+                        try:
+                            real_settrace(None)
+                        finally:
+                            if previous is not None:
+                                real_settrace(previous)
+                    finally:
+                        sys.settrace = real_settrace
         finally:
             self._active_tracer = None
             if self._failure is not None:
