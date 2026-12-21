@@ -54,9 +54,9 @@ def executor_identity(executor):
 
     The identity is an opaque, strictly shaped token (for example
     ``host-model:synthetic`` or ``native-probe:geargrafx``). It names the
-    executor implementation and its execution class so an Owner approval can
-    bind it. It is *asserted* by the executor, not attested environment
-    integrity. Attribute access is untrusted: a raising or malformed value is
+    executor implementation and its execution class so an approval authority
+    that supports it can bind it. It is *asserted* by the executor, not
+    attested environment integrity. Attribute access is untrusted: a raising or malformed value is
     ``None``.
     """
     try:

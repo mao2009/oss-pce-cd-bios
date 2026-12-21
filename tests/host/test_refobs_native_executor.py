@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -704,6 +705,25 @@ class NativeEnvelopeTests(unittest.TestCase):
         outcome = self.run_native(Spoof())
         self.assertEqual(outcome.abort, "EXECUTOR_UNMARKED")
 
+    def test_native_sentinel_on_a_foreign_type_is_unmarked(self):
+        from refobs import executors
+
+        class Spoof:
+            _refobs_executor_kind = executors.NATIVE_EXECUTOR
+            _refobs_executor_id = ne.NATIVE_EXECUTOR_ID
+
+            def __call__(self, *args, **kwargs):
+                raise AssertionError("must not run")
+
+        outcome = self.run_native(Spoof())
+        self.assertEqual(outcome.abort, "EXECUTOR_UNMARKED")
+
+    def test_process_isolation_refuses_the_native_marker(self):
+        from refobs import process_isolation as pi
+        outcome = pi.ProcessIsolation().run(
+            executor=self.native(), state=self.entry, limits=self.limits)
+        self.assertEqual(outcome.abort, "NATIVE_PROCESS_ISOLATION_UNSUPPORTED")
+
     def test_identity_is_a_stable_asserted_token(self):
         from refobs.executors import executor_identity
         self.assertEqual(executor_identity(self.native()), ne.NATIVE_EXECUTOR_ID)
@@ -936,6 +956,28 @@ class NativeInputIdentityTests(unittest.TestCase):
         with self.assertRaises(Refused) as caught:
             executor.run()
         self.assertEqual(caught.exception.code, ne.ABORT_INPUT_NOT_SYNTHETIC)
+
+    def test_verification_and_copy_use_one_read(self):
+        executor = self.executor()
+        real_pread = os.pread
+        calls = []
+
+        def rewriting_pread(fd, size, offset):
+            data = real_pread(fd, size, offset)
+            calls.append(len(data))
+            if len(calls) == 1:
+                # An in-place rewrite after the (would-be) hash read must not
+                # reach the memfd copy.
+                self.bios.write_bytes(b"\x05" * 256)
+            return data
+
+        with mock.patch.object(ne.os, "pread", rewriting_pread):
+            fd = executor._open_verified_bios(None)
+        try:
+            self.assertEqual(calls, [256])
+            self.assertEqual(real_pread(fd, 256, 0), bytes(256))
+        finally:
+            os.close(fd)
 
     def test_verified_fd_is_a_private_copy(self):
         executor = self.executor()

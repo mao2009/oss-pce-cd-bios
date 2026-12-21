@@ -31,6 +31,7 @@ from .executors import (
 )
 from .isolation import BramIsolation
 from .native_executor import (
+    NativeObservationExecutor,
     recheck_native_observation,
     require_native_executor_identity,
 )
@@ -335,6 +336,8 @@ class ReferenceRunner:
             self._policy.check_entry(state)
             kind = self._executor_kind()
             if kind == NATIVE:
+                if not isinstance(self._executor, NativeObservationExecutor):
+                    raise Refused("EXECUTOR_UNMARKED")
                 require_native_executor_identity(self._executor)
             if kind == GENUINE:
                 # Every precondition keeps its specific refusal, but a satisfied

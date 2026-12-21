@@ -79,8 +79,9 @@ ABORT_ENTRY_UNSUPPORTED = "NATIVE_ENTRY_UNSUPPORTED"
 ABORT_INPUT_NOT_SYNTHETIC = "NATIVE_INPUT_NOT_SYNTHETIC"
 
 # Stable, asserted identity of this executor implementation. It names the kind
-# of executor, not an attested environment: an Owner approval may bind it, but
-# the token itself proves nothing about the host.
+# of executor, not an attested environment: a signed approval can bind it only
+# once #1307's verify_for is integrated, and the token itself proves nothing
+# about the host.
 NATIVE_EXECUTOR_ID = "native-probe:geargrafx"
 
 # The only BIOS images this path may execute are the zero-filled synthetic
@@ -713,19 +714,21 @@ class NativeProbeExecutor:
             info = os.fstat(source)
             if not stat.S_ISREG(info.st_mode):
                 raise Refused(ABORT_ROM_UNAVAILABLE)
-            digest = _sha256_fd(source)
-            if digest not in SYNTHETIC_BIOS_SHA256:
-                # Unregistered content is refused even when a permit names it.
-                raise Refused(ABORT_INPUT_NOT_SYNTHETIC)
-            if expected_rom_sha256 is not None and digest != expected_rom_sha256:
-                raise Refused(ABORT_ROM_MISMATCH)
+            # One read: the bytes that are hashed are the bytes copied below.
             data = os.pread(source, info.st_size, 0)
             if len(data) != info.st_size:
                 raise Refused(ABORT_ROM_UNAVAILABLE)
         finally:
             os.close(source)
+        digest = hashlib.sha256(data).hexdigest()
+        if digest not in SYNTHETIC_BIOS_SHA256:
+            # Unregistered content is refused even when a permit names it.
+            raise Refused(ABORT_INPUT_NOT_SYNTHETIC)
+        if expected_rom_sha256 is not None and digest != expected_rom_sha256:
+            raise Refused(ABORT_ROM_MISMATCH)
         try:
-            private = os.memfd_create("refobs-synthetic-bios", 0)
+            private = os.memfd_create(
+                "refobs-synthetic-bios", getattr(os, "MFD_CLOEXEC", 0))
         except OSError:
             raise Refused(ABORT_ROM_UNAVAILABLE) from None
         try:
@@ -733,6 +736,9 @@ class NativeProbeExecutor:
             while written < len(data):
                 written += os.write(private, data[written:])
             os.lseek(private, 0, os.SEEK_SET)
+        except OSError:
+            os.close(private)
+            raise Refused(ABORT_ROM_UNAVAILABLE) from None
         except BaseException:
             os.close(private)
             raise
@@ -832,17 +838,6 @@ class NativeProbeExecutor:
         return self.run(expected_rom_sha256=expected_rom_sha256).to_observation(entry)
 
 
-def _sha256_fd(fd):
-    digest = hashlib.sha256()
-    offset = 0
-    while True:
-        chunk = os.pread(fd, 65536, offset)
-        if not chunk:
-            return digest.hexdigest()
-        digest.update(chunk)
-        offset += len(chunk)
-
-
 def _check_native_entry(state):
     """Refuse an entry that maps a page the native path cannot isolate.
 
@@ -916,8 +911,9 @@ def require_native_executor_identity(executor):
     """Require the stable native identity token, with fixed refusals.
 
     The identity is asserted by the executor (like ``environment_id``), not
-    attested by the host. An Owner approval can bind it so one approval cannot
-    be used with a different executor; it is not environment integrity.
+    attested by the host. When #1307 is integrated, its ``verify_for`` can bind
+    the token to a signed Owner approval; this branch asserts the token only
+    and does not claim that binding.
     """
     identity = executor_identity(executor)
     if identity is None:

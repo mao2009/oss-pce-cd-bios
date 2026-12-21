@@ -258,8 +258,9 @@ process and the generic meter counts Python lines, not native instructions.
   missing or malformed token is `EXECUTOR_IDENTITY_MISSING`; a different valid
   token is `EXECUTOR_IDENTITY_MISMATCH`. Both the envelope and the runner
   enforce them. The token is *asserted* by the executor, not attested
-  environment integrity; it is the value an Owner approval can bind through
-  #1307's `verify_for`.
+  environment integrity, and this branch does not bind it to a signed approval:
+  #1307's `verify_for` provides that binding when both changes are integrated,
+  and it is verified in the combined integration.
 - **Synthetic input identity.** Every launch -- including a direct
   `NativeProbeExecutor.run()` that bypasses the permit path -- opens the BIOS
   once with `O_NOFOLLOW`, hashes that descriptor and refuses unless the digest
