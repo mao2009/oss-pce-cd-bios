@@ -38,7 +38,15 @@ stays 0/81.
   the envelope and the process-isolation path. Only the exact package-private
   sentinel counts as `SYNTHETIC` or `GENUINE`; a missing marker, a spoofed
   string, a foreign sentinel or a raising attribute is `UNKNOWN` and refused
-  with `EXECUTOR_UNMARKED`.
+  with `EXECUTOR_UNMARKED`. It also reads the executor's declared identity
+  token (`_refobs_executor_id`), the value an Owner approval can bind.
+- `nonce_store.py` -- the durable, atomic replay guard for Owner approvals
+  (Issue #1305). SQLite with `synchronous=FULL` and one `BEGIN IMMEDIATE`
+  transaction per attempt; `(namespace, nonce)` is the primary key, so exactly
+  one concurrent process wins and one approval source cannot consume another's
+  nonce. A row is pruned only after its approval's `not_after` (plus an
+  optional retention grace). Unconfigured, corrupt, read-only, busy or
+  unavailable storage raises a fixed refusal, never a path or nonce.
 - `runner.py` -- orders authorize, one-time consume, entry preflight, executor,
   post-checks, finish and sanitize. The post-run BRAM report is validated once
   inside the exception boundary: a malformed report is `BRAM_CHECK_MALFORMED`,
@@ -167,10 +175,11 @@ test double is never ABI evidence.
 
 `approval.py` implements an offline, Ed25519-signed Owner approval source.
 `ApprovalRecord` strictly validates its schema, ids, environment token,
-key fingerprint, slot, entry, run id, ROM and disposable-BRAM digests, limits,
-save-data claim, validity window and nonce. `signing_bytes()` is canonical and
-domain-separated: a fixed domain prefix plus sorted, typed JSON, with seconds
-encoded as integer milliseconds so no float formatting is ever signed.
+key fingerprint, executor identity, slot, entry, run id, ROM and
+disposable-BRAM digests, limits, save-data claim, validity window and nonce.
+`signing_bytes()` is canonical and domain-separated: a fixed domain prefix plus
+sorted, typed JSON, with seconds encoded as integer milliseconds so no float
+formatting is ever signed.
 
 `OwnerKeyRegistry` is a strict loader for a reviewed JSON registry. The
 production file `tools/refobs/trust/owner_keys.json` has an empty key list, so
@@ -190,7 +199,44 @@ one registered key signed that record; it is not attested-environment
 integrity, and the environment id stays an opaque token claimed by the binding.
 
 Replay protection requires an explicit `NonceStore` whose `consume()` marks a
-nonce durably and atomically before returning true for its first use. The
-authority consumes the nonce only after every other check passes, and refuses
-with `APPROVAL_NONCE_STORE_UNAVAILABLE` when no store is configured: the
-production default cannot accept a replayed approval.
+nonce durably and atomically before returning true for its first use. It also
+receives the approval's `not_after`, so a store can keep the nonce at least as
+long as the approval can be valid. The authority consumes the nonce only after
+every other check passes, and refuses with
+`APPROVAL_NONCE_STORE_UNAVAILABLE` when no store is configured: the production
+default cannot accept a replayed approval. `nonce_store.NonceStore` is the
+persistent implementation; an in-memory store is a test double only.
+
+### Structural binding to the run (Issue #1305)
+
+`SignedApprovalAuthority.verify(binding)` still implements the
+`ApprovalAuthority` protocol using the limits/save-data values pinned at
+construction. It is no longer the strongest entry point: `verify_for(binding,
+*, limits, save_data_protected, executor_id)` takes the **actual** run values
+and compares them with the signed record before consuming the nonce. The
+execution envelope calls `verify_for` whenever the authority provides it, and
+falls back to `verify` for other authorities. The limits passed to the
+envelope's authorize/consume/deadline are the same object checked against the
+record, so a widened run cannot spend the approval.
+
+The envelope derives `save_data_protected` from the configured BRAM isolation
+guard (disposable copy at a different path, pinned original digest), not from a
+constructor-pinned expectation or from the approval itself. `executor_id` is
+the executor's declared identity token: an opaque, strictly shaped string such
+as `host-model:synthetic` or `native-probe:geargrafx`, asserted by the executor
+(like the environment id, not attested). It distinguishes an executor
+implementation and its execution class, so an approval signed for one
+executor cannot be used with another. A missing identity is
+`EXECUTOR_IDENTITY_MISSING`; a record/run mismatch is
+`APPROVAL_EXECUTOR_MISMATCH`.
+
+Failure contract: an approval authorizes at most one attempt. Once the
+authority has consumed the nonce, a later refusal (permit, binding, preflight,
+executor) does not refund it. Retrying the same approval is refused as
+`APPROVAL_REPLAYED`; that is deliberate, so a failed attempt can never be
+retried until it succeeds. A nonce is therefore never consumed by a run whose
+signed values did not match.
+
+The pinned host dependencies (`cryptography`, `cffi`, `pycparser`, `PyYAML`)
+are hash-locked in `requirements-host.txt`; `docs/host-dependencies-audit.md`
+records provenance and the upgrade policy.

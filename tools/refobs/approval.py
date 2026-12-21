@@ -16,6 +16,13 @@ attempt. It is a trust boundary, not a credential source:
 - Every failure is a fixed :class:`~refobs.contract.Refused` code. No path,
   hash, key material or exception text is ever included.
 
+Issue #1305 adds two structural bindings on top of the signed target:
+``ApprovalRecord.executor_id`` names the executor implementation the Owner
+approved, and :meth:`SignedApprovalAuthority.verify_for` takes the *actual*
+run values (limits, save-data condition, executor identity) so the envelope
+can never authorize a wider run than the one that was signed. The nonce is
+still consumed last, after every other check.
+
 Only the installed ``cryptography`` Ed25519 primitive is used; no cryptography
 is implemented here.
 """
@@ -33,7 +40,7 @@ from .authority import ExecutionBinding
 from .contract import Limits, Refused
 from .permit import SLOT_COUNT, is_environment_id
 
-APPROVAL_SCHEMA = "refobs-owner-approval/v1"
+APPROVAL_SCHEMA = "refobs-owner-approval/v2"
 REGISTRY_SCHEMA = "refobs-owner-keys/v1"
 PRODUCTION_REGISTRY_PATH = (
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "trust", "owner_keys.json")
@@ -41,7 +48,7 @@ PRODUCTION_REGISTRY_PATH = (
 
 # Fixed domain prefixes keep an approval signature from being valid in any
 # other protocol that happens to use the same key.
-_APPROVAL_DOMAIN = b"pce-refobs/owner-approval/v1\x00"
+_APPROVAL_DOMAIN = b"pce-refobs/owner-approval/v2\x00"
 _FINGERPRINT_DOMAIN = b"pce-refobs/owner-key-fingerprint/v1\x00"
 
 _TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
@@ -100,6 +107,7 @@ class ApprovalRecord:
     key_id: str
     environment_id: str
     environment_key_fingerprint: str
+    executor_id: str
     slot: int
     entry: int
     run_id: str
@@ -123,6 +131,8 @@ class ApprovalRecord:
             raise Refused("APPROVAL_ENVIRONMENT_INVALID")
         if not _is_sha256(self.environment_key_fingerprint):
             raise Refused("APPROVAL_FINGERPRINT_INVALID")
+        if not _is_token(self.executor_id):
+            raise Refused("APPROVAL_EXECUTOR_INVALID")
         if type(self.slot) is not int or not 0 <= self.slot < SLOT_COUNT:
             raise Refused("APPROVAL_SLOT_INVALID")
         if type(self.entry) is not int or not 0 <= self.entry <= 0xFFFF:
@@ -160,6 +170,7 @@ class ApprovalRecord:
             "key_id": self.key_id,
             "environment_id": self.environment_id,
             "environment_key_fingerprint": self.environment_key_fingerprint,
+            "executor_id": self.executor_id,
             "slot": self.slot,
             "entry": self.entry,
             "run_id": self.run_id,
@@ -335,10 +346,12 @@ class NonceStore(Protocol):
 
     ``consume`` must durably mark ``nonce`` before returning ``True`` for its
     first use, and must return ``False`` for every later use. Implementations
-    must be atomic across concurrent callers and processes.
+    must be atomic across concurrent callers and processes, and must keep
+    ``nonce`` at least until ``not_after`` (the owning approval's expiry) so a
+    replay can never become possible again while the approval is valid.
     """
 
-    def consume(self, nonce: str) -> bool: ...
+    def consume(self, nonce: str, *, not_after: float) -> bool: ...
 
 
 class SignedApprovalAuthority:
@@ -349,7 +362,8 @@ class SignedApprovalAuthority:
     """
 
     def __init__(self, *, approval, registry, now, expected_limits,
-                 nonce_store=None, expected_save_data_protected=True):
+                 nonce_store=None, expected_save_data_protected=True,
+                 expected_executor_id=None):
         if type(approval) is not SignedApproval:
             raise Refused("APPROVAL_MALFORMED")
         if registry is None:
@@ -364,29 +378,77 @@ class SignedApprovalAuthority:
             raise Refused("APPROVAL_NONCE_STORE_UNAVAILABLE")
         if type(expected_save_data_protected) is not bool:
             raise Refused("APPROVAL_SAVE_DATA_INVALID")
+        if expected_executor_id is not None and not _is_token(expected_executor_id):
+            raise Refused("APPROVAL_EXECUTOR_INVALID")
         self._approval = approval
         self._registry = registry
         self._now = now
         self._expected_limits = expected_limits
         self._nonce_store = nonce_store
         self._expected_save_data_protected = expected_save_data_protected
+        self._expected_executor_id = expected_executor_id
 
     def verify(self, binding):
+        """Verify against the values pinned at construction time.
+
+        This is the :class:`~refobs.authority.ApprovalAuthority` protocol entry
+        point used by authorities that have no per-run structural inputs. The
+        envelope prefers :meth:`verify_for` when it exists.
+        """
+        return self._guarded(
+            binding,
+            limits=self._expected_limits,
+            save_data_protected=self._expected_save_data_protected,
+            executor_id=self._expected_executor_id,
+        )
+
+    def verify_for(self, binding, *, limits, save_data_protected, executor_id):
+        """Verify the *actual* run values against the signed record.
+
+        ``limits`` is the exact :class:`~refobs.contract.Limits` handed to
+        authorize/consume/deadline, ``save_data_protected`` is the run's real
+        BRAM save-data condition, and ``executor_id`` is the executor's
+        declared identity token. A mismatch refuses before the nonce is
+        consumed, so a widened run can never spend the approval.
+        """
+        if type(limits) is not Limits:
+            raise Refused("APPROVAL_LIMITS_INVALID")
+        if type(save_data_protected) is not bool:
+            raise Refused("APPROVAL_SAVE_DATA_INVALID")
+        if not _is_token(executor_id):
+            raise Refused("APPROVAL_EXECUTOR_INVALID")
+        return self._guarded(
+            binding,
+            limits=limits,
+            save_data_protected=save_data_protected,
+            executor_id=executor_id,
+        )
+
+    def _guarded(self, binding, *, limits, save_data_protected, executor_id):
         try:
-            self._verify(binding)
+            self._verify(
+                binding,
+                limits=limits,
+                save_data_protected=save_data_protected,
+                executor_id=executor_id,
+            )
         except Refused:
             raise
         except Exception:
             # Never leak a traceback, exception text or a partial decision.
             raise Refused("APPROVAL_VERIFICATION_FAILED") from None
 
-    def _verify(self, binding):
+    def _verify(self, binding, *, limits, save_data_protected, executor_id):
         if type(binding) is not ExecutionBinding:
             raise Refused("BINDING_MALFORMED")
         if not self._registry.is_configured:
             raise Refused("APPROVAL_REGISTRY_UNCONFIGURED")
 
-        record = self._approval.record
+        # Capture the signed object once: every later check (signature, target,
+        # nonce) uses this snapshot, never a re-read that a concurrent swap
+        # could redirect.
+        signed = self._approval
+        record = signed.record
         key = self._registry.get(record.key_id)
         if key is None:
             raise Refused("APPROVAL_KEY_UNKNOWN")
@@ -402,7 +464,7 @@ class SignedApprovalAuthority:
             raise Refused("APPROVAL_KEY_EXPIRED")
 
         if not _signature_valid(
-            key.public_key, self._approval.signature, record.signing_bytes()
+            key.public_key, signed.signature, record.signing_bytes()
         ):
             raise Refused("APPROVAL_SIGNATURE_INVALID")
 
@@ -432,19 +494,23 @@ class SignedApprovalAuthority:
         if record.environment_id != binding.environment_id:
             raise Refused("APPROVAL_ENVIRONMENT_MISMATCH")
 
-        if record.limits != self._expected_limits:
+        if record.limits != limits:
             raise Refused("APPROVAL_LIMITS_MISMATCH")
         if record.save_data_protected is not True:
             raise Refused("APPROVAL_SAVE_DATA_NOT_PROTECTED")
-        if self._expected_save_data_protected is not True:
+        if save_data_protected is not True:
             raise Refused("APPROVAL_SAVE_DATA_MISMATCH")
+        if executor_id is None:
+            raise Refused("APPROVAL_EXECUTOR_UNBOUND")
+        if record.executor_id != executor_id:
+            raise Refused("APPROVAL_EXECUTOR_MISMATCH")
 
         # Replay check is last and atomic: only a fully valid approval consumes
         # its nonce. A missing store refuses instead of accepting a replay.
         if self._nonce_store is None:
             raise Refused("APPROVAL_NONCE_STORE_UNAVAILABLE")
         try:
-            first_use = self._nonce_store.consume(record.nonce)
+            first_use = self._nonce_store.consume(record.nonce, not_after=record.not_after)
         except Exception:
             raise Refused("APPROVAL_NONCE_STORE_ERROR") from None
         if first_use is not True:
