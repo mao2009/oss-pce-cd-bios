@@ -1,0 +1,547 @@
+"""Host-only tests for the Ed25519 Owner-approval authority (Issue #1297).
+
+Synthetic only: a deterministic TEST_ONLY key, in-memory nonce stores and
+fabricated digests. No test reads ``./rom``, touches real media or executes a
+reference callee. A successful signature here is never ABI evidence and never
+attested-environment integrity.
+"""
+import json
+import re
+import sys
+import tempfile
+import threading
+import unittest
+from dataclasses import FrozenInstanceError, replace
+from pathlib import Path
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+
+from refobs import approval, authority  # noqa: E402
+from refobs.contract import Limits, Refused  # noqa: E402
+
+FIXTURES = ROOT / "tests" / "fixtures" / "refobs" / "approval"
+CODE = re.compile(r"\A[A-Z][A-Z0-9_]*\Z")
+
+SLOT = 2
+ENTRY = 0xE006
+RUN_ID = "run-1"
+ROM = "a" * 64
+BRAM = "b" * 64
+ENVIRONMENT = "host-test-environment"
+NONCE = "1" * 64
+NOW = 1000.0
+LIMITS = Limits(max_calls=1, max_instructions=1000, max_seconds=30.0)
+
+# TEST_ONLY: deterministic throwaway key from tests/fixtures/refobs/approval.
+_SEED = bytes.fromhex(
+    (FIXTURES / "TEST_ONLY_owner_signing_seed.hex").read_text().strip()
+)
+TEST_PRIVATE_KEY = Ed25519PrivateKey.from_private_bytes(_SEED)
+TEST_PUBLIC_KEY = TEST_PRIVATE_KEY.public_key().public_bytes(
+    serialization.Encoding.Raw, serialization.PublicFormat.Raw
+)
+TEST_KEY_ID = "test-only-owner-key-1"
+TEST_REGISTRY = approval.OwnerKeyRegistry.load(FIXTURES / "test_owner_keys.json")
+
+
+class FixedClock:
+    def __init__(self, now=NOW):
+        self.now = now
+
+    def __call__(self):
+        return self.now
+
+
+class MemoryNonceStore:
+    """TEST DOUBLE: atomic in-process replay guard, not a persistent store."""
+
+    def __init__(self):
+        self._seen = set()
+        self._lock = threading.Lock()
+
+    def consume(self, nonce):
+        with self._lock:
+            if nonce in self._seen:
+                return False
+            self._seen.add(nonce)
+            return True
+
+
+class RaisingNonceStore:
+    def consume(self, nonce):
+        raise RuntimeError("secret detail that must not escape")
+
+
+class NoneNonceStore:
+    def consume(self, nonce):
+        return None
+
+
+def fingerprint(environment_id=ENVIRONMENT, key_id=TEST_KEY_ID, public_key=TEST_PUBLIC_KEY):
+    return approval.environment_key_fingerprint(
+        environment_id=environment_id, key_id=key_id, public_key=public_key
+    )
+
+
+def make_record(**overrides):
+    values = dict(
+        approval_id="approval-1",
+        key_id=TEST_KEY_ID,
+        environment_id=ENVIRONMENT,
+        environment_key_fingerprint=fingerprint(),
+        slot=SLOT,
+        entry=ENTRY,
+        run_id=RUN_ID,
+        rom_sha256=ROM,
+        bram_image_sha256=BRAM,
+        limits=LIMITS,
+        save_data_protected=True,
+        issued_at=NOW - 10,
+        not_after=NOW + 100,
+        nonce=NONCE,
+    )
+    values.update(overrides)
+    return approval.ApprovalRecord(**values)
+
+
+def sign(record=None, signature=None):
+    record = record or make_record()
+    if signature is None:
+        signature = TEST_PRIVATE_KEY.sign(record.signing_bytes()).hex()
+    return approval.SignedApproval(record=record, signature=signature)
+
+
+def binding(**overrides):
+    values = dict(
+        slot=SLOT,
+        entry=ENTRY,
+        run_id=RUN_ID,
+        rom_sha256=ROM,
+        bram_image_sha256=BRAM,
+        environment_id=ENVIRONMENT,
+    )
+    values.update(overrides)
+    return authority.ExecutionBinding(**values)
+
+
+def make_authority(*, signed=None, registry=TEST_REGISTRY, now=NOW,
+                   nonce_store=None, limits=LIMITS, save_data_protected=True):
+    return approval.SignedApprovalAuthority(
+        approval=signed or sign(),
+        registry=registry,
+        now=FixedClock(now),
+        expected_limits=limits,
+        nonce_store=nonce_store if nonce_store is not None else MemoryNonceStore(),
+        expected_save_data_protected=save_data_protected,
+    )
+
+
+class ApprovalCase(unittest.TestCase):
+    def assert_refused(self, code, callable_object):
+        with self.assertRaises(Refused) as caught:
+            callable_object()
+        self.assertEqual(caught.exception.code, code)
+        self.assertRegex(caught.exception.code, CODE)
+        self.assertEqual(str(caught.exception), code)
+
+
+class SignedApprovalAuthorityTests(ApprovalCase):
+    def test_valid_signature_verifies_and_consumes_nonce(self):
+        store = MemoryNonceStore()
+        auth = make_authority(nonce_store=store)
+        self.assertIsNone(auth.verify(binding()))
+        self.assertFalse(store.consume(NONCE))
+
+    def test_implements_the_approval_authority_protocol(self):
+        self.assertIsInstance(make_authority(), authority.ApprovalAuthority)
+
+    def test_invalid_signature_is_refused(self):
+        signed = sign(signature="0" * 128)
+        self.assert_refused(
+            "APPROVAL_SIGNATURE_INVALID",
+            lambda: make_authority(signed=signed).verify(binding()),
+        )
+
+    def test_malformed_signature_is_refused_at_construction(self):
+        for value in ("", "zz", "0" * 127, "0" * 129):
+            with self.subTest(value=value):
+                self.assert_refused(
+                    "APPROVAL_SIGNATURE_INVALID",
+                    lambda value=value: sign(signature=value),
+                )
+        self.assert_refused(
+            "APPROVAL_SIGNATURE_INVALID",
+            lambda: approval.SignedApproval(make_record(), None),
+        )
+
+    def test_modified_record_is_refused(self):
+        signed = sign()
+        tampered = replace(signed.record, slot=SLOT + 1)
+        auth = make_authority(signed=approval.SignedApproval(tampered, signed.signature))
+        self.assert_refused("APPROVAL_SIGNATURE_INVALID", lambda: auth.verify(binding()))
+
+    def test_unregistered_key_is_refused(self):
+        other = approval.OwnerKeyRegistry([
+            approval.OwnerKey(
+                key_id="another-key", public_key=TEST_PUBLIC_KEY,
+                not_before=0, not_after=NOW + 1000,
+            )
+        ])
+        auth = make_authority(registry=other)
+        self.assert_refused("APPROVAL_KEY_UNKNOWN", lambda: auth.verify(binding()))
+
+    def test_revoked_key_is_refused(self):
+        registry = approval.OwnerKeyRegistry([
+            approval.OwnerKey(
+                key_id=TEST_KEY_ID, public_key=TEST_PUBLIC_KEY,
+                not_before=0, not_after=NOW + 1000, revoked=True,
+            )
+        ])
+        self.assert_refused(
+            "APPROVAL_KEY_REVOKED",
+            lambda: make_authority(registry=registry).verify(binding()),
+        )
+
+    def test_expired_key_is_refused(self):
+        registry = approval.OwnerKeyRegistry([
+            approval.OwnerKey(
+                key_id=TEST_KEY_ID, public_key=TEST_PUBLIC_KEY,
+                not_before=0, not_after=NOW - 1,
+            )
+        ])
+        self.assert_refused(
+            "APPROVAL_KEY_EXPIRED",
+            lambda: make_authority(registry=registry).verify(binding()),
+        )
+
+    def test_not_yet_valid_key_is_refused(self):
+        registry = approval.OwnerKeyRegistry([
+            approval.OwnerKey(
+                key_id=TEST_KEY_ID, public_key=TEST_PUBLIC_KEY,
+                not_before=NOW + 1, not_after=NOW + 1000,
+            )
+        ])
+        self.assert_refused(
+            "APPROVAL_KEY_NOT_YET_VALID",
+            lambda: make_authority(registry=registry).verify(binding()),
+        )
+
+    def test_expired_record_is_refused(self):
+        self.assert_refused(
+            "APPROVAL_RECORD_EXPIRED",
+            lambda: make_authority(now=NOW + 200).verify(binding()),
+        )
+
+    def test_not_yet_issued_record_is_refused(self):
+        self.assert_refused(
+            "APPROVAL_RECORD_NOT_YET_VALID",
+            lambda: make_authority(now=NOW - 20).verify(binding()),
+        )
+
+    def test_approval_for_another_target_is_refused(self):
+        cases = {
+            "APPROVAL_SLOT_MISMATCH": dict(slot=SLOT + 1),
+            "APPROVAL_ENTRY_MISMATCH": dict(entry=ENTRY + 1),
+            "APPROVAL_RUN_MISMATCH": dict(run_id="run-2"),
+            "APPROVAL_ROM_SHA256_MISMATCH": dict(rom_sha256="c" * 64),
+            "APPROVAL_BRAM_SHA256_MISMATCH": dict(bram_image_sha256="d" * 64),
+            "APPROVAL_ENVIRONMENT_MISMATCH": dict(environment_id="other-environment"),
+        }
+        for code, overrides in cases.items():
+            with self.subTest(code=code):
+                self.assert_refused(
+                    code, lambda overrides=overrides: make_authority().verify(binding(**overrides))
+                )
+
+    def test_approval_for_another_environment_is_refused(self):
+        # The record and fingerprint are internally consistent for ENVIRONMENT,
+        # but the actual binding names a different environment.
+        auth = make_authority()
+        self.assert_refused(
+            "APPROVAL_ENVIRONMENT_MISMATCH",
+            lambda: auth.verify(binding(environment_id="different-environment")),
+        )
+
+    def test_replay_is_refused(self):
+        store = MemoryNonceStore()
+        auth = make_authority(nonce_store=store)
+        auth.verify(binding())
+        self.assert_refused("APPROVAL_REPLAYED", lambda: auth.verify(binding()))
+
+    def test_missing_nonce_store_refuses(self):
+        auth = approval.SignedApprovalAuthority(
+            approval=sign(),
+            registry=TEST_REGISTRY,
+            now=FixedClock(),
+            expected_limits=LIMITS,
+            nonce_store=None,
+        )
+        self.assert_refused("APPROVAL_NONCE_STORE_UNAVAILABLE", lambda: auth.verify(binding()))
+
+    def test_raising_nonce_store_becomes_a_fixed_refusal(self):
+        auth = make_authority(nonce_store=RaisingNonceStore())
+        self.assert_refused("APPROVAL_NONCE_STORE_ERROR", lambda: auth.verify(binding()))
+
+    def test_non_boolean_nonce_answer_is_refused(self):
+        auth = make_authority(nonce_store=NoneNonceStore())
+        self.assert_refused("APPROVAL_NONCE_STORE_ERROR", lambda: auth.verify(binding()))
+
+    def test_unconfigured_registry_refuses(self):
+        self.assert_refused(
+            "APPROVAL_REGISTRY_UNCONFIGURED",
+            lambda: make_authority(registry=approval.OwnerKeyRegistry.empty()).verify(binding()),
+        )
+
+    def test_none_registry_refuses(self):
+        self.assert_refused(
+            "APPROVAL_REGISTRY_UNCONFIGURED",
+            lambda: make_authority(registry=None).verify(binding()),
+        )
+
+    def test_test_key_is_rejected_by_the_production_registry(self):
+        production = approval.OwnerKeyRegistry.load_production()
+        self.assertFalse(production.is_configured)
+        self.assertEqual(production.keys, ())
+        self.assertIsNone(production.get(TEST_KEY_ID))
+        self.assert_refused(
+            "APPROVAL_REGISTRY_UNCONFIGURED",
+            lambda: make_authority(registry=production).verify(binding()),
+        )
+
+    def test_limits_mismatch_is_refused(self):
+        other = Limits(max_calls=2, max_instructions=1000, max_seconds=30.0)
+        self.assert_refused(
+            "APPROVAL_LIMITS_MISMATCH",
+            lambda: make_authority(limits=other).verify(binding()),
+        )
+
+    def test_save_data_not_protected_is_refused(self):
+        signed = sign(make_record(save_data_protected=False))
+        self.assert_refused(
+            "APPROVAL_SAVE_DATA_NOT_PROTECTED",
+            lambda: make_authority(signed=signed).verify(binding()),
+        )
+
+    def test_save_data_expectation_mismatch_is_refused(self):
+        self.assert_refused(
+            "APPROVAL_SAVE_DATA_MISMATCH",
+            lambda: make_authority(save_data_protected=False).verify(binding()),
+        )
+
+    def test_environment_key_fingerprint_mismatch_is_refused(self):
+        signed = sign(make_record(environment_key_fingerprint="f" * 64))
+        self.assert_refused(
+            "APPROVAL_ENVIRONMENT_KEY_MISMATCH",
+            lambda: make_authority(signed=signed).verify(binding()),
+        )
+
+    def test_malformed_binding_is_refused(self):
+        self.assert_refused(
+            "BINDING_MALFORMED", lambda: make_authority().verify(object())
+        )
+
+    def test_non_finite_clock_is_refused(self):
+        for value in (float("nan"), float("inf"), "now", None):
+            with self.subTest(value=value):
+                auth = approval.SignedApprovalAuthority(
+                    approval=sign(),
+                    registry=TEST_REGISTRY,
+                    now=lambda value=value: value,
+                    expected_limits=LIMITS,
+                    nonce_store=MemoryNonceStore(),
+                )
+                self.assert_refused("APPROVAL_CLOCK_INVALID", lambda auth=auth: auth.verify(binding()))
+
+    def test_malformed_approval_is_refused(self):
+        for value in (None, make_record(), object()):
+            with self.subTest(value=value):
+                self.assert_refused(
+                    "APPROVAL_MALFORMED",
+                    lambda value=value: approval.SignedApprovalAuthority(
+                        approval=value,
+                        registry=TEST_REGISTRY,
+                        now=FixedClock(),
+                        expected_limits=LIMITS,
+                    ),
+                )
+
+
+class ApprovalRecordValidationTests(ApprovalCase):
+    def test_record_is_frozen(self):
+        with self.assertRaises(FrozenInstanceError):
+            make_record().slot = 3
+
+    def test_schema_must_match(self):
+        self.assert_refused("APPROVAL_SCHEMA_INVALID", lambda: make_record(schema="other/v1"))
+
+    def test_tokens_are_validated(self):
+        cases = {
+            "APPROVAL_ID_INVALID": dict(approval_id=""),
+            "APPROVAL_KEY_ID_INVALID": dict(key_id="-bad"),
+            "APPROVAL_ENVIRONMENT_INVALID": dict(environment_id="../path"),
+            "APPROVAL_RUN_ID_INVALID": dict(run_id=""),
+            "APPROVAL_NONCE_INVALID": dict(nonce="xyz"),
+        }
+        for code, overrides in cases.items():
+            with self.subTest(code=code):
+                self.assert_refused(code, lambda overrides=overrides: make_record(**overrides))
+
+    def test_digests_are_validated(self):
+        cases = {
+            "APPROVAL_FINGERPRINT_INVALID": dict(environment_key_fingerprint="A" * 64),
+            "APPROVAL_ROM_SHA256_INVALID": dict(rom_sha256="a" * 63),
+            "APPROVAL_BRAM_SHA256_INVALID": dict(bram_image_sha256=None),
+        }
+        for code, overrides in cases.items():
+            with self.subTest(code=code):
+                self.assert_refused(code, lambda overrides=overrides: make_record(**overrides))
+
+    def test_slot_entry_and_limits_are_validated(self):
+        cases = {
+            "APPROVAL_SLOT_INVALID": dict(slot=81),
+            "APPROVAL_ENTRY_INVALID": dict(entry=0x10000),
+            "APPROVAL_LIMITS_INVALID": dict(limits=None),
+            "APPROVAL_SAVE_DATA_INVALID": dict(save_data_protected=1),
+        }
+        for code, overrides in cases.items():
+            with self.subTest(code=code):
+                self.assert_refused(code, lambda overrides=overrides: make_record(**overrides))
+
+    def test_time_window_is_validated(self):
+        cases = {
+            "APPROVAL_ISSUED_AT_INVALID": dict(issued_at=float("nan")),
+            "APPROVAL_NOT_AFTER_INVALID": dict(not_after=float("inf")),
+            "APPROVAL_WINDOW_INVALID": dict(not_after=NOW - 10),
+        }
+        for code, overrides in cases.items():
+            with self.subTest(code=code):
+                self.assert_refused(code, lambda overrides=overrides: make_record(**overrides))
+
+
+class CanonicalEncodingTests(unittest.TestCase):
+    def test_seconds_are_encoded_as_integer_milliseconds(self):
+        payload = make_record(issued_at=10.5, not_after=20.25).canonical_payload()
+        self.assertEqual(payload["issued_at_ms"], 10500)
+        self.assertEqual(payload["not_after_ms"], 20250)
+        self.assertEqual(payload["limits"]["max_seconds_ms"], 30000)
+        self.assertIs(type(payload["issued_at_ms"]), int)
+        self.assertIs(type(payload["limits"]["max_seconds_ms"]), int)
+
+    def test_encoding_is_deterministic_and_domain_separated(self):
+        record = make_record()
+        first = record.signing_bytes()
+        second = make_record().signing_bytes()
+        self.assertEqual(first, second)
+        self.assertTrue(first.startswith(b"pce-refobs/owner-approval/v1\x00"))
+
+    def test_every_signed_field_changes_the_bytes(self):
+        base = make_record()
+        changes = [
+            dict(approval_id="approval-2"),
+            dict(key_id="test-only-owner-key-2"),
+            dict(environment_id="other-environment"),
+            dict(environment_key_fingerprint="f" * 64),
+            dict(slot=SLOT + 1),
+            dict(entry=ENTRY + 1),
+            dict(run_id="run-2"),
+            dict(rom_sha256="c" * 64),
+            dict(bram_image_sha256="d" * 64),
+            dict(limits=Limits(max_calls=2)),
+            dict(save_data_protected=False),
+            dict(issued_at=NOW - 9),
+            dict(not_after=NOW + 101),
+            dict(nonce="2" * 64),
+        ]
+        for overrides in changes:
+            with self.subTest(overrides=overrides):
+                self.assertNotEqual(base.signing_bytes(), make_record(**overrides).signing_bytes())
+
+
+class OwnerKeyRegistryTests(ApprovalCase):
+    def test_production_registry_is_empty_and_unconfigured(self):
+        registry = approval.OwnerKeyRegistry.load_production()
+        self.assertFalse(registry.is_configured)
+        self.assertEqual(registry.keys, ())
+        self.assertEqual(registry.get(TEST_KEY_ID), None)
+
+    def test_test_only_registry_loads_one_key(self):
+        self.assertTrue(TEST_REGISTRY.is_configured)
+        key = TEST_REGISTRY.get(TEST_KEY_ID)
+        self.assertEqual(key.public_key, TEST_PUBLIC_KEY)
+        self.assertFalse(key.revoked)
+
+    def test_missing_file_is_refused(self):
+        self.assert_refused(
+            "OWNER_REGISTRY_UNAVAILABLE",
+            lambda: approval.OwnerKeyRegistry.load(FIXTURES / "does-not-exist.json"),
+        )
+
+    def test_invalid_json_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "registry.json"
+            path.write_text("{not json", encoding="utf-8")
+            self.assert_refused(
+                "OWNER_REGISTRY_MALFORMED",
+                lambda: approval.OwnerKeyRegistry.load(path),
+            )
+
+    def test_strict_mapping_validation(self):
+        key = {
+            "key_id": TEST_KEY_ID,
+            "public_key": TEST_PUBLIC_KEY.hex(),
+            "not_before": 0,
+            "not_after": NOW + 1000,
+        }
+        cases = {
+            "OWNER_REGISTRY_MALFORMED": [
+                [],
+                {"schema": approval.REGISTRY_SCHEMA, "keys": [], "extra": 1},
+                {"schema": approval.REGISTRY_SCHEMA, "keys": [dict(key, extra=1)]},
+                {"schema": approval.REGISTRY_SCHEMA, "keys": [{"key_id": TEST_KEY_ID}]},
+            ],
+            "OWNER_REGISTRY_SCHEMA_INVALID": [
+                {"schema": "other/v1", "keys": []},
+            ],
+            "OWNER_PUBLIC_KEY_INVALID": [
+                {"schema": approval.REGISTRY_SCHEMA, "keys": [dict(key, public_key="zz")]},
+                {"schema": approval.REGISTRY_SCHEMA, "keys": [dict(key, public_key="a" * 63)]},
+            ],
+            "OWNER_KEY_TIMES_INVALID": [
+                {"schema": approval.REGISTRY_SCHEMA, "keys": [dict(key, not_after=0)]},
+                {"schema": approval.REGISTRY_SCHEMA, "keys": [dict(key, not_before=float("nan"))]},
+            ],
+            "OWNER_KEY_DUPLICATE": [
+                {"schema": approval.REGISTRY_SCHEMA, "keys": [key, key]},
+            ],
+            "OWNER_KEY_REVOKED_INVALID": [
+                {"schema": approval.REGISTRY_SCHEMA, "keys": [dict(key, revoked=1)]},
+            ],
+        }
+        for code, mappings in cases.items():
+            for mapping in mappings:
+                with self.subTest(code=code, mapping=mapping):
+                    self.assert_refused(
+                        code, lambda mapping=mapping: approval.OwnerKeyRegistry.from_mapping(mapping)
+                    )
+
+    def test_unknown_top_level_comment_is_allowed(self):
+        registry = approval.OwnerKeyRegistry.from_mapping(
+            {"schema": approval.REGISTRY_SCHEMA, "comment": "TEST_ONLY", "keys": []}
+        )
+        self.assertFalse(registry.is_configured)
+
+    def test_empty_registry_is_unconfigured(self):
+        self.assertFalse(approval.OwnerKeyRegistry.empty().is_configured)
+
+    def test_fixture_seed_matches_fixture_public_key(self):
+        # Proves the TEST_ONLY seed and registry cannot silently diverge.
+        registry_key = TEST_REGISTRY.get(TEST_KEY_ID)
+        self.assertEqual(registry_key.public_key, TEST_PUBLIC_KEY)
+
+
+if __name__ == "__main__":
+    unittest.main()
