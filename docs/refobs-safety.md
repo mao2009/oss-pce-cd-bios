@@ -126,8 +126,11 @@ encoded as integer milliseconds so no float formatting is ever signed.
 `OwnerKeyRegistry` is a strict loader for a reviewed JSON registry. The
 production file `tools/refobs/trust/owner_keys.json` has an empty key list, so
 no Owner key is configured and `SignedApprovalAuthority` refuses every approval
-with `APPROVAL_REGISTRY_UNCONFIGURED`. Test-only keys live under
-`tests/fixtures/refobs/approval/` and are never the production registry.
+with `APPROVAL_REGISTRY_UNCONFIGURED`. Tests generate an ephemeral Ed25519
+keypair at runtime and build their registry in a temporary directory; no
+private key material is stored in the repository, and a test key is never the
+production registry. `cryptography` is the one host dependency, pinned in
+`requirements-host.txt` and installed by the CI host-tests job.
 
 Every verification failure is a fixed `Refused` code, never a traceback or
 detail: unconfigured registry, unknown/revoked/expired/not-yet-valid key, bad

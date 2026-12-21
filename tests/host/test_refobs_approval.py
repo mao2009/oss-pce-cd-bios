@@ -1,10 +1,12 @@
 """Host-only tests for the Ed25519 Owner-approval authority (Issue #1297).
 
-Synthetic only: a deterministic TEST_ONLY key, in-memory nonce stores and
-fabricated digests. No test reads ``./rom``, touches real media or executes a
-reference callee. A successful signature here is never ABI evidence and never
-attested-environment integrity.
+Synthetic only: an ephemeral TEST_ONLY keypair generated at runtime, a registry
+written to a temporary directory, in-memory nonce stores and fabricated
+digests. No private key is stored in the repository. No test reads ``./rom``,
+touches real media or executes a reference callee. A successful signature here
+is never ABI evidence and never attested-environment integrity.
 """
+import atexit
 import json
 import re
 import sys
@@ -23,7 +25,6 @@ sys.path.insert(0, str(ROOT / "tools"))
 from refobs import approval, authority  # noqa: E402
 from refobs.contract import Limits, Refused  # noqa: E402
 
-FIXTURES = ROOT / "tests" / "fixtures" / "refobs" / "approval"
 CODE = re.compile(r"\A[A-Z][A-Z0-9_]*\Z")
 
 SLOT = 2
@@ -36,16 +37,34 @@ NONCE = "1" * 64
 NOW = 1000.0
 LIMITS = Limits(max_calls=1, max_instructions=1000, max_seconds=30.0)
 
-# TEST_ONLY: deterministic throwaway key from tests/fixtures/refobs/approval.
-_SEED = bytes.fromhex(
-    (FIXTURES / "TEST_ONLY_owner_signing_seed.hex").read_text().strip()
-)
-TEST_PRIVATE_KEY = Ed25519PrivateKey.from_private_bytes(_SEED)
+# TEST_ONLY: ephemeral keypair generated at runtime. No private key is ever
+# stored in the repository or written to disk.
+TEST_PRIVATE_KEY = Ed25519PrivateKey.generate()
 TEST_PUBLIC_KEY = TEST_PRIVATE_KEY.public_key().public_bytes(
     serialization.Encoding.Raw, serialization.PublicFormat.Raw
 )
 TEST_KEY_ID = "test-only-owner-key-1"
-TEST_REGISTRY = approval.OwnerKeyRegistry.load(FIXTURES / "test_owner_keys.json")
+
+# The registry is built in a temporary directory (public keys only) and loaded
+# through the production strict loader.
+_REGISTRY_DIR = tempfile.TemporaryDirectory(prefix="refobs-test-registry-")
+atexit.register(_REGISTRY_DIR.cleanup)
+_REGISTRY_PATH = Path(_REGISTRY_DIR.name) / "owner_keys.json"
+_REGISTRY_PATH.write_text(
+    json.dumps({
+        "schema": approval.REGISTRY_SCHEMA,
+        "comment": "TEST_ONLY registry: ephemeral public key, never an Owner key.",
+        "keys": [{
+            "key_id": TEST_KEY_ID,
+            "public_key": TEST_PUBLIC_KEY.hex(),
+            "not_before": 0,
+            "not_after": NOW + 1000,
+            "revoked": False,
+        }],
+    }),
+    encoding="utf-8",
+)
+TEST_REGISTRY = approval.OwnerKeyRegistry.load(_REGISTRY_PATH)
 
 
 class FixedClock:
@@ -468,17 +487,20 @@ class OwnerKeyRegistryTests(ApprovalCase):
         self.assertEqual(registry.keys, ())
         self.assertEqual(registry.get(TEST_KEY_ID), None)
 
-    def test_test_only_registry_loads_one_key(self):
+    def test_temporary_test_registry_loads_one_public_key(self):
         self.assertTrue(TEST_REGISTRY.is_configured)
         key = TEST_REGISTRY.get(TEST_KEY_ID)
         self.assertEqual(key.public_key, TEST_PUBLIC_KEY)
         self.assertFalse(key.revoked)
+        self.assertIn("TEST_ONLY", _REGISTRY_PATH.read_text(encoding="utf-8"))
 
     def test_missing_file_is_refused(self):
-        self.assert_refused(
-            "OWNER_REGISTRY_UNAVAILABLE",
-            lambda: approval.OwnerKeyRegistry.load(FIXTURES / "does-not-exist.json"),
-        )
+        with tempfile.TemporaryDirectory() as directory:
+            missing = Path(directory) / "does-not-exist.json"
+            self.assert_refused(
+                "OWNER_REGISTRY_UNAVAILABLE",
+                lambda: approval.OwnerKeyRegistry.load(missing),
+            )
 
     def test_invalid_json_is_refused(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -536,11 +558,6 @@ class OwnerKeyRegistryTests(ApprovalCase):
 
     def test_empty_registry_is_unconfigured(self):
         self.assertFalse(approval.OwnerKeyRegistry.empty().is_configured)
-
-    def test_fixture_seed_matches_fixture_public_key(self):
-        # Proves the TEST_ONLY seed and registry cannot silently diverge.
-        registry_key = TEST_REGISTRY.get(TEST_KEY_ID)
-        self.assertEqual(registry_key.public_key, TEST_PUBLIC_KEY)
 
 
 if __name__ == "__main__":
