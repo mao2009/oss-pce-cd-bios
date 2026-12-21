@@ -835,6 +835,50 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(outcome.abort, "EXECUTOR_UNMARKED")
         self.assertEqual(executed, [])
 
+    def test_spoofed_marker_is_unmarked(self):
+        executed = []
+
+        class Spoof:
+            _refobs_executor_kind = "SYNTHETIC"
+
+            def __call__(self, state, limits):
+                executed.append(True)
+                return observation()
+
+        outcome, _, _ = self.run_once(Spoof(), wrap=False)
+        self.assertEqual(outcome.abort, "EXECUTOR_UNMARKED")
+        self.assertEqual(executed, [])
+
+    def test_foreign_sentinel_is_unmarked(self):
+        executed = []
+
+        class Foreign:
+            _refobs_executor_kind = object()
+
+            def __call__(self, state, limits):
+                executed.append(True)
+                return observation()
+
+        outcome, _, _ = self.run_once(Foreign(), wrap=False)
+        self.assertEqual(outcome.abort, "EXECUTOR_UNMARKED")
+        self.assertEqual(executed, [])
+
+    def test_marker_that_raises_is_unmarked(self):
+        executed = []
+
+        class Raising:
+            @property
+            def _refobs_executor_kind(self):
+                raise RuntimeError("untrusted marker")
+
+            def __call__(self, state, limits):
+                executed.append(True)
+                return observation()
+
+        outcome, _, _ = self.run_once(Raising(), wrap=False)
+        self.assertEqual(outcome.abort, "EXECUTOR_UNMARKED")
+        self.assertEqual(executed, [])
+
     def test_permit_binding_mismatch_refuses_before_execution(self):
         cases = (
             (permit_obj(slot=SLOT + 1), "PERMIT_SLOT_MISMATCH"),

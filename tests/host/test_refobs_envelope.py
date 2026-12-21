@@ -6,9 +6,11 @@ authority defined only in this file. No test reads ``./rom``, runs an emulator,
 executes a reference callee or touches real save data. A test double is never
 ABI evidence.
 
-``sys.settrace(None)`` in an executor ends the in-flight meter on its last line
-so the executor can report the exact instruction total it was charged; that is
-how a synthetic executor stands in for a callee that reports its own count.
+Every executor carries the explicit synthetic marker
+(``runner.SYNTHETIC_EXECUTOR``): an unmarked callable is ``UNKNOWN`` and is
+refused, exactly as in the runner. The one deliberate ``sys.settrace(None)``
+below belongs to the sticky charge-hook test; the meter now refuses a lost
+trace, so ordinary tests do not clear tracing.
 """
 import itertools
 import sys
@@ -23,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
 from refobs import authority, envelope, isolation, permit, runner, sanitize  # noqa: E402
+from refobs import process_isolation as pi  # noqa: E402
 from refobs.contract import EntryState, Limits, Observation, Refused  # noqa: E402
 from refobs.hardstop import HardStopTimeout  # noqa: E402
 
@@ -91,6 +94,20 @@ def observation(**overrides):
     )
     values.update(overrides)
     return Observation(**values)
+
+
+def synthetic(executor):
+    """Mark a test callable as synthetic without overriding a real marker."""
+    try:
+        current = getattr(executor, "_refobs_executor_kind", None)
+    except Exception:
+        return executor
+    if current is None:
+        try:
+            executor._refobs_executor_kind = runner.SYNTHETIC_EXECUTOR
+        except Exception:
+            pass
+    return executor
 
 
 class TestDoubleAuthority:
@@ -196,7 +213,7 @@ class ExecutionEnvelopeTests(unittest.TestCase):
             binding=self.binding,
             limits=limits,
             state=entry_state() if state is None else state,
-            executor=executor,
+            executor=synthetic(executor),
         )
 
     def assert_abort(self, outcome, code):
@@ -232,7 +249,6 @@ class ExecutionEnvelopeTests(unittest.TestCase):
             machine.write(0x2000, 0x5A)
             machine.write(ALLOWED_MMIO, 0x01)
             seen.append((machine.read(0x2000), machine.mmio_writes))
-            sys.settrace(None)
             return observation(
                 mmio_writes=machine.mmio_writes,
                 instructions=self.policy.budget.instructions,
@@ -288,7 +304,7 @@ class ExecutionEnvelopeTests(unittest.TestCase):
             binding=diverted,
             limits=Limits(),
             state=entry_state(),
-            executor=executor,
+            executor=synthetic(executor),
         )
         self.assert_abort(outcome, "BINDING_ENVIRONMENT_MISMATCH")
         self.assertEqual(calls, [])
@@ -355,7 +371,6 @@ class ExecutionEnvelopeTests(unittest.TestCase):
 
         def executor(machine, charge, state, limits):
             calls.append(True)
-            sys.settrace(None)
             return observation(instructions=self.policy.budget.instructions)
 
         first = self.run_envelope(executor)
@@ -404,7 +419,6 @@ class ExecutionEnvelopeTests(unittest.TestCase):
                     time.sleep(0.01)
                 except Exception:
                     pass
-            sys.settrace(None)
             return observation(instructions=policy.budget.instructions)
 
         outcome = self.run_envelope(executor, policy=policy, limits=limits)
@@ -422,7 +436,6 @@ class ExecutionEnvelopeTests(unittest.TestCase):
                 time.sleep(5)
             except BaseException:
                 caught.append(True)
-            sys.settrace(None)
             return observation(instructions=policy.budget.instructions)
 
         outcome = self.run_envelope(executor, policy=policy, limits=limits)
@@ -439,7 +452,6 @@ class ExecutionEnvelopeTests(unittest.TestCase):
                 time.sleep(5)
             except HardStopTimeout:
                 caught.append(True)
-            sys.settrace(None)
             return observation(instructions=policy.budget.instructions)
 
         outcome = self.run_envelope(executor, policy=policy, limits=limits)
@@ -481,7 +493,6 @@ class ExecutionEnvelopeTests(unittest.TestCase):
         def executor(machine, charge, state, limits):
             # The monotonic clock passes the limit; no SIGALRM has fired.
             self.clock.now += 1.0
-            sys.settrace(None)
             return observation(instructions=policy.budget.instructions)
 
         outcome = self.run_envelope(executor, policy=policy, limits=limits)
@@ -574,6 +585,147 @@ class ExecutionEnvelopeTests(unittest.TestCase):
         self.assertFalse(outcome.report["returned"])
         self.assertFalse(outcome.report["return_proven"])
 
+    # -- executor classification and the meter authority (R-02/R-04) ------
+
+    def test_unmarked_executor_is_refused_not_treated_as_synthetic(self):
+        calls = []
+
+        def executor(machine, charge, state, limits):
+            calls.append(True)
+            return observation()
+
+        outcome = self.envelope().run(
+            binding=self.binding,
+            limits=Limits(),
+            state=entry_state(),
+            executor=executor,
+        )
+        self.assert_abort(outcome, "EXECUTOR_UNMARKED")
+        self.assertEqual(calls, [])
+
+    def test_spoofed_executor_marker_is_unknown(self):
+        calls = []
+
+        class Spoof:
+            _refobs_executor_kind = "SYNTHETIC"
+
+            def __call__(self, machine, charge, state, limits):
+                calls.append(True)
+                return observation()
+
+        outcome = self.run_envelope(Spoof())
+        self.assert_abort(outcome, "EXECUTOR_UNMARKED")
+        self.assertEqual(calls, [])
+
+    def test_executor_marker_that_raises_is_unknown(self):
+        calls = []
+
+        class Raising:
+            @property
+            def _refobs_executor_kind(self):
+                raise RuntimeError("untrusted marker")
+
+            def __call__(self, machine, charge, state, limits):
+                calls.append(True)
+                return observation()
+
+        outcome = self.run_envelope(Raising())
+        self.assert_abort(outcome, "EXECUTOR_UNMARKED")
+        self.assertEqual(calls, [])
+
+    def test_trace_cleared_mid_run_is_refused(self):
+        def executor(machine, charge, state, limits):
+            sys.settrace(None)
+            total = sum(range(10))
+            return observation(instructions=total)
+
+        outcome = self.run_envelope(executor)
+        self.assert_abort(outcome, "INSTRUCTION_TRACE_LOST")
+        self.assertFalse(outcome.report["returned"])
+
+    def test_self_reported_count_is_replaced_by_the_meter(self):
+        def executor(machine, charge, state, limits):
+            return observation(instructions=0)
+
+        outcome = self.run_envelope(executor)
+        self.assertIsNone(outcome.abort)
+        self.assertGreater(outcome.report["instructions"], 0)
+
+    # -- process isolation on the formal call path (R-01/R-03) ------------
+
+    def _processing_executor(self):
+        def executor(machine, charge, state, limits):
+            machine.write(ALLOWED_MMIO, 0x01)
+            return observation(
+                mmio_writes=machine.mmio_writes,
+                instructions=0,
+            )
+
+        return executor
+
+    def test_process_isolation_runs_the_executor_under_child_enforcement(self):
+        outcome = self.run_envelope(
+            self._processing_executor(), process_isolation=pi.ProcessIsolation()
+        )
+        self.assertIsNone(outcome.abort)
+        self.assertTrue(outcome.report["returned"])
+        self.assertEqual(outcome.report["mmio_writes"], 1)
+
+    def test_process_isolation_deadline_is_reported(self):
+        limits = Limits(max_seconds=0.1)
+        policy = self.policy_for(limits=limits)
+
+        def executor(machine, charge, state, limits):
+            time.sleep(5)
+            return observation()
+
+        outcome = self.run_envelope(
+            executor,
+            policy=policy,
+            limits=limits,
+            process_isolation=pi.ProcessIsolation(),
+        )
+        self.assert_abort(outcome, pi.ABORT_DEADLINE)
+        self.assertFalse(outcome.report["returned"])
+
+    def test_process_isolation_child_enforces_the_instruction_budget(self):
+        limits = Limits(max_instructions=20)
+        policy = self.policy_for(limits=limits)
+
+        def executor(machine, charge, state, limits):
+            total = 0
+            for index in range(100000):
+                total += index
+            return observation(instructions=total)
+
+        outcome = self.run_envelope(
+            executor,
+            policy=policy,
+            limits=limits,
+            process_isolation=pi.ProcessIsolation(),
+        )
+        self.assert_abort(outcome, "BUDGET_INSTRUCTIONS")
+
+    def test_process_isolation_child_enforces_the_mmio_preblock(self):
+        def executor(machine, charge, state, limits):
+            machine.write(0x1802, 0xFF)
+            return observation()
+
+        outcome = self.run_envelope(
+            executor, process_isolation=pi.ProcessIsolation()
+        )
+        self.assert_abort(outcome, "MMIO_FORBIDDEN")
+
+    def test_process_isolation_child_cannot_fake_its_instruction_count(self):
+        def executor(machine, charge, state, limits):
+            return observation(instructions=1_000_000)
+
+        outcome = self.run_envelope(
+            executor, process_isolation=pi.ProcessIsolation()
+        )
+        self.assertIsNone(outcome.abort)
+        self.assertLess(outcome.report["instructions"], 1_000_000)
+
     # -- restored cross-checks --------------------------------------------
 
     def test_unreported_charge_aborts(self):
@@ -581,7 +733,6 @@ class ExecutionEnvelopeTests(unittest.TestCase):
 
         def executor(machine, charge, state, limits):
             charge(5)
-            sys.settrace(None)
             return observation(instructions=5)
 
         outcome = self.run_envelope(executor, policy=policy)
@@ -589,7 +740,6 @@ class ExecutionEnvelopeTests(unittest.TestCase):
 
     def test_unperformed_mmio_report_aborts(self):
         def executor(machine, charge, state, limits):
-            sys.settrace(None)
             return observation(
                 mmio_writes=((ALLOWED_MMIO, 1),),
                 instructions=self.policy.budget.instructions,
@@ -598,9 +748,15 @@ class ExecutionEnvelopeTests(unittest.TestCase):
         outcome = self.run_envelope(executor)
         self.assert_abort(outcome, "MMIO_WRITES_MISMATCH")
 
+    def test_non_sequence_mmio_report_is_malformed(self):
+        def executor(machine, charge, state, limits):
+            return observation(mmio_writes=object())
+
+        outcome = self.run_envelope(executor)
+        self.assert_abort(outcome, "OBSERVATION_MALFORMED")
+
     def test_instruction_count_mismatch_aborts(self):
         def executor(machine, charge, state, limits):
-            sys.settrace(None)
             return observation(instructions=999_999)
 
         outcome = self.run_envelope(executor)
@@ -608,7 +764,6 @@ class ExecutionEnvelopeTests(unittest.TestCase):
 
     def test_abort_observation_clears_return_claims(self):
         def executor(machine, charge, state, limits):
-            sys.settrace(None)
             return observation(
                 returned=True,
                 return_proven=True,
@@ -623,7 +778,6 @@ class ExecutionEnvelopeTests(unittest.TestCase):
 
     def test_return_proven_without_return_aborts(self):
         def executor(machine, charge, state, limits):
-            sys.settrace(None)
             return observation(
                 returned=False,
                 return_proven=True,
@@ -637,7 +791,6 @@ class ExecutionEnvelopeTests(unittest.TestCase):
 
     def test_return_proven_without_exit_aborts(self):
         def executor(machine, charge, state, limits):
-            sys.settrace(None)
             return observation(
                 returned=True,
                 return_proven=True,
@@ -652,7 +805,6 @@ class ExecutionEnvelopeTests(unittest.TestCase):
 
     def test_return_without_exit_aborts(self):
         def executor(machine, charge, state, limits):
-            sys.settrace(None)
             return observation(
                 returned=True,
                 return_proven=False,
@@ -667,7 +819,6 @@ class ExecutionEnvelopeTests(unittest.TestCase):
 
     def test_unmasked_exit_irq_aborts(self):
         def executor(machine, charge, state, limits):
-            sys.settrace(None)
             return observation(
                 exit=entry_state(p=0x00),
                 instructions=self.policy.budget.instructions,
@@ -680,7 +831,6 @@ class ExecutionEnvelopeTests(unittest.TestCase):
     def test_changed_bram_copy_aborts_after_the_run(self):
         def executor(machine, charge, state, limits):
             self.working.write_bytes(b"012345678X")
-            sys.settrace(None)
             return observation(instructions=self.policy.budget.instructions)
 
         outcome = self.run_envelope(executor)
@@ -690,7 +840,6 @@ class ExecutionEnvelopeTests(unittest.TestCase):
     def test_changed_bram_original_aborts_after_the_run(self):
         def executor(machine, charge, state, limits):
             self.original.write_bytes(b"XXXXXXXXXX")
-            sys.settrace(None)
             return observation(instructions=self.policy.budget.instructions)
 
         outcome = self.run_envelope(executor)
@@ -700,7 +849,6 @@ class ExecutionEnvelopeTests(unittest.TestCase):
 
     def _quick_executor(self, policy):
         def executor(machine, charge, state, limits):
-            sys.settrace(None)
             return observation(instructions=policy.budget.instructions)
 
         return executor
@@ -731,7 +879,6 @@ class ExecutionEnvelopeTests(unittest.TestCase):
 
         def executor(machine, charge, state, limits):
             self.clock.now += 1.0
-            sys.settrace(None)
             return observation(instructions=policy.budget.instructions)
 
         outcome = self.run_envelope(executor, policy=policy, limits=limits)

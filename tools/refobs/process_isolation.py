@@ -33,6 +33,15 @@ Design:
 - **No fallback.** When the platform cannot fork, when this is not the main
   thread, or when process groups are unavailable, the run refuses with a fixed
   code. It never silently runs the executor in-process.
+- **One executor classification.** The marker is classified exactly as in the
+  runner: an unmarked (or spoofed) executor is refused and genuine execution
+  stays disabled.
+- **Mediated child.** When the caller passes ``policy`` and ``permit``, the
+  child enforces entry preflight, the ``MediatedMachine`` MMIO pre-block and
+  the ``InstructionMeter`` under the budget. The parent re-validates the
+  record: permit entry, every MMIO write against its own allowlist, the
+  instruction count against the limit and the child's meter count, fixed
+  abort codes only, and no return claim after an abort.
 
 This is a host model. It runs no reference callee, touches no ``./rom`` input,
 opens no network, and uses no emulator. It is not a sandbox against a hostile
@@ -57,7 +66,9 @@ import threading
 import time
 from dataclasses import dataclass, replace
 
-from .contract import EntryState, Limits, Observation, Refused
+from .contract import EntryState, Limits, Observation, Permit, Refused
+from .executors import GENUINE, UNKNOWN, classify_executor
+from .mediated import InstructionMeter, MediatedMachine
 from .preflight import IRQ_MASK_BIT
 from .sanitize import sanitize_code
 
@@ -92,6 +103,9 @@ ABORT_EXIT_MISMATCH = "OBSERVATION_EXIT_MISMATCH"
 ABORT_IRQ_UNMASKED = "IRQ_UNMASKED_AFTER_RUN"
 ABORT_MALFORMED = "OBSERVATION_MALFORMED"
 ABORT_INSTRUCTION_LIMIT = "INSTRUCTION_LIMIT_EXCEEDED"
+ABORT_INSTRUCTION_MISMATCH = "INSTRUCTION_CHARGE_MISMATCH"
+ABORT_EXECUTOR_UNMARKED = "EXECUTOR_UNMARKED"
+ABORT_GENUINE_DISABLED = "GENUINE_EXECUTION_DISABLED"
 ABORT_EXCEPTION = "EXECUTOR_EXCEPTION"
 ABORT_RETURN_WITHOUT_EXIT = "RETURN_WITHOUT_EXIT"
 ABORT_PROVEN_WITHOUT_RETURN = "RETURN_PROVEN_WITHOUT_RETURN"
@@ -189,7 +203,7 @@ class ProcessOutcome:
             except Exception:
                 mmio_writes = 0
         return {
-            "abort": self.abort,
+            "abort": sanitize_code(self.abort),
             "returned": self.returned,
             "return_proven": self.return_proven,
             "exit_recorded": observation is not None and observation.exit is not None,
@@ -247,7 +261,7 @@ def _bound_working_path(isolation, working_path):
 
 def _empty_outcome(abort):
     return ProcessOutcome(
-        abort=abort,
+        abort=sanitize_code(abort),
         observation=None,
         returned=False,
         return_proven=False,
@@ -306,7 +320,13 @@ def _decode_entry(raw):
 
 
 def _decode_pairs(raw, *, widths):
-    """Decode ``[[addr, value-or-width], ...]`` with strict types and bounds."""
+    """Decode ``[[addr, value-or-width], ...]`` with strict types and bounds.
+
+    Every address is a 16-bit bus address. For MMIO records the second field is
+    the access width (1 or 2 bytes); for RAM/BRAM deltas it is one byte value
+    (0..0xFF) at that address. At most ``_MAX_ENTRIES`` pairs are accepted, and
+    the Observation mapping keeps the last value for a repeated address.
+    """
     if not isinstance(raw, list) or len(raw) > _MAX_ENTRIES:
         raise _Malformed
     decoded = []
@@ -322,7 +342,7 @@ def _decode_pairs(raw, *, widths):
     return tuple(decoded)
 
 
-def _decode_payload(payload, state, limits):
+def _decode_payload(payload, state, limits, policy=None, permit=None):
     """Validate one child record. Returns ``(observation, abort)``."""
     if not payload.startswith(_HEADER):
         return None, ABORT_RESULT_MALFORMED
@@ -345,15 +365,20 @@ def _decode_payload(payload, state, limits):
         return None, code or "ABORT"
     if kind != "result":
         return None, ABORT_RESULT_MALFORMED
-    return _decode_observation(record, state, limits)
+    return _decode_observation(record, state, limits, policy, permit)
 
 
-def _decode_observation(record, state, limits):
+def _decode_observation(record, state, limits, policy=None, permit=None):
     try:
         entry = _decode_entry(record.get("entry"))
         raw_exit = record.get("exit")
         exit_state = None if raw_exit is None else _decode_entry(raw_exit)
         instructions = _require_int(record.get("instructions"), 0, _MAX_COUNT)
+        charged = None
+        if policy is not None:
+            # The child's meter count crosses the boundary too, so the parent
+            # can check the self-report against it instead of trusting either.
+            charged = _require_int(record.get("charged"), 0, _MAX_COUNT)
         mmio_writes = _decode_pairs(record.get("mmio_writes"), widths=True)
         ram_delta = _decode_pairs(record.get("ram_delta"), widths=False)
         bram_delta = _decode_pairs(record.get("bram_delta"), widths=False)
@@ -376,6 +401,9 @@ def _decode_observation(record, state, limits):
     # The entry is the state the parent submitted; a child may not rewrite it.
     if entry != state:
         return observation, ABORT_ENTRY_MISMATCH
+    if permit is not None and (state.slot != permit.slot
+                              or state.entry != permit.entry):
+        return observation, ABORT_ENTRY_MISMATCH
     if exit_state is not None:
         if exit_state.slot != state.slot or exit_state.entry != state.entry:
             return observation, ABORT_EXIT_MISMATCH
@@ -383,6 +411,21 @@ def _decode_observation(record, state, limits):
             return observation, ABORT_IRQ_UNMASKED
     if instructions > limits.max_instructions:
         return observation, ABORT_INSTRUCTION_LIMIT
+    if charged is not None:
+        if charged != instructions:
+            return observation, ABORT_INSTRUCTION_MISMATCH
+        if charged > limits.max_instructions:
+            return observation, ABORT_INSTRUCTION_LIMIT
+        # Every reported MMIO write is re-checked against the parent's own
+        # allowlist: a child cannot launder a forbidden address through its
+        # record. A refusal is a fixed code; a malformed check is an abort.
+        for addr, width in mmio_writes:
+            try:
+                policy.check_mmio_write(addr, width)
+            except Refused as exc:
+                return observation, exc.code
+            except Exception:
+                return observation, ABORT_MALFORMED
     return observation, None
 
 
@@ -435,17 +478,18 @@ def _encode_entry(entry):
     }
 
 
-def _encode_result(result):
+def _encode_result(result, charged=None):
     """Encode the executor result, or a fixed malformed record.
 
     The raw field values are preserved so the parent can type-check them; a
     value JSON cannot represent becomes a malformed record rather than a
-    traceback.
+    traceback. ``charged`` is the child meter's authoritative count; the parent
+    cross-checks the reported instruction field against it.
     """
     if not isinstance(result, Observation):
         return {"v": _VERSION, "kind": "malformed"}
     try:
-        return {
+        record = {
             "v": _VERSION,
             "kind": "result",
             "entry": _encode_entry(result.entry),
@@ -458,6 +502,9 @@ def _encode_result(result):
             "return_proven": result.return_proven,
             "abort": result.abort,
         }
+        if charged is not None:
+            record["charged"] = charged
+        return record
     except BaseException:
         return {"v": _VERSION, "kind": "malformed"}
 
@@ -532,7 +579,8 @@ def _arm_parent_death_signal():
         return
 
 
-def _child_main(write_fd, read_fd, executor, context, state, limits, parent_pid):
+def _child_main(write_fd, read_fd, executor, context, state, limits, parent_pid,
+                policy=None, permit=None):
     """Child body. Never returns; ``os._exit`` skips the parent's atexit hooks."""
     try:
         # Best effort on Linux: die with the parent instead of outliving it.
@@ -578,7 +626,26 @@ def _child_main(write_fd, read_fd, executor, context, state, limits, parent_pid)
                                "code": "BRAM_IMAGE_REPLACED"})
                 return
         try:
-            result = executor(context, state, limits)
+            charged = None
+            if policy is None:
+                result = executor(context, state, limits)
+            else:
+                # The child enforces exactly what the in-process envelope
+                # enforces: entry preflight, the MMIO pre-block through the
+                # mediated machine, and the in-flight meter under the budget.
+                policy.check_entry(state)
+                machine = MediatedMachine(policy=policy)
+                meter = InstructionMeter(policy)
+                result = meter.run(executor, machine, meter.charge, state, limits)
+                charged = meter.charged
+                if isinstance(result, Observation):
+                    # The machine and the meter, not the executor's own
+                    # report, are the authoritative record.
+                    result = replace(
+                        result,
+                        instructions=charged,
+                        mmio_writes=machine.mmio_writes,
+                    )
         except Refused as exc:
             _write_record(
                 write_fd,
@@ -587,7 +654,7 @@ def _child_main(write_fd, read_fd, executor, context, state, limits, parent_pid)
         except BaseException:
             _write_record(write_fd, {"v": _VERSION, "kind": "exception"})
         else:
-            _write_record(write_fd, _encode_result(result))
+            _write_record(write_fd, _encode_result(result, charged))
     except BaseException:  # pragma: no cover - a child must never raise into the parent
         pass
     finally:
@@ -928,8 +995,17 @@ class ProcessIsolation:
             raise ValueError("clock must be callable")
         self._clock = clock
 
-    def run(self, *, executor, state, limits, isolation=None, working_path=None):
-        """Attempt one isolated observation. Never falls back in-process."""
+    def run(self, *, executor, state, limits, isolation=None, working_path=None,
+            policy=None, permit=None):
+        """Attempt one isolated observation. Never falls back in-process.
+
+        With ``policy`` and ``permit`` the child enforces entry preflight, the
+        mediated MMIO pre-block and the instruction meter under the budget, and
+        the parent validates the returned record against the permit, the
+        parent's allowlist and the limit. Without them the callable is still
+        classified by its executor marker, but no mediated enforcement is
+        possible -- the low-level boundary is used by the process tests only.
+        """
         if not callable(executor):
             raise ValueError("executor must be callable")
         if not isinstance(state, EntryState):
@@ -938,6 +1014,21 @@ class ProcessIsolation:
             raise ValueError("limits must be Limits")
         if working_path is not None and not isinstance(working_path, (str, os.PathLike)):
             raise ValueError("working_path must be a path or None")
+        if (policy is None) != (permit is None):
+            return _empty_outcome(ABORT_MALFORMED)
+        if policy is not None:
+            if not isinstance(permit, Permit):
+                return _empty_outcome(ABORT_MALFORMED)
+            for name in ("check_entry", "check_mmio_write", "charge"):
+                if not callable(getattr(policy, name, None)):
+                    return _empty_outcome(ABORT_MALFORMED)
+        # One classification for every path: an unmarked executor is never
+        # treated as synthetic, and genuine execution stays disabled.
+        kind = classify_executor(executor)
+        if kind == UNKNOWN:
+            return _empty_outcome(ABORT_EXECUTOR_UNMARKED)
+        if kind == GENUINE:
+            return _empty_outcome(ABORT_GENUINE_DISABLED)
         if not process_isolation_supported():
             return _empty_outcome(ABORT_UNAVAILABLE)
         if not _wait_ownership_available():
@@ -1000,7 +1091,7 @@ class ProcessIsolation:
         try:
             deadline = self._clock() + limits.max_seconds
             abort, observation, pgid, group_gone = self._spawn_and_collect(
-                executor, context, state, limits, deadline
+                executor, context, state, limits, deadline, policy, permit
             )
         except Exception:
             abort = ABORT_EXCEPTION
@@ -1057,7 +1148,7 @@ class ProcessIsolation:
             )
 
         return ProcessOutcome(
-            abort=abort,
+            abort=sanitize_code(abort),
             observation=observation,
             returned=returned,
             return_proven=return_proven,
@@ -1066,7 +1157,8 @@ class ProcessIsolation:
             group_gone=group_gone,
         )
 
-    def _spawn_and_collect(self, executor, context, state, limits, deadline):
+    def _spawn_and_collect(self, executor, context, state, limits, deadline,
+                           policy=None, permit=None):
         """Fork, collect and tear down. Returns ``(abort, observation, pgid, gone)``."""
         try:
             read_fd, write_fd = os.pipe()
@@ -1080,7 +1172,10 @@ class ProcessIsolation:
             os.close(write_fd)
             return ABORT_SPAWN_FAILED, None, None, True
         if pid == 0:  # pragma: no cover - the child never returns
-            _child_main(write_fd, read_fd, executor, context, state, limits, parent_pid)
+            _child_main(
+                write_fd, read_fd, executor, context, state, limits, parent_pid,
+                policy=policy, permit=permit,
+            )
             os._exit(0)
         try:
             os.close(write_fd)
@@ -1140,5 +1235,5 @@ class ProcessIsolation:
         elif not payload:
             abort = ABORT_RESULT_MISSING
         else:
-            observation, abort = _decode_payload(payload, state, limits)
+            observation, abort = _decode_payload(payload, state, limits, policy, permit)
         return abort, observation, pid, group_gone

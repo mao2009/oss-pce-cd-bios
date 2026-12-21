@@ -21,14 +21,16 @@ from dataclasses import dataclass, replace
 from . import mmio, preflight
 from .budget import Budget
 from .contract import EntryState, Limits, Observation, Permit, Refused
+from .executors import (
+    GENUINE,
+    GENUINE_EXECUTOR,
+    SYNTHETIC_EXECUTOR,
+    UNKNOWN,
+    classify_executor,
+)
 from .isolation import BramIsolation
 from .permit import is_sha256
 from .sanitize import sanitize, sanitize_code
-
-# Module-private sentinels: an executor cannot claim a kind by guessing a string.
-SYNTHETIC_EXECUTOR = object()
-GENUINE_EXECUTOR = object()
-_EXECUTOR_KIND = "_refobs_executor_kind"
 
 
 def _validated_isolation_flags(report):
@@ -227,12 +229,10 @@ class ReferenceRunner:
         return returned, return_proven, abort
 
     def _executor_is_genuine(self):
-        kind = getattr(self._executor, _EXECUTOR_KIND, None)
-        if kind is GENUINE_EXECUTOR:
-            return True
-        if kind is SYNTHETIC_EXECUTOR:
-            return False
-        raise Refused("EXECUTOR_UNMARKED")
+        kind = classify_executor(self._executor)
+        if kind == UNKNOWN:
+            raise Refused("EXECUTOR_UNMARKED")
+        return kind == GENUINE
 
     def _check_permit_bindings(self, permit, *, slot, entry, run_id, rom_sha256,
                                bram_image_sha256, limits):
