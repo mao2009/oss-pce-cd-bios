@@ -893,6 +893,21 @@ class NativeEnvelopeTests(unittest.TestCase):
             % (str(pid_file), seconds, str(sentinel), stream)
         )
 
+    def read_pid(self, pid_file):
+        end = time.monotonic() + 2.0
+        while time.monotonic() < end:
+            try:
+                text = pid_file.read_text()
+            except FileNotFoundError:
+                text = ""
+            if text:
+                try:
+                    return int(text)
+                except ValueError:
+                    pass
+            time.sleep(0.01)
+        self.fail("pid file never became a complete integer")
+
     def test_runner_enforces_the_permit_deadline(self):
         pid_file = self.tmp / "probe.pid"
         sentinel = self.tmp / "probe.done"
@@ -900,18 +915,17 @@ class NativeEnvelopeTests(unittest.TestCase):
             self.slow_script(pid_file, sentinel), self.bios, self.cue,
             budget=8, timeout_s=5)
         limits = Limits(max_instructions=8, max_seconds=0.2)
-        started = time.monotonic()
         outcome, _consumed = self.run_reference_native(
             native=ne.NativeObservationExecutor(probe),
             limits=limits,
             clock=time.monotonic,
         )
-        elapsed = time.monotonic() - started
+        # The abort code discriminates enforcement (EXECUTOR_TIMEOUT) from the
+        # old post-hoc BUDGET_TIME. Wall-clock is not asserted: the parent may be
+        # descheduled after the child was already stopped at the deadline.
         self.assertEqual(outcome.abort, "EXECUTOR_TIMEOUT")
-        # Discriminates enforcement from a post-hoc check: the probe wants 1.5s.
-        self.assertLess(elapsed, 1.0)
         self.assertFalse(sentinel.exists())
-        pid = int(pid_file.read_text())
+        pid = self.read_pid(pid_file)
         # The child may be SIGKILLed but not yet scheduled to die under load.
         # Wait boundedly for the kernel to finish it, and prove it was stopped
         # (the sentinel is never written) rather than allowing it to complete.
@@ -1151,7 +1165,14 @@ class NativeLaunchBoundaryTests(unittest.TestCase):
             time.sleep(0.01)
 
     def pid(self):
-        return int(self.pid_file.read_text())
+        self.wait_for_pid()
+        end = time.monotonic() + 2.0
+        while time.monotonic() < end:
+            text = self.pid_file.read_text()
+            if text:
+                return int(text)
+            time.sleep(0.01)
+        raise AssertionError("probe pid file stayed empty")
 
     def assert_reaped(self, pid):
         """Pass only if ``pid`` is no longer our child; otherwise clean and fail."""
@@ -1320,6 +1341,7 @@ class NativeLaunchBoundaryTests(unittest.TestCase):
                 executor.run()
         # A NativeProbeTimeout here would hide the leak.
         self.assertNotIsInstance(caught.exception, ne.NativeProbeTimeout)
+        self.wait_for_pid()
         self.force_cleanup(self.pid())
 
     def test_surviving_group_is_not_a_clean_timeout(self):
@@ -1330,6 +1352,22 @@ class NativeLaunchBoundaryTests(unittest.TestCase):
             with self.assertRaises(ne.NativeProbeError) as caught:
                 executor.run()
         self.assertNotIsInstance(caught.exception, ne.NativeProbeTimeout)
+        self.assertNotIn("done", self.sentinel.read_text())
+        if self.pid_file.exists():
+            self.assert_reaped(self.pid())
+
+    def test_child_kernel_deadline_is_independent_of_the_parent_wait(self):
+        # The parent is made to wait far past the permit (as if descheduled or
+        # given a wrong budget); the child's own kernel timer must still stop it.
+        executor = self.executor(script=self.child_script(sleep=1.5),
+                                 timeout_s=5.0)
+        started = time.monotonic()
+        with mock.patch.object(executor, "_wait_budget", return_value=5.0):
+            with self.assertRaises(ne.NativeProbeTimeout):
+                executor.run(deadline=time.monotonic() + 0.2)
+        elapsed = time.monotonic() - started
+        self.assertLess(elapsed, 1.0)
+        self.assertNotIn("done", self.sentinel.read_text())
         self.assert_reaped(self.pid())
 
     def test_bios_and_temp_descriptors_are_released(self):

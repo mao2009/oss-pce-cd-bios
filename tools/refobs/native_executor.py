@@ -128,9 +128,21 @@ def _restore_sigalrm(previous):
         signal.pthread_sigmask(signal.SIG_SETMASK, previous)
 
 
-def _child_unblock_sigalrm():
-    """preexec_fn: exec preserves the signal mask, so the child unblocks it."""
-    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
+def _child_prepare(deadline):
+    """preexec_fn: unblock SIGALRM and arm an independent kernel deadline.
+
+    ``exec`` preserves both the signal mask and ``ITIMER_REAL`` on Linux, so the
+    child unblocks the signal and then carries a real-time timer for the
+    remaining approved time. Even if the parent is descheduled past the
+    deadline, the kernel delivers SIGALRM to the child (default action:
+    terminate), so a slow probe cannot outlive the permit.
+    """
+    def prepare():
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
+        if deadline is not None and hasattr(signal, "setitimer"):
+            remaining = deadline - time.monotonic()
+            signal.setitimer(signal.ITIMER_REAL, max(remaining, 1e-6))
+    return prepare
 
 
 _WRITE_KINDS = frozenset({"memory", "attempted", "unattributed", "vdc", "block"})
@@ -815,7 +827,7 @@ class NativeProbeExecutor:
                         close_fds=True,
                         pass_fds=(bios_fd,),
                         env={"PATH": os.environ.get("PATH", ""), "LC_ALL": "C", "LANG": "C"},
-                        preexec_fn=_child_unblock_sigalrm if previous is not None else None,
+                        preexec_fn=_child_prepare(deadline) if previous is not None else None,
                     )
                 except OSError as error:
                     raise NativeProbeError("probe could not be launched") from error
@@ -959,6 +971,10 @@ class NativeProbeExecutor:
             except UnicodeDecodeError as error:
                 raise NativeRecordError("probe output is not UTF-8") from error
             if returncode != 0:
+                if returncode == -signal.SIGALRM:
+                    # The child's own kernel deadline (or ours) killed it: this
+                    # is a timeout, never a clean result.
+                    raise NativeProbeTimeout("probe timed out")
                 # The probe uses 6 (budget) and 7 (output cap) after writing a
                 # final record; those streams are parsed so the refusal keeps
                 # its reason.
