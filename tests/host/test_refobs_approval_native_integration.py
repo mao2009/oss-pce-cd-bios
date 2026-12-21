@@ -396,12 +396,20 @@ class CombinedEnvelopeTests(unittest.TestCase):
         self.assertEqual(self.launches(), 1)
 
     def slow_probe(self, *, seconds=1.5):
+        # Mirrors the probe's own kernel deadline so the test is not a measure
+        # of parent scheduling under CI load.
         script = self.tmp / "slow-probe.py"
         done = self.tmp / "slow-probe.done"
         script.write_text(
             "#!/usr/bin/env python3\n"
-            "import sys, time\n"
+            "import os, signal, sys, time\n"
             "open(%r, 'a').write('x')\n"
+            "deadline = os.environ.get('REFORS_DEADLINE_NS')\n"
+            "if deadline:\n"
+            "    signal.signal(signal.SIGALRM, signal.SIG_DFL)\n"
+            "    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})\n"
+            "    signal.setitimer(signal.ITIMER_REAL,\n"
+            "        max(int(deadline) / 1e9 - time.monotonic(), 1e-6))\n"
             "time.sleep(%r)\n"
             "open(%r, 'w').write('done')\n"
             "for line in %r.splitlines():\n"

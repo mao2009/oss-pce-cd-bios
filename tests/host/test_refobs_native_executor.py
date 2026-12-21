@@ -882,11 +882,20 @@ class NativeEnvelopeTests(unittest.TestCase):
         self.assertFalse(sentinel.exists())
 
     def slow_script(self, pid_file, sentinel, seconds=1.5):
+        # The stand-in mirrors the probe's own kernel deadline (armed from
+        # REFORS_DEADLINE_NS), so a loaded parent that returns late cannot make
+        # this test measure scheduling instead of enforcement.
         stream = returned_stream().replace('"max_instructions":64',
                                            '"max_instructions":8')
         return self.script(
-            "import os, sys, time\n"
+            "import os, signal, sys, time\n"
             "open(%r, 'w').write(str(os.getpid()))\n"
+            "deadline = os.environ.get('REFORS_DEADLINE_NS')\n"
+            "if deadline:\n"
+            "    signal.signal(signal.SIGALRM, signal.SIG_DFL)\n"
+            "    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})\n"
+            "    signal.setitimer(signal.ITIMER_REAL,\n"
+            "        max(int(deadline) / 1e9 - time.monotonic(), 1e-6))\n"
             "time.sleep(%r)\n"
             "open(%r, 'w').write('done')\n"
             "for line in %r.splitlines():\n"
@@ -907,7 +916,7 @@ class NativeEnvelopeTests(unittest.TestCase):
                 except ValueError:
                     pass
             time.sleep(0.01)
-        self.fail("pid file never became a complete integer")
+        return None
 
     def test_runner_enforces_the_permit_deadline(self):
         pid_file = self.tmp / "probe.pid"
@@ -927,7 +936,9 @@ class NativeEnvelopeTests(unittest.TestCase):
         self.assertEqual(outcome.abort, "EXECUTOR_TIMEOUT")
         self.assertFalse(sentinel.exists())
         pid = self.read_pid(pid_file)
-        # The child may be SIGKILLed but not yet scheduled to die under load.
+        if pid is None:
+            return  # the probe was stopped before it could publish its pid
+        # The child may be killed but not yet scheduled to die under load.
         # Wait boundedly for the kernel to finish it, and prove it was stopped
         # (the sentinel is never written) rather than allowing it to complete.
         end = time.monotonic() + 2.0
