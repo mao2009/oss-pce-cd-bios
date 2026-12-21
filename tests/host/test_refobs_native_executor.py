@@ -358,6 +358,87 @@ class ChildTests(unittest.TestCase):
         observation = executor.observe(entry_state())
         self.assertEqual(observation.abort, ne.ABORT_RETURN_NOT_PROVEN)
 
+    # -- documented exit-code contract (native_executor_probe.cpp) --------
+
+    def executor_for(self, script):
+        return ne.NativeProbeExecutor(script, self.bios, self.cue, budget=8,
+                                      timeout_s=10)
+
+    def exiting_script(self, stream, code):
+        return self.script(
+            "import sys\n"
+            "for line in %r.splitlines():\n"
+            "    print(line, file=sys.stderr)\n"
+            "sys.exit(%d)\n" % (stream, code))
+
+    def sigalrm_script(self, stream):
+        return self.script(
+            "import signal, sys\n"
+            "for line in %r.splitlines():\n"
+            "    print(line, file=sys.stderr)\n"
+            "signal.signal(signal.SIGALRM, signal.SIG_DFL)\n"
+            "signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})\n"
+            "signal.raise_signal(signal.SIGALRM)\n" % stream)
+
+    def terminal_stream(self, status, reason):
+        return plain_stream(8, 8).replace(
+            '"status":"ok"', '"status":"%s"' % status).replace(
+            '"reason":""', '"reason":"%s"' % reason)
+
+    def test_exit_zero_with_ok_end_is_a_normal_run(self):
+        run = self.executor_for(self.exiting_script(plain_stream(8, 8), 0)).run()
+        self.assertEqual(run.executed, 8)
+        self.assertEqual(run.end.status, "ok")
+
+    def test_exit_six_with_budget_end_is_refused_as_budget(self):
+        stream = self.terminal_stream("budget_exhausted", "instruction_budget")
+        with self.assertRaisesRegex(ne.NativeRecordError, "budget"):
+            self.executor_for(self.exiting_script(stream, 6)).run()
+
+    def test_exit_seven_with_output_end_is_refused_as_output_cap(self):
+        stream = self.terminal_stream("output_cap", "write_cap")
+        with self.assertRaisesRegex(ne.NativeRecordError, "output cap"):
+            self.executor_for(self.exiting_script(stream, 7)).run()
+
+    def test_exit_six_with_ok_end_is_a_contradiction(self):
+        with self.assertRaisesRegex(ne.NativeRecordError, "contradicts"):
+            self.executor_for(self.exiting_script(plain_stream(8, 8), 6)).run()
+
+    def test_exit_seven_with_ok_end_is_a_contradiction(self):
+        with self.assertRaisesRegex(ne.NativeRecordError, "contradicts"):
+            self.executor_for(self.exiting_script(plain_stream(8, 8), 7)).run()
+
+    def test_exit_six_with_output_end_is_a_contradiction(self):
+        stream = self.terminal_stream("output_cap", "write_cap")
+        with self.assertRaisesRegex(ne.NativeRecordError, "contradicts"):
+            self.executor_for(self.exiting_script(stream, 6)).run()
+
+    def test_sigalrm_with_ok_end_is_a_timeout(self):
+        probe = self.sigalrm_script(plain_stream(8, 8))
+        with self.assertRaises(ne.NativeProbeTimeout) as caught:
+            self.executor_for(probe).run()
+        self.assertEqual(caught.exception.reason, "child_sigalrm")
+
+    def test_abnormal_exit_with_return_proven_stream_is_a_probe_error(self):
+        stream = returned_stream().replace('"max_instructions":64',
+                                           '"max_instructions":8')
+        with self.assertRaises(ne.NativeProbeError):
+            self.executor_for(self.exiting_script(stream, 3)).run()
+
+    def test_terminal_exit_with_missing_end_is_refused(self):
+        truncated = "\n".join(plain_stream(8, 8).splitlines()[:-1]) + "\n"
+        with self.assertRaisesRegex(ne.NativeRecordError, "truncated"):
+            self.executor_for(self.exiting_script(truncated, 6)).run()
+
+    def test_terminal_exit_with_contradictory_end_is_refused(self):
+        stream = plain_stream(8, 8).replace('"instructions":8', '"instructions":7')
+        with self.assertRaisesRegex(ne.NativeRecordError, "instruction count"):
+            self.executor_for(self.exiting_script(stream, 6)).run()
+
+    def test_terminal_exit_with_empty_stream_is_a_probe_error(self):
+        with self.assertRaises(ne.NativeProbeError):
+            self.executor_for(self.exiting_script("", 6)).run()
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -1378,6 +1459,27 @@ class NativeLaunchBoundaryTests(unittest.TestCase):
             self.assertEqual(signal.getitimer(signal.ITIMER_REAL), before_timer)
         finally:
             signal.signal(signal.SIGALRM, old_handler)
+
+    def test_auto_reaping_sigchld_refuses_before_any_signal(self):
+        # SIG_IGN (like SA_NOCLDWAIT) lets the kernel reap the child, so the
+        # WNOWAIT ownership probe fails with ECHILD. Teardown must refuse
+        # without ever signalling the numeric group id.
+        executor = self.executor(script=self.child_script(sleep=0.0))
+        sent = []
+        real_killpg = os.killpg
+
+        def killpg(pgid, sig):
+            sent.append((pgid, sig))
+            return real_killpg(pgid, sig)
+
+        old = signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+        try:
+            with mock.patch.object(ne.os, "killpg", side_effect=killpg):
+                with self.assertRaises(ne.NativeProbeError):
+                    executor.run()
+        finally:
+            signal.signal(signal.SIGCHLD, old)
+        self.assertEqual(sent, [])
 
     def test_background_thread_does_not_block_the_native_run(self):
         stop = threading.Event()

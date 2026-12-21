@@ -111,6 +111,15 @@ RETURN_PROOF_RTS = "RTS"
 RETURN_PROOF_UNKNOWN = "UNKNOWN"
 UNPROVEN_RETURN_OPCODES = frozenset({0x40})  # RTI
 
+# The probe's documented terminal exit codes (native_executor_probe.cpp): 6
+# after an END with status ``budget_exhausted``, 7 after ``output_cap``. Any
+# other non-zero exit is an abnormal exit, never a parsed observation.
+_EXIT_STATUS_REFUSAL = {
+    6: ("budget_exhausted",
+        "probe exhausted the instruction budget before finishing"),
+    7: ("output_cap", "probe hit the output cap before finishing"),
+}
+
 # Bounds for the post-spawn teardown. The real monotonic clock is used on
 # purpose: teardown must stay bounded even under an injected clock.
 _REAP_SECONDS = 5.0
@@ -577,14 +586,14 @@ def _read_end(value):
     )
 
 
-def parse_record_stream(text, *, max_record_bytes=MAX_RECORD_BYTES,
-                        requested_max_instructions=None, requested_allow=None):
-    """Strictly parse one probe stream. Raises :class:`NativeRecordError` on any deviation.
+def _parse_stream(text, *, max_record_bytes=MAX_RECORD_BYTES,
+                  requested_max_instructions=None, requested_allow=None):
+    """Strictly parse one probe stream, without judging the END status.
 
-    ``requested_max_instructions`` and ``requested_allow`` are the values the
-    caller asked the probe to run with. When given, a ``CAP``/``END`` record that
-    advertises a wider budget or allowlist is refused: the stream must describe
-    the requested run, not a self-selected one.
+    The probe's terminal statuses (``budget_exhausted``/``output_cap``) stay in
+    the returned :class:`NativeRun`: :func:`parse_record_stream` refuses them
+    for a completed run, while the launcher must first compare them with the
+    child's documented exit code.
     """
     if type(text) is not str:
         raise NativeRecordError("probe output must be text")
@@ -681,14 +690,31 @@ def parse_record_stream(text, *, max_record_bytes=MAX_RECORD_BYTES,
         raise NativeRecordError("END claims a reachable hardware page no record shows")
     if requested_allow is not None and (end.allow_start, end.allow_end) != requested_allow:
         raise NativeRecordError("END allowlist differs from the requested allowlist")
-    if end.status == "budget_exhausted":
-        raise NativeRecordError("probe exhausted the instruction budget before finishing")
-    if end.status == "output_cap":
-        raise NativeRecordError("probe hit the output cap before finishing")
     return NativeRun(capabilities=capabilities, start=start, records=tuple(records), end=end,
                      requested_allow=requested_allow,
                      requested_max_instructions=requested_max_instructions,
                      requested_max_record_bytes=max_record_bytes)
+
+
+def parse_record_stream(text, *, max_record_bytes=MAX_RECORD_BYTES,
+                        requested_max_instructions=None, requested_allow=None):
+    """Strictly parse one probe stream. Raises :class:`NativeRecordError` on any deviation.
+
+    ``requested_max_instructions`` and ``requested_allow`` are the values the
+    caller asked the probe to run with. When given, a ``CAP``/``END`` record that
+    advertises a wider budget or allowlist is refused: the stream must describe
+    the requested run, not a self-selected one. A stream whose END reports a
+    terminal status is refused as well: it is not a completed run.
+    """
+    run = _parse_stream(
+        text, max_record_bytes=max_record_bytes,
+        requested_max_instructions=requested_max_instructions,
+        requested_allow=requested_allow)
+    if run.end.status == "budget_exhausted":
+        raise NativeRecordError("probe exhausted the instruction budget before finishing")
+    if run.end.status == "output_cap":
+        raise NativeRecordError("probe hit the output cap before finishing")
+    return run
 
 
 class NativeProbeExecutor:
@@ -935,7 +961,11 @@ class NativeProbeExecutor:
 
         Ownership is probed with ``waitid(WNOWAIT)`` first: while the leader is
         an unreaped zombie its PID/PGID stay reserved, so signalling the group
-        is safe. An unowned or unreadable PID is never signalled.
+        is safe. An unowned or unreadable PID is never signalled. The remaining
+        window (another reaper between the probe and the signal) is not
+        reachable in this runtime: nothing here installs a reaping SIGCHLD
+        handler, calls waitpid(-1)/wait(), or auto-reaps (SIG_IGN/SA_NOCLDWAIT
+        makes the probe fail with ECHILD first). It is recorded for #1306.
         """
         if process.returncode is None:
             if not hasattr(os, "waitid"):
@@ -1031,10 +1061,22 @@ class NativeProbeExecutor:
                 raise NativeRecordError("probe output is not UTF-8") from error
             if returncode != 0:
                 # The probe uses 6 (budget) and 7 (output cap) after writing a
-                # final record; those streams are parsed so the refusal keeps
-                # its reason.
-                if returncode in (6, 7) and text:
-                    return text
+                # final record. Such a stream is validated and its END status
+                # must agree with the exit code; it is always refused, never
+                # returned as a normal run -- an exit 6/7 with a NORMAL END is
+                # a contradiction, not a clean observation.
+                terminal = _EXIT_STATUS_REFUSAL.get(returncode)
+                if terminal is not None and text:
+                    expected, refusal = terminal
+                    run = _parse_stream(
+                        text, max_record_bytes=self.max_record_bytes,
+                        requested_max_instructions=self.budget,
+                        requested_allow=self.allow)
+                    if run.end.status != expected:
+                        raise NativeRecordError(
+                            f"probe exit status {returncode} ({expected}) "
+                            f"contradicts END status {run.end.status!r}")
+                    raise NativeRecordError(refusal)
                 raise NativeProbeError(f"probe exited with status {returncode}")
             return text
         finally:
