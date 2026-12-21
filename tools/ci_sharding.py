@@ -73,6 +73,7 @@ INTEGRATION_SHARDS = {
         "test_unified_realcore",
     ],
     "rc-2": [
+        "test_173_native_executor",
         "test_ex_dspoff_real_core",
         "test_direct_ex_dmamod_carry",
         "test_multibank_ex_dmamod_carry",
