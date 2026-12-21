@@ -112,7 +112,9 @@ is always the sanitized abort of `EnvelopeOutcome.report`.
 
 The default authority is `UnconfiguredAuthority`, which refuses with
 `TRUSTED_APPROVAL_UNAVAILABLE` before any permit exists; an approval object
-alone never authorizes a run. The hard deadline raises `HardStopTimeout`, a
+alone never authorizes a run.
+
+The hard deadline raises `HardStopTimeout`, a
 `BaseException` deliberately not derived from `Exception`, so a callee's
 `except Exception` cannot swallow it; the timer is re-armed briefly before
 raising, and an expired deadline forces `EXECUTOR_TIMEOUT` even if the callee
@@ -131,3 +133,35 @@ does not enable genuine execution: `runner.ReferenceRunner` still refuses with
 `GENUINE_EXECUTION_DISABLED` pending Issue #173's enablement conditions and
 Owner approval. Tests use synthetic executors and a test-double authority; a
 test double is never ABI evidence.
+
+## Owner approval authority (Issue #1297)
+
+`approval.py` implements an offline, Ed25519-signed Owner approval source.
+`ApprovalRecord` strictly validates its schema, ids, environment token,
+key fingerprint, slot, entry, run id, ROM and disposable-BRAM digests, limits,
+save-data claim, validity window and nonce. `signing_bytes()` is canonical and
+domain-separated: a fixed domain prefix plus sorted, typed JSON, with seconds
+encoded as integer milliseconds so no float formatting is ever signed.
+
+`OwnerKeyRegistry` is a strict loader for a reviewed JSON registry. The
+production file `tools/refobs/trust/owner_keys.json` has an empty key list, so
+no Owner key is configured and `SignedApprovalAuthority` refuses every approval
+with `APPROVAL_REGISTRY_UNCONFIGURED`. Tests generate an ephemeral Ed25519
+keypair at runtime and build their registry in a temporary directory; no
+private key material is stored in the repository, and a test key is never the
+production registry. `cryptography` and PyYAML are the host dependencies, pinned in
+`requirements-host.txt` and installed by the CI jobs that run the host suite.
+
+Every verification failure is a fixed `Refused` code, never a traceback or
+detail: unconfigured registry, unknown/revoked/expired/not-yet-valid key, bad
+signature, modified record, expired record, fingerprint mismatch, and
+record/binding mismatch (slot, entry, run id, ROM, BRAM image, environment),
+limits mismatch and a false save-data claim. A valid signature proves only that
+one registered key signed that record; it is not attested-environment
+integrity, and the environment id stays an opaque token claimed by the binding.
+
+Replay protection requires an explicit `NonceStore` whose `consume()` marks a
+nonce durably and atomically before returning true for its first use. The
+authority consumes the nonce only after every other check passes, and refuses
+with `APPROVAL_NONCE_STORE_UNAVAILABLE` when no store is configured: the
+production default cannot accept a replayed approval.
