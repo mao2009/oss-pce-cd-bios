@@ -67,7 +67,7 @@ import time
 from dataclasses import dataclass, replace
 
 from .contract import EntryState, Limits, Observation, Permit, Refused
-from .executors import GENUINE, UNKNOWN, classify_executor
+from .executors import GENUINE, NATIVE, UNKNOWN, classify_executor
 from .mediated import InstructionMeter, MediatedMachine
 from .preflight import IRQ_MASK_BIT
 from .sanitize import sanitize_code
@@ -127,20 +127,30 @@ _GROUP_GONE_SECONDS = 2.0
 _POLL_SECONDS = 0.01
 
 
-def process_isolation_supported():
-    """True when this platform/thread can fork into its own process group."""
-    if threading.current_thread() is not threading.main_thread():
-        return False
-    # Being on the main thread does not prove that no other Python thread
-    # exists; a second thread could reap the child behind our back. Daemon
-    # threads are background I/O by assumption -- a daemon that waits for
-    # children would break the ownership contract, so the integration must
-    # not create one -- while any non-daemon thread refuses.
+def _no_competing_reaper_thread():
+    """True when no other non-daemon Python thread could reap our children.
+
+    Daemon threads are background I/O by assumption -- a daemon that waits for
+    children would break the ownership contract, so the integration must not
+    create one -- while any other non-daemon thread refuses. Threads created
+    outside Python cannot be seen here.
+    """
     for thread in threading.enumerate():
         if (thread is not threading.main_thread()
                 and thread.is_alive()
                 and not thread.daemon):
             return False
+    return True
+
+
+def process_isolation_supported():
+    """True when this platform/thread can fork into its own process group."""
+    if threading.current_thread() is not threading.main_thread():
+        return False
+    # Being on the main thread does not prove that no other Python thread
+    # exists; a second thread could reap the child behind our back.
+    if not _no_competing_reaper_thread():
+        return False
     for name in ("fork", "setsid", "killpg", "waitpid", "waitid", "_exit",
                  "pipe", "closerange"):
         if not hasattr(os, name):
@@ -940,6 +950,24 @@ def _wait_ownership_available():
     return False
 
 
+def exclusive_wait_ownership():
+    """True when this process can reserve and signal child PIDs exclusively.
+
+    Public form of the ownership precondition used by
+    :class:`ProcessIsolation` and by other bounded child launchers: no
+    competing non-daemon thread, and no ``SIGCHLD`` disposition (a callable
+    handler, ``SIG_IGN`` or ``SA_NOCLDWAIT``) that could reap a child behind our
+    back. The auto-reap case is verified with a short-lived probe child, exactly
+    as :func:`_wait_ownership_available` does; that probe never signals a PID it
+    does not own.
+
+    Daemon threads are accepted as background I/O on the assumption that they
+    never wait for children. A daemon reaper, like threads created outside
+    Python, cannot be detected and stays an integration-time obligation.
+    """
+    return _no_competing_reaper_thread() and _wait_ownership_available()
+
+
 def _close_quietly(fd):
     """Close ``fd`` best effort without letting a signal skip teardown."""
     try:
@@ -1029,6 +1057,12 @@ class ProcessIsolation:
             return _empty_outcome(ABORT_EXECUTOR_UNMARKED)
         if kind == GENUINE:
             return _empty_outcome(ABORT_GENUINE_DISABLED)
+        if kind == NATIVE:
+            # The native record-stream executor is its own bounded subprocess
+            # with its own parent-side record validation; nesting it inside the
+            # generic fork boundary would meter Python lines, not native
+            # instructions, so the combination is refused.
+            return _empty_outcome("NATIVE_PROCESS_ISOLATION_UNSUPPORTED")
         if not process_isolation_supported():
             return _empty_outcome(ABORT_UNAVAILABLE)
         if not _wait_ownership_available():

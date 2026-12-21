@@ -21,14 +21,21 @@ from dataclasses import dataclass, replace
 from . import mmio, preflight
 from .budget import Budget
 from .contract import EntryState, Limits, Observation, Permit, Refused
+from .hardstop import HardDeadline, HardStopTimeout
 from .executors import (
     GENUINE,
     GENUINE_EXECUTOR,
+    NATIVE,
     SYNTHETIC_EXECUTOR,
     UNKNOWN,
     classify_executor,
 )
 from .isolation import BramIsolation
+from .native_executor import (
+    NativeObservationExecutor,
+    recheck_native_observation,
+    require_native_executor_identity,
+)
 from .permit import is_sha256
 from .sanitize import sanitize, sanitize_code
 
@@ -228,11 +235,11 @@ class ReferenceRunner:
             return_proven = False
         return returned, return_proven, abort
 
-    def _executor_is_genuine(self):
+    def _executor_kind(self):
         kind = classify_executor(self._executor)
         if kind == UNKNOWN:
             raise Refused("EXECUTOR_UNMARKED")
-        return kind == GENUINE
+        return kind
 
     def _check_permit_bindings(self, permit, *, slot, entry, run_id, rom_sha256,
                                bram_image_sha256, limits):
@@ -251,6 +258,34 @@ class ReferenceRunner:
         if self._clock() >= permit.not_after:
             raise Refused("PERMIT_EXPIRED")
 
+    def _check_save_data(self, permit):
+        if permit.save_data_protected is not True:
+            raise Refused("BRAM_SAVE_DATA_UNPROTECTED")
+
+    def _check_isolation_guard(self):
+        if self._isolation is None or not isinstance(self._isolation, BramIsolation):
+            raise Refused("BRAM_ISOLATION_MISSING")
+
+    def _check_pinned_digests(self, permit):
+        expected_original = getattr(self._isolation, "expected_original_sha256", None)
+        expected_image = getattr(self._isolation, "expected_image_sha256", None)
+        if not is_sha256(expected_original) or not is_sha256(expected_image):
+            raise Refused("BRAM_ISOLATION_UNPINNED")
+        if expected_image != permit.bram_image_sha256:
+            raise Refused("BRAM_ISOLATION_MISMATCH")
+
+    def _require_bram_preconditions(self, permit):
+        """The pinned disposable-BRAM contract shared by native and genuine.
+
+        It runs before ``begin()``: save-data protection, a real
+        ``BramIsolation``, both pinned digests and the image digest matching
+        the permit. A run that cannot meet it never starts. The checks are
+        separate so each one can be removed independently in a mutation test.
+        """
+        self._check_save_data(permit)
+        self._check_isolation_guard()
+        self._check_pinned_digests(permit)
+
     def _require_genuine_preconditions(self, permit):
         policy_hook = getattr(self._policy, "charge_hook", None)
         hook = getattr(self._executor, "charge_hook", None)
@@ -260,16 +295,7 @@ class ReferenceRunner:
         guard = getattr(self._executor, "mmio_guard", None)
         if policy_guard is None or guard is not policy_guard:
             raise Refused("MMIO_GUARD_MISSING")
-        if permit.save_data_protected is not True:
-            raise Refused("BRAM_SAVE_DATA_UNPROTECTED")
-        if self._isolation is None or not isinstance(self._isolation, BramIsolation):
-            raise Refused("BRAM_ISOLATION_MISSING")
-        expected_original = getattr(self._isolation, "expected_original_sha256", None)
-        expected_image = getattr(self._isolation, "expected_image_sha256", None)
-        if not is_sha256(expected_original) or not is_sha256(expected_image):
-            raise Refused("BRAM_ISOLATION_UNPINNED")
-        if expected_image != permit.bram_image_sha256:
-            raise Refused("BRAM_ISOLATION_MISMATCH")
+        self._require_bram_preconditions(permit)
 
     @staticmethod
     def _check_observation_shape(observation):
@@ -328,8 +354,12 @@ class ReferenceRunner:
             )
             self._consume(permit)
             self._policy.check_entry(state)
-            genuine = self._executor_is_genuine()
-            if genuine:
+            kind = self._executor_kind()
+            if kind == NATIVE:
+                if not isinstance(self._executor, NativeObservationExecutor):
+                    raise Refused("EXECUTOR_UNMARKED")
+                require_native_executor_identity(self._executor)
+            if kind == GENUINE:
                 # Every precondition keeps its specific refusal, but a satisfied
                 # precondition set never authorizes execution: there is no flag,
                 # approval or executor attribute that can reach the callable.
@@ -337,11 +367,31 @@ class ReferenceRunner:
                 self._isolation.begin()
                 isolation_started = True
                 raise Refused("GENUINE_EXECUTION_DISABLED")
+            elif kind == NATIVE:
+                # Same pre-launch BRAM contract as the envelope and the genuine
+                # path: the post-run verification below is not the first check.
+                self._require_bram_preconditions(permit)
+                self._isolation.begin()
+                isolation_started = True
             elif self._isolation is not None:
                 self._isolation.begin()
                 isolation_started = True
             started = self._clock()
-            observation = self._executor(state, permit.limits)
+            if kind == NATIVE:
+                # A parent-owned deadline, not a post-hoc elapsed check: the
+                # child wait is clamped to the remaining approved time and the
+                # process group is killed and reaped on expiry.
+                probe_deadline = time.monotonic() + permit.limits.max_seconds
+                deadline = HardDeadline(permit.limits.max_seconds, clock=self._clock)
+                with deadline:
+                    observation = self._executor(
+                        None, self._policy.charge, state, permit.limits,
+                        permit=permit, deadline=probe_deadline,
+                    )
+                if deadline.exceeded or time.monotonic() > probe_deadline:
+                    raise HardStopTimeout("hard deadline exceeded")
+            else:
+                observation = self._executor(state, permit.limits)
             elapsed = self._clock() - started
             if elapsed > permit.limits.max_seconds:
                 raise Refused("BUDGET_TIME")
@@ -350,9 +400,20 @@ class ReferenceRunner:
                 raise Refused("OBSERVATION_MALFORMED")
             self._check_observation_shape(observation)
             self._check_observation_identity(observation, permit)
-            self._policy.charge(observation.instructions)
+            if kind == NATIVE:
+                budget = getattr(self._policy, "budget", None)
+                recheck_native_observation(
+                    observation,
+                    permit=permit,
+                    policy=self._policy,
+                    charged_total=None if budget is None else budget.instructions,
+                )
+            else:
+                self._policy.charge(observation.instructions)
         except Refused as exc:
             abort = exc.code
+        except HardStopTimeout:
+            abort = "EXECUTOR_TIMEOUT"
         except TimeoutError:
             abort = "EXECUTOR_TIMEOUT"
         except Exception:

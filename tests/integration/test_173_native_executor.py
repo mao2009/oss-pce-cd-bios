@@ -9,10 +9,14 @@ This test connects the record stream to the adapter. It does not enable genuine
 execution: the adapter carries no genuine-executor marker and the project gate
 still refuses with ``GENUINE_EXECUTION_DISABLED``.
 """
+import hashlib
+import signal
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -21,7 +25,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from geargrafx_api import compile_probe  # noqa: E402
 from refobs import native_executor as ne  # noqa: E402
-from refobs.contract import EntryState  # noqa: E402
+from refobs.contract import EntryState, Limits  # noqa: E402
 
 BIOS_BYTES = 256 * 1024
 
@@ -91,6 +95,87 @@ class NativeExecutorRealCore(unittest.TestCase):
     def test_output_cap_is_refused(self):
         with self.assertRaises(ne.NativeRecordError):
             self.executor(max_record_bytes=256).run()
+
+    def test_inherited_sigalrm_ignore_does_not_spend_the_deadline(self):
+        # The probe normalizes SIG_IGN itself; the parent is deliberately made
+        # to wait far past the permit so only the child's kernel timer can stop
+        # the spinning guest.
+        probe = ne.NativeProbeExecutor(
+            self.probe, self.bios, self.cue, mode="spin",
+            budget=ne.MAX_INSTRUCTIONS, timeout_s=60)
+        old_handler = signal.signal(signal.SIGALRM, signal.SIG_IGN)
+        try:
+            with mock.patch.object(probe, "_wait_budget", return_value=60.0):
+                with self.assertRaises(ne.NativeProbeTimeout) as caught:
+                    probe.run(deadline=time.monotonic() + 0.01)
+            # Only the child's own SIGALRM may end this run; a post-wait
+            # refusal would mean the guest ran past the permit.
+            self.assertEqual(caught.exception.reason, "child_sigalrm")
+            self.assertIs(signal.getsignal(signal.SIGALRM), signal.SIG_IGN)
+        finally:
+            signal.signal(signal.SIGALRM, old_handler)
+
+    def test_envelope_runs_the_native_record_stream(self):
+        from refobs import authority, envelope, isolation, permit, runner
+
+        entry = 0xE000 + 3 * ne.SLOT_1E
+        state = EntryState(
+            slot=ne.SLOT_1E, entry=entry, a=0, x=0, y=0, p=0x04,
+            sp=ne.STACK_BASE + 0xFF, mpr=(0x00, 0xF8, 0, 0, 0, 0, 0, 0),
+        )
+        limits = Limits(max_instructions=ne.MAX_INSTRUCTIONS)
+        original = self.out / "save.bram"
+        working = self.out / "run.bram"
+        original.write_bytes(b"0123456789")
+        working.write_bytes(b"0123456789")
+        digest = isolation.sha256_file(working)
+        rom_digest = hashlib.sha256(self.bios.read_bytes()).hexdigest()
+        environment_id = "native-integration"
+        ledger = permit.PermitLedger(
+            now=lambda: 1000.0,
+            expected_rom_sha256=rom_digest,
+            expected_bram_image_sha256=digest,
+            expected_environment_id=environment_id,
+        )
+        approval = permit.ObservationApproval(
+            approval_id="native-integration-approval",
+            slot=ne.SLOT_1E, entry=entry, run_id="run-1",
+            rom_sha256=rom_digest, bram_image_sha256=digest, limits=limits,
+            not_after=1030.0, save_data_protected=True,
+            environment_id=environment_id,
+        )
+        policy = runner.SafetyPolicy(ledger, approval, clock=lambda: 1000.0)
+        binding = authority.ExecutionBinding(
+            slot=ne.SLOT_1E, entry=entry, run_id="run-1",
+            rom_sha256=rom_digest, bram_image_sha256=digest,
+            environment_id=environment_id,
+        )
+
+        class TestDoubleAuthority:
+            def verify(self, value):
+                return None
+
+        native = ne.NativeObservationExecutor(
+            ne.NativeProbeExecutor(self.probe, self.bios, self.cue,
+                                   mode="run", budget=ne.MAX_INSTRUCTIONS,
+                                   timeout_s=120)
+        )
+        outcome = envelope.ExecutionEnvelope(
+            policy=policy,
+            authority=TestDoubleAuthority(),
+            isolation=isolation.BramIsolation(
+                original, working,
+                expected_original_sha256=digest,
+                expected_image_sha256=digest,
+            ),
+            permit_binding=authority.PermitBindingCheck(now=lambda: 1000.0),
+            consume=lambda value, **bindings: ledger.consume(value, **bindings),
+            clock=lambda: 1000.0,
+        ).run(binding=binding, limits=limits, state=state, executor=native)
+        self.assertIsNone(outcome.abort)
+        self.assertTrue(outcome.report["returned"])
+        self.assertTrue(outcome.report["return_proven"])
+        self.assertGreater(outcome.report["instructions"], 0)
 
 
 if __name__ == "__main__":
