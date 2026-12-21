@@ -1019,39 +1019,6 @@ class ExecutionEnvelopeTests(unittest.TestCase):
             envelope.ExecutionEnvelope(**missing)
 
 
-class StructuralAuthority:
-    """TEST DOUBLE: records the structural entry point's arguments."""
-
-    def __init__(self, *, refusal=None):
-        self.calls = []
-        self.verify_calls = []
-        self.refusal = refusal
-
-    def verify(self, binding):
-        self.verify_calls.append(binding)
-
-    def verify_for(self, binding, *, limits, save_data_protected, executor_id):
-        self.calls.append((binding, limits, save_data_protected, executor_id))
-        if self.refusal is not None:
-            raise Refused(self.refusal)
-
-
-class ConsumingAuthority:
-    """TEST DOUBLE: one persistent nonce, consumed through the real store."""
-
-    def __init__(self, store, nonce, *, not_after=1030.0):
-        self._store = store
-        self._nonce = nonce
-        self._not_after = not_after
-
-    def verify(self, binding):
-        raise Refused("APPROVAL_VERIFY_USED")
-
-    def verify_for(self, binding, *, limits, save_data_protected, executor_id):
-        if not self._store.consume(self._nonce, not_after=self._not_after):
-            raise Refused("APPROVAL_REPLAYED")
-
-
     def test_verify_for_receives_the_actual_run_values(self):
         auth = StructuralAuthority()
         limits = Limits(max_calls=1, max_instructions=1234, max_seconds=12.5)
@@ -1071,6 +1038,9 @@ class ConsumingAuthority:
         checked_binding, checked_limits, checked_save_data, checked_executor = auth.calls[0]
         self.assertEqual(checked_binding, self.binding)
         self.assertEqual(checked_limits, limits)
+        # Identity, not just equality: the envelope hands over the very object
+        # it authorizes/consumes with, never a constructor-pinned copy.
+        self.assertIs(checked_limits, limits)
         self.assertIs(checked_save_data, True)
         self.assertEqual(checked_executor, "host-model.other")
 
@@ -1139,6 +1109,39 @@ class ConsumingAuthority:
         second = self.run_envelope(identified(executor), authority=auth)
         self.assert_abort(second, "APPROVAL_REPLAYED")
         self.assertEqual(calls, [])
+
+
+class StructuralAuthority:
+    """TEST DOUBLE: records the structural entry point's arguments."""
+
+    def __init__(self, *, refusal=None):
+        self.calls = []
+        self.verify_calls = []
+        self.refusal = refusal
+
+    def verify(self, binding):
+        self.verify_calls.append(binding)
+
+    def verify_for(self, binding, *, limits, save_data_protected, executor_id):
+        self.calls.append((binding, limits, save_data_protected, executor_id))
+        if self.refusal is not None:
+            raise Refused(self.refusal)
+
+
+class ConsumingAuthority:
+    """TEST DOUBLE: one persistent nonce, consumed through the real store."""
+
+    def __init__(self, store, nonce, *, not_after=1030.0):
+        self._store = store
+        self._nonce = nonce
+        self._not_after = not_after
+
+    def verify(self, binding):
+        raise Refused("APPROVAL_VERIFY_USED")
+
+    def verify_for(self, binding, *, limits, save_data_protected, executor_id):
+        if not self._store.consume(self._nonce, not_after=self._not_after):
+            raise Refused("APPROVAL_REPLAYED")
 
 
 if __name__ == "__main__":

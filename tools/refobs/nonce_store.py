@@ -15,7 +15,13 @@ restarts. :class:`NonceStore` is the durable implementation of the
   cannot consume (or be consumed by) another source that shares the file.
 - **Retention**: a row carries the ``not_after`` of the approval that consumed
   it. It is pruned only once that approval can no longer be valid (plus an
-  optional grace period), never earlier.
+  optional grace period), never earlier. A later attempt for the same nonce
+  never revives it: the existing row is selected first and its expiry may only
+  grow, so pruning can never reopen a replay window.
+- **One clock**: the caller may pass the ``now`` it already used for its
+  approval checks; the store then never consults a second clock. A persisted
+  high-water mark refuses a clock rollback (``NONCE_STORE_CLOCK_ROLLBACK``)
+  instead of reopening a pruned nonce.
 - **Fail closed**: a missing configuration, an unreadable/corrupt file, a
   write failure or a lock timeout raises a fixed :class:`~refobs.contract.Refused`
   code. No path, nonce, SQL text or exception detail is ever included.
@@ -50,6 +56,12 @@ _SCHEMA = (
     " expires_at REAL NOT NULL,"
     " consumed_at REAL NOT NULL,"
     " PRIMARY KEY (namespace, nonce)"
+    ") WITHOUT ROWID"
+)
+_CLOCK_SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS store_clock ("
+    " id INTEGER PRIMARY KEY CHECK (id = 1),"
+    " last_now REAL NOT NULL"
     ") WITHOUT ROWID"
 )
 
@@ -147,6 +159,11 @@ class NonceStore:
             raise Refused("NONCE_STORE_CLOCK_INVALID")
         return now
 
+    def _configure(self, connection):
+        """Connection-local settings: durability and lock patience."""
+        connection.execute("PRAGMA busy_timeout = %d" % self._busy_timeout_ms)
+        connection.execute("PRAGMA synchronous = FULL")
+
     def _connect(self, sqlite3):
         path = self._path
         try:
@@ -162,12 +179,21 @@ class NonceStore:
         except sqlite3.Error:
             raise Refused("NONCE_STORE_UNAVAILABLE") from None
         try:
-            connection.execute("PRAGMA busy_timeout = %d" % self._busy_timeout_ms)
-            connection.execute("PRAGMA synchronous = FULL")
-            row = connection.execute("PRAGMA quick_check").fetchone()
-            if not row or row[0] != "ok":
-                raise Refused("NONCE_STORE_CORRUPT")
+            self._configure(connection)
+            # quick_check is a maintenance check, not a per-attempt cost: it
+            # runs only when the schema has to be created (a new file). An
+            # existing file is checked by SQLite's own reads; any database
+            # error below still maps to NONCE_STORE_CORRUPT.
+            existing = connection.execute(
+                "SELECT name FROM sqlite_master"
+                " WHERE type = 'table' AND name = 'consumed_nonces'"
+            ).fetchone()
+            if existing is None:
+                row = connection.execute("PRAGMA quick_check").fetchone()
+                if not row or row[0] != "ok":
+                    raise Refused("NONCE_STORE_CORRUPT")
             connection.execute(_SCHEMA)
+            connection.execute(_CLOCK_SCHEMA)
             if not existed:
                 _sync_directory(os.path.dirname(os.path.abspath(path)))
         except Refused:
@@ -186,18 +212,29 @@ class NonceStore:
             raise Refused("NONCE_STORE_UNAVAILABLE") from None
         return connection
 
-    def consume(self, nonce, *, not_after):
+    def consume(self, nonce, *, not_after, now=None):
         """Durably mark ``nonce`` used; return ``True`` only for the first use.
 
         ``not_after`` is the expiry of the approval that owns the nonce. It is
         required: the store must never prune a nonce while its approval could
         still be valid. An approval that has already expired is refused rather
         than recorded (recording it would make it prunable immediately).
+
+        ``now`` is the caller's already-checked clock value. Passing it keeps a
+        single clock source between the approval checks and this store; when it
+        is omitted the store's own clock is used. It must be an epoch/wall
+        clock value that is non-decreasing across calls (the high-water mark is
+        persisted across restarts, so a monotonic clock is only valid within
+        one process lifetime). A value below the persisted high-water mark is
+        refused as a clock rollback.
         """
         if not is_nonce(nonce):
             raise Refused("NONCE_STORE_NONCE_INVALID")
         self._check_configured()
-        now = self._now()
+        if now is None:
+            now = self._now()
+        elif not _is_finite_number(now):
+            raise Refused("NONCE_STORE_CLOCK_INVALID")
         if not _is_finite_number(not_after) or not_after <= now:
             raise Refused("NONCE_STORE_EXPIRY_INVALID")
         sqlite3 = _import_sqlite3()
@@ -205,22 +242,45 @@ class NonceStore:
         try:
             connection.execute("BEGIN IMMEDIATE")
             try:
+                clock_row = connection.execute(
+                    "SELECT last_now FROM store_clock WHERE id = 1"
+                ).fetchone()
+                if clock_row is not None and now < clock_row[0]:
+                    raise Refused("NONCE_STORE_CLOCK_ROLLBACK")
+                connection.execute(
+                    "INSERT INTO store_clock (id, last_now) VALUES (1, ?)"
+                    " ON CONFLICT(id) DO UPDATE SET last_now = excluded.last_now",
+                    (now,),
+                )
+                # Select before pruning: an existing nonce is never deleted by
+                # its own attempt, and a later expiry only extends the row.
+                row = connection.execute(
+                    "SELECT expires_at FROM consumed_nonces"
+                    " WHERE namespace = ? AND nonce = ?",
+                    (self._namespace, nonce),
+                ).fetchone()
+                if row is not None:
+                    stored = row[0]
+                    if not_after > stored:
+                        connection.execute(
+                            "UPDATE consumed_nonces SET expires_at = ?"
+                            " WHERE namespace = ? AND nonce = ?",
+                            (float(not_after), self._namespace, nonce),
+                        )
+                    connection.execute("COMMIT")
+                    return False
                 # Rows are prunable only after the owning approval expired
                 # (plus the configured grace), never while it can be valid.
                 connection.execute(
                     "DELETE FROM consumed_nonces WHERE expires_at <= ?",
                     (now - self._retention,),
                 )
-                try:
-                    connection.execute(
-                        "INSERT INTO consumed_nonces"
-                        " (namespace, nonce, expires_at, consumed_at)"
-                        " VALUES (?, ?, ?, ?)",
-                        (self._namespace, nonce, float(not_after), now),
-                    )
-                except sqlite3.IntegrityError:
-                    connection.execute("ROLLBACK")
-                    return False
+                connection.execute(
+                    "INSERT INTO consumed_nonces"
+                    " (namespace, nonce, expires_at, consumed_at)"
+                    " VALUES (?, ?, ?, ?)",
+                    (self._namespace, nonce, float(not_after), now),
+                )
                 connection.execute("COMMIT")
             except BaseException:
                 try:

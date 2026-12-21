@@ -83,7 +83,7 @@ class MemoryNonceStore:
         self._seen = set()
         self._lock = threading.Lock()
 
-    def consume(self, nonce, *, not_after):
+    def consume(self, nonce, *, not_after, now=None):
         with self._lock:
             if nonce in self._seen:
                 return False
@@ -91,13 +91,25 @@ class MemoryNonceStore:
             return True
 
 
+class RecordingNonceStore(MemoryNonceStore):
+    """TEST DOUBLE: records the values the authority passes to the store."""
+
+    def __init__(self):
+        super().__init__()
+        self.calls = []
+
+    def consume(self, nonce, *, not_after, now=None):
+        self.calls.append((nonce, not_after, now))
+        return super().consume(nonce, not_after=not_after, now=now)
+
+
 class RaisingNonceStore:
-    def consume(self, nonce, *, not_after):
+    def consume(self, nonce, *, not_after, now=None):
         raise RuntimeError("secret detail that must not escape")
 
 
 class NoneNonceStore:
-    def consume(self, nonce, *, not_after):
+    def consume(self, nonce, *, not_after, now=None):
         return None
 
 
@@ -626,6 +638,14 @@ class StructuralBindingTests(ApprovalCase):
         self.assertIs(auth._approval, other)
         self.assertFalse(self.consume_directly(store, original.record.nonce))
         self.assertTrue(self.consume_directly(store, other.record.nonce))
+
+    def test_verify_for_passes_one_clock_and_the_signed_expiry_to_the_store(self):
+        store = RecordingNonceStore()
+        auth = make_authority(nonce_store=store)
+        auth.verify_for(
+            binding(), limits=LIMITS, save_data_protected=True, executor_id=EXECUTOR
+        )
+        self.assertEqual(store.calls, [(NONCE, NOW + 100, NOW)])
 
     def test_verify_without_an_executor_binding_is_refused(self):
         self.assert_refused(

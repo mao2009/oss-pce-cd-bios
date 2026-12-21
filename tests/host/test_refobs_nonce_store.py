@@ -173,7 +173,19 @@ class ConsumptionTests(NonceStoreCase):
 
 
 class RetentionTests(NonceStoreCase):
-    def test_a_nonce_is_kept_until_its_approval_expires(self):
+    def stored_nonces(self):
+        import sqlite3
+
+        with sqlite3.connect(str(self.path)) as connection:
+            return {
+                row[0]
+                for row in connection.execute(
+                    "SELECT nonce FROM consumed_nonces WHERE namespace = ?",
+                    (NAMESPACE,),
+                )
+            }
+
+    def test_a_nonce_is_never_revived_by_a_later_expiry(self):
         store = self.store()
         store.consume(NONCE, not_after=NOT_AFTER)
         self.clock.advance(5)
@@ -185,19 +197,47 @@ class RetentionTests(NonceStoreCase):
             "NONCE_STORE_EXPIRY_INVALID",
             lambda: store.consume(NONCE, not_after=NOT_AFTER),
         )
-        self.clock.advance(1)
-        # The approval can no longer be valid, so pruning is safe; the row is
-        # gone and a fresh use is possible (the authority refuses the expired
-        # approval before it ever reaches the store).
-        self.assertIs(store.consume(NONCE, not_after=NOT_AFTER + 190), True)
+        self.clock.now = NOT_AFTER + 90
+        # The later, longer-lived approval must not get a second use: the row
+        # is selected before any pruning and its expiry only grows.
+        self.assertIs(store.consume(NONCE, not_after=NOT_AFTER + 190), False)
+        self.assertIn(NONCE, self.stored_nonces())
+
+    def test_pruning_happens_only_after_expiry_and_never_for_a_replayed_nonce(self):
+        store = self.store()
+        store.consume(NONCE, not_after=NOT_AFTER)
+        self.clock.now = NOT_AFTER + 1000
+        # A different nonce's attempt prunes the expired row.
+        self.assertIs(store.consume(NONCE_2, not_after=NOT_AFTER + 2000), True)
+        self.assertNotIn(NONCE, self.stored_nonces())
+        self.assertIn(NONCE_2, self.stored_nonces())
 
     def test_retention_grace_delays_pruning(self):
         store = self.store(retention_seconds=100.0)
         store.consume(NONCE, not_after=NOT_AFTER)
         self.clock.now = NOT_AFTER + 50
-        self.assertIs(store.consume(NONCE, not_after=NOT_AFTER + 100), False)
+        store.consume(NONCE_2, not_after=NOT_AFTER + 500)
+        self.assertIn(NONCE, self.stored_nonces())
         self.clock.now = NOT_AFTER + 101
-        self.assertIs(store.consume(NONCE, not_after=NOT_AFTER + 190), True)
+        store.consume("3" * 64, not_after=NOT_AFTER + 500)
+        self.assertNotIn(NONCE, self.stored_nonces())
+
+    def test_clock_rollback_is_refused(self):
+        store = self.store()
+        store.consume(NONCE, not_after=NOT_AFTER)
+        self.clock.now = 900
+        self.assert_refused(
+            "NONCE_STORE_CLOCK_ROLLBACK",
+            lambda: store.consume(NONCE_2, not_after=NOT_AFTER),
+        )
+        # An explicit caller clock is subject to the same high-water mark.
+        self.assert_refused(
+            "NONCE_STORE_CLOCK_ROLLBACK",
+            lambda: store.consume(NONCE_2, not_after=NOT_AFTER, now=900),
+        )
+        # The caller's clock wins over the store's when it is passed: the
+        # authority and the store share one source.
+        self.assertIs(store.consume(NONCE_2, not_after=NOT_AFTER, now=1000), True)
 
 
 class FailureTests(NonceStoreCase):
@@ -219,6 +259,34 @@ class FailureTests(NonceStoreCase):
             "NONCE_STORE_UNAVAILABLE",
             lambda: self.store().consume(NONCE_2, not_after=NOT_AFTER),
         )
+
+    def test_busy_store_fails_closed(self):
+        import sqlite3
+
+        store = self.store()
+        store.consume(NONCE, not_after=NOT_AFTER)
+        blocker = sqlite3.connect(str(self.path), isolation_level=None, timeout=0)
+        self.addCleanup(blocker.close)
+        blocker.execute("BEGIN EXCLUSIVE")
+        self.addCleanup(
+            lambda: blocker.execute("ROLLBACK") if blocker.in_transaction else None
+        )
+        self.assert_refused(
+            "NONCE_STORE_BUSY",
+            lambda: self.store(busy_timeout_ms=0).consume(
+                NONCE_2, not_after=NOT_AFTER
+            ),
+        )
+
+    def test_connection_uses_full_synchronous(self):
+        import sqlite3
+
+        connection = sqlite3.connect(":memory:", isolation_level=None)
+        self.addCleanup(connection.close)
+        self.store()._configure(connection)
+        # PRAGMA synchronous is connection-local; FULL is 2.
+        self.assertEqual(connection.execute("PRAGMA synchronous").fetchone()[0], 2)
+        self.assertEqual(connection.execute("PRAGMA busy_timeout").fetchone()[0], 5000)
 
     def test_missing_parent_directory_fails_closed(self):
         path = Path(self._tmp.name) / "missing" / "nonces.sqlite3"

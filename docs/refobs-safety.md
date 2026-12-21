@@ -211,7 +211,9 @@ persistent implementation; an in-memory store is a test double only.
 
 `SignedApprovalAuthority.verify(binding)` still implements the
 `ApprovalAuthority` protocol using the limits/save-data values pinned at
-construction. It is no longer the strongest entry point: `verify_for(binding,
+construction. It requires `expected_executor_id` to be pinned: without one it
+refuses with `APPROVAL_EXECUTOR_UNBOUND` rather than skipping the executor
+binding. It is no longer the strongest entry point: `verify_for(binding,
 *, limits, save_data_protected, executor_id)` takes the **actual** run values
 and compares them with the signed record before consuming the nonce. The
 execution envelope calls `verify_for` whenever the authority provides it, and

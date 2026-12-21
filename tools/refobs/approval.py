@@ -349,9 +349,12 @@ class NonceStore(Protocol):
     must be atomic across concurrent callers and processes, and must keep
     ``nonce`` at least until ``not_after`` (the owning approval's expiry) so a
     replay can never become possible again while the approval is valid.
+
+    ``now`` is the clock value the authority already used for its record
+    checks. Implementations should use it instead of a second clock source.
     """
 
-    def consume(self, nonce: str, *, not_after: float) -> bool: ...
+    def consume(self, nonce: str, *, not_after: float, now: float | None = None) -> bool: ...
 
 
 class SignedApprovalAuthority:
@@ -394,6 +397,10 @@ class SignedApprovalAuthority:
         This is the :class:`~refobs.authority.ApprovalAuthority` protocol entry
         point used by authorities that have no per-run structural inputs. The
         envelope prefers :meth:`verify_for` when it exists.
+
+        ``expected_executor_id`` must be pinned for this path: without it
+        ``verify`` refuses with ``APPROVAL_EXECUTOR_UNBOUND`` instead of
+        skipping the executor binding.
         """
         return self._guarded(
             binding,
@@ -510,7 +517,9 @@ class SignedApprovalAuthority:
         if self._nonce_store is None:
             raise Refused("APPROVAL_NONCE_STORE_UNAVAILABLE")
         try:
-            first_use = self._nonce_store.consume(record.nonce, not_after=record.not_after)
+            first_use = self._nonce_store.consume(
+                record.nonce, not_after=record.not_after, now=now
+            )
         except Exception:
             raise Refused("APPROVAL_NONCE_STORE_ERROR") from None
         if first_use is not True:
