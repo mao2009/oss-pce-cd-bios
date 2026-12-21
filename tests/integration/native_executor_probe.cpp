@@ -41,12 +41,16 @@
 #include "huc6270.h"
 #include "huc6280.h"
 #include "memory.h"
+#include <cerrno>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <sys/time.h>
 #include <vector>
 
 namespace {
@@ -59,6 +63,7 @@ const unsigned kAllowPages = 8 * 0x2000;   // full CPU space
 const unsigned long kMaxBudget = 100000UL;
 const unsigned long kMaxWritesPerRecord = 4096UL;
 const char* kSchema = "pce-native-executor/v1";
+const char* kDeadlineEnv = "REFORS_DEADLINE_NS";
 
 struct Write {
     long addr;    // -1 = unknown
@@ -172,6 +177,43 @@ struct Observer {
     }
 };
 
+// The parent passes an absolute CLOCK_MONOTONIC deadline in nanoseconds. Exec
+// preserves the signal mask and ITIMER_REAL, but it also preserves an inherited
+// SIG_IGN, so normalize the disposition here before arming. This runs in the
+// child only; the parent's handler, mask and timer are untouched.
+bool arm_deadline_from_environment()
+{
+    const char* value = std::getenv(kDeadlineEnv);
+    if (value == nullptr || *value == '\0')
+        return true;
+    char* end = nullptr;
+    errno = 0;
+    unsigned long long deadline = std::strtoull(value, &end, 10);
+    if (errno != 0 || end == value || (end != nullptr && *end != '\0'))
+        return false;
+    std::signal(SIGALRM, SIG_DFL);
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, SIGALRM);
+    if (sigprocmask(SIG_UNBLOCK, &set, nullptr) != 0)
+        return false;
+    struct timespec now = {};
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+        return false;
+    unsigned long long now_ns =
+        (unsigned long long)now.tv_sec * 1000000000ULL +
+        (unsigned long long)now.tv_nsec;
+    unsigned long long remaining = deadline > now_ns ? deadline - now_ns : 0ULL;
+    if (remaining == 0)
+        remaining = 1;
+    struct itimerval timer = {};
+    timer.it_value.tv_sec = (time_t)(remaining / 1000000000ULL);
+    timer.it_value.tv_usec = (suseconds_t)((remaining % 1000000000ULL) / 1000ULL);
+    if (timer.it_value.tv_sec == 0 && timer.it_value.tv_usec == 0)
+        timer.it_value.tv_usec = 1;
+    return setitimer(ITIMER_REAL, &timer, nullptr) == 0;
+}
+
 bool parse_options(int argc, char** argv, Options& options)
 {
     if (argc != 8 && argc != 9)
@@ -216,6 +258,8 @@ int main(int argc, char** argv)
     // argv: bios cue slot budget allow_start allow_end mode
     Options options;
     if (!parse_options(argc, argv, options))
+        return 2;
+    if (!arm_deadline_from_environment())
         return 2;
 
     std::ifstream file(argv[1], std::ios::binary);

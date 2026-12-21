@@ -37,7 +37,6 @@ import os
 import signal
 import stat
 import subprocess
-import threading
 import tempfile
 import time
 from dataclasses import dataclass
@@ -102,6 +101,9 @@ SYNTHETIC_BIOS_SHA256 = frozenset(
 # S=$FF, A=X=Y=0, P=$04 and the page-1 MPR mapping below.
 SUPPORTED_MPR = (0x00, 0xF8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00)
 SUPPORTED_ENTRY_P = 0x04
+# Absolute CLOCK_MONOTONIC deadline (ns) handed to the probe; it arms its own
+# ITIMER_REAL after normalizing the inherited SIGALRM disposition.
+DEADLINE_ENV = "REFORS_DEADLINE_NS"
 
 # Return-instruction evidence. Only an executed RTS is proven; RTI and
 # IRQ/NMI entry stay UNKNOWN and are refused by the return-proof check.
@@ -127,27 +129,6 @@ def _restore_sigalrm(previous):
     """Restore the mask. A pending deadline is delivered here, after cleanup."""
     if previous is not None:
         signal.pthread_sigmask(signal.SIG_SETMASK, previous)
-
-
-def _child_prepare(deadline):
-    """preexec_fn: unblock SIGALRM and arm an independent kernel deadline.
-
-    ``exec`` preserves both the signal mask and ``ITIMER_REAL`` on Linux, so the
-    child unblocks the signal and then carries a real-time timer for the
-    remaining approved time. Even if the parent is descheduled past the
-    deadline, the kernel delivers SIGALRM to the child (default action:
-    terminate), so a slow probe cannot outlive the permit.
-    """
-    def prepare():
-        # exec preserves an inherited SIG_IGN, which would silently spend the
-        # kernel deadline: normalize the disposition first, then unblock, then
-        # arm. This runs in the child only; the parent is untouched.
-        signal.signal(signal.SIGALRM, signal.SIG_DFL)
-        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
-        if deadline is not None and hasattr(signal, "setitimer"):
-            remaining = deadline - time.monotonic()
-            signal.setitimer(signal.ITIMER_REAL, max(remaining, 1e-6))
-    return prepare
 
 
 _WRITE_KINDS = frozenset({"memory", "attempted", "unattributed", "vdc", "block"})
@@ -177,7 +158,14 @@ class NativeProbeTimeout(NativeProbeError, TimeoutError):
 
     It is a ``TimeoutError`` as well, so the runner's fixed abort taxonomy maps
     it to ``EXECUTOR_TIMEOUT`` while a direct caller still sees the probe error.
+    ``reason`` distinguishes where the refusal came from (the child's own
+    kernel deadline, the parent's wait budget, or a post-wait check) without
+    changing the fixed abort code.
     """
+
+    def __init__(self, message, *, reason="timeout"):
+        super().__init__(message)
+        self.reason = reason
 
 
 @dataclass(frozen=True)
@@ -813,11 +801,10 @@ class NativeProbeExecutor:
         cannot leave SIGALRM blocked. The process reference lives inside the
         same boundary: any exception after ``Popen`` enters the finalizer.
 
-        ``preexec_fn`` is only safe in a single-threaded host, so that contract
-        is enforced here instead of assumed.
+        The child arms its own kernel deadline from the absolute monotonic value
+        passed in the environment, so the spawn path needs no ``preexec_fn``
+        (and therefore no multithread-unsafe child hook).
         """
-        if threading.active_count() != 1:
-            raise Refused("NATIVE_MULTITHREADED_HOST")
         previous = _sigalrm_mask()
         process = None
         failure = None
@@ -826,6 +813,12 @@ class NativeProbeExecutor:
         try:
             if previous is not None:
                 signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
+            environment = {"PATH": os.environ.get("PATH", ""),
+                           "LC_ALL": "C", "LANG": "C"}
+            if deadline is not None:
+                # Absolute CLOCK_MONOTONIC nanoseconds: valid across fork/exec
+                # and independent of when the child is scheduled.
+                environment[DEADLINE_ENV] = str(round(deadline * 1_000_000_000))
             try:
                 try:
                     process = subprocess.Popen(
@@ -836,14 +829,13 @@ class NativeProbeExecutor:
                         start_new_session=True,
                         close_fds=True,
                         pass_fds=(bios_fd,),
-                        env={"PATH": os.environ.get("PATH", ""), "LC_ALL": "C", "LANG": "C"},
-                        preexec_fn=_child_prepare(deadline) if previous is not None else None,
+                        env=environment,
                     )
                 except OSError as error:
                     raise NativeProbeError("probe could not be launched") from error
                 except subprocess.SubprocessError as error:
-                    # A preexec_fn failure (e.g. signal call in the child) is a
-                    # fixed probe refusal, never a raw traceback.
+                    # A Popen-internal failure is a fixed probe refusal, never a
+                    # raw traceback.
                     raise NativeProbeError("probe could not be launched") from error
                 wait_s = self._wait_budget(deadline)
                 if wait_s <= 0:
@@ -852,12 +844,8 @@ class NativeProbeExecutor:
                 # keeps PID/PGID reserved so the group can still be killed
                 # safely when descendants outlive the leader.
                 self._wait_for_exit(process, wait_s)
-                if deadline is not None and time.monotonic() > deadline:
-                    # A leader that exited after the approved time is still a
-                    # timeout, never a clean result.
-                    raise NativeProbeTimeout("probe timed out")
             except subprocess.TimeoutExpired:
-                raise NativeProbeTimeout("probe timed out") from None
+                raise NativeProbeTimeout("probe timed out", reason="wait_budget") from None
             finally:
                 if process is not None:
                     try:
@@ -915,7 +903,7 @@ class NativeProbeExecutor:
                 return
             remaining = end - time.monotonic()
             if remaining <= 0:
-                raise NativeProbeTimeout("probe timed out")
+                raise NativeProbeTimeout("probe timed out", reason="wait_budget")
             time.sleep(min(_POLL_SECONDS, remaining))
 
     def _finalize_process(self, process):
@@ -1019,7 +1007,7 @@ class NativeProbeExecutor:
                 raise Refused(ABORT_ROM_UNAVAILABLE)
             if deadline is not None and deadline - time.monotonic() <= 0:
                 # Never launch a probe after the approved deadline.
-                raise NativeProbeTimeout("probe timed out")
+                raise NativeProbeTimeout("probe timed out", reason="deadline_expired")
             # stdout is discarded and stderr is a temporary file, so the child
             # can never fill a pipe the parent stopped reading (a grandchild
             # holding the write end after a killpg cannot block the teardown
@@ -1027,6 +1015,14 @@ class NativeProbeExecutor:
             with tempfile.TemporaryFile() as error_file:
                 stderr, returncode = self._run_owned(
                     self._command(bios_path), error_file, bios_fd, deadline)
+            if returncode == -signal.SIGALRM:
+                # The child's own kernel deadline killed it: a timeout, never a
+                # clean result.
+                raise NativeProbeTimeout("probe timed out", reason="child_sigalrm")
+            if deadline is not None and time.monotonic() > deadline:
+                # A leader that exited after the approved time is still a
+                # timeout, never a clean result.
+                raise NativeProbeTimeout("probe timed out", reason="post_wait")
             if len(stderr) > self.max_record_bytes:
                 raise NativeRecordError("probe output exceeds the record byte cap")
             try:
@@ -1034,10 +1030,6 @@ class NativeProbeExecutor:
             except UnicodeDecodeError as error:
                 raise NativeRecordError("probe output is not UTF-8") from error
             if returncode != 0:
-                if returncode == -signal.SIGALRM:
-                    # The child's own kernel deadline (or ours) killed it: this
-                    # is a timeout, never a clean result.
-                    raise NativeProbeTimeout("probe timed out")
                 # The probe uses 6 (budget) and 7 (output cap) after writing a
                 # final record; those streams are parsed so the refusal keeps
                 # its reason.

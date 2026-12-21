@@ -10,10 +10,13 @@ execution: the adapter carries no genuine-executor marker and the project gate
 still refuses with ``GENUINE_EXECUTION_DISABLED``.
 """
 import hashlib
+import signal
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -92,6 +95,25 @@ class NativeExecutorRealCore(unittest.TestCase):
     def test_output_cap_is_refused(self):
         with self.assertRaises(ne.NativeRecordError):
             self.executor(max_record_bytes=256).run()
+
+    def test_inherited_sigalrm_ignore_does_not_spend_the_deadline(self):
+        # The probe normalizes SIG_IGN itself; the parent is deliberately made
+        # to wait far past the permit so only the child's kernel timer can stop
+        # the spinning guest.
+        probe = ne.NativeProbeExecutor(
+            self.probe, self.bios, self.cue, mode="spin",
+            budget=ne.MAX_INSTRUCTIONS, timeout_s=60)
+        old_handler = signal.signal(signal.SIGALRM, signal.SIG_IGN)
+        try:
+            with mock.patch.object(probe, "_wait_budget", return_value=60.0):
+                with self.assertRaises(ne.NativeProbeTimeout) as caught:
+                    probe.run(deadline=time.monotonic() + 0.01)
+            # Only the child's own SIGALRM may end this run; a post-wait
+            # refusal would mean the guest ran past the permit.
+            self.assertEqual(caught.exception.reason, "child_sigalrm")
+            self.assertIs(signal.getsignal(signal.SIGALRM), signal.SIG_IGN)
+        finally:
+            signal.signal(signal.SIGALRM, old_handler)
 
     def test_envelope_runs_the_native_record_stream(self):
         from refobs import authority, envelope, isolation, permit, runner

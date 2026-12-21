@@ -1273,23 +1273,6 @@ class NativeLaunchBoundaryTests(unittest.TestCase):
             executor.run(deadline=time.monotonic() - 1.0)
         self.assertFalse(self.pid_file.exists())
 
-    def test_child_does_not_inherit_the_blocked_mask(self):
-        mask_file = self.tmp / "child-mask"
-        stream = returned_stream().replace('"max_instructions":64',
-                                           '"max_instructions":8')
-        script = self.tmp / "mask-probe.py"
-        script.write_text(
-            "#!/usr/bin/env python3\n"
-            "import signal, sys\n"
-            "blocked = signal.SIGALRM in signal.pthread_sigmask(signal.SIG_BLOCK, set())\n"
-            "open(%r, 'w').write(str(blocked))\n"
-            "for line in %r.splitlines():\n"
-            "    print(line, file=sys.stderr)\n" % (str(mask_file), stream)
-        )
-        script.chmod(script.stat().st_mode | stat.S_IXUSR)
-        self.executor(script=script).run()
-        self.assertEqual(mask_file.read_text(), "False")
-
     def test_pending_sigalrm_on_unmask_is_reaped_and_mask_restored(self):
         from refobs.hardstop import HardStopTimeout
 
@@ -1358,19 +1341,47 @@ class NativeLaunchBoundaryTests(unittest.TestCase):
         if self.pid_file.exists():
             self.assert_reaped(self.pid())
 
-    def test_child_kernel_deadline_is_independent_of_the_parent_wait(self):
-        # The parent is made to wait far past the permit (as if descheduled or
-        # given a wrong budget); the child's own kernel timer must still stop it.
-        executor = self.executor(script=self.child_script(sleep=1.5),
-                                 timeout_s=5.0)
-        started = time.monotonic()
-        with mock.patch.object(executor, "_wait_budget", return_value=5.0):
-            with self.assertRaises(ne.NativeProbeTimeout):
-                executor.run(deadline=time.monotonic() + 0.2)
-        elapsed = time.monotonic() - started
-        self.assertLess(elapsed, 1.0)
-        self.assertNotIn("done", self.sentinel.read_text())
-        self.assert_reaped(self.pid())
+    def test_no_preexec_fn_and_deadline_environment(self):
+        executor = self.executor(script=self.child_script(sleep=0.0))
+        captured = {}
+        real_popen = ne.subprocess.Popen
+
+        def capture(*args, **kwargs):
+            captured.update(kwargs)
+            return real_popen(*args, **kwargs)
+
+        old_handler = signal.signal(signal.SIGALRM, signal.SIG_IGN)
+        try:
+            before_mask = signal.pthread_sigmask(signal.SIG_BLOCK, set())
+            before_timer = signal.getitimer(signal.ITIMER_REAL)
+            deadline = time.monotonic() + 30.0
+            with mock.patch.object(ne.subprocess, "Popen", side_effect=capture):
+                executor.run(deadline=deadline)
+            self.assertNotIn("preexec_fn", captured)
+            value = int(captured["env"][ne.DEADLINE_ENV])
+            self.assertLess(abs(value / 1_000_000_000 - deadline), 0.1)
+            # The run never touches the parent's disposition, mask or timer.
+            self.assertIs(signal.getsignal(signal.SIGALRM), signal.SIG_IGN)
+            self.assertEqual(signal.pthread_sigmask(signal.SIG_BLOCK, set()),
+                             before_mask)
+            self.assertEqual(signal.getitimer(signal.ITIMER_REAL), before_timer)
+        finally:
+            signal.signal(signal.SIGALRM, old_handler)
+
+    def test_background_thread_does_not_block_the_native_run(self):
+        stop = threading.Event()
+
+        def background():
+            stop.wait(5)
+
+        thread = threading.Thread(target=background)
+        thread.start()
+        try:
+            run = self.executor(script=self.child_script(sleep=0.0)).run()
+            self.assertEqual(run.executed, 2)
+        finally:
+            stop.set()
+            thread.join()
 
     def test_bios_and_temp_descriptors_are_released(self):
         before = set(os.listdir("/proc/self/fd"))
@@ -1393,33 +1404,6 @@ class NativeLaunchBoundaryTests(unittest.TestCase):
             pass
         self.fail("process %d survived cleanup" % pid)
 
-    def test_inherited_sigalrm_ignore_is_normalized_in_the_child(self):
-        executor = self.executor(script=self.child_script(sleep=1.5),
-                                 timeout_s=5.0)
-        before_mask = signal.pthread_sigmask(signal.SIG_BLOCK, set())
-        before_timer = signal.getitimer(signal.ITIMER_REAL)
-        old_handler = signal.signal(signal.SIGALRM, signal.SIG_IGN)
-        try:
-            # Force the parent to keep waiting: only the child's own kernel
-            # deadline can stop it.
-            with mock.patch.object(executor, "_wait_budget", return_value=5.0):
-                with self.assertRaises(ne.NativeProbeTimeout):
-                    executor.run(deadline=time.monotonic() + 0.2)
-            self.assertIs(signal.getsignal(signal.SIGALRM), signal.SIG_IGN)
-            self.assertEqual(signal.pthread_sigmask(signal.SIG_BLOCK, set()),
-                             before_mask)
-            self.assertEqual(signal.getitimer(signal.ITIMER_REAL), before_timer)
-        finally:
-            signal.signal(signal.SIGALRM, old_handler)
-        self.assertNotIn("done", self.sentinel.read_text())
-        self.assert_reaped(self.pid())
-
-    def test_preexec_failure_is_a_fixed_probe_error(self):
-        with mock.patch.object(ne.subprocess, "Popen",
-                               side_effect=ne.subprocess.SubprocessError("x")):
-            with self.assertRaises(ne.NativeProbeError):
-                self.executor().run()
-
     def test_descendants_are_killed_when_the_leader_exits_first(self):
         grandchild = self.tmp / "grandchild.pid"
         stream = returned_stream().replace('"max_instructions":64',
@@ -1438,23 +1422,6 @@ class NativeLaunchBoundaryTests(unittest.TestCase):
         run = self.executor(script=script).run()
         self.assertEqual(run.executed, 2)
         self.assert_process_gone(int(grandchild.read_text()))
-
-    def test_multithreaded_host_is_refused_before_launch(self):
-        stop = threading.Event()
-
-        def background():
-            stop.wait(5)
-
-        thread = threading.Thread(target=background)
-        thread.start()
-        try:
-            with self.assertRaises(Refused) as caught:
-                self.executor().run()
-            self.assertEqual(caught.exception.code, "NATIVE_MULTITHREADED_HOST")
-            self.assertFalse(self.pid_file.exists())
-        finally:
-            stop.set()
-            thread.join()
 
 class NativeBramPreconditionTests(unittest.TestCase):
     """The runner NATIVE path applies the BRAM contract before any launch."""
