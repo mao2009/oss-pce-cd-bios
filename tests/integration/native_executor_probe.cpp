@@ -349,7 +349,14 @@ int main(int argc, char** argv)
     bool rts_seen = false;
     unsigned long rts_index = 0;
 
-    while (executed < options.budget) {
+    while (true) {
+        // The budget is charged before the instruction: once the executed
+        // count reaches it the next instruction is refused, never truncated.
+        if (executed >= options.budget) {
+            status = "budget_exhausted";
+            reason = "instruction_budget";
+            break;
+        }
         u16 pc = o.st->PC->GetValue();
         u8 sp = o.st->S->GetValue();
         u8 opcode = 0;
