@@ -258,23 +258,33 @@ class ReferenceRunner:
         if self._clock() >= permit.not_after:
             raise Refused("PERMIT_EXPIRED")
 
-    def _require_bram_preconditions(self, permit):
-        """The pinned disposable-BRAM contract shared by native and genuine.
-
-        It runs before ``begin()``: save-data protection, a real
-        ``BramIsolation``, both pinned digests and the image digest matching
-        the permit. A run that cannot meet it never starts.
-        """
+    def _check_save_data(self, permit):
         if permit.save_data_protected is not True:
             raise Refused("BRAM_SAVE_DATA_UNPROTECTED")
+
+    def _check_isolation_guard(self):
         if self._isolation is None or not isinstance(self._isolation, BramIsolation):
             raise Refused("BRAM_ISOLATION_MISSING")
+
+    def _check_pinned_digests(self, permit):
         expected_original = getattr(self._isolation, "expected_original_sha256", None)
         expected_image = getattr(self._isolation, "expected_image_sha256", None)
         if not is_sha256(expected_original) or not is_sha256(expected_image):
             raise Refused("BRAM_ISOLATION_UNPINNED")
         if expected_image != permit.bram_image_sha256:
             raise Refused("BRAM_ISOLATION_MISMATCH")
+
+    def _require_bram_preconditions(self, permit):
+        """The pinned disposable-BRAM contract shared by native and genuine.
+
+        It runs before ``begin()``: save-data protection, a real
+        ``BramIsolation``, both pinned digests and the image digest matching
+        the permit. A run that cannot meet it never starts. The checks are
+        separate so each one can be removed independently in a mutation test.
+        """
+        self._check_save_data(permit)
+        self._check_isolation_guard()
+        self._check_pinned_digests(permit)
 
     def _require_genuine_preconditions(self, permit):
         policy_hook = getattr(self._policy, "charge_hook", None)

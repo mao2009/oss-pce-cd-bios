@@ -5,6 +5,7 @@ callee is executed here. The child-failure cases run a tiny local script as the
 probe stand-in, never the pinned core.
 """
 import os
+import signal
 import stat
 import sys
 import tempfile
@@ -1194,10 +1195,26 @@ class NativeLaunchBoundaryTests(unittest.TestCase):
         self.assert_reaped(self.pid())
 
     def test_cleanup_failure_is_fail_closed(self):
-        executor = self.executor()
+        executor = self.executor(script=self.child_script(sleep=0.0))
         with mock.patch.object(executor, "_await_group_gone", return_value=False):
-            with self.assertRaises(ne.NativeProbeError):
+            with self.assertRaises(ne.NativeProbeError) as caught:
                 executor.run()
+        # Discriminates the cleanup refusal from the timeout subclass: a
+        # NativeProbeTimeout must not satisfy this test.
+        self.assertIs(type(caught.exception), ne.NativeProbeError)
+        self.assertNotIsInstance(caught.exception, ne.NativeProbeTimeout)
+        self.assertIn("process group not reaped", str(caught.exception))
+        self.assert_reaped(self.pid())
+
+    def test_cleanup_error_is_not_swallowed(self):
+        # Mutant: if _finalize_process swallowed its error, run() would return
+        # normally and the discriminating assertion above would fail.
+        executor = self.executor(script=self.child_script(sleep=0.0))
+        with mock.patch.object(executor, "_await_group_gone", return_value=False), \
+                mock.patch.object(executor, "_finalize_process", return_value=None):
+            with self.assertRaises(AssertionError):
+                with self.assertRaises(ne.NativeProbeError):
+                    executor.run()
         self.assert_reaped(self.pid())
 
     def test_expired_deadline_refuses_before_launch(self):
@@ -1205,6 +1222,52 @@ class NativeLaunchBoundaryTests(unittest.TestCase):
         with self.assertRaises(ne.NativeProbeTimeout):
             executor.run(deadline=time.monotonic() - 1.0)
         self.assertFalse(self.pid_file.exists())
+
+    def test_child_does_not_inherit_the_blocked_mask(self):
+        mask_file = self.tmp / "child-mask"
+        stream = returned_stream().replace('"max_instructions":64',
+                                           '"max_instructions":8')
+        script = self.tmp / "mask-probe.py"
+        script.write_text(
+            "#!/usr/bin/env python3\n"
+            "import signal, sys\n"
+            "blocked = signal.SIGALRM in signal.pthread_sigmask(signal.SIG_BLOCK, set())\n"
+            "open(%r, 'w').write(str(blocked))\n"
+            "for line in %r.splitlines():\n"
+            "    print(line, file=sys.stderr)\n" % (str(mask_file), stream)
+        )
+        script.chmod(script.stat().st_mode | stat.S_IXUSR)
+        self.executor(script=script).run()
+        self.assertEqual(mask_file.read_text(), "False")
+
+    def test_pending_sigalrm_on_unmask_is_reaped_and_mask_restored(self):
+        from refobs.hardstop import HardStopTimeout
+
+        executor = self.executor(script=self.child_script(sleep=5.0),
+                                 timeout_s=0.05)
+        real_popen = ne.subprocess.Popen
+
+        def handler(signum, frame):
+            raise HardStopTimeout("pending deadline")
+
+        old_handler = signal.signal(signal.SIGALRM, handler)
+        try:
+            def spawn(*args, **kwargs):
+                process = real_popen(*args, **kwargs)
+                # The signal is raised while SIGALRM is blocked, so it stays
+                # pending until the boundary restores the mask.
+                self.wait_for_pid()
+                signal.raise_signal(signal.SIGALRM)
+                return process
+
+            with mock.patch.object(ne.subprocess, "Popen", side_effect=spawn):
+                with self.assertRaises(HardStopTimeout):
+                    executor.run(deadline=time.monotonic() + 10)
+        finally:
+            signal.signal(signal.SIGALRM, old_handler)
+        self.assert_reaped(self.pid())
+        self.assertNotIn(
+            signal.SIGALRM, signal.pthread_sigmask(signal.SIG_BLOCK, set()))
 
     def test_bios_and_temp_descriptors_are_released(self):
         before = set(os.listdir("/proc/self/fd"))
@@ -1379,6 +1442,55 @@ class NativeBramPreconditionTests(unittest.TestCase):
         self.assertTrue(outcome.return_proven)
         verify.assert_called_once()
         self.assertEqual(self.launches(), 1)
+
+    def test_duck_typed_guard_is_refused_and_the_check_is_load_bearing(self):
+        from refobs import runner
+
+        class DuckGuard:
+            expected_original_sha256 = self.digest
+            expected_image_sha256 = self.digest
+
+            def begin(self):
+                pass
+
+            def verify_after(self):
+                return None
+
+        outcome = self.run_runner(guard=DuckGuard())
+        self.assertEqual(outcome.abort, "BRAM_ISOLATION_MISSING")
+        self.assertEqual(self.launches(), 0)
+        with mock.patch.object(runner.ReferenceRunner, "_check_isolation_guard",
+                               lambda self: None):
+            mutant = self.run_runner(guard=DuckGuard())
+        self.assertEqual(self.launches(), 1)
+        self.assertNotEqual(mutant.abort, "BRAM_ISOLATION_MISSING")
+
+    def test_unpinned_guard_is_refused_and_the_check_is_load_bearing(self):
+        from refobs import runner
+
+        guard = self.guard(expected_original_sha256="not-a-digest")
+        outcome = self.run_runner(guard=guard)
+        self.assertEqual(outcome.abort, "BRAM_ISOLATION_UNPINNED")
+        self.assertEqual(self.launches(), 0)
+        with mock.patch.object(runner.ReferenceRunner, "_check_pinned_digests",
+                               lambda self, permit: None):
+            mutant = self.run_runner(guard=guard)
+        self.assertNotEqual(mutant.abort, "BRAM_ISOLATION_UNPINNED")
+        self.assertEqual(self.launches(), 0)
+
+    def test_save_data_check_is_load_bearing(self):
+        from refobs import runner
+
+        permit_value = self.permit_obj(save_data_protected=False)
+        outcome = self.run_runner(permit_value=permit_value)
+        self.assertEqual(outcome.abort, "BRAM_SAVE_DATA_UNPROTECTED")
+        self.assertEqual(self.launches(), 0)
+        with mock.patch.object(runner.ReferenceRunner, "_check_save_data",
+                               lambda self, permit: None):
+            mutant = self.run_runner(permit_value=permit_value)
+        # The run now starts and is refused later by the post-run re-check.
+        self.assertEqual(self.launches(), 1)
+        self.assertEqual(mutant.abort, "BRAM_SAVE_DATA_UNPROTECTED")
 
     def test_runner_and_envelope_refuse_the_same_conditions(self):
         bad_guard = self.guard(expected_image_sha256="c" * 64)

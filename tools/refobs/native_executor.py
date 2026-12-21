@@ -114,11 +114,11 @@ _GROUP_GONE_SECONDS = 2.0
 _POLL_SECONDS = 0.01
 
 
-def _block_sigalrm():
-    """Block SIGALRM for the spawn/ownership window; return the old mask."""
+def _sigalrm_mask():
+    """Current signal mask (or None when the platform cannot mask)."""
     if not hasattr(signal, "pthread_sigmask"):
         return None
-    return signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
+    return signal.pthread_sigmask(signal.SIG_BLOCK, set())
 
 
 def _restore_sigalrm(previous):
@@ -787,44 +787,62 @@ class NativeProbeExecutor:
             wait_s = min(wait_s, max(0.0, deadline - time.monotonic()))
         return wait_s
 
-    def _spawn_owned(self, command, error_file, bios_fd):
-        """Spawn and return a process whose ownership is already established.
+    def _run_owned(self, command, error_file, bios_fd, deadline):
+        """Spawn, wait and finalize under one ownership boundary.
 
-        ``SIGALRM`` is blocked across ``Popen`` *and* the assignment of its
-        result, so a deadline cannot fire in the window where the child exists
-        but the parent holds no reference to it. The child unblocks SIGALRM
-        before exec (the parent is single-threaded). If restoring the mask
-        delivers a pending deadline, the child is stopped and reaped before
-        the deadline exception is allowed to propagate.
+        The mask is read before it is changed and restored in a ``finally``
+        entered at the block, so an asynchronous exception right after blocking
+        cannot leave SIGALRM blocked. The process reference lives inside the
+        same boundary: any exception after ``Popen`` enters the finalizer.
         """
-        previous = _block_sigalrm()
+        previous = _sigalrm_mask()
         process = None
         try:
-            process = subprocess.Popen(
-                command,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=error_file,
-                start_new_session=True,
-                close_fds=True,
-                pass_fds=(bios_fd,),
-                env={"PATH": os.environ.get("PATH", ""), "LC_ALL": "C", "LANG": "C"},
-                preexec_fn=_child_unblock_sigalrm if previous is not None else None,
-            )
-            return process
-        finally:
             if previous is not None:
+                signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
+            failed = False
+            try:
                 try:
-                    _restore_sigalrm(previous)
-                except BaseException:
-                    if process is not None:
-                        self._finalize_process(process)
-                    raise
+                    process = subprocess.Popen(
+                        command,
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=error_file,
+                        start_new_session=True,
+                        close_fds=True,
+                        pass_fds=(bios_fd,),
+                        env={"PATH": os.environ.get("PATH", ""), "LC_ALL": "C", "LANG": "C"},
+                        preexec_fn=_child_unblock_sigalrm if previous is not None else None,
+                    )
+                except OSError as error:
+                    raise NativeProbeError("probe could not be launched") from error
+                wait_s = self._wait_budget(deadline)
+                if wait_s <= 0:
+                    raise subprocess.TimeoutExpired(command, 0)
+                process.wait(timeout=wait_s)
+            except subprocess.TimeoutExpired:
+                failed = True
+                raise NativeProbeTimeout("probe timed out") from None
+            except BaseException:
+                failed = True
+                raise
+            finally:
+                if process is not None:
+                    cleanup_error = self._finalize_process(process)
+                    if cleanup_error is not None and not failed:
+                        raise cleanup_error
+            error_file.seek(0)
+            stderr = error_file.read(self.max_record_bytes + 1)
+            return stderr, process.returncode
+        finally:
+            _restore_sigalrm(previous)
 
     def _finalize_process(self, process):
         """Stop and reap the child; return a cleanup error instead of raising it."""
-        previous = _block_sigalrm()
+        previous = _sigalrm_mask()
         try:
+            if previous is not None:
+                signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
             try:
                 self._stop_and_reap(process)
             except Exception as error:
@@ -886,8 +904,9 @@ class NativeProbeExecutor:
         for path, label in ((self.probe, "probe"), (self.cue, "cue")):
             if not path.is_file():
                 raise NativeProbeError(f"missing {label} input")
-        bios_fd = self._open_verified_bios(expected_rom_sha256)
+        bios_fd = None
         try:
+            bios_fd = self._open_verified_bios(expected_rom_sha256)
             bios_path = f"/proc/self/fd/{bios_fd}"
             if not os.path.exists(bios_path):
                 # The fd-passing design is Linux/procfs-specific; refuse rather
@@ -901,46 +920,25 @@ class NativeProbeExecutor:
             # holding the write end after a killpg cannot block the teardown
             # either). Only a bounded prefix of the file is read back.
             with tempfile.TemporaryFile() as error_file:
-                try:
-                    process = self._spawn_owned(
-                        self._command(bios_path), error_file, bios_fd)
-                except OSError as error:
-                    raise NativeProbeError("probe could not be launched") from error
-                failed = False
-                try:
-                    try:
-                        wait_s = self._wait_budget(deadline)
-                        if wait_s <= 0:
-                            raise subprocess.TimeoutExpired(
-                                self._command(bios_path), 0)
-                        process.wait(timeout=wait_s)
-                    except subprocess.TimeoutExpired:
-                        raise NativeProbeTimeout("probe timed out") from None
-                except BaseException:
-                    failed = True
-                    raise
-                finally:
-                    cleanup_error = self._finalize_process(process)
-                    if cleanup_error is not None and not failed:
-                        raise cleanup_error
-                error_file.seek(0)
-                stderr = error_file.read(self.max_record_bytes + 1)
+                stderr, returncode = self._run_owned(
+                    self._command(bios_path), error_file, bios_fd, deadline)
             if len(stderr) > self.max_record_bytes:
                 raise NativeRecordError("probe output exceeds the record byte cap")
             try:
                 text = stderr.decode("utf-8")
             except UnicodeDecodeError as error:
                 raise NativeRecordError("probe output is not UTF-8") from error
-            if process.returncode != 0:
+            if returncode != 0:
                 # The probe uses 6 (budget) and 7 (output cap) after writing a
                 # final record; those streams are parsed so the refusal keeps
                 # its reason.
-                if process.returncode in (6, 7) and text:
+                if returncode in (6, 7) and text:
                     return text
-                raise NativeProbeError(f"probe exited with status {process.returncode}")
+                raise NativeProbeError(f"probe exited with status {returncode}")
             return text
         finally:
-            os.close(bios_fd)
+            if bios_fd is not None:
+                os.close(bios_fd)
 
     def run(self, *, expected_rom_sha256=None, deadline=None):
         """Run the probe once and return the strictly parsed stream.
