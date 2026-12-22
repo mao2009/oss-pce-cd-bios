@@ -313,10 +313,12 @@ CPU page. When the page mapping is unchanged, the physical bank is the one
 mapped, and the child's `bank`/`region` claim (from the core's
 `Memory::GetBankType`) must agree with it: a contradiction is a record error,
 never a guess. The target is classified as `stack` (page 1, `$2100-$21FF`),
-`zero_page` (`$0000-$00FF`), `ram` (work RAM), `hardware_page` (bank `$FF`),
-`backup_ram` (bank `$F7`), `unmapped` (`unused` bank) or `non_ram` (ROM/BIOS/card
-RAM/CD-ROM RAM). Only `stack`, `zero_page` and `ram` are ever accepted. A page
-whose mapping changed during the instruction is ambiguous and refused with
+`zero_page` (page 1, `$2000-$20FF` -- the HuC6280 zero page; `$0000-$1FFF` is
+the MPR0-mapped bank, never zero page), `ram` (work RAM), `hardware_page`
+(bank `$FF`), `backup_ram` (bank `$F7`), `unmapped` (`unused` bank) or
+`non_ram` (ROM/BIOS/card RAM/CD-ROM RAM). Only `stack`, `zero_page` and `ram`
+are ever accepted. A page whose mapping changed during the instruction is
+ambiguous and refused with
 `MPR_CHANGED` -- or `HARDWARE_PAGE_REACHABLE` when either side is `$FF`, so a
 transient hardware-page mapping is classified as MMIO instead of a generic MPR
 change -- and its bank is never guessed. The write origin is `cpu`, `interrupt`

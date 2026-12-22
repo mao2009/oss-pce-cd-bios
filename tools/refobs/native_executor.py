@@ -67,6 +67,12 @@ MAX_INSTRUCTIONS = 100000
 MAX_RECORD_BYTES = 4 * 1024 * 1024
 MAX_WRITES_PER_RECORD = 4096
 MAX_REASON = 64
+# The probe reports CPU logical addresses: it indexes the eight 8 KiB CPU
+# pages and resolves bank = record.mpr[addr >> 13]. On the HuC6280 work RAM
+# is mapped at $2000-$3FFF, so zero page is $2000-$20FF and the stack page is
+# $2100-$21FF. $0000-$1FFF is whatever MPR0 maps, never the zero page.
+ZERO_PAGE_BASE = 0x2000
+ZERO_PAGE_TOP = ZERO_PAGE_BASE + 0xFF
 # The probe's S register is the low byte of the page-1 stack address. The
 # contract's EntryState.sp is the effective 16-bit address (preflight.py).
 STACK_BASE = 0x2100
@@ -464,7 +470,7 @@ class NativeRun:
         if region == "wram":
             if STACK_BASE <= addr <= STACK_TOP:
                 return "stack"
-            if addr < 0x100:
+            if ZERO_PAGE_BASE <= addr <= ZERO_PAGE_TOP:
                 return "zero_page"
             return "ram"
         # ROM/BIOS/card/CD-ROM RAM: mapped, but not the work RAM this path

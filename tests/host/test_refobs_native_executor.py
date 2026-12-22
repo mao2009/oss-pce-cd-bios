@@ -380,11 +380,62 @@ class NativeAttributionTests(unittest.TestCase):
 
     def test_zero_page_and_work_ram_are_distinguished(self):
         run = ne.parse_record_stream(self.single([
-            write(0x0010, value=0x01, bank=0xF8, region="wram", origin="cpu"),
+            write(0x2010, value=0x01, bank=0xF8, region="wram", origin="cpu"),
             write(0x3E50, value=0x02, bank=0xF8, region="wram", origin="cpu")],
             mpr=[0xF8, 0xF8, 0, 0, 0, 0, 0, 0]))
         self.assertEqual([item.target for item in run.attributions()],
                          ["zero_page", "ram"])
+
+    def test_huc6280_zero_page_is_the_page_one_window(self):
+        # The CPU's zero page is $2000-$20FF (page 1 when MPR1 maps work RAM),
+        # not the $0000-$00FF window at the bottom of the logical space.
+        run = ne.parse_record_stream(self.single([
+            write(0x2000, value=0x01, bank=0xF8, region="wram", origin="cpu"),
+            write(0x2010, value=0x02, bank=0xF8, region="wram", origin="cpu"),
+            write(0x20FF, value=0x03, bank=0xF8, region="wram", origin="cpu")],
+            mpr=[0xF8, 0xF8, 0, 0, 0, 0, 0, 0]))
+        self.assertEqual([item.target for item in run.attributions()],
+                         ["zero_page", "zero_page", "zero_page"])
+
+    def test_mpr0_window_is_work_ram_not_zero_page(self):
+        # $0000-$1FFF is whatever MPR0 maps, never the HuC6280 zero page.
+        run = ne.parse_record_stream(self.single([
+            write(0x0000, value=0x01, bank=0xF8, region="wram", origin="cpu"),
+            write(0x00FF, value=0x02, bank=0xF8, region="wram", origin="cpu"),
+            write(0x1FFF, value=0x03, bank=0xF8, region="wram", origin="cpu")],
+            mpr=[0xF8, 0xF8, 0, 0, 0, 0, 0, 0],
+            allow=(0x0000, ne.ALLOW_END)))
+        self.assertEqual([item.target for item in run.attributions()],
+                         ["ram", "ram", "ram"])
+
+    def test_page_one_classification_boundaries(self):
+        cases = ((0x2000, "zero_page"), (0x20FF, "zero_page"),
+                 (0x2100, "stack"), (0x21FF, "stack"),
+                 (0x2200, "ram"), (0x3FFF, "ram"))
+        run = ne.parse_record_stream(self.single(
+            [write(addr, value=0x01, bank=0xF8, region="wram", origin="cpu")
+             for addr, _target in cases]))
+        self.assertEqual([item.target for item in run.attributions()],
+                         [target for _addr, target in cases])
+
+    def test_zero_page_bank_disagreeing_with_mpr_is_a_record_error(self):
+        with self.assertRaisesRegex(ne.NativeRecordError, "bank disagrees"):
+            ne.parse_record_stream(self.single(
+                [write(0x2000, bank=0xF7, region="backup_ram", origin="cpu")],
+                mpr=[0xF8, 0xF8, 0, 0, 0, 0, 0, 0])).to_observation(entry_state())
+
+    def test_zero_page_write_on_a_changed_page_is_refused(self):
+        text = "\n".join([
+            cap(), start(),
+            rec(1, mpr=[0xF8, 0x00, 0, 0, 0, 0, 0, 0],
+                mpr_in=[0xF8, 0xF8, 0, 0, 0, 0, 0, 0],
+                writes=[write(0x2000, value=0x11)]),
+            end(instructions=1, cycles=4, writes=1, return_proven=False,
+                return_pc=None)]) + "\n"
+        run = ne.parse_record_stream(text)
+        self.assertEqual(run.attributions()[0].target, "ambiguous")
+        self.assertEqual(run.to_observation(entry_state()).abort,
+                         ne.ABORT_MPR_CHANGED)
 
     def test_interrupt_origin_is_accepted_on_the_stack(self):
         run = ne.parse_record_stream(self.returned(
