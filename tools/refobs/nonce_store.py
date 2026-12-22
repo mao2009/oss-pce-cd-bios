@@ -47,7 +47,13 @@ restarts. :class:`NonceStore` is the durable implementation of the
   anchor itself, nor two anchors that disagree. The anchor must be durable,
   monotonic and independent of the database's storage: providing it (and
   initializing it to the store's current generation when it is enabled on an
-  existing database) remains an Owner/deployment prerequisite.
+  existing database) remains an Owner/deployment prerequisite. A second file
+  on the same storage is not independent and is never accepted as one.
+  ``production=True`` refuses to construct without an anchor
+  (``NONCE_STORE_ANCHOR_REQUIRED``); the default stays permissive for
+  development and tests. After a failed post-commit advance,
+  :meth:`NonceStore.reconcile_anchor` is the explicit recovery path: it never
+  moves the anchor backwards and never resurrects a consumed nonce.
 - **Fail closed**: a missing configuration, an unreadable/corrupt file, a
   write failure or a lock timeout raises a fixed :class:`~refobs.contract.Refused`
   code. No path, nonce, SQL text or exception detail is ever included.
@@ -67,9 +73,9 @@ import math
 import os
 import re
 import time
-from typing import Protocol
 
 from .contract import Refused
+from .generation_anchor import GenerationAnchor, production_gate, require_anchor
 
 # Same token shapes as approval.py. Duplicated deliberately: this module is a
 # storage primitive and must not import the signing layer.
@@ -97,24 +103,6 @@ _GENERATION_SCHEMA = (
     " generation INTEGER NOT NULL"
     ") WITHOUT ROWID"
 )
-
-
-class GenerationAnchor(Protocol):
-    """Trusted monotonic state kept outside the SQLite database file.
-
-    Implementations are supplied by the caller; this module neither stores nor
-    derives them from the database, so it never claims an independence it does
-    not have. ``read_generation`` returns the last generation this anchor was
-    told about for ``namespace`` (zero when none was recorded).
-    ``advance_generation`` durably moves it forward; it must never move
-    backwards and must raise if it cannot persist the new value.
-    """
-
-    def read_generation(self, namespace: str) -> int:
-        ...
-
-    def advance_generation(self, namespace: str, generation: int) -> None:
-        ...
 
 
 def is_nonce(value):
@@ -169,11 +157,13 @@ class NonceStore:
     before its row may be pruned. ``clock`` returns seconds like ``time.time``.
     ``anchor`` is an optional :class:`GenerationAnchor`: trusted state outside
     this database that lets a restored or rolled-back file be refused.
+    ``production=True`` requires an anchor (``NONCE_STORE_ANCHOR_REQUIRED``);
+    the default ``False`` keeps the anchor optional.
     """
 
     def __init__(self, path=None, *, namespace=None, clock=time.time,
                  retention_seconds=0.0, busy_timeout_ms=5000,
-                 clock_skew_seconds=5.0, anchor=None):
+                 clock_skew_seconds=5.0, anchor=None, production=False):
         if path is not None:
             try:
                 path = os.fspath(path)
@@ -191,11 +181,9 @@ class NonceStore:
             raise Refused("NONCE_STORE_TIMEOUT_INVALID")
         if not _is_finite_number(clock_skew_seconds) or clock_skew_seconds < 0:
             raise Refused("NONCE_STORE_SKEW_INVALID")
-        if anchor is not None and not (
-            callable(getattr(anchor, "read_generation", None))
-            and callable(getattr(anchor, "advance_generation", None))
-        ):
-            raise Refused("NONCE_STORE_ANCHOR_INVALID")
+        if anchor is not None:
+            require_anchor(anchor)
+        production_gate(anchor, production=production)
         self._path = path
         self._namespace = namespace
         self._clock = clock
@@ -203,6 +191,7 @@ class NonceStore:
         self._busy_timeout_ms = busy_timeout_ms
         self._clock_skew = float(clock_skew_seconds)
         self._anchor = anchor
+        self._production = production
 
     @classmethod
     def unconfigured(cls):
@@ -216,6 +205,10 @@ class NonceStore:
     @property
     def path(self):
         return self._path
+
+    @property
+    def production(self):
+        return self._production
 
     def _check_configured(self):
         if self._path is None or self._namespace is None:
@@ -319,6 +312,48 @@ class NonceStore:
             self._anchor.advance_generation(self._namespace, generation)
         except Exception:
             raise Refused("NONCE_STORE_ANCHOR_UNAVAILABLE") from None
+
+    def reconcile_anchor(self, *, operator_confirmed=False):
+        """Bring a lagging anchor up to the store's committed generation.
+
+        Recovery after a failed post-commit anchor advance. The database is
+        only read: no row is deleted and the clock high-water mark is never
+        lowered, so reconciliation cannot resurrect a consumed nonce.
+
+        - database generation below the anchor: refused with
+          ``NONCE_STORE_ROLLED_BACK``; the anchor is never moved backwards.
+        - equal: nothing to do.
+        - database generation above the anchor: the anchor is advanced to it
+          only when ``operator_confirmed`` is exactly ``True``; otherwise
+          refused with ``NONCE_STORE_ANCHOR_CONFIRMATION_REQUIRED``.
+
+        Returns the generation the store and anchor agree on. An absent anchor
+        is ``NONCE_STORE_ANCHOR_REQUIRED`` and a failed advance is
+        ``NONCE_STORE_ANCHOR_UNAVAILABLE`` (fail closed).
+        """
+        self._check_configured()
+        require_anchor(self._anchor)
+        sqlite3 = _import_sqlite3()
+        connection = self._connect(sqlite3)
+        try:
+            database_generation = self._read_generation(connection)
+        except sqlite3.OperationalError as exc:
+            if _is_busy(exc):
+                raise Refused("NONCE_STORE_BUSY") from None
+            raise Refused("NONCE_STORE_UNAVAILABLE") from None
+        except sqlite3.DatabaseError:
+            raise Refused("NONCE_STORE_CORRUPT") from None
+        finally:
+            connection.close()
+        anchor_generation = self._anchor_generation()
+        if database_generation < anchor_generation:
+            raise Refused("NONCE_STORE_ROLLED_BACK")
+        if database_generation == anchor_generation:
+            return database_generation
+        if operator_confirmed is not True:
+            raise Refused("NONCE_STORE_ANCHOR_CONFIRMATION_REQUIRED")
+        self._advance_anchor(database_generation)
+        return database_generation
 
     def _check_generation(self, connection):
         """Return the committed generation, refusing a rolled-back file.

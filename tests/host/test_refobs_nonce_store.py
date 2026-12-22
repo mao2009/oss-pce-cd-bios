@@ -91,6 +91,16 @@ class NonceStoreCase(unittest.TestCase):
                 )
             }
 
+    def clock_mark(self, namespace=NAMESPACE):
+        import sqlite3
+
+        with sqlite3.connect(str(self.path)) as connection:
+            row = connection.execute(
+                "SELECT last_now FROM namespace_clock WHERE namespace = ?",
+                (namespace,),
+            ).fetchone()
+        return None if row is None else row[0]
+
     def assert_refused(self, code, call):
         with self.assertRaises(Refused) as caught:
             call()
@@ -635,6 +645,121 @@ class GenerationAnchorTests(NonceStoreCase):
                         self.path, namespace=NAMESPACE, anchor=anchor
                     ),
                 )
+
+
+class ProductionTests(NonceStoreCase):
+    """The production-mode gate: an anchor is required, never relaxed."""
+
+    def test_production_without_an_anchor_is_refused_at_construction(self):
+        self.assert_refused(
+            "NONCE_STORE_ANCHOR_REQUIRED",
+            lambda: nonce_store.NonceStore(
+                self.path, namespace=NAMESPACE, clock=self.clock, production=True
+            ),
+        )
+        self.assertFalse(self.path.exists())
+
+    def test_production_with_an_anchor_is_usable(self):
+        anchor = MemoryAnchor()
+        store = nonce_store.NonceStore(
+            self.path,
+            namespace=NAMESPACE,
+            clock=self.clock,
+            anchor=anchor,
+            production=True,
+        )
+        self.assertIs(store.consume(NONCE, not_after=NOT_AFTER), True)
+        self.assertEqual(anchor.read_generation(NAMESPACE), 1)
+        self.assertIs(store.production, True)
+
+    def test_production_still_rejects_an_invalid_anchor(self):
+        self.assert_refused(
+            "NONCE_STORE_ANCHOR_INVALID",
+            lambda: nonce_store.NonceStore(
+                self.path,
+                namespace=NAMESPACE,
+                anchor=object(),
+                production=True,
+            ),
+        )
+
+    def test_the_default_is_not_production(self):
+        store = self.store()
+        self.assertIs(store.consume(NONCE, not_after=NOT_AFTER), True)
+
+
+class ReconcileTests(NonceStoreCase):
+    """Explicit recovery after a failed post-commit anchor advance."""
+
+    def lagging_anchor(self):
+        anchor = MemoryAnchor()
+        store = self.store(anchor=anchor)
+        self.assertIs(store.consume(NONCE, not_after=NOT_AFTER), True)
+        # Simulate a post-commit advance failure: the database is ahead.
+        anchor.values[NAMESPACE] = 0
+        return store, anchor
+
+    def test_reconcile_forward_requires_explicit_confirmation(self):
+        store, anchor = self.lagging_anchor()
+        self.assert_refused(
+            "NONCE_STORE_ANCHOR_CONFIRMATION_REQUIRED",
+            lambda: store.reconcile_anchor(),
+        )
+        self.assert_refused(
+            "NONCE_STORE_ANCHOR_CONFIRMATION_REQUIRED",
+            lambda: store.reconcile_anchor(operator_confirmed=1),
+        )
+        self.assertEqual(anchor.read_generation(NAMESPACE), 0)
+
+    def test_reconcile_forward_with_confirmation_never_resurrects_a_nonce(self):
+        store, anchor = self.lagging_anchor()
+        mark_before = self.clock_mark()
+        self.assertEqual(store.reconcile_anchor(operator_confirmed=True), 1)
+        self.assertEqual(anchor.read_generation(NAMESPACE), 1)
+        # The database was only read: the row and the clock mark are intact.
+        self.assertIn(NONCE, self.stored_nonces())
+        self.assertEqual(self.clock_mark(), mark_before)
+        # The nonce stays consumed and the store is usable again.
+        self.assertIs(store.consume(NONCE, not_after=NOT_AFTER), False)
+        self.assertIs(store.consume(NONCE_2, not_after=NOT_AFTER), True)
+
+    def test_reconcile_with_an_equal_generation_is_a_no_op(self):
+        anchor = MemoryAnchor()
+        store = self.store(anchor=anchor)
+        store.consume(NONCE, not_after=NOT_AFTER)
+        self.assertEqual(store.reconcile_anchor(), 1)
+        self.assertEqual(anchor.read_generation(NAMESPACE), 1)
+
+    def test_reconcile_backward_is_refused_and_never_moves_the_anchor(self):
+        anchor = MemoryAnchor(generation=5)
+        store = self.store(anchor=anchor)
+        self.assert_refused(
+            "NONCE_STORE_ROLLED_BACK",
+            lambda: store.reconcile_anchor(operator_confirmed=True),
+        )
+        self.assertEqual(anchor.read_generation(NAMESPACE), 5)
+
+    def test_reconcile_without_an_anchor_is_refused(self):
+        self.assert_refused(
+            "NONCE_STORE_ANCHOR_REQUIRED",
+            lambda: self.store().reconcile_anchor(operator_confirmed=True),
+        )
+
+    def test_reconcile_advance_failure_is_refused(self):
+        store = self.store(anchor=_FailingAdvanceAnchor())
+        # The consume commits but cannot publish to the anchor.
+        self.assert_refused(
+            "NONCE_STORE_ANCHOR_UNAVAILABLE",
+            lambda: store.consume(NONCE, not_after=NOT_AFTER),
+        )
+        self.assert_refused(
+            "NONCE_STORE_ANCHOR_UNAVAILABLE",
+            lambda: store.reconcile_anchor(operator_confirmed=True),
+        )
+        self.assert_refused(
+            "NONCE_STORE_ANCHOR_MISMATCH",
+            lambda: store.consume(NONCE, not_after=NOT_AFTER),
+        )
 
 
 if __name__ == "__main__":
