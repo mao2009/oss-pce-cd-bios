@@ -7,6 +7,7 @@ and no reference callee is executed. A successful signature here is never ABI
 evidence.
 """
 import contextlib
+import getpass
 import io
 import json
 import os
@@ -16,6 +17,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import warnings
 from pathlib import Path
 from unittest import mock
 
@@ -40,6 +42,7 @@ NOW = 1000.0
 LIMITS = Limits(max_calls=1, max_instructions=1000, max_seconds=30.0)
 HEX_PUBLIC_KEY = re.compile(r"\A[0-9a-f]{64}\Z")
 HEX_SIGNATURE = re.compile(r"\A[0-9a-f]{128}\Z")
+ARGV_SECRET = "correct horse battery staple"
 
 
 class MemoryNonceStore:
@@ -79,12 +82,25 @@ class OwnerKeyCliTests(unittest.TestCase):
         stdout = io.StringIO()
         stderr = io.StringIO()
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            if stdin is None:
-                code = refobs_owner_key.main(argv)
-            else:
-                with mock.patch("sys.stdin", io.StringIO(stdin)):
+            try:
+                if stdin is None:
                     code = refobs_owner_key.main(argv)
+                else:
+                    with mock.patch("sys.stdin", io.StringIO(stdin)):
+                        code = refobs_owner_key.main(argv)
+            except SystemExit as exit_signal:
+                code = exit_signal.code
         return code, stdout.getvalue(), stderr.getvalue()
+
+    def keygen_argv(self, key_path, *extra):
+        return [
+            "keygen",
+            "--out", str(key_path),
+            "--key-id", KEY_ID,
+            "--not-before", "0",
+            "--not-after", str(NOW + 1000),
+            *extra,
+        ]
 
     def keygen(self, *, key_id=KEY_ID, not_before=0.0, not_after=NOW + 1000,
                passphrase_file=None, name="owner.key"):
@@ -345,6 +361,83 @@ class OwnerKeyCliTests(unittest.TestCase):
         self.assertEqual(stdout, "")
         self.assertIn("OWNER_KEY_PASSPHRASE_INVALID", stderr)
         self.assertFalse(signed_path.exists())
+
+    def test_passphrase_on_argv_is_refused_without_echoing_the_value(self):
+        for option in (["--passphrase", ARGV_SECRET], [f"--passphrase={ARGV_SECRET}"]):
+            with self.subTest(option=option[0]):
+                key_path = self.path("owner.key")
+                code, stdout, stderr = self.run_cli(self.keygen_argv(key_path, *option))
+                self.assertEqual(code, 1)
+                self.assertEqual(stdout, "")
+                self.assertNotIn(ARGV_SECRET, stdout)
+                self.assertNotIn(ARGV_SECRET, stderr)
+                self.assertIn("OWNER_KEY_PASSPHRASE_ARGV_REFUSED", stderr)
+                self.assertFalse(key_path.exists())
+
+    def test_unrecognized_argument_is_not_echoed(self):
+        token = "unrecognized-token-must-not-be-echoed"
+        key_path = self.path("owner.key")
+        code, stdout, stderr = self.run_cli(
+            self.keygen_argv(key_path, "--" + token)
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(stdout, "")
+        self.assertNotIn(token, stderr)
+        self.assertIn("OWNER_KEY_ARGUMENT_INVALID", stderr)
+        self.assertFalse(key_path.exists())
+
+    def test_invalid_argument_value_is_not_echoed(self):
+        token = "invalid-float-value-must-not-be-echoed"
+        key_path = self.path("owner.key")
+        code, stdout, stderr = self.run_cli([
+            "keygen",
+            "--out", str(key_path),
+            "--key-id", KEY_ID,
+            "--not-before", "0",
+            "--not-after", token,
+            "--passphrase-file", str(self.passphrase_file),
+        ])
+        self.assertEqual(code, 1)
+        self.assertEqual(stdout, "")
+        self.assertNotIn(token, stderr)
+        self.assertIn("OWNER_KEY_ARGUMENT_INVALID", stderr)
+        self.assertFalse(key_path.exists())
+
+    def test_unavailable_echo_suppression_refuses_without_reading_a_line(self):
+        reads = []
+
+        def echoed_fallback(prompt):
+            warnings.warn(
+                "Can not control echo on the terminal.", getpass.GetPassWarning
+            )
+            reads.append(sys.stdin.readline())
+            return reads[-1]
+
+        key_path = self.path("owner.key")
+        with mock.patch(
+            "refobs_owner_key.getpass.getpass", side_effect=echoed_fallback
+        ):
+            code, stdout, stderr = self.run_cli(
+                self.keygen_argv(key_path), stdin=ARGV_SECRET + "\n"
+            )
+        self.assertEqual(code, 1)
+        self.assertEqual(stdout, "")
+        self.assertEqual(
+            stderr, "REFUSED: OWNER_KEY_PASSPHRASE_UNAVAILABLE\n"
+        )
+        self.assertEqual(reads, [])
+        self.assertFalse(key_path.exists())
+
+    def test_terminal_prompt_still_reads_the_passphrase(self):
+        key_path = self.path("owner.key")
+        with mock.patch(
+            "refobs_owner_key.getpass.getpass", return_value=PASSPHRASE
+        ) as prompt:
+            code, stdout, stderr = self.run_cli(self.keygen_argv(key_path))
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(stderr, "")
+        prompt.assert_called_once_with("Owner key passphrase: ")
+        self.assertTrue(key_path.exists())
 
     def test_sign_refuses_payload_drift(self):
         key_path, entry = self.keygen()

@@ -4,7 +4,13 @@
 The Owner generates one production Ed25519 key, prints the public registry
 entry and signs an :class:`~refobs.approval.ApprovalRecord` locally. No agent
 ever handles the private key: it stays encrypted on disk under a passphrase
-that is read from a terminal prompt, stdin or a 0600 file, never from argv.
+that is read from a terminal prompt, stdin or a 0600 file. A passphrase is
+never accepted on the command line: ``--passphrase`` is refused without
+echoing its value, and any other unrecognized or invalid argument produces a
+fixed message that never repeats raw argv text. That does not make argv-based
+secret entry safe in general; the OS process list and shell history are
+outside this tool's control. If the terminal cannot suppress echo, the prompt
+fails closed instead of reading an echoed line.
 
 This tool is host-only and offline. It executes nothing, reads no ROM or media,
 and makes no System Card ABI claim. The production Owner key registry stays
@@ -18,6 +24,7 @@ import os
 import stat
 import sys
 import tempfile
+import warnings
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
@@ -103,6 +110,20 @@ def _passphrase_from_file(path):
     return _clean_passphrase(value)
 
 
+class _RefusePassphraseArgv(argparse.Action):
+    """Refuse a passphrase given on argv without echoing its value."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        raise Refused("OWNER_KEY_PASSPHRASE_ARGV_REFUSED")
+
+
+class _OwnerKeyArgumentParser(argparse.ArgumentParser):
+    """Argument parser whose errors never repeat raw argv text."""
+
+    def error(self, message):
+        raise Refused("OWNER_KEY_ARGUMENT_INVALID")
+
+
 def _passphrase(args):
     """Read the passphrase; it is never accepted on the command line."""
     if args.passphrase_file is not None:
@@ -114,9 +135,12 @@ def _passphrase(args):
             raise Refused("OWNER_KEY_PASSPHRASE_UNAVAILABLE") from None
         return _clean_passphrase(value)
     try:
-        return _clean_passphrase(getpass.getpass("Owner key passphrase: "))
-    except (EOFError, KeyboardInterrupt):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            value = getpass.getpass("Owner key passphrase: ")
+    except (EOFError, KeyboardInterrupt, getpass.GetPassWarning):
         raise Refused("OWNER_KEY_PASSPHRASE_UNAVAILABLE") from None
+    return _clean_passphrase(value)
 
 
 def _registry_entry(key_id, public_key, not_before, not_after):
@@ -368,10 +392,17 @@ def _add_passphrase_options(parser):
         action="store_true",
         help="read the passphrase from one line on stdin",
     )
+    parser.add_argument(
+        "--passphrase",
+        metavar="VALUE",
+        action=_RefusePassphraseArgv,
+        default=argparse.SUPPRESS,
+        help=argparse.SUPPRESS,
+    )
 
 
 def _parser():
-    parser = argparse.ArgumentParser(
+    parser = _OwnerKeyArgumentParser(
         prog="refobs_owner_key.py",
         description="Offline Owner Ed25519 key generation and approval signing.",
     )
@@ -406,8 +437,8 @@ def _parser():
 
 
 def main(argv=None):
-    args = _parser().parse_args(argv)
     try:
+        args = _parser().parse_args(argv)
         args.handler(args)
     except Refused as error:
         print(f"REFUSED: {error.code}", file=sys.stderr)
