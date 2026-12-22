@@ -33,6 +33,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from refobs import authority, challenge, envelope, environment, isolation  # noqa: E402
 from refobs import generation_anchor, nonce_store, permit, provenance, runner, sanitize  # noqa: E402
+from refobs import native_executor as ne  # noqa: E402
 from refobs import process_isolation as pi  # noqa: E402
 from refobs.approval import ApprovalRecord  # noqa: E402
 from refobs.contract import EntryState, Limits, Observation, Refused  # noqa: E402
@@ -250,6 +251,31 @@ class StoreAuthority(TestDoubleAuthority):
         self.nonce_store = store
 
 
+class RecordingNativeExecutor(ne.NativeObservationExecutor):
+    """TEST DOUBLE: a native-marked executor that records the handed fd.
+
+    It never launches the probe: the envelope's handoff and ownership of the
+    sealed provenance descriptor are what is under test.
+    """
+
+    accepts_verified_input = True
+
+    def __init__(self, probe, seen):
+        super().__init__(probe)
+        self.seen = seen
+
+    def __call__(self, machine, charge, state, limits, permit=None, deadline=None,
+                 verified_input_fd=None):
+        size = None
+        if verified_input_fd is not None:
+            size = os.fstat(verified_input_fd).st_size
+        self.seen.append((verified_input_fd, size))
+        return observation(
+            instructions=0, returned=True, return_proven=False,
+            exit=entry_state(sp=0x2102),
+        )
+
+
 class ExecutionEnvelopeTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -334,7 +360,7 @@ class ExecutionEnvelopeTests(unittest.TestCase):
 
     # -- opt-in pre-launch gate helpers --------------------------------------
 
-    def approval_record(self, limits=None):
+    def approval_record(self, limits=None, executor_id=EXECUTOR_ID):
         """An Owner-signed-record shape the provenance manifest can bind to."""
         limits = Limits() if limits is None else limits
         return ApprovalRecord(
@@ -342,7 +368,7 @@ class ExecutionEnvelopeTests(unittest.TestCase):
             key_id="owner-key-1",
             environment_id=ENVIRONMENT,
             environment_key_fingerprint="c" * 64,
-            executor_id=EXECUTOR_ID,
+            executor_id=executor_id,
             slot=SLOT,
             entry=ENTRY,
             run_id="run-1",
@@ -356,7 +382,7 @@ class ExecutionEnvelopeTests(unittest.TestCase):
         )
 
     def provenance_config(self, *, manifest_probe=None, registry=None,
-                          approval=None, limits=None):
+                          approval=None, limits=None, executor_id=EXECUTOR_ID):
         limits = Limits() if limits is None else limits
         manifest = provenance.ProvenanceManifest(
             schema=provenance.PROVENANCE_SCHEMA,
@@ -364,7 +390,7 @@ class ExecutionEnvelopeTests(unittest.TestCase):
                 self.probe_sha if manifest_probe is None else manifest_probe
             ),
             pinned_core_sha256=CORE,
-            executor_id=EXECUTOR_ID,
+            executor_id=executor_id,
             rom_sha256=ROM,
             environment_id=ENVIRONMENT,
             limits_digest=provenance.limits_digest(limits),
@@ -377,7 +403,8 @@ class ExecutionEnvelopeTests(unittest.TestCase):
             ),
             "probe_binary_sha256": self.probe_sha,
             "pinned_core_sha256": CORE,
-            "approval": self.approval_record(limits) if approval is None else approval,
+            "approval": (self.approval_record(limits, executor_id=executor_id)
+                         if approval is None else approval),
         }
 
     def challenge_gate(self, *, binding=None, now=None, issuer=None):
@@ -1465,50 +1492,196 @@ class ExecutionEnvelopeTests(unittest.TestCase):
             os.fstat(descriptor)
         self.assertIsNone(env.verified_input_fd)
 
-    def test_production_without_anchor_refuses(self):
+    # -- production deployment mode (R-01/R-03) ----------------------------
+
+    def production_gates(self, store, *, authority_obj=None,
+                         provenance_config=None):
+        """Every gate a production run requires, unless overridden."""
+        return dict(
+            authority=(StructuralAuthority(nonce_store=store)
+                       if authority_obj is None else authority_obj),
+            challenge=self.challenge_gate(),
+            environment_provider=self.evidence_provider(),
+            provenance=(self.provenance_config()
+                        if provenance_config is None else provenance_config),
+            nonce_store=store,
+        )
+
+    def test_production_requires_each_gate(self):
         executor, calls = self._sentinel_executor()
+        store = self.anchored_store(anchor=generation_anchor.InMemoryAnchor())
+        for name, override, code in (
+            ("approval entry point", dict(authority=TestDoubleAuthority()),
+             "APPROVAL_REQUIRED"),
+            ("challenge", dict(challenge=None), "CHALLENGE_REQUIRED"),
+            ("environment", dict(environment_provider=None),
+             "ENVIRONMENT_PROVIDER_UNAVAILABLE"),
+            ("provenance", dict(provenance=None), "PROVENANCE_REQUIRED"),
+            ("isolation", dict(isolation=None), "BRAM_ISOLATION_MISSING"),
+        ):
+            with self.subTest(gate=name):
+                gates = self.production_gates(store)
+                gates.update(override)
+                outcome = self.run_envelope(executor, production=True, **gates)
+                self.assert_abort(outcome, code)
+                self.assertEqual(calls, [])
+
+    def test_production_gate_order_is_fixed(self):
+        executor, calls = self._sentinel_executor()
+        store = self.anchored_store(anchor=generation_anchor.InMemoryAnchor())
+        gates = dict(
+            challenge=self.challenge_gate(),
+            environment_provider=self.evidence_provider(),
+            provenance=self.provenance_config(),
+        )
+        steps = [
+            (dict(authority=TestDoubleAuthority(), isolation=None),
+             "APPROVAL_REQUIRED"),
+            (dict(authority=StructuralAuthority(), isolation=None),
+             "CHALLENGE_REQUIRED"),
+            (dict(authority=StructuralAuthority(), challenge=gates["challenge"],
+                  isolation=None),
+             "ENVIRONMENT_PROVIDER_UNAVAILABLE"),
+            (dict(authority=StructuralAuthority(),
+                  challenge=gates["challenge"],
+                  environment_provider=gates["environment_provider"],
+                  isolation=None),
+             "PROVENANCE_REQUIRED"),
+            (dict(authority=StructuralAuthority(),
+                  challenge=gates["challenge"],
+                  environment_provider=gates["environment_provider"],
+                  provenance=gates["provenance"], isolation=None),
+             "NONCE_STORE_ANCHOR_REQUIRED"),
+            (dict(authority=StructuralAuthority(nonce_store=store),
+                  challenge=gates["challenge"],
+                  environment_provider=gates["environment_provider"],
+                  provenance=gates["provenance"], nonce_store=store,
+                  isolation=None),
+             "BRAM_ISOLATION_MISSING"),
+        ]
+        for overrides, code in steps:
+            with self.subTest(code=code):
+                outcome = self.run_envelope(
+                    executor, production=True, **overrides)
+                self.assert_abort(outcome, code)
+                self.assertEqual(calls, [])
+
+    def test_production_authority_store_without_anchor_refuses(self):
+        executor, calls = self._sentinel_executor()
+        store = self.anchored_store()
         outcome = self.run_envelope(
-            executor, production=True, nonce_store=self.anchored_store()
+            executor, production=True, **self.production_gates(store)
         )
         self.assert_abort(outcome, "NONCE_STORE_ANCHOR_REQUIRED")
         self.assertEqual(calls, [])
 
-    def test_production_reads_the_authority_store(self):
+    def test_production_authority_without_store_refuses_configured_anchor(self):
+        # An anchor on a separately configured store must not vouch for the
+        # nonce the authority would actually consume.
         executor, calls = self._sentinel_executor()
+        configured = self.anchored_store(anchor=generation_anchor.InMemoryAnchor())
         outcome = self.run_envelope(
             executor,
             production=True,
-            authority=StoreAuthority(self.anchored_store()),
+            **self.production_gates(
+                configured, authority_obj=StructuralAuthority()
+            ),
         )
-        self.assert_abort(outcome, "NONCE_STORE_ANCHOR_REQUIRED")
+        self.assert_abort(outcome, "NONCE_STORE_IDENTITY_MISMATCH")
         self.assertEqual(calls, [])
 
-    def test_production_with_anchor_runs(self):
-        def executor(machine, charge, state, limits):
-            return observation(instructions=self.policy.budget.instructions)
-
+    def test_production_configured_store_must_be_the_authority_store(self):
+        # A is anchored in the authority, B (not anchored) is configured.
+        executor, calls = self._sentinel_executor()
+        anchored = self.anchored_store(
+            anchor=generation_anchor.InMemoryAnchor(), name="authority.sqlite3"
+        )
+        other = self.anchored_store(name="configured.sqlite3")
         outcome = self.run_envelope(
             executor,
             production=True,
-            nonce_store=self.anchored_store(anchor=generation_anchor.InMemoryAnchor()),
+            **self.production_gates(
+                other, authority_obj=StructuralAuthority(nonce_store=anchored)
+            ),
         )
-        self.assertIsNone(outcome.abort)
+        self.assert_abort(outcome, "NONCE_STORE_IDENTITY_MISMATCH")
+        self.assertEqual(calls, [])
 
-    def test_challenge_environment_and_production_gates_together_run(self):
+    def test_production_two_anchored_stores_are_still_refused(self):
+        # Both are anchored, but they are different objects: the inspected
+        # anchor would still not be the consumed store's.
+        executor, calls = self._sentinel_executor()
+        authority_store = self.anchored_store(
+            anchor=generation_anchor.InMemoryAnchor(), name="authority-2.sqlite3"
+        )
+        configured = self.anchored_store(
+            anchor=generation_anchor.InMemoryAnchor(), name="configured-2.sqlite3"
+        )
+        outcome = self.run_envelope(
+            executor,
+            production=True,
+            **self.production_gates(
+                configured,
+                authority_obj=StructuralAuthority(nonce_store=authority_store),
+            ),
+        )
+        self.assert_abort(outcome, "NONCE_STORE_IDENTITY_MISMATCH")
+        self.assertEqual(calls, [])
+
+    def test_production_conflicting_authority_store_attributes_are_refused(self):
+        # The public and private attributes name different stores, so no single
+        # store can be called the consumed one.
+        executor, calls = self._sentinel_executor()
+        public = self.anchored_store(
+            anchor=generation_anchor.InMemoryAnchor(), name="public.sqlite3"
+        )
+        private = self.anchored_store(
+            anchor=generation_anchor.InMemoryAnchor(), name="private-2.sqlite3"
+        )
+        auth = StructuralAuthority(nonce_store=public)
+        auth._nonce_store = private
+        outcome = self.run_envelope(
+            executor,
+            production=True,
+            **self.production_gates(public, authority_obj=auth),
+        )
+        self.assert_abort(outcome, "NONCE_STORE_IDENTITY_MISMATCH")
+        self.assertEqual(calls, [])
+
+    @unittest.skipUnless(SEALING_SUPPORTED, "memfd sealing is unavailable")
+    def test_production_same_anchored_store_runs(self):
         ran = []
 
         def executor(machine, charge, state, limits):
             ran.append(True)
             return observation(instructions=self.policy.budget.instructions)
 
+        store = self.anchored_store(
+            anchor=generation_anchor.InMemoryAnchor(), name="same.sqlite3"
+        )
         outcome = self.run_envelope(
-            executor,
-            challenge=self.challenge_gate(),
-            environment_provider=self.evidence_provider(),
+            identified(executor), production=True, **self.production_gates(store)
+        )
+        self.assertIsNone(outcome.abort)
+        self.assertEqual(ran, [True])
+
+    @unittest.skipUnless(SEALING_SUPPORTED, "memfd sealing is unavailable")
+    def test_production_resolves_the_private_authority_store(self):
+        ran = []
+
+        def executor(machine, charge, state, limits):
+            ran.append(True)
+            return observation(instructions=self.policy.budget.instructions)
+
+        store = self.anchored_store(
+            anchor=generation_anchor.InMemoryAnchor(), name="private.sqlite3"
+        )
+        auth = StructuralAuthority()
+        auth._nonce_store = store
+        outcome = self.run_envelope(
+            identified(executor),
             production=True,
-            nonce_store=self.anchored_store(
-                anchor=generation_anchor.InMemoryAnchor(), name="combined.sqlite3"
-            ),
+            **self.production_gates(store, authority_obj=auth),
         )
         self.assertIsNone(outcome.abort)
         self.assertEqual(ran, [True])
@@ -1528,19 +1701,61 @@ class ExecutionEnvelopeTests(unittest.TestCase):
                 instructions=self.policy.budget.instructions,
             )
 
+        store = self.anchored_store(
+            anchor=generation_anchor.InMemoryAnchor(), name="all-gates.sqlite3"
+        )
         outcome = self.run_envelope(
             identified(executor),
-            challenge=self.challenge_gate(),
-            environment_provider=self.evidence_provider(),
-            provenance=self.provenance_config(),
             production=True,
-            nonce_store=self.anchored_store(
-                anchor=generation_anchor.InMemoryAnchor(), name="all-gates.sqlite3"
-            ),
+            **self.production_gates(store),
         )
         self.assertIsNone(outcome.abort)
         self.assertEqual(ran, [True])
         self.assertEqual(outcome.report["return_kind"], "RTS")
+
+    # -- native executor and the verified provenance descriptor (R-02) -----
+
+    def native_probe(self, *, budget=256):
+        """A NativeProbeExecutor that is never launched by these tests."""
+        return ne.NativeProbeExecutor(
+            self.probe, self.probe, self.probe, budget=budget, timeout_s=1
+        )
+
+    @unittest.skipUnless(SEALING_SUPPORTED, "memfd sealing is unavailable")
+    def test_provenance_descriptor_is_handed_to_a_native_executor_and_closed_after(self):
+        seen = []
+        native = RecordingNativeExecutor(self.native_probe(), seen)
+        env = self.envelope(provenance=self.provenance_config(
+            executor_id=ne.NATIVE_EXECUTOR_ID))
+        outcome = env.run(
+            binding=self.binding,
+            limits=Limits(),
+            state=entry_state(),
+            executor=native,
+        )
+        self.assertIsNone(outcome.abort)
+        descriptor, size = seen[0]
+        self.assertIsNotNone(descriptor)
+        self.assertEqual(size, len(b"synthetic verified launch input"))
+        # The envelope kept ownership: it closed the descriptor after the run.
+        with self.assertRaises(OSError):
+            os.fstat(descriptor)
+        self.assertIsNone(env.verified_input_fd)
+
+    @unittest.skipUnless(SEALING_SUPPORTED, "memfd sealing is unavailable")
+    def test_native_executor_that_cannot_consume_the_verified_fd_is_refused(self):
+        seen = []
+
+        class CannotConsume(RecordingNativeExecutor):
+            accepts_verified_input = False
+
+        native = CannotConsume(self.native_probe(), seen)
+        outcome = self.run_envelope(
+            native,
+            provenance=self.provenance_config(executor_id=ne.NATIVE_EXECUTOR_ID),
+        )
+        self.assert_abort(outcome, "PROVENANCE_NATIVE_INPUT_UNSUPPORTED")
+        self.assertEqual(seen, [])
 
     # -- return kind in the sanitized report --------------------------------
 
@@ -1590,12 +1805,17 @@ class ExecutionEnvelopeTests(unittest.TestCase):
 
 
 class StructuralAuthority:
-    """TEST DOUBLE: records the structural entry point's arguments."""
+    """TEST DOUBLE: records the structural entry point's arguments.
 
-    def __init__(self, *, refusal=None):
+    ``nonce_store`` models the store a signed-approval authority consumes its
+    Owner-approval nonce from; it is only inspected by production gates.
+    """
+
+    def __init__(self, *, refusal=None, nonce_store=None):
         self.calls = []
         self.verify_calls = []
         self.refusal = refusal
+        self.nonce_store = nonce_store
 
     def verify(self, binding):
         self.verify_calls.append(binding)

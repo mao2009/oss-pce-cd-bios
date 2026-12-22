@@ -51,6 +51,20 @@ _PROVENANCE_REQUIRED_KEYS = (
 )
 
 
+def _authority_nonce_store(authority):
+    """Resolve the nonce store an authority consumes its approval nonce from.
+
+    The public ``nonce_store`` and the private ``_nonce_store`` must not name
+    two different objects: then no single store is the consumed one, so the
+    identity is refused instead of guessing.
+    """
+    public = _safe_getattr(authority, "nonce_store")
+    private = _safe_getattr(authority, "_nonce_store")
+    if public is not None and private is not None and public is not private:
+        raise Refused("NONCE_STORE_IDENTITY_MISMATCH")
+    return public if public is not None else private
+
+
 def _safe_getattr(value, name):
     """Read one attribute without letting an untrusted object raise."""
     try:
@@ -165,10 +179,13 @@ class ExecutionEnvelope:
       and before BRAM isolation or any executor call. On success the sealed
       input descriptor stays open for the executor (see
       :attr:`verified_input_fd`) and is closed on every exit path.
-    - ``production`` is a deployment mode, not a capability: when true the
-      configured nonce store (``nonce_store`` or the authority's store) must
-      carry a :class:`~refobs.generation_anchor.GenerationAnchor`, else the run
-      is refused before anything else.
+    - ``production`` is a deployment mode, not a capability: when true every
+      required gate must be present -- the authority's signed-approval entry
+      point (``verify_for``), a challenge, an environment provider, provenance,
+      an anchored nonce store that is the authority's own, and BRAM isolation --
+      else the run is refused before anything else. A separately configured
+      ``nonce_store`` is only accepted when it is the very object the authority
+      consumes from; its anchor never vouches for a different store.
 
     Omitting every optional gate keeps the behavior and refusals exactly as
     before.
@@ -241,24 +258,54 @@ class ExecutionEnvelope:
             raise Refused("BRAM_ISOLATION_MISSING")
         return begin
 
-    def _require_production_anchor(self):
-        """Refuse a production configuration whose nonce store has no anchor.
+    def _require_production_gates(self, isolation):
+        """Refuse a production deployment that is missing a required gate.
 
-        This is a configuration precondition, never a capability: it runs
-        before any gate and can only refuse. The anchor lives outside the
-        nonce database, so the store's ``anchor`` (or its private backing
-        attribute) is checked with :func:`refobs.generation_anchor.require_anchor`.
+        A deployment mode, never a capability: it can only refuse and it runs
+        before anything else. The gates are checked in this fixed order, so the
+        first missing one is the reported refusal::
+
+            authority.verify_for -> challenge -> environment provider ->
+            provenance -> nonce store (identity + anchor) -> BRAM isolation
+
+        The default development configuration (``production=False``) is not
+        affected: every gate stays optional there.
         """
         if not self._production:
             return
-        store = self._nonce_store
+        if not callable(_safe_getattr(self._authority, "verify_for")):
+            raise Refused("APPROVAL_REQUIRED")
+        if self._challenge is None:
+            raise Refused("CHALLENGE_REQUIRED")
+        if self._environment_provider is None:
+            raise Refused("ENVIRONMENT_PROVIDER_UNAVAILABLE")
+        if self._provenance is None:
+            raise Refused("PROVENANCE_REQUIRED")
+        self._require_production_anchor()
+        self._require_isolation(isolation)
+
+    def _require_production_anchor(self):
+        """Refuse a production configuration whose consumed store has no anchor.
+
+        This is a configuration precondition, never a capability: it runs
+        before any gate and can only refuse. The inspected store is the one the
+        authority consumes the Owner-approval nonce from, never a separately
+        configured object: an anchor on a different store says nothing about
+        the nonce that will actually be spent (``NONCE_STORE_IDENTITY_MISMATCH``).
+        When the authority exposes no store, production refuses instead of
+        trusting the configured one. The anchor lives outside the nonce
+        database, so the store's ``anchor`` (or its private backing attribute)
+        is checked with :func:`refobs.generation_anchor.require_anchor`.
+        """
+        if not self._production:
+            return
+        store = _authority_nonce_store(self._authority)
         if store is None:
-            for name in ("nonce_store", "_nonce_store"):
-                store = _safe_getattr(self._authority, name)
-                if store is not None:
-                    break
-        if store is None:
+            if self._nonce_store is not None:
+                raise Refused("NONCE_STORE_IDENTITY_MISMATCH")
             raise Refused("NONCE_STORE_ANCHOR_REQUIRED")
+        if self._nonce_store is not None and self._nonce_store is not store:
+            raise Refused("NONCE_STORE_IDENTITY_MISMATCH")
         anchor = _safe_getattr(store, "anchor")
         if anchor is None:
             anchor = _safe_getattr(store, "_anchor")
@@ -427,9 +474,10 @@ class ExecutionEnvelope:
         # object even if an attribute is swapped concurrently.
         isolation = self._isolation
         try:
-            # 0. Production configuration: a nonce store without a generation
-            # anchor cannot detect a rollback, so it is refused first.
-            self._require_production_anchor()
+            # 0. Production configuration: every required gate must be present
+            # (in the fixed order documented on ``_require_production_gates``),
+            # so a missing one is refused before anything runs.
+            self._require_production_gates(isolation)
             # 1. The authority is the only approval source, and it decides first.
             # When it supports the structural entry point, it receives the real
             # run values -- the same ``limits`` used below, the derived save-data
@@ -505,6 +553,13 @@ class ExecutionEnvelope:
                 if not isinstance(executor, NativeObservationExecutor):
                     raise Refused("EXECUTOR_UNMARKED")
                 require_native_executor_identity(executor)
+                # The sealed provenance descriptor (if any) must be consumed by
+                # the native launch: holding it while the probe re-opens its
+                # BIOS path would verify one file and execute another.
+                verified_input_fd = self._verified_input_fd
+                if verified_input_fd is not None and not getattr(
+                        executor, "accepts_verified_input", False):
+                    raise Refused("PROVENANCE_NATIVE_INPUT_UNSUPPORTED")
                 begin = self._require_isolation(isolation)
                 begin()
                 isolation_started = True
@@ -515,10 +570,14 @@ class ExecutionEnvelope:
                 with deadline:
                     # ``charge`` is the policy budget, not the Python meter:
                     # the native executor charges exactly one per executed
-                    # instruction before accepting its record.
+                    # instruction before accepting its record. The verified
+                    # descriptor stays owned by the envelope; the executor
+                    # only passes it to the child.
+                    launch = dict(permit=permit, deadline=probe_deadline)
+                    if verified_input_fd is not None:
+                        launch["verified_input_fd"] = verified_input_fd
                     observation = executor(
-                        None, self._policy.charge, state, limits, permit=permit,
-                        deadline=probe_deadline,
+                        None, self._policy.charge, state, limits, **launch
                     )
                 if deadline.exceeded or time.monotonic() > probe_deadline:
                     # A result observed after the approved time is a timeout,
