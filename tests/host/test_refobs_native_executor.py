@@ -1828,3 +1828,243 @@ class NativeBramPreconditionTests(unittest.TestCase):
         self.assertIsNotNone(missing_runner.abort)
         self.assertIsNotNone(missing_envelope.abort)
         self.assertEqual(self.launches(), 0)
+
+
+# -- interrupt-return and block-transfer additions (Issue #1306) -------------
+# Helpers are new names: the existing stream builders above stay unchanged so
+# their streams still exercise the older record format without the new keys.
+
+def rec_extended(seq, *, extra=(), **kwargs):
+    """A REC line with additional fields appended to the base record."""
+    line = rec(seq, **kwargs)
+    fields = ",".join(extra)
+    return line[:-1] + ("," + fields if fields else "") + "}"
+
+
+def rti_record(seq, *, target, popped_p=0x04, **kwargs):
+    return rec_extended(
+        seq,
+        extra=('"rti":true', '"rti_target":%d' % target,
+               '"p_popped":%d' % popped_p),
+        opcode=0x40, **kwargs)
+
+
+def irq_record(seq, *, pc, pc_to, vector=0xFFF8, sp_in=0xFF, sp=0xFC,
+               p_in=0x00, p=0x04, p_pushed=0x00, **kwargs):
+    irq = ('{"vector":%s,"pc":%d,"pc_to":%d,"sp_in":%d,"sp":%d,'
+           '"p_in":%d,"p":%d,"p_pushed":%d}'
+           % ("null" if vector is None else vector, pc, pc_to, sp_in, sp,
+              p_in, p, p_pushed))
+    return rec_extended(seq, extra=('"irq":' + irq,), sp_in=sp_in, sp=sp,
+                        p=p, **kwargs)
+
+
+class NativeRtiTests(unittest.TestCase):
+    """RTI is proven only with the same corroboration as RTS."""
+
+    def stream(self, rti, after, *, end_kwargs=None, start_sp=0xFF):
+        values = dict(instructions=2, cycles=8, return_proven=True,
+                      return_pc=0x3E50)
+        values.update(end_kwargs or {})
+        return "\n".join([
+            cap(), start(sp=start_sp), rti, after, end(**values),
+        ]) + "\n"
+
+    def valid_stream(self):
+        return self.stream(
+            rti_record(1, target=0x3E50, sp_in=0xFC, sp=0xFF),
+            rec(2, pc=0x3E50, sp_in=0xFF, cycles=4))
+
+    def test_valid_rti_is_proven_and_exits(self):
+        run = ne.parse_record_stream(self.valid_stream())
+        self.assertEqual(run.return_proof_kind, ne.RETURN_PROOF_RTI)
+        observation = run.to_observation(entry_state())
+        self.assertIsNone(observation.abort)
+        self.assertTrue(observation.returned)
+        self.assertTrue(observation.return_proven)
+        self.assertEqual(observation.exit.sp, 0xFF)
+        self.assertEqual(observation.exit.p, 0x04)
+
+    def test_rti_must_pop_three_bytes(self):
+        text = self.stream(
+            rti_record(1, target=0x3E50, sp_in=0xFC, sp=0xFE),
+            rec(2, pc=0x3E50, sp_in=0xFE, cycles=4))
+        with self.assertRaisesRegex(ne.NativeRecordError, "pop 3 bytes"):
+            ne.parse_record_stream(text).to_observation(entry_state())
+
+    def test_rti_target_must_be_followed(self):
+        text = self.stream(
+            rti_record(1, target=0x3E50, sp_in=0xFC, sp=0xFF),
+            rec(2, pc=0x3E51, sp_in=0xFF, cycles=4))
+        with self.assertRaisesRegex(ne.NativeRecordError, "next PC"):
+            ne.parse_record_stream(text).to_observation(entry_state())
+
+    def test_rti_must_restore_the_entry_stack(self):
+        text = self.stream(
+            rti_record(1, target=0x3E50, sp_in=0xFC, sp=0xFF),
+            rec(2, pc=0x3E50, sp_in=0xFF, cycles=4), start_sp=0xFE)
+        with self.assertRaisesRegex(ne.NativeRecordError, "restore the entry stack"):
+            ne.parse_record_stream(text).to_observation(entry_state(sp=0xFE))
+
+    def test_rti_without_target_is_refused(self):
+        line = rec_extended(1, extra=('"rti":true', '"p_popped":4'), opcode=0x40)
+        text = "\n".join([cap(), start(), line,
+                          end(instructions=1, cycles=4, return_proven=False,
+                              return_pc=None)]) + "\n"
+        with self.assertRaisesRegex(ne.NativeRecordError, "needs a target"):
+            ne.parse_record_stream(text)
+
+    def test_rti_flag_must_match_the_opcode(self):
+        line = rec_extended(1, extra=('"rti":true', '"rti_target":16192',
+                                      '"p_popped":4'), opcode=0xA9)
+        text = "\n".join([cap(), start(), line,
+                          end(instructions=1, cycles=4, return_proven=False,
+                              return_pc=None)]) + "\n"
+        with self.assertRaisesRegex(ne.NativeRecordError, "rti flag"):
+            ne.parse_record_stream(text)
+
+    def test_two_return_instructions_are_ambiguous(self):
+        rts = rec(1, pc=0x3E10, sp=0xFF, sp_in=0xFD, rts=True,
+                  rts_target=0x3E50, opcode=0x60)
+        rti = rti_record(2, pc=0x3E20, target=0x3E50, sp_in=0xFC, sp=0xFF)
+        after = rec(3, pc=0x3E50, sp_in=0xFF, cycles=4)
+        text = "\n".join([cap(), start(), rts, rti, after,
+                          end(instructions=3, cycles=12, return_proven=True,
+                              return_pc=0x3E50)]) + "\n"
+        run = ne.parse_record_stream(text)
+        self.assertEqual(run.return_proof_kind, ne.RETURN_PROOF_UNKNOWN)
+        with self.assertRaisesRegex(ne.NativeRecordError, "exactly one return"):
+            run.to_observation(entry_state())
+
+
+class NativeIrqEntryTests(unittest.TestCase):
+    """An IRQ entry is captured and must be matched by a proven RTI."""
+
+    def stream(self, irq, rti, after, *, end_kwargs=None):
+        values = dict(instructions=3, cycles=12, return_proven=True,
+                      return_pc=0x3E02)
+        values.update(end_kwargs or {})
+        return "\n".join([
+            cap(), start(), irq, rti, after, end(**values),
+        ]) + "\n"
+
+    def matched_stream(self):
+        return self.stream(
+            irq_record(1, pc=0x3E02, pc_to=0x3E80, vector=0xFFF8,
+                       sp_in=0xFF, sp=0xFC, p_in=0x00, p=0x04),
+            rti_record(2, pc=0x3E80, target=0x3E02, sp_in=0xFC, sp=0xFF),
+            rec(3, pc=0x3E02, sp_in=0xFF, cycles=4))
+
+    def test_irq_entry_matched_by_rti_is_proven(self):
+        run = ne.parse_record_stream(self.matched_stream())
+        self.assertEqual(run.return_proof_kind, ne.RETURN_PROOF_RTI)
+        observation = run.to_observation(entry_state())
+        self.assertIsNone(observation.abort)
+        self.assertTrue(observation.return_proven)
+        self.assertTrue(observation.returned)
+
+    def test_irq_entry_without_return_is_refused(self):
+        irq = irq_record(1, pc=0x3E02, pc_to=0x3E80, sp_in=0xFF, sp=0xFC)
+        after = rec(2, pc=0x3E80, sp_in=0xFC, cycles=4)
+        text = "\n".join([cap(), start(), irq, after,
+                          end(instructions=2, cycles=8, return_proven=False,
+                              return_pc=None)]) + "\n"
+        run = ne.parse_record_stream(text)
+        self.assertEqual(run.return_proof_kind, ne.RETURN_PROOF_UNKNOWN)
+        observation = run.to_observation(entry_state())
+        self.assertEqual(observation.abort, ne.ABORT_RETURN_NOT_PROVEN)
+        self.assertFalse(observation.return_proven)
+        self.assertIsNone(observation.exit)
+
+    def test_irq_entry_matched_by_rts_is_refused(self):
+        irq = irq_record(1, pc=0x3E02, pc_to=0x3E80, sp_in=0xFF, sp=0xFC)
+        rts = rec(2, pc=0x3E80, sp=0xFF, sp_in=0xFD, rts=True,
+                  rts_target=0x3E02, opcode=0x60)
+        after = rec(3, pc=0x3E02, sp_in=0xFF, cycles=4)
+        text = "\n".join([cap(), start(), irq, rts, after,
+                          end(instructions=3, cycles=12, return_proven=True,
+                              return_pc=0x3E02)]) + "\n"
+        with self.assertRaisesRegex(ne.NativeRecordError, "without an RTI"):
+            ne.parse_record_stream(text).to_observation(entry_state())
+
+    def test_rti_must_return_to_the_interrupted_pc(self):
+        text = self.stream(
+            irq_record(1, pc=0x3E02, pc_to=0x3E80, sp_in=0xFF, sp=0xFC),
+            rti_record(2, pc=0x3E80, target=0x3E03, sp_in=0xFC, sp=0xFF),
+            rec(3, pc=0x3E03, sp_in=0xFF, cycles=4),
+            end_kwargs=dict(return_pc=0x3E03))
+        with self.assertRaisesRegex(ne.NativeRecordError, "interrupted PC"):
+            ne.parse_record_stream(text).to_observation(entry_state())
+
+    def test_handler_must_be_entered_at_the_vector_target(self):
+        text = self.stream(
+            irq_record(1, pc=0x3E02, pc_to=0x3E80, sp_in=0xFF, sp=0xFC),
+            rti_record(2, pc=0x3E81, target=0x3E02, sp_in=0xFC, sp=0xFF),
+            rec(3, pc=0x3E02, sp_in=0xFF, cycles=4))
+        with self.assertRaisesRegex(ne.NativeRecordError, "vector handler entry"):
+            ne.parse_record_stream(text).to_observation(entry_state())
+
+    def test_multiple_irq_entries_are_refused(self):
+        first = irq_record(1, pc=0x3E02, pc_to=0x3E80, sp_in=0xFF, sp=0xFC)
+        second = irq_record(2, pc=0x3E02, pc_to=0x3E80, sp_in=0xFF, sp=0xFC,
+                            p_in=0x04, p=0x04)
+        rti = rti_record(3, pc=0x3E80, target=0x3E02, sp_in=0xFC, sp=0xFF)
+        after = rec(4, pc=0x3E02, sp_in=0xFF, cycles=4)
+        text = "\n".join([cap(), start(), first, second, rti, after,
+                          end(instructions=4, cycles=16, return_proven=True,
+                              return_pc=0x3E02)]) + "\n"
+        with self.assertRaisesRegex(ne.NativeRecordError, "exactly one interrupt"):
+            ne.parse_record_stream(text).to_observation(entry_state())
+
+    def test_irq_frame_must_be_three_bytes(self):
+        line = irq_record(1, pc=0x3E02, pc_to=0x3E80, sp_in=0xFF, sp=0xFD)
+        text = "\n".join([cap(), start(), line,
+                          end(instructions=1, cycles=4, return_proven=False,
+                              return_pc=None)]) + "\n"
+        with self.assertRaisesRegex(ne.NativeRecordError, "push three bytes"):
+            ne.parse_record_stream(text)
+
+
+class NativeBlockTransferTests(unittest.TestCase):
+    """Every block opcode stays attributed as block and refused."""
+
+    OPCODES = (0x73, 0xC3, 0xD3, 0xE3, 0xF3)  # TII/TDD/TIN/TIA/TAI
+
+    def observation(self, opcode, addr, width):
+        text = "\n".join([
+            cap(), start(),
+            rec(1, cycles=4, opcode=opcode,
+                writes=[write(addr, width=width, value=None, kind="block")]),
+            end(status="rejected", reason="write_outside_allowlist",
+                instructions=1, cycles=4, return_proven=False,
+                return_pc=None, writes=1),
+        ]) + "\n"
+        return ne.parse_record_stream(text).to_observation(entry_state())
+
+    def test_every_block_opcode_is_attributed_and_refused(self):
+        for opcode in self.OPCODES:
+            for addr, width in ((0x3E50, 1), (0x3E50, 2), (0x3E50, 8),
+                                (0x1802, 1), (0x5000, 1)):
+                with self.subTest(opcode=opcode, addr=addr, width=width):
+                    observation = self.observation(opcode, addr, width)
+                    self.assertEqual(observation.abort,
+                                     ne.ABORT_BLOCK_TRANSFER)
+                    self.assertFalse(observation.returned)
+
+    def test_block_with_unknown_operand_is_still_block(self):
+        text = "\n".join([
+            cap(), start(),
+            rec(1, cycles=4, opcode=0x73,
+                writes=[write(None, width=None, value=None, kind="block")]),
+            end(status="rejected", reason="write_outside_allowlist",
+                instructions=1, cycles=4, return_proven=False,
+                return_pc=None, writes=1),
+        ]) + "\n"
+        observation = ne.parse_record_stream(text).to_observation(entry_state())
+        self.assertEqual(observation.abort, ne.ABORT_BLOCK_TRANSFER)
+
+    def test_block_to_a_forbidden_region_is_refused(self):
+        # $1802 is always refused by the MMIO policy; the block refusal comes
+        # first because the transfer is not attributable to one store.
+        observation = self.observation(0x73, 0x1802, 1)
+        self.assertEqual(observation.abort, ne.ABORT_BLOCK_TRANSFER)

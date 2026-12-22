@@ -416,13 +416,18 @@ This is not a genuine executor and the gate stays BLOCKED. The exact gaps are:
    and block transfers are outside it; those opcodes are recorded as
    `vdc`/`block` and refused, not measured. Even for ordinary stores the diff
    does not attribute effects to individual bus cycles.
-5. **No interrupt-return proof.** Only RTS is proven; RTI and IRQ/NMI entry are
-   not. A dynamic MPR change rejects the run.
+5. **Interrupt-return proof covers one entry/return pair.** RTI is proven with
+   the same corroboration as RTS (three bytes popped, entry stack restored,
+   post-return record at the stack-derived target, `END` agreement), and an
+   observed IRQ/BRK entry must be matched by that RTI; an unmatched entry stays
+   `UNKNOWN` and is refused. Nested interrupts, or an RTI that restores an
+   unmasked I state, are refused rather than modelled. NMI is not a HuC6280
+   input. A dynamic MPR change still rejects the run.
 6. **No genuine ABI enablement.** The adapter is wired into the permit/envelope
    path as an explicitly marked `NATIVE` executor, but it executes a synthetic
    guest only: there is no System Card ABI claim, the JSR gate stays BLOCKED
-   and `GENUINE_EXECUTION_DISABLED` is unchanged. RTI/IRQ entry is `UNKNOWN`,
-   and MMIO is detected/refused rather than pre-blocked.
+   and `GENUINE_EXECUTION_DISABLED` is unchanged. MMIO is detected/refused
+   rather than pre-blocked.
 7. **Licensing.** The probe links the pinned GPL-3.0 core. GPL compliance for
    linking, local execution and CI execution is unverified, as recorded in
    `docs/173-safety-monitor-limits.md`.
