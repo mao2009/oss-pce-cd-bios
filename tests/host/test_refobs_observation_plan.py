@@ -427,14 +427,64 @@ class ArtifactTests(unittest.TestCase):
 
 
 class ReturnEvidenceTests(unittest.TestCase):
-    def test_only_an_executed_rts_proof_is_classified(self):
+    def test_proven_rts_is_still_classified_as_rts(self):
         observation = make_observation(
-            returned=True, return_proven=True, exit=make_entry_state(), abort=None
+            returned=True, return_proven=True, exit=make_entry_state(), abort=None,
+            return_kind=OP.RETURN_PROVEN_RTS,
         )
         self.assertEqual(OP.return_evidence(observation), OP.RETURN_PROVEN_RTS)
         artifact = OP.observation_artifact(observation)
         self.assertEqual(artifact["return_kind"], OP.RETURN_PROVEN_RTS)
         self.assertIs(artifact["return_proven"], True)
+
+    def test_proven_rti_is_never_classified_as_rts(self):
+        observation = make_observation(
+            returned=True, return_proven=True, exit=make_entry_state(), abort=None,
+            return_kind=OP.RETURN_PROVEN_RTI,
+        )
+        kind = OP.return_evidence(observation)
+        self.assertEqual(kind, OP.RETURN_PROVEN_RTI)
+        self.assertNotEqual(kind, OP.RETURN_PROVEN_RTS)
+        artifact = OP.observation_artifact(observation)
+        self.assertEqual(artifact["return_kind"], OP.RETURN_PROVEN_RTI)
+        self.assertIs(artifact["return_proven"], True)
+
+    def test_proven_return_without_a_recorded_kind_keeps_the_proof(self):
+        observation = make_observation(
+            returned=True, return_proven=True, exit=make_entry_state(), abort=None,
+            return_kind=None,
+        )
+        self.assertEqual(OP.return_evidence(observation), OP.RETURN_UNKNOWN)
+        artifact = OP.observation_artifact(observation)
+        self.assertEqual(artifact["return_kind"], OP.RETURN_UNKNOWN)
+        self.assertIs(artifact["return_proven"], True)
+
+    def test_unrecorded_kind_is_never_guessed_as_rts(self):
+        # No kind token can promote a return that the observation does not prove.
+        for overrides in (
+            {"returned": True, "return_proven": False},
+            {"returned": False, "return_proven": True},
+        ):
+            with self.subTest(overrides=overrides):
+                observation = make_observation(
+                    **dict({"exit": make_entry_state(), "abort": None,
+                            "return_kind": OP.RETURN_PROVEN_RTS}, **overrides)
+                )
+                self.assertEqual(OP.return_evidence(observation), OP.RETURN_UNKNOWN)
+                self.assertIs(
+                    OP.observation_artifact(observation)["return_proven"], False
+                )
+
+    def test_observation_contract_validates_the_return_kind(self):
+        for value in (None, "RTS", "RTI"):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    make_observation(return_kind=value).return_kind, value
+                )
+        for value in ("UNKNOWN", "rts", 1, True, object()):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    make_observation(return_kind=value)
 
     def test_unproven_return_is_never_marked_proven(self):
         cases = {
@@ -474,8 +524,8 @@ class ReturnEvidenceTests(unittest.TestCase):
                 )
 
     def test_rti_and_irq_entry_are_unknown(self):
-        # An Observation carries no opcode trace: an RTI or an IRQ/NMI entry is
-        # indistinguishable from any other unproven return and must be UNKNOWN.
+        # These observations carry no return kind and no return proof: an RTI or
+        # an IRQ/NMI entry is indistinguishable from any other unproven return.
         for observation in (
             make_observation(returned=True, return_proven=False),
             make_observation(entry=make_entry_state(p=0x20), exit=None),

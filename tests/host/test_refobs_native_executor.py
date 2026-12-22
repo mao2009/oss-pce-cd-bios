@@ -111,6 +111,7 @@ class ParseTests(unittest.TestCase):
         observation = run.to_observation(entry_state())
         self.assertTrue(observation.returned)
         self.assertTrue(observation.return_proven)
+        self.assertEqual(observation.return_kind, ne.RETURN_PROOF_RTS)
         self.assertIsNone(observation.abort)
         self.assertEqual(observation.instructions, 2)
         self.assertEqual(observation.ram_delta, {0x21FE: 0x07, 0x21FF: 0x3E})
@@ -546,6 +547,7 @@ class NativeBudgetBoundaryTests(unittest.TestCase):
         observation = run.to_observation(entry_state())
         self.assertEqual(observation.abort, ne.ABORT_RETURN_NOT_PROVEN)
         self.assertFalse(observation.returned)
+        self.assertIsNone(observation.return_kind)
 
 
 class NativeEnvelopeTests(unittest.TestCase):
@@ -1882,6 +1884,7 @@ class NativeRtiTests(unittest.TestCase):
         self.assertIsNone(observation.abort)
         self.assertTrue(observation.returned)
         self.assertTrue(observation.return_proven)
+        self.assertEqual(observation.return_kind, ne.RETURN_PROOF_RTI)
         self.assertEqual(observation.exit.sp, 0xFF)
         self.assertEqual(observation.exit.p, 0x04)
 
@@ -1962,6 +1965,7 @@ class NativeIrqEntryTests(unittest.TestCase):
         self.assertIsNone(observation.abort)
         self.assertTrue(observation.return_proven)
         self.assertTrue(observation.returned)
+        self.assertEqual(observation.return_kind, ne.RETURN_PROOF_RTI)
 
     def test_irq_entry_without_return_is_refused(self):
         irq = irq_record(1, pc=0x3E02, pc_to=0x3E80, sp_in=0xFF, sp=0xFC)

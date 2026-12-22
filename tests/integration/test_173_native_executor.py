@@ -70,6 +70,7 @@ class NativeExecutorRealCore(unittest.TestCase):
         self.assertIsNone(observation.abort)
         self.assertTrue(observation.returned)
         self.assertTrue(observation.return_proven)
+        self.assertEqual(observation.return_kind, ne.RETURN_PROOF_RTS)
         self.assertGreater(observation.instructions, 0)
         self.assertIn(0x3E50, observation.ram_delta)
         self.assertIn(0x3E51, observation.ram_delta)
@@ -81,6 +82,7 @@ class NativeExecutorRealCore(unittest.TestCase):
         self.assertEqual(observation.abort, ne.ABORT_RETURN_NOT_PROVEN)
         self.assertFalse(observation.returned)
         self.assertFalse(observation.return_proven)
+        self.assertIsNone(observation.return_kind)
 
     def test_rti_return_is_proven_like_rts(self):
         # The guest pushes a synthetic interrupt frame and executes RTI, so the
@@ -91,6 +93,7 @@ class NativeExecutorRealCore(unittest.TestCase):
         self.assertIsNone(observation.abort)
         self.assertTrue(observation.returned)
         self.assertTrue(observation.return_proven)
+        self.assertEqual(observation.return_kind, ne.RETURN_PROOF_RTI)
 
     def test_irq_entry_is_captured_and_matched_by_its_rti(self):
         # One IRQ entry, its handler's RTI and the interrupted BRA * are all

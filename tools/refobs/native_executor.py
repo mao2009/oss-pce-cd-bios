@@ -388,6 +388,11 @@ class NativeRun:
             returned = False
             return_proven = False
             exit_state = None
+        return_kind = None
+        if return_proven:
+            # The corroborated return record is exactly one RTS or one RTI, so
+            # the kind is known here instead of being inferred downstream.
+            return_kind = RETURN_PROOF_RTS if return_record.rts else RETURN_PROOF_RTI
         return Observation(
             entry=entry,
             exit=exit_state,
@@ -398,6 +403,7 @@ class NativeRun:
             returned=returned,
             return_proven=return_proven,
             abort=abort,
+            return_kind=return_kind,
         )
 
     def _policy_abort(self):
@@ -1341,6 +1347,7 @@ def _normalize_observation(observation, state):
         returned=observation.returned,
         return_proven=observation.return_proven,
         abort=observation.abort,
+        return_kind=observation.return_kind,
     )
 
 
