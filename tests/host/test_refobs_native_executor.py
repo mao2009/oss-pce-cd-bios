@@ -43,11 +43,13 @@ def entry_state(**overrides):
 
 
 def cap(*, instruction_step=True, write_trace=True, return_proof=True,
+        write_attribution=False,
         max_instructions=64, max_record_bytes=ne.MAX_RECORD_BYTES):
     return ("CAP {\"schema\":\"%s\",\"instruction_step\":%s,\"write_trace\":%s,"
-            "\"return_proof\":%s,\"max_instructions\":%d,\"max_record_bytes\":%d}"
+            "\"return_proof\":%s%s,\"max_instructions\":%d,\"max_record_bytes\":%d}"
             % (ne.NATIVE_SCHEMA, str(instruction_step).lower(),
                str(write_trace).lower(), str(return_proof).lower(),
+               ",\"write_attribution\":true" if write_attribution else "",
                max_instructions, max_record_bytes))
 
 
@@ -61,21 +63,31 @@ def start(**overrides):
 
 def rec(seq, *, pc=0x3E00, sp=0xFF, sp_in=None, a=0, x=0, y=0, p=0x04, mpr=None,
         cycles=4, opcode=0xA9, rts=False, rts_target=None, mpr_changed=False,
-        writes=()):
+        writes=(), mpr_in=None):
     return ("REC {\"seq\":%d,\"pc\":%d,\"sp\":%d,\"sp_in\":%d,\"a\":%d,\"x\":%d,\"y\":%d,\"p\":%d,"
-            "\"mpr\":%s,\"cycles\":%d,\"opcode\":%d,\"rts\":%s,"
+            "\"mpr\":%s%s,\"cycles\":%d,\"opcode\":%d,\"rts\":%s,"
             "\"rts_target\":%s,\"mpr_changed\":%s,\"writes\":[%s]}"
-            % (seq, pc, sp, sp if sp_in is None else sp_in, a, x, y, p, mpr or MPR, cycles, opcode,
+            % (seq, pc, sp, sp if sp_in is None else sp_in, a, x, y, p, mpr or MPR,
+               "" if mpr_in is None else ',"mpr_in":%s' % mpr_in,
+               cycles, opcode,
                str(rts).lower(),
                "null" if rts_target is None else str(rts_target),
                str(mpr_changed).lower(), ",".join(writes)))
 
 
-def write(addr, width=1, value=0x5A, kind="memory"):
-    return ("{\"addr\":%s,\"width\":%s,\"value\":%s,\"kind\":\"%s\"}"
+def write(addr, width=1, value=0x5A, kind="memory", bank=None, region=None,
+          origin=None):
+    extra = ""
+    if bank is not None or region is not None:
+        extra += ",\"bank\":%s,\"region\":%s" % (
+            "null" if bank is None else bank,
+            "null" if region is None else '"%s"' % region)
+    if origin is not None:
+        extra += ",\"origin\":\"%s\"" % origin
+    return ("{\"addr\":%s,\"width\":%s,\"value\":%s,\"kind\":\"%s\"%s}"
             % ("null" if addr is None else addr,
                "null" if width is None else width,
-               "null" if value is None else value, kind))
+               "null" if value is None else value, kind, extra))
 
 
 def end(*, status="ok", reason="", instructions=2, cycles=8,
@@ -300,6 +312,216 @@ class ParseTests(unittest.TestCase):
                               return_pc=None)]) + "\n"
         with self.assertRaisesRegex(ne.NativeRecordError, "nesting"):
             ne.parse_record_stream(text)
+
+
+class NativeAttributionTests(unittest.TestCase):
+    """Physical-bank, target-class and write-origin attribution (Issue #1306)."""
+
+    def single(self, writes, *, mpr=MPR, mpr_in=None, mpr_changed=False,
+               opcode=0xA9, allow=(ne.ALLOW_START, ne.ALLOW_END), **end_kwargs):
+        record = rec(1, mpr=mpr, mpr_in=mpr if mpr_in is None else mpr_in,
+                     writes=writes, mpr_changed=mpr_changed, opcode=opcode)
+        values = dict(instructions=1, cycles=4, writes=len(writes),
+                      return_proven=False, return_pc=None,
+                      allow_start=allow[0], allow_end=allow[1])
+        values.update(end_kwargs)
+        return "\n".join([cap(write_attribution=True), start(), record,
+                          end(**values)]) + "\n"
+
+    def returned(self, writes):
+        rts = rec(1, pc=0x3E15, sp=0xFF, sp_in=0xFD, rts=True, rts_target=0x3E08,
+                  opcode=0x60, mpr_in=MPR, writes=writes)
+        after = rec(2, pc=0x3E08, sp=0xFF, sp_in=0xFF, cycles=4, mpr_in=MPR)
+        return "\n".join([cap(write_attribution=True), start(), rts, after,
+                          end(instructions=2, cycles=8, writes=len(writes),
+                              return_proven=True, return_pc=0x3E08)]) + "\n"
+
+    def test_attribution_capability_requires_mpr_in(self):
+        text = "\n".join([cap(write_attribution=True), start(), rec(1),
+                          end(instructions=1, cycles=4, return_proven=False,
+                              return_pc=None)]) + "\n"
+        with self.assertRaisesRegex(ne.NativeRecordError, "mpr_in"):
+            ne.parse_record_stream(text)
+
+    def test_attribution_capability_requires_an_origin(self):
+        with self.assertRaisesRegex(ne.NativeRecordError, "origin"):
+            ne.parse_record_stream(self.single(
+                [write(0x3E50, bank=0xF8, region="wram")]))
+
+    def test_memory_write_requires_bank_and_region(self):
+        with self.assertRaisesRegex(ne.NativeRecordError, "bank"):
+            ne.parse_record_stream(self.single([write(0x3E50, origin="cpu")]))
+
+    def test_bank_and_region_are_given_together(self):
+        with self.assertRaisesRegex(ne.NativeRecordError, "together"):
+            ne.parse_record_stream(self.single(
+                [write(0x3E50, bank=0xF8, origin="cpu")]))
+
+    def test_malformed_mpr_in_is_refused(self):
+        text = "\n".join([cap(write_attribution=True), start(),
+                          rec(1, mpr_in=[0, 0xF8]),
+                          end(instructions=1, cycles=4, return_proven=False,
+                              return_pc=None)]) + "\n"
+        with self.assertRaisesRegex(ne.NativeRecordError, "MPR"):
+            ne.parse_record_stream(text)
+
+    def test_unknown_origin_vocabulary_is_refused(self):
+        with self.assertRaisesRegex(ne.NativeRecordError, "origin"):
+            ne.parse_record_stream(self.single(
+                [write(0x3E50, bank=0xF8, region="wram", origin="dma")]))
+
+    def test_stack_write_is_classified_stack(self):
+        run = ne.parse_record_stream(self.returned(
+            [write(0x21FE, value=0x07, bank=0xF8, region="wram", origin="cpu")]))
+        (item,) = run.attributions()
+        self.assertEqual((item.bank, item.region, item.target, item.origin),
+                         (0xF8, "wram", "stack", "cpu"))
+        self.assertIsNone(run.to_observation(entry_state()).abort)
+
+    def test_zero_page_and_work_ram_are_distinguished(self):
+        run = ne.parse_record_stream(self.single([
+            write(0x2010, value=0x01, bank=0xF8, region="wram", origin="cpu"),
+            write(0x3E50, value=0x02, bank=0xF8, region="wram", origin="cpu")],
+            mpr=[0xF8, 0xF8, 0, 0, 0, 0, 0, 0]))
+        self.assertEqual([item.target for item in run.attributions()],
+                         ["zero_page", "ram"])
+
+    def test_huc6280_zero_page_is_the_page_one_window(self):
+        # The CPU's zero page is $2000-$20FF (page 1 when MPR1 maps work RAM),
+        # not the $0000-$00FF window at the bottom of the logical space.
+        run = ne.parse_record_stream(self.single([
+            write(0x2000, value=0x01, bank=0xF8, region="wram", origin="cpu"),
+            write(0x2010, value=0x02, bank=0xF8, region="wram", origin="cpu"),
+            write(0x20FF, value=0x03, bank=0xF8, region="wram", origin="cpu")],
+            mpr=[0xF8, 0xF8, 0, 0, 0, 0, 0, 0]))
+        self.assertEqual([item.target for item in run.attributions()],
+                         ["zero_page", "zero_page", "zero_page"])
+
+    def test_mpr0_window_is_work_ram_not_zero_page(self):
+        # $0000-$1FFF is whatever MPR0 maps, never the HuC6280 zero page.
+        run = ne.parse_record_stream(self.single([
+            write(0x0000, value=0x01, bank=0xF8, region="wram", origin="cpu"),
+            write(0x00FF, value=0x02, bank=0xF8, region="wram", origin="cpu"),
+            write(0x1FFF, value=0x03, bank=0xF8, region="wram", origin="cpu")],
+            mpr=[0xF8, 0xF8, 0, 0, 0, 0, 0, 0],
+            allow=(0x0000, ne.ALLOW_END)))
+        self.assertEqual([item.target for item in run.attributions()],
+                         ["ram", "ram", "ram"])
+
+    def test_page_one_classification_boundaries(self):
+        cases = ((0x2000, "zero_page"), (0x20FF, "zero_page"),
+                 (0x2100, "stack"), (0x21FF, "stack"),
+                 (0x2200, "ram"), (0x3FFF, "ram"))
+        run = ne.parse_record_stream(self.single(
+            [write(addr, value=0x01, bank=0xF8, region="wram", origin="cpu")
+             for addr, _target in cases]))
+        self.assertEqual([item.target for item in run.attributions()],
+                         [target for _addr, target in cases])
+
+    def test_zero_page_bank_disagreeing_with_mpr_is_a_record_error(self):
+        with self.assertRaisesRegex(ne.NativeRecordError, "bank disagrees"):
+            ne.parse_record_stream(self.single(
+                [write(0x2000, bank=0xF7, region="backup_ram", origin="cpu")],
+                mpr=[0xF8, 0xF8, 0, 0, 0, 0, 0, 0])).to_observation(entry_state())
+
+    def test_zero_page_write_on_a_changed_page_is_refused(self):
+        text = "\n".join([
+            cap(), start(),
+            rec(1, mpr=[0xF8, 0x00, 0, 0, 0, 0, 0, 0],
+                mpr_in=[0xF8, 0xF8, 0, 0, 0, 0, 0, 0],
+                writes=[write(0x2000, value=0x11)]),
+            end(instructions=1, cycles=4, writes=1, return_proven=False,
+                return_pc=None)]) + "\n"
+        run = ne.parse_record_stream(text)
+        self.assertEqual(run.attributions()[0].target, "ambiguous")
+        self.assertEqual(run.to_observation(entry_state()).abort,
+                         ne.ABORT_MPR_CHANGED)
+
+    def test_interrupt_origin_is_accepted_on_the_stack(self):
+        run = ne.parse_record_stream(self.returned(
+            [write(0x21FE, value=0x07, bank=0xF8, region="wram",
+                   origin="interrupt")]))
+        (item,) = run.attributions()
+        self.assertEqual((item.target, item.origin), ("stack", "interrupt"))
+        self.assertIsNone(run.to_observation(entry_state()).abort)
+
+    def test_unknown_origin_is_refused(self):
+        observation = ne.parse_record_stream(self.single(
+            [write(0x3E50, bank=0xF8, region="wram", origin="unknown")]
+        )).to_observation(entry_state())
+        self.assertEqual(observation.abort, ne.ABORT_WRITE_UNATTRIBUTED)
+
+    def test_block_origin_memory_write_is_refused(self):
+        observation = ne.parse_record_stream(self.single(
+            [write(0x3E50, bank=0xF8, region="wram", origin="block")],
+            opcode=0x73)).to_observation(entry_state())
+        self.assertEqual(observation.abort, ne.ABORT_BLOCK_TRANSFER)
+
+    def test_vdc_origin_is_refused_as_vdc(self):
+        observation = ne.parse_record_stream(self.single(
+            [write(0x0000, value=None, kind="vdc", origin="vdc")]
+        )).to_observation(entry_state())
+        self.assertEqual(observation.abort, ne.ABORT_VDC_WRITE)
+
+    def test_hardware_region_is_refused_as_hardware_page(self):
+        text = self.single(
+            [write(0x3E50, bank=0xFF, region="hardware", origin="cpu")],
+            mpr=[0x00, 0xFF, 0, 0, 0, 0, 0, 0], mpr_changed=True,
+            hardware_page_reachable=True)
+        run = ne.parse_record_stream(text)
+        self.assertEqual(run.attributions()[0].target, "hardware_page")
+        self.assertEqual(run.to_observation(entry_state()).abort,
+                         ne.ABORT_HARDWARE_PAGE)
+
+    def test_unmapped_region_is_refused(self):
+        # mpr_changed is off only to isolate the write classifier from the
+        # earlier MPR_CHANGED rule (which this mapping change would also hit).
+        text = self.single(
+            [write(0x3E50, bank=0x88, region="unused", origin="cpu")],
+            mpr=[0x00, 0x88, 0, 0, 0, 0, 0, 0])
+        run = ne.parse_record_stream(text)
+        self.assertEqual(run.attributions()[0].target, "unmapped")
+        self.assertEqual(run.to_observation(entry_state()).abort,
+                         ne.ABORT_WRITE_UNATTRIBUTED)
+
+    def test_backup_ram_region_is_refused(self):
+        text = self.single(
+            [write(0x3E50, bank=0xF7, region="backup_ram", origin="cpu")],
+            mpr=[0x00, 0xF7, 0, 0, 0, 0, 0, 0], mpr_changed=True)
+        self.assertEqual(ne.parse_record_stream(text).to_observation(
+            entry_state()).abort, ne.ABORT_BRAM_UNGUARDED)
+
+    def test_bank_disagreeing_with_mpr_is_a_record_error(self):
+        with self.assertRaisesRegex(ne.NativeRecordError, "bank disagrees"):
+            ne.parse_record_stream(self.single(
+                [write(0x3E50, bank=0xF7, region="backup_ram", origin="cpu")]
+            )).to_observation(entry_state())
+
+    def test_changed_page_is_refused_even_without_the_mpr_changed_flag(self):
+        text = "\n".join([
+            cap(), start(),
+            rec(1, mpr=[0x00, 0x00, 0, 0, 0, 0, 0, 0],
+                mpr_in=[0x00, 0xF8, 0, 0, 0, 0, 0, 0],
+                writes=[write(0x3E50, value=0x11)]),
+            end(instructions=1, cycles=4, writes=1, return_proven=False,
+                return_pc=None)]) + "\n"
+        observation = ne.parse_record_stream(text).to_observation(entry_state())
+        self.assertEqual(observation.abort, ne.ABORT_MPR_CHANGED)
+
+    def test_mpr_in_with_the_hardware_page_is_a_hardware_refusal(self):
+        text = "\n".join([
+            cap(), start(),
+            rec(1, mpr=[0x00, 0xF8, 0, 0, 0, 0, 0, 0],
+                mpr_in=[0x00, 0xFF, 0, 0, 0, 0, 0, 0]),
+            end(instructions=1, cycles=4, return_proven=False, return_pc=None)]) + "\n"
+        observation = ne.parse_record_stream(text).to_observation(entry_state())
+        self.assertEqual(observation.abort, ne.ABORT_HARDWARE_PAGE)
+
+    def test_legacy_stream_keeps_the_previous_resolution(self):
+        # Without attribution fields the adapter still resolves the bank from
+        # the post-instruction MPR, exactly as before this change.
+        run = ne.parse_record_stream(returned_stream())
+        self.assertEqual([item.target for item in run.attributions()], ["ram", "ram"])
 
 
 class ChildTests(unittest.TestCase):
@@ -1396,13 +1618,21 @@ class NativeLaunchBoundaryTests(unittest.TestCase):
         # Mutant: if _finalize_process swallowed its error, the specific
         # cleanup refusal asserted above would be absent.
         executor = self.executor(script=self.child_script(sleep=0.0))
-        with mock.patch.object(executor, "_await_group_gone", return_value=False), \
+        spawned = []
+        real_popen = ne.subprocess.Popen
+
+        def spawn(*args, **kwargs):
+            process = real_popen(*args, **kwargs)
+            spawned.append(process)
+            return process
+
+        with mock.patch.object(ne.subprocess, "Popen", side_effect=spawn), \
+                mock.patch.object(executor, "_await_group_gone", return_value=False), \
                 mock.patch.object(executor, "_finalize_process", return_value=None):
             with self.assertRaises(ne.NativeProbeError) as caught:
                 executor.run()
         self.assertNotIn("probe cleanup failed", str(caught.exception))
-        self.wait_for_pid()
-        self.force_cleanup(self.pid())
+        self.reap_spawned(spawned)
 
     def test_expired_deadline_refuses_before_launch(self):
         executor = self.executor()
@@ -1453,30 +1683,65 @@ class NativeLaunchBoundaryTests(unittest.TestCase):
         except OSError:
             pass
 
+    def reap_spawned(self, processes):
+        """Kill and reap through the Popen objects themselves.
+
+        A bare ``waitpid`` reaps the OS child but leaves the Popen's
+        ``returncode`` unset, so collecting it later emits a ResourceWarning
+        that can pollute an unrelated test's captured stderr.
+        """
+        for process in processes:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            try:
+                process.wait(timeout=5)
+            except ne.subprocess.TimeoutExpired:
+                pass
+
     def test_cleanup_failure_during_timeout_is_not_a_clean_timeout(self):
         executor = self.executor(script=self.child_script(sleep=5.0),
                                  timeout_s=0.05)
         cleanup_error = ne.NativeProbeError("injected unreaped child")
-        with mock.patch.object(executor, "_finalize_process",
-                               return_value=cleanup_error):
+        spawned = []
+        real_popen = ne.subprocess.Popen
+
+        def spawn(*args, **kwargs):
+            process = real_popen(*args, **kwargs)
+            spawned.append(process)
+            return process
+
+        with mock.patch.object(ne.subprocess, "Popen", side_effect=spawn), \
+                mock.patch.object(executor, "_finalize_process",
+                                  return_value=cleanup_error):
             with self.assertRaises(ne.NativeProbeError) as caught:
                 executor.run()
         # A NativeProbeTimeout here would hide the leak.
         self.assertNotIsInstance(caught.exception, ne.NativeProbeTimeout)
-        self.wait_for_pid()
-        self.force_cleanup(self.pid())
+        self.reap_spawned(spawned)
 
     def test_surviving_group_is_not_a_clean_timeout(self):
         executor = self.executor(script=self.child_script(sleep=5.0),
                                  timeout_s=0.05)
-        with mock.patch.object(executor, "_await_group_gone",
-                               return_value=False):
+        spawned = []
+        real_popen = ne.subprocess.Popen
+
+        def spawn(*args, **kwargs):
+            process = real_popen(*args, **kwargs)
+            spawned.append(process)
+            return process
+
+        with mock.patch.object(ne.subprocess, "Popen", side_effect=spawn), \
+                mock.patch.object(executor, "_await_group_gone",
+                                  return_value=False):
             with self.assertRaises(ne.NativeProbeError) as caught:
                 executor.run()
         self.assertNotIsInstance(caught.exception, ne.NativeProbeTimeout)
         self.assertNotIn("done", self.sentinel.read_text())
-        if self.pid_file.exists():
-            self.assert_reaped(self.pid())
+        # The injected failure deliberately leaves the group unconfirmed, so
+        # this test must reap it through the Popen object itself.
+        self.reap_spawned(spawned)
 
     def test_no_preexec_fn_and_deadline_environment(self):
         executor = self.executor(script=self.child_script(sleep=0.0))

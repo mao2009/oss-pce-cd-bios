@@ -22,6 +22,15 @@ Design rules:
   expected stack pointer, and an END record agreeing on that target. An IRQ
   entry is captured explicitly and must be matched by a corroborated RTI;
   an unmatched entry is never success. ``returned`` stays correlation.
+- **Attribution, not assumption.** When the probe advertises
+  ``write_attribution``, every write carries the physical bank and region
+  resolved against the MPR mapping in force during the instruction (the
+  before/after snapshots must agree for that page) and an origin (``cpu``,
+  ``interrupt``, ``block``, ``vdc`` or ``unknown``). The target is classified
+  as stack / zero page / work RAM / hardware page / backup RAM / unmapped /
+  non-RAM. Only stack, zero page and work RAM are accepted; an unresolved or
+  ambiguous destination and an unknown origin are refused, never treated as
+  normal RAM.
 - **Bounded.** The probe enforces its own instruction budget and output cap; the
   adapter re-checks both and refuses truncated or over-budget output instead of
   returning a partial observation.
@@ -58,6 +67,12 @@ MAX_INSTRUCTIONS = 100000
 MAX_RECORD_BYTES = 4 * 1024 * 1024
 MAX_WRITES_PER_RECORD = 4096
 MAX_REASON = 64
+# The probe reports CPU logical addresses: it indexes the eight 8 KiB CPU
+# pages and resolves bank = record.mpr[addr >> 13]. On the HuC6280 work RAM
+# is mapped at $2000-$3FFF, so zero page is $2000-$20FF and the stack page is
+# $2100-$21FF. $0000-$1FFF is whatever MPR0 maps, never the zero page.
+ZERO_PAGE_BASE = 0x2000
+ZERO_PAGE_TOP = ZERO_PAGE_BASE + 0xFF
 # The probe's S register is the low byte of the page-1 stack address. The
 # contract's EntryState.sp is the effective 16-bit address (preflight.py).
 STACK_BASE = 0x2100
@@ -144,16 +159,29 @@ def _restore_sigalrm(previous):
 
 
 _WRITE_KINDS = frozenset({"memory", "attempted", "unattributed", "vdc", "block"})
+# Physical-bank regions the probe can name (Memory::GetBankType in the pinned
+# core). They are evidence from the child, so the adapter cross-checks them
+# against the MPR-resolved bank where that is structurally knowable.
+_REGIONS = frozenset({"rom", "bios", "card_ram", "backup_ram", "wram",
+                      "cdrom_ram", "hardware", "unused"})
+# Who produced a write. ``unknown`` is always refused.
+_ORIGINS = frozenset({"cpu", "interrupt", "block", "vdc", "unknown"})
 _STATUSES = frozenset({"ok", "rejected", "budget_exhausted", "output_cap"})
 _CAP_KEYS = frozenset({"schema", "instruction_step", "write_trace", "return_proof",
                       "max_instructions", "max_record_bytes"})
+# Later probe revisions advertise write attribution; older streams stay valid
+# and keep the pre-attribution behaviour.
+_CAP_OPTIONAL = {"write_attribution": False}
 _START_KEYS = frozenset({"pc", "sp", "a", "x", "y", "p", "mpr"})
 _REC_KEYS = frozenset({"seq", "pc", "sp", "sp_in", "a", "x", "y", "p", "mpr", "cycles", "opcode",
                       "rts", "rts_target", "mpr_changed", "writes"})
 # Later probe revisions add these; older streams without them stay valid.
-_REC_OPTIONAL = {"rti": False, "rti_target": None, "p_popped": None, "irq": None}
+_REC_OPTIONAL = {"rti": False, "rti_target": None, "p_popped": None, "irq": None,
+                 "mpr_in": None}
 _IRQ_KEYS = frozenset({"vector", "pc", "pc_to", "sp_in", "sp", "p_in", "p", "p_pushed"})
 _WRITE_KEYS = frozenset({"addr", "width", "value", "kind"})
+# Per-write attribution added with the attribution capability.
+_WRITE_OPTIONAL = {"bank": None, "region": None, "origin": None}
 _END_KEYS = frozenset({"status", "reason", "instructions", "cycles", "return_proven",
                       "return_pc", "writes", "allow_start", "allow_end",
                       "mpr_changed", "hardware_page_reachable"})
@@ -190,6 +218,7 @@ class Capabilities:
     instruction_step: bool
     write_trace: bool
     return_proof: bool
+    write_attribution: bool = False
 
 
 @dataclass(frozen=True)
@@ -209,6 +238,30 @@ class WriteRecord:
     width: int | None
     value: int | None
     kind: str
+    bank: int | None = None
+    region: str | None = None
+    origin: str | None = None
+
+
+@dataclass(frozen=True)
+class WriteAttribution:
+    """One write resolved against the mapping in force when it happened.
+
+    ``target`` is the classified destination: ``stack``, ``zero_page``, ``ram``,
+    ``hardware_page``, ``backup_ram``, ``unmapped``, ``non_ram``, ``ambiguous``
+    (the page mapping changed during the instruction) or ``unknown`` (no
+    address). Only ``stack``/``zero_page``/``ram`` are ever accepted.
+    """
+
+    seq: int
+    addr: int | None
+    width: int | None
+    value: int | None
+    kind: str
+    bank: int | None
+    region: str | None
+    target: str
+    origin: str
 
 
 @dataclass(frozen=True)
@@ -246,6 +299,7 @@ class InstructionRecord:
     rti_target: int | None = None
     p_popped: int | None = None
     irq: IrqRecord | None = None
+    mpr_in: tuple | None = None
 
 
 @dataclass(frozen=True)
@@ -368,19 +422,17 @@ class NativeRun:
         ram_delta = {}
         bram_delta = {}
         mmio = []
-        for record in self.records:
-            for write in record.writes:
-                if write.addr is None:
-                    continue
-                bank = record.mpr[write.addr >> 13]
-                width = write.width if write.width is not None else 1
-                if write.kind == "vdc" or bank == 0xFF:
-                    mmio.append((write.addr, width))
-                elif write.kind == "memory" and write.value is not None:
-                    if bank == 0xF7:
-                        bram_delta[write.addr] = write.value
-                    else:
-                        ram_delta[write.addr] = write.value
+        for item in self.attributions():
+            if item.addr is None:
+                continue
+            width = item.width if item.width is not None else 1
+            if item.kind == "vdc" or item.target == "hardware_page" or item.bank == 0xFF:
+                mmio.append((item.addr, width))
+            elif item.kind == "memory" and item.value is not None:
+                if item.target == "backup_ram":
+                    bram_delta[item.addr] = item.value
+                elif item.target in ("stack", "zero_page", "ram"):
+                    ram_delta[item.addr] = item.value
         if bram_delta and abort is None:
             # The native path has no disposable BRAM image wired to it, so a
             # write that reached bank $F7 is refused instead of being reported.
@@ -406,34 +458,130 @@ class NativeRun:
             return_kind=return_kind,
         )
 
+    @staticmethod
+    def _classify(addr, region):
+        """Classify one write target from its CPU address and physical region."""
+        if region == "hardware":
+            return "hardware_page"
+        if region == "backup_ram":
+            return "backup_ram"
+        if region == "unused":
+            return "unmapped"
+        if region == "wram":
+            if STACK_BASE <= addr <= STACK_TOP:
+                return "stack"
+            if ZERO_PAGE_BASE <= addr <= ZERO_PAGE_TOP:
+                return "zero_page"
+            return "ram"
+        # ROM/BIOS/card/CD-ROM RAM: mapped, but not the work RAM this path
+        # accepts writes to.
+        return "non_ram"
+
+    def attributions(self):
+        """Resolve every write against the mapping in force when it happened.
+
+        The MPR snapshot before and after the instruction are compared per
+        written page. A page whose mapping changed is ``ambiguous`` (or
+        ``hardware_page`` when either side is ``$FF``): its bank is never
+        guessed. A child-claimed bank or region that contradicts the resolved
+        mapping is a record error, not a policy refusal.
+        """
+        result = []
+        for record in self.records:
+            mpr_in = record.mpr_in if record.mpr_in is not None else record.mpr
+            for write in record.writes:
+                origin = write.origin if write.origin is not None else "cpu"
+                if write.addr is None:
+                    result.append(WriteAttribution(
+                        seq=record.seq, addr=None, width=write.width,
+                        value=write.value, kind=write.kind, bank=None,
+                        region=write.region, target="unknown", origin=origin))
+                    continue
+                page = write.addr >> 13
+                before = mpr_in[page]
+                after = record.mpr[page]
+                if before != after:
+                    target = "hardware_page" if 0xFF in (before, after) else "ambiguous"
+                    bank = None
+                else:
+                    target = None
+                    bank = before
+                if write.bank is not None:
+                    if bank is None:
+                        raise NativeRecordError(
+                            f"REC {record.seq}: write claims a bank on a changing page")
+                    if write.bank != bank:
+                        raise NativeRecordError(
+                            f"REC {record.seq}: write bank disagrees with the MPR mapping")
+                region = write.region
+                if region is not None and bank is not None:
+                    if (region == "hardware") != (bank == 0xFF):
+                        raise NativeRecordError(
+                            f"REC {record.seq}: hardware region without the hardware page")
+                    if region == "backup_ram" and bank != 0xF7:
+                        raise NativeRecordError(
+                            f"REC {record.seq}: backup_ram region outside bank $F7")
+                if target is None:
+                    if region is not None:
+                        target = self._classify(write.addr, region)
+                    else:
+                        # Pre-attribution stream: keep the previous resolution.
+                        target = ("hardware_page" if bank == 0xFF
+                                  else "backup_ram" if bank == 0xF7 else "ram")
+                result.append(WriteAttribution(
+                    seq=record.seq, addr=write.addr, width=write.width,
+                    value=write.value, kind=write.kind, bank=bank,
+                    region=region, target=target, origin=origin))
+        return tuple(result)
+
     def _policy_abort(self):
-        if self.end.hardware_page_reachable or any(0xFF in record.mpr
-                                                    for record in self.records):
+        if self.end.hardware_page_reachable or any(
+                0xFF in record.mpr
+                or (record.mpr_in is not None and 0xFF in record.mpr_in)
+                for record in self.records):
             return ABORT_HARDWARE_PAGE
-        if any(BRAM_MPR in record.mpr for record in self.records):
+        if any(BRAM_MPR in record.mpr
+               or (record.mpr_in is not None and BRAM_MPR in record.mpr_in)
+               for record in self.records):
             return ABORT_BRAM_UNGUARDED
         if self.end.mpr_changed or any(record.mpr_changed for record in self.records):
             return ABORT_MPR_CHANGED
-        for record in self.records:
-            for write in record.writes:
-                if write.kind == "vdc":
-                    return ABORT_VDC_WRITE
-                if write.kind == "block":
-                    return ABORT_BLOCK_TRANSFER
-                if write.kind == "unattributed":
-                    return ABORT_WRITE_UNATTRIBUTED
-                if write.addr is None:
-                    return ABORT_WRITE_UNATTRIBUTED
-                width = write.width if write.width is not None else 1
-                if not (self.end.allow_start <= write.addr
-                        and write.addr + width <= self.end.allow_end):
-                    # The whole access span, not just its first byte, must lie
-                    # inside the allowlist.
-                    return ABORT_WRITE_OUTSIDE
-                if write.kind == "attempted":
-                    # The operand address is inside the allowlist, but the actual
-                    # written byte could not be corroborated: never accept it.
-                    return ABORT_WRITE_UNATTRIBUTED
+        if any(record.mpr_in is not None and record.mpr_in != record.mpr
+               for record in self.records):
+            # A mapping change inside one instruction (even one that reverted)
+            # leaves bank attribution ambiguous: refuse, never guess.
+            return ABORT_MPR_CHANGED
+        for item in self.attributions():
+            if item.kind == "vdc":
+                return ABORT_VDC_WRITE
+            if item.kind == "block":
+                return ABORT_BLOCK_TRANSFER
+            if item.origin == "unknown":
+                return ABORT_WRITE_UNATTRIBUTED
+            if item.origin == "block":
+                return ABORT_BLOCK_TRANSFER
+            if item.origin == "vdc":
+                return ABORT_VDC_WRITE
+            if item.target == "hardware_page":
+                return ABORT_HARDWARE_PAGE
+            if item.target == "backup_ram":
+                return ABORT_BRAM_UNGUARDED
+            if item.target == "ambiguous":
+                return ABORT_MPR_CHANGED
+            if item.addr is None:
+                return ABORT_WRITE_UNATTRIBUTED
+            width = item.width if item.width is not None else 1
+            if not (self.end.allow_start <= item.addr
+                    and item.addr + width <= self.end.allow_end):
+                # The whole access span, not just its first byte, must lie
+                # inside the allowlist.
+                return ABORT_WRITE_OUTSIDE
+            if item.target in ("unmapped", "non_ram", "unknown"):
+                return ABORT_WRITE_UNATTRIBUTED
+            if item.kind == "attempted":
+                # The operand address is inside the allowlist, but the actual
+                # written byte could not be corroborated: never accept it.
+                return ABORT_WRITE_UNATTRIBUTED
         return None
 
     def _corroborated_return(self):
@@ -582,8 +730,9 @@ def _mpr(value, label):
     return tuple(_int(item, f"{label} MPR byte", 0, 0xFF) for item in value)
 
 
-def _read_write(value, label):
-    if type(value) is not dict or set(value) != _WRITE_KEYS:
+def _read_write(value, label, attribution=False):
+    if (type(value) is not dict or not _WRITE_KEYS <= set(value)
+            or not set(value) <= _WRITE_KEYS | set(_WRITE_OPTIONAL)):
         raise NativeRecordError(f"{label}: write record has the wrong key set")
     kind = value["kind"]
     if type(kind) is not str or kind not in _WRITE_KINDS:
@@ -597,6 +746,19 @@ def _read_write(value, label):
         _int(width, f"{label} width", 1, 8)
     if stored is not None:
         _int(stored, f"{label} value", 0, 0xFF)
+    bank = value.get("bank")
+    region = value.get("region")
+    origin = value.get("origin")
+    if bank is not None:
+        _int(bank, f"{label} bank", 0, 0xFF)
+    if region is not None:
+        if type(region) is not str or region not in _REGIONS:
+            raise NativeRecordError(f"{label}: unknown write region {region!r}")
+    if origin is not None:
+        if type(origin) is not str or origin not in _ORIGINS:
+            raise NativeRecordError(f"{label}: unknown write origin {origin!r}")
+    if (bank is None) != (region is None):
+        raise NativeRecordError(f"{label}: bank and region must be given together")
     if kind == "memory":
         if addr is None or width is None or stored is None:
             raise NativeRecordError(f"{label}: a memory write needs addr, width and value")
@@ -614,7 +776,17 @@ def _read_write(value, label):
     else:
         if addr is not None or width is not None or stored is not None:
             raise NativeRecordError(f"{label}: an unattributed write must carry no address")
-    return WriteRecord(addr=addr, width=width, value=stored, kind=kind)
+    if attribution:
+        # The probe that advertises attribution must label every write and
+        # resolve every addressable store to a physical bank and region.
+        if origin is None:
+            raise NativeRecordError(f"{label}: attribution requires an origin")
+        if kind in ("memory", "attempted") and addr is not None and bank is None:
+            raise NativeRecordError(f"{label}: attribution requires bank and region")
+        if kind in ("vdc", "unattributed") and (bank is not None or region is not None):
+            raise NativeRecordError(f"{label}: {kind} write cannot claim a bank")
+    return WriteRecord(addr=addr, width=width, value=stored, kind=kind,
+                       bank=bank, region=region, origin=origin)
 
 
 def _read_start(value):
@@ -653,7 +825,7 @@ def _read_irq(value, seq, record_sp_in, record_sp, record_p):
                      p_in=p_in, p=p, p_pushed=p_pushed)
 
 
-def _read_record(value, index, max_instructions):
+def _read_record(value, index, max_instructions, attribution=False):
     seq = _int(value["seq"], "REC seq", 1, max_instructions)
     if seq != index:
         raise NativeRecordError(f"REC seq {seq} is not the expected {index} (gap or reorder)")
@@ -697,6 +869,12 @@ def _read_record(value, index, max_instructions):
     irq = value["irq"]
     if irq is not None:
         irq = _read_irq(irq, seq, sp_in, sp, p)
+    mpr = _mpr(value["mpr"], f"REC {seq}")
+    mpr_in = value["mpr_in"]
+    if mpr_in is not None:
+        mpr_in = _mpr(mpr_in, f"REC {seq} mpr_in")
+    elif attribution:
+        raise NativeRecordError(f"REC {seq}: attribution requires mpr_in")
     return InstructionRecord(
         seq=seq,
         pc=_int(value["pc"], f"REC {seq} pc", 0, 0xFFFF),
@@ -706,17 +884,19 @@ def _read_record(value, index, max_instructions):
         x=_int(value["x"], f"REC {seq} x", 0, 0xFF),
         y=_int(value["y"], f"REC {seq} y", 0, 0xFF),
         p=p,
-        mpr=_mpr(value["mpr"], f"REC {seq}"),
+        mpr=mpr,
         cycles=_int(value["cycles"], f"REC {seq} cycles", 0, 0xFFFFFFFF),
         opcode=opcode,
         rts=rts,
         rts_target=target,
         mpr_changed=_bool(value["mpr_changed"], f"REC {seq} mpr_changed"),
-        writes=tuple(_read_write(item, f"REC {seq} write") for item in writes),
+        writes=tuple(_read_write(item, f"REC {seq} write", attribution)
+                     for item in writes),
         rti=rti,
         rti_target=rti_target,
         p_popped=p_popped,
         irq=irq,
+        mpr_in=mpr_in,
     )
 
 
@@ -797,13 +977,15 @@ def _parse_stream(text, *, max_record_bytes=MAX_RECORD_BYTES,
         if prefix == "CAP":
             if capabilities is not None:
                 raise NativeRecordError("duplicate CAP record")
-            value = _object(payload, _CAP_KEYS, "CAP")
+            value = _object(payload, _CAP_KEYS, "CAP", _CAP_OPTIONAL)
             if value["schema"] != NATIVE_SCHEMA:
                 raise NativeRecordError("CAP: unsupported schema")
             capabilities = Capabilities(
                 instruction_step=_bool(value["instruction_step"], "CAP instruction_step"),
                 write_trace=_bool(value["write_trace"], "CAP write_trace"),
                 return_proof=_bool(value["return_proof"], "CAP return_proof"),
+                write_attribution=_bool(value["write_attribution"],
+                                        "CAP write_attribution"),
             )
             _int(value["max_instructions"], "CAP max_instructions", 1, MAX_INSTRUCTIONS)
             cap_max_instructions = value["max_instructions"]
@@ -825,7 +1007,8 @@ def _parse_stream(text, *, max_record_bytes=MAX_RECORD_BYTES,
                 raise NativeRecordError("REC out of order")
             records.append(_read_record(
                 _object(payload, _REC_KEYS, "REC", _REC_OPTIONAL),
-                len(records) + 1, cap_max_instructions))
+                len(records) + 1, cap_max_instructions,
+                attribution=capabilities.write_attribution))
         elif prefix == "END":
             if end is not None or start is None:
                 raise NativeRecordError("END out of order")
@@ -855,7 +1038,10 @@ def _parse_stream(text, *, max_record_bytes=MAX_RECORD_BYTES,
         raise NativeRecordError("END write count does not match the record stream")
     if end.mpr_changed and not any(record.mpr_changed for record in records):
         raise NativeRecordError("END claims an MPR change no record shows")
-    if end.hardware_page_reachable and not any(0xFF in record.mpr for record in records):
+    if end.hardware_page_reachable and not any(
+            0xFF in record.mpr
+            or (record.mpr_in is not None and 0xFF in record.mpr_in)
+            for record in records):
         raise NativeRecordError("END claims a reachable hardware page no record shows")
     if requested_allow is not None and (end.allow_start, end.allow_end) != requested_allow:
         raise NativeRecordError("END allowlist differs from the requested allowlist")
