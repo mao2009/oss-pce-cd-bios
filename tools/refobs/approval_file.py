@@ -76,6 +76,9 @@ def _read_bounded(path):
         # Without O_NOFOLLOW the read could be redirected through a symlink.
         raise Refused("APPROVAL_SIGNED_UNAVAILABLE")
     flags = os.O_RDONLY | nofollow | getattr(os, "O_CLOEXEC", 0)
+    # O_NONBLOCK keeps a FIFO or device from blocking in open() before fstat
+    # can refuse it; it is a no-op for a regular file.
+    flags |= getattr(os, "O_NONBLOCK", 0)
     try:
         descriptor = os.open(path, flags)
     except OSError:
@@ -142,7 +145,7 @@ def record_from_payload(payload):
         )
     except Refused:
         raise
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, OverflowError):
         raise Refused("APPROVAL_PAYLOAD_MALFORMED") from None
     try:
         canonical = _canonical_json(payload)
@@ -168,7 +171,7 @@ def load_signed_approval(path):
         )
     except Refused:
         raise
-    except (json.JSONDecodeError, ValueError):
+    except (json.JSONDecodeError, ValueError, RecursionError):
         raise Refused("APPROVAL_SIGNED_MALFORMED") from None
     if type(document) is not dict or set(document) != _SIGNED_FIELDS:
         raise Refused("APPROVAL_SIGNED_MALFORMED")

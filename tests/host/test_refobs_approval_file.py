@@ -191,6 +191,16 @@ class LoadSignedApprovalTests(ApprovalFileCase):
             "APPROVAL_SIGNED_UNAVAILABLE", lambda: load_signed_approval(link)
         )
 
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "mkfifo is unavailable")
+    def test_fifo_is_refused_without_blocking(self):
+        # O_NONBLOCK makes the open return so fstat can refuse the FIFO; a
+        # blocking open would hang this test instead of failing it.
+        fifo = self.directory / "approval.fifo"
+        os.mkfifo(fifo)
+        self.assert_refused(
+            "APPROVAL_SIGNED_UNAVAILABLE", lambda: load_signed_approval(fifo)
+        )
+
     def test_invalid_path_type_is_refused(self):
         for value in (None, 1, b"bytes-path", "", "with\x00nul"):
             with self.subTest(value=value):
@@ -350,7 +360,9 @@ class RecordFromPayloadTests(ApprovalFileCase):
 
     def test_malformed_payloads_are_refused(self):
         base = self.record().canonical_payload()
-        cases = [None, [], "payload", {}, dict(base, limits=[])]
+        cases = [None, [], "payload", {}, dict(base, limits=[]),
+                 dict(base, issued_at_ms=10**400),
+                 dict(base, limits=dict(base["limits"], max_seconds_ms=10**400))]
         for payload in cases:
             with self.subTest(payload=payload):
                 self.assert_refused(
