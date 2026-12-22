@@ -1064,6 +1064,7 @@ class ProcessIsolationTests(unittest.TestCase):
 
         survivor = None
         pidfd = None
+        confirmed_gone = False
         try:
             outcome = self.run_isolated(executor, limits=Limits(max_seconds=SHORT))
             self.assertEqual(outcome.abort, pi.ABORT_DEADLINE)
@@ -1074,6 +1075,7 @@ class ProcessIsolationTests(unittest.TestCase):
             pidfd = self.pin_process(survivor)
             with self.assertRaises(ProcessLookupError):
                 os.kill(survivor, 0)
+            confirmed_gone = True
         finally:
             if survivor is None and survivor_pid.exists():
                 try:
@@ -1081,15 +1083,18 @@ class ProcessIsolationTests(unittest.TestCase):
                 except ValueError:
                     survivor = None
             # Clean up only through the pinned handle, and only when the
-            # normal proof did not complete. A pidfd keeps naming the original
-            # process even after its PID is reused; a bare PID never does.
-            if pidfd is not None:
+            # normal proof did not complete: a confirmed-gone process gets no
+            # signal at all. A pidfd keeps naming the original process even
+            # after its PID is reused; a bare PID never does.
+            if pidfd is not None and not confirmed_gone:
                 try:
                     signal.pidfd_send_signal(pidfd, signal.SIGKILL)
                 except (ProcessLookupError, OSError):
                     pass
                 finally:
                     os.close(pidfd)
+            elif pidfd is not None:
+                os.close(pidfd)
 
     def test_a_same_group_survivor_is_stopped_before_the_result_is_accepted(self):
         # CR-01: the executor spawns a child in the same process group that
