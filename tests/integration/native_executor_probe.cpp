@@ -295,7 +295,8 @@ bool parse_options(int argc, char** argv, Options& options)
     options.mode = argv[7];
     if (options.mode != "run" && options.mode != "outside" &&
         options.mode != "spin" && options.mode != "halt" &&
-        options.mode != "irq" && options.mode != "rti")
+        options.mode != "irq" && options.mode != "rti" &&
+        options.mode != "vdc")
         return false;
     // Fixed for the slot-$1E environment: the zero page and stack live in page 1.
     if (options.allow_start != 0x2000UL || options.allow_end != 0x4000UL)
@@ -384,6 +385,13 @@ int main(int argc, char** argv)
             0xA9, 0x04, 0x48,       // LDA #$04 ; PHA
             0x40};                  // RTI -> $3E50, S=$FF, P=$04
         code.assign(program, program + sizeof(program));
+    } else if (options.mode == "vdc") {
+        // ST0 #$02 would set the VDC address register to VWR if it ran. The
+        // probe refuses it before execution, so the sentinel set below stays.
+        const u8 program[] = {
+            0x03, 0x02,             // ST0 #$02 (VDC address register := VWR)
+            0x80, 0xFE};            // BRA *
+        code.assign(program, program + sizeof(program));
     } else if (options.mode == "outside") {
         const u8 program[] = {
             0xA9, 0x33,             // LDA #$33
@@ -401,6 +409,8 @@ int main(int argc, char** argv)
     u8* wram = o.memory->GetWorkingRAM();
     for (size_t i = 0; i < code.size(); ++i)
         wram[kStubIndex + i] = code[i];
+    if (options.mode == "vdc")
+        o.core.GetHuC6270_1()->WriteRegister(0, 0x05);  // sentinel AR = $05
     if (options.mode == "irq")
         wram[kStubIndex + 0x80] = 0x40;  // RTI handler at $3E80
     if (options.mode == "rti") {
@@ -524,6 +534,20 @@ int main(int argc, char** argv)
         if (record && record->has_operand_address)
             operand_addr = (long)record->operand_address;
 
+        // ST0/ST1/ST2 reach the VDC through HuC6202::WriteFromCPU, bypassing
+        // Memory::Write, the RAM write protection and the MPR/hardware-page
+        // guard. The core has no veto hook, so the probe refuses the opcode
+        // before it is executed and proves the device state did not change.
+        const bool vdc_opcode = (opcode == 0x03 || opcode == 0x13 || opcode == 0x23);
+        long vdc_sentinel = -1;
+        if (vdc_opcode) {
+            HuC6270::HuC6270_State* vdc = o.core.GetHuC6270_1()->GetState();
+            if (opcode == 0x03)
+                vdc_sentinel = (long)*vdc->AR;
+            else if (*vdc->AR <= 0x13)
+                vdc_sentinel = (long)vdc->R[*vdc->AR];
+        }
+
         long rts_target = -1;
         long rti_target = -1;
         long p_popped = -1;
@@ -550,7 +574,8 @@ int main(int argc, char** argv)
         }
 
         unsigned long long cycles_before = o.core.GetMasterClockCycles();
-        o.step();
+        if (!vdc_opcode)
+            o.step();
         unsigned long long cycles_after = o.core.GetMasterClockCycles();
         unsigned long long delta = cycles_after - cycles_before;
         total_cycles += delta;
@@ -583,7 +608,7 @@ int main(int argc, char** argv)
         if (std::strcmp(status, "ok") != 0)
             break;
 
-        bool write_hit = o.cpu->MemoryBreakpointHit();
+        bool write_hit = !vdc_opcode && o.cpu->MemoryBreakpointHit();
         if (write_hit && writes.empty()) {
             Write w = make_write(operand_addr >= 0 ? operand_addr : -1,
                                  operand_addr >= 0 ? 1 : -1, -1,
@@ -593,8 +618,12 @@ int main(int argc, char** argv)
             w.origin = operand_addr >= 0 ? "cpu" : "unknown";
             writes.push_back(w);
         }
-        if (opcode == 0x03 || opcode == 0x13 || opcode == 0x23) {
-            Write w = make_write(operand_addr, 1, -1, "vdc");
+        if (vdc_opcode) {
+            // The VDC register the instruction targets: ST0 -> address
+            // register, ST1/ST2 -> data register LSB/MSB. The record is the
+            // refusal of that access, not a completed store (cycles are 0).
+            long vdc_register = (opcode == 0x03) ? 0 : (opcode == 0x13) ? 2 : 3;
+            Write w = make_write(vdc_register, 1, -1, "vdc");
             w.origin = "vdc";
             writes.push_back(w);
         }
@@ -748,6 +777,22 @@ int main(int argc, char** argv)
         }
 
         before.swap(after);
+
+        if (vdc_opcode) {
+            // The sentinel is the VDC register the refused access would have
+            // mutated. It is read again after the refusal: an unchanged value
+            // is the proof that the device write did not happen.
+            HuC6270::HuC6270_State* vdc = o.core.GetHuC6270_1()->GetState();
+            long sentinel_after = -1;
+            if (opcode == 0x03)
+                sentinel_after = (long)*vdc->AR;
+            else if (*vdc->AR <= 0x13)
+                sentinel_after = (long)vdc->R[*vdc->AR];
+            status = "rejected";
+            reason = (sentinel_after == vdc_sentinel) ? "vdc_write_blocked"
+                                                      : "vdc_side_effect_observed";
+            break;
+        }
 
         if (changed) {
             mpr_changed = true;

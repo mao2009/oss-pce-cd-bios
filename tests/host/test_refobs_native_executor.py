@@ -185,6 +185,27 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(observation.abort, ne.ABORT_VDC_WRITE)
         self.assertEqual(observation.mmio_writes, ((0x0000, 1),))
 
+    def test_pre_blocked_vdc_write_maps_to_abort_and_mmio(self):
+        # The probe refuses ST0/ST1/ST2 before execution: one zero-cycle vdc
+        # record is the corroboration of the END reason.
+        text = "\n".join([cap(), start(),
+                          rec(1, cycles=0, opcode=0x03,
+                               writes=[write(0x0000, value=None, kind="vdc", origin="vdc")]),
+                          end(status="rejected", reason=ne.REASON_VDC_WRITE_BLOCKED,
+                              instructions=1, cycles=0, return_proven=False,
+                              return_pc=None, writes=1)]) + "\n"
+        observation = ne.parse_record_stream(text).to_observation(entry_state())
+        self.assertEqual(observation.abort, ne.ABORT_VDC_WRITE)
+        self.assertEqual(observation.mmio_writes, ((0x0000, 1),))
+
+    def test_pre_blocked_vdc_reason_without_the_record_is_refused(self):
+        text = "\n".join([cap(), start(), rec(1, cycles=0),
+                          end(status="rejected", reason=ne.REASON_VDC_WRITE_BLOCKED,
+                              instructions=1, cycles=0, return_proven=False,
+                              return_pc=None)]) + "\n"
+        with self.assertRaisesRegex(ne.NativeRecordError, "pre-blocked VDC"):
+            ne.parse_record_stream(text)
+
     def test_self_claimed_return_without_rts_is_refused(self):
         text = "\n".join([cap(), start(), rec(1, cycles=4),
                           end(instructions=1, cycles=4, return_proven=True,

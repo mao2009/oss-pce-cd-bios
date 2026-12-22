@@ -146,6 +146,25 @@ class NativeExecutorRealCore(unittest.TestCase):
         self.assertEqual(observation.abort, ne.ABORT_WRITE_OUTSIDE)
         self.assertFalse(observation.returned)
 
+    def test_vdc_write_is_blocked_before_it_executes(self):
+        # ST0 #$02 would set the VDC address register to VWR. The probe refuses
+        # the opcode before stepping and checks the AR sentinel ($05) is intact.
+        run = self.executor(mode="vdc", budget=8).run()
+        self.assertEqual(run.end.status, "rejected")
+        self.assertEqual(run.end.reason, ne.REASON_VDC_WRITE_BLOCKED)
+        self.assertEqual(len(run.records), 1)
+        record = run.records[0]
+        self.assertEqual(record.opcode, 0x03)
+        self.assertEqual(record.cycles, 0)
+        vdc = [item for item in run.attributions() if item.kind == "vdc"]
+        self.assertEqual(len(vdc), 1)
+        self.assertEqual(vdc[0].addr, 0)
+        observation = run.to_observation(entry_state(run.start))
+        self.assertEqual(observation.abort, ne.ABORT_VDC_WRITE)
+        self.assertFalse(observation.returned)
+        self.assertFalse(observation.return_proven)
+        self.assertEqual(observation.mmio_writes, ((0, 1),))
+
     def test_output_cap_is_refused(self):
         with self.assertRaises(ne.NativeRecordError):
             self.executor(max_record_bytes=256).run()

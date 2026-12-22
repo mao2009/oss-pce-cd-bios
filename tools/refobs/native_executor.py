@@ -89,6 +89,9 @@ ABORT_WRITE_UNATTRIBUTED = "WRITE_UNATTRIBUTED"
 ABORT_BLOCK_TRANSFER = "BLOCK_TRANSFER_UNGUARDED"
 ABORT_RETURN_NOT_PROVEN = "RETURN_NOT_PROVEN"
 ABORT_CAPABILITY = "CAPABILITY_UNAVAILABLE"
+# END reason the probe uses when it refused an ST0/ST1/ST2 opcode before
+# executing it. The adapter corroborates the claim against the record stream.
+REASON_VDC_WRITE_BLOCKED = "vdc_write_blocked"
 # Boundary codes added when the adapter is connected to the safety envelope.
 ABORT_BRAM_UNGUARDED = "NATIVE_BRAM_UNGUARDED"
 ABORT_BUDGET_INVALID = "NATIVE_BUDGET_INVALID"
@@ -1043,6 +1046,16 @@ def _parse_stream(text, *, max_record_bytes=MAX_RECORD_BYTES,
             or (record.mpr_in is not None and 0xFF in record.mpr_in)
             for record in records):
         raise NativeRecordError("END claims a reachable hardware page no record shows")
+    if end.reason == REASON_VDC_WRITE_BLOCKED:
+        # The probe refuses ST0/ST1/ST2 before execution: exactly one zero-cycle
+        # vdc record, as the last record, is the only corroboration of that
+        # claim. Without it the refusal reason would be a self-report.
+        blocked = [record for record in records
+                   if any(write.kind == "vdc" for write in record.writes)]
+        if (len(blocked) != 1 or blocked[0] is not records[-1]
+                or blocked[0].cycles != 0):
+            raise NativeRecordError(
+                "END claims a pre-blocked VDC write the record stream does not show")
     if requested_allow is not None and (end.allow_start, end.allow_end) != requested_allow:
         raise NativeRecordError("END allowlist differs from the requested allowlist")
     return NativeRun(capabilities=capabilities, start=start, records=tuple(records), end=end,
@@ -1085,7 +1098,7 @@ class NativeProbeExecutor:
         self.probe = Path(probe)
         self.bios = Path(bios)
         self.cue = Path(cue)
-        if mode not in ("run", "outside", "spin", "halt", "irq", "rti"):
+        if mode not in ("run", "outside", "spin", "halt", "irq", "rti", "vdc"):
             raise ValueError(f"unsupported probe mode {mode!r}")
         self.mode = mode
         if type(budget) is not int or not 4 <= budget <= MAX_INSTRUCTIONS:
