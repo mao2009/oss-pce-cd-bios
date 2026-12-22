@@ -492,5 +492,150 @@ class ConcurrencyTests(NonceStoreCase):
         self.assertEqual(results.count(False), 7, results)
 
 
+class MemoryAnchor:
+    """A test double for trusted state kept outside the SQLite file.
+
+    It is deliberately in memory: it stands in for an Owner-controlled anchor
+    (another durable system), never for a second file next to the database.
+    """
+
+    def __init__(self, generation=0):
+        self.default = generation
+        self.values = {}
+        self.advanced = []
+
+    def read_generation(self, namespace):
+        return self.values.get(namespace, self.default)
+
+    def advance_generation(self, namespace, generation):
+        current = self.values.get(namespace, self.default)
+        if generation <= current:
+            raise ValueError("an anchor only moves forward")
+        self.values[namespace] = generation
+        self.advanced.append((namespace, generation))
+
+
+class _FailingReadAnchor:
+    def read_generation(self, namespace):
+        raise OSError("trusted state unavailable")
+
+    def advance_generation(self, namespace, generation):
+        raise AssertionError("must not advance after a failed read")
+
+
+class _FailingAdvanceAnchor(MemoryAnchor):
+    def advance_generation(self, namespace, generation):
+        raise OSError("trusted state unavailable")
+
+
+class _ReadOnlyAnchor:
+    def read_generation(self, namespace):
+        return 0
+
+
+class GenerationAnchorTests(NonceStoreCase):
+    """Storage-rollback detection through an independent trusted anchor."""
+
+    def test_a_restored_older_database_is_refused(self):
+        anchor = MemoryAnchor()
+        store = self.store(anchor=anchor)
+        self.assertIs(store.consume(NONCE, not_after=NOT_AFTER), True)
+        older = self.path.read_bytes()
+        self.assertIs(store.consume(NONCE_2, not_after=NOT_AFTER), True)
+        self.path.write_bytes(older)
+        # A fresh object: detection comes from the anchor, not process memory.
+        restarted = self.store(anchor=anchor)
+        self.assert_refused(
+            "NONCE_STORE_ROLLED_BACK",
+            lambda: restarted.consume("3" * 64, not_after=NOT_AFTER),
+        )
+        self.assertEqual(anchor.read_generation(NAMESPACE), 2)
+        self.assertNotIn("3" * 64, self.stored_nonces())
+
+    def test_a_deleted_and_recreated_database_is_refused(self):
+        anchor = MemoryAnchor()
+        store = self.store(anchor=anchor)
+        self.assertIs(store.consume(NONCE, not_after=NOT_AFTER), True)
+        self.path.unlink()
+        self.assert_refused(
+            "NONCE_STORE_ROLLED_BACK",
+            lambda: store.consume(NONCE, not_after=NOT_AFTER),
+        )
+        self.assertNotIn(NONCE, self.stored_nonces())
+
+    def test_without_an_anchor_rollback_is_not_detected(self):
+        store = self.store()
+        self.assertIs(store.consume(NONCE, not_after=NOT_AFTER), True)
+        older = self.path.read_bytes()
+        self.assertIs(store.consume(NONCE_2, not_after=NOT_AFTER), True)
+        self.path.write_bytes(older)
+        # Documented limit: the same storage cannot tell this from a first use.
+        # This is an assertion of the limit, not of any detection.
+        self.assertIs(store.consume(NONCE_2, not_after=NOT_AFTER), True)
+
+    def test_anchor_read_failure_fails_closed(self):
+        store = self.store(anchor=_FailingReadAnchor())
+        self.assert_refused(
+            "NONCE_STORE_ANCHOR_UNAVAILABLE",
+            lambda: store.consume(NONCE, not_after=NOT_AFTER),
+        )
+        self.assertNotIn(NONCE, self.stored_nonces())
+
+    def test_anchor_generation_must_be_a_non_negative_int(self):
+        for value in (-1, 1.0, "1", True):
+            with self.subTest(value=value):
+                anchor = MemoryAnchor()
+                anchor.values[NAMESPACE] = value
+                store = self.store(anchor=anchor)
+                self.assert_refused(
+                    "NONCE_STORE_ANCHOR_UNAVAILABLE",
+                    lambda store=store: store.consume(NONCE, not_after=NOT_AFTER),
+                )
+
+    def test_anchor_advance_failure_fails_closed_and_keeps_the_nonce_consumed(self):
+        store = self.store(anchor=_FailingAdvanceAnchor())
+        self.assert_refused(
+            "NONCE_STORE_ANCHOR_UNAVAILABLE",
+            lambda: store.consume(NONCE, not_after=NOT_AFTER),
+        )
+        self.assertIn(NONCE, self.stored_nonces())
+        # The anchor stayed behind, so later attempts refuse instead of replaying.
+        self.assert_refused(
+            "NONCE_STORE_ANCHOR_MISMATCH",
+            lambda: store.consume(NONCE_2, not_after=NOT_AFTER),
+        )
+
+    def test_a_database_ahead_of_the_anchor_is_refused(self):
+        anchor = MemoryAnchor()
+        store = self.store(anchor=anchor)
+        self.assertIs(store.consume(NONCE, not_after=NOT_AFTER), True)
+        anchor.values[NAMESPACE] = 0
+        self.assert_refused(
+            "NONCE_STORE_ANCHOR_MISMATCH",
+            lambda: store.consume(NONCE_2, not_after=NOT_AFTER),
+        )
+
+    def test_the_anchor_tracks_each_namespace_across_restarts(self):
+        anchor = MemoryAnchor()
+        first = self.store(namespace="source-a", anchor=anchor)
+        second = self.store(namespace="source-b", anchor=anchor)
+        self.assertIs(first.consume(NONCE, not_after=NOT_AFTER), True)
+        self.assertIs(second.consume(NONCE, not_after=NOT_AFTER), True)
+        self.assertEqual(anchor.read_generation("source-a"), 1)
+        self.assertEqual(anchor.read_generation("source-b"), 1)
+        restarted = self.store(namespace="source-a", anchor=anchor)
+        self.assertIs(restarted.consume(NONCE, not_after=NOT_AFTER), False)
+
+    def test_constructor_rejects_an_invalid_anchor(self):
+        for anchor in (object(), _ReadOnlyAnchor()):
+            with self.subTest(anchor=anchor):
+                self.assert_refused(
+                    "NONCE_STORE_ANCHOR_INVALID",
+                    lambda anchor=anchor: nonce_store.NonceStore(
+                        self.path, namespace=NAMESPACE, anchor=anchor
+                    ),
+                )
+
+
 if __name__ == "__main__":
     unittest.main()
