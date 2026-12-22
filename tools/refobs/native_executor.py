@@ -89,6 +89,14 @@ ABORT_WRITE_UNATTRIBUTED = "WRITE_UNATTRIBUTED"
 ABORT_BLOCK_TRANSFER = "BLOCK_TRANSFER_UNGUARDED"
 ABORT_RETURN_NOT_PROVEN = "RETURN_NOT_PROVEN"
 ABORT_CAPABILITY = "CAPABILITY_UNAVAILABLE"
+# END reasons the probe uses for an ST0/ST1/ST2 opcode refused before
+# execution. ``blocked`` carries the sentinel CONFIRMATION that the targeted
+# VDC state is unchanged; ``unmeasured`` is the same pre-block FACT with no
+# readable sentinel, so it is never proof of unchanged state. The adapter
+# corroborates each against the record stream.
+REASON_VDC_WRITE_BLOCKED = "vdc_write_blocked"
+REASON_VDC_WRITE_UNMEASURED = "vdc_write_blocked_unmeasured"
+REASON_VDC_SIDE_EFFECT = "vdc_side_effect_observed"
 # Boundary codes added when the adapter is connected to the safety envelope.
 ABORT_BRAM_UNGUARDED = "NATIVE_BRAM_UNGUARDED"
 ABORT_BUDGET_INVALID = "NATIVE_BUDGET_INVALID"
@@ -177,7 +185,7 @@ _REC_KEYS = frozenset({"seq", "pc", "sp", "sp_in", "a", "x", "y", "p", "mpr", "c
                       "rts", "rts_target", "mpr_changed", "writes"})
 # Later probe revisions add these; older streams without them stay valid.
 _REC_OPTIONAL = {"rti": False, "rti_target": None, "p_popped": None, "irq": None,
-                 "mpr_in": None}
+                 "mpr_in": None, "vdc_sentinel": None}
 _IRQ_KEYS = frozenset({"vector", "pc", "pc_to", "sp_in", "sp", "p_in", "p", "p_pushed"})
 _WRITE_KEYS = frozenset({"addr", "width", "value", "kind"})
 # Per-write attribution added with the attribution capability.
@@ -279,6 +287,25 @@ class IrqRecord:
 
 
 @dataclass(frozen=True)
+class VdcSentinel:
+    """The VDC register read before and after a refused ST0/ST1/ST2 opcode.
+
+    ``register`` is the address register for ST0 and the targeted data
+    register for ST1/ST2. ``unchanged`` is a real comparison of two reads;
+    an unreadable sentinel is represented by the absence of this object
+    (``None``), never by two equal placeholders.
+    """
+
+    register: int
+    before: int
+    after: int
+
+    @property
+    def unchanged(self):
+        return self.before == self.after
+
+
+@dataclass(frozen=True)
 class InstructionRecord:
     seq: int
     pc: int
@@ -300,6 +327,7 @@ class InstructionRecord:
     p_popped: int | None = None
     irq: IrqRecord | None = None
     mpr_in: tuple | None = None
+    vdc_sentinel: VdcSentinel | None = None
 
 
 @dataclass(frozen=True)
@@ -875,6 +903,22 @@ def _read_record(value, index, max_instructions, attribution=False):
         mpr_in = _mpr(mpr_in, f"REC {seq} mpr_in")
     elif attribution:
         raise NativeRecordError(f"REC {seq}: attribution requires mpr_in")
+    vdc_sentinel = value["vdc_sentinel"]
+    if vdc_sentinel is not None:
+        if opcode not in (0x03, 0x13, 0x23):
+            raise NativeRecordError(
+                f"REC {seq}: only an ST0/ST1/ST2 record carries a VDC sentinel")
+        if type(vdc_sentinel) is not dict or set(vdc_sentinel) != {
+                "register", "before", "after"}:
+            raise NativeRecordError(f"REC {seq}: VDC sentinel has the wrong key set")
+        vdc_sentinel = VdcSentinel(
+            register=_int(vdc_sentinel["register"], f"REC {seq} sentinel register",
+                          0, 0x1F),
+            before=_int(vdc_sentinel["before"], f"REC {seq} sentinel before",
+                        0, 0xFFFF),
+            after=_int(vdc_sentinel["after"], f"REC {seq} sentinel after",
+                       0, 0xFFFF),
+        )
     return InstructionRecord(
         seq=seq,
         pc=_int(value["pc"], f"REC {seq} pc", 0, 0xFFFF),
@@ -897,6 +941,7 @@ def _read_record(value, index, max_instructions, attribution=False):
         p_popped=p_popped,
         irq=irq,
         mpr_in=mpr_in,
+        vdc_sentinel=vdc_sentinel,
     )
 
 
@@ -1043,6 +1088,31 @@ def _parse_stream(text, *, max_record_bytes=MAX_RECORD_BYTES,
             or (record.mpr_in is not None and 0xFF in record.mpr_in)
             for record in records):
         raise NativeRecordError("END claims a reachable hardware page no record shows")
+    if end.reason in (REASON_VDC_WRITE_BLOCKED, REASON_VDC_WRITE_UNMEASURED,
+                      REASON_VDC_SIDE_EFFECT):
+        # The probe refuses ST0/ST1/ST2 before execution: exactly one zero-cycle
+        # vdc record, as the last record, is the pre-block FACT. The sentinel
+        # is the separate state-unchanged CONFIRMATION, and an absent sentinel
+        # is never accepted as one.
+        blocked = [record for record in records
+                   if any(write.kind == "vdc" for write in record.writes)]
+        if (len(blocked) != 1 or blocked[0] is not records[-1]
+                or blocked[0].cycles != 0
+                or blocked[0].opcode not in (0x03, 0x13, 0x23)):
+            raise NativeRecordError(
+                "END claims a pre-blocked VDC write the record stream does not show")
+        sentinel = blocked[0].vdc_sentinel
+        if end.reason == REASON_VDC_WRITE_BLOCKED:
+            if sentinel is None or not sentinel.unchanged:
+                raise NativeRecordError(
+                    "END claims an unchanged VDC state without a sentinel confirmation")
+        elif end.reason == REASON_VDC_WRITE_UNMEASURED:
+            if sentinel is not None:
+                raise NativeRecordError(
+                    "END claims an unmeasured VDC sentinel but the record carries one")
+        elif sentinel is None or sentinel.unchanged:
+            raise NativeRecordError(
+                "END claims a VDC side effect the sentinel does not show")
     if requested_allow is not None and (end.allow_start, end.allow_end) != requested_allow:
         raise NativeRecordError("END allowlist differs from the requested allowlist")
     return NativeRun(capabilities=capabilities, start=start, records=tuple(records), end=end,
@@ -1085,7 +1155,8 @@ class NativeProbeExecutor:
         self.probe = Path(probe)
         self.bios = Path(bios)
         self.cue = Path(cue)
-        if mode not in ("run", "outside", "spin", "halt", "irq", "rti"):
+        if mode not in ("run", "outside", "spin", "halt", "irq", "rti",
+                        "vdc0", "vdc1", "vdc2", "vdc_unmeasured"):
             raise ValueError(f"unsupported probe mode {mode!r}")
         self.mode = mode
         if type(budget) is not int or not 4 <= budget <= MAX_INSTRUCTIONS:

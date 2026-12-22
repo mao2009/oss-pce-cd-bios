@@ -295,7 +295,9 @@ bool parse_options(int argc, char** argv, Options& options)
     options.mode = argv[7];
     if (options.mode != "run" && options.mode != "outside" &&
         options.mode != "spin" && options.mode != "halt" &&
-        options.mode != "irq" && options.mode != "rti")
+        options.mode != "irq" && options.mode != "rti" &&
+        options.mode != "vdc0" && options.mode != "vdc1" &&
+        options.mode != "vdc2" && options.mode != "vdc_unmeasured")
         return false;
     // Fixed for the slot-$1E environment: the zero page and stack live in page 1.
     if (options.allow_start != 0x2000UL || options.allow_end != 0x4000UL)
@@ -384,6 +386,22 @@ int main(int argc, char** argv)
             0xA9, 0x04, 0x48,       // LDA #$04 ; PHA
             0x40};                  // RTI -> $3E50, S=$FF, P=$04
         code.assign(program, program + sizeof(program));
+    } else if (options.mode == "vdc0" || options.mode == "vdc1" ||
+               options.mode == "vdc2" || options.mode == "vdc_unmeasured") {
+        // ST0/ST1/ST2 would mutate the VDC if they ran: ST0 the address
+        // register, ST1/ST2 the targeted data register's low/high byte. The
+        // probe refuses the opcode before execution, so the sentinel set
+        // below stays; the sentinel measurement (not the opcode) is what
+        // confirms the state was unchanged. ``vdc_unmeasured`` targets an
+        // unreadable register so the sentinel is explicitly absent.
+        const u8 opcode = options.mode == "vdc0" ? 0x03
+                          : options.mode == "vdc_unmeasured" ? 0x13
+                          : options.mode == "vdc1" ? 0x13 : 0x23;
+        const u8 operand = options.mode == "vdc0" ? 0x02 : 0x7F;
+        const u8 program[] = {
+            opcode, operand,        // ST0/ST1/ST2 #operand
+            0x80, 0xFE};            // BRA *
+        code.assign(program, program + sizeof(program));
     } else if (options.mode == "outside") {
         const u8 program[] = {
             0xA9, 0x33,             // LDA #$33
@@ -401,6 +419,19 @@ int main(int argc, char** argv)
     u8* wram = o.memory->GetWorkingRAM();
     for (size_t i = 0; i < code.size(); ++i)
         wram[kStubIndex + i] = code[i];
+    if (options.mode == "vdc0") {
+        o.core.GetHuC6270_1()->WriteRegister(0, 0x05);  // sentinel AR = $05
+    } else if (options.mode == "vdc_unmeasured") {
+        o.core.GetHuC6270_1()->WriteRegister(0, 0x1F);  // no readable R[$1F]
+    } else if (options.mode == "vdc1" || options.mode == "vdc2") {
+        // Target internal register $10 through the data port: its 16-bit mask
+        // keeps both bytes significant (a masked-away byte could make a real
+        // write look like an unchanged sentinel), and it has no write side
+        // effect on the VDC. Sentinel value $1234.
+        o.core.GetHuC6270_1()->WriteRegister(0, 0x10);
+        o.core.GetHuC6270_1()->WriteRegister(2, 0x34);
+        o.core.GetHuC6270_1()->WriteRegister(3, 0x12);
+    }
     if (options.mode == "irq")
         wram[kStubIndex + 0x80] = 0x40;  // RTI handler at $3E80
     if (options.mode == "rti") {
@@ -524,6 +555,30 @@ int main(int argc, char** argv)
         if (record && record->has_operand_address)
             operand_addr = (long)record->operand_address;
 
+        // ST0/ST1/ST2 reach the VDC through HuC6202::WriteFromCPU, bypassing
+        // Memory::Write, the RAM write protection and the MPR/hardware-page
+        // guard. The core has no veto hook, so the probe refuses the opcode
+        // before it is executed and proves the device state did not change.
+        const bool vdc_opcode = (opcode == 0x03 || opcode == 0x13 || opcode == 0x23);
+        // The sentinel is read only when the targeted VDC register is
+        // resolvable. ``measured`` distinguishes that from the -1 placeholder:
+        // two unreadable reads are never equal evidence.
+        bool vdc_sentinel_measured = false;
+        long vdc_sentinel = -1;
+        long vdc_sentinel_register = -1;
+        if (vdc_opcode) {
+            HuC6270::HuC6270_State* vdc = o.core.GetHuC6270_1()->GetState();
+            if (opcode == 0x03) {
+                vdc_sentinel_register = 0;  // address register
+                vdc_sentinel = (long)*vdc->AR;
+                vdc_sentinel_measured = true;
+            } else if (*vdc->AR <= 0x13) {
+                vdc_sentinel_register = (long)*vdc->AR;
+                vdc_sentinel = (long)vdc->R[*vdc->AR];
+                vdc_sentinel_measured = true;
+            }
+        }
+
         long rts_target = -1;
         long rti_target = -1;
         long p_popped = -1;
@@ -550,11 +605,27 @@ int main(int argc, char** argv)
         }
 
         unsigned long long cycles_before = o.core.GetMasterClockCycles();
-        o.step();
+        if (!vdc_opcode)
+            o.step();
         unsigned long long cycles_after = o.core.GetMasterClockCycles();
         unsigned long long delta = cycles_after - cycles_before;
         total_cycles += delta;
         ++executed;
+
+        // Re-read the sentinel after the refusal. No step ran for a VDC
+        // opcode, so this is the state the refused access would have mutated.
+        bool vdc_sentinel_after_measured = false;
+        long vdc_sentinel_after = -1;
+        if (vdc_opcode) {
+            HuC6270::HuC6270_State* vdc = o.core.GetHuC6270_1()->GetState();
+            if (opcode == 0x03) {
+                vdc_sentinel_after = (long)*vdc->AR;
+                vdc_sentinel_after_measured = true;
+            } else if (*vdc->AR <= 0x13) {
+                vdc_sentinel_after = (long)vdc->R[*vdc->AR];
+                vdc_sentinel_after_measured = true;
+            }
+        }
 
         if (!snapshot(o.memory, after)) {
             status = "rejected";
@@ -583,7 +654,7 @@ int main(int argc, char** argv)
         if (std::strcmp(status, "ok") != 0)
             break;
 
-        bool write_hit = o.cpu->MemoryBreakpointHit();
+        bool write_hit = !vdc_opcode && o.cpu->MemoryBreakpointHit();
         if (write_hit && writes.empty()) {
             Write w = make_write(operand_addr >= 0 ? operand_addr : -1,
                                  operand_addr >= 0 ? 1 : -1, -1,
@@ -593,8 +664,12 @@ int main(int argc, char** argv)
             w.origin = operand_addr >= 0 ? "cpu" : "unknown";
             writes.push_back(w);
         }
-        if (opcode == 0x03 || opcode == 0x13 || opcode == 0x23) {
-            Write w = make_write(operand_addr, 1, -1, "vdc");
+        if (vdc_opcode) {
+            // The VDC register the instruction targets: ST0 -> address
+            // register, ST1/ST2 -> data register LSB/MSB. The record is the
+            // refusal of that access, not a completed store (cycles are 0).
+            long vdc_register = (opcode == 0x03) ? 0 : (opcode == 0x13) ? 2 : 3;
+            Write w = make_write(vdc_register, 1, -1, "vdc");
             w.origin = "vdc";
             writes.push_back(w);
         }
@@ -733,6 +808,20 @@ int main(int argc, char** argv)
         }
         rec += ",\"mpr_changed\":";
         rec += changed ? "true" : "false";
+        if (vdc_opcode) {
+            // The sentinel measurement is the state-unchanged CONFIRMATION;
+            // the zero-cycle vdc write record below is the pre-block FACT.
+            // An unreadable sentinel is null, never a -1 that could compare
+            // equal to another -1.
+            rec += ",\"vdc_sentinel\":";
+            if (vdc_sentinel_measured && vdc_sentinel_after_measured) {
+                rec += "{\"register\":" + std::to_string(vdc_sentinel_register);
+                rec += ",\"before\":" + std::to_string(vdc_sentinel);
+                rec += ",\"after\":" + std::to_string(vdc_sentinel_after) + "}";
+            } else {
+                rec += "null";
+            }
+        }
         rec += ",\"writes\":[";
         for (size_t i = 0; i < writes.size(); ++i) {
             if (i)
@@ -748,6 +837,20 @@ int main(int argc, char** argv)
         }
 
         before.swap(after);
+
+        if (vdc_opcode) {
+            // The pre-block FACT is that the opcode was never stepped (zero
+            // cycles). The state-unchanged CONFIRMATION needs a real sentinel
+            // comparison; when either read failed it is unmeasured, not proof.
+            status = "rejected";
+            if (!vdc_sentinel_measured || !vdc_sentinel_after_measured)
+                reason = "vdc_write_blocked_unmeasured";
+            else if (vdc_sentinel_after == vdc_sentinel)
+                reason = "vdc_write_blocked";
+            else
+                reason = "vdc_side_effect_observed";
+            break;
+        }
 
         if (changed) {
             mpr_changed = true;

@@ -63,16 +63,17 @@ def start(**overrides):
 
 def rec(seq, *, pc=0x3E00, sp=0xFF, sp_in=None, a=0, x=0, y=0, p=0x04, mpr=None,
         cycles=4, opcode=0xA9, rts=False, rts_target=None, mpr_changed=False,
-        writes=(), mpr_in=None):
+        writes=(), mpr_in=None, sentinel=_UNSET):
     return ("REC {\"seq\":%d,\"pc\":%d,\"sp\":%d,\"sp_in\":%d,\"a\":%d,\"x\":%d,\"y\":%d,\"p\":%d,"
             "\"mpr\":%s%s,\"cycles\":%d,\"opcode\":%d,\"rts\":%s,"
-            "\"rts_target\":%s,\"mpr_changed\":%s,\"writes\":[%s]}"
+            "\"rts_target\":%s,\"mpr_changed\":%s,\"writes\":[%s]%s}"
             % (seq, pc, sp, sp if sp_in is None else sp_in, a, x, y, p, mpr or MPR,
                "" if mpr_in is None else ',"mpr_in":%s' % mpr_in,
                cycles, opcode,
                str(rts).lower(),
                "null" if rts_target is None else str(rts_target),
-               str(mpr_changed).lower(), ",".join(writes)))
+               str(mpr_changed).lower(), ",".join(writes),
+               "" if sentinel is _UNSET else ',"vdc_sentinel":%s' % sentinel))
 
 
 def write(addr, width=1, value=0x5A, kind="memory", bank=None, region=None,
@@ -88,6 +89,10 @@ def write(addr, width=1, value=0x5A, kind="memory", bank=None, region=None,
             % ("null" if addr is None else addr,
                "null" if width is None else width,
                "null" if value is None else value, kind, extra))
+
+
+def vdc_sentinel(register, before, after):
+    return '{"register":%d,"before":%d,"after":%d}' % (register, before, after)
 
 
 def end(*, status="ok", reason="", instructions=2, cycles=8,
@@ -184,6 +189,93 @@ class ParseTests(unittest.TestCase):
         observation = ne.parse_record_stream(text).to_observation(entry_state())
         self.assertEqual(observation.abort, ne.ABORT_VDC_WRITE)
         self.assertEqual(observation.mmio_writes, ((0x0000, 1),))
+
+    def test_pre_blocked_vdc_write_maps_to_abort_and_mmio(self):
+        # The probe refuses ST0/ST1/ST2 before execution: one zero-cycle vdc
+        # record is the pre-block FACT and the sentinel is the separate
+        # state-unchanged CONFIRMATION.
+        text = "\n".join([cap(), start(),
+                          rec(1, cycles=0, opcode=0x03,
+                              writes=[write(0x0000, value=None, kind="vdc", origin="vdc")],
+                              sentinel=vdc_sentinel(0, 0x05, 0x05)),
+                          end(status="rejected", reason=ne.REASON_VDC_WRITE_BLOCKED,
+                              instructions=1, cycles=0, return_proven=False,
+                              return_pc=None, writes=1)]) + "\n"
+        run = ne.parse_record_stream(text)
+        self.assertEqual(run.records[0].vdc_sentinel, ne.VdcSentinel(0, 0x05, 0x05))
+        self.assertTrue(run.records[0].vdc_sentinel.unchanged)
+        observation = run.to_observation(entry_state())
+        self.assertEqual(observation.abort, ne.ABORT_VDC_WRITE)
+        self.assertEqual(observation.mmio_writes, ((0x0000, 1),))
+
+    def test_pre_blocked_vdc_reason_without_sentinel_is_not_proof(self):
+        # An unreadable sentinel is absent, not a -1 that equals another -1:
+        # the reason must not claim the state is unchanged without it.
+        text = "\n".join([cap(), start(),
+                          rec(1, cycles=0, opcode=0x03,
+                              writes=[write(0x0000, value=None, kind="vdc", origin="vdc")],
+                              sentinel="null"),
+                          end(status="rejected", reason=ne.REASON_VDC_WRITE_BLOCKED,
+                              instructions=1, cycles=0, return_proven=False,
+                              return_pc=None, writes=1)]) + "\n"
+        with self.assertRaisesRegex(ne.NativeRecordError, "without a sentinel"):
+            ne.parse_record_stream(text)
+
+    def test_pre_blocked_vdc_with_changed_sentinel_is_refused(self):
+        text = "\n".join([cap(), start(),
+                          rec(1, cycles=0, opcode=0x13,
+                              writes=[write(0x0002, value=None, kind="vdc", origin="vdc")],
+                              sentinel=vdc_sentinel(0x10, 0x1234, 0x127F)),
+                          end(status="rejected", reason=ne.REASON_VDC_WRITE_BLOCKED,
+                              instructions=1, cycles=0, return_proven=False,
+                              return_pc=None, writes=1)]) + "\n"
+        with self.assertRaisesRegex(ne.NativeRecordError, "unchanged VDC state"):
+            ne.parse_record_stream(text)
+
+    def test_unmeasured_vdc_is_a_pre_block_without_confirmation(self):
+        # The opcode still was not executed, so the VDC abort stands, but the
+        # sentinel is explicitly unmeasured: no unchanged-state claim.
+        text = "\n".join([cap(), start(),
+                          rec(1, cycles=0, opcode=0x23,
+                              writes=[write(0x0003, value=None, kind="vdc", origin="vdc")],
+                              sentinel="null"),
+                          end(status="rejected", reason=ne.REASON_VDC_WRITE_UNMEASURED,
+                              instructions=1, cycles=0, return_proven=False,
+                              return_pc=None, writes=1)]) + "\n"
+        run = ne.parse_record_stream(text)
+        self.assertIsNone(run.records[0].vdc_sentinel)
+        observation = run.to_observation(entry_state())
+        self.assertEqual(observation.abort, ne.ABORT_VDC_WRITE)
+
+    def test_unmeasured_vdc_reason_with_a_sentinel_is_refused(self):
+        text = "\n".join([cap(), start(),
+                          rec(1, cycles=0, opcode=0x03,
+                              writes=[write(0x0000, value=None, kind="vdc", origin="vdc")],
+                              sentinel=vdc_sentinel(0, 0x05, 0x05)),
+                          end(status="rejected", reason=ne.REASON_VDC_WRITE_UNMEASURED,
+                              instructions=1, cycles=0, return_proven=False,
+                              return_pc=None, writes=1)]) + "\n"
+        with self.assertRaisesRegex(ne.NativeRecordError, "unmeasured VDC sentinel"):
+            ne.parse_record_stream(text)
+
+    def test_vdc_side_effect_claim_needs_a_changed_sentinel(self):
+        text = "\n".join([cap(), start(),
+                          rec(1, cycles=0, opcode=0x03,
+                              writes=[write(0x0000, value=None, kind="vdc", origin="vdc")],
+                              sentinel=vdc_sentinel(0, 0x05, 0x05)),
+                          end(status="rejected", reason=ne.REASON_VDC_SIDE_EFFECT,
+                              instructions=1, cycles=0, return_proven=False,
+                              return_pc=None, writes=1)]) + "\n"
+        with self.assertRaisesRegex(ne.NativeRecordError, "side effect"):
+            ne.parse_record_stream(text)
+
+    def test_pre_blocked_vdc_reason_without_the_record_is_refused(self):
+        text = "\n".join([cap(), start(), rec(1, cycles=0),
+                          end(status="rejected", reason=ne.REASON_VDC_WRITE_BLOCKED,
+                              instructions=1, cycles=0, return_proven=False,
+                              return_pc=None)]) + "\n"
+        with self.assertRaisesRegex(ne.NativeRecordError, "pre-blocked VDC"):
+            ne.parse_record_stream(text)
 
     def test_self_claimed_return_without_rts_is_refused(self):
         text = "\n".join([cap(), start(), rec(1, cycles=4),

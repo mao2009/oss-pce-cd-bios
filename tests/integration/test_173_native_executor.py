@@ -146,6 +146,58 @@ class NativeExecutorRealCore(unittest.TestCase):
         self.assertEqual(observation.abort, ne.ABORT_WRITE_OUTSIDE)
         self.assertFalse(observation.returned)
 
+    # mode, opcode, recorded VDC port, sentinel register, sentinel value
+    VDC_CASES = (
+        ("vdc0", 0x03, 0, 0x00, 0x05),
+        ("vdc1", 0x13, 2, 0x10, 0x1234),
+        ("vdc2", 0x23, 3, 0x10, 0x1234),
+    )
+
+    def test_vdc_writes_are_blocked_before_they_execute(self):
+        # ST0 targets the address register; ST1/ST2 the data register low/high
+        # byte. Each opcode is refused before stepping; the zero-cycle vdc
+        # record is the pre-block FACT and the sentinel read before/after is
+        # the state-unchanged CONFIRMATION.
+        for mode, opcode, port, sentinel_register, sentinel_value in self.VDC_CASES:
+            with self.subTest(mode=mode):
+                run = self.executor(mode=mode, budget=8).run()
+                self.assertEqual(run.end.status, "rejected")
+                self.assertEqual(run.end.reason, ne.REASON_VDC_WRITE_BLOCKED)
+                self.assertEqual(len(run.records), 1)
+                record = run.records[0]
+                self.assertEqual(record.opcode, opcode)
+                self.assertEqual(record.cycles, 0)
+                sentinel = record.vdc_sentinel
+                self.assertIsNotNone(sentinel)
+                self.assertEqual(sentinel.register, sentinel_register)
+                self.assertEqual(sentinel.before, sentinel_value)
+                self.assertEqual(sentinel.after, sentinel_value)
+                self.assertTrue(sentinel.unchanged)
+                vdc = [item for item in run.attributions() if item.kind == "vdc"]
+                self.assertEqual(len(vdc), 1)
+                self.assertEqual(vdc[0].addr, port)
+                observation = run.to_observation(entry_state(run.start))
+                self.assertEqual(observation.abort, ne.ABORT_VDC_WRITE)
+                self.assertFalse(observation.returned)
+                self.assertFalse(observation.return_proven)
+                self.assertEqual(observation.mmio_writes, ((port, 1),))
+
+    def test_unreadable_vdc_sentinel_is_not_unchanged_proof(self):
+        # Target a register index the probe cannot read: the opcode is still
+        # pre-blocked, but the sentinel is absent, so the run is marked
+        # unmeasured instead of "proving" equality of two -1 placeholders.
+        run = self.executor(mode="vdc_unmeasured", budget=8).run()
+        self.assertEqual(run.end.status, "rejected")
+        self.assertEqual(run.end.reason, ne.REASON_VDC_WRITE_UNMEASURED)
+        self.assertEqual(len(run.records), 1)
+        record = run.records[0]
+        self.assertEqual(record.opcode, 0x13)
+        self.assertEqual(record.cycles, 0)
+        self.assertIsNone(record.vdc_sentinel)
+        observation = run.to_observation(entry_state(run.start))
+        self.assertEqual(observation.abort, ne.ABORT_VDC_WRITE)
+        self.assertEqual(observation.mmio_writes, ((2, 1),))
+
     def test_output_cap_is_refused(self):
         with self.assertRaises(ne.NativeRecordError):
             self.executor(max_record_bytes=256).run()
