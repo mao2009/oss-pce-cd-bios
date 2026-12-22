@@ -1626,6 +1626,17 @@ class ProcessIsolationTests(unittest.TestCase):
             self.assertEqual(pi._unseen_kernel_tasks(), 2)
             self.assertFalse(pi._no_competing_reaper_thread())
 
+    def test_an_inconsistent_task_snapshot_refuses(self):
+        # /proc listed one task but enumerate() reports two live threads: the
+        # snapshot disagrees, which is not evidence that no unseen task exists.
+        main = threading.main_thread()
+        other = mock.Mock(is_alive=lambda: True, daemon=True)
+        with mock.patch.object(pi.os, "listdir", return_value=["1"]), \
+                mock.patch.object(pi.threading, "enumerate",
+                                  return_value=[main, other]):
+            self.assertEqual(pi._unseen_kernel_tasks(), -1)
+            self.assertFalse(pi._no_competing_reaper_thread())
+
     def test_an_unavailable_task_table_is_a_documented_limitation(self):
         with mock.patch.object(pi.os, "listdir", side_effect=OSError("no proc")):
             self.assertIsNone(pi._unseen_kernel_tasks())

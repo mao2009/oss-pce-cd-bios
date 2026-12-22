@@ -153,15 +153,19 @@ def _unseen_kernel_tasks():
     interpreter (a C library, another runtime); it could call ``wait()`` and
     reap our children, and its intent cannot be inspected. The count is a
     snapshot -- threads start and exit concurrently -- so a positive count is
-    refused rather than explained away. Platforms without ``/proc`` cannot
-    answer (``None``): that stays the documented limitation, not a proof.
+    refused rather than explained away. A negative count means the two
+    observations disagreed (a Python thread appeared between them); it is
+    returned as is, never clamped to zero, so the caller refuses it too
+    instead of reading an inconsistent snapshot as proof of absence.
+    Platforms without ``/proc`` cannot answer (``None``): that stays the
+    documented limitation, not a proof.
     """
     try:
         entries = os.listdir("/proc/self/task")
     except OSError:
         return None
     known = sum(1 for thread in threading.enumerate() if thread.is_alive())
-    return max(0, len(entries) - known)
+    return len(entries) - known
 
 
 def _no_competing_reaper_thread(daemon_reaper_ownership=None,
@@ -186,6 +190,8 @@ def _no_competing_reaper_thread(daemon_reaper_ownership=None,
         if require_declaration and not declared:
             return False
     unseen = _unseen_kernel_tasks()
+    # Only an exact match is a pass: a positive count is an unrepresented
+    # task and a negative one is an inconsistent snapshot.
     return unseen is None or unseen == 0
 
 
