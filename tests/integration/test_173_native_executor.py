@@ -76,6 +76,30 @@ class NativeExecutorRealCore(unittest.TestCase):
         self.assertIn(0x3E51, observation.ram_delta)
         self.assertEqual(observation.mmio_writes, ())
 
+    def test_writes_are_attributed_to_the_physical_bank(self):
+        run = self.executor().run()
+        self.assertTrue(run.capabilities.write_attribution)
+        for record in run.records:
+            # The synthetic guest never changes MPR, so the mapping in force
+            # before and after each instruction is the same.
+            self.assertEqual(record.mpr_in, record.mpr)
+        attributions = run.attributions()
+        self.assertTrue(attributions)
+        targets = {item.target for item in attributions}
+        self.assertIn("stack", targets)  # JSR return-address push
+        self.assertIn("ram", targets)    # STA $3E50 / STA $3E51
+        self.assertEqual({item.origin for item in attributions}, {"cpu"})
+        self.assertEqual({item.bank for item in attributions}, {0xF8})
+        self.assertEqual({item.region for item in attributions}, {"wram"})
+        self.assertIsNone(run.to_observation(entry_state(run.start)).abort)
+
+    def test_interrupt_push_is_attributed_to_the_interrupt(self):
+        run = self.executor(mode="irq", budget=16).run()
+        origins = {item.origin for item in run.attributions()}
+        # The three bytes pushed by the IRQ entry are labelled as the interrupt,
+        # not as ordinary stores of the instruction that was interrupted.
+        self.assertIn("interrupt", origins)
+
     def test_missing_return_proof(self):
         run = self.executor(mode="halt", budget=16).run()
         observation = run.to_observation(entry_state(run.start))

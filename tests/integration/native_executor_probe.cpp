@@ -19,9 +19,21 @@
 //   5. Instruction budget and a hard output cap.
 //
 // Per-instruction write attribution:
-//   - The physical banks mapped at the eight CPU pages are snapshotted before
-//     and after each instruction. Changed bytes become write records with the
-//     CPU address, width 1 (Memory::Write is byte-wide) and the new value.
+//   - The MPR mapping is snapshotted before (`mpr_in`) and after (`mpr`) each
+//     instruction. The physical banks mapped at the eight CPU pages are
+//     snapshotted before and after each instruction. Changed bytes become write
+//     records with the CPU address, width 1 (Memory::Write is byte-wide), the
+//     new value, the physical bank and its region (Memory::GetBankType) and the
+//     origin of the write.
+//   - A write is resolved to a physical bank only when the written page's
+//     mapping is the same before and after the instruction. A page whose
+//     mapping changed is left unresolved: the adapter refuses it (MPR_CHANGED,
+//     or HARDWARE_PAGE_REACHABLE when either side is $FF) instead of guessing.
+//   - Origin is "cpu" for an ordinary store, "interrupt" for the three bytes
+//     pushed by an IRQ entry (matched to the pushed PC/P frame), "block" for
+//     bytes moved by a block transfer, "vdc" for ST0/ST1/ST2, and "unknown"
+//     when nothing can attribute the write. The adapter always refuses
+//     "unknown".
 //   - A write signalled by the breakpoint with no changed byte is recorded as
 //     "attempted" (the disassembled operand address, width 1) when available, or
 //     "unattributed" (address unknown) otherwise. The adapter always refuses an
@@ -70,7 +82,41 @@ struct Write {
     long width;   // -1 = unknown
     long value;   // -1 = unknown
     const char* kind;
+    long bank;         // physical bank at write time, -1 = unresolved
+    const char* region;  // physical bank region, nullptr = unresolved
+    const char* origin;  // who produced the write
 };
+
+// A write starts fully unattributed; the caller fills in what it can prove.
+Write make_write(long addr, long width, long value, const char* kind)
+{
+    Write w;
+    w.addr = addr;
+    w.width = width;
+    w.value = value;
+    w.kind = kind;
+    w.bank = -1;
+    w.region = nullptr;
+    w.origin = "unknown";
+    return w;
+}
+
+// Stable names for Memory::GetBankType, so the adapter can classify a target
+// without knowing the core's bank layout.
+const char* region_name(Memory::MemoryBankType type)
+{
+    switch (type) {
+        case Memory::MEMORY_BANK_TYPE_ROM: return "rom";
+        case Memory::MEMORY_BANK_TYPE_BIOS: return "bios";
+        case Memory::MEMORY_BANK_TYPE_CARD_RAM: return "card_ram";
+        case Memory::MEMORY_BANK_TYPE_BACKUP_RAM: return "backup_ram";
+        case Memory::MEMORY_BANK_TYPE_WRAM: return "wram";
+        case Memory::MEMORY_BANK_TYPE_CDROM_RAM: return "cdrom_ram";
+        case Memory::MEMORY_BANK_TYPE_HARDWARE: return "hardware";
+        case Memory::MEMORY_BANK_TYPE_UNUSED: return "unused";
+    }
+    return nullptr;
+}
 
 struct Options {
     unsigned long budget = 0;
@@ -119,16 +165,24 @@ std::string quote(const std::string& value)
     return out;
 }
 
-std::string mpr_json(Memory* memory)
+std::string mpr_json_values(const u8* mpr)
 {
     std::string out = "[";
     char buf[8];
     for (int i = 0; i < 8; ++i) {
-        std::snprintf(buf, sizeof(buf), "%s%u", i ? "," : "", (unsigned)memory->GetMpr((u8)i));
+        std::snprintf(buf, sizeof(buf), "%s%u", i ? "," : "", (unsigned)mpr[i]);
         out += buf;
     }
     out += "]";
     return out;
+}
+
+std::string mpr_json(Memory* memory)
+{
+    u8 mpr[8];
+    for (int i = 0; i < 8; ++i)
+        mpr[i] = memory->GetMpr((u8)i);
+    return mpr_json_values(mpr);
 }
 
 std::string write_json(const Write& w)
@@ -136,7 +190,10 @@ std::string write_json(const Write& w)
     return "{\"addr\":" + number_or_null(w.addr) +
            ",\"width\":" + number_or_null(w.width) +
            ",\"value\":" + number_or_null(w.value) +
-           ",\"kind\":" + quote(w.kind) + "}";
+           ",\"kind\":" + quote(w.kind) +
+           ",\"bank\":" + number_or_null(w.bank) +
+           ",\"region\":" + (w.region ? quote(w.region) : std::string("null")) +
+           ",\"origin\":" + quote(w.origin) + "}";
 }
 
 bool snapshot(Memory* memory, std::vector<u8>& out)
@@ -402,7 +459,8 @@ int main(int argc, char** argv)
     char buf[512];
     std::snprintf(buf, sizeof(buf),
                   "CAP {\"schema\":\"%s\",\"instruction_step\":true,\"write_trace\":true,"
-                  "\"return_proof\":true,\"max_instructions\":%lu,\"max_record_bytes\":%lu}",
+                  "\"return_proof\":true,\"write_attribution\":true,"
+                  "\"max_instructions\":%lu,\"max_record_bytes\":%lu}",
                   kSchema, options.budget, options.max_bytes);
     if (!out.line(buf))
         return 7;
@@ -446,6 +504,12 @@ int main(int argc, char** argv)
         u16 pc = o.st->PC->GetValue();
         u8 sp = o.st->S->GetValue();
         u8 p_in = o.st->P->GetValue();
+        // The MPR mapping this instruction starts with, kept beside the
+        // post-instruction snapshot so a write can be attributed to the bank
+        // that was actually mapped when it happened.
+        u8 mpr_in[8];
+        for (int i = 0; i < 8; ++i)
+            mpr_in[i] = o.memory->GetMpr((u8)i);
         u8 opcode = 0;
         if (!o.memory->TryPeek(pc, &opcode)) {
             status = "rejected";
@@ -510,11 +574,7 @@ int main(int argc, char** argv)
                     reason = "write_cap";
                     break;
                 }
-                Write w;
-                w.addr = (long)(page * 0x2000UL + offset);
-                w.width = 1;
-                w.value = now;
-                w.kind = "memory";
+                Write w = make_write((long)(page * 0x2000UL + offset), 1, now, "memory");
                 writes.push_back(w);
             }
             if (std::strcmp(status, "ok") != 0)
@@ -525,19 +585,17 @@ int main(int argc, char** argv)
 
         bool write_hit = o.cpu->MemoryBreakpointHit();
         if (write_hit && writes.empty()) {
-            Write w;
-            w.addr = operand_addr >= 0 ? operand_addr : -1;
-            w.width = operand_addr >= 0 ? 1 : -1;
-            w.value = -1;
-            w.kind = operand_addr >= 0 ? "attempted" : "unattributed";
+            Write w = make_write(operand_addr >= 0 ? operand_addr : -1,
+                                 operand_addr >= 0 ? 1 : -1, -1,
+                                 operand_addr >= 0 ? "attempted" : "unattributed");
+            // An attempted store is still produced by the instruction; a write
+            // with no address at all has no attributable origin.
+            w.origin = operand_addr >= 0 ? "cpu" : "unknown";
             writes.push_back(w);
         }
         if (opcode == 0x03 || opcode == 0x13 || opcode == 0x23) {
-            Write w;
-            w.addr = operand_addr;
-            w.width = 1;
-            w.value = -1;
-            w.kind = "vdc";
+            Write w = make_write(operand_addr, 1, -1, "vdc");
+            w.origin = "vdc";
             writes.push_back(w);
         }
         if (opcode == 0x73 || opcode == 0xC3 || opcode == 0xD3 ||
@@ -546,11 +604,8 @@ int main(int argc, char** argv)
             // The kind stays "block" even when the operand address is
             // unknown, so the adapter refuses it as a block transfer rather
             // than as a generic unattributed write.
-            Write w;
-            w.addr = operand_addr;
-            w.width = operand_addr >= 0 ? 1 : -1;
-            w.value = -1;
-            w.kind = "block";
+            Write w = make_write(operand_addr, operand_addr >= 0 ? 1 : -1, -1, "block");
+            w.origin = "block";
             writes.push_back(w);
         }
 
@@ -574,6 +629,7 @@ int main(int argc, char** argv)
         long irq_vector = -1;
         long irq_pc = -1;
         long irq_p = -1;
+        u8 irq_hi = 0, irq_lo = 0, irq_pushed_p = 0;
         if (irq_taken) {
             u8 hi = 0, lo = 0, pushed_p = 0;
             if (!o.memory->TryPeek((u16)(0x2100 | sp), &hi) ||
@@ -585,6 +641,9 @@ int main(int argc, char** argv)
             }
             irq_pc = (long)((u16)((hi << 8) | lo));
             irq_p = pushed_p;
+            irq_hi = hi;
+            irq_lo = lo;
+            irq_pushed_p = pushed_p;
             const u16 vectors[] = {0xFFF6, 0xFFF8, 0xFFFA, 0xFFFE};
             int matches = 0;
             for (u16 vector : vectors) {
@@ -603,6 +662,37 @@ int main(int argc, char** argv)
                 o.cpu->AssertIRQ1(false);  // one entry only; no re-entry after RTI
         }
 
+        // Attribute every write to the bank mapped when it happened and to
+        // the agent that produced it. A page whose mapping changed during the
+        // instruction stays unresolved (the adapter refuses it), and the three
+        // interrupt-push bytes are labelled as the interrupt entry rather than
+        // as ordinary stores of the preceding instruction.
+        bool block_op = (opcode == 0x73 || opcode == 0xC3 || opcode == 0xD3 ||
+                         opcode == 0xE3 || opcode == 0xF3);
+        for (Write& w : writes) {
+            if (w.addr >= 0 && (std::strcmp(w.kind, "memory") == 0 ||
+                               std::strcmp(w.kind, "attempted") == 0)) {
+                int page = (int)(w.addr >> 13);
+                if (mpr_in[page] == o.memory->GetMpr((u8)page)) {
+                    w.bank = mpr_in[page];
+                    w.region = region_name(o.memory->GetBankType((u8)w.bank));
+                }
+            }
+            if (std::strcmp(w.kind, "memory") != 0)
+                continue;
+            if (block_op) {
+                w.origin = "block";
+            } else if (irq_taken && w.addr == (long)(0x2100 | sp)) {
+                w.origin = (w.value == (long)irq_hi) ? "interrupt" : "unknown";
+            } else if (irq_taken && w.addr == (long)(0x2100 | ((sp - 1) & 0xFF))) {
+                w.origin = (w.value == (long)irq_lo) ? "interrupt" : "unknown";
+            } else if (irq_taken && w.addr == (long)(0x2100 | ((sp - 2) & 0xFF))) {
+                w.origin = (w.value == (long)irq_pushed_p) ? "interrupt" : "unknown";
+            } else {
+                w.origin = "cpu";
+            }
+        }
+
         bool changed = false;
         for (int i = 0; i < 8; ++i)
             if (o.memory->GetMpr((u8)i) != initial_mpr[i])
@@ -617,6 +707,7 @@ int main(int argc, char** argv)
         rec += ",\"x\":" + std::to_string((unsigned)o.st->X->GetValue());
         rec += ",\"y\":" + std::to_string((unsigned)o.st->Y->GetValue());
         rec += ",\"p\":" + std::to_string((unsigned)o.st->P->GetValue());
+        rec += ",\"mpr_in\":" + mpr_json_values(mpr_in);
         rec += ",\"mpr\":" + mpr_json(o.memory);
         rec += ",\"cycles\":" + std::to_string(delta);
         rec += ",\"opcode\":" + std::to_string((unsigned)opcode);
