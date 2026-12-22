@@ -7,7 +7,7 @@ never reads ROM or media content to decide whether a target is registered. The
 default project state is unchanged -- ``GENUINE_EXECUTION_DISABLED``, the JSR
 gate stays ``BLOCKED`` and no API becomes release-eligible.
 
-Two trust boundaries are covered:
+Three trust boundaries are covered:
 
 - :class:`ProvenanceManifest` is a frozen, strictly validated record of the
   probe binary, the pinned core, the executor identity, the ROM, the execution
@@ -21,6 +21,12 @@ Two trust boundaries are covered:
   input that is consumed. :func:`check_target_registered` refuses an unknown
   target digest against an explicit caller-supplied registry before any
   launch.
+- :func:`verify_launch` composes those three steps into one launch
+  preparation: the manifest binding is checked first, then the explicit
+  registry, then the verified memfd is sealed write/shrink/grow (and then
+  seal-seal) before it is yielded. If the platform cannot seal it, the launch
+  is refused rather than handed a writable descriptor. No process is started,
+  so a refusal always precedes any launch.
 
 Every failure is a fixed :class:`~refobs.contract.Refused` code. No path,
 hash, register value or media content is ever put into a code.
@@ -33,6 +39,11 @@ import re
 import stat
 from contextlib import contextmanager
 from dataclasses import dataclass
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX platforms
+    fcntl = None
 
 from .approval import ApprovalRecord
 from .authority import ExecutionBinding
@@ -52,6 +63,20 @@ _TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
 # The bound is checked from the descriptor before any byte is read, so a huge
 # or growing source cannot exhaust memory.
 MAX_VERIFIED_INPUT_BYTES = 16 * 1024 * 1024
+
+# Linux memfd seals (asm-generic/fcntl.h). ``getattr`` keeps a platform without
+# them a fixed refusal instead of an ImportError: ``_F_ADD_SEALS`` is None there
+# and no writable descriptor is ever yielded.
+_F_SEAL_SEAL = getattr(fcntl, "F_SEAL_SEAL", 0x0001)
+_F_SEAL_SHRINK = getattr(fcntl, "F_SEAL_SHRINK", 0x0002)
+_F_SEAL_GROW = getattr(fcntl, "F_SEAL_GROW", 0x0004)
+_F_SEAL_WRITE = getattr(fcntl, "F_SEAL_WRITE", 0x0008)
+_F_ADD_SEALS = getattr(fcntl, "F_ADD_SEALS", None)
+_F_GET_SEALS = getattr(fcntl, "F_GET_SEALS", None)
+_WRITE_SEALS = _F_SEAL_WRITE | _F_SEAL_SHRINK | _F_SEAL_GROW
+# The full seal set a launch descriptor must carry: no write, no resize, and
+# no further seal can be added or removed afterwards.
+REQUIRED_MEMFD_SEALS = _WRITE_SEALS | _F_SEAL_SEAL
 
 
 def _is_token(value):
@@ -194,6 +219,28 @@ class ProvenanceManifest:
         return None
 
 
+def _seal_memfd(descriptor):
+    """Seal a private memfd so it can only be read.
+
+    ``F_SEAL_WRITE|F_SEAL_SHRINK|F_SEAL_GROW`` are added first and
+    ``F_SEAL_SEAL`` last, so neither the descriptor's contents nor its size can
+    change afterwards and no later seal can be removed. A platform without
+    memfd seals, or a failed seal, is a fixed refusal: a writable descriptor is
+    never handed to a launch path.
+    """
+    if _F_ADD_SEALS is None:
+        raise Refused("PROVENANCE_SEAL_UNAVAILABLE")
+    try:
+        fcntl.fcntl(descriptor, _F_ADD_SEALS, _WRITE_SEALS)
+        fcntl.fcntl(descriptor, _F_ADD_SEALS, _F_SEAL_SEAL)
+        if _F_GET_SEALS is not None:
+            present = fcntl.fcntl(descriptor, _F_GET_SEALS)
+            if (present & REQUIRED_MEMFD_SEALS) != REQUIRED_MEMFD_SEALS:
+                raise Refused("PROVENANCE_SEAL_UNAVAILABLE")
+    except OSError:
+        raise Refused("PROVENANCE_SEAL_UNAVAILABLE") from None
+
+
 @contextmanager
 def open_verified_input(path, expected_sha256):
     """Yield a private descriptor whose bytes are exactly the verified input.
@@ -205,6 +252,9 @@ def open_verified_input(path, expected_sha256):
     yielded descriptor is the memfd; a rename, replacement, symlink swap or
     in-place rewrite of ``path`` after the open cannot change what the caller
     reads. The descriptor is closed when the context exits.
+
+    This is the unsealed primitive; :func:`verify_launch` is the launch
+    boundary that seals the descriptor before handing it out.
     """
     if not is_sha256(expected_sha256):
         raise Refused("PROVENANCE_MANIFEST_INVALID")
@@ -241,7 +291,8 @@ def open_verified_input(path, expected_sha256):
         raise Refused("PROVENANCE_MEMFD_UNAVAILABLE")
     try:
         private = os.memfd_create(
-            "refobs-verified-input", getattr(os, "MFD_CLOEXEC", 0))
+            "refobs-verified-input",
+            getattr(os, "MFD_CLOEXEC", 0) | getattr(os, "MFD_ALLOW_SEALING", 0))
     except OSError:
         raise Refused("PROVENANCE_MEMFD_UNAVAILABLE") from None
     try:
@@ -288,3 +339,42 @@ def check_target_registered(sha256, registry):
     if sha256 not in known:
         raise Refused("PROVENANCE_TARGET_UNREGISTERED")
     return None
+
+
+@contextmanager
+def verify_launch(manifest, path, *, permit, approval, binding,
+                  probe_binary_sha256, pinned_core_sha256, executor_id,
+                  registry):
+    """Prepare one launch: bind, register, then yield a sealed input descriptor.
+
+    This composes, in order:
+
+    1. :meth:`ProvenanceManifest.verify_binding` -- the manifest must match the
+       actual ``permit``, ``approval``, ``binding``, probe digest, pinned core
+       digest and executor identity of this attempt.
+    2. :func:`check_target_registered` -- the probe digest must appear in the
+       caller's explicit, reviewed ``registry``; there is no default registry.
+    3. :func:`open_verified_input` -- the path is hashed through one
+       ``O_NOFOLLOW`` descriptor, and the verified memfd is sealed with
+       :data:`REQUIRED_MEMFD_SEALS` before it is yielded. A platform without
+       memfd seals is refused (``PROVENANCE_SEAL_UNAVAILABLE``) instead of
+       handing out a writable descriptor.
+
+    No process is started here, so every refusal above happens before a launch
+    could occur. The yielded value is the sealed memfd descriptor; it is closed
+    when the context exits.
+    """
+    if not isinstance(manifest, ProvenanceManifest):
+        raise Refused("PROVENANCE_MANIFEST_INVALID")
+    manifest.verify_binding(
+        permit=permit,
+        approval=approval,
+        binding=binding,
+        probe_binary_sha256=probe_binary_sha256,
+        pinned_core_sha256=pinned_core_sha256,
+        executor_id=executor_id,
+    )
+    check_target_registered(probe_binary_sha256, registry)
+    with open_verified_input(path, probe_binary_sha256) as descriptor:
+        _seal_memfd(descriptor)
+        yield descriptor
