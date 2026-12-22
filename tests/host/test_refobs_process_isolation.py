@@ -1529,6 +1529,111 @@ class ProcessIsolationTests(unittest.TestCase):
         )
         self.assertEqual(outcome.report()["abort"], "ABORT")
 
+    # -- daemon/reaper ownership declaration (#1306) -----------------------
+
+    def test_a_daemon_thread_requires_the_explicit_declaration(self):
+        release = threading.Event()
+        worker = threading.Thread(target=release.wait, daemon=True)
+        worker.start()
+        try:
+            self.assertFalse(pi.process_isolation_supported())
+            self.assertFalse(
+                pi.process_isolation_supported(daemon_reaper_ownership="yes")
+            )
+            with mock.patch.object(pi, "_unseen_kernel_tasks", return_value=0):
+                self.assertTrue(pi.process_isolation_supported(
+                    daemon_reaper_ownership=pi.DAEMON_REAPER_OWNERSHIP
+                ))
+        finally:
+            release.set()
+            worker.join()
+
+    def test_a_non_daemon_thread_refuses_even_with_the_declaration(self):
+        release = threading.Event()
+        worker = threading.Thread(target=release.wait)
+        worker.start()
+        try:
+            self.assertFalse(pi.process_isolation_supported(
+                daemon_reaper_ownership=pi.DAEMON_REAPER_OWNERSHIP
+            ))
+        finally:
+            release.set()
+            worker.join()
+
+    def test_an_undeclared_daemon_thread_refuses_before_the_executor(self):
+        marker = self.tmp / "executor-ran"
+        release = threading.Event()
+        worker = threading.Thread(target=release.wait, daemon=True)
+        worker.start()
+        try:
+            outcome = self.run_isolated(
+                lambda context, state, limits: marker.write_text("ran")
+            )
+        finally:
+            release.set()
+            worker.join()
+        self.assertEqual(outcome.abort, pi.ABORT_UNAVAILABLE)
+        self.assertFalse(marker.exists())
+        self.assertIsNone(outcome.process_group)
+
+    def test_a_declared_daemon_thread_is_accepted(self):
+        release = threading.Event()
+        worker = threading.Thread(target=release.wait, daemon=True)
+        worker.start()
+        try:
+            outcome = pi.ProcessIsolation(
+                daemon_reaper_ownership=pi.DAEMON_REAPER_OWNERSHIP
+            ).run(
+                executor=synthetic(
+                    lambda context, state, limits: returned_observation(state)
+                ),
+                state=entry_state(),
+                limits=Limits(max_seconds=LONG),
+            )
+        finally:
+            release.set()
+            worker.join()
+        self.assertIsNone(outcome.abort)
+        self.assertTrue(outcome.returned)
+        self.assert_group_gone(outcome)
+
+    def test_the_native_ownership_primitive_keeps_the_background_io_assumption(self):
+        # The native probe's spawn path is outside this boundary: it keeps the
+        # legacy daemon assumption, while ProcessIsolation requires the
+        # declaration.
+        release = threading.Event()
+        worker = threading.Thread(target=release.wait, daemon=True)
+        worker.start()
+        try:
+            with mock.patch.object(pi, "_wait_ownership_available", return_value=True), \
+                    mock.patch.object(pi, "_unseen_kernel_tasks", return_value=0):
+                self.assertTrue(pi.exclusive_wait_ownership())
+                self.assertFalse(pi.process_isolation_supported())
+        finally:
+            release.set()
+            worker.join()
+
+    def test_an_invalid_declaration_is_rejected(self):
+        for bad in ("", "yes", 1, object()):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    pi.ProcessIsolation(daemon_reaper_ownership=bad)
+
+    def test_an_unrepresented_kernel_task_refuses(self):
+        main = threading.main_thread()
+        with mock.patch.object(pi.os, "listdir", return_value=["1", "2", "3"]), \
+                mock.patch.object(pi.threading, "enumerate", return_value=[main]):
+            self.assertEqual(pi._unseen_kernel_tasks(), 2)
+            self.assertFalse(pi._no_competing_reaper_thread())
+
+    def test_an_unavailable_task_table_is_a_documented_limitation(self):
+        with mock.patch.object(pi.os, "listdir", side_effect=OSError("no proc")):
+            self.assertIsNone(pi._unseen_kernel_tasks())
+        with mock.patch.object(pi.os, "listdir", side_effect=OSError("no proc")), \
+                mock.patch.object(pi.threading, "enumerate",
+                                  return_value=[threading.main_thread()]):
+            self.assertTrue(pi._no_competing_reaper_thread())
+
 
 if __name__ == "__main__":
     unittest.main()

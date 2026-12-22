@@ -50,11 +50,17 @@ is an isolation boundary for a non-cooperating but ordinary executor.
 
 ``fork`` requires a single-threaded parent to be fully safe. The run refuses
 off the main thread and refuses when any other non-daemon Python thread is
-alive; a parent with other live threads is a
-documented limitation of the fork-based host model. Threads created outside
-Python cannot be seen from Python: the integration that eventually wires this
-module into a real executor must guarantee a single-threaded parent (or use a
-different isolation design), and this module does not claim that guarantee.
+alive. A live daemon thread is accepted only when the caller supplies the
+explicit :data:`DAEMON_REAPER_OWNERSHIP` declaration: a daemon that waits for
+children would break the PID reservation the teardown relies on, and its
+intent cannot be inspected. On platforms that expose ``/proc/self/task`` the
+kernel task table is compared with ``threading.enumerate()``: a task with no
+Python thread was created outside the interpreter, could reap our children
+and is refused. Threads created outside Python on other platforms, and what a
+declared or undeclared thread may do in the future, cannot be detected: the
+integration that wires this module into a real executor must guarantee a
+single-reaper parent (or use a different isolation design), and this module
+does not claim that guarantee.
 """
 import errno
 import json
@@ -74,10 +80,17 @@ from .sanitize import sanitize_code
 
 __all__ = [
     "ChildContext",
+    "DAEMON_REAPER_OWNERSHIP",
     "ProcessIsolation",
     "ProcessOutcome",
     "process_isolation_supported",
 ]
+
+# Explicit caller declaration that every live daemon thread in this process is
+# background I/O that never calls wait()/waitpid()/waitid(). The declaration is
+# trusted, never verified: nothing in Python exposes what another thread will
+# do with a child PID.
+DAEMON_REAPER_OWNERSHIP = "daemon-threads-do-not-reap-children/v1"
 
 # -- fixed abort codes ------------------------------------------------------
 # Every code is a fixed token. Nothing derived from the child (paths, values,
@@ -127,29 +140,67 @@ _GROUP_GONE_SECONDS = 2.0
 _POLL_SECONDS = 0.01
 
 
-def _no_competing_reaper_thread():
-    """True when no other non-daemon Python thread could reap our children.
+def _declares_daemon_reaper_ownership(value):
+    """True only for the exact declaration token, never a look-alike."""
+    return type(value) is str and value == DAEMON_REAPER_OWNERSHIP
 
-    Daemon threads are background I/O by assumption -- a daemon that waits for
-    children would break the ownership contract, so the integration must not
-    create one -- while any other non-daemon thread refuses. Threads created
-    outside Python cannot be seen here.
+
+def _unseen_kernel_tasks():
+    """Kernel tasks with no live Python thread, or ``None`` when not exposed.
+
+    On Linux every thread is a task under ``/proc/self/task``. A task that
+    ``threading.enumerate()`` does not account for was created outside the
+    interpreter (a C library, another runtime); it could call ``wait()`` and
+    reap our children, and its intent cannot be inspected. The count is a
+    snapshot -- threads start and exit concurrently -- so a positive count is
+    refused rather than explained away. Platforms without ``/proc`` cannot
+    answer (``None``): that stays the documented limitation, not a proof.
     """
+    try:
+        entries = os.listdir("/proc/self/task")
+    except OSError:
+        return None
+    known = sum(1 for thread in threading.enumerate() if thread.is_alive())
+    return max(0, len(entries) - known)
+
+
+def _no_competing_reaper_thread(daemon_reaper_ownership=None,
+                                *, require_declaration=False):
+    """True when no other live thread could reap our children.
+
+    A non-daemon thread always refuses. A daemon thread refuses unless the
+    caller supplies :data:`DAEMON_REAPER_OWNERSHIP` (the strict boundary) or
+    explicitly keeps the legacy background-I/O assumption
+    (``require_declaration=False``, used by the native probe's spawn path).
+    The declaration is trusted, not verified: a daemon that waits for
+    children would break the ownership contract and cannot be detected.
+    Kernel tasks with no Python thread are checked where the platform exposes
+    them.
+    """
+    declared = _declares_daemon_reaper_ownership(daemon_reaper_ownership)
     for thread in threading.enumerate():
-        if (thread is not threading.main_thread()
-                and thread.is_alive()
-                and not thread.daemon):
+        if thread is threading.main_thread() or not thread.is_alive():
+            continue
+        if not thread.daemon:
             return False
-    return True
+        if require_declaration and not declared:
+            return False
+    unseen = _unseen_kernel_tasks()
+    return unseen is None or unseen == 0
 
 
-def process_isolation_supported():
-    """True when this platform/thread can fork into its own process group."""
+def process_isolation_supported(*, daemon_reaper_ownership=None):
+    """True when this platform/thread can fork into its own process group.
+
+    ``daemon_reaper_ownership`` is the explicit declaration required when a
+    daemon thread is alive (see :data:`DAEMON_REAPER_OWNERSHIP`).
+    """
     if threading.current_thread() is not threading.main_thread():
         return False
     # Being on the main thread does not prove that no other Python thread
     # exists; a second thread could reap the child behind our back.
-    if not _no_competing_reaper_thread():
+    if not _no_competing_reaper_thread(
+            daemon_reaper_ownership, require_declaration=True):
         return False
     for name in ("fork", "setsid", "killpg", "waitpid", "waitid", "_exit",
                  "pipe", "closerange"):
@@ -961,9 +1012,13 @@ def exclusive_wait_ownership():
     as :func:`_wait_ownership_available` does; that probe never signals a PID it
     does not own.
 
-    Daemon threads are accepted as background I/O on the assumption that they
-    never wait for children. A daemon reaper, like threads created outside
-    Python, cannot be detected and stays an integration-time obligation.
+    Daemon threads are accepted here as background I/O on the legacy
+    assumption that they never wait for children; the native probe's spawn path
+    relies on that. :class:`ProcessIsolation` is stricter: it requires the
+    explicit :data:`DAEMON_REAPER_OWNERSHIP` declaration when a daemon thread
+    is alive. In both cases a daemon reaper, like threads created outside
+    Python on platforms without ``/proc``, cannot be detected and stays an
+    integration-time obligation.
     """
     return _no_competing_reaper_thread() and _wait_ownership_available()
 
@@ -1016,12 +1071,23 @@ class ProcessIsolation:
     ``clock`` is the monotonic deadline source; it must advance with real time.
     The executor is called in the child as ``executor(context, state, limits)``
     and must return an :class:`~refobs.contract.Observation`.
+
+    ``daemon_reaper_ownership`` must be :data:`DAEMON_REAPER_OWNERSHIP` (or
+    ``None``) and is required when a daemon thread is alive: the declaration is
+    the caller's statement that no daemon thread reaps children. Without it a
+    live daemon thread refuses the run with ``PROCESS_ISOLATION_UNAVAILABLE``.
     """
 
-    def __init__(self, *, clock=time.monotonic):
+    def __init__(self, *, clock=time.monotonic, daemon_reaper_ownership=None):
         if not callable(clock):
             raise ValueError("clock must be callable")
+        if (daemon_reaper_ownership is not None
+                and not _declares_daemon_reaper_ownership(daemon_reaper_ownership)):
+            raise ValueError(
+                "daemon_reaper_ownership must be DAEMON_REAPER_OWNERSHIP or None"
+            )
         self._clock = clock
+        self._daemon_reaper_ownership = daemon_reaper_ownership
 
     def run(self, *, executor, state, limits, isolation=None, working_path=None,
             policy=None, permit=None):
@@ -1063,7 +1129,8 @@ class ProcessIsolation:
             # generic fork boundary would meter Python lines, not native
             # instructions, so the combination is refused.
             return _empty_outcome("NATIVE_PROCESS_ISOLATION_UNSUPPORTED")
-        if not process_isolation_supported():
+        if not process_isolation_supported(
+                daemon_reaper_ownership=self._daemon_reaper_ownership):
             return _empty_outcome(ABORT_UNAVAILABLE)
         if not _wait_ownership_available():
             # Without exclusive wait ownership the PID reservation that makes
