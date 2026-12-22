@@ -30,10 +30,24 @@ restarts. :class:`NonceStore` is the durable implementation of the
   also judged against that mark: an approval whose ``not_after`` is not after
   the highest clock value ever observed is refused even if the supplied clock
   rolled back, so a pruned nonce cannot be replayed by the same signed record.
-- **Scope**: the guarantee assumes the database file is neither deleted nor
-  rolled back and is not restored from an older backup. Those storage-level
-  actions can resurrect a pruned nonce and are outside this module; a
-  production deployment needs durable, non-rollback storage.
+- **Storage rollback**: without a trusted external anchor the guarantee
+  assumes the database file is neither deleted nor rolled back and is not
+  restored from an older backup. Those storage-level actions can resurrect a
+  pruned nonce and cannot be detected from the same storage alone. An optional
+  caller-supplied :class:`GenerationAnchor` -- trusted state kept OUTSIDE this
+  SQLite file -- records a monotonic store generation. The store persists its
+  generation and bumps it in the same commit as every consume, then advances
+  the anchor. On a later consume a database generation below the anchor is
+  refused as ``NONCE_STORE_ROLLED_BACK`` (deleted, restored or rolled-back
+  file) and one above it as ``NONCE_STORE_ANCHOR_MISMATCH``; an unreadable or
+  unadvanceable anchor refuses as ``NONCE_STORE_ANCHOR_UNAVAILABLE``, and a
+  failed advance leaves the nonce consumed rather than reporting success.
+  This detects rollback of the database file; it does not detect a malicious
+  editor that rewrites the generation to match the anchor, nor rollback of the
+  anchor itself, nor two anchors that disagree. The anchor must be durable,
+  monotonic and independent of the database's storage: providing it (and
+  initializing it to the store's current generation when it is enabled on an
+  existing database) remains an Owner/deployment prerequisite.
 - **Fail closed**: a missing configuration, an unreadable/corrupt file, a
   write failure or a lock timeout raises a fixed :class:`~refobs.contract.Refused`
   code. No path, nonce, SQL text or exception detail is ever included.
@@ -53,6 +67,7 @@ import math
 import os
 import re
 import time
+from typing import Protocol
 
 from .contract import Refused
 
@@ -76,6 +91,30 @@ _CLOCK_SCHEMA = (
     " last_now REAL NOT NULL"
     ") WITHOUT ROWID"
 )
+_GENERATION_SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS store_generation ("
+    " namespace TEXT PRIMARY KEY,"
+    " generation INTEGER NOT NULL"
+    ") WITHOUT ROWID"
+)
+
+
+class GenerationAnchor(Protocol):
+    """Trusted monotonic state kept outside the SQLite database file.
+
+    Implementations are supplied by the caller; this module neither stores nor
+    derives them from the database, so it never claims an independence it does
+    not have. ``read_generation`` returns the last generation this anchor was
+    told about for ``namespace`` (zero when none was recorded).
+    ``advance_generation`` durably moves it forward; it must never move
+    backwards and must raise if it cannot persist the new value.
+    """
+
+    def read_generation(self, namespace: str) -> int:
+        ...
+
+    def advance_generation(self, namespace: str, generation: int) -> None:
+        ...
 
 
 def is_nonce(value):
@@ -86,6 +125,11 @@ def is_nonce(value):
 def is_namespace(value):
     """A namespace is a short opaque token, never a path or empty string."""
     return isinstance(value, str) and _NAMESPACE.fullmatch(value) is not None
+
+
+def _is_generation(value):
+    """A store generation is a non-negative integer, never a bool or float."""
+    return type(value) is int and value >= 0
 
 
 def _is_finite_number(value):
@@ -123,11 +167,13 @@ class NonceStore:
     file may be shared, but namespaces never see each other's nonces.
     ``retention_seconds`` is the grace period after an approval's ``not_after``
     before its row may be pruned. ``clock`` returns seconds like ``time.time``.
+    ``anchor`` is an optional :class:`GenerationAnchor`: trusted state outside
+    this database that lets a restored or rolled-back file be refused.
     """
 
     def __init__(self, path=None, *, namespace=None, clock=time.time,
                  retention_seconds=0.0, busy_timeout_ms=5000,
-                 clock_skew_seconds=5.0):
+                 clock_skew_seconds=5.0, anchor=None):
         if path is not None:
             try:
                 path = os.fspath(path)
@@ -145,12 +191,18 @@ class NonceStore:
             raise Refused("NONCE_STORE_TIMEOUT_INVALID")
         if not _is_finite_number(clock_skew_seconds) or clock_skew_seconds < 0:
             raise Refused("NONCE_STORE_SKEW_INVALID")
+        if anchor is not None and not (
+            callable(getattr(anchor, "read_generation", None))
+            and callable(getattr(anchor, "advance_generation", None))
+        ):
+            raise Refused("NONCE_STORE_ANCHOR_INVALID")
         self._path = path
         self._namespace = namespace
         self._clock = clock
         self._retention = float(retention_seconds)
         self._busy_timeout_ms = busy_timeout_ms
         self._clock_skew = float(clock_skew_seconds)
+        self._anchor = anchor
 
     @classmethod
     def unconfigured(cls):
@@ -210,6 +262,7 @@ class NonceStore:
                     raise Refused("NONCE_STORE_CORRUPT")
             connection.execute(_SCHEMA)
             connection.execute(_CLOCK_SCHEMA)
+            connection.execute(_GENERATION_SCHEMA)
             if not existed:
                 _sync_directory(os.path.dirname(os.path.abspath(path)))
         except Refused:
@@ -228,6 +281,64 @@ class NonceStore:
             raise Refused("NONCE_STORE_UNAVAILABLE") from None
         return connection
 
+    def _read_generation(self, connection):
+        row = connection.execute(
+            "SELECT generation FROM store_generation WHERE namespace = ?",
+            (self._namespace,),
+        ).fetchone()
+        if row is None:
+            return 0
+        if not _is_generation(row[0]):
+            raise Refused("NONCE_STORE_CORRUPT")
+        return row[0]
+
+    def _bump_generation(self, connection, generation):
+        next_generation = generation + 1
+        connection.execute(
+            "INSERT INTO store_generation (namespace, generation)"
+            " VALUES (?, ?)"
+            " ON CONFLICT(namespace) DO UPDATE"
+            " SET generation = excluded.generation",
+            (self._namespace, next_generation),
+        )
+        return next_generation
+
+    def _anchor_generation(self):
+        try:
+            generation = self._anchor.read_generation(self._namespace)
+        except Exception:
+            raise Refused("NONCE_STORE_ANCHOR_UNAVAILABLE") from None
+        if not _is_generation(generation):
+            raise Refused("NONCE_STORE_ANCHOR_UNAVAILABLE")
+        return generation
+
+    def _advance_anchor(self, generation):
+        if self._anchor is None:
+            return
+        try:
+            self._anchor.advance_generation(self._namespace, generation)
+        except Exception:
+            raise Refused("NONCE_STORE_ANCHOR_UNAVAILABLE") from None
+
+    def _check_generation(self, connection):
+        """Return the committed generation, refusing a rolled-back file.
+
+        The anchor is read inside the write transaction so a concurrent
+        caller's committed generation and anchor advance cannot be observed
+        half-way. Equality is the only accepted state; both a lower database
+        generation (restored/rolled-back file) and a higher one (anchor not
+        advanced) fail closed.
+        """
+        generation = self._read_generation(connection)
+        if self._anchor is None:
+            return generation
+        anchor = self._anchor_generation()
+        if generation < anchor:
+            raise Refused("NONCE_STORE_ROLLED_BACK")
+        if generation > anchor:
+            raise Refused("NONCE_STORE_ANCHOR_MISMATCH")
+        return generation
+
     def consume(self, nonce, *, not_after, now=None):
         """Durably mark ``nonce`` used; return ``True`` only for the first use.
 
@@ -243,6 +354,17 @@ class NonceStore:
         restarts. Values up to ``clock_skew_seconds`` below the mark are
         accepted (concurrent callers may capture ``now`` in a different order
         than they commit); a larger step back is refused as a clock rollback.
+
+        With an ``anchor`` configured the committed store generation must equal
+        the anchor's generation before anything is consumed, and is advanced
+        after every commit. A failed advance refuses (the nonce stays consumed)
+        instead of reporting success, and the anchor must then be reconciled to
+        the store's generation before the store is usable again. Concurrent
+        callers can transiently see a committed generation the previous caller
+        has not yet published to the anchor and are refused with
+        ``NONCE_STORE_ANCHOR_MISMATCH``; that is fail-closed, never a lost
+        protection, and such an attempt may be retried after the anchor catches
+        up.
         """
         if not is_nonce(nonce):
             raise Refused("NONCE_STORE_NONCE_INVALID")
@@ -258,6 +380,7 @@ class NonceStore:
         try:
             connection.execute("BEGIN IMMEDIATE")
             try:
+                generation = self._check_generation(connection)
                 clock_row = connection.execute(
                     "SELECT last_now FROM namespace_clock WHERE namespace = ?",
                     (self._namespace,),
@@ -295,7 +418,11 @@ class NonceStore:
                             " WHERE namespace = ? AND nonce = ?",
                             (float(not_after), self._namespace, nonce),
                         )
+                    next_generation = self._bump_generation(
+                        connection, generation
+                    )
                     connection.execute("COMMIT")
+                    self._advance_anchor(next_generation)
                     return False
                 # Rows are prunable only after the owning approval expired
                 # (plus the configured grace), never while it can be valid.
@@ -310,7 +437,9 @@ class NonceStore:
                     " VALUES (?, ?, ?, ?)",
                     (self._namespace, nonce, float(not_after), now),
                 )
+                next_generation = self._bump_generation(connection, generation)
                 connection.execute("COMMIT")
+                self._advance_anchor(next_generation)
             except BaseException:
                 try:
                     connection.execute("ROLLBACK")
