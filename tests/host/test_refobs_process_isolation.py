@@ -1027,6 +1027,20 @@ class ProcessIsolationTests(unittest.TestCase):
         self.assertEqual(outcome.abort, pi.ABORT_BRAM_MALFORMED)
         self.assertIsNone(real._pinned_fd)
 
+    def pin_process(self, pid):
+        """Pin ``pid``'s identity with a pidfd, or return None if unsupported.
+
+        A pidfd names one process for its whole lifetime, so signalling through
+        it can never hit a different process that later reused the PID.
+        """
+        open_pidfd = getattr(os, "pidfd_open", None)
+        if open_pidfd is None or not hasattr(signal, "pidfd_send_signal"):
+            return None
+        try:
+            return open_pidfd(pid)
+        except OSError:
+            return None
+
     def test_a_timed_out_group_is_stopped_and_confirmed_gone(self):
         # The timeout path must stop the group before reaping the leader: a
         # same-group survivor forked by the executor has to die too, and the
@@ -1049,21 +1063,33 @@ class ProcessIsolationTests(unittest.TestCase):
             busy_forever()
 
         survivor = None
+        pidfd = None
         try:
             outcome = self.run_isolated(executor, limits=Limits(max_seconds=SHORT))
             self.assertEqual(outcome.abort, pi.ABORT_DEADLINE)
             self.assert_group_gone(outcome)
             survivor = int(survivor_pid.read_text())
+            # Pin the identity BEFORE proving the process gone: a numeric PID
+            # is not ownership, because it can be reused the moment it exits.
+            pidfd = self.pin_process(survivor)
             with self.assertRaises(ProcessLookupError):
                 os.kill(survivor, 0)
         finally:
             if survivor is None and survivor_pid.exists():
-                survivor = int(survivor_pid.read_text())
-            if survivor is not None:
                 try:
-                    os.kill(survivor, signal.SIGKILL)
-                except ProcessLookupError:
+                    survivor = int(survivor_pid.read_text())
+                except ValueError:
+                    survivor = None
+            # Clean up only through the pinned handle, and only when the
+            # normal proof did not complete. A pidfd keeps naming the original
+            # process even after its PID is reused; a bare PID never does.
+            if pidfd is not None:
+                try:
+                    signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+                except (ProcessLookupError, OSError):
                     pass
+                finally:
+                    os.close(pidfd)
 
     def test_a_same_group_survivor_is_stopped_before_the_result_is_accepted(self):
         # CR-01: the executor spawns a child in the same process group that
